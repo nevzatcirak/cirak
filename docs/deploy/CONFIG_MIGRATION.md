@@ -7,6 +7,32 @@ working with no edit until you choose to run these steps; `BRIDGE_*` is still ac
 Every command that reads a unit needs root, or a user that can read every `EnvironmentFile=` of it. Replace `cirak`
 with the unit's name. Outputs name keys and files, never a value; a secret is `set` or `unset`.
 
+## The live H5/H6 host (`harness-bridge-private.service`)
+
+The H5/H6 host still uses its historical unit and paths: `harness-bridge-private.service`,
+`/etc/harness-bridge/...`, `/var/lib/harness-bridge/...` and `/run/harness-bridge-*`. Those names remain valid —
+the binary reads no fixed path — so the migration only changes the *source* of the settings, not the host's unit
+name, paths or token file. Use the unit's exact name in the commands:
+
+```sh
+cirak doctor --from-unit harness-bridge-private.service
+cirak config import --from-unit harness-bridge-private.service --out /etc/cirak/config.json
+cirak config check --from-unit harness-bridge-private.service --config /etc/cirak/config.json
+cirak doctor --from-unit harness-bridge-private.service --config /etc/cirak/config.json
+```
+
+Migrate the legacy `BRIDGE_*` names in the `zzzz-h5.conf` drop-in one variable at a time: set the matching `CIRAK_*`
+to the same value, remove the `BRIDGE_*` line, and let the start's one-warning-per-legacy-name output confirm the
+window. Equal values are accepted with a warning; different values **refuse the start**, naming both variables and
+never a value (ADR-026 §2.3/§2.5). Keep the old paths; do not rename the unit as part of the config migration.
+
+If the H6 sitting left `Environment=XDG_CONFIG_HOME=/nonexistent` in the drop-in as the old `ProtectHome` workaround,
+remove it when you adopt a build with **H6-FIX-1** (#600, in this tree): an inaccessible per-user candidate is now
+skipped with one log line, so the workaround is unnecessary (see the next section). On a build before **H6-FIX-2**
+(PR #601), `doctor --from-unit` may print false `REFUSED` lines for `LoadCredential` paths and unit-owned files; treat
+those specific lines as `UNVERIFIED` and use the journal/`config check` until that fix is in the build. The migration
+commands above are unchanged.
+
 ## 1. Look, read-only
 
 ```sh

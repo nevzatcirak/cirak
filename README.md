@@ -1,5 +1,75 @@
 # Cirak
 
+Cirak is a local-first MCP bridge that lets Claude Chat supervise coding-agent sessions you already run. It connects
+Claude to an existing OpenCode server (the Claude Code adapter is off by default and experimental), exposes a small
+set of tools to discover and read sessions, send a prompt, follow the execution, read its result and interrupt it,
+and never starts OpenCode. It works on existing sessions by default; session creation exists only as an optional
+operator-enabled lifecycle tool (ADR-022). The session, its workspace and its permission decisions stay yours. **Status: v0.1, single maintainer; the first public tag is `v0.1.0`.**
+
+## What you get
+
+- **A small MCP surface** — the seven core tools `list_sessions`, `get_session`, `read_session_history`, `send_prompt`,
+  `get_execution_status`, `get_execution_result`, `interrupt_execution`, plus repository/catalog discovery and
+  harness-capability tools (11 base tools; `reply_permission` only when the reject-only relay is on)
+  ([CONTRACTS](docs/CONTRACTS.md#h2-implemented-mcp-contract-v02)).
+- **Existing sessions by default** — the native session, cwd, history and permission prompts are OpenCode's. Session
+  creation is not on the default surface; the optional lifecycle tools can create one only when an operator
+  configures a lifecycle root (ADR-022).
+- **Fail-closed submissions** — a unique idempotency key per prompt, an explicit execution ID, and no automatic retry
+  of an unknown outcome; reconcile from native history instead ([ADR-005](docs/ARCHITECTURE.md)).
+- **One writer per native session** — a shared filesystem lock and guard keep cooperating writers apart
+  ([ADR-010](docs/adr/ADR-010-single-writer.md)).
+- **Read-only dashboard** — sessions, diffs and the audit ring over a private unix socket, with a dark/light toggle
+  ([DASHBOARD](docs/deploy/DASHBOARD.md)).
+- **Report-only liveness** — stalled, retrying, tool-running and provider-error badges; no state change, no
+  auto-approval ([ADR-017](docs/adr/ADR-017-native-stall-liveness.md)).
+- **Configuration you can check** — `cirak init` writes a strict `0600` JSON file, `cirak config check` validates it,
+  and `cirak doctor` is the read-only diagnosis to paste into a bug report ([ADR-027](docs/adr/ADR-027-config-file-and-init.md)).
+- **Packaging and service files** — a binary, a systemd unit or launchd plist from `init`, and `.deb`/`.rpm` packages
+  after v0.1.0 ([ADR-026](docs/adr/ADR-026-cirak-name-and-distribution.md)).
+
+## Security model
+
+Cirak is a harness, not an autonomous supervisor. By default it listens on loopback, requires a bearer token, and
+authorizes only the workspace roots and native session IDs you name. The dashboard is read-only and has no token: it
+uses a `0700` unix socket or a loopback-only TCP listener, reached through an SSH forward. Remote mode (for Claude
+Chat, which connects from Anthropic's infrastructure, not from your browser) requires TLS, an HTTPS public origin and
+a named principal; a reverse proxy may terminate the client TLS and forward over verified TLS. There is no OAuth
+server and no token passthrough — a fixed `Authorization: Bearer` header is the supported connector credential
+([H3 guide](docs/H3_CONNECTOR_GUIDE.md)). Liveness is report-only. Cirak never auto-approves a native permission
+request: approve or reject prompts in OpenCode/Claude Code, and keep per-call approval on `send_prompt` and
+`interrupt_execution` in Claude. The reject-only relay (when enabled) can decline a request, but it never allows one. One token represents one operator with one immutable ACL; sharing it is unsupported.
+
+## Status and support
+
+Cirak is a v0.1 project maintained by one person, with **no SLA** and best-effort security response. Supported: the
+latest minor of the latest release, linux/amd64 and linux/arm64, with OpenCode **1.19.4** (the version pinned by
+ADR-017). darwin builds are experimental with core features only; Windows is not supported. The Claude Code adapter
+is off by default and experimental. The repository's public remote Claude Chat acceptance is not recorded yet — see
+[H3 evidence](docs/H3_EVIDENCE.md); local MCP and the deterministic local checks are what this repository exercises.
+The legacy `BRIDGE_*` names are accepted until v0.2.0 with one warning per variable; a `CIRAK_X` and `BRIDGE_X` with
+different values refuse the start ([ADR-026 §2.3](docs/adr/ADR-026-cirak-name-and-distribution.md)). Report
+vulnerabilities through GitHub private vulnerability reporting, never a public issue ([SECURITY](SECURITY.md)).
+
+## Install and first run
+
+Follow **[docs/QUICKSTART.md](docs/QUICKSTART.md)** for the end-to-end path: install → OpenCode → `cirak init` →
+serve/`doctor` → connect Claude → first conversation → dashboard → upgrade/token rotation → troubleshooting. The
+release channels (`install.sh`, Homebrew, npm, `.deb`/`.rpm`) are published **after v0.1.0**; until then build from a
+checkout:
+
+```sh
+git clone https://github.com/nevzatcirak/harness-bridge.git   # the repository is renamed to cirak after v0.1.0
+cd harness-bridge
+CGO_ENABLED=0 go build -trimpath -buildvcs=true -ldflags='-buildid=' -o cirak ./cmd/cirak
+./cirak version
+```
+
+Go 1.25 or newer is required (`go.mod`); the release toolchain is go1.27.2. Do not put an `out/` directory or
+`GOCACHE` inside the clone when you build: that stamps `vcs.modified=true` (F-H5-5, [H5 evidence](docs/evidence/H5_EVIDENCE_2026-11-21.md)).
+
+## Renaming and compatibility
+
 > **Harness Bridge is now Cirak** (ADR-026, decisions D26 and D29). The binary is `cirak`, the Go module path
 > `github.com/nevzatcirak/cirak`, the MCP server name `cirak`, and every environment variable `CIRAK_*`. The old
 > `BRIDGE_*` names are still read until v0.2.0: each one prints one warning at startup (never a value); if a
@@ -8,28 +78,6 @@
 > `harness-bridge-agent` / `harness-bridge-planner` protocol markers and host-side names are unchanged. The GitHub
 > repository keeps its current name until the maintainer renames it.
 
-Go bridge for continuing **existing** OpenCode sessions. Uses the official MCP Go SDK v1.8.0 with authenticated
-Streamable HTTP on loopback (MCP 2025-11-25). Remote Claude Chat integration is a
-later phase and has not been tested.
-
-On Ubuntu 24.04 ARM64, install Go 1.25 or newer (verified with Go 1.27.2 linux/arm64), clone
-this repository, and use an already running OpenCode HTTP server. Cirak
-never starts OpenCode or creates a native session.
-
-```sh
-export OPENCODE_URL=http://127.0.0.1:4096
-export CIRAK_ALLOWED_ROOTS=/absolute/project/root
-export CIRAK_ALLOWED_SESSIONS=ses_EXISTING_NATIVE_ID
-# Writer only: provision an existing 0700 directory owned by the service user.
-# Every writer on this host MUST share its inodes; never delete live lock files.
-export CIRAK_WRITER_LOCK_DIR=/var/lib/harness-bridge/writer-locks
-# For additional read-only instances instead: CIRAK_READ_ONLY=1 (no writer lock).
-# Set CIRAK_TOKEN securely (at least 32 characters).
-# Set OPENCODE_SERVER_PASSWORD securely if the native server requires Basic auth.
-go build -o /tmp/cirak ./cmd/cirak
-/tmp/cirak
-/tmp/cirak version   # the module version, revision and toolchain
-```
 
 **Configuration file (ADR-027 S1).** Every setting below can also live in one JSON file
 (`/etc/cirak/config.json`, `$XDG_CONFIG_HOME/cirak/config.json`, `--config path` or `CIRAK_CONFIG`; never a file

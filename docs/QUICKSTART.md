@@ -1,0 +1,340 @@
+# Cirak quickstart: install, first run, first conversation
+
+This is the end-user path for Cirak v0.1: install the binary, point it at an OpenCode server you already run, write a
+checked configuration with `cirak init`, start it (foreground or as a service), connect Claude, have a first
+conversation, open the read-only dashboard, and rotate/upgrade safely. Every command and flag below is cited to the
+code or the accepted ADR; anything that depends on a release channel that is not published yet is marked **after
+v0.1.0**.
+
+Cirak is a single Go binary. It never installs or starts OpenCode and never approves a native permission request for
+you. It works on existing sessions by default; session creation is an optional operator-enabled lifecycle tool
+(ADR-022), never part of the seven-tool core. Keep using OpenCode/Claude Code for the session and its permission
+prompts.
+
+## 1. Install
+
+The first public tag is **v0.1.0**. The GitHub release assets and the four channels below exist from that tag; the
+repository rename to `nevzatcirak/cirak` is a maintainer step done last (ADR-026 §2.4). Until then use §1.5 (build
+from source).
+
+### 1.1 `install.sh` (GitHub Releases)
+
+Download and inspect the released script (the page also shows the `curl | sh` form):
+
+```sh
+curl -fsSL https://github.com/nevzatcirak/cirak/releases/latest/download/install.sh -o install.sh
+less install.sh
+sh install.sh
+```
+
+The script installs `$HOME/.local/bin/cirak` by default, or `/usr/local/bin/cirak` with `--system` (sudo only for
+that copy), is idempotent, and is safe to re-run ([install.sh:1-11, 236-260](../install.sh)). It supports
+`--version vX.Y.Z`, `--system`, `--dry-run`, `--from-dir DIR`, and the environment `CIRAK_DOWNLOAD_BASE` (an HTTPS
+mirror) and `CIRAK_VERIFY=require` ([install.sh:19-34](../install.sh)). It never edits a shell profile, unit, drop-in
+or config, and never starts a service.
+
+**Verify before running.** The script always checks the archive's sha256 against `checksums.txt`, and checks the
+cosign bundle of `checksums.txt` when `cosign` is on the PATH; a mismatch or a failed signature stops it
+([install.sh:200-220](../install.sh)). To verify a downloaded archive yourself, use the release's own block
+([`.goreleaser.yaml:161-205`](../.goreleaser.yaml)):
+
+```sh
+sha256sum --ignore-missing -c checksums.txt
+cosign verify-blob \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity "https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/v0.1.0" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  checksums.txt
+gh attestation verify cirak_linux_amd64.tar.gz -R nevzatcirak/cirak   # optional, needs gh
+```
+
+For an offline or air-gapped host, `sh install.sh --from-dir DIR` uses the archive, `checksums.txt` and the optional
+bundle in that directory and makes no request ([install.sh:176-193](../install.sh), ADR-026 §4.1).
+
+### 1.2 Homebrew — after v0.1.0
+
+```sh
+brew install nevzatcirak/tap/cirak
+```
+
+The tap is `nevzatcirak/homebrew-tap`; the formula installs the single binary and its test runs `cirak version`
+(ADR-026 §4.2). It is a formula, not a cask; Linuxbrew is included.
+
+### 1.3 npm — after v0.1.0
+
+```sh
+npm i -g @nevzatcirak/cirak
+```
+
+D33 scopes the wrapper as `@nevzatcirak/cirak` (ADR-026 amendment, §4.3). The npm package is a launcher only: it
+starts the platform Go binary with inherited stdio and forwards the exit code and signals; Node is never the backend.
+If no platform package is installed it prints the `install.sh` command and exits non-zero — it never downloads
+silently (ADR-026 §4.3). The platform packages live under the same `@nevzatcirak` scope.
+
+### 1.4 `.deb` / `.rpm` — after v0.1.0
+
+Download the package asset for your architecture and install it with your package manager (`apt install ./cirak_*.deb`
+or `dnf install ./cirak-*.rpm`; the exact asset names are produced by the release). The package ships `/usr/bin/cirak`,
+the systemd unit `/usr/lib/systemd/system/cirak.service`, and `/etc/cirak/cirak.env.example`; it **does not enable,
+start or restart** the service ([`.goreleaser.yaml:35-75`](../.goreleaser.yaml), ADR-026 §4.4). The unit runs as
+`User=cirak`, `ProtectSystem=strict`, `ProtectHome=true`, `Restart=no` (deliberate: a crash restart would start a new
+writer lifetime without the ADR-010 fence) ([packaging/cirak.service:5-23](../packaging/cirak.service)).
+
+### 1.5 Build from source (works before v0.1.0)
+
+```sh
+git clone https://github.com/nevzatcirak/harness-bridge.git   # redirects after the rename to cirak
+cd harness-bridge
+CGO_ENABLED=0 go build -trimpath -buildvcs=true -ldflags='-buildid=' -o cirak ./cmd/cirak
+./cirak version
+```
+
+`go.mod` requires Go 1.25; the release toolchain is go1.27.2. Build **outside** the clone's `out/`/`GOCACHE`; a
+cache inside the tree stamps `vcs.modified=true` (F-H5-5, ADR-026 §3.1).
+
+## 2. Prerequisites: an existing OpenCode server
+
+Cirak is a bridge, not an OpenCode replacement. Start the OpenCode server you already use on loopback, for example:
+
+```sh
+opencode serve --hostname 127.0.0.1 --port 4096
+```
+
+That is the command used and verified against **OpenCode 1.19.4** in the H1 evidence
+([docs/H1_EVIDENCE.md:18-19](../docs/H1_EVIDENCE.md)). Cirak's default `OPENCODE_URL` is
+`http://127.0.0.1:4096` ([cmd/cirak/init.go:60-64](../cmd/cirak/init.go)); point it elsewhere only with a loopback
+URL. If the server requires Basic auth, keep `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD_FILE` in a private
+environment/file — never a command line.
+
+You also need an **existing** native session ID (the seven core tools never create one; the optional lifecycle tools
+can, but only when you configure a lifecycle root). Grant Cirak only the workspace
+roots and session IDs you trust; discovery can make OpenCode bootstrap a directory's `.opencode` plugins, so an
+untrusted root is not safe even in read-only mode (CONTRACTS, "Discovery bootstraps native instances").
+
+## 3. `cirak init`: write and check the configuration
+
+### 3.1 Interactive local mode (the normal path)
+
+Run as the user that will run Cirak. The wizard prompts for the listener, OpenCode URL, roots, session IDs and
+optional lifecycle roots; it probes OpenCode (an unreachable server is reported, not fatal), checks every root, writes
+a `0600` config and a token file, and prints the connector values ([cmd/cirak/init.go:36-48, 300-330](../cmd/cirak/init.go)).
+A representative transcript (paths and IDs shortened; the token is shown once only on a terminal):
+
+```text
+$ cirak init
+Listen address (loopback) [127.0.0.1:8080]:
+OpenCode URL [http://127.0.0.1:4096]:
+Workspace root (empty to finish): /srv/demo
+Workspace root (empty to finish):
+Native session ID the connector may use (ses_...) (empty to finish): ses_demo0001
+Native session ID the connector may use (ses_...) (empty to finish):
+Lifecycle root where Chat may create sessions (default none) (empty to finish):
+OpenCode: reachable at http://127.0.0.1:4096 (version: unknown)
+root /srv/demo: ok (owned by root or you, readable and traversable by you)
+wrote /home/you/.config/cirak/config.json (mode 0600)
+wrote /home/you/.config/cirak/token (mode 0600)
+config check of what was written:
+result: clean
+Connector values (Claude Chat, custom connector):
+  URL:    http://127.0.0.1:8080/mcp
+  Header: Authorization: Bearer <token>
+  Token (shown once, ...): <64-character token>
+Next steps:
+  1. cirak config check --config /home/you/.config/cirak/config.json
+  2. start it: cirak --config /home/you/.config/cirak/config.json
+  3. smoke: cirak doctor --config /home/you/.config/cirak/config.json --smoke
+```
+
+The root check is the live F-H5-1/F-H5-2 rule: the root must exist, be canonical and owned by `root` or the service
+user, and the service user needs `r-x` on it (and read on its `.git`); on failure `init` prints the exact
+`chown root:<group> <root> && chmod 0710 <root> && setfacl -m u:<service-user>:rwx <root>` fix and **never applies
+it** ([cmd/cirak/init.go:560-573](../cmd/cirak/init.go), ADR-027 §2 item 2).
+
+For a service user, run init as that user, or pass `--service-user <name>`: when the invoker differs from the service
+user, init stages the files in a private directory and prints the `install -d/-o/-g/-m` commands for root instead of
+writing files the service would refuse (ADR-027 §2 item 4). It never runs `chown`/`chmod`/`setfacl`.
+
+### 3.2 Non-interactive and remote mode
+
+`--yes` never prompts and requires the non-secret answers as flags; a token is generated only when `--token-file`
+names a new file ([cmd/cirak/init.go:263-292](../cmd/cirak/init.go)):
+
+```sh
+cirak init --yes \
+  --root /srv/demo --session ses_demo0001 \
+  --token-file /home/you/.config/cirak/token
+```
+
+Remote mode (needed for a claude.ai connector that reaches the service from Anthropic's network) requires TLS
+certificate and key, an HTTPS public origin and a named principal; there is no plaintext fallback (ADR-027 §4):
+
+```sh
+cirak init --remote \
+  --tls-cert /etc/cirak/tls/fullchain.pem \
+  --tls-key  /etc/cirak/tls/key.pem \
+  --public-origin https://cirak.example.com \
+  --principal operator \
+  --root /srv/demo --session ses_demo0001
+```
+
+It writes `server.tls.cert_file`/`server.tls.key_file`, `server.public_origin` and the principal beside the local
+settings, and the printed connector URL is `<public-origin>/mcp` ([cmd/cirak/init.go:396-462, 1062-1066](../cmd/cirak/init.go)).
+The backend stays loopback/private; an operator-owned HTTPS proxy may terminate the client TLS and must forward over
+verified TLS (H3 guide). A certificate alone never switches a local setup to remote.
+
+`--install-service` renders a systemd unit or launchd plist and prints the reload/start commands; it never runs
+`systemctl`, `launchctl` or `sudo`, and never starts the service (CONTRACTS, "Service install"; ADR-027 §2 item 5).
+Use `--no-service` to install none (the default), and `--force` to replace an existing config (a `0600` backup is
+made).
+
+## 4. Start Cirak and run `doctor`
+
+Foreground:
+
+```sh
+cirak --config /home/you/.config/cirak/config.json
+# or, equivalently:
+cirak serve --config /home/you/.config/cirak/config.json
+```
+
+The optional `serve` word and the four flags `--config`, `--listen`, `--read-only`, `--token-file` are documented in
+[`cmd/cirak/config.go:39-66`](../cmd/cirak/config.go); the default listener is `127.0.0.1:8080` and the MCP endpoint is
+`/mcp`. In local mode a non-loopback `--listen` is refused; remote mode is chosen by the public origin, principal or
+TLS settings, not by `--listen` (ADR-027 §1.2).
+
+As a packaged service (after v0.1.0):
+
+```sh
+# Edit /etc/cirak/cirak.env (and the token at /etc/cirak/token) first.
+sudo systemctl daemon-reload
+sudo systemctl enable --now cirak
+```
+
+The packaged unit is `Restart=no` for the ADR-010 reason above; do not add an automatic restart policy silently. The
+`init --install-service` path prints the exact `systemctl daemon-reload`/start commands rather than running them
+(CONTRACTS, "Service install"). On macOS, `init --install-service` writes the LaunchAgent/LaunchDaemon and prints the
+`launchctl` commands.
+
+**Diagnose before and after a restart:**
+
+```sh
+cirak config check --config /home/you/.config/cirak/config.json
+cirak doctor --config /home/you/.config/cirak/config.json
+cirak doctor --config /home/you/.config/cirak/config.json --smoke
+```
+
+`config check` is static (no network, no listener) and exits `0` clean, `1` warnings/unverified, `2` refused
+([`cmd/cirak/configcheck.go:32-39`](../cmd/cirak/configcheck.go)). `doctor` is read-only, prints the config path and
+sources, the OpenCode reads, sockets, lifecycle/ACL checks and environment names, with no secret values; `--smoke`
+performs one `initialize` + `tools/list` against the already-running service ([`cmd/cirak/doctor.go:29-36`](../cmd/cirak/doctor.go)).
+It exits `0`/`1`/`2` and never starts a listener or writes anything.
+
+## 5. Connect Claude
+
+Cirak's local MCP URL (`http://127.0.0.1:8080/mcp`) is for local MCP clients. **claude.ai connects from Anthropic's
+infrastructure, not from your browser**, so it needs the HTTPS remote-mode URL from §3.2; do not expose the plaintext
+listener or use a tunnel that skips the authenticated boundary (H3 guide; ADR-006).
+
+1. In claude.ai, open **Settings → Connectors → Add custom connector** (some accounts show **Customize → Connectors**).
+2. Name it (for example `Cirak`), set the URL to `https://cirak.example.com/mcp`, and keep **Streamable HTTP**; do not
+   add `/sse` or OAuth credentials.
+3. Choose **No sign-in** and a required request header **`Authorization`** with the value **`Bearer <token>`**. Request
+   headers are a limited-beta feature: if your account does not offer them, **stop** — this implementation has no OAuth
+   server and does not claim OAuth support (H3 guide, "Verified official requirements").
+4. Enable the connector in a chat via **+ → Connectors**. Restrict its tool permissions and keep **per-call approval**
+   on `send_prompt` and `interrupt_execution`; approve or reject OpenCode permission prompts in OpenCode itself. Cirak
+   never auto-approves them.
+
+A 401 means the Bearer prefix/token or its expiry/rotation is wrong; 403 means the exact Host, TLS-to-backend or Origin
+check failed; a TLS error means certificate chain/DNS — never disable verification. See the H3 guide for the exact
+failure map.
+
+## 6. The first conversation
+
+Ask Claude to work through the core tools explicitly. The base surface is eleven tools (the seven below plus
+repository/catalog discovery and harness-capability tools; `reply_permission` is added only when the reject-only
+relay is on) — see [`docs/CONTRACTS.md:74-87`](../docs/CONTRACTS.md) and `doctor --smoke`, which checks the surface the
+configuration asks for (`cmd/cirak/doctor.go:422-440`). A safe first run:
+
+1. **Discover:** “List the Cirak sessions and show me the session `opencode:ses_demo0001`.” Claude calls
+   `list_sessions` and `get_session`. Confirm the directory is the workspace you intended.
+2. **Read history:** “Read the last messages of that session.” Claude calls `read_session_history`; it returns native
+   messages, so the assistant/tool history is the native one, not a copy.
+3. **Send a prompt:** “Send this harmless prompt to that exact session, with a new idempotency key:
+   `Quickstart check: report your cwd and say OK.`” Claude calls `send_prompt` with the `opencode:` session ID and a
+   unique 8–128-byte key; it returns an execution ID. Keep that ID.
+4. **Poll:** “Poll that execution until it is terminal.” Claude calls `get_execution_status` with the execution ID.
+   Wait for `completed`/`failed`/`interrupted`; `running`, `waiting_for_permission` and `unknown` are not success.
+5. **Result:** “Read the result of that execution.” `get_execution_result` returns the execution and its own turn's
+   messages (and diff/evidence when the adapter supplies them).
+6. **Follow-up:** send a second prompt to the **same** session with a **new** idempotency key; ask the agent to recall
+   the first prompt's marker and report its cwd. That proves continuity without creating a session.
+
+If the outcome is unknown (a timeout, a restart, an ambiguous submission), **do not blindly resubmit**. Reconcile from
+the native history/terminal first; an unknown result must never be retried with the same or a new key blindly
+(ADR-005; CONTRACTS "Uncertainty"). A `waiting_for_permission` execution is waiting on the native permission workflow,
+not on Cirak.
+
+## 7. Dashboard (read-only)
+
+The dashboard is **off by default**. Enable the private unix socket (recommended):
+
+```text
+CIRAK_DASHBOARD_SOCKET=/run/cirak-dashboard/dash.sock
+```
+
+The unit must create `/run/cirak-dashboard` as a `0700` directory owned by the service user (`RuntimeDirectory=` in the
+packaged unit does this); a hand-made directory with any other mode stops the start ([docs/deploy/DASHBOARD.md:20-40](../docs/deploy/DASHBOARD.md)).
+Restart Cirak. On a workstation, forward the socket over SSH and open `http://127.0.0.1:8765/`:
+
+```sh
+ssh -N -L 127.0.0.1:8765:/run/cirak-dashboard/dash.sock <operator>@<cirak-host>
+```
+
+The forward stays on your loopback; never bind it to `0.0.0.0` and never expose the dashboard through a public port.
+The dashboard has no token because the `0700` socket directory is the fence; it has no write route and cannot send a
+prompt, interrupt, or release anything. It serves the session list/detail, native diffs, and the last 1000 audit
+entries, with the dark/light theme toggle ([docs/deploy/DASHBOARD.md:1-35, 55-75](../docs/deploy/DASHBOARD.md),
+ADR-023). For the TCP form, `CIRAK_DASHBOARD_ADDR=127.0.0.1:8765` is loopback-only and requires a localhost Host.
+
+## 8. Upgrading and token rotation
+
+**Upgrade.** Re-run `install.sh` (the same version is a no-op; another version replaces the binary through a temp file
+and an atomic move), or install the new package, then restart the service. `cirak version` is the version source
+([install.sh:236-260](../install.sh)). A restart loses in-memory executions, idempotency and parent-ID records, so
+reconcile any open execution first and never reuse an idempotency key from before the restart (ADR-010/ADR-019).
+
+**Token rotation.** The token is a rotation deadline in local mode; remote mode also enforces expiry at every request.
+Generate a fresh token with a **new** `--token-file` path (an existing file is referenced, not regenerated), for
+example `cirak init --force --token-file /home/you/.config/cirak/token-2026-12`, or write a new `0600` token file and
+point `token.file` at it. Update `token.expires`/`CIRAK_TOKEN_EXPIRES` within `CIRAK_TOKEN_MAX_LIFETIME` (default 24h,
+ceiling 720h; a token above 24h must be at least 43 characters), restart Cirak, then **remove and re-add the Claude
+connector** — its request headers cannot be edited in place (H3 guide, "Token lifetime and revocation"; CONTRACTS
+"Token lifetime"). Stopping the service revokes the old token at once. Prefer a short lifetime and rotate before an
+execution may need monitoring; there is no per-token denylist.
+
+## 9. Troubleshooting: the live findings
+
+| Symptom / finding | Cause | Fix |
+|---|---|---|
+| **F-H5-1** `create`/lifecycle refused, root not usable | A lifecycle root was not owned by `root` or the service user | `chown root:<group> <root>` and keep the root canonical; `cirak init`/`doctor` check it ([H5 evidence:56](../docs/evidence/H5_EVIDENCE_2026-11-21.md)) |
+| **F-H5-2** `FORBIDDEN` with no reason on create | The service user lacks `r-x` on the root/created directory, or read on `.git` | Apply the `chmod 0710` + `setfacl -m u:<service-user>:rwx` fix that `init` prints; restart and re-check `doctor` ([H5 evidence:57](../docs/evidence/H5_EVIDENCE_2026-11-21.md)) |
+| **F-H5-3** `openat overlay.lock: read-only file system` under `ProtectSystem` | The overlay directory was made by hand, not a `StateDirectory=` | Use the packaged unit's `StateDirectory=cirak/overlay` (or add it to the unit); do not point the overlay into `/run` ([H5 evidence:58](../docs/evidence/H5_EVIDENCE_2026-11-21.md)) |
+| **F-H5-4** token rotation by hand | Replacing the token file and restarting is the supported path; a restart loses in-memory state | Rotate in place, restart, re-add the connector; reconcile active executions first ([H5 evidence:59](../docs/evidence/H5_EVIDENCE_2026-11-21.md)) |
+| **F-H5-5** `vcs.modified=true` in a build | `out/` or `GOCACHE` inside the clone | Build with the output and `GOCACHE` outside the tree; use the exact `go build` from §1.5 ([H5 evidence:60](../docs/evidence/H5_EVIDENCE_2026-11-21.md)) |
+| **H6-FIX-1** start refused under `ProtectHome`: `config file /home/<user>/.config/cirak/config.json: permission denied` | The per-user config candidate was unreachable, so discovery refused the start | Use a build with **H6-FIX-1** (merged in this tree): the inaccessible per-user candidate is skipped with one log line. Remove any `Environment=XDG_CONFIG_HOME=/nonexistent` workaround ([ADR-027 §1.2 "As built"](../docs/adr/ADR-027-config-file-and-init.md), [CONFIG_MIGRATION](../docs/deploy/CONFIG_MIGRATION.md)) |
+| **H6-FIX-2** `doctor --from-unit` reports false `REFUSED`/`not running` on a healthy unit | Older builds compared the unit's files and credentials with the doctor process uid, did not resolve `LoadCredential`, and did not probe the active unit | **Not merged at this tree's base `dd63138`**: fixed by PR #601 (`fix(doctor): --from-unit evaluates as the unit user and resolves LoadCredential`, H6-FIX-2). Until your build includes it, treat those specific lines as `UNVERIFIED` and check the journal/native service; after it, re-run `doctor --from-unit <unit>` |
+
+Other common failures: `401` — wrong Bearer prefix, token, expiry or rotation; `403` — exact Host, TLS-to-backend or
+Origin; `SESSION_BUSY` — another prompt is active in that native session, wait/poll; `waiting_for_permission` — approve
+in OpenCode/Claude Code, not in Cirak; `config check` exit 2 — read the exact refusal (mode/owner/root/ACL) and run the
+printed fix; dashboard `503` — the data source failed, retry, and check `doctor`.
+
+## Sources
+
+Every command/flag above is from the cited code: `install.sh`; `cmd/cirak/init.go` (flags 36-48, remote 396-462,
+root checks 560-573, connector 1062-1076); `cmd/cirak/config.go` (serve flags 39-66); `cmd/cirak/configcheck.go`
+(32-39); `cmd/cirak/doctor.go` (29-36); `packaging/cirak.service`; `.goreleaser.yaml`; `docs/CONTRACTS.md`;
+`docs/adr/ADR-026`, `ADR-027`; `docs/deploy/CONFIG_MIGRATION.md`, `docs/deploy/DASHBOARD.md`; `docs/H1_EVIDENCE.md`;
+`docs/H3_CONNECTOR_GUIDE.md`; `docs/evidence/H5_EVIDENCE_2026-11-21.md`. The H6-FIX-2 row cites open PR #601; it is
+not part of this tree at the time of writing.
