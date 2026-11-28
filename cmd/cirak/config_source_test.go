@@ -80,7 +80,7 @@ func TestSourceFlagsAreExclusiveWithAValidUnitAndAValidFile(t *testing.T) {
 			return c, ef, run
 		}
 		t.Run(cmd, func(t *testing.T) {
-			c, ef, run := newCase(t)
+			c, _, run := newCase(t)
 			if code := run("--from-unit", "cirak"); code == 2 {
 				t.Fatalf("the unit is not valid on its own:\n%s", c.all())
 			}
@@ -96,7 +96,6 @@ func TestSourceFlagsAreExclusiveWithAValidUnitAndAValidFile(t *testing.T) {
 			if strings.Contains(c3.all(), "environment source") || strings.Contains(c3.all(), "effective settings") {
 				t.Error("a source was read before the exclusivity was checked")
 			}
-			_ = ef
 		})
 	}
 }

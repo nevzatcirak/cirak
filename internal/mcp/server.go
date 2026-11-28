@@ -79,7 +79,7 @@ type args struct {
 
 // PermissionRelayConfig is the operator mode of ADR-024 section 5. Only reject_only exists in
 // S3: policy mode (S2/S4) is not started (D15 Q1). Registration of the tool in the production
-// server lands with S5, when its audit lines exist (D15 Q3); cmd/bridge never sets this field.
+// server lands with S5, when its audit lines exist (D15 Q3); cmd/cirak never sets this field.
 type PermissionRelayConfig struct {
 	Mode string
 }

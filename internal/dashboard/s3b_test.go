@@ -89,6 +89,9 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 
 // localStorageUse returns what is wrong with the use of localStorage in one script: it is forbidden everywhere except
 // in theme.js, where it may only get, set and remove the theme key (A1.6: "localStorage for anything but the theme key").
+// This static check proves only that every use is the first K assignment or a get/set/remove call whose first argument
+// is K, and that K is 'cirak-theme'; that the value read or written is only "dark" or "light" is pinned by the node
+// tests of theme.js, not here (#591 P3-3).
 func localStorageUse(name, code string) []string {
 	n := strings.Count(code, "localStorage")
 	if name != scriptTheme {
@@ -412,10 +415,10 @@ func TestS3bUnavailablePagesKeepTheTopBar(t *testing.T) {
 		set    func(*s3Src)
 		badge  bool
 	}{
-		{"/", func(s *s3Src) { s.rowsErr = errors.New("down") }, true},
-		{"/catalog", func(s *s3Src) { s.rowsErr = errors.New("down") }, true},
-		{"/executions", func(s *s3Src) { s.execsErr = errors.New("down") }, true},
-		{"/health", func(s *s3Src) { s.healthErr = errors.New("down") }, false},
+		{"/", func(s *s3Src) { s.rowsErr = errors.New("SECRET-BACKEND-DOWN-7f3a") }, true},
+		{"/catalog", func(s *s3Src) { s.rowsErr = errors.New("SECRET-BACKEND-DOWN-7f3a") }, true},
+		{"/executions", func(s *s3Src) { s.execsErr = errors.New("SECRET-BACKEND-DOWN-7f3a") }, true},
+		{"/health", func(s *s3Src) { s.healthErr = errors.New("SECRET-BACKEND-DOWN-7f3a") }, false},
 	} {
 		src := newS3Src()
 		c.set(src)
@@ -432,6 +435,9 @@ func TestS3bUnavailablePagesKeepTheTopBar(t *testing.T) {
 		}
 		if !strings.Contains(bar, `id="theme"`) {
 			t.Errorf("%s: the 503 page lost the theme toggle", c.target)
+		}
+		if strings.Contains(body, "SECRET-BACKEND-DOWN-7f3a") {
+			t.Errorf("%s: the 503 page carries the Source's error text (#591 P3-4)", c.target)
 		}
 	}
 }

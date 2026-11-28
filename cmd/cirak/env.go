@@ -85,6 +85,7 @@ func cirakEnv(getenv func(string) string, phase legacyPhase) (func(string) strin
 		switch {
 		case phase == phaseIgnore:
 			resolved[n] = nv
+			resolved[l] = "" // a known legacy name is not readable through the view either (#509 P3-1)
 		case phase == phaseRefuse:
 			resolved[n] = nv
 			if lv != "" {

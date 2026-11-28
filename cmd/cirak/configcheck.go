@@ -424,6 +424,16 @@ func checkUnknownNames(rep *report, environ []string) {
 	}
 }
 
+// hasLegacyTwin reports whether a CIRAK_ name has a legacy twin (the old prefix): only the names of ADR-026 section 2.2 do.
+func hasLegacyTwin(suffix string) bool {
+	for _, s := range envSuffixes {
+		if s == suffix {
+			return true
+		}
+	}
+	return false
+}
+
 // unknownEnvNames lists, sorted, the variables of either prefix that the daemon does not know. Names only.
 func unknownEnvNames(environ []string) []string {
 	known := config.KnownEnvNames()
@@ -436,7 +446,7 @@ func unknownEnvNames(environ []string) []string {
 			canonical = name
 		case strings.HasPrefix(name, legacyPrefix):
 			canonical = envPrefix + strings.TrimPrefix(name, legacyPrefix)
-			if canonical == config.EnvDashboardLabel { // new under ADR-026's prefix: it never had a legacy twin, so the daemon ignores it
+			if !hasLegacyTwin(strings.TrimPrefix(name, legacyPrefix)) { // new under ADR-026's prefix (the dashboard label, the liveness thresholds): no legacy twin, so the daemon ignores it (#550 P3-2)
 				unknown = append(unknown, name)
 				continue
 			}

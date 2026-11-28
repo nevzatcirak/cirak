@@ -1,6 +1,6 @@
 # Claude Code adapter: deployment runbook (ADR-021)
 
-> **Names (Cirak, ADR-026 S1).** The product is now called Cirak: the daemon is `cmd/cirak`, the binary `cirak`, and every environment variable is `CIRAK_*` (this text uses the new names). The legacy `BRIDGE_*` names are still read until v0.2.0, with one warning per variable that never prints a value; a `CIRAK_X` and a `BRIDGE_X` set to different values refuse to start, naming both variables; an empty value counts as unset on both sides. See `docs/adr/ADR-026-cirak-name-and-distribution.md` section 2.3. Host names, paths and unit names (`harness-bridge-*`, `/etc/harness-bridge`, `/opt/harness-bridge-test`) are unchanged.
+> **Names (Cirak, ADR-026 S1).** The product is now called Cirak: the daemon is `cmd/cirak`, the binary `cirak`, and every Cirak environment variable is `CIRAK_*` (except `OPENCODE_*` and `CREDENTIALS_DIRECTORY`, which keep their names: ADR-026 section 2.1) (this text uses the new names). The legacy `BRIDGE_*` names are still read until v0.2.0, with one warning per variable that never prints a value; a `CIRAK_X` and a `BRIDGE_X` set to different values refuse to start, naming both variables; an empty value counts as unset on both sides. See `docs/adr/ADR-026-cirak-name-and-distribution.md` section 2.3. Host names, paths and unit names (`harness-bridge-*`, `/etc/harness-bridge`, `/opt/harness-bridge-test`) are unchanged.
 
 **Status: reference only. The operator-run R6 live acceptance of ADR-021 slices 3 and 5 is
 complete (2026-11-21; §7a and `docs/evidence/R6_EVIDENCE_2026-11-21.md`): the hostile-root
@@ -79,7 +79,7 @@ against a real login until the maintainer has provisioned an authenticated run (
   (`child_unconfirmed`) and **never** sends SIGKILL. A child that ignores both must be removed by
   the operator (for example by killing its process group as `hbclaude`).
 - Guard release of an `unknown` Claude execution, operator only, as the Bridge service user:
-  `bridge admin release-guard --session claudecode:<uuid> --execution <execution_id> --ticket <ticket>`.
+  `cirak admin release-guard --session claudecode:<uuid> --execution <execution_id> --ticket <ticket>`.
   The Bridge checks that the guard is held by exactly that execution, that it is `unknown`, that
   its child was reaped with a known status and its process group is empty, and again after 5 s. If
   the child is still alive, remove it first, then retry. A refused release changes nothing. A `failed`

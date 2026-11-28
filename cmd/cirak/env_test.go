@@ -172,6 +172,10 @@ func TestCirakEnvAfterTheWindow(t *testing.T) {
 	if err != nil || len(warnings) != 0 || env("CIRAK_READ_ONLY") != "" || env("CIRAK_ALLOWED_ROOTS") != "" || env("CIRAK_TOKEN") != secretNew {
 		t.Fatalf("v0.3.0: %q %q %v %v", env("CIRAK_READ_ONLY"), env("CIRAK_ALLOWED_ROOTS"), warnings, err)
 	}
+	// nor does the view hand a legacy name back (#509 P3-1): a later caller cannot read a dropped setting by accident
+	if env("BRIDGE_READ_ONLY") != "" || env("BRIDGE_ALLOWED_ROOTS") != "" {
+		t.Fatalf("v0.3.0: a legacy name is readable through the view: %q %q", env("BRIDGE_READ_ONLY"), env("BRIDGE_ALLOWED_ROOTS"))
+	}
 }
 
 // The merged view feeds the existing rules: TOKEN_FILE with a legacy BRIDGE_TOKEN is still the

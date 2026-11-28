@@ -322,9 +322,6 @@ func TestServiceCodeNeverRunsAServiceManager(t *testing.T) {
 		ast.Inspect(f, func(n ast.Node) bool {
 			if c, ok := n.(*ast.CallExpr); ok {
 				if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
-					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "w" && sel.Sel.Name == "d" {
-						return true
-					}
 					if sel.Sel.Name == "run" || sel.Sel.Name == "Command" {
 						t.Errorf("%s calls %s", file, sel.Sel.Name)
 					}

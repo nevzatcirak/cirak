@@ -10,6 +10,9 @@ on:
   push:
     branches: [main]
 
+# The container is started --privileged with --cgroupns=host and a read-write /sys/fs/cgroup so that systemd can be
+# PID 1. That is acceptable only because the job runs on an ephemeral GitHub-hosted runner with contents: read and no
+# secret; do not move it to a self-hosted or long-lived runner (#577 P3-5, #578 P3-4).
 permissions:
   contents: read
 

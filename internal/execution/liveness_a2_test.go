@@ -166,6 +166,27 @@ func TestA2RetryOverdueGraceWindow(t *testing.T) {
 	}
 }
 
+// The grace is max(30 s, no_progress_s), not a fixed 30 s: with a 60 s threshold a next past by 45 s (more than 30 s,
+// less than the threshold) is still not overdue, even with an old attempt (#522 P3-N1, mutant M5a).
+func TestA2RetryOverdueGraceIsTheLargerOfThirtySecondsAndTheThreshold(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000).UTC()
+	st := a2RetryStatus(2, now.Add(-45*time.Second), "", "")
+	e := a2Evidence(now, st, true)
+	e.started = now.Add(-5 * time.Minute)
+	e.retrySince = now.Add(-5 * time.Minute)
+	if l := assessLiveness(now, time.Minute, e); l.RetryOverdue {
+		t.Fatalf("next past by 45 s with a 60 s threshold became overdue: %+v", l)
+	}
+	// past the threshold as well, it is overdue
+	st = a2RetryStatus(2, now.Add(-90*time.Second), "", "")
+	e = a2Evidence(now, st, true)
+	e.started = now.Add(-5 * time.Minute)
+	e.retrySince = now.Add(-5 * time.Minute)
+	if l := assessLiveness(now, time.Minute, e); !l.RetryOverdue {
+		t.Fatalf("next past by 90 s with a 60 s threshold is not overdue: %+v", l)
+	}
+}
+
 // A running part never suppresses the wedged-retry NO_PROGRESS once its start
 // is older than the threshold (A1 rule kept).
 func TestA2RetryWedgedWithRunningToolKeepsNoProgress(t *testing.T) {
@@ -213,6 +234,11 @@ func TestA2BoundedTextFallback(t *testing.T) {
 		{"internal server error", "unknown", "none"},
 		{"bad gateway", "unknown", "none"},
 		{"service unavailable", "unknown", "none"},
+		// Precedence when a text matches two groups: rate_limit > auth > server > network, first group wins
+		// (CONTRACTS; #522 P3-N2).
+		{"401 then 429", "rate_limit", "bounded_text"},
+		{"403 502", "auth", "bounded_text"},
+		{"503 connection reset", "server", "bounded_text"},
 		// "gateway timeout" contains the kept term "timeout"; the 5xx reason
 		// phrase itself is not a pattern, but the kept term still maps it.
 		{"gateway timeout", "network", "bounded_text"},

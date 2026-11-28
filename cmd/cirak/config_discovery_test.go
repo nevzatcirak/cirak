@@ -242,7 +242,7 @@ func TestMainLogsTheSkippedCandidates(t *testing.T) {
 	}
 	s := string(src)
 	i, j := strings.Index(s, "log.Print(cfgLoaded.describePath())"), strings.Index(s, "cfgLoaded.skipLines()")
-	if i < 0 || j < i || j-i > 120 {
+	if strings.Count(s, "skipLines()") != 1 || i < 0 || j < i || j-i > 120 {
 		t.Fatal("main does not log the skipped candidates right after the config path in use")
 	}
 }

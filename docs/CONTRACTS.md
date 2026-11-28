@@ -1,6 +1,6 @@
 # MCP contracts: proposed v0.1 and implemented H2 subset
 
-> **Names (Cirak, ADR-026 S1).** The product is now called Cirak: the daemon is `cmd/cirak`, the binary `cirak`, and every environment variable is `CIRAK_*` (this text uses the new names). The legacy `BRIDGE_*` names are still read until v0.2.0, with one warning per variable that never prints a value; a `CIRAK_X` and a `BRIDGE_X` set to different values refuse to start, naming both variables; an empty value counts as unset on both sides. See `docs/adr/ADR-026-cirak-name-and-distribution.md` section 2.3. Host names, paths and unit names (`harness-bridge-*`, `/etc/harness-bridge`, `/opt/harness-bridge-test`) are unchanged.
+> **Names (Cirak, ADR-026 S1).** The product is now called Cirak: the daemon is `cmd/cirak`, the binary `cirak`, and every Cirak environment variable is `CIRAK_*` (except `OPENCODE_*` and `CREDENTIALS_DIRECTORY`, which keep their names: ADR-026 section 2.1) (this text uses the new names). The legacy `BRIDGE_*` names are still read until v0.2.0, with one warning per variable that never prints a value; a `CIRAK_X` and a `BRIDGE_X` set to different values refuse to start, naming both variables; an empty value counts as unset on both sides. See `docs/adr/ADR-026-cirak-name-and-distribution.md` section 2.3. Host names, paths and unit names (`harness-bridge-*`, `/etc/harness-bridge`, `/opt/harness-bridge-test`) are unchanged.
 
 Common rules: tool input objects have `additionalProperties:false`; all IDs are strings; session_id must use `opencode:<native-id>` in final production interface; maximum prompt length 32 KiB; page size max 100; structured tool errors must contain `{code,message,retryable,execution_id?}`; authenticated principal is taken from validated transport identity, never tool arguments.
 
@@ -214,7 +214,7 @@ daemon reads the environment exactly as before; every start logs `config: using 
   nothing written; it runs the daemon's own validators on the effective configuration. Exit `0` clean,
   `1` warnings or unverified items (for example a token that exists only in a unit's `EnvironmentFile=`
   or as a systemd credential, which a check outside the unit cannot see), `2` refused. Output names keys
-  and files, never a value; a secret is `set` or `unset`. In `--print-effective` a URL-valued key
+  and files, never a secret value; a secret is `set` or `unset`. In `--print-effective` a URL-valued key
   (`harness.opencode.url`, `server.public_origin`) is shown as scheme and host only, userinfo as `***@`, a path,
   query or fragment not shown, and a value that is not a plain URL not echoed; any value with a control or
   unprintable character is shown quoted, so it cannot forge a line.
@@ -226,7 +226,10 @@ daemon reads the environment exactly as before; every start logs `config: using 
   source mode the per-user config discovery uses the **source's own `HOME`** (a relative or absent one means no
   per-user file), never the invoking user's, so a service is not diagnosed against the operator's file. A token that
   the unit delivers with `LoadCredential=` cannot be resolved (`systemctl show` does not expose
-  `$CREDENTIALS_DIRECTORY`): the line is `UNVERIFIED` and says so, and the credential is never read.
+  `$CREDENTIALS_DIRECTORY`): the line is `UNVERIFIED` and says so, and the credential is never read. The
+  `EnvironmentFile=` parser is deliberately simple: `NAME=VALUE`, `#`/`;` comments, one optional pair of single or
+  double quotes per value; it does **not** interpret systemd escapes (a backslash is kept as written) and does not
+  join a quoted value across lines, so a file that relies on either is read differently from systemd (check it by hand).
 - **`cirak config import (--from-unit name | --env-file path) --out path [--reject-unknown] [--force]` (ADR-027 S4):**
   writes the non-secret settings of that source as a config file, mode `0600`, through an `O_EXCL` file; an existing
   `--out` needs `--force` and gets a `.bak-<UTC stamp>` copy (`0600`, the rollback of section 5 step 5). The output is
@@ -309,7 +312,9 @@ all four are required; on a terminal init asks). It writes `server.public_origin
 - init never opens a firewall or edits a reverse proxy; it points at `docs/deploy/Caddyfile.example` and
   `docs/deploy/PRIVATE_HTTPS_PREPARATION.md` (a proxy may terminate the client TLS and must forward over verified TLS
   to this backend). The listener and the live TLS handshake are not exercised by init (UNVERIFIED): the written config
-  is checked with `config check`, and `doctor` reports the certificate's expiry.
+  is checked with `config check`, and `doctor` reports the certificate's expiry. For `--tls-cert`/`--tls-key` init checks
+  the key file only for existence and mode and takes the first PEM block of the certificate file as the leaf, so a
+  mismatched certificate and key pair shows only when the daemon starts.
 
 ### Service install (ADR-027 S3)
 
@@ -347,7 +352,7 @@ code has no exec call): the reload and start commands are printed, quoted, for t
   `RunAtLoad`, `CIRAK_CONFIG` in the environment; there is no credential equivalent, so the config keeps `token.file`
   (a `0600` file of the run user).
 - A path or user that a service file cannot hold without quoting (a space, a quote, a backslash, `%`, `$`, `;`) is
-  refused up front. An existing service file needs `--force` and gets a `0600` backup, in every flow.
+  refused up front. An existing service file needs `--force`; where `init` writes it itself it gets a `0600` backup, but in the staged flow the printed `install` overwrites the file with no backup, so copy it first.
 - The generated config is checked with the service's view of the token: a private copy in a temporary
   credentials directory (the full unit) or `CIRAK_TOKEN_FILE` (the packaged unit), removed afterwards, so the check
   can come out clean instead of `UNVERIFIED`.
@@ -707,7 +712,7 @@ fifth is refused at once, without reading from it, with the retryable
 attempted). Unknown JSON fields are refused, so no free-text reason can be sent.
 Unset variable: no socket, no release path.
 
-**Trust boundary.** The client (`bridge admin release-guard`) does not check who
+**Trust boundary.** The client (`cirak admin release-guard`) does not check who
 owns the server end of the socket; it relies on the `0700` directory. A
 same-UID attacker (another process running as the service user) is out of scope:
 it can already read the service's secrets and drive the Bridge directly. Two
@@ -724,7 +729,7 @@ server is full; either way nothing is read from it and no release is attempted.
 
 ```
 sudo -u <service user> env CIRAK_ADMIN_SOCKET=<path> \
-  bridge admin release-guard --session opencode:ses_<id>|claudecode:<uuid> --execution <execution_id> --ticket <ticket> [--allow-missing-user-message]
+  cirak admin release-guard --session opencode:ses_<id>|claudecode:<uuid> --execution <execution_id> --ticket <ticket> [--allow-missing-user-message]
 ```
 
 `--socket <path>` overrides `CIRAK_ADMIN_SOCKET`. `--ticket` is required and
@@ -845,7 +850,7 @@ Accepted ADR-021 (D12/D14), wired by the wiring slice **behind one explicit oper
 configuration**. With no `CIRAK_CLAUDE_COMMAND` (the default) nothing here is served: a
 `claudecode:` session ID is refused `INVALID_INPUT` "not enabled" for every tool, the 11-tool set,
 every OpenCode response and every OpenCode audit line are byte-identical to a build without the
-adapter, and `bridge admin release-guard` refuses `claudecode:` IDs. With it, the Bridge builds the
+adapter, and `cirak admin release-guard` refuses `claudecode:` IDs. With it, the Bridge builds the
 adapter at startup or refuses to start (no partial enablement; see "Enabling" below). A read-only
 ingress never enables it. Tool names, input fields and output fields of the eleven base tools (twelve with `reply_permission` under the
 default `reject_only` relay) do not change.
@@ -1444,7 +1449,7 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   never shows a stale tool as running. The detail report adds the reason fields, `cause_hint`/`cause_source`, the
   retry/tool fields, `progress_source`, `unavailable_since` and `observed_at`. The `/api/state` and
   `/api/state/session/*` models gain the same optional `liveness` object (closed words, bounded values, absolute
-  timestamps only; `badges` carries the HTML labels); the live polls update the list rows and the detail cell in
+  timestamps only; `badges` carries the HTML labels); the `/api/state/executions` rows carry the same optional `liveness` object (in S3a it was a string); the live polls update the list rows and the detail cell in
   place where the page already polls. No new route, token, write or free text.
 - **Session detail (ADR-023 A1, slice S2).** The header card (copyable ID: the button is hidden until the script runs
   and the clipboard can be written, the ID is selectable text), the **execution timeline** (state chip, execution,

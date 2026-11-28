@@ -499,7 +499,7 @@ When it is enabled in a later sitting, the task's intended values are: wrapper
 prerequisites (two non-root users, the wrapper and sudoers entry, the managed settings file with
 `allowManagedHooksOnly`/`allowManagedMcpServersOnly`/`allowManagedPermissionRulesOnly` and the
 Read/Glob/Grep deny rules, the Claude user's `cleanupPeriodDays`) are operator work from the runbook.
-`BRIDGE_CLAUDE_HISTORY_MAX_AGE` retention is not wired (#266 P3-4, BACKLOG).
+`CIRAK_CLAUDE_HISTORY_MAX_AGE` (formerly `BRIDGE_CLAUDE_HISTORY_MAX_AGE`) retention is not wired (#266 P3-4, BACKLOG).
 
 Pass criterion when it is later enabled: only after the R6 live acceptance, with a `claudecode:`
 session in the allowlist and ACL, send_prompt, continuity, replay, busy/interrupt, and a release of

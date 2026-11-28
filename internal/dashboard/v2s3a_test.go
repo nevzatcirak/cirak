@@ -113,6 +113,18 @@ func TestV3InstanceLabelIsValidatedAndAlwaysEscaped(t *testing.T) {
 			t.Errorf("%q: error %v must name the variable and never echo the value", bad, err)
 		}
 	}
+	// every single character of the allowed set is accepted and each markup/quote/separator character is refused on its
+	// own, so a label of one character cannot slip through a range (#576 P3-2)
+	for _, one := range []string{"a", "Z", "0", "-", ".", "_", " "} {
+		if !ValidLabel(one) {
+			t.Errorf("the single character %q was refused", one)
+		}
+	}
+	for _, one := range []string{"<", ">", "&", "'", `"`, "`", "=", ":", ";", "\\", "/", "(", ")", "\t", "\n", "\x00", "\x7f", "é"} {
+		if ValidLabel(one) {
+			t.Errorf("the single character %q was accepted", one)
+		}
+	}
 	// defence in depth: a label that bypassed the check is still only escaped text
 	s := newS3Src()
 	_, body, _ := getBody(t, s3Handler(s, `<script>alert(1)</script>`), "/health")

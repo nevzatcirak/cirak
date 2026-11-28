@@ -490,6 +490,24 @@ func TestInstallCosignRequireMakesAMissingCosignAnError(t *testing.T) {
 	}
 }
 
+// Without cosign and without CIRAK_VERIFY=require the install goes on on the sha256 check, and says so on stderr
+// (#549 P3-2, #554 P3-2); with cosign on the PATH it stays silent about it.
+func TestInstallWithoutCosignSaysItVerifiedBySha256Only(t *testing.T) {
+	e := newInstallEnv(t)
+	e.release("v0.1.0", "linux", "amd64", true)
+	out, code := e.run("--from-dir", e.fixture)
+	if code != 0 {
+		t.Fatalf("without cosign the sha256 check alone must be enough (exit %d):\n%s", code, out)
+	}
+	mustContain(t, out, "cosign is not on the PATH; verified by sha256 only")
+	e2 := newInstallEnv(t)
+	e2.release("v0.1.0", "linux", "amd64", true)
+	e2.fake("cosign", `exit 0`)
+	if out, code := e2.run("--from-dir", e2.fixture); code != 0 || strings.Contains(out, "verified by sha256 only") {
+		t.Errorf("with cosign the note must not appear (exit %d):\n%s", code, out)
+	}
+}
+
 func TestInstallRefusesAnArchiveWithoutTheBinary(t *testing.T) {
 	e := newInstallEnv(t)
 	var buf bytes.Buffer

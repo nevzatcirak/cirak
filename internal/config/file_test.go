@@ -194,7 +194,19 @@ func TestReadCheckedComparesTheOpenedFileWithTheInspectedOne(t *testing.T) {
 			}
 			hasSame := false
 			ast.Inspect(ifs.Cond, func(m ast.Node) bool {
-				if sel, ok := m.(*ast.SelectorExpr); ok && sel.Sel.Name == "SameFile" {
+				// os.SameFile(a, b) with two DIFFERENT identifiers: a call comparing a file with itself would pass
+				// the pin while refusing nothing (#533 P3-N2)
+				call, ok := m.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "SameFile" || len(call.Args) != 2 {
+					return true
+				}
+				a, aok := call.Args[0].(*ast.Ident)
+				b, bok := call.Args[1].(*ast.Ident)
+				if aok && bok && a.Name != b.Name {
 					hasSame = true
 				}
 				return true
@@ -240,14 +252,14 @@ func TestDiscover(t *testing.T) {
 	// ENOTDIR: absent with a skip, denied or not
 	for _, denied := range []bool{true, false} {
 		ok, sk, err := Discover(filepath.Join(p, "below"), denied, os.Lstat)
-		if ok || err != nil || sk == nil || sk.Path != filepath.Join(p, "below") || sk.Reason == "" {
+		if ok || err != nil || sk == nil || sk.Path != filepath.Join(p, "below") || sk.Reason != "a path component is not a directory" {
 			t.Fatalf("denied=%v: %v %+v %v", denied, ok, sk, err)
 		}
 	}
 	// EACCES and EPERM: skipped for a candidate that may be denied, fatal for one that may not
 	for _, e := range []error{syscall.EACCES, syscall.EPERM} {
 		ok, sk, err := Discover("/x/y", true, deny(e))
-		if ok || err != nil || sk == nil || !strings.Contains(sk.Reason, "permission denied") {
+		if ok || err != nil || sk == nil || sk.Reason != "permission denied on a directory of the path (for example a unit's ProtectHome)" {
 			t.Fatalf("%v: %v %+v %v", e, ok, sk, err)
 		}
 		if ok, sk, err := Discover("/x/y", false, deny(e)); ok || sk != nil || err == nil || !strings.Contains(err.Error(), "/x/y") {

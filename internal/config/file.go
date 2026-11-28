@@ -120,7 +120,9 @@ type Skip struct {
 }
 
 // Exists reports whether a path is present (a dangling or any other symlink counts, so the file rules
-// refuse it instead of the discovery skipping it). An error other than "does not exist" is returned.
+// refuse it instead of the discovery skipping it). An error other than "does not exist" is returned. It is the
+// strict form (the wrapper of ExistsWith over os.Lstat), kept as API and as the reference of the tests; the
+// start probes with ExistsWith (an explicit file) and Discover (a discovered one).
 func Exists(path string) (bool, error) { return ExistsWith(path, os.Lstat) }
 
 // Discover probes a DISCOVERED candidate (never an explicit --config or CIRAK_CONFIG, which use Exists and stay
@@ -143,7 +145,7 @@ func Discover(path string, denied bool, lstat Lstater) (present bool, skip *Skip
 	case errors.Is(err, os.ErrNotExist):
 		return false, nil, nil
 	case errors.Is(err, syscall.ENOTDIR):
-		return false, &Skip{Path: path, Reason: "a directory on the path is not a directory"}, nil
+		return false, &Skip{Path: path, Reason: "a path component is not a directory"}, nil
 	case denied && (errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)):
 		return false, &Skip{Path: path, Reason: "permission denied on a directory of the path (for example a unit's ProtectHome)"}, nil
 	}

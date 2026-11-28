@@ -1,7 +1,7 @@
 # Cirak
 
 > **Harness Bridge is now Cirak** (ADR-026, decisions D26 and D29). The binary is `cirak`, the Go module path
-> `github.com/nevzatcirak/cirak`, the MCP server name `cirak`, and every environment variable `CIRAK_*`. The old
+> `github.com/nevzatcirak/cirak`, the MCP server name `cirak`, and every Cirak environment variable `CIRAK_*` (`OPENCODE_*` and `CREDENTIALS_DIRECTORY` keep their names, ADR-026 section 2.1). The old
 > `BRIDGE_*` names are still read until v0.2.0: each one prints one warning at startup (never a value); if a
 > `CIRAK_X` and its `BRIDGE_X` twin are both set to different values the daemon refuses to start and names both
 > variables; an empty value counts as unset on both sides. The tool contract, the audit field names, the

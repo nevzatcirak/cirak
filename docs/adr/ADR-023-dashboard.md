@@ -844,9 +844,10 @@ non-colour cue. The raw closed word stays in the `title` attribute and in the JS
 | `running` | Running | info | | `interrupted` | Interrupted | warn |
 | `waiting_for_permission` | Waiting for permission | secondary | | `unknown` | Unknown | warn |
 | `idle` | Idle | neutral | | `archived` | Archived | neutral outline |
+| `submitting` | Submitting | info | | | | |
 | any unknown value | the escaped word, as received | neutral | | | | |
 
-`idle` is **not** success (ADR-023 §5.1, ADR-011); it stays neutral. Liveness: native status `busy` info,
+`submitting` (ADR-010 admission: shown for a session that has just been given a prompt; `internal/dashboard/display.go`) is a recorded row, added so the map is total over the known execution states without showing a raw snake-case word (cleanup sweep 2, #511 P3-4 and #512 P3-1). `idle` is **not** success (ADR-023 §5.1, ADR-011); it stays neutral. Liveness: native status `busy` info,
 `retry` warn, `absent` neutral, `unavailable` warn; `stall_reason` chips are warn with a sentence-case label
 from a closed map (`COMPLETED_WITHOUT_TERMINAL_EVIDENCE` "Completed without terminal evidence",
 `NO_CORRELATED_ASSISTANT` "No correlated assistant", `NO_PROGRESS` "No progress"; an unknown value renders

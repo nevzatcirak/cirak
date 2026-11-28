@@ -578,3 +578,43 @@ func TestImportKeepsAPlainURL(t *testing.T) {
 		}
 	}
 }
+
+// #562 P3-2 (S27): the --out directory the import creates is requested as 0755 (the umask may only narrow it), so the
+// service user can reach the file; mutant: Mkdir with 0o700.
+func TestImportCreatesTheOutDirectoryAsMode0755(t *testing.T) {
+	old := syscallUmask(0)
+	defer syscallUmask(old)
+	c := newCH(t)
+	c.unit(t, nil, "CIRAK_LISTEN=127.0.0.1:9191")
+	out := filepath.Join(c.f.dir, "newdir", "config.json") // the parent exists and is writable; newdir does not
+	if code := c.run("import", "--from-unit", "cirak", "--out", out); code == 2 {
+		t.Fatalf("refused:\n%s", c.all())
+	}
+	if !exists(filepath.Dir(out)) {
+		t.Fatalf("the directory was not created:\n%s", c.all())
+	}
+	if m := mode(t, filepath.Dir(out)); m != 0o755 {
+		t.Fatalf("the created --out directory has mode %04o, want 0755 (umask 0)", m)
+	}
+}
+
+// #562 P3-2 (S28): a staging directory path with a newline is refused before anything is staged or printed as a
+// command (a newline in the install line would split it).
+func TestImportRefusesAStagingDirectoryWithANewline(t *testing.T) {
+	c := newCH(t)
+	c.unit(t, nil, "CIRAK_LISTEN=127.0.0.1:9191")
+	d := c.deps()
+	bad := filepath.Join(c.f.dir, "st\nage")
+	if err := os.Mkdir(bad, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	d.stageDir = func() (string, error) { return bad, nil }
+	out := filepath.Join(c.f.dir, "no-such-root", "etc", "cirak", "config.json")
+	code := runConfigDeps([]string{"import", "--from-unit", "cirak", "--out", out}, d)
+	if code == 0 || !strings.Contains(c.all(), "newline") {
+		t.Fatalf("exit %d, a newline in the staging path was accepted:\n%s", code, c.all())
+	}
+	if exists(filepath.Join(bad, "config.json")) || strings.Contains(c.all(), "install -o root") {
+		t.Fatalf("something was staged or a root command printed:\n%s", c.all())
+	}
+}
