@@ -191,7 +191,12 @@ daemon reads the environment exactly as before; every start logs `config: using 
   environment (`CIRAK_*`, plus the legacy names of the ADR-026 window), then the file, then the default.
 - **Location:** `--config`, else `CIRAK_CONFIG` (it must exist), else the first existing of
   `/etc/cirak/config.json` and `$XDG_CONFIG_HOME/cirak/config.json` (`~/.config/cirak/config.json`).
-  A file in the current directory is never read.
+  A file in the current directory is never read. A discovered candidate that cannot hold a file is treated
+  as absent, with one log line naming the path and the reason (and one line in `cirak doctor`/`config check`):
+  a path component that is not a directory (either candidate), or permission denied on a directory of the
+  per-user path (a unit's `ProtectHome` makes `/home` inaccessible). Permission denied on the system file's
+  path, any other probe error, and a file that exists but breaks the file rules stay fatal; an explicit
+  `--config`/`CIRAK_CONFIG` is always strict (ADR-027 section 1.2, H6-FIX-1).
 - **Strict file:** at most 1 MiB, one JSON object, no unknown key, no duplicate key, no `null`, every
   value of its key's type, paths absolute and clean. `token.value` and `harness.opencode.password` do
   not exist: a secret is only a file (`token.file`, `harness.opencode.password_file`, read by the

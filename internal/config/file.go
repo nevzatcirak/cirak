@@ -110,10 +110,49 @@ func unwrapPathError(err error) error {
 	return err
 }
 
+// Lstater is os.Lstat, replaceable so a test can make the probe fail the way a unit's ProtectHome does.
+type Lstater func(string) (os.FileInfo, error)
+
+// Skip is a discovered candidate that was passed over, and why. Reason is a fixed phrase, never a value.
+type Skip struct {
+	Path   string
+	Reason string
+}
+
 // Exists reports whether a path is present (a dangling or any other symlink counts, so the file rules
 // refuse it instead of the discovery skipping it). An error other than "does not exist" is returned.
-func Exists(path string) (bool, error) {
-	_, err := os.Lstat(path)
+func Exists(path string) (bool, error) { return ExistsWith(path, os.Lstat) }
+
+// Discover probes a DISCOVERED candidate (never an explicit --config or CIRAK_CONFIG, which use Exists and stay
+// strict). Present means a file system entry is there and the file rules decide the rest. A candidate that
+// cannot hold a file is absent, with a Skip so the start can say so:
+//   - ENOTDIR: a component of the path is not a directory, so no file can be there;
+//   - EACCES or EPERM, only when denied is true: a directory on the path cannot be traversed. Lstat needs no
+//     right on the file itself, so this error is always about a parent, which is what a unit's ProtectHome
+//     makes of a home directory.
+//
+// denied is true for the per-user candidate and false for the system file: a system file the process cannot
+// reach may still exist and configure the start, so starting without it would be a silent change of
+// configuration; that error stays fatal. Every other error (a symlink loop, an I/O error) stays fatal too, and
+// so does a file that exists but breaks the file rules (Load).
+func Discover(path string, denied bool, lstat Lstater) (present bool, skip *Skip, err error) {
+	_, err = lstat(path)
+	switch {
+	case err == nil:
+		return true, nil, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil, nil
+	case errors.Is(err, syscall.ENOTDIR):
+		return false, &Skip{Path: path, Reason: "a directory on the path is not a directory"}, nil
+	case denied && (errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)):
+		return false, &Skip{Path: path, Reason: "permission denied on a directory of the path (for example a unit's ProtectHome)"}, nil
+	}
+	return false, nil, fmt.Errorf("config file %s: %w", path, unwrapPathError(err))
+}
+
+// ExistsWith is Exists with the probe given.
+func ExistsWith(path string, lstat Lstater) (bool, error) {
+	_, err := lstat(path)
 	if err == nil {
 		return true, nil
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -211,5 +212,56 @@ func TestReadCheckedComparesTheOpenedFileWithTheInspectedOne(t *testing.T) {
 	}
 	if !found || !refuses {
 		t.Fatal("ReadChecked does not refuse when os.SameFile says the opened file is not the inspected one")
+	}
+}
+
+// H6-FIX-1: Discover is the probe of a discovered candidate. Root passes every permission check, so EACCES is
+// injected; ENOTDIR uses the real file system.
+func TestDiscover(t *testing.T) {
+	d := privateDir(t)
+	deny := func(err error) Lstater {
+		return func(p string) (os.FileInfo, error) { return nil, &os.PathError{Op: "lstat", Path: p, Err: err} }
+	}
+	if ok, sk, err := Discover(filepath.Join(d, "nope"), true, os.Lstat); ok || sk != nil || err != nil {
+		t.Fatalf("a missing file is absent and silent: %v %v %v", ok, sk, err)
+	}
+	p := writeConfig(t, d, "{}", 0o600)
+	if ok, sk, err := Discover(p, true, os.Lstat); !ok || sk != nil || err != nil {
+		t.Fatalf("%v %v %v", ok, sk, err)
+	}
+	// a dangling symlink is present: the file rules refuse it, the discovery does not skip it
+	link := filepath.Join(d, "dangling")
+	if err := os.Symlink(filepath.Join(d, "gone"), link); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := Discover(link, true, os.Lstat); !ok || err != nil {
+		t.Fatalf("%v %v", ok, err)
+	}
+	// ENOTDIR: absent with a skip, denied or not
+	for _, denied := range []bool{true, false} {
+		ok, sk, err := Discover(filepath.Join(p, "below"), denied, os.Lstat)
+		if ok || err != nil || sk == nil || sk.Path != filepath.Join(p, "below") || sk.Reason == "" {
+			t.Fatalf("denied=%v: %v %+v %v", denied, ok, sk, err)
+		}
+	}
+	// EACCES and EPERM: skipped for a candidate that may be denied, fatal for one that may not
+	for _, e := range []error{syscall.EACCES, syscall.EPERM} {
+		ok, sk, err := Discover("/x/y", true, deny(e))
+		if ok || err != nil || sk == nil || !strings.Contains(sk.Reason, "permission denied") {
+			t.Fatalf("%v: %v %+v %v", e, ok, sk, err)
+		}
+		if ok, sk, err := Discover("/x/y", false, deny(e)); ok || sk != nil || err == nil || !strings.Contains(err.Error(), "/x/y") {
+			t.Fatalf("%v not denied: %v %+v %v", e, ok, sk, err)
+		}
+	}
+	// nothing else is tolerated
+	for _, e := range []error{syscall.ELOOP, syscall.EIO, syscall.ENAMETOOLONG} {
+		if ok, sk, err := Discover("/x/y", true, deny(e)); ok || sk != nil || err == nil {
+			t.Fatalf("%v was tolerated: %v %+v %v", e, ok, sk, err)
+		}
+	}
+	// Exists is unchanged: any error but "does not exist" is returned, EACCES included
+	if ok, err := ExistsWith("/x/y", deny(syscall.EACCES)); ok || err == nil {
+		t.Fatalf("Exists tolerated EACCES: %v %v", ok, err)
 	}
 }

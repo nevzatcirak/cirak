@@ -61,6 +61,9 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Print(cfgLoaded.describePath())
+	for _, l := range cfgLoaded.skipLines() {
+		log.Print(l)
+	}
 	for _, w := range cfgLoaded.warnings {
 		log.Print(w)
 	}
