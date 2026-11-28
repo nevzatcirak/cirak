@@ -116,7 +116,7 @@ func runConfigCheck(args []string, d doctorDeps) int {
 	rep := &report{out: d.stdout}
 	src, ok := d.selectSource(rep, *fromUnit, *envFile)
 	if ok {
-		checkConfigurationHome(rep, *flags, src.getenv, src.environ, d.uid, *printEffective, src.home, src.fromSrc)
+		checkConfigurationHome(rep, *flags, src.getenv, src.environ, serviceUIDOf(src, d.uid), *printEffective, src.home, src.fromSrc, src.unit)
 	}
 	switch rep.code() {
 	case 0:
@@ -136,12 +136,12 @@ func checkConfiguration(rep *report, f serveFlags, getenv func(string) string, e
 // checkConfigurationFull is checkConfiguration that also returns the effective environment and the loaded
 // configuration (nil when the configuration was refused), so `cirak doctor` can add its own checks to the same view.
 func checkConfigurationFull(rep *report, f serveFlags, getenv func(string) string, environ []string, uid int, printEffective bool) (func(string) string, *loaded) {
-	return checkConfigurationHome(rep, f, getenv, environ, uid, printEffective, processHome, false)
+	return checkConfigurationHome(rep, f, getenv, environ, uid, printEffective, processHome, false, nil)
 }
 
 // checkConfigurationHome is checkConfigurationFull with the home directory of the per-user discovery and whether
 // the environment is a unit or a file (fromSrc), which changes only the wording of an unresolvable credential.
-func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) string, environ []string, uid int, printEffective bool, home func() (string, error), fromSrc bool) (func(string) string, *loaded) {
+func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) string, environ []string, uid int, printEffective bool, home func() (string, error), fromSrc bool, unit *unitContext) (func(string) string, *loaded) {
 	env0, legacy, err := cirakEnv(getenv, legacyPhaseFor(version.Version()))
 	if err != nil {
 		rep.refuse("environment: %v", err)
@@ -175,10 +175,19 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	case env("CIRAK_TOKEN") == "" && env("CIRAK_TOKEN_FILE") == "":
 		rep.unverified("token: no token source is visible to this process (a token in the unit's EnvironmentFile= or a credential cannot be seen here)")
 	default:
-		t, err := readSecret(env, "CIRAK_TOKEN")
-		if err != nil {
-			rep.refuse("%v", err)
+		var t string
+		var err error
+		if unit != nil {
+			t, err = readSecretUnit(env, "CIRAK_TOKEN", unit)
 		} else {
+			t, err = readSecret(env, "CIRAK_TOKEN")
+		}
+		switch {
+		case errors.Is(err, errManagedCredential):
+			rep.unverified("token: %v", err)
+		case err != nil:
+			rep.refuse("%v", err)
+		default:
 			token, tokenKnown = t, true
 		}
 	}
@@ -193,15 +202,15 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	} else {
 		rep.ok("ingress settings (listen, mode, token lifetime)")
 		if tokenKnown {
-			rep.ok("token source readable, private and long enough")
+			rep.ok("token source readable, private and long enough%s", secretVia(env, "CIRAK_TOKEN", unit))
 		}
 		for _, w := range cfg.warnings {
 			rep.warn("%s", w)
 		}
 	}
 
-	checkOpenCode(rep, ld, env)
-	roots, sessions := checkACL(rep, env, uid)
+	checkOpenCode(rep, ld, env, unit)
+	roots, sessions := checkACL(rep, env, uid, unit)
 	checkWriter(rep, env, sessions, cfg.readOnly, uid)
 	checkClaude(rep, env, roots, sessions)
 	checkLifecycle(rep, env, uid)
@@ -228,18 +237,28 @@ func unresolved(ld *loaded, key string) bool {
 	return false
 }
 
-func checkOpenCode(rep *report, ld *loaded, env func(string) string) {
+func checkOpenCode(rep *report, ld *loaded, env func(string) string, unit *unitContext) {
 	password := ""
 	switch {
 	case unresolved(ld, "harness.opencode.password_credential"):
 		rep.unverified("harness.opencode.password_credential: a systemd credential and CREDENTIALS_DIRECTORY is not set here")
 	case env("OPENCODE_SERVER_PASSWORD") != "" || env("OPENCODE_SERVER_PASSWORD_FILE") != "":
-		p, err := readSecret(env, "OPENCODE_SERVER_PASSWORD")
-		if err != nil {
+		var p string
+		var err error
+		if unit != nil {
+			p, err = readSecretUnit(env, "OPENCODE_SERVER_PASSWORD", unit)
+		} else {
+			p, err = readSecret(env, "OPENCODE_SERVER_PASSWORD")
+		}
+		switch {
+		case errors.Is(err, errManagedCredential):
+			rep.unverified("harness.opencode.password: %v", err)
+		case err != nil:
 			rep.refuse("%v", err)
 			return
+		default:
+			password = p
 		}
-		password = p
 	}
 	base := env("OPENCODE_URL")
 	if base == "" {
@@ -258,7 +277,7 @@ var rootOwner = fileOwner
 
 // checkACL validates the allowlist with the daemon's own policy constructor and adds the root rules of
 // section 1.5: owned by root or the service user, and readable and traversable by it.
-func checkACL(rep *report, env func(string) string, uid int) (roots, sessions []string) {
+func checkACL(rep *report, env func(string) string, uid int, unit *unitContext) (roots, sessions []string) {
 	roots = splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator))
 	sessions = splitList(env("CIRAK_ALLOWED_SESSIONS"), ",")
 	bad := false
@@ -285,7 +304,7 @@ func checkACL(rep *report, env func(string) string, uid int) (roots, sessions []
 			rep.refuse("acl.roots: %s must be owned by root or the service user", r)
 			bad = true
 		}
-		if !canReadExec(r) {
+		if access, _ := accessAs(unit, r, false, canReadExec); !access {
 			rep.refuse("acl.roots: %s is not readable and traversable by the service user", r)
 			bad = true
 		}
@@ -461,7 +480,7 @@ func privateDir(path string, uid int) (bool, error) {
 	if !info.IsDir() {
 		return true, fmt.Errorf("%s is not a directory", path)
 	}
-	owner, ok := fileOwner(info)
+	owner, ok := fileOwnerFn(info)
 	if !ok || owner != uint32(uid) {
 		return true, fmt.Errorf("%s must be owned by the service user", path)
 	}

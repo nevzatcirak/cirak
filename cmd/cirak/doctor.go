@@ -49,8 +49,12 @@ type doctorDeps struct {
 	openCode       func(ctx context.Context, baseURL, username, password string) openCodeLive
 	dial           func(network, addr string, timeout time.Duration) error
 	smoke          func(ctx context.Context, endpoint, token string) ([]string, error)
-	stageDir       func() (string, error) // a private directory for a file `config import` may not write itself
-	random         io.Reader              // the names of temporary files and nothing else
+	stageDir       func() (string, error)                         // a private directory for a file `config import` may not write itself
+	random         io.Reader                                      // the names of temporary files and nothing else
+	lookupUser     func(name string) (uid, gid uint32, err error) // the account database, for the unit's User=
+	lookupGroup    func(name string) (gid uint32, err error)      // and its Group=
+	procListen     func(pid, port int) (bool, error)              // whether MainPID listens on a port in its own namespace
+	unit           *unitContext                                   // set for --from-unit: the identity every check is made as
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -107,10 +111,19 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 		return
 	}
 	getenv, environ := src.getenv, src.environ
+	d.unit = src.unit // every check below is made as the unit's service user and through its credentials
+	if src.unit != nil {
+		if src.unit.err != nil {
+			rep.refuse("unit %s: %v", o.fromUnit, src.unit.err)
+			return
+		}
+		fmt.Fprintln(rep.out, src.unit.describe())
+		reportDiscovery(rep, o.serve, src)
+	}
 	if src.fromSrc {
 		compareWithConfig(rep, o.serve, src, d)
 	}
-	env, ld := checkConfigurationHome(rep, o.serve, getenv, environ, d.uid, true, src.home, src.fromSrc)
+	env, ld := checkConfigurationHome(rep, o.serve, getenv, environ, d.serviceUID(), true, src.home, src.fromSrc, d.unit)
 	if ld == nil {
 		return
 	}
@@ -122,7 +135,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	defer cancel()
 	checkOpenCodeLive(rep, ld, env, d, ctx)
 	checkSockets(rep, env, cfg, d)
-	checkLifecycleHost(rep, env, d.uid)
+	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
 	checkEnvironmentNames(rep, environ, o.fromUnit != "" || o.envFile != "")
 	if o.smoke {
@@ -141,6 +154,14 @@ func unitSourceLines(rep *report, what string, u *unitEnvironment) {
 	rep.ok("environment source parsed")
 }
 
+// serviceUID is the uid the ownership rules compare against: the unit's account for --from-unit, else the doctor's own.
+func (d doctorDeps) serviceUID() int {
+	if d.unit != nil {
+		return int(d.unit.uid)
+	}
+	return d.uid
+}
+
 func (d doctorDeps) unitSource(name string) (*unitEnvironment, error) {
 	if !unitNamePattern.MatchString(name) {
 		return nil, errors.New("not a valid unit name")
@@ -151,11 +172,19 @@ func (d doctorDeps) unitSource(name string) (*unitEnvironment, error) {
 	if err != nil {
 		return nil, errors.New("systemctl show failed (is the unit name right, and is systemd available?)")
 	}
-	assign, files, unset, err := parseSystemctlShow(text)
+	assign, files, unset, svc, err := parseSystemctlShow(text)
 	if err != nil {
 		return nil, err
 	}
-	return loadUnitEnvironment(assign, files, unset, d.readFile)
+	u, err := loadUnitEnvironment(assign, files, unset, d.readFile)
+	if err != nil {
+		return nil, err
+	}
+	if svc == nil {
+		svc = &unitService{}
+	}
+	u.Service = svc
+	return u, nil
 }
 
 // checkTokenDeadline reports the recorded rotation deadline of a local token (no runtime expiry, ADR-019).
@@ -191,27 +220,66 @@ func checkTLS(rep *report, env func(string) string, now time.Time, d doctorDeps)
 		rep.refuse("tls: a certificate and a key are both required")
 		return
 	}
-	data, err := d.readFile(cert)
-	if err != nil {
-		rep.refuse("tls.cert_file is unreadable")
+	// A path inside the unit's credentials directory is read from the file LoadCredential= copies it from.
+	certNote, keyNote := "", ""
+	keySource, keyManaged := key, false
+	if u := d.unit; u != nil {
+		if name, src, kind := u.credentialSource(cert); kind == credFile {
+			cert, certNote = src, fmt.Sprintf(" (via LoadCredential %q)", name)
+		} else if kind == credManaged {
+			rep.unverified("tls.cert_file: credential %q is supplied by systemd itself: not checked here", name)
+			cert = ""
+		} else if kind == credUnknown {
+			rep.refuse("tls.cert_file names credential %q, which no LoadCredential=, LoadCredentialEncrypted= or SetCredential= of the unit declares", name)
+			return
+		}
+		if name, src, kind := u.credentialSource(key); kind == credFile {
+			keySource, keyNote = src, fmt.Sprintf(" (via LoadCredential %q)", name)
+		} else if kind == credManaged {
+			keyManaged = true
+			rep.unverified("tls.key_file: credential %q is supplied by systemd itself: not checked here", name)
+		} else if kind == credUnknown {
+			rep.refuse("tls.key_file names credential %q, which no LoadCredential=, LoadCredentialEncrypted= or SetCredential= of the unit declares", name)
+			return
+		}
+	}
+	if cert != "" {
+		data, err := d.readFile(cert)
+		if err != nil {
+			rep.refuse("tls.cert_file is unreadable")
+			return
+		}
+		notAfter, err := parseCertificateNotAfter(data)
+		if err != nil {
+			rep.refuse("tls.cert_file %v", err)
+			return
+		}
+		switch left := notAfter.Sub(now); {
+		case left <= 0:
+			rep.refuse("tls certificate expired on %s", notAfter.UTC().Format("2006-01-02"))
+		case left < 14*24*time.Hour:
+			rep.warn("tls certificate expires in %d day(s), on %s%s", int(left.Hours()/24), notAfter.UTC().Format("2006-01-02"), certNote)
+		default:
+			rep.ok("tls certificate valid until %s%s", notAfter.UTC().Format("2006-01-02"), certNote)
+		}
+	}
+	if keyManaged {
 		return
 	}
-	notAfter, err := parseCertificateNotAfter(data)
-	if err != nil {
-		rep.refuse("tls.cert_file %v", err)
-		return
-	}
-	switch left := notAfter.Sub(now); {
-	case left <= 0:
-		rep.refuse("tls certificate expired on %s", notAfter.UTC().Format("2006-01-02"))
-	case left < 14*24*time.Hour:
-		rep.warn("tls certificate expires in %d day(s), on %s", int(left.Hours()/24), notAfter.UTC().Format("2006-01-02"))
-	default:
-		rep.ok("tls certificate valid until %s", notAfter.UTC().Format("2006-01-02"))
-	}
-	if info, err := os.Lstat(key); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+	info, err := os.Lstat(keySource)
+	switch {
+	case err != nil || !info.Mode().IsRegular():
 		rep.refuse("tls.key_file must be a private regular file (mode 0600)")
-	} else {
+	case keyNote != "":
+		// a LoadCredential= source: root or the service user owns it, no access for others, no group write
+		if p := d.unit.sourceProblem(info); p != "" {
+			rep.refuse("tls.key_file: the LoadCredential= source %s", p)
+		} else {
+			rep.ok("tls key present and private%s", keyNote)
+		}
+	case info.Mode().Perm()&0o077 != 0:
+		rep.refuse("tls.key_file must be a private regular file (mode 0600)")
+	default:
 		rep.ok("tls key present and private")
 	}
 }
@@ -225,8 +293,12 @@ func checkOpenCodeLive(rep *report, ld *loaded, env func(string) string, d docto
 		rep.unverified("opencode: the password is a systemd credential that is not visible here, so the live reads cannot be tried with it")
 		return
 	case env("OPENCODE_SERVER_PASSWORD") != "" || env("OPENCODE_SERVER_PASSWORD_FILE") != "":
-		p, err := readSecret(env, "OPENCODE_SERVER_PASSWORD")
-		if err != nil {
+		p, err := readSecretUnit(env, "OPENCODE_SERVER_PASSWORD", d.unit)
+		switch {
+		case errors.Is(err, errManagedCredential):
+			rep.unverified("opencode: %v, so the live reads cannot be tried with it", err)
+			return
+		case err != nil:
 			rep.refuse("opencode credentials: %v", err)
 			return
 		}
@@ -259,7 +331,7 @@ func checkSockets(rep *report, env func(string) string, cfg ingress, d doctorDep
 			continue
 		}
 		dir := filepath.Dir(s.path)
-		switch exists, err := privateDir(dir, d.uid); {
+		switch exists, err := privateDir(dir, d.serviceUID()); {
 		case err != nil:
 			rep.refuse("%s: %v", s.name, err)
 			continue
@@ -291,16 +363,12 @@ func checkSockets(rep *report, env func(string) string, cfg ingress, d doctorDep
 		} else if cfg.cert != "" && cfg.key != "" {
 			rep.ok("remote mode: TLS pair, public origin and principal are consistent")
 		}
-		if err := d.dial("tcp", cfg.addr, 2*time.Second); err != nil {
-			rep.warn("nothing is listening on %s yet (the service is not running)", cfg.addr)
-		} else {
-			rep.ok("something is listening on %s", cfg.addr)
-		}
+		reportListener(rep, cfg.addr, d)
 	}
 }
 
 // checkLifecycleHost: the host rules of each lifecycle root and the overlay directory (F-H5-1..3).
-func checkLifecycleHost(rep *report, env func(string) string, uid int) {
+func checkLifecycleHost(rep *report, env func(string) string, uid int, unit *unitContext) {
 	cfg, dir, err := lifecycleConfig(env, uid)
 	if err != nil || cfg == nil {
 		return // refused or off: already reported by the static check
@@ -311,14 +379,15 @@ func checkLifecycleHost(rep *report, env func(string) string, uid int) {
 			rep.refuse("lifecycle root %s: %v", r.Path, unwrapErr(err))
 			continue
 		}
-		owner, ok := fileOwner(info)
+		owner, ok := fileOwnerFn(info)
+		access, leaf := accessAs(unit, r.Path, false, canReadExec)
 		switch {
 		case !ok || (owner != 0 && int(owner) != uid):
 			rep.refuse("lifecycle root %s must be owned by root or the service user", r.Path)
-		case !canReadExec(r.Path):
+		case !access:
 			rep.refuse("lifecycle root %s is not readable and traversable by the service user", r.Path)
 		default:
-			rep.ok("lifecycle root %s: owner and r-x as the service user", r.Path)
+			rep.ok("lifecycle root %s: owner and r-x as the service user%s", r.Path, leafNote(leaf))
 		}
 		if g, err := os.Lstat(filepath.Join(r.Path, ".git")); err == nil {
 			if f, err := os.Open(filepath.Join(r.Path, ".git")); err != nil {
@@ -335,7 +404,7 @@ func checkLifecycleHost(rep *report, env func(string) string, uid int) {
 			rep.refuse("overlay.dir: %v", err)
 		case !exists:
 			rep.warn("overlay.dir %s does not exist yet (StateDirectory= creates it for a service)", dir)
-		case !canWriteDir(dir):
+		case !writable(unit, dir):
 			rep.refuse("overlay.dir %s is not writable by the service user", dir)
 		default:
 			rep.ok("overlay.dir is private and writable")
@@ -472,7 +541,7 @@ func checkSmoke(rep *report, ld *loaded, env func(string) string, cfg ingress, d
 		rep.warn("smoke: no answer from %s (is the service running? start it, then run this again)", endpoint)
 		return
 	}
-	required, allowed := expectedTools(env, d.uid, cfg.readOnly)
+	required, allowed := expectedTools(env, d.serviceUID(), cfg.readOnly)
 	got := map[string]bool{}
 	for _, n := range names {
 		got[n] = true
@@ -514,12 +583,13 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 	}
 }
 
-// prodShowUnit is the one command the doctor runs: the read-only `systemctl show` of a unit's environment.
+// prodShowUnit is the one command the doctor runs: the read-only `systemctl show` of a unit's environment, its
+// service account, its state and its credential directives.
 func prodShowUnit(ctx context.Context, name string) (string, error) {
 	if !unitNamePattern.MatchString(name) {
 		return "", errors.New("invalid unit name")
 	}
-	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "Environment", "-p", "EnvironmentFiles", "-p", "UnsetEnvironment", "--", name).Output()
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "Environment", "-p", "EnvironmentFiles", "-p", "UnsetEnvironment", "-p", "User", "-p", "Group", "-p", "ActiveState", "-p", "MainPID", "-p", "LoadCredential", "-p", "LoadCredentialEncrypted", "-p", "SetCredential", "-p", "SetCredentialEncrypted", "--", name).Output()
 	return string(out), err
 }
 
