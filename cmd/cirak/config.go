@@ -85,6 +85,18 @@ func (f serveFlags) asMap() map[string]string {
 // then CIRAK_CONFIG) must exist; otherwise the first existing of the system file and the per-user file wins;
 // none means environment only. No relative path and no file in the current directory is ever considered.
 func locateConfig(flagPath string, env func(string) string, home func() (string, error)) (path string, explicit bool, err error) {
+	path, explicit, _, err = locateConfigFull(flagPath, env, home)
+	return path, explicit, err
+}
+
+// locateConfigFull is locateConfig that also returns the discovered candidates that were passed over (H6-FIX-1).
+// An explicit file stays strict: any probe error is fatal. A discovered candidate that cannot hold a file is
+// skipped with a note (config.Discover): ENOTDIR for either, and EACCES/EPERM for the per-user candidate, whose
+// home a unit's ProtectHome makes inaccessible. The system file is not skipped on EACCES, because it may exist
+// and configure the start (fail closed). A file that is there but breaks the file rules is refused by Load, not
+// skipped. The per-user candidate is not dropped by a guess about the service (no HOME, HOME outside an allowed
+// area): the probe decides, so a per-user file a service can really read is still found and still warned about.
+func locateConfigFull(flagPath string, env func(string) string, home func() (string, error)) (path string, explicit bool, skipped []config.Skip, err error) {
 	switch {
 	case flagPath != "":
 		path, explicit = flagPath, true
@@ -93,36 +105,43 @@ func locateConfig(flagPath string, env func(string) string, home func() (string,
 	}
 	if explicit {
 		if !filepath.IsAbs(path) {
-			return "", true, fmt.Errorf("the config path %q must be absolute", path)
+			return "", true, nil, fmt.Errorf("the config path %q must be absolute", path)
 		}
-		ok, err := config.Exists(path)
+		ok, err := config.ExistsWith(path, lstatFn)
 		if err != nil {
-			return "", true, err
+			return "", true, nil, err
 		}
 		if !ok {
-			return "", true, fmt.Errorf("config file %s does not exist", path)
+			return "", true, nil, fmt.Errorf("config file %s does not exist", path)
 		}
-		return path, true, nil
+		return path, true, nil, nil
 	}
-	candidates := []string{systemConfigPath}
+	type cand struct {
+		path    string
+		perUser bool
+	}
+	candidates := []cand{{systemConfigPath, false}}
 	if x := env("XDG_CONFIG_HOME"); x != "" {
-		candidates = append(candidates, filepath.Join(x, "cirak", "config.json"))
+		candidates = append(candidates, cand{filepath.Join(x, "cirak", "config.json"), true})
 	} else if h, herr := home(); herr == nil && h != "" {
-		candidates = append(candidates, filepath.Join(h, ".config", "cirak", "config.json"))
+		candidates = append(candidates, cand{filepath.Join(h, ".config", "cirak", "config.json"), true})
 	}
 	for _, c := range candidates {
-		if !filepath.IsAbs(c) {
+		if !filepath.IsAbs(c.path) {
 			continue
 		}
-		ok, err := config.Exists(c)
+		ok, skip, err := config.Discover(c.path, c.perUser, lstatFn)
 		if err != nil {
-			return "", false, err
+			return "", false, skipped, err
+		}
+		if skip != nil {
+			skipped = append(skipped, *skip)
 		}
 		if ok {
-			return c, false, nil
+			return c.path, false, skipped, nil
 		}
 	}
-	return "", false, nil
+	return "", false, skipped, nil
 }
 
 // loaded is the effective configuration of one start or one check.
@@ -130,12 +149,13 @@ type loaded struct {
 	res      *config.Result
 	path     string   // the config file in use, "" for environment only
 	warnings []string // value-free
+	skipped  []config.Skip
 }
 
 // loadEffective discovers and loads the config file, then resolves the precedence. env is the environment
 // after the ADR-026 rule (cirakEnv). Nothing is started and no secret is read.
 func loadEffective(f serveFlags, env func(string) string, uid uint32, home func() (string, error)) (*loaded, error) {
-	path, _, err := locateConfig(f.config, env, home)
+	path, _, skipped, err := locateConfigFull(f.config, env, home)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +169,7 @@ func loadEffective(f serveFlags, env func(string) string, uid uint32, home func(
 	if err != nil {
 		return nil, err
 	}
-	l := &loaded{res: res, path: path, warnings: append([]string(nil), res.Warnings...)}
+	l := &loaded{res: res, path: path, skipped: skipped, warnings: append([]string(nil), res.Warnings...)}
 	if path != "" && env("INVOCATION_ID") != "" && !isSystemPath(path) {
 		l.warnings = append(l.warnings, "config file "+path+" is a per-user file used by a service run; a service should use "+systemConfigPath+" (ADR-027 section 5)")
 	}
@@ -166,6 +186,20 @@ func (l *loaded) describePath() string {
 	return "config: using " + l.path
 }
 
+// skipLines are the startup log lines (one per candidate, path and reason, never a value) for the discovered
+// candidates that were passed over. They are not in warnings: a skipped candidate is the expected case under
+// ProtectHome and must not make `cirak doctor` exit 1.
+func (l *loaded) skipLines() []string {
+	var out []string
+	for _, s := range l.skipped {
+		out = append(out, "config: skipped candidate "+s.Path+": "+s.Reason+"; continuing")
+	}
+	return out
+}
+
 var nowFunc = time.Now
 
 func processHome() (string, error) { return os.UserHomeDir() }
+
+// lstatFn is the probe of the discovery; a test replaces it to make a path fail with EACCES, which root cannot.
+var lstatFn config.Lstater = os.Lstat

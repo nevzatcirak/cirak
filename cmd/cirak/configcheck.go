@@ -156,6 +156,9 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 		return nil, nil
 	}
 	fmt.Fprintln(rep.out, ld.describePath())
+	for _, l := range ld.skipLines() {
+		fmt.Fprintln(rep.out, l)
+	}
 	for _, w := range ld.warnings {
 		rep.warn("%s", w)
 	}

@@ -68,6 +68,28 @@ Resolution, highest first:
    edits. No implicit file in the current directory. **Every start logs the config path in use**
    (never a value); a service run that finds only a per-user `$XDG_CONFIG_HOME` file logs that path
    and a warning (see the open limitation in §5).
+
+   **As built (H6-FIX-1, 2026-11-28).** The live H6 sitting found that a unit with `ProtectHome` and no
+   config file anywhere refused to start (`config file /home/<user>/.config/cirak/config.json:
+   permission denied`): the probe of the per-user candidate got EACCES on `/home`. The rule now is:
+   - **An explicit file** (`--config`, `CIRAK_CONFIG`) stays strict: any probe error is fatal.
+   - **A discovered candidate** that cannot hold a file is *not present*, with one startup log line
+     (`config: skipped candidate <path>: <reason>; continuing`, never a value) and one line in
+     `cirak doctor` / `config check`: ENOTDIR (a component of the path is not a directory) for either
+     candidate, and EACCES or EPERM **for the per-user candidate only**. Lstat needs no right on the file,
+     so EACCES there is always about a parent directory, which is what `ProtectHome` makes of a home.
+   - **The system file `/etc/cirak/config.json` is not skipped on EACCES/EPERM**: a file the process
+     cannot reach may still exist and configure the start, so continuing on defaults would silently
+     change the configuration. That stays fatal (fail closed).
+   - **A file that is present but breaks the file rules** (mode, owner, symlink, group or world writable
+     directory, unreadable) stays fatal, and so does every other probe error (a symlink loop, an I/O error).
+   - The per-user candidate is **not** dropped by a guess about the service (no `$HOME`, a `$HOME` outside an
+     allowed area): the probe decides, so a per-user file a service can really read is still found and still
+     gets the §5 warning. The packaged unit (ADR-026 S4: `User=cirak`, `ProtectHome=true`, home
+     `/nonexistent`) never refused, because `/nonexistent` is ENOENT; a unit for a user whose home is under
+     `/home` did. The `Environment=XDG_CONFIG_HOME=/nonexistent` workaround is no longer needed.
+   - A skipped candidate is not a doctor warning (it is the expected case under `ProtectHome`), so it does
+     not change the exit code.
 4. **Default** — the compiled defaults (the same values the environment defaults use today:
    `127.0.0.1:8080`, `24h` token lifetime, `${OPENCODE_URL:-http://127.0.0.1:4096}`, `LANG=C.UTF-8`,
    `max_turns=20`, `run_max=15m`, and so on).

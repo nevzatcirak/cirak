@@ -61,6 +61,14 @@ compatibility window the config file is the source.
 (`zzzz-*.conf.bak-<timestamp>`), `systemctl daemon-reload`, restart. The legacy environment still works during the
 window; the previous config file, if you replaced one, is `config.json.bak-<UTC stamp>`.
 
+## A unit with `ProtectHome`
+
+With `ProtectHome` and no config file the start used to refuse (`config file /home/<user>/.config/cirak/config.json:
+permission denied`). It no longer does: an inaccessible per-user candidate is skipped with one log line, and the
+`Environment=XDG_CONFIG_HOME=/nonexistent` workaround is not needed (remove it when you take this build). The
+system file `/etc/cirak/config.json` is still fatal when its directory cannot be reached, and an explicit
+`--config`/`CIRAK_CONFIG` is always strict (ADR-027 section 1.2).
+
 ## Remote mode
 
 `cirak init --remote --tls-cert ... --tls-key ... --public-origin https://host --principal name` writes a remote-mode
