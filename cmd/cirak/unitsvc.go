@@ -93,7 +93,7 @@ func unitFullName(name string) string {
 // credentialsDir is the directory systemd shows the unit as $CREDENTIALS_DIRECTORY.
 func (u *unitContext) credentialsDir() string { return "/run/credentials/" + u.full }
 
-// newUnitContext resolves the account of the unit. A unit without User= runs as root (uid 0). An account that
+// newUnitContext resolves the account of the unit. A unit without User= keeps the doctor's own account. An account that
 // cannot be resolved sets err (the doctor refuses on it), never a fall back to the doctor's own uid.
 func (d doctorDeps) newUnitContext(name string, svc *unitService) (*unitContext, error) {
 	if svc == nil {
@@ -106,6 +106,11 @@ func (d doctorDeps) newUnitContext(name string, svc *unitService) (*unitContext,
 	}
 	if lookupGroup == nil {
 		lookupGroup = osLookupGroup
+	}
+	if svc.User == "" {
+		// no User=: the unit names no account to compare with, so the doctor's own is kept (what the doctor did
+		// before); a system unit with no User= runs as root, and a doctor run as root says the same
+		u.uid, u.gid = uint32(d.uid), uint32(os.Getegid())
 	}
 	if svc.User != "" {
 		uid, gid, err := lookupUser(svc.User)
@@ -153,7 +158,7 @@ func osLookupGroup(name string) (uint32, error) {
 
 // describe is the one value-free line that says whom the checks are made as.
 func (u *unitContext) describe() string {
-	who := "root (the unit sets no User=)"
+	who := fmt.Sprintf("the account of this process (uid %d): the unit sets no User= (a system unit with none runs as root: run the doctor as root to check it as root)", u.uid)
 	if u.svc.User != "" {
 		who = fmt.Sprintf("%s (uid %d, gid %d)", u.svc.User, u.uid, u.gid)
 	}

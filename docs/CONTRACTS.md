@@ -373,7 +373,8 @@ sockets (private directory, `srw-------`, a stale-socket note) and whether anyth
   - **As the unit's user (H6-FIX-2).** Every ownership rule (the config file, the writer lock directory, the
     dashboard and admin socket directories, the lifecycle roots and `config_owner`, the overlay directory, the ACL
     roots) is compared with the uid of the unit's `User=` (its `Group=` for the group bits), resolved through the
-    account database, by `stat` only: nothing calls `setuid`. A unit without `User=` is root. An account that cannot be
+    account database, by `stat` only: nothing calls `setuid`. A unit without `User=` keeps the doctor's own account (a
+    system unit with none runs as root: run the doctor as root to check it as root). An account that cannot be
     resolved is `REFUSED`, never a fall back to the doctor's own uid. One line says whom the checks are made as. For
     another account than the process the `r-x`/`rwx` of a directory is judged from its own mode bits only, and the
     line says its parents are not traversed.

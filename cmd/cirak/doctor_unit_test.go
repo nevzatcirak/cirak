@@ -88,13 +88,15 @@ func TestFromUnitChecksOwnershipAsTheUnitUserNotTheProcessUID(t *testing.T) {
 	}
 }
 
-func TestFromUnitWithoutUserIsRoot(t *testing.T) {
+func TestFromUnitWithoutUserKeepsTheDoctorsOwnAccount(t *testing.T) {
 	s := newUnitScn(t)
 	s.show()
 	s.h.show = strings.Replace(strings.Replace(s.h.show, "User=harness-bridge\n", "User=\n", 1), "Group=harness-bridge\n", "Group=\n", 1)
+	// the doctor's uid is not root and not the fixture owner: the unit names no account, so that uid is the one used
 	s.run()
-	if o := s.h.all(); !strings.Contains(o, "service user: root (the unit sets no User=)") {
-		t.Errorf("a unit without User= is not read as root:\n%s", o)
+	out := s.h.all()
+	if want := "service user: the account of this process (uid " + strconv.Itoa(int(s.selfUID)) + "): the unit sets no User="; !strings.Contains(out, want) {
+		t.Errorf("a unit without User= does not keep the doctor's account (%q):\n%s", want, out)
 	}
 }
 

@@ -408,7 +408,7 @@ about the code, no new decision:
 - **Identity.** `systemctl show` also prints `User=`, `Group=`, `ActiveState=`, `MainPID=` and the credential
   directives (still the doctor's one command). The uid every ownership rule compares with is the unit's account
   (`cmd/cirak/unitsvc.go`: `unitContext`, `doctorDeps.serviceUID`), resolved through the account database; a unit
-  without `User=` is root; an account that does not resolve is `REFUSED`. The ownership rules read `stat` only. The
+  without `User=` keeps the doctor's own account (the line says so); an account that does not resolve is `REFUSED`. The ownership rules read `stat` only. The
   `r-x`/`rwx` of a directory for another account than the process comes from its mode bits (the parents are not
   traversed, and the line says so).
 - **Credentials.** A path inside `/run/credentials/<unit>/` (or the `%d` and `$CREDENTIALS_DIRECTORY` forms) maps to
