@@ -118,7 +118,6 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 			return
 		}
 		fmt.Fprintln(rep.out, src.unit.describe())
-		reportDiscovery(rep, o.serve, src)
 	}
 	if src.fromSrc {
 		compareWithConfig(rep, o.serve, src, d)
@@ -224,6 +223,14 @@ func checkTLS(rep *report, env func(string) string, now time.Time, d doctorDeps)
 	certNote, keyNote := "", ""
 	keySource, keyManaged := key, false
 	if u := d.unit; u != nil {
+		if _, _, kind := u.credentialSource(cert); kind == credInvalid {
+			rep.refuse("tls.cert_file is inside the unit's credentials directory but is not a clean credential name")
+			return
+		}
+		if _, _, kind := u.credentialSource(key); kind == credInvalid {
+			rep.refuse("tls.key_file is inside the unit's credentials directory but is not a clean credential name")
+			return
+		}
 		if name, src, kind := u.credentialSource(cert); kind == credFile {
 			cert, certNote = src, fmt.Sprintf(" (via LoadCredential %q)", name)
 		} else if kind == credManaged {

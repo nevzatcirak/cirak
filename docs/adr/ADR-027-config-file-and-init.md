@@ -430,7 +430,8 @@ about the code, no new decision:
 - **Identity.** `systemctl show` also prints `User=`, `Group=`, `ActiveState=`, `MainPID=` and the credential
   directives (still the doctor's one command). The uid every ownership rule compares with is the unit's account
   (`cmd/cirak/unitsvc.go`: `unitContext`, `doctorDeps.serviceUID`), resolved through the account database; a unit
-  without `User=` keeps the doctor's own account (the line says so); an account that does not resolve is `REFUSED`. The ownership rules read `stat` only. The
+  without `User=` is a system unit and runs as root (uid 0, whoever runs the doctor); an account that does not
+  resolve is `REFUSED` by `doctor` and by `config check --from-unit`, and is never root. The ownership rules read `stat` only. The
   `r-x`/`rwx` of a directory for another account than the process comes from its mode bits (the parents are not
   traversed, and the line says so).
 - **Credentials.** A path inside `/run/credentials/<unit>/` (or the `%d` and `$CREDENTIALS_DIRECTORY` forms) maps to
@@ -441,8 +442,8 @@ about the code, no new decision:
 - **Listening.** The probe reports "listening (unit active, MainPID n)" on a connect, and for an active unit that does
   not answer it names the failure class and whether `/proc/<MainPID>/net/tcp` shows the port (the unit's own network
   namespace); "not running" is only said for a unit that is not active.
-- **Discovery.** The doctor lists the config candidates and why one is skipped (`permission denied` under a sandbox);
-  `locateConfig` itself is H6-FIX-1 (#598).
+- **Discovery.** The doctor prints what the start path's discovery skipped (#600, `locateConfigFull`) once and does not
+  probe the candidates itself; a system-file `EACCES` is refused as the start refuses it.
 - **UNVERIFIED.** The `systemctl show` formats of `LoadCredential=` and `MainPID=` (from systemd's documentation, not a
   live host); behaviour on a live unit (the maintainer's H6 host) was not run by the worker.
 

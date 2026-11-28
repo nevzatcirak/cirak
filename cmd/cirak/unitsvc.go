@@ -14,8 +14,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/nevzatcirak/cirak/internal/config"
 )
 
 // The service identity and the credentials of a unit (H6-FIX-2, #599; ADR-027 "As built"). `doctor --from-unit`
@@ -78,7 +76,7 @@ type unitContext struct {
 	full     string // name with systemd's ".service" when the argument had no unit-type suffix
 	svc      *unitService
 	uid, gid uint32
-	err      error // the account could not be resolved: only the doctor refuses on it; config import/check do not need the account
+	err      error // the account could not be resolved: `doctor` and `config check` refuse on it (`config import` does not use the account)
 }
 
 var unitTypeSuffix = regexp.MustCompile(`\.(service|socket|target|timer|scope|slice|path|mount|automount|swap|device)$`)
@@ -93,8 +91,9 @@ func unitFullName(name string) string {
 // credentialsDir is the directory systemd shows the unit as $CREDENTIALS_DIRECTORY.
 func (u *unitContext) credentialsDir() string { return "/run/credentials/" + u.full }
 
-// newUnitContext resolves the account of the unit. A unit without User= keeps the doctor's own account. An account that
-// cannot be resolved sets err (the doctor refuses on it), never a fall back to the doctor's own uid.
+// newUnitContext resolves the account of the unit. A unit without User= runs as root. An account that cannot be
+// resolved sets err (the doctor and `config check` refuse on it) and becomes an account that is neither root nor
+// anybody: never a fall back to the doctor's own uid, never uid 0.
 func (d doctorDeps) newUnitContext(name string, svc *unitService) (*unitContext, error) {
 	if svc == nil {
 		svc = &unitService{}
@@ -107,15 +106,12 @@ func (d doctorDeps) newUnitContext(name string, svc *unitService) (*unitContext,
 	if lookupGroup == nil {
 		lookupGroup = osLookupGroup
 	}
-	if svc.User == "" {
-		// no User=: the unit names no account to compare with, so the doctor's own is kept (what the doctor did
-		// before); a system unit with no User= runs as root, and a doctor run as root says the same
-		u.uid, u.gid = uint32(d.uid), uint32(os.Getegid())
-	}
+	// Every unit read with `systemctl show` (no --user) is a system unit: with no User= it runs as root, whoever
+	// runs the doctor (uid 0, gid 0). The checks are made by stat against that account, never against the doctor's.
 	if svc.User != "" {
 		uid, gid, err := lookupUser(svc.User)
 		if err != nil {
-			u.err = fmt.Errorf("User=%s cannot be resolved on this host (%v), so ownership cannot be checked as the service user", svc.User, err)
+			u.fail(fmt.Errorf("User=%s cannot be resolved on this host (%v), so ownership cannot be checked as the service user", svc.User, err))
 			return u, nil
 		}
 		u.uid, u.gid = uid, gid
@@ -123,7 +119,7 @@ func (d doctorDeps) newUnitContext(name string, svc *unitService) (*unitContext,
 	if svc.Group != "" {
 		gid, err := lookupGroup(svc.Group)
 		if err != nil {
-			u.err = fmt.Errorf("Group=%s cannot be resolved on this host (%v)", svc.Group, err)
+			u.fail(fmt.Errorf("Group=%s cannot be resolved on this host (%v)", svc.Group, err))
 			return u, nil
 		}
 		u.gid = gid
@@ -156,9 +152,15 @@ func osLookupGroup(name string) (uint32, error) {
 	return uint32(gid), nil
 }
 
+// unknownAccount is the id of an account that could not be resolved: no file is owned by it and it is not root.
+const unknownAccount = ^uint32(0)
+
+// fail records that the account cannot be resolved and makes it an account that can never satisfy a check.
+func (u *unitContext) fail(err error) { u.err, u.uid, u.gid = err, unknownAccount, unknownAccount }
+
 // describe is the one value-free line that says whom the checks are made as.
 func (u *unitContext) describe() string {
-	who := fmt.Sprintf("the account of this process (uid %d): the unit sets no User= (a system unit with none runs as root: run the doctor as root to check it as root)", u.uid)
+	who := fmt.Sprintf("root (uid %d, gid %d): the unit sets no User=, and a system unit with none runs as root", u.uid, u.gid)
 	if u.svc.User != "" {
 		who = fmt.Sprintf("%s (uid %d, gid %d)", u.svc.User, u.uid, u.gid)
 	}
@@ -181,6 +183,7 @@ const (
 	credFile                    // LoadCredential= with a plain source file
 	credManaged                 // supplied by systemd itself (SetCredential=, LoadCredentialEncrypted=)
 	credUnknown                 // inside the credentials directory but declared by no directive of the unit
+	credInvalid                 // inside the credentials directory but not a single clean credential name
 )
 
 // credentialRef resolves a path to the credential it names: %d/<n>, ${CREDENTIALS_DIRECTORY}/<n>,
@@ -195,11 +198,24 @@ func (u *unitContext) credentialRef(path string) (name string, ok bool) {
 	return "", false
 }
 
+// insideCredentials reports whether a path starts in the unit's credentials directory in any of its forms.
+func (u *unitContext) insideCredentials(path string) bool {
+	for _, prefix := range []string{"%d/", "${CREDENTIALS_DIRECTORY}/", "$CREDENTIALS_DIRECTORY/", u.credentialsDir() + "/", "/run/credentials/" + u.name + "/"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // credentialSource resolves a path through the unit's directives. The returned source is the file systemd loads
 // the credential from when kind is credFile.
 func (u *unitContext) credentialSource(path string) (name, source string, kind credKind) {
 	name, ok := u.credentialRef(path)
 	if !ok {
+		if u.insideCredentials(path) {
+			return "", "", credInvalid
+		}
 		return "", "", credNone
 	}
 	if src, ok := u.svc.Creds[name]; ok {
@@ -250,6 +266,8 @@ func readSecretUnit(env func(string) string, name string, u *unitContext) (strin
 		return readSecret(env, name)
 	case credManaged:
 		return "", fmt.Errorf("%s_FILE: credential %q is %w: not checked here", name, cname, errManagedCredential)
+	case credInvalid:
+		return "", fmt.Errorf("%s_FILE is inside the unit's credentials directory but is not a clean credential name (one name of [A-Za-z0-9._-], no path)", name)
 	case credUnknown:
 		return "", fmt.Errorf("%s_FILE names credential %q, which no LoadCredential=, LoadCredentialEncrypted= or SetCredential= of the unit declares", name, cname)
 	}
@@ -295,6 +313,9 @@ func secretVia(env func(string) string, name string, u *unitContext) string {
 // itself are judged against the owner, the group and the others, never setuid: the traversal of its parents is
 // not checked, which the caller says.
 func accessAs(u *unitContext, path string, write bool, kernel func(string) bool) (ok bool, leafOnly bool) {
+	if u != nil && u.err != nil {
+		return false, true // an account that could not be resolved never passes
+	}
 	if u == nil || u.uid == uint32(os.Geteuid()) {
 		return kernel(path), false
 	}
@@ -338,7 +359,7 @@ func pidListens(pid, port int) (bool, error) {
 	found := false
 	var firstErr error
 	for _, f := range []string{"tcp", "tcp6"} {
-		data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "net", f))
+		data, err := readCapped(filepath.Join("/proc", strconv.Itoa(pid), "net", f), procNetCap)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -389,29 +410,6 @@ func dialReason(err error) string {
 	return "failed"
 }
 
-// discoveryCandidates is the order locateConfig tries when no config is named: the system file, then the XDG or
-// per-user file. It is read-only and mirrors locateConfig so the doctor can say why a candidate was skipped.
-func discoveryCandidates(flagPath string, env func(string) string, home func() (string, error)) (explicit string, candidates []string, homeErr error) {
-	switch {
-	case flagPath != "":
-		return flagPath, nil, nil
-	case env("CIRAK_CONFIG") != "":
-		return env("CIRAK_CONFIG"), nil, nil
-	}
-	candidates = []string{systemConfigPath}
-	if x := env("XDG_CONFIG_HOME"); x != "" {
-		candidates = append(candidates, filepath.Join(x, "cirak", "config.json"))
-	} else if h, err := home(); err == nil && h != "" {
-		candidates = append(candidates, filepath.Join(h, ".config", "cirak", "config.json"))
-	} else {
-		homeErr = errors.New("the source sets no absolute HOME")
-	}
-	return "", candidates, homeErr
-}
-
-// configExists is config.Exists; a variable so a test can present a candidate the unit cannot see.
-var configExists = config.Exists
-
 // leafNote says, when accessAs judged mode bits only, that the parents of the directory were not traversed.
 func leafNote(leafOnly bool) string {
 	if leafOnly {
@@ -424,33 +422,6 @@ func leafNote(leafOnly bool) string {
 func writable(u *unitContext, path string) bool {
 	ok, _ := accessAs(u, path, true, canWriteDir)
 	return ok
-}
-
-// reportDiscovery says, value-free, which config candidates the unit's discovery would try and why one is not
-// used (H6-FIX-1, #598: a per-user path under /home that the unit's sandbox hides). An explicit CIRAK_CONFIG or
-// --config is not a discovery and prints nothing. It reads nothing but each candidate's existence.
-func reportDiscovery(rep *report, f serveFlags, src *envSource) {
-	explicit, candidates, homeErr := discoveryCandidates(f.config, src.getenv, src.home)
-	if explicit != "" {
-		return
-	}
-	fmt.Fprintln(rep.out, "config discovery (no CIRAK_CONFIG or --config):")
-	for _, c := range candidates {
-		ok, err := configExists(c)
-		switch {
-		case err != nil && (errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)):
-			fmt.Fprintf(rep.out, "  candidate %s: skipped, permission denied (a ProtectHome= or ProtectSystem= sandbox hides it from the unit; set CIRAK_CONFIG)\n", c)
-		case err != nil:
-			fmt.Fprintf(rep.out, "  candidate %s: skipped, %v\n", c, unwrapErr(err))
-		case ok:
-			fmt.Fprintf(rep.out, "  candidate %s: found\n", c)
-		default:
-			fmt.Fprintf(rep.out, "  candidate %s: not present\n", c)
-		}
-	}
-	if homeErr != nil {
-		fmt.Fprintf(rep.out, "  per-user candidate: not tried (%v)\n", homeErr)
-	}
 }
 
 // serviceUIDOf is the uid the ownership rules compare against for a source: the unit's account, else fallback.
@@ -508,4 +479,17 @@ func stateWord(u *unitContext) string {
 		return "in an unknown state"
 	}
 	return u.svc.Active
+}
+
+// procNetCap bounds one /proc/<pid>/net/tcp read (a host with very many sockets cannot make the doctor read without end).
+const procNetCap = 4 << 20
+
+// readCapped reads at most max bytes of a file.
+func readCapped(path string, max int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, int64(max)))
 }

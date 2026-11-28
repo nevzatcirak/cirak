@@ -115,6 +115,10 @@ func runConfigCheck(args []string, d doctorDeps) int {
 	}
 	rep := &report{out: d.stdout}
 	src, ok := d.selectSource(rep, *fromUnit, *envFile)
+	if ok && src.unit != nil && src.unit.err != nil {
+		rep.refuse("unit %s: %v", *fromUnit, src.unit.err) // never a clean result for an account that was not resolved
+		ok = false
+	}
 	if ok {
 		checkConfigurationHome(rep, *flags, src.getenv, src.environ, serviceUIDOf(src, d.uid), *printEffective, src.home, src.fromSrc, src.unit)
 	}

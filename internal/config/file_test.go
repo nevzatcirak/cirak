@@ -156,11 +156,11 @@ func TestLoadFileRules(t *testing.T) {
 
 func TestExists(t *testing.T) {
 	d := privateDir(t)
-	if ok, err := Exists(filepath.Join(d, "nope")); ok || err != nil {
+	if ok, err := ExistsWith(filepath.Join(d, "nope"), os.Lstat); ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
 	p := writeConfig(t, d, "{}", 0o600)
-	if ok, err := Exists(p); !ok || err != nil {
+	if ok, err := ExistsWith(p, os.Lstat); !ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
 	// a dangling symlink "exists", so the file rules refuse it instead of discovery skipping it
@@ -168,7 +168,7 @@ func TestExists(t *testing.T) {
 	if err := os.Symlink(filepath.Join(d, "gone"), link); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := Exists(link); !ok || err != nil {
+	if ok, err := ExistsWith(link, os.Lstat); !ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
 }
@@ -263,5 +263,22 @@ func TestDiscover(t *testing.T) {
 	// Exists is unchanged: any error but "does not exist" is returned, EACCES included
 	if ok, err := ExistsWith("/x/y", deny(syscall.EACCES)); ok || err == nil {
 		t.Fatalf("Exists tolerated EACCES: %v %v", ok, err)
+	}
+}
+
+// R601-FIX-1 (#603 P3-2): the skip reasons are fixed phrases (no errno text, no value); a change is a decision.
+func TestDiscoverSkipReasonsArePinned(t *testing.T) {
+	deny := func(e error) Lstater {
+		return func(string) (os.FileInfo, error) { return nil, &os.PathError{Op: "lstat", Path: "/x/y", Err: e} }
+	}
+	_, sk, _ := Discover("/x/y", true, deny(syscall.ENOTDIR))
+	if sk == nil || sk.Reason != "a directory on the path is not a directory" {
+		t.Errorf("ENOTDIR reason: %+v", sk)
+	}
+	for _, e := range []error{syscall.EACCES, syscall.EPERM} {
+		_, sk, _ = Discover("/x/y", true, deny(e))
+		if sk == nil || sk.Reason != "permission denied on a directory of the path (for example a unit's ProtectHome)" {
+			t.Errorf("%v reason: %+v", e, sk)
+		}
 	}
 }

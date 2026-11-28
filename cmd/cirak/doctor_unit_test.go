@@ -88,18 +88,6 @@ func TestFromUnitChecksOwnershipAsTheUnitUserNotTheProcessUID(t *testing.T) {
 	}
 }
 
-func TestFromUnitWithoutUserKeepsTheDoctorsOwnAccount(t *testing.T) {
-	s := newUnitScn(t)
-	s.show()
-	s.h.show = strings.Replace(strings.Replace(s.h.show, "User=harness-bridge\n", "User=\n", 1), "Group=harness-bridge\n", "Group=\n", 1)
-	// the doctor's uid is not root and not the fixture owner: the unit names no account, so that uid is the one used
-	s.run()
-	out := s.h.all()
-	if want := "service user: the account of this process (uid " + strconv.Itoa(int(s.selfUID)) + "): the unit sets no User="; !strings.Contains(out, want) {
-		t.Errorf("a unit without User= does not keep the doctor's account (%q):\n%s", want, out)
-	}
-}
-
 func TestFromUnitUnknownAccountIsRefusedNotGuessed(t *testing.T) {
 	s := newUnitScn(t)
 	s.show()
@@ -305,37 +293,6 @@ func mapString(m map[string]string) string {
 	return b.String()
 }
 
-func TestFromUnitReportsConfigDiscoveryCandidates(t *testing.T) {
-	s := newUnitScn(t)
-	home := filepath.Join(s.h.f.dir, "home")
-	s.show()
-	// no CIRAK_CONFIG: the system file and the unit's per-user file are the candidates
-	s.h.show = strings.Replace(s.h.show, "CIRAK_CONFIG="+s.h.f.cfg+" ", "HOME="+home+" ", 1)
-	user := filepath.Join(home, ".config", "cirak", "config.json")
-	old := configExists
-	defer func() { configExists = old }()
-	configExists = func(p string) (bool, error) {
-		switch p {
-		case systemConfigPath:
-			return false, nil
-		case user:
-			return false, &fs.PathError{Op: "stat", Path: p, Err: syscall.EACCES}
-		}
-		return old(p)
-	}
-	s.run()
-	out := s.h.all()
-	for _, want := range []string{
-		"config discovery (no CIRAK_CONFIG or --config):",
-		"  candidate " + systemConfigPath + ": not present",
-		"  candidate " + user + ": skipped, permission denied (a ProtectHome= or ProtectSystem= sandbox hides it from the unit; set CIRAK_CONFIG)",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q:\n%s", want, out)
-		}
-	}
-}
-
 func TestFromUnitPlainProcessSourceIsUnchanged(t *testing.T) {
 	h := newDH(t)
 	if code := h.run("--config", h.f.cfg); code != 0 || strings.Contains(h.all(), "service user:") || strings.Contains(h.all(), "config discovery") {
@@ -357,8 +314,8 @@ func TestCredentialRefForms(t *testing.T) {
 		"/run/credentials/" + svcUnit + "/pw":           {"pw", credManaged},
 		"/run/credentials/" + svcUnit + "/nope":         {"nope", credUnknown},
 		"/run/credentials/other.service/token":          {"", credNone},
-		"/run/credentials/" + svcUnit + "/../token":     {"", credNone},
-		"/run/credentials/" + svcUnit + "/a/b":          {"", credNone},
+		"/run/credentials/" + svcUnit + "/../token":     {"", credInvalid},
+		"/run/credentials/" + svcUnit + "/a/b":          {"", credInvalid},
 		"/etc/hb/token":                                 {"", credNone},
 		"":                                              {"", credNone},
 	} {
@@ -471,5 +428,144 @@ func TestConfigCheckFromUnitUsesTheUnitsAccountToo(t *testing.T) {
 	code := runConfigDeps([]string{"check", "--from-unit", svcUnit}, d)
 	if strings.Contains(out.String(), "REFUSED") || code == 2 {
 		t.Fatalf("config check as the unit's account refused, exit %d:\n%s", code, out.String())
+	}
+}
+
+// ---- R601-FIX-1 (#604): two false-PASS paths, discovery in step with the start path ----
+
+func TestConfigCheckFromUnitRefusesAnUnresolvableAccount(t *testing.T) {
+	s := newUnitScn(t)
+	s.show()
+	s.h.show = strings.Replace(s.h.show, "User=harness-bridge", "User=nobody-here", 1)
+	d := s.h.deps()
+	d.uid = int(s.selfUID)
+	d.lookupUser = func(string) (uint32, uint32, error) { return 0, 0, errors.New("no such user") }
+	var out strings.Builder
+	d.stdout, d.stderr = &out, &out
+	code := runConfigDeps([]string{"check", "--from-unit", svcUnit}, d)
+	if code != 2 || strings.Contains(out.String(), "result: clean") || !strings.Contains(out.String(), "User=nobody-here cannot be resolved on this host") {
+		t.Fatalf("config check passed an unresolvable account, exit %d:\n%s", code, out.String())
+	}
+}
+
+func TestAnUnresolvedAccountIsNeverRootAndNeverPasses(t *testing.T) {
+	s := newUnitScn(t)
+	s.show()
+	d := s.h.deps()
+	d.lookupUser = func(string) (uint32, uint32, error) { return 0, 0, errors.New("no such user") }
+	u, err := d.newUnitContext(svcUnit, &unitService{User: "nobody-here"})
+	if err != nil || u.err == nil {
+		t.Fatalf("an unresolved account must set err: %v %v", u, err)
+	}
+	if u.uid == 0 || u.gid == 0 {
+		t.Errorf("an unresolved account is root (uid %d gid %d)", u.uid, u.gid)
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil { // even the "others" bits must not let it through
+		t.Fatal(err)
+	}
+	if ok, _ := accessAs(u, dir, false, func(string) bool { return true }); ok {
+		t.Error("an unresolved account was given r-x")
+	}
+	if ok, _ := accessAs(u, dir, true, func(string) bool { return true }); ok {
+		t.Error("an unresolved account was given rwx")
+	}
+	// the same for a Group= that does not resolve
+	d.lookupUser = func(string) (uint32, uint32, error) { return 4000, 4000, nil }
+	d.lookupGroup = func(string) (uint32, error) { return 0, errors.New("no such group") }
+	if u, _ = d.newUnitContext(svcUnit, &unitService{User: "x", Group: "nogroup-here"}); u.err == nil || u.gid == 0 {
+		t.Errorf("an unresolved group: err=%v gid=%d", u.err, u.gid)
+	}
+}
+
+// A system unit (systemctl show without --user) with no User= runs as root: the checks are made as uid 0 whoever
+// runs the doctor, and a directory owned by the doctor's own account is not "owned by the service user".
+func TestFromUnitWithoutUserIsRootWhoeverRunsTheDoctor(t *testing.T) {
+	s := newUnitScn(t)
+	s.h.noUser = true
+	s.show()
+	s.h.show = strings.Replace(strings.Replace(s.h.show, "User=harness-bridge\n", "", 1), "Group=harness-bridge\n", "", 1)
+	old := fileOwnerFn
+	defer func() { fileOwnerFn = old }()
+	fileOwnerFn = func(fs.FileInfo) (uint32, bool) { return s.selfUID, true } // everything is "owned by the doctor's uid"
+	s.run()
+	out := s.h.all()
+	if !strings.Contains(out, "service user: root (uid 0, gid 0): the unit sets no User=, and a system unit with none runs as root") {
+		t.Errorf("a unit without User= is not checked as root:\n%s", out)
+	}
+	if !strings.Contains(out, "must be owned by the service user") && !strings.Contains(out, "must be owned by the process user") {
+		t.Errorf("a directory owned by the doctor's uid passed for a root unit:\n%s", out)
+	}
+}
+
+func TestFromUnitDiscoveryFollowsTheStartPath(t *testing.T) {
+	home := func(s *unitScn) (string, string) {
+		h := filepath.Join(s.h.f.dir, "home")
+		return h, filepath.Join(h, ".config", "cirak", "config.json")
+	}
+	deny := func(t *testing.T, dir string, e error) {
+		old := lstatFn
+		lstatFn = func(p string) (os.FileInfo, error) {
+			if p == dir || strings.HasPrefix(p, dir+string(filepath.Separator)) {
+				return nil, &os.PathError{Op: "lstat", Path: p, Err: e}
+			}
+			return os.Lstat(p)
+		}
+		t.Cleanup(func() { lstatFn = old })
+	}
+	t.Run("a per-user EACCES is #600's skip, printed once", func(t *testing.T) {
+		s := newUnitScn(t)
+		h, user := home(s)
+		s.show()
+		s.h.show = strings.Replace(s.h.show, "CIRAK_CONFIG="+s.h.f.cfg+" ", "HOME="+h+" ", 1)
+		deny(t, h, syscall.EACCES)
+		s.run()
+		out := s.h.all()
+		if n := strings.Count(out, "skipped candidate "+user); n != 1 {
+			t.Errorf("the skipped candidate is printed %d times:\n%s", n, out)
+		}
+		for _, bad := range []string{"config discovery", "set CIRAK_CONFIG", "candidate " + user + ": skipped"} {
+			if strings.Contains(out, bad) {
+				t.Errorf("a second discovery block (%q) is printed:\n%s", bad, out)
+			}
+		}
+	})
+	t.Run("a system file EACCES is fatal as the start refuses it", func(t *testing.T) {
+		s := newUnitScn(t)
+		h, _ := home(s)
+		s.show()
+		s.h.show = strings.Replace(s.h.show, "CIRAK_CONFIG="+s.h.f.cfg+" ", "HOME="+h+" ", 1)
+		deny(t, filepath.Dir(systemConfigPath), syscall.EACCES)
+		code := s.run()
+		out := s.h.all()
+		if code != 2 || !strings.Contains(out, "REFUSED") || !strings.Contains(out, systemConfigPath) || !strings.Contains(out, "permission denied") {
+			t.Errorf("a system file EACCES is not refused, exit %d:\n%s", code, out)
+		}
+	})
+}
+
+func TestACredentialPathThatIsNotACleanNameIsRefused(t *testing.T) {
+	for _, tail := range []string{"../token", "a/b", "./token", ".hidden/../x"} {
+		s := newUnitScn(t)
+		s.show()
+		s.h.show = strings.Replace(s.h.show, "CIRAK_TOKEN_FILE=/run/credentials/"+svcUnit+"/token", "CIRAK_TOKEN_FILE=/run/credentials/"+svcUnit+"/"+tail, 1)
+		code := s.run()
+		if code != 2 || !strings.Contains(s.h.all(), "is not a clean credential name") {
+			t.Errorf("%q: exit %d:\n%s", tail, code, s.h.all())
+		}
+	}
+}
+
+func TestProcNetReadIsCapped(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "tcp")
+	big := strings.Repeat("   0: 0100007F:1111 00000000:0000 01 00000000:00000000 00:00000000 00000000  1000        0 1 1 0 100 0 0 10 0\n", 80000) // > 4 MiB
+	writeFile(t, p, "  sl  local_address\n"+big+"   9: 0100007F:20FB 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 2 1 0 100 0 0 10 0\n", 0o600)
+	data, err := readCapped(p, procNetCap)
+	if err != nil || len(data) > procNetCap {
+		t.Fatalf("read %d bytes (cap %d): %v", len(data), procNetCap, err)
+	}
+	if procNetListens(string(data), 8443) {
+		t.Error("a line past the cap was read")
 	}
 }
