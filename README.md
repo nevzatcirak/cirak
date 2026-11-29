@@ -45,12 +45,24 @@ request: approve or reject prompts in OpenCode/Claude Code, and keep per-call ap
 
 Cirak is a v0.1 project maintained by one person, with **no SLA** and best-effort security response. Supported: the
 latest minor of the latest release, linux/amd64 and linux/arm64, with OpenCode **1.19.4** (the version pinned by
-ADR-017). darwin builds are experimental with core features only; Windows is not supported. The Claude Code adapter
-is off by default and experimental. The repository's public remote Claude Chat acceptance is not recorded yet — see
-[H3 evidence](docs/H3_EVIDENCE.md); local MCP and the deterministic local checks are what this repository exercises.
-The legacy `BRIDGE_*` names are accepted until v0.2.0 with one warning per variable; a `CIRAK_X` and `BRIDGE_X` with
-different values refuse the start ([ADR-026 §2.3](docs/adr/ADR-026-cirak-name-and-distribution.md)). Report
-vulnerabilities through GitHub private vulnerability reporting, never a public issue ([SECURITY](SECURITY.md)).
+ADR-017). The Claude Code adapter is off by default and experimental. The repository's public remote Claude Chat
+acceptance is not recorded yet — see [H3 evidence](docs/H3_EVIDENCE.md); local MCP and the deterministic local
+checks are what this repository exercises. The legacy `BRIDGE_*` names are accepted until v0.2.0 with one warning
+per variable; a `CIRAK_X` and `BRIDGE_X` with different values refuse the start
+([ADR-026 §2.3](docs/adr/ADR-026-cirak-name-and-distribution.md)). Report vulnerabilities through GitHub private
+vulnerability reporting, never a public issue ([SECURITY](SECURITY.md)).
+
+| Platform | Status in v0.1 |
+| --- | --- |
+| linux/amd64, linux/arm64 | Supported (the release targets) |
+| macOS (darwin/amd64, darwin/arm64) | Experimental; core features only, runtime unverified |
+| Windows via WSL2 | Run the linux/amd64 or linux/arm64 build inside WSL2; see [Windows (WSL2)](docs/QUICKSTART.md#windows-wsl2) |
+| Native Windows | Planned (ADR-028); no native Windows binary in v0.1 |
+
+There is no native Windows binary in v0.1 (D29 Q5, D36): Windows users run the Linux build inside WSL2, with
+OpenCode and the workspace on the Linux filesystem. The [Windows (WSL2) quickstart](docs/QUICKSTART.md#windows-wsl2)
+covers WSL installation, the pinned OpenCode 1.19.4 install, Cirak install, systemd, the dashboard and the
+`/mnt/c` limits.
 
 ## Install and first run
 
