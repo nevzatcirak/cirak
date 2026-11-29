@@ -7,13 +7,19 @@ Windows work, and where an equivalent does not exist the feature is off on Windo
 
 This ADR changes no code and amends no accepted ADR. When it is accepted it amends **ADR-026 section 1.2** (the platform
 table: "windows/amd64 does not compile"), the Windows sentence of the targets list in **ADR-026 section 3.1**, and the
-npm wrapper of **ADR-026 section 4.3**; nothing else. It keeps ADR-006, 009, 010, 011, 014, 019, 020, 021, 022, 023, 024 and 025 as they are: a Windows build must
-satisfy the same invariants, or the feature is off.
+npm wrapper of **ADR-026 section 4.3**; nothing else. It keeps ADR-006, 009, 010, 011, 014, 019, 021, 022, 023, 024 and 025
+as they are: a Windows build must satisfy the same invariants, or the feature is off.
+
+**One later amendment is named in advance.** Slice W5 (the Windows admin endpoint, section 2.3) is **not** part of the
+first Windows release; if and when it is accepted it **amends ADR-020** (the peer rule `:79-80`, the authorization row
+`:200`, the audit `principal` field `:225`, the wiring note `:252`) and **`docs/CONTRACTS.md`** (`:733`, `:860`) by adding
+a Windows form next to the Linux `SO_PEERCRED` / `admin:uid=<n>` text, in that slice's own PR and with the maintainer's
+acceptance. Until then ADR-020 and CONTRACTS are unchanged and the admin endpoint is off on Windows.
 
 Evidence labels. **V** = verified on 2026-11-29 from the cited source (Microsoft Learn pages fetched as text, the local
-go1.27.2 `go doc` and GOROOT source, the `golang.org/x/sys@v0.41.0` module source, this repository at `main` `8baed13`).
+go1.27.2 `go doc` and GOROOT source, the `golang.org/x/sys@v0.41.0` module source, this repository at `main`: measured at `8baed13`, re-checked at `3de7fb0`, which adds only README and QUICKSTART text).
 **U** = **UNVERIFIED**: no Windows host was available to this research, so every runtime behaviour on Windows is U until
-the acceptance evidence of section 8 exists. Sources are listed once, at the end (S1 to S22).
+the acceptance evidence of section 8 exists. Sources are listed once, at the end (S1 to S26).
 
 ## 0. Measured starting point (measure first)
 
@@ -23,10 +29,11 @@ the acceptance evidence of section 8 exists. Sources are listed once, at the end
 |---|---|---|
 | `internal/config` | `syscall.O_NOFOLLOW` | `internal/config/file.go:59` |
 | `internal/overlay` | `syscall.Flock`, `LOCK_EX`, `LOCK_NB`, `syscall.Stat_t` (x3) | `internal/overlay/overlay.go:182, 236, 241, 406` |
-| `cmd/cirak` | `syscall.O_NOFOLLOW` | `cmd/cirak/initfs.go:24` |
+| `cmd/cirak` | `syscall.O_NOFOLLOW` (two sites) | `cmd/cirak/initfs.go:24` (`createExclusive`) and `:116` (`readNoFollow`) |
 
 ADR-026 section 1.2 named only the first-failing file (`overlay.go:182`) because the compiler stops at the first failing
-package; with those three patched in a scratch copy **nothing else in production code fails to compile** (V). `go vet`
+package; with those patched in a scratch copy (all five sites above, including **both** `initfs.go` sites) **nothing else in
+production code fails to compile, for windows/amd64 and windows/arm64** (V). `go vet`
 of the tests fails in four more files, all test-only: `internal/lifecycle/authz_test.go` (`syscall.Mkfifo`),
 `internal/adapters/claudecode/runner/group_test.go` (`syscall.Kill`), `cmd/cirak/init_support_test.go` (`syscall.Umask`)
 and `internal/dashboard/sweepc_test.go` (`setPostBindHookForTesting`, defined only in `listen_linux.go:91`). darwin builds
@@ -58,12 +65,12 @@ subpackage is in the same module, so a port adds **no module to `go.mod`** (sect
 
 ## 2. Unix dependency by dependency
 
-For each: current code (file:line at `8baed13`), the Windows equivalent with sources, recommendation, test plan.
+For each: current code (file:line at `3de7fb0`; the cited files are unchanged since `8baed13`), the Windows equivalent with sources, recommendation, test plan.
 
 ### 2.1 Secret and config files (`0600`, owner, no follow)
 
 **Current.**
-- `internal/config/file.go:38-66` (`Load`): `Lstat`; regular file; no setuid/setgid/sticky and `Perm() == 0o600` (`:45`);
+- `internal/config/file.go:38-66` (`ReadChecked`, called by `Load` at `:18`): `Lstat`; regular file; no setuid/setgid/sticky and `Perm() == 0o600` (`:45`);
   owner is the process user via `ownerOf` (`:48`, `owner_unix.go`; `owner_other.go` refuses); parent not group or world
   writable (`:56`); open with `O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC` (`:59`) and `os.SameFile` between the inspected and the
   opened entry (`:66`).
@@ -88,14 +95,20 @@ For each: current code (file:line at `8baed13`), the Windows equivalent with sou
 
 **Rule (recommended).** A secret or config file passes when, on a handle opened without following a reparse point:
 (1) it is a regular disk file (`GetFileType == FILE_TYPE_DISK`), not a reparse point (`FileAttributeTagInfo`), link count
-1 (`ByHandleFileInformation.NumberOfLinks`, V `types_windows.go:890`); (2) its owner SID is the service account SID (the
-analogue of "owned by the process user") or a root-equivalent SID (`NT AUTHORITY\SYSTEM`, `BUILTIN\Administrators`);
-(3) its DACL has `SE_DACL_PROTECTED` (no inherited ACE) and every **allow** ACE belongs to the service SID or a
-root-equivalent SID, and no ACE for `Everyone`, `Users`, `Authenticated Users` or any other principal; (4) its parent
-directory grants no write, append, delete-child, `WRITE_DAC` or `WRITE_OWNER` right to a principal outside that set (the
+1 (`ByHandleFileInformation.NumberOfLinks`, V `types_windows.go:890`); (2) its owner SID is the service account SID **only** (the
+analogue of "owned by the process user", `internal/config/file.go:48-50`, which has no root exception);
+(3) its DACL has `SE_DACL_PROTECTED` (no inherited ACE) and its only **allow** ACE belongs to the service SID, with no
+ACE for `Everyone`, `Users`, `Authenticated Users`, `SYSTEM`, `Administrators` or any other principal; (4) its parent
+directory grants no write, append, delete-child, `WRITE_DAC` or `WRITE_OWNER` right to a principal outside the service SID (the
 analogue of "not group or world writable"); (5) the handle is compared with the inspected entry (`os.SameFile` works on
-Windows file indexes) to close the swap window (the analogue of `SameFile` at `file.go:66`). Root-equivalent SIDs are
-included because root also bypasses mode bits on Linux; whether to be stricter is **Q1**.
+Windows file indexes) to close the swap window (the analogue of `SameFile` at `file.go:66`).
+
+**Strict is the recommendation; the relaxation is the maintainer's.** A relaxed form that also accepts `NT AUTHORITY\SYSTEM`
+and `BUILTIN\Administrators` as owner and as allow ACEs (so that backup tooling and administrators can read the file) is
+a **deliberate relaxation, not a Linux equivalent**: Linux config and secret files must be owned by the process user with
+no root exception (`internal/config/file.go:48-50`; `readSecret`, `cmd/cirak/secret.go:25-34`). It is offered only as
+the maintainer's choice (**Q1**). The lifecycle root rule is different on Linux and keeps a root-equivalent form: it
+accepts "the service user **or root**" (`internal/lifecycle/config.go:343-345`), see 2.2.
 
 **What `cirak init` writes.** The config directory, the config file, the token file and every backup are created with a
 `SECURITY_ATTRIBUTES` carrying the protected DACL **at creation** (`windows.CreateFile` with `SecurityAttributes`, V S2),
@@ -144,7 +157,7 @@ S1). It does not prohibit crossing volume boundaries or mount points (V, S1 stat
   and `GetEffectiveRightsFromAcl` are not in x/sys v0.41.0): either implement a small DACL evaluator in Go (allow and
   deny ACEs in canonical order, group membership from the account's token groups) or print "UNVERIFIED: not evaluated"
   for another account. Recommendation: the second, with the start-time probe doing the real check; the evaluator is a
-  later, separately reviewed slice (**Q6**).
+  later, separately reviewed slice (**Q6c**).
 
 **Recommendation.** Lifecycle (create/list_catalog/archive) is the riskiest feature on Windows: it needs the whole
 section 2.1 rule, the canonical-path work above, and the overlay lock (section 2.3). It is **off on Windows in the first
@@ -174,19 +187,41 @@ directory owned by the service user, one `flock(LOCK_EX|LOCK_NB)` per session lo
 - Named pipes can carry the same fence in the kernel: `CreateNamedPipe` takes a `SECURITY_ATTRIBUTES` security
   descriptor, `PIPE_REJECT_REMOTE_CLIENTS` rejects network clients and `FILE_FLAG_FIRST_PIPE_INSTANCE` fails if the name
   already exists, which prevents a squatter (V, S6; constants in x/sys `types_windows.go`). `GetNamedPipeClientProcessId`
-  returns the client PID (V, S2, S7); Microsoft's remark for Windows 10 1709 limits pipes to an app container in one
-  configuration, so its use is for the audit line only. `ImpersonateNamedPipeClient` can reveal the client token, but it
+  returns the client PID (V, S2, S7; Microsoft's remark for Windows 10 1709 limits pipes to an app container in one
+  configuration); a PID is **not a stable principal** (it is reused) and is not used as one. `ImpersonateNamedPipeClient` can reveal the client token, but it
   acts on the last message read, a failure leaves the **server thread unimpersonated and running as the server**, and a
   privileged server must not proceed on failure (V, S8); it is **not exported by x/sys v0.41.0** (V), so it would be a
   `windows.NewLazySystemDLL("advapi32.dll")` call.
 
-**Recommendation.** The admin endpoint on Windows is a **named pipe** `\\.\pipe\cirak-admin`, created with
-`FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS` and a DACL granting `GENERIC_READ|GENERIC_WRITE` **only to
-the service SID** (and Administrators if Q1 says root-equivalents are included). The kernel enforces "peer is the service
-user" at connect time, which is the property `admin.go:224` enforces; `GetNamedPipeClientProcessId` fills the audit
-`principal` (`admin:pid=...`). Verifying the connected token SID through impersonation is possible but adds an unsafe
-path whose failure mode is privilege confusion; it is offered as an option only (**Q4**). AF_UNIX is **not used** for
-the admin boundary on Windows. The `peerUID` abstraction becomes `peerIdentity` returning an SID string or "kernel-enforced".
+**Operator path (the P2 found by reviews #626 and #628).** A pipe whose DACL grants only the service SID
+(`NT SERVICE\cirak`) has **no actor that can present that SID**: on Linux the operator runs `sudo -u <service user> cirak
+admin release-guard` (`docs/deploy/H5_RUNBOOK.md:224`, `ORPHAN_MESSAGE_RECOVERY.md:230`) and `internal/admin/admin.go:224-230`
+accepts only that uid (root is refused); a virtual account has no password, so there is no documented `runas` equivalent
+(U), and `sc.exe control` user-defined codes carry no payload for a session, execution and ticket. Adding
+`BUILTIN\Administrators` to the DACL is rejected: it is a root-equivalent bypass the Linux design does not have.
+
+**Recommendation (revised after the reviews).**
+1. **First Windows release: the admin endpoint is off.** `internal/admin/socket_other.go` stays the fail-closed stub, so
+   `cirak admin release-guard` says "off on Windows" and `doctor` says so. ADR-020's recovery without restart is then
+   unavailable on Windows: an `unknown` execution is cleared by restarting the service, under the existing ADR-010 rules
+   (the Linux situation before ADR-020). This adds no authority, needs no unverified primitive and touches neither ADR-020
+   nor CONTRACTS.
+2. **Later slice W5 (only after E-W4 and the answers to Q4, Q13 and Q14):** a named pipe `\\.\pipe\cirak-admin`, created with
+   `FILE_FLAG_FIRST_PIPE_INSTANCE` and `PIPE_REJECT_REMOTE_CLIENTS`, with a DACL granting `GENERIC_READ|GENERIC_WRITE` to
+   **exactly two SIDs: the service SID and a dedicated local group `CirakAdmins`** (created by an administrator with
+   printed commands, **empty by default, no implicit members; `BUILTIN\Administrators` is not in the DACL**). The kernel
+   enforces who may connect. The operator path is a member of `CirakAdmins` running `cirak admin release-guard` as
+   themselves: **no password secret and no root-equivalent bypass** (an administrator who adds themselves to the group makes
+   an explicit, auditable membership change, the Windows analogue of root running `sudo -u <service user>`). The server
+   then reads the connecting token's user SID with `ImpersonateNamedPipeClient`, `OpenThreadToken`,
+   `GetTokenInformation(TokenUser)` and `RevertToSelf` (a small reviewed `windows.NewLazySystemDLL("advapi32.dll")`
+   wrapper; **every error closes the connection before a request is read and never leaves the thread impersonating**, S8).
+3. **Principal and audit.** On Windows the audit `principal` is **`admin:sid=<SID string>`** (the connecting token's user
+   SID, a stable identifier; `admin:sid=unknown` if it cannot be read); Linux stays `admin:uid=<n>`. **A PID is not a
+   stable audit principal and does not appear in the line** (ADR-020's audit fields are a closed list). The W5 PR amends
+   ADR-020 (`:79-80`, `:200`, `:225`, `:252`) and CONTRACTS (`:733`, `:860`) to add the Windows form; that amendment needs
+   the maintainer's acceptance (Q14). AF_UNIX is **not used** for the admin boundary on Windows. The `peerUID`
+   abstraction becomes `peerIdentity` returning the SID string.
 
 **Fence.** `execution.AcquireOwnership` uses one `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY)` on a
 fixed byte of each session lock file (x/sys `LockFileEx`, constants at `syscall_windows.go:67-68`, V S2). Microsoft
@@ -200,8 +235,12 @@ process from replacing it while held (the analogue of "never unlink a lock file"
 lock; `overlay.go:236, 241, 406` (`Stat_t` owner, `Nlink`, `Ino`) become `ByHandleFileInformation`
 (`NumberOfLinks`, `FileIndexHigh/Low`) and the owner-SID rule.
 
-**Test plan.** Pipe: connect as another local user (denied), connect remotely (rejected), pre-create the pipe name before
-the service starts (service refuses to start), service SID connects (allowed); two writers on one lock file (second
+**Test plan.** Pipe (slice W5, after E-W4; nothing to test while the endpoint is off except that `release-guard` and `doctor`
+say so): a member of `CirakAdmins` connects (allowed, principal `admin:sid=<their SID>`); the service SID connects
+(allowed; exercised by a service-hosted self-test, because the service is the only actor presenting that SID); a user who
+is not a member, **including an Administrator**, is denied; a remote client is rejected; a pre-created pipe name makes
+the service refuse to start; an impersonation failure closes the connection before a request is read and leaves no
+impersonation; the audit line carries the SID principal and no PID. Locks: two writers on one lock file (second
 fails), a writer killed then restarted (bounded retry, never two writers), lock file replaced while held (blocked by
 sharing mode), link count 2 refused.
 
@@ -217,7 +256,9 @@ refused. The unix form has no token because the `0700` directory is the fence.
 (`internal/dashboard`) and unchanged. The socket form needs a fence equal to `0700`: an AF_UNIX socket in a directory
 whose protected DACL grants only the service SID means other users cannot traverse to the socket path. Whether
 **connect** is gated by the directory DACL (and by the socket file's own DACL) on current Windows builds is **U** (the
-Microsoft devblog describes the file as a reparse point but not its access check, S4). The TCP loopback form is
+Microsoft devblog says "Communication over unix sockets can be secured by controlling the file (or directory) permissions on
+the pathname sockets (or the parent directory)", S4, which supports the design, but no page fetched here shows the
+connect-time check on a current build). The TCP loopback form is
 reachable by every local account on any OS; on Linux it is already the documented weaker form, so offering the same
 form on Windows is parity, not a weakening.
 
@@ -257,8 +298,10 @@ reload and start commands. `doctor` has one `exec.CommandContext`, `systemctl sh
 
 **Recommendation.**
 - Service `cirak` runs as `NT SERVICE\cirak` (**Q3**). `init --install-service` on Windows **prints** the exact
-  `sc.exe create`, `sc.exe failure` and `sc.exe start` commands (never runs them), the same stance as for `systemctl`.
-- `Restart=no` becomes "no recovery actions": `sc.exe failure cirak reset= 0 actions= ""` (printed), and `doctor` reads the
+  `sc.exe create`, `sc.exe failure` and `sc.exe start` commands (never runs them), the same stance as for `systemctl`; the
+  exact `sc.exe` syntax is **U** (no Microsoft page for it was fetched here) and is checked in E-W1.
+- `Restart=no` becomes "no recovery actions": `sc.exe failure cirak reset= 0 actions= ""` (printed; its syntax and effect
+  are **U**), and `doctor` reads the
   recovery configuration through `mgr.Service` (in process, no exec), so Windows needs **zero** `exec` calls in `doctor`
   (the one-exec rule of `doctor.go:599` becomes zero exec).
 - The token is a file under `%ProgramData%\cirak\` with the 2.1 DACL; `RuntimeDirectory`/`StateDirectory` become
@@ -297,7 +340,7 @@ enumerate members (`QueryInformationJobObject(JobObjectBasicProcessIdList)`, V S
 for **OpenCode** is an HTTP abort and is unaffected.
 
 **Recommendation.** On Windows, **OpenCode supervision is on; the Claude Code adapter is off** and says "off on Windows:
-no verified isolation equivalent to ADR-021's wrapper and no SIGINT/SIGTERM semantics" (**Q6**). `runner/spawn_other.go`
+no verified isolation equivalent to ADR-021's wrapper and no SIGINT/SIGTERM semantics" (**Q6a**). `runner/spawn_other.go`
 already fails closed, so nothing new is needed beyond the message. The adapter is not planned until a separate ADR
 addresses an isolation boundary Microsoft documents (and Claude Code supports natively).
 
@@ -351,6 +394,7 @@ descriptor or ACL API). `CGO_ENABLED=0` stays; no `golang.org/x/term`.
 | Remote mode (TLS, bearer) | yes | **yes** | yes |
 | Lifecycle (create, overlay, archive) | yes | **off** (later slice) | yes |
 | Claude Code adapter | would need new isolation ADR | **off** | yes (Linux runs it; sandbox supported on WSL 2, S15) |
+| Admin endpoint (`release-guard`) | named pipe (W5) | **off at first**, W5 later | yes (Linux) |
 | Dashboard | socket + TCP | **TCP loopback only** | Linux forms |
 | New code | largest | medium | none (docs only) |
 | Security risk | highest | contained, every off feature fails closed | none new |
@@ -364,19 +408,23 @@ Chat's remote connector reaches a WSL 2 listener, and how OpenCode on the Window
 
 | Slice | Content | Effort (working days, one agent) |
 |---|---|---|
-| W0 | Build tags and stubs so `GOOS=windows go build ./...` and `go vet` (tests included) are clean; a `windows` cross-compile step in "Go checks" | 1 |
-| W1 | `internal/winacl`: open without following reparse points; read owner/DACL/protection; ACE classification; create with protected DACL; tests incl. negatives | 5 |
-| W2 | `internal/config`, `readSecret`, `createExclusive`/`init` on `winacl`; default locations; `init` prints the staged commands | 4 |
-| W3 | writer lock (`LockFileEx`), overlay lock/stat, `execution.AcquireOwnership` | 3 |
+| W0 | Build tags and stubs so `GOOS=windows go build ./...` and `go vet` (tests included) are clean (all five production sites of section 0, both `initfs.go` ones included); a `windows` cross-compile step in "Go checks" | 1 |
+| W1 | `internal/winacl`: open without following reparse points; read owner/DACL/protection; ACE classification; create with protected DACL; tests incl. negatives; **re-tags** `internal/config/owner_other.go`, `internal/lifecycle/owner_other.go`, `cmd/cirak/fsinfo_other.go` | 5 |
+| W2 | `internal/config`, `readSecret`, `createExclusive`/`readNoFollow`/`init` on `winacl`; default locations; `init` prints the staged commands; **re-tags** `cmd/cirak/credential_other.go`, `tty_other.go` | 4 |
+| W3 | writer lock (`LockFileEx`), overlay lock/stat, `execution.AcquireOwnership`; **re-tags** `internal/execution/ownership_other.go` | 3 |
 | W4 | service: `svc.Run` entry, `init --install-service` Windows rendering (printed), `doctor` via `mgr`, recovery check | 5 |
-| W5 | admin named pipe, `peerIdentity` abstraction, `release-guard` client over the pipe | 4 |
-| W6 | dashboard Windows policy (TCP only, message), docs | 1 |
+| W5 | **(later; the admin endpoint is off on Windows until E-W4 and Q4/Q13/Q14)** admin named pipe with the service SID and `CirakAdmins` DACL, `peerIdentity` returning `admin:sid=<SID>`, `release-guard` client over the pipe; **amends ADR-020 and CONTRACTS** (section 2.3); **re-tags** `internal/admin/socket_other.go` | 4 |
+| W6 | dashboard Windows policy (TCP only, message), docs (`listen_other.go` keeps its `!linux` tag: the unix socket stays off) | 1 |
 | W7 | release: GoReleaser windows, zip, Authenticode (per Q7), winget/Scoop/npm per Q8, reproducibility gate | 5 |
-| W8 | (later) lifecycle on Windows: canonical-path, owner-SID rule, `doctor` evaluator, overlay | 6 |
+| W8 | (later) lifecycle on Windows: canonical-path, owner-SID rule, `doctor` evaluator, overlay; **re-tags** `internal/lifecycle/readfile_other.go`, `internal/repository/storage_other.go` | 6 |
 | W9 | (not planned) Claude Code adapter | needs its own ADR |
 
-Core v0.2 (W0 to W7) is about **28 working days** plus the maintainer's real-Windows acceptance runs (section 8); W8 adds
-about 6. These are estimates for planning, not commitments.
+**Re-tagging rule (every slice).** Each `*_other.go` stub is tagged `//go:build !linux` or `!unix`; a slice that adds a
+`*_windows.go` implementation of the same symbols **re-tags that stub in the same PR** (for example `!linux && !windows`,
+`!unix && !windows`), otherwise the two files define the same symbol and the build breaks.
+
+Core v0.2 (W0 to W7) is about **28 working days** (24 if W5 stays deferred, as recommended in 2.3) plus the maintainer's
+real-Windows acceptance runs (section 8); W8 adds about 6. These are estimates for planning, not commitments.
 
 ## 5. CI plan
 
@@ -386,7 +434,8 @@ about 6. These are estimates for planning, not commitments.
   packages and the DACL/lock/pipe tests; GitHub-hosted labels `windows-latest`, `windows-2025`, `windows-2022` (x64) and
   `windows-11-arm` (arm64) exist (V, S25).
 - **Race tests:** the Go race detector supports `windows/amd64` only (not arm64) and needs a C compiler with mingw-w64
-  runtime version 8 or later (V, S26); run `go test -race` on `windows-latest` x64 only and record that arm64 has none.
+  runtime version 8 or later (V, S26); **whether the `windows-latest` image's compiler meets that is U** (checked in E-W7);
+  run `go test -race` on `windows-latest` x64 only and record that arm64 has none.
   `CGO_ENABLED=0` release builds are unaffected.
 - **Not in CI:** installing a service, running as `NT SERVICE\cirak`, two-user pipe and socket tests. They are
   maintainer-run acceptance (section 8), because they need an administrator and a second user.
@@ -398,6 +447,7 @@ about 6. These are estimates for planning, not commitments.
 |---|---|---|
 | Claude Code adapter | off | "off on Windows: no verified isolation equivalent to the ADR-021 wrapper; no SIGINT/SIGTERM semantics" |
 | Lifecycle (create, catalog, archive overlay) | off until W8 | "off on Windows until the owner-SID and canonical-path rules are verified" |
+| Admin endpoint (`release-guard`) | off until W5 and E-W4 | "off on Windows: the admin endpoint needs a named pipe with an operator group (ADR-028 section 2.3); restart the service to clear an unknown guard" |
 | Dashboard unix socket | off until E-W4 | "supported on Linux only; use CIRAK_DASHBOARD_ADDR with a loopback address" (existing text) |
 | `doctor --from-unit`, `systemctl` paths | not applicable | "systemd units do not exist on Windows" |
 | DPAPI machine scope, `LocalSystem` | never | refused |
@@ -412,36 +462,61 @@ Windows primitive that cannot prove one of these is not used.
 
 E-W1 service installed as `NT SERVICE\cirak` with the printed commands, starts, stops, no recovery action; E-W2 config and
 token DACL: every refusal case of 2.1 on a real NTFS volume; E-W3 token storage by file ACL (and, if later chosen,
-DPAPI/Credential Manager under the service account); E-W4 two local users: pipe connect denied for the second user, and
-(if pursued) AF_UNIX dashboard socket connect denied; E-W5 reproducible-build comparison of the windows zip; E-W6 OpenCode
+DPAPI/Credential Manager under the service account); E-W4 two local users: for W5, a `CirakAdmins` member connects to the pipe and a non-member, **an
+Administrator included**, is denied; and, if pursued, the AF_UNIX dashboard socket connect is denied for the second user; E-W5 reproducible-build comparison of the windows zip; E-W6 OpenCode
 (the pinned version) smoke on native Windows; E-W7 `go test -race` green on `windows-latest`. Until each exists its feature
 is **UNVERIFIED** in the docs, as macOS is today (ADR-026 section 1.2).
 
-## 9. Questions for the maintainer (numbered)
+## 9. Questions for the maintainer (numbered; each with a recommendation, none decided here)
 
-1. **Allowed ACEs.** Is the secret-file rule "owner is the service account, allow ACEs only for the service SID plus
-   `SYSTEM` and `Administrators`" (recommended, mirrors root bypassing mode bits), or strict "service SID only"?
-2. **Config locations.** `%ProgramData%\cirak\config.json` for the system file and `%LocalAppData%\cirak\config.json` for the
-   per-user file (recommended; `os.UserConfigDir()` is the roaming `%AppData%`), or the Go default?
-3. **Service account.** Virtual account `NT SERVICE\cirak` (recommended), a dedicated local user (needs a password secret),
-   or `LocalService` (shared, weaker)?
-4. **Admin identity.** Named pipe with a kernel-enforced DACL and PID only for audit (recommended), or additionally verify the
-   client token SID with `ImpersonateNamedPipeClient` (an unsafe-call path that must never proceed on failure)?
-5. **Dashboard on Windows.** TCP loopback form only in v0.2 (recommended, parity with Linux's TCP form), or fully off until the
-   AF_UNIX-in-DACL-directory form has E-W4 evidence?
-6. **Scope of v0.2.** Confirm option B: Claude Code adapter and lifecycle off on Windows, and `doctor`'s other-account rights
-   evaluator deferred (print UNVERIFIED) until W8?
-7. **Authenticode.** Apply to SignPath Foundation, use Microsoft Artifact Signing, or ship an unsigned zip with the cosign
-   bundle first?
-8. **Channels for v0.2.** zip only; or also winget, Scoop and the npm Windows platform packages?
-9. **Supported Windows versions** (AF_UNIX needs 1803 or later; recommend Windows 10 22H2 and 11, Server 2022 and later),
-   and **arm64** in v0.2 (a runner exists; no race tests)?
-10. **Reproducibility.** Is a non-reproducible PE (if E-W5 shows it) a release blocker, as for Linux (ADR-026 section 3.1), or an
-    accepted documented exception for Windows only?
-11. **WSL 2 in v0.1.** Should v0.1 documentation carry a verified WSL 2 recipe (both Cirak and OpenCode inside WSL 2; how
-    claude.ai reaches the listener), and who runs that verification?
-12. **ADR-026.** On acceptance, amend sections 1.2, 3.1 and 4.3 as stated at the top, and add the Windows rows to the platform table
-    with the evidence labels of section 8?
+Q6 was split into 6a to 6c and Q13 and Q14 were added after reviews #626 and #628.
+
+1. **Owner and allowed ACEs of config and secret files.** *Recommended:* strict, the owner is the service SID and the only
+   allow ACE is the service SID (the analogue of `internal/config/file.go:48-50`, no root exception). *Option:* the relaxed
+   form that also accepts `SYSTEM` and `Administrators` as owner and allow ACEs (for backup and administration), a
+   deliberate relaxation with no Linux equivalent. Lifecycle roots are separate (2.2) and accept root-equivalent SIDs, as
+   Linux accepts root there.
+2. **Config locations.** *Recommended:* `%ProgramData%\cirak\config.json` for the system file and
+   `%LocalAppData%\cirak\config.json` for the per-user file (`os.UserConfigDir()` is the roaming `%AppData%`, a poor home
+   for a secret-adjacent file); the alternative is the Go default.
+3. **Service account.** *Recommended:* virtual account `NT SERVICE\cirak`. Alternatives: a dedicated local user (needs a
+   password secret) or `LocalService` (shared with other services, weaker).
+4. **How the admin server learns who connected (W5 only).** *Recommended:* the reviewed `ImpersonateNamedPipeClient`
+   helper of 2.3, failing closed. *Alternative:* the kernel DACL alone with no per-user identity, which leaves only a fixed
+   audit principal (`admin:pipe`), weakens the audit trail and also needs the ADR-020 amendment.
+5. **Dashboard on Windows.** *Recommended:* TCP loopback form only in v0.2 (parity with Linux's TCP form). Alternative:
+   fully off until the AF_UNIX-in-DACL-directory form has E-W4 evidence.
+6. **Scope of v0.2, three decisions.**
+   - **6a. Claude Code adapter off on Windows.** *Recommended:* yes (no verified isolation equivalent to ADR-021's wrapper).
+   - **6b. Lifecycle (create, catalog, archive overlay) off on Windows until W8.** *Recommended:* yes.
+   - **6c. `doctor`'s other-account rights evaluator deferred** (prints UNVERIFIED) until W8. *Recommended:* yes; the
+     start-time probe does the real check.
+7. **Authenticode.** *Recommended:* apply to SignPath Foundation (free for open source, it vouches that the binary was built
+   from the repository), and ship the first Windows zip unsigned with the cosign bundle only if the application is not yet
+   accepted, labelled as such. Alternative: Microsoft Artifact Signing (price and eligibility U).
+8. **Channels for v0.2.** *Recommended:* the zip on the GitHub release (cosign-verified) plus a Scoop bucket first; winget only
+   after the Authenticode decision (Q7) and one moderated `winget-pkgs` submission; **no** npm Windows platform packages until
+   the launcher's signal behaviour on Windows is verified (Node cannot deliver SIGTERM there; U).
+9. **Supported Windows versions and architectures.** Versions: *recommended* Windows 10 22H2 and Windows 11, Windows Server
+   2022 and later (AF_UNIX needs 1803 or later). Architectures: *recommended* **amd64 supported**; arm64 is cross-compiled and
+   vetted in CI and shipped marked **experimental** until a run on `windows-11-arm` (no race detector on arm64) passes.
+10. **Reproducibility.** *Recommended:* it stays a blocker for the word "supported" (ADR-026 section 3.1 is the only independent
+    check of the artifact). If the PE cannot be made byte-reproducible (E-W5), the Windows zip ships only as **experimental**
+    with the exception written in the release notes and in this ADR, never silently.
+11. **WSL 2 in v0.1 (who verifies it).** `docs/QUICKSTART.md` "Windows (WSL2)", merged by #622, already documents the v0.1
+    Windows path and marks every WSL-specific step UNVERIFIED (localhost forwarding, the socat/SSH bridge, systemd under
+    WSL, DrvFs behaviour). Who runs that verification on a Windows host and where is the evidence kept? *Recommended:* the
+    maintainer, or a worker with a Windows host, recording a redacted transcript under `docs/evidence/`; the UNVERIFIED labels
+    stay until then.
+12. **ADR-026.** On acceptance, amend sections 1.2, 3.1 and 4.3 as stated at the top, and add the Windows rows to the platform
+    table with the evidence labels of section 8. *Recommended:* yes.
+13. **Operator path to the admin endpoint (new).** How does an operator run `release-guard` on Windows? *Recommended:* off in
+    the first release (W5 deferred), then the empty `CirakAdmins` group of 2.3 in the pipe DACL, with **no password secret and
+    no Administrators bypass**. Rejected alternatives: an `Administrators` ACE (root-equivalent), `runas` as the virtual
+    account (no password; U) and `sc.exe control` user-defined codes (no payload).
+14. **Admin principal and the ADR-020 and CONTRACTS amendments (new).** Approve a Windows principal `admin:sid=<SID>` and the
+    amendments listed in 2.3 (made in the W5 PR), or keep the admin endpoint off on Windows permanently? *Recommended:*
+    approve with W5, Linux text unchanged.
 
 ## Sources (all fetched or run on 2026-11-29)
 
