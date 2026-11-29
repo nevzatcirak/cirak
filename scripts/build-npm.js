@@ -8,7 +8,10 @@
 // against checksums.txt, extracts only the file `cirak`, and builds @nevzatcirak/cirak-<os>-<arch> around it; then it
 // builds @nevzatcirak/cirak (the launcher) with binaries.json, the sha256 of each packaged binary, which is the
 // digest the launcher checks at run time. Nothing is published, no network is used, no install script is written,
-// and an error leaves nothing behind (out-dir must not exist).
+// and an error leaves nothing behind (out-dir must not exist). Every byte this script reads from an archive is
+// covered by the sha256 of checksums.txt, which is checked BEFORE the archive is listed or extracted (and whose
+// Sigstore signature the workflow has verified before this runs); a size cap on top would only restate that check.
+// A member that is not a plain file or a directory (a symlink, a hardlink, a device) is refused.
 'use strict';
 
 const { spawnSync } = require('node:child_process');

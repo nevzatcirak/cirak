@@ -453,6 +453,19 @@ func TestNpmBuildRefusesAnythingThatIsNotTheSignedRelease(t *testing.T) {
 			}
 			return m
 		}, nil},
+		// a hardlink member (tar type 'h'): C's mutation C6 allows it, so only this case turns the refusal RED
+		{"a hardlink member beside the binary", func(key string, m []member) []member {
+			if key == "linux-x64" {
+				return append(m, member{name: "other", typeflag: tar.TypeLink, link: "cirak"})
+			}
+			return m
+		}, nil},
+		{"a binary that is a hardlink", func(key string, m []member) []member {
+			if key == "linux-arm64" {
+				return []member{{name: "real", mode: 0o755, data: fakeBinary}, {name: "cirak", typeflag: tar.TypeLink, link: "real"}}
+			}
+			return m
+		}, nil},
 		{"two binaries", func(key string, m []member) []member {
 			if key == "linux-x64" {
 				return append(m, member{name: "cirak", mode: 0o755, data: "second"})
@@ -854,17 +867,17 @@ func TestChannelsWorkflowRunsTheSecretJobsOnlyInTheReleaseEnvironment(t *testing
 	if strings.Contains(smoke, "environment:") || strings.Contains(smoke, "secrets.") || !strings.Contains(smoke, "needs: tap") {
 		t.Errorf("the smoke job must have no environment, no secret, and run after the tap:\n%s", smoke)
 	}
-	// each secret appears once, in its own job and its own step
+	// NPM_TOKEN appears once; HOMEBREW_TAP_TOKEN twice, both in the tap job (the checkout and the push step)
 	secretRe := regexp.MustCompile(`secrets\.([A-Za-z0-9_]+)`)
 	count := map[string]int{}
 	for _, m := range secretRe.FindAllStringSubmatch(src, -1) {
 		count[m[1]]++
 	}
-	if len(count) != 2 || count["HOMEBREW_TAP_TOKEN"] != 1 || count["NPM_TOKEN"] != 1 {
-		t.Errorf("channels.yml must reference exactly HOMEBREW_TAP_TOKEN once and NPM_TOKEN once, got %v", count)
+	if len(count) != 2 || count["HOMEBREW_TAP_TOKEN"] != 2 || count["NPM_TOKEN"] != 1 {
+		t.Errorf("channels.yml must reference exactly HOMEBREW_TAP_TOKEN twice (tap checkout and tap push) and NPM_TOKEN once, got %v", count)
 	}
-	if !strings.Contains(tap, "token: ${{ secrets.HOMEBREW_TAP_TOKEN }}") || strings.Contains(npm, "HOMEBREW_TAP_TOKEN") {
-		t.Error("HOMEBREW_TAP_TOKEN belongs to the checkout of the tap, in the tap job only")
+	if strings.Count(tap, "secrets.HOMEBREW_TAP_TOKEN") != 2 || !strings.Contains(tap, "token: ${{ secrets.HOMEBREW_TAP_TOKEN }}") || strings.Contains(npm, "HOMEBREW_TAP_TOKEN") {
+		t.Error("HOMEBREW_TAP_TOKEN belongs to the checkout and the push step of the tap, in the tap job only")
 	}
 	if !strings.Contains(npm, "NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}") || strings.Contains(tap, "NPM_TOKEN") {
 		t.Error("NPM_TOKEN belongs to the publish step of the npm job, as NODE_AUTH_TOKEN, and nowhere else")
@@ -918,13 +931,89 @@ func TestChannelsWorkflowVerifiesTheSignatureBeforeItRendersBuildsOrPublishes(t 
 	}
 }
 
+// stepBlock returns the text of the step of a job block that starts with `- name: <name>` (up to the next step).
+func stepBlock(job, name string) string {
+	start := strings.Index(job, "- name: "+name)
+	if start < 0 {
+		return ""
+	}
+	rest := job[start+1:]
+	if end := strings.Index(rest, "\n      - name: "); end >= 0 {
+		return job[start : start+1+end]
+	}
+	return job[start:]
+}
+
+// The irreversible channel (npm) must not run unless the reversible one (the tap) succeeded and installs: a release
+// whose tap prerequisites are missing must never be half-published (#627 P2-2).
+func TestChannelsNpmPublishesOnlyAfterTheTapAndTheSmokeSucceeded(t *testing.T) {
+	src := channelsSrc(t)
+	npm := jobBlock(src, "npm")
+	needs := regexp.MustCompile(`(?m)^    needs:\s*(.*)$`).FindStringSubmatch(npm)
+	if needs == nil || needs[1] != "[tap, smoke]" {
+		t.Errorf("the npm job must have exactly `needs: [tap, smoke]` (npm is irreversible), got %v", needs)
+	}
+	// the dependency must not be neutralised: no status function in an `if` that would let npm run after a failure
+	for _, job := range []string{"npm", "smoke"} {
+		for _, m := range regexp.MustCompile(`(?m)^    if:.*$`).FindAllString(jobBlock(src, job), -1) {
+			for _, fn := range []string{"always()", "failure()", "cancelled()"} {
+				if strings.Contains(m, fn) {
+					t.Errorf("job %s: %q would run it after a failed dependency", job, strings.TrimSpace(m))
+				}
+			}
+		}
+	}
+	if strings.Contains(jobBlock(src, "smoke"), "continue-on-error") || strings.Contains(jobBlock(src, "tap"), "continue-on-error") {
+		t.Error("tap and smoke must not continue on error: a failure there has to stop npm")
+	}
+}
+
+// The tap token is used for the clone and for one push, never kept in the checkout's git config (#627 P3-3).
+func TestChannelsTapKeepsNoCredentialInTheCheckoutAndPassesTheTokenOnlyThroughTheStepEnv(t *testing.T) {
+	tap := jobBlock(channelsSrc(t), "tap")
+	checkout := stepBlock(tap, "Check out the tap")
+	if !strings.Contains(checkout, "persist-credentials: false") || !strings.Contains(checkout, "token: ${{ secrets.HOMEBREW_TAP_TOKEN }}") {
+		t.Errorf("the checkout of the tap must use the token with persist-credentials: false:\n%s", checkout)
+	}
+	push := stepBlock(tap, "Commit the formula to the tap")
+	if !strings.Contains(push, "TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}") || !strings.Contains(push, "env:") {
+		t.Errorf("the push step must receive the token through its own env:\n%s", push)
+	}
+	if !strings.Contains(push, "::add-mask::") {
+		t.Error("the push step must mask the derived credential")
+	}
+	if i, j := strings.Index(push, "env:"), strings.Index(push, "run:"); i < 0 || j < i {
+		t.Error("the token env must belong to the push step, before its run block")
+	}
+	for i, b := range runBlocks(push) {
+		if strings.Contains(b, "${{") {
+			t.Errorf("push run block %d interpolates an expression: %s", i, b)
+		}
+		for _, line := range strings.Split(b, "\n") {
+			if strings.Contains(line, "echo") && strings.Contains(line, "TAP_TOKEN") {
+				t.Errorf("the push step echoes the token: %s", line)
+			}
+		}
+		if strings.Contains(b, "x-access-token:${") && strings.Contains(b, "@github.com") {
+			t.Error("the token must not be put into a remote URL")
+		}
+	}
+	// the token reaches git only for the push, as a per-command environment, never `git config` (which would persist it)
+	if strings.Contains(push, "git config --") && strings.Contains(push, "extraheader") {
+		t.Error("the token must not be stored with git config")
+	}
+	if n := len(regexp.MustCompile(`\bTAP_TOKEN\b`).FindAllString(tap, -1)); n != 2 {
+		t.Errorf("TAP_TOKEN must appear in exactly the env line and the one encoding (2 times), got %d", n)
+	}
+}
+
 func TestChannelsWorkflowPublishesWithProvenanceAndTheLauncherLast(t *testing.T) {
 	src := channelsSrc(t)
 	if n := strings.Count(src, "npm publish"); n != 1 {
 		t.Fatalf("`npm publish` appears %d times, want exactly once (in the loop)", n)
 	}
-	if !strings.Contains(src, "npm publish --provenance --access public") {
-		t.Error("npm publish must carry --provenance --access public")
+	if !strings.Contains(src, "npm publish --provenance --access public --ignore-scripts") {
+		t.Error("npm publish must carry --provenance --access public --ignore-scripts (no lifecycle script runs in the publishing job)")
 	}
 	loop := regexp.MustCompile(`(?m)^\s+for pkg in (.*); do$`).FindAllStringSubmatch(jobBlock(src, "npm"), -1)
 	last := loop[len(loop)-1][1]
@@ -974,6 +1063,65 @@ func TestChannelsRunbookAndReadmeNameTheChannelsAndTheNewRepository(t *testing.T
 	for _, want := range []string{"UNVERIFIED", "no manual trigger", "npm pack --dry-run", "scope"} {
 		if !strings.Contains(rb, want) {
 			t.Errorf("the runbook lacks %q", want)
+		}
+	}
+}
+
+// The first-release checklist names every prerequisite the workflow needs and keeps the required reviewer as the human
+// gate (#624 P3-1/P3-4, #627 P2-1/P2-2). The maintainer configures them; the runbook must say they are verified first.
+func TestChannelsRunbookHasTheFirstReleaseChecklistAndKeepsTheHumanGate(t *testing.T) {
+	rb := read(t, "docs/deploy/CHANNELS_RUNBOOK.md")
+	i := strings.Index(rb, "## First-release checklist")
+	if i < 0 {
+		t.Fatal("the runbook has no `## First-release checklist` section")
+	}
+	end := strings.Index(rb[i+3:], "\n## ")
+	section := rb[i:]
+	if end >= 0 {
+		section = rb[i : i+3+end]
+	}
+	for _, want := range []string{
+		"nevzatcirak/homebrew-tap",
+		"public",
+		"environment `release`",
+		"required reviewer",
+		"`v*`",
+		"deployment",
+		"`HOMEBREW_TAP_TOKEN`",
+		"`NPM_TOKEN`",
+		"ruleset",
+		"before the first release",
+		"maintainer",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the first-release checklist lacks %q", want)
+		}
+	}
+	// the human gate is not weakened anywhere in the runbook or the ADR
+	for _, f := range []string{"docs/deploy/CHANNELS_RUNBOOK.md", "docs/adr/ADR-026-cirak-name-and-distribution.md"} {
+		if !strings.Contains(read(t, f), "required reviewer") {
+			t.Errorf("%s no longer states the required reviewer", f)
+		}
+	}
+	// the runbook states the order, that the tap is public before smoke, and what smoke covers
+	for _, want := range []string{"`needs: [tap, smoke]`", "ubuntu-24.04", "macos-14", "public before"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks %q", want)
+		}
+	}
+	// the launcher claim is stated as it is: a symlinked leaf is refused, a hardlink is not
+	for _, want := range []string{"hardlink", "symlink"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks the launcher's %s statement", want)
+		}
+	}
+}
+
+func TestLauncherSourceStatesWhatItRefusesAndWhatItDoesNot(t *testing.T) {
+	src := read(t, "packaging/npm/main/bin/cirak.js")
+	for _, want := range []string{"hardlink", "symlink", "same-user"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the launcher source lacks the statement about %q", want)
 		}
 	}
 }

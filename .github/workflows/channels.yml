@@ -7,6 +7,10 @@ name: Channels
 # assets, verifies the Sigstore signature of checksums.txt against this repository's release workflow at this tag,
 # and only then renders or assembles its channel from bytes whose sha256 checksums.txt covers. There is no manual
 # trigger: a channel is published by the publication of a release and by nothing else.
+#
+# Order (fail closed): `npm` publishes irreversibly (a published version cannot be replaced), so it runs only after
+# `tap` AND `smoke` succeeded. A release whose tap prerequisites are missing (no tap repository, no tap token) fails in
+# `tap`, and nothing reaches npm. `smoke` proves the formula installs from the tap before the irreversible step.
 on:
   release:
     types: [published]
@@ -76,8 +80,11 @@ jobs:
           repository: nevzatcirak/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: tap
+          persist-credentials: false
 
       - name: Commit the formula to the tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p tap/Formula
@@ -91,7 +98,10 @@ jobs:
             exit 0
           fi
           git commit -m "cirak $TAG"
-          git push origin HEAD
+          auth="$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git push origin HEAD
 
   smoke:
     name: Install the formula (${{ matrix.os }})
@@ -113,6 +123,7 @@ jobs:
 
   npm:
     name: npm packages
+    needs: [tap, smoke]
     if: ${{ !github.event.release.draft && !github.event.release.prerelease }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -188,5 +199,5 @@ jobs:
               echo "$name@$version is already published; skipped"
               continue
             fi
-            (cd "$RUNNER_TEMP/npm/$pkg" && npm publish --provenance --access public)
+            (cd "$RUNNER_TEMP/npm/$pkg" && npm publish --provenance --access public --ignore-scripts)
           done

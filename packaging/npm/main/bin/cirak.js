@@ -59,6 +59,12 @@ try {
 } catch (e) {
   fail('the binary of @nevzatcirak/cirak-' + key + ' is missing; reinstall the package, or install with:\n  ' + installCommand);
 }
+// What this check does and does not refuse: lstat does not follow links, so a symlink in the leaf position is refused; a hardlink to
+// a regular file is a regular file and is NOT refused (nlink is not looked at). The sha256 pin below still holds for
+// whatever the path names at that moment. The verify-then-exec is path-based (the file is read, then spawned by path),
+// so a process of the same user that can write the package directory has a window between the two; a same-user
+// attacker can already run anything as that user, and the pin protects against a replaced or tampered package, not
+// against that user.
 if (!info.isFile()) {
   fail('the binary of @nevzatcirak/cirak-' + key + ' is not a regular file; refusing to run it.');
 }
