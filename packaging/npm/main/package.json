@@ -1,0 +1,30 @@
+{
+  "name": "@nevzatcirak/cirak",
+  "version": "0.0.0-set-by-build-npm",
+  "description": "Cirak, a local MCP bridge for coding-agent sessions: a launcher for the platform binary",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/nevzatcirak/cirak",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nevzatcirak/cirak.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nevzatcirak/cirak/issues"
+  },
+  "bin": {
+    "cirak": "bin/cirak.js"
+  },
+  "files": [
+    "bin/cirak.js",
+    "binaries.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {},
+  "publishConfig": {
+    "access": "public"
+  }
+}

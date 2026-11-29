@@ -83,8 +83,8 @@ writer lifetime without the ADR-010 fence) ([packaging/cirak.service:5-23](../pa
 ### 1.5 Build from source (works before v0.1.0)
 
 ```sh
-git clone https://github.com/nevzatcirak/harness-bridge.git   # redirects after the rename to cirak
-cd harness-bridge
+git clone https://github.com/nevzatcirak/cirak.git
+cd cirak
 CGO_ENABLED=0 go build -trimpath -buildvcs=true -ldflags='-buildid=' -o cirak ./cmd/cirak
 ./cirak version
 ```

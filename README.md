@@ -60,11 +60,23 @@ release channels (`install.sh`, Homebrew, npm, `.deb`/`.rpm`) are published **af
 checkout:
 
 ```sh
-git clone https://github.com/nevzatcirak/harness-bridge.git   # the repository is renamed to cirak after v0.1.0
-cd harness-bridge
+git clone https://github.com/nevzatcirak/cirak.git
+cd cirak
 CGO_ENABLED=0 go build -trimpath -buildvcs=true -ldflags='-buildid=' -o cirak ./cmd/cirak
 ./cirak version
 ```
+
+Once v0.1.0 is published (a maintainer step), the channels are, besides `install.sh`
+(`curl -fsSL https://github.com/nevzatcirak/cirak/releases/latest/download/install.sh -o install.sh`, inspect it, then `sh install.sh`):
+
+```sh
+brew install nevzatcirak/tap/cirak            # Homebrew formula (Linux and macOS)
+npx @nevzatcirak/cirak version                # npm launcher; npm i -g @nevzatcirak/cirak installs the cirak command
+```
+
+Both verify what they install: the formula pins the sha256 of each release archive, and the npm packages carry the
+binaries (no install script, no download at run time) with their sha256 pinned in the launcher package, published
+with npm provenance. See [docs/deploy/CHANNELS_RUNBOOK.md](docs/deploy/CHANNELS_RUNBOOK.md).
 
 Go 1.25 or newer is required (`go.mod`); the release toolchain is go1.27.2. Do not put an `out/` directory or
 `GOCACHE` inside the clone when you build: that stamps `vcs.modified=true` (F-H5-5, [H5 evidence](docs/evidence/H5_EVIDENCE_2026-11-21.md)).
@@ -77,7 +89,7 @@ Go 1.25 or newer is required (`go.mod`); the release toolchain is go1.27.2. Do n
 > `CIRAK_X` and its `BRIDGE_X` twin are both set to different values the daemon refuses to start and names both
 > variables; an empty value counts as unset on both sides. The tool contract, the audit field names, the
 > `harness-bridge-agent` / `harness-bridge-planner` protocol markers and host-side names are unchanged. The GitHub
-> repository keeps its current name until the maintainer renames it.
+> repository was renamed to `nevzatcirak/cirak` on 2026-11-29 (the old URL redirects).
 
 
 **Configuration file (ADR-027 S1).** Every setting below can also live in one JSON file

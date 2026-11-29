@@ -209,10 +209,15 @@ func jobBlock(src, job string) string {
 }
 
 // The agent never creates secrets, environments, tags or releases (AGENTS.md): the workflows reference only the
-// built-in token, define no environment, and run no command that tags, pushes or publishes.
+// built-in token, define no environment, and run no command that tags, pushes or publishes. The one exception is
+// channels.yml (ADR-026 S3), which the maintainer's `release` environment protects; its rules are the tests of
+// channels_test.go (the environment, each secret once in its own step, verification before publication).
 func TestWorkflowsCreateNoSecretsEnvironmentsTagsOrPublications(t *testing.T) {
 	secret := regexp.MustCompile(`secrets\.([A-Za-z0-9_]+)`)
 	for _, f := range workflowFiles(t) {
+		if filepath.Base(f) == "channels.yml" {
+			continue
+		}
 		b, _ := os.ReadFile(f)
 		src := string(b)
 		for _, m := range secret.FindAllStringSubmatch(src, -1) {
