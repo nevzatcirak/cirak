@@ -261,7 +261,8 @@ func TestDoctorShowUnitArgvIsReadOnlyAndEndsOptionsBeforeTheName(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("prodShowUnit has %d CommandContext calls, want 1", len(calls))
 	}
-	want := []string{"systemctl", "show", "-p", "Environment", "-p", "EnvironmentFiles", "-p", "UnsetEnvironment", "--"}
+	want := []string{"systemctl", "show", "-p", "Environment", "-p", "EnvironmentFiles", "-p", "UnsetEnvironment", "-p", "User", "-p", "Group", "-p", "ActiveState", "-p", "MainPID",
+		"-p", "LoadCredential", "-p", "LoadCredentialEncrypted", "-p", "SetCredential", "-p", "SetCredentialEncrypted", "--"}
 	args := calls[0][1:] // the first argument is the context
 	if len(args) != len(want)+1 {
 		t.Fatalf("argv has %d entries, want %d (the %d literals and the unit name)", len(args), len(want)+1, len(want))

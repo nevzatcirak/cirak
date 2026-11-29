@@ -33,6 +33,7 @@ type dh struct {
 	env      map[string]string
 	out, err bytes.Buffer
 	show     string
+	noUser   bool // a test of a unit that really has no User=
 	showErr  error
 	files    map[string]string // fake environment files; "" content with a nil entry means "does not exist"
 	denied   map[string]bool
@@ -62,7 +63,19 @@ func (h *dh) deps() doctorDeps {
 	return doctorDeps{
 		getenv: func(k string) string { return h.env[k] }, environ: environ, uid: os.Geteuid(), now: func() time.Time { return h.now },
 		stdout: &h.out, stderr: &h.err,
-		showUnit: func(ctx context.Context, name string) (string, error) { return h.show, h.showErr },
+		showUnit: func(ctx context.Context, name string) (string, error) {
+			txt := h.show
+			if !h.noUser && h.showErr == nil && txt != "" && !strings.Contains(txt, "User=") {
+				txt = "User=svc-fixture\n" + txt // the unit tests are about the environment, not the account
+			}
+			return txt, h.showErr
+		},
+		lookupUser: func(name string) (uint32, uint32, error) {
+			if name == "svc-fixture" {
+				return uint32(os.Geteuid()), uint32(os.Getegid()), nil
+			}
+			return 0, 0, errors.New("no such user")
+		},
 		readFile: func(p string) ([]byte, error) {
 			if h.denied[p] {
 				return nil, os.ErrPermission

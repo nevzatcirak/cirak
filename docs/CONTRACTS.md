@@ -372,12 +372,41 @@ sockets (private directory, `srw-------`, a stale-socket note) and whether anyth
 - Exit `0` all checks pass, `1` warnings or unverified items, `2` a check failed. It starts no listener, writes
   nothing, restarts nothing, and prints no token, password, key, certificate content or free-text provider error.
 - **`--from-unit name`** reads what the unit would run with: `systemctl show -p Environment -p EnvironmentFiles -p
-  UnsetEnvironment`, then the files it names, merged with systemd's order (`EnvironmentFile=` overrides
-  `Environment=`; `UnsetEnvironment=` removes). The paths of the files actually read are printed, never a value. A
-  missing file is skipped only when its entry is optional (`-`-prefixed); an unreadable or unparseable file, a line
-  that is not `NAME=VALUE`, or an unexpanded specifier such as `%d` is an **error** that stops the command, never an
-  empty source. Run it as root or as a user that can read every file. `--env-file path` is the explicit alternative.
-  The `systemctl show` property formats were taken from systemd's documentation, not a live host: UNVERIFIED.
+  UnsetEnvironment -p User -p Group -p ActiveState -p MainPID -p LoadCredential -p LoadCredentialEncrypted -p
+  SetCredential -p SetCredentialEncrypted` (the one command it runs), then the files it names, merged with systemd's
+  order (`EnvironmentFile=` overrides `Environment=`; `UnsetEnvironment=` removes). The paths of the files actually
+  read are printed, never a value. A missing file is skipped only when its entry is optional (`-`-prefixed); an
+  unreadable or unparseable file, a line that is not `NAME=VALUE`, or an unexpanded specifier such as `%d` is an
+  **error** that stops the command, never an empty source. Run it as root or as a user that can read every file.
+  `--env-file path` is the explicit alternative. The `systemctl show` property formats were taken from systemd's
+  documentation, not a live host: UNVERIFIED.
+  - **As the unit's user (H6-FIX-2).** Every ownership rule (the config file, the writer lock directory, the
+    dashboard and admin socket directories, the lifecycle roots and `config_owner`, the overlay directory, the ACL
+    roots) is compared with the uid of the unit's `User=` (its `Group=` for the group bits), resolved through the
+    account database, by `stat` only: nothing calls `setuid`. A unit without `User=` is a system unit
+    (`systemctl show` without `--user`) and runs as **root**: the checks are made as uid 0 whoever runs the doctor,
+    and a directory owned by the doctor's own account is not "owned by the service user". An account that cannot be
+    resolved is `REFUSED` by `doctor` **and by `config check --from-unit`** (never `result: clean`, never a fall back
+    to the doctor's uid, and the unresolved account is neither root nor anybody). One line says whom the checks are
+    made as. For another account than the process the `r-x`/`rwx` of a directory is judged from its own mode bits
+    only (owner, then the **primary** group of the unit, then others; supplementary groups are not looked up), and
+    the line says its parents are not traversed.
+  - **Credentials.** A `*_FILE` value inside `/run/credentials/<unit>/` (also `%d/`, `$CREDENTIALS_DIRECTORY/` and
+    `${CREDENTIALS_DIRECTORY}/`) is resolved through the unit's `LoadCredential=<name>:<source>`, and `token.credential`
+    and the OpenCode password credential name resolve the same way. The **source** file is checked (a regular file,
+    owned by root or the service user, no access for others and no group write: `0600`, `0640`, `0400` and `0440`
+    pass) and reported "via LoadCredential"; a TLS key or certificate is read from its source. A credential that
+    `SetCredential=`, `SetCredentialEncrypted=` or `LoadCredentialEncrypted=` supplies is "managed by systemd, not
+    checked" (`UNVERIFIED`), and one that no directive declares is `REFUSED`, and so is a path inside the credentials directory that is not one clean
+    credential name (`..`, a sub-path). No value is read for the output.
+  - **Listening.** A failed connect to the listen address never says "not running" for an `active` unit: it says the
+    unit is active (`MainPID`), the class of the failure (connection refused, timed out, unreachable) and what
+    `/proc/<MainPID>/net/tcp` says (the process listens on that port in its own network namespace, or has no listener
+    there). A unit that is not active is reported with its state.
+  - **Discovery** is the start path's own (ADR-027, #600): the doctor prints each candidate that discovery skipped once,
+    as `config: skipped candidate <path>: <reason>; continuing` (a per-user `EACCES`/`EPERM`, or `ENOTDIR`), and a
+    system-file `EACCES`/`EPERM` is `REFUSED` as the start refuses it. The doctor does not probe the candidates a
+    second time.
 - **Side by side (ADR-027 section 5 step 3):** with a unit or file source and a config file in use, `doctor` first
   prints a `compare:` table: for every key either side sets, the source's value and the file's value (a secret
   reference as `set`/`unset`, a URL redacted), and `same`, `DIFFERENT`, `ONLY IN THE SOURCE` or `only in the file`. A

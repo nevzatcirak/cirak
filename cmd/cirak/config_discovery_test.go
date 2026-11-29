@@ -218,7 +218,7 @@ func TestDoctorReportsSkippedCandidates(t *testing.T) {
 	rep := &report{out: &out}
 	// the rest of this empty environment is refused (no ACL), which is not what is under test: the config
 	// discovery must be past its own step and must have said what it skipped
-	checkConfigurationHome(rep, serveFlags{}, envFn(nil), nil, os.Geteuid(), false, home(filepath.Join(d, "home", "svc")), false)
+	checkConfigurationHome(rep, serveFlags{}, envFn(nil), nil, os.Geteuid(), false, home(filepath.Join(d, "home", "svc")), false, nil)
 	got := out.String()
 	want := filepath.Join(d, "home", "svc", ".config", "cirak", "config.json")
 	if !strings.Contains(got, "skipped") || !strings.Contains(got, want) || !strings.Contains(got, "permission denied") {

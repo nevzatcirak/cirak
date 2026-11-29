@@ -119,13 +119,7 @@ type Skip struct {
 	Reason string
 }
 
-// Exists reports whether a path is present (a dangling or any other symlink counts, so the file rules
-// refuse it instead of the discovery skipping it). An error other than "does not exist" is returned. It is the
-// strict form (the wrapper of ExistsWith over os.Lstat), kept as API and as the reference of the tests; the
-// start probes with ExistsWith (an explicit file) and Discover (a discovered one).
-func Exists(path string) (bool, error) { return ExistsWith(path, os.Lstat) }
-
-// Discover probes a DISCOVERED candidate (never an explicit --config or CIRAK_CONFIG, which use Exists and stay
+// Discover probes a DISCOVERED candidate (never an explicit --config or CIRAK_CONFIG, which use ExistsWith and stay
 // strict). Present means a file system entry is there and the file rules decide the rest. A candidate that
 // cannot hold a file is absent, with a Skip so the start can say so:
 //   - ENOTDIR: a component of the path is not a directory, so no file can be there;

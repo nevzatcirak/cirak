@@ -15,8 +15,10 @@ cirak doctor --from-unit cirak
 
 This diagnoses the **unit's** environment (what `systemctl show` and its `EnvironmentFile=` files give), not your
 shell. A bare `cirak doctor` is the shell-only first look and must not be used for this comparison. An unreadable,
-unparseable or over-1-MiB environment file is an error that stops the command; a token delivered with `LoadCredential=`
-is reported `UNVERIFIED` (`systemctl show` does not expose it; the credential is never read).
+unparseable or over-1-MiB environment file is an error that stops the command. The ownership rules are judged as the
+unit's `User=`, not as root; a token (or a TLS key) delivered with `LoadCredential=` is checked through the file it is
+loaded from and reported "via LoadCredential" (a credential systemd supplies itself, `SetCredential=`, is `UNVERIFIED`
+and never read); an active unit is never reported as "not running". See CONTRACTS, `cirak doctor`.
 
 ## 2. Import the unit's environment (not the shell)
 
