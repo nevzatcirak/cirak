@@ -139,7 +139,7 @@ func Discover(path string, denied bool, lstat Lstater) (present bool, skip *Skip
 	case errors.Is(err, os.ErrNotExist):
 		return false, nil, nil
 	case errors.Is(err, syscall.ENOTDIR):
-		return false, &Skip{Path: path, Reason: "a path component is not a directory"}, nil
+		return false, &Skip{Path: path, Reason: "a directory on the path is not a directory"}, nil
 	case denied && (errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)):
 		return false, &Skip{Path: path, Reason: "permission denied on a directory of the path (for example a unit's ProtectHome)"}, nil
 	}
