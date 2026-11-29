@@ -405,6 +405,13 @@ cirak version
 against `checksums.txt`, and verifies the cosign bundle when `cosign` is present (`install.sh:34,102-117,195-226`).
 It installs one binary and never edits a unit or config.
 
+**Homebrew and npm (after v0.1.0, like the rest of this section).** Inside WSL2 the Linux builds of both channels are
+the same as on any Linux host, so §1.2 and §1.3 apply there unchanged: `brew install nevzatcirak/tap/cirak` (needs
+Linuxbrew inside WSL) and `npm i -g @nevzatcirak/cirak` (needs Node inside WSL; the launcher picks the `linux-x64` or
+`linux-arm64` package). Run them in the WSL terminal, not in PowerShell: a Windows-side npm or Homebrew would not
+install the Linux binary. They were not run inside WSL for this change (UNVERIFIED), and `install.sh` stays the path
+this guide uses.
+
 The `.deb` (also published with v0.1.0) works inside WSL, and is the path to the packaged systemd unit:
 
 ```sh
