@@ -205,10 +205,14 @@ TLS settings, not by `--listen` (ADR-027 §1.2).
 As a packaged service (after v0.1.0):
 
 ```sh
-# Edit /etc/cirak/cirak.env (and the token at /etc/cirak/token) first.
+# The package ships a template; the unit's EnvironmentFile=- is optional, so a missed copy is silent.
+sudo cp /etc/cirak/cirak.env.example /etc/cirak/cirak.env
+sudoedit /etc/cirak/cirak.env          # set the roots/sessions/OpenCode URL this host needs
 sudo systemctl daemon-reload
 sudo systemctl enable --now cirak
 ```
+
+The token is `/etc/cirak/token` (loaded by the unit's `LoadCredential=`); configure it before the first start.
 
 The packaged unit is `Restart=no` for the ADR-010 reason above; do not add an automatic restart policy silently. The
 `init --install-service` path prints the exact `systemctl daemon-reload`/start commands rather than running them
@@ -251,10 +255,11 @@ failure map.
 
 ## 6. The first conversation
 
-Ask Claude to work through the core tools explicitly. The base surface is eleven tools (the seven below plus
-repository/catalog discovery and harness-capability tools; `reply_permission` is added only when the reject-only
-relay is on) — see [`docs/CONTRACTS.md:74-87`](../docs/CONTRACTS.md) and `doctor --smoke`, which checks the surface the
-configuration asks for (`cmd/cirak/doctor.go:422-440`). A safe first run:
+Ask Claude to work through the core tools explicitly. The base surface is the 11 tools: the seven below plus
+`find_sessions`, `list_repositories`, `get_repository` and `get_harness_capabilities`; a lifecycle config adds
+`list_catalog`, and the default reject-only relay adds `reply_permission`, so a default daemon lists 12. Set
+`CIRAK_PERMISSION_RELAY=off` for the 11 ([`docs/CONTRACTS.md:74-87`](../docs/CONTRACTS.md), `cmd/cirak/relay.go:13-20`,
+`cmd/cirak/doctor.go:492-515`). `doctor --smoke` checks the surface the configuration asks for. A safe first run:
 
 1. **Discover:** “List the Cirak sessions and show me the session `opencode:ses_demo0001`.” Claude calls
    `list_sessions` and `get_session`. Confirm the directory is the workspace you intended.
@@ -307,11 +312,13 @@ reconcile any open execution first and never reuse an idempotency key from befor
 **Token rotation.** The token is a rotation deadline in local mode; remote mode also enforces expiry at every request.
 Generate a fresh token with a **new** `--token-file` path (an existing file is referenced, not regenerated), for
 example `cirak init --force --token-file /home/you/.config/cirak/token-2026-12`, or write a new `0600` token file and
-point `token.file` at it. Update `token.expires`/`CIRAK_TOKEN_EXPIRES` within `CIRAK_TOKEN_MAX_LIFETIME` (default 24h,
-ceiling 720h; a token above 24h must be at least 43 characters), restart Cirak, then **remove and re-add the Claude
-connector** — its request headers cannot be edited in place (H3 guide, "Token lifetime and revocation"; CONTRACTS
-"Token lifetime"). Stopping the service revokes the old token at once. Prefer a short lifetime and rotate before an
-execution may need monitoring; there is no per-token denylist.
+point `token.file` at it. For an **env-only** config, update `token.expires`/`CIRAK_TOKEN_EXPIRES` within
+`CIRAK_TOKEN_MAX_LIFETIME` (default 24h; ceiling 720h; a token above 24h must be at least 43 characters). A config
+written by `cirak init` records a **7-day** token deadline and `limits.token_max_lifetime: 168h`, so use that bound
+for an init-written config ([`cmd/cirak/init.go:58-59`](../cmd/cirak/init.go)). Restart Cirak, then **remove and
+re-add the Claude connector** — its request headers cannot be edited in place (H3 guide, "Token lifetime and
+revocation"; CONTRACTS "Token lifetime"). Stopping the service revokes the old token at once. Prefer a short lifetime
+and rotate before an execution may need monitoring; there is no per-token denylist.
 
 ## 9. Troubleshooting: the live findings
 
@@ -323,7 +330,7 @@ execution may need monitoring; there is no per-token denylist.
 | **F-H5-4** token rotation by hand | Replacing the token file and restarting is the supported path; a restart loses in-memory state | Rotate in place, restart, re-add the connector; reconcile active executions first ([H5 evidence:59](../docs/evidence/H5_EVIDENCE_2026-11-21.md)) |
 | **F-H5-5** `vcs.modified=true` in a build | `out/` or `GOCACHE` inside the clone | Build with the output and `GOCACHE` outside the tree; use the exact `go build` from §1.5 ([H5 evidence:60](../docs/evidence/H5_EVIDENCE_2026-11-21.md)) |
 | **H6-FIX-1** start refused under `ProtectHome`: `config file /home/<user>/.config/cirak/config.json: permission denied` | The per-user config candidate was unreachable, so discovery refused the start | Use a build with **H6-FIX-1** (merged in this tree): the inaccessible per-user candidate is skipped with one log line. Remove any `Environment=XDG_CONFIG_HOME=/nonexistent` workaround ([ADR-027 §1.2 "As built"](../docs/adr/ADR-027-config-file-and-init.md), [CONFIG_MIGRATION](../docs/deploy/CONFIG_MIGRATION.md)) |
-| **H6-FIX-2** `doctor --from-unit` reports false `REFUSED`/`not running` on a healthy unit | Older builds compared the unit's files and credentials with the doctor process uid, did not resolve `LoadCredential`, and did not probe the active unit | **Not merged at this tree's base `dd63138`**: fixed by PR #601 (`fix(doctor): --from-unit evaluates as the unit user and resolves LoadCredential`, H6-FIX-2). Until your build includes it, treat those specific lines as `UNVERIFIED` and check the journal/native service; after it, re-run `doctor --from-unit <unit>` |
+| **H6-FIX-2** `doctor --from-unit` reports false `REFUSED`/`not running` on a healthy unit | Builds before `fd5214d` compared the unit's files and credentials with the doctor process uid, did not resolve `LoadCredential`, and did not probe the active unit | **Fixed from `fd5214d`** (PR #601, H6-FIX-2): checks are made as the unit's `User=`/`Group=` (`stat` only), a system unit without `User=` is root, an unresolvable account is `REFUSED`, `LoadCredential` sources are checked and reported "via LoadCredential", and an active unit is never "not running" ([CONTRACTS "As the unit's user"](../docs/CONTRACTS.md)). Known #601 limitation: a numeric `User=`/`Group=` is currently refused as unresolvable; the live `systemctl show` formats are UNVERIFIED. On an older build, treat those lines as `UNVERIFIED` and check the journal/native service. |
 
 Other common failures: `401` — wrong Bearer prefix, token, expiry or rotation; `403` — exact Host, TLS-to-backend or
 Origin; `SESSION_BUSY` — another prompt is active in that native session, wait/poll; `waiting_for_permission` — approve
@@ -336,5 +343,5 @@ Every command/flag above is from the cited code: `install.sh`; `cmd/cirak/init.g
 root checks 560-573, connector 1062-1076); `cmd/cirak/config.go` (serve flags 39-66); `cmd/cirak/configcheck.go`
 (32-39); `cmd/cirak/doctor.go` (29-36); `packaging/cirak.service`; `.goreleaser.yaml`; `docs/CONTRACTS.md`;
 `docs/adr/ADR-026`, `ADR-027`; `docs/deploy/CONFIG_MIGRATION.md`, `docs/deploy/DASHBOARD.md`; `docs/H1_EVIDENCE.md`;
-`docs/H3_CONNECTOR_GUIDE.md`; `docs/evidence/H5_EVIDENCE_2026-11-21.md`. The H6-FIX-2 row cites open PR #601; it is
-not part of this tree at the time of writing.
+`docs/H3_CONNECTOR_GUIDE.md`; `docs/evidence/H5_EVIDENCE_2026-11-21.md`. H6-FIX-2 is part of this tree from
+`fd5214d` (PR #601).

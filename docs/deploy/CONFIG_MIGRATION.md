@@ -28,10 +28,13 @@ never a value (ADR-026 §2.3/§2.5). Keep the old paths; do not rename the unit 
 
 If the H6 sitting left `Environment=XDG_CONFIG_HOME=/nonexistent` in the drop-in as the old `ProtectHome` workaround,
 remove it when you adopt a build with **H6-FIX-1** (#600, in this tree): an inaccessible per-user candidate is now
-skipped with one log line, so the workaround is unnecessary (see the next section). On a build before **H6-FIX-2**
-(PR #601), `doctor --from-unit` may print false `REFUSED` lines for `LoadCredential` paths and unit-owned files; treat
-those specific lines as `UNVERIFIED` and use the journal/`config check` until that fix is in the build. The migration
-commands above are unchanged.
+skipped with one log line, so the workaround is unnecessary (see the next section). **H6-FIX-2 is fixed from
+`fd5214d`** (PR #601): `doctor`/`config check --from-unit` evaluate ownership as the unit's `User=`/`Group=` (a
+system unit without `User=` is root, an unresolvable account is refused), resolve `LoadCredential` sources, and an
+active unit is never "not running" (CONTRACTS, "As the unit's user"; ADR-027 §3.1). Builds before `fd5214d` could
+print false `REFUSED` lines for `LoadCredential` paths and unit-owned files; treat those lines as `UNVERIFIED` and
+check the journal. Known #601 limitation: a numeric `User=`/`Group=` is currently refused as unresolvable, and the
+live `systemctl show` formats are UNVERIFIED. The migration commands above are unchanged.
 
 ## 1. Look, read-only
 
@@ -43,8 +46,9 @@ This diagnoses the **unit's** environment (what `systemctl show` and its `Enviro
 shell. A bare `cirak doctor` is the shell-only first look and must not be used for this comparison. An unreadable,
 unparseable or over-1-MiB environment file is an error that stops the command. The ownership rules are judged as the
 unit's `User=`, not as root; a token (or a TLS key) delivered with `LoadCredential=` is checked through the file it is
-loaded from and reported "via LoadCredential" (a credential systemd supplies itself, `SetCredential=`, is `UNVERIFIED`
-and never read); an active unit is never reported as "not running". See CONTRACTS, `cirak doctor`.
+loaded from and reported "via LoadCredential" (a credential systemd supplies itself, `SetCredential=`, is `UNVERIFIED`;
+its data is never stored or printed); an active unit is never reported as "not running". See CONTRACTS, `cirak
+doctor`.
 
 ## 2. Import the unit's environment (not the shell)
 

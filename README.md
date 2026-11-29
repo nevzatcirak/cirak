@@ -8,10 +8,11 @@ operator-enabled lifecycle tool (ADR-022). The session, its workspace and its pe
 
 ## What you get
 
-- **A small MCP surface** — the seven core tools `list_sessions`, `get_session`, `read_session_history`, `send_prompt`,
-  `get_execution_status`, `get_execution_result`, `interrupt_execution`, plus repository/catalog discovery and
-  harness-capability tools (11 base tools; `reply_permission` only when the reject-only relay is on)
-  ([CONTRACTS](docs/CONTRACTS.md#h2-implemented-mcp-contract-v02)).
+- **A small MCP surface** — the 11 base tools: the seven core tools `list_sessions`, `get_session`,
+  `read_session_history`, `send_prompt`, `get_execution_status`, `get_execution_result`, `interrupt_execution`, plus
+  `find_sessions`, `list_repositories`, `get_repository` and `get_harness_capabilities`. A lifecycle config adds
+  `list_catalog`; the default reject-only relay adds `reply_permission` (12 tools), and
+  `CIRAK_PERMISSION_RELAY=off` leaves the 11 ([CONTRACTS](docs/CONTRACTS.md#h2-implemented-mcp-contract-v02)).
 - **Existing sessions by default** — the native session, cwd, history and permission prompts are OpenCode's. Session
   creation is not on the default surface; the optional lifecycle tools can create one only when an operator
   configures a lifecycle root (ADR-022).
