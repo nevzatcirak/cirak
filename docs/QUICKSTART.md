@@ -11,6 +11,9 @@ you. It works on existing sessions by default; session creation is an optional o
 (ADR-022), never part of the seven-tool core. Keep using OpenCode/Claude Code for the session and its permission
 prompts.
 
+**On Windows, use [Windows (WSL2)](#windows-wsl2)** at the end of this guide: v0.1 has no native Windows binary, so
+everything runs inside a WSL2 Linux distribution.
+
 ## 1. Install
 
 The first public tag is **v0.1.0**. The GitHub release assets and the four channels below exist from that tag; the
@@ -337,6 +340,231 @@ Origin; `SESSION_BUSY` — another prompt is active in that native session, wait
 in OpenCode/Claude Code, not in Cirak; `config check` exit 2 — read the exact refusal (mode/owner/root/ACL) and run the
 printed fix; dashboard `503` — the data source failed, retry, and check `doctor`.
 
+## Windows (WSL2)
+
+v0.1 has **no native Windows binary** (D29 Q5; D36). Windows users run the Linux build inside **WSL2**, with
+OpenCode, Cirak and the workspace on the Linux filesystem. Native Windows support is planned (ADR-028; not part of
+this tree at this base). The WSL-specific commands below were checked against the official Microsoft and OpenCode
+documentation on 2026-11-29, but were not executed on a Windows host for this change: treat the WSL behaviour as
+**UNVERIFIED** and the Linux commands as the same ones the rest of this guide verifies.
+
+### Install WSL2 and a distribution
+
+In an **administrator** PowerShell (Windows 10 2004+/Windows 11):
+
+```powershell
+wsl --install
+```
+
+This enables WSL2 and installs Ubuntu by default; `wsl --install -d <Distro>` selects another distribution and
+`wsl --list --online` lists them. Restart when asked, then create the Linux user and password when the distribution
+first starts. Confirm the version:
+
+```powershell
+wsl --list --verbose        # VERSION must be 2
+wsl --set-default-version 2 # for newly installed distributions
+```
+
+Everything below runs **inside the WSL terminal**, not in PowerShell (except where a `wsl.exe` command is shown).
+Source: [Install WSL](https://learn.microsoft.com/windows/wsl/install).
+
+### Install OpenCode inside WSL (pin 1.19.4)
+
+Cirak v0.1 is verified against **OpenCode 1.19.4** only ([ADR-017](adr/ADR-017-native-stall-liveness.md); §2). The
+OpenCode project now defaults to OpenCode 2 (`https://opencode.ai/v2/install`, `@opencode/cli`); do not install that
+for Cirak. Use the OpenCode 1 installer and pin the version:
+
+```sh
+curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.4
+export PATH="$HOME/.opencode/bin:$PATH"
+opencode --version            # must print 1.19.4
+opencode serve --hostname 127.0.0.1 --port 4096
+```
+
+The installer served at `/install` is the OpenCode 1 installer: it refuses 2.x and accepts `--version` (checked
+against the served script on 2026-11-29). It installs `$HOME/.opencode/bin/opencode` and normally appends that
+directory to your shell profile; the `export` above covers the current shell, and `--no-modify-path` suppresses the
+profile edit if you prefer to manage `PATH` yourself. If you prefer npm, the
+OpenCode 1 package still exists (`npm install -g opencode-ai@1.19.4`), but the installer is the path this guide uses.
+OpenCode must listen on **loopback inside WSL**, because Cirak's OpenCode URL is a loopback URL (§2). Do not point
+Cirak at a Windows-side OpenCode binary.
+
+### Install Cirak inside WSL
+
+After the v0.1.0 release exists (the channels are release assets; before then build from source):
+
+```sh
+curl -fsSL https://github.com/nevzatcirak/cirak/releases/latest/download/install.sh -o install.sh
+less install.sh
+sh install.sh                 # $HOME/.local/bin/cirak; "sh install.sh --system" uses /usr/local/bin and sudo
+export PATH="$HOME/.local/bin:$PATH"   # if the installer says the directory is not on PATH
+cirak version
+```
+
+`install.sh` supports linux/amd64 and linux/arm64 (the WSL2 architectures), always verifies the archive's sha256
+against `checksums.txt`, and verifies the cosign bundle when `cosign` is present (`install.sh:34,102-117,195-226`).
+It installs one binary and never edits a unit or config.
+
+The `.deb` (also published with v0.1.0) works inside WSL, and is the path to the packaged systemd unit:
+
+```sh
+sudo apt install ./cirak_*_amd64.deb   # replace amd64 with arm64 on an ARM Windows host
+```
+
+The package creates the `cirak` system user, installs `/usr/bin/cirak`, `/usr/lib/systemd/system/cirak.service` and
+`/etc/cirak/cirak.env.example`, and **does not enable or start** the service
+([packaging/cirak.service](../packaging/cirak.service), [`.goreleaser.yaml:35-75`](../.goreleaser.yaml)). The unit
+runs as `User=cirak` with `ProtectHome=true`, so it reads the system-wide `/etc/cirak` configuration, not your
+`~/.config/cirak/config.json`; see the service subsection below.
+
+Before v0.1.0, build from source inside WSL (Go **1.25+**; Ubuntu's package may be older):
+
+```sh
+git clone https://github.com/nevzatcirak/cirak.git
+cd cirak
+mkdir -p "$HOME/.local/bin"
+CGO_ENABLED=0 go build -trimpath -buildvcs=true -ldflags='-buildid=' -o "$HOME/.local/bin/cirak" ./cmd/cirak
+"$HOME/.local/bin/cirak" version
+```
+
+### `cirak init` and the first run
+
+Use the normal local path from §3 and §4, with the workspace roots on the Linux filesystem:
+
+```sh
+mkdir -p "$HOME/src/demo"               # ext4 inside the WSL VHD, never /mnt/c (see the limits below)
+cirak init                              # listener, OpenCode URL, root, existing native session ID
+cirak config check
+cirak serve                             # foreground; Ctrl-C stops it
+```
+
+An existing OpenCode session ID is still required (§2). A root under `$HOME` (or `/srv` on the Linux filesystem) is
+owned by you, canonical and readable, which is what `cirak init` checks. Do not use a `/mnt/c/...` path for a
+lifecycle root.
+
+### systemd inside WSL2 (optional)
+
+systemd is available only on WSL2 and needs **WSL 0.67.6+** (`wsl --version`; `wsl --update` if the option is
+missing); the `[boot]` section is Windows 11/Server 2022. In the WSL terminal:
+
+```sh
+sudo nano /etc/wsl.conf
+```
+
+Add, keeping any existing sections:
+
+```ini
+[boot]
+systemd=true
+```
+
+Then, from PowerShell, restart the distribution and verify:
+
+```powershell
+wsl.exe --shutdown
+```
+
+```sh
+systemctl status               # systemd is PID 1
+systemctl list-unit-files --type=service | grep cirak
+```
+
+Sources: [Use systemd with WSL](https://learn.microsoft.com/windows/wsl/systemd) and
+[Advanced settings](https://learn.microsoft.com/windows/wsl/wsl-config).
+
+The `.deb` unit is a **system** unit: it runs as `cirak`, loads the token from `/etc/cirak/token` through
+`LoadCredential=`, reads `/etc/cirak/cirak.env`, and is `Restart=no` (ADR-010). Configure the service user's files
+(the §4 package steps; `cirak init --service-user cirak` prints the root-run `install -o/-g` commands rather than
+applying them, ADR-027 §2 item 4), then:
+
+```sh
+sudo cp /etc/cirak/cirak.env.example /etc/cirak/cirak.env
+sudoedit /etc/cirak/cirak.env
+sudo systemctl daemon-reload
+sudo systemctl enable --now cirak
+```
+
+For a workstation, the simpler path is **`cirak serve` in a WSL terminal** (or `cirak init --install-service
+--service-user cirak` to render a unit and print the root commands). Microsoft documents that **systemd services do
+not keep the WSL instance alive**: when the distribution shuts down, the service stops too. Use systemd only while
+the distribution is running, or keep a WSL session alive; do not treat WSL as an always-on server without a
+Windows-side keepalive.
+
+### Reach the dashboard from Windows
+
+The dashboard is off by default and read-only; enable one transport ([deploy/DASHBOARD.md](deploy/DASHBOARD.md)). For the unix
+socket, the parent directory must be owned by the service user with mode exactly `0700`
+([`internal/dashboard/listen_linux.go:35-55`](../internal/dashboard/listen_linux.go)); the packaged unit's
+`RuntimeDirectory=cirak-dashboard` already creates it with that mode (set
+`CIRAK_DASHBOARD_SOCKET=/run/cirak-dashboard/dash.sock` in `/etc/cirak/cirak.env` to enable the listener). `/run`
+is recreated when WSL restarts, so for the foreground path create the directory before each start:
+
+```sh
+sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /run/cirak-dashboard
+CIRAK_DASHBOARD_SOCKET=/run/cirak-dashboard/dash.sock cirak serve
+```
+
+Inside WSL you can read it without a browser or token:
+
+```sh
+curl --unix-socket /run/cirak-dashboard/dash.sock http://localhost/
+```
+
+For a Windows browser, keep the listener on loopback and bridge the socket to a loopback TCP port in WSL:
+
+```sh
+sudo apt install -y socat
+socat TCP-LISTEN:8765,bind=127.0.0.1,fork UNIX-CONNECT:/run/cirak-dashboard/dash.sock
+```
+
+Then open `http://localhost:8765/` in Windows. WSL2 forwards loopback TCP to Windows by default
+(`localhostForwarding=true`). If you disabled forwarding, use the SSH forward below instead of exposing the port;
+never bind the forward to `0.0.0.0`. The alternative TCP transport is also loopback-only:
+`CIRAK_DASHBOARD_ADDR=127.0.0.1:8765` (Host must be `localhost`, `127.0.0.1` or `[::1]`). The unix socket refuses
+any request with an `Origin` header, so open it as a top-level page; the TCP form rejects a foreign `Origin` too.
+If you prefer SSH from Windows and run `sshd` in WSL, forward the socket instead (OpenSSH 6.7+):
+
+```powershell
+ssh -N -L 127.0.0.1:8765:/run/cirak-dashboard/dash.sock <you>@localhost
+```
+
+The dashboard has no token; the `0700` socket directory (or the loopback TCP listener) is the fence. Keep it on
+loopback and never expose it through a public port or a Windows firewall rule.
+
+### Remote mode behind a reverse proxy
+
+Remote mode is the same as on Linux: TLS certificate and key, an HTTPS public origin and a named principal (ADR-027
+§4), for example through `cirak init --remote` (§3.2). Cirak keeps its own listener loopback/private and validates
+the exact public `Host`; the proxy terminates the client TLS and forwards **only `/mcp`** over verified TLS,
+preserving the public Host and never disabling certificate verification. Start from
+[`docs/deploy/Caddyfile.example`](deploy/Caddyfile.example) and the [H3 connector guide](H3_CONNECTOR_GUIDE.md); the
+Traefik notes are in [`docs/deploy/TRAEFIK_PRIVATE_BACKEND.md`](deploy/TRAEFIK_PRIVATE_BACKEND.md). Never proxy
+OpenCode's port 4096, and never use a tunnel that bypasses the authenticated remote boundary. On WSL, run the proxy
+inside the distribution or on Windows and forward to the Cirak listener; the Windows/WSL port-forwarding step is
+outside this guide and **UNVERIFIED** here.
+
+### Known limits on WSL2
+
+- **No native Windows binary.** Do not run a Windows build of Cirak; there is none in v0.1. ADR-028 is the planned
+  native port.
+- **`/mnt/c` is DrvFs, not a POSIX filesystem.** Without metadata (the default), WSL maps the Windows user's
+  effective access to the `user`/`group`/`other` bits and sets every file's UID/GID to your WSL user; `chmod` has
+  almost no effect and ownership is not real. With metadata enabled, stored mode bits are still constrained by the
+  Windows ACL, and the metadata is not enabled by default
+  ([File permissions for WSL](https://learn.microsoft.com/windows/wsl/file-permissions)). Cirak's root checks
+  (canonical path, owner `root` or the service user, `r-x` bits, readable `.git` —
+  [`cmd/cirak/init.go:582-608`](../cmd/cirak/init.go)) and the lifecycle root owner check
+  ([`internal/lifecycle/config.go:319-345`](../internal/lifecycle/config.go)) cannot be a security boundary there.
+  **Never use a `/mnt/c` path as a lifecycle root** (or as a workspace root); keep workspaces on the ext4 VHD under
+  `$HOME` or `/srv`. The same applies to the dashboard's `0700` socket directory.
+- **systemd does not keep WSL alive.** A Cirak unit stops when the distribution shuts down; the terminal
+  `cirak serve` path has the same lifetime. For an always-on deployment use a Linux host, not WSL.
+- **Windows-side edits.** Files reached through `\\wsl$` use your WSL user's permissions; editing them from Windows
+  tools can change modes and `.git` contents. Keep Git operations inside WSL.
+- The WSL2-specific steps (localhost forwarding, the socat/SSH bridge, and systemd under a Windows host) were not
+  exercised on a Windows host for this change and are marked **UNVERIFIED**; the Linux steps are the same ones
+  verified elsewhere in this guide.
+
 ## Sources
 
 Every command/flag above is from the cited code: `install.sh`; `cmd/cirak/init.go` (flags 36-48, remote 396-462,
@@ -345,3 +573,11 @@ root checks 560-573, connector 1062-1076); `cmd/cirak/config.go` (serve flags 39
 `docs/adr/ADR-026`, `ADR-027`; `docs/deploy/CONFIG_MIGRATION.md`, `docs/deploy/DASHBOARD.md`; `docs/H1_EVIDENCE.md`;
 `docs/H3_CONNECTOR_GUIDE.md`; `docs/evidence/H5_EVIDENCE_2026-11-21.md`. H6-FIX-2 is part of this tree from
 `fd5214d` (PR #601).
+
+The Windows section additionally uses Microsoft's [Install WSL](https://learn.microsoft.com/windows/wsl/install),
+[Use systemd with WSL](https://learn.microsoft.com/windows/wsl/systemd),
+[Advanced settings](https://learn.microsoft.com/windows/wsl/wsl-config) and
+[File permissions for WSL](https://learn.microsoft.com/windows/wsl/file-permissions), and the OpenCode 1 installer
+served at <https://opencode.ai/install> (version pinning and the 2.x refusal were read from the script on
+2026-11-29; the OpenCode documentation currently defaults to the 2.x `/v2/install`). The platform decision is
+ADR-026 §1.2/D29 Q5 and D36; ADR-028 is the planned native-Windows port and is not in this tree at this base.
