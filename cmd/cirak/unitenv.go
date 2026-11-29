@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -28,8 +29,9 @@ var (
 // unitEnvironment is the merged environment of a unit.
 type unitEnvironment struct {
 	Vars      map[string]string
-	FilesRead []string // paths of the EnvironmentFile entries actually read, in order
-	Skipped   []string // "-"-prefixed entries that did not exist
+	FilesRead []string     // paths of the EnvironmentFile entries actually read, in order
+	Skipped   []string     // "-"-prefixed entries that did not exist
+	Service   *unitService // the unit's identity and credentials; nil for an env file
 }
 
 // openFile reads a whole environment file; a variable so tests use temp files and nothing else.
@@ -57,9 +59,10 @@ func osReadEnvFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// parseSystemctlShow reads the text of `systemctl show -p Environment -p EnvironmentFiles -p UnsetEnvironment`.
+// parseSystemctlShow reads the text of `systemctl show -p Environment -p EnvironmentFiles -p UnsetEnvironment -p User
+// -p Group -p ActiveState -p MainPID -p LoadCredential -p LoadCredentialEncrypted -p SetCredential -p SetCredentialEncrypted`.
 // The exact property formats were taken from systemd's documentation of `show`, not from a live host: UNVERIFIED.
-func parseSystemctlShow(text string) (assign []string, files []envFileEntry, unset []string, err error) {
+func parseSystemctlShow(text string) (assign []string, files []envFileEntry, unset []string, svc *unitService, err error) {
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(line, "\r")
 		if line == "" {
@@ -67,33 +70,70 @@ func parseSystemctlShow(text string) (assign []string, files []envFileEntry, uns
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
-			return nil, nil, nil, errors.New("systemctl show printed a line that is not a property")
+			return nil, nil, nil, nil, errors.New("systemctl show printed a line that is not a property")
 		}
 		switch k {
 		case "Environment":
 			words, werr := splitShellWords(v)
 			if werr != nil {
-				return nil, nil, nil, fmt.Errorf("Environment= of the unit: %w", werr)
+				return nil, nil, nil, nil, fmt.Errorf("Environment= of the unit: %w", werr)
 			}
 			assign = append(assign, words...)
 		case "UnsetEnvironment":
 			words, werr := splitShellWords(v)
 			if werr != nil {
-				return nil, nil, nil, fmt.Errorf("UnsetEnvironment= of the unit: %w", werr)
+				return nil, nil, nil, nil, fmt.Errorf("UnsetEnvironment= of the unit: %w", werr)
 			}
 			unset = append(unset, words...)
 		case "EnvironmentFiles":
 			fs, ferr := parseEnvironmentFiles(v)
 			if ferr != nil {
-				return nil, nil, nil, ferr
+				return nil, nil, nil, nil, ferr
 			}
 			files = append(files, fs...)
+		case "User", "Group":
+			if svc == nil {
+				svc = &unitService{}
+			}
+			if v != "" && !accountNamePattern.MatchString(v) {
+				return nil, nil, nil, nil, fmt.Errorf("%s= of the unit is not an account name", k)
+			}
+			if k == "User" {
+				svc.User = v
+			} else {
+				svc.Group = v
+			}
+		case "ActiveState":
+			if svc == nil {
+				svc = &unitService{}
+			}
+			svc.Active = v
+		case "MainPID":
+			if svc == nil {
+				svc = &unitService{}
+			}
+			n, nerr := strconv.Atoi(v)
+			if nerr != nil || n < 0 {
+				return nil, nil, nil, nil, errors.New("MainPID= of the unit is not a number")
+			}
+			svc.MainPID = n
+		case "LoadCredential", "LoadCredentialEncrypted", "SetCredential", "SetCredentialEncrypted":
+			if svc == nil {
+				svc = &unitService{}
+			}
+			for _, e := range credentialEntries(v) {
+				if cerr := svc.addCredential(k, e); cerr != nil {
+					return nil, nil, nil, nil, cerr
+				}
+			}
 		default:
-			return nil, nil, nil, fmt.Errorf("systemctl show printed the unexpected property %s", k)
+			return nil, nil, nil, nil, fmt.Errorf("systemctl show printed the unexpected property %s", k)
 		}
 	}
-	return assign, files, unset, nil
+	return assign, files, unset, svc, nil
 }
+
+var accountNamePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,255}$`)
 
 // envFileEntry is one EnvironmentFile= entry. Optional is the "-" prefix: a missing file is skipped.
 type envFileEntry struct {
@@ -272,7 +312,8 @@ type envSource struct {
 	getenv  func(string) string
 	environ []string
 	home    func() (string, error)
-	fromSrc bool // a unit or a file, not the process
+	fromSrc bool         // a unit or a file, not the process
+	unit    *unitContext // set for a unit: the account and credentials every check is made as
 }
 
 // selectSource picks the source from --from-unit / --env-file (both empty: the process) and prints its
@@ -286,7 +327,20 @@ func (d doctorDeps) selectSource(rep *report, fromUnit, envFile string) (*envSou
 			rep.refuse("unit %s: %v", fromUnit, err)
 			return nil, false
 		}
+		uc, _ := d.newUnitContext(fromUnit, u.Service)
 		unitSourceLines(rep, "unit "+fromUnit, u)
+		getenv := u.getenv
+		if len(uc.svc.Creds)+len(uc.svc.Managed) > 0 {
+			// `systemctl show` does not print $CREDENTIALS_DIRECTORY; the unit's credentials live in the directory
+			// systemd names after the unit, so a credential name resolves to a path under it (and from there to its source)
+			getenv = func(k string) string {
+				if k == "CREDENTIALS_DIRECTORY" && u.Vars[k] == "" {
+					return uc.credentialsDir()
+				}
+				return u.Vars[k]
+			}
+		}
+		return &envSource{getenv: getenv, environ: u.environ(), home: u.homeDir, fromSrc: true, unit: uc}, true
 	case envFile != "":
 		if u, err = envFileSource(envFile, d.readFile); err != nil {
 			rep.refuse("environment file: %v", err)

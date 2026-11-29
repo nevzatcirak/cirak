@@ -422,6 +422,31 @@ Read-only diagnostics, safe to paste, no secret values (each is `set`/`unset` or
 Exit `0` all checks pass, `1` warnings, `2` a check failed. It never starts a listener, never writes,
 never restarts anything, and never includes a token, a password or a free-text provider error.
 
+### 3.1 As built: `doctor --from-unit` as the unit's user (H6-FIX-2, #599)
+
+The H6 sitting ran `doctor --from-unit <unit>` as root against a healthy unit and got false `REFUSED`/warnings. Facts
+about the code, no new decision:
+
+- **Identity.** `systemctl show` also prints `User=`, `Group=`, `ActiveState=`, `MainPID=` and the credential
+  directives (still the doctor's one command). The uid every ownership rule compares with is the unit's account
+  (`cmd/cirak/unitsvc.go`: `unitContext`, `doctorDeps.serviceUID`), resolved through the account database; a unit
+  without `User=` is a system unit and runs as root (uid 0, whoever runs the doctor); an account that does not
+  resolve is `REFUSED` by `doctor` and by `config check --from-unit`, and is never root. The ownership rules read `stat` only. The
+  `r-x`/`rwx` of a directory for another account than the process comes from its mode bits (the parents are not
+  traversed, and the line says so).
+- **Credentials.** A path inside `/run/credentials/<unit>/` (or the `%d` and `$CREDENTIALS_DIRECTORY` forms) maps to
+  the `LoadCredential=` source; the source is judged by owner (root or the service user) and mode (no other access, no
+  group write), not by the daemon's `systemdCredential` rule, which only holds inside the running unit. A credential
+  systemd supplies itself is `UNVERIFIED`, one nobody declares is `REFUSED`; `token.credential` resolves through the
+  same table. No credential value is printed.
+- **Listening.** The probe reports "listening (unit active, MainPID n)" on a connect, and for an active unit that does
+  not answer it names the failure class and whether `/proc/<MainPID>/net/tcp` shows the port (the unit's own network
+  namespace); "not running" is only said for a unit that is not active.
+- **Discovery.** The doctor prints what the start path's discovery skipped (#600, `locateConfigFull`) once and does not
+  probe the candidates itself; a system-file `EACCES` is refused as the start refuses it.
+- **UNVERIFIED.** The `systemctl show` formats of `LoadCredential=` and `MainPID=` (from systemd's documentation, not a
+  live host); behaviour on a live unit (the maintainer's H6 host) was not run by the worker.
+
 ## 4. Local-only and remote modes
 
 - **Local (default):** `server.listen 127.0.0.1:8080`, no TLS, dashboard on a unix socket, token
