@@ -556,7 +556,7 @@ func TestReplyPermissionSupersedeOverTheTransport(t *testing.T) {
 }
 
 // The tool surface after the merge of the relay: eleven (no create, no relay), twelve (either one),
-// thirteen (both). create_session is configured by tests only; cmd/bridge does not wire it.
+// thirteen (both). create_session is configured by tests only; cmd/cirak does not wire it.
 func TestToolCountsElevenTwelveThirteen(t *testing.T) {
 	count := func(create, relay bool) int {
 		e := newCreateEnv(t, nil)

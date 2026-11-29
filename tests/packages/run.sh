@@ -31,7 +31,8 @@ cleanup() {
     docker rm -f "$name_deb" "$name_rpm" >/dev/null 2>&1 || true
     rm -rf "$sandbox"
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
 
 build_version() {
     version=$1

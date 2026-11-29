@@ -455,3 +455,32 @@ func TestA2S2WedgedRetryToolIntegration(t *testing.T) {
 	}
 	guardHeld(t, m)
 }
+
+// A running part is also stale when a later part of the same call is an error, not only a completed one (A2.4 item 6,
+// CONTRACTS "completed or error"; #519 P3-1).
+func TestA2S2WedgedRetryWithAnErroredTool(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000).UTC()
+	start := now.Add(-10 * time.Minute)
+	e := a2BusyTool(now,
+		a2ToolPart("call_1", "bash", "running", start.UnixMilli(), 0),
+		a2ToolPart("call_1", "bash", "error", start.UnixMilli(), now.Add(-9*time.Minute).UnixMilli()))
+	if l := assessLiveness(now, a2Threshold, e); l.Tool != nil || l.Explanation != "" {
+		t.Fatalf("an errored call is reported as a running tool: %+v", l)
+	}
+}
+
+// Two assistants with the same native created time: the later history entry is the newest (newestAssistant), so its
+// running tool is the one reported whatever the tool names are (#519 P3-2).
+func TestA2S2NewestAssistantTieGoesToTheLaterEntry(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000).UTC()
+	created := now.Add(-10 * time.Minute).UnixMilli()
+	one := a2Assistant(created, 0, "", a2ToolPart("call_1", "bash", "running", created, 0))
+	two := a2Assistant(created, 0, "", a2ToolPart("call_2", "edit", "running", created, 0))
+	busy := opencode.Status{Type: "busy"}
+	if l := assessLiveness(now, a2Threshold, a2Evidence(now, busy, true, one, two)); l.Tool == nil || l.Tool.ToolName != "edit" {
+		t.Fatalf("the later entry did not win the tie: %+v", l.Tool)
+	}
+	if l := assessLiveness(now, a2Threshold, a2Evidence(now, busy, true, two, one)); l.Tool == nil || l.Tool.ToolName != "bash" {
+		t.Fatalf("the tie is decided by the name, not the order: %+v", l.Tool)
+	}
+}

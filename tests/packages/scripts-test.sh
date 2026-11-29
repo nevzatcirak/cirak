@@ -72,17 +72,23 @@ done <<EOF
 $(grep -E '^\[[^]]+\]$' "$pkg/cirak.service" || true)
 EOF
 
-# No other [Service] key: every non-comment, non-blank line there must be one of
-# the expected [Service] lines. This also catches an added hardening disable.
-awk '/^\[Service\]$/{inside=1; next} /^\[/{inside=0} inside' "$sandbox/unit.expected" >"$sandbox/service.expected"
-while IFS= read -r line; do
-    case "$line" in
-        ''|'#'*) continue ;;
-    esac
-    grep -Fqx -- "$line" "$sandbox/service.expected" || fail "unexpected [Service] line: $line"
-done <<EOF
-$(awk '/^\[Service\]$/{inside=1; next} /^\[/{inside=0} inside' "$pkg/cirak.service")
-EOF
+# Each section holds exactly its expected lines, both ways: every non-comment line of a section of the unit must be
+# one of the expected lines of the SAME section (this catches an added hardening disable), and every expected line
+# must be present in that section (a line moved to another section fails here, though it still occurs once in the
+# file; #581 P3-1, P3-2).
+section_lines() { # file section: the non-blank, non-comment lines of one section
+    awk -v want="[$2]" '/^\[/ { inside = ($0 == want); next } inside && $0 != "" && $0 !~ /^#/' "$1"
+}
+for section in Unit Service Install; do
+    section_lines "$sandbox/unit.expected" "$section" >"$sandbox/$section.expected"
+    section_lines "$pkg/cirak.service" "$section" >"$sandbox/$section.actual"
+    while IFS= read -r line; do
+        grep -Fqx -- "$line" "$sandbox/$section.expected" || fail "unexpected [$section] line: $line"
+    done <"$sandbox/$section.actual"
+    while IFS= read -r line; do
+        grep -Fqx -- "$line" "$sandbox/$section.actual" || fail "the [$section] section lacks the line: $line"
+    done <"$sandbox/$section.expected"
+done
 ok "the unit carries exactly the §4.4 hardening, credential, directory, unit and install lines"
 
 [ -f "$pkg/cirak.env.example" ] || fail "packaging/cirak.env.example is missing"
@@ -141,11 +147,13 @@ ok "preremove stops only for deb remove and rpm 0"
 : >"$SYSTEMCTL_LOG"
 sh "$pkg/scripts/postinstall.sh" >/dev/null
 grep -q '^daemon-reload$' "$SYSTEMCTL_LOG" || fail "postinstall did not run daemon-reload"
-if grep -Eq '(^|[[:space:]])(start|stop|restart|try-restart|reload-or-restart|enable|disable)([[:space:]]|$)' "$SYSTEMCTL_LOG"; then
+# An allow-list, not a deny-list: the only systemctl call of the postinstall is daemon-reload, so a verb or an option
+# the deny-list did not think of (mask, kill, --now, ...) fails too (#581 P3-3).
+if [ "$(grep -vxc 'daemon-reload' "$SYSTEMCTL_LOG" || true)" != 0 ]; then
     cat "$SYSTEMCTL_LOG" >&2
-    fail "postinstall started, enabled, stopped or restarted the unit"
+    fail "postinstall ran a systemctl command other than daemon-reload"
 fi
-ok "postinstall runs daemon-reload and never starts, enables, stops or restarts"
+ok "postinstall runs daemon-reload and nothing else"
 
 : >"$SYSTEMCTL_LOG"
 for arg in remove 0 upgrade 1; do

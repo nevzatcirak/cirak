@@ -208,8 +208,10 @@ func importConfig(rep *report, o importOptions, d doctorDeps) {
 }
 
 // urlCarriesCredential reports whether a URL-valued setting holds userinfo, a query (even an empty one) or a
-// fragment, or is not a URL the standard parser accepts: the same components the daemon refuses for the OpenCode
-// base URL (opencode.New) and for the public origin (security.NewRemote). It never returns or logs the value.
+// fragment, or is not a URL the standard parser accepts. This is a narrower check than the daemon's: it covers
+// only the userinfo, query, fragment and parse-error cases that the OpenCode base URL (opencode.New) and the public
+// origin (security.NewRemote) also refuse, not their scheme, host or path rules (#571 P3-5). It never returns or logs
+// the value.
 func urlCarriesCredential(v string) bool {
 	u, err := url.Parse(v)
 	if err != nil {

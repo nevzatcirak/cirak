@@ -65,9 +65,11 @@ jobs:
           syft-version: v1.57.0
 
       - name: Put syft on the PATH
+        env:
+          SYFT_CMD: ${{ steps.syft.outputs.cmd }}
         run: |
           set -euo pipefail
-          dirname "${{ steps.syft.outputs.cmd }}" >> "$GITHUB_PATH"
+          dirname "$SYFT_CMD" >> "$GITHUB_PATH"
 
       # Gate 1, before anything is created: the GoReleaser build must be clean and must equal the plain recipe.
       - name: Build with GoReleaser (no release yet)

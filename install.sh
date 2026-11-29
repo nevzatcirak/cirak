@@ -217,6 +217,8 @@ if command -v cosign >/dev/null 2>&1; then
 	fi
 elif [ "$verify" = require ]; then
 	die 'CIRAK_VERIFY=require: cosign is not on the PATH'
+else
+	echo "install.sh: note: cosign is not on the PATH; verified by sha256 only (set CIRAK_VERIFY=require to refuse this)" >&2
 fi
 
 # 3. Only now is anything unpacked or run.

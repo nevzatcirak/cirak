@@ -194,7 +194,19 @@ func TestReadCheckedComparesTheOpenedFileWithTheInspectedOne(t *testing.T) {
 			}
 			hasSame := false
 			ast.Inspect(ifs.Cond, func(m ast.Node) bool {
-				if sel, ok := m.(*ast.SelectorExpr); ok && sel.Sel.Name == "SameFile" {
+				// os.SameFile(a, b) with two DIFFERENT identifiers: a call comparing a file with itself would pass
+				// the pin while refusing nothing (#533 P3-N2)
+				call, ok := m.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "SameFile" || len(call.Args) != 2 {
+					return true
+				}
+				a, aok := call.Args[0].(*ast.Ident)
+				b, bok := call.Args[1].(*ast.Ident)
+				if aok && bok && a.Name != b.Name {
 					hasSame = true
 				}
 				return true
