@@ -11,6 +11,8 @@ you. It works on existing sessions by default; session creation is an optional o
 (ADR-022), never part of the seven-tool core. Keep using OpenCode/Claude Code for the session and its permission
 prompts.
 
+A shorter first setup is **proposed** in [ADR-029](adr/ADR-029-zero-friction-setup.md); this guide describes the binary as it is today.
+
 **On Windows, use [Windows (WSL2)](#windows-wsl2)** at the end of this guide: v0.1 has no native Windows binary, so
 everything runs inside a WSL2 Linux distribution.
 
