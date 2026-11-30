@@ -31,6 +31,11 @@ func openAdmin(env func(string) string, readOnly bool, runs admin.Releaser, clau
 		return nil, err
 	}
 	srv := &admin.Server{Runs: runs, UID: uid}
+	// The production manager also reports the read-only in-flight count (ADR-029 S3); a test
+	// releaser that does not implement it leaves status unavailable rather than zero.
+	if st, ok := runs.(admin.StatusReporter); ok {
+		srv.Status = st
+	}
 	if claude != nil {
 		srv.Claude = claude // nil otherwise: a claudecode: release is refused "not enabled"
 	}

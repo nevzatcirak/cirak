@@ -142,12 +142,45 @@ func renderDropIn(o unitOptions) (string, error) {
 	return b.String(), nil
 }
 
+// userServiceMarker is the line every user service file written by `cirak start` carries. `cirak uninstall`
+// removes a service file only when it contains this marker (ADR-029 S3).
+const userServiceMarker = `Written by "cirak start"`
+
+// userUnitHeader is the comment of the systemd user unit (ADR-029 S3).
+const userUnitHeader = "# " + userServiceMarker + " (ADR-029 S3). Nothing in it is a secret.\n"
+
+// userUnitOptions is the systemd --user unit of `cirak start`: the same binary and config as the operator's own
+// service, but no User=/Group= (a user unit runs as its owner) and no LoadCredential (the token is the user's 0600
+// file named by the config).
+type userUnitOptions struct {
+	Binary     string
+	ConfigPath string
+}
+
+// renderUserUnit is ~/.config/systemd/user/cirak.service. It is pure text: nothing is written, installed or started
+// here.
+func renderUserUnit(o userUnitOptions) (string, error) {
+	for name, v := range map[string]string{"binary": o.Binary, "config path": o.ConfigPath} {
+		if !unitSafe.MatchString(v) {
+			return "", fmt.Errorf("the %s cannot be written into a user unit (letters, digits and . _ / + @ : , = - only)", name)
+		}
+	}
+	var b strings.Builder
+	b.WriteString(userUnitHeader)
+	b.WriteString("\n[Unit]\nDescription=Cirak: the MCP bridge to existing OpenCode sessions\nAfter=network.target\n\n[Service]\n")
+	fmt.Fprintf(&b, "ExecStart=%s serve\n", o.Binary)
+	fmt.Fprintf(&b, "Environment=CIRAK_CONFIG=%s\n", o.ConfigPath)
+	b.WriteString("Restart=on-failure\n\n[Install]\nWantedBy=default.target\n")
+	return b.String(), nil
+}
+
 type plistOptions struct {
 	Label      string
 	Binary     string
 	ConfigPath string
 	LogDir     string
 	UserName   string // LaunchDaemon only: the run user
+	WrittenBy  string // the writer in the comment; empty means "cirak init"
 }
 
 // renderPlist is a launchd property list: KeepAlive, RunAtLoad, logs under LogDir and CIRAK_CONFIG in the
@@ -163,10 +196,14 @@ func renderPlist(o plistOptions) (string, error) {
 		_ = xml.EscapeText(&buf, []byte(s))
 		return buf.String()
 	}
+	by := o.WrittenBy
+	if by == "" {
+		by = "cirak init"
+	}
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
 	b.WriteString("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
-	b.WriteString("<!-- Written by \"cirak init\" (ADR-027 section 2 item 5). Nothing in it is a secret. -->\n<plist version=\"1.0\">\n<dict>\n")
+	fmt.Fprintf(&b, "<!-- Written by %q (ADR-027 section 2 item 5). Nothing in it is a secret. -->\n<plist version=\"1.0\">\n<dict>\n", by)
 	fmt.Fprintf(&b, "\t<key>Label</key>\n\t<string>%s</string>\n", esc(o.Label))
 	if o.UserName != "" {
 		fmt.Fprintf(&b, "\t<key>UserName</key>\n\t<string>%s</string>\n", esc(o.UserName))
