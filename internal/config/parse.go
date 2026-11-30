@@ -252,6 +252,11 @@ func leaf(k Key, raw any) (Value, error) {
 			}
 			out = append(out, s)
 		}
+		if k.Path == "acl.sessions" && len(out) == 0 {
+			// ADR-029 A1: an ABSENT list admits by root; a present but empty one is refused, so that emptying
+			// the list (an edit, a template) can never widen access by accident.
+			return Value{}, fmt.Errorf("config key %q is present and empty: remove the key to admit by root (ADR-029 A1), or list at least one session", k.Path)
+		}
 		return Value{List: out}, nil
 	}
 	return wrong("a supported type")

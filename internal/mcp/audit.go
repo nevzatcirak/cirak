@@ -29,6 +29,9 @@ type auditRecord struct {
 	replyCtx   context.Context
 	// replay is the execution manager's own decision (SendWithRunnerOutcome).
 	replay bool
+	// admitted is the rule that admitted the request (ADR-029 A1): set once the session gate and the workspace
+	// check passed, empty for a request that was refused before that.
+	admitted admission
 }
 
 var auditExecutionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -188,6 +191,11 @@ func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err
 		if tag := idemTag(a.IdempotencyKey); tag != "" {
 			attrs = append(attrs, "idem", tag)
 		}
+	}
+	if by := r.admitted.get(); by != "" {
+		// the closed field of ADR-029 A1: "acl" (the operator listed the session) or "root" (admitted by its
+		// live directory). Never a path.
+		attrs = append(attrs, "admitted_by", by)
 	}
 	attrs = append(attrs, "principal", s.auditPrincipal())
 	message := "prompt submission"

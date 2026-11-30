@@ -5,6 +5,10 @@ not deployed. Preserves accepted ADR-010 and ADR-011.
 Session state semantics accepted by maintainer 2026-11-04 (option b, Bridge guard
 overlay); remainder of ADR-012 stays proposed.
 
+> **Amended by ADR-029 A1 (D39, 2026-11-30)**, see "Amendment A1" at the end: the registry is derived from the operator
+> session ACL **when `acl.sessions` is present**; when it is absent it is derived from the live directories under the
+> allowed roots. Nothing else in this ADR changes.
+
 ## Decision
 
 Use a stateless, read-through registry derived exclusively from the immutable
@@ -136,3 +140,48 @@ and filter output. Proposed read-only GitStorageRoots would authorize only the
 confined metadata reader for an approved session; they must never feed Allows,
 prompt admission, creation or managed launch. Do not broaden current workspace
 Roots to make external Git metadata appear. Implement no such grants in H4-A.
+
+## Amendment A1 (ADR-029 A1, maintainer decision D39, 2026-11-30): root admission when `acl.sessions` is absent
+
+ADR-022 section 12 (D16 Q7, slice S9) required this amendment before any code widens admission. It is **security
+critical** and was reviewed independently.
+
+**Rule.** `acl.sessions` is optional.
+
+- **Present and non-empty:** exactly the decision above: static ACL membership **and** current canonical workspace
+  validation. The live H6 host keeps this form; nothing changes for it and no migration is forced.
+- **Absent:** a session is admitted when its **live directory** resolves to its own canonical path under an allowed root
+  whose identity (device, inode) is still the one at startup (`directoryAllowed`, the canonical-path and root-identity
+  check; it is **not** `os.OpenRoot`, which confines the reads of `OpenStorage`). The decision is taken **per call** from
+  live native data; nothing is stored, restored from history or cached beyond the one bounded in-flight check.
+- **Present and empty is refused** (parser and `config check`): an emptied list must never widen access by accident. A
+  value that is set but names no session is an error, never root admission.
+- **OpenCode sessions only.** A Claude Code session is admitted by the operator list alone (ADR-021 section 6); the
+  adapter cannot run without the list.
+
+**Gates changed** (every place that read `Policy.Sessions[id]` for an OpenCode session now asks `Policy.Admits(id)`, which
+is the list membership or, in root mode, a valid non-Claude ID; the directory check that follows is unchanged):
+`security.Policy.Allows`, `AllowsContext` and `OpenStorage`; `mcp.Server.authorized` (so `get_session`,
+`read_session_history`, `send_prompt`, the execution tools, `reply_permission` and `archive_session`) and the dashboard
+source's `authorizedOpenCode`. `Policy.Sessions` itself stays the explicit list and is empty in root mode.
+
+**Discovery.** In root mode the candidate set is the **native listing** (`GET /session`), not the ACL IDs: only valid
+OpenCode IDs whose listed directory lies lexically under a root are candidates (a prefilter that can only exclude), each is
+then authorized exactly like a listed session (a per-session read, the per-call directory check, the final revalidation
+before projection), parent links stay "exposed only after independent authorization", and **more than 1000 candidates
+fail the call explicitly** instead of listing a partial set. This is the "distinct explicit metadata-discovery grant before
+using a repository-wide native list" that the H4-B note above demanded: the grant is the operator's root answer, and the
+output is filtered per candidate.
+
+**Single writer.** The per-session writer locks of ADR-010 are taken at start for a list; with no list they are taken at
+the first mutation of each session (same directory, file names and flock), so the two modes exclude each other per session.
+See CONTRACTS.md "Session admission and writer ownership".
+
+**Audit.** The closed key `admitted_by` (`acl` or `root`) joins the AUDIT-01 line; it never carries a path.
+
+**Residual risk (maintainer-accepted, D39).** Under root admission every OpenCode session whose live directory is under the
+root is readable and drivable by Chat, including forgotten sessions and sessions with pre-granted native permissions; on a
+shared OpenCode or a shared tree other principals can enlarge the set; a prompt-injected agent that creates a child session
+under the root enlarges it. Compensating controls: the root is the operator's own explicit answer, `acl.sessions` stays
+available as a tightening, the native harness keeps every permission gate, the audit shows `admitted_by`. The check between
+the per-call directory decision and the native mutation is not atomic; that is unchanged from the explicit-list form.
