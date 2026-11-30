@@ -53,6 +53,14 @@ func newIH(t *testing.T) *ih {
 	t.Helper()
 	base := privDir(t)
 	h := &ih{t: t, base: base, probes: []openCodeProbe{{Reachable: true}}, svcName: "svc", env: map[string]string{}}
+	// init writes a token deadline from ITS clock (h.deps().now) and then checks the file it wrote with the
+	// check's clock (nowFunc, time.Now in production). With only the first fixed, every test passed only while the
+	// real date lay inside the 168h window after initNow and failed once it moved past it (the time bomb of
+	// 2026-11-30, issue 638). One harness clock now drives both; a remote setup that sets h.clock to the real clock
+	// gets the real clock for both, as before. Production behaviour is untouched: nowFunc keeps time.Now.
+	oldNow := nowFunc
+	nowFunc = func() time.Time { return h.now() }
+	t.Cleanup(func() { nowFunc = oldNow })
 	h.randomBytes = make([]byte, 256)
 	for i := range h.randomBytes {
 		h.randomBytes[i] = byte(i*7 + 3)
@@ -79,6 +87,14 @@ func (h *ih) dir(name string, mode os.FileMode) string {
 	return p
 }
 
+// now is the harness clock: the fixed initNow, or h.clock when a test sets one.
+func (h *ih) now() time.Time {
+	if h.clock != nil {
+		return h.clock()
+	}
+	return initNow
+}
+
 func (h *ih) deps() initDeps {
 	svc := func(name string) (userInfo, error) {
 		if name == "" {
@@ -93,12 +109,7 @@ func (h *ih) deps() initDeps {
 	i := 0
 	return initDeps{
 		getenv: func(k string) string { return h.env[k] }, stdin: strings.NewReader(h.stdin), stdout: &h.out, stderr: &h.errb,
-		isTTY: h.tty, outTTY: h.tty && !h.stdoutRedirected, uid: os.Geteuid(), gid: os.Getegid(), now: func() time.Time {
-			if h.clock != nil {
-				return h.clock()
-			}
-			return initNow
-		},
+		isTTY: h.tty, outTTY: h.tty && !h.stdoutRedirected, uid: os.Geteuid(), gid: os.Getegid(), now: h.now,
 		random: bytes.NewReader(h.randomBytes), lookup: svc,
 		probe: func(_ context.Context, u, user, pw string) openCodeProbe {
 			h.probeCalls = append(h.probeCalls, probeCall{u, user, pw})
@@ -254,31 +265,48 @@ func TestInitYesLocalWritesAConfigThatPassesTheCheck(t *testing.T) {
 	}
 }
 
+// TestInitExpiry asserts the --expires rules against the HARNESS clock, never the wall clock: every deadline is
+// derived from the clock the case runs under, so the test cannot expire with the calendar. The cases run under the
+// fixed initNow and under harness clocks one and twenty YEARS EARLIER. That is how a future time bomb is made to
+// show up today: if init's own check ever reads the real clock again, the real date is later than every one of
+// these clocks, so a deadline they accepted is "passed" for the check and the case fails at once, on any day,
+// instead of the day the calendar catches up (the time bomb of 2026-11-30, issue 638). Shifting the harness clock
+// FORWARD would not do: a deadline far ahead of the real clock is not refused by the check (measured), so it
+// would stay green.
 func TestInitExpiry(t *testing.T) {
-	for _, c := range []struct {
-		flag string
-		ok   bool
-		want string
-	}{
-		{"2026-11-30T00:00:00Z", true, "2026-11-30T00:00:00Z"},
-		{"2026-12-02T12:00:00Z", true, "2026-12-02T12:00:00Z"}, // exactly 168h
-		{"2026-12-02T12:00:01Z", false, ""},                    // one second over the pair
-		{"2026-11-25T12:00:00Z", false, ""},                    // now
-		{"2026-11-25T11:00:00Z", false, ""},                    // passed
-		{"tomorrow", false, ""},
-	} {
-		h := newIH(t)
-		code := h.init(h.yesArgs("--expires", c.flag)...)
-		if c.ok != (code == 0) {
-			t.Errorf("--expires %s: exit %d\n%s", c.flag, code, h.all())
-			continue
-		}
-		if c.ok {
-			if got := readF(t, h.cfgPath()); !strings.Contains(got, `"expires": "`+c.want+`"`) {
-				t.Errorf("--expires %s: %s", c.flag, got)
-			}
-		} else if exists(h.cfgPath()) || exists(filepath.Join(h.base, "cfg", "token")) {
-			t.Errorf("--expires %s: wrote files before refusing", c.flag)
+	for _, shift := range []struct {
+		name  string
+		years int
+	}{{"fixed clock", 0}, {"clock 1 year earlier", -1}, {"clock 20 years earlier", -20}} {
+		base := initNow.AddDate(shift.years, 0, 0)
+		at := func(d time.Duration) string { return base.Add(d).UTC().Format(time.RFC3339) }
+		for _, c := range []struct {
+			name string
+			flag string
+			ok   bool
+		}{
+			{"inside the window", at(108 * time.Hour), true},
+			{"exactly 168h", at(168 * time.Hour), true},
+			{"one second over 168h", at(168*time.Hour + time.Second), false},
+			{"now", at(0), false},
+			{"passed", at(-time.Hour), false},
+			{"unparsable", "tomorrow", false},
+		} {
+			t.Run(shift.name+"/"+c.name, func(t *testing.T) {
+				h := newIH(t)
+				h.clock = func() time.Time { return base }
+				code := h.init(h.yesArgs("--expires", c.flag)...)
+				if c.ok != (code == 0) {
+					t.Fatalf("--expires %s: exit %d\n%s", c.flag, code, h.all())
+				}
+				if c.ok {
+					if got := readF(t, h.cfgPath()); !strings.Contains(got, `"expires": "`+c.flag+`"`) {
+						t.Errorf("--expires %s: %s", c.flag, got)
+					}
+				} else if exists(h.cfgPath()) || exists(filepath.Join(h.base, "cfg", "token")) {
+					t.Errorf("--expires %s: wrote files before refusing", c.flag)
+				}
+			})
 		}
 	}
 }
