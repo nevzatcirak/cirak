@@ -198,8 +198,12 @@ func TestFormulaRendersFromTheChecksumsAndPinsEveryArchive(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, errOut)
 	}
-	if !strings.Contains(out, `version "0.1.0"`) {
-		t.Errorf("the version is not in the formula:\n%s", out)
+	// no explicit version line: brew audit --strict calls it redundant with the version scanned from the URL
+	if regexp.MustCompile(`(?m)^\s*version\s`).MatchString(out) {
+		t.Errorf("the formula carries an explicit version line, which brew audit --strict rejects as redundant:\n%s", out)
+	}
+	if n := strings.Count(out, `url "https://github.com/nevzatcirak/cirak/releases/download/v0.1.0/cirak_`); n != 4 {
+		t.Errorf("the version must be carried by the four release URLs, found %d:\n%s", n, out)
 	}
 	for _, p := range channelPlatforms {
 		want := fmt.Sprintf("url \"https://github.com/nevzatcirak/cirak/releases/download/v0.1.0/%s\"\n      sha256 \"%s\"", p.archive, digests[p.archive])

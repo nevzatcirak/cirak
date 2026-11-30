@@ -70,7 +70,7 @@ features only), as the tap README does.
 |---|---|
 | Build and gates upstream; stable releases only; a draft or pre-release is never published | PASS: `channels.yml` skips a draft and a pre-release (`if:` on both jobs) |
 | Generated from the exact tag with HTTPS release URLs and checksums from the signed manifest | PASS: `render-formula.sh` from the cosign-verified `checksums.txt` |
-| `desc`, `homepage`, `version`, `license`, per-platform `url`/`sha256`, `bin.install`, a `cirak version` test, macOS caveat | CHANGED: caveat added; the explicit `version` line follows the result of the PR-only audit (see below) |
+| `desc`, `homepage`, `version`, `license`, per-platform `url`/`sha256`, `bin.install`, a `cirak version` test, macOS caveat | CHANGED: caveat added; the explicit `version` line is **dropped**: `brew audit --strict` reported "`version 0.1.0` is redundant with version scanned from URL" (measured on `ubuntu-24.04` and `macos-15`), and the version stays in every release URL, in `.versions.stable` and in the `cirak version` test |
 | Update only the owned file against the latest `main`; single-file Contents API with the current SHA; refetch and retry on conflict, no force | PASS: `tap-update.sh` (tests with a fake `gh`) |
 | Serialize releases and prevent a downgrade | PASS: group `channels-tap`; semver downgrade refusal |
 | Idempotent: an unchanged formula is a no-op; a tap failure is a failed channel | PASS: no-op test; the job fails and `npm` does not run |
@@ -80,8 +80,8 @@ features only), as the tap README does.
 
 **PR-only formula audit.** `.github/workflows/formula.yml` renders the template with a fixture `checksums.txt` and runs
 `brew style` and `brew audit --strict --formula` on `ubuntu-24.04` and `macos-15`, in a throwaway local tap, without
-installing. It exists because the release URL path already carries `v<version>`, so the audit may call the explicit
-`version` line redundant. What needs a real release (the download, the checksum, the installation, `brew test`, the
+installing. It exists because the release URL path already carries `v<version>`, and it measured that the audit calls
+an explicit `version` line redundant (hence dropped). What needs a real release (the download, the checksum, the installation, `brew test`, the
 online audit) stays UNVERIFIED until the tap's own CI has run on a real formula.
 
 ## npm (layout A)
