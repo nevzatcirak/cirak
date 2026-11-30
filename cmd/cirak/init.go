@@ -35,12 +35,13 @@ import (
 
 const initUsage = `usage: cirak init [--yes] [--local | --remote] [--listen addr] [--root path]... [--session id]... [--opencode-url url]
                   [--service-user name] [--config path] [--token-file path] [--expires RFC3339]
-                  [--lifecycle-root path]... [--force]
+                  [--lifecycle-root path]... [--advanced] [--force]
                   [--remote --tls-cert path --tls-key path --public-origin https://host --principal name]
                   [--install-service [--launch-daemon] [--claude-home path]] [--no-service]
 
-Interactive by default (a terminal is required); --yes never prompts and needs --root, --session and
---token-file (and, with --remote, --tls-cert, --tls-key, --public-origin and --principal). A token is generated
+Interactive by default (a terminal is required): init finds an OpenCode server owned by you on loopback, takes the
+current directory as the workspace root, picks the first free loopback port from 8080, shows one summary and
+accepts it on Enter. --yes never prompts and needs --root, --session and --token-file (and, with --remote, --tls-cert, --tls-key, --public-origin and --principal). A token is generated
 only when --token-file names a NEW file; an existing file is referenced. --remote writes remote mode: the Bridge
 needs a TLS certificate and key (there is no plaintext fallback), an HTTPS public origin, a named principal and a
 token deadline; init never opens a firewall or edits a proxy. --install-service renders a systemd unit (linux) or a
@@ -70,6 +71,7 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 type initOptions struct {
 	yes, local, remote, force bool
 	installService, noService bool
+	advanced                  bool
 	launchDaemon              bool
 	claudeHome                string
 	listen, opencodeURL       string
@@ -105,6 +107,7 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.BoolVar(&o.noService, "no-service", false, "install no service (the default)")
 	fs.BoolVar(&o.launchDaemon, "launch-daemon", false, "macOS: a system LaunchDaemon instead of the user LaunchAgent (needs --service-user)")
 	fs.StringVar(&o.claudeHome, "claude-home", "", "render the unit for a Claude Code adapter with this HOME (no NoNewPrivileges)")
+	fs.BoolVar(&o.advanced, "advanced", false, "also ask the lifecycle root where Chat may create sessions")
 	fs.BoolVar(&o.force, "force", false, "replace an existing config (a backup is made)")
 	fs.Usage = func() { fmt.Fprint(stderr, initUsage); fs.PrintDefaults() }
 	if err := fs.Parse(args); err != nil {
@@ -158,6 +161,11 @@ type initDeps struct {
 	goos           string                               // runtime.GOOS: which service kind is possible
 	executable     func() (string, error)               // the path of this binary, for a launchd plist
 	makeTemp       func(pattern string) (string, error) // a private temporary directory (the generated-config check)
+	// ADR-029 slice S2 (detection): who owns the loopback listener on a port, the current directory, and the
+	// first free loopback port from a start. All three are injected so a test needs no socket and no /proc.
+	listenOwner func(port int) ownerState
+	getwd       func() (string, error)
+	freePort    func(start int) (int, error)
 }
 
 // runInit is the "init" subcommand.
@@ -219,6 +227,11 @@ type wizard struct {
 	svcStage    string // a staging directory made only for the service files
 	stagedFlow  bool   // the service files are staged beside the config files (the staged config flow)
 	logDir      string // the LaunchAgent log directory init creates
+
+	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
+	ocCredsOK bool            // the URL is explicit, or its listener is owned by the invoking user
+	ocNote    string          // "explicit", "owned by you", "owner not verified" or "default"
+	broadOK   map[string]bool // roots the user confirmed by typing yes
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }
@@ -305,21 +318,12 @@ func (w *wizard) run() error {
 	if err := w.planService(); err != nil {
 		return err
 	}
-	w.listen, w.ocURL = o.listen, o.opencodeURL
-	if w.listen == "" {
-		w.listen = defaultListen
-	}
-	if w.ocURL == "" {
-		w.ocURL = defaultOpenCode
-	}
+	w.resolveListen()
 	if err := security.ValidateListen(w.listen, o.remote); err != nil {
 		if o.remote {
 			return fmt.Errorf("--listen: %w", err)
 		}
 		return fmt.Errorf("--listen: %w (use --remote for a private address)", err)
-	}
-	if err := validateOpenCodeURL(w.ocURL); err != nil {
-		return err
 	}
 	if err := w.parseExpiry(); err != nil {
 		return err
@@ -327,9 +331,19 @@ func (w *wizard) run() error {
 	if err := w.checkRemote(); err != nil {
 		return err
 	}
-	w.detectOpenCode()
+	if err := w.checkBroadRoots(); err != nil {
+		return err
+	}
+	if err := w.resolveOpenCode(); err != nil {
+		return err
+	}
 	if err := w.checkRoots(); err != nil {
 		return err
+	}
+	if !o.yes {
+		if err := w.confirmSummary(); err != nil {
+			return err
+		}
 	}
 	if err := w.prepareToken(); err != nil {
 		return err
@@ -424,31 +438,25 @@ func (w *wizard) resolvePaths() error {
 	return nil
 }
 
-// interview asks for what the flags did not give (a terminal only).
+// interview asks for what the flags did not give (a terminal only). ADR-029: the OpenCode URL, the credentials,
+// the listen port and the lifecycle root are not asked here (detected, defaulted or behind --advanced); what is
+// left is the workspace root (default: the current directory) and, until slice S1, the session ID.
 func (w *wizard) interview() error {
 	o := w.o
 	var err error
-	if o.listen == "" {
-		if o.listen, err = w.ask("Listen address (loopback)", defaultListen); err != nil {
-			return err
-		}
-	}
-	if o.opencodeURL == "" {
-		if o.opencodeURL, err = w.ask("OpenCode URL", defaultOpenCode); err != nil {
-			return err
-		}
-	}
 	if len(o.roots) == 0 {
-		if o.roots, err = w.askList("Workspace root"); err != nil {
+		root, err := w.askRoot()
+		if err != nil {
 			return err
 		}
+		o.roots = []string{root}
 	}
-	if len(o.sessions) == 0 {
+	if sessionsRequired() && len(o.sessions) == 0 {
 		if o.sessions, err = w.askList("Native session ID the connector may use (ses_...)"); err != nil {
 			return err
 		}
 	}
-	if len(o.roots) == 0 || len(o.sessions) == 0 {
+	if len(o.roots) == 0 || (sessionsRequired() && len(o.sessions) == 0) {
 		return usagef("at least one workspace root and one session ID are required")
 	}
 	if o.remote {
@@ -464,7 +472,7 @@ func (w *wizard) interview() error {
 			}
 		}
 	}
-	if len(o.lifecycleRoots) == 0 {
+	if o.advanced && len(o.lifecycleRoots) == 0 {
 		if o.lifecycleRoots, err = w.askList("Lifecycle root where Chat may create sessions (default none)"); err != nil {
 			return err
 		}
@@ -494,65 +502,9 @@ func (w *wizard) parseExpiry() error {
 // shows it only in the redacted form of `config check --print-effective`.
 func validateOpenCodeURL(raw string) error {
 	if _, err := opencode.New(raw, "", ""); err != nil {
-		return usagef("--opencode-url (%s) is not a valid OpenCode base URL: %v (loopback http or https only; no credentials, path, query or fragment)", config.RedactURL(raw), err)
+		return usagef("--opencode-url (%s) is not a valid OpenCode base URL: %v (loopback http or https only; no credentials, path, query or fragment)", openCodeURLText(raw), err)
 	}
 	return nil
-}
-
-// detectOpenCode probes the configured URL (step 1). Nothing is installed or changed; an unreachable server is
-// reported, not fatal: the Bridge may start before it.
-func (w *wizard) detectOpenCode() {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	w.ocUser = w.d.getenv("OPENCODE_SERVER_USERNAME")
-	pw := ""
-	if f := w.d.getenv("OPENCODE_SERVER_PASSWORD_FILE"); f != "" {
-		if v, err := readSecret(func(k string) string {
-			if k == "OPENCODE_SERVER_PASSWORD_FILE" {
-				return f
-			}
-			return ""
-		}, "OPENCODE_SERVER_PASSWORD"); err == nil {
-			pw, w.ocPwFile = v, f
-		}
-	}
-	res := w.d.probe(ctx, w.ocURL, w.ocUser, pw)
-	switch {
-	case res.Reachable:
-		w.say("OpenCode: reachable at %s (version: unknown)", config.RedactURL(w.ocURL))
-	case res.Unauthorized:
-		w.say("OpenCode: reachable at %s and it asks for credentials", config.RedactURL(w.ocURL))
-		if w.o.yes || !w.d.isTTY {
-			w.say("  Run interactively, or set OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD_FILE (a 0600 file) and run again.")
-			return
-		}
-		w.askCredentials(ctx)
-	default:
-		w.say("OpenCode: not reachable at %s. Check it with: systemctl --user status opencode", config.RedactURL(w.ocURL))
-	}
-}
-
-// askCredentials asks for the username and the password (echo off) and retries once. A password that works is
-// kept in memory only to be written to the 0600 password file; it is never printed, logged or put in the config.
-func (w *wizard) askCredentials(ctx context.Context) {
-	u, err := w.ask("OpenCode username", "opencode")
-	if err != nil {
-		return
-	}
-	fmt.Fprint(w.d.stdout, "OpenCode password (hidden): ")
-	pw, err := w.d.readPassword(w.in)
-	fmt.Fprintln(w.d.stdout)
-	if err != nil || pw == "" {
-		w.say("OpenCode: no password entered; the config will not reference one")
-		return
-	}
-	res := w.d.probe(ctx, w.ocURL, u, pw)
-	if !res.Reachable {
-		w.say("OpenCode: the credentials were not accepted; the config will not reference them")
-		return
-	}
-	w.ocUser, w.typedPw = u, pw
-	w.say("OpenCode: reachable with the credentials (version: unknown)")
 }
 
 // checkRoots applies section 2 item 2 to every workspace and lifecycle root. A failure prints the exact fix and
@@ -562,7 +514,11 @@ func (w *wizard) checkRoots() error {
 	for _, r := range append(append([]string(nil), w.o.roots...), w.o.lifecycleRoots...) {
 		problems := w.rootProblems(r)
 		if len(problems) == 0 {
-			w.say("root %s: ok (owned by root or %s, readable and traversable by %s)", r, w.svc.Name, w.svc.Name)
+			if w.svc.Name == "root" {
+				w.say("root %s: ok (owned by root, readable and traversable by root)", r)
+			} else {
+				w.say("root %s: ok (owned by root or %s, readable and traversable by %s)", r, w.svc.Name, w.svc.Name)
+			}
 			continue
 		}
 		bad = append(bad, r)
@@ -594,7 +550,11 @@ func (w *wizard) rootProblems(root string) []string {
 	}
 	var out []string
 	if owner, ok := rootOwner(info); !ok || (owner != 0 && int(owner) != w.svc.UID) {
-		out = append(out, "must be owned by root or "+w.svc.Name)
+		if w.svc.Name == "root" {
+			out = append(out, "must be owned by root")
+		} else {
+			out = append(out, "must be owned by root or "+w.svc.Name)
+		}
 	}
 	if !w.serviceCanReadExec(root, info) {
 		out = append(out, w.svc.Name+" needs r-x on it (checked by mode bits; an ACL is not evaluated here)")
@@ -1115,6 +1075,7 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 		stageDir: func() (string, error) { return os.MkdirTemp("", "cirak-init-") },
 		home:     os.UserHomeDir,
 		goos:     runtime.GOOS, executable: os.Executable, makeTemp: func(p string) (string, error) { return os.MkdirTemp("", p) },
+		listenOwner: productionListenOwner(os.Geteuid()), getwd: os.Getwd, freePort: freeLoopbackPort,
 	}
 }
 

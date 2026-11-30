@@ -79,7 +79,7 @@ func TestInitPasswordIsReadThroughTheWizardsReader(t *testing.T) {
 	h.probes = []openCodeProbe{{Unauthorized: true}, {Reachable: true}}
 	ws := h.dir("ws", 0o755)
 	// every answer, the username and the password included, is on standard input in one piece
-	h.stdin = strings.Join([]string{"", "", ws, "", "ses_two", "", "", "ocuser", "PIPED-PW-CANARY"}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, "ses_two", "", "ocuser", "PIPED-PW-CANARY", ""}, "\n") + "\n"
 	d := h.deps()
 	var gotSame bool
 	d.readPassword = func(r *bufio.Reader) (string, error) {

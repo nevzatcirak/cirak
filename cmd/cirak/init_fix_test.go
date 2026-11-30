@@ -31,7 +31,6 @@ func TestInitValidatesTheOpenCodeURLBeforeAnything(t *testing.T) {
 		"http://127.0.0.1:4096/#CANARYFRAG",
 		"ftp://127.0.0.1:4096",
 		"http://u:CANARYBAD@[::1",
-		"127.0.0.1:4096",
 		"CANARYGARBAGE",
 	}
 	for _, flow := range []string{"same-user", "staged"} {
@@ -69,7 +68,7 @@ func TestInitValidatesTheOpenCodeURLBeforeAnything(t *testing.T) {
 		t.Errorf("the redacted form is not shown: %q", h.errb.String())
 	}
 	// the valid loopback forms still work, and what is written is what was asked
-	for _, url := range []string{"http://127.0.0.1:4096", "http://127.0.0.1:4096/", "http://localhost:4096", "https://127.0.0.1:4096", "http://[::1]:4096"} {
+	for _, url := range []string{"http://127.0.0.1:4096", "http://127.0.0.1:4096/", "http://localhost:4096", "https://127.0.0.1:4096", "http://[::1]:4096", "127.0.0.1:4096"} {
 		h := newIH(t)
 		if code := h.init(h.yesArgs("--opencode-url", url)...); code != 0 {
 			t.Errorf("%s: exit %d\n%s", url, code, h.all())
@@ -81,7 +80,9 @@ func TestInitValidatesAnInteractiveOpenCodeURLToo(t *testing.T) {
 	h := newIH(t)
 	h.tty = true
 	ws := h.dir("ws", 0o755)
-	h.stdin = strings.Join([]string{"", "http://user:CANARYPW@127.0.0.1:4096", ws, "", "ses_one", "", ""}, "\n") + "\n"
+	h.owner = map[int]ownerState{} // nothing detected: the URL is asked, three bad answers stop the setup
+	bad := "http://user:CANARYPW@127.0.0.1:4096"
+	h.stdin = strings.Join([]string{ws, "ses_one", "", bad, bad, bad}, "\n") + "\n"
 	before := listTree(t, h.base)
 	if code := h.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token")); code != 2 {
 		t.Fatalf("exit %d\n%s", code, h.all())
