@@ -274,6 +274,12 @@ func TestFormulaTemplateIsAPlainFormulaThatOnlyInstallsAndRunsVersion(t *testing
 			t.Errorf("a url outside the release layout of this repository: %s", line)
 		}
 	}
+	// the macOS caveat (tap contract item 3, D37): experimental, core features only, shown on macOS only
+	for _, want := range []string{"  def caveats\n    return unless OS.mac?\n", "experimental", "core features only", "<<~EOS"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the formula template lacks the macOS caveat piece %q", want)
+		}
+	}
 	for _, forbidden := range []string{"system ", "curl", "wget", "ENV", "post_install", "depends_on", "File.", "Dir.", "`", "open(", "eval", "require "} {
 		if strings.Contains(src, forbidden) {
 			t.Errorf("the formula contains %q: it must only install the verified binary and run `cirak version`", forbidden)
@@ -867,17 +873,17 @@ func TestChannelsWorkflowRunsTheSecretJobsOnlyInTheReleaseEnvironment(t *testing
 	if strings.Contains(smoke, "environment:") || strings.Contains(smoke, "secrets.") || !strings.Contains(smoke, "needs: tap") {
 		t.Errorf("the smoke job must have no environment, no secret, and run after the tap:\n%s", smoke)
 	}
-	// NPM_TOKEN appears once; HOMEBREW_TAP_TOKEN twice, both in the tap job (the checkout and the push step)
+	// each channel secret appears once, in the one step that needs it (D37: the tap token only in the tap update step)
 	secretRe := regexp.MustCompile(`secrets\.([A-Za-z0-9_]+)`)
 	count := map[string]int{}
 	for _, m := range secretRe.FindAllStringSubmatch(src, -1) {
 		count[m[1]]++
 	}
-	if len(count) != 2 || count["HOMEBREW_TAP_TOKEN"] != 2 || count["NPM_TOKEN"] != 1 {
-		t.Errorf("channels.yml must reference exactly HOMEBREW_TAP_TOKEN twice (tap checkout and tap push) and NPM_TOKEN once, got %v", count)
+	if len(count) != 2 || count["HOMEBREW_TAP_TOKEN"] != 1 || count["NPM_TOKEN"] != 1 {
+		t.Errorf("channels.yml must reference exactly HOMEBREW_TAP_TOKEN once (the tap update step) and NPM_TOKEN once, got %v", count)
 	}
-	if strings.Count(tap, "secrets.HOMEBREW_TAP_TOKEN") != 2 || !strings.Contains(tap, "token: ${{ secrets.HOMEBREW_TAP_TOKEN }}") || strings.Contains(npm, "HOMEBREW_TAP_TOKEN") {
-		t.Error("HOMEBREW_TAP_TOKEN belongs to the checkout and the push step of the tap, in the tap job only")
+	if strings.Count(tap, "secrets.HOMEBREW_TAP_TOKEN") != 1 || strings.Contains(npm, "HOMEBREW_TAP_TOKEN") {
+		t.Error("HOMEBREW_TAP_TOKEN belongs to the update step of the tap job, and nowhere else")
 	}
 	if !strings.Contains(npm, "NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}") || strings.Contains(tap, "NPM_TOKEN") {
 		t.Error("NPM_TOKEN belongs to the publish step of the npm job, as NODE_AUTH_TOKEN, and nowhere else")
@@ -906,7 +912,7 @@ func TestChannelsWorkflowRunsTheSecretJobsOnlyInTheReleaseEnvironment(t *testing
 
 func TestChannelsWorkflowVerifiesTheSignatureBeforeItRendersBuildsOrPublishes(t *testing.T) {
 	src := channelsSrc(t)
-	steps := map[string][]string{"tap": {"render-formula.sh", "git push origin HEAD"}, "npm": {"build-npm.js", "npm publish"}}
+	steps := map[string][]string{"tap": {"render-formula.sh", "tap-update.sh"}, "npm": {"build-npm.js", "npm publish"}}
 	for job, later := range steps {
 		b := jobBlock(src, job)
 		verify := strings.Index(b, "cosign verify-blob")
@@ -968,42 +974,100 @@ func TestChannelsNpmPublishesOnlyAfterTheTapAndTheSmokeSucceeded(t *testing.T) {
 	}
 }
 
-// The tap token is used for the clone and for one push, never kept in the checkout's git config (#627 P3-3).
-func TestChannelsTapKeepsNoCredentialInTheCheckoutAndPassesTheTokenOnlyThroughTheStepEnv(t *testing.T) {
+// D37, tap contract: the tap is public, so nothing is checked out from it; the token is held by exactly one step,
+// the update, which runs the API script; there is no git push, no git config and no clone URL with a credential.
+func TestChannelsTapTokenIsHeldByTheUpdateStepOnly(t *testing.T) {
 	tap := jobBlock(channelsSrc(t), "tap")
-	checkout := stepBlock(tap, "Check out the tap")
-	if !strings.Contains(checkout, "persist-credentials: false") || !strings.Contains(checkout, "token: ${{ secrets.HOMEBREW_TAP_TOKEN }}") {
-		t.Errorf("the checkout of the tap must use the token with persist-credentials: false:\n%s", checkout)
+	update := stepBlock(tap, "Update Formula/cirak.rb in the tap")
+	if update == "" {
+		t.Fatal("the tap job has no step `Update Formula/cirak.rb in the tap`")
 	}
-	push := stepBlock(tap, "Commit the formula to the tap")
-	if !strings.Contains(push, "TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}") || !strings.Contains(push, "env:") {
-		t.Errorf("the push step must receive the token through its own env:\n%s", push)
+	if !strings.Contains(update, "GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}") || !strings.Contains(update, "sh scripts/tap-update.sh cirak.rb") {
+		t.Errorf("the update step must run scripts/tap-update.sh with GH_TOKEN from the secret:\n%s", update)
 	}
-	if !strings.Contains(push, "::add-mask::") {
-		t.Error("the push step must mask the derived credential")
+	if i, j := strings.Index(update, "env:"), strings.Index(update, "run:"); i < 0 || j < i {
+		t.Error("the token env must belong to the update step, before its run block")
 	}
-	if i, j := strings.Index(push, "env:"), strings.Index(push, "run:"); i < 0 || j < i {
-		t.Error("the token env must belong to the push step, before its run block")
+	if n := strings.Count(tap, "secrets."); n != 1 {
+		t.Errorf("the tap job references a secret %d times, want exactly once (the update step)", n)
 	}
-	for i, b := range runBlocks(push) {
+	if strings.Contains(tap, "repository: nevzatcirak/homebrew-tap") || strings.Contains(tap, "path: tap") || strings.Contains(tap, "Check out the tap") {
+		t.Error("the tap job must not check out the tap (it is public; the update goes through the Contents API)")
+	}
+	for _, forbidden := range []string{"git push", "git config", "git commit", "extraheader", "x-access-token", "persist-credentials: true"} {
+		if strings.Contains(tap, forbidden) {
+			t.Errorf("the tap job contains %q: the token must only be the GH_TOKEN of the API script", forbidden)
+		}
+	}
+	for i, b := range runBlocks(update) {
 		if strings.Contains(b, "${{") {
-			t.Errorf("push run block %d interpolates an expression: %s", i, b)
+			t.Errorf("update run block %d interpolates an expression: %s", i, b)
 		}
 		for _, line := range strings.Split(b, "\n") {
-			if strings.Contains(line, "echo") && strings.Contains(line, "TAP_TOKEN") {
-				t.Errorf("the push step echoes the token: %s", line)
+			if strings.Contains(line, "echo") && strings.Contains(line, "GH_TOKEN") {
+				t.Errorf("the update step echoes the token: %s", line)
 			}
 		}
-		if strings.Contains(b, "x-access-token:${") && strings.Contains(b, "@github.com") {
-			t.Error("the token must not be put into a remote URL")
+	}
+	// the update is the last step: the gate, the signature check and the render come first
+	steps := regexp.MustCompile(`(?m)^      - name: (.*)$`).FindAllStringSubmatch(tap, -1)
+	if len(steps) == 0 || steps[len(steps)-1][1] != "Update Formula/cirak.rb in the tap" {
+		t.Errorf("the update must be the last step of the tap job, steps: %v", steps)
+	}
+}
+
+// D37: one project-wide serialization group for the tap job (not per tag), never cancelling a queued update.
+func TestChannelsTapJobSerializesGloballyAcrossTags(t *testing.T) {
+	tap := jobBlock(channelsSrc(t), "tap")
+	m := regexp.MustCompile(`(?m)^    concurrency:\n      group: (.*)\n      cancel-in-progress: (.*)$`).FindStringSubmatch(tap)
+	if m == nil {
+		t.Fatalf("the tap job needs a job-level concurrency block:\n%s", tap)
+	}
+	if m[1] != "channels-tap" || strings.Contains(m[1], "${{") {
+		t.Errorf("the tap concurrency group must be the constant `channels-tap`, got %q", m[1])
+	}
+	if m[2] != "false" {
+		t.Errorf("a queued tap update must not be cancelled, cancel-in-progress is %q", m[2])
+	}
+	if strings.Contains(jobBlock(channelsSrc(t), "npm"), "channels-tap") {
+		t.Error("the npm job must not share the tap group")
+	}
+}
+
+// D37: the rebuild gate of this exact tag and commit is verified before the tap is touched, with a read-only token.
+func TestChannelsTapVerifiesTheRebuildGateBeforeItTouchesTheTap(t *testing.T) {
+	tap := jobBlock(channelsSrc(t), "tap")
+	gate := stepBlock(tap, "Verify the rebuild gate of this tag and commit")
+	if gate == "" || !strings.Contains(gate, `sh scripts/release-gate.sh "$TAG" "$(git rev-parse HEAD)"`) {
+		t.Fatalf("the tap job lacks the rebuild gate step:\n%s", gate)
+	}
+	if strings.Contains(gate, "secrets.") || strings.Contains(gate, "||") {
+		t.Errorf("the gate step must not use a secret nor tolerate a failure:\n%s", gate)
+	}
+	i, j := strings.Index(tap, "release-gate.sh"), strings.Index(tap, "tap-update.sh")
+	if i < 0 || j < 0 || i > j {
+		t.Error("the rebuild gate must come before the tap update")
+	}
+	perms := regexp.MustCompile(`(?m)^    permissions:\n((?:      .*\n)+)`).FindStringSubmatch(tap)
+	if perms == nil {
+		t.Fatal("the tap job has no permissions block")
+	}
+	lines := strings.Split(strings.TrimSpace(perms[1]), "\n")
+	got := map[string]bool{}
+	for _, l := range lines {
+		got[strings.TrimSpace(l)] = true
+	}
+	if len(lines) != 2 || !got["contents: read"] || !got["actions: read"] {
+		t.Errorf("the tap job needs exactly `contents: read` and `actions: read`, got %q", lines)
+	}
+	// the gate script names the two jobs of release.yml: a rename of either must break this test
+	rel := read(t, ".github/workflows/release.yml")
+	script := read(t, "scripts/release-gate.sh")
+	for _, job := range []string{"build", "reproduce"} {
+		name := regexp.MustCompile(`(?m)^    name: (.*)$`).FindStringSubmatch(jobBlock(rel, job))
+		if name == nil || !strings.Contains(script, `"`+name[1]+`"`) {
+			t.Errorf("release-gate.sh does not name the %s job of release.yml (%v)", job, name)
 		}
-	}
-	// the token reaches git only for the push, as a per-command environment, never `git config` (which would persist it)
-	if strings.Contains(push, "git config --") && strings.Contains(push, "extraheader") {
-		t.Error("the token must not be stored with git config")
-	}
-	if n := len(regexp.MustCompile(`\bTAP_TOKEN\b`).FindAllString(tap, -1)); n != 2 {
-		t.Errorf("TAP_TOKEN must appear in exactly the env line and the one encoding (2 times), got %d", n)
 	}
 }
 
@@ -1037,8 +1101,8 @@ func TestChannelsWorkflowHasNoInjectionNoUnpinnedWorkAndNoOtherPublication(t *te
 			t.Errorf("channels.yml runs `gh release %s`: it may only download", m[1])
 		}
 	}
-	if n := strings.Count(src, "git push"); n != 1 || !strings.Contains(src, "git push origin HEAD") {
-		t.Errorf("channels.yml must push exactly once, `git push origin HEAD` to the tap (found %d)", n)
+	if n := strings.Count(src, "git push"); n != 0 {
+		t.Errorf("channels.yml must not run git push (the tap is updated through scripts/tap-update.sh), found %d", n)
 	}
 	for _, forbidden := range []string{"git tag", "push --force", "push -f", "--force-with-lease", "npm login", "npm token", "npm install", "npm ci", "actions/cache", "curl ", "wget ", "pull_request_target", "gh api", "gh pr", "npm dist-tag", "npm unpublish", "npm deprecate"} {
 		if strings.Contains(src, forbidden) {

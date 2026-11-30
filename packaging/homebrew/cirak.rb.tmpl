@@ -34,6 +34,15 @@ class Cirak < Formula
     bin.install "cirak"
   end
 
+  def caveats
+    return unless OS.mac?
+
+    <<~EOS
+      macOS support for Cirak is experimental: core features only, and the macOS binaries are not runtime-verified
+      upstream. Linux (x86_64 and arm64) is the supported platform. See https://github.com/nevzatcirak/cirak.
+    EOS
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/cirak version")
   end

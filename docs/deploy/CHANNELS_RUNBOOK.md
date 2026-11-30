@@ -3,8 +3,16 @@
 `.github/workflows/channels.yml` publishes the two channels. It starts **only** when the maintainer publishes the
 draft release (event `release: published`; there is no manual trigger), and its `tap` and `npm` jobs run in the
 protected GitHub environment `release` (required reviewer: the maintainer), which holds `HOMEBREW_TAP_TOKEN`
-(fine-grained, contents of `nevzatcirak/homebrew-tap` only) and `NPM_TOKEN` (granular, publish-only). A pre-release
-or a tag that is not `vMAJOR.MINOR.PATCH` publishes nothing.
+(fine-grained, contents of `nevzatcirak/homebrew-tap` only) and `NPM_TOKEN` (granular, publish-only). A pre-release,
+a draft or a tag that is not `vMAJOR.MINOR.PATCH` publishes nothing: both channel jobs skip a pre-release, so a
+release candidate (`v0.1.0-rc1`) exercises only the GitHub release (build, gates, signature, draft, publication) and
+reaches neither the tap nor npm.
+
+**The tap contract is authoritative (maintainer decision D37, 2026-11-30).** The Homebrew channel follows the
+contract of the tap repository `nevzatcirak/homebrew-tap`: its `README.md` and `CONTRIBUTING.md` ("Publishing
+contract", "Credentials and GitHub configuration"), `AGENTS.md`, `scripts/validate-formulae.sh` and the
+`validate.yml` workflow. This repository does not change the tap; if the contract cannot be met from this side the
+release stops. The compliance of this workflow with each contract item is listed under "Tap contract" below.
 
 Neither job builds from source. Each downloads the published assets, verifies the Sigstore signature of
 `checksums.txt` (`cosign verify-blob`, identity: this repository's `release.yml` at the release tag), and only then
@@ -21,15 +29,60 @@ already published npm version is skipped). No status function (`always()`, `fail
 `scripts/render-formula.sh <tag> checksums.txt` fills `packaging/homebrew/cirak.rb.tmpl` (a formula, not a cask;
 GoReleaser's deprecated `brews` is not used): the four archive URLs of the tag and their sha256, `bin.install "cirak"`,
 and a test that runs `cirak version`. A missing, duplicated or malformed line of `checksums.txt` is an error and
-nothing is printed. The job runs `ruby -c` on the result, commits `Formula/cirak.rb` to the tap, and a `smoke` job then
+nothing is printed. The job checks the rebuild gate (below), runs `ruby -c` on the result and updates
+`Formula/cirak.rb` in the tap with `scripts/tap-update.sh`; a `smoke` job then
 runs `brew install nevzatcirak/tap/cirak && cirak version` on a Linux and a macOS runner. The `smoke` job has no
 secret, so the tap must be **public before** `smoke` runs (a private tap cannot be installed without a token), and
 `smoke` covers `ubuntu-24.04` and `macos-14` only: no Intel macOS, no Linux arm64, no other Linux distribution.
 
-The tap token is used only by two steps of the `tap` job. The checkout of the tap uses it with
-`persist-credentials: false`, so it is not stored in the checkout's git configuration; the push step receives it
-through its own `env:` (never an expression inside `run:`, never echoed), derives the HTTP credential, masks it and
-passes it to the one `git push` as a per-command environment.
+**Tap update (`scripts/tap-update.sh`).** The tap is public, so nothing is checked out from it and no git is used.
+The script reads `Formula/cirak.rb` through the Contents API and decides on the version in the release URL
+(`/releases/download/vX.Y.Z/`), compared as semver: a tap version greater than the release is **refused** (a delayed
+older release never downgrades the formula; nothing is written); the same version with identical content is a
+**no-op**; otherwise it writes only that file with a single-file Contents API update that carries the current file
+SHA (none for the first creation). A 409 or 422 (the file changed under it) refetches, **re-applies the same
+decision** (so a newer release published meanwhile still wins) and retries, at most three times with a short pause,
+never forcing; any other error stops. This choice (Contents API, not a git push) follows the contract's own first
+option, needs no clone or git credential, and keeps the token in the `Authorization` of `gh api` calls only.
+
+**One tap update at a time.** The `tap` job has the project-wide concurrency group `channels-tap` (not per tag,
+`cancel-in-progress: false`), so two publications never race on the tap. GitHub keeps one running and one pending run
+per group and cancels older pending ones; the downgrade check makes that safe (a cancelled older release would have
+been refused anyway).
+
+**Rebuild gate (`scripts/release-gate.sh`).** Before it touches anything the `tap` job asks the GitHub API, with the
+workflow's own `GITHUB_TOKEN` and `actions: read` only (the tap token is not widened and is not used here), for the
+`release.yml` run of this exact tag and commit: it must be a completed push run that concluded `success` with its jobs
+"Build, gate, sign and draft" and "Independent rebuild" (the `reproduce` job) both `success`. No such run: the channel
+fails and nothing is written.
+
+**Token scope.** `HOMEBREW_TAP_TOKEN` is referenced by exactly one step of the `tap` job, the update, as that step's
+`GH_TOKEN`; it is never an expression inside `run:` and is never echoed. The tap token is Contents read and write
+on `nevzatcirak/homebrew-tap` only, as the contract's "Credentials" section says; a reviewed-publishing mode (pull
+requests) would need more and is not used.
+
+**macOS.** The template has a `caveats` block, shown on macOS only, that says macOS support is experimental (core
+features only), as the tap README does.
+
+## Tap contract (D37): compliance of this workflow
+
+| Contract item (`CONTRIBUTING.md` of the tap) | Status |
+|---|---|
+| Build and gates upstream; stable releases only; a draft or pre-release is never published | PASS: `channels.yml` skips a draft and a pre-release (`if:` on both jobs) |
+| Generated from the exact tag with HTTPS release URLs and checksums from the signed manifest | PASS: `render-formula.sh` from the cosign-verified `checksums.txt` |
+| `desc`, `homepage`, `version`, `license`, per-platform `url`/`sha256`, `bin.install`, a `cirak version` test, macOS caveat | CHANGED: caveat added; the explicit `version` line follows the result of the PR-only audit (see below) |
+| Update only the owned file against the latest `main`; single-file Contents API with the current SHA; refetch and retry on conflict, no force | PASS: `tap-update.sh` (tests with a fake `gh`) |
+| Serialize releases and prevent a downgrade | PASS: group `channels-tap`; semver downgrade refusal |
+| Idempotent: an unchanged formula is a no-op; a tap failure is a failed channel | PASS: no-op test; the job fails and `npm` does not run |
+| Rebuild gate verified before the tap update | PASS: `release-gate.sh` (the real API behaviour is UNVERIFIED until a release) |
+| Token only in the tap update step; `release` environment | PASS in the workflow; the **required reviewer of `release` is still missing** (maintainer prerequisite below) |
+| Inspect the tap CI before marking the package available | maintainer step (the tap README status) |
+
+**PR-only formula audit.** `.github/workflows/formula.yml` renders the template with a fixture `checksums.txt` and runs
+`brew style` and `brew audit --strict --formula` on `ubuntu-24.04` and `macos-15`, in a throwaway local tap, without
+installing. It exists because the release URL path already carries `v<version>`, so the audit may call the explicit
+`version` line redundant. What needs a real release (the download, the checksum, the installation, `brew test`, the
+online audit) stays UNVERIFIED until the tap's own CI has run on a real formula.
 
 ## npm (layout A)
 
@@ -74,8 +127,9 @@ this checklist does not replace it, it records what makes the gate real.
 
 - [ ] The **public** repository `nevzatcirak/homebrew-tap` exists (public, because `smoke` installs from it without a
   token), with a default branch the token may push to.
-- [ ] The environment `release` exists with the **maintainer as required reviewer** and a **deployment** branch/tag
-  policy that allows only `v*` tags.
+- [ ] The environment `release` exists with the **maintainer as required reviewer** (**still missing** at D37; the
+  maintainer will add it; this workflow does not replace it) and a **deployment** branch/tag policy that allows only
+  `v*` tags.
 - [ ] The secret `HOMEBREW_TAP_TOKEN` is set **in the environment `release`** (fine-grained, contents read and write of
   `nevzatcirak/homebrew-tap` only).
 - [ ] The secret `NPM_TOKEN` is set **in the environment `release`** (granular, publish-only for the five package

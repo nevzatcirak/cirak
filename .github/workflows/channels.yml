@@ -8,6 +8,11 @@ name: Channels
 # and only then renders or assembles its channel from bytes whose sha256 checksums.txt covers. There is no manual
 # trigger: a channel is published by the publication of a release and by nothing else.
 #
+# The tap follows the contract of nevzatcirak/homebrew-tap (CONTRIBUTING.md "Publishing contract", maintainer decision
+# D37): one project-wide serialization group for the tap job, the rebuild gate of THIS tag verified before the tap is
+# touched, only Formula/cirak.rb written through the single-file Contents API with the current file SHA, a delayed
+# older release refused (no downgrade), and the tap token held by exactly one step (the update).
+#
 # Order (fail closed): `npm` publishes irreversibly (a published version cannot be replaced), so it runs only after
 # `tap` AND `smoke` succeeded. A release whose tap prerequisites are missing (no tap repository, no tap token) fails in
 # `tap`, and nothing reaches npm. `smoke` proves the formula installs from the tap before the irreversible step.
@@ -29,8 +34,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
+    # One tap update at a time across every tag and every run: the tap holds one Formula whose version only moves
+    # forward. A queued run waits and is never cancelled by a newer one (D37, tap contract item 4).
+    concurrency:
+      group: channels-tap
+      cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
     env:
       TAG: ${{ github.event.release.tag_name }}
       GH_TOKEN: ${{ github.token }}
@@ -48,6 +59,11 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name }}
           persist-credentials: false
+
+      - name: Verify the rebuild gate of this tag and commit
+        run: |
+          set -euo pipefail
+          sh scripts/release-gate.sh "$TAG" "$(git rev-parse HEAD)"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
@@ -74,34 +90,15 @@ jobs:
           sh scripts/render-formula.sh "$TAG" assets/checksums.txt > cirak.rb
           ruby -c cirak.rb
 
-      - name: Check out the tap
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: nevzatcirak/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          path: tap
-          persist-credentials: false
-
-      - name: Commit the formula to the tap
+      # The ONLY step that holds the tap token. The tap is public, so nothing is checked out from it; the script
+      # reads Formula/cirak.rb through the API, refuses a downgrade, does nothing for an identical file, and
+      # updates only that file with its current SHA (retrying a conflict a bounded number of times, never forcing).
+      - name: Update Formula/cirak.rb in the tap
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p tap/Formula
-          cp cirak.rb tap/Formula/cirak.rb
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/cirak.rb
-          if git diff --cached --quiet; then
-            echo "the tap already holds this formula"
-            exit 0
-          fi
-          git commit -m "cirak $TAG"
-          auth="$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w0)"
-          echo "::add-mask::$auth"
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git push origin HEAD
+          sh scripts/tap-update.sh cirak.rb
 
   smoke:
     name: Install the formula (${{ matrix.os }})

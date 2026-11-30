@@ -1,0 +1,81 @@
+name: Formula
+
+# ADR-026 section 4.2, D37: `brew style` and `brew audit --strict` of the rendered Homebrew formula, on a pull request
+# only. The formula is rendered from the template with a FIXTURE checksums.txt (made-up digests, no release), copied
+# into a throwaway LOCAL tap on the runner, and checked without installing it and without the network-dependent
+# online audit: this catches template defects (style, audit rules such as a redundant `version`, the macOS
+# caveats) before a release. What needs a real release (the download, the checksum, the installation and the
+# formula test) is done by the `smoke` job of channels.yml after publication and by the tap's own CI, and stays
+# UNVERIFIED until then. No tag, no release, no publication, no secret, contents: read.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit the rendered formula (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_INSTALL_FROM_API: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Homebrew
+        id: homebrew
+        uses: Homebrew/actions/setup-homebrew@b4c226ae32acab42c7c2c0745ad224a1e9958022 # v2026.11.27 main commit of that day, the one nevzatcirak/homebrew-tap CI pins (no release tag)
+        with:
+          stable: true
+          brew-gh-api-token: ""
+
+      - name: Render the formula from a fixture checksums.txt
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fixture"
+          for name in cirak_darwin_arm64.tar.gz cirak_darwin_amd64.tar.gz cirak_linux_arm64.tar.gz cirak_linux_amd64.tar.gz; do
+            digest="$(printf 'fixture:%s' "$name" | shasum -a 256 | cut -d' ' -f1)"
+            printf '%s  %s\n' "$digest" "$name"
+          done > "$RUNNER_TEMP/fixture/checksums.txt"
+          sh scripts/render-formula.sh v0.1.0 "$RUNNER_TEMP/fixture/checksums.txt" > "$RUNNER_TEMP/fixture/cirak.rb"
+          cat "$RUNNER_TEMP/fixture/cirak.rb"
+
+      - name: Put the rendered formula in a throwaway local tap
+        run: |
+          set -euo pipefail
+          brew tap-new --no-git cirak-fixture/audit
+          tap="$(brew --repository cirak-fixture/audit)"
+          mkdir -p "$tap/Formula"
+          cp "$RUNNER_TEMP/fixture/cirak.rb" "$tap/Formula/cirak.rb"
+          echo "TAP_DIR=$tap" >> "$GITHUB_ENV"
+
+      - name: Trust the throwaway formula when this Homebrew has the command
+        run: |
+          set -euo pipefail
+          if brew trust --help >/dev/null 2>&1; then
+            brew trust --formula cirak-fixture/audit/cirak
+          fi
+
+      - name: Ruby syntax and brew style
+        run: |
+          set -euo pipefail
+          brew ruby -- -c "$TAP_DIR/Formula/cirak.rb"
+          brew style "$TAP_DIR/Formula/cirak.rb"
+
+      - name: brew audit --strict (offline checks, no install)
+        run: |
+          set -euo pipefail
+          brew audit --strict --formula cirak-fixture/audit/cirak

@@ -228,7 +228,15 @@ func TestWorkflowsCreateNoSecretsEnvironmentsTagsOrPublications(t *testing.T) {
 		if regexp.MustCompile(`(?m)^\s+environment:`).MatchString(src) {
 			t.Errorf("%s defines an environment; the maintainer creates it (ADR-026 section 6)", filepath.Base(f))
 		}
-		for _, forbidden := range []string{"git tag", "git push", "gh release", "gh api -X", "gh api --method", "npm publish", "brew ", "HOMEBREW_TAP_TOKEN", "NPM_TOKEN"} {
+		forbiddenCmds := []string{"git tag", "git push", "gh release", "gh api -X", "gh api --method", "npm publish", "brew ", "HOMEBREW_TAP_TOKEN", "NPM_TOKEN"}
+		if filepath.Base(f) == "formula.yml" {
+			// the PR-only formula audit (D37) may run brew, but only to style-check and audit a rendered fixture
+			// formula in a throwaway local tap: never to install, test, publish, push or open a pull request
+			forbiddenCmds = []string{"git tag", "git push", "gh release", "gh api", "npm publish", "HOMEBREW_TAP_TOKEN", "NPM_TOKEN", "secrets.",
+				"brew install", "brew reinstall", "brew upgrade", "brew test", "brew fetch", "brew create", "brew bump", "brew pr-", "brew upload",
+				"brew tap ", "brew untap", "--online", "environment:", "curl ", "wget "}
+		}
+		for _, forbidden := range forbiddenCmds {
 			if strings.Contains(src, forbidden) {
 				t.Errorf("%s contains %q", filepath.Base(f), forbidden)
 			}
