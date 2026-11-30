@@ -192,7 +192,11 @@ func (s *service) startSystemd(ctx context.Context) error {
 	if err := s.run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	return s.run(ctx, "systemctl", "--user", "enable", "--now", unitName)
+	if err := s.run(ctx, "systemctl", "--user", "enable", "--now", unitName); err != nil {
+		return err
+	}
+	fmt.Fprintln(s.d.stdout, "hint: to keep the service running after logout, run `loginctl enable-linger $USER` (a system-level setting; cirak never runs it)")
+	return nil
 }
 
 func (s *service) ensureUserUnit(path string) error {
