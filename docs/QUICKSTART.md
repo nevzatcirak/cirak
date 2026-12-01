@@ -12,8 +12,8 @@ you. It works on existing sessions by default; session creation is an optional o
 (ADR-022), never part of the seven-tool core. Keep using OpenCode/Claude Code for the session and its permission
 prompts.
 
-The setup commands are designed in [ADR-029](adr/ADR-029-zero-friction-setup.md). `cirak connect` is the S4 slice of it:
-until it is on your build, section 5 shows the manual connector steps, which stay correct afterwards.
+The setup commands are designed in [ADR-029](adr/ADR-029-zero-friction-setup.md). `cirak connect` (its S4 slice) is on
+this build: section 5 describes it, and shows the manual connector steps, which stay correct if you use your own public host.
 
 **On Windows, use [Windows (WSL2)](#windows-wsl2)** at the end of this guide: v0.1 has no native Windows binary, so
 everything runs inside a WSL2 Linux distribution.
@@ -317,11 +317,38 @@ Cirak's local MCP URL (`http://127.0.0.1:8080/mcp`) is for local MCP clients. **
 infrastructure, not from your browser**, so it needs a public HTTPS URL on port 443 with the authenticated boundary of
 remote mode; do not expose the plaintext listener or use a tunnel that skips it (H3 guide; ADR-006).
 
-`cirak connect` (ADR-029 S4, section 2 C and D) is the command for this step: it prints the values the connector needs
-and, with `--tunnel cloudflared`, starts a Cloudflare quick tunnel after you consent to its costs (a third party sees
-the traffic; the URL changes every time the tunnel starts). It never prints the token on its own: it says where the token
-is, and shows it only on `--show-token` or a yes to `[y/N]`, on a terminal. Until `cirak connect` is on your build, use
-the manual steps below with the HTTPS remote-mode URL of section 3.2; they stay correct.
+`cirak connect [--config path] [--show-token] [--tunnel cloudflared [--yes] [--force]]` (ADR-029 S4, section 2 C and D;
+`cirak connect --help` is the authority) is the command for this step.
+
+- **Without `--tunnel`** it starts nothing and writes nothing: for a remote-mode config it prints the connector URL
+  (`<public origin>/mcp`), the header `Authorization: Bearer <token>` with the token **file** named, and a token line that
+  says the token is not shown; for a local config it explains that Claude cannot reach `127.0.0.1` and names your two ways
+  (the tunnel below, or your own public host, `docs/deploy/PRIVATE_HTTPS_PREPARATION.md`).
+- **The token** is printed only with `--show-token` (refused, and nothing started, when standard output is not a
+  terminal), or at the `Show the token now so you can paste it into Claude? [y/N]` prompt, which appears only when both
+  standard input and output are terminals (default no). `--yes` never prints it. It is printed at most once per run; run
+  `set +o history` first and clear the screen afterwards.
+- **`--tunnel cloudflared` is EXPERIMENTAL** (the only accepted tunnel kind; `cloudflared` must be installed and in
+  `PATH`). It refuses, before asking anything, when it cannot work (no config file; the config already names its own TLS
+  files or a public origin that is not a quick-tunnel address; `server.listen` not loopback; `token.expires` missing,
+  passed or more than `min(limits.token_max_lifetime, 168h)` away, which `cirak token rotate` fixes; a short token; no
+  `cloudflared`). Then it shows its consent text (a **third party terminates TLS** and sees every request and response,
+  the address changes every time the tunnel starts, no uptime guarantee, your token is the only protection) and starts
+  nothing unless you answer `y`/`yes` (or pass `--yes`; with no terminal and no `--yes` it refuses). After consent it
+  takes the restart guard of section 4 (`--force` overrides it), makes a self-signed loopback-only origin certificate
+  (`origin/` next to the config, key `0600`), starts `cloudflared`, reads the `https://<random>.trycloudflare.com`
+  address from its output (strict pattern, 90 s limit), writes `server.public_origin`, `server.principal` and `server.tls`
+  to the config (a backup is kept; a config that `config check` refuses is restored), restarts the Bridge, prints the
+  values, and **stays in the foreground** supervising the tunnel. It never restarts the tunnel: when `cloudflared` ends or
+  the address changes it says so and exits 1; Ctrl-C stops the tunnel and exits 0. Either way the address is gone, and the
+  connector must be removed and added again.
+- **UNVERIFIED:** that Claude accepts a `trycloudflare.com` address and the self-signed origin hop, that the installed
+  `cloudflared` honours the flags `cirak` passes (`tunnel --no-autoupdate --url … --origin-ca-pool …`) and keeps the public
+  Host header, and `systemd --user`/`launchctl` on real hosts have **not** been run against real services (ADR-029
+  section 8); treat the tunnel as a trial, not a production path.
+
+Use the manual steps below with the HTTPS remote-mode URL of section 3.2 when you run your own public host; they stay
+correct.
 
 **What you will do again, whatever you use:** the connector's request header cannot be edited in place, so every
 **token rotation** (`cirak token rotate`, section 8) and every **change of the public URL** (a new tunnel address) means

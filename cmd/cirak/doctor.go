@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -214,16 +213,10 @@ func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 // changes every time the tunnel restarts, so a restart means a new URL and the connector has to be added again. It
 // is a hint, never a warning (the exit code does not change), and it names only the host, which is public.
 func checkTunnelOrigin(rep *report, env func(string) string) {
-	raw := env("CIRAK_PUBLIC_ORIGIN")
-	if raw == "" {
-		return
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" {
-		return
-	}
-	host := strings.ToLower(u.Hostname())
-	if !strings.HasSuffix(host, ".trycloudflare.com") || strings.Count(host, ".") != 2 {
+	// The same strict parser `cirak connect` uses (one host label, https, no port, path or userinfo, not the
+	// cloudflared API endpoint), so the hint is shown for exactly the addresses connect would have written.
+	host, ok := parseQuickTunnelHost(env("CIRAK_PUBLIC_ORIGIN"))
+	if !ok {
 		return
 	}
 	rep.ok("hint: server.public_origin is a Cloudflare quick-tunnel address (%s): it changes every time the tunnel restarts; after a restart run `cirak connect` and add the connector in claude.ai again (ADR-029 C)", host)

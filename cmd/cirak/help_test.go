@@ -88,11 +88,6 @@ func TestS5CommandListMatchesWhatMainDispatches(t *testing.T) {
 	}
 }
 
-// pendingCommands are commands QUICKSTART documents that belong to a slice that has not merged yet (ADR-029 S4:
-// connect). They are tolerated ONLY while absent from the command list; once the slice is on main the command is
-// listed and held to the same rule as every other, with no edit needed here.
-var pendingCommands = map[string]bool{"connect": true}
-
 var (
 	qsFenceLine = regexp.MustCompile(`^(?:\$ )?(?:[A-Z_]+=\S+ )*cirak(?: ([a-z][a-z-]*))?(?: ([a-z][a-z-]*))?`)
 	qsInline    = regexp.MustCompile("`cirak(?: ([a-z][a-z-]*))(?: ([a-z][a-z-]*))?")
@@ -137,9 +132,6 @@ func TestS5QuickstartCommandsExistInTheCommandList(t *testing.T) {
 	for _, c := range cmds {
 		w1, w2 := c[0], c[1]
 		if !listed[w1] {
-			if pendingCommands[w1] {
-				continue
-			}
 			t.Errorf("QUICKSTART uses `cirak %s`, which the binary does not list (cirak help)", w1)
 			continue
 		}
@@ -162,16 +154,5 @@ func TestS5QuickstartCommandsExistInTheCommandList(t *testing.T) {
 	}
 	if _, ok := cmds["token rotate"]; !ok {
 		t.Error("QUICKSTART must show `cirak token rotate` (section 8)")
-	}
-}
-
-func TestS5QuickstartPendingCommandsAreNotListed(t *testing.T) {
-	// a pending command that became real must leave the allowance: the list is what the binary does
-	for p := range pendingCommands {
-		for _, c := range commandHelp {
-			if c.name == p {
-				t.Logf("%q is now listed: the pending allowance is stale but harmless", p)
-			}
-		}
 	}
 }

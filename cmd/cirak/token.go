@@ -49,14 +49,20 @@ type tokenFlags struct {
 	restart, force bool
 }
 
-func parseTokenFlags(args []string, stderr io.Writer) (tokenFlags, error) {
+func parseTokenFlags(args []string, stdout, stderr io.Writer) (tokenFlags, error) {
 	var f tokenFlags
 	fs := flag.NewFlagSet("token rotate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&f.config, "config", "", "path of the config file (the default path is used when omitted)")
 	fs.BoolVar(&f.restart, "restart", false, "restart the user service after the rotation (through the restart guard)")
 	fs.BoolVar(&f.force, "force", false, "continue although an execution is in flight")
-	fs.Usage = func() { fmt.Fprint(stderr, tokenUsage); fs.PrintDefaults() }
+	// help is asked for, so it goes to standard output; a mistake keeps its message on standard error
+	fs.Usage = func() {
+		fmt.Fprint(stdout, tokenUsage)
+		fs.SetOutput(stdout)
+		fs.PrintDefaults()
+		fs.SetOutput(stderr)
+	}
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
@@ -68,11 +74,15 @@ func parseTokenFlags(args []string, stderr io.Writer) (tokenFlags, error) {
 
 // runToken is the `token` command. Exit codes: 0 done, 1 refused or failed, 2 usage error.
 func runToken(args []string, d tokenDeps) int {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprint(d.stdout, tokenUsage)
+		return 0
+	}
 	if len(args) == 0 || args[0] != "rotate" {
 		fmt.Fprint(d.stderr, tokenUsage)
 		return 2
 	}
-	f, err := parseTokenFlags(args[1:], d.stderr)
+	f, err := parseTokenFlags(args[1:], d.stdout, d.stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -143,7 +153,10 @@ func (r *rotation) run(ctx context.Context) error {
 
 	// The service state decides whether a restart is possible at all; the guard runs before anything is written.
 	s := &service{d: r.d.serviceDeps, cfg: cfg}
-	active, note := r.serviceActive(ctx, s)
+	active, note, err := r.serviceActive(ctx, s)
+	if err != nil {
+		return err // --restart with a service state that cannot be read: nothing is written
+	}
 	restart := r.f.restart
 	if restart && !active {
 		restart = false
@@ -204,22 +217,22 @@ func (r *rotation) run(ctx context.Context) error {
 
 // serviceActive reports whether the user service runs. An answer that cannot be read is "not active" for a plain
 // rotation (no restart is offered) and a refusal for --restart (fail closed).
-func (r *rotation) serviceActive(ctx context.Context, s *service) (bool, string) {
+func (r *rotation) serviceActive(ctx context.Context, s *service) (bool, string, error) {
 	switch s.kind(ctx) {
 	case serviceSystemdUser:
 		active, err := s.systemdActive(ctx)
 		if err != nil {
 			if r.f.restart {
-				return false, "the state of the user service could not be read, so no restart is made"
+				return false, "", fmt.Errorf("the state of the user service could not be read (%v), so a restart cannot be made safely: nothing was written; rotate without --restart, or fix the service manager first", err)
 			}
-			return false, ""
+			return false, "", nil
 		}
-		return active, ""
+		return active, "", nil
 	case serviceLaunchdAgent:
 		_, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget())
-		return err == nil, ""
+		return err == nil, "", nil
 	}
-	return false, ""
+	return false, "", nil
 }
 
 func (r *rotation) askRestart() (bool, error) {
