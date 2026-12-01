@@ -31,6 +31,14 @@ func openAdmin(env func(string) string, readOnly bool, runs admin.Releaser, clau
 		return nil, err
 	}
 	srv := &admin.Server{Runs: runs, UID: uid}
+	// The production manager reports the read-only in-flight count (ADR-029 S3), but it cannot see
+	// Claude Code executions. With the Claude adapter enabled the answer is therefore unknown (the
+	// guard fails closed) rather than a misleading zero (review #652 P2-3).
+	if claude == nil {
+		if st, ok := runs.(admin.StatusReporter); ok {
+			srv.Status = st
+		}
+	}
 	if claude != nil {
 		srv.Claude = claude // nil otherwise: a claudecode: release is refused "not enabled"
 	}

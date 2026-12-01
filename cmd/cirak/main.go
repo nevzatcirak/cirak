@@ -42,6 +42,15 @@ func main() {
 	for _, w := range warnings {
 		log.Print(w)
 	}
+	// ADR-029 S3: the user service commands read the same effective configuration as the daemon, after the
+	// ADR-026 conflict rule. They never need --config (the default discovery is used), never run a shell and
+	// never run as root.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "start", "stop", "status", "uninstall":
+			os.Exit(runService(os.Args[1], os.Args[2:], productionServiceDeps(envOnly)))
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(runAdmin(os.Args[2:], envOnly, os.Stdout, os.Stderr))
 	}

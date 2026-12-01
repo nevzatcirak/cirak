@@ -239,6 +239,29 @@ func messageID() string {
 	return fmt.Sprintf("msg_%012x%s", clock&((1<<48)-1), token()[:14])
 }
 func terminal(s string) bool { return s == "completed" || s == "failed" || s == "interrupted" }
+
+// InFlight returns the number of executions a restart would lose: every run
+// whose state is not terminal (submitting, running or unknown). It is the
+// read-only source of the ADR-029 S3 restart guard, never a release or a
+// native read. It copies the run pointers under m.mu and then locks each run
+// alone, the same lock order as DashboardSnapshot.
+func (m *Manager) InFlight() int {
+	m.mu.Lock()
+	runs := make([]*run, 0, len(m.runs))
+	for _, x := range m.runs {
+		runs = append(runs, x)
+	}
+	m.mu.Unlock()
+	n := 0
+	for _, x := range runs {
+		x.mu.Lock()
+		if !terminal(x.view.State) {
+			n++
+		}
+		x.mu.Unlock()
+	}
+	return n
+}
 func (m *Manager) Send(ctx context.Context, session, prompt, key string) (Execution, error) {
 	return m.SendWithRunner(ctx, m.r, session, prompt, key)
 }

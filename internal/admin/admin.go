@@ -26,8 +26,10 @@ import (
 )
 
 const (
-	// OpReleaseGuard is the only operation.
+	// OpReleaseGuard releases one session guard. OpStatus is the read-only
+	// in-flight count of ADR-029 S3: it changes nothing and needs no ticket.
 	OpReleaseGuard = "release_guard"
+	OpStatus       = "status"
 	// MaxRequestBytes bounds one newline-delimited JSON request.
 	MaxRequestBytes = 4096
 	// MaxConns is the number of connections served at once. A connection over
@@ -54,11 +56,17 @@ type Request struct {
 	AllowMissingUserMessage bool   `json:"allow_missing_user_message,omitempty"`
 }
 
+// Status is the read-only answer of OpStatus (ADR-029 S3).
+type Status struct {
+	InFlight int `json:"in_flight"`
+}
+
 // Response is the JSON evidence returned to the operator.
 type Response struct {
 	Outcome     string                     `json:"outcome"`
 	SessionID   string                     `json:"session_id,omitempty"`
 	ExecutionID string                     `json:"execution_id,omitempty"`
+	Status      *Status                    `json:"status,omitempty"`
 	Evidence    *execution.ReleaseEvidence `json:"evidence,omitempty"`
 	// ClaudeEvidence is the Claude harness release evidence (ADR-021 slice 4): there is no
 	// native read in it.
@@ -69,6 +77,12 @@ type Response struct {
 // Releaser is the execution manager's release operation.
 type Releaser interface {
 	ReleaseGuard(context.Context, string, string, execution.ReleaseOptions) (execution.ReleaseEvidence, error)
+}
+
+// StatusReporter is the read-only in-flight source of OpStatus. The execution
+// manager implements it; a nil reporter refuses the operation.
+type StatusReporter interface {
+	InFlight() int
 }
 
 // ClaudeReleaser is the Claude Code release (ADR-021 §3 last bullet, D14 Q8): the same admin
@@ -82,6 +96,8 @@ type ClaudeReleaser interface {
 // Server serves one request per connection.
 type Server struct {
 	Runs Releaser
+	// Status answers OpStatus; nil refuses the read ("status is not available").
+	Status StatusReporter
 	// Claude releases claudecode: guards; nil refuses them ("not enabled").
 	Claude ClaudeReleaser
 	// UID is the only peer UID accepted (the service user's effective UID).
@@ -269,9 +285,15 @@ func readRequest(r io.Reader) (Request, error) {
 	return req, nil
 }
 
-// Handle validates and executes one decoded request and writes exactly one
-// audit line for it.
+// Handle validates and executes one decoded request. A guard release writes
+// exactly one audit line; the read-only status operation writes none.
 func (s *Server) Handle(ctx context.Context, req Request, principal string) Response {
+	if req.Op == OpStatus {
+		if s.Status == nil {
+			return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "status is not available"}}
+		}
+		return Response{Outcome: "ok", Status: &Status{InFlight: s.Status.InFlight()}}
+	}
 	if req.Op != OpReleaseGuard {
 		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "unsupported operation"))
 	}
@@ -464,4 +486,21 @@ func Call(ctx context.Context, socket string, req Request) (Response, error) {
 		return resp, fmt.Errorf("decode admin response: %w", err)
 	}
 	return resp, nil
+}
+
+// CallStatus reads the in-flight execution count through OpStatus. It is the
+// read-only source of the ADR-029 S3 restart guard; an unreachable socket or a
+// refusal is an unknown answer, never zero.
+func CallStatus(ctx context.Context, socket string) (int, error) {
+	resp, err := Call(ctx, socket, Request{Op: OpStatus})
+	if err != nil {
+		return 0, err
+	}
+	if resp.Outcome != "ok" || resp.Status == nil {
+		if resp.Error != nil {
+			return 0, fmt.Errorf("admin status: %s: %s", resp.Error.Code, resp.Error.Message)
+		}
+		return 0, fmt.Errorf("admin status: no status in response")
+	}
+	return resp.Status.InFlight, nil
 }
