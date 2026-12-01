@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -187,11 +188,6 @@ func freeLoopbackPort(start int) (int, error) {
 
 // ---- the interview pieces ----
 
-// sessionsRequired reports whether init must still ask for native session IDs. ADR-029 slice S1 (the optional
-// allowlist) makes this false; until it is merged the policy constructor refuses an empty list, so the question is
-// asked, behind this one check so S1 removes it in one place.
-func sessionsRequired() bool { return true }
-
 // currentDirRoot is the default workspace root: the canonical current directory.
 func (w *wizard) currentDirRoot() string {
 	if w.d.getwd == nil {
@@ -330,7 +326,7 @@ func (w *wizard) resolveOpenCode() error {
 		if err != nil {
 			return err
 		}
-		w.ocURL, w.ocCredsOK, w.ocNote = u, true, "explicit"
+		w.chooseServer(u, "explicit")
 		res = w.d.probe(ctx, u, "", "")
 	default:
 		cands, foreign := w.detectOpenCodeCandidates(ctx)
@@ -340,11 +336,8 @@ func (w *wizard) resolveOpenCode() error {
 		switch {
 		case len(cands) == 1:
 			c := cands[0]
-			w.ocURL, w.ocCredsOK, res = c.url, c.owner == ownerSame, c.res
-			w.ocNote = "owned by you"
-			if c.owner != ownerSame {
-				w.ocNote = "owner not verified"
-			}
+			w.ocURL, w.ocPort, w.ocOwner, res = c.url, c.port, c.owner, c.res
+			w.ocNote = ownerNote("", c.owner)
 			w.say("OpenCode: found %s (%s)", c.url, w.ocNote)
 		case len(cands) > 1:
 			if w.o.yes || !w.d.isTTY {
@@ -358,22 +351,19 @@ func (w *wizard) resolveOpenCode() error {
 			if err != nil {
 				return err
 			}
-			w.ocURL, w.ocCredsOK, res = c.url, c.owner == ownerSame, c.res
-			w.ocNote = "owned by you"
-			if c.owner != ownerSame {
-				w.ocNote = "owner not verified"
-			}
+			w.ocURL, w.ocPort, w.ocOwner, res = c.url, c.port, c.owner, c.res
+			w.ocNote = ownerNote("", c.owner)
 		case len(foreign) > 0 && (w.o.yes || !w.d.isTTY):
 			return errors.New("the only OpenCode server found is owned by another user; pass --opencode-url to use it deliberately; nothing was written")
 		case w.o.yes || !w.d.isTTY:
-			w.ocURL, w.ocCredsOK, w.ocNote = defaultOpenCode, true, "default"
+			w.chooseServer(defaultOpenCode, "default")
 			res = w.d.probe(ctx, w.ocURL, "", "")
 		default:
 			u, err := w.askOpenCodeURL()
 			if err != nil {
 				return err
 			}
-			w.ocURL, w.ocCredsOK, w.ocNote = u, true, "explicit"
+			w.chooseServer(u, "explicit")
 			res = w.d.probe(ctx, u, "", "")
 		}
 	}
@@ -411,8 +401,8 @@ func (w *wizard) resolveCredentials(ctx context.Context, res openCodeProbe) erro
 		return nil
 	}
 	w.say("OpenCode: reachable at %s and it asks for credentials", config.RedactURL(w.ocURL))
-	if !w.ocCredsOK {
-		return fmt.Errorf("OpenCode at %s asks for credentials, but its owner could not be verified as you, so none were sent; pass --opencode-url to use it deliberately; nothing was written", config.RedactURL(w.ocURL))
+	if err := w.recheckOwner(); err != nil {
+		return err
 	}
 	rejected := false
 	user, pwFile := w.d.getenv("OPENCODE_SERVER_USERNAME"), w.d.getenv("OPENCODE_SERVER_PASSWORD_FILE")
@@ -423,15 +413,19 @@ func (w *wizard) resolveCredentials(ctx context.Context, res openCodeProbe) erro
 			}
 			return ""
 		}, "OPENCODE_SERVER_PASSWORD")
-		switch {
-		case err != nil:
+		if err != nil {
 			w.say("OpenCode: the password file named by OPENCODE_SERVER_PASSWORD_FILE is not usable: %v", unwrapErr(err))
 			rejected = true
-		case w.d.probe(ctx, w.ocURL, user, pw).Reachable:
-			w.ocUser, w.ocPwFile = user, pwFile
-			w.say("OpenCode: reachable with the credentials of OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD_FILE (version: unknown)")
-			return nil
-		default:
+		} else {
+			// the owner is read again right before the credential leaves this process (#653 P3-1)
+			if oerr := w.recheckOwner(); oerr != nil {
+				return oerr
+			}
+			if w.d.probe(ctx, w.ocURL, user, pw).Reachable {
+				w.ocUser, w.ocPwFile = user, pwFile
+				w.say("OpenCode: reachable with the credentials of OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD_FILE (version: unknown)")
+				return nil
+			}
 			w.say("OpenCode: the credentials of OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD_FILE were not accepted")
 			rejected = true
 		}
@@ -454,6 +448,12 @@ func (w *wizard) resolveCredentials(ctx context.Context, res openCodeProbe) erro
 		fmt.Fprintln(w.d.stdout)
 		if err != nil {
 			return err
+		}
+		if pw != "" {
+			// the owner is read again right before the credential leaves this process (R649-FIX-1, P3-1)
+			if err := w.recheckOwner(); err != nil {
+				return err
+			}
 		}
 		if pw != "" && w.d.probe(ctx, w.ocURL, u, pw).Reachable {
 			w.ocUser, w.typedPw = u, pw
@@ -488,8 +488,10 @@ func (w *wizard) summaryText() string {
 	}
 	row("credentials", cred)
 	row("root", strings.Join(w.o.roots, ", "))
-	if sessionsRequired() {
+	if len(w.o.sessions) > 0 {
 		row("sessions", strings.Join(w.o.sessions, ", "))
+	} else {
+		row("sessions", "every session under the root (root admission)")
 	}
 	row("listen", w.listen)
 	row("config", w.cfgPath)
@@ -546,17 +548,9 @@ func (w *wizard) confirmSummary() error {
 				w.say("%v", err)
 			}
 		case "sessions":
-			if !sessionsRequired() {
-				w.say("sessions are not asked in this setup")
-				continue
-			}
-			ids, err := w.askList("Native session ID the connector may use (ses_...)")
+			ids, err := w.askList("Native session ID to restrict the connector to (none: every session under the root)")
 			if err != nil {
 				return err
-			}
-			if len(ids) == 0 {
-				w.say("at least one session ID is required; unchanged")
-				continue
 			}
 			w.o.sessions = ids
 		case "listen":
@@ -583,4 +577,87 @@ func openCodeURLText(raw string) string {
 		return r
 	}
 	return "value not shown"
+}
+
+// ---- the owner rule for every credential (R649-FIX-1, #653 P2-1 and P3-1) ----
+
+// urlPort is the TCP port of a validated loopback OpenCode URL: the one in the URL, else the scheme's default.
+func urlPort(raw string) (int, bool) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return 0, false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		return n, err == nil && n > 0 && n < 65536
+	}
+	switch u.Scheme {
+	case "http":
+		return 80, true
+	case "https":
+		return 443, true
+	}
+	return 0, false
+}
+
+// ownerNote words who owns the listener of a chosen server, for the summary and the "found" line.
+func ownerNote(how string, st ownerState) string {
+	var o string
+	switch st {
+	case ownerSame:
+		o = "owned by you"
+	case ownerForeign:
+		o = "owned by another user"
+	case ownerUnknown:
+		o = "owner not verified"
+	default:
+		o = "not listening yet"
+	}
+	if how == "" {
+		return o
+	}
+	return how + ", " + o
+}
+
+// ownerNow reads who owns the listener of the chosen server right now. A port that cannot be derived or a host
+// without an owner lookup is ownerUnknown, never an assumed owner.
+func (w *wizard) ownerNow() ownerState {
+	if w.ocPort == 0 || w.d.listenOwner == nil {
+		return ownerUnknown
+	}
+	return w.d.listenOwner(w.ocPort)
+}
+
+// chooseServer fixes an explicit, typed or default URL and reads the owner of its listener. An explicit URL
+// selects a server deliberately (ADR-029 B), it does not waive the credential rule.
+func (w *wizard) chooseServer(u, how string) {
+	w.ocURL = u
+	w.ocPort, _ = urlPort(u)
+	w.ocOwner = w.ownerNow()
+	w.ocNote = ownerNote(how, w.ocOwner)
+}
+
+// credentialOwnerCheck is the rule "never send a credential unless the socket owner is the invoking uid": it is
+// applied to every server, detected or explicit, before a credential is asked for or read.
+func (w *wizard) credentialOwnerCheck() error {
+	switch st := w.ownerNow(); st {
+	case ownerSame:
+		return nil
+	case ownerForeign:
+		return fmt.Errorf("OpenCode at %s asks for credentials, but its listener is owned by another user, so none were sent; configure the credential manually (harness.opencode.username and password_file in the config file) or use an OpenCode server owned by you; nothing was written", config.RedactURL(w.ocURL))
+	default:
+		return fmt.Errorf("OpenCode at %s asks for credentials, but its owner could not be verified as you (no owner lookup on this host, or the listener is gone), so none were sent; configure the credential manually (harness.opencode.username and password_file in the config file) or use an OpenCode server owned by you that this host can verify; nothing was written", config.RedactURL(w.ocURL))
+	}
+}
+
+// recheckOwner reads the owner again immediately before a credential-bearing probe: a listener that changed hands
+// since the server was chosen receives nothing.
+func (w *wizard) recheckOwner() error {
+	if st := w.ownerNow(); st != ownerSame {
+		if w.ocOwner == ownerSame {
+			return fmt.Errorf("the owner of the OpenCode listener on port %d changed since it was chosen; no credential was sent; nothing was written", w.ocPort)
+		}
+		return w.credentialOwnerCheck()
+	}
+	return nil
 }

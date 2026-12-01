@@ -41,7 +41,7 @@ const initUsage = `usage: cirak init [--yes] [--local | --remote] [--listen addr
 
 Interactive by default (a terminal is required): init finds an OpenCode server owned by you on loopback, takes the
 current directory as the workspace root, picks the first free loopback port from 8080, shows one summary and
-accepts it on Enter. --yes never prompts and needs --root, --session and --token-file (and, with --remote, --tls-cert, --tls-key, --public-origin and --principal). A token is generated
+accepts it on Enter. --yes never prompts and needs --root and --token-file (and, with --remote, --tls-cert, --tls-key, --public-origin and --principal). A token is generated
 only when --token-file names a NEW file; an existing file is referenced. --remote writes remote mode: the Bridge
 needs a TLS certificate and key (there is no plaintext fallback), an HTTPS public origin, a named principal and a
 token deadline; init never opens a firewall or edits a proxy. --install-service renders a systemd unit (linux) or a
@@ -92,7 +92,7 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.BoolVar(&o.remote, "remote", false, "remote mode: TLS certificate and key, an HTTPS public origin and a named principal")
 	fs.StringVar(&o.listen, "listen", "", "listen address (loopback)")
 	fs.Var(&o.roots, "root", "workspace root (repeatable)")
-	fs.Var(&o.sessions, "session", "native session ID of the ACL (repeatable)")
+	fs.Var(&o.sessions, "session", "native session ID (repeatable; optional: without it every session under a root is usable, ADR-029 A1)")
 	fs.Var(&o.lifecycleRoots, "lifecycle-root", "lifecycle root that lets Chat create sessions (repeatable; default none)")
 	fs.StringVar(&o.opencodeURL, "opencode-url", "", "OpenCode base URL (loopback)")
 	fs.StringVar(&o.serviceUser, "service-user", "", "the user the service runs as (empty: you, local mode)")
@@ -229,9 +229,10 @@ type wizard struct {
 	logDir      string // the LaunchAgent log directory init creates
 
 	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
-	ocCredsOK bool            // the URL is explicit, or its listener is owned by the invoking user
-	ocNote    string          // "explicit", "owned by you", "owner not verified" or "default"
-	broadOK   map[string]bool // roots the user confirmed by typing yes
+	ocPort  int             // the loopback port of the chosen OpenCode URL (0: unknown)
+	ocOwner ownerState      // who owned that listener when the server was chosen
+	ocNote  string          // how the server was chosen and who owns it, for the summary
+	broadOK map[string]bool // roots the user confirmed by typing yes
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }
@@ -276,15 +277,12 @@ func (w *wizard) askYes(label string) (bool, error) {
 func (w *wizard) run() error {
 	o := w.o
 	if !o.yes && !w.d.isTTY {
-		return usagef("interactive init needs a terminal; use --yes with --root, --session and --token-file")
+		return usagef("interactive init needs a terminal; use --yes with --root and --token-file")
 	}
 	if o.yes {
 		var missing []string
 		if len(o.roots) == 0 {
 			missing = append(missing, "--root")
-		}
-		if len(o.sessions) == 0 {
-			missing = append(missing, "--session")
 		}
 		if o.tokenFile == "" {
 			missing = append(missing, "--token-file")
@@ -440,7 +438,8 @@ func (w *wizard) resolvePaths() error {
 
 // interview asks for what the flags did not give (a terminal only). ADR-029: the OpenCode URL, the credentials,
 // the listen port and the lifecycle root are not asked here (detected, defaulted or behind --advanced); what is
-// left is the workspace root (default: the current directory) and, until slice S1, the session ID.
+// left is the workspace root (default: the current directory). The session list is optional (ADR-029 A1, S1): a session
+// is usable when its live directory is under a root, and --session adds an explicit list as a tightening.
 func (w *wizard) interview() error {
 	o := w.o
 	var err error
@@ -451,13 +450,8 @@ func (w *wizard) interview() error {
 		}
 		o.roots = []string{root}
 	}
-	if sessionsRequired() && len(o.sessions) == 0 {
-		if o.sessions, err = w.askList("Native session ID the connector may use (ses_...)"); err != nil {
-			return err
-		}
-	}
-	if len(o.roots) == 0 || (sessionsRequired() && len(o.sessions) == 0) {
-		return usagef("at least one workspace root and one session ID are required")
+	if len(o.roots) == 0 {
+		return usagef("at least one workspace root is required")
 	}
 	if o.remote {
 		w.say("Remote mode: the Bridge itself needs a TLS certificate and key (there is no plaintext fallback); a reverse proxy may terminate the client TLS and forward over verified TLS to this backend.")
@@ -702,11 +696,17 @@ func (w *wizard) render() (cfg, lc []byte, err error) {
 		server["principal"] = w.o.principal
 		server["tls"] = map[string]any{"cert_file": w.o.tlsCert, "key_file": w.o.tlsKey}
 	}
+	acl := map[string]any{"roots": []string(w.o.roots)}
+	if len(w.o.sessions) > 0 {
+		// ADR-029 A1: an ABSENT acl.sessions admits by root; a present-empty list is refused by the parser, so the
+		// key is written only for an explicit list (an optional tightening).
+		acl["sessions"] = []string(w.o.sessions)
+	}
 	m := map[string]any{
 		"server":  server,
 		"token":   tokenCfg,
 		"harness": map[string]any{"opencode": opencodeCfg},
-		"acl":     map[string]any{"roots": []string(w.o.roots), "sessions": []string(w.o.sessions)},
+		"acl":     acl,
 		"writer":  map[string]any{"lock_dir": w.lockDir},
 		"limits":  map[string]any{"token_max_lifetime": tokenMaxLife},
 	}

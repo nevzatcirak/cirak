@@ -84,7 +84,7 @@ func TestS2DetectionForeignOwnerInteractiveAsksForAnExplicitURL(t *testing.T) {
 	ws := h.dir("ws", 0o755)
 	h.tty = true
 	h.owner = map[int]ownerState{4096: ownerForeign}
-	h.stdin = strings.Join([]string{ws, "ses_one", "", "127.0.0.1:4097", ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, "127.0.0.1:4097", ""}, "\n") + "\n"
 	if code := h.init(); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.all())
 	}
@@ -110,7 +110,7 @@ func TestS2DetectionTwoCandidates(t *testing.T) {
 	ws := h2.dir("ws", 0o755)
 	h2.tty = true
 	h2.owner = map[int]ownerState{4096: ownerSame, 4097: ownerSame}
-	h2.stdin = strings.Join([]string{ws, "ses_one", "", "2", ""}, "\n") + "\n"
+	h2.stdin = strings.Join([]string{ws, "2", ""}, "\n") + "\n"
 	if code := h2.init(); code != 0 || !strings.Contains(readF(t, h2.cfgPathDefault()), `"url": "http://127.0.0.1:4097"`) {
 		t.Fatalf("the chosen candidate was not used: exit %d: %s", code, h2.all())
 	}
@@ -152,13 +152,14 @@ func TestS2CredentialsAreNeverSentBeforeTheSignatureAndTheOwnerCheck(t *testing.
 				t.Errorf("a credential reached a server of unknown owner: %+v", c)
 			}
 		}
-		if !strings.Contains(h.all(), "--opencode-url") {
-			t.Errorf("the refusal must name the explicit flag: %s", h.all())
+		if !strings.Contains(h.all(), "manually") || !strings.Contains(h.all(), "could not be verified") {
+			t.Errorf("the refusal must say why and that the credential is configured manually: %s", h.all())
 		}
 		h.nothingWritten()
 	})
 	t.Run("an explicit URL is probed unauthenticated first too", func(t *testing.T) {
 		h := newIH(t)
+		h.owner = map[int]ownerState{4097: ownerSame} // an explicit URL does not waive the owner rule (R649-FIX-1)
 		h.server = authServer("envuser", "envpw")
 		h.env["OPENCODE_SERVER_USERNAME"] = "envuser"
 		h.env["OPENCODE_SERVER_PASSWORD_FILE"] = h.pwFile("envpw\n")
@@ -196,7 +197,7 @@ func TestS2RejectedCredentialsWriteNothing(t *testing.T) {
 		h.tty = true
 		h.server = authServer("ocuser", "good")
 		h.passwords = []string{"bad", "good"}
-		h.stdin = strings.Join([]string{ws, "ses_one", "", "ocuser", "", ""}, "\n") + "\n"
+		h.stdin = strings.Join([]string{ws, "ocuser", "", ""}, "\n") + "\n"
 		if code := h.init(); code != 0 {
 			t.Fatalf("exit %d: %s", code, h.all())
 		}
@@ -213,7 +214,7 @@ func TestS2RejectedCredentialsWriteNothing(t *testing.T) {
 		h.tty = true
 		h.server = authServer("ocuser", "good")
 		h.passwords = []string{"bad", "bad", "bad"}
-		h.stdin = strings.Join([]string{ws, "ses_one", "", "ocuser", "", "", "", ""}, "\n") + "\n"
+		h.stdin = strings.Join([]string{ws, "ocuser", "", "", "", ""}, "\n") + "\n"
 		if code := h.init(); code != 1 {
 			t.Fatalf("exit %d: %s", code, h.all())
 		}
@@ -242,7 +243,7 @@ func TestS2SchemeLessLoopbackURL(t *testing.T) {
 		ws := h.dir("ws", 0o755)
 		h.tty = true
 		h.owner = map[int]ownerState{}
-		h.stdin = strings.Join([]string{ws, "ses_one", "", "not a url", "127.0.0.1:4097", ""}, "\n") + "\n"
+		h.stdin = strings.Join([]string{ws, "not a url", "127.0.0.1:4097", ""}, "\n") + "\n"
 		if code := h.init(); code != 0 {
 			t.Fatalf("exit %d: %s", code, h.all())
 		}
@@ -258,7 +259,7 @@ func TestS2SchemeLessLoopbackURL(t *testing.T) {
 		ws := h.dir("ws", 0o755)
 		h.tty = true
 		h.owner = map[int]ownerState{}
-		h.stdin = strings.Join([]string{ws, "ses_one", "", "http://user:SECRETPW@127.0.0.1:4097", "127.0.0.1:4097", ""}, "\n") + "\n"
+		h.stdin = strings.Join([]string{ws, "http://user:SECRETPW@127.0.0.1:4097", "127.0.0.1:4097", ""}, "\n") + "\n"
 		if code := h.init(); code != 0 || strings.Contains(h.all(), "SECRETPW") {
 			t.Fatalf("exit %d, the value leaked or the interview aborted: %s", code, h.all())
 		}
@@ -272,7 +273,7 @@ func TestS2RootDefaultsToTheCurrentDirectory(t *testing.T) {
 	ws := h.dir("ws", 0o755)
 	h.cwd = ws
 	h.tty = true
-	h.stdin = strings.Join([]string{"", "ses_one", "", ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{"", ""}, "\n") + "\n"
 	if code := h.init(); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.all())
 	}
@@ -287,7 +288,7 @@ func TestS2BroadRootsAreRefused(t *testing.T) {
 		ws := h.dir("ws", 0o755)
 		home := h.dir("home", 0o755)
 		h.tty = true
-		h.stdin = strings.Join([]string{"/", home, "no", ws, "ses_one", "", ""}, "\n") + "\n"
+		h.stdin = strings.Join([]string{"/", home, "no", ws, ""}, "\n") + "\n"
 		if code := h.init(); code != 0 {
 			t.Fatalf("exit %d: %s", code, h.all())
 		}
@@ -300,7 +301,7 @@ func TestS2BroadRootsAreRefused(t *testing.T) {
 		h := newIH(t)
 		home := h.dir("home", 0o755)
 		h.tty = true
-		h.stdin = strings.Join([]string{home, "yes", "ses_one", "", ""}, "\n") + "\n"
+		h.stdin = strings.Join([]string{home, "yes", ""}, "\n") + "\n"
 		if code := h.init(); code != 0 || !strings.Contains(readF(t, h.cfgPathDefault()), home) {
 			t.Fatalf("exit %d: %s", code, h.all())
 		}
@@ -338,14 +339,14 @@ func TestS2LifecycleRootIsAskedOnlyWithAdvanced(t *testing.T) {
 	h := newIH(t)
 	ws := h.dir("ws", 0o755)
 	h.tty = true
-	h.stdin = strings.Join([]string{ws, "ses_one", "", ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, ""}, "\n") + "\n"
 	if code := h.init(); code != 0 || strings.Contains(h.all(), "Lifecycle root") {
 		t.Fatalf("the common path must not ask for a lifecycle root: exit %d: %s", code, h.all())
 	}
 	h2 := newIH(t)
 	ws2 := h2.dir("ws", 0o755)
 	h2.tty = true
-	h2.stdin = strings.Join([]string{ws2, "ses_one", "", "", ""}, "\n") + "\n"
+	h2.stdin = strings.Join([]string{ws2, "", ""}, "\n") + "\n"
 	if code := h2.init("--advanced"); code != 0 || !strings.Contains(h2.all(), "Lifecycle root") {
 		t.Fatalf("--advanced must ask: exit %d: %s", code, h2.all())
 	}
@@ -368,7 +369,7 @@ const s2GoldenSummary = `Setup summary
   opencode     http://127.0.0.1:4096 (owned by you)
   credentials  none needed
   root         <BASE>/ws
-  sessions     ses_one
+  sessions     every session under the root (root admission)
   listen       127.0.0.1:8080
   config       <BASE>/xdg-config/cirak/config.json
   token        <BASE>/xdg-config/cirak/token (new file, expires 2026-12-02T12:00:00Z)
@@ -393,7 +394,7 @@ func TestS2SummaryScreenGolden(t *testing.T) {
 	ws := h.dir("ws", 0o755)
 	h.cwd = ws
 	h.tty = true
-	h.stdin = strings.Join([]string{"", "ses_one", "", ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{"", ""}, "\n") + "\n"
 	if code := h.init(); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.all())
 	}
@@ -411,7 +412,7 @@ func TestS2SummaryEditsOneLine(t *testing.T) {
 	other := h.dir("other", 0o755)
 	h.cwd = ws
 	h.tty = true
-	h.stdin = strings.Join([]string{"", "ses_one", "", "root", other, ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{"", "root", other, ""}, "\n") + "\n"
 	if code := h.init(); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.all())
 	}

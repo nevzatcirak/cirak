@@ -50,6 +50,7 @@ type ih struct {
 	// ADR-029 S2 fakes: who owns the loopback listeners (default: the invoking user owns 4096), a fake OpenCode,
 	// the typed passwords in order, the current directory, the free port and the invoking user's name.
 	owner     map[int]ownerState
+	ownerFn   func(port int) ownerState                // overrides owner when set (a listener that changes hands)
 	server    func(url, user, pw string) openCodeProbe // nil: the h.probes sequence
 	passwords []string
 	cwd       string
@@ -136,7 +137,12 @@ func (h *ih) deps() initDeps {
 			}
 			return h.passwordTyp, nil
 		},
-		listenOwner: func(port int) ownerState { return h.owner[port] },
+		listenOwner: func(port int) ownerState {
+			if h.ownerFn != nil {
+				return h.ownerFn(port)
+			}
+			return h.owner[port]
+		},
 		getwd: func() (string, error) {
 			if h.cwd != "" {
 				return h.cwd, nil
@@ -215,7 +221,7 @@ var base64url = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // ---- --yes ----
 
 func TestInitYesNeedsItsAnswers(t *testing.T) {
-	for _, drop := range []string{"--root", "--session", "--token-file"} {
+	for _, drop := range []string{"--root", "--token-file"} {
 		h := newIH(t)
 		args := h.yesArgs()
 		var kept []string
@@ -370,10 +376,10 @@ func TestInitInteractiveShowsTheTokenOnceOnATerminal(t *testing.T) {
 	h := newIH(t)
 	h.tty = true
 	ws := h.dir("ws", 0o755)
-	h.stdin = strings.Join([]string{ws, "ses_two", "", "", ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, "", ""}, "\n") + "\n"
 	cfg := h.cfgPath()
 	tokenPath := filepath.Join(h.base, "cfg", "token")
-	if code := h.init("--config", cfg, "--token-file", tokenPath); code != 0 {
+	if code := h.init("--config", cfg, "--token-file", tokenPath, "--session", "ses_two"); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.all())
 	}
 	tok := h.expectedToken()
@@ -413,7 +419,7 @@ func TestInitTypedPasswordGoesToItsFileOnly(t *testing.T) {
 	h.probes = []openCodeProbe{{Unauthorized: true}, {Reachable: true}}
 	h.passwordTyp = "TYPED-PASSWORD-CANARY-0123"
 	ws := h.dir("ws", 0o755)
-	h.stdin = strings.Join([]string{ws, "ses_two", "", "ocuser", ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, "ocuser", ""}, "\n") + "\n"
 	cfg, pw := h.cfgPath(), filepath.Join(h.base, "cfg", "opencode-password")
 	if code := h.init("--config", cfg, "--token-file", filepath.Join(h.base, "cfg", "token")); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.all())
@@ -580,7 +586,7 @@ func TestInitSudoProbeIsReadOnlyAskedAndNeverInYes(t *testing.T) {
 			return h, h.init("--yes", "--root", ws, "--session", "ses_one", "--token-file", filepath.Join(h.base, "cfg", "token"), "--config", h.cfgPath(), "--service-user", "cirak")
 		}
 		h.tty = true
-		h.stdin = strings.Join([]string{ws, "ses_one", "", answer, ""}, "\n") + "\n" // the sudo question comes before the summary
+		h.stdin = strings.Join([]string{ws, answer, ""}, "\n") + "\n" // the sudo question comes before the summary
 		return h, h.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token"), "--service-user", "cirak")
 	}
 	// --yes never probes
@@ -768,7 +774,7 @@ func TestInitForceAsksOnATerminal(t *testing.T) {
 	h2 := newIH(t)
 	h2.base = h.base
 	h2.tty = true
-	h2.stdin = strings.Join([]string{args[2], "ses_two", "", "", "n"}, "\n") + "\n" // args[2] is the workspace root
+	h2.stdin = strings.Join([]string{args[2], "", "n"}, "\n") + "\n" // args[2] is the workspace root
 	if code := h2.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token"), "--force"); code != 1 || readF(t, h.cfgPath()) != old {
 		t.Fatalf("declined replace: exit %d", code)
 	}

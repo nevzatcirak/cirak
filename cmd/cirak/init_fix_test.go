@@ -82,7 +82,7 @@ func TestInitValidatesAnInteractiveOpenCodeURLToo(t *testing.T) {
 	ws := h.dir("ws", 0o755)
 	h.owner = map[int]ownerState{} // nothing detected: the URL is asked, three bad answers stop the setup
 	bad := "http://user:CANARYPW@127.0.0.1:4096"
-	h.stdin = strings.Join([]string{ws, "ses_one", "", bad, bad, bad}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, bad, bad, bad}, "\n") + "\n"
 	before := listTree(t, h.base)
 	if code := h.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token")); code != 2 {
 		t.Fatalf("exit %d\n%s", code, h.all())
