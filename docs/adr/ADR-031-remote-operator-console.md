@@ -10,8 +10,11 @@ section 8 is merged. ADR-023 section 2 is **not** amended: option (b) leaves the
 and #699 (C, PASS-WITH-NITS, 12 P3s). **Revision 3 (2026-12-01, task #713)** answers re-reviews #711 (B, FAIL: the
 effective-time cursor is not append-stable) and #712 (C, FAIL: the effective time is a prefix maximum that cannot be
 computed inside the read bounds): the ordering and the cursor of section 4 are **redesigned** (per-source position
-anchors, no effective time). The disposition of every finding is in the PR report; the text changed only where a
-finding needed it. D44 (2026-12-01) accepted the recommendations of this ADR; the status line stays PROPOSED until a
+anchors, no effective time). **Revision 4 (2026-12-01, task #720)** answers re-reviews #718 (B, FAIL: `pos` was not
+unique for diffs and markers and the index fallback was not append-stable) and #719 (C, PASS-WITH-NITS): every
+timeline item now has a unique position, the native source is paged by message ID through the existing `HistoryPage`
+with an ID-located anchor, and the first page captures a high-water mark per source. The disposition of every finding is
+in the PR report; the text changed only where a finding needed it. D44 (2026-12-01) accepted the recommendations of this ADR; the status line stays PROPOSED until a
 separate task records the acceptance.
 
 **Maintainer direction D43 (2026-12-01):** see the dashboard through `nevzatcirak.com`; see every stage of the chats
@@ -29,7 +32,7 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
 2. **Identity.** The identity is read only after the gate passed; the allowlist is Cirak's own config, independent of
    oauth2-proxy's; every request is audited as who, when, which page template, outcome, never content (section 3).
 3. **Timeline.** One page per session merges seven named sources newest first, each source in its own order, with a
-   cursor made of per-source positions (never of times); data the Bridge already holds or reads read-only; redaction and
+   cursor made of per-source positions (never of times) over **unique item positions**; data the Bridge already holds or reads read-only; redaction and
    bounds reuse the dashboard's (section 4).
 4. **Open in VS Code.** A link built only from the admitted session root; code-server keeps **its own password** as a
    second factor (not `--auth none` alone), because it is a shell as the `cirak` user (section 5).
@@ -92,8 +95,9 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
      If a state-changing route is ever added, its `Origin` is **required** and exact. The gate removes `Origin` before
      the upstream call (the dashboard socket refuses any `Origin`).
   2. **Shared secret header** `X-Cirak-Console-Gate`: compared in constant time with the secret read from
-     `console.gate_secret_file` (opened with `O_NOFOLLOW`, which covers only the last path component, so the **parent
-     directory** must also be owned by the service user and not group- or other-writable; `fstat` must show a regular
+     `console.gate_secret_file` (opened with `O_NOFOLLOW`, which covers only the last path component, so **every ancestor
+     directory** must be owned by root or the service user and not group- or other-writable (unless it is sticky and
+     root-owned); the residual of a same-uid replacement of the file is the trust domain itself and is accepted; `fstat` must show a regular
      file, mode `0600` and the service user as owner; never an environment variable or argv value; at least 32 random
      bytes, injected at deploy time and never committed; read **once at start**, so a rotation is a file replacement
      followed by a gate restart). A missing, empty or wrong value is refused **before** the identity headers are looked at.
@@ -215,70 +219,89 @@ One page per session, `GET /session/<harness>/<id>/timeline?before=<cursor>&limi
 the dashboard. Only an **admitted** session (one `Sessions()` lists) has a timeline: an unlisted one is `404` before any
 native call (ADR-023 T4), and `directory`/`workspace` query values sent to OpenCode are the ACL-validated root only.
 
-### Items, in one ordered list (each carries `source`, `kind`, `time`, `time_source`, `id`, `seq`)
+### Items, in one ordered list (each carries `source`, `kind`, `time`, `time_source`, `id`, `pos`)
 
-**Position of an item.** Each source has its own **position key** `pos`, a strict total order that does not depend on
-any clock: the audit ring: a new monotonic **`seq`** assigned **at append** (a `uint64` field on the ring entry, written
-by the Bridge process; it is a decimal **string** on the JSON wire so a JavaScript client cannot lose precision above
-2^53); OpenCode messages and parts: the native message and part IDs compared as strings in the native list order (the
-IDs are time-ordered and ascending; UNVERIFIED, S3 step 0 records and tests it, and if they are not, the position is
-the index in the list the page read, with the anchor-missing rule below); executions and their state changes and the
-liveness and permission markers: the execution's insertion index in the manager (a counter assigned at creation, added
-by S3 if the manager does not already expose one) plus the state ordinal; diffs: the position of the message they
-belong to. `id` is the stable name of an item (`audit:<seq>`, `msg_...`, `prt_...`, `<execution id>:<state>`, the
-marker kind, `<message id>:<file>`). The **wall-clock `time` of an item is display only**; no ordering, no cursor and no
-test of a boundary depends on it.
+**Sources and positions.** There are **five sources**; each has its own clock-free **position key** `pos`, a strict
+total order in which **no two items of one source share a `pos`** (revision 4; revision 3's message-only position for
+diffs and the "state ordinal" for markers were not unique). `id` is the item's stable name. The wall-clock `time` of an
+item is display only: no ordering, no cursor and no test of a boundary depends on it.
+
+| Source | `pos` (unique per item) | Items |
+| --- | --- | --- |
+| **A. audit ring** | `seq`: a new monotonic counter assigned **at append** (a `uint64` field on the ring entry, written by the Bridge process; a decimal **string** on the JSON wire, so a JavaScript client cannot lose precision above 2^53) | row 1 |
+| **N. native messages** (one source for user messages, assistant messages and their parts) | the **native message ID**; the order is the **native list order** (chronological, oldest first, as `GET /session/:id/message` and `HistoryPage` return it; the repository's own history reader relies on it), emitted newest first | rows 2, 3, 4 (a message is **one item**, its parts are nested lines), and row 5 (the diff summary of a user turn is a line of that user message's item, from its `info.summary.diffs`) |
+| **E. executions** | `(execution insertion index, state ordinal)`: the index is a counter the manager assigns at creation (an **S3 requirement**: added if the manager does not already expose one), the ordinal is `created` 0, `running` 1, terminal 2; each state occurs once per execution | row 6 |
+| **M. markers** | `(execution insertion index, kind ordinal)` with `liveness` 0 and `permission` 1: **one item per kind per execution**, a **snapshot of the state at read time** (not a history of updates); a later page never re-emits it | row 7 |
+| **W. working-tree diff** | none: it is **not a timeline item**; it is a header block on the **first page only** (no cursor), labelled "working tree, not per turn" | the `/vcs/diff` summary |
+
+`id`: `audit:<seq>`, `<message id>`, `<execution id>:<state>`, `<execution id>:<kind>`; a nested part or file line is
+addressed as `<message id>:<part id>` or `<message id>:<file>` (the expand route below). A message item is **atomic**:
+its nested lines are capped (at most 50 parts and 100 diff files shown, "N more, expand"), its text at 8 KiB per text and
+64 KiB per item, so one item always fits the 512 KiB page cap and a page ends **before** an item that would exceed it
+(a page may hold fewer than `limit` items and still carries a cursor).
 
 | # | Item | Source (exact) | What is shown |
 | --- | --- | --- | --- |
 | 1 | MCP call from Chat | the audit ring `AuditSource` (`prompt_submission`, `interrupt`, `guard_release`, `session_create`) filtered by `session_id` | the event, outcome, error code, principal, `execution_id`; **the shape of the arguments, never values**: for `send_prompt` the prompt **length in bytes** (a new integer attribute `prompt_bytes` on the existing `prompt_submission` audit line and in `auditAttrs`, added by slice S3 with a test that the line still carries no prompt text; ADR-023 section 1.1 amendment) and whether an idempotency key was present (the existing `idem` tag); nothing of the prompt text (the prompt text itself is shown as item 2 when the harness stored it). |
 | 2 | Native user message | OpenCode `GET /session/:id/message` (`info.role == "user"`), Claude: the ADR-021 history store | the text, redacted and bounded |
 | 3 | Native assistant message | the same route (`info.role == "assistant"`) | the text parts, redacted and bounded |
-| 4 | Tool part | the `parts` of a message (`type` tool: read, edit, bash, ...) | the tool name and the state; the **title** (often the command line) passes the redactor and is **collapsed** for `bash`; **no tool output** by default: an output is available behind a per-item expand (route `GET /session/<harness>/<id>/timeline/item/<id>`, in the gate's path allowlist, same redactor and byte cap) |
-| 5 | Diff | `GET /session/:id/diff?messageID=<id>` for the user turn; `/vcs/diff` labelled "working tree, not per turn" | file, status, additions, deletions; the patch through the existing diff view (ADR-023 section 5.2) |
+| 4 | Tool part | the `parts` of a message (`type` tool: read, edit, bash, ...), **nested in its message item** | the tool name and the state; the **title** (often the command line) passes the redactor and is **collapsed** for `bash`; **no tool output** by default: an output is available behind a per-item expand (route `GET /session/<harness>/<id>/timeline/item/<message id>[:<part id>]`, in the gate's path allowlist, same redactor and byte cap) |
+| 5 | Diff summary of a turn | the user message's `info.summary.diffs` (ADR-023 section 1.2: present means computed, absent means not computed), **no extra native read**; the patch only through the existing diff view (ADR-023 section 5.2) on demand | file, status, additions, deletions (at most 100 files, then "N more"); "diff not computed" when absent |
 | 6 | Execution state change | `Source.Executions()` of the session: created, running, a terminal state, with the execution id | state words from the fixed label maps |
 | 7 | Liveness or permission marker | the ADR-017 report block and the permission wait already on the detail page (`liveness.go` `reportView`, `permView`) | "no progress for N", "awaiting a human", "native unavailable since"; the fixed sentences only |
 
 ### Ordering rule and cursor
 
-The page is a **newest-first stream merge by heads** (revision 3; the effective-time design of revisions 1 and 2 is
-**withdrawn**: a prefix maximum over a whole source cannot be computed inside the read bounds, and it rises for
-already-returned items when a source receives a new head). Each source is a sequence ordered by its own `pos`; the page
+The page is a **newest-first stream merge by heads**. Each source is a sequence ordered by its own `pos`; the page
 repeatedly emits the **head** (the newest not yet emitted item) of whichever source has the head with the largest
-`(own time, source rank, pos)`, where the source rank is the order of the table above and `own time` is only the
-tie-break between **different** sources' heads. Items of one source are therefore emitted in exactly their `pos` order
-**whatever the clocks say** (a step back of the clock cannot reorder a source), and the cross-source interleave is a
-presentation rule, not a causal order (a legend says so, and that equal seconds are ordered by rank). Items without a
-time (a diff) are emitted with their message.
+`(own time, source rank, pos)`, where the source rank is A, N, E, M and `own time` is only the tie-break between
+**different** sources' heads. Items of one source are therefore emitted in exactly their `pos` order **whatever the
+clocks say**, and the cross-source interleave is a presentation rule, not a causal order (a legend says so, and that
+equal seconds are ordered by rank). No effective time exists (revisions 1 and 2 withdrawn).
 
-**Cursor.** `before=<cursor>` is an opaque base64url token (at most 512 bytes, validated: length, charset, decoded
-fields) holding `{g, a}`: `g` is the **generation token** of the Bridge process (a random 64-bit value chosen at start,
-because the audit ring, the execution records and their positions are memory only), and `a` maps each source to the
-`pos` of the **last item the previous page emitted from that source** (or "start" when it has emitted none). The next
-page continues **each source strictly below its anchor** and merges as above, so:
-- **append-stable:** a new item has a `pos` above every anchor, so it is never shown on a later (older) page and never
-  moves an anchor; a refresh of the first page shows it. No already-returned item can reappear;
-- **rotation-stable:** an anchor below the oldest retained ring entry makes that source emit one explicit **gap marker**
+**Cursor (one definition).** `before=<cursor>` is an opaque base64url token (at most 4 KiB, validated: length,
+charset, decoded fields) holding `{g, s}`: `g` is the **generation token** of the Bridge process (a random 64-bit value
+chosen at start, because the audit ring, the execution records and their positions are memory only), and `s` maps each
+source to `{hw, a, h}`:
+- `hw` is the source's **high-water `pos` captured when the first page was produced** (the newest item that existed
+  then); a later page emits only items with `pos <= hw`, so an item that appears after page 1 in a source that had
+  emitted nothing yet can never show up on a later page either;
+- `a` is the `pos` of the **last item the previous page emitted from that source** (absent until it has emitted one);
+  the next page continues **strictly below** `a`, in the source's own order;
+- `h` (source N only) is the **native history cursor** (`HistoryPage`'s `before`, validated by `ValidCursor`,
+  at most 2 KiB) of the window that contained `a`, so a resume re-reads **that window** rather than the newest.
+
+**Native source N, exactly.** A read is `HistoryPage(limit 200, before=h)` (the client already caps a response at
+8 MiB and a page at 200 messages, `client.go:320-332`; the first page uses `before=""`). The anchor is a message **ID**,
+located **by lookup in the window just read**, never by a stored index: the page continues with the messages that are
+older than the anchor in that window, and when the window is exhausted it continues with the window's own returned
+next cursor. If the anchor ID is **not found** in the window (the message was reverted or deleted, or more than 200
+messages arrived above it while `h` was empty), the source ends with one explicit gap marker "history moved, reload the
+first page" and nothing is guessed; an index fallback does not exist. No assumption that message or part IDs sort is
+made: the native list order is the order, and S3 step 0 records that the list is chronological.
+
+So the properties hold per source:
+- **append-stable:** a new item has a `pos` above `hw` (captured at page 1), so it is never shown on a later (older)
+  page and never moves an anchor; a refresh of the first page shows it. No already-returned item can reappear, and a
+  message that gets new parts after it was emitted is not re-emitted (the item is a snapshot at read time);
+- **rotation-stable:** an anchor below the oldest retained ring entry makes source A emit one explicit **gap marker**
   ("N older audit events have rotated out of the ring (seq a to b)") and end; nothing is skipped silently;
 - **restart-safe:** a cursor whose `g` is not the current generation is refused `400 cursor_expired` and the client
   restarts from the first page;
 - **clock-independent:** the cursor holds no time, so a clock step back changes nothing;
-- **native anchors:** an anchor message ID that is no longer in the list the page read (reverted, compacted or deleted)
-  does not break resumption when IDs sort (continue below it); under the index fallback it ends that source with a gap
-  marker "history changed", never a guess;
-- a bad token is `400`; the cursor carries no secret, no session content and no time.
+- a bad token is `400`; the cursor carries no secret and no session content (only IDs, counters and a native cursor);
+  forging it only changes where a read-only view that the same operator may see resumes.
 
-**Read bounds, restated.** Resuming from an anchor needs only that source's items below it, so a page needs **one**
-read of the session's native message list (bounded by the 8 MiB client cap; a list over the cap makes that source
-"unavailable: history too large" for the page, never a partial read), at most **three** per-turn diff reads for the
-turns that appear on the page, **one** working-tree diff read, and no native read for the audit ring, the executions
-and the markers (all in memory): at most **5 native reads per page**, as before, and no source is read from its start
-to compute a key.
+**Read bounds, restated.** A page needs **no native read** for sources A, E and M (memory); source N needs one
+`HistoryPage` read of the window, plus at most **three more** window reads when the anchor or the page is deeper than
+one window; the working-tree diff is **one** read and only on the first page; per-turn diff lists come from the
+messages already read (no extra read). So at most **5 native reads per page**, no read of a whole list (a long session
+is paged, never "unavailable: history too large"), and no source is read from its start to compute anything.
 
 ### Pagination, bounds and redaction
 
 - Cursor pagination (above), newest first with `limit` (default 50, maximum 100); a response cap of 512 KiB; a
-  per-text cap of 8 KiB with a "truncated, N bytes more" marker; at most 5 native reads per page request (the list once, at most three diffs, one working-tree diff; see "Read bounds"). A source that fails shows "unavailable" **for that source** and the
+  per-text cap of 8 KiB with a "truncated, N bytes more" marker; at most 5 native reads per page request (see "Read bounds"); an item is atomic (see "Sources and positions"). A source that fails shows "unavailable" **for that source** and the
   rest of the page is served (the dashboard's `503` is only for a total failure).
 - Redaction: every text item passes `Redactor.Redact` (the built-in list plus `CIRAK_DASHBOARD_REDACT_EXTRA`) **before**
   truncation, so a pattern cannot be split by the cut. The redaction count is shown per item. The page states
@@ -388,7 +411,7 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
    second `Origin` header each `403`**; `Host` with a port, a trailing dot or a duplicate -> `403`, **an upper-case `Host` equal to an entry after lower-casing -> accepted**; a spoofed
    `X-Cirak-Operator`, `Cookie`, `Authorization`, `Proxy-Authorization`, `X-Real-IP`, `X-Original-URL` are not forwarded,
    and a hostile `Connection: X-Cirak-Operator` does not delete the gate's own header (the proxy uses `Rewrite`); start
-   refused without TLS, secret file, hosts or allowlist; secret file with a mode wider than `0600`, a symlink, a foreign owner, or a group/other-writable parent directory refused; the rate budget keys on the TCP peer.
+   refused without TLS, secret file, hosts or allowlist; secret file with a mode wider than `0600`, a symlink, a foreign owner, or a group/other-writable parent directory **or ancestor** refused; the rate budget keys on the TCP peer.
    Mutants: skip the secret compare; compare with `==` instead of constant time (flagged by a timing-shape test or
    `subtle` use check); check identity before the secret; let one empty header pass; forward `Cookie`; accept `POST`;
    skip the Origin check; treat an absent `Origin` as refused; accept `null`; default hosts to `*`; use `Director`
@@ -405,28 +428,41 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
    Mutants: match user only; match email only; case-fold the user; log the raw URL; log a header value; log a session id
    on a refusal; render the operator unescaped.
 3. **S3 timeline data** (`internal/dashboard` `Source.SessionTimeline`, `timeline_merge.go`, the OpenCode and Claude
-   readers, the ring `seq` and generation token, the execution insertion index and the `prompt_bytes` attribute in
-   `internal/mcp/audit.go`): step 0 records the OpenCode `parts` shapes and whether native IDs sort in creation order,
-   from the pinned source, into the ADR section 4 note and fixtures; the heads merge; the position-anchor cursor;
-   per-source failure.
-   Tests: golden merge of the seven sources with equal timestamps (rank rule); **per-source order under a hostile clock
-   (a later item with an earlier time keeps its `pos` place, and a clock that steps back between pages changes
-   nothing)**; the ring assigns a monotonic `seq` at append and the entry carries it, and `seq` is a decimal string in
-   the JSON; **append between pages: after page 1, append items to every source; page 2 returns exactly the items below
-   the anchors, with no duplicate, no gap and none of the new items; a refreshed page 1 shows the new ones**; **cursor
-   round trip across several pages with no duplicate and no gap, `before` exclusive, and the concatenation of the pages
-   equal to one full merge of the same fixture**; **ring rotation between two
-   page requests: the anchor stays valid and the source ends with the explicit gap marker, never a silent skip**; **a
-   restart (a new generation token) between pages: the old cursor is `400 cursor_expired`**; **a page window that
-   starts after a clock regression produces the same order as a full read**; an anchor message ID that vanished (sorted
-   IDs: continue; index fallback: the "history changed" marker); a malformed or oversized cursor -> `400`; `limit` clamp;
-   one source failing leaves the others; a message list over 8 MiB makes only that source unavailable; at most five
-   native reads per page (counted in the fake); an unlisted session -> `ErrNotFound` before any native call;
-   `prompt_submission` carries `prompt_bytes` and still no prompt byte; the method-set test still proves read-only.
-   Mutants: **a cursor that stores a time or an effective time; a prefix-maximum key; an anchor recomputed from a
-   window; an inclusive `before`; a cursor as a ring index; a cursor that ignores the generation token; `seq` encoded as
-   a JSON number; a merge that sorts all items by time**; swap the rank; drop the gap marker; ignore the `limit` clamp;
-   read the whole native history per page; call native before the ACL check; log the prompt text.
+   readers, the ring `seq` and generation token, the manager's execution insertion index (a requirement) and the
+   `prompt_bytes` attribute in `internal/mcp/audit.go`): step 0 records the OpenCode `parts` and `info.summary.diffs`
+   shapes and that the native list is chronological, from the pinned source, into the ADR section 4 note and fixtures;
+   the heads merge; the position cursor with `hw`; per-source failure.
+   Tests: golden merge of the five sources with equal timestamps (rank rule); **every item of every source has a unique
+   `pos` (a fixture with a message that has many parts and several diff files, one execution with its three states and
+   both marker kinds)**; per-source order under a hostile clock (a later item with an earlier time keeps its `pos`
+   place, and a clock that steps back between pages changes nothing); the ring assigns a monotonic `seq` at append and
+   the entry carries it, and `seq` is a decimal string in the JSON; **append between pages: after page 1, append items
+   to every source, including a source that had emitted nothing on page 1, and add a new part to an already-emitted
+   message and a new diff file to an old turn: page 2 returns exactly the items below the anchors and at or below
+   `hw`, with no duplicate, no gap, none of the new items and no re-emission of the changed message; a refreshed page 1
+   shows them**; cursor round trip across several pages with no duplicate and no gap, `before` exclusive, and the
+   concatenation of the pages equal to one full merge of the same fixture; **a page boundary inside a message with many
+   parts and inside a turn with many diff files (the item is atomic and capped: the page ends before an item that would
+   exceed 512 KiB, a single oversized item is truncated by its own caps, and the cursor still advances)**; **two marker
+   kinds on one execution are two items with distinct `pos`**; **the working-tree diff appears only in the first-page
+   header, never on a later page and never as a cursor anchor**; **native paging: a session with more than 200 messages
+   and a fake whose full list would exceed 8 MiB is served through `HistoryPage` windows, the anchor is located by ID in
+   the re-read window, a window re-read after head appends still finds it, an anchor ID that vanished or sits more
+   than 200 messages deep with an empty `h` gives the "history moved" marker and never a duplicate or a skip, and no
+   index is stored anywhere in the cursor**; ring rotation between two page requests: the anchor stays valid and the
+   source ends with the explicit gap marker, never a silent skip; a restart (a new generation token) between pages: the
+   old cursor is `400 cursor_expired`; a page window that starts after a clock regression produces the same order as a
+   full read; a malformed or oversized (over 4 KiB) cursor -> `400`; `limit` clamp; one source failing leaves the
+   others; at most five native reads per page (counted in the fake); an unlisted session -> `ErrNotFound` before any
+   native call; `prompt_submission` carries `prompt_bytes` and still no prompt byte; the method-set test still proves
+   read-only.
+   Mutants: a cursor that stores a time or an effective time; a prefix-maximum key; an anchor recomputed from a
+   window; an inclusive `before`; a cursor as a ring index; **a native anchor stored as a list index**; **a re-read
+   without the ID lookup**; **no `hw` capture**; **diffs keyed by the message position alone (non-unique)**; **markers
+   with one ordinal for both kinds**; **the working-tree diff emitted as a timeline item or on every page**; **a
+   whole-list read per page**; **an item split across pages**; a cursor that ignores the generation token; `seq` encoded
+   as a JSON number; a merge that sorts all items by time; swap the rank; drop the gap marker; ignore the `limit`
+   clamp; call native before the ACL check; log the prompt text.
 4. **S4 timeline page and redaction** (`internal/dashboard` views, assets, the JSON twin): the page, the legend, the
    collapses, the caps.
    Tests: golden HTML and JSON for a fixture with a planted secret in a message, a tool command and a tool output (the
@@ -493,7 +529,9 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
   terminal user, `--auth none` semantics and Workspace Trust support and default (no `--auth none` warning on the pages;
   no flag list for `--disable-update-check`, `--disable-file-uploads`, `--disable-workspace-trust`); code-server user-unit
   and linger instructions; the code-server version and release date (not on the pages); that the audit ring's `seq`
-  fits the ring's lock discipline (S3 step 0); Traefik `addAuthCookiesToResponse` is not in v2.11 and is not used.
+  fits the ring's lock discipline and that the manager exposes or can add the execution insertion index (S3
+  requirements); that the native list is chronological and that `HistoryPage`'s `before` accepts the cursor it returned
+  (S3 step 0; no assumption that message or part IDs sort is made any more); Traefik `addAuthCookiesToResponse` is not in v2.11 and is not used.
 - **Sources (all read 2026-11-30 or 2026-12-01):** Traefik v2.11 forwardAuth and headers middleware pages;
   oauth2-proxy overview and GitHub provider pages (docs 7.15.x); code-server guide, FAQ and install pages; Claude Code
   sessions page; the repository files cited in section 1.
