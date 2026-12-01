@@ -185,7 +185,7 @@ normal path) your own command. A workspace root you type that does not exist yet
 (one directory, mode `0700`) when its parent is writable by you; otherwise `init` prints
 `sudo install -d -o <you> -g <group> -m 0700 <dir>` and asks again. `init` also finds an OpenCode of **yours** on any
 loopback port (for example `opencode serve --port 4196`): on Linux from the sockets of your own uid, on macOS from
-`lsof -u <your uid>`; a server bound to `::1` only is probed on `::1`, and a server bound to every interface
+`lsof -n -P -l -a -iTCP -sTCP:LISTEN -u <your uid>` (the selectors are ANDed and only rows of your numeric uid count); a URL you type that names another address than the listener (`127.0.0.1` against a `::1`-only server, or `localhost`) is not confirmed as yours and gets no credential; a server bound to `::1` only is probed on `::1`, and a server bound to every interface
 (`0.0.0.0`) is found only in the range 4096..4110. It never offers another user's server as the default.
 An existing config is detected **first**: `init` asks `Replace it (a backup of the old file is kept)? [y/N]` before any
 other question (`--yes` without `--force` stops at once), so a summary you accepted is never silently dropped.

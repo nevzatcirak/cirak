@@ -123,8 +123,8 @@ func TestR681ParsersCarryTheAddressFamily(t *testing.T) {
 	if got := procNetOwnPorts(text, 1000); !reflect.DeepEqual(got, want) {
 		t.Errorf("proc: got %v want %v", got, want)
 	}
-	out := "node 1 me 1u IPv4 0 0t0 TCP 127.0.0.1:4196 (LISTEN)\nnode 1 me 2u IPv6 0 0t0 TCP [::1]:4300 (LISTEN)\nnode 1 me 3u IPv4 0 0t0 TCP localhost:4301 (LISTEN)\n"
-	if got := parseLsofPorts(out); !reflect.DeepEqual(got, want) {
+	out := "node 1 1000 1u IPv4 0 0t0 TCP 127.0.0.1:4196 (LISTEN)\nnode 1 1000 2u IPv6 0 0t0 TCP [::1]:4300 (LISTEN)\nnode 1 1000 3u IPv4 0 0t0 TCP localhost:4301 (LISTEN)\n"
+	if got := parseLsofPorts(out, 1000); !reflect.DeepEqual(got, want) {
 		t.Errorf("lsof: got %v want %v", got, want)
 	}
 }
@@ -297,6 +297,20 @@ func interactiveInit(h *ih, extra ...string) int {
 	return h.init(extra...)
 }
 
+// adminDirOf is the directory init configures for the admin socket: $XDG_RUNTIME_DIR/cirak for a user, the state
+// directory's cirak/run for root (#686 P3-1: root's system unit has no RuntimeDirectory=).
+func adminDirOf(t *testing.T, h *ih, run string) string {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		parent := filepath.Join(h.base, "xdg-state", "cirak")
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(parent, "run")
+	}
+	return filepath.Join(run, "cirak")
+}
+
 func TestR681Admin(t *testing.T) {
 	t.Run("xdg", func(t *testing.T) {
 		h := newIH(t)
@@ -306,6 +320,9 @@ func TestR681Admin(t *testing.T) {
 			t.Fatalf("exit %d\n%s", code, h.all())
 		}
 		want := filepath.Join(run, "cirak", "admin.sock")
+		if os.Geteuid() == 0 {
+			want = filepath.Join(h.base, "xdg-state", "cirak", "run", "admin.sock")
+		}
 		if got := adminSocketOf(t, h); got != want {
 			t.Fatalf("admin_socket %q, want %q", got, want)
 		}
@@ -344,6 +361,10 @@ func TestR681Admin(t *testing.T) {
 		h := newIH(t)
 		run := h.dir(strings.Repeat("d", 90), 0o700)
 		h.env["XDG_RUNTIME_DIR"] = run
+		if os.Geteuid() == 0 { // root uses the state directory: make that one long
+			st := h.dir(strings.Repeat("s", 90), 0o700)
+			h.env["XDG_STATE_HOME"] = st
+		}
 		if code := interactiveInit(h); code != 0 {
 			t.Fatalf("exit %d\n%s", code, h.all())
 		}
@@ -360,15 +381,16 @@ func TestR681AdminDir(t *testing.T) {
 	cases := map[string]func(h *ih, run string){
 		"symlink": func(h *ih, run string) {
 			real := h.dir("real", 0o700)
-			if err := os.Symlink(real, filepath.Join(run, "cirak")); err != nil {
+			if err := os.Symlink(real, adminDirOf(t, h, run)); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"wide": func(h *ih, run string) {
-			if err := os.Mkdir(filepath.Join(run, "cirak"), 0o755); err != nil {
+			dir := adminDirOf(t, h, run)
+			if err := os.Mkdir(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chmod(filepath.Join(run, "cirak"), 0o755); err != nil {
+			if err := os.Chmod(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		},

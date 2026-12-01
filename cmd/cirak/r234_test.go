@@ -50,16 +50,16 @@ func TestR23ProcNetOwnPortsKeepsOnlyTheCallersLoopbackListeners(t *testing.T) {
 
 func TestR23ParseLsofPortsKeepsOnlyLoopbackListeners(t *testing.T) {
 	out := `COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
-opencode 1234 me   12u  IPv4 0x1      0t0  TCP 127.0.0.1:4196 (LISTEN)
-opencode 1234 me   13u  IPv6 0x2      0t0  TCP [::1]:4197 (LISTEN)
-node     2222 me   14u  IPv4 0x3      0t0  TCP *:5000 (LISTEN)
-node     2222 me   15u  IPv4 0x4      0t0  TCP 192.168.1.5:5001 (LISTEN)
-node     2222 me   16u  IPv4 0x5      0t0  TCP 127.0.0.1:5002->127.0.0.1:6000 (ESTABLISHED)
-node     2222 me   17u  IPv4 0x6      0t0  TCP localhost:4198 (LISTEN)
-node     2222 me   18u  IPv4 0x6      0t0  TCP 127.0.0.1:4196 (LISTEN)
+opencode 1234 501  12u  IPv4 0x1      0t0  TCP 127.0.0.1:4196 (LISTEN)
+opencode 1234 501  13u  IPv6 0x2      0t0  TCP [::1]:4197 (LISTEN)
+node     2222 501  14u  IPv4 0x3      0t0  TCP *:5000 (LISTEN)
+node     2222 501  15u  IPv4 0x4      0t0  TCP 192.168.1.5:5001 (LISTEN)
+node     2222 501  16u  IPv4 0x5      0t0  TCP 127.0.0.1:5002->127.0.0.1:6000 (ESTABLISHED)
+node     2222 501  17u  IPv4 0x6      0t0  TCP localhost:4198 (LISTEN)
+node     2222 501  18u  IPv4 0x6      0t0  TCP 127.0.0.1:4196 (LISTEN)
 junk line
 `
-	if got := parseLsofPorts(out); !reflect.DeepEqual(got, []ownPort{{4196, "127.0.0.1"}, {4197, "::1"}, {4198, "127.0.0.1"}}) {
+	if got := parseLsofPorts(out, 501); !reflect.DeepEqual(got, []ownPort{{4196, "127.0.0.1"}, {4197, "::1"}, {4198, "127.0.0.1"}}) {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -68,13 +68,13 @@ func TestR23ProductionOwnPortsUsesAFixedLsofArgvOnMacAndProcOnLinux(t *testing.T
 	var calls [][]string
 	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
 		calls = append(calls, append([]string{name}, args...))
-		return []byte("opencode 1 me 1u IPv4 0 0t0 TCP 127.0.0.1:4196 (LISTEN)\n"), nil
+		return []byte("opencode 1 501 1u IPv4 0 0t0 TCP 127.0.0.1:4196 (LISTEN)\n"), nil
 	}
 	got := productionOwnPorts(501, "darwin", run)(context.Background())
 	if !reflect.DeepEqual(got, []ownPort{{4196, "127.0.0.1"}}) {
 		t.Fatalf("got %v", got)
 	}
-	if len(calls) != 1 || !reflect.DeepEqual(calls[0], []string{"lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-u", "501"}) {
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0], []string{"lsof", "-n", "-P", "-l", "-a", "-iTCP", "-sTCP:LISTEN", "-u", "501"}) {
 		t.Fatalf("lsof argv: %v", calls)
 	}
 	for _, c := range calls {
@@ -89,7 +89,7 @@ func TestR23ProductionOwnPortsUsesAFixedLsofArgvOnMacAndProcOnLinux(t *testing.T
 		t.Errorf("a failing lsof gave ports: %v", got)
 	}
 	huge := func(context.Context, string, ...string) ([]byte, error) {
-		return []byte(strings.Repeat("opencode 1 me 1u IPv4 0 0t0 TCP 127.0.0.1:4196 (LISTEN)\n", 100000)), nil
+		return []byte(strings.Repeat("opencode 1 501 1u IPv4 0 0t0 TCP 127.0.0.1:4196 (LISTEN)\n", 100000)), nil
 	}
 	if got := productionOwnPorts(501, "darwin", huge)(context.Background()); len(got) > maxOwnPorts {
 		t.Errorf("unbounded output gave %d ports (cap %d)", len(got), maxOwnPorts)

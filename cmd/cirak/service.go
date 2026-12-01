@@ -875,6 +875,9 @@ func (s *service) notOurs(k serviceKind) (string, bool) {
 		return "", false
 	case err == nil:
 		return p + " was not written by cirak; leaving it in place", true
+	case !errors.Is(err, os.ErrNotExist):
+		// an unreadable file (EACCES, a directory) is not an absent one: say so, and still touch nothing (#686 P3-3)
+		return "cirak is not running (the service file at " + p + " could not be read: " + unwrapErr(err).Error() + "; leaving it in place)", true
 	}
 	return "cirak is not running (no service file at " + p + ")", true
 }

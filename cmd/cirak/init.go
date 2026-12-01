@@ -1246,7 +1246,14 @@ func (w *wizard) checkExistingConfig() error {
 		}
 		return fmt.Errorf("%s already exists; --force replaces it (a backup is made); nothing was changed", w.cfgPath)
 	}
-	ok, err := w.askYes(fmt.Sprintf("%s already exists. Replace it (a backup of the old file is kept)?", w.cfgPath))
+	q := fmt.Sprintf("%s already exists. Replace it (a backup of the old file is kept)?", w.cfgPath)
+	if w.lcPath != "" {
+		if lfi, lerr := os.Lstat(w.lcPath); lerr == nil && lfi.Mode()&os.ModeSymlink == 0 {
+			// the replacement covers the lifecycle file too (each with a backup; #687 F5)
+			q = fmt.Sprintf("%s already exists, and so does the lifecycle file %s. Replace both (a backup of each old file is kept)?", w.cfgPath, w.lcPath)
+		}
+	}
+	ok, err := w.askYes(q)
 	if err != nil {
 		return err
 	}
@@ -1266,7 +1273,8 @@ const maxSocketPath = 100
 // path would be too long for a unix socket (a note says so and the socket stays unconfigured).
 func (w *wizard) adminSocketPath(state string) string {
 	p := filepath.Join(state, "cirak", "run", "admin.sock")
-	if rt := w.d.getenv("XDG_RUNTIME_DIR"); w.d.goos != "darwin" && rt != "" && filepath.IsAbs(rt) && filepath.Clean(rt) == rt {
+	// root's system unit has no RuntimeDirectory=, so a socket under /run/user/0 would vanish at logout (#686 P3-1)
+	if rt := w.d.getenv("XDG_RUNTIME_DIR"); w.d.goos != "darwin" && w.d.uid != 0 && rt != "" && filepath.IsAbs(rt) && filepath.Clean(rt) == rt {
 		p = filepath.Join(rt, "cirak", "admin.sock")
 	}
 	if len(p) > maxSocketPath {

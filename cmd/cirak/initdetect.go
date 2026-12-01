@@ -178,14 +178,14 @@ func sortedPorts(seen map[int]string) []ownPort {
 	return out
 }
 
-// parseLsofPorts reads `lsof -nP -iTCP -sTCP:LISTEN` output: the loopback LISTEN names (127.0.0.1:p, [::1]:p,
+// parseLsofPorts reads `lsof -n -P -l -a -iTCP -sTCP:LISTEN -u <euid>` output: only rows whose numeric USER column is euid, the loopback LISTEN names (127.0.0.1:p, [::1]:p,
 // localhost:p). A wildcard or a LAN address is ignored.
-func parseLsofPorts(out string) []ownPort {
+func parseLsofPorts(out string, euid int) []ownPort {
 	seen := map[int]string{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 2 || f[len(f)-1] != "(LISTEN)" {
-			continue
+		if len(f) < 3 || f[len(f)-1] != "(LISTEN)" || f[2] != strconv.Itoa(euid) {
+			continue // not a LISTEN row, or a row of another user (the USER column is numeric with -l)
 		}
 		name := f[len(f)-2]
 		i := strings.LastIndexByte(name, ':')
@@ -234,14 +234,16 @@ func productionOwnPorts(euid int, goos string, output outputFn) func(ctx context
 			}
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			out, err := output(cctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-u", strconv.Itoa(euid))
+			// -a ANDs the selectors (without it lsof prints the union, so other users' listeners would be listed; #687 F1),
+			// -l prints the numeric uid, which the parser compares again
+			out, err := output(cctx, "lsof", "-n", "-P", "-l", "-a", "-iTCP", "-sTCP:LISTEN", "-u", strconv.Itoa(euid))
 			if err != nil {
 				return nil
 			}
 			if len(out) > lsofOutputCap {
 				out = out[:lsofOutputCap]
 			}
-			return parseLsofPorts(string(out))
+			return parseLsofPorts(string(out), euid)
 		}
 		return nil
 	}
@@ -894,8 +896,11 @@ func (w *wizard) ownerNow() ownerState {
 		// no owner lookup on this host (macOS): the invoking user's own listener list is the evidence, read again now
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		// the evidence is the ADDRESS and the port: a listener of the caller's on [::1]:p says nothing about
+		// 127.0.0.1:p, which another user may hold (#686 P2-1). A name, a wildcard or another address matches nothing.
+		host := urlLoopbackIP(w.ocURL)
 		for _, op := range w.d.ownPorts(ctx) {
-			if op.Port == w.ocPort {
+			if host != "" && op.Port == w.ocPort && op.Host == host {
 				return ownerSame
 			}
 		}
@@ -1006,12 +1011,8 @@ func (w *wizard) ensureRoot(root string) (bool, error) {
 		w.say("workspace root %s: not created; type another path", root)
 		return false, nil
 	}
-	if err := os.Mkdir(root, 0o700); err != nil {
+	if err := createPrivateRoot(root, w.d.uid); err != nil {
 		w.say("workspace root %s: cannot create it: %v; try again", root, unwrapErr(err))
-		return false, nil
-	}
-	if err := os.Chmod(root, 0o700); err != nil {
-		w.say("workspace root %s: created, but its mode could not be set to 0700: %v", root, unwrapErr(err))
 		return false, nil
 	}
 	w.say("created %s (mode 0700)", root)
@@ -1196,4 +1197,37 @@ func productionListenUID() func(port int) int {
 		}
 		return uid
 	}
+}
+
+// newDirHook runs between the creation of a new workspace root and the securing of its mode; only a test sets it.
+var newDirHook func(path string)
+
+// createPrivateRoot creates exactly one directory, mode 0700 from the start (no wider mode ever exists), and then
+// secures it through a descriptor opened with O_NOFOLLOW|O_DIRECTORY: a symbolic link swapped in between the two
+// steps is refused and its target is never changed (#687 F2). The directory must be owned by uid.
+func createPrivateRoot(root string, uid int) error {
+	if err := os.Mkdir(root, 0o700); err != nil {
+		return err
+	}
+	if newDirHook != nil {
+		newDirHook(root)
+	}
+	return secureNewDir(root, uid)
+}
+
+// urlLoopbackIP is the loopback address a URL names, normalised to the two literals the own-port list carries:
+// "127.0.0.1" or "::1". Everything else ("localhost" among it, which may resolve to either address, a wildcard, a
+// mapped or another loopback address, a LAN address, a name) is "": the enumeration then confirms nothing.
+func urlLoopbackIP(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	switch u.Hostname() {
+	case "127.0.0.1":
+		return "127.0.0.1"
+	case "::1":
+		return "::1"
+	}
+	return ""
 }

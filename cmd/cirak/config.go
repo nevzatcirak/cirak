@@ -218,5 +218,14 @@ func isOwnUserService(path string, env func(string) string, home func() (string,
 		base = filepath.Join(h, ".config")
 	}
 	data, err := readCapped(filepath.Join(base, "systemd", "user", unitName), 64<<10)
-	return err == nil && hasServiceMarker(data) && strings.Contains(string(data), "Environment=CIRAK_CONFIG="+path+"\n")
+	if err != nil || !hasServiceMarker(data) {
+		return false
+	}
+	// the line must be a line of its own: a comment that quotes it, or a longer path, does not count (#687 F4)
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "Environment=CIRAK_CONFIG="+path {
+			return true
+		}
+	}
+	return false
 }
