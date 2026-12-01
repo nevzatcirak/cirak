@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,7 +130,9 @@ func runService(sub string, args []string, d serviceDeps) int {
 		fmt.Fprintln(d.stderr, sub+":", err)
 		return 1
 	}
-	if sub != "uninstall" && noConfig(cfg.Path, f.config, cfg.EnvConfigured) {
+	// stop and uninstall are exempt (#678 P3-5): a running service of cirak's must stay stoppable when the config
+	// file is gone
+	if sub != "uninstall" && sub != "stop" && noConfig(cfg.Path, f.config, cfg.EnvConfigured) {
 		fmt.Fprintln(d.stderr, noConfigLine)
 		return 1
 	}
@@ -210,7 +213,9 @@ func (s *service) startSystemd(ctx context.Context) error {
 	if err := s.run(ctx, "systemctl", "--user", "enable", "--now", unitName); err != nil {
 		return err
 	}
-	fmt.Fprintln(s.d.stdout, "hint: to keep the service running after logout, run `loginctl enable-linger $USER` (a system-level setting; cirak never runs it)")
+	if !s.lingerOn(ctx) {
+		fmt.Fprintln(s.d.stdout, "hint: to keep the service running after logout, run `loginctl enable-linger $USER` (a system-level setting; cirak never runs it)")
+	}
 	return nil
 }
 
@@ -308,6 +313,13 @@ func (s *service) startForeground(context.Context) error {
 	exe, err := s.d.executable()
 	if err != nil {
 		return err
+	}
+	if s.cfg.AdminSocket != "" {
+		// the runtime directory of a user without a user manager may be gone: make the socket directory (0700,
+		// owned by this process) so the admin socket and the restart guard work (R2-7)
+		if err := ensurePrivateDir(filepath.Dir(s.cfg.AdminSocket), os.Geteuid()); err != nil {
+			return fmt.Errorf("the admin socket directory: %w", err)
+		}
 	}
 	fmt.Fprintln(s.d.stdout, "no systemd user manager: running the Bridge in the foreground (Ctrl-C to stop)")
 	env := os.Environ()
@@ -665,4 +677,14 @@ func envExplicit(get func(string) string) bool {
 		}
 	}
 	return false
+}
+
+// lingerOn reports whether systemd keeps this user's services after logout (R2-8): `loginctl show-user <uid> -p
+// Linger` with a fixed argument list and a short timeout; any failure or any other answer is "not known on", so the
+// hint is printed as before.
+func (s *service) lingerOn(ctx context.Context) bool {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := s.d.runner.Output(cctx, "loginctl", "show-user", strconv.Itoa(s.d.uid), "-p", "Linger")
+	return err == nil && strings.TrimSpace(string(out)) == "Linger=yes"
 }

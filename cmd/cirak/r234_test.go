@@ -34,11 +34,11 @@ func TestR23ProcNetOwnPortsKeepsOnlyTheCallersLoopbackListeners(t *testing.T) {
 		procLine("0000000000000000FFFF00000100007F", 4301, "0A", 1000) + // own, ::ffff:127.0.0.1
 		procLine("0100007F", 4196, "0A", 1000) // duplicate
 	got := procNetOwnPorts(text, 1000)
-	if !reflect.DeepEqual(got, []int{4196, 4300, 4301}) {
-		t.Fatalf("got %v, want [4196 4300 4301] (own, loopback, LISTEN, sorted, once)", got)
+	if !reflect.DeepEqual(got, []ownPort{{4196, "127.0.0.1"}, {4300, "::1"}, {4301, "127.0.0.1"}}) {
+		t.Fatalf("got %v (own, loopback, LISTEN, sorted, once)", got)
 	}
-	if got := procNetOwnPorts(text, 0); !reflect.DeepEqual(got, []int{4096}) {
-		t.Errorf("as root: got %v, want only root's own [4096]", got)
+	if got := procNetOwnPorts(text, 0); !reflect.DeepEqual(got, []ownPort{{4096, "127.0.0.1"}}) {
+		t.Errorf("as root: got %v, want only root's own 4096", got)
 	}
 	if got := procNetOwnPorts(procHead+strings.Replace(procLine("0100007F", 4196, "0A", 1000), " 1000 ", "  xx  ", 1), 1000); len(got) != 0 {
 		t.Errorf("a bad uid column was taken for ours: %v", got)
@@ -59,8 +59,8 @@ node     2222 me   17u  IPv4 0x6      0t0  TCP localhost:4198 (LISTEN)
 node     2222 me   18u  IPv4 0x6      0t0  TCP 127.0.0.1:4196 (LISTEN)
 junk line
 `
-	if got := parseLsofPorts(out); !reflect.DeepEqual(got, []int{4196, 4197, 4198}) {
-		t.Fatalf("got %v, want [4196 4197 4198]", got)
+	if got := parseLsofPorts(out); !reflect.DeepEqual(got, []ownPort{{4196, "127.0.0.1"}, {4197, "::1"}, {4198, "127.0.0.1"}}) {
+		t.Fatalf("got %v", got)
 	}
 }
 
@@ -71,7 +71,7 @@ func TestR23ProductionOwnPortsUsesAFixedLsofArgvOnMacAndProcOnLinux(t *testing.T
 		return []byte("opencode 1 me 1u IPv4 0 0t0 TCP 127.0.0.1:4196 (LISTEN)\n"), nil
 	}
 	got := productionOwnPorts(501, "darwin", run)(context.Background())
-	if !reflect.DeepEqual(got, []int{4196}) {
+	if !reflect.DeepEqual(got, []ownPort{{4196, "127.0.0.1"}}) {
 		t.Fatalf("got %v", got)
 	}
 	if len(calls) != 1 || !reflect.DeepEqual(calls[0], []string{"lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-u", "501"}) {
@@ -109,7 +109,7 @@ func TestR23OwnServerOnANonDefaultPortIsFoundAndSelected(t *testing.T) {
 		return openCodeProbe{}
 	}
 	d := h.deps()
-	d.ownPorts = func(context.Context) []int { return []int{4196} }
+	d.ownPorts = func(context.Context) []ownPort { return []ownPort{{4196, "127.0.0.1"}} }
 	if code := runInit(h.s2yes(), d); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.all())
 	}
@@ -132,13 +132,13 @@ func TestR23OwnServerOnANonDefaultPortIsFoundAndSelected(t *testing.T) {
 func TestR23OnlyTheCallersOwnListenersAreProbedAndTheBoundHolds(t *testing.T) {
 	h := newIH(t)
 	h.owner = map[int]ownerState{}
-	many := make([]int, 0, 200)
+	many := make([]ownPort, 0, 200)
 	for p := 20000; p < 20200; p++ {
-		many = append(many, p)
+		many = append(many, ownPort{p, "127.0.0.1"})
 		h.owner[p] = ownerSame
 	}
 	d := h.deps()
-	d.ownPorts = func(context.Context) []int { return many }
+	d.ownPorts = func(context.Context) []ownPort { return many }
 	runInit(h.s2yes(), d)
 	probed := 0
 	for _, c := range h.probeCalls {
@@ -327,7 +327,7 @@ func TestR24ARelativeOrSymlinkedMissingRootIsStillRefused(t *testing.T) {
 const noConfigWant = "no config: run cirak init"
 
 func TestR2NoConfigOneLineForEveryPerUserCommand(t *testing.T) {
-	for _, sub := range []string{"start", "stop", "status"} {
+	for _, sub := range []string{"start", "status"} { // stop is exempt (#678 P3-5): see TestR681StopStillWorksWithoutAConfig...
 		h := newServiceHarness(t)
 		h.cfg.Path = ""
 		if code := runService(sub, nil, h.deps()); code == 0 {
@@ -408,15 +408,15 @@ func TestR2ConnectNoConfigButExplicitEnvironmentExplainsAsToday(t *testing.T) {
 	}
 }
 
-func TestR23AnEnumeratedPortThatIsNotOursIsNeverProbed(t *testing.T) {
+func TestR23AnEnumeratedPortWithAKnownDifferentOwnerIsNeverProbed(t *testing.T) {
 	h := newIH(t)
-	h.owner = map[int]ownerState{4300: ownerForeign, 4301: ownerUnknown, 4302: ownerNone}
+	h.owner = map[int]ownerState{4300: ownerForeign, 4302: ownerNone}
 	d := h.deps()
-	d.ownPorts = func(context.Context) []int { return []int{4300, 4301, 4302} }
+	d.ownPorts = func(context.Context) []ownPort { return []ownPort{{4300, "127.0.0.1"}, {4302, "127.0.0.1"}} }
 	runInit(h.s2yes(), d)
 	for _, c := range h.probeCalls {
-		if strings.Contains(c.url, ":4300") || strings.Contains(c.url, ":4301") || strings.Contains(c.url, ":4302") {
-			t.Errorf("a listener that is not confirmed as ours was probed: %+v", c)
+		if strings.Contains(c.url, ":4300") || strings.Contains(c.url, ":4302") {
+			t.Errorf("a listener that is not the caller's was probed: %+v", c)
 		}
 	}
 }

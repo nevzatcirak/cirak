@@ -179,7 +179,10 @@ func renderUserUnit(o userUnitOptions) (string, error) {
 	fmt.Fprintf(&b, "ExecStart=%s serve\n", o.Binary)
 	fmt.Fprintf(&b, "Environment=CIRAK_CONFIG=%s\n", o.ConfigPath)
 	b.WriteString("# ADR-010 deployment item 4 / QUICKSTART section 1.4: no automatic restart. A crash restart would\n")
-	b.WriteString("# start a new writer lifetime without the ADR-010 writer fence.\nRestart=no\n\n[Install]\nWantedBy=default.target\n")
+	b.WriteString("# start a new writer lifetime without the ADR-010 writer fence.\nRestart=no\n")
+	b.WriteString("# The per-user admin socket (writer.admin_socket) lives in $XDG_RUNTIME_DIR/cirak, which the user manager\n")
+	b.WriteString("# creates (0700) before every start, because the runtime directory is wiped at logout and at reboot.\n")
+	b.WriteString("RuntimeDirectory=cirak\nRuntimeDirectoryMode=0700\n\n[Install]\nWantedBy=default.target\n")
 	return b.String(), nil
 }
 

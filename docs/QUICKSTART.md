@@ -184,9 +184,19 @@ it** ([cmd/cirak/init.go](../cmd/cirak/init.go), ADR-027 §2 item 2): for a serv
 normal path) your own command. A workspace root you type that does not exist yet is created for you after a `[Y/n]`
 (one directory, mode `0700`) when its parent is writable by you; otherwise `init` prints
 `sudo install -d -o <you> -g <group> -m 0700 <dir>` and asks again. `init` also finds an OpenCode of **yours** on any
-loopback port (for example `opencode serve --port 4196`), never offers another user's server as the default, and
-`start`, `stop`, `status`, `connect`, `token rotate` and `doctor` print `no config: run cirak init` when there is no
-config yet (an explicit `--config` or the daemon's own environment keeps working as before).
+loopback port (for example `opencode serve --port 4196`): on Linux from the sockets of your own uid, on macOS from
+`lsof -u <your uid>`; a server bound to `::1` only is probed on `::1`, and a server bound to every interface
+(`0.0.0.0`) is found only in the range 4096..4110. It never offers another user's server as the default.
+An existing config is detected **first**: `init` asks `Replace it (a backup of the old file is kept)? [y/N]` before any
+other question (`--yes` without `--force` stops at once), so a summary you accepted is never silently dropped.
+`init` configures `writer.admin_socket` for you (`$XDG_RUNTIME_DIR/cirak/admin.sock`, a 0700 directory the user service
+creates itself; on macOS and without `XDG_RUNTIME_DIR`, `~/.local/state/cirak/run/admin.sock`), so `stop` and
+`token rotate` can see whether an execution is in flight. `start`, `status`, `connect`, `token rotate` and `doctor`
+print `no config: run cirak init` when there is no config yet, and exit non-zero; `stop` and `uninstall` still work, so
+a service that cirak wrote can be stopped without its config. The exemption of the daemon's own environment is **by
+name**: any non-empty `CIRAK_ALLOWED_ROOTS`, `CIRAK_TOKEN_FILE`, `CIRAK_TOKEN` or `CIRAK_TOKEN_CREDENTIAL` (or the
+legacy twins) counts as an explicit setup and keeps the commands working as before, even if it is a stale variable of
+your shell; an explicit `--config` does too.
 
 For a service user, run init as that user, or pass `--service-user <name>`: when the invoker differs from the service
 user, init stages the files in a private directory and prints the `install -d/-o/-g/-m` commands for root instead of

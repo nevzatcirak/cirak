@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/config"
@@ -170,7 +171,7 @@ func loadEffective(f serveFlags, env func(string) string, uid uint32, home func(
 		return nil, err
 	}
 	l := &loaded{res: res, path: path, skipped: skipped, warnings: append([]string(nil), res.Warnings...)}
-	if path != "" && env("INVOCATION_ID") != "" && !isSystemPath(path) {
+	if path != "" && env("INVOCATION_ID") != "" && !isSystemPath(path) && !isOwnUserService(path, env, home) {
 		l.warnings = append(l.warnings, "config file "+path+" is a per-user file used by a service run; a service should use "+systemConfigPath+" (ADR-027 section 5)")
 	}
 	return l, nil
@@ -203,3 +204,19 @@ func processHome() (string, error) { return os.UserHomeDir() }
 
 // lstatFn is the probe of the discovery; a test replaces it to make a path fail with EACCES, which root cannot.
 var lstatFn config.Lstater = os.Lstat
+
+// isOwnUserService reports whether the process runs as the user service that cirak itself wrote for this config
+// (D40, ADR-029): the user unit carries the cirak marker in its header and names this config file. A system unit,
+// a unit somebody else wrote and a unit for another config keep the ADR-027 section 5 warning.
+func isOwnUserService(path string, env func(string) string, home func() (string, error)) bool {
+	base := env("XDG_CONFIG_HOME")
+	if base == "" {
+		h, err := home()
+		if err != nil || h == "" {
+			return false
+		}
+		base = filepath.Join(h, ".config")
+	}
+	data, err := readCapped(filepath.Join(base, "systemd", "user", unitName), 64<<10)
+	return err == nil && hasServiceMarker(data) && strings.Contains(string(data), "Environment=CIRAK_CONFIG="+path+"\n")
+}

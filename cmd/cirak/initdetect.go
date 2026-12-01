@@ -70,28 +70,38 @@ func (w *wizard) detectOpenCodeCandidates(ctx context.Context) (cands []ocCandid
 			}
 		}
 	}
-	// R2-3: the invoking user's own loopback listeners on ANY port (opencode serve --port 4196). The bounded list
-	// comes from the owner's own sockets; each is confirmed as the invoking user's again before it is probed, with
-	// no credential and a short timeout, and only the first maxOwnProbes are ever tried.
+	// R2-3: the invoking user's own loopback listeners on ANY port (opencode serve --port 4196). The list comes from
+	// the owner's own sockets (the enumeration is the provenance: /proc rows of the caller's uid, or lsof -u <euid>
+	// on macOS where no /proc owner lookup exists). Each port is looked at again right before the probe where the
+	// owner CAN be read (a known different owner, or nobody listening, skips it); an owner that cannot be read is
+	// taken from the enumeration. No credential, a short timeout, at most maxOwnProbes.
 	if w.d.ownPorts != nil {
 		probed := 0
-		for _, port := range w.d.ownPorts(ctx) {
+		for _, op := range w.d.ownPorts(ctx) {
 			if probed >= maxOwnProbes {
 				break
 			}
-			if port < 1 || port > 65535 || (port >= detectFirstPort && port <= detectLastPort) {
+			host := op.Host
+			if host == "" {
+				host = "127.0.0.1"
+			}
+			if op.Port < 1 || op.Port > 65535 || (host == "127.0.0.1" && op.Port >= detectFirstPort && op.Port <= detectLastPort) {
 				continue
 			}
-			if w.d.listenOwner(port) != ownerSame {
+			st := ownerUnknown
+			if w.d.listenOwner != nil {
+				st = w.d.listenOwner(op.Port)
+			}
+			if st != ownerSame && st != ownerUnknown {
 				continue
 			}
 			probed++
-			u := "http://127.0.0.1:" + strconv.Itoa(port)
+			u := "http://" + net.JoinHostPort(host, strconv.Itoa(op.Port))
 			pctx, cancel := context.WithTimeout(ctx, ownProbeTimeout)
 			res := w.d.probe(pctx, u, "", "")
 			cancel()
 			if res.Reachable || res.Unauthorized {
-				cands = append(cands, ocCandidate{url: u, port: port, owner: ownerSame, res: res})
+				cands = append(cands, ocCandidate{url: u, port: op.Port, owner: ownerSame, res: res})
 			}
 		}
 	}
@@ -118,10 +128,17 @@ var loopbackProcAddrs = map[string]bool{
 	"0000000000000000FFFF00000100007F": true,
 }
 
+// ownPort is one loopback listener of the invoking user: its port and the loopback address it is bound to
+// ("127.0.0.1" or "::1"), so a v6-only OpenCode is probed where it listens.
+type ownPort struct {
+	Port int
+	Host string
+}
+
 // procNetOwnPorts lists, sorted and once, the loopback ports with a LISTEN socket owned by euid in the text of
 // /proc/net/tcp (or tcp6). A line whose uid column is not a number is not ours.
-func procNetOwnPorts(text string, euid int) []int {
-	seen := map[int]bool{}
+func procNetOwnPorts(text string, euid int) []ownPort {
+	seen := map[int]string{}
 	for i, line := range strings.Split(text, "\n") {
 		f := strings.Fields(line)
 		if i == 0 || len(f) < 8 || f[3] != "0A" {
@@ -138,17 +155,23 @@ func procNetOwnPorts(text string, euid int) []int {
 		if uid, err := strconv.Atoi(f[7]); err != nil || uid != euid {
 			continue
 		}
-		seen[int(n)] = true
+		host := "127.0.0.1"
+		if strings.ToUpper(addr) == "00000000000000000000000001000000" {
+			host = "::1"
+		}
+		if seen[int(n)] != "127.0.0.1" { // a v4 listener on the port wins over a v6 one
+			seen[int(n)] = host
+		}
 	}
 	return sortedPorts(seen)
 }
 
-func sortedPorts(seen map[int]bool) []int {
-	out := make([]int, 0, len(seen))
-	for p := range seen {
-		out = append(out, p)
+func sortedPorts(seen map[int]string) []ownPort {
+	out := make([]ownPort, 0, len(seen))
+	for p, h := range seen {
+		out = append(out, ownPort{p, h})
 	}
-	sort.Ints(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
 	if len(out) > maxOwnPorts {
 		out = out[:maxOwnPorts]
 	}
@@ -157,8 +180,8 @@ func sortedPorts(seen map[int]bool) []int {
 
 // parseLsofPorts reads `lsof -nP -iTCP -sTCP:LISTEN` output: the loopback LISTEN names (127.0.0.1:p, [::1]:p,
 // localhost:p). A wildcard or a LAN address is ignored.
-func parseLsofPorts(out string) []int {
-	seen := map[int]bool{}
+func parseLsofPorts(out string) []ownPort {
+	seen := map[int]string{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 || f[len(f)-1] != "(LISTEN)" {
@@ -169,13 +192,17 @@ func parseLsofPorts(out string) []int {
 		if i < 0 {
 			continue
 		}
+		host := ""
 		switch name[:i] {
-		case "127.0.0.1", "[::1]", "localhost":
+		case "127.0.0.1", "localhost":
+			host = "127.0.0.1"
+		case "[::1]":
+			host = "::1"
 		default:
 			continue
 		}
-		if n, err := strconv.Atoi(name[i+1:]); err == nil && n >= 1 && n <= 65535 {
-			seen[n] = true
+		if n, err := strconv.Atoi(name[i+1:]); err == nil && n >= 1 && n <= 65535 && seen[n] != "127.0.0.1" {
+			seen[n] = host
 		}
 	}
 	return sortedPorts(seen)
@@ -184,18 +211,20 @@ func parseLsofPorts(out string) []int {
 // productionOwnPorts enumerates the invoking user's own loopback listeners. Linux: /proc/net/tcp and tcp6 (the uid
 // column is the socket owner's). macOS: lsof with a fixed argument list, a short timeout and a capped output.
 // Anything else, and any failure, finds nothing: detection then falls back to the 4096..4110 range scan.
-func productionOwnPorts(euid int, goos string, output outputFn) func(ctx context.Context) []int {
-	return func(ctx context.Context) []int {
+func productionOwnPorts(euid int, goos string, output outputFn) func(ctx context.Context) []ownPort {
+	return func(ctx context.Context) []ownPort {
 		switch goos {
 		case "linux":
-			seen := map[int]bool{}
+			seen := map[int]string{}
 			for _, f := range []string{"tcp", "tcp6"} {
 				data, err := readCapped(filepath.Join("/proc", "net", f), procNetCap)
 				if err != nil {
 					continue
 				}
 				for _, p := range procNetOwnPorts(string(data), euid) {
-					seen[p] = true
+					if seen[p.Port] != "127.0.0.1" {
+						seen[p.Port] = p.Host
+					}
 				}
 			}
 			return sortedPorts(seen)
@@ -844,7 +873,18 @@ func (w *wizard) ownerNow() ownerState {
 	if w.ocPort == 0 || w.d.listenOwner == nil {
 		return ownerUnknown
 	}
-	return w.d.listenOwner(w.ocPort)
+	st := w.d.listenOwner(w.ocPort)
+	if st == ownerUnknown && w.d.ownPorts != nil {
+		// no owner lookup on this host (macOS): the invoking user's own listener list is the evidence, read again now
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, op := range w.d.ownPorts(ctx) {
+			if op.Port == w.ocPort {
+				return ownerSame
+			}
+		}
+	}
+	return st
 }
 
 // chooseServer fixes an explicit, typed or default URL and reads the owner of its listener. An explicit URL
@@ -959,6 +999,10 @@ func (w *wizard) ensureRoot(root string) (bool, error) {
 // directory is created by the user (or with sudo install), and ownership or mode problems name the user, not a
 // service account, a root-owned directory or an ACL.
 func (w *wizard) operatorFixes(root string, problems []string) []string {
+	if err := noSymlinkInExistingPrefix(root); err != nil {
+		// the same rule as ensureRoot: no create command is suggested through a symbolic link
+		return []string{fmt.Sprintf("%v; no create command is suggested through a symbolic link, use the real path", err)}
+	}
 	var out []string
 	for _, p := range problems {
 		switch {
