@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -111,5 +112,40 @@ func TestAdminCLIUsage(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := runAdmin([]string{"release-guard", "--session", "opencode:ses_x", "--execution", "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "--ticket", "OPS-1"}, env, &out, &errOut); code != 1 {
 		t.Fatalf("unreachable socket: exit %d", code)
+	}
+}
+
+type statusReleaser struct {
+	countingReleaser
+	n int
+}
+
+func (s *statusReleaser) InFlight() int { return s.n }
+
+// ADR-029 S3 P2-3: while the Claude adapter is enabled the admin status cannot
+// count its executions, so the answer must be unknown (fail closed), not zero.
+func TestAdminStatusIsUnknownWhenClaudeEnabled(t *testing.T) {
+	for name, rel := range map[string]admin.ClaudeReleaser{"off": nil, "on": &claudeStub{}} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(adminDir(t), "admin.sock")
+			srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 2}, rel)
+			if err != nil || srv == nil {
+				t.Fatalf("openAdmin: srv=%v err=%v", srv, err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			n, callErr := admin.CallStatus(ctx, path)
+			cancel()
+			srv.Close()
+			switch name {
+			case "off":
+				if callErr != nil || n != 2 {
+					t.Fatalf("off: n=%d err=%v", n, callErr)
+				}
+			case "on":
+				if callErr == nil {
+					t.Fatalf("on: the status answered %d with Claude enabled; it must be unknown", n)
+				}
+			}
+		})
 	}
 }

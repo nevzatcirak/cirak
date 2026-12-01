@@ -268,6 +268,11 @@ real tunnel; real-tunnel and real-Claude evidence is a separate acceptance step 
 | **S4** `connect` and the tunnel helper | the connector values screen, `--show-token` TTY rule, the origin certificate, the cloudflared supervisor with an injected process, the strict hostname parse, the remote-mode config write | a fake cloudflared prints a hostname: accepted only if it matches the exact pattern (a look-alike, a path, a port, an upper-case or a userinfo form is discarded); the config written is a valid remote config (`config check` clean); `--show-token` refused on a non-TTY; the consent text is shown before any process starts and declining starts nothing; no plaintext origin hop is ever configured; the token is in no output captured by the test | accept an unmatched hostname; skip the consent; print the token without a TTY; pass `--no-tls-verify` |
 | **S5** `token rotate`, QUICKSTART and docs | rotation as in D through the restart guard; QUICKSTART rewritten around `init`, `start`, `connect`; `doctor` hints for tunnel URL drift | rotate writes a new file, never the old path, never prints; the old file is untouched; the guard blocks while an execution is in flight; the QUICKSTART commands exist in the binary (a test lists them against `--help`) | overwrite the old token file; print on rotate |
 
+**S3 launchd note (R648-FIX-2, review #656 P2-4).** The LaunchAgent that `cirak start` writes keeps `RunAtLoad` but
+sets `KeepAlive` false: an automatic restart would start a new writer lifetime without the ADR-010 fence (deployment
+item 4; QUICKSTART section 1.4). The plist that `cirak init --install-service` writes keeps `KeepAlive` true (D30 /
+ADR-027 section 2 item 5); that difference is deliberate and stays pending a maintainer decision.
+
 Dependencies: S1 and S2 are independent; S3 before S4 and S5; S4 needs the S3 runner. S1 is the only security-critical
 slice (independent review and negative tests, AGENTS.md); S4 holds the trust-boundary change and needs the same.
 
