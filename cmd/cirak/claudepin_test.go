@@ -284,3 +284,66 @@ func TestUpdatePinRollsBackAConfigThatNoLongerChecks(t *testing.T) {
 		t.Fatalf("a result that does not check is restored (exit %d):\n%s", code, p.all())
 	}
 }
+
+// A P3-1: the re-pin probes the PINNED path first; a path change is a separate decision that --yes does not answer.
+func (p *pinEnv) otherClaude(version string) string {
+	dir := p.h().dir("otherbin", 0o700)
+	s := goodSpec()
+	s.version = version
+	return writeFake(p.t, dir, "claude", p.rec, s)
+}
+
+func (p *pinEnv) pathLookup(path string) {
+	old := p.extra
+	p.extra = func(d *initDeps) {
+		old(d)
+		d.claudeLookPath = func(string) (string, error) { return path, nil }
+	}
+}
+
+func TestUpdatePinProbesThePinnedPathNotThePATH(t *testing.T) {
+	p := newPinEnv(t)
+	other := p.otherClaude("2.9.9")
+	p.pathLookup(other) // a different claude earlier on PATH
+	before := readF(t, p.cfgPath())
+	if code := p.init("--update-claude-pin", "--yes", "--config", p.cfgPath()); code != 0 || !strings.Contains(p.out.String(), "already pinned") || readF(t, p.cfgPath()) != before {
+		t.Fatalf("the pinned path is still valid: nothing to do (exit %d):\n%s", code, p.all())
+	}
+}
+
+func TestUpdatePinPathChangeIsASeparateDecision(t *testing.T) {
+	setup := func(t *testing.T) (*pinEnv, string) {
+		p := newPinEnv(t)
+		other := p.otherClaude("2.1.330")
+		p.pathLookup(other)
+		_ = os.Chmod(p.script, 0o775) // the pinned file is no longer trusted: the PATH one is the candidate
+		return p, other
+	}
+	t.Run("--yes alone refuses", func(t *testing.T) {
+		p, _ := setup(t)
+		before := readF(t, p.cfgPath())
+		if code := p.init("--update-claude-pin", "--yes", "--config", p.cfgPath()); code == 0 || readF(t, p.cfgPath()) != before || !strings.Contains(p.errb.String(), "--allow-path-change") {
+			t.Fatalf("exit %d:\n%s", code, p.all())
+		}
+	})
+	t.Run("--allow-path-change pins it", func(t *testing.T) {
+		p, other := setup(t)
+		if code := p.init("--update-claude-pin", "--yes", "--allow-path-change", "--config", p.cfgPath()); code != 0 || !strings.Contains(readF(t, p.cfgPath()), other) {
+			t.Fatalf("exit %d:\n%s", code, p.all())
+		}
+	})
+	t.Run("a terminal answers a second question", func(t *testing.T) {
+		p, other := setup(t)
+		p.tty, p.stdin = true, "y\nn\n"
+		before := readF(t, p.cfgPath())
+		if code := p.init("--update-claude-pin", "--config", p.cfgPath()); code == 0 || readF(t, p.cfgPath()) != before || !strings.Contains(p.out.String(), "Pin the new path? [y/N] ") {
+			t.Fatalf("a refused second question must not pin (exit %d):\n%s", code, p.all())
+		}
+		p2, other2 := setup(t)
+		p2.tty, p2.stdin = true, "y\ny\n"
+		if code := p2.init("--update-claude-pin", "--config", p2.cfgPath()); code != 0 || !strings.Contains(readF(t, p2.cfgPath()), other2) {
+			t.Fatalf("exit %d:\n%s", code, p2.all())
+		}
+		_ = other
+	})
+}

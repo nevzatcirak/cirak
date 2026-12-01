@@ -27,6 +27,10 @@ const (
 	claudeModeSingleUser = "single_user"
 )
 
+// claudeGetenv reads the process environment for the XDG-relative parts of the protected set (the runtime
+// directory, the default state and config directories); a variable so a test can fix them.
+var claudeGetenv = os.Getenv
+
 // claudeFileOwner is the owner lookup of the binary checks; a variable so a test can present a foreign owner
 // even when the suite runs as root.
 var claudeFileOwner = func(info fs.FileInfo) (uint32, bool) { return fileOwner(info) }
@@ -216,7 +220,9 @@ func (f claudeFinding) summary(pinned bool) string {
 	return f.Version + " found, logged in as " + f.Auth + "; not enabled until the D41 canary evidence exists (cirak init --claude enables it now)"
 }
 
-var openCodeLabels = map[string]bool{"home": true, "data": true, "config": true, "cache": true, "state": true, "tmp": true, "bin": true, "log": true, "repos": true, "db": true}
+// openCodeLabels are the credential-bearing labels of `opencode debug paths` (the others, home, cache, tmp, bin,
+// log and repos, are not credential stores and a reported repos or home path could hold projects).
+var openCodeLabels = map[string]bool{"data": true, "config": true, "state": true, "db": true}
 
 // parseOpenCodePaths reads the labelled lines of `opencode debug paths` (home, data, config, cache, state, tmp,
 // bin, log, repos, db: DOCUMENTED on the cli page; the exact line format is not, so a line is "label", an
@@ -242,9 +248,11 @@ func parseOpenCodePaths(out []byte, home string) []string {
 	return paths
 }
 
-// validDenyPath: absolute, clean, no glob character, no control character.
+// validDenyPath is the rule of the S2 inline-settings renderer (claudecode.ValidSettingsPath: absolute, clean, no
+// glob, quote, backslash or control character, at most 1024 bytes, not "/") plus the rule-syntax characters
+// ( ) and , (a path is written inside Read(...)): one validator for deny_paths, path and the OpenCode output.
 func validDenyPath(p string) bool {
-	if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.ContainsAny(p, "*?[]{}") {
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p || !claudecode.ValidSettingsPath(p) || strings.ContainsAny(p, "*?[]{}()\\,") {
 		return false
 	}
 	for _, r := range p {
@@ -253,6 +261,48 @@ func validDenyPath(p string) bool {
 		}
 	}
 	return true
+}
+
+func hasPath(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// claudeValueProblems runs the existing Claude value validators for single_user (the ones the two-user start path
+// applies through claudewire.Open): the limits, the child LANG, the model, the turn limit and the budget, so an
+// invalid value fails `config check` and the start now, not at the first run.
+func claudeValueProblems(env func(string) string, home string) []string {
+	var probs []string
+	turns, _, err := claudeLimits(env)
+	if err != nil {
+		probs = append(probs, err.Error())
+	}
+	if lang := env("CIRAK_CLAUDE_LANG"); lang != "" && home != "" {
+		if _, err := claudecode.ScrubEnv(nil, claudecode.EnvConfig{Home: home, Lang: lang}); err != nil {
+			probs = append(probs, "CIRAK_CLAUDE_LANG: "+err.Error())
+		}
+	}
+	if turns == 0 {
+		turns = 20
+	}
+	model := env("CIRAK_CLAUDE_MODEL")
+	checked := model
+	if checked == "" {
+		checked = "sonnet" // an absent model means no --model; the other values are still checked
+	}
+	if _, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: "00000000-0000-4000-8000-000000000000", Model: checked, MaxTurns: turns,
+		MaxBudgetUSD: env("CIRAK_CLAUDE_MAX_BUDGET_USD"), Root: "/srv/claude-root", Tools: []string{"Read", "Glob", "Grep"}}); err != nil {
+		key := "CIRAK_CLAUDE_MAX_BUDGET_USD"
+		if model != "" && strings.Contains(err.Error(), "model") {
+			key = "CIRAK_CLAUDE_MODEL"
+		}
+		probs = append(probs, key+": "+err.Error())
+	}
+	return probs
 }
 
 // isAncestorOrSame reports whether p equals q or contains it.
@@ -287,7 +337,14 @@ func (p claudeProbe) openCodeDenyPaths(ctx context.Context) ([]string, bool) {
 	if err != nil || exit != 0 {
 		return defaults, false
 	}
+	// the reported paths ADD to the V2 defaults: a legacy auth.json or a leftover database at a default location
+	// stays denied when the installed layout is relocated
 	if paths := parseOpenCodePaths(out, home); len(paths) > 0 {
+		for _, d := range defaults {
+			if !hasPath(paths, d) {
+				paths = append(paths, d)
+			}
+		}
 		return paths, true
 	}
 	return defaults, false
@@ -295,12 +352,27 @@ func (p claudeProbe) openCodeDenyPaths(ctx context.Context) ([]string, bool) {
 
 // claudeAccountWarning is the stat-only warning of section 4 item 5: the directories whose presence in the same
 // account the read tools could reach. Only Lstat is used; nothing is opened or read.
-func claudeAccountWarning(home string) string {
+func claudeAccountWarning(home string, extra ...string) string {
 	var held []string
-	for _, rel := range []string{".ssh", ".aws", ".local/share/opencode", ".config/opencode"} {
-		if _, err := os.Lstat(filepath.Join(home, rel)); err == nil {
-			held = append(held, "~/"+rel)
+	seen := map[string]bool{}
+	note := func(abs string) {
+		if _, err := os.Lstat(abs); err != nil {
+			return
 		}
+		name := abs
+		if rel, err := filepath.Rel(home, abs); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			name = "~/" + rel
+		}
+		if !seen[name] {
+			seen[name] = true
+			held = append(held, name)
+		}
+	}
+	for _, rel := range []string{".ssh", ".aws", ".local/share/opencode", ".config/opencode"} {
+		note(filepath.Join(home, rel))
+	}
+	for _, p := range extra { // the detected (possibly relocated) OpenCode layout
+		note(p)
 	}
 	if len(held) == 0 {
 		return ""
@@ -408,10 +480,11 @@ func claudeSingleUserProblems(env func(string) string, roots []string, uid int, 
 	}
 	for _, d := range splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator)) {
 		if !validDenyPath(d) {
-			add("harness.claude.deny_paths: every entry must be an absolute clean path without glob or control characters")
+			add("harness.claude.deny_paths: every entry must be an absolute clean path without glob, quote, backslash, parenthesis, comma or control characters, at most 1024 bytes")
 			break
 		}
 	}
+	probs = append(probs, claudeValueProblems(env, callerHome)...)
 	// ADR-021 A1 section 2.5 item 7: a root that equals, contains or is contained by a protected path is refused
 	// in both directions (inside the working directory a deny rule is all that is left).
 	if herr == nil {
@@ -444,6 +517,23 @@ func claudeDenyList(env func(string) string, home, cfgPath string) []string {
 	}
 	add(filepath.Join(home, ".claude"))
 	add(filepath.Join(home, ".config/anthropic"))
+	// the process and runtime surfaces of section 2.5 item 2 (the "required" last bullet): /proc, /sys and the
+	// caller's runtime directory, and the default Cirak directories whether or not their keys are set
+	add("/proc")
+	add("/sys")
+	if rt := claudeGetenv("XDG_RUNTIME_DIR"); rt != "" {
+		add(rt)
+		add(filepath.Join(rt, "cirak"))
+	}
+	state, conf := claudeGetenv("XDG_STATE_HOME"), claudeGetenv("XDG_CONFIG_HOME")
+	if state == "" {
+		state = filepath.Join(home, ".local/state")
+	}
+	if conf == "" {
+		conf = filepath.Join(home, ".config")
+	}
+	add(filepath.Join(state, "cirak"))
+	add(filepath.Join(conf, "cirak"))
 	for _, d := range splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator)) {
 		add(d)
 	}

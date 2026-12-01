@@ -55,6 +55,9 @@ func firstNonEmpty(a, b string) string {
 // for init; an explicit --claude that cannot be honoured is, and nothing is written then.
 func (w *wizard) resolveClaude(ctx context.Context) error {
 	if w.d.claudeLookPath == nil {
+		if w.o.claude {
+			return errors.New("--claude: the Claude Code detection is not available in this build of init")
+		}
 		return nil
 	}
 	probe := claudeProbeFor(w.d, nil)
@@ -72,8 +75,8 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		case herr != nil:
 			return errors.New("--claude: the home directory cannot be determined")
 		}
-		w.claudeDeny, _ = probe.openCodeDenyPaths(ctx)
 		w.claudeHome, w.claudeOn = home, true
+		w.claudeDeny, _ = probe.openCodeDenyPaths(ctx) // before the overlap rules below: they apply to this list
 		if probs := claudeSingleUserProblems(w.claudeEnv(), w.o.roots, probe.uid, w.d.home, w.cfgPath); len(probs) > 0 {
 			w.claudeOn = false
 			return errors.New("--claude: " + strings.Join(probs, "; "))
@@ -81,7 +84,15 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 	}
 	w.claudeLine = f.summary(w.claudeOn)
 	if (f.Ready || w.claudeOn) && herr == nil {
-		w.claudeWarn = claudeAccountWarning(home)
+		deny := w.claudeDeny
+		if !w.claudeOn {
+			deny, _ = probe.openCodeDenyPaths(ctx) // only after the same binary checks as claude
+		}
+		w.claudeWarn = claudeAccountWarning(home, deny...)
+		if w.claudeOn {
+			// ADR-021 A1 section 4 item 5: init cannot discover an OpenCode service's EnvironmentFile
+			w.claudeWarn += "\nnote: an OpenCode EnvironmentFile or credential file of the service must be added to harness.claude.deny_paths by hand"
+		}
 	}
 	if w.o.yes {
 		w.say("claude code    %s", w.claudeLine)
@@ -124,7 +135,13 @@ func runUpdateClaudePin(o *initOptions, d initDeps) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	f := claudeProbeFor(d, cfg.ClaudePath).detect(ctx)
+	probe := claudeProbeFor(d, cfg.ClaudePath)
+	pinned := cfg.ClaudeCommand
+	if pinned != "" && claudeBinaryProblem(pinned, probe.uid, true) == "" {
+		// the pinned path is probed FIRST: a different claude earlier on PATH never replaces a pin that is still valid
+		probe.lookPath = func(string) (string, error) { return pinned, nil }
+	}
+	f := probe.detect(ctx)
 	if f.Path == "" || f.Version == "" {
 		return fail(1, "the new version is unreadable (%s): nothing was changed", f.Reason)
 	}
@@ -141,19 +158,41 @@ func runUpdateClaudePin(o *initOptions, d initDeps) int {
 	if f.Reason != "" {
 		fmt.Fprintf(d.stdout, "login: %s\n", f.Reason)
 	}
+	pathChanged := f.Path != oldPath
+	if pathChanged && o.yes && !o.allowPathChange {
+		return fail(1, "the claude path changes (%s -> %s): --yes does not answer a path change; check the new file and pass --allow-path-change, or run this on a terminal: nothing was changed", oldPath, f.Path)
+	}
 	// the guard runs BEFORE the question and before anything is written
 	if err := (&service{d: serviceDeps{probe: d.inFlight}, cfg: cfg}).guard(ctx, o.force); err != nil {
 		return fail(1, "%v", err)
 	}
-	if !o.yes {
-		fmt.Fprint(d.stdout, "Pin the new version? [y/N] ")
-		line, err := bufio.NewReader(d.stdin).ReadString('\n')
+	in := bufio.NewReader(d.stdin) // one reader: a second answer must not be lost in a first reader's buffer
+	ask := func(question string) (bool, error) {
+		fmt.Fprint(d.stdout, question)
+		line, err := in.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
-			return fail(1, "%v", err)
+			return false, err
 		}
 		fmt.Fprintln(d.stdout)
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		a := strings.ToLower(strings.TrimSpace(line))
+		return a == "y" || a == "yes", nil
+	}
+	if !o.yes {
+		ok, err := ask("Pin the new version? [y/N] ")
+		if err != nil {
+			return fail(1, "%v", err)
+		}
+		if !ok {
 			return fail(1, "not pinned; nothing was changed")
+		}
+	}
+	if pathChanged && !o.allowPathChange {
+		ok, err := ask("The claude path changes, which --yes would not answer. Pin the new path? [y/N] ")
+		if err != nil {
+			return fail(1, "%v", err)
+		}
+		if !ok {
+			return fail(1, "the new path was not accepted; nothing was changed")
 		}
 	}
 	old, err := readNoFollow(cfg.Path)
@@ -263,7 +302,7 @@ func checkClaudeSingleUserHost(rep *report, env func(string) string, d doctorDep
 	default:
 		rep.warn("claude code: %s", f.Reason)
 	}
-	if w := claudeAccountWarning(home); w != "" {
+	if w := claudeAccountWarning(home, splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator))...); w != "" {
 		rep.warn("%s", strings.TrimPrefix(w, "warning: "))
 	}
 }

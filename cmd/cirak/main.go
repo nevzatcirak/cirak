@@ -150,7 +150,7 @@ func main() {
 			defer owner.Close()
 		}
 	}
-	claude, err := openClaude(env, splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), allSessions, cfg.readOnly)
+	claude, err := openClaudeAt(env, splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), allSessions, cfg.readOnly, cfgLoaded.path)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -241,7 +241,7 @@ func TestInitClaudeUsesTheInstalledOpenCodeLayoutAndWarnsStatOnly(t *testing.T) 
 	if code := c.init(c.yesArgs("--claude")...); code != 0 {
 		t.Fatalf("exit %d:\n%s", code, c.all())
 	}
-	if got, want := c.claudeKeys(t).EnvForm("harness.claude.deny_paths"), home+"/odata"+string(os.PathListSeparator)+home+"/ocfg"; got != want {
+	if got, want := c.claudeKeys(t).EnvForm("harness.claude.deny_paths"), strings.Join([]string{home + "/odata", home + "/ocfg", home + "/.config/opencode", home + "/.local/share/opencode", home + "/.local/state/opencode"}, string(os.PathListSeparator)); got != want {
 		t.Errorf("deny_paths = %q, want %q", got, want)
 	}
 	if !strings.Contains(c.out.String(), "warning: this account holds ~/.ssh, ~/.aws;") {

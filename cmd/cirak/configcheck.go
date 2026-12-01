@@ -367,11 +367,9 @@ func checkClaude(rep *report, env func(string) string, roots, sessions []string,
 	}
 	// ADR-021 A1 section 6: path and deny_paths are "not used" in two_user; a silently ignored deny list would be a
 	// false assurance, so it is refused.
-	for _, n := range []string{"CIRAK_CLAUDE_PATH", "CIRAK_CLAUDE_DENY_PATHS"} {
-		if env(n) != "" {
-			rep.refuse("harness.claude: %s is used only with harness.claude.mode single_user", n)
-			return
-		}
+	if err := claudeStrayKeys(env); err != nil {
+		rep.refuse("harness.claude: %v", err)
+		return
 	}
 	cfg, err := claudeConfig(env, roots, sessions)
 	if err != nil {

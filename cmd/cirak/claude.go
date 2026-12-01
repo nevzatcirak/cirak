@@ -63,19 +63,15 @@ func claudeConfig(env func(string) string, allowedRoots, allowedSessions []strin
 			return nil, fmt.Errorf("%s must be an absolute clean path", name)
 		}
 	}
-	if v := env("CIRAK_CLAUDE_MAX_TURNS"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 1000 {
-			return nil, fmt.Errorf("CIRAK_CLAUDE_MAX_TURNS must be 1..1000")
-		}
-		cfg.MaxTurns = n
+	turns, runMax, err := claudeLimits(env)
+	if err != nil {
+		return nil, err
 	}
-	if v := env("CIRAK_CLAUDE_RUN_MAX"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d < time.Second || d > 24*time.Hour {
-			return nil, fmt.Errorf("CIRAK_CLAUDE_RUN_MAX must be a duration between 1s and 24h")
-		}
-		cfg.Runner = runner.Config{RunMax: d}
+	if turns > 0 {
+		cfg.MaxTurns = turns
+	}
+	if runMax > 0 {
+		cfg.Runner = runner.Config{RunMax: runMax}
 	}
 	// ADR-017 A2 S4: the Claude side reads the same operator liveness thresholds. The
 	// CIRAK_LIVENESS_* names and the ADR-027 liveness.* file keys resolve to the same
@@ -87,6 +83,37 @@ func claudeConfig(env func(string) string, allowedRoots, allowedSessions []strin
 	}
 	cfg.Runner.NoProgressS, cfg.Runner.ToolLongS = lc.NoProgressS, lc.ToolLongS
 	return cfg, nil
+}
+
+// claudeLimits validates CIRAK_CLAUDE_MAX_TURNS (1..1000) and CIRAK_CLAUDE_RUN_MAX (1s..24h); zero means "unset".
+// It is the one rule of the two-user start path and of the single_user config check.
+func claudeLimits(env func(string) string) (turns int, runMax time.Duration, err error) {
+	if v := env("CIRAK_CLAUDE_MAX_TURNS"); v != "" {
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 1 || n > 1000 {
+			return 0, 0, fmt.Errorf("CIRAK_CLAUDE_MAX_TURNS must be 1..1000")
+		}
+		turns = n
+	}
+	if v := env("CIRAK_CLAUDE_RUN_MAX"); v != "" {
+		d, e := time.ParseDuration(v)
+		if e != nil || d < time.Second || d > 24*time.Hour {
+			return 0, 0, fmt.Errorf("CIRAK_CLAUDE_RUN_MAX must be a duration between 1s and 24h")
+		}
+		runMax = d
+	}
+	return turns, runMax, nil
+}
+
+// claudeStrayKeys refuses harness.claude.path and deny_paths outside single_user (ADR-021 A1 section 6: "not
+// used" there); a silently ignored deny list would be a false assurance. config check and the start path share it.
+func claudeStrayKeys(env func(string) string) error {
+	for _, n := range []string{"CIRAK_CLAUDE_PATH", "CIRAK_CLAUDE_DENY_PATHS"} {
+		if env(n) != "" {
+			return fmt.Errorf("%s is used only with harness.claude.mode single_user", n)
+		}
+	}
+	return nil
 }
 
 // errClaudeNeedsList is ADR-029 A1: root admission covers OpenCode sessions only. A Claude Code session is
@@ -103,6 +130,12 @@ var claudeCallerHome = os.UserHomeDir
 // read-only ingress takes no writer locks and starts no child, so it never enables the
 // adapter (the configuration is still checked for consistency first).
 func openClaude(env func(string) string, allowedRoots, allowedSessions []string, readOnly bool) (*claudewire.Harness, error) {
+	return openClaudeAt(env, allowedRoots, allowedSessions, readOnly, env("CIRAK_CONFIG"))
+}
+
+// openClaudeAt is openClaude with the config file the daemon loaded (its directory is protected in single_user
+// whether the path came from --config, the default discovery or CIRAK_CONFIG).
+func openClaudeAt(env func(string) string, allowedRoots, allowedSessions []string, readOnly bool, cfgPath string) (*claudewire.Harness, error) {
 	mode, err := claudeModeOf(env)
 	if err != nil {
 		return nil, err
@@ -110,11 +143,14 @@ func openClaude(env func(string) string, allowedRoots, allowedSessions []string,
 	if mode == claudeModeSingleUser {
 		// ADR-021 A1 slice S1: the single-user config is validated with the rules of `config check`, then the
 		// adapter stays off: the runner shape is slice S2, so this build never starts a child in this mode.
-		if probs := claudeSingleUserProblems(env, allowedRoots, claudeCallerUID(), claudeCallerHome, env("CIRAK_CONFIG")); len(probs) > 0 {
+		if probs := claudeSingleUserProblems(env, allowedRoots, claudeCallerUID(), claudeCallerHome, cfgPath); len(probs) > 0 {
 			return nil, fmt.Errorf("harness.claude (single_user): %s", strings.Join(probs, "; "))
 		}
 		log.Printf("harness.claude mode single_user: configuration valid and pinned; the single-user runner is not part of this build (ADR-021 A1 slice S2), so the Claude Code adapter is not enabled")
 		return nil, nil
+	}
+	if err := claudeStrayKeys(env); err != nil {
+		return nil, fmt.Errorf("harness.claude: %w", err)
 	}
 	cfg, err := claudeConfig(env, allowedRoots, allowedSessions)
 	if err != nil || cfg == nil {

@@ -295,8 +295,8 @@ func TestParseOpenCodePaths(t *testing.T) {
 		"root      /\n" +
 		"junk line without a path\n")
 	want := []string{
-		"/home/u/.local/share/opencode", "/home/u/.config/opencode", "/home/u/.cache/opencode",
-		"/home/u/.local/state/opencode", "/home/u/.local/share/opencode/log", "/home/u/.local/share/opencode/opencode.db",
+		"/home/u/.local/share/opencode", "/home/u/.config/opencode", // only the credential-bearing labels: data, config, state, db
+		"/home/u/.local/state/opencode", "/home/u/.local/share/opencode/opencode.db",
 	}
 	got := parseOpenCodePaths(out, "/home/u")
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -327,7 +327,7 @@ func TestOpenCodeDenyPaths(t *testing.T) {
 	t.Run("command parsed", func(t *testing.T) {
 		script := mk("data " + f.home + "/odata\nconfig " + f.home + "/ocfg\nstate relative\nlog " + f.home + "/*")
 		got, fromCmd := f.probe(script).openCodeDenyPaths(context.Background())
-		if !fromCmd || strings.Join(got, ",") != f.home+"/odata,"+f.home+"/ocfg" {
+		if !fromCmd || strings.Join(got, ",") != f.home+"/odata,"+f.home+"/ocfg,"+strings.Join(defaults, ",") {
 			t.Fatalf("got %v %v", got, fromCmd)
 		}
 		if rec := f.recorded(t); !strings.Contains(rec, "ARGV debug paths\n") {
