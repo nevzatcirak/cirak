@@ -331,6 +331,7 @@ func (w *wizard) resolveOpenCode() error {
 			return err
 		}
 		w.chooseServer(u, "explicit")
+		w.urlExplicit = true
 		res = w.d.probe(ctx, u, "", "")
 	default:
 		found, foreign := w.detectOpenCodeCandidates(ctx)
@@ -432,11 +433,11 @@ func (w *wizard) resolveCredentials(ctx context.Context, res openCodeProbe) erro
 		return nil
 	}
 	w.say("OpenCode: reachable at %s and it asks for credentials", config.RedactURL(w.ocURL))
-	if err := w.recheckOwner(); err != nil {
+	user, pwFile := w.credentialSource()
+	if err := w.authorizeCredential(user != "" && pwFile != ""); err != nil {
 		return err
 	}
 	rejected := false
-	user, pwFile := w.d.getenv("OPENCODE_SERVER_USERNAME"), w.d.getenv("OPENCODE_SERVER_PASSWORD_FILE")
 	if user != "" && pwFile != "" {
 		pw, err := readSecret(func(k string) string {
 			if k == "OPENCODE_SERVER_PASSWORD_FILE" {
@@ -510,6 +511,9 @@ func (w *wizard) summaryText() string {
 		note = "default, not verified"
 	}
 	row("opencode", fmt.Sprintf("%s (%s)", config.RedactURL(w.ocURL), note))
+	if w.d.uid == 0 {
+		row("owner", "root")
+	}
 	cred := "none needed"
 	switch {
 	case w.typedPw != "":
@@ -675,7 +679,7 @@ func (w *wizard) credentialOwnerCheck() error {
 	case ownerSame:
 		return nil
 	case ownerForeign:
-		return fmt.Errorf("OpenCode at %s asks for credentials, but its listener is owned by another user, so none were sent; configure the credential manually (harness.opencode.username and password_file in the config file) or use an OpenCode server owned by you; nothing was written", config.RedactURL(w.ocURL))
+		return fmt.Errorf("OpenCode at %s asks for credentials, but its listener is owned by another user, so none were sent; configure the credential manually (harness.opencode.username and password_file in the config file), use an OpenCode server owned by you, or choose this one deliberately with --opencode-url (and --opencode-password-file, or a typed password you confirm); nothing was written", config.RedactURL(w.ocURL))
 	default:
 		return fmt.Errorf("OpenCode at %s asks for credentials, but its owner could not be verified as you (no owner lookup on this host, or the listener is gone), so none were sent; configure the credential manually (harness.opencode.username and password_file in the config file) or use an OpenCode server owned by you that this host can verify; nothing was written", config.RedactURL(w.ocURL))
 	}
@@ -685,10 +689,65 @@ func (w *wizard) credentialOwnerCheck() error {
 // since the server was chosen receives nothing.
 func (w *wizard) recheckOwner() error {
 	if st := w.ownerNow(); st != ownerSame {
+		if w.sendApproved && st == w.sendState {
+			return nil // the operator chose this listener and its owner has not changed since (D40)
+		}
 		if w.ocOwner == ownerSame {
 			return fmt.Errorf("the owner of the OpenCode listener on port %d changed since it was chosen; no credential was sent; nothing was written", w.ocPort)
 		}
 		return w.credentialOwnerCheck()
 	}
 	return nil
+}
+
+// credentialSource is the OpenCode user name and password file the operator named: --opencode-password-file (or the
+// environment's OPENCODE_SERVER_PASSWORD_FILE) and OPENCODE_SERVER_USERNAME, "opencode" when only the flag names a
+// file. Either is "" when no explicit source exists.
+func (w *wizard) credentialSource() (user, pwFile string) {
+	user, pwFile = w.d.getenv("OPENCODE_SERVER_USERNAME"), w.d.getenv("OPENCODE_SERVER_PASSWORD_FILE")
+	if w.o.opencodePwFile != "" {
+		pwFile = w.o.opencodePwFile
+		if user == "" {
+			user = "opencode"
+		}
+	}
+	return user, pwFile
+}
+
+// authorizeCredential is the owner rule for a credential-bearing probe, as amended by D40. A listener owned by the
+// invoking uid is always fine. A listener of another uid (or one whose owner cannot be verified) receives a
+// credential only when the operator chose BOTH the URL (--opencode-url or OPENCODE_URL) and the credential source
+// (a password file), after a one-line notice; or when the URL is explicit and the operator confirms a typed
+// password with y/N on a terminal. An auto-detected or typed-at-the-question server never receives one.
+func (w *wizard) authorizeCredential(explicitSource bool) error {
+	st := w.ownerNow()
+	if st == ownerSame {
+		return nil
+	}
+	if w.ocOwner == ownerSame {
+		// the listener looked like the invoking user's when it was chosen and has changed hands since: that is
+		// not a choice the operator made, so nothing is sent (R649-FIX-1 stays)
+		return fmt.Errorf("the owner of the OpenCode listener on port %d changed since it was chosen; no credential was sent; nothing was written", w.ocPort)
+	}
+	who := "is owned by another user"
+	if st != ownerForeign {
+		who = "answers but its owner could not be verified"
+	}
+	switch {
+	case w.urlExplicit && explicitSource:
+		w.sendApproved, w.sendState = true, st
+		w.say("OpenCode: the listener at %s %s; you chose both the URL and the credential source, so the credential is sent (D40)", config.RedactURL(w.ocURL), who)
+		return nil
+	case w.urlExplicit && !w.o.yes && w.d.isTTY:
+		ans, err := w.ask(fmt.Sprintf("OpenCode at %s %s. Send the password you type to it? [y/N]", config.RedactURL(w.ocURL), who), "n")
+		if err != nil {
+			return err
+		}
+		if a := strings.ToLower(strings.TrimSpace(ans)); a == "y" || a == "yes" {
+			w.sendApproved, w.sendState = true, st
+			return nil
+		}
+		return errors.New("no credential was sent to a listener of another user; nothing was written")
+	}
+	return w.credentialOwnerCheck()
 }

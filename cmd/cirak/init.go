@@ -76,6 +76,7 @@ type initOptions struct {
 	launchDaemon              bool
 	claudeHome                string
 	listen, opencodeURL       string
+	opencodePwFile            string
 	serviceUser, configPath   string
 	tokenFile, expires        string
 	tlsCert, tlsKey           string
@@ -96,6 +97,7 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.Var(&o.sessions, "session", "native session ID (repeatable; optional: without it every session under a root is usable, ADR-029 A1)")
 	fs.Var(&o.lifecycleRoots, "lifecycle-root", "lifecycle root that lets Chat create sessions (repeatable; default none)")
 	fs.StringVar(&o.opencodeURL, "opencode-url", "", "OpenCode base URL (loopback)")
+	fs.StringVar(&o.opencodePwFile, "opencode-password-file", "", "a 0600 file with the OpenCode password (with --opencode-url it is used even for a server of another user, after a notice; the user name is OPENCODE_SERVER_USERNAME, default opencode)")
 	fs.StringVar(&o.serviceUser, "service-user", "", "the user the service runs as (empty: you, local mode)")
 	fs.StringVar(&o.configPath, "config", "", "config file to write")
 	fs.StringVar(&o.tokenFile, "token-file", "", "token file; generated when it does not exist")
@@ -233,10 +235,13 @@ type wizard struct {
 	logDir      string // the LaunchAgent log directory init creates
 
 	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
-	ocPort  int             // the loopback port of the chosen OpenCode URL (0: unknown)
-	ocOwner ownerState      // who owned that listener when the server was chosen
-	ocNote  string          // how the server was chosen and who owns it, for the summary
-	broadOK map[string]bool // roots the user confirmed by typing yes
+	urlExplicit  bool            // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
+	sendApproved bool            // a credential may go to a listener that is not the invoking user's (D40)
+	sendState    ownerState      // the owner state that was approved: a change of hands cancels the approval
+	ocPort       int             // the loopback port of the chosen OpenCode URL (0: unknown)
+	ocOwner      ownerState      // who owned that listener when the server was chosen
+	ocNote       string          // how the server was chosen and who owns it, for the summary
+	broadOK      map[string]bool // roots the user confirmed by typing yes
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }

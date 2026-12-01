@@ -901,16 +901,8 @@ func TestConnectTunnelValuesScreenGolden(t *testing.T) {
 	}
 }
 
-func TestConnectRefusesRootAndBadArguments(t *testing.T) {
+func TestConnectRefusesBadArguments(t *testing.T) {
 	h := newConnectHarness(t)
-	h.uid = 0
-	if code := h.run("--tunnel", "cloudflared"); code == 0 || h.starts != 0 || len(h.runner.calls) != 0 {
-		t.Fatalf("root: exit %d, starts %d", code, h.starts)
-	}
-	if !strings.Contains(h.errb.String(), "root") {
-		t.Errorf("no root refusal: %s", h.errb.String())
-	}
-	h = newConnectHarness(t)
 	for _, args := range [][]string{{"--tunnel", "ngrok"}, {"--tunnel", ""}, {"extra"}, {"--no-such-flag"}} {
 		if code := h.run(args...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)

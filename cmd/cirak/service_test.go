@@ -183,20 +183,6 @@ func TestS3StartWritesUserUnitAndRunsFixedArgv(t *testing.T) {
 	}
 }
 
-func TestS3StartRefusesRoot(t *testing.T) {
-	h := newServiceHarness(t)
-	h.uid = 0
-	if code := runService("start", nil, h.deps()); code == 0 {
-		t.Fatalf("start ran as root: %s%s", h.out.String(), h.errb.String())
-	}
-	if len(h.runner.calls) != 0 {
-		t.Fatalf("root start touched the service manager: %+v", h.runner.calls)
-	}
-	if !strings.Contains(h.errb.String()+h.out.String(), "root") {
-		t.Fatalf("the refusal does not mention root: %s%s", h.out.String(), h.errb.String())
-	}
-}
-
 func TestS3StartFallsBackToForegroundWithoutUserManager(t *testing.T) {
 	h := newServiceHarness(t)
 	h.runner.errs["systemctl --user show-environment"] = errors.New("Failed to connect to bus")
@@ -326,8 +312,10 @@ func TestS3UninstallLeavesAnUnmarkedServiceFileAlone(t *testing.T) {
 	if _, err := os.Stat(unit); err != nil {
 		t.Fatalf("uninstall removed an unmarked unit: %v", err)
 	}
-	if h.runner.has("run", "systemctl", "--user", "disable", "--now", "cirak.service") {
-		t.Fatalf("uninstall stopped a service it did not write: %+v", h.runner.calls)
+	for _, c := range h.runner.calls {
+		if c.kind == "run" && strings.Contains(strings.Join(c.args, " "), "disable") {
+			t.Fatalf("uninstall disabled or stopped a service it did not write: %+v", h.runner.calls)
+		}
 	}
 }
 

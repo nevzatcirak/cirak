@@ -249,7 +249,6 @@ func TestS5RotateKeepsEveryOtherConfigKey(t *testing.T) {
 
 func TestS5RotateRefusesWhatItCannotDoSafely(t *testing.T) {
 	cases := map[string]func(h *rotHarness){
-		"as root":                 func(h *rotHarness) { h.uid = 0 },
 		"no config file":          func(h *rotHarness) { h.cfg.Path = "" },
 		"a systemd credential":    func(h *rotHarness) { h.cfg.TokenCredential = true },
 		"no token file in config": func(h *rotHarness) { h.cfg.TokenFile = "" },

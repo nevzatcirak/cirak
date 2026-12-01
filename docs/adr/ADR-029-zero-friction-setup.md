@@ -246,8 +246,46 @@ says so instead of restarting.
 
 **Amending ADR-027's "never runs systemctl".** That rule was a safety choice for a wizard that might run as root on a
 shared host. `start`/`stop`/`uninstall` run only `systemctl --user` or the user's own `launchctl` with fixed arguments (no
-shell, no user-supplied unit name), refuse to run as root (a system unit stays the `init --install-service` path that
-prints commands), and print each command before running it. `init` keeps the rule.
+shell, no user-supplied unit name) and print each command before running it. (**Amended by D40, below:** root is no
+longer refused; it is a user with its own scope.) `init` keeps the rule.
+
+**Amendment D40 (maintainer decision, 2026-12-01): Cirak is per user, root included.** The maintainer's words: "root ile
+yaptıysak onunla da çalışsın, başka bir kullanıcı ile yaptığımızda onda ayrı ilerlesin." Whoever runs `cirak init`,
+`start`, `status`, `stop`, `connect`, `token rotate` or `uninstall` gets an independent setup in their own scope (config
+`~/.config/cirak`, state `~/.local/state/cirak`, their own port, token, locks, overlay and service). This amends sections B
+and E, and supersedes the earlier "refuse root" rule of this section:
+
+1. **No root refusals.** `start`, `stop`, `status`, `uninstall`, `connect` and `token rotate` work as root. Each prints one
+   line on standard error: `running as root: this Bridge is root's own; prefer a normal user for daily use`. `doctor`
+   names the user and the scope on its first line.
+2. **Scope and unit names, per user.** A normal user: the user manager (`systemd --user`, unit `cirak.service` in their own
+   manager; a LaunchAgent in their own domain), else the foreground; a normal user never writes a system file. **root:**
+   root's own user manager when it has one; otherwise a **system unit** `cirak-root.service` (`User=root`, the `Written by
+   "cirak start"` marker, `Restart=no`, written under the system unit directory) driven by the same fixed-argv runner
+   (`systemctl daemon-reload`, `enable --now cirak-root.service`, `is-active`, `stop`, `disable --now`; no `--user`, no
+   shell); on macOS root's own **LaunchDaemon** `com.nevzatcirak.cirak.root` (`UserName` root, `KeepAlive` off, bootstrapped
+   into the `system` domain). A system fallback for a non-root user is named `cirak-<user>.service` (a user name that is
+   not letters, digits and `. _ -` is refused, never escaped), so two users never share a unit name; no command ever names a
+   unit of an operator-supplied name. Once root has its own system unit (and no user unit), later commands stay in that
+   scope even in a login that offers a user manager.
+3. **Detection (replaces R2-1).** For every user, root included, auto-detection selects only a server whose listener is
+   owned by the **caller's uid**; root therefore finds root's own OpenCode. A server of another uid is reported and never
+   auto-selected. The summary always shows the chosen URL and how its owner was found; **for root it adds an `owner: root`
+   row** (a normal user's golden screen is unchanged).
+4. **Explicit wins (replaces R2-2).** An explicit URL (`--opencode-url`, or `OPENCODE_URL`) **and** an explicit credential
+   source (`--opencode-password-file`, or `OPENCODE_SERVER_PASSWORD_FILE` with `OPENCODE_SERVER_USERNAME`) are used even
+   when the listener is owned by another uid, or its owner cannot be verified, after a one-line notice (`you chose both
+   the URL and the credential source`). A **typed** password for such a server needs `--opencode-url` **and** a `y/N`
+   confirmation (default no). A server found by detection, or a URL typed at the interview question, never receives a
+   credential; a listener that changes hands after it was chosen, or after the approval, receives nothing (the owner is read
+   again right before every credential-bearing probe).
+5. **Isolation.** Ports are searched per user from 8080 skipping busy ones; locks, token, overlay and audit sit under the
+   user's own directories; `status` looks only at the caller's own unit or agent; `doctor` names the user and scope.
+6. **Existing deployments are unchanged.** The live H6 system unit (`harness-bridge-private.service`, explicit
+   config/environment) and any unit `cirak init --install-service` wrote (`cirak.service` under the system unit
+   directory) keep working byte for byte; the per-user commands never touch a service file that does not carry their
+   marker, and never one of another name. This is a trust change for **root and credential sending**: it needs the
+   independent review that S1 and S4 needed.
 
 **Platform notes.** *Linux:* `systemd --user` needs a user manager and, for the service to run after logout,
 `loginctl enable-linger` (a system-level setting `cirak` will print as a hint, never run). *macOS:* the LaunchAgent that
