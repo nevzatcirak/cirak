@@ -23,10 +23,20 @@ func TestRoutingListsValidateExactNames(t *testing.T) {
 			t.Errorf("model %q accepted", bad)
 		}
 	}
-	for _, bad := range []string{"", "-build", "build agent", "a/b"} {
+	for _, bad := range []string{"", "-build", "build agent", "a/b", strings.Repeat("a", 65)} {
 		if err := ValidOpenCodeAgent(bad); err == nil {
 			t.Errorf("agent %q accepted", bad)
 		}
+	}
+	// the send_prompt bounds apply to the config entries too (A #727 P3-4).
+	if err := ValidOpenCodeModel("p/" + strings.Repeat("a", 126)); err != nil {
+		t.Errorf("a 128-byte model must be accepted: %v", err)
+	}
+	if err := ValidOpenCodeModel("p/" + strings.Repeat("a", 127)); err == nil {
+		t.Error("a 129-byte model was accepted")
+	}
+	if err := ValidOpenCodeAgent(strings.Repeat("a", 64)); err != nil {
+		t.Errorf("a 64-byte agent must be accepted: %v", err)
 	}
 	if err := ValidateOpenCodeModels([]string{"p/a", "p/a"}); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Errorf("duplicate model accepted: %v", err)

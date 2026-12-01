@@ -429,7 +429,7 @@ func (s *Server) discoveryCall(ctx context.Context, name string, a args) (any, e
 			// that does not serve this session (H4A-F2-FOLLOWUP).
 			return nil, execution.Fail("INVALID_INPUT", "get_harness_capabilities is unavailable for workspace-bound sessions (native_workspace_id set); their native instance is not reachable by directory")
 		}
-		agents, e := c.Agents(ctx)
+		agents, e := c.AgentInfos(ctx)
 		if e != nil {
 			return nil, e
 		}
@@ -457,7 +457,7 @@ func (s *Server) discoveryCall(ctx context.Context, name string, a args) (any, e
 			out.AllowedModels = append([]string{}, s.Routing.AllowedModels...)
 			out.DefaultModel = s.Routing.DefaultModel
 			out.DefaultAgent = s.Routing.DefaultAgent
-			living := map[string]opencode.Agent{}
+			living := map[string]opencode.AgentInfo{}
 			for _, a := range agents {
 				living[a.Name] = a
 			}
@@ -465,11 +465,13 @@ func (s *Server) discoveryCall(ctx context.Context, name string, a args) (any, e
 				aa := AllowedAgent{Name: name}
 				if a, ok := living[name]; ok {
 					aa.Mode = a.Mode
-					aa.Permission = a.Permission
+					if p := a.PermissionSummary(); len(p) > 0 {
+						aa.Permission, aa.PermissionSource = p, "live"
+					}
 				}
 				if len(aa.Permission) == 0 {
-					if p, ok := s.Routing.AgentPermissions[name]; ok {
-						aa.Permission = p
+					if p, ok := s.Routing.AgentPermissions[name]; ok && len(p) > 0 {
+						aa.Permission, aa.PermissionSource = p, "recorded"
 					}
 				}
 				out.AllowedAgents = append(out.AllowedAgents, aa)
@@ -485,12 +487,17 @@ func (s *Server) discoveryCall(ctx context.Context, name string, a args) (any, e
 						if p.ID == "" || mid == "" {
 							continue
 						}
-						models = append(models, LiveModel{ID: p.ID + "/" + mid, Provider: p.ID, Default: p.ID+"/"+mid == s.Routing.DefaultModel, Cost: m.Cost})
+						models = append(models, LiveModel{ID: p.ID + "/" + mid, Provider: p.ID, Default: p.ID+"/"+mid == s.Routing.DefaultModel, Cost: opencode.ProjectCost(m.Cost)})
 					}
 				}
 				sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+				if len(models) > opencode.MaxModels {
+					models = models[:opencode.MaxModels]
+					out.Evidence += "; live /config/providers (first 500 models)"
+				} else {
+					out.Evidence += "; live /config/providers"
+				}
 				out.Models = models
-				out.Evidence += "; live /config/providers"
 			} else {
 				out.Evidence += "; live /config/providers unavailable"
 			}

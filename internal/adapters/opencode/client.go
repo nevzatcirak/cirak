@@ -296,10 +296,9 @@ func (c *Client) ReplyPermission(ctx context.Context, session, directory, reques
 func (c *Client) InstanceID() string { return repository.Identity("harness", c.base.String()) }
 
 type Agent struct {
-	Name       string            `json:"name"`
-	Mode       string            `json:"mode"`
-	Hidden     bool              `json:"hidden,omitempty"`
-	Permission map[string]string `json:"permission,omitempty"`
+	Name   string `json:"name"`
+	Mode   string `json:"mode"`
+	Hidden bool   `json:"hidden,omitempty"`
 }
 
 func (c *Client) Agents(ctx context.Context) ([]Agent, error) {

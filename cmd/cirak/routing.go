@@ -14,10 +14,12 @@ import (
 // routingInventory is the credential-safe result of init's read-only /config, /config/providers and
 // /agent reads (ADR-030 section 3.2). No provider key or options value is ever decoded or printed.
 type routingInventory struct {
-	Models       []string
-	Agents       []routingAgent
-	DefaultModel string
-	DefaultAgent string
+	Models          []string
+	Agents          []routingAgent
+	DefaultModel    string
+	DefaultAgent    string
+	ModelCosts      map[string]*opencode.ModelCost
+	ModelsTruncated bool
 }
 
 type routingAgent struct {
@@ -27,15 +29,38 @@ type routingAgent struct {
 	Permission map[string]string
 }
 
+// probeRouting is the test-friendly wrapper: no owner-recheck hook.
 func probeRouting(ctx context.Context, baseURL, username, password string) routingInventory {
+	out, _ := probeRoutingWith(ctx, baseURL, username, password, nil)
+	return out
+}
+
+// probeRoutingWith reads /config, /config/providers and /agent. When a credential is present the
+// caller's recheck hook runs immediately before every credential-bearing request, so a listener that
+// changed hands cannot receive it (D40/#672). A recheck failure stops the reads and returns the
+// partial inventory plus the error; read failures stay UNVERIFIED and are not errors here.
+func probeRoutingWith(ctx context.Context, baseURL, username, password string, recheck func() error) (routingInventory, error) {
 	var out routingInventory
 	c, err := opencode.New(baseURL, username, password)
 	if err != nil {
-		return out
+		return out, err
+	}
+	guarded := func() error {
+		if (username != "" || password != "") && recheck != nil {
+			return recheck()
+		}
+		return nil
+	}
+	if err := guarded(); err != nil {
+		return out, err
 	}
 	if cfg, e := c.Config(ctx); e == nil {
 		out.DefaultModel, out.DefaultAgent = strings.TrimSpace(cfg.Model), strings.TrimSpace(cfg.DefaultAgent)
 	}
+	if err := guarded(); err != nil {
+		return out, err
+	}
+	out.ModelCosts = map[string]*opencode.ModelCost{}
 	if providers, e := c.ConfigProviders(ctx); e == nil {
 		for _, p := range providers.Providers {
 			for id, m := range p.Models {
@@ -46,16 +71,27 @@ func probeRouting(ctx context.Context, baseURL, username, password string) routi
 				if p.ID == "" || mid == "" {
 					continue
 				}
-				out.Models = append(out.Models, p.ID+"/"+mid)
+				key := p.ID + "/" + mid
+				out.Models = append(out.Models, key)
+				if cost := opencode.ProjectCost(m.Cost); cost != nil {
+					out.ModelCosts[key] = cost
+				}
 			}
 		}
 	}
+	if err := guarded(); err != nil {
+		return out, err
+	}
 	if agents, e := c.AgentInfos(ctx); e == nil {
 		for _, a := range agents {
-			out.Agents = append(out.Agents, routingAgent{Name: a.Name, Mode: a.Mode, Hidden: a.Hidden, Permission: a.Permission})
+			out.Agents = append(out.Agents, routingAgent{Name: a.Name, Mode: a.Mode, Hidden: a.Hidden, Permission: a.PermissionSummary()})
 		}
 	}
 	sort.Strings(out.Models)
+	if len(out.Models) > opencode.MaxModels {
+		out.Models = out.Models[:opencode.MaxModels]
+		out.ModelsTruncated = true
+	}
 	if out.DefaultAgent == "" {
 		for _, a := range out.Agents {
 			if !a.Hidden && (a.Mode == "primary" || a.Mode == "all") {
@@ -64,7 +100,7 @@ func probeRouting(ctx context.Context, baseURL, username, password string) routi
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (w *wizard) detectRouting() {
@@ -83,7 +119,137 @@ func (w *wizard) detectRouting() {
 			pw = p
 		}
 	}
-	w.routing = w.d.routing(context.Background(), w.ocURL, user, pw)
+	typed := w.typedPw != ""
+	inv, rerr := w.d.routing(context.Background(), w.ocURL, user, pw, func() error { return w.recheckOwner(typed) })
+	w.routingDetected = true
+	var kept []string
+	for _, m := range inv.Models {
+		if config.ValidOpenCodeModel(m) == nil {
+			kept = append(kept, m)
+		} else {
+			w.routingDroppedModels++
+		}
+	}
+	inv.Models = kept
+	w.routing = inv
+	var notes []string
+	if rerr != nil {
+		notes = append(notes, "the listener owner changed or a read was refused; no further credential was sent, so this inventory is UNVERIFIED")
+	}
+	if inv.ModelsTruncated {
+		notes = append(notes, fmt.Sprintf("only the first %d models are shown", len(inv.Models)))
+	}
+	if w.routingDroppedModels > 0 {
+		notes = append(notes, fmt.Sprintf("%d detected model ID(s) are outside the allowlist charset and were dropped", w.routingDroppedModels))
+	}
+	if inv.DefaultModel == "" {
+		if len(inv.Models) > 0 {
+			notes = append(notes, "the server has no global model; no model allowlist was written (supply CIRAK_OPENCODE_MODELS)")
+		}
+	} else if !containsString(inv.Models, inv.DefaultModel) {
+		w.routingDefaultModelMissing = true
+		notes = append(notes, fmt.Sprintf("default model %q is not in the live inventory; no model allowlist was written", inv.DefaultModel))
+	}
+	if inv.DefaultAgent == "" {
+		if len(inv.Agents) > 0 {
+			notes = append(notes, "the server has no default agent; no agent allowlist was written")
+		}
+	} else if !w.inventoryHasVisiblePrimary(inv, inv.DefaultAgent) {
+		w.routingDefaultAgentMissing = true
+		notes = append(notes, fmt.Sprintf("default agent %q is not a visible primary; no agent allowlist was written", inv.DefaultAgent))
+	}
+	w.routingNote = strings.Join(notes, "; ")
+	if w.o.yes {
+		w.printRoutingSummary()
+	}
+}
+
+func (w *wizard) inventoryHasVisiblePrimary(inv routingInventory, name string) bool {
+	for _, a := range inv.Agents {
+		if a.Name == name && !a.Hidden && (a.Mode == "primary" || a.Mode == "all") {
+			return true
+		}
+	}
+	return false
+}
+
+// routingSummaryLines is the inventory + permission summary shown on the init screen (ADR-030 section
+// 3.2): detected values only, never a written list. The same lines are printed under --yes.
+func (w *wizard) routingSummaryLines() []string {
+	if !w.routingDetected {
+		return nil
+	}
+	var lines []string
+	var models []string
+	switch {
+	case w.routing.DefaultModel == "":
+		models = append(models, "no global model")
+	case w.routingDefaultModelMissing:
+		models = append(models, fmt.Sprintf("default %s (missing from the live inventory; no model allowlist written)", w.routing.DefaultModel))
+	default:
+		models = append(models, fmt.Sprintf("default %s (global model)", w.routing.DefaultModel))
+	}
+	models = append(models, fmt.Sprintf("detected %d model(s)", len(w.routing.Models)))
+	if w.routingDroppedModels > 0 {
+		models = append(models, fmt.Sprintf("%d invalid ID(s) dropped", w.routingDroppedModels))
+	}
+	if w.o.allDetected {
+		models = append(models, "widening: all detected")
+	} else if len(w.o.allowModels) > 0 {
+		models = append(models, fmt.Sprintf("widening: %d explicit", len(w.o.allowModels)))
+	}
+	lines = append(lines, fmt.Sprintf("  %-12s %s", "models", strings.Join(models, "; ")))
+
+	var agents []string
+	switch {
+	case w.routing.DefaultAgent == "":
+		agents = append(agents, "no default agent")
+	case w.routingDefaultAgentMissing:
+		agents = append(agents, fmt.Sprintf("default %s (not a visible primary; no agent allowlist written)", w.routing.DefaultAgent))
+	default:
+		agents = append(agents, fmt.Sprintf("default %s", w.routing.DefaultAgent))
+	}
+	visible := 0
+	for _, a := range w.routing.Agents {
+		if !a.Hidden && (a.Mode == "primary" || a.Mode == "all") {
+			visible++
+		}
+	}
+	agents = append(agents, fmt.Sprintf("detected %d visible primary agent(s)", visible))
+	if w.o.allDetected {
+		agents = append(agents, "widening: all detected")
+	} else if len(w.o.allowAgents) > 0 {
+		agents = append(agents, fmt.Sprintf("widening: %d explicit", len(w.o.allowAgents)))
+	}
+	lines = append(lines, fmt.Sprintf("  %-12s %s", "agents", strings.Join(agents, "; ")))
+
+	var perms []string
+	for _, a := range w.routing.Agents {
+		if a.Hidden || (a.Mode != "primary" && a.Mode != "all") {
+			continue
+		}
+		edit, bash := a.Permission["edit"], a.Permission["bash"]
+		if edit == "" {
+			edit = "unknown"
+		}
+		if bash == "" {
+			bash = "unknown"
+		}
+		perms = append(perms, fmt.Sprintf("%s edit=%s bash=%s", a.Name, edit, bash))
+	}
+	if len(perms) > 0 {
+		lines = append(lines, fmt.Sprintf("  %-12s %s", "permissions", strings.Join(perms, "; ")))
+	}
+	if w.routingNote != "" {
+		lines = append(lines, fmt.Sprintf("  %-12s %s", "note", w.routingNote))
+	}
+	return lines
+}
+
+func (w *wizard) printRoutingSummary() {
+	for _, line := range w.routingSummaryLines() {
+		w.say("%s", line)
+	}
 }
 
 func (w *wizard) visiblePrimary(name string) (routingAgent, bool) {
@@ -113,17 +279,20 @@ func (w *wizard) selectedModels() ([]string, error) {
 		return nil, nil
 	}
 	var out []string
+	explicit := len(w.o.allowModels) > 0
 	switch {
 	case w.o.allDetected:
 		out = append(out, w.routing.Models...)
-	case len(w.o.allowModels) > 0:
+	case explicit:
 		for _, v := range w.o.allowModels {
 			for _, s := range uniqueStrings(strings.Split(v, ",")) {
 				out = append(out, s)
 			}
 		}
 	default:
-		if w.routing.DefaultModel == "" {
+		// Default-only: an unknown or invalid default is not an init failure; the summary says why
+		// no model allowlist was written (ADR-030 section 3.2).
+		if w.routing.DefaultModel == "" || w.routingDefaultModelMissing || !containsString(w.routing.Models, w.routing.DefaultModel) {
 			return nil, nil
 		}
 		out = append(out, w.routing.DefaultModel)
@@ -144,7 +313,10 @@ func (w *wizard) selectedModels() ([]string, error) {
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("model %q is not in the detected OpenCode inventory; nothing was written", want)
+			if explicit {
+				return nil, fmt.Errorf("model %q is not in the detected OpenCode inventory; nothing was written", want)
+			}
+			return nil, nil
 		}
 	}
 	// the default must be first (ADR-030 section 3.1)
@@ -173,7 +345,10 @@ func (w *wizard) selectedAgents() ([]string, error) {
 			}
 		}
 	default:
-		if w.routing.DefaultAgent == "" {
+		if w.routing.DefaultAgent == "" || w.routingDefaultAgentMissing {
+			return nil, nil
+		}
+		if _, ok := w.visiblePrimary(w.routing.DefaultAgent); !ok {
 			return nil, nil
 		}
 		out = append(out, w.routing.DefaultAgent)
@@ -227,28 +402,41 @@ func moveFirst(list []string, first string) []string {
 
 // routingConfig builds the S1 allowlist view for get_harness_capabilities from the effective env.
 // An absent list stays nil/empty; S2 is where selection requires one.
-func routingConfig(env func(string) string) *mcp.RoutingConfig {
+func routingConfig(env func(string) string) (*mcp.RoutingConfig, error) {
 	models := splitList(env("CIRAK_OPENCODE_MODELS"), ",")
 	agents := splitList(env("CIRAK_OPENCODE_AGENTS"), ",")
 	claudeModels := splitList(env("CIRAK_CLAUDE_MODELS"), ",")
-	perms, _ := config.ParseAgentPermissions(env("CIRAK_OPENCODE_AGENT_PERMISSIONS"))
-	if len(models) == 0 && len(agents) == 0 && len(claudeModels) == 0 && len(perms) == 0 {
-		return nil
+	perms, err := config.ParseAgentPermissions(env("CIRAK_OPENCODE_AGENT_PERMISSIONS"))
+	if err != nil {
+		return nil, fmt.Errorf("harness.opencode.agent_permissions: %w", err)
 	}
-	if len(models) > 0 && len(agents) > 0 {
-		return &mcp.RoutingConfig{
-			AllowedModels: models, AllowedAgents: agents,
-			DefaultModel: models[0], DefaultAgent: agents[0],
-			AgentPermissions: permissionMap(perms),
-			ClaudeModels:     claudeModels, ClaudeDefault: firstOrEmpty(claudeModels),
+	if len(models) > 0 {
+		if err := config.ValidateOpenCodeModels(models); err != nil {
+			return nil, fmt.Errorf("harness.opencode.models: %w", err)
 		}
+	}
+	if len(agents) > 0 {
+		if err := config.ValidateOpenCodeAgents(agents); err != nil {
+			return nil, fmt.Errorf("harness.opencode.agents: %w", err)
+		}
+	}
+	if len(claudeModels) > 0 {
+		if err := config.ValidateClaudeModels(claudeModels); err != nil {
+			return nil, fmt.Errorf("harness.claude.models: %w", err)
+		}
+		if model := env("CIRAK_CLAUDE_MODEL"); model != "" && !contains(claudeModels, model) {
+			return nil, fmt.Errorf("harness.claude.model must be one of harness.claude.models")
+		}
+	}
+	if len(models) == 0 && len(agents) == 0 && len(claudeModels) == 0 && len(perms) == 0 {
+		return nil, nil
 	}
 	return &mcp.RoutingConfig{
 		AllowedModels: models, AllowedAgents: agents,
 		DefaultModel: firstOrEmpty(models), DefaultAgent: firstOrEmpty(agents),
 		AgentPermissions: permissionMap(perms),
 		ClaudeModels:     claudeModels, ClaudeDefault: firstOrEmpty(claudeModels),
-	}
+	}, nil
 }
 
 func firstOrEmpty(list []string) string {

@@ -1410,6 +1410,9 @@
                       "type": "string"
                     },
                     "type": "object"
+                  },
+                  "permission_source": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -1528,7 +1531,48 @@
               "items": {
                 "additionalProperties": false,
                 "properties": {
-                  "cost": true,
+                  "cost": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cache": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "read": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "write": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          }
+                        },
+                        "type": [
+                          "null",
+                          "object"
+                        ]
+                      },
+                      "input": {
+                        "type": [
+                          "null",
+                          "number"
+                        ]
+                      },
+                      "output": {
+                        "type": [
+                          "null",
+                          "number"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "default": {
                     "type": "boolean"
                   },

@@ -13,6 +13,11 @@ import (
 // Routing-list validation for ADR-030 section 3.1. The same helpers are used by the strict file parser
 // and by `cirak config check`, so an environment value and a file value accept exactly the same strings.
 
+const (
+	maxOpenCodeModelLen = 128 // bytes, the same bound the send_prompt schema will use (ADR-030 section 3.1)
+	maxOpenCodeAgentLen = 64  // bytes, the existing agent pattern's total
+)
+
 var (
 	openCodeProviderPart = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+-]*$`)
 	openCodeModelPart    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+-]*$`)
@@ -23,6 +28,9 @@ var (
 // ID may contain further '/'; both parts start with an alphanumeric and allow only the characters the
 // ADR lists. '@' and '+' are accepted so Vertex-style IDs are not silently unrepresentable.
 func ValidOpenCodeModel(s string) error {
+	if len(s) > maxOpenCodeModelLen {
+		return fmt.Errorf("an OpenCode model exceeds %d bytes", maxOpenCodeModelLen)
+	}
 	i := strings.IndexByte(s, '/')
 	if i <= 0 || i == len(s)-1 {
 		return errors.New("an OpenCode model must be exactly provider/model")
@@ -41,6 +49,9 @@ func ValidOpenCodeModel(s string) error {
 
 // ValidOpenCodeAgent checks one exact visible primary agent name.
 func ValidOpenCodeAgent(s string) error {
+	if len(s) > maxOpenCodeAgentLen {
+		return fmt.Errorf("an OpenCode agent name exceeds %d bytes", maxOpenCodeAgentLen)
+	}
 	if !openCodeAgentName.MatchString(s) {
 		return errors.New("an OpenCode agent name must start with an alphanumeric and contain only [A-Za-z0-9._-]")
 	}

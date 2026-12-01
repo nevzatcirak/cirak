@@ -1,15 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/config"
 )
 
@@ -21,7 +26,7 @@ func TestProbeRoutingReadsOnlyTheSafeProjection(t *testing.T) {
 		case "/config/providers":
 			_, _ = w.Write([]byte(`{"providers":[{"id":"provider","name":"P","key":"DECOY-KEY","options":{"apiKey":"DECOY-OPTION"},"models":{"a":{"id":"a"},"b":{"id":"b","cost":{"input":1}}}}],"default":{"provider":"a"}}`))
 		case "/agent":
-			_, _ = w.Write([]byte(`[{"name":"build","mode":"primary","permission":{"edit":"allow","bash":"allow"}},{"name":"plan","mode":"primary","permission":{"edit":"deny","bash":"deny"}},{"name":"explore","mode":"subagent"}]`))
+			_, _ = w.Write([]byte(`[{"name":"build","mode":"primary","permission":{"edit":"allow","bash":{"*":"allow","git *":"deny"}}},{"name":"plan","mode":"primary","permission":[{"permission":"edit","pattern":"*","action":"deny"},{"permission":"bash","pattern":"*","action":"ask"}]},{"name":"explore","mode":"subagent"}]`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -34,7 +39,7 @@ func TestProbeRoutingReadsOnlyTheSafeProjection(t *testing.T) {
 	if inv.DefaultModel != "provider/a" || inv.DefaultAgent != "plan" {
 		t.Fatalf("defaults = %q/%q", inv.DefaultModel, inv.DefaultAgent)
 	}
-	if len(inv.Agents) != 3 || inv.Agents[1].Permission["edit"] != "deny" {
+	if len(inv.Agents) != 3 || inv.Agents[0].Permission["bash"] != "allow" || inv.Agents[1].Permission["edit"] != "deny" || inv.Agents[1].Permission["bash"] != "ask" {
 		t.Fatalf("agents = %+v", inv.Agents)
 	}
 	raw, _ := json.Marshal(inv)
@@ -90,7 +95,10 @@ func TestRoutingConfigBuildsTheCapabilityView(t *testing.T) {
 			"CIRAK_OPENCODE_AGENT_PERMISSIONS": `{"build":{"edit":"allow"}}`,
 		}[k]
 	}
-	r := routingConfig(env)
+	r, err := routingConfig(env)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if r == nil || r.DefaultModel != "p/a" || r.DefaultAgent != "plan" || r.ClaudeDefault != "sonnet" {
 		t.Fatalf("routing config = %+v", r)
 	}
@@ -143,5 +151,200 @@ func TestRenderWritesOnlyTheDefaultRoutingByDefault(t *testing.T) {
 	raw := f.EnvForm("harness.opencode.agent_permissions")
 	if !strings.Contains(raw, "plan") || strings.Contains(raw, "build") {
 		t.Fatalf("advisory map = %q, want plan only", raw)
+	}
+}
+
+func TestProbeRoutingRechecksOwnerBeforeCredentialRequests(t *testing.T) {
+	var paths []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/config":
+			_, _ = w.Write([]byte(`{"model":"p/a"}`))
+		case "/config/providers":
+			_, _ = w.Write([]byte(`{"providers":[]}`))
+		case "/agent":
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer ts.Close()
+	calls := 0
+	_, err := probeRoutingWith(context.Background(), ts.URL, "user", "pw", func() error {
+		calls++
+		if calls == 2 {
+			return errors.New("owner changed")
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("a failed owner recheck must stop the reads")
+	}
+	if len(paths) != 1 || paths[0] != "/config" {
+		t.Fatalf("no credential-bearing request may follow the failed recheck; requests: %v", paths)
+	}
+	// Without a credential there is nothing to recheck and all three reads run.
+	paths = nil
+	calls = 0
+	if _, err := probeRoutingWith(context.Background(), ts.URL, "", "", func() error { calls++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 || len(paths) != 3 {
+		t.Fatalf("no-credential probe: calls=%d paths=%v", calls, paths)
+	}
+}
+
+func TestSelectedDefaultMissingDegradesAndExplicitStillFails(t *testing.T) {
+	w := &wizard{
+		o: &initOptions{},
+		routing: routingInventory{
+			Models: []string{"p/a"}, DefaultModel: "p/missing",
+			Agents: []routingAgent{{Name: "sub", Mode: "subagent"}, {Name: "plan", Mode: "primary"}}, DefaultAgent: "sub",
+		},
+	}
+	if models, err := w.selectedModels(); err != nil || models != nil {
+		t.Fatalf("a missing default model must degrade, got %v %v", models, err)
+	}
+	if agents, err := w.selectedAgents(); err != nil || agents != nil {
+		t.Fatalf("a non-visible default agent must degrade, got %v %v", agents, err)
+	}
+	w.o.allowModels = listFlag{"p/missing"}
+	if _, err := w.selectedModels(); err == nil {
+		t.Fatal("an explicit --allow-model absent from the inventory must still refuse")
+	}
+	w.o.allowModels = nil
+	w.o.allDetected = true
+	models, err := w.selectedModels()
+	if err != nil || strings.Join(models, ",") != "p/a" {
+		t.Fatalf("--all-detected writes the live inventory: %v %v", models, err)
+	}
+}
+
+func TestDetectRoutingFiltersInvalidIDsAndNotes(t *testing.T) {
+	w := &wizard{
+		o:     &initOptions{},
+		ocURL: "http://127.0.0.1:4096",
+		d: initDeps{routing: func(context.Context, string, string, string, func() error) (routingInventory, error) {
+			return routingInventory{
+				Models:       []string{"p/a", "bad model", "p/" + strings.Repeat("a", 130)},
+				DefaultModel: "p/missing",
+				Agents:       []routingAgent{{Name: "hidden", Mode: "primary", Hidden: true}, {Name: "sub", Mode: "subagent"}, {Name: "build", Mode: "primary"}},
+				DefaultAgent: "sub",
+			}, nil
+		}},
+	}
+	w.detectRouting()
+	if !w.routingDetected {
+		t.Fatal("detection must be recorded")
+	}
+	if got := strings.Join(w.routing.Models, ","); got != "p/a" {
+		t.Fatalf("models after filtering = %q", got)
+	}
+	if w.routingDroppedModels != 2 || !w.routingDefaultModelMissing || !w.routingDefaultAgentMissing {
+		t.Fatalf("notes state dropped=%d modelMissing=%v agentMissing=%v", w.routingDroppedModels, w.routingDefaultModelMissing, w.routingDefaultAgentMissing)
+	}
+	if !strings.Contains(w.routingNote, "outside the allowlist charset") || !strings.Contains(w.routingNote, "not in the live inventory") || !strings.Contains(w.routingNote, "not a visible primary") {
+		t.Fatalf("note = %q", w.routingNote)
+	}
+}
+
+func TestRoutingSummaryShowsInventoryAndPermissions(t *testing.T) {
+	w := &wizard{
+		o:               &initOptions{},
+		routingDetected: true,
+		routing: routingInventory{
+			Models: []string{"p/a", "p/b"}, DefaultModel: "p/a",
+			Agents: []routingAgent{
+				{Name: "build", Mode: "primary", Permission: map[string]string{"edit": "allow", "bash": "allow"}},
+				{Name: "plan", Mode: "primary", Permission: map[string]string{"edit": "deny", "bash": "deny"}},
+				{Name: "internal", Mode: "primary", Hidden: true},
+			},
+			DefaultAgent: "build",
+		},
+	}
+	got := strings.Join(w.routingSummaryLines(), "\n")
+	for _, want := range []string{"default p/a (global model)", "detected 2 model(s)", "default build", "detected 2 visible primary agent(s)", "build edit=allow bash=allow", "plan edit=deny bash=deny"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("summary lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "internal") {
+		t.Errorf("a hidden agent must not be in the summary:\n%s", got)
+	}
+}
+
+func TestAllDetectedWithYesIsRefused(t *testing.T) {
+	if _, err := parseInitFlags([]string{"--all-detected", "--yes"}, io.Discard); err == nil || !strings.Contains(err.Error(), "cannot be combined with --yes") {
+		t.Fatalf("--all-detected --yes must be refused, got %v", err)
+	}
+}
+
+func TestRoutingConfigValidatesTheListsAtStart(t *testing.T) {
+	cases := []map[string]string{
+		{"CIRAK_OPENCODE_MODELS": "bad model"},
+		{"CIRAK_OPENCODE_AGENTS": "bad agent"},
+		{"CIRAK_CLAUDE_MODELS": "bad model"},
+		{"CIRAK_CLAUDE_MODELS": "sonnet", "CIRAK_CLAUDE_MODEL": "opus"},
+		{"CIRAK_OPENCODE_AGENT_PERMISSIONS": `{"build":{"edit":"ask","extra":"x"}}`},
+	}
+	for _, env := range cases {
+		if _, err := routingConfig(func(k string) string { return env[k] }); err == nil {
+			t.Errorf("routingConfig accepted %v", env)
+		}
+	}
+	if r, err := routingConfig(func(string) string { return "" }); err != nil || r != nil {
+		t.Fatalf("an absent configuration must stay nil: %v %v", r, err)
+	}
+}
+
+func TestCheckClaudeModelsWithoutTheAdapter(t *testing.T) {
+	run := func(env map[string]string) (int, string) {
+		var buf bytes.Buffer
+		rep := &report{out: &buf}
+		checkClaudeModels(rep, func(k string) string { return env[k] })
+		return rep.refused, buf.String()
+	}
+	if n, out := run(map[string]string{"CIRAK_CLAUDE_MODELS": "sonnet,opus"}); n != 0 || !strings.Contains(out, "harness.claude.models") {
+		t.Fatalf("a valid list with the adapter off: %d %s", n, out)
+	}
+	if n, _ := run(map[string]string{"CIRAK_CLAUDE_MODELS": "sonnet", "CIRAK_CLAUDE_MODEL": "opus"}); n == 0 {
+		t.Fatal("model outside the list must be refused even with the adapter off")
+	}
+	if n, _ := run(map[string]string{"CIRAK_CLAUDE_MODELS": "bad model"}); n == 0 {
+		t.Fatal("an invalid list must be refused even with the adapter off")
+	}
+}
+
+func TestProbeRoutingCapsTheModelList(t *testing.T) {
+	var body strings.Builder
+	body.WriteString(`{"providers":[{"id":"p","models":{`)
+	for i := 0; i < opencode.MaxModels+1; i++ {
+		if i > 0 {
+			body.WriteString(",")
+		}
+		fmt.Fprintf(&body, `"m%d":{"id":"m%d"}`, i, i)
+	}
+	body.WriteString(`}}]}`)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/config/providers" {
+			_, _ = w.Write([]byte(body.String()))
+			return
+		}
+		if r.URL.Path == "/config" {
+			_, _ = w.Write([]byte(`{"model":"p/m0"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer ts.Close()
+	inv := probeRouting(context.Background(), ts.URL, "", "")
+	if len(inv.Models) != opencode.MaxModels || !inv.ModelsTruncated {
+		t.Fatalf("models = %d truncated=%v", len(inv.Models), inv.ModelsTruncated)
+	}
+}
+
+func TestProductionDepsWiresRouting(t *testing.T) {
+	d := productionDeps(func(string) string { return "" }, strings.NewReader(""), io.Discard, io.Discard)
+	if d.routing == nil {
+		t.Fatal("production init must wire the routing detection; otherwise S1 detection is a no-op")
 	}
 }

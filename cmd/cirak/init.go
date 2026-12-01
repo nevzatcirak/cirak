@@ -137,6 +137,8 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 		return nil, errors.New("--show-token needs a terminal and an answer of yours: it cannot be combined with --yes (--yes never prints a token)")
 	case o.local && o.remote:
 		return nil, errors.New("--local and --remote are exclusive")
+	case o.allDetected && o.yes:
+		return nil, errors.New("--all-detected cannot be combined with --yes: it widens to every detected model and visible primary agent and needs the summary to be shown; use --allow-model/--allow-agent for a non-interactive choice")
 	}
 	return o, nil
 }
@@ -166,7 +168,7 @@ type initDeps struct {
 	random         io.Reader
 	lookup         func(name string) (userInfo, error) // "" is the invoking user
 	probe          func(ctx context.Context, baseURL, username, password string) openCodeProbe
-	routing        func(ctx context.Context, baseURL, username, password string) routingInventory
+	routing        func(ctx context.Context, baseURL, username, password string, recheck func() error) (routingInventory, error)
 	readPassword   func(r *bufio.Reader) (string, error)   // reads one line through the wizard's own reader
 	run            func(name string, args ...string) error // only the read-only sudo -u <user> test -r/-x probe
 	stageDir       func() (string, error)
@@ -255,7 +257,13 @@ type wizard struct {
 	ocOwner     ownerState       // who owned that listener when the server was chosen
 	ocNote      string           // how the server was chosen and who owns it, for the summary
 	routing     routingInventory // ADR-030 S1: read-only /config, /config/providers and /agent inventory
-	broadOK     map[string]bool  // roots the user confirmed by typing yes
+	// ADR-030 S1: what the inventory read established and what the summary must say (never written).
+	routingDetected            bool
+	routingNote                string
+	routingDroppedModels       int
+	routingDefaultModelMissing bool
+	routingDefaultAgentMissing bool
+	broadOK                    map[string]bool // roots the user confirmed by typing yes
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }
@@ -1145,7 +1153,7 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 	return initDeps{
 		getenv: getenv, stdin: stdin, stdout: stdout, stderr: stderr,
 		isTTY: stdinIsTerminal(), outTTY: stdoutIsTerminal(), uid: os.Geteuid(), gid: os.Getegid(), now: time.Now, random: rand.Reader,
-		lookup: lookupUser, probe: probeOpenCode, readPassword: readPasswordNoEcho,
+		lookup: lookupUser, probe: probeOpenCode, routing: probeRoutingWith, readPassword: readPasswordNoEcho,
 		run:      prodRun,
 		stageDir: func() (string, error) { return os.MkdirTemp("", "cirak-init-") },
 		home:     os.UserHomeDir,

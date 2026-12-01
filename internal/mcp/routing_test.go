@@ -28,11 +28,11 @@ func TestHarnessCapabilitiesCarryTheS1RoutingView(t *testing.T) {
 		case "/session/ses_a/message":
 			_, _ = w.Write([]byte(`[]`))
 		case "/agent":
-			_, _ = w.Write([]byte(`[{"name":"plan","mode":"primary","permission":{"edit":"deny","bash":"deny"}},{"name":"build","mode":"primary","permission":{"edit":"allow","bash":"allow"}},{"name":"internal","mode":"primary","hidden":true}]`))
+			_, _ = w.Write([]byte(`[{"name":"plan","mode":"primary","permission":[{"permission":"edit","pattern":"*","action":"deny"},{"permission":"bash","pattern":"*","action":"ask"}]},{"name":"build","mode":"primary","permission":{"edit":"allow","bash":{"*":"allow"}}},{"name":"fallback","mode":"primary","permission":{"unknown":42}},{"name":"internal","mode":"primary","hidden":true}]`))
 		case "/doc":
 			_, _ = w.Write([]byte(`{"paths":{}}`))
 		case "/config/providers":
-			_, _ = w.Write([]byte(`{"providers":[{"id":"p","name":"P","key":"DECOY-KEY","options":{"apiKey":"DECOY-OPTION"},"models":{"a":{"id":"a"},"b":{"id":"b","cost":{"input":1}}}}],"default":{"p":"a"}}`))
+			_, _ = w.Write([]byte(`{"providers":[{"id":"p","name":"P","key":"DECOY-KEY","options":{"apiKey":"DECOY-OPTION"},"models":{"a":{"id":"a"},"b":{"id":"b","cost":{"input":1,"output":2,"cache":{"read":0.5},"experimentalOver200K":{"input":9}}}}}],"default":{"p":"a"}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -47,9 +47,9 @@ func TestHarnessCapabilitiesCarryTheS1RoutingView(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{Client: client, Policy: policy, ReadOnly: true, Routing: &RoutingConfig{
-		AllowedModels: []string{"p/a", "p/b"}, AllowedAgents: []string{"plan", "build"},
+		AllowedModels: []string{"p/a", "p/b"}, AllowedAgents: []string{"plan", "build", "fallback"},
 		DefaultModel: "p/a", DefaultAgent: "plan",
-		AgentPermissions: map[string]map[string]string{"build": {"edit": "allow"}},
+		AgentPermissions: map[string]map[string]string{"fallback": {"edit": "allow"}},
 	}}
 	out, err := s.call(context.Background(), "get_harness_capabilities", args{SessionID: "opencode:ses_a"})
 	if err != nil {
@@ -59,11 +59,20 @@ func TestHarnessCapabilitiesCarryTheS1RoutingView(t *testing.T) {
 	if strings.Join(c.AllowedModels, ",") != "p/a,p/b" || c.DefaultModel != "p/a" || c.DefaultAgent != "plan" {
 		t.Fatalf("allowed/default fields: %+v", c)
 	}
-	if len(c.AllowedAgents) != 2 || c.AllowedAgents[0].Name != "plan" || c.AllowedAgents[1].Permission["edit"] != "allow" {
-		t.Fatalf("allowed agents: %+v", c.AllowedAgents)
+	if len(c.AllowedAgents) != 3 || c.AllowedAgents[0].Name != "plan" || c.AllowedAgents[0].PermissionSource != "live" || c.AllowedAgents[0].Permission["edit"] != "deny" || c.AllowedAgents[0].Permission["bash"] != "ask" {
+		t.Fatalf("allowed agents (ruleset): %+v", c.AllowedAgents)
+	}
+	if c.AllowedAgents[1].PermissionSource != "live" || c.AllowedAgents[1].Permission["edit"] != "allow" || c.AllowedAgents[1].Permission["bash"] != "allow" {
+		t.Fatalf("allowed agents (SDK record): %+v", c.AllowedAgents[1])
+	}
+	if c.AllowedAgents[2].PermissionSource != "recorded" || c.AllowedAgents[2].Permission["edit"] != "allow" {
+		t.Fatalf("allowed agents (recorded fallback): %+v", c.AllowedAgents[2])
 	}
 	if len(c.Models) != 2 || c.Models[0].ID != "p/a" || !c.Models[0].Default || c.Models[0].Cost != nil || c.Models[1].Cost == nil {
 		t.Fatalf("live models: %+v", c.Models)
+	}
+	if c.Models[1].Cost.Input == nil || *c.Models[1].Cost.Input != 1 || c.Models[1].Cost.Output == nil || *c.Models[1].Cost.Output != 2 || c.Models[1].Cost.Cache == nil || c.Models[1].Cost.Cache.Read == nil || *c.Models[1].Cost.Cache.Read != 0.5 || c.Models[1].Cost.Cache.Write != nil {
+		t.Fatalf("projected cost: %+v", c.Models[1].Cost)
 	}
 	raw, _ := json.Marshal(c)
 	if strings.Contains(string(raw), "DECOY") {

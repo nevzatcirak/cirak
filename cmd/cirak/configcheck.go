@@ -385,6 +385,9 @@ func checkWriter(rep *report, env func(string) string, sessions []string, readOn
 }
 
 func checkClaude(rep *report, env func(string) string, roots, sessions []string, readOnly bool) {
+	// The model list is operator-supplied and independent of the adapter: an invalid list or a model
+	// outside it is refused even when the adapter is off (ADR-030 section 3.1/7, C #726 P3-4).
+	checkClaudeModels(rep, env)
 	cfg, err := claudeConfig(env, roots, sessions)
 	if err != nil {
 		rep.refuse("harness.claude: %v", err)
@@ -412,16 +415,22 @@ func checkClaude(rep *report, env func(string) string, roots, sessions []string,
 		return
 	}
 	rep.ok("harness.claude (command, versions, sessions file)")
+}
+
+func checkClaudeModels(rep *report, env func(string) string) {
 	models := splitList(env("CIRAK_CLAUDE_MODELS"), ",")
-	if len(models) > 0 {
-		if err := config.ValidateClaudeModels(models); err != nil {
-			rep.refuse("harness.claude.models: %v", err)
-		} else if cfg.Model != "" && !contains(models, cfg.Model) {
-			rep.refuse("harness.claude.model must be one of harness.claude.models")
-		} else {
-			rep.ok("harness.claude.models (%d exact model(s))", len(models))
-		}
+	if len(models) == 0 {
+		return
 	}
+	if err := config.ValidateClaudeModels(models); err != nil {
+		rep.refuse("harness.claude.models: %v", err)
+		return
+	}
+	if model := env("CIRAK_CLAUDE_MODEL"); model != "" && !contains(models, model) {
+		rep.refuse("harness.claude.model must be one of harness.claude.models")
+		return
+	}
+	rep.ok("harness.claude.models (%d exact model(s))", len(models))
 }
 
 func checkLifecycle(rep *report, env func(string) string, uid int) {
