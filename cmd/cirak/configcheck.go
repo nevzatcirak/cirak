@@ -219,7 +219,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkOpenCode(rep, ld, env, unit)
 	roots, sessions := checkACL(rep, env, uid, unit)
 	checkWriter(rep, env, sessions, cfg.readOnly, uid)
-	checkClaude(rep, env, roots, sessions, cfg.readOnly)
+	checkClaude(rep, env, roots, sessions, cfg.readOnly, uid, home, ld.path)
 	checkLifecycle(rep, env, uid)
 	checkDashboard(rep, env, uid)
 	checkPermission(rep, env)
@@ -354,7 +354,24 @@ func checkWriter(rep *report, env func(string) string, sessions []string, readOn
 	}
 }
 
-func checkClaude(rep *report, env func(string) string, roots, sessions []string, readOnly bool) {
+func checkClaude(rep *report, env func(string) string, roots, sessions []string, readOnly bool, uid int, home func() (string, error), cfgPath string) {
+	mode, err := claudeModeOf(env)
+	if err != nil {
+		rep.refuse("%v", err)
+		return
+	}
+	if mode == claudeModeSingleUser {
+		checkClaudeSingleUser(rep, env, roots, uid, home, cfgPath)
+		return
+	}
+	// ADR-021 A1 section 6: path and deny_paths are "not used" in two_user; a silently ignored deny list would be a
+	// false assurance, so it is refused.
+	for _, n := range []string{"CIRAK_CLAUDE_PATH", "CIRAK_CLAUDE_DENY_PATHS"} {
+		if env(n) != "" {
+			rep.refuse("harness.claude: %s is used only with harness.claude.mode single_user", n)
+			return
+		}
+	}
 	cfg, err := claudeConfig(env, roots, sessions)
 	if err != nil {
 		rep.refuse("harness.claude: %v", err)

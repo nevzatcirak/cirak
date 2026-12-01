@@ -93,10 +93,29 @@ func claudeConfig(env func(string) string, allowedRoots, allowedSessions []strin
 // admitted by the operator list alone (ADR-021 section 6), so an enabled adapter cannot run without acl.sessions.
 var errClaudeNeedsList = fmt.Errorf("the Claude Code adapter needs an explicit acl.sessions list with its claudecode: sessions (root admission covers OpenCode sessions only)")
 
+// claudeCallerUID is the uid the single-user rules are applied to; a variable so a test is not tied to the suite's own uid.
+var claudeCallerUID = os.Geteuid
+
+// claudeCallerHome is the caller's home directory, injectable for the same reason.
+var claudeCallerHome = os.UserHomeDir
+
 // openClaude builds the adapter when it is configured and this process is a writer. A
 // read-only ingress takes no writer locks and starts no child, so it never enables the
 // adapter (the configuration is still checked for consistency first).
 func openClaude(env func(string) string, allowedRoots, allowedSessions []string, readOnly bool) (*claudewire.Harness, error) {
+	mode, err := claudeModeOf(env)
+	if err != nil {
+		return nil, err
+	}
+	if mode == claudeModeSingleUser {
+		// ADR-021 A1 slice S1: the single-user config is validated with the rules of `config check`, then the
+		// adapter stays off: the runner shape is slice S2, so this build never starts a child in this mode.
+		if probs := claudeSingleUserProblems(env, allowedRoots, claudeCallerUID(), claudeCallerHome, env("CIRAK_CONFIG")); len(probs) > 0 {
+			return nil, fmt.Errorf("harness.claude (single_user): %s", strings.Join(probs, "; "))
+		}
+		log.Printf("harness.claude mode single_user: configuration valid and pinned; the single-user runner is not part of this build (ADR-021 A1 slice S2), so the Claude Code adapter is not enabled")
+		return nil, nil
+	}
 	cfg, err := claudeConfig(env, allowedRoots, allowedSessions)
 	if err != nil || cfg == nil {
 		return nil, err

@@ -13,7 +13,8 @@ func TestParseAcceptsTheDocumentedShape(t *testing.T) {
 	  "server": {"listen": "127.0.0.1:8080", "read_only": false, "public_origin": "", "principal": "", "tls": {"cert_file": "", "key_file": ""}},
 	  "token": {"file": "/etc/cirak/token", "credential": "", "expires": "2026-11-28T13:07:47Z"},
 	  "harness": {"opencode": {"url": "http://127.0.0.1:4096", "username": "", "password_file": "/etc/cirak/opencode-password", "password_credential": ""},
-	              "claude": {"command": "", "sessions_file": "", "versions": "", "history_dir": "", "home": "", "model": "", "lang": "C.UTF-8"}},
+	              "claude": {"command": "", "sessions_file": "", "versions": "", "history_dir": "", "home": "", "model": "", "lang": "C.UTF-8",
+	                         "mode": "two_user", "path": [], "deny_paths": []}},
 	  "acl": {"roots": ["/opt/harness-bridge-test/workspace"], "sessions": ["ses_example", "claudecode:` + goodUUID + `"]},
 	  "writer": {"lock_dir": "/var/lib/cirak/writer-locks", "admin_socket": "/run/cirak-admin/admin.sock"},
 	  "lifecycle": {"config_file": "/etc/cirak/lifecycle.json"}, "overlay": {"dir": "/var/lib/cirak/overlay"},
@@ -115,8 +116,8 @@ func TestEveryKeyIsInTheSchemaOnceWithADistinctEnvName(t *testing.T) {
 			t.Errorf("Lookup(%s)", k.Path)
 		}
 	}
-	if len(Keys) != 37 {
-		t.Errorf("ADR-027 section 1.3 plus the ADR-017 A2 liveness keys has 37 keys, the schema has %d", len(Keys))
+	if len(Keys) != 40 {
+		t.Errorf("ADR-027 section 1.3 plus the ADR-017 A2 liveness keys plus the three ADR-021 A1 keys has 40 keys, the schema has %d", len(Keys))
 	}
 	// Exactly one key is display-only (section 1.2).
 	var open []string
