@@ -602,6 +602,14 @@ tool contract, the existing-session continuation, or the D40/A1 security control
   or a custom provider `options.baseURL` can change what a listed name means. The live capabilities
   show the definition summary; the ADR states this residual instead of claiming the name pins the
   endpoint or the tool set.
+- **Native auxiliary agents run outside the selectable list.** `compaction`, `title` and `summary` are
+  native primary (hidden) agents; their model is chosen by native configuration (`small_model` or the
+  provider default), not by `send_prompt`, so session content can reach a model outside the list through
+  that native mechanism. This is stated as a residual, not a Chat-selectable path (review #710 P3-4).
+- **No extra prompt fields.** The Bridge never sends `tools`, `system` or `noReply`; `send_prompt`
+  carries the prompt parts, the effective model and the effective agent only (review #710 P3-5).
+- The 10 s live-validation cache means a model/agent that vanishes can still be accepted for up to 10 s;
+  the 204 path of section 2.1 is the stated bound (review #710 P3-5).
 - `/config/providers` is credential-bearing; the allowlist decode and the decoy-key tests bound the
   exposure, but a compromised OpenCode server remains outside Cirak's authority. Cost fields are
   labelled "as declared by the server, unit not stated" and are not converted or compared.
