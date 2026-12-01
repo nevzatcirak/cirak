@@ -293,6 +293,22 @@ and E, and supersedes the earlier "refuse root" rule of this section:
    lines the renderers write; a marker anywhere else in somebody else's unit does not count). This is a trust change for **root and credential sending**: it needs the
    independent review that S1 and S4 needed.
 
+**R2-9 (rc.2, a config that changed under a running service).** `cirak start` over a service that is already running is
+an idempotent `enable --now`: it never restarts the process, so after `init --force` the OLD config kept running while
+`status` printed the new one. Decision: **`start` refuses, `restart` applies** (the refuse-and-name-the-command choice,
+not an automatic restart, because a restart loses every in-memory execution, idempotency and parent record, ADR-010).
+cirak records, in the user's own state directory (`<state>/cirak/start-record`, mode 0600), the config path and the
+SHA-256 of the file that its last `start`/`restart` applied. (1) `start` on a running service **that cirak wrote** (the
+header marker, `notOurs`) whose file changed since that record fails with one line naming `cirak restart`; an unknown
+record (a start by `systemctl`, an older start, another config file) keeps the old idempotent behaviour and is never
+claimed as up to date. (2) `status` of a running service prints `applied: yes | no (...; run cirak restart) | unknown` and
+`listening: yes | no (nothing answers on <address>)` (one TCP dial of the configured listen address, loopback for a
+wildcard), so it cannot say `running: yes` while `doctor` says nothing listens there. (3) `cirak restart` (per-user user
+manager, root's own system unit, LaunchAgent and LaunchDaemon): stop through the restart guard (refused while an execution
+is in flight or the answer is unknown; `--force` overrides) then start, which rewrites the record; a service that is not
+running is just started; a service file cirak did not write is never touched; no config gives the one-line `no config`
+refusal. (4) `init` that replaces an existing config prints the next step, `cirak restart`; it never restarts by itself.
+
 **Platform notes.** *Linux:* `systemd --user` needs a user manager and, for the service to run after logout,
 `loginctl enable-linger` (a system-level setting `cirak` will print as a hint, never run). *macOS:* the LaunchAgent that
 `init --install-service` already renders (`initservice.go:120-160`); `start` loads it with `launchctl bootstrap

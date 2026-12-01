@@ -260,8 +260,15 @@ made).
 cirak start       # installs the user service if it is missing, then starts it
 cirak status      # running or not, config path, listen, mode, token expiry, executions in flight
 cirak stop        # stops it; the token is revoked at once
+cirak restart     # applies the config on disk to the running service: stop (through the in-flight guard), then start
 cirak uninstall   # removes the service file Cirak wrote (cirak uninstall --purge also removes its own config, token and state)
 ```
+
+**After `cirak init --force` (or any edit of the config) a running service still uses the OLD config**: `cirak start` refuses
+to pretend otherwise (it says "running with an older config than the file on disk" and names the next command), `cirak status`
+prints `applied: yes | no | unknown` and whether the configured listen address answers, and `cirak restart` applies the new
+config; it refuses while an execution is in flight (`--force` overrides), exactly like `stop`. `init` prints this step itself
+when it replaces a config.
 
 `cirak start` needs no `--config` (the default config path is used). **Every user, root included, has their own Bridge** (D40, ADR-029): as root it prints `running as root: this Bridge is root's own; prefer a normal user for daily use` and uses root's own user manager, else its own system unit `cirak-root.service` (on macOS a LaunchDaemon `com.nevzatcirak.cirak.root`); it never touches a unit it did not write (the live system unit of an install stays as it is). On Linux it writes
 `~/.config/systemd/user/cirak.service` (no `User=`, `Restart=no`: a crash restart would start a new writer lifetime

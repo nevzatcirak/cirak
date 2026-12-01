@@ -79,7 +79,8 @@ type serviceDeps struct {
 	exec       func(string, []string, []string) error
 	load       func(serveFlags) (serviceConfig, error)
 	probe      func(context.Context, string) (int, error)
-	userName   string // the invoking user's account name (a system unit's name, ADR-029 D40); "" when unknown
+	userName   string                  // the invoking user's account name (a system unit's name, ADR-029 D40); "" when unknown
+	dial       func(addr string) error // one TCP dial of the configured listen address, for status (R2-9); nil: not asked
 }
 
 // rootWarning is the one line every per-user command prints when it runs as root (D40): root is a user like any
@@ -153,6 +154,8 @@ func runService(sub string, args []string, d serviceDeps) int {
 	switch sub {
 	case "start":
 		err = s.start(ctx)
+	case "restart":
+		err = s.restart(ctx, f.force)
 	case "stop":
 		err = s.stop(ctx, f.force)
 	case "status":
@@ -254,15 +257,54 @@ func (s *service) unitFileName(k serviceKind) string {
 	return unitName
 }
 
-func (s *service) start(ctx context.Context) error {
-	switch k := s.kind(ctx); k {
+func (s *service) start(ctx context.Context) error { return s.startScope(ctx, false) }
+
+// startScope starts the service of this scope. fresh is true right after a stop (restart, connect, token rotate): the
+// process is gone, so the record is rewritten. A start over a service that is already RUNNING (cirak's own unit) with
+// a config that changed since the last recorded start is refused (R2-9): enable --now would leave the old config
+// running. A running service with an unknown or up-to-date record keeps the old, idempotent behaviour.
+func (s *service) startScope(ctx context.Context, fresh bool) error {
+	k := s.kind(ctx)
+	running := false
+	if k != serviceForeground {
+		running = !fresh && s.isRunning(ctx, k)
+		if running && s.appliedState() == appliedNo {
+			return errors.New(staleConfigMessage)
+		}
+	}
+	var err error
+	switch k {
 	case serviceSystemdUser, serviceSystemdSystem:
-		return s.startSystemd(ctx, k)
+		err = s.startSystemd(ctx, k)
 	case serviceLaunchdAgent, serviceLaunchdDaemon:
-		return s.startLaunchd(ctx, k)
+		err = s.startLaunchd(ctx, k)
 	default:
 		return s.startForeground(ctx)
 	}
+	if err == nil && !running {
+		s.recordApplied()
+	}
+	return err
+}
+
+// restart applies the config on disk to a running service: stop (through the restart guard) then start. A service
+// that is not running is just started; a service file cirak did not write is never touched.
+func (s *service) restart(ctx context.Context, force bool) error {
+	k := s.kind(ctx)
+	if k == serviceForeground {
+		return errors.New("no user service manager: there is nothing to restart; stop the foreground Bridge and run cirak start")
+	}
+	if p, err := s.managedPath(k); err == nil {
+		if data, rerr := os.ReadFile(p); rerr == nil && !hasServiceMarker(data) {
+			return fmt.Errorf("%s was not written by cirak; leaving it in place", p)
+		}
+	}
+	if s.isRunning(ctx, k) {
+		if err := s.stop(ctx, force); err != nil {
+			return err
+		}
+	}
+	return s.startScope(ctx, true)
 }
 
 func (s *service) startSystemd(ctx context.Context, k serviceKind) error {
@@ -535,7 +577,13 @@ func (s *service) status(ctx context.Context) error {
 	} else {
 		fmt.Fprintf(s.d.stdout, "sessions: %d\n", s.cfg.Sessions)
 	}
-	fmt.Fprintln(s.d.stdout, s.runningLine(ctx))
+	running := s.runningLine(ctx)
+	fmt.Fprintln(s.d.stdout, running)
+	if strings.HasPrefix(running, "running: yes") {
+		for _, l := range s.applyLines() {
+			fmt.Fprintln(s.d.stdout, l)
+		}
+	}
 	if s.cfg.AdminSocket == "" {
 		fmt.Fprintln(s.d.stdout, "in-flight: unknown (writer.admin_socket is not configured)")
 	} else if n, err := s.d.probe(ctx, s.cfg.AdminSocket); err != nil {
@@ -709,7 +757,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		goos: runtime.GOOS, uid: os.Geteuid(), getenv: getenv, home: os.UserHomeDir,
 		executable: os.Executable, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		isTTY: stdinIsTerminalPortable(), runner: execServiceRunner{}, exec: serviceExec,
-		probe: admin.CallStatus, userName: currentUserName(),
+		probe: admin.CallStatus, userName: currentUserName(), dial: dialOnceTimeout,
 	}
 	d.load = func(f serveFlags) (serviceConfig, error) {
 		l, err := loadEffective(f, d.getenv, uint32(d.uid), d.home)

@@ -243,6 +243,7 @@ type wizard struct {
 	logDir      string // the LaunchAgent log directory init creates
 
 	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
+	replacedCfg  bool            // an existing config was replaced (with a backup): a running service still has the old one (R2-9)
 	replaceAsked bool            // the operator already answered the replace question at the start (R2-5)
 	adminSock    string          // the per-user admin socket init configures (R2-7), "" when it cannot
 	urlExplicit  bool            // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
@@ -829,6 +830,9 @@ func (w *wizard) write(cfg, lc []byte) error {
 			return err
 		}
 		replaced = append(replaced, replacedFile{path, backup})
+		if path == w.cfgPath {
+			w.replacedCfg = true
+		}
 		w.say("backup: %s", backup)
 		return nil
 	}
@@ -1049,6 +1053,9 @@ func (w *wizard) finish() error {
 	w.say("  1. cirak config check --config %s", shq(w.cfgPath))
 	w.say("  2. start it: cirak --config %s", shq(w.cfgPath))
 	w.say("  3. smoke: cirak doctor --config %s --smoke (initialize + tools/list against the running service)", shq(w.cfgPath))
+	if w.replacedCfg {
+		w.say("  The old config was replaced (the backup is kept). If cirak is already running it still uses the old one: run `cirak restart` to apply the new config (it refuses while an execution is in flight).")
+	}
 	if rep.code() != 0 {
 		return errors.New("the generated config does not check clean (see above); fix the cause and run init again with --force")
 	}
