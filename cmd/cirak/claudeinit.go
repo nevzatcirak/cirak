@@ -1,11 +1,19 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/config"
 )
 
 // claudeEffectiveUID is the uid the single-user rules are applied to in init and config check; a variable only so
@@ -84,4 +92,178 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 	return nil
 }
 
-func runUpdateClaudePin(o *initOptions, d initDeps) int { return 1 }
+// runUpdateClaudePin is `cirak init --update-claude-pin` (ADR-021 A1 section 5): it re-runs only the detection of
+// section 4, shows the change, refuses while the restart guard says an execution may be in flight (unless --force),
+// asks `[y/N]` (--yes answers it), rewrites ONLY harness.claude.versions and harness.claude.command through the
+// backup-and-atomic-replace, checks the result and restores the old file if it no longer checks, and tells the
+// operator to restart. It never re-pins on its own, never edits another key and refuses an unreadable new version.
+func runUpdateClaudePin(o *initOptions, d initDeps) int {
+	fail := func(code int, format string, a ...any) int {
+		fmt.Fprintf(d.stderr, "init: "+format+"\n", a...)
+		return code
+	}
+	if d.claudeLookPath == nil || d.loadService == nil || d.inFlight == nil {
+		return fail(1, "--update-claude-pin is not available in this build of init")
+	}
+	if !o.yes && !d.isTTY {
+		return fail(2, "--update-claude-pin asks a question: it needs a terminal, or --yes (the flag already names the intent)")
+	}
+	if claudeEffectiveUID(d.uid) == 0 {
+		return fail(1, "%s (D44 Q4); nothing to re-pin", claudeRootReason)
+	}
+	cfg, err := d.loadService(serveFlags{config: o.configPath})
+	switch {
+	case err != nil:
+		return fail(1, "%v", err)
+	case cfg.Path == "":
+		return fail(1, "there is no config file: the pin lives in harness.claude.versions and harness.claude.command of the config; with an environment-only setup change CIRAK_CLAUDE_VERSIONS and CIRAK_CLAUDE_COMMAND yourself")
+	case cfg.ClaudeMode != claudeModeSingleUser:
+		return fail(1, "harness.claude.mode is not single_user: there is nothing to re-pin")
+	case len(cfg.ClaudeElsewhere) > 0:
+		return fail(1, "%s comes from a flag or the environment, which wins over the config file: editing the file would change nothing; change it where it is set", strings.Join(cfg.ClaudeElsewhere, " and "))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	f := claudeProbeFor(d, cfg.ClaudePath).detect(ctx)
+	if f.Path == "" || f.Version == "" {
+		return fail(1, "the new version is unreadable (%s): nothing was changed", f.Reason)
+	}
+	oldVer, oldPath := strings.TrimSpace(cfg.ClaudeVersions), cfg.ClaudeCommand
+	if f.Version == oldVer && f.Path == oldPath {
+		fmt.Fprintf(d.stdout, "claude code  %s (%s) is already pinned; nothing to do\n", oldVer, oldPath)
+		return 0
+	}
+	note := ""
+	if versionLess(f.Version, oldVer) {
+		note = " (a downgrade: the allowlist is an exact version, so it is a re-pin like any other)"
+	}
+	fmt.Fprintf(d.stdout, "claude code  %s -> %s (%s -> %s)%s\n", oldVer, f.Version, oldPath, f.Path, note)
+	if f.Reason != "" {
+		fmt.Fprintf(d.stdout, "login: %s\n", f.Reason)
+	}
+	// the guard runs BEFORE the question and before anything is written
+	if err := (&service{d: serviceDeps{probe: d.inFlight}, cfg: cfg}).guard(ctx, o.force); err != nil {
+		return fail(1, "%v", err)
+	}
+	if !o.yes {
+		fmt.Fprint(d.stdout, "Pin the new version? [y/N] ")
+		line, err := bufio.NewReader(d.stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fail(1, "%v", err)
+		}
+		fmt.Fprintln(d.stdout)
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+			return fail(1, "not pinned; nothing was changed")
+		}
+	}
+	old, err := readNoFollow(cfg.Path)
+	if err != nil {
+		return fail(1, "cannot read the config %s: %v", cfg.Path, unwrapErr(err))
+	}
+	out, err := repinConfig(old, f.Version, f.Path)
+	if err != nil {
+		return fail(1, "%v: nothing was changed", err)
+	}
+	backup, err := backupAndReplace(cfg.Path, out, 0o600, stamp(d.now()), d.random)
+	if err != nil {
+		return fail(1, "cannot rewrite the config: %v", err)
+	}
+	fmt.Fprintf(d.stdout, "backup: %s\n", backup)
+	rep := &report{out: d.stdout}
+	fmt.Fprintln(d.stdout, "config check of what was written:")
+	generatedConfigCheck(rep, serveFlags{config: cfg.Path}, d.getenv, nil, d.uid, false)
+	if rep.code() >= 2 {
+		if err := atomicReplace(cfg.Path, old, 0o600, d.random); err != nil {
+			return fail(1, "the new config does not check clean and the old one could not be restored (%v): restore %s by hand", err, backup)
+		}
+		return fail(1, "the re-pinned config does not check clean; the old config was restored (the backup stays at %s)", backup)
+	}
+	fmt.Fprintf(d.stdout, "wrote the pin keys (harness.claude.versions, harness.claude.command) of %s; no other key was touched\n", cfg.Path)
+	fmt.Fprintln(d.stdout, "To use it: cirak stop && cirak start (both go through the restart guard).")
+	return 0
+}
+
+// repinConfig sets the two pin keys of a config document and keeps every other key; the result must pass the
+// strict parser.
+func repinConfig(data []byte, version, command string) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil || m == nil {
+		return nil, errors.New("the config is not a JSON object")
+	}
+	h, _ := m["harness"].(map[string]any)
+	c, _ := h["claude"].(map[string]any)
+	if c == nil {
+		return nil, errors.New("the config has no harness.claude section")
+	}
+	c["versions"], c["command"] = version, command
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, '\n')
+	if _, err := config.Parse(out); err != nil {
+		return nil, fmt.Errorf("the rewritten config would not pass the strict parser (%v)", err)
+	}
+	return out, nil
+}
+
+// versionLess compares two MAJOR.MINOR.PATCH strings numerically (both already match the pin pattern).
+func versionLess(a, b string) bool {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < 3 && i < len(pa) && i < len(pb); i++ {
+		x, _ := strconv.Atoi(pa[i])
+		y, _ := strconv.Atoi(pb[i])
+		if x != y {
+			return x < y
+		}
+	}
+	return false
+}
+
+// checkClaudeSingleUserHost is the read-only doctor part of ADR-021 A1 section 5: the pinned and the currently
+// found version, whether the pinned path is still a regular owned file, the verdict when the CLI changed, the
+// `auth status` result and the stat-only account warning. It never changes anything and never opens a file under
+// ~/.claude; under --from-unit the CLI is not run (it would run as the doctor's user, not the service's).
+func checkClaudeSingleUserHost(rep *report, env func(string) string, d doctorDeps) {
+	if m, err := claudeModeOf(env); err != nil || m != claudeModeSingleUser {
+		return
+	}
+	cmd, pin, home := env("CIRAK_CLAUDE_COMMAND"), strings.TrimSpace(env("CIRAK_CLAUDE_VERSIONS")), env("CIRAK_CLAUDE_HOME")
+	rep.ok("claude code (single_user): pinned %s at %s", pin, cmd)
+	if d.unit != nil || d.claudeRun == nil {
+		rep.unverified("claude code: the live version and login are not probed here (a --from-unit check cannot run the CLI as the service user)")
+		return
+	}
+	uid := claudeEffectiveUID(d.uid)
+	if why := claudeBinaryProblem(cmd, uid, true); why != "" {
+		rep.refuse("claude code: the pinned path %s; re-pin with `cirak init --update-claude-pin`", why)
+		return
+	}
+	rep.ok("claude code: the pinned path is still a regular executable file owned by the caller or root and not group or other writable")
+	probe := claudeProbe{uid: uid, home: func() (string, error) { return home, nil }, lookPath: func(string) (string, error) { return cmd, nil }, run: d.claudeRun, extraPath: splitList(env("CIRAK_CLAUDE_PATH"), string(os.PathListSeparator))}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	f := probe.detect(ctx)
+	switch {
+	case f.Version == "":
+		rep.unverified("claude code: the current version is unreadable (%s)", f.Reason)
+		return
+	case f.Version != pin:
+		rep.warn("claude code: the CLI changed since it was pinned (pinned %s, found %s): Claude Code runs will end `unknown` (IDENTITY_MISMATCH) until you re-pin with `cirak init --update-claude-pin`", pin, f.Version)
+	default:
+		rep.ok("claude code: the current version %s equals the pin", f.Version)
+	}
+	switch {
+	case f.Ready:
+		rep.ok("claude code: auth status reports a subscription login (%s)", f.Auth)
+	case strings.Contains(f.Reason, "UNVERIFIED"):
+		rep.unverified("claude code: %s", f.Reason)
+	default:
+		rep.warn("claude code: %s", f.Reason)
+	}
+	if w := claudeAccountWarning(home); w != "" {
+		rep.warn("%s", strings.TrimPrefix(w, "warning: "))
+	}
+}
