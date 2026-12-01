@@ -522,8 +522,7 @@ func claudeDenyList(env func(string) string, home, cfgPath string) []string {
 	add("/proc")
 	add("/sys")
 	if rt := claudeGetenv("XDG_RUNTIME_DIR"); rt != "" {
-		add(rt)
-		add(filepath.Join(rt, "cirak"))
+		add(rt) // covers the default admin socket directory ($XDG_RUNTIME_DIR/cirak)
 	}
 	state, conf := claudeGetenv("XDG_STATE_HOME"), claudeGetenv("XDG_CONFIG_HOME")
 	if state == "" {

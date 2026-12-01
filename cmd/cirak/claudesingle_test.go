@@ -304,6 +304,14 @@ func TestParseOpenCodePaths(t *testing.T) {
 	}
 }
 
+func TestParseOpenCodePathsDropsTheHomeAndItsAncestors(t *testing.T) {
+	out := []byte("data /home/u\nconfig /home\nstate /\ndb /home/u/.local/share/opencode/opencode.db\n")
+	got := parseOpenCodePaths(out, "/home/u")
+	if strings.Join(got, ",") != "/home/u/.local/share/opencode/opencode.db" {
+		t.Fatalf("got %v: the home and its ancestors must never become deny entries", got)
+	}
+}
+
 func TestOpenCodeDenyPaths(t *testing.T) {
 	f := newCSFixture(t)
 	defaults := []string{filepath.Join(f.home, ".config/opencode"), filepath.Join(f.home, ".local/share/opencode"), filepath.Join(f.home, ".local/state/opencode")}

@@ -75,14 +75,17 @@ func openClaudeAtForTest(c *csCheck) (any, error) {
 // found) and in both spellings.
 func TestSingleUserProtectsTheConfigDirectoryInBothSpellings(t *testing.T) {
 	c := newCSCheck(t)
+	// a config directory that is NOT one of the default Cirak directories, so only the loaded path protects it
 	real := filepath.Join(c.f.home, "realcfg")
 	_ = os.MkdirAll(filepath.Join(real, "proj"), 0o700)
-	_ = os.MkdirAll(filepath.Join(c.f.home, ".config"), 0o700)
-	if err := os.Symlink(real, filepath.Join(c.f.home, ".config/cirak")); err != nil {
+	linkDir := filepath.Join(c.f.home, "cfglink")
+	if err := os.Symlink(real, linkDir); err != nil {
 		t.Fatal(err)
 	}
+	c.cfg = filepath.Join(linkDir, "config.json")
+	fixXDG(t, map[string]string{"XDG_CONFIG_HOME": filepath.Join(c.f.home, "xc"), "XDG_STATE_HOME": filepath.Join(c.f.home, "xs")})
 	for name, root := range map[string]string{
-		"the configured spelling": filepath.Join(c.f.home, ".config/cirak/proj"),
+		"the configured spelling": filepath.Join(linkDir, "proj"),
 		"the resolved spelling":   filepath.Join(real, "proj"),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -211,7 +214,7 @@ func TestAccountWarningNamesTheDetectedLayout(t *testing.T) {
 // P3-3 (B), P3-4 (B), P3-8 (B), P3-6 (A) on init.
 func TestInitClaudeFlagsNoteAndHelp(t *testing.T) {
 	c := newClaudeIH(t, goodSpec())
-	if code := c.init(c.yesArgs("--claude", "--install-service", "--claude-home", "/x")...); code != 2 || !strings.Contains(c.errb.String(), "--claude-home") {
+	if code := c.init(c.yesArgs("--claude", "--install-service", "--claude-home", "/x")...); code != 2 || !strings.Contains(c.errb.String(), "are exclusive") {
 		t.Errorf("--claude with --claude-home: exit %d:\n%s", code, c.all())
 	}
 	c2 := newClaudeIH(t, goodSpec())
@@ -223,7 +226,7 @@ func TestInitClaudeFlagsNoteAndHelp(t *testing.T) {
 	if code := c3.init(c3.yesArgs("--claude")...); code == 0 || exists(c3.cfgPath()) || !strings.Contains(c3.errb.String(), "not available") {
 		t.Errorf("--claude without the detection dependency must refuse (exit %d):\n%s", code, c3.all())
 	}
-	if !strings.Contains(initUsage, "claude --version") || !strings.Contains(initUsage, "auth status") {
+	if !strings.Contains(initUsage, "init runs the trusted") || !strings.Contains(initUsage, "claude --version") || !strings.Contains(initUsage, "auth status") {
 		t.Error("the init help must say that init runs claude and opencode from PATH")
 	}
 }

@@ -68,8 +68,6 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		switch {
 		case probe.uid == 0:
 			return errors.New("--claude: " + claudeRootReason + " (D44 Q4); run init as a dedicated account")
-		case !w.sameUser:
-			return errors.New("--claude: single-user Claude Code runs as the invoking user; it cannot be combined with a different --service-user")
 		case !f.Ready:
 			return fmt.Errorf("--claude: %s; Claude Code is not set up and nothing was written", f.Reason)
 		case herr != nil:
