@@ -1,7 +1,9 @@
-# ADR-030: harness and model routing for Chat (D42, PROPOSED)
+# ADR-030: harness and model routing for Chat (D42, ACCEPTED D44)
 
-Date: 2026-12-01. Status: **PROPOSED**. Maintainer direction **D42** (2026-12-01): “Chat, workerları
-belirleyip hangisi için hangi modeli kullanacağını belirleyip bu 2 harness'ı kullanarak işleri
+Date: 2026-12-01. Status: **ACCEPTED (D44, 2026-12-01)**. Maintainer decision **D44** (#117 comment
+7320027715) accepted this ADR as recommended; the five questions of section 11 are decided there, and the
+recommendations, slices and bounds below are unchanged. Maintainer direction **D42** (2026-12-01): “Chat,
+workerları belirleyip hangisi için hangi modeli kullanacağını belirleyip bu 2 harness'ı kullanarak işleri
 yaptıracak.” The maintainer chooses the worker (session), the harness and the model for the task, and
 Cirak executes through its existing tools. This document writes no code; it proposes the contract and
 the slices.
@@ -601,7 +603,23 @@ tool contract, the existing-session continuation, or the D40/A1 security control
   sessions. A worker that needs a new Claude session is a D41 follow-up, not a hidden capability of this
   ADR.
 
-## 11. Maintainer questions (each with a recommendation)
+## 11. Decided (D44, 2026-12-01)
+
+The maintainer accepted ADR-030 as recommended in D44 (#117 comment 7320027715). The five questions are
+closed with these answers (verbatim in meaning; the recommendations and their rationale below are kept,
+and no slice or bound changes):
+
+1. **Agent allowlist.** The exact `harness.opencode.agents` list, detected by `init`; the default-only
+   write and explicit widening of section 3.2 remain.
+2. **Default model/agent.** The first configured entry is the default and is sent explicitly.
+3. **Claude model list.** Operator-only.
+4. **Worker sessions.** Reuse ADR-022 `create_session`; Claude Code creation after D41.
+5. **Discovery surface.** The lists live in `get_harness_capabilities`; no new `list_models` tool.
+
+The questions and recommendations as reviewed are kept below as the rationale; all five are answered as
+recommended.
+
+### Questions and recommendations (unchanged)
 
 1. **Agent allowlist.** Require `harness.opencode.agents` (exact visible primary names, first default)
    and detect it at `init`, or accept any agent the live `/agent` returns? **Recommend the exact
