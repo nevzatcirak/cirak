@@ -360,6 +360,7 @@ func checkClaude(rep *report, env func(string) string, roots, sessions []string,
 		rep.refuse("%v", err)
 		return
 	}
+	uid = claudeEffectiveUID(uid)
 	if mode == claudeModeSingleUser {
 		checkClaudeSingleUser(rep, env, roots, uid, home, cfgPath)
 		return

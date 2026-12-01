@@ -541,6 +541,9 @@ func (w *wizard) summaryText() string {
 		row("sessions", "every session under the root (root admission)")
 	}
 	row("listen", w.listen)
+	if w.claudeLine != "" {
+		row("claude code", w.claudeLine)
+	}
 	row("config", w.cfgPath)
 	tok := "new file"
 	if _, err := os.Lstat(w.tokenPath); err == nil {
@@ -552,6 +555,9 @@ func (w *wizard) summaryText() string {
 		svc = "none"
 	}
 	row("service", svc)
+	if w.claudeWarn != "" {
+		b.WriteString(w.claudeWarn + "\n")
+	}
 	return b.String()
 }
 

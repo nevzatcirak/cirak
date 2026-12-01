@@ -134,7 +134,7 @@ func (p claudeProbe) env() ([]string, error) {
 // exit codes are used.
 func (p claudeProbe) detect(ctx context.Context) claudeFinding {
 	if p.uid == 0 {
-		return claudeFinding{Reason: "single-user Claude mode is not offered to root"}
+		return claudeFinding{Reason: claudeRootReason}
 	}
 	found, err := p.lookPath("claude")
 	if err != nil {
@@ -206,6 +206,8 @@ func parseAuthMethod(out []byte) string {
 // Claude section is being written (an explicit --claude); without it the line only reports (section 4 item 6).
 func (f claudeFinding) summary(pinned bool) string {
 	switch {
+	case f.Reason == claudeRootReason:
+		return f.Reason
 	case !f.Ready:
 		return f.Reason + "; Claude Code is not set up"
 	case pinned:
