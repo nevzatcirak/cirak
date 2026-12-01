@@ -52,7 +52,11 @@ func itoa(n int) string {
 // to its 0600 file and its path is printed, but the 64-character value is never in the redirected output.
 func TestBinaryInitDoesNotPrintTheTokenToARedirectedStdout(t *testing.T) {
 	bin := builtBinary(t)
-	_, slave := openPTY(t)
+	master, slave := openPTY(t)
+	// ADR-029 S2: an interactive init shows one summary and waits for Enter, even when the flags gave every answer.
+	if _, err := master.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
 	base := privDir(t)
 	ws := filepath.Join(base, "ws")
 	if err := os.Mkdir(ws, 0o755); err != nil {

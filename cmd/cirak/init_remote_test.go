@@ -215,7 +215,7 @@ func TestInitRemoteAsksForItsAnswersOnATerminal(t *testing.T) {
 	h.tty = true
 	ws := h.dir("ws", 0o755)
 	// listen, OpenCode URL, one root, one session, the four remote answers, no lifecycle root, then spare lines
-	h.stdin = strings.Join([]string{"", "", ws, "", "ses_two", "", cert, key, "https://bridge.example", "operator", "", "", ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, cert, key, "https://bridge.example", "operator", "", "", ""}, "\n") + "\n"
 	cfg := h.cfgPath()
 	if code := h.init("--remote", "--config", cfg, "--token-file", filepath.Join(h.base, "cfg", "token")); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.all())
