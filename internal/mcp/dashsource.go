@@ -204,7 +204,7 @@ func notListed(err error) error {
 // authorizedOpenCode resolves an OpenCode session only if the ACL lists it; an unlisted
 // or invalid ID makes no native call.
 func (d *dashSource) authorizedOpenCode(ctx context.Context, harness, id string) (opencode.Session, *opencode.Client, error) {
-	if harness != "opencode" || !opencode.ValidID(id, "ses") || d.srv.Policy == nil || !d.srv.Policy.Sessions[id] {
+	if harness != "opencode" || !opencode.ValidID(id, "ses") || !d.srv.Policy.Admits(id) {
 		return opencode.Session{}, nil, dashboard.ErrNotFound
 	}
 	v, c, err := d.srv.authorized(ctx, id)

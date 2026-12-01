@@ -10,13 +10,11 @@ import (
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/execution"
-	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -98,7 +96,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	policy, err := security.New(strings.Split(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), strings.Split(env("CIRAK_ALLOWED_SESSIONS"), ","))
+	policy, err := newPolicy(env)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -107,6 +105,17 @@ func main() {
 	allSessions := make([]string, 0, len(policy.Sessions))
 	for id := range policy.Sessions {
 		allSessions = append(allSessions, id)
+	}
+	// ADR-029 A1: with no explicit session list there is nothing to lock at start; the writer takes each
+	// session's lock at the session's first mutation (the same directory, file names and flock), so single
+	// writer per session (ADR-010) holds in both modes. A reader takes none.
+	var sessionLocks *execution.SessionLocks
+	if !cfg.readOnly && policy.RootAdmission() {
+		sessionLocks, err = execution.OpenSessionLocks(env("CIRAK_WRITER_LOCK_DIR"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer sessionLocks.Close()
 	}
 	if !cfg.readOnly {
 		owner, err := acquireOpenCodeOwnership(env("CIRAK_WRITER_LOCK_DIR"), allSessions)
@@ -148,6 +157,9 @@ func main() {
 	// CIRAK_DASHBOARD_ADDR is set; local transports only.
 	// The one server builder (#291): a nil Claude adapter never reaches the interface.
 	mcpServer := newMCPServer(client, runs, token, policy, cfg.remote, cfg.readOnly, claude)
+	if sessionLocks != nil {
+		mcpServer.Locks = sessionLocks // never a nil pointer in the interface
+	}
 	lc.apply(mcpServer, runs)
 	log.Print(lc.summary(cfg.readOnly))
 	// ADR-024 S5 (D15 Q3): reply_permission is registered in reject_only by default;

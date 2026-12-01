@@ -175,7 +175,7 @@ component for secrets and the config itself).
 | `harness.claude.model` | string | `CIRAK_CLAUDE_MODEL` / `BRIDGE_CLAUDE_MODEL` | `""` | no |
 | `harness.claude.lang` | string | `CIRAK_CLAUDE_LANG` / `BRIDGE_CLAUDE_LANG` | `C.UTF-8` | no |
 | `acl.roots` | []string | `CIRAK_ALLOWED_ROOTS` / `BRIDGE_ALLOWED_ROOTS` | `[]` | no |
-| `acl.sessions` | []string | `CIRAK_ALLOWED_SESSIONS` / `BRIDGE_ALLOWED_SESSIONS` | `[]` | no |
+| `acl.sessions` | []string | `CIRAK_ALLOWED_SESSIONS` / `BRIDGE_ALLOWED_SESSIONS` | absent (ADR-029 A1, D39: absent means admission by root; present and empty is refused) | no |
 | `writer.lock_dir` | string | `CIRAK_WRITER_LOCK_DIR` / `BRIDGE_WRITER_LOCK_DIR` | `""` | no |
 | `writer.admin_socket` | string | `CIRAK_ADMIN_SOCKET` / `BRIDGE_ADMIN_SOCKET` | `""` | no |
 | `lifecycle.config_file` | string | `CIRAK_LIFECYCLE_CONFIG` / `BRIDGE_LIFECYCLE_CONFIG` | `""` | no |
