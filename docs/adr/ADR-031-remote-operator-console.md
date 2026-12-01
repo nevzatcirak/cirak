@@ -1,14 +1,19 @@
-# ADR-031: Remote operator console (dashboard + session timeline + web VS Code behind OIDC)
+# ADR-031: Remote operator console (dashboard + session timeline + web VS Code behind forward-auth, GitHub OAuth)
 
 Date: 2026-12-01. Status: **PROPOSED** (maintainer direction D43, 2026-12-01; task #692). Not accepted: the open
 questions of section 9 need the maintainer. This document changes no code, no deployment and no other ADR; every
-amendment it asks for (ADR-023 section 2, ADR-023 T11, the audit allowlist) is stated as a proposal and takes effect
-only when this ADR is accepted and a slice of section 8 is merged.
+amendment it asks for (ADR-023 T11: one more `Source` reader; ADR-023 section 1.1: a `seq` on audit-ring entries and
+the `prompt_bytes` attribute) is stated as a proposal and takes effect only when this ADR is accepted and a slice of
+section 8 is merged. ADR-023 section 2 is **not** amended: option (b) leaves the dashboard's own listener rule alone.
+
+**Revision 2 (2026-12-01, task #703)** answers reviews #698 (B, FAIL: P2-A cursor identity, P2-B Origin policy, 18 P3s)
+and #699 (C, PASS-WITH-NITS, 12 P3s). The disposition of every finding is in the PR report; the text changed only
+where a finding needed it.
 
 **Maintainer direction D43 (2026-12-01):** see the dashboard through `nevzatcirak.com`; see every stage of the chats
 in a proper interface; open the repository a session works in with an online VS Code; "do from the browser what I do
 on my own machine". Maintainer decisions of the same day: **oauth2-proxy with GitHub** (Traefik forward-auth, only the
-maintainer's GitHub account, GitHub MFA), **code-server** as a service of the `cirak` user, **separate hosts**:
+maintainer's GitHub account; GitHub MFA is a setting of that account, see section 7), **code-server** as a service of the `cirak` user, **separate hosts**:
 `console.nevzatcirak.com` (dashboard), `code.nevzatcirak.com` (code-server), `cirak.nevzatcirak.com/mcp` unchanged.
 
 ## 0. Summary of the recommendations
@@ -52,7 +57,7 @@ maintainer's GitHub account, GitHub MFA), **code-server** as a service of the `c
 | Option | What it is | Verdict |
 | --- | --- | --- |
 | (a) | The dashboard itself binds a private address with TLS like the Bridge; ADR-023's "never non-loopback" rule is amended for `remote` + TLS + explicit opt-in. | **Not recommended.** It changes the one fence that makes the dashboard safe to ship without credentials (the `0700` directory or loopback) and puts auth parsing inside the process that holds the writer state, the tokens and the OpenCode client. |
-| (b) | The dashboard stays on its Unix socket. A tiny authenticated gate in Cirak (`cirak console serve`) listens on the private address and proxies to the socket. | **Recommended.** The dashboard's fence is untouched; the gate is a separate process that can be read in one sitting and fuzzed; a gate bug cannot reach writer state, only the read-only socket. |
+| (b) | The dashboard stays on its Unix socket. A tiny authenticated gate in Cirak (`cirak console serve`) listens on the private address and proxies to the socket. | **Recommended.** The dashboard's fence is untouched; the gate is a separate process that can be read in one sitting and fuzzed; a gate **logic** bug cannot reach writer state, only the read-only socket. Code execution in the gate is another matter: the gate, the Bridge and code-server all run as the same `cirak` uid, so the real boundary is forward-auth + the gate secret + code-server's password, not the process split. |
 | (c) | Traefik talks to the Unix socket directly (no gate). | Rejected: Traefik cannot reach a `0700` user socket across users and containers without widening the directory, and nothing would enforce the second defence layer. |
 
 ### Gate behaviour (`cirak console serve`, a separate process, same binary)
@@ -60,21 +65,35 @@ maintainer's GitHub account, GitHub MFA), **code-server** as a service of the `c
 - Listens on `console.listen` (an RFC1918/ULA address, same address policy as `CIRAK_LISTEN`: no wildcard, no public,
   no name) with TLS (`console.tls_cert`, `console.tls_key`); it refuses to start without both. The Traefik backend
   transport verifies the certificate (`serversTransport`), as for the Bridge.
-- Methods: `GET` and `HEAD` only. Paths: an explicit allowlist generated from the dashboard route table plus the new
-  timeline routes (section 4); anything else is `404` before any upstream call. No request body is read.
+- Methods: `GET` and `HEAD` only (anything else is `405`). **No request may carry a body**: a `Content-Length` above 0,
+  any `Transfer-Encoding` or an `Expect` header is `400` before any upstream call, so nothing rides a GET into the socket.
+- **Paths.** An explicit allowlist generated from the dashboard route table plus the new timeline routes and the
+  per-item expand route (section 4). The **raw** request path is matched: it must satisfy `path.Clean(p) == p` and contain
+  no `%2f`, `%2F`, `%2e`, `%2E`, `%00` or backslash, otherwise `404`; the upstream request is **built from the matched
+  route and its validated parameters**, never from the raw string. Anything else is `404` before any upstream call.
 - **Three gates, all required, evaluated in this order, every failure `403` with a fixed body and no echo:**
-  1. **Host and Origin.** `Host` must equal one of `console.hosts` (default none: the gate does not start without it).
-     An `Origin` must be `https://<that host>`; the gate removes `Origin` before the upstream call (the dashboard
-     socket refuses any `Origin`).
+  1. **Host and Origin.** Exactly one `Host` header, compared **byte-exact, lower-cased, without a port and without a
+     trailing dot**, with an entry of `console.hosts` (entries are stored lower-case; default none: the gate does not
+     start without them). The dashboard socket applies no Host allowlist (`handler.go:118-120`), so this is the only Host
+     check. **Origin rule, by method:** for `GET` and `HEAD` an **absent** `Origin` is allowed (browsers omit it on
+     same-origin navigations, and these methods change nothing), and a **present** `Origin` must be exactly
+     `https://<that host>` (so a foreign origin, `null`, `http://<host>`, a value with a port or a second `Origin` header
+     are all `403`); any other method is `405` before the Origin is looked at, so no state-changing request exists in v1.
+     If a state-changing route is ever added, its `Origin` is **required** and exact. The gate removes `Origin` before
+     the upstream call (the dashboard socket refuses any `Origin`).
   2. **Shared secret header** `X-Cirak-Console-Gate`: compared in constant time with the secret read from
-     `console.gate_secret_file` (mode `0600`, owned by the service user; never an environment variable or argv value).
-     A missing, empty or wrong value is refused **before** the identity headers are looked at.
+     `console.gate_secret_file` (opened with `O_NOFOLLOW`; `fstat` must show a regular file, mode `0600` and the service
+     user as owner; never an environment variable or argv value; at least 32 random bytes, injected at deploy time and
+     never committed). A missing, empty or wrong value is refused **before** the identity headers are looked at.
   3. **Identity pair** (section 3): `X-Auth-Request-User` **and** `X-Auth-Request-Email`, both present, non-empty and
      matching the allowlist.
-- The gate strips every inbound `X-Auth-*`, `X-Cirak-*`, `X-Forwarded-*`, `Forwarded`, `Cookie` and `Authorization`
-  header before the upstream call and sends one header of its own, `X-Cirak-Operator`, for the dashboard's audit
-  attribution. The dashboard on the socket never trusts it for access control (the socket's `0700` directory is the
-  fence); it only displays it.
+- The gate strips every inbound `X-Auth-*`, `X-Cirak-*`, `X-Forwarded-*`, `X-Real-IP`, `X-Original-URL`,
+  `X-Rewrite-URL`, `Forwarded`, `Cookie`, `Authorization` and `Proxy-Authorization` header, and every header named by a
+  `Connection` header, before the upstream call, and sends one header of its own, `X-Cirak-Operator`, for display. The
+  proxy is built with `httputil.ReverseProxy.Rewrite` (not the deprecated `Director`): Go removes hop-by-hop headers
+  **after** `Director` returns, so a client `Connection: X-Cirak-Operator` could delete the gate's own header; S1 tests it.
+  The dashboard on the socket never trusts the header for access control (the socket's `0700` directory is the fence); it
+  only displays it.
 - Response headers add `Cache-Control: no-store` (repository content), `Referrer-Policy: no-referrer`,
   `X-Content-Type-Options: nosniff`; the dashboard's CSP (ADR-023 A1.6) is kept.
 
@@ -94,20 +113,31 @@ maintainer's GitHub account, GitHub MFA), **code-server** as a service of the `c
   residual risk of recommendation 1; it is why (i) the secret is bound to the **same middleware chain** in the
   prepared ix-deployment change, with the chain declared once and used by both routers, and (ii) the acceptance
   checklist of section 7 includes the negative test "send a forged identity pair to the route with no session cookie".
-- **Hardening to verify, not to rely on:** oauth2-proxy's alpha configuration can inject a fixed response header
-  (`injectResponseHeaders` with a static value) which `authResponseHeaders` would then copy, so the secret could exist
-  **only** on a successful auth response. UNVERIFIED: I did not read the alpha configuration page and the option
-  semantics (static value support) are not confirmed; if it works it removes the residual risk above and the desk should
-  prefer it.
+- **Preferred delivery, to be proven by the acceptance checklist: the secret travels with the auth response.** Review #699
+  read the oauth2-proxy alpha configuration: `injectResponseHeaders` accepts a header value "from either the
+  authenticated user's session or from a static secret value" (`secretSource`, base64 `value` or `fromFile`), and the
+  Traefik v2.11 `forward.go` source runs `req.Header.Del` on **every** name listed in `authResponseHeaders` before copying
+  the auth response's value (so a client-sent copy of a listed header is removed even when the auth response omits it).
+  With the gate secret returned by the auth hop and listed in `authResponseHeaders`, a router **without** forwardAuth
+  never carries the secret at all, and the "route built without forward-auth" residual above disappears. Costs: the
+  alpha configuration is declared incompatible with the legacy `--set-xauthrequest` flag (the identity headers then come
+  from `injectResponseHeaders` too), so the desk moves oauth2-proxy to the alpha configuration. Until the checklist
+  proves it on the real stack the **fallback** (the `headers` middleware above, with its residual) is what the gate
+  supports; the gate itself does not care which one delivers the header. The secret's value lives only in the deploy-time
+  configuration of the auth hop or the middleware (never committed), and the Traefik API and dashboard must not expose
+  the dynamic configuration.
 
 ### Documented behaviours the design depends on (sources, read 2026-12-01 by web fetch; output treated as data)
 
 - Traefik forwardAuth v2.11 (`https://doc.traefik.io/traefik/v2.11/middlewares/http/forwardauth/`): "If the service
   answers with a 2XX code, access is granted, and the original request is performed. Otherwise, the response from the
   authentication server is returned." `authResponseHeaders` copies headers from the auth response onto the forwarded
-  request, "replacing any existing conflicting headers". **Not documented: whether a client-sent header of the same name
-  is removed when the auth server does not return it.** The page says nothing about it, so the gate requires **both**
-  identity headers non-empty and the section 7 negative test is mandatory. `trustForwardHeader` and
+  request, "replacing any existing conflicting headers". **The page does not say whether a client-sent header of the same name
+  is removed when the auth server does not return it; the Traefik v2.11 source does** (review #699, `forward.go`: an
+  unconditional `req.Header.Del` for every name in `authResponseHeaders`, then a copy if present), on a router that has
+  forwardAuth. The gate still requires **both** identity headers non-empty, and the section 7 negative test stays
+  mandatory for every router that carries the secret. Underscore and dot aliases of header names (`X_Auth_User`) are only
+  safe when the entry-point `aliasHeadersStrategy` option is set (same source file). `trustForwardHeader` and
   `forwardedHeaders.trustedIPs` at the entry point are how `X-Forwarded-*` are trusted; the gate ignores them.
   `maxResponseBodySize` exists in v2.11 and defaults to unlimited; set it. `tls.insecureSkipVerify` must stay `false`.
 - oauth2-proxy (`https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview`, `.../providers/github`; docs
@@ -117,34 +147,48 @@ maintainer's GitHub account, GitHub MFA), **code-server** as a service of the `c
   to the Traefik address. `--trusted-ip` "is an authentication bypass, not a list of trusted reverse proxies": it must
   stay unset. **The GitHub provider has no documented "one user only" option**: `--github-user` is an allow-list
   **addition** ("to allow users to login by username even if they do not belong to the specified org and team"); the
-  documented restriction for one person is `--authenticated-emails-file` (one email) or an org/team. What
+  documented restrictions are an org/team or `--authenticated-emails-file` ("one per line"; a one-line file restricting
+  to one person is my **inference**, not a documented rule). What
   `--github-user` does when it is the only restriction is **not documented**; do not rely on it. Cookie options:
-  `--cookie-secure` (default true), `--cookie-samesite` (`lax`, `strict`, `none`), `--cookie-expire` (default 168 h),
-  `--cookie-domain`, `--whitelist-domain`.
-- The `/oauth2/auth` status codes and the Traefik example are **not on the pages I read** (UNVERIFIED here; the
-  ix-deployment PR must verify them from the oauth2-proxy source or by a probe).
+  `--cookie-secure` (default true), `--cookie-httponly` (default true), `--cookie-samesite` (`lax`, `strict`, `none`;
+  default empty), `--cookie-name` (default `_oauth2_proxy`; the page recommends a `__Host-` or `__Secure-` prefix with
+  secure cookies), `--cookie-expire` (default 168 h), `--cookie-domain`, `--whitelist-domain`. The GitHub provider
+  (source, review #699) takes the email only when it is **verified and primary** and leaves it empty otherwise, which the
+  gate refuses.
+- The `/oauth2/auth` status codes and a Traefik example are **not on the pages I read** (review #699: that page answered
+  404; UNVERIFIED here; the ix-deployment PR must verify them from the oauth2-proxy source or by a probe).
 
 ## 3. Identity and audit
 
 - **What is consumed.** `X-Auth-Request-User` and `X-Auth-Request-Email`, only after gates 1 and 2 passed. The
-  identity is the pair; both must match one entry of `console.allowed_identities` (a JSON array of
-  `{"user": "<github login>", "email": "<primary email>"}` objects, at most 8; an empty list refuses every request).
+  identity is the pair; both must match **the** entry of `console.allowed_identities` (a JSON array of
+  `{"user": "<github login>", "email": "<primary email>"}` objects. **v1 allows exactly one entry** (D43: the maintainer
+  only); the array shape is kept so a later ADR can allow more; zero or more than one entry refuses to start, and an
+  empty list never admits anyone).
   The allowlist is **Cirak's own**: oauth2-proxy's configuration is not trusted to be the only barrier.
-  A GitHub login can be renamed and re-registered by someone else; the email is what GitHub verifies; requiring both
-  narrows that, and question 3 asks the maintainer to confirm the match rule.
-- **Shown in the UI.** The top bar shows the identity (`user`, display only, escaped) and a "signed out at the
-  proxy" hint (a link to the oauth2-proxy sign-out URL from config, `console.signout_url`, https only).
-- **Audit.** A new audit event `console_access` is added to the closed event allowlist (`audit.go` `auditEvents`,
-  amendment of ADR-023 section 3/T-audit) with the attributes `operator` (the login), `route` (the **path template**,
-  e.g. `/session/{harness}/{id}/timeline`, never the raw URL or query), `outcome` (`allowed` or `refused`) and
-  `reason` for refusals (`host`, `origin`, `secret`, `identity`, `method`, `path`, `rate`). **No content, no query
-  values, no session ids of refused requests, no header values.** Written by the gate to the Bridge's audit writer
-  through the existing slog path (the gate is a separate process: it writes its own journal lines in the same
-  shape; the dashboard's ring shows only the lines the Bridge process wrote, so the gate's lines are visible in the
-  journal and, via the admin socket read (UNVERIFIED), in a later amendment; v1 does not claim the ring shows them).
-- **Rate and size.** The gate applies a per-source-IP failure budget (10 refusals per minute, then `429` for a
-  minute, counted on the refusal path only) and the dashboard's existing limits apply upstream (eight requests at a
-  time, five seconds).
+  Rationale (an **assumption** about GitHub, not read in GitHub's own documentation): a login can be renamed and the
+  old name re-registered by someone else, while the email is verified; the oauth2-proxy GitHub provider source (review
+  #699) does take the email only when it is verified and primary. Requiring both narrows the risk; question 3 asks the
+  maintainer to confirm the match rule.
+- **Shown in the UI.** The top bar shows the identity (`user`, taken from the gate's `X-Cirak-Operator`, display only,
+  escaped; nothing is shown when the header is absent, which is the loopback case) and a "signed out at the proxy" hint
+  (a link to the oauth2-proxy sign-out URL from config, `console.signout_url`, https only). Slice S2 tests the rendering
+  (escaped, absent without the header).
+- **Audit (journal, not the dashboard ring).** The gate is a separate process, so it writes **its own** structured
+  journal line per request (the same slog shape as the Bridge's AUDIT-01 lines) and does **not** write the Bridge's
+  in-memory audit ring; the v1 amendment of `auditEvents`/`auditAttrs` that the first revision proposed is **withdrawn**
+  (the ring would show a label nobody can emit into it). Line schema: `event=console_access`, `operator` (the login, or
+  empty when refused before identity), `route` (the **path template**, e.g. `/session/{harness}/{id}/timeline`, never the
+  raw URL or query), `outcome` (`allowed` or `refused`), `reason` for a refusal (`host`, `origin`, `secret`, `identity`,
+  `method`, `body`, `path`, `rate`) and, **for an allowed request only**, `session_id` of a session route (so "who
+  viewed which session" is recoverable; a refused request never logs a session id). **No content, no query values, no
+  header values.** Showing these lines in the dashboard (an admin-socket read) is a later, separate amendment,
+  UNVERIFIED.
+- **Rate and size.** The gate applies a failure budget **per TCP peer** (10 refusals per minute, then `429` for a
+  minute, counted on the refusal path only). Behind Traefik every request's peer is Traefik, so in the intended
+  deployment the budget is effectively global and protects against **direct access attempts to the private port**, not
+  against one client on the Traefik path; the gate ignores `X-Forwarded-*` for this. The dashboard's existing limits
+  apply upstream (eight requests at a time, five seconds).
 
 ## 4. Session timeline ("every stage of the chats")
 
@@ -153,29 +197,48 @@ One page per session, `GET /session/<harness>/<id>/timeline?before=<cursor>&limi
 the dashboard. Only an **admitted** session (one `Sessions()` lists) has a timeline: an unlisted one is `404` before any
 native call (ADR-023 T4), and `directory`/`workspace` query values sent to OpenCode are the ACL-validated root only.
 
-### Items, in one ordered list (each carries `source`, `kind`, `time`, `time_source`, `id`)
+### Items, in one ordered list (each carries `source`, `kind`, `time`, `time_source`, `id`, `seq`)
+
+**Identity of an item.** `id` is stable and per source; `seq` is the item's position in its own source:
+audit ring: a new monotonic **`seq`** assigned **at append** (a `uint64` field added to the ring entry; the writer is the
+Bridge process, the counter never repeats within a process lifetime and restarts with the ring, which is memory only),
+`id = audit:<seq>`; OpenCode messages and parts: the native message and part IDs (`msg_...`, `prt_...`), ordered by
+the native ID order; executions: the execution id plus the state word (`exe_...:running`); liveness and permission
+markers: the execution id plus the marker kind; diffs: the message id plus the file path.
 
 | # | Item | Source (exact) | What is shown |
 | --- | --- | --- | --- |
-| 1 | MCP call from Chat | the audit ring `AuditSource` (`prompt_submission`, `interrupt`, `guard_release`, `session_create`) filtered by `session_id` | the event, outcome, error code, principal, `execution_id`; **the shape of the arguments, never values**: for `send_prompt` the prompt **length in bytes** and whether an idempotency key was present; nothing of the prompt text (the prompt text itself is shown as item 2 when the harness stored it). |
+| 1 | MCP call from Chat | the audit ring `AuditSource` (`prompt_submission`, `interrupt`, `guard_release`, `session_create`) filtered by `session_id` | the event, outcome, error code, principal, `execution_id`; **the shape of the arguments, never values**: for `send_prompt` the prompt **length in bytes** (a new integer attribute `prompt_bytes` on the existing `prompt_submission` audit line and in `auditAttrs`, added by slice S3 with a test that the line still carries no prompt text; ADR-023 section 1.1 amendment) and whether an idempotency key was present (the existing `idem` tag); nothing of the prompt text (the prompt text itself is shown as item 2 when the harness stored it). |
 | 2 | Native user message | OpenCode `GET /session/:id/message` (`info.role == "user"`), Claude: the ADR-021 history store | the text, redacted and bounded |
 | 3 | Native assistant message | the same route (`info.role == "assistant"`) | the text parts, redacted and bounded |
-| 4 | Tool part | the `parts` of a message (`type` tool: read, edit, bash, ...) | the tool name and title, the state, **no tool output** by default; an output is available behind a per-item expand that applies the redactor and the byte cap |
+| 4 | Tool part | the `parts` of a message (`type` tool: read, edit, bash, ...) | the tool name and the state; the **title** (often the command line) passes the redactor and is **collapsed** for `bash`; **no tool output** by default: an output is available behind a per-item expand (route `GET /session/<harness>/<id>/timeline/item/<id>`, in the gate's path allowlist, same redactor and byte cap) |
 | 5 | Diff | `GET /session/:id/diff?messageID=<id>` for the user turn; `/vcs/diff` labelled "working tree, not per turn" | file, status, additions, deletions; the patch through the existing diff view (ADR-023 section 5.2) |
 | 6 | Execution state change | `Source.Executions()` of the session: created, running, a terminal state, with the execution id | state words from the fixed label maps |
 | 7 | Liveness or permission marker | the ADR-017 report block and the permission wait already on the detail page (`liveness.go` `reportView`, `permView`) | "no progress for N", "awaiting a human", "native unavailable since"; the fixed sentences only |
 
-### Ordering rule
+### Ordering rule and cursor
 
-Merge by `(time, source rank, source sequence)` where the source rank is the order of the table above and the sequence
-is the item's position inside its own source. **Items of one source are never reordered relative to each other**
-(a stable k-way merge), because native timestamps and the Bridge clock are different clocks; each item shows its
-`time_source` (`native` or `bridge`), and a legend says that cross-source order within the same second is by rank, not
-by cause. Items without a time (a diff keyed by message id) take the time of their message.
+The timeline is a **stream merge**: each source is a sequence ordered by its own `seq` (messages by native ID order, the
+audit ring by append order), and the page is produced by repeatedly taking, newest first, the head with the largest
+`(effective time, source rank, seq)`. The source rank is the order of the table above. Because native timestamps and the
+Bridge clock are different clocks, the **effective time** of an item is `max(its own time, the effective time of the
+preceding item of the same source)`, so a later item of a source can never sort before an earlier one of the same source
+(per-source order is preserved by construction) and the global key is a total order. Each item shows its `time_source`
+(`native` or `bridge`) and its own time; a legend says that cross-source order within the same second is by rank, not
+by cause. Items without a time (a diff keyed by message id) take the time of their message. The effective time of the
+first fetched item of a source is computed from that source's start (the window fetch begins one item early).
+
+**Cursor.** `before=<cursor>` is an opaque (base64url) encoding of the key `(effective time, rank, seq)` of the **last
+item of the previous page**, and is **exclusive**: the next page starts strictly after it in newest-first order, so there
+is no duplicate and no gap between pages. Because the cursor is a **key**, not an index, it stays valid when the item it
+named has rotated out. For the audit source, when a page reaches the oldest retained ring entry (`OldestSeq` greater
+than the first seq ever assigned) the page ends with an explicit **gap marker** item: "N older audit events have rotated
+out of the ring (seq a to b)"; the same marker is shown when a cursor falls below the oldest retained entry. An item is
+never skipped silently. The cursor is validated (length, charset, decoded fields in range) and a bad one is `400`.
 
 ### Pagination, bounds and redaction
 
-- Cursor pagination by item id, newest first with `limit` (default 50, maximum 100); a response cap of 512 KiB; a
+- Cursor pagination (above), newest first with `limit` (default 50, maximum 100); a response cap of 512 KiB; a
   per-text cap of 8 KiB with a "truncated, N bytes more" marker; at most 5 native reads per page request (messages are
   fetched once per page window, not per item). A source that fails shows "unavailable" **for that source** and the
   rest of the page is served (the dashboard's `503` is only for a total failure).
@@ -189,7 +252,11 @@ by cause. Items without a time (a diff keyed by message id) take the time of the
   the same slice, and a test still proves that no method of `Source` mutates.
 - **UNVERIFIED:** the response shape of OpenCode `parts` (tool part fields, text part fields). ADR-023 recorded only
   `info.summary`; slice 3 step 0 must record the shapes from the pinned upstream source and fixture them before the
-  merge code is written. The Claude items depend on ADR-021's history store gaining a read-only query (ADR-023 section
+  merge code is written. The routes of this section are those of the ADR-023 pin (`148842ef`, verified against ADR-023
+  and `internal/adapters/opencode/diff.go`); the **current** public OpenCode docs show `/api/...` routes with
+  `from`/`to`/`context` diff parameters and no `?messageID=`, a different version, so the deployed server's shape is
+  UNVERIFIED until step 0 runs against it. The redaction note "a secret split across two parts or messages is not
+  caught" stays on the page (DASHBOARD.md already says redaction is a convenience). The Claude items depend on ADR-021's history store gaining a read-only query (ADR-023 section
   1.4); until then the Claude timeline shows items 1, 6 and 7 and an explicit "history pending (ADR-021)" row.
 
 ## 5. "Open in VS Code" and the terminal
@@ -199,15 +266,20 @@ by cause. Items without a time (a diff keyed by message id) take the time of the
   `(admittedRoots []string, root string)` and returns `ok=false` for a root that is not byte-equal to an admitted one,
   a relative path, a path with `..`, a NUL, a control character or a `?`/`#` that would survive encoding. The code
   host comes from `console.code_url` (https only, host must be in `console.code_hosts`). code-server's documented
-  folder resolution order is the `workspace` query, then `folder`, then the command line (FAQ, read 2026-12-01).
+  folder resolution order is the `workspace` query, then `folder`, then the command line, then the last opened
+  workspace or directory (FAQ, read 2026-12-01); the link always supplies `folder`.
   **The link is a convenience, not a confinement:** code-server can open any folder the `cirak` user can read.
 - **code-server as a `cirak` user service, private address, TLS.** `--bind-addr <private ip>:<port>`, `--cert`
   and `--cert-key` (documented), user unit with `loginctl enable-linger` (UNVERIFIED for code-server; the pages
   document `systemctl --user enable --now code-server.socket` for socket activation and
   `code-server@$USER` for system units), `--disable-telemetry` and `--disable-file-downloads` (documented).
-  `--disable-update-check`, `--disable-file-uploads`, `--disable-workspace-trust` and `--extensions-dir` were **not
-  found** in the documentation I read; do not put them in a unit without checking `code-server --help` on the
-  deployed version.
+  `--disable-update-check`, `--disable-file-uploads` and `--disable-workspace-trust` were **not found** in the
+  documentation I read, and `--extensions-dir` appears only in a commented OpenRC example of the install page; do not put
+  any of them in a unit without checking `code-server --help` on the deployed version. **Workspace Trust** (review #699):
+  the link opens agent-touched and third-party content in an editor with a terminal, and VS Code's Workspace Trust is
+  what restricts tasks, workspace terminal profiles and extensions in an untrusted folder; do **not** disable it and do
+  **not** pre-trust the roots, and verify the deployed version's support and default before enabling the link
+  (UNVERIFIED in the documentation read).
 - **Recommendation: forward-auth AND code-server's own password (second factor); do not run `--auth none`.** A
   code-server session is an editor and an **integrated terminal as the user that runs it** (the documentation I read
   does not state this; it is how the product works and is UNVERIFIED in the docs): that user is the `cirak` user, whose
@@ -223,10 +295,14 @@ by cause. Items without a time (a diff keyed by message id) take the time of the
   private address gets the `cirak` user's shell.
 - **Separate cookie scope.** One oauth2-proxy instance **per host** with a host-only cookie
   (`console.nevzatcirak.com`, `code.nevzatcirak.com`), not one cookie for `.nevzatcirak.com`: code-server renders
-  extension webviews, and a domain cookie would be reachable by a compromise of that host (whether the oauth2-proxy
-  cookie is HttpOnly was not confirmed on the pages I read: UNVERIFIED). `cirak.nevzatcirak.com/mcp` gets **no**
+  extension webviews, and a domain cookie would be reachable by a compromise of that host (the oauth2-proxy cookie is `HttpOnly` and `Secure` by
+  default, DOCUMENTED on the overview page; the prepared change should still name `--cookie-name=__Host-...`,
+  `--cookie-samesite=lax`, `--cookie-httponly=true` and `--cookie-secure=true` explicitly, because a `__Host-` name defeats
+  cookie tossing from a sibling `.nevzatcirak.com` application). `cirak.nevzatcirak.com/mcp` gets **no**
   forward-auth: it keeps its bearer token (ADR-019) and is not part of this change.
-- **Terminal commands, shown on the session page as text to copy (no button executes anything):**
+- **Terminal commands, shown on the session page as text to copy (no button executes anything).** Each line is
+  generated **only** from a session ID that passes its strict pattern (a lower-case UUID for Claude Code,
+  `ses_[A-Za-z0-9]+` for OpenCode), never from a native title or path, and is omitted otherwise (S5 tests it):
   - OpenCode: `opencode attach http://127.0.0.1:4196`: **UNVERIFIED**. The port `4196` is the maintainer's; the
     `attach` subcommand and its argument form are from memory of the OpenCode CLI and were **not** checked against
     the pinned version (`148842ef`, ADR-023 section 1.2) or a running instance.
@@ -241,20 +317,21 @@ by cause. Items without a time (a diff keyed by message id) take the time of the
 1. The dashboard keeps no non-loopback listener and no new route that mutates; the `Source` interface stays read-only.
 2. Without the secret header **or** without an allowlisted identity pair, the gate answers `403` and makes **no**
    upstream call (a test counts upstream calls).
-3. The gate's own listener refuses to start without TLS, a host list, a secret file and an identity allowlist.
+3. The gate's own listener refuses to start without TLS, a host list, a secret file and an identity allowlist of exactly one entry.
 4. No secret value (gate secret, token, password) appears in argv, environment, config files in the repository, logs,
    audit lines, pages or test output; the secret file is read once at start and compared in constant time.
 5. No path is built from a request: the deep link and every native `directory` value come from the admitted session.
-6. Audit lines carry the operator, the route template and the outcome; **never** content, query values or headers.
+6. The gate's journal lines carry the operator, the route template, the outcome and (allowed requests only) a session id; **never** content, query values or headers.
 7. No Lokman code; D28 applies (token values only); no change to the two-user Claude mode or the MCP tool contract.
 
 ## 7. Deployment split
 
 | Where | What |
 | --- | --- |
-| **cirak (this repository, slices of section 8)** | `cirak console serve` (gate), its config keys (`console.listen`, `console.tls_cert`, `console.tls_key`, `console.socket`, `console.hosts`, `console.gate_secret_file`, `console.allowed_identities`, `console.signout_url`, `console.code_url`, `console.code_hosts`; env `CIRAK_CONSOLE_*`, secrets only by file), the timeline routes and `Source.SessionTimeline`, the deep-link builder, the audit event, `docs/deploy/CONSOLE.md` (operator setup, acceptance checklist), `cirak doctor` checks for the new keys. The names are **proposals** until slice 1. |
-| **ix-deployment (prepared by the desk; workers never touch it or the host)** | oauth2-proxy stacks (one per host, host-only cookies, `--set-xauthrequest`, `--reverse-proxy` with `--trusted-proxy-ip` set, `--authenticated-emails-file` with one email, no `--trusted-ip`, no `--pass-access-token`); the Traefik routers `console` and `code` with one shared middleware chain `forwardAuth` -> `headers` (secret) (`trustForwardHeader`, entry-point `trustedIPs`, `maxResponseBodySize`, `tls.insecureSkipVerify: false`); firewall instances `console` and `code` in `hb-firewall`; the code-server user unit template, certificate and the maintainer-set password; the user unit for `cirak console serve` and its `0600` secret file; DNS for the two hosts. |
-| **Acceptance checklist (the desk runs it; record results, never guess)** | (1) no cookie -> redirect or `403`, no upstream call; (2) forged `X-Auth-Request-*` pair with no session cookie on the console route -> refused; (3) valid session, wrong identity -> refused and audited; (4) request straight to the private port without the secret header -> `403`; (5) `Origin` of another host -> refused; (6) `POST`, `PUT`, `DELETE` -> `405` or `404`; (7) code-server WebSocket works through Traefik with the Host unchanged; (8) `/mcp` still works with its bearer and has no forward-auth. |
+| **cirak (this repository, slices of section 8)** | `cirak console serve` (gate), its config keys (`console.listen`, `console.tls_cert`, `console.tls_key`, `console.socket`, `console.hosts`, `console.gate_secret_file`, `console.allowed_identities`, `console.signout_url`, `console.code_url`, `console.code_hosts`; env `CIRAK_CONSOLE_*`, secrets only by file), the timeline routes and `Source.SessionTimeline`, the deep-link builder, the gate's audit journal line, `prompt_bytes` and the ring `seq`, `docs/deploy/CONSOLE.md` (operator setup, acceptance checklist), `cirak doctor` checks for the new keys. The names are **proposals** until slice 1. |
+| **Preconditions outside Cirak** | The maintainer's GitHub account has **MFA** enabled (D43): it is a GitHub account setting, Cirak cannot enforce or check it; the sign-in is the only door to the forward-auth session. |
+| **ix-deployment (prepared by the desk; workers never touch it or the host)** | oauth2-proxy stacks (one per host, host-only cookies named `__Host-...`, `--cookie-samesite=lax`, `--cookie-httponly=true`, `--cookie-secure=true`, the identity headers by `--set-xauthrequest` or, with the alpha configuration, by `injectResponseHeaders`, `--reverse-proxy` with `--trusted-proxy-ip` set, `--authenticated-emails-file` with one email, no `--trusted-ip`, no `--pass-access-token`); the Traefik routers `console` and `code` with one shared middleware chain `forwardAuth` (with `authResponseHeaders` listing the identity headers and, preferred, the gate secret header) -> or the fallback `headers` (secret) (`trustForwardHeader`, entry-point `trustedIPs` and `aliasHeadersStrategy`, `maxResponseBodySize`, `tls.insecureSkipVerify: false`, the Traefik API and dashboard not exposing dynamic configuration); firewall instances `console` and `code` in `hb-firewall`; the code-server user unit template, certificate and the maintainer-set password; the user unit for `cirak console serve` and its `0600` secret file; DNS for the two hosts. |
+| **Acceptance checklist (the desk runs it; record the exact status per case, never guess)** | (1) no session cookie on the console host -> **`302`** to the oauth2-proxy sign-in (or the proxy's `401`/`403` when the deployment is API-style; the desk records which), and **no upstream call**; (2) forged `X-Auth-Request-*` pair with no session cookie, on **every** router that carries the secret -> the same status as (1), never `200`; (3) valid session, identity not on the allowlist -> **`403`** and one `outcome=refused reason=identity` journal line; (4) request straight to the private port without the secret header -> **`403`**, zero upstream calls; (5) `Origin: https://evil.example` -> **`403`**; absent `Origin` on `GET` -> **`200`**; `Origin: null` -> **`403`**; (6) `POST`, `PUT`, `DELETE` -> **`405`**; a path outside the allowlist -> **`404`**; a `GET` with a body -> **`400`**; (7) code-server WebSocket works through Traefik with the Host unchanged; (8) `/mcp` still works with its bearer and has no forward-auth; (9) the gate secret appears on **no** router without forwardAuth (the preferred delivery) or the forged-identity test of (2) fails closed (the fallback). |
 
 ## 8. Slices (at most five; one PR each; RED-first tests; mutants)
 
@@ -265,58 +342,81 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
 1. **S1 gate** (`cmd/cirak console serve`, `internal/console/gate.go`): the three gates, header stripping, the path
    and method allowlist, the proxy to the socket, TLS-only start.
    Tests: no secret, empty secret, wrong secret -> `403` and **zero upstream calls** each; correct secret with no
-   identity -> `403`; `POST` -> `405`; a path outside the list -> `404` upstream-free; a spoofed
-   `X-Cirak-Operator`, `Cookie` and `Authorization` are not forwarded; `Origin` of another host refused; start
-   refused without TLS, secret file, hosts or allowlist; secret file with a mode wider than `0600` refused.
+   identity, with only one of the two identity headers, with an empty one, with a duplicate or case-variant identity
+   header -> `403` and **zero upstream calls** each; `POST` -> `405`; a body (`Content-Length` above 0,
+   `Transfer-Encoding`, `Expect`) on a `GET` -> `400` upstream-free; a path outside the list -> `404` upstream-free, and
+   the path cases `//`, `/./`, `%2f`, `%2e`, `%00`, backslash -> `404`; **Origin: absent on `GET`/`HEAD` allowed, the
+   same origin `https://<host>` allowed, a foreign origin, `null`, `http://<host>`, `https://<host>:8443` and a
+   second `Origin` header each `403`**; `Host` with a port, a trailing dot, upper case, a duplicate -> `403`; a spoofed
+   `X-Cirak-Operator`, `Cookie`, `Authorization`, `Proxy-Authorization`, `X-Real-IP`, `X-Original-URL` are not forwarded,
+   and a hostile `Connection: X-Cirak-Operator` does not delete the gate's own header (the proxy uses `Rewrite`); start
+   refused without TLS, secret file, hosts or allowlist; secret file with a mode wider than `0600`, a symlink, or a
+   foreign owner refused; the rate budget keys on the TCP peer.
    Mutants: skip the secret compare; compare with `==` instead of constant time (flagged by a timing-shape test or
    `subtle` use check); check identity before the secret; let one empty header pass; forward `Cookie`; accept `POST`;
-   skip the Origin check; default hosts to `*`.
-2. **S2 identity and audit** (`internal/console/identity.go`, audit allowlist amendment): the pair match, the
-   allowlist, the audit line.
+   skip the Origin check; treat an absent `Origin` as refused; accept `null`; default hosts to `*`; use `Director`
+   instead of `Rewrite`; open the secret file without `O_NOFOLLOW`.
+2. **S2 identity and audit** (`internal/console/identity.go`, the gate's journal line): the pair match, the
+   allowlist, the audit line, the top-bar identity.
    Tests: allowlisted user with the wrong email, wrong user with the right email, case and Unicode look-alikes
-   (`user` compared byte-exact after trim, never case-folded), empty allowlist refuses all, more than 8 entries
-   refused at start; the audit line has the operator and the **route template** and contains none of the query,
-   header or body bytes (golden test with a hostile query string); a refused request logs the reason and no session id.
-   Mutants: match user only; match email only; case-fold the user; log the raw URL; log a header value.
+   (`user` compared byte-exact after trim, never case-folded), an empty allowlist or more than one entry refused at
+   start; the journal line has the operator and the **route template** and contains none of the query, header or body
+   bytes (golden test with a hostile query string); a refused request logs the reason and **no session id**, an allowed
+   session route logs its session id; the dashboard renders `X-Cirak-Operator` escaped in the top bar and renders
+   nothing when it is absent.
+   Mutants: match user only; match email only; case-fold the user; log the raw URL; log a header value; log a session id
+   on a refusal; render the operator unescaped.
 3. **S3 timeline data** (`internal/dashboard` `Source.SessionTimeline`, `timeline_merge.go`, the OpenCode and Claude
-   readers): step 0 records the OpenCode `parts` shapes from the pinned source into the ADR section 4 note and
-   fixtures; the stable k-way merge; pagination; per-source failure.
+   readers, the ring `seq` and the `prompt_bytes` attribute in `internal/mcp/audit.go`): step 0 records the OpenCode
+   `parts` shapes from the pinned source into the ADR section 4 note and fixtures; the stream merge with effective
+   time; the cursor; per-source failure.
    Tests: golden merge of the seven sources with equal timestamps (rank rule), per-source order preserved under a
-   hostile clock (a later item with an earlier time), cursor round trip with no duplicate or gap, `limit` clamp, one
-   source failing leaves the others, an unlisted session -> `ErrNotFound` before any native call, the method-set test
-   still proves read-only.
-   Mutants: sort by time only (breaks per-source order); swap the rank; off-by-one cursor; ignore the `limit` clamp;
-   call native before the ACL check.
+   hostile clock (a later item with an earlier time keeps its place), **the ring assigns a monotonic `seq` at append and
+   the entry carries it**, **cursor round trip with no duplicate and no gap across several pages, with `before`
+   exclusive**, **ring rotation between two page requests: the cursor stays valid and the page ends with the explicit gap
+   marker, never a silent skip, and a cursor older than the oldest retained entry gives the marker**, a malformed cursor
+   -> `400`, `limit` clamp, one source failing leaves the others, an unlisted session -> `ErrNotFound` before any native
+   call, `prompt_submission` carries `prompt_bytes` and still no prompt byte, the method-set test still proves read-only.
+   Mutants: sort by time only (breaks per-source order); swap the rank; off-by-one cursor; inclusive `before`; cursor as
+   a ring index; drop the gap marker; ignore the `limit` clamp; call native before the ACL check; log the prompt text.
 4. **S4 timeline page and redaction** (`internal/dashboard` views, assets, the JSON twin): the page, the legend, the
    collapses, the caps.
    Tests: golden HTML and JSON for a fixture with a planted secret in a message, a tool command and a tool output (the
    output stays collapsed; every planted value is replaced in both forms); a pattern split by the 8 KiB cut is still
-   redacted (redact-then-truncate); every text is escaped (a `<script>` title); the page has no new script origin and
-   keeps the CSP of A1.6; the "Cirak does not see the chat text" note is present.
-   Mutants: truncate before redact; skip the redactor for tool output; render a text unescaped; drop the cap.
+   redacted (redact-then-truncate); a planted secret in a **tool part title** (a `bash` command line) is redacted and
+   collapsed; the per-item expand route applies the same redactor and cap and is in the gate's path allowlist; every text
+   is escaped (a `<script>` title); the page has no new script origin and keeps the CSP of A1.6; the "Cirak does not see
+   the chat text" note and the "redaction is a convenience" sentence are present.
+   Mutants: truncate before redact; skip the redactor for tool output or titles; render a text unescaped; drop the cap.
 5. **S5 deep link and docs** (`internal/console/deeplink.go`, `docs/deploy/CONSOLE.md`, `cirak doctor` keys, README and
    CONTRACTS pointers): the builder, the session page link and the terminal commands (as text), the operator runbook,
    the acceptance checklist of section 7.
    Tests: the builder refuses a root that is not admitted, a relative path, `..`, a NUL, a control character, a
    trailing-dot or case variant, an `https` host outside `console.code_hosts`; an admitted root round-trips with
-   percent-encoding (spaces, `#`, `?`, non-ASCII); the session page shows the link only for a listed session; a docs
+   percent-encoding (spaces, `#`, `?`, non-ASCII); the session page shows the link only for a listed session; the
+   terminal command lines are built only from IDs that pass the strict pattern and are omitted otherwise; a docs
    test requires that no sentence claims the OpenCode `attach` form is verified.
    Mutants: skip the admitted-root check; build from the request; skip encoding; accept `..`; accept a code host
-   outside the list.
+   outside the list; build a command line from a title.
 
 ## 9. Questions for the maintainer (five, with recommendations)
 
 1. **Gate trust: shared secret header (recommended) or mTLS from Traefik?** Secret is simpler and rotates by replacing
-   two files; mTLS leaves no secret in a route file but adds a client CA. Either way the three checks stay.
+   two files (a short `403` window while they differ); mTLS (`serversTransport.certificates`, confirmed in Traefik
+   v2.11) leaves no secret in a route file but adds a client CA, and has the same "proves the router, not forwardAuth"
+   property. The recommended delivery of the secret is **with the auth response** (section 2), which is stronger than
+   either. Either way the three checks stay.
 2. **code-server second factor: keep its own password (recommended) or `--auth none` behind forward-auth and the
    firewall?** The password costs one more login and removes the "reach the port, get a shell" residual.
 3. **Identity match: require the GitHub login **and** the verified primary email (recommended), or the email only?**
-   Logins can be renamed and re-registered; the email is what GitHub verifies; requiring both narrows both.
+   Logins can be renamed and re-registered and the email is verified (an assumption, section 3); requiring both
+   narrows both.
 4. **Claude Code in the timeline: ship with items 1, 6, 7 and the "history pending (ADR-021)" row (recommended), or wait
    until ADR-021 gains the read-only history query?** Shipping first gives the OpenCode view now.
 5. **code-server's user: keep the `cirak` user as decided (recommended by D43), or a second, lower-privilege user that
    can read only the project roots?** The `cirak` user's home holds Cirak's own secrets; a second user needs the
-   file-permission work of ADR-021 two-user mode and is the safer, costlier option. No change is proposed here.
+   file-permission work of ADR-021 two-user mode and is the safer, costlier option. No change is proposed here. The
+   blast radius of the `cirak` user's shell is that of the single-user Claude mode (ADR-021 A1, PR #684, PROPOSED).
 
 ## 10. Alternatives considered
 
@@ -334,14 +434,17 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
   was run; every statement about their behaviour is from documentation read by web fetch on 2026-11-30/12-01 or from
   the repository at `c009d63`. The long pages were truncated and partly summarised by the fetcher; a statement
   that rests only on such a summary is marked here.
-- **UNVERIFIED:** whether Traefik removes a client-sent identity header that the auth server does not return
-  (the page is silent); `/oauth2/auth` status codes and a Traefik example (not on the pages); oauth2-proxy
-  `injectResponseHeaders` static values; whether the oauth2-proxy cookie is HttpOnly; `--github-user` as the only
-  restriction; the OpenCode `parts` shapes; the OpenCode `attach` command form; code-server's terminal user and
-  `--auth none` semantics (no `--auth none` warning on the pages; no flag list for `--disable-update-check`,
-  `--disable-file-uploads`, `--disable-workspace-trust`, `--extensions-dir`); code-server user-unit and linger
-  instructions; the code-server version and release date (not on the pages); Traefik `addAuthCookiesToResponse` is
-  not in v2.11 and is not used.
+- **Closed by review #699 (upstream source and pages):** Traefik v2.11 removes a client-sent copy of every header listed
+  in `authResponseHeaders` (source); the oauth2-proxy cookie is `HttpOnly` and `Secure` by default (overview page); the
+  GitHub provider takes the email only when verified and primary (source); `injectResponseHeaders` supports a static
+  secret value (alpha configuration page) but is incompatible with the legacy `--set-xauthrequest`.
+- **UNVERIFIED:** that the preferred delivery (secret with the auth response) works on the real stack (acceptance item 9);
+  `/oauth2/auth` status codes and a Traefik example (that page answered 404); `--github-user` as the only restriction;
+  the OpenCode `parts` shapes and the deployed server's diff routes; the OpenCode `attach` command form; code-server's
+  terminal user, `--auth none` semantics and Workspace Trust support and default (no `--auth none` warning on the pages;
+  no flag list for `--disable-update-check`, `--disable-file-uploads`, `--disable-workspace-trust`); code-server user-unit
+  and linger instructions; the code-server version and release date (not on the pages); that the audit ring's `seq`
+  fits the ring's lock discipline (S3 step 0); Traefik `addAuthCookiesToResponse` is not in v2.11 and is not used.
 - **Sources (all read 2026-11-30 or 2026-12-01):** Traefik v2.11 forwardAuth and headers middleware pages;
   oauth2-proxy overview and GitHub provider pages (docs 7.15.x); code-server guide, FAQ and install pages; Claude Code
   sessions page; the repository files cited in section 1.
