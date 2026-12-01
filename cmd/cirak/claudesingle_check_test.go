@@ -135,6 +135,20 @@ func TestSingleUserRefusals(t *testing.T) {
 			t.Fatalf("a disjoint root is accepted:\n%s", out)
 		}
 	})
+	t.Run("both spellings of a protected path", func(t *testing.T) {
+		c := newCSCheck(t)
+		secrets := filepath.Join(c.f.home, "secrets")
+		_ = os.MkdirAll(filepath.Join(secrets, "sub"), 0o700)
+		link := filepath.Join(c.f.home, "deny-link")
+		if err := os.Symlink(secrets, link); err != nil {
+			t.Fatal(err)
+		}
+		c.env["CIRAK_CLAUDE_DENY_PATHS"] = link           // configured through the symlink
+		c.roots = []string{filepath.Join(secrets, "sub")} // the root is spelled with the resolved directory
+		c.mustRefuse(t, "acl.roots")
+		c.roots = []string{filepath.Join(link, "sub")} // and the other way round
+		c.mustRefuse(t, "acl.roots")
+	})
 	t.Run("deny_paths and path entries", func(t *testing.T) {
 		c := newCSCheck(t)
 		for _, bad := range []string{"relative/x", c.f.home + "/*", c.f.home + "/a[1]", c.f.home + "//x"} {

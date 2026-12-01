@@ -186,6 +186,9 @@ func TestUpdatePinRefusals(t *testing.T) {
 		if code := p.init("--update-claude-pin", "--yes", "--config", p.cfgPath()); code == 0 || readF(t, p.cfgPath()) != before || !strings.Contains(p.errb.String(), "unreadable") {
 			t.Fatalf("exit %d:\n%s", code, p.all())
 		}
+		if m, _ := filepath.Glob(p.cfgPath() + ".*"); len(m) != 0 || strings.Contains(p.out.String(), "backup:") {
+			t.Fatalf("an unreadable version must stop before anything is written (backups %v):\n%s", m, p.all())
+		}
 	})
 	t.Run("untrusted binary is not run and not pinned", func(t *testing.T) {
 		p := newPinEnv(t)
@@ -201,7 +204,7 @@ func TestUpdatePinRefusals(t *testing.T) {
 		p := newPinEnv(t)
 		p.setClaude(p.newVersion())
 		claudeEffectiveUID = func(int) int { return 0 }
-		if code := p.init("--update-claude-pin", "--yes", "--config", p.cfgPath()); code == 0 || !strings.Contains(p.errb.String(), "not offered to root") {
+		if code := p.init("--update-claude-pin", "--yes", "--config", p.cfgPath()); code == 0 || !strings.Contains(p.errb.String(), "not offered to root (D44 Q4); nothing to re-pin") {
 			t.Fatalf("exit %d:\n%s", code, p.all())
 		}
 	})

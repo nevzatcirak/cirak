@@ -352,10 +352,14 @@ func TestClaudeAccountWarningIsStatOnly(t *testing.T) {
 	if got := claudeAccountWarning(f.home); got != "" {
 		t.Fatalf("an empty home gives no warning, got %q", got)
 	}
-	for _, d := range []string{".ssh", ".aws", ".local/share/opencode"} {
+	for _, d := range []string{".ssh", ".local/share/opencode"} {
 		if err := os.MkdirAll(filepath.Join(f.home, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// ~/.aws is a plain FILE: Lstat sees it, anything that opens or lists it would not (stat-only, section 4 item 5)
+	if err := os.WriteFile(filepath.Join(f.home, ".aws"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	got := claudeAccountWarning(f.home)
 	for _, want := range []string{"~/.ssh", "~/.aws", "~/.local/share/opencode", "dedicated account"} {
