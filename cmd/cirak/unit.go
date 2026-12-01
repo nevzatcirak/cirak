@@ -142,9 +142,17 @@ func renderDropIn(o unitOptions) (string, error) {
 	return b.String(), nil
 }
 
-// userServiceMarker is the line every user service file written by `cirak start` carries. `cirak uninstall`
-// removes a service file only when it contains this marker (ADR-029 S3).
-const userServiceMarker = `Written by "cirak start"`
+// userServiceMarker is the line every user service file written by `cirak start` carries; initServiceMarker is
+// the one `cirak init --install-service` writes. `uninstall` accepts both (review #652 P3-5), and `start` refuses
+// a service file that carries neither (P3-1).
+const (
+	userServiceMarker = `Written by "cirak start"`
+	initServiceMarker = `Written by "cirak init"`
+)
+
+func hasServiceMarker(data []byte) bool {
+	return bytes.Contains(data, []byte(userServiceMarker)) || bytes.Contains(data, []byte(initServiceMarker))
+}
 
 // userUnitHeader is the comment of the systemd user unit (ADR-029 S3).
 const userUnitHeader = "# " + userServiceMarker + " (ADR-029 S3). Nothing in it is a secret.\n"
@@ -170,7 +178,8 @@ func renderUserUnit(o userUnitOptions) (string, error) {
 	b.WriteString("\n[Unit]\nDescription=Cirak: the MCP bridge to existing OpenCode sessions\nAfter=network.target\n\n[Service]\n")
 	fmt.Fprintf(&b, "ExecStart=%s serve\n", o.Binary)
 	fmt.Fprintf(&b, "Environment=CIRAK_CONFIG=%s\n", o.ConfigPath)
-	b.WriteString("Restart=on-failure\n\n[Install]\nWantedBy=default.target\n")
+	b.WriteString("# ADR-010 deployment item 4 / QUICKSTART section 1.4: no automatic restart. A crash restart would\n")
+	b.WriteString("# start a new writer lifetime without the ADR-010 writer fence.\nRestart=no\n\n[Install]\nWantedBy=default.target\n")
 	return b.String(), nil
 }
 

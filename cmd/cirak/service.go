@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -23,16 +22,18 @@ import (
 // from the operator, or runs as root. Tests inject the runner and the exec.
 
 type serviceConfig struct {
-	Path         string // the config file in use ("" when only the environment is set)
-	Listen       string
-	Remote       bool
-	ReadOnly     bool
-	TokenFile    string
-	TokenExpires string
-	AdminSocket  string
-	OverlayDir   string
-	LockDir      string
-	Sessions     int
+	Path          string // the config file in use ("" when only the environment is set)
+	Listen        string
+	Remote        bool
+	ReadOnly      bool
+	TokenFile     string
+	TokenExpires  string
+	AdminSocket   string
+	OverlayDir    string
+	LockDir       string
+	Sessions      int
+	RootAdmission bool // acl.sessions is absent/empty (ADR-029 S1): status names the root, not a count
+	Roots         []string
 }
 
 type serviceRunner interface {
@@ -200,7 +201,10 @@ func (s *service) startSystemd(ctx context.Context) error {
 }
 
 func (s *service) ensureUserUnit(path string) error {
-	if _, err := os.Lstat(path); err == nil {
+	if data, err := os.ReadFile(path); err == nil {
+		if !hasServiceMarker(data) {
+			return fmt.Errorf("%s exists but was not written by cirak start; leaving it in place", path)
+		}
 		fmt.Fprintf(s.d.stdout, "using existing user unit %s\n", path)
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -267,6 +271,14 @@ func (s *service) startLaunchd(ctx context.Context) error {
 		fmt.Fprintf(s.d.stdout, "wrote %s\n", plist)
 	} else if err != nil {
 		return err
+	} else {
+		data, err := os.ReadFile(plist)
+		if err != nil {
+			return err
+		}
+		if !hasServiceMarker(data) {
+			return fmt.Errorf("%s exists but was not written by cirak start; leaving it in place", plist)
+		}
 	}
 	return s.run(ctx, "launchctl", "bootstrap", s.launchDomain(), plist)
 }
@@ -379,7 +391,15 @@ func (s *service) status(ctx context.Context) error {
 	fmt.Fprintf(s.d.stdout, "listen: %s\n", s.cfg.Listen)
 	fmt.Fprintf(s.d.stdout, "mode: %s\n", mode)
 	fmt.Fprintf(s.d.stdout, "token expiry: %s\n", valueOr(s.cfg.TokenExpires, "unknown"))
-	fmt.Fprintf(s.d.stdout, "sessions: %d\n", s.cfg.Sessions)
+	if s.cfg.RootAdmission {
+		roots := strings.Join(s.cfg.Roots, ", ")
+		if roots == "" {
+			roots = "no root configured"
+		}
+		fmt.Fprintf(s.d.stdout, "sessions: root admission (%s)\n", roots)
+	} else {
+		fmt.Fprintf(s.d.stdout, "sessions: %d\n", s.cfg.Sessions)
+	}
 	switch s.kind(ctx) {
 	case serviceSystemdUser:
 		active, err := s.systemdActive(ctx)
@@ -419,42 +439,58 @@ func valueOr(v, def string) string {
 }
 
 func (s *service) uninstall(ctx context.Context, force, purge, yes bool) error {
-	unit, marker, err := s.serviceFile()
+	unit, err := s.serviceFile()
 	if err != nil {
 		return err
 	}
 	ours := false
 	if unit != "" {
-		if data, err := os.ReadFile(unit); err == nil && bytes.Contains(data, []byte(marker)) {
+		if data, err := os.ReadFile(unit); err == nil && hasServiceMarker(data) {
 			ours = true
 		}
 	}
 	if !ours && unit != "" {
 		fmt.Fprintf(s.d.stdout, "service file %s was not written by cirak; leaving it in place\n", unit)
 	}
-	var targets []string
+	var targets []purgeTarget
 	if ours {
-		targets = append(targets, unit)
+		targets = append(targets, purgeTarget{path: unit})
 	}
+	var notes []string
 	if purge {
-		for _, p := range []string{s.cfg.Path, s.cfg.TokenFile, s.cfg.OverlayDir, s.cfg.LockDir} {
-			if p == "" {
-				continue
-			}
-			if _, err := os.Lstat(p); err == nil {
-				targets = append(targets, p)
-			}
-		}
+		var extra []purgeTarget
+		extra, notes = s.purgeTargets()
+		targets = append(targets, extra...)
 	}
 	if len(targets) == 0 {
+		for _, n := range notes {
+			fmt.Fprintln(s.d.stdout, n)
+		}
 		fmt.Fprintln(s.d.stdout, "nothing to remove")
 		return nil
 	}
 	fmt.Fprintln(s.d.stdout, "will remove:")
-	for _, p := range targets {
-		fmt.Fprintf(s.d.stdout, "  %s\n", p)
+	for _, t := range targets {
+		fmt.Fprintf(s.d.stdout, "  %s\n", t.path)
 	}
-	if !yes {
+	for _, n := range notes {
+		fmt.Fprintln(s.d.stdout, n)
+	}
+	if purge {
+		// ADR-029: a purge is a typed yes, never --yes and never a plain y.
+		if !s.d.isTTY {
+			return errors.New("--purge needs a typed yes on a terminal; nothing was removed")
+		}
+		fmt.Fprint(s.d.stdout, "Type yes to remove these files: ")
+		line, err := bufio.NewReader(s.d.stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if strings.TrimSpace(line) != "yes" {
+			fmt.Fprintln(s.d.stdout, "nothing removed")
+			return nil
+		}
+	} else if !yes {
 		if !s.d.isTTY {
 			return errors.New("refusing to remove files without confirmation; pass --yes")
 		}
@@ -476,28 +512,32 @@ func (s *service) uninstall(ctx context.Context, force, purge, yes bool) error {
 			return err
 		}
 	}
-	for _, p := range targets {
-		if err := os.RemoveAll(p); err != nil {
-			return fmt.Errorf("remove %s: %w", p, err)
+	for _, t := range targets {
+		if err := removePurgeTarget(t); err != nil {
+			return err
 		}
-		fmt.Fprintf(s.d.stdout, "removed %s\n", p)
+		fmt.Fprintf(s.d.stdout, "removed %s\n", t.path)
+	}
+	if ours && s.d.goos == "linux" && s.kind(ctx) == serviceSystemdUser {
+		if err := s.run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func (s *service) serviceFile() (path, marker string, err error) {
+func (s *service) serviceFile() (string, error) {
 	switch s.d.goos {
 	case "linux":
-		p, err := s.userUnitPath()
-		return p, userServiceMarker, err
+		return s.userUnitPath()
 	case "darwin":
 		h, err := s.d.home()
 		if err != nil {
-			return "", userServiceMarker, err
+			return "", err
 		}
-		return filepath.Join(h, "Library", "LaunchAgents", agentLabel+".plist"), userServiceMarker, nil
+		return filepath.Join(h, "Library", "LaunchAgents", agentLabel+".plist"), nil
 	default:
-		return "", userServiceMarker, nil
+		return "", nil
 	}
 }
 
@@ -508,13 +548,14 @@ func (s *service) stopForUninstall(ctx context.Context, force bool) error {
 		if err != nil {
 			return err
 		}
-		if !active {
-			return nil
+		if active {
+			if err := s.guard(ctx, force); err != nil {
+				return err
+			}
+			return s.run(ctx, "systemctl", "--user", "disable", "--now", unitName)
 		}
-		if err := s.guard(ctx, force); err != nil {
-			return err
-		}
-		return s.run(ctx, "systemctl", "--user", "disable", "--now", unitName)
+		// An enabled-but-inactive unit still has a default.target.wants link; disable it (without --now).
+		return s.run(ctx, "systemctl", "--user", "disable", unitName)
 	case serviceLaunchdAgent:
 		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget()); err != nil {
 			return nil
@@ -558,7 +599,10 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		if cfg.Listen == "" {
 			cfg.Listen = "127.0.0.1:8080"
 		}
-		for _, id := range strings.Split(g("CIRAK_ALLOWED_SESSIONS"), ",") {
+		raw := g("CIRAK_ALLOWED_SESSIONS")
+		cfg.RootAdmission = raw == ""
+		cfg.Roots = splitList(g("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator))
+		for _, id := range strings.Split(raw, ",") {
 			if strings.TrimSpace(id) != "" {
 				cfg.Sessions++
 			}

@@ -128,6 +128,8 @@ func (h *serviceHarness) deps() serviceDeps {
 	}
 }
 
+func (h *serviceHarness) all() string { return h.out.String() + h.errb.String() }
+
 func (h *serviceHarness) run(args ...string) int {
 	h.t.Helper()
 	return runService(h.t.Name(), args, h.deps())
@@ -277,13 +279,10 @@ func TestS3UninstallRemovesOnlyMarkedFilesAndListsThemFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.cfg.TokenFile = filepath.Join(h.base, "token")
-	h.cfg.OverlayDir = filepath.Join(h.base, "overlay")
-	h.cfg.LockDir = filepath.Join(h.base, "locks")
-	for _, p := range []string{h.cfg.Path, h.cfg.TokenFile} {
-		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeCirakConfigFile(t, h.cfg.Path)
+	writeCirakTokenFile(t, h.cfg.TokenFile)
+	h.cfg.OverlayDir = filepath.Join(h.home, ".local", "state", "cirak", "overlay")
+	h.cfg.LockDir = filepath.Join(h.home, ".local", "state", "cirak", "writer-locks")
 	for _, p := range []string{h.cfg.OverlayDir, h.cfg.LockDir} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			t.Fatal(err)
@@ -291,7 +290,7 @@ func TestS3UninstallRemovesOnlyMarkedFilesAndListsThemFirst(t *testing.T) {
 	}
 	h.cfg.AdminSocket = filepath.Join(h.base, "admin.sock")
 	h.runner.output["systemctl --user is-active cirak.service"] = "active\n"
-	h.stdin = "y\n"
+	h.stdin = "yes\n"
 	if code := runService("uninstall", []string{"--purge", "--yes"}, h.deps()); code != 0 {
 		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
 	}
@@ -358,7 +357,7 @@ func TestS3UserUnitRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{userServiceMarker, "WantedBy=default.target\n", "ExecStart=/usr/bin/cirak serve\n"} {
+	for _, want := range []string{userServiceMarker, "WantedBy=default.target\n", "ExecStart=/usr/bin/cirak serve\n", "Restart=no\n"} {
 		if !strings.Contains(u, want) {
 			t.Errorf("renderUserUnit lacks %q:\n%s", want, u)
 		}
@@ -448,5 +447,233 @@ func TestS3ProductionRunnerDoesNotUseAShell(t *testing.T) {
 	out, err := (execServiceRunner{}).Output(context.Background(), "printf", "%s", "a;b")
 	if err != nil || string(out) != "a;b" {
 		t.Fatalf("execServiceRunner.Output = %q, %v; it may have run through a shell", out, err)
+	}
+}
+
+func writeCirakConfigFile(t *testing.T, p string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"harness":{"opencode":{"url":"http://127.0.0.1:4096"}},"acl":{"roots":["/tmp"],"sessions":["ses_a"]},"token":{"file":"/tmp/token"}}`
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeCirakTokenFile(t *testing.T, p string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(strings.Repeat("a", 64)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func markedUserUnit(t *testing.T, h *serviceHarness) string {
+	t.Helper()
+	unit := filepath.Join(h.home, ".config", "systemd", "user", "cirak.service")
+	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unit, []byte(userServiceMarker+"\n[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return unit
+}
+
+// C's P2-1 RED test: a config whose lock_dir is a populated working directory and
+// whose overlay_dir is HOME must not make --purge delete either.
+func TestS3PurgeCannotReachOutsideCiraksOwnFiles(t *testing.T) {
+	h := newServiceHarness(t)
+	unit := markedUserUnit(t, h)
+	writeCirakConfigFile(t, h.cfg.Path)
+	h.cfg.TokenFile = filepath.Join(h.base, "token")
+	writeCirakTokenFile(t, h.cfg.TokenFile)
+	working := filepath.Join(h.base, "working")
+	if err := os.MkdirAll(working, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(working, "held.lock"), []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.home, "keep"), []byte("home"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.LockDir = working
+	h.cfg.OverlayDir = h.home
+	h.cfg.AdminSocket = filepath.Join(h.base, "admin.sock")
+	h.runner.output["systemctl --user is-active cirak.service"] = "active\n"
+	h.stdin = "yes\n"
+	h.isTTY = true
+	if code := runService("uninstall", []string{"--purge"}, h.deps()); code != 0 {
+		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	for _, p := range []string{unit, h.cfg.Path, h.cfg.TokenFile} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("a file cirak wrote was left: %s", p)
+		}
+	}
+	for _, p := range []string{working, filepath.Join(working, "held.lock"), h.home, filepath.Join(h.home, "keep")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("uninstall removed something outside its own files: %s (%v)", p, err)
+		}
+	}
+}
+
+func TestS3PurgeNeedsTypedYesEvenWithYes(t *testing.T) {
+	h := newServiceHarness(t)
+	unit := markedUserUnit(t, h)
+	h.stdin = "y\n"
+	h.isTTY = true
+	if code := runService("uninstall", []string{"--purge", "--yes"}, h.deps()); code != 0 {
+		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(unit); err != nil {
+		t.Fatalf("--yes alone confirmed a purge: %v", err)
+	}
+}
+
+func TestS3StartRefusesAnUnmarkedUserUnit(t *testing.T) {
+	h := newServiceHarness(t)
+	unit := filepath.Join(h.home, ".config", "systemd", "user", "cirak.service")
+	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unit, []byte("[Unit]\nDescription=someone else\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runService("start", nil, h.deps()); code != 1 {
+		t.Fatalf("start exit %d, want 1\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if !strings.Contains(h.all(), "not written by cirak start") {
+		t.Fatalf("the refusal does not name the marker: %s", h.all())
+	}
+	if h.runner.has("run", "systemctl", "--user", "daemon-reload") || h.runner.has("run", "systemctl", "--user", "enable", "--now", "cirak.service") {
+		t.Fatalf("a foreign unit was enabled: %+v", h.runner.calls)
+	}
+}
+
+func TestS3UninstallDisablesAnInactiveUnitAndReloads(t *testing.T) {
+	h := newServiceHarness(t)
+	unit := markedUserUnit(t, h)
+	h.runner.output["systemctl --user is-active cirak.service"] = "inactive\n"
+	if code := runService("uninstall", []string{"--yes"}, h.deps()); code != 0 {
+		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(unit); err == nil {
+		t.Fatalf("uninstall left the marked unit")
+	}
+	if !h.runner.has("run", "systemctl", "--user", "disable", "cirak.service") {
+		t.Errorf("uninstall did not disable an inactive unit: %+v", h.runner.calls)
+	}
+	if h.runner.has("run", "systemctl", "--user", "disable", "--now", "cirak.service") {
+		t.Errorf("an inactive unit was stopped with --now: %+v", h.runner.calls)
+	}
+	if !h.runner.has("run", "systemctl", "--user", "daemon-reload") {
+		t.Errorf("uninstall did not daemon-reload after removing the unit: %+v", h.runner.calls)
+	}
+}
+
+func TestS3StopFailsClosedOnUnreadableIsActive(t *testing.T) {
+	h := newServiceHarness(t)
+	h.runner.errs["systemctl --user is-active cirak.service"] = errors.New("permission denied")
+	if code := runService("stop", nil, h.deps()); code != 1 {
+		t.Fatalf("stop exit %d, want 1\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if h.runner.has("run", "systemctl", "--user", "stop", "cirak.service") {
+		t.Fatalf("stop ran on an unreadable is-active: %+v", h.runner.calls)
+	}
+	if !strings.Contains(h.errb.String()+h.out.String(), "is-active") {
+		t.Fatalf("the refusal does not name is-active: %s%s", h.out.String(), h.errb.String())
+	}
+}
+
+func TestS3UninstallRefusesNonTTYWithoutYes(t *testing.T) {
+	h := newServiceHarness(t)
+	unit := markedUserUnit(t, h)
+	h.isTTY = false
+	if code := runService("uninstall", nil, h.deps()); code != 1 {
+		t.Fatalf("uninstall exit %d, want 1\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(unit); err != nil {
+		t.Fatalf("non-TTY uninstall removed the unit: %v", err)
+	}
+	if len(h.runner.calls) != 0 {
+		t.Fatalf("non-TTY uninstall touched the service manager: %+v", h.runner.calls)
+	}
+}
+
+func TestS3UninstallAcceptsAnInitLaunchAgentMarker(t *testing.T) {
+	h := newServiceHarness(t)
+	h.goos = "darwin"
+	plist := filepath.Join(h.home, "Library", "LaunchAgents", agentLabel+".plist")
+	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plist, []byte("<!-- Written by \"cirak init\" (ADR-027 section 2 item 5). -->\n<plist version=\"1.0\"><dict/></plist>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.runner.errs["launchctl print gui/1000/"+agentLabel] = errors.New("not found")
+	if code := runService("uninstall", []string{"--yes"}, h.deps()); code != 0 {
+		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(plist); err == nil {
+		t.Fatalf("an init-written LaunchAgent was left")
+	}
+}
+
+func TestS3StatusNamesRootAdmission(t *testing.T) {
+	h := newServiceHarness(t)
+	h.cfg.RootAdmission = true
+	h.cfg.Roots = []string{"/srv/ws"}
+	h.runner.output["systemctl --user is-active cirak.service"] = "inactive\n"
+	if code := runService("status", nil, h.deps()); code != 0 {
+		t.Fatalf("status exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if !strings.Contains(h.out.String(), "root admission") || !strings.Contains(h.out.String(), "/srv/ws") {
+		t.Errorf("status does not name root admission and the root:\n%s", h.out.String())
+	}
+	if strings.Contains(h.out.String(), "sessions: 0") {
+		t.Errorf("status still prints the misleading explicit-list count:\n%s", h.out.String())
+	}
+}
+
+func TestS3PurgeLeavesAPopulatedLockDirectory(t *testing.T) {
+	h := newServiceHarness(t)
+	unit := markedUserUnit(t, h)
+	h.cfg.LockDir = filepath.Join(h.home, ".local", "state", "cirak", "writer-locks")
+	if err := os.MkdirAll(h.cfg.LockDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.cfg.LockDir, "held.lock"), []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.stdin = "yes\n"
+	h.isTTY = true
+	if code := runService("uninstall", []string{"--purge"}, h.deps()); code != 0 {
+		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(h.cfg.LockDir, "held.lock")); err != nil {
+		t.Fatalf("a writer lock file was unlinked: %v", err)
+	}
+	if !strings.Contains(h.out.String(), "left in place") {
+		t.Fatalf("the lock directory was not reported as left: %s", h.out.String())
+	}
+	if _, err := os.Stat(unit); err == nil {
+		t.Fatalf("the marked unit was left")
+	}
+}
+
+func TestS3PurgeWithoutTTYRefuses(t *testing.T) {
+	h := newServiceHarness(t)
+	unit := markedUserUnit(t, h)
+	h.isTTY = false
+	if code := runService("uninstall", []string{"--purge", "--yes"}, h.deps()); code != 1 {
+		t.Fatalf("uninstall exit %d, want 1\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(unit); err != nil {
+		t.Fatalf("a non-TTY purge removed the unit without a typed yes: %v", err)
 	}
 }
