@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/config"
 )
 
 func TestProbeRoutingReadsOnlyTheSafeProjection(t *testing.T) {
@@ -92,5 +96,52 @@ func TestRoutingConfigBuildsTheCapabilityView(t *testing.T) {
 	}
 	if got := r.AgentPermissions["build"]["edit"]; got != "allow" {
 		t.Fatalf("permission = %q", got)
+	}
+}
+
+func TestRenderWritesOnlyTheDefaultRoutingByDefault(t *testing.T) {
+	w := &wizard{
+		d:     initDeps{now: func() time.Time { return time.Unix(1, 0) }, random: rand.Reader},
+		o:     &initOptions{roots: listFlag{"/tmp"}},
+		ocURL: "http://127.0.0.1:4096", listen: "127.0.0.1:8080", tokenPath: "/tmp/token", lockDir: "/tmp/lock",
+		expires: time.Unix(2, 0),
+		routing: routingInventory{
+			Models: []string{"provider/b", "provider/a"}, DefaultModel: "provider/a",
+			Agents:       []routingAgent{{Name: "build", Mode: "primary", Permission: map[string]string{"edit": "allow", "bash": "allow"}}, {Name: "plan", Mode: "primary", Permission: map[string]string{"edit": "deny", "bash": "deny"}}},
+			DefaultAgent: "build",
+		},
+	}
+	cfg, _, err := w.render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := config.Parse(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.Values["harness.opencode.models"].List, ","); got != "provider/a" {
+		t.Fatalf("default models = %q", got)
+	}
+	if got := strings.Join(f.Values["harness.opencode.agents"].List, ","); got != "build" {
+		t.Fatalf("default agents = %q", got)
+	}
+	if f.Has("harness.opencode.agent_permissions") {
+		t.Fatal("default-only init wrote an advisory permission map")
+	}
+	w.o.allDetected = true
+	cfg, _, err = w.render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err = config.Parse(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.Values["harness.opencode.models"].List, ","); got != "provider/a,provider/b" {
+		t.Fatalf("widened models = %q", got)
+	}
+	raw := f.EnvForm("harness.opencode.agent_permissions")
+	if !strings.Contains(raw, "plan") || strings.Contains(raw, "build") {
+		t.Fatalf("advisory map = %q, want plan only", raw)
 	}
 }
