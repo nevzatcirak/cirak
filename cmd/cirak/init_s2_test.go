@@ -152,8 +152,9 @@ func TestS2CredentialsAreNeverSentBeforeTheSignatureAndTheOwnerCheck(t *testing.
 				t.Errorf("a credential reached a server of unknown owner: %+v", c)
 			}
 		}
-		if !strings.Contains(h.all(), "manually") || !strings.Contains(h.all(), "could not be verified") {
-			t.Errorf("the refusal must say why and that the credential is configured manually: %s", h.all())
+		// R649-FIX-2: an unverified owner is not even selected automatically (ADR-029 B), so nothing asks for a credential
+		if !strings.Contains(h.errb.String(), "not selected automatically") || !strings.Contains(h.errb.String(), "--opencode-url") {
+			t.Errorf("the refusal must say the server is not selected automatically and name the explicit flag: %s", h.all())
 		}
 		h.nothingWritten()
 	})

@@ -96,8 +96,12 @@ func parseOpenCodeURL(raw string) (string, error) {
 
 // askOpenCodeURL asks until the answer is a valid loopback OpenCode URL (three tries, then the setup stops).
 func (w *wizard) askOpenCodeURL() (string, error) {
+	return w.askOpenCodeURLWithDefault(defaultOpenCode)
+}
+
+func (w *wizard) askOpenCodeURLWithDefault(def string) (string, error) {
 	for attempt := 1; attempt <= 3; attempt++ {
-		v, err := w.ask("OpenCode URL", defaultOpenCode)
+		v, err := w.ask("OpenCode URL", def)
 		if err != nil {
 			return "", err
 		}
@@ -329,9 +333,22 @@ func (w *wizard) resolveOpenCode() error {
 		w.chooseServer(u, "explicit")
 		res = w.d.probe(ctx, u, "", "")
 	default:
-		cands, foreign := w.detectOpenCodeCandidates(ctx)
+		found, foreign := w.detectOpenCodeCandidates(ctx)
+		// ADR-029 B: only a server whose listener is owned by the invoking user is selected automatically. A
+		// server whose owner cannot be determined (no /proc on this host) answered, but the user must choose it.
+		var cands, unverified []ocCandidate
+		for _, c := range found {
+			if c.owner == ownerSame {
+				cands = append(cands, c)
+			} else {
+				unverified = append(unverified, c)
+			}
+		}
 		for _, p := range foreign {
 			w.say("OpenCode: a server on 127.0.0.1:%d is owned by another user; it is not used (pass --opencode-url to use it deliberately)", p)
+		}
+		for _, c := range unverified {
+			w.say("OpenCode: a server answered on %s but its owner could not be verified; it is not selected automatically (use --opencode-url to use it deliberately)", c.url)
 		}
 		switch {
 		case len(cands) == 1:
@@ -353,6 +370,20 @@ func (w *wizard) resolveOpenCode() error {
 			}
 			w.ocURL, w.ocPort, w.ocOwner, res = c.url, c.port, c.owner, c.res
 			w.ocNote = ownerNote("", c.owner)
+		case len(unverified) > 0 && (w.o.yes || !w.d.isTTY):
+			var names []string
+			for _, c := range unverified {
+				names = append(names, "127.0.0.1:"+strconv.Itoa(c.port))
+			}
+			return fmt.Errorf("an OpenCode server answered on loopback (%s) but its owner could not be verified, so it is not selected automatically; pass --opencode-url to use it deliberately; nothing was written", strings.Join(names, ", "))
+		case len(unverified) > 0:
+			// no default: Enter does not select it, the user types the URL they mean
+			u, err := w.askOpenCodeURLWithDefault("")
+			if err != nil {
+				return err
+			}
+			w.chooseServer(u, "explicit")
+			res = w.d.probe(ctx, u, "", "")
 		case len(foreign) > 0 && (w.o.yes || !w.d.isTTY):
 			return errors.New("the only OpenCode server found is owned by another user; pass --opencode-url to use it deliberately; nothing was written")
 		case w.o.yes || !w.d.isTTY:

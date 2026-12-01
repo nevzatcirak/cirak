@@ -132,7 +132,11 @@ no `acl.sessions` and `config check` reports `admission: root`. If OpenCode asks
 **A credential is sent only to a server whose loopback listener is owned by you, and this holds for an explicit
 `--opencode-url` / `OPENCODE_URL` too**: for a server owned by another user, or whose owner this host cannot determine
 (for example no `/proc`), `init` sends nothing and tells you to configure the credential manually; the owner is read
-again right before each credential is sent. A scheme-less loopback URL such as `127.0.0.1:4097` is accepted as `http://127.0.0.1:4097`. The
+again right before each credential is sent. That read and the credential request are **not atomic**: a listener that
+changes hands in that window can still receive the credential. A server whose owner cannot be determined is **never
+selected automatically**: `init` asks you to type its URL (Enter does not choose it), and with `--yes` it stops. An
+OpenCode server is recognised by a real answer (an object from `GET /session/status` and an array from `GET /session`),
+not by any `200`. A scheme-less loopback URL such as `127.0.0.1:4097` is accepted as `http://127.0.0.1:4097`. The
 lifecycle root is asked only with `--advanced`. Then it checks every root, shows one **summary** that you accept with
 Enter (or change one line by typing its name), writes a `0600` config and a token file, and prints the connector values
 ([cmd/cirak/init.go](../cmd/cirak/init.go), [cmd/cirak/initdetect.go](../cmd/cirak/initdetect.go)). A representative

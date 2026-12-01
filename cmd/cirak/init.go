@@ -1126,13 +1126,42 @@ func probeOpenCode(ctx context.Context, baseURL, username, password string) open
 	if err != nil {
 		return openCodeProbe{}
 	}
-	_, err = c.Status(ctx)
+	status, err := c.Status(ctx)
 	var he *opencode.HTTPError
 	switch {
 	case err == nil:
+		// The OpenCode signature is a real OpenCode answer, not any 200 (review #657 P3-2). An idle server answers
+		// `{}` to GET /session/status (only busy and retrying sessions are listed), so the status body alone cannot
+		// tell it from a service that answers `200 {}` to everything: the pair of answers does. The status is an
+		// object whose keys are session IDs with a type, and GET /session is an array of sessions.
+		if !statusShapeOK(status) {
+			return openCodeProbe{}
+		}
+		sessions, lerr := c.List(ctx)
+		if lerr != nil || !sessionListShapeOK(sessions) {
+			return openCodeProbe{}
+		}
 		return openCodeProbe{Reachable: true}
 	case errors.As(err, &he) && he.Status == 401:
 		return openCodeProbe{Unauthorized: true}
 	}
 	return openCodeProbe{}
+}
+
+func statusShapeOK(m map[string]opencode.Status) bool {
+	for id, st := range m {
+		if !opencode.ValidID(id, "ses") || st.Type == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func sessionListShapeOK(list []opencode.Session) bool {
+	for _, s := range list {
+		if !opencode.ValidID(s.ID, "ses") {
+			return false
+		}
+	}
+	return true
 }
