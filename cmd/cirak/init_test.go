@@ -376,7 +376,9 @@ func TestInitInteractiveShowsTheTokenOnceOnATerminal(t *testing.T) {
 	h := newIH(t)
 	h.tty = true
 	ws := h.dir("ws", 0o755)
-	h.stdin = strings.Join([]string{ws, "", ""}, "\n") + "\n"
+	// the answers: the root, Enter on the summary, then "y" to "Show the token now so you can paste it into Claude? [y/N]"
+	// (ADR-029 S5, rc.1 finding 5)
+	h.stdin = strings.Join([]string{ws, "", "y"}, "\n") + "\n"
 	cfg := h.cfgPath()
 	tokenPath := filepath.Join(h.base, "cfg", "token")
 	if code := h.init("--config", cfg, "--token-file", tokenPath, "--session", "ses_two"); code != 0 {

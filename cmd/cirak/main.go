@@ -20,6 +20,9 @@ import (
 )
 
 func main() {
+	if topLevelHelp(os.Args[1:], os.Stdout) {
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Print(version.Text())
 		return
@@ -41,6 +44,10 @@ func main() {
 	}
 	for _, w := range warnings {
 		log.Print(w)
+	}
+	// ADR-029 S5: `token rotate` reads the same effective configuration and goes through the S3 restart guard.
+	if len(os.Args) > 1 && os.Args[1] == "token" {
+		os.Exit(runToken(os.Args[2:], productionTokenDeps(envOnly)))
 	}
 	// ADR-029 S3: the user service commands read the same effective configuration as the daemon, after the
 	// ADR-026 conflict rule. They never need --config (the default discovery is used), never run a shell and

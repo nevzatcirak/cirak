@@ -71,6 +71,7 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 type initOptions struct {
 	yes, local, remote, force bool
 	installService, noService bool
+	showToken                 bool
 	advanced                  bool
 	launchDaemon              bool
 	claudeHome                string
@@ -107,6 +108,7 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.BoolVar(&o.noService, "no-service", false, "install no service (the default)")
 	fs.BoolVar(&o.launchDaemon, "launch-daemon", false, "macOS: a system LaunchDaemon instead of the user LaunchAgent (needs --service-user)")
 	fs.StringVar(&o.claudeHome, "claude-home", "", "render the unit for a Claude Code adapter with this HOME (no NoNewPrivileges)")
+	fs.BoolVar(&o.showToken, "show-token", false, "print the new token once on this terminal (default: ask; never with --yes)")
 	fs.BoolVar(&o.advanced, "advanced", false, "also ask the lifecycle root where Chat may create sessions")
 	fs.BoolVar(&o.force, "force", false, "replace an existing config (a backup is made)")
 	fs.Usage = func() { fmt.Fprint(stderr, initUsage); fs.PrintDefaults() }
@@ -123,6 +125,8 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 		return nil, errors.New("--install-service and --no-service are exclusive")
 	case (o.launchDaemon || o.claudeHome != "") && !o.installService:
 		return nil, errors.New("--launch-daemon and --claude-home need --install-service")
+	case o.showToken && o.yes:
+		return nil, errors.New("--show-token needs a terminal and an answer of yours: it cannot be combined with --yes (--yes never prints a token)")
 	case o.local && o.remote:
 		return nil, errors.New("--local and --remote are exclusive")
 	}
@@ -1027,8 +1031,11 @@ func (w *wizard) connector() {
 		w.say("  URL:    http://%s/mcp", w.listen)
 	}
 	w.say("  Header: Authorization: Bearer <token>")
+	// ADR-029 D (rc.1 finding 5, #117): the token is not printed on its own. On a terminal it is shown when
+	// --show-token asks for it or when you answer yes to the question (default no); --yes never prints it.
+	onTerminal := w.newToken && w.d.isTTY && w.d.outTTY && !w.o.yes && !w.tokenShown
 	switch {
-	case w.newToken && w.d.isTTY && w.d.outTTY && !w.o.yes && !w.tokenShown:
+	case onTerminal && (w.o.showToken || (w.stagedToken == "" && w.askShowToken())):
 		w.tokenShown = true
 		w.say("  Token (shown once, it is in %s and nowhere else; run `set +o history` before you paste it):", w.tokenPath)
 		w.say("%s", w.token)
@@ -1044,6 +1051,19 @@ func (w *wizard) connector() {
 	default:
 		w.say("  Token: read it from %s (it is not printed)", w.tokenPath)
 	}
+}
+
+// askShowToken asks, default no, whether to print the token now. An answer that never comes is a no. It is not
+// asked in the staged flow, whose output is held until the end (the token is staged and not printed there).
+func (w *wizard) askShowToken() bool {
+	fmt.Fprint(w.d.stdout, "Show the token now so you can paste it into Claude? [y/N] ")
+	line, err := w.in.ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(w.d.stdout)
+		return false
+	}
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
 }
 
 func uniq(in ...string) []string {

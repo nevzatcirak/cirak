@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/admin"
+	"github.com/nevzatcirak/cirak/internal/config"
 )
 
 // ADR-029 S3: the user service commands start, stop, status and uninstall, and
@@ -33,7 +34,13 @@ type serviceConfig struct {
 	LockDir       string
 	Sessions      int
 	RootAdmission bool // acl.sessions is absent/empty (ADR-029 S1): status names the root, not a count
-	Roots         []string
+	// ADR-029 S5 (token rotate): the effective token lifetime bound and whether the token comes from a systemd credential.
+	TokenMaxLifetime string
+	TokenCredential  bool
+	// TokenElsewhere names the token.* keys whose effective value comes from a flag or the environment, not the
+	// config file: editing the file would change nothing (flag > environment > file).
+	TokenElsewhere []string
+	Roots          []string
 }
 
 type serviceRunner interface {
@@ -603,6 +610,13 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		}
 		if cfg.Listen == "" {
 			cfg.Listen = "127.0.0.1:8080"
+		}
+		cfg.TokenMaxLifetime = g("CIRAK_TOKEN_MAX_LIFETIME")
+		cfg.TokenCredential = g("CIRAK_TOKEN_CREDENTIAL") != ""
+		for _, k := range []string{"token.file", "token.expires"} {
+			if src := l.res.Source[k]; src == config.FromFlag || src == config.FromEnv {
+				cfg.TokenElsewhere = append(cfg.TokenElsewhere, k)
+			}
 		}
 		raw := g("CIRAK_ALLOWED_SESSIONS")
 		cfg.RootAdmission = raw == ""
