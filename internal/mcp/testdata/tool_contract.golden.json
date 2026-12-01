@@ -1395,6 +1395,42 @@
         {
           "additionalProperties": false,
           "properties": {
+            "allowed_agents": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "permission": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "allowed_models": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
             "bridge_session_creation": {
               "type": "boolean"
             },
@@ -1416,6 +1452,9 @@
                     "array"
                   ]
                 },
+                "default_model": {
+                  "type": "string"
+                },
                 "harness": {
                   "type": "string"
                 },
@@ -1424,6 +1463,15 @@
                 },
                 "interrupt": {
                   "type": "string"
+                },
+                "models": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
                 },
                 "native_lock": {
                   "type": "boolean"
@@ -1461,6 +1509,12 @@
                 "object"
               ]
             },
+            "default_agent": {
+              "type": "string"
+            },
+            "default_model": {
+              "type": "string"
+            },
             "evidence": {
               "type": "string"
             },
@@ -1469,6 +1523,32 @@
             },
             "harness_instance_id": {
               "type": "string"
+            },
+            "models": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "cost": true,
+                  "default": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "provider"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
             },
             "native_delegation": {
               "type": "string"

@@ -38,6 +38,13 @@ type Capabilities struct {
 	BridgeSessionCreation  bool     `json:"bridge_session_creation"`
 	Evidence               string   `json:"evidence"`
 	Guidance               string   `json:"guidance"`
+	// ADR-030 S1: the configured allowlist/default view and the live model inventory. Additive and
+	// omitted when no routing configuration is present.
+	AllowedModels []string       `json:"allowed_models,omitempty"`
+	AllowedAgents []AllowedAgent `json:"allowed_agents,omitempty"`
+	DefaultModel  string         `json:"default_model,omitempty"`
+	DefaultAgent  string         `json:"default_agent,omitempty"`
+	Models        []LiveModel    `json:"models,omitempty"`
 	// ClaudeCode is the ADR-021 §9 block, present only for a claudecode: session.
 	ClaudeCode *ClaudeCapabilities `json:"claudecode,omitempty"`
 }
@@ -446,6 +453,48 @@ func (s *Server) discoveryCall(ctx context.Context, name string, a args) (any, e
 		sort.Strings(out.Subagents)
 		out.ChildSessionInspection = paths["/session/{sessionID}/children"]["get"] != nil
 		out.NativeSessionCreation = paths["/session"]["post"] != nil
+		if s.Routing != nil {
+			out.AllowedModels = append([]string{}, s.Routing.AllowedModels...)
+			out.DefaultModel = s.Routing.DefaultModel
+			out.DefaultAgent = s.Routing.DefaultAgent
+			living := map[string]opencode.Agent{}
+			for _, a := range agents {
+				living[a.Name] = a
+			}
+			for _, name := range s.Routing.AllowedAgents {
+				aa := AllowedAgent{Name: name}
+				if a, ok := living[name]; ok {
+					aa.Mode = a.Mode
+					aa.Permission = a.Permission
+				}
+				if len(aa.Permission) == 0 {
+					if p, ok := s.Routing.AgentPermissions[name]; ok {
+						aa.Permission = p
+					}
+				}
+				out.AllowedAgents = append(out.AllowedAgents, aa)
+			}
+			if providers, e := c.ConfigProviders(ctx); e == nil {
+				var models []LiveModel
+				for _, p := range providers.Providers {
+					for id, m := range p.Models {
+						mid := m.ID
+						if mid == "" {
+							mid = id
+						}
+						if p.ID == "" || mid == "" {
+							continue
+						}
+						models = append(models, LiveModel{ID: p.ID + "/" + mid, Provider: p.ID, Default: p.ID+"/"+mid == s.Routing.DefaultModel, Cost: m.Cost})
+					}
+				}
+				sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+				out.Models = models
+				out.Evidence += "; live /config/providers"
+			} else {
+				out.Evidence += "; live /config/providers unavailable"
+			}
+		}
 		return out, nil
 	}
 	all, e := s.discover(ctx)

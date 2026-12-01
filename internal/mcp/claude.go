@@ -191,6 +191,22 @@ type ClaudeCapabilities struct {
 	ActiveTerminalControl bool     `json:"active_terminal_control"`
 	SessionCreation       bool     `json:"session_creation"`
 	ReadOnlyTools         bool     `json:"read_only_tools"`
+	Models                []string `json:"models,omitempty"`
+	DefaultModel          string   `json:"default_model,omitempty"`
+}
+
+func (s *Server) claudeModels() []string {
+	if s.Routing == nil {
+		return nil
+	}
+	return append([]string{}, s.Routing.ClaudeModels...)
+}
+
+func (s *Server) claudeDefaultModel() string {
+	if s.Routing == nil {
+		return ""
+	}
+	return s.Routing.ClaudeDefault
 }
 
 func (s *Server) claudeCapabilities(id string) (any, error) {
@@ -202,6 +218,7 @@ func (s *Server) claudeCapabilities(id string) (any, error) {
 		Evidence: "Declared by the Bridge (ADR-021 section 9); nothing was probed from the Claude Code CLI",
 		Guidance: "Claude Code sessions are continued by exact ID with a read-only tool profile; the Bridge has no approval path, so a denied tool is reported in permission_denials. Do not resume the same session in a terminal at the same time.",
 		ClaudeCode: &ClaudeCapabilities{Harness: "claudecode", Version: s.Claude.Version(), Capabilities: []string{"Read", "Glob", "Grep"}, ResumeExactID: true, NativeLock: false,
-			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: false, ReadOnlyTools: true},
+			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: false, ReadOnlyTools: true,
+			Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel()},
 	}, nil
 }

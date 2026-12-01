@@ -44,6 +44,14 @@ func sampleEnv(k Key) string {
 		case JSONArray:
 			return `["a","b"]`
 		case Comma:
+			switch k.Path {
+			case "harness.opencode.models":
+				return "provider/a,provider/b"
+			case "harness.opencode.agents":
+				return "build,plan"
+			case "harness.claude.models":
+				return "sonnet,opus"
+			}
 			return "ses_a,ses_b"
 		}
 		return "/opt/a" + string(os.PathListSeparator) + "/opt/b"
@@ -53,6 +61,8 @@ func sampleEnv(k Key) string {
 		return "/opt/x/value"
 	case k.Path == "server.public_origin":
 		return "https://bridge.example"
+	case k.Path == "harness.opencode.agent_permissions":
+		return `{"build":{"edit":"ask","bash":"ask"}}`
 	}
 	return "value"
 }

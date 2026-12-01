@@ -36,6 +36,10 @@ var (
 	turnsPattern  = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
 )
 
+// ValidModelName reports whether s is an exact model string the CLI argv accepts (the same rule
+// CheckArgv applies): one leading alphanumeric and at most 63 following [A-Za-z0-9._-].
+func ValidModelName(s string) bool { return modelPattern.MatchString(s) }
+
 const maxTurnsLimit = 1000
 
 // profileTools is the closed set of built-in tools a profile may name (§7: read-only).
