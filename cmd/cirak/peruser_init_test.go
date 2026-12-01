@@ -48,25 +48,18 @@ func TestD40ProcNetOwnerIsPerUidForRootToo(t *testing.T) {
 }
 
 func TestD40RootSummaryNamesTheOwnerAndNormalUsersGetNoOwnerRow(t *testing.T) {
+	// the summary text itself, with the invoking uid injected: no real root is needed and no ownership check runs
 	for _, tc := range []struct {
 		uid  int
 		want bool
-	}{{0, true}, {1001, false}} {
-		h := newIH(t)
-		h.owner = map[int]ownerState{4097: ownerSame} // the owner lookup of the invoking uid says: yours
-		ws := h.dir("ws", 0o755)
-		h.cwd = ws
-		h.tty = true
-		h.stdin = "\n\n"
-		// the exit code is not the point here: the fake uid is not the real owner of the files, so the final config
-		// check may refuse; the summary is printed before anything is written
-		h.initAs(tc.uid)
-		sum := s2Summary(h)
+	}{{0, true}, {1001, false}, {1002, false}} {
+		w := &wizard{d: initDeps{uid: tc.uid}, o: &initOptions{}, ocURL: "http://127.0.0.1:4097", ocNote: "owned by you", listen: "127.0.0.1:8080"}
+		sum := w.summaryText()
 		if got := strings.Contains(sum, "  owner        root\n"); got != tc.want {
 			t.Errorf("uid %d: owner row present=%v want %v:\n%s", tc.uid, got, tc.want, sum)
 		}
-		if !strings.Contains(sum, "http://127.0.0.1:4097") {
-			t.Errorf("uid %d: the summary does not show the chosen server:\n%s", tc.uid, sum)
+		if !strings.Contains(sum, "http://127.0.0.1:4097 (owned by you)") {
+			t.Errorf("uid %d: the summary does not show the chosen server and its owner:\n%s", tc.uid, sum)
 		}
 	}
 }
