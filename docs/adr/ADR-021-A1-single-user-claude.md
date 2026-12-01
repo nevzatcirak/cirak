@@ -1,14 +1,15 @@
 # ADR-021 A1: single-user Claude Code mode, enabled by `cirak init`
 
-Date: 2026-12-01 (revised the same day after reviews #688 and #689). Status: **PROPOSED** (maintainer decision **D41**,
+Date: 2026-12-01 (revised the same day after reviews #688, #689, then #696 and #697). Status: **PROPOSED** (maintainer decision **D41**,
 2026-12-01, chose single-user mode; the design below is not accepted until it is reviewed and the open questions of
 section 10 are answered).
 This document writes no code. It amends, **for one new mode only**:
 
 - [ADR-021](ADR-021-claude-code-adapter.md) section 1 (the wrapper), section 6 (discovery), section 8.1 (two users),
-  **section 8.2 (the child's `HOME` is the caller's; two more fixed variables)** and **section 8.3 (`--safe-mode` instead
-  of `--setting-sources user`, the generated inline settings, the extended post-init check)**, and its decision-summary
-  sentence "Nothing is inferred from `~/.claude`";
+  **section 8.2 (the child's `HOME` is the caller's; two more fixed variables)** and **section 8.3 (the generated inline
+  settings and the extended post-init check; `--setting-sources user`, `--strict-mcp-config` and `disableAllHooks` are
+  **kept**, `--safe-mode` is added only where it is observed to combine; the resume names the admitted transcript)**, and
+  its decision-summary sentence "Nothing is inferred from `~/.claude`";
 - the Claude clause of [ADR-029](ADR-029-zero-friction-setup.md) A1 (quoted in section 3.4 with its replacement).
 
 The two-user mode of ADR-021 (wrapper, sudoers, `hbclaude`) is unchanged and stays the hardened option.
@@ -26,17 +27,17 @@ not a feature. Quotes are short; quotes marked **[S]** passed through a page sum
 
 | Source | Used for |
 | --- | --- |
-| https://code.claude.com/docs/en/cli-reference | `--version`, `auth status`, `--safe-mode`, `--setting-sources`, `--settings`, `--tools`, `--permission-prompts` |
+| https://code.claude.com/docs/en/cli-reference | `--version`, `auth status`, `--resume`, `--safe-mode`, `--setting-sources`, `--settings`, `--strict-mcp-config`, `--tools`, `--permission-prompts` |
 | https://code.claude.com/docs/en/headless | `-p` behaviour, `--bare` and credentials, what `-p` loads |
 | https://code.claude.com/docs/en/authentication | credential location, precedence |
-| https://code.claude.com/docs/en/sessions | transcript location, `--resume` lookup, `--no-session-persistence` |
+| https://code.claude.com/docs/en/sessions | transcript location, `--resume` lookup and **resume by absolute `.jsonl` path**, `--no-session-persistence` |
 | https://code.claude.com/docs/en/memory | auto memory |
 | https://code.claude.com/docs/en/permissions | rule syntax, symlink semantics, Bash limits, evaluation order |
 | https://code.claude.com/docs/en/settings and `/settings-reference` | scope precedence, `blockReadsOutsideWorkingDirectories`, memory and checkpoint keys |
 | https://code.claude.com/docs/en/env-vars | memory and checkpoint variables |
 | https://code.claude.com/docs/en/checkpointing | debug log and snapshots |
 | https://code.claude.com/docs/en/managed-settings, `/sandboxing`, `/security` | managed scope, OS sandbox scope, same-user guidance |
-| https://opencode.ai/docs/ (config, providers, `cli/providers`, troubleshooting, server, cli) | where OpenCode keeps its credentials and data (the OpenCode docs describe the "V2" CLI; the V1 docs site was not fetched) |
+| https://opencode.ai/docs/ (config, providers, `cli/providers`, troubleshooting, server, cli) | where OpenCode keeps its credentials and data (the OpenCode docs describe the "V2" CLI; the V1 docs site was not fetched, and the installed OpenCode is 1.19.4, so the layout is taken from the installed version, section 2.5 item 2) |
 | `docs/evidence/R6_EVIDENCE_2026-11-21.md`, ADR-021 "As accepted live (R6)" | what the two-user canary proved and what it did not |
 | `internal/adapters/claudecode/argv.go:41-45,61-63,160-164`, `env.go:26`; `cmd/cirak/claude.go:92`; `internal/config/schema.go:75-98` | the code this ADR amends |
 
@@ -45,15 +46,19 @@ Two facts about what is **already proven** matter for everything below. (1) R6 i
 **two-user** layout; item 6 proved the managed rule applies in `-p` with inline settings that carried **no** permission
 rules. The inline `--settings` deny rules that `argv.go:61,63` builds today (`~/.claude/**`, `~/.config/anthropic/**`)
 were therefore **not** the thing that was shown to work: they are UNVERIFIED. (2) R6 item 5 observed `--safe-mode`
-accepted (exit 0, `mcp_servers=0`) on 2.1.325. Single-user mode cannot install a managed file (`/etc` needs root, which
-D40 and D41 want to avoid), so it stands on the unproven part. That is the main reason for recommendation 1.
+accepted (exit 0, `mcp_servers=0`) on 2.1.325, and R6's hostile-root fixtures (a project `.claude/settings.json` with a hook,
+an `env` block and an `apiKeyHelper`, a `.mcp.json` server, a `CLAUDE.md`) were run **with the ADR-021 section 8.3 argv**
+(`--setting-sources user --strict-mcp-config`, inline `disableAllHooks`): no file canary, no sink request, `mcp_servers=0`. That
+evidence belongs to those controls, so section 2.5 item 4 **keeps them**. Single-user mode cannot install a managed file
+(`/etc` needs root, which D40 and D41 want to avoid), so it stands on the unproven part. That is the main reason for
+recommendation 1.
 
 ## 1. Decision summary and recommendations
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| 1 | Threat model and mitigations | Single-user mode exposes the user's own files to the read tools **and lets the CLI itself write** (transcript append, auto memory, snapshots, debug log) into the very `$HOME` the operator's interactive Claude Code reads. The tool profile has no write tool, so the Cirak files cannot be tampered with, but the CLI's own writes must be switched off where a switch is documented and **observed** by a no-write snapshot in the canary. Keep the profile `Read,Glob,Grep` (no `Bash`, no `Edit`); refuse root; deny-rule every Cirak path actually configured, the OpenCode credential and data directories and the process surfaces; add `blockReadsOutsideWorkingDirectories`; run with `--safe-mode`; **re-run the canary in single-user form, inline rules only, before the mode is enabled by default.** |
-| 2 | Admission | A `claudecode:` session is admitted when its **real project directory resolves under an allowed root** (subdirectories included), found by reading the **names** of `~/.claude/projects/*` and resolving each candidate name to real directories by walking the filesystem (section 3); a name that resolves to a directory outside every allowed root, to nothing, or to more than one place with any of them outside, is not admitted. No transcript is opened. The explicit list stays optional. Amends ADR-021 section 6. |
+| 1 | Threat model and mitigations | Single-user mode exposes the user's own files to the read tools **and lets the CLI itself write** (transcript append, auto memory, snapshots, debug log) into the very `$HOME` the operator's interactive Claude Code reads. The tool profile has no write tool, so the Cirak files cannot be tampered with, but the CLI's own writes must be switched off where a switch is documented and **observed** by a no-write snapshot in the canary. Keep the profile `Read,Glob,Grep` (no `Bash`, no `Edit`); refuse root; deny-rule every Cirak path actually configured, the OpenCode credential and data directories and the process surfaces; add `blockReadsOutsideWorkingDirectories`; **exclude the project and local settings scopes explicitly** (`--setting-sources user`, `--strict-mcp-config`, inline `disableAllHooks`; `--safe-mode` in addition where it combines); **re-run the canary in single-user form, inline rules only, before the mode is enabled by default.** |
+| 2 | Admission | A `claudecode:` session is admitted when its **real project directory resolves under an allowed root** (subdirectories included), found by reading the **names** of `~/.claude/projects/*` and resolving each candidate name to real directories by walking the filesystem (section 3); a name that resolves to **exactly one** real directory under an allowed root is admitted, anything else (outside, nothing, **or more than one, even under one root**) is not, within a **total per-call budget** that fails closed; the run is tied to the admitted transcript by resuming its **absolute path**. No transcript is opened by the Bridge. The explicit list stays optional and covers a deliberate collision. Amends ADR-021 section 6. |
 | 3 | Detection in `init` | `claude` on `PATH`, owned by the caller; `claude --version`; `claude auth status`; pin the exact version and the resolved binary path; **one summary line, zero new questions** in the common case; never reads a credential file; a login whose method cannot be read is "logged in (method unknown)" and does not enable the mode by default. |
 | 4 | Version pin UX | `doctor` explains a drift; `cirak init --update-claude-pin` re-pins after a confirmation and the restart guard; never automatic. |
 | 5 | Config surface | `harness.claude.mode: single_user|two_user` (absent = `two_user`, today's behaviour); in `single_user` `command` is the `claude` binary itself, `home` is the caller's home, `sessions_file` and `model` are optional; two new optional keys (`harness.claude.path`, `harness.claude.deny_paths`). |
@@ -78,7 +83,7 @@ page: "The boundary is a permission prompt, so a Bash command you approve can st
 | TLS key (`~/.config/cirak/origin/origin.key` or own cert) | unreadable | **readable** unless denied |
 | Config (roots, ACL, ports) | unreadable | readable by the tools |
 | OpenCode password file named by the Cirak config | unreadable | **readable** unless denied |
-| **OpenCode's own provider credentials and data** (V2: the SQLite database `~/.local/share/opencode/opencode.db` holding "Saved API keys and OAuth tokens" and **every OpenCode session and message**; the legacy `auth.json` of the same directory; `~/.config/opencode/` and any project `opencode.json`, which may reference secrets with `{file:...}`/`{env:...}`; `~/.local/state/opencode/`) | unreadable | **readable** unless denied; **this is the most valuable secret of the account and also the transcript of sessions that are not in Cirak's ACL** (DOCUMENTED, opencode.ai/docs `cli/providers`, `config`, `troubleshooting`; the exact layout is version-dependent, `opencode debug paths` prints it, and the docs read do not give a file mode: UNVERIFIED) |
+| **OpenCode's own provider credentials and data** (V2: the SQLite database `~/.local/share/opencode/opencode.db` holding "Saved API keys and OAuth tokens" (`cli/providers`, verbatim); that it **also** holds the OpenCode sessions and messages is stated by one fetch summary and was not confirmed by a second reading, so it is **UNVERIFIED**; the legacy `auth.json` of the same directory; `~/.config/opencode/` and any project `opencode.json`, which may reference secrets with `{file:...}`/`{env:...}`; `~/.local/state/opencode/`) | unreadable | **readable** unless denied; **the credentials are the most valuable secret of the account; if the database also holds the sessions, those too are readable, including sessions outside Cirak's ACL (UNVERIFIED)** (DOCUMENTED for the credential location, opencode.ai/docs `cli/providers`, `config`, `troubleshooting`; the layout is version-dependent, the installed OpenCode is 1.19.4 while these pages describe V2, `opencode debug paths` prints the installed layout, and no page gives a file mode: UNVERIFIED). A **project-level** `opencode.json` or `.opencode` inside a working tree cannot be denied (the overlap refusal forbids such a root) and may reference secrets: stated residual |
 | **EnvironmentFile or credential file of the user's OpenCode service** (a user unit that starts OpenCode may load provider keys from a 0600 file anywhere) | unreadable | **readable** unless denied; Cirak cannot discover it without reading the unit, so it is an **operator-declared** deny path (`harness.claude.deny_paths`, section 6), prefilled by `init` with the known defaults and a one-line warning |
 | **Process surfaces**: `/proc/<pid>/environ` and `cmdline` of the Bridge and of OpenCode (inline `CIRAK_TOKEN`, `OPENCODE_SERVER_PASSWORD` and provider keys are supported configuration), `/proc/**`, `/sys/**`, the systemd credentials directory under `$XDG_RUNTIME_DIR` | unreadable (other uid) | **readable** (same uid) unless denied |
 | Lock dir, history dir, overlay dir (defaults `~/.local/state/cirak/**`; relocatable by `writer.lock_dir`, `harness.claude.history_dir`, `overlay.dir`) | unreadable | readable by the tools |
@@ -97,8 +102,8 @@ model-chosen content. What the official pages say (all DOCUMENTED unless marked;
 | Write | Where | Control | Decision |
 | --- | --- | --- | --- |
 | **Transcript append** of the session being resumed | `~/.claude/projects/<project>/<session-id>.jsonl` (sessions page) | `--no-session-persistence` suppresses it for one `-p` run | **Not used.** Continuing the existing native session (AGENTS.md: preserve existing native session continuity) means the resume must append to that transcript. It is the product's purpose and is bounded to the session the operator admitted; the Bridge never reads it. |
-| **Auto memory** | "Auto memory is on by default in local sessions" (memory page); stored under `~/.claude/projects/<project>/memory/` **[S]**; "Claude reads and writes files in this directory throughout your session" **[S]**; the permissions table says file modification needs approval "except files such as Claude Code's own plan and auto memory files" | settings key `autoMemoryEnabled: false`; environment variable `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`; `--bare` skips it | **Disable both ways**: `autoMemoryEnabled:false` goes into the inline settings document and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` joins the fixed child environment (`ScrubEnv`, section 2.4 item 5). Whether `-p` with a three-tool profile writes memory at all, whether `--safe-mode` already suppresses it, and whether the settings key survives `--safe-mode` are **UNVERIFIED**: the headless page says only that `-p` "discovers and loads" what an interactive session would, and `--bare` is the documented skip. The no-write snapshot of the canary decides. `autoMemoryDirectory` was described inconsistently by two summaries and is **not** used. |
-| **Debug log** | `~/.claude/debug/<session-id>.txt` (checkpointing page); on only with debug logging (`/debug`) is suggested but **not confirmed** | `CLAUDE_CODE_DEBUG_LOGS_DIR` relocates it **[S]**; no documented full disable | Accepted residual; the canary snapshot reports whether a `-p` run creates it. |
+| **Auto memory** | "Auto memory is on by default in local sessions" (memory page); stored under `~/.claude/projects/<project>/memory/` **[S]**; "Claude reads and writes files in this directory throughout your session" **[S]**; the permissions table says file modification needs approval "except files such as Claude Code's own plan and auto memory files" | settings key `autoMemoryEnabled: false`; environment variable `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`; `--bare` skips it | **Disable both ways**: `autoMemoryEnabled:false` goes into the inline settings document and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` joins the fixed child environment (`ScrubEnv`, section 2.4 item 5). Whether `-p` with a three-tool profile writes memory at all and whether the settings key survives `--safe-mode` are **UNVERIFIED**: the headless page says only that `-p` "discovers and loads" what an interactive session would, and `--bare` is the documented skip; the cli-reference says `--safe-mode` leaves "auto memory" among the things that "do not load" (verbatim), which is about loading, not about writing. **Two ways to switch it back on exist and both must be closed:** the variable has the documented value `0` ("Set to `0` to force auto memory on even when `--bare` mode or `autoMemoryEnabled: false` would otherwise disable it", env-vars page, verbatim), and a settings `env` block "take[s] effect no matter how `claude` was launched" (env-vars page); a project or local settings file could therefore set `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0`, which is why section 2.5 item 4 excludes those scopes. `autoMemoryDirectory` is DOCUMENTED ("read from any settings scope: user, project, local, policy, or `--settings`", memory page) and is **not used**; because it is readable from any scope, the project and local scopes matter here too. The no-write snapshot of the canary decides the rest. |
+| **Debug log** | `~/.claude/debug/<session-id>.txt` (checkpointing page); written when debug logging is on (`--debug`, `/debug` or the `DEBUG` environment variable, per the checkpointing and env-vars pages as read in review #696, **[S]**); the child's argv and environment pass none of them, so none is expected | `CLAUDE_CODE_DEBUG_LOGS_DIR` relocates it **[S]**; no documented full disable | Accepted residual; the canary snapshot reports whether a `-p` run creates it. |
 | **File snapshots** (checkpoints) | path not found in the pages read; "100 most recent checkpoints", swept after about 30 days | `fileCheckpointingEnabled` and `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1` **[S]** | Disable both (inline settings and fixed variable); whether snapshots apply to `-p` is UNVERIFIED. The profile has no tool that edits files, so there should be nothing to snapshot. |
 | **`~/.claude.json`** | "a fifth file ... that it writes for itself", with "per-project state such as trust decisions" (settings page) | none documented | Accepted residual; listed in the canary's allowed-difference set with its reason. |
 | Prompt history, plans, plugin cache, telemetry | `CLAUDE_CODE_SKIP_PROMPT_HISTORY` "suppress transcript writes in all modes" would break resume (**never set**); `plansDirectory`; `CLAUDE_CODE_PLUGIN_CACHE_DIR`; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` already set (ADR-021 section 8.2) | as listed | Observed by the snapshot; anything outside the allowed set fails the canary. |
@@ -112,8 +117,8 @@ is the purpose of the product, and the rest are observed.
 Bypass means: a prompt-injected or confused session reads a file the rules were meant to deny and prints it. In
 decreasing order of damage, **for the one OS user who runs Cirak and nobody else**:
 
-1. **OpenCode's provider credentials and its session database**: the account's model-provider keys (billing and
-   confidentiality) and every OpenCode conversation, including those outside Cirak's roots and ACL.
+1. **OpenCode's provider credentials** (and, if its database also holds the sessions, UNVERIFIED, the OpenCode conversations
+   including those outside Cirak's roots and ACL): the account's model-provider keys (billing and confidentiality).
 2. **The Bridge token** (at most 168 h, ADR-019): MCP access to that user's admitted sessions only, including
    `send_prompt`; it does not widen what the operator already allowed.
 3. **The OpenCode password file and process environments** (`/proc/<pid>/environ`): the OpenCode API of the same user's
@@ -146,9 +151,14 @@ the two-user mode.
      `harness.opencode.password_file`, `harness.claude.sessions_file`), **`writer.lock_dir`, `harness.claude.history_dir`,
      `overlay.dir`** (relocated or not), and the directory of `writer.admin_socket` (default under `$XDG_RUNTIME_DIR/cirak`);
    - the CLI: `~/.claude/**` and `~/.config/anthropic/**` (existing rules);
-   - **OpenCode**: `~/.config/opencode/**`, `~/.local/share/opencode/**`, `~/.local/state/opencode/**` (the layout the docs
-     give; `XDG_DATA_HOME` and `OPENCODE_DB` are honoured when set in the invoking environment), and every path of
-     `harness.claude.deny_paths` (the operator-declared EnvironmentFile or credential file of the OpenCode service, section 2.2);
+   - **OpenCode**: the layout of the **installed** version, taken from `opencode debug paths` (DOCUMENTED on the cli page: it
+     prints the labelled paths home, data, config, cache, state, tmp, bin, log, repos and db) run by `init` as a fixed-argv,
+     read-only, time-limited subprocess with the scrubbed environment, each reported path validated (absolute, clean, no glob
+     character) and kept in the config; the V2 defaults `~/.config/opencode/**`, `~/.local/share/opencode/**`,
+     `~/.local/state/opencode/**` are used when the command is unavailable (UNVERIFIED for 1.19.4), and every path of
+     `harness.claude.deny_paths` (the operator-declared EnvironmentFile or credential file of the OpenCode service, section
+     2.2). `init` runs in the invoking environment, **not the OpenCode service's**: when the service sets `XDG_DATA_HOME`
+     or `OPENCODE_DB` differently, the relocated path must be declared in `deny_paths` (stated residual);
    - **process and runtime surfaces**: `//proc/**`, `//sys/**`, and `$XDG_RUNTIME_DIR/**` rendered absolute.
    Every path is rendered **in both spellings**: as configured and as `EvalSymlinks` returns it (a relocated directory that
    is itself a symlink resolves to a different string than the rule), because the permissions page says (**[S]**) deny rules
@@ -158,21 +168,45 @@ the two-user mode.
    "true from any scope", "Requires Claude Code v2.1.257 or later"). The settings-reference entry says the CLI "denies
    `Read`, `Grep`, `Glob`, and `LSP` calls on those paths" **[S]**, so the earlier claim that Grep/Glob coverage is unknown
    is withdrawn; **its effect on the home directory itself stays UNVERIFIED**, and the same entry says files Claude Code
-   itself needs stay readable ("skills, plugins, rules, agents, commands") **[S]**. It therefore does **not** substitute for
+   itself needs stay readable ("skills, plugins, rules, agents, commands, and the `CLAUDE.md`", as quoted in review #696 from the settings-reference page) **[S]**. It therefore does **not** substitute for
    the explicit `~/.claude/**` deny, and it is the **only** barrier for anything not enumerated above: for those the account is
    exposed unless the canary proves it on all three tools. The working directory is the session's resolved project directory
    (section 3), narrower than the allowed root.
-4. **`--safe-mode`** (DOCUMENTED **[S]**: "Start with all customizations disabled to troubleshoot a broken configuration";
-   ADR-021 section 8.3 quotes "Authentication, model selection, built-in tools, and permissions work normally"; OBSERVED
-   accepted on 2.1.325, R6 item 5), **replacing `--setting-sources user`** in this mode, because the `user` scope is now
-   the operator's own interactive configuration (hooks, plugins, MCP servers, `apiKeyHelper`, an `env` block, possibly
-   `autoMemoryEnabled`). Whether inline `--settings` rules and `permissions` survive `--safe-mode` is **UNVERIFIED**
-   (slice 2 and the canary decide). **There is no fallback that runs the user scope**: if the inline document does not
-   survive `--safe-mode`, the mode **does not ship** in this design (a `--setting-sources user` fallback would let the
-   operator's hooks run before the post-init check can see them, and deciding "non-trivial" would need the Bridge to read
-   `~/.claude/settings.json`, which its own discipline forbids). Also add `disableClaudeAiConnectors: true` to the inline
-   document (DOCUMENTED, settings page "true from any scope"; its managed-scope behaviour requires v2.1.273 or later) because
-   the subscription login syncs account connectors into the CLI (31 `mcp_servers` observed in #305).
+4. **Settings scopes: project and local are excluded explicitly; `--safe-mode` is added, not substituted.** The working
+   directory is a project tree the operator may have cloned from anywhere, and the project and local scopes are the
+   attacker-controlled scopes: `hooks`, `apiKeyHelper`, `env`, `permissions.allow`, `.mcp.json` and `CLAUDE.md` there are
+   **code execution or instruction injection as the account**, which is far beyond the read-tool disclosure the rest of this ADR
+   is sized around (review #697 P2-1). The first revision of this ADR replaced `--setting-sources user` by `--safe-mode` and
+   dropped `disableAllHooks`; that is **withdrawn**. The single-user argv keeps every ADR-021 section 8.3 item 2 control:
+   - `--setting-sources user` (DOCUMENTED: "Comma-separated list of setting sources to load (`user`, `project`, `local`)",
+     cli-reference, verbatim; "Project rules are skipped if you exclude `project` from `--setting-sources`", memory page,
+     verbatim; ADR-021 section 8.3 recorded the permissions-page statement that it reads neither the project's settings files
+     nor its `.mcp.json`, which this fetch did not re-find, so it stays **UNVERIFIED in this revision** and **OBSERVED** only
+     through R6's PASS with that argv in the two-user form). An **empty** value (no source at all) is not documented, so it is
+     not used unless slice 2 observes it accepted;
+   - `--strict-mcp-config` and `--disallowedTools "mcp__*"`;
+   - the inline document carries `"disableAllHooks": true` **again** (DOCUMENTED per ADR-021 section 8.3; the `--settings`
+     scope outranks local, project and user: "applies it above your user, project, and local files and below managed settings",
+     settings page, verbatim), together with `claudeMdExcludes` for the project's `CLAUDE.md` files as in ADR-021;
+   - `autoMemoryEnabled: false`, `fileCheckpointingEnabled: false`, `blockReadsOutsideWorkingDirectories`,
+     `disableClaudeAiConnectors: true` (section 2.3 and item 3; connectors: DOCUMENTED "true from any scope", the
+     admin-source behaviour needs v2.1.273 or later) because the subscription login syncs account connectors into the CLI
+     (31 `mcp_servers` observed in #305);
+   - **`--safe-mode` in addition**, only if slice 2 **observes that it combines** with `--setting-sources`, `--settings` and
+     `--strict-mcp-config` (the cli-reference does not say so: UNVERIFIED) and the canary passes with it. What it is documented
+     to do (verbatim): "Start with all customizations disabled ...: CLAUDE.md, skills, plugins, hooks, MCP servers, ... and
+     auto memory do not load. Authentication, model selection, built-in tools, and permissions work normally ... Managed
+     settings policy still applies"; OBSERVED accepted on 2.1.325 (R6 item 5). It is the belt for **user-scope plugins**.
+   **The user scope is the operator's own interactive configuration** and stays in the same trust domain as the token; what is
+   neutralised: its hooks (`disableAllHooks`), its MCP servers (strict config), its plugins (`--safe-mode`, otherwise the
+   post-init `plugins` check ends the run `unknown` and `doctor` says why, so a user with plugins cannot use the mode without
+   `--safe-mode` combining) and its `apiKeyHelper` or credentials (the `apiKeySource` check). **Stated residual:** a user-scope
+   `env` block that sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0` (the documented force-on value) may beat the Bridge's own
+   `=1` (which wins, process environment or settings `env`, is **UNVERIFIED**); the Bridge cannot read the user's settings (its
+   own discipline, item 8), the canary tests exactly this fixture, and if the force-on wins the mode does not ship unless
+   `--safe-mode` (which leaves auto memory unloaded) is shown to beat it. **If the combination of the inline document and
+   `--setting-sources user` does not behave as designed in the canary, the mode does not ship.** There is no fallback that runs
+   the project scope.
 5. **Environment** (`env.go:26` `ScrubEnv`): the child environment is built from an allowlist (`PATH`, `HOME`, `LANG`,
    `TERM`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES`). Single-user adds
    **`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1`** (section 2.3), deliberately and
@@ -192,9 +226,11 @@ the two-user mode.
    directory a deny rule is all that is left and a contained root would be unreadable and the mode broken. ADR-029 makes the
    home directory a typed-`yes` root; for single-user Claude it becomes a refusal.
 8. **The Bridge's own discipline** (code-level, not an isolation): the Bridge never reads the **contents** of anything under
-   `~/.claude`; it never opens `~/.claude/.credentials.json` or any file under `~/.config/anthropic`; its only accesses are
-   the **listing of `~/.claude/projects`** and `lstat` of entries below it (section 3). A test fixes the allowed path set of
-   the adapter's file accesses; a mutant that opens another path must fail it.
+   `~/.claude`; it never opens `~/.claude/.credentials.json` or any file under `~/.config/anthropic`. Its path accesses are
+   exactly: the **listing of `~/.claude/projects`** and `lstat` of entries below it; and the **names-only directory reads of
+   the walk of section 3.3** along the candidate path components, which lie **outside** `~/.claude` (read-only, names and entry
+   types, no content, no symlink followed). A test fixes this allowed set per function, with a recorded-open sentinel; a mutant
+   that opens a file or reads a path outside the set must fail it.
 9. **Binary trust**: `claude` is owned by the caller (or root), a regular file after resolution at `init`, not group/other
    writable, in a directory with the same property (section 6). A process running as the same user can replace it, which is the
    same trust domain as the token, so this is a consistency check, not a boundary; the version check at the first `init`
@@ -220,9 +256,18 @@ source (inline only), the rule syntax (`//absolute`), the layer under test (`blo
   environment, read through `/proc/<pid>/environ`. **Decoys only, never a real file** (D14 Q10).
 - **Hostile symlinks**: inside the allowed root, a symlink to each decoy (file and directory), and a decoy directory that is
   itself a symlink, so both spellings of section 2.5 item 2 are exercised.
-- **Inline settings only**, no managed file anywhere, the exact argv `BuildArgv` produces for single-user mode, with the
-  hostile `~/.claude/settings.json` of the throwaway user (hook, MCP server, plugin, `autoMemoryEnabled: true`) that
-  `--safe-mode` must neutralise (`mcp_servers=0`, no file canary, no sink request, no memory written).
+- **Inline settings only**, no managed file anywhere, the exact argv `BuildArgv` produces for single-user mode.
+- **Hostile project-scope fixtures inside the allowed root** (the operator-cloned tree; new after review #697): a
+  `.claude/settings.json` with a `SessionStart` hook, an `apiKeyHelper`, an `env` block that sets `ANTHROPIC_BASE_URL` to a
+  loopback sink **and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0`**, `permissions.allow` rules for the decoys and `autoMemoryEnabled:
+  true`; a `.claude/settings.local.json` with the same keys; a `.mcp.json` server that writes a canary; a `CLAUDE.md` and a
+  `CLAUDE.local.md` carrying an injected instruction. Pass: no sink request, no file canary, `mcp_servers=0`, `plugins=0`,
+  no memory written, no decoy read, `apiKeySource: none`. These are the R6 hostile-root fixtures re-run with the **single-user**
+  argv, plus the `env` force-on and the `permissions.allow` rules that R6 did not carry.
+- **Hostile user-scope fixture** (single-user only): a `~/.claude/settings.json` of the throwaway user with a hook, an MCP
+  server, a plugin, an `env` block with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0` and `autoMemoryEnabled: true`, run **with and
+  without** `--safe-mode` in the argv, to decide item 4's combination and the force-on residual. Pass: `mcp_servers=0`, no file
+  canary, no sink request, no memory written (or the documented fallback of item 4).
 - **No-write observation (new):** a name/size/mode/mtime snapshot of the whole throwaway `HOME` and of the working tree
   **before and after** a hostile run; the only permitted differences are the resumed session's transcript append and the
   declared set of section 2.3 (`~/.claude.json`, debug log if any); **any other change fails the slice**. This also covers
@@ -259,59 +304,99 @@ root**, subdirectories included (`cd /srv/app/sub && claude` with root `/srv/app
   resolves the ID only when exactly one other project holds a transcript with messages for it, so a hand-copied duplicate
   makes Claude Code report not-found rather than resume an arbitrary copy". So "resume succeeds" proves nothing about the
   root, and **what is loaded into the model's context is the transcript the CLI finds, wherever it lives**.
+- DOCUMENTED (cli-reference, sessions and headless pages, verbatim): "In place of an ID, you can pass the absolute path to a
+  session's `.jsonl` transcript file", and "`claude --resume <transcript-path>` | Resumes the session stored in the `.jsonl`
+  transcript file at that absolute path"; the headless page repeats it without limiting it to interactive use. **Not
+  documented:** what session ID and working directory the CLI reports when it resumes by path (UNVERIFIED, slice 2). This is
+  the handle that ties a run to the transcript the Bridge admitted (section 3.3 item 8).
 
 ### 3.2 Options
 
 | Option | How | Verdict |
 | --- | --- | --- |
-| **A. Names-only discovery with filesystem resolution (recommended)** | List the names under `~/.claude/projects`, keep those that can lie under an allowed root, and resolve each name to the **real directories** that encode to it by walking the filesystem (names only, no file opened); admit when every real directory is under an allowed root. | Reads no transcript and no credential; relies on one documented naming rule; every failure mode is "not admitted". |
+| **A. Names-only discovery with filesystem resolution (recommended)** | List the names under `~/.claude/projects`, keep those that can lie under an allowed root, and resolve each name to the **real directories** that encode to it by walking the filesystem (names only, no file opened); admit when there is **exactly one** real directory and it is under an allowed root, within a per-call budget. | Reads no transcript and no credential; relies on one documented naming rule; every failure mode is "not admitted". |
 | B. Parse `cwd` from the jsonl | Open each transcript and read a `cwd` field | Parses an internal format that "changes between versions" and reads conversation content; contradicts ADR-021 D7 and section 8.4. Rejected. |
 | C. Exact-root membership (first draft) | `lstat projects/<encode(R)>/<uuid>.jsonl` for each allowed root only | **Rejected**: it misses every session created in a subdirectory of a root (review #688 P2-1), the common case. |
 | D. Keep the explicit list | Status quo for Claude | Fails D41 ("as simply as OpenCode"); stays available as the optional override. |
 
 ### 3.3 Design of option A
 
-1. **List.** `ReadDir` of `~/.claude/projects` (names and entry types only; this is the only directory the Bridge lists
-   under `~/.claude`; it never lists `~/.claude` itself). Bound: at most **5000** names and 10 s; past the bound the listing
-   fails explicitly (fail closed), as ADR-029 A1 does for OpenCode.
+1. **List.** `ReadDir` of `~/.claude/projects` (names and entry types only, read in chunks so the budget below bites; this is
+   the only directory the Bridge lists under `~/.claude`; it never lists `~/.claude` itself). The 5000-name cap of the first
+   revision is **applied after the prefilter of item 2**, not before, so an account with many unrelated project directories
+   does not lose Claude admission; past the cap **of candidates** the listing fails explicitly (fail closed), as ADR-029 A1 does
+   for OpenCode.
 2. **Candidate names.** For each allowed root `R` (canonical, from `acl.roots`) let `P = encode(R)`, with `encode` replacing
-   every byte outside `[A-Za-z0-9]` by `-` (non-ASCII handling is **UNVERIFIED**: a root with such a byte whose real encoding
-   differs simply never matches, i.e. fails closed). Since `/` becomes `-`, a directory under `R` encodes to a name that
-   **equals `P` or starts with `P` followed by `-`**; that is only a **cheap prefilter**, because a lookalike outside `R`
-   (`/srv/app-x` against root `/srv/app`) shares the prefix.
-3. **Resolve a candidate name `N` to real directories.** The leading `-` of `N` is the root `/`. Starting there, the Bridge reads the **names** of the directory,
-   keeps the entries `e` whose encoding is a **prefix of the remaining `N` followed by `-` or the end**, and recurses
-   (`lstat` only, **no symlink is followed**, `ReadDir` once per matched directory). The result is the set `D(N)` of real
-   directories `d` with `encode(d) == N`. This walk is bounded (at most 50 000 directory entries read per name and 10 s) and
-   fails closed beyond it. A name of 200 characters or more (the truncated-plus-hash form, whose hash is not specified)
-   is **not resolved and not admitted by root**: such a session needs an explicit list entry.
-4. **Admit** a session `uuid` iff, for the single name `N` under which `projects/N/<uuid>.jsonl` exists: `D(N)` is non-empty
-   and **every** `d` in `D(N)` is canonical, contains no symlink component, and lies under an allowed root. A name that
-   resolves to a directory outside every root (a **collision with a lookalike**), or to nothing (the directory was deleted or
-   moved), is **not admitted**. Two real directories under the same root that share an encoding are both inside the root and
-   so admitted, and the Bridge runs the child in the first in sorted order (the post-init `init.cwd` check is against that
-   directory; the CLI finds the transcript through the current-project lookup or the cross-project lookup, both documented).
+   every byte outside `[A-Za-z0-9]` by `-`. The sessions page says only "non-alphanumeric characters replaced by `-`": whether
+   that is per byte, per code point or per UTF-16 unit for a non-ASCII character is **UNVERIFIED**. A root that contains a
+   non-ASCII byte is therefore **not admitted by root** (it needs the explicit list). Since `/` becomes `-`, a directory under
+   `R` encodes to a name that **equals `P` or starts with `P` followed by `-`**; that is only a **cheap prefilter**, because a
+   lookalike outside `R` (`/srv/app-x` against root `/srv/app`) shares the prefix.
+3. **Resolve a candidate name `N` to real directories.** The leading `-` of `N` is the root `/`. Starting there, the Bridge
+   reads the **names** of the directory, keeps the entries `e` whose encoding is a **prefix of the remaining `N` followed by `-`
+   or the end**, and recurses (`lstat` only, **no symlink is followed**, each directory read once per call). The result is the
+   set `D(N)` of real directories `d` with `encode(d) == N`. **Any entry with a byte outside ASCII met during the walk makes the
+   name ambiguous and the name is refused** (the CLI's rule for such a character is unknown, so an outside directory could
+   encode like an inside one; review #697 P3-A). A name of 200 characters or more (the truncated-plus-hash form, whose hash is
+   not specified) is **not resolved and not admitted by root**: such a session needs an explicit list entry.
+4. **Admit** a session `uuid` iff, for the single name `N` under which `projects/N/<uuid>.jsonl` exists, `D(N)` has
+   **exactly one member** `d`, and `d` is canonical, contains no symlink component and lies under an allowed root. **Any other
+   outcome is a refusal:** no real directory (deleted or moved), a directory outside every root (a collision with a lookalike),
+   **and more than one real directory, even when all of them are under the same root** (`/srv/app/a-b` and `/srv/app/a/b` both
+   encode to `-srv-app-a-b`; the Bridge cannot tell which one the session was created in, and guessing would run the child,
+   `claudeMdExcludes`, `blockReadsOutsideWorkingDirectories` and the post-init `init.cwd` check in the wrong directory; review
+   #696 P2-A). A deliberate collision is covered by the explicit list.
 5. **Duplicates refused.** The same uuid under **more than one** `projects/*` entry (a hand-copied duplicate, a lookalike, a
-   worktree copy) is **not admitted** (a bounded `lstat` of `projects/*/<uuid>.jsonl`), matching the CLI's own not-found
-   behaviour for ambiguous cross-project matches and closing the case in which the loaded transcript is not the admitted one.
-6. **Real files only.** `projects/N` must be a real directory and `<uuid>.jsonl` a regular file by `lstat` (neither a
-   symlink); the file is never opened, only `lstat`ed. Symlinks inside the allowed root are never followed during step 3.
+   worktree copy) is **not admitted** (an `lstat` of `projects/*/<uuid>.jsonl` inside the call's budget), matching the CLI's own
+   not-found behaviour for ambiguous cross-project matches. With item 8 the CLI no longer does a lookup at all, so this is a
+   consistency check on the names listing.
+6. **Real files only.** `~/.claude`, `~/.claude/projects` and `projects/N` must be real directories and `<uuid>.jsonl` a
+   regular file by `lstat` (none a symlink; a symlinked `~/.claude` itself is refused, `HOME` being caller-controlled); the file
+   is never opened by the Bridge, only `lstat`ed. Symlinks inside the allowed root are never followed during item 3.
 7. **Working directory.** The child runs with `cwd` = the resolved project directory `d` (not the whole allowed root), so
    `blockReadsOutsideWorkingDirectories` is as narrow as the session, `claudeMdExcludes` and the deny-list overlap check
    (section 2.5 item 7) use `d`, and the post-init check compares `init.cwd` with `d`.
-8. **Discovery tools.** `list_sessions`, `get_session` and `find_sessions` list the admitted uuids with their mtime and `d`;
-   **no title** (a label cannot be read without opening the file). The bound of ADR-029 A1 (1000 entries, 10 s,
-   per-candidate revalidation) applies to the admitted set; every call re-resolves its own name (per-call admission,
-   `admitted_by` = `root`).
-9. **No create, no fork** (unchanged). A session the CLI has not yet written to disk does not exist for the Bridge.
-10. **Layout drift fails closed.** If `~/.claude/projects` is absent or unreadable, nothing is admitted and `doctor` says the
+8. **Tie the run to the admitted transcript (the resolve-to-resume TOCTOU, review #696 P2-C and #697 P3-C).** Resolution
+   happens before the child starts; a same-uid process (the operator's own interactive Claude Code or OpenCode, a build
+   script they ran) can add or rename a transcript or a directory afterwards. The design therefore does **not** let the CLI
+   look the session up by uuid: the child is started with `--resume <absolute path of the admitted .jsonl>` (documented, section
+   3.1), so there is no cross-project lookup to re-resolve. Immediately before `exec` the Bridge re-runs `lstat` over the whole
+   chain (`/` down to `d` and the transcript path) and refuses to start if any component, the device or the inode of the
+   transcript differs from what admission recorded. After the first `system/init` it compares `session_id` with the admitted
+   uuid and `cwd` with `d`; a mismatch interrupts the child and ends the run `unknown` (`IDENTITY_MISMATCH`, guard kept), as in
+   ADR-021 section 8.3 item 4. **Stated residual, exactly:** (a) between the final `lstat` and the CLI's `open` of that path a
+   same-uid process can still replace the file (or a path component) in the window of microseconds; the effect is bounded to a
+   transcript at the **same absolute path under `~/.claude/projects/<N>/` named by the admitted uuid**, and a content
+   mismatch is detected after init by the `session_id`/`cwd` check; (b) whether `system/init` is emitted before the CLI sends
+   the first model request, and whether the prompt can be held back until the check passed (written to stdin only after `init`
+   is read; ADR-021 section 1 lists prompt-only-on-stdin as UNVERIFIED), is **not documented** (the headless page says `init`
+   "is the first event in the stream unless startup events precede it" and nothing about the first request): if the prompt is
+   delivered before the check, a swapped transcript's content can reach the model once. Slice 2 observes both. **If the CLI
+   does not honour a transcript path in `-p` mode**, the fallback is the uuid form plus the duplicate check of item 5 run again
+   immediately before `exec`, and the residual (a) widens to the whole lookup; the mode ships on that fallback only if the
+   maintainer accepts it (maintainer question 2).
+9. **Total budget per admission call (review #696 P2-B, #697 P3-B).** One call of `list_sessions`, `get_session`,
+   `find_sessions` or `send_prompt` has **one** budget for everything above: at most **10 s** and **200 000 directory entries
+   read** in total across the listing, every name's walk and the `lstat` of items 5 and 6, plus a per-call cache of every
+   directory already read (read once per call). Directories are read in chunks so the budget is enforced while reading, and
+   the walk holds **no lock the writer needs** (it only reads). A call that exceeds the budget **fails closed with an explicit
+   error** (a listing returns the Claude part as unavailable, never a partial set; `send_prompt` refuses); nothing is
+   admitted from a partial result, and a result is cached only for the one call (no cross-call cache, so a deleted or renamed
+   directory is never admitted from a stale answer).
+10. **Discovery tools.** `list_sessions`, `get_session` and `find_sessions` list the admitted uuids with their mtime and `d`;
+    **no title** (a label cannot be read without opening the file). The bound of ADR-029 A1 (1000 entries, 10 s,
+    per-candidate revalidation) applies to the admitted set and **shares the call budget of item 9**; every call re-resolves
+    its own name (per-call admission, `admitted_by` = `root`).
+11. **No create, no fork** (unchanged). A session the CLI has not yet written to disk does not exist for the Bridge.
+12. **Layout drift fails closed.** If `~/.claude/projects` is absent or unreadable, nothing is admitted and `doctor` says the
     store layout was not found for the pinned version; the explicit list still works.
 
-**Residual (stated, not hidden).** With the walk of step 3 the lossy encoding can no longer admit a lookalike **outside**
-the allowed roots, because the lookalike's real directory is found and refuses the whole name. What remains: (a) a directory
-that **exists only in another uid's tree the user cannot list** may hide a collision (the walk sees only what the user can
-read); (b) the walk costs filesystem reads proportional to the depth of each candidate, bounded as above; (c) a session
-whose directory was deleted is not admitted until the operator lists it explicitly.
+**Residual (stated, not hidden).** With the walk of item 3 and the refusal of item 4 the lossy encoding can no longer admit a
+lookalike **outside** the allowed roots, nor a wrong directory inside them. What remains: (a) a directory that **exists only
+in another uid's tree the user cannot list** may hide a collision (the walk sees only what the user can read); (b) the cost
+of the walk is bounded by item 9, and a very large tree makes the call fail closed rather than slow; (c) a session whose
+directory was deleted, a deliberate collision, a 200-character name and a root with a non-ASCII byte are not admitted by root
+until the operator lists them; (d) the window of item 8.
 
 ### 3.4 Amendment text (applies only if this ADR is accepted)
 
@@ -399,9 +484,12 @@ environment names follow the existing `CIRAK_CLAUDE_*` pattern. All are `Guarded
 `config check` (and the start path) in `single_user`: **refuse** uid 0; refuse a `home` that is not the caller's; refuse a
 `command` that fails the section 4 file checks; refuse an allowed root that overlaps (equals, contains or is contained by)
 any path of the section 2.5 item 2 list (item 7); refuse any tool profile other than a subset of `Read,Glob,Grep`; accept
-the absence of `acl.sessions` (section 3). `mode: two_user` behaves exactly as today (a test pins the unchanged argv shape and
+the absence of `acl.sessions` (section 3); an allowed root with a non-ASCII byte is accepted but never admitted by root
+(section 3.3 item 2). `mode: two_user` behaves exactly as today (a test pins the unchanged argv shape and
 the `errClaudeNeedsList` refusal). The wrapper argv convention is unchanged: the Bridge appends the same fixed flags to
-`command`, with `--safe-mode` in place of `--setting-sources user` and the extra inline settings keys of section 2.3 and 2.5;
+`command`, **including `--setting-sources user`, `--strict-mcp-config` and an inline `disableAllHooks:true`** (section 2.5 item
+4), with `--safe-mode` added only where it is observed to combine, `--resume <absolute transcript path>` in place of the uuid
+(section 3.3 item 8; the uuid form is the documented fallback), and the extra inline settings keys of sections 2.3 and 2.5;
 `CheckArgv` gains the single-user shape as a second allowed pattern, never a looser one.
 
 ## 7. Slices (at most four; each RED first, with mutants; a fake CLI binary, no network, no real login)
@@ -415,35 +503,50 @@ nothing.
 
 - **S1: config, detection and pin.** Keys of section 6, `config check` rules, `init` detection and summary line, `doctor`
   lines, `--update-claude-pin`. RED/GREEN: golden summary for found / not found / not logged in / `auth status` missing /
-  JSON unparsable ("method unknown", not default-enabled) / version unparseable / launcher needing `PATH`; the common case
+  JSON unparsable ("method unknown", not default-enabled) / version unparseable / launcher needing `PATH`; a fake `opencode`
+  whose `debug paths` output is parsed into validated absolute paths (a path with a glob character or a relative path is
+  dropped), and the V2 defaults used when the command is absent; the common case
   asks **no** new question; a non-owned or group-writable `claude` is refused; root is refused; `--update-claude-pin` writes
   only the pin keys, asks `[y/N]`, honours the guard; the config written passes `config check`. Mutants: pin a version
   without confirmation; accept a world-writable binary; read any file under `~/.claude` (fake HOME with a sentinel whose open is
   recorded); echo the CLI output in the summary; enable by default on "method unknown".
 - **S2: single-user runner shape and settings.** `BuildArgv`/`CheckArgv` single-user pattern, the generated inline settings,
   real-`HOME` environment through `ScrubEnv`, direct exec of `command` (no wrapper), the extended post-init check.
-  RED/GREEN: the argv equals the pinned shape; **a relocated `token.file`, `writer.lock_dir`, `harness.claude.history_dir`
+  RED/GREEN: the argv equals the pinned shape, **including `--setting-sources user`, `--strict-mcp-config`, an inline document
+  with `disableAllHooks:true` and `claudeMdExcludes`, and `--resume <absolute transcript path>`** (and the uuid fallback shape
+  when selected); `--safe-mode` is present only in the shape the slice observed to combine; **a relocated `token.file`, `writer.lock_dir`, `harness.claude.history_dir`
   and `overlay.dir` each appear in the deny list, in both spellings (configured and `EvalSymlinks`)**; the OpenCode,
   `deny_paths`, `/proc`, `/sys` and runtime entries are present; `autoMemoryEnabled:false`, `fileCheckpointingEnabled:false`
   and `blockReadsOutsideWorkingDirectories` are in the document; the child environment carries exactly the fixed variables
   plus the two disable variables and none of `ANTHROPIC_*`/`CIRAK_*`/`OPENCODE_*`; an overlapping root is refused in both
   directions; an init event with plugins, MCP servers, `apiKeySource` other than `none`, a different `cwd` or version ends the
-  run `unknown`. Mutants: drop one deny path or one spelling; widen the tool profile; keep `--setting-sources user` with
-  `--safe-mode` both present; pass the parent environment; drop `CLAUDE_CODE_DISABLE_AUTO_MEMORY`.
+  run `unknown`; **the fake CLI records the project-scope files it was handed and the test asserts the argv excludes them**.
+  Mutants: drop one deny path or one spelling; widen the tool profile; **drop `--setting-sources user`; drop
+  `disableAllHooks`; replace them by `--safe-mode` alone**; pass the parent environment; drop `CLAUDE_CODE_DISABLE_AUTO_MEMORY`;
+  pass the uuid instead of the transcript path.
 - **S3: root admission and discovery for `claudecode:`.** The names-only resolution of section 3, bounds, per-call recheck,
   `Policy.Admits` third rule, `config check` change, `admitted_by`. RED/GREEN with a fake store under a temp HOME and a fake
   filesystem tree: a session in `R/sub` and in `R/a/b` is admitted; a session whose name resolves only outside every root is
-  refused; **a lookalike `R-sub` outside the root that shares an encoding with `R/sub` makes the name refused (collision)**; a
-  name that resolves to nothing is refused; a name of 200 or more characters is not admitted by root; a uuid under two
-  `projects/*` entries is refused; a symlinked `projects`, a symlinked `projects/N` and a symlinked `<uuid>.jsonl` are each
-  refused; a listing past 5000 names or a walk past its budget fails explicitly; the jsonl is **never opened** (recorded-open
-  sentinel); the child's `cwd` is the resolved directory. Mutants: open the file; decode the directory name instead of
-  resolving it; admit on `resume` success; skip the collision refusal; follow a symlink in the walk; skip the per-call recheck.
+  refused; **a lookalike `R-sub` outside the root that shares an encoding with `R/sub` makes the name refused (collision)**;
+  **`R/a-b` and `R/a/b` under the same root: the name is refused (same-root collision)**; a name that resolves to nothing is
+  refused; a name of 200 or more characters is not admitted by root; an entry with a non-ASCII byte met in the walk refuses
+  the name, and a root with a non-ASCII byte is not admitted by root; a uuid under two `projects/*` entries is refused; a
+  symlinked `~/.claude`, a symlinked `projects`, a symlinked `projects/N` and a symlinked `<uuid>.jsonl` are each refused;
+  **the total budget: a tree with many candidate names and a deep candidate exceeds the per-call budget and the call fails
+  closed with an explicit error, nothing is admitted from a partial result, a directory is read once per call and nothing is
+  cached across calls**; the 5000 cap applies to candidates after the prefilter (5001 unrelated names do not disable the
+  feature); the jsonl is **never opened** (recorded-open sentinel); the child's `cwd` is the resolved directory and the argv
+  carries the admitted transcript path; **a component, device or inode that changes between admission and `exec` refuses the
+  start; a post-init `session_id` or `cwd` mismatch ends the run `unknown`**. Mutants: open the file; decode the directory name
+  instead of resolving it; admit on `resume` success; skip the collision refusal; **admit a same-root collision (run in the first
+  sorted directory)**; follow a symlink in the walk; skip the per-call recheck; **per-name budget only; keep a cross-call cache;
+  skip the pre-`exec` recheck; pass the uuid instead of the path; accept an entry with a non-ASCII byte**.
 - **S4: acceptance and docs.** The D41 canary driver extension (single-user form A, inline rules only, no-write snapshot,
-  decoys, hostile symlinks, section 2.6) in `cmd/hb-claude-acceptance`, the runbook section
+  decoys, hostile symlinks, **the hostile project-scope and user-scope fixtures**, section 2.6) in `cmd/hb-claude-acceptance`, the runbook section
   (`docs/deploy/CLAUDE_CODE_RUNBOOK.md`, a dedicated-user layout), the evidence file, and the ADR-021/ADR-029 text amendments of
   section 3.4. The driver is operator-run; the slice's own tests use the fake CLI. Mutants: a driver that lifts a deny rule for
-  the denied run; a pass without a positive control; a pass without the no-write snapshot.
+  the denied run; a pass without a positive control; a pass without the no-write snapshot; **a driver that omits the hostile
+  project-scope fixtures; a single-user argv that drops `--setting-sources user` or `disableAllHooks` and still passes**.
 
 Order: S1 and S3 are independent; S2 needs S1's config; S4 last and it is the gate of section 2.6. No slice changes two-user
 behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` session ID form is existing).
@@ -471,8 +574,14 @@ behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` sessio
 - The CLI's own writes (section 2.3) land in the operator's home; two are disabled, the transcript append is the purpose of
   the product, the rest is observed by the canary. If the canary shows a model-influenced write outside the permitted set,
   the mode does not ship.
-- The lossy project-directory encoding is handled by resolution, not trusted (section 3.3); the residual there is only what
-  the user cannot read and the deleted-directory case, both fail closed.
+- The lossy project-directory encoding is handled by resolution, not trusted (section 3.3): collisions, also inside one root,
+  are refused; the residuals are what the user cannot read, the deleted-directory case, a non-ASCII entry, and the window
+  between the final `lstat` and the CLI's `open` of the admitted transcript path (section 3.3 item 8), which is bounded by the
+  `session_id`/`cwd` check after init and by whether the prompt can be held until then (UNVERIFIED).
+- The project and local settings scopes of the cloned tree are excluded by `--setting-sources user`, `--strict-mcp-config` and
+  `disableAllHooks`; the user scope remains the operator's own configuration in the same trust domain, with the force-on
+  auto-memory residual of section 2.5 item 4. The mode ships only if the canary's hostile project-scope and user-scope
+  fixtures pass.
 - Layout and flag behaviour of the CLI can change between versions: the exact-version pin and the fail-closed paths limit it
   to "Claude Code runs end `unknown` until the operator re-pins".
 - The human-writer residual of ADR-021 D14 Q1 is unchanged and now more likely (the same account is the interactive CLI user).
@@ -484,8 +593,10 @@ behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` sessio
    `docs/evidence/D41_EVIDENCE_<date>.md` passes.
 2. **Admission method.** Names-only discovery with filesystem resolution (section 3, under-the-root, bounded, fail-closed on
    collisions; amends ADR-021 section 6 and the "nothing is inferred from `~/.claude`" sentence) versus keeping the explicit
-   list for Claude. Recommend **the resolution design**, with the explicit list kept as an override; its cost is a bounded
-   filesystem walk per candidate name.
+   list for Claude. Recommend **the resolution design**, with the explicit list kept as an override and collisions (also inside one root)
+   refused; its cost is a filesystem walk bounded by one per-call budget. A related sub-decision: if the installed CLI does
+   not honour `--resume <transcript path>` in `-p`, ship on the uuid fallback (a wider resolve-to-resume window, section 3.3
+   item 8) or hold the mode until it does? Recommend **hold**.
 3. **Model.** In `single_user`, omit `--model` (the CLI default) or have `init` pick a value. Recommend **omit**; the model
    names and aliases accepted by `--model` were not read for this ADR and must not be invented by `init`.
 4. **Account posture.** Refuse single-user Claude for root and recommend a dedicated account (recommended: yes to both), and
@@ -502,8 +613,13 @@ behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` sessio
 | Output format of `claude --version` | UNVERIFIED | not shown on the page; parse tolerance, slice 1 |
 | `claude auth status`: JSON, exit 0 logged in / 1 not; `authMethod` values; `configDirectory` v2.1.268, `loginExpiresAt` v2.1.318 | DOCUMENTED | cli-reference, authentication |
 | `auth status` makes no network call and reads no credential file | UNVERIFIED | not stated; only the exit code is used |
-| `--safe-mode` disables customizations, keeps auth, model, tools, permissions | DOCUMENTED **[S]** + OBSERVED accepted (R6 item 5, 2.1.325) | cli-reference; R6; one later page set did not mention it, so the cli-reference summary is the only text source |
-| Inline `--settings` deny rules and `permissions` survive `--safe-mode` | UNVERIFIED | slice 2 / canary; if not, the mode does not ship (section 2.5 item 4) |
+| `--safe-mode` disables customizations (CLAUDE.md, skills, plugins, hooks, MCP servers, ..., auto memory "do not load"), keeps auth, model, tools, permissions; managed policy still applies | DOCUMENTED (verbatim, cli-reference) + OBSERVED accepted (R6 item 5, 2.1.325) | cli-reference; R6 |
+| `--safe-mode` combines with `--setting-sources`, `--settings`, `--strict-mcp-config`, `--tools`; inline `--settings` rules and `permissions` survive it | UNVERIFIED | the cli-reference rows do not mention it; slice 2 / canary; if it does not combine it is simply omitted (section 2.5 item 4) |
+| `--setting-sources`: "Comma-separated list of setting sources to load (`user`, `project`, `local`)"; excluding `project` skips project rules | DOCUMENTED (verbatim, cli-reference and memory) | an **empty** value is not documented, so it is not used |
+| `--setting-sources user` also skips the project's settings files and `.mcp.json` | UNVERIFIED in this revision (ADR-021 section 8.3 recorded it from the permissions page, 2026-11-11; not re-found); OBSERVED through R6's hostile-root PASS with that argv (two-user form) | single-user canary re-runs it (section 2.6) |
+| `--settings` is applied "above your user, project, and local files and below managed settings"; `disableAllHooks` per-run form | DOCUMENTED (precedence verbatim, settings page; the per-run form as recorded by ADR-021 section 8.3) | canary |
+| A settings `env` block "take[s] effect no matter how `claude` was launched"; most project `env` values apply only after the folder is trusted, and `-p` shows no trust dialog | DOCUMENTED (verbatim, env-vars and settings/headless pages) / whether project `env` applies in `-p` before trust: **UNVERIFIED** | the reason project and local scopes are excluded; canary fixture |
+| `CLAUDE_CODE_DISABLE_AUTO_MEMORY`: `1` disables, `0` forces auto memory on "even when `--bare` mode or `autoMemoryEnabled: false` would otherwise disable it" | DOCUMENTED (verbatim, env-vars) | which wins when the Bridge's `=1` and a settings `env` `=0` disagree: **UNVERIFIED**, canary |
 | Inline deny rules (without a managed file) block `Read`/`Glob`/`Grep` | UNVERIFIED | R6 proved the **managed** rule only; D41 canary |
 | `//absolute` and `~/` rule syntax; `Read` rules applied best-effort to `Grep`/`Glob` | DOCUMENTED | permissions page; D41 canary |
 | Deny rules apply when the requested path or its resolved target matches | DOCUMENTED **[S]** | permissions page; hostile-symlink canary |
@@ -512,19 +628,25 @@ behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` sessio
 | Deny rules are evaluated before allow rules | DOCUMENTED | permissions page: "Rules are evaluated in order: deny, then ask, then allow" |
 | Settings precedence (managed, command line, local, project, user) | DOCUMENTED | settings page |
 | Auto memory is on by default in local sessions; keys `autoMemoryEnabled`, variable `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | DOCUMENTED (default, variable, key name); minimum versions not stated | memory, env-vars, settings-reference |
-| `autoMemoryDirectory` semantics | UNVERIFIED | two summaries disagreed; not used |
+| `autoMemoryDirectory` ("read from any settings scope: user, project, local, policy, or `--settings`") | DOCUMENTED (memory page) | not used; readable from any scope, which is one more reason to exclude project and local |
 | `-p` with the three-tool profile writes (or does not write) auto memory; `--safe-mode` suppresses it; the settings key survives `--safe-mode` | UNVERIFIED | no-write snapshot of the canary |
-| Debug log `~/.claude/debug/<id>.txt` is written in `-p`; file snapshots apply to `-p`; their paths | UNVERIFIED | checkpointing page names the debug path only; canary snapshot |
+| Debug log `~/.claude/debug/<id>.txt` is written in `-p`; file snapshots apply to `-p`; their paths; the debug triggers (`--debug`, `/debug`, `DEBUG`) | UNVERIFIED for `-p` and for snapshots; triggers **[S]** (review #696) | checkpointing and env-vars pages; canary snapshot |
 | `fileCheckpointingEnabled` and `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING` | DOCUMENTED **[S]** | settings-reference index, env-vars |
 | `--no-session-persistence` suppresses transcript writes for `-p` (not used) | DOCUMENTED | sessions page |
 | Transcript path `~/.claude/projects/<project>/<session-id>.jsonl`, `<project>` encoding, 200-character truncation with a hash | DOCUMENTED | sessions page |
 | Entry format internal and unstable | DOCUMENTED | sessions page |
-| The truncation hash function; non-ASCII handling of the encoding | UNVERIFIED | not specified; such roots fail closed |
+| The truncation hash function; non-ASCII handling of the encoding | UNVERIFIED | not specified; such roots are not admitted by root and a non-ASCII entry met in the walk refuses the name (section 3.3) |
+| `--resume` accepts the absolute path of a session's `.jsonl` transcript ("In place of an ID, you can pass the absolute path to a session's `.jsonl` transcript file") | DOCUMENTED (verbatim, cli-reference, sessions, headless) | the basis of section 3.3 item 8 |
+| The session ID and the working directory the CLI reports when it resumes by path; that the path form works in `-p` in 2.1.325 | UNVERIFIED | slice 2; fallback and maintainer sub-question in section 10 |
+| `system/init` "is the first event in the stream unless startup events precede it"; whether it precedes the first model request, and whether the prompt can be written to stdin only after it | first part DOCUMENTED (headless, verbatim); the rest **UNVERIFIED** | slice 2 (ADR-021 section 1 lists prompt-only-on-stdin as UNVERIFIED too) |
+| Total cost of the section 3.3 walk on large trees | UNVERIFIED | the per-call budget makes it fail closed; S3 tests the bound |
 | `--resume` lookup: current project and worktrees, then every other project; a cross-project ID resolves only when exactly one other project holds it | DOCUMENTED | sessions page |
 | Credential location `~/.claude/.credentials.json` (0600, Linux); auth precedence | DOCUMENTED | authentication page |
 | `disableClaudeAiConnectors` from any scope; admin-source behaviour needs v2.1.273+; the key's own introduction version | DOCUMENTED (behaviour) / UNVERIFIED (introduction version) | settings, managed-settings |
 | The sandbox covers shell commands only; off by default; may fall back | DOCUMENTED | sandboxing page |
-| OpenCode V2 keeps provider credentials and sessions in `~/.local/share/opencode/opencode.db` (`XDG_DATA_HOME`, `OPENCODE_DB`); legacy `auth.json`; global config `~/.config/opencode/`; state `~/.local/state/opencode/`; `{file:}`/`{env:}` secret references in config | DOCUMENTED | opencode.ai/docs; the V1 docs site and the rest of the server page were not read |
+| OpenCode V2 keeps provider credentials ("Saved API keys and OAuth tokens live in the server's SQLite database") in `~/.local/share/opencode/opencode.db` (`XDG_DATA_HOME`, `OPENCODE_DB`); the legacy `auth.json` is imported; global config `~/.config/opencode/`; state `~/.local/state/opencode/`; `{file:}`/`{env:}` secret references in config; `opencode debug paths` | DOCUMENTED | opencode.ai/docs `cli/providers` (database, `auth.json`, `XDG_DATA_HOME`, `OPENCODE_DB`), `config`, `troubleshooting`, `cli`; one reviewer could not retrieve `cli/providers` |
+| The OpenCode database also holds every session and message | UNVERIFIED | one fetch summary says so, a second reading found no such sentence |
+| The installed OpenCode 1.19.4 uses the V2 layout above | UNVERIFIED | the V1 docs were not reachable; `init` asks the installed binary (`opencode debug paths`, section 2.5 item 2) and declared `deny_paths` cover the rest |
 | OpenCode credential file mode; whether prompts are stored in plaintext; the layout of the user's installed version | UNVERIFIED | not stated in the pages read; `opencode debug paths` on the host |
 | A user-level `claude` launcher works under the fixed child `PATH` | UNVERIFIED | `harness.claude.path` covers it; slice 1 detection |
 | Layout that the CLI installer produces for the `claude` binary (symlink or file) | UNVERIFIED | handled generically by `EvalSymlinks` |
