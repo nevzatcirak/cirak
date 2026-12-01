@@ -399,8 +399,13 @@ func TestS2SummaryScreenGolden(t *testing.T) {
 	if code := h.init(); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.all())
 	}
-	if got := s2Summary(h); got != s2GoldenSummary {
-		t.Errorf("summary screen differs.\n--- got ---\n%s\n--- want ---\n%s", got, s2GoldenSummary)
+	want := s2GoldenSummary
+	if os.Geteuid() == 0 {
+		// D40: root's summary adds the owner row; a normal user's golden screen is unchanged
+		want = strings.Replace(want, "  credentials", "  owner        root\n  credentials", 1)
+	}
+	if got := s2Summary(h); got != want {
+		t.Errorf("summary screen differs.\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
 	if strings.ContainsRune(s2Summary(h), 0x1b) {
 		t.Errorf("the summary holds a terminal escape")
