@@ -113,33 +113,55 @@ That is the command used and verified against **OpenCode 1.19.4** in the H1 evid
 URL. If the server requires Basic auth, keep `OPENCODE_SERVER_USERNAME`/`OPENCODE_SERVER_PASSWORD_FILE` in a private
 environment/file — never a command line.
 
-You also need an **existing** native session ID (the seven core tools never create one; the optional lifecycle tools
-can, but only when you configure a lifecycle root). Grant Cirak only the workspace
-roots and session IDs you trust; discovery can make OpenCode bootstrap a directory's `.opencode` plugins, so an
+You also need an **existing** native session (the seven core tools never create one; the optional lifecycle tools
+can, but only when you configure a lifecycle root). Without a session list, every session whose live directory is
+under a workspace root is usable (ADR-029 A1); `--session <id>` restricts Cirak to the listed IDs. Grant Cirak only the
+workspace roots (and session IDs) you trust; discovery can make OpenCode bootstrap a directory's `.opencode` plugins, so an
 untrusted root is not safe even in read-only mode (CONTRACTS, "Discovery bootstraps native instances").
 
 ## 3. `cirak init`: write and check the configuration
 
 ### 3.1 Interactive local mode (the normal path)
 
-Run as the user that will run Cirak. The wizard prompts for the listener, OpenCode URL, roots, session IDs and
-optional lifecycle roots; it probes OpenCode (an unreachable server is reported, not fatal), checks every root, writes
-a `0600` config and a token file, and prints the connector values ([cmd/cirak/init.go:36-48, 300-330](../cmd/cirak/init.go)).
-A representative transcript (paths and IDs shortened). The token is **not printed on its own**: on a terminal `init` asks
+Run as the user that will run Cirak, in the directory you want to work in. The wizard (ADR-029 slice S2) finds an
+OpenCode server **owned by you** on loopback (it probes ports 4096 to 4110 without any credential, and never uses a
+server owned by another user: pass `--opencode-url` to use one deliberately), takes the **current directory** as the
+workspace root (`/` is refused and your home directory needs a typed `yes`), picks the **first free loopback port from
+8080**, and asks no session question: the session list is optional (ADR-029 A1), so with no `--session` the config has
+no `acl.sessions` and `config check` reports `admission: root`. If OpenCode asks for credentials, `init` reads
+`OPENCODE_SERVER_USERNAME` and `OPENCODE_SERVER_PASSWORD_FILE`, else asks for them (the password is hidden), and
+**validates them against the server; credentials that are not accepted stop the setup and nothing is written**.
+**A credential is sent only to a server whose loopback listener is owned by you, and this holds for an explicit
+`--opencode-url` / `OPENCODE_URL` too**: for a server owned by another user, or whose owner this host cannot determine
+(for example no `/proc`), `init` sends nothing and tells you to configure the credential manually; the owner is read
+again right before each credential is sent. That read and the credential request are **not atomic**: a listener that
+changes hands in that window can still receive the credential. A server whose owner cannot be determined is **never
+selected automatically**: `init` asks you to type its URL (Enter does not choose it), and with `--yes` it stops. An
+OpenCode server is recognised by a real answer (an object from `GET /session/status` and an array from `GET /session`),
+not by any `200`. A scheme-less loopback URL such as `127.0.0.1:4097` is accepted as `http://127.0.0.1:4097`. The
+lifecycle root is asked only with `--advanced`. Then it checks every root, shows one **summary** that you accept with
+Enter (or change one line by typing its name), writes a `0600` config and a token file, and prints the connector values
+([cmd/cirak/init.go](../cmd/cirak/init.go), [cmd/cirak/initdetect.go](../cmd/cirak/initdetect.go)). A representative
+transcript (paths and IDs shortened). The token is **not printed on its own**: on a terminal `init` asks
 `Show the token now so you can paste it into Claude? [y/N]` (default no), or prints it once with `--show-token`; `--yes`
 never prints it, and on no or no answer it says which file holds it:
 
 ```text
-$ cirak init
-Listen address (loopback) [127.0.0.1:8080]:
-OpenCode URL [http://127.0.0.1:4096]:
-Workspace root (empty to finish): /srv/demo
-Workspace root (empty to finish):
-Native session ID the connector may use (ses_...) (empty to finish): ses_demo0001
-Native session ID the connector may use (ses_...) (empty to finish):
-Lifecycle root where Chat may create sessions (default none) (empty to finish):
+$ cd /srv/demo && cirak init
+Workspace root [/srv/demo]:
+OpenCode: found http://127.0.0.1:4096 (owned by you)
 OpenCode: reachable at http://127.0.0.1:4096 (version: unknown)
 root /srv/demo: ok (owned by root or you, readable and traversable by you)
+Setup summary
+  opencode     http://127.0.0.1:4096 (owned by you)
+  credentials  none needed
+  root         /srv/demo
+  sessions     every session under the root (root admission)
+  listen       127.0.0.1:8080
+  config       /home/you/.config/cirak/config.json
+  token        /home/you/.config/cirak/token (new file, expires 2026-12-07T09:00:00Z)
+  service      none
+Press Enter to accept, or type the name of a line to change (opencode, root, sessions, listen):
 wrote /home/you/.config/cirak/config.json (mode 0600)
 wrote /home/you/.config/cirak/token (mode 0600)
 config check of what was written:
@@ -183,11 +205,14 @@ and nothing is written.
 ### 3.2 Non-interactive and remote mode
 
 `--yes` never prompts and requires the non-secret answers as flags; a token is generated only when `--token-file`
-names a new file ([cmd/cirak/init.go:263-292](../cmd/cirak/init.go)):
+names a new file ([cmd/cirak/init.go](../cmd/cirak/init.go)). Detection stays on and fails closed: two OpenCode
+candidates, a server owned by another user, a server that asks for credentials nobody supplied, or credentials the
+server refuses each stop it with a non-zero exit and nothing written; your home directory cannot be confirmed without
+a terminal:
 
 ```sh
 cirak init --yes \
-  --root /srv/demo --session ses_demo0001 \
+  --root /srv/demo \
   --token-file /home/you/.config/cirak/token
 ```
 
@@ -200,7 +225,7 @@ cirak init --remote \
   --tls-key  /etc/cirak/tls/key.pem \
   --public-origin https://cirak.example.com \
   --principal operator \
-  --root /srv/demo --session ses_demo0001
+  --root /srv/demo
 ```
 
 It writes `server.tls.cert_file`/`server.tls.key_file`, `server.public_origin` and the principal beside the local
@@ -512,12 +537,12 @@ Use the normal local path from §3 and §4, with the workspace roots on the Linu
 
 ```sh
 mkdir -p "$HOME/src/demo"               # ext4 inside the WSL VHD, never /mnt/c (see the limits below)
-cirak init                              # listener, OpenCode URL, root, existing native session ID
+cirak init                              # detects OpenCode, takes the current directory as the root
 cirak config check
 cirak serve                             # foreground; Ctrl-C stops it
 ```
 
-An existing OpenCode session ID is still required (§2). A root under `$HOME` (or `/srv` on the Linux filesystem) is
+An existing OpenCode session is still required (§2). A root under `$HOME` (or `/srv` on the Linux filesystem) is
 owned by you, canonical and readable, which is what `cirak init` checks. Do not use a `/mnt/c/...` path for a
 lifecycle root.
 

@@ -24,7 +24,7 @@ func TestS5InitDoesNotPrintTheTokenUnlessAsked(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := newIH(t)
 			h.tty = true
-			h.stdin = c.stdin
+			h.stdin = "\n" + c.stdin // Enter on the one-screen summary (ADR-029 S2), then the answer to the token question
 			if code := h.init(h.s5args()...); code != 0 {
 				t.Fatalf("exit %d: %s", code, h.all())
 			}
@@ -47,6 +47,7 @@ func TestS5InitDoesNotPrintTheTokenUnlessAsked(t *testing.T) {
 func TestS5InitShowTokenFlagSkipsTheQuestionAndPrintsOnce(t *testing.T) {
 	h := newIH(t)
 	h.tty = true
+	h.stdin = "\n" // Enter on the summary
 	if code := h.init(h.s5args("--show-token")...); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.all())
 	}
@@ -75,6 +76,7 @@ func TestS5InitNeverPrintsTheTokenWhenStdoutIsNotATerminal(t *testing.T) {
 	h := newIH(t)
 	h.tty = true
 	h.stdoutRedirected = true
+	h.stdin = "\n"
 	if code := h.init(h.s5args("--show-token")...); code != 0 || strings.Contains(h.all(), h.expectedToken()) {
 		t.Fatalf("the token reached a redirected stdout (exit %d)", code)
 	}

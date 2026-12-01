@@ -47,12 +47,21 @@ type ih struct {
 	runErr           error
 	randomBytes      []byte
 	clock            func() time.Time // nil: the fixed initNow; a remote setup uses the real clock, as the daemon's own validator does
+	// ADR-029 S2 fakes: who owns the loopback listeners (default: the invoking user owns 4096), a fake OpenCode,
+	// the typed passwords in order, the current directory, the free port and the invoking user's name.
+	owner     map[int]ownerState
+	ownerFn   func(port int) ownerState                // overrides owner when set (a listener that changes hands)
+	server    func(url, user, pw string) openCodeProbe // nil: the h.probes sequence
+	passwords []string
+	cwd       string
+	freePort  int // 0: 8080
+	opName    string
 }
 
 func newIH(t *testing.T) *ih {
 	t.Helper()
 	base := privDir(t)
-	h := &ih{t: t, base: base, probes: []openCodeProbe{{Reachable: true}}, svcName: "svc", env: map[string]string{}}
+	h := &ih{t: t, base: base, probes: []openCodeProbe{{Reachable: true}}, svcName: "svc", env: map[string]string{}, owner: map[int]ownerState{4096: ownerSame}, opName: "operator"}
 	// init writes a token deadline from ITS clock (h.deps().now) and then checks the file it wrote with the
 	// check's clock (nowFunc, time.Now in production). With only the first fixed, every test passed only while the
 	// real date lay inside the 168h window after initNow and failed once it moved past it (the time bomb of
@@ -98,7 +107,7 @@ func (h *ih) now() time.Time {
 func (h *ih) deps() initDeps {
 	svc := func(name string) (userInfo, error) {
 		if name == "" {
-			return userInfo{Name: "operator", Group: "operators", UID: os.Geteuid(), GID: os.Getegid()}, nil
+			return userInfo{Name: h.opName, Group: "operators", UID: os.Geteuid(), GID: os.Getegid()}, nil
 		}
 		uid := os.Geteuid()
 		if h.svcUID != 0 {
@@ -113,11 +122,39 @@ func (h *ih) deps() initDeps {
 		random: bytes.NewReader(h.randomBytes), lookup: svc,
 		probe: func(_ context.Context, u, user, pw string) openCodeProbe {
 			h.probeCalls = append(h.probeCalls, probeCall{u, user, pw})
+			if h.server != nil {
+				return h.server(u, user, pw)
+			}
 			r := h.probes[min(i, len(h.probes)-1)]
 			i++
 			return r
 		},
-		readPassword: func(*bufio.Reader) (string, error) { return h.passwordTyp, nil },
+		readPassword: func(*bufio.Reader) (string, error) {
+			if len(h.passwords) > 0 {
+				p := h.passwords[0]
+				h.passwords = h.passwords[1:]
+				return p, nil
+			}
+			return h.passwordTyp, nil
+		},
+		listenOwner: func(port int) ownerState {
+			if h.ownerFn != nil {
+				return h.ownerFn(port)
+			}
+			return h.owner[port]
+		},
+		getwd: func() (string, error) {
+			if h.cwd != "" {
+				return h.cwd, nil
+			}
+			return filepath.Join(h.base, "ws"), nil
+		},
+		freePort: func(start int) (int, error) {
+			if h.freePort != 0 {
+				return h.freePort, nil
+			}
+			return start, nil
+		},
 		run: func(name string, args ...string) error {
 			h.runs = append(h.runs, append([]string{name}, args...))
 			return h.runErr
@@ -184,7 +221,7 @@ var base64url = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // ---- --yes ----
 
 func TestInitYesNeedsItsAnswers(t *testing.T) {
-	for _, drop := range []string{"--root", "--session", "--token-file"} {
+	for _, drop := range []string{"--root", "--token-file"} {
 		h := newIH(t)
 		args := h.yesArgs()
 		var kept []string
@@ -339,11 +376,12 @@ func TestInitInteractiveShowsTheTokenOnceOnATerminal(t *testing.T) {
 	h := newIH(t)
 	h.tty = true
 	ws := h.dir("ws", 0o755)
-	// the last answer is "y" to "Show the token now so you can paste it into Claude? [y/N]" (ADR-029 S5, rc.1 finding 5)
-	h.stdin = strings.Join([]string{"", "", ws, "", "ses_two", "", "", "y"}, "\n") + "\n"
+	// the answers: the root, Enter on the summary, then "y" to "Show the token now so you can paste it into Claude? [y/N]"
+	// (ADR-029 S5, rc.1 finding 5)
+	h.stdin = strings.Join([]string{ws, "", "y"}, "\n") + "\n"
 	cfg := h.cfgPath()
 	tokenPath := filepath.Join(h.base, "cfg", "token")
-	if code := h.init("--config", cfg, "--token-file", tokenPath); code != 0 {
+	if code := h.init("--config", cfg, "--token-file", tokenPath, "--session", "ses_two"); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.all())
 	}
 	tok := h.expectedToken()
@@ -383,7 +421,7 @@ func TestInitTypedPasswordGoesToItsFileOnly(t *testing.T) {
 	h.probes = []openCodeProbe{{Unauthorized: true}, {Reachable: true}}
 	h.passwordTyp = "TYPED-PASSWORD-CANARY-0123"
 	ws := h.dir("ws", 0o755)
-	h.stdin = strings.Join([]string{"", "", ws, "", "ses_two", "", "", "ocuser"}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, "ocuser", ""}, "\n") + "\n"
 	cfg, pw := h.cfgPath(), filepath.Join(h.base, "cfg", "opencode-password")
 	if code := h.init("--config", cfg, "--token-file", filepath.Join(h.base, "cfg", "token")); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.all())
@@ -415,24 +453,27 @@ func TestInitOpenCodeStatesAreReportedNotFatal(t *testing.T) {
 	if code := h.init(h.yesArgs()...); code != 0 || !strings.Contains(h.out.String(), "not reachable") || !strings.Contains(h.out.String(), "systemctl --user status opencode") {
 		t.Fatalf("exit %d\n%s", code, h.all())
 	}
+	// ADR-029 S2 (#117 item 1): a server that asks for credentials nobody supplied is an error, not a clean config
 	h = newIH(t)
 	h.probes = []openCodeProbe{{Unauthorized: true}}
-	if code := h.init(h.yesArgs()...); code != 0 || !strings.Contains(h.out.String(), "asks for credentials") || !strings.Contains(h.out.String(), "OPENCODE_SERVER_PASSWORD_FILE") {
+	if code := h.init(h.yesArgs()...); code != 1 || !strings.Contains(h.all(), "asks for credentials") || !strings.Contains(h.all(), "OPENCODE_SERVER_PASSWORD_FILE") {
 		t.Fatalf("--yes on a 401: exit %d\n%s", code, h.all())
 	}
-	if exists(filepath.Join(h.base, "cfg", "opencode-password")) {
-		t.Error("a password file without a password")
+	if exists(filepath.Join(h.base, "cfg", "opencode-password")) || exists(h.cfgPath()) {
+		t.Error("something was written although the credentials were never validated")
 	}
 	// a credentials FILE named in the environment is referenced, never copied, and its value never printed
 	h = newIH(t)
 	pw := filepath.Join(h.dir("secrets", 0o700), "pw")
 	writeFile(t, pw, "ENV-FILE-PASSWORD-CANARY\n", 0o600)
 	h.env["OPENCODE_SERVER_PASSWORD_FILE"], h.env["OPENCODE_SERVER_USERNAME"] = pw, "envuser"
+	h.server = authServer("envuser", "ENV-FILE-PASSWORD-CANARY")
 	if code := h.init(h.yesArgs()...); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.all())
 	}
-	if h.probeCalls[0].password != "ENV-FILE-PASSWORD-CANARY" || h.probeCalls[0].user != "envuser" {
-		t.Errorf("the probe did not use the environment credentials: %+v", h.probeCalls[0])
+	// the first call carries no credential (ADR-029 B); the environment's credentials come second
+	if h.probeCalls[0].password != "" || h.probeCalls[1].password != "ENV-FILE-PASSWORD-CANARY" || h.probeCalls[1].user != "envuser" {
+		t.Errorf("the probe order or the environment credentials are wrong: %+v", h.probeCalls)
 	}
 	f, _ := config.Parse([]byte(readF(t, h.cfgPath())))
 	if f.EnvForm("harness.opencode.password_file") != pw || strings.Contains(h.all()+readF(t, h.cfgPath()), "ENV-FILE-PASSWORD-CANARY") {
@@ -547,7 +588,7 @@ func TestInitSudoProbeIsReadOnlyAskedAndNeverInYes(t *testing.T) {
 			return h, h.init("--yes", "--root", ws, "--session", "ses_one", "--token-file", filepath.Join(h.base, "cfg", "token"), "--config", h.cfgPath(), "--service-user", "cirak")
 		}
 		h.tty = true
-		h.stdin = strings.Join([]string{"", "", ws, "", "ses_one", "", "", answer}, "\n") + "\n"
+		h.stdin = strings.Join([]string{ws, answer, ""}, "\n") + "\n" // the sudo question comes before the summary
 		return h, h.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token"), "--service-user", "cirak")
 	}
 	// --yes never probes
@@ -735,7 +776,7 @@ func TestInitForceAsksOnATerminal(t *testing.T) {
 	h2 := newIH(t)
 	h2.base = h.base
 	h2.tty = true
-	h2.stdin = strings.Join([]string{"", "", args[3], "", "ses_two", "", "", "n"}, "\n") + "\n"
+	h2.stdin = strings.Join([]string{args[2], "", "n"}, "\n") + "\n" // args[2] is the workspace root
 	if code := h2.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token"), "--force"); code != 1 || readF(t, h.cfgPath()) != old {
 		t.Fatalf("declined replace: exit %d", code)
 	}
