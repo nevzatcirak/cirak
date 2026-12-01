@@ -51,6 +51,14 @@ func main() {
 			os.Exit(runService(os.Args[1], os.Args[2:], productionServiceDeps(envOnly)))
 		}
 	}
+	// ADR-029 S4: connect prints the connector values and, with --tunnel cloudflared (experimental), runs the
+	// quick tunnel helper in the foreground until it is interrupted.
+	if len(os.Args) > 1 && os.Args[1] == "connect" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runConnect(os.Args[2:], productionConnectDeps(envOnly, os.Environ(), ctx))
+		stop()
+		os.Exit(code)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(runAdmin(os.Args[2:], envOnly, os.Stdout, os.Stderr))
 	}

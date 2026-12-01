@@ -265,13 +265,50 @@ real tunnel; real-tunnel and real-Claude evidence is a separate acceptance step 
 | **S1** Optional allowlist (A1) + ADR-012 amendment (**implemented**, D39) | `acl.sessions` optional; present-empty refused; per-call root admission; discovery by bounded native listing; `admitted_by` audit field; lazy per-session writer locks; docs: the ADR-012 amendment text | with sessions absent: a session under the root is admitted, one outside is refused, a session whose live directory moved out is refused, a symlinked directory is refused, a replaced root is refused; with a list: today's conjunction exactly; empty list refused by `config check`; discovery past the 1000 bound fails explicitly; the audit line carries `admitted_by` and no path; the H6 explicit-list config behaves as before; a second writer on one lock directory cannot mutate a session the first owns, and an explicit-list writer cannot start over it (real binary, fake OpenCode) | admit without the directory check; treat an empty list as absent; cache an admission across calls; list past the bound silently; skip the lazy lock |
 | **S2** Detection and the one-screen init | probe, owner check (never another uid), credential order, inline validation, scheme-less URL, port search, root default, summary screen | a fake OpenCode on a test port: found, 401 then password file, 401 then wrong password re-asked, foreign owner refused (fake owner lookup), credentials never sent before the OpenCode signature and the owner check, **owner unknown (no `/proc` or no systemd) never auto-selects**, **a non-OpenCode service answering `200 {}` is not taken for OpenCode**, `/` and `$HOME` refused, the generated config always passes `config check`; **golden-output tests** of the summary screen (plain text, no colour, fixed width) | send credentials first; select a foreign-owner server; write a config after a failed validation |
 | **S3** User service and `start`/`stop`/`status`/`uninstall` | systemd user unit and LaunchAgent renderers, a command runner with an injected `exec`, the restart guard and the read-only in-flight status field | the runner is a fake: exact argv recorded, never run as root, never a user-supplied unit name; a running execution blocks `stop` without `--force`; an unknown answer blocks it; `uninstall` removes only files it wrote (a marker header) and lists them first; no-user-manager falls back to the foreground | run through a shell; remove an unmarked file; restart with an unknown in-flight state |
-| **S4** `connect` and the tunnel helper | the connector values screen, `--show-token` TTY rule, the origin certificate, the cloudflared supervisor with an injected process, the strict hostname parse, the remote-mode config write | a fake cloudflared prints a hostname: accepted only if it matches the exact pattern (a look-alike, a path, a port, an upper-case or a userinfo form is discarded); the config written is a valid remote config (`config check` clean); `--show-token` refused on a non-TTY; the consent text is shown before any process starts and declining starts nothing; no plaintext origin hop is ever configured; the token is in no output captured by the test | accept an unmatched hostname; skip the consent; print the token without a TTY; pass `--no-tls-verify` |
+| **S4** `connect` and the tunnel helper (**implemented**, experimental, D39) | the connector values screen, `--show-token` TTY rule, the origin certificate, the cloudflared supervisor with an injected process, the strict hostname parse, the remote-mode config write | a fake cloudflared prints a hostname: accepted only if it matches the exact pattern (a look-alike, a path, a port, an upper-case or a userinfo form is discarded); the config written is a valid remote config (`config check` clean); `--show-token` refused on a non-TTY; the consent text is shown before any process starts and declining starts nothing; no plaintext origin hop is ever configured; the token is in no output captured by the test | accept an unmatched hostname; skip the consent; print the token without a TTY; pass `--no-tls-verify` |
 | **S5** `token rotate`, QUICKSTART and docs | rotation as in D through the restart guard; QUICKSTART rewritten around `init`, `start`, `connect`; `doctor` hints for tunnel URL drift | rotate writes a new file, never the old path, never prints; the old file is untouched; the guard blocks while an execution is in flight; the QUICKSTART commands exist in the binary (a test lists them against `--help`) | overwrite the old token file; print on rotate |
 
 **S3 launchd note (R648-FIX-2, review #656 P2-4).** The LaunchAgent that `cirak start` writes keeps `RunAtLoad` but
 sets `KeepAlive` false: an automatic restart would start a new writer lifetime without the ADR-010 fence (deployment
 item 4; QUICKSTART section 1.4). The plist that `cirak init --install-service` writes keeps `KeepAlive` true (D30 /
 ADR-027 section 2 item 5); that difference is deliberate and stays pending a maintainer decision.
+
+**S4 implementation notes (`cirak connect`).** What the code does and the decisions it had to take; everything about the
+real tunnel stays **U** (section 8).
+
+- `cirak connect` without `--tunnel` never starts anything and writes nothing: for a remote config it prints the URL
+  (`<public_origin>/mcp`), the header with the token **file** named, and a token line that says it is not shown; for a
+  local config it explains that Claude cannot reach loopback and names the two ways (the experimental tunnel, or an own
+  public host). The token is printed only with `--show-token` on a terminal (refused, and nothing started, when standard
+  output is not a terminal, with or without `--tunnel`), or at the `Show the token now ...? [y/N]` prompt that appears
+  only when both standard input and output are terminals; `--yes` never answers it; at most once per run.
+- `cirak connect --tunnel cloudflared` (the only accepted kind): (1) refuses before any question when the setup cannot
+  work (no config file; the config already names its own TLS files or a public origin that is not a quick-tunnel
+  address, which `connect` will not replace; `server.listen` not loopback (the daemon's own remote rule forbids a
+  wildcard, and the tunnel dials loopback); `token.expires` missing, passed or more than `min(limits.token_max_lifetime,
+  168h)` away, or a token shorter than that lifetime needs: `connect` never extends a token's life, it tells the
+  operator to rotate; `cloudflared` not in `PATH`); (2) shows the consent text and starts nothing on anything but `y` or
+  `yes` (no terminal and no `--yes`: refused, text still shown); (3) takes the restart guard of decision E (an in-flight
+  or unknowable execution refuses unless `--force`); (4) creates or renews the origin certificate (ECDSA P-256,
+  self-signed, loopback names only, 90 days, `origin/` next to the config, key `0600`); (5) starts `cloudflared tunnel
+  --no-autoupdate --url https://127.0.0.1:<port> --origin-ca-pool <cert>` without a shell, with an environment stripped of
+  every `CIRAK_`, `OPENCODE_` and `BRIDGE_` name, and reads the hostname from its output as untrusted data (exact pattern
+  only; the label `api`, which is cloudflared's own endpoint, is not a tunnel; a line naming two different addresses is
+  refused; a 90 s limit); (6) writes `server.public_origin`, `server.principal` (an existing one is kept, else
+  `claude-chat`) and `server.tls` into the config through a backup-and-atomic-replace, runs `config check` in process and
+  restores the old config when it is refused; (7) stops and starts the Bridge through the S3 runner (a Bridge that
+  cannot be stopped leaves the old config in place; with no user service manager it tells the operator to run `cirak
+  start`); (8) prints the values and **stays in the foreground supervising the tunnel**. It never restarts the tunnel:
+  when the process ends, or cloudflared announces a different address, it says so at that moment as a re-entry cost (the
+  config still names the dead address; remove the connector, run `connect --tunnel` again, add it again) and exits 1; an
+  interrupt stops the tunnel and exits 0 with the same note.
+- No plaintext origin hop, `--no-tls-verify` or Host rewrite exists in the code (a source test pins it); the token is in
+  no output, the config, the tunnel argument list or its environment.
+- **Still U (section 8, operator evidence later, not claimed here):** that Claude accepts a `trycloudflare.com` URL and the
+  self-signed origin hop; that cloudflared honours `--origin-ca-pool` for an IP origin, keeps the public Host, and that the
+  flag names above match the installed version; that no standalone event stream is needed by Claude; real URL churn and
+  edge behaviour; `systemd --user` and `launchctl` on real hosts; WSL2 without systemd. The tunnel stays labelled
+  experimental in its own help text until that evidence exists.
 
 Dependencies: S1 and S2 are independent; S3 before S4 and S5; S4 needs the S3 runner. S1 is the only security-critical
 slice (independent review and negative tests, AGENTS.md); S4 holds the trust-boundary change and needs the same.
