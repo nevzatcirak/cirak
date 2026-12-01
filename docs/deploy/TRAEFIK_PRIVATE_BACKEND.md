@@ -2,7 +2,7 @@
 
 > **Names (Cirak, ADR-026 S1).** The product is now called Cirak: the daemon is `cmd/cirak`, the binary `cirak`, and every environment variable is `CIRAK_*` (this text uses the new names). The legacy `BRIDGE_*` names are still read until v0.2.0, with one warning per variable that never prints a value; a `CIRAK_X` and a `BRIDGE_X` set to different values refuse to start, naming both variables; an empty value counts as unset on both sides. See `docs/adr/ADR-026-cirak-name-and-distribution.md` section 2.3. Host names, paths and unit names (`harness-bridge-*`, `/etc/harness-bridge`, `/opt/harness-bridge-test`) are unchanged.
 
-Coordination: [harness-bridge PR #3](https://github.com/nevzatcirak/harness-bridge/pull/3)
+Coordination: [harness-bridge PR #3](https://github.com/nevzatcirak/cirak/pull/3)
 and [ix-deployment PR #1](https://github.com/nevzatcirak/ix-deployment/pull/1).
 This is a prepared procedure, NOT observed deployment proof. No Docker service,
 firewall, DNS, running bridge, or public Traefik route was changed by this work.
