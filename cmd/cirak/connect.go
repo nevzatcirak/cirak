@@ -151,6 +151,10 @@ func runConnect(args []string, d connectDeps) int {
 		return c.fail("%v", err)
 	}
 	env := l.res.Get
+	if noConfig(l.path, f.config, envExplicit(env)) {
+		fmt.Fprintln(d.svc.stderr, noConfigLine)
+		return 1
+	}
 	if f.tunnel == "" {
 		return c.printOnly(env)
 	}

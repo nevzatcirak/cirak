@@ -178,9 +178,15 @@ Next steps:
 ```
 
 The root check is the live F-H5-1/F-H5-2 rule: the root must exist, be canonical and owned by `root` or the service
-user, and the service user needs `r-x` on it (and read on its `.git`); on failure `init` prints the exact
-`chown root:<group> <root> && chmod 0710 <root> && setfacl -m u:<service-user>:rwx <root>` fix and **never applies
-it** ([cmd/cirak/init.go:560-573](../cmd/cirak/init.go), ADR-027 §2 item 2).
+user, and the service user needs `r-x` on it (and read on its `.git`); on failure `init` prints the exact fix and **never applies
+it** ([cmd/cirak/init.go](../cmd/cirak/init.go), ADR-027 §2 item 2): for a service user
+`chown root:<group> <root> && chmod 0710 <root> && setfacl -m u:<service-user>:rwx <root>`; for you (operator mode, the
+normal path) your own command. A workspace root you type that does not exist yet is created for you after a `[Y/n]`
+(one directory, mode `0700`) when its parent is writable by you; otherwise `init` prints
+`sudo install -d -o <you> -g <group> -m 0700 <dir>` and asks again. `init` also finds an OpenCode of **yours** on any
+loopback port (for example `opencode serve --port 4196`), never offers another user's server as the default, and
+`start`, `stop`, `status`, `connect`, `token rotate` and `doctor` print `no config: run cirak init` when there is no
+config yet (an explicit `--config` or the daemon's own environment keeps working as before).
 
 For a service user, run init as that user, or pass `--service-user <name>`: when the invoker differs from the service
 user, init stages the files in a private directory and prints the `install -d/-o/-g/-m` commands for root instead of

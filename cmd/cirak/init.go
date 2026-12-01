@@ -170,6 +170,11 @@ type initDeps struct {
 	listenOwner func(port int) ownerState
 	getwd       func() (string, error)
 	freePort    func(start int) (int, error)
+	// R2-3 / R2-4 (rc.2): the loopback ports the invoking user's own processes listen on (any port, not only
+	// 4096..4110), and whether the invoking user can write a directory (a test cannot make a directory unwritable
+	// for root). Nil ownPorts finds nothing more than the range scan; nil canWrite is the real access(2) test.
+	ownPorts func(ctx context.Context) []int
+	canWrite func(dir string) bool
 }
 
 // runInit is the "init" subcommand.
@@ -522,6 +527,13 @@ func (w *wizard) checkRoots() error {
 		bad = append(bad, r)
 		for _, p := range problems {
 			w.say("root %s: %s", r, p)
+		}
+		if w.operator {
+			// R2-4: the operator's own files; the service-user advice (a root-owned directory, an ACL) is wrong here
+			for _, fix := range w.operatorFixes(r, problems) {
+				w.say("  fix (init never applies it): %s", fix)
+			}
+			continue
 		}
 		w.say("  fix (init never applies it): chown %s %s && chmod 0710 %s && setfacl -m %s %s", shq("root:"+w.svc.Group), shq(r), shq(r), shq("u:"+w.svc.Name+":rwx"), shq(r))
 	}
@@ -1096,6 +1108,7 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 		home:     os.UserHomeDir,
 		goos:     runtime.GOOS, executable: os.Executable, makeTemp: func(p string) (string, error) { return os.MkdirTemp("", p) },
 		listenOwner: productionListenOwner(os.Geteuid()), getwd: os.Getwd, freePort: freeLoopbackPort,
+		ownPorts: productionOwnPorts(os.Geteuid(), runtime.GOOS, prodOutput),
 	}
 }
 

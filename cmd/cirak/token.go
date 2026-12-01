@@ -99,6 +99,10 @@ func runToken(args []string, d tokenDeps) int {
 		fmt.Fprintln(d.stderr, "token rotate:", err)
 		return 1
 	}
+	if noConfig(cfg.Path, f.config, cfg.EnvConfigured) {
+		fmt.Fprintln(d.stderr, noConfigLine)
+		return 1
+	}
 	r := &rotation{d: d, cfg: cfg, f: f}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()

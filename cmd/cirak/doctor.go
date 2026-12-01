@@ -92,6 +92,13 @@ func runDoctor(args []string, d doctorDeps) int {
 		return 2
 	}
 	opts.serve = *sf
+	if opts.fromUnit == "" && opts.envFile == "" && sf.config == "" {
+		// rc.2 "noise": with no config file and no explicit environment there is nothing to diagnose
+		if path, _, _, err := locateConfigFull("", d.getenv, processHome); err == nil && noConfig(path, "", envExplicit(d.getenv)) {
+			fmt.Fprintln(d.stderr, noConfigLine)
+			return 1
+		}
+	}
 	rep := &report{out: d.stdout}
 	doctor(rep, opts, d)
 	switch rep.code() {

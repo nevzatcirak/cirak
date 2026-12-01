@@ -87,10 +87,14 @@ func TestInitPrintedCommandsAreQuoted(t *testing.T) {
 			h := newIH(t)
 			a := h.yesArgs()
 			a[2] = root
-			if code := h.init(a...); code != 1 {
+			d := h.deps()
+			d.canWrite = func(string) bool { return false } // the hint must not depend on who runs the test
+			if code := runInit(a, d); code != 1 {
 				t.Fatalf("exit %d\n%s", code, h.all())
 			}
-			want := "fix (init never applies it): chown 'root:operators' " + qt(root) + " && chmod 0710 " + qt(root) + " && setfacl -m 'u:operator:rwx' " + qt(root)
+			// R2-4: an operator-mode root that does not exist gets the user's own command (its parent is missing or
+			// not writable here), quoted; the service-account chown/setfacl advice is for a service user only
+			want := "fix (init never applies it): sudo install -d -o operator -g operators -m 0700 " + qt(root)
 			if !strings.Contains(h.out.String(), want) {
 				t.Errorf("want %q in:\n%s", want, h.out.String())
 			}

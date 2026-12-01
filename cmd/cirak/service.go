@@ -40,7 +40,10 @@ type serviceConfig struct {
 	// TokenElsewhere names the token.* keys whose effective value comes from a flag or the environment, not the
 	// config file: editing the file would change nothing (flag > environment > file).
 	TokenElsewhere []string
-	Roots          []string
+	// EnvConfigured is true when there is no config file but the environment names the daemon's own settings (the
+	// H6 explicit environment): the commands then keep working as before instead of saying "no config".
+	EnvConfigured bool
+	Roots         []string
 }
 
 type serviceRunner interface {
@@ -124,6 +127,10 @@ func runService(sub string, args []string, d serviceDeps) int {
 	cfg, err := d.load(serveFlags{config: f.config})
 	if err != nil {
 		fmt.Fprintln(d.stderr, sub+":", err)
+		return 1
+	}
+	if sub != "uninstall" && noConfig(cfg.Path, f.config, cfg.EnvConfigured) {
+		fmt.Fprintln(d.stderr, noConfigLine)
 		return 1
 	}
 	s := &service{d: d, cfg: cfg}
@@ -611,6 +618,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		if cfg.Listen == "" {
 			cfg.Listen = "127.0.0.1:8080"
 		}
+		cfg.EnvConfigured = envExplicit(g)
 		cfg.TokenMaxLifetime = g("CIRAK_TOKEN_MAX_LIFETIME")
 		cfg.TokenCredential = g("CIRAK_TOKEN_CREDENTIAL") != ""
 		for _, k := range []string{"token.file", "token.expires"} {
@@ -636,4 +644,25 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 func stdinIsTerminalPortable() bool {
 	fi, err := os.Stdin.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// noConfigLine is the one line every per-user command prints when there is nothing to work with (rc.2 "noise"
+// finding): instead of env-only defaults.
+const noConfigLine = "no config: run cirak init"
+
+// noConfig reports whether a command has no configuration: no config file, no explicit --config, and no explicit
+// environment (the H6 explicit environment keeps working as before).
+func noConfig(path, flagPath string, envConfigured bool) bool {
+	return path == "" && flagPath == "" && !envConfigured
+}
+
+// envExplicit reports whether the environment names the daemon's own settings (the allowed roots or a token source),
+// under the CIRAK_ or the legacy prefix.
+func envExplicit(get func(string) string) bool {
+	for _, n := range []string{"ALLOWED_ROOTS", "TOKEN_FILE", "TOKEN", "TOKEN_CREDENTIAL"} {
+		if get(envPrefix+n) != "" || get(legacyPrefix+n) != "" {
+			return true
+		}
+	}
+	return false
 }
