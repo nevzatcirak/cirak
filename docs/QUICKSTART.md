@@ -425,7 +425,7 @@ systemd credential, from a flag or from the environment (editing the file would 
 the old token file is group or world writable. For an **env-only** setup, write a new `0600` token file and update
 `CIRAK_TOKEN_FILE` and `CIRAK_TOKEN_EXPIRES` yourself, within `CIRAK_TOKEN_MAX_LIFETIME` (default 24h; ceiling 720h; a
 token above 24h must be at least 43 characters; an init-written config uses 168h,
-[`cmd/cirak/init.go:58-59`](../cmd/cirak/init.go)). There is no per-token denylist: prefer a short lifetime.
+[`cmd/cirak/init.go:59-60`](../cmd/cirak/init.go)). There is no per-token denylist: prefer a short lifetime.
 
 ## 9. Troubleshooting: the live findings
 
