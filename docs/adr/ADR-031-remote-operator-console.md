@@ -13,7 +13,9 @@ computed inside the read bounds): the ordering and the cursor of section 4 are *
 anchors, no effective time). **Revision 4 (2026-12-01, task #720)** answers re-reviews #718 (B, FAIL: `pos` was not
 unique for diffs and markers and the index fallback was not append-stable) and #719 (C, PASS-WITH-NITS): every
 timeline item now has a unique position, the native source is paged by message ID through the existing `HistoryPage`
-with an ID-located anchor, and the first page captures a high-water mark per source. The disposition of every finding is
+with an ID-located anchor, and the first page captures a high-water mark per source. **Revision 5 (2026-12-01, task
+#730)** answers re-review #725 (B, FAIL: source E invented three states per execution that `Source.Executions()` does
+not provide): executions and their markers are **one snapshot item per execution**, with no transition history. The disposition of every finding is
 in the PR report; the text changed only where a finding needed it. D44 (2026-12-01) accepted the recommendations of this ADR; the status line stays PROPOSED until a
 separate task records the acceptance.
 
@@ -31,7 +33,7 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
    allowlisted identity pair) and reverse-proxies to the socket (section 2).
 2. **Identity.** The identity is read only after the gate passed; the allowlist is Cirak's own config, independent of
    oauth2-proxy's; every request is audited as who, when, which page template, outcome, never content (section 3).
-3. **Timeline.** One page per session merges seven named sources newest first, each source in its own order, with a
+3. **Timeline.** One page per session merges seven kinds of item from **four sources** (plus a first-page working-tree header) newest first, each source in its own order, with a
    cursor made of per-source positions (never of times) over **unique item positions**; data the Bridge already holds or reads read-only; redaction and
    bounds reuse the dashboard's (section 4).
 4. **Open in VS Code.** A link built only from the admitted session root; code-server keeps **its own password** as a
@@ -221,20 +223,19 @@ native call (ADR-023 T4), and `directory`/`workspace` query values sent to OpenC
 
 ### Items, in one ordered list (each carries `source`, `kind`, `time`, `time_source`, `id`, `pos`)
 
-**Sources and positions.** There are **five sources**; each has its own clock-free **position key** `pos`, a strict
+**Sources and positions.** There are **four sources of timeline items** (A, N, E and, for the first page only, the working-tree header W, which is not an item); each has its own clock-free **position key** `pos`, a strict
 total order in which **no two items of one source share a `pos`** (revision 4; revision 3's message-only position for
-diffs and the "state ordinal" for markers were not unique). `id` is the item's stable name. The wall-clock `time` of an
+diffs and the "state ordinal" for executions and markers were not unique, and `Source.Executions()` gives no state history). `id` is the item's stable name. The wall-clock `time` of an
 item is display only: no ordering, no cursor and no test of a boundary depends on it.
 
 | Source | `pos` (unique per item) | Items |
 | --- | --- | --- |
 | **A. audit ring** | `seq`: a new monotonic counter assigned **at append** (a `uint64` field on the ring entry, written by the Bridge process; a decimal **string** on the JSON wire, so a JavaScript client cannot lose precision above 2^53) | row 1 |
-| **N. native messages** (one source for user messages, assistant messages and their parts) | the **native message ID**; the order is the **native list order** (chronological, oldest first, as `GET /session/:id/message` and `HistoryPage` return it; the repository's own history reader relies on it), emitted newest first | rows 2, 3, 4 (a message is **one item**, its parts are nested lines), and row 5 (the diff summary of a user turn is a line of that user message's item, from its `info.summary.diffs`) |
-| **E. executions** | `(execution insertion index, state ordinal)`: the index is a counter the manager assigns at creation (an **S3 requirement**: added if the manager does not already expose one), the ordinal is `created` 0, `running` 1, terminal 2; each state occurs once per execution | row 6 |
-| **M. markers** | `(execution insertion index, kind ordinal)` with `liveness` 0 and `permission` 1: **one item per kind per execution**, a **snapshot of the state at read time** (not a history of updates); a later page never re-emits it | row 7 |
+| **N. native messages** (one source for user messages, assistant messages and their parts) | the **native message ID**; the order is the **native list order** (chronological, oldest first, as `GET /session/:id/message` and `HistoryPage` return it: documented by the H4 server instructions for the legacy API, "messages chronologically within a page and `before` continues toward older ones"; UNVERIFIED for 1.19.4, recorded by S3 step 0; no repository reader depends on it), emitted newest first | rows 2, 3, 4 (a message is **one item**, its parts are nested lines), and row 5 (the diff summary of a user turn is a line of that user message's item, from its `info.summary.diffs`) |
+| **E. executions** | the execution's **insertion index**: a counter the manager assigns at creation (an **S3 requirement**, added if the manager does not already expose one; memory only, covered by the generation token). **One item per execution**, unique by construction | rows 6 and 7 together: the execution's **current state at read time**, exactly one of the manager's real states (`submitting`, `running`, `waiting_for_permission`, `unknown`, `completed`, `failed`, `interrupted`, from `Execution.State`) with its `Started`/`Updated`/`Ended` times, and, nested in the same item, the liveness block and the permission wait **if** the dashboard holds them for that execution (the fixed sentences only). There is **no state history**: `Source.Executions()` returns one current record per run (`internal/execution/dashboard.go:41-71`, `manager.go:59-99`), and the item says "state as of this read" |
 | **W. working-tree diff** | none: it is **not a timeline item**; it is a header block on the **first page only** (no cursor), labelled "working tree, not per turn" | the `/vcs/diff` summary |
 
-`id`: `audit:<seq>`, `<message id>`, `<execution id>:<state>`, `<execution id>:<kind>`; a nested part or file line is
+`id`: `audit:<seq>`, `<message id>`, `<execution id>`; a nested part or file line is
 addressed as `<message id>:<part id>` or `<message id>:<file>` (the expand route below). A message item is **atomic**:
 its nested lines are capped (at most 50 parts and 100 diff files shown, "N more, expand"), its text at 8 KiB per text and
 64 KiB per item, so one item always fits the 512 KiB page cap and a page ends **before** an item that would exceed it
@@ -247,14 +248,14 @@ its nested lines are capped (at most 50 parts and 100 diff files shown, "N more,
 | 3 | Native assistant message | the same route (`info.role == "assistant"`) | the text parts, redacted and bounded |
 | 4 | Tool part | the `parts` of a message (`type` tool: read, edit, bash, ...), **nested in its message item** | the tool name and the state; the **title** (often the command line) passes the redactor and is **collapsed** for `bash`; **no tool output** by default: an output is available behind a per-item expand (route `GET /session/<harness>/<id>/timeline/item/<message id>[:<part id>]`, in the gate's path allowlist, same redactor and byte cap) |
 | 5 | Diff summary of a turn | the user message's `info.summary.diffs` (ADR-023 section 1.2: present means computed, absent means not computed), **no extra native read**; the patch only through the existing diff view (ADR-023 section 5.2) on demand | file, status, additions, deletions (at most 100 files, then "N more"); "diff not computed" when absent |
-| 6 | Execution state change | `Source.Executions()` of the session: created, running, a terminal state, with the execution id | state words from the fixed label maps |
-| 7 | Liveness or permission marker | the ADR-017 report block and the permission wait already on the detail page (`liveness.go` `reportView`, `permView`) | "no progress for N", "awaiting a human", "native unavailable since"; the fixed sentences only |
+| 6 | Execution (current state) | `Source.Executions()` of the session: **one item per execution**, its state at read time (one of the seven real states) with the execution id | state words from the fixed label maps; "state as of this read", never a transition history |
+| 7 | Liveness or permission marker | the ADR-017 report block and the permission wait already on the detail page (`liveness.go` `reportView`, `permView`), **nested in the execution's item** (row 6), not separate items | "no progress for N", "awaiting a human", "native unavailable since"; the fixed sentences only |
 
 ### Ordering rule and cursor
 
 The page is a **newest-first stream merge by heads**. Each source is a sequence ordered by its own `pos`; the page
 repeatedly emits the **head** (the newest not yet emitted item) of whichever source has the head with the largest
-`(own time, source rank, pos)`, where the source rank is A, N, E, M and `own time` is only the tie-break between
+`(own time, source rank, pos)`, where the source rank is A, N, E and `own time` is only the tie-break between
 **different** sources' heads. Items of one source are therefore emitted in exactly their `pos` order **whatever the
 clocks say**, and the cross-source interleave is a presentation rule, not a causal order (a legend says so, and that
 equal seconds are ordered by rank). No effective time exists (revisions 1 and 2 withdrawn).
@@ -265,25 +266,35 @@ chosen at start, because the audit ring, the execution records and their positio
 source to `{hw, a, h}`:
 - `hw` is the source's **high-water `pos` captured when the first page was produced** (the newest item that existed
   then); a later page emits only items with `pos <= hw`, so an item that appears after page 1 in a source that had
-  emitted nothing yet can never show up on a later page either;
+  emitted nothing yet can never show up on a later page either. A source that was **empty at page 1** has
+  `hw: null`, which means "emit nothing for this source on any later page" (it never means "no upper bound"); the
+  cursor decoder rejects a missing `hw` as malformed (`400`);
 - `a` is the `pos` of the **last item the previous page emitted from that source** (absent until it has emitted one);
   the next page continues **strictly below** `a`, in the source's own order;
 - `h` (source N only) is the **native history cursor** (`HistoryPage`'s `before`, validated by `ValidCursor`,
   at most 2 KiB) of the window that contained `a`, so a resume re-reads **that window** rather than the newest.
 
-**Native source N, exactly.** A read is `HistoryPage(limit 200, before=h)` (the client already caps a response at
-8 MiB and a page at 200 messages, `client.go:320-332`; the first page uses `before=""`). The anchor is a message **ID**,
+**Native source N, exactly.** A read is `HistoryPage(limit 200, before=h)` (the client caps a page at 200 messages, `HistoryPage` at `client.go:320-339`, and a response at 8 MiB, `doHeaders` at
+`client.go:216-221` with `ErrResponseTooLarge` at `:126`; the first page uses `before=""`). **A window can itself
+exceed 8 MiB** (large tool parts): on `ErrResponseTooLarge` the read is retried with `limit` 100, then 50, then 25
+(each retry is one of the page's reads); if even the smallest window is too large, source N is "unavailable: a message
+window exceeds 8 MiB" for that page and the other sources are served, never a partial read. The anchor is a message **ID**,
 located **by lookup in the window just read**, never by a stored index: the page continues with the messages that are
 older than the anchor in that window, and when the window is exhausted it continues with the window's own returned
 next cursor. If the anchor ID is **not found** in the window (the message was reverted or deleted, or more than 200
 messages arrived above it while `h` was empty), the source ends with one explicit gap marker "history moved, reload the
 first page" and nothing is guessed; an index fallback does not exist. No assumption that message or part IDs sort is
-made: the native list order is the order, and S3 step 0 records that the list is chronological.
+made: the native list order is the order, and S3 step 0 records that the list is chronological (no repository reader
+depends on it today: `UnfinishedAssistant`, `client.go:88-95`, scans a whole page and is order-independent).
 
 So the properties hold per source:
-- **append-stable:** a new item has a `pos` above `hw` (captured at page 1), so it is never shown on a later (older)
-  page and never moves an anchor; a refresh of the first page shows it. No already-returned item can reappear, and a
-  message that gets new parts after it was emitted is not re-emitted (the item is a snapshot at read time);
+- **append-stable:** a **new item** (a new audit entry, a new message, a new execution) has a `pos` above `hw`
+  (captured at page 1), so it is never shown on a later (older) page and never moves an anchor; a refresh of the
+  first page shows it. No already-returned item can reappear. A **change to something already emitted or to an older
+  item** (new parts on an emitted message, a state change or a new liveness or permission block on an older
+  execution) creates **no new item and no new `pos`**: an item not yet emitted is read as it is at its own read time
+  (so page 2 may show an older execution in a newer state than page 1 showed another one), an item already emitted is
+  never re-emitted; the page says "state as of this read";
 - **rotation-stable:** an anchor below the oldest retained ring entry makes source A emit one explicit **gap marker**
   ("N older audit events have rotated out of the ring (seq a to b)") and end; nothing is skipped silently;
 - **restart-safe:** a cursor whose `g` is not the current generation is refused `400 cursor_expired` and the client
@@ -292,11 +303,11 @@ So the properties hold per source:
 - a bad token is `400`; the cursor carries no secret and no session content (only IDs, counters and a native cursor);
   forging it only changes where a read-only view that the same operator may see resumes.
 
-**Read bounds, restated.** A page needs **no native read** for sources A, E and M (memory); source N needs one
+**Read bounds, restated.** A page needs **no native read** for sources A and E (memory); source N needs one
 `HistoryPage` read of the window, plus at most **three more** window reads when the anchor or the page is deeper than
 one window; the working-tree diff is **one** read and only on the first page; per-turn diff lists come from the
 messages already read (no extra read). So at most **5 native reads per page**, no read of a whole list (a long session
-is paged, never "unavailable: history too large"), and no source is read from its start to compute anything.
+is paged; a single window over the cap is the stated residual above), and no source is read from its start to compute anything.
 
 ### Pagination, bounds and redaction
 
@@ -432,21 +443,28 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
    `prompt_bytes` attribute in `internal/mcp/audit.go`): step 0 records the OpenCode `parts` and `info.summary.diffs`
    shapes and that the native list is chronological, from the pinned source, into the ADR section 4 note and fixtures;
    the heads merge; the position cursor with `hw`; per-source failure.
-   Tests: golden merge of the five sources with equal timestamps (rank rule); **every item of every source has a unique
-   `pos` (a fixture with a message that has many parts and several diff files, one execution with its three states and
-   both marker kinds)**; per-source order under a hostile clock (a later item with an earlier time keeps its `pos`
+   Tests: golden merge of the three item sources with equal timestamps (rank rule); **every item of every source has a unique
+   `pos` (a fixture with a message that has many parts and several diff files, several executions, one of each real state, each with its liveness and permission blocks nested)**; per-source order under a hostile clock (a later item with an earlier time keeps its `pos`
    place, and a clock that steps back between pages changes nothing); the ring assigns a monotonic `seq` at append and
    the entry carries it, and `seq` is a decimal string in the JSON; **append between pages: after page 1, append items
    to every source, including a source that had emitted nothing on page 1, and add a new part to an already-emitted
    message and a new diff file to an old turn: page 2 returns exactly the items below the anchors and at or below
-   `hw`, with no duplicate, no gap, none of the new items and no re-emission of the changed message; a refreshed page 1
+   `hw`, with no duplicate, no gap, none of the new items (a new audit entry, message or execution) and no re-emission of the changed
+   message; an older execution whose state changed is not a new item; a refreshed page 1
    shows them**; cursor round trip across several pages with no duplicate and no gap, `before` exclusive, and the
    concatenation of the pages equal to one full merge of the same fixture; **a page boundary inside a message with many
    parts and inside a turn with many diff files (the item is atomic and capped: the page ends before an item that would
-   exceed 512 KiB, a single oversized item is truncated by its own caps, and the cursor still advances)**; **two marker
-   kinds on one execution are two items with distinct `pos`**; **the working-tree diff appears only in the first-page
+   exceed 512 KiB, a single oversized item is truncated by its own caps, and the cursor still advances)**; **executions: one item per execution with
+   `pos` = its insertion index; every real state (`submitting`, `running`, `waiting_for_permission`, `unknown`,
+   `completed`, `failed`, `interrupted`) is shown as read, a repeated `waiting_for_permission` or `running` and an
+   `unknown` later promoted to a terminal state change the item's content but never its `pos` or the item count; an
+   execution created after page 1 is above `hw` and not on page 2; a state change on an older execution creates no
+   new item; an execution whose first observation is mid-stream (after a restart nothing is replayed: the generation
+   token expires the cursor) gets the next insertion index**; **a source that was empty at page 1 has `hw: null` and
+   emits nothing on later pages, and a cursor without `hw` is `400`**; **the working-tree diff appears only in the first-page
    header, never on a later page and never as a cursor anchor**; **native paging: a session with more than 200 messages
-   and a fake whose full list would exceed 8 MiB is served through `HistoryPage` windows, the anchor is located by ID in
+   and a fake whose full list would exceed 8 MiB is served through `HistoryPage` windows, a window over 8 MiB is retried
+   with 100, 50 and 25 and then reported unavailable for that source only, the anchor is located by ID in
    the re-read window, a window re-read after head appends still finds it, an anchor ID that vanished or sits more
    than 200 messages deep with an empty `h` gives the "history moved" marker and never a duplicate or a skip, and no
    index is stored anywhere in the cursor**; ring rotation between two page requests: the anchor stays valid and the
@@ -458,8 +476,9 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
    read-only.
    Mutants: a cursor that stores a time or an effective time; a prefix-maximum key; an anchor recomputed from a
    window; an inclusive `before`; a cursor as a ring index; **a native anchor stored as a list index**; **a re-read
-   without the ID lookup**; **no `hw` capture**; **diffs keyed by the message position alone (non-unique)**; **markers
-   with one ordinal for both kinds**; **the working-tree diff emitted as a timeline item or on every page**; **a
+   without the ID lookup**; **no `hw` capture**; **diffs keyed by the message position alone (non-unique)**; **one item
+   per execution state or per marker kind (a non-unique or invented position); a state ordinal instead of the insertion
+   index; `hw` absent treated as unbounded; no window shrink on `ErrResponseTooLarge`**; **the working-tree diff emitted as a timeline item or on every page**; **a
    whole-list read per page**; **an item split across pages**; a cursor that ignores the generation token; `seq` encoded
    as a JSON number; a merge that sorts all items by time; swap the rank; drop the gap marker; ignore the `limit`
    clamp; call native before the ACL check; log the prompt text.
