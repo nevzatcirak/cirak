@@ -116,10 +116,13 @@ into the config file, value-free in every output, and `cirak init --remote` sets
 HTTPS public origin, a named principal). The step-by-step migration of an existing host, with its rollback, is in
 [CONFIG_MIGRATION](docs/deploy/CONFIG_MIGRATION.md); it is an operator procedure, never run by the tools.
 
-`CIRAK_ALLOWED_ROOTS` is an OS path-list (`:` on Ubuntu);
-`CIRAK_ALLOWED_SESSIONS` is a comma-separated list of native IDs. Both are
-required. The single bearer token represents the local principal with that ACL.
-Both lists must name only sessions in workspaces whose `.opencode` content
+`CIRAK_ALLOWED_ROOTS` is an OS path-list (`:` on Ubuntu) and is required.
+`CIRAK_ALLOWED_SESSIONS` is a comma-separated list of native IDs and is **optional** (ADR-029 A1): with it, a session is
+usable only if it is listed **and** its live directory is under a root (the explicit list, unchanged); **without it**
+(the config key `acl.sessions` absent, or the variable unset or empty), a session is usable when its live directory is
+under a root, decided on every call. A present but empty `acl.sessions: []` is refused by `config check`. Claude Code
+sessions are always admitted by the explicit list alone. The single bearer token represents the local principal with
+that ACL. The roots, and a list if you use one, must name only sessions in workspaces whose `.opencode` content
 (up to the worktree root) the operator trusts: read-only discovery can make
 OpenCode bootstrap those directories and execute their plugins, also with
 `CIRAK_READ_ONLY=1` (CONTRACTS.md, "Discovery bootstraps native instances").
