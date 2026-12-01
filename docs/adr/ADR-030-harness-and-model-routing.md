@@ -310,7 +310,7 @@ new agent or a new expensive model silently. If `GET /config` has no global mode
 model list and tells the operator to supply one; it does not guess the first provider/model. If the
 global model or default agent is absent from the live inventory (a provider not yet authenticated, a
 custom provider not loaded, or a default that is hidden/subagent), the default-only path writes no
-list for that harness and says so in the summary; only an explicit `--allow-model`/`--allow-agent`
+list for that value and says so in the summary; only an explicit `--allow-model`/`--allow-agent`
 entry that names an absent value refuses (C #726 P2-1, P3-2). `--all-detected` is refused together
 with `--yes`: the all-or-nothing widening needs the summary on screen, and the per-entry flags are the
 non-interactive form (A #727 P3-2a). The detection re-reads the listener owner immediately before each
