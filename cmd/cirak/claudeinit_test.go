@@ -22,7 +22,7 @@ func useFakeClaudeCaller(t *testing.T) {
 	t.Helper()
 	uid, owner := claudeEffectiveUID, claudeFileOwner
 	claudeEffectiveUID = func(int) int { return fakeUID }
-	claudeFileOwner = func(os.FileInfo) (uint32, bool) { return fakeUID, true }
+	claudeFileOwner = func(os.FileInfo) (uint32, bool) { return uint32(fakeUID), true }
 	t.Cleanup(func() { claudeEffectiveUID, claudeFileOwner = uid, owner })
 }
 

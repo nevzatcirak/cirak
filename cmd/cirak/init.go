@@ -363,6 +363,10 @@ func (w *wizard) run() error {
 	if err := w.resolvePaths(); err != nil {
 		return err
 	}
+	if o.claude && !w.sameUser {
+		// ADR-021 A1: there is no second account in this mode; refused before any root or service-user check
+		return errors.New("--claude: single-user Claude Code runs as the invoking user; it cannot be combined with a different --service-user")
+	}
 	if !o.yes {
 		if err := w.interview(); err != nil {
 			return err

@@ -18,7 +18,15 @@ import (
 // ADR-021 A1 slice S1 tests: a fake claude and a fake opencode are shell scripts in a temp directory; no test
 // touches the real CLI, a login, the network or the real HOME.
 
-const fakeUID = 1000 // never root: the suite also runs as root, where uid 0 means "not offered"
+// fakeUID is the caller of the single-user rules: the suite's own uid when it is not root (the fake files are then
+// owned by it, as in CI), else 1000 (the files are owned by root, which the rules accept). Never 0: uid 0 means
+// "not offered to root".
+var fakeUID = func() int {
+	if u := os.Geteuid(); u != 0 {
+		return u
+	}
+	return 1000
+}()
 
 type fakeSpec struct {
 	version     string
