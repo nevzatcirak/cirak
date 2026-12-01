@@ -67,7 +67,8 @@ user's service environment (never in a committed file, never a secret):
 `CIRAK_CLAUDE_VERSIONS` (exact list), `CIRAK_CLAUDE_HISTORY_DIR` (private directory),
 `CIRAK_CLAUDE_HOME` (the Claude user's HOME) and `CIRAK_CLAUDE_MODEL`, with the existing
 `CIRAK_WRITER_LOCK_DIR`, `CIRAK_ALLOWED_ROOTS` and `CIRAK_ALLOWED_SESSIONS` (each `claudecode:<uuid>`
-must be listed there too). Optional: `CIRAK_CLAUDE_LANG`, `CIRAK_CLAUDE_MAX_TURNS`,
+must be listed there too; the adapter cannot run, and `cirak config check` refuses it, with no `acl.sessions` list:
+ADR-029 A1 root admission covers OpenCode sessions only). Optional: `CIRAK_CLAUDE_LANG`, `CIRAK_CLAUDE_MAX_TURNS`,
 `CIRAK_CLAUDE_MAX_BUDGET_USD`, `CIRAK_CLAUDE_RUN_MAX`. A `CIRAK_CLAUDE_*` value without the command, a
 missing required value or an unusable file stops the Bridge at start with an error (no partial
 enablement); a read-only ingress ignores the adapter. **The hostile-root credential canary passed

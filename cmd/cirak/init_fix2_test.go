@@ -21,7 +21,9 @@ func TestInitDoesNotPrintTheTokenWhenStdoutIsRedirected(t *testing.T) {
 		h := newIH(t)
 		h.tty, h.stdoutRedirected = true, redirected
 		ws := h.dir("ws", 0o755)
-		h.stdin = strings.Join([]string{"", "", ws, "", "ses_two", "", ""}, "\n") + "\n"
+		// the answers: the root, Enter on the summary, then the "Show the token now? [y/N]" question (ADR-029 S5), which is
+		// asked only when stdout is a terminal
+		h.stdin = strings.Join([]string{ws, "", "y"}, "\n") + "\n"
 		return h, h.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token"))
 	}
 	h, code := mk(true)
@@ -47,7 +49,7 @@ func TestInitDoesNotPrintTheTokenWhenStdoutIsRedirected(t *testing.T) {
 	h.svcUID = os.Geteuid() + 4242
 	h.tty, h.stdoutRedirected = true, true
 	ws := h.dir("ws", 0o755)
-	h.stdin = strings.Join([]string{"", "", ws, "", "ses_two", "", ""}, "\n") + "\n"
+	h.stdin = strings.Join([]string{ws, ""}, "\n") + "\n"
 	if code := h.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token"), "--service-user", "cirak"); code != 0 {
 		t.Fatalf("staged: exit %d\n%s", code, h.all())
 	}
@@ -131,7 +133,7 @@ func TestInitPrintedCommandsAreQuoted(t *testing.T) {
 		if err := os.Mkdir(ws, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		h.stdin = strings.Join([]string{"", "", ws, "", "ses_one", "", "", "n"}, "\n") + "\n"
+		h.stdin = strings.Join([]string{ws, "", "n"}, "\n") + "\n"
 		h.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token"), "--service-user", "cirak")
 		if !strings.Contains(h.out.String(), "sudo -u 'cirak' test -r "+qt(ws)) || !strings.Contains(h.out.String(), "sudo -u 'cirak' test -x "+qt(ws)) {
 			t.Errorf("the probe is not shown quoted:\n%s", h.out.String())

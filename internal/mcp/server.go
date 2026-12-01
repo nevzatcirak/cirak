@@ -31,6 +31,11 @@ type Server struct {
 	// Remote binds one expiring credential to this server instance and ACL.
 	Remote *security.Remote
 	Policy *security.Policy
+	// Locks is the lazy writer ownership of root admission (ADR-029 A1): with no explicit session list the
+	// session IDs are not known at start, so the lock of a session is taken at its first mutation. Unused (nil)
+	// in explicit-list mode, where ownership was taken for the whole list at start. A root-admission writer with
+	// no Locks never mutates.
+	Locks SessionLocker
 	// Catalog enables the read-only list_catalog tool (ADR-022 S3). Nil leaves the tool
 	// unregistered, so a deployment without lifecycle configuration is unchanged.
 	Catalog *CatalogConfig
@@ -88,6 +93,51 @@ const relayModeRejectOnly = "reject_only"
 
 func (c *PermissionRelayConfig) enabled() bool { return c != nil && c.Mode == relayModeRejectOnly }
 
+// SessionLocker takes, and keeps for the process lifetime, the host-local writer lock of one session
+// (execution.SessionLocks). It is idempotent for a session this writer already owns and fails when another writer
+// owns it.
+type SessionLocker interface{ Acquire(session string) error }
+
+// ownSession is called before a session's first mutation. In explicit-list mode it does nothing (the whole list
+// was locked at start). In root mode it takes the session's lock, and refuses the mutation, before any native
+// call, when it cannot: single writer per session (ADR-010) must hold in both modes.
+func (s *Server) ownSession(id string) error {
+	if !s.Policy.RootAdmission() {
+		return nil
+	}
+	if s.Locks == nil {
+		return execution.Fail("FORBIDDEN", "writer ownership unavailable: this bridge holds no session locks")
+	}
+	if err := s.Locks.Acquire(id); err != nil {
+		return execution.Fail("FORBIDDEN", "writer ownership unavailable for this session")
+	}
+	return nil
+}
+
+// admission records which rule admitted the request that a mutating call is serving, for the audit line
+// (admitted_by: "acl" or "root"). It is set only after the whole authorization (session gate and workspace) passed.
+type admission struct {
+	mu   sync.Mutex
+	rule string
+}
+
+type admissionKey struct{}
+
+func (a *admission) set(rule string) {
+	a.mu.Lock()
+	a.rule = rule
+	a.mu.Unlock()
+}
+
+func (a *admission) get() string {
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.rule
+}
+
 func native(s string) (string, error) {
 	if _, err := claudecode.ParseSessionID(s); err == nil {
 		// The schema accepts the shape (ADR-021 §9); no Claude session is served yet.
@@ -100,7 +150,7 @@ func native(s string) (string, error) {
 	return id, nil
 }
 func (s *Server) authorized(ctx context.Context, id string) (opencode.Session, *opencode.Client, error) {
-	if s.Policy == nil || !s.Policy.Sessions[id] {
+	if !s.Policy.Admits(id) {
 		return opencode.Session{}, nil, execution.Fail("FORBIDDEN", "session not authorized")
 	}
 	v, e := s.Client.Get(ctx, id)
@@ -116,6 +166,9 @@ func (s *Server) authorized(ctx context.Context, id string) (opencode.Session, *
 	}
 	if !allowed {
 		return v, nil, execution.Fail("FORBIDDEN", "workspace not authorized")
+	}
+	if rec, ok := ctx.Value(admissionKey{}).(*admission); ok {
+		rec.set(s.Policy.Admission(id))
 	}
 	return v, s.Client.WithDirectory(v.Directory), nil
 }
@@ -163,6 +216,7 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 	if mutating(name) {
 		// One audit line per mutating call outcome, written on every return path.
 		record = &auditRecord{tool: name}
+		ctx = context.WithValue(ctx, admissionKey{}, &record.admitted)
 		defer func() {
 			// A panic is never audited as success; the panic itself continues.
 			if p := recover(); p != nil {
@@ -222,6 +276,9 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 				msgs, e = c.History(ctx, id)
 			}
 			return History{Messages: nonnil(msgs), NextCursor: next}, e
+		}
+		if e = s.ownSession(id); e != nil {
+			return nil, e
 		}
 		x, replay, e := s.Runs.SendWithRunnerOutcome(ctx, c, id, a.Prompt, a.IdempotencyKey)
 		record.replay = replay

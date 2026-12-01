@@ -442,6 +442,35 @@ on read-only instances. See ADR-010 for required host ownership configuration,
 nonparticipating native clients and lost restart state. Never interpret a fresh
 process's NOT_FOUND as proof that an earlier prompt was not submitted.
 
+## Session admission and writer ownership (ADR-029 A1, D39)
+
+`acl.sessions` is **optional**. The environment form `CIRAK_ALLOWED_SESSIONS` unset or empty is the same as the key
+absent (an empty environment value counts as unset, ADR-027 section 1.2).
+
+| Configuration | A session is usable when |
+|---|---|
+| list present and non-empty | the operator listed its ID **and** its live directory lies under an allowed root: today's conjunction, unchanged |
+| list absent | its live directory resolves to its own canonical path under an allowed root whose identity (device, inode) is still the one at startup (**root admission**), decided on **every call** from live native data; nothing is stored, restored or cached beyond one in-flight check |
+| list present and empty (`"sessions": []`) | refused by the parser and `config check` ("present and empty"); a value that is set but names no session (for example `,`) is an error, never root admission |
+
+Root admission covers **OpenCode** sessions only: a Claude Code session (`claudecode:<uuid>`) is admitted by the operator
+list alone, so the Claude Code adapter cannot start, and `config check` refuses it, without `acl.sessions`.
+
+With root admission, `list_sessions`, `find_sessions`, `list_repositories`, `get_repository` and `list_catalog` build their
+candidate set from the **native listing** (`GET /session`), keep only valid OpenCode IDs whose listed directory is lexically
+under a root, and then authorize each candidate exactly like a listed session (a per-session read and the per-call
+directory check). More than **1000** candidates under the roots fails the call with `INVALID_INPUT`; it never returns a
+partial set. `config check` prints the rule as `admission: root` or `admission: acl list (N session(s))`, never a path.
+
+**Writer ownership under root admission.** Single writer per session (ADR-010) holds in both modes. An explicit-list writer
+takes the lock of every listed session at start. A root-admission writer cannot (the sessions are not known at start), so
+it takes the lock of a session, in the same `CIRAK_WRITER_LOCK_DIR`, with the same file name and flock, at that session's
+**first `send_prompt`**, before any native call, and keeps it until it exits. A session another writer owns refuses the
+mutation with `FORBIDDEN` ("writer ownership unavailable for this session"); reads never take a lock; a read-only Bridge
+takes none. The two modes exclude each other per session in either order: an explicit-list writer cannot start for a
+session a root-admission writer owns, and a root-admission writer cannot mutate a session an explicit-list writer owns.
+`CIRAK_WRITER_LOCK_DIR` is required for a root-admission writer.
+
 ## Mutation audit log (AUDIT-01)
 
 Each `send_prompt` and `interrupt_execution` call writes exactly one structured
@@ -474,6 +503,7 @@ from older journal queries are not directly comparable.
 | session_id | `opencode:ses_…` | omitted when the input was not a well-formed session ID; for interrupt, taken from the execution once found |
 | execution_id | 32 lowercase hex | omitted when unknown; a client-supplied value is logged only if it has the manager's format |
 | idem | 12 lowercase hex | prompt only: first 12 hex characters of sha256(idempotency_key); never the raw key |
+| admitted_by | `acl`, `root` | ADR-029 A1: the rule that admitted the request (`acl`: the session is in the operator list; `root`: no list, admitted by its live directory under a root). Present once the session gate and the workspace check passed (so also on a later rejection such as `SESSION_BUSY`); absent for a request refused before that. Never a path. |
 | principal | configured remote principal, or `local` | `local` for loopback-token mode, which has no named principal |
 
 Never logged: prompt text, history, result text, tokens, headers, raw

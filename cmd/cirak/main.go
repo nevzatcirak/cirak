@@ -10,18 +10,19 @@ import (
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/execution"
-	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 )
 
 func main() {
+	if topLevelHelp(os.Args[1:], os.Stdout) {
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Print(version.Text())
 		return
@@ -43,6 +44,27 @@ func main() {
 	}
 	for _, w := range warnings {
 		log.Print(w)
+	}
+	// ADR-029 S5: `token rotate` reads the same effective configuration and goes through the S3 restart guard.
+	if len(os.Args) > 1 && os.Args[1] == "token" {
+		os.Exit(runToken(os.Args[2:], productionTokenDeps(envOnly)))
+	}
+	// ADR-029 S3: the user service commands read the same effective configuration as the daemon, after the
+	// ADR-026 conflict rule. They never need --config (the default discovery is used), never run a shell and
+	// never run as root.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "start", "stop", "status", "uninstall":
+			os.Exit(runService(os.Args[1], os.Args[2:], productionServiceDeps(envOnly)))
+		}
+	}
+	// ADR-029 S4: connect prints the connector values and, with --tunnel cloudflared (experimental), runs the
+	// quick tunnel helper in the foreground until it is interrupted.
+	if len(os.Args) > 1 && os.Args[1] == "connect" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runConnect(os.Args[2:], productionConnectDeps(envOnly, os.Environ(), ctx))
+		stop()
+		os.Exit(code)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(runAdmin(os.Args[2:], envOnly, os.Stdout, os.Stderr))
@@ -98,7 +120,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	policy, err := security.New(strings.Split(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), strings.Split(env("CIRAK_ALLOWED_SESSIONS"), ","))
+	policy, err := newPolicy(env)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -107,6 +129,17 @@ func main() {
 	allSessions := make([]string, 0, len(policy.Sessions))
 	for id := range policy.Sessions {
 		allSessions = append(allSessions, id)
+	}
+	// ADR-029 A1: with no explicit session list there is nothing to lock at start; the writer takes each
+	// session's lock at the session's first mutation (the same directory, file names and flock), so single
+	// writer per session (ADR-010) holds in both modes. A reader takes none.
+	var sessionLocks *execution.SessionLocks
+	if !cfg.readOnly && policy.RootAdmission() {
+		sessionLocks, err = execution.OpenSessionLocks(env("CIRAK_WRITER_LOCK_DIR"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer sessionLocks.Close()
 	}
 	if !cfg.readOnly {
 		owner, err := acquireOpenCodeOwnership(env("CIRAK_WRITER_LOCK_DIR"), allSessions)
@@ -148,6 +181,9 @@ func main() {
 	// CIRAK_DASHBOARD_ADDR is set; local transports only.
 	// The one server builder (#291): a nil Claude adapter never reaches the interface.
 	mcpServer := newMCPServer(client, runs, token, policy, cfg.remote, cfg.readOnly, claude)
+	if sessionLocks != nil {
+		mcpServer.Locks = sessionLocks // never a nil pointer in the interface
+	}
 	lc.apply(mcpServer, runs)
 	log.Print(lc.summary(cfg.readOnly))
 	// ADR-024 S5 (D15 Q3): reply_permission is registered in reject_only by default;

@@ -55,6 +55,7 @@ type doctorDeps struct {
 	lookupGroup    func(name string) (gid uint32, err error)      // and its Group=
 	procListen     func(pid, port int) (bool, error)              // whether MainPID listens on a port in its own namespace
 	unit           *unitContext                                   // set for --from-unit: the identity every check is made as
+	userName       string                                         // the invoking user's account name ("" when unknown)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -112,6 +113,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	}
 	getenv, environ := src.getenv, src.environ
 	d.unit = src.unit // every check below is made as the unit's service user and through its credentials
+	rep.ok("%s", doctorIdentity(d, o))
 	if src.unit != nil {
 		if src.unit.err != nil {
 			rep.refuse("unit %s: %v", o.fromUnit, src.unit.err)
@@ -128,6 +130,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	}
 	now := d.now()
 	checkTokenDeadline(rep, env, now)
+	checkTunnelOrigin(rep, env)
 	checkTLS(rep, env, now, d)
 	cfg, _ := readIngressAt(env, now)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -200,12 +203,25 @@ func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 	left := t.Sub(now)
 	switch {
 	case left <= 0:
-		rep.warn("token deadline passed on %s: rotate the token (local mode enforces no expiry, ADR-019)", t.UTC().Format("2006-01-02"))
+		rep.warn("token deadline passed on %s: run `cirak token rotate` (local mode enforces no expiry, ADR-019)", t.UTC().Format("2006-01-02"))
 	case left < 48*time.Hour:
-		rep.warn("token deadline in %d hour(s), on %s", int(left.Hours()), t.UTC().Format("2006-01-02"))
+		rep.warn("token deadline in %d hour(s), on %s: run `cirak token rotate` soon", int(left.Hours()), t.UTC().Format("2006-01-02"))
 	default:
 		rep.ok("token deadline in %d day(s), on %s", int(left.Hours()/24), t.UTC().Format("2006-01-02"))
 	}
+}
+
+// checkTunnelOrigin is the ADR-029 S5 hint for a connector URL that is a Cloudflare quick tunnel: that address
+// changes every time the tunnel restarts, so a restart means a new URL and the connector has to be added again. It
+// is a hint, never a warning (the exit code does not change), and it names only the host, which is public.
+func checkTunnelOrigin(rep *report, env func(string) string) {
+	// The same strict parser `cirak connect` uses (one host label, https, no port, path or userinfo, not the
+	// cloudflared API endpoint), so the hint is shown for exactly the addresses connect would have written.
+	host, ok := parseQuickTunnelHost(env("CIRAK_PUBLIC_ORIGIN"))
+	if !ok {
+		return
+	}
+	rep.ok("hint: server.public_origin is a Cloudflare quick-tunnel address (%s): it changes every time the tunnel restarts; after a restart run `cirak connect` and add the connector in claude.ai again (ADR-029 C)", host)
 }
 
 // checkTLS reports a TLS pair: the certificate's expiry and the key's presence and mode. Neither content is
@@ -586,7 +602,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 	return doctorDeps{
 		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
-		stageDir: prodStageDir, random: rand.Reader,
+		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(),
 	}
 }
 
@@ -651,4 +667,23 @@ func smokeCall(ctx context.Context, endpoint, token string) ([]string, error) {
 		names = append(names, t.Name)
 	}
 	return names, nil
+}
+
+// doctorIdentity names who runs the check and in which scope (D40: every user has an independent Cirak, root
+// included): the invoking user and uid, and either their own setup or the unit whose account the checks are made as.
+// root gets the one-line notice too.
+func doctorIdentity(d doctorDeps, o doctorOptions) string {
+	who := fmt.Sprintf("uid %d", d.uid)
+	if d.userName != "" {
+		who = fmt.Sprintf("%s (uid %d)", d.userName, d.uid)
+	}
+	scope := "your own setup (per-user config and state)"
+	if o.fromUnit != "" {
+		scope = "system unit " + o.fromUnit + " (the checks are made as its account)"
+	}
+	line := "user: " + who + "; scope: " + scope
+	if d.uid == 0 {
+		line += "; " + rootWarning
+	}
+	return line
 }

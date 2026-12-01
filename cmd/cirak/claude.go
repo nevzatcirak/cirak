@@ -89,6 +89,10 @@ func claudeConfig(env func(string) string, allowedRoots, allowedSessions []strin
 	return cfg, nil
 }
 
+// errClaudeNeedsList is ADR-029 A1: root admission covers OpenCode sessions only. A Claude Code session is
+// admitted by the operator list alone (ADR-021 section 6), so an enabled adapter cannot run without acl.sessions.
+var errClaudeNeedsList = fmt.Errorf("the Claude Code adapter needs an explicit acl.sessions list with its claudecode: sessions (root admission covers OpenCode sessions only)")
+
 // openClaude builds the adapter when it is configured and this process is a writer. A
 // read-only ingress takes no writer locks and starts no child, so it never enables the
 // adapter (the configuration is still checked for consistency first).
@@ -100,6 +104,9 @@ func openClaude(env func(string) string, allowedRoots, allowedSessions []string,
 	if readOnly {
 		log.Printf("CIRAK_CLAUDE_COMMAND ignored: read-only ingress starts no child and takes no writer locks")
 		return nil, nil
+	}
+	if len(allowedSessions) == 0 {
+		return nil, errClaudeNeedsList
 	}
 	h, err := claudewire.Open(*cfg)
 	if err != nil {
