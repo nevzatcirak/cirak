@@ -253,6 +253,29 @@ func (s *Server) discover(ctx context.Context) ([]Session, error) {
 	return out, nil
 }
 
+// maxDiscovered bounds both discovery sources: the ACL list and the candidates a native listing yields under the
+// allowed roots (ADR-012: 1000 entries). Past the bound discovery FAILS, it never lists a partial set.
+const maxDiscovered = 1000
+
+// rootCandidates is the candidate set of root admission: the native sessions with a valid OpenCode ID whose
+// listed directory lies lexically under an allowed root. The prefilter can only exclude; each candidate is still
+// authorized per call. More than maxDiscovered candidates is an explicit failure.
+func (s *Server) rootCandidates(listed []opencode.Session) ([]string, error) {
+	seen := map[string]bool{}
+	ids := []string{}
+	for _, v := range listed {
+		if seen[v.ID] || !opencode.ValidID(v.ID, "ses") || !s.Policy.Admits(v.ID) || !s.Policy.UnderRoot(v.Directory) {
+			continue
+		}
+		seen[v.ID] = true
+		ids = append(ids, v.ID)
+	}
+	if len(ids) > maxDiscovered {
+		return nil, execution.Fail("INVALID_INPUT", "discovery exceeds 1000 sessions under the allowed roots; narrow acl.roots or list the sessions in acl.sessions")
+	}
+	return ids, nil
+}
+
 func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -260,7 +283,7 @@ func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
 	if s.Policy == nil {
 		return out, nil
 	}
-	if len(s.Policy.Sessions) > 1000 {
+	if len(s.Policy.Sessions) > maxDiscovered {
 		return nil, execution.Fail("INVALID_INPUT", "discovery ACL exceeds 1000 sessions")
 	}
 	// At most two discoveries per Server; queueing consumes the same deadline.
@@ -272,6 +295,18 @@ func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
 		return nil, ctx.Err()
 	}
 	ids := []string{}
+	if s.Policy.RootAdmission() {
+		// ADR-029 A1: no explicit list, so the candidates come from the NATIVE listing. They are only
+		// candidates: every one still goes through authorized() below (a per-session read and the per-call
+		// directory check), exactly like a listed session.
+		listed, e := s.Client.List(ctx)
+		if e != nil {
+			return nil, e
+		}
+		if ids, e = s.rootCandidates(listed); e != nil {
+			return nil, e
+		}
+	}
 	for id, allowed := range s.Policy.Sessions {
 		if !allowed {
 			continue

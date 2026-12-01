@@ -66,6 +66,11 @@ func TestPrecedenceTableForEveryKey(t *testing.T) {
 		if k.Kind == Bool || k.Kind == Int {
 			empty = ""
 		}
+		if k.Path == "acl.sessions" {
+			// ADR-029 A1: a present but EMPTY list is refused at parse time (TestACLSessionsPresentAndEmptyIsRefused), so it
+			// is not an explicit unset for this key; an absent list is the root-admission signal.
+			empty = ""
+		}
 		get := func(env map[string]string, f *File) (string, Source, error) {
 			r, err := Resolve(Input{Env: envMap(env), File: f})
 			if err != nil {

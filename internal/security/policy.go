@@ -14,31 +14,51 @@ import (
 	"github.com/nevzatcirak/cirak/internal/bounded"
 )
 
+// Admission names the rule that admitted a session (ADR-029 A1, the closed audit field admitted_by).
+const (
+	AdmittedByACL  = "acl"  // the operator listed the session ID (and its directory is under a root)
+	AdmittedByRoot = "root" // no list is configured: the session's live directory is under a root
+)
+
 type Policy struct {
 	rootInfo []os.FileInfo
 	Roots    []string
+	// Sessions is the operator's explicit session list. It is empty exactly when rootAdmission is set.
 	Sessions map[string]bool
+	// rootAdmission is ADR-029 A1: no explicit list, so a session is admitted by its LIVE directory alone,
+	// decided per call (directoryAllowed); nothing is stored. It is set only by NewRootAdmitting, never by
+	// an empty or missing list passed to New.
+	rootAdmission bool
 }
 
-func New(roots, sessions []string) (*Policy, error) {
-	p := &Policy{Sessions: map[string]bool{}}
-	for _, root := range roots {
+func addRoots(policy *Policy, rs []string) error {
+	for _, root := range rs {
 		if !filepath.IsAbs(root) {
-			return nil, errors.New("allowed roots must be absolute")
+			return errors.New("allowed roots must be absolute")
 		}
 		v, e := filepath.EvalSymlinks(root)
 		if e != nil {
-			return nil, e
+			return e
 		}
 		info, e := os.Stat(v)
 		if e != nil {
-			return nil, e
+			return e
 		}
 		if !info.IsDir() {
-			return nil, errors.New("allowed root must be a directory")
+			return errors.New("allowed root must be a directory")
 		}
-		p.rootInfo = append(p.rootInfo, info)
-		p.Roots = append(p.Roots, v)
+		policy.rootInfo = append(policy.rootInfo, info)
+		policy.Roots = append(policy.Roots, v)
+	}
+	return nil
+}
+
+// New is the explicit-list policy: a session is usable only if the operator listed its ID AND its live directory
+// lies under a root. An empty list is an error, never a wider policy.
+func New(roots_, sessions []string) (*Policy, error) {
+	p := &Policy{Sessions: map[string]bool{}}
+	if e := addRoots(p, roots_); e != nil {
+		return nil, e
 	}
 	for _, id := range sessions {
 		if id != "" {
@@ -51,10 +71,64 @@ func New(roots, sessions []string) (*Policy, error) {
 	return p, nil
 }
 
+// NewRootAdmitting is the policy of ADR-029 A1 for a configuration with NO acl.sessions: a session is admitted
+// when its live directory resolves to its own canonical path under an approved root whose identity is still the
+// one at startup. The caller chooses it only when the list is absent (never when it is present and empty).
+func NewRootAdmitting(roots_ []string) (*Policy, error) {
+	p := &Policy{Sessions: map[string]bool{}, rootAdmission: true}
+	if e := addRoots(p, roots_); e != nil {
+		return nil, e
+	}
+	if len(p.Roots) == 0 {
+		return nil, errors.New("explicit allowed roots required")
+	}
+	return p, nil
+}
+
+// RootAdmission reports whether this policy admits by root (no explicit session list).
+func (p *Policy) RootAdmission() bool { return p != nil && p.rootAdmission }
+
+// claudePrefix marks a Claude Code session ID. Root admission covers OpenCode sessions only: a Claude Code
+// session stays admitted by the operator list alone (ADR-021 section 6).
+const claudePrefix = "claudecode:"
+
+// Admission reports which rule would admit the session ID before the directory check: AdmittedByACL when it is
+// listed, AdmittedByRoot when no list is configured (and the ID is an OpenCode one), "" otherwise. It never
+// looks at the directory: the caller still has to pass AllowsContext.
+func (p *Policy) Admission(id string) string {
+	switch {
+	case p == nil || id == "":
+		return ""
+	case p.Sessions[id]:
+		return AdmittedByACL
+	case p.rootAdmission && !strings.HasPrefix(id, claudePrefix):
+		return AdmittedByRoot
+	}
+	return ""
+}
+
+// UnderRoot reports whether directory is an absolute, clean path that lies lexically under an approved root. It
+// is a cheap prefilter for discovery (a native listing can name thousands of sessions elsewhere on the host): it
+// can only EXCLUDE, never admit. Admission is still the per-call directoryAllowed check of AllowsContext.
+func (p *Policy) UnderRoot(directory string) bool {
+	if p == nil || !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
+		return false
+	}
+	for _, root := range p.Roots {
+		if rel, e := filepath.Rel(root, directory); e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Admits is Admission(id) != "": the session gate that precedes the directory check.
+func (p *Policy) Admits(id string) bool { return p.Admission(id) != "" }
+
 // Allows reports whether session id may use directory. It performs blocking
 // filesystem calls synchronously; request paths use AllowsContext instead.
 func (p *Policy) Allows(id, directory string) bool {
-	if p == nil || !p.Sessions[id] || !filepath.IsAbs(directory) {
+	if !p.Admits(id) || !filepath.IsAbs(directory) {
 		return false
 	}
 	return p.directoryAllowed(directory)
@@ -82,7 +156,7 @@ var allowChecks = bounded.NewGroup[allowKey, bool](16, 2*time.Second)
 // (false, ErrCheckUnavailable): never allowed by default. Concurrent callers for
 // the same policy and directory share one check.
 func (p *Policy) AllowsContext(ctx context.Context, id, directory string) (bool, error) {
-	if p == nil || !p.Sessions[id] || !filepath.IsAbs(directory) {
+	if !p.Admits(id) || !filepath.IsAbs(directory) {
 		return false, nil
 	}
 	ok, e := allowChecks.Do(ctx, allowKey{p, directory}, func(context.Context) bool { return p.directoryAllowed(directory) })
@@ -135,7 +209,7 @@ func AllowsInFlightForTesting() int { return allowChecks.InFlight() }
 // OpenStorage returns a confined handle only for an existing session's approved
 // workspace storage. It is not a new read grant or a prompt authorization API.
 func (p *Policy) OpenStorage(id, path string) (*os.Root, string, error) {
-	if p == nil || !p.Sessions[id] || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+	if !p.Admits(id) || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, "", errors.New("storage not authorized")
 	}
 	for i, base := range p.Roots {

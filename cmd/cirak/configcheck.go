@@ -219,7 +219,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkOpenCode(rep, ld, env, unit)
 	roots, sessions := checkACL(rep, env, uid, unit)
 	checkWriter(rep, env, sessions, cfg.readOnly, uid)
-	checkClaude(rep, env, roots, sessions)
+	checkClaude(rep, env, roots, sessions, cfg.readOnly)
 	checkLifecycle(rep, env, uid)
 	checkDashboard(rep, env, uid)
 	checkPermission(rep, env)
@@ -294,7 +294,7 @@ func checkACL(rep *report, env func(string) string, uid int, unit *unitContext) 
 			bad = true
 		}
 	}
-	policy, err := security.New(strings.Split(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), strings.Split(env("CIRAK_ALLOWED_SESSIONS"), ","))
+	policy, err := newPolicy(env)
 	if err != nil {
 		rep.refuse("acl: %v", err)
 		return roots, sessions
@@ -317,14 +317,21 @@ func checkACL(rep *report, env func(string) string, uid int, unit *unitContext) 
 		}
 	}
 	if !bad {
-		rep.ok("acl (%d root(s), %d session(s); roots owned by root or the service user and readable)", len(policy.Roots), len(policy.Sessions))
+		// ADR-029 A1: the check names the rule that admits sessions; it never prints a path or a session ID.
+		admission := fmt.Sprintf("acl list (%d session(s))", len(policy.Sessions))
+		if policy.RootAdmission() {
+			admission = "root (no acl.sessions: a session is admitted by its live directory under an allowed root)"
+		}
+		rep.ok("acl (%d root(s); admission: %s; roots owned by root or the service user and readable)", len(policy.Roots), admission)
 	}
 	return roots, sessions
 }
 
 func checkWriter(rep *report, env func(string) string, sessions []string, readOnly bool, uid int) {
 	dir := env("CIRAK_WRITER_LOCK_DIR")
-	if !readOnly && len(sessions) > 0 && dir == "" {
+	// A writer needs the lock directory when it holds locks: today's list takes them at start, root admission
+	// (no list) takes each session's lock when it first mutates it (ADR-029 A1).
+	if !readOnly && (len(sessions) > 0 || env("CIRAK_ALLOWED_SESSIONS") == "") && dir == "" {
 		rep.refuse("writer.lock_dir is required for a writer (set server.read_only for a reader)")
 		return
 	}
@@ -347,7 +354,7 @@ func checkWriter(rep *report, env func(string) string, sessions []string, readOn
 	}
 }
 
-func checkClaude(rep *report, env func(string) string, roots, sessions []string) {
+func checkClaude(rep *report, env func(string) string, roots, sessions []string, readOnly bool) {
 	cfg, err := claudeConfig(env, roots, sessions)
 	if err != nil {
 		rep.refuse("harness.claude: %v", err)
@@ -355,6 +362,10 @@ func checkClaude(rep *report, env func(string) string, roots, sessions []string)
 	}
 	if cfg == nil {
 		rep.ok("harness.claude is off")
+		return
+	}
+	if !readOnly && len(sessions) == 0 {
+		rep.refuse("harness.claude: %v", errClaudeNeedsList)
 		return
 	}
 	if _, err := claudecode.ParseVersions(cfg.Versions); err != nil {

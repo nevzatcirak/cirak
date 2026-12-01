@@ -61,7 +61,8 @@ whoever can open the dashboard.
 ## What you see
 
 - **Sessions:** exactly the sessions in `CIRAK_ALLOWED_SESSIONS` that the Bridge can read (the same
-  set as `list_sessions`), with their state, guard and current execution. A `claudecode:` entry is a
+  set as `list_sessions`; with no list configured, the OpenCode sessions whose live directory is under an allowed root,
+  ADR-029 A1), with their state, guard and current execution. A `claudecode:` entry is a
   pending row (no history or diff until ADR-021's dashboard interface exists).
 - **Lifecycle root:** when the lifecycle catalog is configured (ADR-022), a session's directory is
   labelled with the lifecycle root that contains it. This is a label; it never adds a session.

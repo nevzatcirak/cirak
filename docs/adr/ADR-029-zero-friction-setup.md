@@ -1,14 +1,18 @@
 # ADR-029: zero-friction setup (install, init, run as a user service, reach Claude Chat)
 
-Date: 2026-11-30. Status: **PROPOSED** (needs the maintainer's answers to the questions of section 9 before it can be
-accepted under D19). It follows **maintainer decision D38 (2026-11-30)**: *install must be simple and usable
-immediately*; the v0.1.0-rc.1 install on the live host needed five attempts (issue #117, maintainer install feedback of
-2026-11-30, items 1 to 5).
+Date: 2026-11-30. Status: **ACCEPTED (D39, 2026-11-30)**: the maintainer answered all five questions of section 9 **as
+recommended** (A1 root admission by default; the opt-in Cloudflare quick tunnel, experimental, behind the consent text;
+`start`, `stop` and `uninstall` may run `systemctl --user` and `launchctl` in user scope with fixed argv and never as root;
+a read-only in-flight status field is allowed; OAuth is deferred to its own ADR). It follows **maintainer decision D38
+(2026-11-30)**: *install must be simple and usable immediately*; the v0.1.0-rc.1 install on the live host needed five
+attempts (issue #117, maintainer install feedback of 2026-11-30, items 1 to 5).
 
-This ADR changes no code. When it is accepted it amends, and only as listed here:
+This ADR itself changes no code; the code arrives slice by slice (section 2.F). **S1 is implemented** (decision A, the
+ADR-012 amendment included). Where this ADR amends an accepted ADR it does so only as listed here:
 
 - **ADR-012** (the registry is derived exclusively from the immutable operator session ACL) for decision A, as the
-  amendment that ADR-022 section 12 (D16 Q7, slice S9) already requires before any code widens admission;
+  amendment that ADR-022 section 12 (D16 Q7, slice S9) already requires before any code widens admission (the amendment
+  text is "Amendment A1" at the end of ADR-012);
 - **ADR-027 section 2 item 5 and `cmd/cirak/initservice.go:15`** ("init never runs systemctl or launchctl and never
   starts anything") for decision E: the new `start`, `stop` and `uninstall` commands run `systemctl --user` or
   `launchctl` for the **user's own** service. `init` itself keeps its rule and never starts anything unless it is asked to
@@ -89,16 +93,37 @@ is the largest source of friction (the maintainer typed one by hand, #117).
 
 **Options.**
 
-- **A1. Admission by root, `acl.sessions` an optional tightening (recommended).** If `acl.sessions` is **absent**, a
-  session is admitted when its live directory resolves under an allowed root (`os.OpenRoot` confinement, canonical path,
-  root identity: the existing `directoryAllowed`). If it is **present and non-empty**, behaviour is exactly today's
-  conjunction. **Present and empty is refused by `config check`** (an emptied list must never widen access by accident).
-  Admission is decided **per call from live native data**; nothing is stored, restored or cached beyond one in-flight
-  check (the existing bounded `allowChecks` group), so "no grant restored from history" holds. A new closed audit field
-  `admitted_by: "root" | "acl"` records which rule admitted each request; no path is logged. The discovery tools list the
-  native sessions under the roots with the existing bounds (ADR-012: 1000 entries, 10 s, per-candidate revalidation),
-  and fail explicitly past the bound rather than listing a partial set. The live **H6 host keeps its explicit list**: its
-  config has `acl.sessions`, so nothing changes and no migration is forced.
+- **A1. Admission by root, `acl.sessions` an optional tightening (recommended; accepted, D39).** If `acl.sessions` is
+  **absent**, a session is admitted when its live directory resolves to its own canonical path under an allowed root
+  whose identity (device, inode) is still the one at startup: the existing `directoryAllowed` check in
+  `internal/security/policy.go` (it is a canonical-path and root-identity check; **`os.OpenRoot` is not part of it**: it
+  confines the reads of `OpenStorage`, which the same session gate guards). If it is **present and non-empty**, behaviour
+  is exactly today's conjunction. **Present and empty is refused by `config check`** (an emptied list must never widen
+  access by accident). Admission is decided **per call from live native data**; nothing is stored, restored or cached
+  beyond one in-flight check (the existing bounded `allowChecks` group), so "no grant restored from history" holds. A new
+  closed audit field `admitted_by: "root" | "acl"` records which rule admitted each request; no path is logged. The
+  discovery tools list the native sessions under the roots with the existing bounds (ADR-012: 1000 entries, 10 s,
+  per-candidate revalidation), and fail explicitly past the bound rather than listing a partial set. The live **H6 host
+  keeps its explicit list**: its config has `acl.sessions`, so nothing changes and no migration is forced.
+
+  **The gates A1 changes** (review #643 P3-1: the session gate is not only in the workspace check; `Policy.Sessions` was
+  read in each of these, and root admission replaces each read by one admission question, `Policy.Admits(id)`, which is
+  list membership or, in root mode, a valid non-Claude ID, always followed by the unchanged per-call directory check):
+  `security.Policy.Allows`, `AllowsContext` and `OpenStorage` (so a root-admitted session also opens its repository
+  metadata through the confined reader, and an unadmitted one does not); `mcp.Server.authorized` (which gates
+  `get_session`, `read_session_history`, `send_prompt`, the execution tools, `reply_permission` and the archive tools, and
+  runs **before** `AllowsContext`); the discovery source, which becomes the bounded native listing in root mode; and the
+  dashboard source's own session gate. **Claude Code sessions are not covered by A1**: a `claudecode:` session stays
+  admitted by the operator list alone (ADR-021 section 6), the Claude paths keep reading the explicit list, and the adapter
+  cannot run, and `config check` refuses it, without `acl.sessions`.
+
+  **Writer ownership under A1** (found while implementing S1; the ADR text above assumed the ACL IDs exist at start).
+  The single-writer locks of ADR-010 are taken at start for **every listed session**; with no list there is nothing to
+  lock at start. A root-admission writer therefore takes the lock of a session at that session's **first `send_prompt`**,
+  before any native call, in the same directory, with the same file name and flock, and keeps it until it exits. A session
+  another writer owns refuses the mutation (`FORBIDDEN`); reads and a read-only Bridge take no lock; and the two modes
+  exclude each other per session in both orders. Without this a root-admission writer would bypass the per-session
+  exclusion that the invariant "single writer" is built on.
   Safeguards that ship with A1 (each is a slice acceptance test, decision F): `init` shows the **count** of sessions
   currently under the chosen root in its summary (titles are not shown), so the operator sees what Chat will be able to
   use before pressing Enter; `doctor` prints the same count and `admitted_by` mode; the workspace root may not be `/` or
@@ -126,7 +151,7 @@ needs independent review and the negative tests of slice S1.
 
 | Setting | Detection (in this order) | Never |
 |---|---|---|
-| OpenCode URL | `--opencode-url`; else `OPENCODE_URL` (the config key `harness.opencode.url`) as the config reads it today; else probe loopback candidates `4096` then `4097` to `4110` with **no credentials** (the existing `GET /session/status`); a process hint (an `opencode` command line **owned by the invoking uid**, port taken from its socket as `doctor --from-unit` already reads it) only ranks the candidates. | Never send credentials to a port before it has answered as OpenCode **and** its socket owner is the invoking uid (a loopback port may be any local process: sending Basic credentials to it is a leak). Never select a server whose owner is another user (the root OpenCode on `:4096` rule): the interview says "found one owned by <user>; pass `--opencode-url` to use it deliberately" and continues. A scheme-less `127.0.0.1:4097` is accepted as `http://127.0.0.1:4097` (#117 item 2) and a failure re-asks, it never aborts the interview. |
+| OpenCode URL | `--opencode-url`; else `OPENCODE_URL` (the config key `harness.opencode.url`) as the config reads it today; else probe loopback candidates `4096` then `4097` to `4110` with **no credentials** (the existing `GET /session/status`); a process hint (an `opencode` command line **owned by the invoking uid**) only ranks the candidates. **Owner detection is Linux-specific** (review #643 P3-3): `doctor --from-unit` reads `systemctl show` MainPID and `/proc/<pid>/net/tcp` for a **known** PID on a **configured** port; it does not discover an arbitrary listener's owner or port, and there is no `ss`, `lsof` or launchd equivalent in the tree. On macOS and on WSL2 without systemd the owner cannot be determined (**U**), and an owner that cannot be determined is **fail-closed**: no auto-selection, the interview asks for an explicit `--opencode-url`. The "answered as OpenCode" test must not accept any `200` JSON (the status decoder takes any `map[string]Status`): it requires the shape of a real `/session/status` answer. | Never send credentials to a port before it has answered as OpenCode **and** its socket owner is the invoking uid (a loopback port may be any local process: sending Basic credentials to it is a leak). Never select a server whose owner is another user (the root OpenCode on `:4096` rule): the interview says "found one owned by <user>; pass `--opencode-url` to use it deliberately" and continues. A scheme-less `127.0.0.1:4097` is accepted as `http://127.0.0.1:4097` (#117 item 2) and a failure re-asks, it never aborts the interview. |
 | OpenCode credentials | If the unauthenticated probe says 401: `OPENCODE_SERVER_USERNAME` + `OPENCODE_SERVER_PASSWORD_FILE` (the file is read by the existing `readSecret`); else the `LoadCredential=` source of a **named** unit (`--from-unit`, the #600/#601 discovery, as the unit's user); else ask once with the answer hidden, **validate it against the server inline** and re-ask on a 401. | Never write a config that `doctor` would REFUSE: a rejected credential is an error at the prompt (and in `--yes` mode a non-zero exit), not a `result: clean` (#117 item 1). The password is never in argv, the config or a log. |
 | Workspace root | The current directory. | `/` and the home directory itself are refused unless confirmed with a typed `yes`; a root that is not a directory, not canonical or not readable by the service user is refused as today. |
 | Listen address | First free loopback port from `8080` (bind-test, then release); `--listen` overrides. | A non-loopback listen in local mode (unchanged). |
@@ -237,8 +262,8 @@ real tunnel; real-tunnel and real-Claude evidence is a separate acceptance step 
 
 | Slice | Content | Acceptance tests (RED first) | Mutants it must kill |
 |---|---|---|---|
-| **S1** Optional allowlist (A1) + ADR-012 amendment | `acl.sessions` optional; present-empty refused; per-call root admission; discovery by bounded native listing; `admitted_by` audit field; docs: the ADR-012 amendment text | with sessions absent: a session under the root is admitted, one outside is refused, a session whose live directory moved out is refused, a symlinked directory is refused, a replaced root is refused; with a list: today's conjunction exactly; empty list refused by `config check`; discovery past the 1000 bound fails explicitly; the audit line carries `admitted_by` and no path; the H6 explicit-list config behaves as before | admit without the directory check; treat an empty list as absent; cache an admission across calls; list past the bound silently |
-| **S2** Detection and the one-screen init | probe, owner check (never another uid), credential order, inline validation, scheme-less URL, port search, root default, summary screen | a fake OpenCode on a test port: found, 401 then password file, 401 then wrong password re-asked, foreign owner refused (fake owner lookup), credentials never sent before the OpenCode signature and the owner check, `/` and `$HOME` refused, the generated config always passes `config check`; **golden-output tests** of the summary screen (plain text, no colour, fixed width) | send credentials first; select a foreign-owner server; write a config after a failed validation |
+| **S1** Optional allowlist (A1) + ADR-012 amendment (**implemented**, D39) | `acl.sessions` optional; present-empty refused; per-call root admission; discovery by bounded native listing; `admitted_by` audit field; lazy per-session writer locks; docs: the ADR-012 amendment text | with sessions absent: a session under the root is admitted, one outside is refused, a session whose live directory moved out is refused, a symlinked directory is refused, a replaced root is refused; with a list: today's conjunction exactly; empty list refused by `config check`; discovery past the 1000 bound fails explicitly; the audit line carries `admitted_by` and no path; the H6 explicit-list config behaves as before; a second writer on one lock directory cannot mutate a session the first owns, and an explicit-list writer cannot start over it (real binary, fake OpenCode) | admit without the directory check; treat an empty list as absent; cache an admission across calls; list past the bound silently; skip the lazy lock |
+| **S2** Detection and the one-screen init | probe, owner check (never another uid), credential order, inline validation, scheme-less URL, port search, root default, summary screen | a fake OpenCode on a test port: found, 401 then password file, 401 then wrong password re-asked, foreign owner refused (fake owner lookup), credentials never sent before the OpenCode signature and the owner check, **owner unknown (no `/proc` or no systemd) never auto-selects**, **a non-OpenCode service answering `200 {}` is not taken for OpenCode**, `/` and `$HOME` refused, the generated config always passes `config check`; **golden-output tests** of the summary screen (plain text, no colour, fixed width) | send credentials first; select a foreign-owner server; write a config after a failed validation |
 | **S3** User service and `start`/`stop`/`status`/`uninstall` | systemd user unit and LaunchAgent renderers, a command runner with an injected `exec`, the restart guard and the read-only in-flight status field | the runner is a fake: exact argv recorded, never run as root, never a user-supplied unit name; a running execution blocks `stop` without `--force`; an unknown answer blocks it; `uninstall` removes only files it wrote (a marker header) and lists them first; no-user-manager falls back to the foreground | run through a shell; remove an unmarked file; restart with an unknown in-flight state |
 | **S4** `connect` and the tunnel helper | the connector values screen, `--show-token` TTY rule, the origin certificate, the cloudflared supervisor with an injected process, the strict hostname parse, the remote-mode config write | a fake cloudflared prints a hostname: accepted only if it matches the exact pattern (a look-alike, a path, a port, an upper-case or a userinfo form is discarded); the config written is a valid remote config (`config check` clean); `--show-token` refused on a non-TTY; the consent text is shown before any process starts and declining starts nothing; no plaintext origin hop is ever configured; the token is in no output captured by the test | accept an unmatched hostname; skip the consent; print the token without a TTY; pass `--no-tls-verify` |
 | **S5** `token rotate`, QUICKSTART and docs | rotation as in D through the restart guard; QUICKSTART rewritten around `init`, `start`, `connect`; `doctor` hints for tunnel URL drift | rotate writes a new file, never the old path, never prints; the old file is untouched; the guard blocks while an execution is in flight; the QUICKSTART commands exist in the binary (a test lists them against `--help`) | overwrite the old token file; print on rotate |
@@ -283,7 +308,7 @@ on real hosts; WSL2 without systemd. The acceptance evidence of section 8 is wha
 
 ## 7. Open questions for the maintainer
 
-See section 9.
+All five questions of section 9 were **answered as recommended by D39 (2026-11-30)**; section 9 is kept as the record.
 
 ## 8. Acceptance evidence required before any slice is called released
 

@@ -451,7 +451,7 @@ func TestCheckReusesTheRuntimeValidators(t *testing.T) {
 	}
 	check := calls("configcheck.go")
 	for _, want := range []string{"readSecret", "ingressWithToken", "readIngressAt", "claudeConfig", "lifecycleConfig", "permissionRelayMode",
-		"permissionIncarnationMode", "dashboard.ConfigFromEnv", "dashboard.RedactorFromEnv", "security.New", "security.NewLifecycleRoots",
+		"permissionIncarnationMode", "dashboard.ConfigFromEnv", "dashboard.RedactorFromEnv", "newPolicy", "security.NewLifecycleRoots",
 		"opencode.New", "claudecode.ParseVersions", "config.ValidACLSession", "execution.ParseLivenessEnv", "loadEffective", "cirakEnv"} {
 		if !check[want] {
 			t.Errorf("config check does not call %s: the rule would be copied or dropped", want)
@@ -464,9 +464,33 @@ func TestCheckReusesTheRuntimeValidators(t *testing.T) {
 			start[k] = true
 		}
 	}
-	for _, want := range []string{"ingressWithToken", "readIngressAt", "lifecycleConfig", "claudeConfig", "readSecret", "loadEffective", "security.New", "permissionRelayMode", "execution.ParseLivenessEnv"} {
+	for _, want := range []string{"ingressWithToken", "readIngressAt", "lifecycleConfig", "claudeConfig", "readSecret", "loadEffective", "newPolicy", "permissionRelayMode", "execution.ParseLivenessEnv"} {
 		if !start[want] && !(want == "claudeConfig" && calls("claude.go")[want]) {
 			t.Errorf("the start path does not use %s", want)
+		}
+	}
+}
+
+// ADR-029 A1: the one policy constructor of the process is newPolicy, and it reaches BOTH security constructors:
+// the explicit-list one (today's rule) and the root-admission one. Config check and the start path call newPolicy
+// only, so neither can copy or drop a rule.
+func TestNewPolicyIsTheOnlyPolicyConstructorOfTheProcess(t *testing.T) {
+	for _, file := range []string{"main.go", "configcheck.go", "startup.go", "lifecycle.go", "claude.go"} {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), "security.New(") || strings.Contains(string(src), "security.NewRootAdmitting(") {
+			t.Errorf("%s builds a policy itself instead of newPolicy", file)
+		}
+	}
+	src, err := os.ReadFile("policy.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"security.New(", "security.NewRootAdmitting("} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("policy.go does not call %s", want)
 		}
 	}
 }
