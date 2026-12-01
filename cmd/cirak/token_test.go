@@ -30,6 +30,7 @@ type rotHarness struct {
 func newRotHarness(t *testing.T) *rotHarness {
 	t.Helper()
 	h := &rotHarness{serviceHarness: newServiceHarness(t)}
+	markedUserUnit(t, h.serviceHarness) // the service the restart path acts on is cirak's own (R672-FIX-1)
 	h.tokenDir = filepath.Join(h.base, "cfg")
 	if err := os.MkdirAll(h.tokenDir, 0o700); err != nil {
 		t.Fatal(err)

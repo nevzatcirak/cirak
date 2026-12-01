@@ -477,7 +477,11 @@ func (c *connector) restartBridge(ctx context.Context, svc *service, running boo
 }
 
 func (s *service) bridgeRunning(ctx context.Context) (bool, error) {
-	switch k := s.kind(ctx); {
+	k := s.kind(ctx)
+	if _, notOurs := s.notOurs(k); notOurs {
+		return false, nil // a service cirak did not write is not the Bridge this command restarts
+	}
+	switch {
 	case isSystemd(k):
 		return s.systemdActive(ctx, k)
 	case isLaunchd(k):

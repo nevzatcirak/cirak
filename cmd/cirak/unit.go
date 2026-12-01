@@ -180,9 +180,27 @@ const (
 	initServiceMarker = `Written by "cirak init"`
 )
 
+// hasServiceMarker reports whether data carries a marker in its HEADER: the first lines, where the renderers write
+// it, and as the start of a comment line (or the line itself). A marker anywhere else, for example a trailing
+// comment of somebody else's unit, is not ours (R672-FIX-1, #674 F2).
 func hasServiceMarker(data []byte) bool {
-	return bytes.Contains(data, []byte(userServiceMarker)) || bytes.Contains(data, []byte(initServiceMarker))
+	lines := bytes.SplitN(data, []byte("\n"), headerLines+1)
+	if len(lines) > headerLines {
+		lines = lines[:headerLines]
+	}
+	for _, l := range lines {
+		t := bytes.TrimSpace(l)
+		t = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimPrefix(t, []byte("<!--")), []byte("#")))
+		if bytes.HasPrefix(t, []byte(userServiceMarker)) || bytes.HasPrefix(t, []byte(initServiceMarker)) {
+			return true
+		}
+	}
+	return false
 }
+
+// headerLines is how many leading lines a service file's header may span (an XML declaration and a DOCTYPE come
+// before the comment of a property list).
+const headerLines = 4
 
 // userUnitHeader is the comment of the systemd user unit (ADR-029 S3).
 const userUnitHeader = "# " + userServiceMarker + " (ADR-029 S3). Nothing in it is a secret.\n"

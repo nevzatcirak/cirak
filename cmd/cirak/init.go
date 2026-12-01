@@ -172,6 +172,9 @@ type initDeps struct {
 	listenOwner func(port int) ownerState
 	getwd       func() (string, error)
 	freePort    func(start int) (int, error)
+	// listenUID is the uid that owns the listener on a port (-1: nobody or unknown, -2: more than one); the
+	// approval of a foreign listener is bound to it (R672-FIX-1, #673 P3-1, #674 F4). Nil: -1 always.
+	listenUID func(port int) int
 }
 
 // runInit is the "init" subcommand.
@@ -235,13 +238,16 @@ type wizard struct {
 	logDir      string // the LaunchAgent log directory init creates
 
 	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
-	urlExplicit  bool            // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
-	sendApproved bool            // a credential may go to a listener that is not the invoking user's (D40)
-	sendState    ownerState      // the owner state that was approved: a change of hands cancels the approval
-	ocPort       int             // the loopback port of the chosen OpenCode URL (0: unknown)
-	ocOwner      ownerState      // who owned that listener when the server was chosen
-	ocNote       string          // how the server was chosen and who owns it, for the summary
-	broadOK      map[string]bool // roots the user confirmed by typing yes
+	urlExplicit bool            // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
+	typedURL    string          // a URL typed at the summary's opencode edit: never explicit, whatever the flags say (R672-FIX-1)
+	sendFile    bool            // a FILE credential may go to a listener that is not the invoking user's (D40)
+	sendTyped   bool            // a TYPED password may go to it (its own y/N, R672-FIX-1 F3)
+	sendState   ownerState      // the owner state that was approved: a change of hands cancels the approval
+	sendUID     int             // the owning uid that was approved (-1 unknown, -2 ambiguous): another uid cancels it
+	ocPort      int             // the loopback port of the chosen OpenCode URL (0: unknown)
+	ocOwner     ownerState      // who owned that listener when the server was chosen
+	ocNote      string          // how the server was chosen and who owns it, for the summary
+	broadOK     map[string]bool // roots the user confirmed by typing yes
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }
@@ -1101,6 +1107,7 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 		home:     os.UserHomeDir,
 		goos:     runtime.GOOS, executable: os.Executable, makeTemp: func(p string) (string, error) { return os.MkdirTemp("", p) },
 		listenOwner: productionListenOwner(os.Geteuid()), getwd: os.Getwd, freePort: freeLoopbackPort,
+		listenUID: productionListenUID(),
 	}
 }
 

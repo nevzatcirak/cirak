@@ -75,6 +75,7 @@ func (h *connectHarness) record(e string) {
 func newConnectHarness(t *testing.T) *connectHarness {
 	t.Helper()
 	sh := newServiceHarness(t)
+	markedUserUnit(t, sh) // the Bridge the restart acts on is cirak's own (R672-FIX-1)
 	h := &connectHarness{serviceHarness: sh, now: time.Now(), inTTY: true, outTTY: true, hostTimeout: 5 * time.Second, configAtRun: map[string]string{}}
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 	t.Cleanup(h.cancel)

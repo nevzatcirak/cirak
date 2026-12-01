@@ -215,7 +215,11 @@ func (r *rotation) run(ctx context.Context) error {
 // serviceActive reports whether the user service runs. An answer that cannot be read is "not active" for a plain
 // rotation (no restart is offered) and a refusal for --restart (fail closed).
 func (r *rotation) serviceActive(ctx context.Context, s *service) (bool, string, error) {
-	switch k := s.kind(ctx); {
+	k := s.kind(ctx)
+	if _, notOurs := s.notOurs(k); notOurs {
+		return false, "", nil
+	}
+	switch {
 	case isSystemd(k):
 		active, err := s.systemdActive(ctx, k)
 		if err != nil {

@@ -276,15 +276,21 @@ and E, and supersedes the earlier "refuse root" rule of this section:
    source (`--opencode-password-file`, or `OPENCODE_SERVER_PASSWORD_FILE` with `OPENCODE_SERVER_USERNAME`) are used even
    when the listener is owned by another uid, or its owner cannot be verified, after a one-line notice (`you chose both
    the URL and the credential source`). A **typed** password for such a server needs `--opencode-url` **and** a `y/N`
-   confirmation (default no). A server found by detection, or a URL typed at the interview question, never receives a
-   credential; a listener that changes hands after it was chosen, or after the approval, receives nothing (the owner is read
-   again right before every credential-bearing probe).
+   confirmation (default no). A server found by detection, or a URL typed at the interview question **or at the
+   summary's `opencode` edit**, never receives a credential (the flag/environment URL and the typed URL are kept apart; an
+   edit starts from nothing approved). The approval of a **file** credential does not cover a **typed** password: after a
+   rejected file the typed password asks its own `y/N`. A listener that changes hands after it was chosen, or after the
+   approval, receives nothing: the owner is read again right before every credential-bearing probe and compared by
+   **class and owning uid** (a different foreign uid is a change of hands; an unreadable uid compares equal only to
+   itself).
 5. **Isolation.** Ports are searched per user from 8080 skipping busy ones; locks, token, overlay and audit sit under the
    user's own directories; `status` looks only at the caller's own unit or agent; `doctor` names the user and scope.
 6. **Existing deployments are unchanged.** The live H6 system unit (`harness-bridge-private.service`, explicit
    config/environment) and any unit `cirak init --install-service` wrote (`cirak.service` under the system unit
    directory) keep working byte for byte; the per-user commands never touch a service file that does not carry their
-   marker, and never one of another name. This is a trust change for **root and credential sending**: it needs the
+   marker, and never one of another name: `stop`, `status`, the restart guard of `connect` and the restart of `token
+   rotate` issue no command about a service whose file is absent or does not carry the marker **in its header** (the first
+   lines the renderers write; a marker anywhere else in somebody else's unit does not count). This is a trust change for **root and credential sending**: it needs the
    independent review that S1 and S4 needed.
 
 **Platform notes.** *Linux:* `systemd --user` needs a user manager and, for the service to run after logout,

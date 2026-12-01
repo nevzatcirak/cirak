@@ -417,7 +417,12 @@ func setEnv(env []string, key, value string) []string {
 }
 
 func (s *service) stop(ctx context.Context, force bool) error {
-	switch k := s.kind(ctx); {
+	k := s.kind(ctx)
+	if p, ok := s.notOurs(k); ok {
+		fmt.Fprintf(s.d.stdout, "%s\n", p)
+		return nil
+	}
+	switch {
 	case isSystemd(k):
 		active, err := s.systemdActive(ctx, k)
 		if err != nil {
@@ -512,26 +517,7 @@ func (s *service) status(ctx context.Context) error {
 	} else {
 		fmt.Fprintf(s.d.stdout, "sessions: %d\n", s.cfg.Sessions)
 	}
-	switch k := s.kind(ctx); {
-	case isSystemd(k):
-		active, err := s.systemdActive(ctx, k)
-		switch {
-		case err != nil:
-			fmt.Fprintf(s.d.stdout, "running: unknown (%v)\n", err)
-		case active:
-			fmt.Fprintf(s.d.stdout, "running: yes (%s)\n", systemdLabel(k))
-		default:
-			fmt.Fprintln(s.d.stdout, "running: no")
-		}
-	case isLaunchd(k):
-		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k)); err != nil {
-			fmt.Fprintln(s.d.stdout, "running: no (launchd)")
-		} else {
-			fmt.Fprintln(s.d.stdout, "running: yes (launchd)")
-		}
-	default:
-		fmt.Fprintln(s.d.stdout, "running: no user manager (foreground only)")
-	}
+	fmt.Fprintln(s.d.stdout, s.runningLine(ctx))
 	if s.cfg.AdminSocket == "" {
 		fmt.Fprintln(s.d.stdout, "in-flight: unknown (writer.admin_socket is not configured)")
 	} else if n, err := s.d.probe(ctx, s.cfg.AdminSocket); err != nil {
@@ -755,4 +741,67 @@ func currentUserName() string {
 		return u.Username
 	}
 	return ""
+}
+
+// managedPath is the service file of the scope: the file whose marker says whether cirak wrote the service.
+func (s *service) managedPath(k serviceKind) (string, error) {
+	switch k {
+	case serviceSystemdUser, serviceSystemdSystem:
+		return s.unitPath(k)
+	case serviceLaunchdAgent:
+		h, err := s.d.home()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(h, "Library", "LaunchAgents", agentLabel+".plist"), nil
+	case serviceLaunchdDaemon:
+		return filepath.Join(launchDaemonDir, rootDaemonLabel+".plist"), nil
+	}
+	return "", errors.New("no service file in this scope")
+}
+
+// notOurs says, before ANY command is issued about a service of this scope, that it is not cirak's: the service
+// file is absent, or it does not carry the marker the renderers write (R672-FIX-1, #674 F1). A unit of the same
+// name that somebody else wrote is never probed, stopped or reported as cirak's. The foreground has no file.
+func (s *service) notOurs(k serviceKind) (string, bool) {
+	if k == serviceForeground {
+		return "", false
+	}
+	p, err := s.managedPath(k)
+	if err != nil {
+		return "cirak is not running (" + err.Error() + ")", true
+	}
+	data, err := os.ReadFile(p)
+	switch {
+	case err == nil && hasServiceMarker(data):
+		return "", false
+	case err == nil:
+		return p + " was not written by cirak; leaving it in place", true
+	}
+	return "cirak is not running (no service file at " + p + ")", true
+}
+
+// runningLine is the status line about the service of this scope.
+func (s *service) runningLine(ctx context.Context) string {
+	k := s.kind(ctx)
+	if msg, ok := s.notOurs(k); ok {
+		return "running: no (" + msg + ")"
+	}
+	switch {
+	case isSystemd(k):
+		active, err := s.systemdActive(ctx, k)
+		switch {
+		case err != nil:
+			return fmt.Sprintf("running: unknown (%v)", err)
+		case active:
+			return fmt.Sprintf("running: yes (%s)", systemdLabel(k))
+		}
+		return "running: no"
+	case isLaunchd(k):
+		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k)); err != nil {
+			return "running: no (launchd)"
+		}
+		return "running: yes (launchd)"
+	}
+	return "running: no user manager (foreground only)"
 }

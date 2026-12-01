@@ -202,6 +202,7 @@ func TestS3StartFallsBackToForegroundWithoutUserManager(t *testing.T) {
 
 func TestS3StopBlocksAnInFlightExecutionWithoutForce(t *testing.T) {
 	h := newServiceHarness(t)
+	markedUserUnit(t, h) // R672-FIX-1: stop acts only on a service file cirak wrote
 	h.cfg.AdminSocket = filepath.Join(h.base, "admin.sock")
 	h.runner.output["systemctl --user is-active cirak.service"] = "active\n"
 	h.probeN = 1
@@ -221,6 +222,7 @@ func TestS3StopBlocksAnInFlightExecutionWithoutForce(t *testing.T) {
 
 func TestS3StopBlocksAnUnknownInFlightAnswer(t *testing.T) {
 	h := newServiceHarness(t)
+	markedUserUnit(t, h) // R672-FIX-1: stop acts only on a service file cirak wrote
 	h.cfg.AdminSocket = filepath.Join(h.base, "admin.sock")
 	h.runner.output["systemctl --user is-active cirak.service"] = "active\n"
 	h.probeErr = errors.New("admin socket unreachable")
@@ -237,6 +239,7 @@ func TestS3StopBlocksAnUnknownInFlightAnswer(t *testing.T) {
 
 func TestS3StopForceBypassesTheGuard(t *testing.T) {
 	h := newServiceHarness(t)
+	markedUserUnit(t, h) // R672-FIX-1: stop acts only on a service file cirak wrote
 	h.cfg.AdminSocket = filepath.Join(h.base, "admin.sock")
 	h.runner.output["systemctl --user is-active cirak.service"] = "active\n"
 	h.probeN = 1
@@ -370,6 +373,7 @@ func TestS3ServiceCommandsRejectAPositionalUnitName(t *testing.T) {
 
 func TestS3StopProceedsWhenNoExecutionIsInFlight(t *testing.T) {
 	h := newServiceHarness(t)
+	markedUserUnit(t, h) // R672-FIX-1: stop acts only on a service file cirak wrote
 	h.cfg.AdminSocket = filepath.Join(h.base, "admin.sock")
 	h.runner.output["systemctl --user is-active cirak.service"] = "active\n"
 	h.probeN = 0
@@ -569,6 +573,7 @@ func TestS3UninstallDisablesAnInactiveUnitAndReloads(t *testing.T) {
 
 func TestS3StopFailsClosedOnUnreadableIsActive(t *testing.T) {
 	h := newServiceHarness(t)
+	markedUserUnit(t, h) // R672-FIX-1: stop acts only on a service file cirak wrote
 	h.runner.errs["systemctl --user is-active cirak.service"] = errors.New("permission denied")
 	if code := runService("stop", nil, h.deps()); code != 1 {
 		t.Fatalf("stop exit %d, want 1\n%s%s", code, h.out.String(), h.errb.String())
