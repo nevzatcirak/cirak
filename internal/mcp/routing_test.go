@@ -62,7 +62,7 @@ func TestHarnessCapabilitiesCarryTheS1RoutingView(t *testing.T) {
 	if len(c.AllowedAgents) != 2 || c.AllowedAgents[0].Name != "plan" || c.AllowedAgents[1].Permission["edit"] != "allow" {
 		t.Fatalf("allowed agents: %+v", c.AllowedAgents)
 	}
-	if len(c.Models) != 2 || c.Models[0].ID != "p/a" || !c.Models[0].Default || c.Models[1].Cost == nil {
+	if len(c.Models) != 2 || c.Models[0].ID != "p/a" || !c.Models[0].Default || c.Models[0].Cost != nil || c.Models[1].Cost == nil {
 		t.Fatalf("live models: %+v", c.Models)
 	}
 	raw, _ := json.Marshal(c)
