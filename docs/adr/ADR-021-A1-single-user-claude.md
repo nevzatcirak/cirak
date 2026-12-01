@@ -1,8 +1,9 @@
 # ADR-021 A1: single-user Claude Code mode, enabled by `cirak init`
 
-Date: 2026-12-01 (revised the same day after reviews #688, #689, then #696 and #697). Status: **PROPOSED** (maintainer decision **D41**,
-2026-12-01, chose single-user mode; the design below is not accepted until it is reviewed and the open questions of
-section 10 are answered).
+Date: 2026-12-01 (revised the same day after reviews #688, #689, then #696 and #697). Status: **ACCEPTED (D44, 2026-12-01)** (maintainer decision
+**D41**, 2026-12-01, chose single-user mode; maintainer decision **D44**, 2026-12-01, accepted this document and decided the
+questions of section 10 as recommended, see the issue #117 comment 7320027715). The acceptance commit changes the status line,
+section 10 and a few wordings only; no recommendation, slice, bound or the D41 canary requirement was changed.
 This document writes no code. It amends, **for one new mode only**:
 
 - [ADR-021](ADR-021-claude-code-adapter.md) section 1 (the wrapper), section 6 (discovery), section 8.1 (two users),
@@ -190,7 +191,8 @@ the two-user mode.
      settings page, verbatim), together with `claudeMdExcludes` for the project's `CLAUDE.md` files as in ADR-021;
    - `autoMemoryEnabled: false`, `fileCheckpointingEnabled: false`, `blockReadsOutsideWorkingDirectories`,
      `disableClaudeAiConnectors: true` (section 2.3 and item 3; connectors: DOCUMENTED "true from any scope", the
-     admin-source behaviour needs v2.1.273 or later) because the subscription login syncs account connectors into the CLI
+     admin-source behaviour "needs v2.1.273 or later" is **UNVERIFIED** for this key: the fetched settings reference attributes
+     v2.1.273 to `syncClaudeAiPlugins`) because the subscription login syncs account connectors into the CLI
      (31 `mcp_servers` observed in #305);
    - **`--safe-mode` in addition**, only if slice 2 **observes that it combines** with `--setting-sources`, `--settings` and
      `--strict-mcp-config` (the cli-reference does not say so: UNVERIFIED) and the canary passes with it. What it is documented
@@ -200,7 +202,9 @@ the two-user mode.
    **The user scope is the operator's own interactive configuration** and stays in the same trust domain as the token; what is
    neutralised: its hooks (`disableAllHooks`), its MCP servers (strict config), its plugins (`--safe-mode`, otherwise the
    post-init `plugins` check ends the run `unknown` and `doctor` says why, so a user with plugins cannot use the mode without
-   `--safe-mode` combining) and its `apiKeyHelper` or credentials (the `apiKeySource` check). **Stated residual:** a user-scope
+   `--safe-mode` combining) and its `apiKeyHelper` or credentials (**detected, not prevented**: the `apiKeySource` check ends the run after init, while a
+   helper command runs at startup; a project or local helper is excluded by `--setting-sources user`, and a **user-scope**
+   helper is the operator's own command in the same trust domain). **Stated residual:** a user-scope
    `env` block that sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0` (the documented force-on value) may beat the Bridge's own
    `=1` (which wins, process environment or settings `env`, is **UNVERIFIED**); the Bridge cannot read the user's settings (its
    own discipline, item 8), the canary tests exactly this fixture, and if the force-on wins the mode does not ship unless
@@ -367,17 +371,19 @@ root**, subdirectories included (`cd /srv/app/sub && claude` with root `/srv/app
    ADR-021 section 8.3 item 4. **Stated residual, exactly:** (a) between the final `lstat` and the CLI's `open` of that path a
    same-uid process can still replace the file (or a path component) in the window of microseconds; the effect is bounded to a
    transcript at the **same absolute path under `~/.claude/projects/<N>/` named by the admitted uuid**, and a content
-   mismatch is detected after init by the `session_id`/`cwd` check; (b) whether `system/init` is emitted before the CLI sends
+   mismatch is detected after init by the `session_id`/`cwd` check **only if** the CLI reports the transcript's own `cwd` (if it
+   reports the process `cwd`, that equals `d` by construction and detects nothing, UNVERIFIED); (b) whether `system/init` is emitted before the CLI sends
    the first model request, and whether the prompt can be held back until the check passed (written to stdin only after `init`
-   is read; ADR-021 section 1 lists prompt-only-on-stdin as UNVERIFIED), is **not documented** (the headless page says `init`
-   "is the first event in the stream unless startup events precede it" and nothing about the first request): if the prompt is
+   is read; ADR-021 section 1 lists prompt-only-on-stdin as UNVERIFIED), is **not documented** (the headless page calls it the `system/init` event, says it "is the first event in the stream unless startup events precede it"
+   and lists the startup events that may precede it, `plugin_install` and, while a `SessionStart` or `Setup` hook runs,
+   `hook_started`/`hook_progress`/`hook_response`, and says nothing about the first request): if the prompt is
    delivered before the check, a swapped transcript's content can reach the model once. Slice 2 observes both. **If the CLI
    does not honour a transcript path in `-p` mode**, the fallback is the uuid form plus the duplicate check of item 5 run again
    immediately before `exec`, and the residual (a) widens to the whole lookup; the mode ships on that fallback only if the
    maintainer accepts it (maintainer question 2).
 9. **Total budget per admission call (review #696 P2-B, #697 P3-B).** One call of `list_sessions`, `get_session`,
    `find_sessions` or `send_prompt` has **one** budget for everything above: at most **10 s** and **200 000 directory entries
-   read** in total across the listing, every name's walk and the `lstat` of items 5 and 6, plus a per-call cache of every
+   read** in total across the listing, every name's walk, the `lstat` of items 5 and 6 and the whole-chain `lstat` of item 8, plus a per-call cache of every
    directory already read (read once per call). Directories are read in chunks so the budget is enforced while reading, and
    the walk holds **no lock the writer needs** (it only reads). A call that exceeds the budget **fails closed with an explicit
    error** (a listing returns the Claude part as unavailable, never a partial set; `send_prompt` refuses); nothing is
@@ -395,7 +401,9 @@ root**, subdirectories included (`cd /srv/app/sub && claude` with root `/srv/app
 lookalike **outside** the allowed roots, nor a wrong directory inside them. What remains: (a) a directory that **exists only
 in another uid's tree the user cannot list** may hide a collision (the walk sees only what the user can read); (b) the cost
 of the walk is bounded by item 9, and a very large tree makes the call fail closed rather than slow; (c) a session whose
-directory was deleted, a deliberate collision, a 200-character name and a root with a non-ASCII byte are not admitted by root
+directory was deleted is not admitted by root when no directory resolves to its name, but if the original was deleted and
+exactly one other directory with the same encoding remains, that one member of `D(N)` is admitted with its own `cwd` (not the
+session's original), which only the post-init `cwd` check can reveal (conditional, item 8 (a)); a deliberate collision, a 200-character name and a root with a non-ASCII byte are not admitted by root
 until the operator lists them; (d) the window of item 8.
 
 ### 3.4 Amendment text (applies only if this ADR is accepted)
@@ -443,7 +451,7 @@ an output cap (4 KiB); the output is parsed, never echoed.
    `the launcher needs a directory outside the fixed PATH`). A missing or unusable `claude` is **never** an error for
    `init`: OpenCode setup is unchanged. `init` also prints one stat-only warning line when the account holds `~/.ssh`,
    `~/.aws` **or the OpenCode credential and data directories** (section 2.2), because those are what the read tools could
-   reach, and prefills `deny_paths` with the OpenCode defaults, noting that an OpenCode EnvironmentFile must be added by hand.
+   reach, and prefills `deny_paths` with the installed-layout defaults of section 2.5 item 2, noting that an OpenCode EnvironmentFile must be added by hand.
 6. **Enabling gate.** Until the D41 canary evidence of section 2.6 exists, `init` **reports** the line and writes the
    Claude section only with an explicit `--claude` flag (a deliberate pre-canary override of the operator; "enabled by
    default" waits, "enabled at all" does not); after the evidence, detection enables it by default and Enter on the summary
@@ -567,7 +575,7 @@ behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` sessio
 
 - A prompt injection in an allowed root can make a read tool return any file the rules and
   `blockReadsOutsideWorkingDirectories` do not stop, and the answer travels to the MCP caller. In a dedicated account the loss
-  is OpenCode's provider keys and sessions, Cirak's own secrets and the CLI login; on an everyday account it is the whole
+  is OpenCode's provider keys (whether its sessions are readable the same way is UNVERIFIED, section 11), Cirak's own secrets and the CLI login; on an everyday account it is the whole
   home. Documented in the runbook; `init` and `doctor` print the stat-only warning of section 4 item 5.
 - No isolation between the CLI and the Bridge exists in this mode; the controls are the tool profile, the rules and the
   verification, all inside one uid. Compromise of the Bridge process itself is a compromise of the CLI's login and vice versa.
@@ -586,24 +594,26 @@ behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` sessio
   to "Claude Code runs end `unknown` until the operator re-pins".
 - The human-writer residual of ADR-021 D14 Q1 is unchanged and now more likely (the same account is the interactive CLI user).
 
-## 10. Maintainer questions (each with a recommendation)
+## 10. Decided (D44, 2026-12-01)
 
-1. **Enabling gate.** May `cirak init` enable single-user Claude **by default** before the D41 canary evidence exists?
-   Recommend **no**: report the line, enable only with `--claude` (an explicit pre-canary override), switch to default-on after
+The maintainer answered every question as recommended (issue #117 comment 7320027715). The recommendations below are now
+decisions; the text of sections 2 to 9 is unchanged by the decision.
+
+1. **Enabling gate.** `cirak init` does **not** enable single-user Claude by default before the D41 canary evidence exists:
+   it reports the line and enables only with `--claude` (an explicit pre-canary override), and switches to default-on after
    `docs/evidence/D41_EVIDENCE_<date>.md` passes.
 2. **Admission method.** Names-only discovery with filesystem resolution (section 3, under-the-root, bounded, fail-closed on
-   collisions; amends ADR-021 section 6 and the "nothing is inferred from `~/.claude`" sentence) versus keeping the explicit
-   list for Claude. Recommend **the resolution design**, with the explicit list kept as an override and collisions (also inside one root)
-   refused; its cost is a filesystem walk bounded by one per-call budget. A related sub-decision: if the installed CLI does
-   not honour `--resume <transcript path>` in `-p`, ship on the uuid fallback (a wider resolve-to-resume window, section 3.3
-   item 8) or hold the mode until it does? Recommend **hold**.
-3. **Model.** In `single_user`, omit `--model` (the CLI default) or have `init` pick a value. Recommend **omit**; the model
-   names and aliases accepted by `--model` were not read for this ADR and must not be invented by `init`.
-4. **Account posture.** Refuse single-user Claude for root and recommend a dedicated account (recommended: yes to both), and
-   print a stat-only warning when `~/.ssh`, `~/.aws` or OpenCode's credential and data directories exist in the same account
-   (recommended: yes, warning not refusal).
-5. **Re-pin with `--yes`.** Allow `cirak init --update-claude-pin --yes` (the flag names the intent) or require a typed
-   confirmation on a terminal. Recommend **allow `--yes`**, always printing old and new version and path first.
+   collisions; amends ADR-021 section 6 and the "nothing is inferred from `~/.claude`" sentence), with the explicit list kept as
+   an override and collisions (also inside one root) refused; its cost is a filesystem walk bounded by one per-call budget.
+   Sub-decision: if the installed CLI does not honour `--resume <transcript path>` in `-p`, the mode is **held** (not shipped on
+   the uuid fallback of section 3.3 item 8) until it does.
+3. **Model.** In `single_user`, `--model` is omitted (the CLI default); `init` picks no value, because the model names and
+   aliases accepted by `--model` were not read for this ADR and must not be invented by `init`.
+4. **Account posture.** Single-user Claude Code **refuses root** and recommends a dedicated account. Cirak itself still runs as
+   root per D40; only the Claude mode refuses root. `init` and `doctor` print a stat-only warning (a warning, not a refusal)
+   when `~/.ssh`, `~/.aws` or OpenCode's credential and data directories exist in the same account.
+5. **Re-pin with `--yes`.** `cirak init --update-claude-pin --yes` is allowed (the flag names the intent), always printing the
+   old and new version and path first.
 
 ## 11. Verification status
 
@@ -642,7 +652,7 @@ behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` sessio
 | Total cost of the section 3.3 walk on large trees | UNVERIFIED | the per-call budget makes it fail closed; S3 tests the bound |
 | `--resume` lookup: current project and worktrees, then every other project; a cross-project ID resolves only when exactly one other project holds it | DOCUMENTED | sessions page |
 | Credential location `~/.claude/.credentials.json` (0600, Linux); auth precedence | DOCUMENTED | authentication page |
-| `disableClaudeAiConnectors` from any scope; admin-source behaviour needs v2.1.273+; the key's own introduction version | DOCUMENTED (behaviour) / UNVERIFIED (introduction version) | settings, managed-settings |
+| `disableClaudeAiConnectors` from any scope; admin-source behaviour (v2.1.273+ is UNVERIFIED for this key); the key's own introduction version | DOCUMENTED (behaviour) / UNVERIFIED (introduction version) | settings, managed-settings |
 | The sandbox covers shell commands only; off by default; may fall back | DOCUMENTED | sandboxing page |
 | OpenCode V2 keeps provider credentials ("Saved API keys and OAuth tokens live in the server's SQLite database") in `~/.local/share/opencode/opencode.db` (`XDG_DATA_HOME`, `OPENCODE_DB`); the legacy `auth.json` is imported; global config `~/.config/opencode/`; state `~/.local/state/opencode/`; `{file:}`/`{env:}` secret references in config; `opencode debug paths` | DOCUMENTED | opencode.ai/docs `cli/providers` (database, `auth.json`, `XDG_DATA_HOME`, `OPENCODE_DB`), `config`, `troubleshooting`, `cli`; one reviewer could not retrieve `cli/providers` |
 | The OpenCode database also holds every session and message | UNVERIFIED | one fetch summary says so, a second reading found no such sentence |
