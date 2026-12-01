@@ -263,7 +263,7 @@ cirak stop        # stops it; the token is revoked at once
 cirak uninstall   # removes the service file Cirak wrote (cirak uninstall --purge also removes its own config, token and state)
 ```
 
-`cirak start` needs no `--config` (the default config path is used) and never runs as root. On Linux it writes
+`cirak start` needs no `--config` (the default config path is used). **Every user, root included, has their own Bridge** (D40, ADR-029): as root it prints `running as root: this Bridge is root's own; prefer a normal user for daily use` and uses root's own user manager, else its own system unit `cirak-root.service` (on macOS a LaunchDaemon `com.nevzatcirak.cirak.root`); it never touches a unit it did not write (the live system unit of an install stays as it is). On Linux it writes
 `~/.config/systemd/user/cirak.service` (no `User=`, `Restart=no`: a crash restart would start a new writer lifetime
 without the ADR-010 fence) and runs `systemctl --user daemon-reload` and `enable --now`; it prints
 `loginctl enable-linger $USER` as a hint, never runs it (a system-level setting you make so the service survives
@@ -462,8 +462,7 @@ restart guard of section 4 **before anything is written**, so a refused restart 
 overrides the guard. Without a restart, run `cirak stop && cirak start` when no execution is in flight. `cirak doctor`
 warns when the deadline is near or passed and points here.
 
-The command refuses, writing nothing, when it cannot rotate safely: as root (a system service's token is rotated as the
-service user with `cirak init --force --token-file <new>`), without a config file or with a token that comes from a
+The command refuses, writing nothing, when it cannot rotate safely: without a config file or with a token that comes from a
 systemd credential, from a flag or from the environment (editing the file would change nothing), or when the directory of
 the old token file is group or world writable. For an **env-only** setup, write a new `0600` token file and update
 `CIRAK_TOKEN_FILE` and `CIRAK_TOKEN_EXPIRES` yourself, within `CIRAK_TOKEN_MAX_LIFETIME` (default 24h; ceiling 720h; a

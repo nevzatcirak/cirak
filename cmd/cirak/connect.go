@@ -136,9 +136,6 @@ func runConnect(args []string, d connectDeps) int {
 		return 2
 	}
 	c := &connector{d: d, f: f, in: bufio.NewReader(d.svc.stdin)}
-	if d.svc.uid == 0 {
-		return c.fail("refusing to run as root; connect works on a user's own Bridge")
-	}
 	if f.showToken && !d.outTTY {
 		return c.fail("--show-token needs standard output to be a terminal (a redirected output would put the token in a file); nothing was started")
 	}
@@ -155,6 +152,7 @@ func runConnect(args []string, d connectDeps) int {
 		fmt.Fprintln(d.svc.stderr, noConfigLine)
 		return 1
 	}
+	warnRoot(d.svc.stderr, d.svc.uid) // after the no-config check: a root with no config sees the one line only (#678 P3-3)
 	if f.tunnel == "" {
 		return c.printOnly(env)
 	}
@@ -483,11 +481,15 @@ func (c *connector) restartBridge(ctx context.Context, svc *service, running boo
 }
 
 func (s *service) bridgeRunning(ctx context.Context) (bool, error) {
-	switch s.kind(ctx) {
-	case serviceSystemdUser:
-		return s.systemdActive(ctx)
-	case serviceLaunchdAgent:
-		_, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget())
+	k := s.kind(ctx)
+	if _, notOurs := s.notOurs(k); notOurs {
+		return false, nil // a service cirak did not write is not the Bridge this command restarts
+	}
+	switch {
+	case isSystemd(k):
+		return s.systemdActive(ctx, k)
+	case isLaunchd(k):
+		_, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k))
 		return err == nil, nil
 	}
 	return false, nil

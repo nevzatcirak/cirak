@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -78,6 +79,18 @@ type serviceDeps struct {
 	exec       func(string, []string, []string) error
 	load       func(serveFlags) (serviceConfig, error)
 	probe      func(context.Context, string) (int, error)
+	userName   string // the invoking user's account name (a system unit's name, ADR-029 D40); "" when unknown
+}
+
+// rootWarning is the one line every per-user command prints when it runs as root (D40): root is a user like any
+// other, with a warning, not a refusal.
+const rootWarning = "running as root: this Bridge is root's own; prefer a normal user for daily use"
+
+// warnRoot prints rootWarning once, to standard error, when uid is 0.
+func warnRoot(w io.Writer, uid int) {
+	if uid == 0 {
+		fmt.Fprintln(w, rootWarning)
+	}
 }
 
 type serviceFlags struct {
@@ -121,10 +134,6 @@ func runService(sub string, args []string, d serviceDeps) int {
 		fmt.Fprintln(d.stderr, sub+":", err)
 		return 2
 	}
-	if sub != "status" && d.uid == 0 {
-		fmt.Fprintln(d.stderr, sub+": refusing to run as root; a system unit stays the init --install-service path")
-		return 1
-	}
 	cfg, err := d.load(serveFlags{config: f.config})
 	if err != nil {
 		fmt.Fprintln(d.stderr, sub+":", err)
@@ -136,6 +145,8 @@ func runService(sub string, args []string, d serviceDeps) int {
 		fmt.Fprintln(d.stderr, noConfigLine)
 		return 1
 	}
+	// the root warning comes after the no-config check, so a root with no config sees the one line only (#678 P3-3)
+	warnRoot(d.stderr, d.uid)
 	s := &service{d: d, cfg: cfg}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -166,60 +177,126 @@ type service struct {
 type serviceKind string
 
 const (
-	serviceSystemdUser  serviceKind = "systemd-user"
-	serviceLaunchdAgent serviceKind = "launchd-agent"
-	serviceForeground   serviceKind = "foreground"
+	serviceSystemdUser   serviceKind = "systemd-user"
+	serviceSystemdSystem serviceKind = "systemd-system" // root only: cirak-root.service, root has no user manager (D40)
+	serviceLaunchdAgent  serviceKind = "launchd-agent"
+	serviceLaunchdDaemon serviceKind = "launchd-daemon" // root only: com.nevzatcirak.cirak.root (D40)
+	serviceForeground    serviceKind = "foreground"
 )
 
+// kind is the service scope of the invoking user. Every user gets their own: the user manager (systemd --user, a
+// LaunchAgent); root without a user manager gets its own system unit or LaunchDaemon. A normal user never writes
+// a system file: without a user manager they run in the foreground.
 func (s *service) kind(ctx context.Context) serviceKind {
 	switch s.d.goos {
 	case "linux":
+		if s.installedRootSystemUnit() {
+			return serviceSystemdSystem // root already started its own system unit: stay in that scope
+		}
 		if _, err := s.d.runner.Output(ctx, "systemctl", "--user", "show-environment"); err == nil {
 			return serviceSystemdUser
 		}
+		if s.d.uid == 0 {
+			if _, err := s.d.runner.Output(ctx, "systemctl", "show-environment"); err == nil {
+				return serviceSystemdSystem
+			}
+		}
 		return serviceForeground
 	case "darwin":
+		if s.d.uid == 0 {
+			return serviceLaunchdDaemon
+		}
 		return serviceLaunchdAgent
 	default:
 		return serviceForeground
 	}
 }
 
+// installedRootSystemUnit reports whether root has its own marked system unit and no user unit: root's scope is then
+// the system one, whatever the session offers (a user manager that exists only in some logins must not hide it).
+// It reads two files and asks no service manager.
+func (s *service) installedRootSystemUnit() bool {
+	if s.d.uid != 0 {
+		return false
+	}
+	sys, err := s.unitPath(serviceSystemdSystem)
+	if err != nil || !markedFile(sys) {
+		return false
+	}
+	user, err := s.userUnitPath()
+	return err != nil || !markedFile(user)
+}
+
+// markedFile reports whether path is a regular file that cirak wrote (it carries a service marker).
+func markedFile(path string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && hasServiceMarker(data)
+}
+
+func isSystemd(k serviceKind) bool { return k == serviceSystemdUser || k == serviceSystemdSystem }
+
+func isLaunchd(k serviceKind) bool { return k == serviceLaunchdAgent || k == serviceLaunchdDaemon }
+
+// systemctlArgs is the fixed argument list of one systemctl call in the scope of kind: --user for the user manager,
+// none for root's system unit. The unit name is never an operator value.
+func systemctlArgs(k serviceKind, args ...string) []string {
+	if k == serviceSystemdUser {
+		return append([]string{"--user"}, args...)
+	}
+	return args
+}
+
+// unitFileName is the name of the unit of this scope.
+func (s *service) unitFileName(k serviceKind) string {
+	if k == serviceSystemdSystem {
+		return systemUnitName(s.d.uid, s.d.userName)
+	}
+	return unitName
+}
+
 func (s *service) start(ctx context.Context) error {
-	switch s.kind(ctx) {
-	case serviceSystemdUser:
-		return s.startSystemd(ctx)
-	case serviceLaunchdAgent:
-		return s.startLaunchd(ctx)
+	switch k := s.kind(ctx); k {
+	case serviceSystemdUser, serviceSystemdSystem:
+		return s.startSystemd(ctx, k)
+	case serviceLaunchdAgent, serviceLaunchdDaemon:
+		return s.startLaunchd(ctx, k)
 	default:
 		return s.startForeground(ctx)
 	}
 }
 
-func (s *service) startSystemd(ctx context.Context) error {
+func (s *service) startSystemd(ctx context.Context, k serviceKind) error {
 	if s.cfg.Path == "" {
 		return errors.New("no config file found; run cirak init first")
 	}
-	unit, err := s.userUnitPath()
+	unit, err := s.unitPath(k)
 	if err != nil {
 		return err
 	}
-	if err := s.ensureUserUnit(unit); err != nil {
+	if err := s.ensureUserUnit(unit, k); err != nil {
 		return err
 	}
-	if err := s.run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
+	if err := s.run(ctx, "systemctl", systemctlArgs(k, "daemon-reload")...); err != nil {
 		return err
 	}
-	if err := s.run(ctx, "systemctl", "--user", "enable", "--now", unitName); err != nil {
+	if err := s.run(ctx, "systemctl", systemctlArgs(k, "enable", "--now", s.unitFileName(k))...); err != nil {
 		return err
 	}
-	if !s.lingerOn(ctx) {
+	if k == serviceSystemdUser && !s.lingerOn(ctx) {
 		fmt.Fprintln(s.d.stdout, "hint: to keep the service running after logout, run `loginctl enable-linger $USER` (a system-level setting; cirak never runs it)")
 	}
 	return nil
 }
 
-func (s *service) ensureUserUnit(path string) error {
+// unitPath is the file of the service of this scope.
+func (s *service) unitPath(k serviceKind) (string, error) {
+	if k == serviceSystemdSystem {
+		return filepath.Join(systemUnitDir, s.unitFileName(k)), nil
+	}
+	return s.userUnitPath()
+}
+
+func (s *service) ensureUserUnit(path string, k serviceKind) error {
 	if data, err := os.ReadFile(path); err == nil {
 		if !hasServiceMarker(data) {
 			return fmt.Errorf("%s exists but was not written by cirak start; leaving it in place", path)
@@ -233,7 +310,11 @@ func (s *service) ensureUserUnit(path string) error {
 	if err != nil {
 		return err
 	}
-	data, err := renderUserUnit(userUnitOptions{Binary: exe, ConfigPath: s.cfg.Path})
+	render := renderUserUnit
+	if k == serviceSystemdSystem {
+		render = renderRootSystemUnit
+	}
+	data, err := render(userUnitOptions{Binary: exe, ConfigPath: s.cfg.Path})
 	if err != nil {
 		return err
 	}
@@ -259,7 +340,7 @@ func (s *service) userUnitPath() (string, error) {
 	return filepath.Join(base, "systemd", "user", unitName), nil
 }
 
-func (s *service) startLaunchd(ctx context.Context) error {
+func (s *service) startLaunchd(ctx context.Context, k serviceKind) error {
 	if s.cfg.Path == "" {
 		return errors.New("no config file found; run cirak init first")
 	}
@@ -272,10 +353,14 @@ func (s *service) startLaunchd(ctx context.Context) error {
 		return err
 	}
 	plist := filepath.Join(h, "Library", "LaunchAgents", agentLabel+".plist")
+	label, runUser := agentLabel, ""
+	if k == serviceLaunchdDaemon {
+		plist, label, runUser = filepath.Join(launchDaemonDir, rootDaemonLabel+".plist"), rootDaemonLabel, "root"
+	}
 	if _, err := os.Lstat(plist); errors.Is(err, os.ErrNotExist) {
 		logDir := filepath.Join(h, "Library", "Logs", "cirak")
 		keepAlive := false // ADR-010 deployment item 4: no automatic restart of a writer service
-		data, err := renderPlist(plistOptions{Label: agentLabel, Binary: exe, ConfigPath: s.cfg.Path, LogDir: logDir, WrittenBy: "cirak start", KeepAlive: &keepAlive})
+		data, err := renderPlist(plistOptions{Label: label, Binary: exe, ConfigPath: s.cfg.Path, LogDir: logDir, UserName: runUser, WrittenBy: "cirak start", KeepAlive: &keepAlive})
 		if err != nil {
 			return err
 		}
@@ -300,12 +385,22 @@ func (s *service) startLaunchd(ctx context.Context) error {
 			return fmt.Errorf("%s exists but was not written by cirak start; leaving it in place", plist)
 		}
 	}
-	return s.run(ctx, "launchctl", "bootstrap", s.launchDomain(), plist)
+	return s.run(ctx, "launchctl", "bootstrap", s.launchDomain(k), plist)
 }
 
-func (s *service) launchDomain() string { return fmt.Sprintf("gui/%d", s.d.uid) }
+// launchDomain is the launchd domain of the scope: the user's own GUI domain, or the system domain for root's
+// own LaunchDaemon.
+func (s *service) launchDomain(k serviceKind) string {
+	if k == serviceLaunchdDaemon {
+		return "system"
+	}
+	return fmt.Sprintf("gui/%d", s.d.uid)
+}
 
-func (s *service) launchTarget() string {
+func (s *service) launchTarget(k serviceKind) string {
+	if k == serviceLaunchdDaemon {
+		return "system/" + rootDaemonLabel
+	}
 	return fmt.Sprintf("gui/%d/%s", s.d.uid, agentLabel)
 }
 
@@ -340,44 +435,57 @@ func setEnv(env []string, key, value string) []string {
 }
 
 func (s *service) stop(ctx context.Context, force bool) error {
-	switch s.kind(ctx) {
-	case serviceSystemdUser:
-		active, err := s.systemdActive(ctx)
+	k := s.kind(ctx)
+	if p, ok := s.notOurs(k); ok {
+		fmt.Fprintf(s.d.stdout, "%s\n", p)
+		return nil
+	}
+	switch {
+	case isSystemd(k):
+		active, err := s.systemdActive(ctx, k)
 		if err != nil {
 			return err
 		}
 		if !active {
-			fmt.Fprintln(s.d.stdout, "cirak is not running (systemd --user)")
+			fmt.Fprintf(s.d.stdout, "cirak is not running (%s)\n", systemdLabel(k))
 			return nil
 		}
 		if err := s.guard(ctx, force); err != nil {
 			return err
 		}
-		return s.run(ctx, "systemctl", "--user", "stop", unitName)
-	case serviceLaunchdAgent:
-		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget()); err != nil {
+		return s.run(ctx, "systemctl", systemctlArgs(k, "stop", s.unitFileName(k))...)
+	case isLaunchd(k):
+		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k)); err != nil {
 			fmt.Fprintln(s.d.stdout, "cirak is not running (launchd)")
 			return nil
 		}
 		if err := s.guard(ctx, force); err != nil {
 			return err
 		}
-		return s.run(ctx, "launchctl", "bootout", s.launchTarget())
+		return s.run(ctx, "launchctl", "bootout", s.launchTarget(k))
 	default:
 		fmt.Fprintln(s.d.stdout, "cirak is not running as a user service")
 		return nil
 	}
 }
 
-func (s *service) systemdActive(ctx context.Context) (bool, error) {
-	out, err := s.d.runner.Output(ctx, "systemctl", "--user", "is-active", unitName)
+// systemdLabel names the scope in a message: the user manager, or root's system manager.
+func systemdLabel(k serviceKind) string {
+	if k == serviceSystemdUser {
+		return "systemd --user"
+	}
+	return "systemd"
+}
+
+func (s *service) systemdActive(ctx context.Context, k serviceKind) (bool, error) {
+	out, err := s.d.runner.Output(ctx, "systemctl", systemctlArgs(k, "is-active", s.unitFileName(k))...)
 	state := strings.TrimSpace(string(out))
 	if err != nil {
 		switch state {
 		case "inactive", "failed", "unknown":
 			return false, nil
 		}
-		return false, fmt.Errorf("systemctl --user is-active: %w", err)
+		return false, fmt.Errorf("systemctl is-active: %w", err)
 	}
 	return state == "active", nil
 }
@@ -427,26 +535,7 @@ func (s *service) status(ctx context.Context) error {
 	} else {
 		fmt.Fprintf(s.d.stdout, "sessions: %d\n", s.cfg.Sessions)
 	}
-	switch s.kind(ctx) {
-	case serviceSystemdUser:
-		active, err := s.systemdActive(ctx)
-		switch {
-		case err != nil:
-			fmt.Fprintf(s.d.stdout, "running: unknown (%v)\n", err)
-		case active:
-			fmt.Fprintln(s.d.stdout, "running: yes (systemd --user)")
-		default:
-			fmt.Fprintln(s.d.stdout, "running: no")
-		}
-	case serviceLaunchdAgent:
-		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget()); err != nil {
-			fmt.Fprintln(s.d.stdout, "running: no (launchd)")
-		} else {
-			fmt.Fprintln(s.d.stdout, "running: yes (launchd)")
-		}
-	default:
-		fmt.Fprintln(s.d.stdout, "running: no user manager (foreground only)")
-	}
+	fmt.Fprintln(s.d.stdout, s.runningLine(ctx))
 	if s.cfg.AdminSocket == "" {
 		fmt.Fprintln(s.d.stdout, "in-flight: unknown (writer.admin_socket is not configured)")
 	} else if n, err := s.d.probe(ctx, s.cfg.AdminSocket); err != nil {
@@ -549,8 +638,8 @@ func (s *service) uninstall(ctx context.Context, force, purge, yes bool) error {
 		}
 		fmt.Fprintf(s.d.stdout, "removed %s\n", t.path)
 	}
-	if ours && s.d.goos == "linux" && s.kind(ctx) == serviceSystemdUser {
-		if err := s.run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
+	if k := s.kind(ctx); ours && s.d.goos == "linux" && isSystemd(k) {
+		if err := s.run(ctx, "systemctl", systemctlArgs(k, "daemon-reload")...); err != nil {
 			return err
 		}
 	}
@@ -560,8 +649,15 @@ func (s *service) uninstall(ctx context.Context, force, purge, yes bool) error {
 func (s *service) serviceFile() (string, error) {
 	switch s.d.goos {
 	case "linux":
+		// no service manager is asked before the operator has confirmed: the file is decided by what is on disk
+		if s.installedRootSystemUnit() {
+			return s.unitPath(serviceSystemdSystem)
+		}
 		return s.userUnitPath()
 	case "darwin":
+		if s.d.uid == 0 {
+			return filepath.Join(launchDaemonDir, rootDaemonLabel+".plist"), nil
+		}
 		h, err := s.d.home()
 		if err != nil {
 			return "", err
@@ -573,9 +669,9 @@ func (s *service) serviceFile() (string, error) {
 }
 
 func (s *service) stopForUninstall(ctx context.Context, force bool) error {
-	switch s.kind(ctx) {
-	case serviceSystemdUser:
-		active, err := s.systemdActive(ctx)
+	switch k := s.kind(ctx); {
+	case isSystemd(k):
+		active, err := s.systemdActive(ctx, k)
 		if err != nil {
 			return err
 		}
@@ -583,18 +679,18 @@ func (s *service) stopForUninstall(ctx context.Context, force bool) error {
 			if err := s.guard(ctx, force); err != nil {
 				return err
 			}
-			return s.run(ctx, "systemctl", "--user", "disable", "--now", unitName)
+			return s.run(ctx, "systemctl", systemctlArgs(k, "disable", "--now", s.unitFileName(k))...)
 		}
-		// An enabled-but-inactive unit still has a default.target.wants link; disable it (without --now).
-		return s.run(ctx, "systemctl", "--user", "disable", unitName)
-	case serviceLaunchdAgent:
-		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget()); err != nil {
+		// An enabled-but-inactive unit still has a wants link; disable it (without --now).
+		return s.run(ctx, "systemctl", systemctlArgs(k, "disable", s.unitFileName(k))...)
+	case isLaunchd(k):
+		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k)); err != nil {
 			return nil
 		}
 		if err := s.guard(ctx, force); err != nil {
 			return err
 		}
-		return s.run(ctx, "launchctl", "bootout", s.launchTarget())
+		return s.run(ctx, "launchctl", "bootout", s.launchTarget(k))
 	default:
 		return nil
 	}
@@ -613,7 +709,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		goos: runtime.GOOS, uid: os.Geteuid(), getenv: getenv, home: os.UserHomeDir,
 		executable: os.Executable, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		isTTY: stdinIsTerminalPortable(), runner: execServiceRunner{}, exec: serviceExec,
-		probe: admin.CallStatus,
+		probe: admin.CallStatus, userName: currentUserName(),
 	}
 	d.load = func(f serveFlags) (serviceConfig, error) {
 		l, err := loadEffective(f, d.getenv, uint32(d.uid), d.home)
@@ -687,4 +783,75 @@ func (s *service) lingerOn(ctx context.Context) bool {
 	defer cancel()
 	out, err := s.d.runner.Output(cctx, "loginctl", "show-user", strconv.Itoa(s.d.uid), "-p", "Linger")
 	return err == nil && strings.TrimSpace(string(out)) == "Linger=yes"
+}
+
+// currentUserName is the invoking user's account name, "" when the account database cannot say.
+func currentUserName() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return ""
+}
+
+// managedPath is the service file of the scope: the file whose marker says whether cirak wrote the service.
+func (s *service) managedPath(k serviceKind) (string, error) {
+	switch k {
+	case serviceSystemdUser, serviceSystemdSystem:
+		return s.unitPath(k)
+	case serviceLaunchdAgent:
+		h, err := s.d.home()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(h, "Library", "LaunchAgents", agentLabel+".plist"), nil
+	case serviceLaunchdDaemon:
+		return filepath.Join(launchDaemonDir, rootDaemonLabel+".plist"), nil
+	}
+	return "", errors.New("no service file in this scope")
+}
+
+// notOurs says, before ANY command is issued about a service of this scope, that it is not cirak's: the service
+// file is absent, or it does not carry the marker the renderers write (R672-FIX-1, #674 F1). A unit of the same
+// name that somebody else wrote is never probed, stopped or reported as cirak's. The foreground has no file.
+func (s *service) notOurs(k serviceKind) (string, bool) {
+	if k == serviceForeground {
+		return "", false
+	}
+	p, err := s.managedPath(k)
+	if err != nil {
+		return "cirak is not running (" + err.Error() + ")", true
+	}
+	data, err := os.ReadFile(p)
+	switch {
+	case err == nil && hasServiceMarker(data):
+		return "", false
+	case err == nil:
+		return p + " was not written by cirak; leaving it in place", true
+	}
+	return "cirak is not running (no service file at " + p + ")", true
+}
+
+// runningLine is the status line about the service of this scope.
+func (s *service) runningLine(ctx context.Context) string {
+	k := s.kind(ctx)
+	if msg, ok := s.notOurs(k); ok {
+		return "running: no (" + msg + ")"
+	}
+	switch {
+	case isSystemd(k):
+		active, err := s.systemdActive(ctx, k)
+		switch {
+		case err != nil:
+			return fmt.Sprintf("running: unknown (%v)", err)
+		case active:
+			return fmt.Sprintf("running: yes (%s)", systemdLabel(k))
+		}
+		return "running: no"
+	case isLaunchd(k):
+		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k)); err != nil {
+			return "running: no (launchd)"
+		}
+		return "running: yes (launchd)"
+	}
+	return "running: no user manager (foreground only)"
 }

@@ -23,7 +23,37 @@ const (
 	credentialName = "token"
 	agentLabel     = "dev.cirak.agent"
 	daemonLabel    = "dev.cirak.daemon"
+	// rootDaemonLabel is the LaunchDaemon root's own `cirak start` writes (D40): it never collides with the
+	// daemonLabel of `init --install-service`.
+	rootDaemonLabel = "com.nevzatcirak.cirak.root"
 )
+
+// systemUnitUserPattern is a user name that may be part of a unit name: a letter, digit or underscore first, then
+// letters, digits and . _ -, at most 64 characters. Anything else (a space, a slash, a leading dash or dot) is
+// refused, never escaped.
+var systemUnitUserPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
+
+// systemUnitFor is the name of the per-user SYSTEM unit `cirak start` falls back to when there is no user manager
+// (D40): cirak-<user>.service, so two users never share a unit name and the unit of `init --install-service`
+// (cirak.service) and of any other deployment is never the same file.
+func systemUnitFor(user string) (string, error) {
+	if !systemUnitUserPattern.MatchString(user) {
+		return "", fmt.Errorf("the user name %q cannot be part of a unit name", user)
+	}
+	return "cirak-" + user + ".service", nil
+}
+
+// systemUnitName is the system unit of the invoking user: uid 0 is always cirak-root.service, whatever the
+// account database says; another uid uses its own name (or its number when the name is unusable).
+func systemUnitName(uid int, user string) string {
+	if uid == 0 {
+		return "cirak-root.service"
+	}
+	if n, err := systemUnitFor(user); err == nil {
+		return n
+	}
+	return fmt.Sprintf("cirak-uid%d.service", uid)
+}
 
 var (
 	// systemUnitDir, packagedUnitPath and the launchd directories are variables only so tests can use temp
@@ -150,9 +180,27 @@ const (
 	initServiceMarker = `Written by "cirak init"`
 )
 
+// hasServiceMarker reports whether data carries a marker in its HEADER: the first lines, where the renderers write
+// it, and as the start of a comment line (or the line itself). A marker anywhere else, for example a trailing
+// comment of somebody else's unit, is not ours (R672-FIX-1, #674 F2).
 func hasServiceMarker(data []byte) bool {
-	return bytes.Contains(data, []byte(userServiceMarker)) || bytes.Contains(data, []byte(initServiceMarker))
+	lines := bytes.SplitN(data, []byte("\n"), headerLines+1)
+	if len(lines) > headerLines {
+		lines = lines[:headerLines]
+	}
+	for _, l := range lines {
+		t := bytes.TrimSpace(l)
+		t = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimPrefix(t, []byte("<!--")), []byte("#")))
+		if bytes.HasPrefix(t, []byte(userServiceMarker)) || bytes.HasPrefix(t, []byte(initServiceMarker)) {
+			return true
+		}
+	}
+	return false
 }
+
+// headerLines is how many leading lines a service file's header may span (an XML declaration and a DOCTYPE come
+// before the comment of a property list).
+const headerLines = 4
 
 // userUnitHeader is the comment of the systemd user unit (ADR-029 S3).
 const userUnitHeader = "# " + userServiceMarker + " (ADR-029 S3). Nothing in it is a secret.\n"
@@ -183,6 +231,25 @@ func renderUserUnit(o userUnitOptions) (string, error) {
 	b.WriteString("# The per-user admin socket (writer.admin_socket) lives in $XDG_RUNTIME_DIR/cirak, which the user manager\n")
 	b.WriteString("# creates (0700) before every start, because the runtime directory is wiped at logout and at reboot.\n")
 	b.WriteString("RuntimeDirectory=cirak\nRuntimeDirectoryMode=0700\n\n[Install]\nWantedBy=default.target\n")
+	return b.String(), nil
+}
+
+// renderRootSystemUnit is /etc/systemd/system/cirak-root.service, the fallback of root's own `cirak start` when root
+// has no user manager (D40). Pure text; it carries the same marker as the user unit, so only `cirak` removes it.
+func renderRootSystemUnit(o userUnitOptions) (string, error) {
+	for name, v := range map[string]string{"binary": o.Binary, "config path": o.ConfigPath} {
+		if !unitSafe.MatchString(v) {
+			return "", fmt.Errorf("the %s cannot be written into a unit (letters, digits and . _ / + @ : , = - only)", name)
+		}
+	}
+	var b strings.Builder
+	b.WriteString("# " + userServiceMarker + " (D40, root's own Bridge). Nothing in it is a secret.\n")
+	b.WriteString("\n[Unit]\nDescription=Cirak: the MCP bridge to existing OpenCode sessions (root's own)\nAfter=network.target\n\n[Service]\n")
+	b.WriteString("User=root\n")
+	fmt.Fprintf(&b, "ExecStart=%s serve\n", o.Binary)
+	fmt.Fprintf(&b, "Environment=CIRAK_CONFIG=%s\n", o.ConfigPath)
+	b.WriteString("# ADR-010 deployment item 4: no automatic restart (a crash restart would start a new writer lifetime\n")
+	b.WriteString("# without the ADR-010 writer fence).\nRestart=no\n\n[Install]\nWantedBy=multi-user.target\n")
 	return b.String(), nil
 }
 

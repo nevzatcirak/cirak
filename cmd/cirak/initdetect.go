@@ -525,9 +525,16 @@ func (w *wizard) resolveListen() {
 func (w *wizard) resolveOpenCode() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	// every resolution starts from nothing approved: an edit of the line must never inherit a previous choice
+	w.urlExplicit, w.sendFile, w.sendTyped, w.sendState, w.sendUID = false, false, false, ownerNone, -1
 	explicit := w.o.opencodeURL
 	if explicit == "" {
 		explicit = w.d.getenv("OPENCODE_URL")
+	}
+	typed := false
+	if w.typedURL != "" {
+		// the summary's edit is a URL typed at the interview: it wins over the flag, and is never explicit
+		explicit, typed = w.typedURL, true
 	}
 	var res openCodeProbe
 	switch {
@@ -537,6 +544,7 @@ func (w *wizard) resolveOpenCode() error {
 			return err
 		}
 		w.chooseServer(u, "explicit")
+		w.urlExplicit = !typed
 		res = w.d.probe(ctx, u, "", "")
 	default:
 		found, foreign := w.detectOpenCodeCandidates(ctx)
@@ -649,11 +657,11 @@ func (w *wizard) resolveCredentials(ctx context.Context, res openCodeProbe) erro
 		return nil
 	}
 	w.say("OpenCode: reachable at %s and it asks for credentials", config.RedactURL(w.ocURL))
-	if err := w.recheckOwner(); err != nil {
+	user, pwFile := w.credentialSource()
+	if err := w.authorizeCredential(user != "" && pwFile != ""); err != nil {
 		return err
 	}
 	rejected := false
-	user, pwFile := w.d.getenv("OPENCODE_SERVER_USERNAME"), w.d.getenv("OPENCODE_SERVER_PASSWORD_FILE")
 	if user != "" && pwFile != "" {
 		pw, err := readSecret(func(k string) string {
 			if k == "OPENCODE_SERVER_PASSWORD_FILE" {
@@ -661,20 +669,21 @@ func (w *wizard) resolveCredentials(ctx context.Context, res openCodeProbe) erro
 			}
 			return ""
 		}, "OPENCODE_SERVER_PASSWORD")
+		src := w.passwordFileSource()
 		if err != nil {
-			w.say("OpenCode: the password file named by OPENCODE_SERVER_PASSWORD_FILE is not usable: %v", unwrapErr(err))
+			w.say("OpenCode: the password file named by %s is not usable: %v", src, unwrapErr(err))
 			rejected = true
 		} else {
 			// the owner is read again right before the credential leaves this process (#653 P3-1)
-			if oerr := w.recheckOwner(); oerr != nil {
+			if oerr := w.recheckOwner(false); oerr != nil {
 				return oerr
 			}
 			if w.d.probe(ctx, w.ocURL, user, pw).Reachable {
 				w.ocUser, w.ocPwFile = user, pwFile
-				w.say("OpenCode: reachable with the credentials of OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD_FILE (version: unknown)")
+				w.say("OpenCode: reachable with the credentials of OPENCODE_SERVER_USERNAME and %s (version: unknown)", src)
 				return nil
 			}
-			w.say("OpenCode: the credentials of OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD_FILE were not accepted")
+			w.say("OpenCode: the credentials of OPENCODE_SERVER_USERNAME and %s were not accepted", src)
 			rejected = true
 		}
 	}
@@ -683,6 +692,10 @@ func (w *wizard) resolveCredentials(ctx context.Context, res openCodeProbe) erro
 			return errors.New("OpenCode did not accept the credentials of OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD_FILE; nothing was written")
 		}
 		return errors.New("OpenCode asks for credentials: set OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD_FILE (a 0600 file) and run again; nothing was written")
+	}
+	// a typed password has its own approval: an explicit file that was rejected does not carry over (#674 F3)
+	if err := w.authorizeTyped(); err != nil {
+		return err
 	}
 	prev := "opencode"
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -699,7 +712,7 @@ func (w *wizard) resolveCredentials(ctx context.Context, res openCodeProbe) erro
 		}
 		if pw != "" {
 			// the owner is read again right before the credential leaves this process (R649-FIX-1, P3-1)
-			if err := w.recheckOwner(); err != nil {
+			if err := w.recheckOwner(true); err != nil {
 				return err
 			}
 		}
@@ -727,6 +740,9 @@ func (w *wizard) summaryText() string {
 		note = "default, not verified"
 	}
 	row("opencode", fmt.Sprintf("%s (%s)", config.RedactURL(w.ocURL), note))
+	if w.d.uid == 0 {
+		row("owner", "root")
+	}
 	cred := "none needed"
 	switch {
 	case w.typedPw != "":
@@ -774,7 +790,7 @@ func (w *wizard) confirmSummary() error {
 			if err != nil {
 				return err
 			}
-			w.o.opencodeURL = u
+			w.typedURL = u
 			w.ocUser, w.ocPwFile, w.typedPw = "", "", ""
 			if err := w.resolveOpenCode(); err != nil {
 				return err
@@ -903,7 +919,7 @@ func (w *wizard) credentialOwnerCheck() error {
 	case ownerSame:
 		return nil
 	case ownerForeign:
-		return fmt.Errorf("OpenCode at %s asks for credentials, but its listener is owned by another user, so none were sent; configure the credential manually (harness.opencode.username and password_file in the config file) or use an OpenCode server owned by you; nothing was written", config.RedactURL(w.ocURL))
+		return fmt.Errorf("OpenCode at %s asks for credentials, but its listener is owned by another user, so none were sent; configure the credential manually (harness.opencode.username and password_file in the config file), use an OpenCode server owned by you, or choose this one deliberately with --opencode-url (and --opencode-password-file, or a typed password you confirm); nothing was written", config.RedactURL(w.ocURL))
 	default:
 		return fmt.Errorf("OpenCode at %s asks for credentials, but its owner could not be verified as you (no owner lookup on this host, or the listener is gone), so none were sent; configure the credential manually (harness.opencode.username and password_file in the config file) or use an OpenCode server owned by you that this host can verify; nothing was written", config.RedactURL(w.ocURL))
 	}
@@ -911,8 +927,15 @@ func (w *wizard) credentialOwnerCheck() error {
 
 // recheckOwner reads the owner again immediately before a credential-bearing probe: a listener that changed hands
 // since the server was chosen receives nothing.
-func (w *wizard) recheckOwner() error {
+func (w *wizard) recheckOwner(typed bool) error {
 	if st := w.ownerNow(); st != ownerSame {
+		approved := w.sendFile
+		if typed {
+			approved = w.sendTyped
+		}
+		if approved && st == w.sendState && w.ownerUIDNow() == w.sendUID {
+			return nil // the operator chose this listener and the same owner still holds it (D40)
+		}
 		if w.ocOwner == ownerSame {
 			return fmt.Errorf("the owner of the OpenCode listener on port %d changed since it was chosen; no credential was sent; nothing was written", w.ocPort)
 		}
@@ -1021,4 +1044,156 @@ func (w *wizard) operatorFixes(root string, problems []string) []string {
 		}
 	}
 	return out
+}
+
+// credentialSource is the OpenCode user name and password file the operator named: --opencode-password-file (or the
+// environment's OPENCODE_SERVER_PASSWORD_FILE) and OPENCODE_SERVER_USERNAME, "opencode" when only the flag names a
+// file. Either is "" when no explicit source exists.
+func (w *wizard) credentialSource() (user, pwFile string) {
+	user, pwFile = w.d.getenv("OPENCODE_SERVER_USERNAME"), w.d.getenv("OPENCODE_SERVER_PASSWORD_FILE")
+	if w.o.opencodePwFile != "" {
+		pwFile = w.o.opencodePwFile
+		if user == "" {
+			user = "opencode"
+		}
+	}
+	return user, pwFile
+}
+
+// authorizeCredential is the owner rule for a credential-bearing probe, as amended by D40. A listener owned by the
+// invoking uid is always fine. A listener of another uid (or one whose owner cannot be verified) receives a
+// credential only when the operator chose BOTH the URL (--opencode-url or OPENCODE_URL) and the credential source
+// (a password file), after a one-line notice; or when the URL is explicit and the operator confirms a typed
+// password with y/N on a terminal. An auto-detected or typed-at-the-question server never receives one.
+func (w *wizard) authorizeCredential(explicitSource bool) error {
+	st := w.ownerNow()
+	if st == ownerSame {
+		return nil
+	}
+	if w.ocOwner == ownerSame {
+		// the listener looked like the invoking user's when it was chosen and has changed hands since: that is
+		// not a choice the operator made, so nothing is sent (R649-FIX-1 stays)
+		return fmt.Errorf("the owner of the OpenCode listener on port %d changed since it was chosen; no credential was sent; nothing was written", w.ocPort)
+	}
+	who := "is owned by another user"
+	if st != ownerForeign {
+		who = "answers but its owner could not be verified"
+	}
+	switch {
+	case w.urlExplicit && explicitSource:
+		w.sendFile, w.sendState, w.sendUID = true, st, w.ownerUIDNow()
+		w.say("OpenCode: the listener at %s %s; you chose both the URL and the credential source, so the credential is sent (D40)", config.RedactURL(w.ocURL), who)
+		return nil
+	case w.urlExplicit && !w.o.yes && w.d.isTTY:
+		return w.confirmTyped(st, who)
+	}
+	return w.credentialOwnerCheck()
+}
+
+// confirmTyped asks the y/N (default no) before a typed password may go to a listener that is not the invoking
+// user's, and records the approval for the typed password only.
+func (w *wizard) confirmTyped(st ownerState, who string) error {
+	ans, err := w.ask(fmt.Sprintf("OpenCode at %s %s. Send the password you type to it? [y/N]", config.RedactURL(w.ocURL), who), "n")
+	if err != nil {
+		return err
+	}
+	if a := strings.ToLower(strings.TrimSpace(ans)); a == "y" || a == "yes" {
+		w.sendTyped, w.sendState, w.sendUID = true, st, w.ownerUIDNow()
+		return nil
+	}
+	return errors.New("no credential was sent to a listener of another user; nothing was written")
+}
+
+// authorizeTyped is the gate before the first typed attempt. An approval of the FILE credential does not cover a
+// typed password: the operator is asked again (explicit URL, a terminal, no --yes), otherwise it is refused.
+func (w *wizard) authorizeTyped() error {
+	st := w.ownerNow()
+	if st == ownerSame {
+		return nil
+	}
+	if w.sendTyped && st == w.sendState && w.ownerUIDNow() == w.sendUID {
+		return nil
+	}
+	if w.ocOwner == ownerSame {
+		return fmt.Errorf("the owner of the OpenCode listener on port %d changed since it was chosen; no credential was sent; nothing was written", w.ocPort)
+	}
+	if w.urlExplicit && !w.o.yes && w.d.isTTY {
+		who := "is owned by another user"
+		if st != ownerForeign {
+			who = "answers but its owner could not be verified"
+		}
+		return w.confirmTyped(st, who)
+	}
+	return w.credentialOwnerCheck()
+}
+
+// ownerUIDNow is the uid that owns the chosen listener right now (-1 when it cannot be read).
+func (w *wizard) ownerUIDNow() int {
+	if w.ocPort == 0 || w.d.listenUID == nil {
+		return -1
+	}
+	return w.d.listenUID(w.ocPort)
+}
+
+// passwordFileSource names where the password file came from, for the messages: the flag or the environment.
+func (w *wizard) passwordFileSource() string {
+	if w.o.opencodePwFile != "" {
+		return "--opencode-password-file"
+	}
+	return "OPENCODE_SERVER_PASSWORD_FILE"
+}
+
+// procNetListenUID is the uid that owns the LISTEN socket(s) on port in the text of /proc/net/tcp (or tcp6),
+// loopback or wildcard: -1 when nothing listens there, -2 when several uids do or a uid column is unreadable.
+func procNetListenUID(text string, port int) int {
+	uid := -1
+	for i, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if i == 0 || len(f) < 8 || f[3] != "0A" {
+			continue
+		}
+		addr, p, ok := strings.Cut(f[1], ":")
+		if !ok {
+			continue
+		}
+		if n, err := strconv.ParseUint(p, 16, 32); err != nil || int(n) != port {
+			continue
+		}
+		switch addr {
+		case "0100007F", "00000000", "00000000000000000000000001000000", "00000000000000000000000000000000", "0000000000000000FFFF00000100007F":
+		default:
+			continue
+		}
+		u, err := strconv.Atoi(f[7])
+		switch {
+		case err != nil:
+			return -2
+		case uid == -1:
+			uid = u
+		case uid != u:
+			return -2
+		}
+	}
+	return uid
+}
+
+// productionListenUID reads the owning uid of a loopback port from /proc/net/tcp and tcp6 (-1 without /proc).
+func productionListenUID() func(port int) int {
+	return func(port int) int {
+		uid := -1
+		for _, f := range []string{"tcp", "tcp6"} {
+			data, err := readCapped(filepath.Join("/proc", "net", f), procNetCap)
+			if err != nil {
+				continue
+			}
+			switch u := procNetListenUID(string(data), port); {
+			case u == -1:
+			case uid == -1:
+				uid = u
+			case uid != u:
+				return -2
+			}
+		}
+		return uid
+	}
 }

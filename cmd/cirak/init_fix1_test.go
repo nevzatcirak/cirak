@@ -20,7 +20,10 @@ func noCreds(t *testing.T, h *ih) {
 
 // ---- P2-1: an explicit URL does not waive the owner check ----
 
-func TestFix1ExplicitURLNeverSendsCredentialsToAForeignOrUnknownOwner(t *testing.T) {
+// D40 (2026-12-01) amends this rule: an explicit URL does not by itself make a foreign or unknown listener a valid
+// target for a credential. Only an explicit URL AND an explicit credential source do (see peruser_init_test.go);
+// an explicit URL with no credential source is still refused, and nothing is sent.
+func TestFix1ExplicitURLAloneNeverSendsCredentialsToAForeignOrUnknownOwner(t *testing.T) {
 	for _, st := range []struct {
 		name  string
 		state ownerState
@@ -31,8 +34,6 @@ func TestFix1ExplicitURLNeverSendsCredentialsToAForeignOrUnknownOwner(t *testing
 				h := newIH(t)
 				h.owner = map[int]ownerState{4097: st.state}
 				h.server = authServer("envuser", "envpw")
-				h.env["OPENCODE_SERVER_USERNAME"] = "envuser"
-				h.env["OPENCODE_SERVER_PASSWORD_FILE"] = h.pwFile("envpw\n")
 				args := h.s2yes()
 				if via == "flag" {
 					args = h.s2yes("--opencode-url", "http://127.0.0.1:4097")
@@ -52,7 +53,7 @@ func TestFix1ExplicitURLNeverSendsCredentialsToAForeignOrUnknownOwner(t *testing
 	}
 }
 
-func TestFix1ExplicitURLTypedPasswordIsNeverAskedForAForeignOrUnknownOwner(t *testing.T) {
+func TestFix1ExplicitURLTypedPasswordNeedsAConfirmationForAForeignOrUnknownOwner(t *testing.T) {
 	for _, state := range []ownerState{ownerForeign, ownerUnknown} {
 		h := newIH(t)
 		ws := h.dir("ws", 0o755)
@@ -66,7 +67,7 @@ func TestFix1ExplicitURLTypedPasswordIsNeverAskedForAForeignOrUnknownOwner(t *te
 		}
 		noCreds(t, h)
 		if strings.Contains(h.out.String(), "OpenCode password (hidden)") {
-			t.Errorf("a password was asked for a server whose owner is not verified")
+			t.Errorf("a password was asked before the y/N confirmation was given (the stdin here answers it with a name)")
 		}
 	}
 }
@@ -97,15 +98,22 @@ func TestFix1ExplicitURLOfTheInvokingUsersServerKeepsWorking(t *testing.T) {
 }
 
 func TestFix1ExplicitURLPortComesFromTheURL(t *testing.T) {
-	// a default port (no :port) is the scheme's port, and a bad port is an unknown owner, never an assumed one
-	for _, u := range []string{"http://127.0.0.1", "https://127.0.0.1", "http://[::1]:4097", "http://localhost:4097"} {
+	// a default port (no :port) is the scheme's port: the owner lookup is asked about THAT port, and (no credential
+	// source being named) a foreign owner receives nothing
+	for u, port := range map[string]int{"http://127.0.0.1": 80, "https://127.0.0.1": 443, "http://[::1]:4097": 4097, "http://localhost:4097": 4097} {
 		h := newIH(t)
-		h.ownerFn = func(int) ownerState { return ownerForeign }
+		var asked []int
+		h.ownerFn = func(p int) ownerState { asked = append(asked, p); return ownerForeign }
 		h.server = authServer("envuser", "envpw")
-		h.env["OPENCODE_SERVER_USERNAME"] = "envuser"
-		h.env["OPENCODE_SERVER_PASSWORD_FILE"] = h.pwFile("envpw\n")
 		if code := h.init(h.s2yes("--opencode-url", u)...); code != 1 {
 			t.Errorf("%s: exit %d: %s", u, code, h.all())
+		}
+		seen := false
+		for _, p := range asked {
+			seen = seen || p == port
+		}
+		if !seen {
+			t.Errorf("%s: the owner of port %d was never asked (asked %v)", u, port, asked)
 		}
 		noCreds(t, h)
 	}
@@ -276,8 +284,7 @@ func TestFix1OwnerIsRecheckedBeforeTheEnvironmentCredentialProbe(t *testing.T) {
 func TestFix1NoOwnerLookupMeansNoCredentialIsSent(t *testing.T) {
 	h := newIH(t)
 	h.server = authServer("envuser", "envpw")
-	h.env["OPENCODE_SERVER_USERNAME"] = "envuser"
-	h.env["OPENCODE_SERVER_PASSWORD_FILE"] = h.pwFile("envpw\n")
+	// no explicit credential source (D40: an explicit URL plus a password file would be honoured with a notice)
 	d := h.deps()
 	d.listenOwner = nil
 	if code := runInit(h.s2yes("--opencode-url", "http://127.0.0.1:4097"), d); code != 1 {

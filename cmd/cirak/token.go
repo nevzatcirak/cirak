@@ -90,10 +90,6 @@ func runToken(args []string, d tokenDeps) int {
 		fmt.Fprintln(d.stderr, "token rotate:", err)
 		return 2
 	}
-	if d.uid == 0 {
-		fmt.Fprintln(d.stderr, "token rotate: refusing to run as root: the new token file would belong to root and the service could not read it; rotate a system service's token as the service user (cirak init --force --token-file <new>)")
-		return 1
-	}
 	cfg, err := d.load(serveFlags{config: f.config})
 	if err != nil {
 		fmt.Fprintln(d.stderr, "token rotate:", err)
@@ -103,6 +99,7 @@ func runToken(args []string, d tokenDeps) int {
 		fmt.Fprintln(d.stderr, noConfigLine)
 		return 1
 	}
+	warnRoot(d.stderr, d.uid) // after the no-config check: a root with no config sees the one line only (#678 P3-3)
 	r := &rotation{d: d, cfg: cfg, f: f}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -222,9 +219,13 @@ func (r *rotation) run(ctx context.Context) error {
 // serviceActive reports whether the user service runs. An answer that cannot be read is "not active" for a plain
 // rotation (no restart is offered) and a refusal for --restart (fail closed).
 func (r *rotation) serviceActive(ctx context.Context, s *service) (bool, string, error) {
-	switch s.kind(ctx) {
-	case serviceSystemdUser:
-		active, err := s.systemdActive(ctx)
+	k := s.kind(ctx)
+	if _, notOurs := s.notOurs(k); notOurs {
+		return false, "", nil
+	}
+	switch {
+	case isSystemd(k):
+		active, err := s.systemdActive(ctx, k)
 		if err != nil {
 			if r.f.restart {
 				return false, "", fmt.Errorf("the state of the user service could not be read (%v), so a restart cannot be made safely: nothing was written; rotate without --restart, or fix the service manager first", err)
@@ -232,8 +233,8 @@ func (r *rotation) serviceActive(ctx context.Context, s *service) (bool, string,
 			return false, "", nil
 		}
 		return active, "", nil
-	case serviceLaunchdAgent:
-		_, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget())
+	case isLaunchd(k):
+		_, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k))
 		return err == nil, "", nil
 	}
 	return false, "", nil

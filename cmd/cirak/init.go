@@ -76,6 +76,7 @@ type initOptions struct {
 	launchDaemon              bool
 	claudeHome                string
 	listen, opencodeURL       string
+	opencodePwFile            string
 	serviceUser, configPath   string
 	tokenFile, expires        string
 	tlsCert, tlsKey           string
@@ -96,6 +97,7 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.Var(&o.sessions, "session", "native session ID (repeatable; optional: without it every session under a root is usable, ADR-029 A1)")
 	fs.Var(&o.lifecycleRoots, "lifecycle-root", "lifecycle root that lets Chat create sessions (repeatable; default none)")
 	fs.StringVar(&o.opencodeURL, "opencode-url", "", "OpenCode base URL (loopback)")
+	fs.StringVar(&o.opencodePwFile, "opencode-password-file", "", "a 0600 file with the OpenCode password (with --opencode-url it is used even for a server of another user, after a notice; the user name is OPENCODE_SERVER_USERNAME, default opencode)")
 	fs.StringVar(&o.serviceUser, "service-user", "", "the user the service runs as (empty: you, local mode)")
 	fs.StringVar(&o.configPath, "config", "", "config file to write")
 	fs.StringVar(&o.tokenFile, "token-file", "", "token file; generated when it does not exist")
@@ -175,6 +177,9 @@ type initDeps struct {
 	// for root). Nil ownPorts finds nothing more than the range scan; nil canWrite is the real access(2) test.
 	ownPorts func(ctx context.Context) []ownPort
 	canWrite func(dir string) bool
+	// listenUID is the uid that owns the listener on a port (-1: nobody or unknown, -2: more than one); the
+	// approval of a foreign listener is bound to it (R672-FIX-1, #673 P3-1, #674 F4). Nil: -1 always.
+	listenUID func(port int) int
 }
 
 // runInit is the "init" subcommand.
@@ -240,6 +245,12 @@ type wizard struct {
 	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
 	replaceAsked bool            // the operator already answered the replace question at the start (R2-5)
 	adminSock    string          // the per-user admin socket init configures (R2-7), "" when it cannot
+	urlExplicit  bool            // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
+	typedURL     string          // a URL typed at the summary's opencode edit: never explicit, whatever the flags say (R672-FIX-1)
+	sendFile     bool            // a FILE credential may go to a listener that is not the invoking user's (D40)
+	sendTyped    bool            // a TYPED password may go to it (its own y/N, R672-FIX-1 F3)
+	sendState    ownerState      // the owner state that was approved: a change of hands cancels the approval
+	sendUID      int             // the owning uid that was approved (-1 unknown, -2 ambiguous): another uid cancels it
 	ocPort       int             // the loopback port of the chosen OpenCode URL (0: unknown)
 	ocOwner      ownerState      // who owned that listener when the server was chosen
 	ocNote       string          // how the server was chosen and who owns it, for the summary
@@ -1123,7 +1134,8 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 		home:     os.UserHomeDir,
 		goos:     runtime.GOOS, executable: os.Executable, makeTemp: func(p string) (string, error) { return os.MkdirTemp("", p) },
 		listenOwner: productionListenOwner(os.Geteuid()), getwd: os.Getwd, freePort: freeLoopbackPort,
-		ownPorts: productionOwnPorts(os.Geteuid(), runtime.GOOS, prodOutput),
+		ownPorts:  productionOwnPorts(os.Geteuid(), runtime.GOOS, prodOutput),
+		listenUID: productionListenUID(),
 	}
 }
 

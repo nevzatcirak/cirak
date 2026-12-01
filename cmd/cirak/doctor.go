@@ -55,6 +55,7 @@ type doctorDeps struct {
 	lookupGroup    func(name string) (gid uint32, err error)      // and its Group=
 	procListen     func(pid, port int) (bool, error)              // whether MainPID listens on a port in its own namespace
 	unit           *unitContext                                   // set for --from-unit: the identity every check is made as
+	userName       string                                         // the invoking user's account name ("" when unknown)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -119,6 +120,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	}
 	getenv, environ := src.getenv, src.environ
 	d.unit = src.unit // every check below is made as the unit's service user and through its credentials
+	rep.ok("%s", doctorIdentity(d, o))
 	if src.unit != nil {
 		if src.unit.err != nil {
 			rep.refuse("unit %s: %v", o.fromUnit, src.unit.err)
@@ -607,7 +609,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 	return doctorDeps{
 		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
-		stageDir: prodStageDir, random: rand.Reader,
+		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(),
 	}
 }
 
@@ -672,4 +674,23 @@ func smokeCall(ctx context.Context, endpoint, token string) ([]string, error) {
 		names = append(names, t.Name)
 	}
 	return names, nil
+}
+
+// doctorIdentity names who runs the check and in which scope (D40: every user has an independent Cirak, root
+// included): the invoking user and uid, and either their own setup or the unit whose account the checks are made as.
+// root gets the one-line notice too.
+func doctorIdentity(d doctorDeps, o doctorOptions) string {
+	who := fmt.Sprintf("uid %d", d.uid)
+	if d.userName != "" {
+		who = fmt.Sprintf("%s (uid %d)", d.userName, d.uid)
+	}
+	scope := "your own setup (per-user config and state)"
+	if o.fromUnit != "" {
+		scope = "system unit " + o.fromUnit + " (the checks are made as its account)"
+	}
+	line := "user: " + who + "; scope: " + scope
+	if d.uid == 0 {
+		line += "; " + rootWarning
+	}
+	return line
 }

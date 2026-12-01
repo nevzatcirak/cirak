@@ -340,6 +340,13 @@ func TestR2NoConfigOneLineForEveryPerUserCommand(t *testing.T) {
 			t.Errorf("%s touched the service manager with no config: %+v", sub, h.runner.calls)
 		}
 	}
+	// root (#678 P3-3): the same one line, and no root warning in front of it
+	rh := newServiceHarness(t)
+	rh.cfg.Path = ""
+	rh.uid = 0
+	if code := runService("status", nil, rh.deps()); code == 0 || strings.TrimSpace(rh.all()) != noConfigWant {
+		t.Errorf("root status with no config: exit %d, printed %q", code, rh.all())
+	}
 	c := newConnectHarness(t)
 	c.cfg.Path = ""
 	if code := c.run(); code == 0 {
