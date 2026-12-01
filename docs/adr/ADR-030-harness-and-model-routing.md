@@ -232,7 +232,8 @@ confused with OpenCode's own `OPENCODE_*` server variables. The `config check`:
 
 - validates each list entry's syntax (OpenCode: split at the first `/`, non-empty provider and model —
   the model ID may contain further `/`; no whitespace/control; Claude: the existing `modelPattern`) and
-  rejects duplicates;
+  rejects duplicates; the same 128-byte provider/model and 64-byte agent bounds the `send_prompt`
+  schema uses apply here too (A #727 P3-4);
 - requires a non-empty list for an enabled adapter; an empty list is a refusal, not “no restriction”;
 - requires `harness.claude.model`, when set, to be one of the Claude entries;
 - cannot verify that an OpenCode model/agent exists on the live server (the check is offline); the
@@ -245,7 +246,10 @@ confused with OpenCode's own `OPENCODE_*` server variables. The `config check`:
   (`CIRAK_OPENCODE_AGENT_PERMISSIONS`, JSON `agent -> {"edit": "...", "bash": "..."}`) that `init`
   writes from the live `/agent` `permission` field. It is advisory, not authority: a project config can
   redefine an agent, and the live `get_harness_capabilities`/`init` read is authoritative. When the map
-  is absent, `config check` says the warning is unavailable rather than guessing.
+  is absent, `config check` says the warning is unavailable rather than guessing. `init` records only
+  entries whose live `edit`/`bash` are `ask`/`deny`, so its own `config check` stays clean; a permissive
+  agent is shown in the `init` summary and in the live capabilities read, and the warning covers a
+  hand-edited map (C #726 P3-5).
 
 A `send_prompt` model/agent not in the list is refused before any native call with a structured error
 (`MODEL_NOT_ALLOWED` / `AGENT_NOT_ALLOWED`, additive to the existing `execution.Error` code set); a
@@ -303,7 +307,14 @@ agent's `permission` summary are shown, not written. Widening the lists requires
 choice — an explicit flag (for example `--all-detected`) or editing the file — and the choice displays
 the permission summary and, when declared, the model cost; a plain `init` never grants the MCP caller a
 new agent or a new expensive model silently. If `GET /config` has no global model, `init` writes no
-model list and tells the operator to supply one; it does not guess the first provider/model.
+model list and tells the operator to supply one; it does not guess the first provider/model. If the
+global model or default agent is absent from the live inventory (a provider not yet authenticated, a
+custom provider not loaded, or a default that is hidden/subagent), the default-only path writes no
+list for that harness and says so in the summary; only an explicit `--allow-model`/`--allow-agent`
+entry that names an absent value refuses (C #726 P2-1, P3-2). `--all-detected` is refused together
+with `--yes`: the all-or-nothing widening needs the summary on screen, and the per-entry flags are the
+non-interactive form (A #727 P3-2a). The detection re-reads the listener owner immediately before each
+credential-bearing read, so a listener that changes hands cannot receive it (A #727 P3-1).
 
 If the live server is unreachable or `/config`, `/config/providers` or `/agent` is not available,
 `init` reports the affected values as UNVERIFIED and writes no new list (the existing config is kept);
@@ -341,6 +352,17 @@ the source (`live /config`, `live /config/providers`, `configuration`).
   `models` list with `id`/`provider`/`default`/`cost` **only when the server declares cost**. The
   existing `PrimaryAgents`/`Subagents` stay; the Claude block gains `models`/`default_model` from the
   configured list and no cost/latency.
+- `allowed_agents` carry `permission_source` (`live` or `recorded`) so the advisory map can never be
+  mistaken for the live definition (A #727 P3-2c).
+- The `/agent` `permission` field is decoded tolerantly: the SDK object whose `bash` is a record, the
+  `PermissionV1.Ruleset` array and the flat string object are all accepted; an unknown shape yields an
+  empty summary and never fails the agent list or the existing discovery decode. A record's summary is
+  the least restrictive action (`allow` > `ask` > `deny`), because the summary must expose the
+  privilege delta (C #726 P1-1).
+- `cost` is projected to the documented numeric `input`, `output`, `cache.read` and `cache.write`
+  fields and re-encoded; any other or malformed value is not declared and never fails the provider
+  list. The live model list is capped at 500 entries and the evidence says so, so a large catalogue is
+  not relayed unbounded (C #726 P3-3).
 - The `evidence` string names the live/config source; a `/config`, `/config/providers` or `/agent`
   failure makes the affected fields `unknown` (the rest of the capabilities still answer), never a
   fabricated list. `allowed_agents` is the configured list; the live `/agent` definition is included
