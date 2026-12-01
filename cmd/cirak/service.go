@@ -255,7 +255,8 @@ func (s *service) startLaunchd(ctx context.Context) error {
 	plist := filepath.Join(h, "Library", "LaunchAgents", agentLabel+".plist")
 	if _, err := os.Lstat(plist); errors.Is(err, os.ErrNotExist) {
 		logDir := filepath.Join(h, "Library", "Logs", "cirak")
-		data, err := renderPlist(plistOptions{Label: agentLabel, Binary: exe, ConfigPath: s.cfg.Path, LogDir: logDir, WrittenBy: "cirak start"})
+		keepAlive := false // ADR-010 deployment item 4: no automatic restart of a writer service
+		data, err := renderPlist(plistOptions{Label: agentLabel, Binary: exe, ConfigPath: s.cfg.Path, LogDir: logDir, WrittenBy: "cirak start", KeepAlive: &keepAlive})
 		if err != nil {
 			return err
 		}
@@ -454,7 +455,7 @@ func (s *service) uninstall(ctx context.Context, force, purge, yes bool) error {
 	}
 	var targets []purgeTarget
 	if ours {
-		targets = append(targets, purgeTarget{path: unit})
+		targets = append(targets, purgeTarget{path: unit, kind: "unit"})
 	}
 	var notes []string
 	if purge {
@@ -513,6 +514,10 @@ func (s *service) uninstall(ctx context.Context, force, purge, yes bool) error {
 		}
 	}
 	for _, t := range targets {
+		if !s.stillSafe(t) {
+			fmt.Fprintf(s.d.stdout, "left in place: %s (it changed after the check; nothing was removed)\n", t.path)
+			continue
+		}
 		if err := removePurgeTarget(t); err != nil {
 			return err
 		}

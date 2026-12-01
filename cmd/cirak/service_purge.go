@@ -19,8 +19,9 @@ import (
 
 type purgeTarget struct {
 	path      string
-	dir       bool // remove an (empty) directory with os.Remove
-	recursive bool // the Cirak overlay: os.RemoveAll after the containment check
+	kind      string // unit, config, token, overlay or lock
+	dir       bool   // remove an (empty) directory with os.Remove
+	recursive bool   // the Cirak overlay: os.RemoveAll after the containment check
 }
 
 func (s *service) xdgBase(configDir bool) string {
@@ -125,7 +126,7 @@ func (s *service) safePurgeDir(p, name string, bases ...string) bool {
 		return false
 	}
 	clean := filepath.Clean(p)
-	if filepath.Base(clean) != name {
+	if filepath.Base(clean) != name || filepath.Base(filepath.Dir(clean)) != "cirak" {
 		return false
 	}
 	for _, base := range bases {
@@ -141,18 +142,49 @@ func (s *service) safePurgeDir(p, name string, bases ...string) bool {
 }
 
 // purgeTargets is the containment decision, made before anything is listed or
-// removed.
+// removed; every refused configured path is named with its reason.
 func (s *service) purgeTargets() (targets []purgeTarget, notes []string) {
-	if p := s.cfg.Path; p != "" && s.purgeSafePath(p) && cirakConfigShape(p) {
-		targets = append(targets, purgeTarget{path: p})
+	note := func(p, why string) {
+		if p == "" {
+			return
+		}
+		if _, err := os.Lstat(p); err != nil {
+			return
+		}
+		notes = append(notes, "left in place: "+p+" ("+why+")")
 	}
-	if p := s.cfg.TokenFile; p != "" && s.purgeSafePath(p) && cirakTokenShape(p) {
-		targets = append(targets, purgeTarget{path: p})
+	if p := s.cfg.Path; p != "" {
+		switch {
+		case !s.purgeSafePath(p):
+			note(p, "unsafe path (root, home, an ancestor of home, or a symlink)")
+		case !cirakConfigShape(p):
+			note(p, "not a recognisable cirak config")
+		default:
+			targets = append(targets, purgeTarget{path: p, kind: "config"})
+		}
 	}
-	if p := s.cfg.OverlayDir; p != "" && (s.safePurgeDir(p, "overlay", s.xdgBase(true), s.xdgBase(false))) {
-		targets = append(targets, purgeTarget{path: p, dir: true, recursive: true})
+	if p := s.cfg.TokenFile; p != "" {
+		switch {
+		case !s.purgeSafePath(p):
+			note(p, "unsafe path (root, home, an ancestor of home, or a symlink)")
+		case !cirakTokenShape(p):
+			note(p, "not a recognisable cirak token file")
+		default:
+			targets = append(targets, purgeTarget{path: p, kind: "token"})
+		}
 	}
-	if p := s.cfg.LockDir; p != "" && s.safePurgeDir(p, "writer-locks", s.xdgBase(false)) {
+	if p := s.cfg.OverlayDir; p != "" {
+		if !s.safePurgeDir(p, "overlay", s.xdgBase(true), s.xdgBase(false)) {
+			note(p, "not the cirak overlay under the XDG state/config root")
+		} else {
+			targets = append(targets, purgeTarget{path: p, kind: "overlay", dir: true, recursive: true})
+		}
+	}
+	if p := s.cfg.LockDir; p != "" {
+		if !s.safePurgeDir(p, "writer-locks", s.xdgBase(false)) {
+			note(p, "not the cirak writer-locks directory under the XDG state root")
+			return targets, notes
+		}
 		entries, err := os.ReadDir(p)
 		switch {
 		case err != nil:
@@ -160,10 +192,34 @@ func (s *service) purgeTargets() (targets []purgeTarget, notes []string) {
 		case len(entries) != 0:
 			notes = append(notes, "left in place: "+p+" (writer lock files are never unlinked; ADR-010)")
 		default:
-			targets = append(targets, purgeTarget{path: p, dir: true})
+			targets = append(targets, purgeTarget{path: p, kind: "lock", dir: true})
 		}
 	}
 	return targets, notes
+}
+
+// stillSafe re-runs the containment and shape checks immediately before a
+// removal: the typed-yes prompt can take a long time and a same-user process
+// may swap a checked path in the meantime (#656 P3-8).
+func (s *service) stillSafe(t purgeTarget) bool {
+	switch t.kind {
+	case "unit":
+		data, err := os.ReadFile(t.path)
+		return err == nil && hasServiceMarker(data)
+	case "config":
+		return s.purgeSafePath(t.path) && cirakConfigShape(t.path)
+	case "token":
+		return s.purgeSafePath(t.path) && cirakTokenShape(t.path)
+	case "overlay":
+		return s.safePurgeDir(t.path, "overlay", s.xdgBase(true), s.xdgBase(false))
+	case "lock":
+		if !s.safePurgeDir(t.path, "writer-locks", s.xdgBase(false)) {
+			return false
+		}
+		entries, err := os.ReadDir(t.path)
+		return err == nil && len(entries) == 0
+	}
+	return false
 }
 
 func removePurgeTarget(t purgeTarget) error {

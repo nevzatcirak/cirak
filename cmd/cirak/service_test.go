@@ -410,6 +410,9 @@ func TestS3StartWritesLaunchAgentAndBootstraps(t *testing.T) {
 	if !strings.Contains(string(data), "<key>CIRAK_CONFIG</key>") {
 		t.Errorf("the LaunchAgent lacks CIRAK_CONFIG:\n%s", data)
 	}
+	if !strings.Contains(string(data), "<key>KeepAlive</key>\n\t<false/>") || strings.Contains(string(data), "<key>KeepAlive</key>\n\t<true/>") {
+		t.Errorf("the start LaunchAgent must not keep alive (ADR-010 item 4):\n%s", data)
+	}
 	if !h.runner.has("run", "launchctl", "bootstrap", "gui/1000", plist) {
 		t.Fatalf("launchctl bootstrap argv: %+v", h.runner.calls)
 	}
@@ -675,5 +678,121 @@ func TestS3PurgeWithoutTTYRefuses(t *testing.T) {
 	}
 	if _, err := os.Stat(unit); err != nil {
 		t.Fatalf("a non-TTY purge removed the unit without a typed yes: %v", err)
+	}
+}
+
+func TestS3InitPlistKeepsItsD30KeepAlive(t *testing.T) {
+	p, err := renderPlist(plistOptions{Label: agentLabel, Binary: "/usr/local/bin/cirak", ConfigPath: "/Users/op/cfg.json", LogDir: "/Users/op/Logs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p, "<key>KeepAlive</key>\n\t<true/>") {
+		t.Fatalf("the init --install-service plist lost its D30 KeepAlive:\n%s", p)
+	}
+}
+
+func TestS3PurgeRefusesAnAncestorOfHome(t *testing.T) {
+	h := newServiceHarness(t)
+	state := filepath.Join(h.base, "state")
+	h.env["XDG_STATE_HOME"] = state
+	overlay := filepath.Join(state, "cirak", "overlay")
+	h.home = filepath.Join(overlay, "home")
+	if err := os.MkdirAll(h.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(h.home, "keep")
+	if err := os.WriteFile(keep, []byte("home"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.OverlayDir = overlay
+	h.isTTY = true
+	h.stdin = "yes\n"
+	if code := runService("uninstall", []string{"--purge"}, h.deps()); code != 0 {
+		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("an ancestor of HOME was removed: %v", err)
+	}
+	if !strings.Contains(h.out.String(), "left in place") {
+		t.Fatalf("the refused ancestor target is not named: %s", h.out.String())
+	}
+}
+
+func TestS3PurgeRefusesAnotherAppsOverlay(t *testing.T) {
+	h := newServiceHarness(t)
+	state := filepath.Join(h.base, "state")
+	h.env["XDG_STATE_HOME"] = state
+	overlay := filepath.Join(state, "otherapp", "overlay")
+	if err := os.MkdirAll(overlay, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(overlay, "keep")
+	if err := os.WriteFile(keep, []byte("other app"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.OverlayDir = overlay
+	h.isTTY = true
+	h.stdin = "yes\n"
+	if code := runService("uninstall", []string{"--purge"}, h.deps()); code != 0 {
+		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("another application's overlay was removed: %v", err)
+	}
+	if !strings.Contains(h.out.String(), "left in place") {
+		t.Fatalf("the refused overlay is not named: %s", h.out.String())
+	}
+}
+
+func TestS3PurgeRefusedConfigIsNamed(t *testing.T) {
+	h := newServiceHarness(t)
+	real := filepath.Join(h.base, "real")
+	link := filepath.Join(h.base, "link")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeCirakConfigFile(t, filepath.Join(real, "config.json"))
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.Path = filepath.Join(link, "config.json")
+	h.isTTY = true
+	if code := runService("uninstall", []string{"--purge"}, h.deps()); code != 0 {
+		t.Fatalf("uninstall exit %d\n%s%s", code, h.out.String(), h.errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(real, "config.json")); err != nil {
+		t.Fatalf("a config behind a symlink was removed: %v", err)
+	}
+	if !strings.Contains(h.out.String(), "left in place") {
+		t.Fatalf("the refused config is not named: %s", h.out.String())
+	}
+}
+
+func TestS3PurgeRechecksThePathBeforeRemoving(t *testing.T) {
+	h := newServiceHarness(t)
+	state := filepath.Join(h.base, "state")
+	h.env["XDG_STATE_HOME"] = state
+	overlay := filepath.Join(state, "cirak", "overlay")
+	if err := os.MkdirAll(overlay, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.OverlayDir = overlay
+	s := &service{d: h.deps(), cfg: h.cfg}
+	targets, _ := s.purgeTargets()
+	if len(targets) != 1 || targets[0].kind != "overlay" {
+		t.Fatalf("targets: %+v", targets)
+	}
+	victim := filepath.Join(h.base, "victim", "overlay")
+	if err := os.MkdirAll(victim, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(state, "cirak"), filepath.Join(state, "cirak-old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(h.base, "victim"), filepath.Join(state, "cirak")); err != nil {
+		t.Fatal(err)
+	}
+	if s.stillSafe(targets[0]) {
+		t.Fatal("a checked overlay that changed hands is still considered safe")
 	}
 }

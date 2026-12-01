@@ -190,6 +190,10 @@ type plistOptions struct {
 	LogDir     string
 	UserName   string // LaunchDaemon only: the run user
 	WrittenBy  string // the writer in the comment; empty means "cirak init"
+	// KeepAlive is nil for the init --install-service plist (D30/ADR-027 section 2 item 5 keeps its existing
+	// KeepAlive=true); `cirak start` passes false, because an automatic restart would start a new writer lifetime
+	// without the ADR-010 fence (deployment item 4, QUICKSTART section 1.4).
+	KeepAlive *bool
 }
 
 // renderPlist is a launchd property list: KeepAlive, RunAtLoad, logs under LogDir and CIRAK_CONFIG in the
@@ -209,6 +213,10 @@ func renderPlist(o plistOptions) (string, error) {
 	if by == "" {
 		by = "cirak init"
 	}
+	keepAlive := true
+	if o.KeepAlive != nil {
+		keepAlive = *o.KeepAlive
+	}
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
 	b.WriteString("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
@@ -219,7 +227,13 @@ func renderPlist(o plistOptions) (string, error) {
 	}
 	fmt.Fprintf(&b, "\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>%s</string>\n\t</array>\n", esc(o.Binary))
 	fmt.Fprintf(&b, "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>CIRAK_CONFIG</key>\n\t\t<string>%s</string>\n\t</dict>\n", esc(o.ConfigPath))
-	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n")
+	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n")
+	if keepAlive {
+		b.WriteString("\t<key>KeepAlive</key>\n\t<true/>\n")
+	} else {
+		b.WriteString("\t<!-- ADR-010 deployment item 4 / QUICKSTART section 1.4: cirak start does not restart the agent after exit. -->\n")
+		b.WriteString("\t<key>KeepAlive</key>\n\t<false/>\n")
+	}
 	fmt.Fprintf(&b, "\t<key>StandardOutPath</key>\n\t<string>%s/cirak.log</string>\n", esc(strings.TrimSuffix(o.LogDir, "/")))
 	fmt.Fprintf(&b, "\t<key>StandardErrorPath</key>\n\t<string>%s/cirak.err.log</string>\n", esc(strings.TrimSuffix(o.LogDir, "/")))
 	b.WriteString("</dict>\n</plist>\n")
