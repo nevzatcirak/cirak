@@ -1,0 +1,67 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+)
+
+// ADR-029 S5 (section 2 E): the one list of commands. `cirak help`, `cirak --help` and `cirak -h` print it. A test
+// compares it with what main dispatches and with the commands QUICKSTART uses, so a command cannot be added to one
+// place and forgotten in another.
+
+type commandInfo struct {
+	name    string // the first word
+	args    string // the rest of the usage line (a subcommand and its shape)
+	summary string
+}
+
+var commandHelp = []commandInfo{
+	{"init", "", "interactive setup: finds OpenCode, writes and checks the config and the token file"},
+	{"start", "", "start Cirak as a user service (systemd --user, a LaunchAgent, or the foreground)"},
+	{"stop", "", "stop the user service (refused while an execution is in flight; --force)"},
+	{"status", "", "one screen: running or not, config, mode, token expiry, executions in flight"},
+	{"doctor", "", "diagnose a setup: the single troubleshooting entry point (--smoke runs one real call)"},
+	{"token", "rotate", "write a fresh token to a new file and point the config at it"},
+	{"uninstall", "", "remove the user service file Cirak wrote (--purge: also its own config, token and state)"},
+	{"config", "check | import", "check the configuration a start would use; import a unit's environment"},
+	{"admin", "release-guard", "operator-only release of a session guard over the admin socket"},
+	{"version", "", "print the version"},
+	{"serve", "", "run Cirak in the foreground (the default when no command is given)"},
+	{"help", "", "print this list"},
+}
+
+func usageLine(c commandInfo) string {
+	if c.args == "" {
+		return "cirak " + c.name
+	}
+	return "cirak " + c.name + " " + c.args
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, "usage: <command> [flags]   (every command also answers --help)")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Commands:")
+	width := 0
+	for _, c := range commandHelp {
+		if n := len(usageLine(c)); n > width {
+			width = n
+		}
+	}
+	for _, c := range commandHelp {
+		fmt.Fprintf(w, "  %-*s  %s\n", width, usageLine(c), c.summary)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, strings.TrimSpace(`
+The manual first-run steps are in docs/QUICKSTART.md; ADR-029 describes the setup commands.`))
+}
+
+// topLevelHelp prints the command list for `help`, `--help` and `-h` given alone, and reports whether it did. A
+// command's own help (`serve --help`, `init --help`) is never taken over.
+func topLevelHelp(args []string, w io.Writer) bool {
+	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
+		printUsage(w)
+		return true
+	}
+	return false
+}

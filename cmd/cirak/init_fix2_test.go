@@ -21,7 +21,8 @@ func TestInitDoesNotPrintTheTokenWhenStdoutIsRedirected(t *testing.T) {
 		h := newIH(t)
 		h.tty, h.stdoutRedirected = true, redirected
 		ws := h.dir("ws", 0o755)
-		h.stdin = strings.Join([]string{"", "", ws, "", "ses_two", "", ""}, "\n") + "\n"
+		// the last answer is the "Show the token now? [y/N]" question (ADR-029 S5), asked only when stdout is a terminal
+		h.stdin = strings.Join([]string{"", "", ws, "", "ses_two", "", "", "y"}, "\n") + "\n"
 		return h, h.init("--config", h.cfgPath(), "--token-file", filepath.Join(h.base, "cfg", "token"))
 	}
 	h, code := mk(true)

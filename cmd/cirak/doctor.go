@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,6 +129,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	}
 	now := d.now()
 	checkTokenDeadline(rep, env, now)
+	checkTunnelOrigin(rep, env)
 	checkTLS(rep, env, now, d)
 	cfg, _ := readIngressAt(env, now)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -200,12 +202,31 @@ func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 	left := t.Sub(now)
 	switch {
 	case left <= 0:
-		rep.warn("token deadline passed on %s: rotate the token (local mode enforces no expiry, ADR-019)", t.UTC().Format("2006-01-02"))
+		rep.warn("token deadline passed on %s: run `cirak token rotate` (local mode enforces no expiry, ADR-019)", t.UTC().Format("2006-01-02"))
 	case left < 48*time.Hour:
-		rep.warn("token deadline in %d hour(s), on %s", int(left.Hours()), t.UTC().Format("2006-01-02"))
+		rep.warn("token deadline in %d hour(s), on %s: run `cirak token rotate` soon", int(left.Hours()), t.UTC().Format("2006-01-02"))
 	default:
 		rep.ok("token deadline in %d day(s), on %s", int(left.Hours()/24), t.UTC().Format("2006-01-02"))
 	}
+}
+
+// checkTunnelOrigin is the ADR-029 S5 hint for a connector URL that is a Cloudflare quick tunnel: that address
+// changes every time the tunnel restarts, so a restart means a new URL and the connector has to be added again. It
+// is a hint, never a warning (the exit code does not change), and it names only the host, which is public.
+func checkTunnelOrigin(rep *report, env func(string) string) {
+	raw := env("CIRAK_PUBLIC_ORIGIN")
+	if raw == "" {
+		return
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return
+	}
+	host := strings.ToLower(u.Hostname())
+	if !strings.HasSuffix(host, ".trycloudflare.com") || strings.Count(host, ".") != 2 {
+		return
+	}
+	rep.ok("hint: server.public_origin is a Cloudflare quick-tunnel address (%s): it changes every time the tunnel restarts; after a restart run `cirak connect` and add the connector in claude.ai again (ADR-029 C)", host)
 }
 
 // checkTLS reports a TLS pair: the certificate's expiry and the key's presence and mode. Neither content is
