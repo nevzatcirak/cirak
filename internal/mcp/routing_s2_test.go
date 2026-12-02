@@ -190,10 +190,8 @@ func TestS2ValidationCacheShortTTL(t *testing.T) {
 	if c.fresh(key) {
 		t.Fatal("expired")
 	}
-	c.store(key)
-	c.Invalidate("/d")
-	if c.fresh(key) {
-		t.Fatal("invalidate")
+	if c.fresh(selectionKey("/other", "p/a", "build")) {
+		t.Fatal("a different directory or pair reused the cache entry")
 	}
 }
 

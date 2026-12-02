@@ -52,21 +52,6 @@ func (c *SelectionCache) store(key string) {
 	c.mu.Unlock()
 }
 
-// Invalidate forgets every cached pair of one session directory (a successful new prompt may have
-// changed the native session selection, so the next prompt revalidates).
-func (c *SelectionCache) Invalidate(directory string) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	for key := range c.entries {
-		if strings.HasPrefix(key, directory+"\x00") {
-			delete(c.entries, key)
-		}
-	}
-	c.mu.Unlock()
-}
-
 // resolveOpenCodeSelection applies the allowlist/default rules. A request that names a value not in
 // the configured list is MODEL_NOT_ALLOWED/AGENT_NOT_ALLOWED; an H6 configuration with no routing
 // lists refuses any explicit selection and keeps the legacy body when both are omitted.
