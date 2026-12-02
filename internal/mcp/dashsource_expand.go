@@ -45,7 +45,8 @@ func (d *dashSource) openCodeExpand(ctx context.Context, c *opencode.Client, id 
 	if err != nil {
 		return dashboard.Timeline{}, notListed(err)
 	}
-	if m.Info.ID != mid { // never show a message other than the one asked for
+	// never show a message other than the one asked for, nor one the native server says belongs to another session
+	if m.Info.ID != mid || (m.Info.SessionID != "" && m.Info.SessionID != id) {
 		return dashboard.Timeline{}, dashboard.ErrNotFound
 	}
 	var parts []dashboard.ExpandedPart

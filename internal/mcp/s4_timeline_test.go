@@ -267,3 +267,28 @@ func TestClaudeExpandShowsTheRedactedInputOnly(t *testing.T) {
 		t.Errorf("unlisted: %v", err)
 	}
 }
+
+// the expand never shows a message other than the one asked for: a native answer whose ID differs is not found.
+func TestExpandRefusesAnAnswerForAnotherSession(t *testing.T) {
+	s, n := newDashServer(t, []string{"ses_a"}, nil)
+	_, a := s4Messages()
+	n.message = func(id, mid string) (string, bool) {
+		return strings.Replace(a, `"sessionID":"ses_a"`, `"sessionID":"ses_b"`, 1), true
+	}
+	_, err := s.DashboardSource(nil).SessionTimeline(context.Background(), "opencode", "ses_a", dashboard.TimelinePage{Expand: "msg_a1"})
+	if !errors.Is(err, dashboard.ErrNotFound) {
+		t.Fatalf("an answer that names another session = %v, want ErrNotFound", err)
+	}
+}
+
+func TestExpandRefusesAnAnswerForAnotherMessage(t *testing.T) {
+	s, n := newDashServer(t, []string{"ses_a"}, nil)
+	_, a := s4Messages()
+	n.message = func(id, mid string) (string, bool) {
+		return strings.Replace(a, `"id":"msg_a1"`, `"id":"msg_other"`, 1), true
+	}
+	_, err := s.DashboardSource(nil).SessionTimeline(context.Background(), "opencode", "ses_a", dashboard.TimelinePage{Expand: "msg_a1"})
+	if !errors.Is(err, dashboard.ErrNotFound) {
+		t.Fatalf("an answer for another message = %v, want ErrNotFound", err)
+	}
+}
