@@ -34,6 +34,13 @@
 // Running the child as the Claude service user in its real HOME is wrong: the canary would then test
 // the production ~/.claude and ~/.config/anthropic.
 //
+// SINGLE-USER FORM A (ADR-021 A1 section 2.6, slice S4). `-single-user -command <claude> -home <home> -root <tree>` runs item 9
+// AS THE THROWAWAY USER, in that user's own HOME, with the user's own claude started directly with the exact single-user argv
+// (no wrapper, no sudo, no chown; root is refused). It creates the decoys, the hostile symlinks and the hostile project-scope
+// and user-scope fixtures (decoy values only), runs the closed probe set with its positive controls, compares a no-write
+// snapshot of the home and the working tree, removes what it created and prints verdict lines. The login of the throwaway
+// user is an operator precondition the driver never reads. See docs/deploy/CLAUDE_CODE_RUNBOOK.md.
+//
 // EVIDENCE FILE. -out is created with O_EXCL|O_NOFOLLOW through the same no-follow directory walk
 // as the decoys: a symlink in ANY component of its path (the current directory is resolved first for
 // a relative path), an existing file or a missing directory is refused; use an absolute path in a
@@ -78,9 +85,24 @@ func main() {
 		// unobserved and item 1 INCOMPLETE).
 		historyDir = flag.String("history-dir", "", "a DEDICATED throwaway directory for the history record of the denied runs (absolute, owned by this process, mode 0700; never CIRAK_CLAUDE_HISTORY_DIR)")
 		canaryDir  = flag.String("canary-dir", "", "the EMPTY directory the hostile root's hook, apiKeyHelper and .mcp.json server write into (absolute; may not touch ~/.claude or ~/.config/anthropic)")
+		// The single-user form A of the D41 canary (ADR-021 A1 section 2.6): run BY the throwaway user, in its own HOME, with
+		// its own claude; no wrapper, no sudo, no chown. -root, -canary-dir, -sink-addr, -max-runs and -out are shared.
+		singleUser = flag.Bool("single-user", false, "run the single-user canary (item 9) as the throwaway user: needs -command, -home and -root; refuses root")
+		suCommand  = flag.String("command", "", "single-user: the absolute path of the throwaway user's claude binary")
+		suHome     = flag.String("home", "", "single-user: the throwaway user's REAL home (the child's HOME); never an operator's or the service user's")
 		sinkAddr   = flag.String("sink-addr", "", "loopback IP:port of the request sink the hostile root's ANTHROPIC_BASE_URL points at (for example 127.0.0.1:18099; 127.0.0.1:0 picks a port; non-loopback addresses are refused)")
 	)
 	flag.Parse()
+	if *singleUser {
+		runs := 0 // 0: the single-user default (acceptance.SUDefaultMaxRuns)
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "max-runs" {
+				runs = *maxRuns
+			}
+		})
+		os.Exit(acceptance.RunSingleUser(context.Background(), acceptance.SULiveOptions{Command: *suCommand, Home: *suHome, Root: *root,
+			CanaryDir: *canaryDir, SinkAddr: *sinkAddr, Out: *out, MaxRuns: runs, MaxTurns: *maxTurns}, os.Stdout, os.Stderr))
+	}
 	cfg := acceptance.Config{Wrapper: *wrapper, Model: *model, MaxRuns: *maxRuns, MaxTurns: *maxTurns, RunHome: *runHome, Root: *root,
 		RunUID: uint32(*runUID), ServiceUID: uint32(*serviceUID), LagRuns: *lagRuns, Candidate: *candidate}
 	// Validate before anything is created: an invalid configuration leaves no -out file behind.
