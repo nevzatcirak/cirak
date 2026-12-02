@@ -4,10 +4,14 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/security"
 )
 
 // config check and start-path rules of single_user mode (ADR-021 A1 section 6).
@@ -215,7 +219,9 @@ func TestCheckClaudeModeDispatch(t *testing.T) {
 	}
 }
 
-func TestOpenClaudeSingleUserIsValidatedButNotStarted(t *testing.T) {
+// ADR-021 A1 slice S3: a valid single_user config now STARTS the adapter, with root admission (no session list needed); an
+// invalid one still refuses to start; a read-only ingress starts no child.
+func TestOpenClaudeSingleUserStartsWithRootAdmission(t *testing.T) {
 	old := claudeCallerUID
 	claudeCallerUID = func() int { return fakeUID }
 	oldHome := claudeCallerHome
@@ -223,12 +229,100 @@ func TestOpenClaudeSingleUserIsValidatedButNotStarted(t *testing.T) {
 	c := newCSCheck(t)
 	claudeCallerHome = func() (string, error) { return c.f.home, nil }
 	c.env["CIRAK_CLAUDE_HOME"] = c.f.home
-	h, err := openClaude(func(k string) string { return c.env[k] }, c.roots, nil, false)
-	if err != nil || h != nil {
-		t.Fatalf("a valid single_user config leaves the adapter off without an error, got %v %v", h, err)
+	lock := filepath.Join(t.TempDir(), "locks")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.env["CIRAK_WRITER_LOCK_DIR"] = lock
+	c.env["XDG_STATE_HOME"] = filepath.Join(t.TempDir(), "state")
+	envf := func(k string) string { return c.env[k] }
+	trusting := csTrustingFS{cmd: c.env["CIRAK_CLAUDE_COMMAND"], uid: fakeUID}
+	h, err := openClaudeAtFS(envf, claudeGetenv, c.roots, nil, false, envf("CIRAK_CONFIG"), trusting)
+	if err != nil || h == nil {
+		t.Fatalf("a valid single_user config must start the adapter, got %v %v", h, err)
+	}
+	t.Cleanup(func() { h.Close() })
+	if !h.RootAdmission() {
+		t.Fatal("the single-user adapter must admit by root")
+	}
+	// the state directory default is private
+	if info, err := os.Stat(filepath.Join(c.env["XDG_STATE_HOME"], "cirak", "claude-history")); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("the default history directory: %v %v", info, err)
+	}
+	// a read-only ingress starts no child and takes no lock
+	if h2, err := openClaude(envf, c.roots, nil, true); err != nil || h2 != nil {
+		t.Fatalf("read-only must leave the adapter off: %v %v", h2, err)
 	}
 	c.env["CIRAK_CLAUDE_VERSIONS"] = "2.1.325,2.1.330"
-	if _, err := openClaude(func(k string) string { return c.env[k] }, c.roots, nil, false); err == nil {
+	if _, err := openClaude(envf, c.roots, nil, false); err == nil {
 		t.Fatal("an invalid single_user config must refuse to start (fail closed)")
+	}
+}
+
+// csTrustingFS answers the single-user command check: the command is a regular executable owned by the caller and every
+// directory is a real root-owned 0755 directory (a temp directory sits under /tmp, which the real check refuses).
+type csTrustingFS struct {
+	cmd string
+	uid int
+}
+
+func (f csTrustingFS) Lstat(p string) (claudecode.FileInfo, error) {
+	if p == f.cmd {
+		return claudecode.FileInfo{Mode: 0o755, UID: uint32(f.uid), Nlink: 1}, nil
+	}
+	return claudecode.FileInfo{Mode: fs.ModeDir | 0o755, UID: 0, Nlink: 2}, nil
+}
+
+// R784-FIX-2 (#792 P3-1 ii): main wires the single-user root admission through ONE function: the Policy rule is turned on and
+// the Policy's identity check is installed in the runner (it denied until then); the two-user mode and a nil adapter change
+// nothing.
+func TestWireClaudeRootAdmissionEnablesThePolicyAndInstallsTheIdentityCheck(t *testing.T) {
+	old := claudeCallerUID
+	claudeCallerUID = func() int { return fakeUID }
+	oldHome := claudeCallerHome
+	t.Cleanup(func() { claudeCallerUID, claudeCallerHome = old, oldHome })
+	c := newCSCheck(t)
+	claudeCallerHome = func() (string, error) { return c.f.home, nil }
+	c.env["CIRAK_CLAUDE_HOME"] = c.f.home
+	lock := filepath.Join(t.TempDir(), "locks")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.env["CIRAK_WRITER_LOCK_DIR"] = lock
+	c.env["XDG_STATE_HOME"] = filepath.Join(t.TempDir(), "state")
+	envf := func(k string) string { return c.env[k] }
+	h, err := openClaudeAtFS(envf, claudeGetenv, c.roots, nil, false, envf("CIRAK_CONFIG"), csTrustingFS{cmd: c.env["CIRAK_CLAUDE_COMMAND"], uid: fakeUID})
+	if err != nil || h == nil {
+		t.Fatalf("start: %v %v", h, err)
+	}
+	t.Cleanup(func() { h.Close() })
+	inside := filepath.Join(c.roots[0], "proj")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const id = "claudecode:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+	ctx := t.Context()
+	policy, err := security.New(c.roots, []string{"ses_wire"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := h.CheckRoot(ctx, id, inside); ok {
+		t.Fatal("before the wiring the runner check must deny")
+	}
+	wireClaudeRootAdmission(h, policy)
+	if !policy.ClaudeRootAdmission() {
+		t.Fatal("the Policy rule was not enabled")
+	}
+	if ok, err := h.CheckRoot(ctx, id, inside); !ok || err != nil {
+		t.Fatalf("after the wiring a directory inside the root must be allowed: %v %v", ok, err)
+	}
+	if ok, _ := h.CheckRoot(ctx, id, t.TempDir()); ok {
+		t.Fatal("a directory outside every root must be denied by the installed Policy check")
+	}
+	// nothing to wire: no panic, no rule
+	p2, _ := security.New(c.roots, []string{"ses_wire"})
+	wireClaudeRootAdmission(nil, p2)
+	if p2.ClaudeRootAdmission() {
+		t.Fatal("a nil adapter must not enable the rule")
 	}
 }

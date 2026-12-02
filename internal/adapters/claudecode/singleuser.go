@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,15 @@ type SingleUserRuntime struct {
 	Home       string
 	UID        uint32 // the caller: owner of the command
 	Deny       []string
-	Transcript func(Session) (string, error) // slice S3 resolves it; S2 only consumes it
+	Transcript func(Session) (string, error) // the S2 static resolver; superseded by Resolve when that is set
+	// Resolve is the per-call root admission of slice S3: the names-only resolution of one session by uuid (nil keeps the S2
+	// behaviour). Tree is the filesystem the pre-exec recheck re-reads the admitted chain with.
+	Resolve func(ctx context.Context, uuid string) (Admitted, error)
+	Tree    TreeFS
+	// RootCheck is the Policy's workspace identity check (symlink-resolving, per call) on the resolved directory; the runner
+	// applies it before every start so the path does not rely on the caller having run it (defence in depth, R784-FIX-1
+	// #786 P3-1). nil (unit tests) skips it; the production wiring always sets it and refuses until the Policy is installed.
+	RootCheck func(ctx context.Context, session, dir string) (bool, error)
 }
 
 const maxSingleDeny = 256
@@ -38,6 +47,13 @@ const maxSingleDeny = 256
 // execve whose single argument exceeds MAX_ARG_STRLEN (131072 bytes): each deny entry renders ten rules, so a long list
 // of long paths would otherwise fail at spawn with E2BIG. The limit leaves headroom below the kernel's.
 const maxSingleSettingsBytes = 120000
+
+// The total size of argv plus environment is also capped by the kernel (execve(2): one quarter of the stack limit, with a
+// FLOOR of 32 pages = 131072 bytes, which a normal 8 MiB stack lifts to 2 MiB). The rest of the argv and the child environment
+// are a few KiB at most (the transcript path is bounded by validSettingsPath's 1024-byte home plus a 200-byte project name,
+// the model by 64 bytes, the fixed flags and the nine environment entries by well under 2 KiB), so with the 120000-byte
+// document the total stays under the floor even for a process with an unusually small stack limit.
+// TestSingleUserArgvAndEnvStayUnderTheKernelFloor builds the largest accepted argv and environment and asserts it (R755-REREVIEW-A2 P3-1).
 
 // ErrSingleSettingsTooLarge is returned (wrapped) when the rendered inline settings document would exceed
 // maxSingleSettingsBytes.

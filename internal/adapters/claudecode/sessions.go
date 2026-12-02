@@ -21,6 +21,9 @@ type Session struct {
 	ID    string `json:"session_id"`
 	Root  string `json:"root"`
 	Label string `json:"label,omitempty"`
+	// Admitted is the chain a root admission resolved on THIS call (single-user mode, ADR-021 A1 S3); it is never loaded from a
+	// file and never serialized. The MCP layer carries it to the runner (WithAdmitted) so one send resolves once.
+	Admitted *Admitted `json:"-"`
 }
 
 // UUID is the lowercase UUID of the entry (the ID was validated at load).
