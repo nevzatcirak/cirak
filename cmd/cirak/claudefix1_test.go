@@ -285,10 +285,8 @@ func TestConfigCheckUsesTheCheckedEnvironmentForXDG(t *testing.T) {
 	writeFile(t, token, f.tokenValue+"\n", 0o600)
 	bin := newCSFixture(t)
 	script := writeFake(t, bin.bin, "claude", bin.rec, goodSpec())
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip("no home directory")
-	}
+	home := newCSFixture(t).home // the caller's home is the temp one: never the real HOME, and never unset
+	t.Setenv("HOME", home)
 	cfg := filepath.Join(svc, "config.json")
 	writeFile(t, cfg, `{"token":{"file":"`+token+`","expires":"2099-01-01T00:00:00Z"},"acl":{"roots":["`+proj+`"]},"writer":{"lock_dir":"`+filepath.Join(svc, "locks")+`"},`+
 		`"harness":{"claude":{"mode":"single_user","command":"`+script+`","versions":"2.1.325","home":"`+home+`"}}}`, 0o600)
