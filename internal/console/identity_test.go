@@ -22,6 +22,11 @@ func TestMatchIdentityMatrix(t *testing.T) {
 		{"case-variant email", testUser, "Maintainer@Example.Test", false},
 		{"unicode look-alike user", "m\u0430intainer-decoy", testEmail, false},
 		{"email whitespace", testUser, " " + testEmail, false},
+		// R769 P3-1: only ASCII space and tab are trimmed; Unicode white space is part of the value
+		{"user with a leading no-break space", "\u00a0" + testUser, testEmail, false},
+		{"user with a trailing next-line", testUser + "\u0085", testEmail, false},
+		{"user with a vertical tab", testUser + "\v", testEmail, false},
+		{"user with ideographic space", "\u3000" + testUser, testEmail, false},
 	}
 	for _, tc := range cases {
 		if got := MatchIdentity(allowed, tc.user, tc.email); got != tc.want {
