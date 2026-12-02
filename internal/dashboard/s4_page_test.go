@@ -132,6 +132,8 @@ func s4Check(t *testing.T, name, body string) {
 func goldenCompare(t *testing.T, name, body string) {
 	t.Helper()
 	path := filepath.Join("testdata", "golden-timeline", name)
+	// the golden files end in exactly one newline (the page template ends in blank lines, which `git diff --check` rejects)
+	body = strings.TrimRight(body, "\n") + "\n"
 	if *s4Update {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
