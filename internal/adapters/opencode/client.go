@@ -257,10 +257,36 @@ func (c *Client) Permissions(ctx context.Context) ([]Permission, error) {
 	return p, e
 }
 func (c *Client) Prompt(ctx context.Context, id, prompt, messageID string) error {
-	if !ValidID(id, "ses") || !ValidID(messageID, "msg") {
+	return c.PromptRequest(ctx, PromptRequest{Session: id, Prompt: prompt, MessageID: messageID})
+}
+
+// PromptRequest is the per-prompt selection body of ADR-030 S2.
+type PromptRequest struct {
+	Session   string
+	Prompt    string
+	MessageID string
+	Model     string
+	Agent     string
+}
+
+// PromptRequest sends the additive model/agent pair on the existing prompt_async body (ADR-030 S2).
+// The native body is unchanged when both are empty.
+func (c *Client) PromptRequest(ctx context.Context, req PromptRequest) error {
+	if !ValidID(req.Session, "ses") || !ValidID(req.MessageID, "msg") {
 		return errors.New("invalid native ID")
 	}
-	return c.do(ctx, "POST", "/session/"+id+"/prompt_async", map[string]any{"messageID": messageID, "parts": []any{map[string]string{"type": "text", "text": prompt}}}, nil)
+	body := map[string]any{"messageID": req.MessageID, "parts": []any{map[string]string{"type": "text", "text": req.Prompt}}}
+	if req.Model != "" {
+		i := strings.IndexByte(req.Model, '/')
+		if i <= 0 || i == len(req.Model)-1 {
+			return errors.New("invalid model selection")
+		}
+		body["model"] = map[string]string{"providerID": req.Model[:i], "modelID": req.Model[i+1:]}
+	}
+	if req.Agent != "" {
+		body["agent"] = req.Agent
+	}
+	return c.do(ctx, "POST", "/session/"+req.Session+"/prompt_async", body, nil)
 }
 func (c *Client) Abort(ctx context.Context, id string) error {
 	if !ValidID(id, "ses") {

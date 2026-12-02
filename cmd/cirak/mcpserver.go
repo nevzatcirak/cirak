@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -13,7 +15,8 @@ import (
 // interface would be a non-nil interface, and a claudecode: tool call would dereference it
 // instead of being refused as "not enabled" (review #276 P3-1; pinned by a test).
 func newMCPServer(client *opencode.Client, runs *execution.Manager, token string, policy *security.Policy, remote *security.Remote, readOnly bool, claude *claudewire.Harness) *mcp.Server {
-	s := &mcp.Server{Client: client, Runs: runs, Token: token, Policy: policy, Remote: remote, ReadOnly: readOnly}
+	s := &mcp.Server{Client: client, Runs: runs, Token: token, Policy: policy, Remote: remote, ReadOnly: readOnly,
+		Selection: mcp.NewSelectionCache(10 * time.Second)}
 	if claude != nil {
 		s.Claude = claude
 	}

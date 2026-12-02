@@ -17,7 +17,7 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
     "list_sessions": {"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"additionalProperties":false},
     "get_session": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"}},"required":["session_id"],"additionalProperties":false},
     "read_session_history": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"required":["session_id"],"additionalProperties":false},
-    "send_prompt": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"prompt":{"type":"string","minLength":1,"maxLength":32768},"idempotency_key":{"$ref":"#/$defs/idempotencyKey"}},"required":["session_id","prompt","idempotency_key"],"additionalProperties":false},
+    "send_prompt": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"prompt":{"type":"string","minLength":1,"maxLength":32768},"idempotency_key":{"$ref":"#/$defs/idempotencyKey"},"model":{"type":"string","maxLength":128,"pattern":"^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$"},"agent":{"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}},"required":["session_id","prompt","idempotency_key"],"additionalProperties":false},
     "get_execution_status": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
     "get_execution_result": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
     "interrupt_execution": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"},"reason":{"type":"string","maxLength":1024}},"required":["execution_id"],"additionalProperties":false}
@@ -31,9 +31,9 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
 {
   "$defs": {
     "session": {"type":"object","required":["session_id","native_id","harness","directory","state"],"properties":{"session_id":{"type":"string"},"native_id":{"type":"string"},"harness":{"const":"opencode"},"directory":{"type":"string"},"title":{"type":"string"},"state":{"enum":["idle","running","waiting_for_permission","unknown"]}},"additionalProperties":true},
-    "execution": {"type":"object","required":["execution_id","session_id","state","started_at","updated_at"],"properties":{"execution_id":{"type":"string"},"session_id":{"type":"string"},"message_id":{"type":"string"},"state":{"enum":["submitting","running","waiting_for_permission","completed","failed","interrupted","unknown"]},"started_at":{"type":"string","format":"date-time"},"updated_at":{"type":"string","format":"date-time"},"error":{"type":"string"}},"additionalProperties":true},
+    "execution": {"type":"object","required":["execution_id","session_id","state","started_at","updated_at"],"properties":{"execution_id":{"type":"string"},"session_id":{"type":"string"},"message_id":{"type":"string"},"model":{"type":"string"},"agent":{"type":"string"},"state":{"enum":["submitting","running","waiting_for_permission","completed","failed","interrupted","unknown"]},"started_at":{"type":"string","format":"date-time"},"updated_at":{"type":"string","format":"date-time"},"error":{"type":"string"}},"additionalProperties":true},
     "message": {"type":"object","required":["message_id","role","parts"],"properties":{"message_id":{"type":"string"},"role":{"type":"string"},"parts":{"type":"array","items":{}}}},
-    "error": {"type":"object","required":["code","message","retryable"],"properties":{"code":{"enum":["UNAUTHORIZED","FORBIDDEN","NOT_FOUND","SESSION_BUSY","IDEMPOTENCY_CONFLICT","INVALID_INPUT","UPSTREAM_TIMEOUT","UNKNOWN_OUTCOME","UPSTREAM_FAILURE"]},"message":{"type":"string"},"retryable":{"type":"boolean"},"execution_id":{"type":"string"},"attempt_id":{"type":"string"},"attempt":{"type":"integer"},"reason":{"type":"string"}}}
+    "error": {"type":"object","required":["code","message","retryable"],"properties":{"code":{"enum":["UNAUTHORIZED","FORBIDDEN","NOT_FOUND","SESSION_BUSY","IDEMPOTENCY_CONFLICT","INVALID_INPUT","MODEL_NOT_ALLOWED","AGENT_NOT_ALLOWED","MODEL_UNAVAILABLE","AGENT_UNAVAILABLE","UPSTREAM_TIMEOUT","UNKNOWN_OUTCOME","UPSTREAM_FAILURE"]},"message":{"type":"string"},"retryable":{"type":"boolean"},"execution_id":{"type":"string"},"attempt_id":{"type":"string"},"attempt":{"type":"integer"},"reason":{"type":"string"}}}
   },
   "outputs": {
     "list_sessions": {"type":"object","required":["sessions"],"properties":{"sessions":{"type":"array","items":{"$ref":"#/$defs/session"}},"next_cursor":{"type":"string"}}},
@@ -81,7 +81,7 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 | list_sessions | none (empty object) | `{sessions: Session[]}` |
 | get_session | session_id | `Session` |
 | read_session_history | session_id | `{messages: NativeMessage[]}` |
-| send_prompt | session_id, prompt, idempotency_key | `Execution` |
+| send_prompt | session_id, prompt, idempotency_key, optional model/agent | `Execution` |
 | get_execution_status | execution_id | `Execution` |
 | get_execution_result | execution_id | `{execution: Execution, messages: NativeMessage[]}` |
 | interrupt_execution | execution_id | `Execution` |
@@ -503,6 +503,8 @@ from older journal queries are not directly comparable.
 | session_id | `opencode:ses_…` | omitted when the input was not a well-formed session ID; for interrupt, taken from the execution once found |
 | execution_id | 32 lowercase hex | omitted when unknown; a client-supplied value is logged only if it has the manager's format |
 | idem | 12 lowercase hex | prompt only: first 12 hex characters of sha256(idempotency_key); never the raw key |
+| model | exact `provider/model` | prompt only: the effective OpenCode model, after the allowlist/default; never a provider key |
+| agent | exact agent name | prompt only: the effective OpenCode visible primary agent, after the allowlist/default |
 | admitted_by | `acl`, `root` | ADR-029 A1: the rule that admitted the request (`acl`: the session is in the operator list; `root`: no list, admitted by its live directory under a root). Present once the session gate and the workspace check passed (so also on a later rejection such as `SESSION_BUSY`); absent for a request refused before that. Never a path. |
 | principal | configured remote principal, or `local` | `local` for loopback-token mode, which has no named principal |
 

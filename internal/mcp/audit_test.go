@@ -121,7 +121,7 @@ func TestAuditPromptOutcomes(t *testing.T) {
 	const key = "audit-raw-key-3b9d1e"
 	ctx := context.Background()
 
-	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", prompt, key})
+	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", prompt, key, "", ""})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -129,22 +129,22 @@ func TestAuditPromptOutcomes(t *testing.T) {
 	awaitExecution(t, client, x.ID, "completed")
 
 	// Same key and payload: the manager returns the existing execution.
-	again, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", prompt, key})
+	again, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", prompt, key, "", ""})
 	if e != nil || again.ID != x.ID {
 		t.Fatal(again, e)
 	}
 	want(t, lastAudit(t, buf, &seen), map[string]any{"outcome": "replay", "accepted": true, "execution_id": x.ID, "idem": idemOf(key), "error_code": ""})
 
 	// Same key, different payload.
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", prompt + " changed", key}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", prompt + " changed", key, "", ""}, true)
 	want(t, lastAudit(t, buf, &seen), map[string]any{"outcome": "rejected", "accepted": false, "error_code": "IDEMPOTENCY_CONFLICT", "session_id": "opencode:ses_existing", "idem": idemOf(key), "execution_id": ""})
 
 	// Unauthorized session.
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_unauthorized", prompt, "audit-raw-key-unauth"}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_unauthorized", prompt, "audit-raw-key-unauth", "", ""}, true)
 	want(t, lastAudit(t, buf, &seen), map[string]any{"outcome": "rejected", "error_code": "FORBIDDEN", "session_id": "opencode:ses_unauthorized", "execution_id": ""})
 
 	// Schema-valid but rejected arguments are audited too.
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "   ", "audit-raw-key-blank"}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "   ", "audit-raw-key-blank", "", ""}, true)
 	want(t, lastAudit(t, buf, &seen), map[string]any{"outcome": "rejected", "error_code": "INVALID_INPUT"})
 
 	assertNoSecrets(t, buf, prompt, "AUDIT-SECRET-PROMPT", key, "audit-raw-key-unauth", "audit-raw-key-blank", "fixture response", bridge.Token)
@@ -155,14 +155,14 @@ func TestAuditBusyAndInterrupt(t *testing.T) {
 	client, _, _, _ := integration(t, false)
 	seen := 0
 	ctx := context.Background()
-	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "first", "audit-busy-key-1"})
+	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "first", "audit-busy-key-1", "", ""})
 	if e != nil {
 		t.Fatal(e)
 	}
 	want(t, lastAudit(t, buf, &seen), map[string]any{"outcome": "new", "execution_id": x.ID})
 	awaitExecution(t, client, x.ID, "running")
 
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "second", "audit-busy-key-2"}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "second", "audit-busy-key-2", "", ""}, true)
 	want(t, lastAudit(t, buf, &seen), map[string]any{"event": "prompt_submission", "outcome": "rejected", "error_code": "SESSION_BUSY", "session_id": "opencode:ses_existing", "idem": idemOf("audit-busy-key-2"), "execution_id": ""})
 
 	invoke(t, client, "interrupt_execution", ExecutionInput{x.ID}, false)
@@ -200,7 +200,7 @@ func TestAuditReadOnlyDenial(t *testing.T) {
 	}
 	defer client.Close()
 	seen := len(auditLines(t, buf))
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "AUDIT-RO-PROMPT", "audit-ro-key-1"}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "AUDIT-RO-PROMPT", "audit-ro-key-1", "", ""}, true)
 	want(t, lastAudit(t, buf, &seen), map[string]any{"msg": "read-only mutation denied", "tool": "send_prompt", "event": "prompt_submission", "outcome": "rejected", "error_code": "FORBIDDEN", "session_id": "opencode:ses_existing", "idem": idemOf("audit-ro-key-1"), "principal": "local"})
 	invoke(t, client, "interrupt_execution", ExecutionInput{strings.Repeat("cd", 16)}, true)
 	want(t, lastAudit(t, buf, &seen), map[string]any{"msg": "read-only mutation denied", "tool": "interrupt_execution", "event": "interrupt", "outcome": "rejected", "error_code": "FORBIDDEN"})
@@ -211,7 +211,7 @@ func TestAuditRemotePrincipal(t *testing.T) {
 	buf := captureLog(t)
 	client, _, _, _ := integrationMode(t, true, true)
 	seen := len(auditLines(t, buf))
-	x, e := mcpclient.Call[execution.Execution](context.Background(), client, "send_prompt", PromptInput{"opencode:ses_existing", "remote", "audit-remote-key"})
+	x, e := mcpclient.Call[execution.Execution](context.Background(), client, "send_prompt", PromptInput{"opencode:ses_existing", "remote", "audit-remote-key", "", ""})
 	if e != nil {
 		t.Fatal(e)
 	}
