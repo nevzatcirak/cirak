@@ -7,7 +7,10 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +70,207 @@ func (w *wizard) detectOpenCodeCandidates(ctx context.Context) (cands []ocCandid
 			}
 		}
 	}
+	// R2-3: the invoking user's own loopback listeners on ANY port (opencode serve --port 4196). The list comes from
+	// the owner's own sockets (the enumeration is the provenance: /proc rows of the caller's uid, or lsof -u <euid>
+	// on macOS where no /proc owner lookup exists). Each port is looked at again right before the probe where the
+	// owner CAN be read (a known different owner, or nobody listening, skips it); an owner that cannot be read is
+	// taken from the enumeration. No credential, a short timeout, at most maxOwnProbes.
+	if w.d.ownPorts != nil {
+		probed := 0
+		for _, op := range w.d.ownPorts(ctx) {
+			if probed >= maxOwnProbes {
+				break
+			}
+			host := op.Host
+			if host == "" {
+				host = "127.0.0.1"
+			}
+			if op.Port < 1 || op.Port > 65535 || (host == "127.0.0.1" && op.Port >= detectFirstPort && op.Port <= detectLastPort) {
+				continue
+			}
+			st := ownerUnknown
+			if w.d.listenOwner != nil {
+				st = w.d.listenOwner(op.Port)
+			}
+			if st != ownerSame && st != ownerUnknown {
+				continue
+			}
+			probed++
+			u := "http://" + net.JoinHostPort(host, strconv.Itoa(op.Port))
+			pctx, cancel := context.WithTimeout(ctx, ownProbeTimeout)
+			res := w.d.probe(pctx, u, "", "")
+			cancel()
+			if res.Reachable || res.Unauthorized {
+				cands = append(cands, ocCandidate{url: u, port: op.Port, owner: ownerSame, res: res})
+			}
+		}
+	}
 	return cands, foreign
+}
+
+// R2-3 bounds: how many of the caller's own listeners are probed, how many ports a listing may hold, how long one
+// probe may take and how much of an lsof listing is read.
+const (
+	maxOwnProbes    = 24
+	maxOwnPorts     = 256
+	ownProbeTimeout = 3 * time.Second
+	lsofOutputCap   = 1 << 20
+)
+
+// outputFn runs one command with a fixed argument list (never a shell) and returns its output.
+type outputFn func(ctx context.Context, name string, args ...string) ([]byte, error)
+
+// loopbackProcAddrs are the hex addresses of /proc/net/tcp and tcp6 that mean loopback: 127.0.0.1, ::1 and
+// ::ffff:127.0.0.1. A wildcard bind is not a loopback listener.
+var loopbackProcAddrs = map[string]bool{
+	"0100007F":                         true,
+	"00000000000000000000000001000000": true,
+	"0000000000000000FFFF00000100007F": true,
+}
+
+// ownPort is one loopback listener of the invoking user: its port and the loopback address it is bound to
+// ("127.0.0.1" or "::1"), so a v6-only OpenCode is probed where it listens.
+type ownPort struct {
+	Port int
+	Host string
+}
+
+// procNetOwnPorts lists, sorted and once, the loopback ports with a LISTEN socket owned by euid in the text of
+// /proc/net/tcp (or tcp6). A line whose uid column is not a number is not ours.
+func procNetOwnPorts(text string, euid int) []ownPort {
+	seen := map[int]string{}
+	for i, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if i == 0 || len(f) < 8 || f[3] != "0A" {
+			continue
+		}
+		addr, p, ok := strings.Cut(f[1], ":")
+		if !ok || !loopbackProcAddrs[strings.ToUpper(addr)] {
+			continue
+		}
+		n, err := strconv.ParseUint(p, 16, 32)
+		if err != nil || n < 1 || n > 65535 {
+			continue
+		}
+		if uid, err := strconv.Atoi(f[7]); err != nil || uid != euid {
+			continue
+		}
+		host := "127.0.0.1"
+		if strings.ToUpper(addr) == "00000000000000000000000001000000" {
+			host = "::1"
+		}
+		if seen[int(n)] != "127.0.0.1" { // a v4 listener on the port wins over a v6 one
+			seen[int(n)] = host
+		}
+	}
+	return sortedPorts(seen)
+}
+
+func sortedPorts(seen map[int]string) []ownPort {
+	out := make([]ownPort, 0, len(seen))
+	for p, h := range seen {
+		out = append(out, ownPort{p, h})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	if len(out) > maxOwnPorts {
+		out = out[:maxOwnPorts]
+	}
+	return out
+}
+
+// parseLsofPorts reads `lsof -n -P -l -a -iTCP -sTCP:LISTEN -u <euid>` output: only rows whose numeric USER column is euid, the loopback LISTEN names (127.0.0.1:p, [::1]:p,
+// localhost:p). A wildcard or a LAN address is ignored.
+func parseLsofPorts(out string, euid int) []ownPort {
+	seen := map[int]string{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || f[len(f)-1] != "(LISTEN)" || f[2] != strconv.Itoa(euid) {
+			continue // not a LISTEN row, or a row of another user (the USER column is numeric with -l)
+		}
+		name := f[len(f)-2]
+		i := strings.LastIndexByte(name, ':')
+		if i < 0 {
+			continue
+		}
+		host := ""
+		switch name[:i] {
+		case "127.0.0.1", "localhost":
+			host = "127.0.0.1"
+		case "[::1]":
+			host = "::1"
+		default:
+			continue
+		}
+		if n, err := strconv.Atoi(name[i+1:]); err == nil && n >= 1 && n <= 65535 && seen[n] != "127.0.0.1" {
+			seen[n] = host
+		}
+	}
+	return sortedPorts(seen)
+}
+
+// productionOwnPorts enumerates the invoking user's own loopback listeners. Linux: /proc/net/tcp and tcp6 (the uid
+// column is the socket owner's). macOS: lsof with a fixed argument list, a short timeout and a capped output.
+// Anything else, and any failure, finds nothing: detection then falls back to the 4096..4110 range scan.
+func productionOwnPorts(euid int, goos string, output outputFn) func(ctx context.Context) []ownPort {
+	return func(ctx context.Context) []ownPort {
+		switch goos {
+		case "linux":
+			seen := map[int]string{}
+			for _, f := range []string{"tcp", "tcp6"} {
+				data, err := readCapped(filepath.Join("/proc", "net", f), procNetCap)
+				if err != nil {
+					continue
+				}
+				for _, p := range procNetOwnPorts(string(data), euid) {
+					if seen[p.Port] != "127.0.0.1" {
+						seen[p.Port] = p.Host
+					}
+				}
+			}
+			return sortedPorts(seen)
+		case "darwin":
+			if output == nil {
+				return nil
+			}
+			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			// -a ANDs the selectors (without it lsof prints the union, so other users' listeners would be listed; #687 F1),
+			// -l prints the numeric uid, which the parser compares again
+			out, err := output(cctx, "lsof", "-n", "-P", "-l", "-a", "-iTCP", "-sTCP:LISTEN", "-u", strconv.Itoa(euid))
+			if err != nil {
+				return nil
+			}
+			if len(out) > lsofOutputCap {
+				out = out[:lsofOutputCap]
+			}
+			return parseLsofPorts(string(out), euid)
+		}
+		return nil
+	}
+}
+
+// prodOutput runs a command without a shell and returns at most lsofOutputCap bytes of its standard output.
+func prodOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	var buf cappedBuffer
+	cmd.Stdout = &buf
+	if err := cmd.Run(); err != nil {
+		return nil, err
+	}
+	return buf.b, nil
+}
+
+// cappedBuffer keeps the first lsofOutputCap bytes and drops the rest.
+type cappedBuffer struct{ b []byte }
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := lsofOutputCap - len(c.b); room > 0 {
+		if len(p) < room {
+			room = len(p)
+		}
+		c.b = append(c.b, p[:room]...)
+	}
+	return len(p), nil
 }
 
 // normalizeOpenCodeURL adds http:// to a scheme-less loopback host:port (#117 item 2). Anything else is returned
@@ -238,6 +441,11 @@ func (w *wizard) askRoot() (string, error) {
 			w.say("workspace root: that is not an absolute path; try again")
 			continue
 		}
+		if usable, err := w.ensureRoot(v); err != nil {
+			return "", err
+		} else if !usable {
+			continue
+		}
 		ok, err := w.confirmBroad(v)
 		if err != nil {
 			return "", err
@@ -398,11 +606,22 @@ func (w *wizard) resolveOpenCode() error {
 			w.chooseServer(defaultOpenCode, "default")
 			res = w.d.probe(ctx, w.ocURL, "", "")
 		default:
-			u, err := w.askOpenCodeURL()
+			var u string
+			var err error
+			if len(foreign) > 0 {
+				// R2-3: never default the prompt to a server another user owns; no default, and say why
+				w.say("OpenCode: none of yours was found (a server on this host is owned by another user and is not offered); type the URL of your own OpenCode")
+				u, err = w.askOpenCodeURLWithDefault("")
+			} else {
+				u, err = w.askOpenCodeURL()
+			}
 			if err != nil {
 				return err
 			}
 			w.chooseServer(u, "explicit")
+			if len(foreign) > 0 {
+				w.ocNote += "; no OpenCode of yours was found"
+			}
 			res = w.d.probe(ctx, u, "", "")
 		}
 	}
@@ -681,7 +900,21 @@ func (w *wizard) ownerNow() ownerState {
 	if w.ocPort == 0 || w.d.listenOwner == nil {
 		return ownerUnknown
 	}
-	return w.d.listenOwner(w.ocPort)
+	st := w.d.listenOwner(w.ocPort)
+	if st == ownerUnknown && w.d.ownPorts != nil {
+		// no owner lookup on this host (macOS): the invoking user's own listener list is the evidence, read again now
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		// the evidence is the ADDRESS and the port: a listener of the caller's on [::1]:p says nothing about
+		// 127.0.0.1:p, which another user may hold (#686 P2-1). A name, a wildcard or another address matches nothing.
+		host := urlLoopbackIP(w.ocURL)
+		for _, op := range w.d.ownPorts(ctx) {
+			if host != "" && op.Port == w.ocPort && op.Host == host {
+				return ownerSame
+			}
+		}
+	}
+	return st
 }
 
 // chooseServer fixes an explicit, typed or default URL and reads the owner of its listener. An explicit URL
@@ -723,6 +956,104 @@ func (w *wizard) recheckOwner(typed bool) error {
 		return w.credentialOwnerCheck()
 	}
 	return nil
+}
+
+// ---- R2-4: a missing workspace root (operator mode) ----
+
+// canWriteDir is the invoking user's write+search access to a directory (a test injects its own answer).
+func (w *wizard) canWriteDir(dir string) bool {
+	if w.d.canWrite != nil {
+		return w.d.canWrite(dir)
+	}
+	return canWriteDir(dir)
+}
+
+// plainName is a user or group name safe to print unquoted in a command; anything else is shell-quoted.
+var plainName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+func quoteName(n string) string {
+	if plainName.MatchString(n) {
+		return n
+	}
+	return shq(n)
+}
+
+// sudoInstallHint is the one command that creates the directory with the right owner and mode for the invoking user.
+func (w *wizard) sudoInstallHint(dir string) string {
+	return fmt.Sprintf("sudo install -d -o %s -g %s -m 0700 %s", quoteName(w.svc.Name), quoteName(w.svc.Group), shq(dir))
+}
+
+// ensureRoot handles a workspace root that does not exist yet, in operator (per-user) mode only. When the parent
+// exists and the invoking user can write it, it offers to create exactly that one directory (0700, no chown, no ACL,
+// never more than one level); otherwise it prints the sudo install command and returns false so the caller re-asks.
+// A root that exists, or any other mode, is left to the usual checks. It never follows or creates through a symlink.
+func (w *wizard) ensureRoot(root string) (bool, error) {
+	if !w.operator {
+		return true, nil
+	}
+	if _, err := os.Lstat(root); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if filepath.Clean(root) != root {
+		w.say("workspace root %s: is not canonical; try again", root)
+		return false, nil
+	}
+	if err := noSymlinkInExistingPrefix(root); err != nil {
+		w.say("workspace root %s: %v; try again", root, err)
+		return false, nil
+	}
+	parent := filepath.Dir(root)
+	pi, err := os.Lstat(parent)
+	if err != nil || !pi.IsDir() || !w.canWriteDir(parent) {
+		w.say("workspace root %s does not exist and cannot be created by you here (only one level is ever created, in a directory you can write). Create it with:", root)
+		w.say("  %s", w.sudoInstallHint(root))
+		w.say("then type it again, or type another path")
+		return false, nil
+	}
+	ans, err := w.ask(fmt.Sprintf("Workspace root %s does not exist. Create it (mode 0700)? [Y/n]", root), "")
+	if err != nil {
+		return false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(ans)) {
+	case "", "y", "yes":
+	default:
+		w.say("workspace root %s: not created; type another path", root)
+		return false, nil
+	}
+	if err := createPrivateRoot(root, w.d.uid); err != nil {
+		w.say("workspace root %s: cannot create it: %v; try again", root, unwrapErr(err))
+		return false, nil
+	}
+	w.say("created %s (mode 0700)", root)
+	return true, nil
+}
+
+// operatorFixes are the printed (never applied) fixes for an operator-mode root: the user's own files, so a missing
+// directory is created by the user (or with sudo install), and ownership or mode problems name the user, not a
+// service account, a root-owned directory or an ACL.
+func (w *wizard) operatorFixes(root string, problems []string) []string {
+	if err := noSymlinkInExistingPrefix(root); err != nil {
+		// the same rule as ensureRoot: no create command is suggested through a symbolic link
+		return []string{fmt.Sprintf("%v; no create command is suggested through a symbolic link, use the real path", err)}
+	}
+	var out []string
+	for _, p := range problems {
+		switch {
+		case p == "does not exist":
+			if pi, err := os.Lstat(filepath.Dir(root)); err == nil && pi.IsDir() && w.canWriteDir(filepath.Dir(root)) {
+				out = append(out, "mkdir -m 0700 "+shq(root))
+			} else {
+				out = append(out, w.sudoInstallHint(root))
+			}
+		case strings.HasPrefix(p, "must be owned"):
+			out = append(out, fmt.Sprintf("sudo chown %s:%s %s", quoteName(w.svc.Name), quoteName(w.svc.Group), shq(root)))
+		case strings.Contains(p, "needs r-x"):
+			out = append(out, "chmod u+rx "+shq(root))
+		case strings.Contains(p, ".git"):
+			out = append(out, "chmod -R u+rX "+shq(filepath.Join(root, ".git")))
+		}
+	}
+	return out
 }
 
 // credentialSource is the OpenCode user name and password file the operator named: --opencode-password-file (or the
@@ -875,4 +1206,37 @@ func productionListenUID() func(port int) int {
 		}
 		return uid
 	}
+}
+
+// newDirHook runs between the creation of a new workspace root and the securing of its mode; only a test sets it.
+var newDirHook func(path string)
+
+// createPrivateRoot creates exactly one directory, mode 0700 from the start (no wider mode ever exists), and then
+// secures it through a descriptor opened with O_NOFOLLOW|O_DIRECTORY: a symbolic link swapped in between the two
+// steps is refused and its target is never changed (#687 F2). The directory must be owned by uid.
+func createPrivateRoot(root string, uid int) error {
+	if err := os.Mkdir(root, 0o700); err != nil {
+		return err
+	}
+	if newDirHook != nil {
+		newDirHook(root)
+	}
+	return secureNewDir(root, uid)
+}
+
+// urlLoopbackIP is the loopback address a URL names, normalised to the two literals the own-port list carries:
+// "127.0.0.1" or "::1". Everything else ("localhost" among it, which may resolve to either address, a wildcard, a
+// mapped or another loopback address, a LAN address, a name) is "": the enumeration then confirms nothing.
+func urlLoopbackIP(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	switch u.Hostname() {
+	case "127.0.0.1":
+		return "127.0.0.1"
+	case "::1":
+		return "::1"
+	}
+	return ""
 }

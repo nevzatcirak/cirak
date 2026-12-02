@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,7 +42,10 @@ type serviceConfig struct {
 	// TokenElsewhere names the token.* keys whose effective value comes from a flag or the environment, not the
 	// config file: editing the file would change nothing (flag > environment > file).
 	TokenElsewhere []string
-	Roots          []string
+	// EnvConfigured is true when there is no config file but the environment names the daemon's own settings (the
+	// H6 explicit environment): the commands then keep working as before instead of saying "no config".
+	EnvConfigured bool
+	Roots         []string
 	// ADR-021 A1 S1 (init --update-claude-pin): the effective single-user Claude settings, and which of the keys
 	// come from a flag or the environment (editing the file would then change nothing).
 	ClaudeMode, ClaudeCommand, ClaudeVersions, ClaudeHome string
@@ -80,7 +84,8 @@ type serviceDeps struct {
 	exec       func(string, []string, []string) error
 	load       func(serveFlags) (serviceConfig, error)
 	probe      func(context.Context, string) (int, error)
-	userName   string // the invoking user's account name (a system unit's name, ADR-029 D40); "" when unknown
+	userName   string                  // the invoking user's account name (a system unit's name, ADR-029 D40); "" when unknown
+	dial       func(addr string) error // one TCP dial of the configured listen address, for status (R2-9); nil: not asked
 }
 
 // rootWarning is the one line every per-user command prints when it runs as root (D40): root is a user like any
@@ -135,18 +140,27 @@ func runService(sub string, args []string, d serviceDeps) int {
 		fmt.Fprintln(d.stderr, sub+":", err)
 		return 2
 	}
-	warnRoot(d.stderr, d.uid)
 	cfg, err := d.load(serveFlags{config: f.config})
 	if err != nil {
 		fmt.Fprintln(d.stderr, sub+":", err)
 		return 1
 	}
+	// stop and uninstall are exempt (#678 P3-5): a running service of cirak's must stay stoppable when the config
+	// file is gone
+	if sub != "uninstall" && sub != "stop" && noConfig(cfg.Path, f.config, cfg.EnvConfigured) {
+		fmt.Fprintln(d.stderr, noConfigLine)
+		return 1
+	}
+	// the root warning comes after the no-config check, so a root with no config sees the one line only (#678 P3-3)
+	warnRoot(d.stderr, d.uid)
 	s := &service{d: d, cfg: cfg}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	switch sub {
 	case "start":
 		err = s.start(ctx)
+	case "restart":
+		err = s.restart(ctx, f.force)
 	case "stop":
 		err = s.stop(ctx, f.force)
 	case "status":
@@ -248,15 +262,54 @@ func (s *service) unitFileName(k serviceKind) string {
 	return unitName
 }
 
-func (s *service) start(ctx context.Context) error {
-	switch k := s.kind(ctx); k {
+func (s *service) start(ctx context.Context) error { return s.startScope(ctx, false) }
+
+// startScope starts the service of this scope. fresh is true right after a stop (restart, connect, token rotate): the
+// process is gone, so the record is rewritten. A start over a service that is already RUNNING (cirak's own unit) with
+// a config that changed since the last recorded start is refused (R2-9): enable --now would leave the old config
+// running. A running service with an unknown or up-to-date record keeps the old, idempotent behaviour.
+func (s *service) startScope(ctx context.Context, fresh bool) error {
+	k := s.kind(ctx)
+	running := false
+	if k != serviceForeground {
+		running = !fresh && s.isRunning(ctx, k)
+		if running && s.appliedState() == appliedNo {
+			return errors.New(staleConfigMessage)
+		}
+	}
+	var err error
+	switch k {
 	case serviceSystemdUser, serviceSystemdSystem:
-		return s.startSystemd(ctx, k)
+		err = s.startSystemd(ctx, k)
 	case serviceLaunchdAgent, serviceLaunchdDaemon:
-		return s.startLaunchd(ctx, k)
+		err = s.startLaunchd(ctx, k)
 	default:
 		return s.startForeground(ctx)
 	}
+	if err == nil && !running {
+		s.recordApplied()
+	}
+	return err
+}
+
+// restart applies the config on disk to a running service: stop (through the restart guard) then start. A service
+// that is not running is just started; a service file cirak did not write is never touched.
+func (s *service) restart(ctx context.Context, force bool) error {
+	k := s.kind(ctx)
+	if k == serviceForeground {
+		return errors.New("no user service manager: there is nothing to restart; stop the foreground Bridge and run cirak start")
+	}
+	if p, err := s.managedPath(k); err == nil {
+		if data, rerr := os.ReadFile(p); rerr == nil && !hasServiceMarker(data) {
+			return fmt.Errorf("%s was not written by cirak; leaving it in place", p)
+		}
+	}
+	if s.isRunning(ctx, k) {
+		if err := s.stop(ctx, force); err != nil {
+			return err
+		}
+	}
+	return s.startScope(ctx, true)
 }
 
 func (s *service) startSystemd(ctx context.Context, k serviceKind) error {
@@ -276,7 +329,7 @@ func (s *service) startSystemd(ctx context.Context, k serviceKind) error {
 	if err := s.run(ctx, "systemctl", systemctlArgs(k, "enable", "--now", s.unitFileName(k))...); err != nil {
 		return err
 	}
-	if k == serviceSystemdUser {
+	if k == serviceSystemdUser && !s.lingerOn(ctx) {
 		fmt.Fprintln(s.d.stdout, "hint: to keep the service running after logout, run `loginctl enable-linger $USER` (a system-level setting; cirak never runs it)")
 	}
 	return nil
@@ -403,6 +456,13 @@ func (s *service) startForeground(context.Context) error {
 	if err != nil {
 		return err
 	}
+	if s.cfg.AdminSocket != "" {
+		// the runtime directory of a user without a user manager may be gone: make the socket directory (0700,
+		// owned by this process) so the admin socket and the restart guard work (R2-7)
+		if err := ensurePrivateDir(filepath.Dir(s.cfg.AdminSocket), os.Geteuid()); err != nil {
+			return fmt.Errorf("the admin socket directory: %w", err)
+		}
+	}
 	fmt.Fprintln(s.d.stdout, "no systemd user manager: running the Bridge in the foreground (Ctrl-C to stop)")
 	env := os.Environ()
 	if s.cfg.Path != "" {
@@ -522,7 +582,13 @@ func (s *service) status(ctx context.Context) error {
 	} else {
 		fmt.Fprintf(s.d.stdout, "sessions: %d\n", s.cfg.Sessions)
 	}
-	fmt.Fprintln(s.d.stdout, s.runningLine(ctx))
+	running := s.runningLine(ctx)
+	fmt.Fprintln(s.d.stdout, running)
+	if strings.HasPrefix(running, "running: yes") {
+		for _, l := range s.applyLines() {
+			fmt.Fprintln(s.d.stdout, l)
+		}
+	}
 	if s.cfg.AdminSocket == "" {
 		fmt.Fprintln(s.d.stdout, "in-flight: unknown (writer.admin_socket is not configured)")
 	} else if n, err := s.d.probe(ctx, s.cfg.AdminSocket); err != nil {
@@ -696,7 +762,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		goos: runtime.GOOS, uid: os.Geteuid(), getenv: getenv, home: os.UserHomeDir,
 		executable: os.Executable, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		isTTY: stdinIsTerminalPortable(), runner: execServiceRunner{}, exec: serviceExec,
-		probe: admin.CallStatus, userName: currentUserName(),
+		probe: admin.CallStatus, userName: currentUserName(), dial: dialOnceTimeout,
 	}
 	d.load = func(f serveFlags) (serviceConfig, error) {
 		l, err := loadEffective(f, d.getenv, uint32(d.uid), d.home)
@@ -713,6 +779,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		if cfg.Listen == "" {
 			cfg.Listen = "127.0.0.1:8080"
 		}
+		cfg.EnvConfigured = envExplicit(g)
 		cfg.TokenMaxLifetime = g("CIRAK_TOKEN_MAX_LIFETIME")
 		cfg.TokenCredential = g("CIRAK_TOKEN_CREDENTIAL") != ""
 		for _, k := range []string{"token.file", "token.expires"} {
@@ -745,6 +812,37 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 func stdinIsTerminalPortable() bool {
 	fi, err := os.Stdin.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// noConfigLine is the one line every per-user command prints when there is nothing to work with (rc.2 "noise"
+// finding): instead of env-only defaults.
+const noConfigLine = "no config: run cirak init"
+
+// noConfig reports whether a command has no configuration: no config file, no explicit --config, and no explicit
+// environment (the H6 explicit environment keeps working as before).
+func noConfig(path, flagPath string, envConfigured bool) bool {
+	return path == "" && flagPath == "" && !envConfigured
+}
+
+// envExplicit reports whether the environment names the daemon's own settings (the allowed roots or a token source),
+// under the CIRAK_ or the legacy prefix.
+func envExplicit(get func(string) string) bool {
+	for _, n := range []string{"ALLOWED_ROOTS", "TOKEN_FILE", "TOKEN", "TOKEN_CREDENTIAL"} {
+		if get(envPrefix+n) != "" || get(legacyPrefix+n) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// lingerOn reports whether systemd keeps this user's services after logout (R2-8): `loginctl show-user <uid> -p
+// Linger` with a fixed argument list and a short timeout; any failure or any other answer is "not known on", so the
+// hint is printed as before.
+func (s *service) lingerOn(ctx context.Context) bool {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := s.d.runner.Output(cctx, "loginctl", "show-user", strconv.Itoa(s.d.uid), "-p", "Linger")
+	return err == nil && strings.TrimSpace(string(out)) == "Linger=yes"
 }
 
 // currentUserName is the invoking user's account name, "" when the account database cannot say.
@@ -789,6 +887,9 @@ func (s *service) notOurs(k serviceKind) (string, bool) {
 		return "", false
 	case err == nil:
 		return p + " was not written by cirak; leaving it in place", true
+	case !errors.Is(err, os.ErrNotExist):
+		// an unreadable file (EACCES, a directory) is not an absent one: say so, and still touch nothing (#686 P3-3)
+		return "cirak is not running (the service file at " + p + " could not be read: " + unwrapErr(err).Error() + "; leaving it in place)", true
 	}
 	return "cirak is not running (no service file at " + p + ")", true
 }

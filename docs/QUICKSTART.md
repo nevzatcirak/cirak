@@ -178,9 +178,25 @@ Next steps:
 ```
 
 The root check is the live F-H5-1/F-H5-2 rule: the root must exist, be canonical and owned by `root` or the service
-user, and the service user needs `r-x` on it (and read on its `.git`); on failure `init` prints the exact
-`chown root:<group> <root> && chmod 0710 <root> && setfacl -m u:<service-user>:rwx <root>` fix and **never applies
-it** ([cmd/cirak/init.go:560-573](../cmd/cirak/init.go), ADR-027 §2 item 2).
+user, and the service user needs `r-x` on it (and read on its `.git`); on failure `init` prints the exact fix and **never applies
+it** ([cmd/cirak/init.go](../cmd/cirak/init.go), ADR-027 §2 item 2): for a service user
+`chown root:<group> <root> && chmod 0710 <root> && setfacl -m u:<service-user>:rwx <root>`; for you (operator mode, the
+normal path) your own command. A workspace root you type that does not exist yet is created for you after a `[Y/n]`
+(one directory, mode `0700`) when its parent is writable by you; otherwise `init` prints
+`sudo install -d -o <you> -g <group> -m 0700 <dir>` and asks again. `init` also finds an OpenCode of **yours** on any
+loopback port (for example `opencode serve --port 4196`): on Linux from the sockets of your own uid, on macOS from
+`lsof -n -P -l -a -iTCP -sTCP:LISTEN -u <your uid>` (the selectors are ANDed and only rows of your numeric uid count); a URL you type that names another address than the listener (`127.0.0.1` against a `::1`-only server, or `localhost`) is not confirmed as yours and gets no credential; a server bound to `::1` only is probed on `::1`, and a server bound to every interface
+(`0.0.0.0`) is found only in the range 4096..4110. It never offers another user's server as the default.
+An existing config is detected **first**: `init` asks `Replace it (a backup of the old file is kept)? [y/N]` before any
+other question (`--yes` without `--force` stops at once), so a summary you accepted is never silently dropped.
+`init` configures `writer.admin_socket` for you (`$XDG_RUNTIME_DIR/cirak/admin.sock`, a 0700 directory the user service
+creates itself; on macOS and without `XDG_RUNTIME_DIR`, `~/.local/state/cirak/run/admin.sock`), so `stop` and
+`token rotate` can see whether an execution is in flight. `start`, `status`, `connect`, `token rotate` and `doctor`
+print `no config: run cirak init` when there is no config yet, and exit non-zero; `stop` and `uninstall` still work, so
+a service that cirak wrote can be stopped without its config. The exemption of the daemon's own environment is **by
+name**: any non-empty `CIRAK_ALLOWED_ROOTS`, `CIRAK_TOKEN_FILE`, `CIRAK_TOKEN` or `CIRAK_TOKEN_CREDENTIAL` (or the
+legacy twins) counts as an explicit setup and keeps the commands working as before, even if it is a stale variable of
+your shell; an explicit `--config` does too.
 
 For a service user, run init as that user, or pass `--service-user <name>`: when the invoker differs from the service
 user, init stages the files in a private directory and prints the `install -d/-o/-g/-m` commands for root instead of
@@ -244,8 +260,15 @@ made).
 cirak start       # installs the user service if it is missing, then starts it
 cirak status      # running or not, config path, listen, mode, token expiry, executions in flight
 cirak stop        # stops it; the token is revoked at once
+cirak restart     # applies the config on disk to the running service: stop (through the in-flight guard), then start
 cirak uninstall   # removes the service file Cirak wrote (cirak uninstall --purge also removes its own config, token and state)
 ```
+
+**After `cirak init --force` (or any edit of the config) a running service still uses the OLD config**: `cirak start` refuses
+to pretend otherwise (it says "running with an older config than the file on disk" and names the next command), `cirak status`
+prints `applied: yes | no | unknown` and whether the configured listen address answers, and `cirak restart` applies the new
+config; it refuses while an execution is in flight (`--force` overrides), exactly like `stop`. `init` prints this step itself
+when it replaces a config.
 
 `cirak start` needs no `--config` (the default config path is used). **Every user, root included, has their own Bridge** (D40, ADR-029): as root it prints `running as root: this Bridge is root's own; prefer a normal user for daily use` and uses root's own user manager, else its own system unit `cirak-root.service` (on macOS a LaunchDaemon `com.nevzatcirak.cirak.root`); it never touches a unit it did not write (the live system unit of an install stays as it is). On Linux it writes
 `~/.config/systemd/user/cirak.service` (no `User=`, `Restart=no`: a crash restart would start a new writer lifetime
