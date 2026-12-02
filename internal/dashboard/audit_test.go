@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -504,4 +505,42 @@ func TestAuditSourceInterfaceIsReadOnly(t *testing.T) {
 		t.Errorf("AuditSource has %d methods, want exactly 1", methods)
 	}
 	_ = errors.New
+}
+
+// ADR-031 S3: the ring assigns a monotonic seq at append, newest entries carry the highest, the counter survives
+// rotation (it is not a ring index), and the JSON wire form is a decimal string.
+func TestRingAssignsAMonotonicSeqAtAppend(t *testing.T) {
+	r := NewAuditRing()
+	for i := 0; i < AuditRingSize+5; i++ {
+		r.add(AuditEntry{Time: time.Unix(int64(i), 0), Message: "m", Event: "prompt_submission"})
+	}
+	es := r.Entries() // newest first
+	if len(es) != AuditRingSize {
+		t.Fatalf("ring holds %d", len(es))
+	}
+	if es[0].Seq != uint64(AuditRingSize+5) {
+		t.Fatalf("newest seq = %d, want %d (a counter, not a ring index)", es[0].Seq, AuditRingSize+5)
+	}
+	for i := 1; i < len(es); i++ {
+		if es[i].Seq != es[i-1].Seq-1 {
+			t.Fatalf("seq not strictly consecutive at %d: %d then %d", i, es[i-1].Seq, es[i].Seq)
+		}
+	}
+	if es[len(es)-1].Seq != 6 {
+		t.Fatalf("oldest retained seq = %d, want 6 after 5 rotations", es[len(es)-1].Seq)
+	}
+	b, err := json.Marshal(es[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"seq":"1005"`) {
+		t.Fatalf("seq must be a decimal string on the wire (a number loses precision above 2^53): %s", b)
+	}
+	// a 2^53+1 value survives the round trip exactly
+	big := AuditEntry{Seq: 1<<53 + 1}
+	bb, _ := json.Marshal(big)
+	var back AuditEntry
+	if err := json.Unmarshal(bb, &back); err != nil || back.Seq != 1<<53+1 {
+		t.Fatalf("round trip: %v %d", err, back.Seq)
+	}
 }

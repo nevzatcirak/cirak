@@ -17,12 +17,12 @@ func ValidateIdentityAllowlist(list []Identity) error {
 }
 
 // MatchIdentity compares the forward-auth identity pair with the one allowlisted entry. The
-// user is compared byte-exactly after trimming surrounding whitespace (GitHub logins are
+// user is compared byte-exactly after trimming surrounding ASCII space and tab only (R769 P3-1: Unicode white space is part of the value) (GitHub logins are
 // case-insensitive on GitHub, but the ADR deliberately does not case-fold: the configured
 // login is the exact string); the email is compared byte-exactly. Both comparisons are
 // constant-time and both must match. Empty values never match.
 func MatchIdentity(allowed Identity, user, email string) bool {
-	user = strings.TrimSpace(user)
+	user = strings.Trim(user, " \t")
 	if user == "" || email == "" {
 		return false
 	}

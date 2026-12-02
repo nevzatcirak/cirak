@@ -533,3 +533,21 @@ func TestCleanPathTable(t *testing.T) {
 		}
 	}
 }
+
+// R769 P3-1 (#772): every authentication refusal class counts against the budget, and the identity class is pinned on its
+// own: the secret is right and the identity is wrong, ten times, and the eleventh request of that peer is 429.
+func TestIdentityRefusalsCountAgainstTheBudget(t *testing.T) {
+	g, up, _ := newGate(t)
+	peer := func(r *http.Request) { r.RemoteAddr = "10.7.7.7:5000" }
+	for i := 0; i < 10; i++ {
+		if w := serve(g, req("GET", "/health", peer, with(HeaderUser, "someone-else"))); w.Code != 403 {
+			t.Fatalf("identity refusal %d = %d", i, w.Code)
+		}
+	}
+	if w := serve(g, req("GET", "/health", peer)); w.Code != 429 {
+		t.Fatalf("ten identity refusals must block the peer: %d", w.Code)
+	}
+	if up.count() != 0 {
+		t.Fatalf("upstream calls = %d", up.count())
+	}
+}

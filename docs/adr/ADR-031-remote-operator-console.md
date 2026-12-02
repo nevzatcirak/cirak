@@ -320,6 +320,24 @@ one window; the working-tree diff is **one** read and only on the first page; pe
 messages already read (no extra read). So at most **5 native reads per page**, no read of a whole list (a long session
 is paged; a single window over the cap is the stated residual above), and no source is read from its start to compute anything.
 
+**PROPOSED amendment (slice S3, 2026-12-02; NOT implemented, NOT accepted; own review required; only the desk under D19 or the
+maintainer can accept it; until then the "Native source N, exactly" rule above stands as written and S3 implements it
+as written).** *Problem (#733 P3-2 / #740 P3-2):* after a window shrink (`limit` 100, 50 or 25) a successful smaller
+window may simply not contain the anchor message although the anchor still exists further down the list, and the rule
+above would then report a false "history moved". *Proposal:* when the anchor is not found in a window that was read at a
+shrunk size, do not stop: page down through that window's **own returned cursor** (the `Next` of the shrunk read), one
+shrunk window at a time, and look for the anchor ID in each, spending reads from the same budget of five; the anchor is
+declared vanished ("history moved") only when a window whose cursor is empty (the oldest) or the budget is reached
+without containing it, and in the budget case the source ends with the explicit marker "history window too large to
+resume, reload the first page" instead. *Which cursor becomes the next page's `h`:* the cursor that was passed to the
+read of the window that CONTAINED the last emitted item (the same rule as today, applied to the shrunk window), never
+the cursor of a window that was only skipped over while searching. *Tests to add if accepted:* a session of 200 messages
+whose full window exceeds 8 MiB, read with the shrink, with the anchor in the OLDER half (so the first shrunk window,
+the newest 100, does not contain it): the page continues from the anchor with no duplicate and no gap; the same with the
+budget exhausted (the explicit marker, never a guess); an anchor that really vanished (the marker). *Mutant to add:* the
+search stops after the first shrunk window (a false "history moved"). *Cost:* up to three extra window reads on the
+rare page that both shrinks and resumes, inside the existing budget of five.
+
 ### Pagination, bounds and redaction
 
 - Cursor pagination (above), newest first with `limit` (default 50, maximum 100); a response cap of 512 KiB; a
@@ -333,6 +351,25 @@ is paged; a single window over the cap is the stated residual above), and no sou
 - **Interface additions (amendment of T11, proposed):** `Source` gains exactly one reader,
   `SessionTimeline(ctx, harness, id string, page TimelinePage) (Timeline, error)`; the method-set test is updated in
   the same slice, and a test still proves that no method of `Source` mutates.
+- **S3 step 0 record (2026-12-02; read-only fetch of the upstream source at the release tag `v1.19.4`, output treated as data;
+  fixture `internal/adapters/opencode/testdata/messages_parts_1_19_4.json`, hand-written from it, NOT captured from a live
+  server).** *Part union* (`types.gen.ts`): every part has `id`, `sessionID`, `messageID`, `type`; the variants are `text`
+  (`text`, optional `synthetic`, `ignored`, `time`), `reasoning` (`text`, `time`), `tool` (`callID`, `tool`, `state`), `file`
+  (`mime`, `filename?`, `url`), `subtask`, `step-start`, `step-finish` (`reason`, `cost`, `tokens`), `snapshot`, `patch`
+  (`hash`, `files[]`), `agent`, `retry`, `compaction`. *Tool state:* `pending` has only `input` and `raw`; `running` has `input`,
+  optional `title`, `time.start`; `completed` has `input`, `output`, `title`, `metadata`, `time{start,end}`; `error` has
+  `input`, `error`, `time{start,end}` and **no** `title` or `output`. The timeline therefore treats `title`, `output` and
+  `time` as optional and never assumes them. *Message info:* a user message has `role`, `time.created`, `agent`,
+  `model{providerID,modelID}` (nested) and optional `summary{title?, body?, diffs[]}` with `FileDiff{file, before, after,
+  additions, deletions}` and **no `status` field at this tag**; an assistant message has `time{created, completed?}`,
+  `parentID`, flat `modelID`/`providerID`, `path{cwd,root}`, `finish?`, `error?`, and `summary` is a boolean there (so the
+  diff list is read from user messages only). *Order:* the upstream `page()` queries `ORDER BY time_created DESC, id DESC`
+  with `limit+1`, then reverses, so a page is **oldest-first within the page** and its returned cursor is the **oldest row of
+  the page**, to be passed as `before` for the next older page; parts of a message are ordered by part id. **UNVERIFIED:** the
+  route handler was not fetched, so that `GET /session/:id/message` returns exactly `page()`'s order, that it sets
+  `X-Next-Cursor` (the Bridge's `HistoryPage` reads that header), the default `limit`, and whether the generated SDK's
+  `before` query exists at this tag (the OpenAPI document lists it). The Bridge keeps depending only on "chronological within
+  a page, `before` continues toward older messages" (the stated MCP server instruction), and locates every anchor by ID.
 - **UNVERIFIED:** the response shape of OpenCode `parts` (tool part fields, text part fields). ADR-023 recorded only
   `info.summary`; slice 3 step 0 must record the shapes from the pinned upstream source and fixture them before the
   merge code is written. The routes of this section are those of the ADR-023 pin (`148842ef`, verified against ADR-023
