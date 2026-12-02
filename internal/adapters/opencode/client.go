@@ -364,3 +364,14 @@ func (c *Client) HistoryPage(ctx context.Context, id string, limit int, before s
 	}
 	return m, next, e
 }
+
+// Message reads one native message by ID (GET /session/<id>/message/<messageID>), with its parts. It is a read; the IDs are
+// validated before any request. ErrResponseTooLarge applies as for every read.
+func (c *Client) Message(ctx context.Context, id, messageID string) (Message, error) {
+	var m Message
+	if !ValidID(id, "ses") || !ValidID(messageID, "msg") {
+		return m, errors.New("invalid native session or message ID")
+	}
+	e := c.do(ctx, "GET", "/session/"+id+"/message/"+messageID, nil, &m)
+	return m, e
+}

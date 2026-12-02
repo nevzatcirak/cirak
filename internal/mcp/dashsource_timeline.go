@@ -72,7 +72,10 @@ func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, pa
 		if !d.claude[id] {
 			return dashboard.Timeline{}, dashboard.ErrNotFound
 		}
-		d.claudeInput(id, &in)
+		if page.Expand != "" {
+			return d.claudeExpand(id, page)
+		}
+		d.claudeInput(id, &in, page.Redactor)
 	default:
 		_, c, err := d.authorizedOpenCode(ctx, harness, id)
 		if err != nil {
@@ -85,7 +88,10 @@ func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, pa
 		if archived && !dashboard.ArchivedShown(ctx) {
 			return dashboard.Timeline{}, dashboard.ErrNotFound
 		}
-		in.Native = openCodeNative{c: c, id: id}
+		if page.Expand != "" {
+			return d.openCodeExpand(ctx, c, id, page)
+		}
+		in.Native = openCodeNative{c: c, id: id, red: page.Redactor}
 		in.WorkingTree = func(ctx context.Context) (dashboard.DiffResult, error) {
 			files, err := c.VCSDiff(ctx, opencode.VCSModeGit, -1)
 			if err != nil {
@@ -121,8 +127,9 @@ func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, pa
 
 // openCodeNative reads one HistoryPage window and converts it, oldest first, into capped message items.
 type openCodeNative struct {
-	c  *opencode.Client
-	id string
+	c   *opencode.Client
+	id  string
+	red *dashboard.Redactor // the dashboard's redactor, applied before every cut (nil: the default list)
 }
 
 func (o openCodeNative) Window(ctx context.Context, limit int, before string) (dashboard.NativeWindow, error) {
@@ -133,17 +140,31 @@ func (o openCodeNative) Window(ctx context.Context, limit int, before string) (d
 	if err != nil {
 		return dashboard.NativeWindow{}, err
 	}
-	w := dashboard.NativeWindow{Next: next, Messages: make([]dashboard.NativeMessage, 0, len(msgs))}
-	for _, m := range msgs {
-		w.Messages = append(w.Messages, convertMessage(m))
+	conv, err := convertWindow(ctx, msgs, func(m opencode.Message) dashboard.NativeMessage { return convertMessage(o.red, m) })
+	if err != nil {
+		return dashboard.NativeWindow{}, err
 	}
-	return w, nil
+	return dashboard.NativeWindow{Next: next, Messages: conv}, nil
+}
+
+// convertWindow converts a window message by message and stops at once when the request context ends (#804 P3-1: a
+// hostile window of escape-heavy messages used to be converted in full whatever the caller did).
+func convertWindow(ctx context.Context, msgs []opencode.Message, conv func(opencode.Message) dashboard.NativeMessage) ([]dashboard.NativeMessage, error) {
+	out := make([]dashboard.NativeMessage, 0, len(msgs))
+	for _, m := range msgs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		out = append(out, conv(m))
+	}
+	return out, nil
 }
 
 // convertMessage turns one native message into an atomic item. Part fields are read defensively and every one is
 // optional (the tool state's `title`, `output` and `time` do not exist on every status: ADR-031 section 4 step 0); a tool
-// OUTPUT is never carried (an output is the per-item expand of slice S4), and only text parts carry text.
-func convertMessage(m opencode.Message) dashboard.NativeMessage {
+// OUTPUT is never carried (an output is the per-item expand of slice S4: the part only says it has one), and only text parts
+// carry text.
+func convertMessage(red *dashboard.Redactor, m opencode.Message) dashboard.NativeMessage {
 	var lines []dashboard.PartLine
 	for _, raw := range m.Parts {
 		var p struct {
@@ -152,8 +173,9 @@ func convertMessage(m opencode.Message) dashboard.NativeMessage {
 			Text  string `json:"text"`
 			Tool  string `json:"tool"`
 			State struct {
-				Status string `json:"status"`
-				Title  string `json:"title"`
+				Status string          `json:"status"`
+				Title  string          `json:"title"`
+				Output json.RawMessage `json:"output"`
 			} `json:"state"`
 		}
 		if json.Unmarshal(raw, &p) != nil {
@@ -165,6 +187,7 @@ func convertMessage(m opencode.Message) dashboard.NativeMessage {
 			line.Text = p.Text
 		case "tool":
 			line.Tool, line.Status, line.Title = p.Tool, p.State.Status, p.State.Title
+			line.HasOutput = outputText(p.State.Output) != "" // the output itself is NOT carried: it is behind the expand route
 		}
 		lines = append(lines, line)
 	}
@@ -174,7 +197,7 @@ func convertMessage(m opencode.Message) dashboard.NativeMessage {
 		diffs = summaryDiffs(m.Info.Summary)
 	}
 	return dashboard.NativeMessage{ID: m.Info.ID, Created: time.UnixMilli(m.Info.Time.Created),
-		Item: dashboard.NewMessageItem(m.Info.Role, lines, diffState, diffs)}
+		Item: dashboard.NewMessageItem(red, m.Info.Role, lines, diffState, diffs)}
 }
 
 // summaryDiffs reads the file list of info.summary.diffs (no extra native read; the patch stays behind the existing diff view).
@@ -199,7 +222,7 @@ func summaryDiffs(raw json.RawMessage) []dashboard.DiffLine {
 // claudeInput fills the Claude half of the timeline input from the history store (a read-only query) after the admission
 // the caller already made. A history that cannot be read makes the native source unavailable for the page; an adapter that
 // is not enabled leaves one explicit row saying so.
-func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput) {
+func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput, red *dashboard.Redactor) {
 	if d.claudeH == nil {
 		in.NativePending = claudeNotEnabled
 		return
@@ -225,7 +248,7 @@ func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput) {
 				order = append(order, r.ExecutionID)
 			}
 			msgs = append(msgs, dashboard.NativeMessage{ID: recID, Created: r.At,
-				Item: dashboard.NewMessageItem("user", []dashboard.PartLine{{ID: recID, Type: "text", Text: r.Prompt}}, "", nil)})
+				Item: dashboard.NewMessageItem(red, "user", []dashboard.PartLine{{ID: recID, Type: "text", Text: r.Prompt}}, "", nil)})
 		case claudecode.KindAssistantBlock:
 			if r.Block == nil {
 				continue
@@ -235,9 +258,10 @@ func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput) {
 			case "text":
 				line.Text = r.Block.Text
 			case "tool_use":
-				line.Type, line.Tool = "tool", r.Block.Name // the tool input and any result stay out of S3 (the expand route of S4)
+				// the tool input is not on the page; the expand route shows it (redacted and capped). The store keeps no tool output.
+				line.Type, line.Tool, line.HasOutput = "tool", r.Block.Name, r.Block.Input != ""
 			}
-			msgs = append(msgs, dashboard.NativeMessage{ID: recID, Created: r.At, Item: dashboard.NewMessageItem("assistant", []dashboard.PartLine{line}, "", nil)})
+			msgs = append(msgs, dashboard.NativeMessage{ID: recID, Created: r.At, Item: dashboard.NewMessageItem(red, "assistant", []dashboard.PartLine{line}, "", nil)})
 		case claudecode.KindTurnEnd:
 			ends[r.ExecutionID] = r
 		}
@@ -254,7 +278,8 @@ func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput) {
 			x.State, x.Updated, x.Ended = e.State, e.At, &t
 		}
 		if d.claudeH.Owns(exec) { // the adapter's own live view of an execution it holds wins over the recorded one
-			if live, err := d.claudeH.Get(exec); err == nil {
+			// the live record must name THIS session: a record of another session never replaces the recorded state (#804)
+			if live, err := d.claudeH.Get(exec); err == nil && live.SessionID == qualified {
 				x.State, x.Updated, x.Ended = live.State, live.Updated, copyTimePtr(live.Ended)
 				// item 7, the liveness half: the report-only block the Claude runner holds for a live execution (ADR-021 section
 				// 8, the ADR-017 analogue) and the first observation of a native-read failure window. There is no permission

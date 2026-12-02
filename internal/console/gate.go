@@ -367,17 +367,52 @@ type prefixRoute struct {
 	match  func(rest string) (path, template, session string, ok bool)
 }
 
+// itemPartPattern mirrors the dashboard's shape of a message ID and of a part ID in the expand route.
+var itemPartPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+// validItem accepts "<message id>" and "<message id>:<part id>", nothing else.
+func validItem(v string) bool {
+	m, p, hasPart := strings.Cut(v, ":")
+	return itemPartPattern.MatchString(m) && (!hasPart || itemPartPattern.MatchString(p))
+}
+
+// The session routes of the dashboard: the detail page, a turn's diff, and (ADR-031 S4) the timeline page and the per-item
+// expand page. Their templates are the journal's route names.
+const (
+	tmplSession   = "/session/{harness}/{id}"
+	tmplTurn      = "/session/{harness}/{id}/turn/{message}"
+	tmplTimeline  = "/session/{harness}/{id}/timeline"
+	tmplItem      = "/session/{harness}/{id}/timeline/item/{item}"
+	tmplTimelineJ = "/api/session/{harness}/{id}/timeline"
+)
+
 func matchSessionPath(rest string) (string, string, string, bool) {
 	parts := strings.Split(rest, "/")
-	turn := len(parts) == 4 && parts[2] == "turn"
-	if (len(parts) != 2 && !turn) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
+	if len(parts) < 2 || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) {
 		return "", "", "", false
 	}
 	session := parts[0] + ":" + parts[1]
-	if turn {
-		return "/session/" + parts[0] + "/" + parts[1] + "/turn/" + parts[3], "/session/{harness}/{id}/turn/{message}", session, true
+	base := "/session/" + parts[0] + "/" + parts[1]
+	switch {
+	case len(parts) == 2:
+		return base, tmplSession, session, true
+	case len(parts) == 4 && parts[2] == "turn" && idPattern.MatchString(parts[3]):
+		return base + "/turn/" + parts[3], tmplTurn, session, true
+	case len(parts) == 3 && parts[2] == "timeline":
+		return base + "/timeline", tmplTimeline, session, true
+	case len(parts) == 5 && parts[2] == "timeline" && parts[3] == "item" && validItem(parts[4]):
+		return base + "/timeline/item/" + parts[4], tmplItem, session, true
 	}
-	return "/session/" + parts[0] + "/" + parts[1], "/session/{harness}/{id}", session, true
+	return "", "", "", false
+}
+
+// matchAPISessionPath is the JSON twin of the timeline: GET /api/session/<harness>/<id>/timeline.
+func matchAPISessionPath(rest string) (string, string, string, bool) {
+	parts := strings.Split(rest, "/")
+	if len(parts) != 3 || parts[2] != "timeline" || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) {
+		return "", "", "", false
+	}
+	return "/api/session/" + parts[0] + "/" + parts[1] + "/timeline", tmplTimelineJ, parts[0] + ":" + parts[1], true
 }
 
 func matchStateSessionPath(rest string) (string, string, string, bool) {
@@ -392,6 +427,7 @@ func matchStateSessionPath(rest string) (string, string, string, bool) {
 // matcher here is NOT reachable through the gate (fail closed), and TestGateRoutesAreTheDashboardRouteTable fails.
 var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	"/session/":           matchSessionPath,
+	"/api/session/":       matchAPISessionPath,
 	"/api/state/session/": matchStateSessionPath,
 }
 
@@ -467,12 +503,12 @@ func matchTarget(r *http.Request) (target, bool) {
 		return target{}, false
 	}
 	if exactSet[p] {
-		return target{path: p, query: cleanQuery(q, pageRoutes[p]), template: p}, true
+		return target{path: p, query: cleanQuery(q, queryPolicy{page: pageRoutes[p]}), template: p}, true
 	}
 	for _, pr := range prefixList {
 		if rest, ok := strings.CutPrefix(p, pr.prefix); ok {
 			if built, tmpl, session, ok := pr.match(rest); ok {
-				return target{path: built, query: cleanQuery(q, false), template: tmpl, session: session}, true
+				return target{path: built, query: cleanQuery(q, queryPolicy{timeline: tmpl == tmplTimeline || tmpl == tmplTimelineJ}), template: tmpl, session: session}, true
 			}
 			return target{}, false
 		}
@@ -480,10 +516,15 @@ func matchTarget(r *http.Request) (target, bool) {
 	return target{}, false
 }
 
-// cleanQuery keeps only the two query values the dashboard reads, each in its one valid form: archived=1 and, on the
-// audit routes, page=<digits>. The first occurrence of a key decides (as url.Values.Get does); every other pair is
-// dropped, never forwarded and never an error.
-func cleanQuery(q string, allowPage bool) string {
+// queryPolicy says which of the optional query values a route reads: page (the audit routes) and the timeline's before and
+// limit (the timeline page and its JSON twin; the expand route reads neither).
+type queryPolicy struct{ page, timeline bool }
+
+// cleanQuery keeps only the query values the dashboard reads, each in its one valid form: archived=1, on the audit routes
+// page=<digits>, and on the timeline routes before=<URL-safe base64, at most 4 KiB> and limit=<1 to 3 digits, not zero>.
+// The first occurrence of a key decides (as url.Values.Get does); every other pair is dropped, never forwarded and never
+// an error.
+func cleanQuery(q string, pol queryPolicy) string {
 	if q == "" {
 		return ""
 	}
@@ -498,12 +539,46 @@ func cleanQuery(q string, allowPage bool) string {
 		switch {
 		case k == "archived" && v == "1":
 			out = append(out, "archived=1")
-		case k == "page" && allowPage && validPage(v):
+		case k == "page" && pol.page && validPage(v):
 			out = append(out, "page="+v)
+		case k == "before" && pol.timeline && validCursor(v):
+			out = append(out, "before="+v)
+		case k == "limit" && pol.timeline && validLimit(v):
+			out = append(out, "limit="+v)
 		}
 	}
 	sort.Strings(out)
 	return strings.Join(out, "&")
+}
+
+// maxCursorBytes mirrors dashboard.TimelineMaxCursorBytes.
+const maxCursorBytes = 4 << 10
+
+func validCursor(v string) bool {
+	if v == "" || len(v) > maxCursorBytes {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_', c == '-', c == '=':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validLimit(v string) bool {
+	if len(v) == 0 || len(v) > 3 || v == "0" || v == "00" || v == "000" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func validPage(v string) bool {

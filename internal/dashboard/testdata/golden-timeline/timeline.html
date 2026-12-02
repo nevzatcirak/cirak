@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timeline ses_a - Cirak</title>
+<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<span class="brand">Cirak</span>
+<details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
+<li><a href="/" aria-current="page">Sessions</a></li>
+<li><a href="/executions">Executions</a></li>
+<li><a href="/catalog">Catalog and archived</a></li>
+<li><a href="/audit">Audit</a></li>
+<li><a href="/health">About and health</a></li>
+</ul></nav></details>
+<span class="spacer"></span>
+<span class="label" id="instance">demo</span>
+<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+<span class="label">Read-only</span>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<p class="banner" id="stale" role="status" hidden></p>
+
+
+
+
+
+<section class="timeline-page cards" aria-labelledby="h-main">
+<h1 id="h-main">Timeline <code>ses_a</code></h1>
+<p><a href="/session/opencode/ses_a">Back to the session</a></p>
+<div class="card">
+<p class="label" id="note-chat">Cirak does not see the chat text: what a person types in Claude Chat is not visible here until it arrives as a send_prompt call, so this page is not a full chat transcript.</p>
+<p class="label" id="note-redaction">Redaction is a convenience: a secret that matches no pattern is still shown, and a secret split across two parts or messages is not caught. Tool outputs and bash command text are collapsed by default.</p>
+<p class="label" id="note-order">Newest first. Items come from three sources (the audit ring, the native messages and the executions); each source keeps its own order, and the times are display only.</p>
+<h2 id="h-legend" class="visually-hidden">Legend</h2>
+<ul class="legend" aria-labelledby="h-legend">
+<li><span class="chip chip--outline">MCP call from Chat</span> the audit ring: the event, its outcome and the size of the prompt, never its text</li>
+<li><span class="chip chip--outline">User message</span> and <span class="chip chip--outline">Assistant message</span> the native history: texts are redacted and capped, a tool command line is collapsed, a tool output is behind its own link</li>
+<li><span class="chip chip--outline">Execution</span> the current state of one run, as of this page: there is no state history</li>
+</ul>
+
+</div>
+<section class="card" aria-labelledby="h-work">
+<h2 id="h-work">Working tree</h2>
+<p class="label">working tree, not per turn</p>
+<ul class="files"><li>modified <code>main.go</code> <span class="stat-add">+4</span> <span class="stat-del">-1</span></li>
+<li>added <code>docs/&lt;i&gt;.md</code> <span class="stat-add">+9</span> <span class="stat-del">-0</span></li>
+</ul>
+<p class="label">1 more file; the patch is on the session page</p>
+</section>
+<section class="card" aria-labelledby="h-items">
+<h2 id="h-items">Items, newest first</h2>
+<ol class="tl-items">
+<li class="tl-item tl-execution" id="item-execution-3">
+<p class="tl-head"><span class="chip chip--outline">Execution</span> <time datetime="2026-12-02T11:58:30Z" title="2026-12-02 11:58:30Z">1 min ago</time>, 2026-12-02 11:58:30Z <span class="label">(execution started)</span> <code>exec_1</code></p>
+
+
+
+<table class="timeline"><caption class="visually-hidden">The execution of this item</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Execution</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col">Liveness</th></tr></thead>
+<tbody><tr>
+<td><span class="chip chip--info" title="running">Running</span></td>
+<td><code>exec_1</code></td>
+<td><time datetime="2026-12-02T11:58:30Z" title="2026-12-02 11:58:30Z">1 min ago</time></td>
+<td class="num">Running for 1 min 30 s</td>
+<td><span class="chip chip--warn" title="NO_PROGRESS">Stalled</span> </td>
+</tr>
+<tr class="detail"><td colspan="5"><p class="report">No native progress for more than 2 minutes while the session is busy or a retry is past due.</p>
+<dl class="kv">
+<dt>Native status</dt><dd><span class="chip chip--info">Busy</span></dd>
+<dt>Retry</dt><dd>None</dd>
+<dt>Last native progress</dt><dd>None</dd>
+<dt>Stall reason</dt><dd><span class="chip chip--warn">No progress</span></dd>
+<dt>Observed</dt><dd><time datetime="2026-12-02T11:59:55Z" title="2026-12-02 11:59:55Z">5 s ago</time>, 2026-12-02 11:59:55Z</dd>
+</dl>
+<p class="label">This is a report, not a verdict; the Bridge takes no action.</p></td></tr>
+</tbody></table>
+<p class="label">state as of the page that emitted this item, last updated <time datetime="2026-12-02T11:59:55Z" title="2026-12-02 11:59:55Z">2026-12-02 11:59:55Z</time></p>
+</li>
+<li class="tl-item tl-native" id="item-native-msg_a2">
+<p class="tl-head"><span class="chip chip--outline">Assistant message</span> <time datetime="2026-12-02T11:59:00Z" title="2026-12-02 11:59:00Z">1 min ago</time>, 2026-12-02 11:59:00Z <span class="label">(message created)</span> <code>msg_a2</code></p>
+
+
+<p class="label">3 values redacted</p>
+<div class="tl-part">
+<pre class="msg-text">I set the key [redacted] in the environment. &lt;script&gt;alert(1)&lt;/script&gt;</pre>
+
+
+<p class="label">1 value redacted</p>
+</div>
+<div class="tl-part">
+
+<p><span class="badge">bash</span> <span class="label">completed</span></p>
+<details class="collapse"><summary>command line (collapsed)</summary><code class="cmd">curl -H &#39;[redacted] https://example.test &amp;&amp; echo [redacted]</code></details>
+<p><a class="btn" href="/session/opencode/ses_a/timeline/item/msg_a2:prt_a2">Show the collapsed output</a></p>
+
+<p class="label">2 values redacted</p>
+</div>
+<div class="tl-part">
+
+<p><span class="badge">read</span> <span class="label">completed</span></p>
+<p><code class="cmd">&lt;img src=x onerror=alert(1)&gt;</code></p>
+
+
+
+</div>
+
+
+
+
+
+</li>
+<li class="tl-item tl-native" id="item-native-msg_u2">
+<p class="tl-head"><span class="chip chip--outline">User message</span> <time datetime="2026-12-02T11:58:20Z" title="2026-12-02 11:58:20Z">1 min ago</time>, 2026-12-02 11:58:20Z <span class="label">(message created)</span> <code>msg_u2</code></p>
+
+
+<p class="label">1 value redacted</p>
+<div class="tl-part">
+<pre class="msg-text">please run the deploy with [redacted]</pre>
+
+
+<p class="label">1 value redacted</p>
+</div>
+
+<p class="label">diff summary</p>
+<ul class="files"><li><code>deploy/&lt;b&gt;.yaml</code> <span class="stat-add">+3</span> <span class="stat-del">-1</span></li>
+</ul>
+
+
+</li>
+<li class="tl-item tl-audit" id="item-audit-7">
+<p class="tl-head"><span class="chip chip--outline">MCP call from Chat</span> <time datetime="2026-12-02T11:58:00Z" title="2026-12-02 11:58:00Z">2 min ago</time>, 2026-12-02 11:58:00Z <span class="label">(audit record time)</span> <code>audit:7</code></p>
+
+<dl class="kv">
+<dt>Event</dt><dd><code>prompt_submission</code></dd>
+<dt>Outcome</dt><dd>new</dd>
+
+<dt>Principal</dt><dd>local</dd>
+<dt>Execution</dt><dd><code>exec_1</code></dd>
+<dt>Prompt size</dt><dd>21 bytes (the text is not recorded)</dd>
+<dt>Idempotency key</dt><dd>present</dd>
+</dl>
+
+
+</li>
+</ol>
+<p><a class="btn btn--primary" href="/session/opencode/ses_a/timeline?before=eyJnIjoiMSIsInMiOnt9fQ">Older items</a></p>
+</section>
+</section>
+
+
+</main>
+<script src="/dashboard.js"></script>
+</body>
+</html>
