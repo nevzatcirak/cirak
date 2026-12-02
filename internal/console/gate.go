@@ -102,6 +102,9 @@ func ValidIdentity(i Identity) error { return config.ValidateConsoleIdentity(i) 
 // NewGate validates the options and builds the gate.
 func NewGate(o Options) (*Gate, error) {
 	g := &Gate{hosts: map[string]bool{}, ident: o.Identity, observe: o.Observe, journal: o.Journal}
+	if g.journal == nil {
+		g.journal = slogAccess
+	}
 	if len(o.Hosts) == 0 {
 		return nil, errors.New("console.hosts is required: the gate does not start without a host list")
 	}
@@ -166,7 +169,7 @@ func setSecurityHeaders(h http.Header) {
 
 // target is the validated upstream request: built from the matched route, never from the raw request string.
 type target struct {
-	path, query, template, operator string
+	path, query, template, operator, session string
 }
 
 type targetKey struct{}
@@ -209,44 +212,45 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	peer := peerOf(r)
 	if wait, blocked := g.budget.blocked(peer); blocked {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
-		g.refuse(w, peer, http.StatusTooManyRequests, "rate", false)
+		g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, target{})
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		g.refuse(w, peer, http.StatusMethodNotAllowed, "method", false)
+		g.refuse(w, peer, http.StatusMethodNotAllowed, "method", false, target{})
 		return
 	}
 	if bodyPresent(r) {
-		g.refuse(w, peer, http.StatusBadRequest, "body", false)
+		g.refuse(w, peer, http.StatusBadRequest, "body", false, target{})
 		return
 	}
 	t, ok := matchTarget(r)
 	if !ok {
-		g.refuse(w, peer, http.StatusNotFound, "path", false)
+		g.refuse(w, peer, http.StatusNotFound, "path", false, target{})
 		return
 	}
 	// Gate 1: Host, then Origin.
 	host, ok := g.checkHost(r)
 	if !ok {
-		g.refuse(w, peer, http.StatusForbidden, "host", true)
+		g.refuse(w, peer, http.StatusForbidden, "host", true, t)
 		return
 	}
 	if !originOK(r, host) {
-		g.refuse(w, peer, http.StatusForbidden, "origin", true)
+		g.refuse(w, peer, http.StatusForbidden, "origin", true, t)
 		return
 	}
 	// Gate 2: the shared secret, before the identity headers are looked at.
 	if !g.secretOK(r) {
-		g.refuse(w, peer, http.StatusForbidden, "secret", true)
+		g.refuse(w, peer, http.StatusForbidden, "secret", true, t)
 		return
 	}
 	// Gate 3: the identity pair.
 	if !g.identityOK(r) {
-		g.refuse(w, peer, http.StatusForbidden, "identity", true)
+		g.refuse(w, peer, http.StatusForbidden, "identity", true, t)
 		return
 	}
 	t.operator = g.ident.User
+	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session})
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
 
@@ -261,13 +265,17 @@ var refusalText = map[int]string{
 // refuse answers with a fixed body that echoes nothing. Only authentication-class refusals (host, origin, secret,
 // identity) count against the budget: a path, method or body refusal is not an authentication failure, and a browser
 // asking for /favicon.ico behind the one Traefik peer must not lock everybody out.
-func (g *Gate) refuse(w http.ResponseWriter, peer string, status int, reason string, countable bool) {
+func (g *Gate) refuse(w http.ResponseWriter, peer string, status int, reason string, countable bool, t target) {
 	if countable {
 		g.budget.fail(peer)
 	}
 	if g.observe != nil {
 		g.observe(reason)
 	}
+	// A refusal never carries the operator or a session id (ADR-031 section 3): the
+	// operator is empty until the identity pair has matched, and the session id is
+	// recorded only for allowed session routes.
+	g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
 	http.Error(w, refusalText[status], status)
 }
 
@@ -344,9 +352,7 @@ func (g *Gate) identityOK(r *http.Request) bool {
 	if len(u) != 1 || len(e) != 1 || u[0] == "" || e[0] == "" {
 		return false
 	}
-	okU := subtle.ConstantTimeCompare([]byte(u[0]), []byte(g.ident.User))
-	okE := subtle.ConstantTimeCompare([]byte(e[0]), []byte(g.ident.Email))
-	return okU&okE == 1
+	return MatchIdentity(g.ident, u[0], e[0])
 }
 
 // ---- paths ----------------------------------------------------------------------------------------------------
@@ -358,32 +364,33 @@ type exactRoute struct{ path string }
 
 type prefixRoute struct {
 	prefix string
-	match  func(rest string) (path, template string, ok bool)
+	match  func(rest string) (path, template, session string, ok bool)
 }
 
-func matchSessionPath(rest string) (string, string, bool) {
+func matchSessionPath(rest string) (string, string, string, bool) {
 	parts := strings.Split(rest, "/")
 	turn := len(parts) == 4 && parts[2] == "turn"
 	if (len(parts) != 2 && !turn) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
-		return "", "", false
+		return "", "", "", false
 	}
+	session := parts[0] + ":" + parts[1]
 	if turn {
-		return "/session/" + parts[0] + "/" + parts[1] + "/turn/" + parts[3], "/session/{harness}/{id}/turn/{message}", true
+		return "/session/" + parts[0] + "/" + parts[1] + "/turn/" + parts[3], "/session/{harness}/{id}/turn/{message}", session, true
 	}
-	return "/session/" + parts[0] + "/" + parts[1], "/session/{harness}/{id}", true
+	return "/session/" + parts[0] + "/" + parts[1], "/session/{harness}/{id}", session, true
 }
 
-func matchStateSessionPath(rest string) (string, string, bool) {
+func matchStateSessionPath(rest string) (string, string, string, bool) {
 	parts := strings.Split(rest, "/")
 	if len(parts) != 2 || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) {
-		return "", "", false
+		return "", "", "", false
 	}
-	return "/api/state/session/" + parts[0] + "/" + parts[1], "/api/state/session/{harness}/{id}", true
+	return "/api/state/session/" + parts[0] + "/" + parts[1], "/api/state/session/{harness}/{id}", parts[0] + ":" + parts[1], true
 }
 
 // prefixMatchers are the validators of the dashboard's two prefix routes. A prefix route the dashboard gains without a
 // matcher here is NOT reachable through the gate (fail closed), and TestGateRoutesAreTheDashboardRouteTable fails.
-var prefixMatchers = map[string]func(string) (string, string, bool){
+var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	"/session/":           matchSessionPath,
 	"/api/state/session/": matchStateSessionPath,
 }
@@ -464,8 +471,8 @@ func matchTarget(r *http.Request) (target, bool) {
 	}
 	for _, pr := range prefixList {
 		if rest, ok := strings.CutPrefix(p, pr.prefix); ok {
-			if built, tmpl, ok := pr.match(rest); ok {
-				return target{path: built, query: cleanQuery(q, false), template: tmpl}, true
+			if built, tmpl, session, ok := pr.match(rest); ok {
+				return target{path: built, query: cleanQuery(q, false), template: tmpl, session: session}, true
 			}
 			return target{}, false
 		}

@@ -151,17 +151,17 @@ func TestSecretIsCheckedBeforeIdentity(t *testing.T) {
 func TestIdentityPairRefusals(t *testing.T) {
 	g, up, _ := newGate(t)
 	cases := map[string]func(*http.Request){
-		"no identity":          func(r *http.Request) { r.Header.Del(HeaderUser); r.Header.Del(HeaderEmail) },
-		"only user":            without(HeaderEmail),
-		"only email":           without(HeaderUser),
-		"empty user":           with(HeaderUser, ""),
-		"empty email":          with(HeaderEmail, ""),
-		"duplicate user":       add(HeaderUser, testUser),
-		"duplicate email":      add(HeaderEmail, testEmail),
-		"case-variant twin":    func(r *http.Request) { r.Header["X-AUTH-REQUEST-USER"] = []string{testUser} },
-		"wrong user":           with(HeaderUser, "someone-else"),
-		"wrong email":          with(HeaderEmail, "other@example.test"),
-		"user with whitespace": with(HeaderUser, testUser+" "),
+		"no identity":       func(r *http.Request) { r.Header.Del(HeaderUser); r.Header.Del(HeaderEmail) },
+		"only user":         without(HeaderEmail),
+		"only email":        without(HeaderUser),
+		"empty user":        with(HeaderUser, ""),
+		"empty email":       with(HeaderEmail, ""),
+		"duplicate user":    add(HeaderUser, testUser),
+		"duplicate email":   add(HeaderEmail, testEmail),
+		"case-variant twin": func(r *http.Request) { r.Header["X-AUTH-REQUEST-USER"] = []string{testUser} },
+		"wrong user":        with(HeaderUser, "someone-else"),
+		"wrong email":       with(HeaderEmail, "other@example.test"),
+		// A padded user is accepted after the S2 trim (TestIdentityUserIsTrimmed), not refused.
 	}
 	for name, m := range cases {
 		wantStatus(t, name, serve(g, req("GET", "/health", m)), up, 403)

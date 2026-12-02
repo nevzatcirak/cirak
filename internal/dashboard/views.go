@@ -211,6 +211,9 @@ type page struct {
 	AuditPager auditPager
 	// The top bar of every page (A1.3): the instance label and, in remote mode, the token-expiry badge.
 	TopLabel string
+	// Operator is the gate's X-Cirak-Operator display value (ADR-031 section 3): empty on a
+	// loopback request, escaped by the template.
+	Operator string
 	TopBadge *topBadge
 	// The executions, catalog and health screens (A1.4 items 3, 4 and 6).
 	ExecPage    bool
