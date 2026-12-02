@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,6 +83,9 @@ func TestPermissionSummaryWildcardDefaults(t *testing.T) {
 		{"flat wildcard", `{"*":"allow"}`, map[string]string{"edit": "allow", "bash": "allow"}},
 		{"flat wildcard with deny", `{"*":"allow","edit":"deny"}`, map[string]string{"edit": "allow", "bash": "allow"}},
 		{"prefix rule", `[{"permission":"bash","pattern":"*","action":"deny"},{"permission":"ba*","pattern":"*","action":"ask"}]`, map[string]string{"bash": "ask"}},
+		{"question mark", `[{"permission":"ed?t","pattern":"*","action":"allow"}]`, map[string]string{"edit": "allow"}},
+		{"leading star", `[{"permission":"*it","pattern":"*","action":"allow"}]`, map[string]string{"edit": "allow"}},
+		{"middle star", `[{"permission":"e*t","pattern":"*","action":"allow"}]`, map[string]string{"edit": "allow"}},
 		{"exact rule", `[{"permission":"edit","pattern":"*","action":"deny"}]`, map[string]string{"edit": "deny"}},
 		{"empty array", `[]`, map[string]string{}},
 		{"empty object", `{}`, map[string]string{}},
@@ -132,5 +136,25 @@ func TestPermissionSummaryDropsHostileAndDeepValues(t *testing.T) {
 	b.WriteString(`}`)
 	if got := ProjectPermission([]byte(b.String())); len(got) != 0 {
 		t.Fatalf("deep value produced %v", got)
+	}
+}
+
+// The top-level 64 KiB cap is separate from the nested/per-value cap; pin it so a wide permission
+// object cannot make the reducer walk an unbounded map.
+func TestPermissionTopLevelSizeCap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"edit":{`)
+	for i := 0; i < 20000; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `"pattern-%d":"allow"`, i)
+	}
+	b.WriteString(`}}`)
+	if len(b.String()) <= 64<<10 {
+		t.Fatalf("fixture is only %d bytes", len(b.String()))
+	}
+	if got := ProjectPermission([]byte(b.String())); len(got) != 0 {
+		t.Fatalf("an over-64KiB top-level value produced %v", got)
 	}
 }

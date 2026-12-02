@@ -360,6 +360,7 @@ the source (`live /config`, `live /config/providers`, `configuration`).
   name or a `prefix*` form), across all patterns. OpenCode evaluates its patterns and last-match order, so
   the summary can overstate the effective privilege; it is not the effective permission (C #734 P3-2).
   The reducer is depth- and size-bounded; an over-large, deeply nested or unknown value is `unavailable`.
+  A documented-shape value nested deeper than four levels is deliberately `unavailable` rather than reduced.
 - The `/agent` `permission` field is decoded tolerantly: the SDK object whose `bash` is a record, the
   `PermissionV1.Ruleset` array and the flat string object are all accepted; an unknown shape yields an
   empty summary and never fails the agent list or the existing discovery decode. A record's summary is

@@ -92,18 +92,36 @@ func leastRestrictive(actions []string) string {
 	return best
 }
 
-// wildcardPermission reports whether a rule's permission name applies to tool. OpenCode matches the
-// permission name with a wildcard (the runtime `Wildcard.match`); the documented forms are `*`, an
-// exact name and a `prefix*` form.
+// wildcardPermission mirrors OpenCode's Wildcard.match for permission names: `*` matches any
+// sequence (anywhere in the pattern), `?` matches one character, and the whole string is anchored.
+// Lower-casing keeps the summary's conservative direction.
 func wildcardPermission(pattern, tool string) bool {
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	if pattern == "*" || pattern == tool {
-		return true
+	p := []byte(strings.ToLower(strings.TrimSpace(pattern)))
+	t := []byte(strings.ToLower(tool))
+	i, j, star, match := 0, 0, -1, 0
+	for i < len(t) {
+		if j < len(p) && (p[j] == '?' || p[j] == t[i]) {
+			i++
+			j++
+			continue
+		}
+		if j < len(p) && p[j] == '*' {
+			star, match = j, i
+			j++
+			continue
+		}
+		if star >= 0 {
+			j = star + 1
+			match++
+			i = match
+			continue
+		}
+		return false
 	}
-	if strings.HasSuffix(pattern, "*") {
-		return strings.HasPrefix(tool, strings.TrimSuffix(pattern, "*"))
+	for j < len(p) && p[j] == '*' {
+		j++
 	}
-	return false
+	return j == len(p)
 }
 
 // ProjectPermission is the tolerant reducer behind PermissionSummary. It accepts the flat string object
