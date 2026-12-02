@@ -427,6 +427,13 @@ other prompt, and the returned execution and its history carry the **effective**
 continue the same session with a different listed pair; the change is visible in the execution and in
 a fresh capabilities read. The create never bypasses the allowlist or the validation.
 
+**Claude Code sessions in `single_user` mode have no per-prompt model.** The single-user mode passes no `--model` to the Claude Code
+CLI (ADR-021 A1, decision D44 Q3): the model is the CLI's own default for the account you are logged in with, and Chat cannot select
+it. For a `claudecode:` session in that mode `get_harness_capabilities` states this (`claudecode.models_reason`, with no `models` list);
+a per-prompt model (ADR-030 section 3) is available for OpenCode sessions, and for Claude Code sessions only in the two-user mode.
+An OpenCode model is also only selectable once it is in the allowlist: `cirak init` writes the default model only, and its summary
+lets you type `models` to allow all detected models or a list.
+
 If the outcome is unknown (a timeout, a restart, an ambiguous submission), **do not blindly resubmit**. Reconcile from
 the native history/terminal first; an unknown result must never be retried with the same or a new key blindly
 (ADR-005; CONTRACTS "Uncertainty"). A `waiting_for_permission` execution is waiting on the native permission workflow,

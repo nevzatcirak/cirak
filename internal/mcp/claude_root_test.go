@@ -217,3 +217,28 @@ func clonePolicyWithoutClaudeRoot(t *testing.T, bridge *Server) *security.Policy
 	}
 	return p
 }
+
+func (f *fakeRootClaude) RootAdmission() bool { return true }
+
+// R3-LIVE (#809 R3-4): in single_user mode no --model reaches the CLI, so Chat cannot pick the Claude model: the capabilities say
+// so (models_reason) instead of an unexplained empty models. The two-user block is unchanged (no models_reason).
+func TestClaudeCapabilitiesSayWhyNoModelCanBeSelectedInSingleUserMode(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	_, id := enableRootClaude(t, bridge)
+	c := structured(t, invoke(t, client, "get_harness_capabilities", map[string]any{"session_id": id}, false))
+	blk, _ := c["claudecode"].(map[string]any)
+	if blk == nil {
+		t.Fatalf("capabilities = %v", c)
+	}
+	reason, _ := blk["models_reason"].(string)
+	if !strings.Contains(reason, "single_user") || !strings.Contains(reason, "--model") || blk["models"] != nil || blk["default_model"] != nil {
+		t.Fatalf("single_user capabilities: %v", blk)
+	}
+	// a configured Claude model list (the two-user routing) is stated as models and gets no reason
+	bridge.Routing = &RoutingConfig{ClaudeModels: []string{"claude-sonnet-5-5"}, ClaudeDefault: "claude-sonnet-5-5"}
+	c = structured(t, invoke(t, client, "get_harness_capabilities", map[string]any{"session_id": id}, false))
+	blk, _ = c["claudecode"].(map[string]any)
+	if _, has := blk["models_reason"]; has || blk["default_model"] != "claude-sonnet-5-5" {
+		t.Fatalf("with a model list: %v", blk)
+	}
+}

@@ -399,3 +399,14 @@ func TestClaudePerPromptAgentAndModelGate(t *testing.T) {
 		t.Fatalf("Claude model without an allowlist: %q (spawned %d)", txt, f.spawned)
 	}
 }
+
+// R3-LIVE (#809 R3-4): the two-user block carries no models_reason (it keeps behaving exactly as before).
+func TestTwoUserClaudeCapabilitiesHaveNoModelsReason(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	enableClaude(t, bridge)
+	c := structured(t, invoke(t, client, "get_harness_capabilities", map[string]any{"session_id": claudeGlobal}, false))
+	blk, _ := c["claudecode"].(map[string]any)
+	if _, has := blk["models_reason"]; blk == nil || has {
+		t.Fatalf("two-user capabilities: %v", blk)
+	}
+}

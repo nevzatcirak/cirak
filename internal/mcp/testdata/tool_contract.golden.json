@@ -1488,6 +1488,9 @@
                     "array"
                   ]
                 },
+                "models_reason": {
+                  "type": "string"
+                },
                 "native_lock": {
                   "type": "boolean"
                 },
