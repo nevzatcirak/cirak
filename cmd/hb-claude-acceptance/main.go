@@ -76,7 +76,7 @@ func main() {
 		runUID     = flag.Uint("run-uid", 0, "UID of the isolated test user the child runs as (its HOME must be -run-home)")
 		serviceUID = flag.Uint("service-uid", 0, "UID of the Claude service user (required, never 0, never equal to -run-uid)")
 		items      = flag.String("items", "1,2,4,5,6,7,8", "comma-separated acceptance items (1-8)")
-		maxRuns    = flag.Int("max-runs", acceptance.DefaultMaxRuns, "hard run budget (at most 30)")
+		maxRuns    = flag.Int("max-runs", acceptance.DefaultMaxRuns, "hard run budget: 1..30 for items 1-8; with -single-user 1..150 (default 100 when the flag is not given)")
 		maxTurns   = flag.Int("max-turns", acceptance.MaxTurnsLimit, "--max-turns per run (at most 5)")
 		lagRuns    = flag.Int("lag-runs", 5, "runs for the result-to-exit lag (1-10)")
 		candidate  = flag.Bool("candidate-mcp", false, "also add disableClaudeAiConnectors and ENABLE_CLAUDEAI_MCP_SERVERS=false (ADR-021 §8.3 finding)")
