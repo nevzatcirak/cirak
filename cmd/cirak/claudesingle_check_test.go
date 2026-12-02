@@ -13,6 +13,7 @@ import (
 // config check and start-path rules of single_user mode (ADR-021 A1 section 6).
 
 type csCheck struct {
+	sys   func(string) string // the checked environment's XDG source; nil: the process default
 	f     csFixture
 	env   map[string]string
 	roots []string
@@ -35,7 +36,7 @@ func newCSCheck(t *testing.T) *csCheck {
 func (c *csCheck) run() (refused int, out string) {
 	var buf bytes.Buffer
 	rep := &report{out: &buf}
-	checkClaudeSingleUser(rep, func(k string) string { return c.env[k] }, c.roots, c.uid, func() (string, error) { return c.f.home, nil }, c.cfg)
+	checkClaudeSingleUser(rep, func(k string) string { return c.env[k] }, c.sys, c.roots, c.uid, func() (string, error) { return c.f.home, nil }, c.cfg)
 	return rep.refused, buf.String()
 }
 
@@ -187,7 +188,7 @@ func TestCheckClaudeModeDispatch(t *testing.T) {
 	run := func(m map[string]string, uid int) (int, string) {
 		var buf bytes.Buffer
 		rep := &report{out: &buf}
-		checkClaude(rep, env(m), nil, nil, false, uid, home, "")
+		checkClaude(rep, env(m), nil, nil, nil, false, uid, home, "")
 		return rep.refused, buf.String()
 	}
 	if n, out := run(map[string]string{}, fakeUID); n != 0 || !strings.Contains(out, "harness.claude is off") {

@@ -39,7 +39,7 @@ const initUsage = `usage: cirak init [--yes] [--local | --remote] [--listen addr
                   [--lifecycle-root path]... [--advanced] [--force]
                   [--remote --tls-cert path --tls-key path --public-origin https://host --principal name]
                   [--install-service [--launch-daemon] [--claude-home path]] [--no-service] [--claude]
-       cirak init --update-claude-pin [--config path] [--yes] [--force] [--allow-path-change]
+       cirak init --update-claude-pin [--config path] [--yes] [--force]
 
 Interactive by default (a terminal is required): init finds an OpenCode server owned by you on loopback, takes the
 current directory as the workspace root, picks the first free loopback port from 8080, shows one summary and
@@ -54,8 +54,8 @@ the explicit opt-in, and without it init only reports what it found: to report i
 claude binary found on PATH (claude --version and claude auth status) and opencode debug paths, read-only, with a
 scrubbed environment; whether auth status touches the network is not documented. A root caller is never offered the mode.
 --update-claude-pin re-detects claude and, after the restart guard and a [y/N] (--yes answers it), rewrites only
-harness.claude.versions and harness.claude.command of the existing config; a changed claude PATH needs
---allow-path-change (or a second answer on a terminal), --yes does not answer it.
+harness.claude.versions and harness.claude.command of the existing config; the old and new version and path
+are printed first (a changed path with a WARNING line).
 `
 
 // Defaults of section 2 item 3: 64 characters, 7 days, and the pair written explicitly.
@@ -83,7 +83,6 @@ type initOptions struct {
 	showToken                 bool
 	advanced                  bool
 	claude, updateClaudePin   bool // ADR-021 A1 S1: the explicit pre-canary opt-in, and the re-pin command
-	allowPathChange           bool // --update-claude-pin: a changed claude PATH is a separate decision --yes does not answer
 	launchDaemon              bool
 	claudeHome                string
 	listen, opencodeURL       string
@@ -125,7 +124,6 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.BoolVar(&o.advanced, "advanced", false, "also ask the lifecycle root where Chat may create sessions")
 	fs.BoolVar(&o.force, "force", false, "replace an existing config (a backup is made); with --update-claude-pin: override the restart guard")
 	fs.BoolVar(&o.claude, "claude", false, "write the single-user Claude Code section (ADR-021 A1; the explicit opt-in until the D41 canary evidence exists)")
-	fs.BoolVar(&o.allowPathChange, "allow-path-change", false, "with --update-claude-pin: also accept a changed claude path (--yes alone does not)")
 	fs.BoolVar(&o.updateClaudePin, "update-claude-pin", false, "re-detect claude and re-pin its version and path in the existing config (writes only those two keys)")
 	fs.Usage = func() { fmt.Fprint(stderr, initUsage); fs.PrintDefaults() }
 	if err := fs.Parse(args); err != nil {
@@ -147,10 +145,8 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 		return nil, errors.New("--local and --remote are exclusive")
 	case o.claude && o.updateClaudePin:
 		return nil, errors.New("--claude and --update-claude-pin are exclusive")
-	case o.updateClaudePin && fs.NFlag() != countFlags(fs, "update-claude-pin", "config", "yes", "force", "allow-path-change"):
-		return nil, errors.New("--update-claude-pin takes only --config, --yes, --force and --allow-path-change")
-	case o.allowPathChange && !o.updateClaudePin:
-		return nil, errors.New("--allow-path-change needs --update-claude-pin")
+	case o.updateClaudePin && fs.NFlag() != countFlags(fs, "update-claude-pin", "config", "yes", "force"):
+		return nil, errors.New("--update-claude-pin takes only --config, --yes and --force")
 	case o.claude && o.claudeHome != "":
 		return nil, errors.New("--claude and --claude-home are exclusive: --claude-home is the two-user adapter's HOME (single-user Claude Code runs as the invoking user and needs no sudo child)")
 	}

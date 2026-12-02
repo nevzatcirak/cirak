@@ -75,7 +75,7 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		}
 		w.claudeHome, w.claudeOn = home, true
 		w.claudeDeny, _ = probe.openCodeDenyPaths(ctx) // before the overlap rules below: they apply to this list
-		if probs := claudeSingleUserProblems(w.claudeEnv(), w.o.roots, probe.uid, w.d.home, w.cfgPath); len(probs) > 0 {
+		if probs := claudeSingleUserProblems(w.claudeEnv(), w.d.getenv, w.o.roots, probe.uid, w.d.home, w.cfgPath); len(probs) > 0 {
 			w.claudeOn = false
 			return errors.New("--claude: " + strings.Join(probs, "; "))
 		}
@@ -89,7 +89,11 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		w.claudeWarn = claudeAccountWarning(home, deny...)
 		if w.claudeOn {
 			// ADR-021 A1 section 4 item 5: init cannot discover an OpenCode service's EnvironmentFile
-			w.claudeWarn += "\nnote: an OpenCode EnvironmentFile or credential file of the service must be added to harness.claude.deny_paths by hand"
+			note := "note: an OpenCode EnvironmentFile or credential file of the service must be added to harness.claude.deny_paths by hand"
+			if w.claudeWarn != "" {
+				w.claudeWarn += "\n"
+			}
+			w.claudeWarn += note
 		}
 	}
 	if w.o.yes {
@@ -156,41 +160,23 @@ func runUpdateClaudePin(o *initOptions, d initDeps) int {
 	if f.Reason != "" {
 		fmt.Fprintf(d.stdout, "login: %s\n", f.Reason)
 	}
-	pathChanged := f.Path != oldPath
-	if pathChanged && o.yes && !o.allowPathChange {
-		return fail(1, "the claude path changes (%s -> %s): --yes does not answer a path change; check the new file and pass --allow-path-change, or run this on a terminal: nothing was changed", oldPath, f.Path)
+	if f.Path != oldPath {
+		// D44 Q5 / ADR-021 A1 section 5: old and new version AND path are printed first; a path change is marked.
+		fmt.Fprintf(d.stdout, "WARNING: the claude path changes (%s -> %s): read it before you answer\n", oldPath, f.Path)
 	}
 	// the guard runs BEFORE the question and before anything is written
 	if err := (&service{d: serviceDeps{probe: d.inFlight}, cfg: cfg}).guard(ctx, o.force); err != nil {
 		return fail(1, "%v", err)
 	}
-	in := bufio.NewReader(d.stdin) // one reader: a second answer must not be lost in a first reader's buffer
-	ask := func(question string) (bool, error) {
-		fmt.Fprint(d.stdout, question)
-		line, err := in.ReadString('\n')
+	if !o.yes {
+		fmt.Fprint(d.stdout, "Pin the new version? [y/N] ")
+		line, err := bufio.NewReader(d.stdin).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
-			return false, err
+			return fail(1, "%v", err)
 		}
 		fmt.Fprintln(d.stdout)
-		a := strings.ToLower(strings.TrimSpace(line))
-		return a == "y" || a == "yes", nil
-	}
-	if !o.yes {
-		ok, err := ask("Pin the new version? [y/N] ")
-		if err != nil {
-			return fail(1, "%v", err)
-		}
-		if !ok {
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 			return fail(1, "not pinned; nothing was changed")
-		}
-	}
-	if pathChanged && !o.allowPathChange {
-		ok, err := ask("The claude path changes, which --yes would not answer. Pin the new path? [y/N] ")
-		if err != nil {
-			return fail(1, "%v", err)
-		}
-		if !ok {
-			return fail(1, "the new path was not accepted; nothing was changed")
 		}
 	}
 	old, err := readNoFollow(cfg.Path)

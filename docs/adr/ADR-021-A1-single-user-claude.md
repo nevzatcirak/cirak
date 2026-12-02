@@ -565,6 +565,9 @@ that directory's own `cwd`, as documented in section 3.3 residual (c)**; a
 - #708 P3-4: refuse a name only for **relevant** non-ASCII entries, not any entry met in the walk (S3).
 - #708 P3-5: per-name sub-budgets, a failed name closed and the others admitted (S3).
 - #707 P3-7: the `opencode debug paths` binary checks (the same checks as for `claude`): **S1**.
+- #729 P3-2 (note for S2): S1 keeps only the credential-bearing labels of `opencode debug paths` (`data`, `config`, `state`, `db`;
+  `home`, `cache`, `tmp`, `bin`, `log` and `repos` are not credential stores and a reported `repos` or `home` path could hold
+  projects) and takes the union with the V2 defaults; S2 renders exactly that set into the inline deny rules.
 
 Order: S1 and S3 are independent; S2 needs S1's config; S4 last and it is the gate of section 2.6. No slice changes two-user
 behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` session ID form is existing).

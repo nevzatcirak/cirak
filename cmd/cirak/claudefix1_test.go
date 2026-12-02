@@ -67,7 +67,7 @@ func openClaudeAtForTest(c *csCheck) (any, error) {
 	claudeCallerUID = func() int { return fakeUID }
 	claudeCallerHome = func() (string, error) { return c.f.home, nil }
 	defer func() { claudeCallerUID, claudeCallerHome = old, oldHome }()
-	h, err := openClaudeAt(func(k string) string { return c.env[k] }, c.roots, nil, false, c.cfg)
+	h, err := openClaudeAt(func(k string) string { return c.env[k] }, c.sys, c.roots, nil, false, c.cfg)
 	return h, err
 }
 
@@ -228,5 +228,42 @@ func TestInitClaudeFlagsNoteAndHelp(t *testing.T) {
 	}
 	if !strings.Contains(initUsage, "init runs the trusted") || !strings.Contains(initUsage, "claude --version") || !strings.Contains(initUsage, "auth status") {
 		t.Error("the init help must say that init runs claude and opencode from PATH")
+	}
+}
+
+// R724-FIX-2 P3-1: the XDG keys come from the environment the check is made in (the unit's under --from-unit),
+// not from the process; P3-3: no blank line before the EnvironmentFile note.
+func TestSingleUserXDGComesFromTheCheckedEnvironment(t *testing.T) {
+	c := newCSCheck(t)
+	unitRun := filepath.Join(c.f.home, "unitrun")
+	_ = os.MkdirAll(filepath.Join(unitRun, "sub"), 0o700)
+	fixXDG(t, nil) // the process has no XDG_RUNTIME_DIR
+	c.roots = []string{filepath.Join(unitRun, "sub")}
+	if n, out := c.run(); n != 0 {
+		t.Fatalf("without the unit's environment the root is not protected:\n%s", out)
+	}
+	c.sys = func(k string) string {
+		if k == "XDG_RUNTIME_DIR" {
+			return unitRun
+		}
+		return ""
+	}
+	c.mustRefuse(t, "acl.roots")
+	// and the process value is ignored when a checked environment is given
+	fixXDG(t, map[string]string{"XDG_RUNTIME_DIR": filepath.Join(c.f.home, "procrun")})
+	c.roots = []string{filepath.Join(c.f.home, "procrun", "x")}
+	if n, out := c.run(); n != 0 {
+		t.Fatalf("the process environment must not be consulted:\n%s", out)
+	}
+}
+
+func TestInitClaudeNoteHasNoLeadingBlankLine(t *testing.T) {
+	c := newClaudeIH(t, goodSpec()) // an empty home: no account warning
+	if code := c.init(c.yesArgs("--claude")...); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, c.all())
+	}
+	out := c.out.String()
+	if strings.Contains(out, "\n\nnote: an OpenCode EnvironmentFile") || !strings.Contains(out, "\nnote: an OpenCode EnvironmentFile") {
+		t.Fatalf("the note must follow directly, without a blank line:\n%s", out)
 	}
 }

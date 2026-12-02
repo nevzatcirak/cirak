@@ -27,8 +27,9 @@ const (
 	claudeModeSingleUser = "single_user"
 )
 
-// claudeGetenv reads the process environment for the XDG-relative parts of the protected set (the runtime
-// directory, the default state and config directories); a variable so a test can fix them.
+// claudeGetenv is the default source of the XDG-relative parts of the protected set (the runtime directory, the
+// default state and config directories) when a caller passes no environment of its own: the process environment.
+// `config check --from-unit` passes the unit's environment instead. A variable so a test can fix it.
 var claudeGetenv = os.Getenv
 
 // claudeFileOwner is the owner lookup of the binary checks; a variable so a test can present a foreign owner
@@ -429,7 +430,7 @@ func execFixed(ctx context.Context, path string, args, env []string) ([]byte, in
 
 // claudeSingleUserProblems are the refusals of `config check` and of the start path in single_user (ADR-021 A1
 // section 6); empty means valid.
-func claudeSingleUserProblems(env func(string) string, roots []string, uid int, home func() (string, error), cfgPath string) []string {
+func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid int, home func() (string, error), cfgPath string) []string {
 	if uid == 0 {
 		return []string{"harness.claude.mode single_user is not offered to root (D44 Q4: Cirak itself may run as root, only the Claude mode refuses it); use a dedicated account"}
 	}
@@ -488,7 +489,7 @@ func claudeSingleUserProblems(env func(string) string, roots []string, uid int, 
 	// ADR-021 A1 section 2.5 item 7: a root that equals, contains or is contained by a protected path is refused
 	// in both directions (inside the working directory a deny rule is all that is left).
 	if herr == nil {
-		denied := claudeDenyList(env, callerHome, cfgPath)
+		denied := claudeDenyList(env, sys, callerHome, cfgPath)
 		for _, r := range roots {
 			for _, rv := range pathVariants(r) {
 				for _, d := range denied {
@@ -508,7 +509,10 @@ func claudeSingleUserProblems(env func(string) string, roots []string, uid int, 
 // spellings of every path: as written and as EvalSymlinks returns it): the CLI's own directories, the declared
 // deny_paths and the directories of every Cirak file and state directory. The OpenCode layout is in deny_paths
 // (init keeps it there, section 4); the generated inline rules are slice S2.
-func claudeDenyList(env func(string) string, home, cfgPath string) []string {
+func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string {
+	if sys == nil {
+		sys = claudeGetenv // the process environment, when the caller has no other source
+	}
 	var out []string
 	add := func(p string) {
 		if p != "" && filepath.IsAbs(p) {
@@ -521,10 +525,10 @@ func claudeDenyList(env func(string) string, home, cfgPath string) []string {
 	// caller's runtime directory, and the default Cirak directories whether or not their keys are set
 	add("/proc")
 	add("/sys")
-	if rt := claudeGetenv("XDG_RUNTIME_DIR"); rt != "" {
+	if rt := sys("XDG_RUNTIME_DIR"); rt != "" {
 		add(rt) // covers the default admin socket directory ($XDG_RUNTIME_DIR/cirak)
 	}
-	state, conf := claudeGetenv("XDG_STATE_HOME"), claudeGetenv("XDG_CONFIG_HOME")
+	state, conf := sys("XDG_STATE_HOME"), sys("XDG_CONFIG_HOME")
 	if state == "" {
 		state = filepath.Join(home, ".local/state")
 	}
@@ -559,8 +563,8 @@ func pathVariants(p string) []string {
 	return []string{p}
 }
 
-func checkClaudeSingleUser(rep *report, env func(string) string, roots []string, uid int, home func() (string, error), cfgPath string) {
-	probs := claudeSingleUserProblems(env, roots, uid, home, cfgPath)
+func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []string, uid int, home func() (string, error), cfgPath string) {
+	probs := claudeSingleUserProblems(env, sys, roots, uid, home, cfgPath)
 	for _, p := range probs {
 		rep.refuse("%s", p)
 	}

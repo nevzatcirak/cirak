@@ -219,7 +219,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkOpenCode(rep, ld, env, unit)
 	roots, sessions := checkACL(rep, env, uid, unit)
 	checkWriter(rep, env, sessions, cfg.readOnly, uid)
-	checkClaude(rep, env, roots, sessions, cfg.readOnly, uid, home, ld.path)
+	checkClaude(rep, env, getenv, roots, sessions, cfg.readOnly, uid, home, ld.path)
 	checkLifecycle(rep, env, uid)
 	checkDashboard(rep, env, uid)
 	checkPermission(rep, env)
@@ -354,7 +354,7 @@ func checkWriter(rep *report, env func(string) string, sessions []string, readOn
 	}
 }
 
-func checkClaude(rep *report, env func(string) string, roots, sessions []string, readOnly bool, uid int, home func() (string, error), cfgPath string) {
+func checkClaude(rep *report, env, sys func(string) string, roots, sessions []string, readOnly bool, uid int, home func() (string, error), cfgPath string) {
 	mode, err := claudeModeOf(env)
 	if err != nil {
 		rep.refuse("%v", err)
@@ -362,7 +362,7 @@ func checkClaude(rep *report, env func(string) string, roots, sessions []string,
 	}
 	uid = claudeEffectiveUID(uid)
 	if mode == claudeModeSingleUser {
-		checkClaudeSingleUser(rep, env, roots, uid, home, cfgPath)
+		checkClaudeSingleUser(rep, env, sys, roots, uid, home, cfgPath)
 		return
 	}
 	// ADR-021 A1 section 6: path and deny_paths are "not used" in two_user; a silently ignored deny list would be a

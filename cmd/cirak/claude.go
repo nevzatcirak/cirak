@@ -130,12 +130,14 @@ var claudeCallerHome = os.UserHomeDir
 // read-only ingress takes no writer locks and starts no child, so it never enables the
 // adapter (the configuration is still checked for consistency first).
 func openClaude(env func(string) string, allowedRoots, allowedSessions []string, readOnly bool) (*claudewire.Harness, error) {
-	return openClaudeAt(env, allowedRoots, allowedSessions, readOnly, env("CIRAK_CONFIG"))
+	return openClaudeAt(env, claudeGetenv, allowedRoots, allowedSessions, readOnly, env("CIRAK_CONFIG"))
 }
 
+// sys is the source of the XDG variables of the protected set (nil: the process environment, which is what a start
+// uses; `config check --from-unit` passes the unit's environment).
 // openClaudeAt is openClaude with the config file the daemon loaded (its directory is protected in single_user
 // whether the path came from --config, the default discovery or CIRAK_CONFIG).
-func openClaudeAt(env func(string) string, allowedRoots, allowedSessions []string, readOnly bool, cfgPath string) (*claudewire.Harness, error) {
+func openClaudeAt(env, sys func(string) string, allowedRoots, allowedSessions []string, readOnly bool, cfgPath string) (*claudewire.Harness, error) {
 	mode, err := claudeModeOf(env)
 	if err != nil {
 		return nil, err
@@ -143,7 +145,7 @@ func openClaudeAt(env func(string) string, allowedRoots, allowedSessions []strin
 	if mode == claudeModeSingleUser {
 		// ADR-021 A1 slice S1: the single-user config is validated with the rules of `config check`, then the
 		// adapter stays off: the runner shape is slice S2, so this build never starts a child in this mode.
-		if probs := claudeSingleUserProblems(env, allowedRoots, claudeCallerUID(), claudeCallerHome, cfgPath); len(probs) > 0 {
+		if probs := claudeSingleUserProblems(env, sys, allowedRoots, claudeCallerUID(), claudeCallerHome, cfgPath); len(probs) > 0 {
 			return nil, fmt.Errorf("harness.claude (single_user): %s", strings.Join(probs, "; "))
 		}
 		log.Printf("harness.claude mode single_user: configuration valid and pinned; the single-user runner is not part of this build (ADR-021 A1 slice S2), so the Claude Code adapter is not enabled")
