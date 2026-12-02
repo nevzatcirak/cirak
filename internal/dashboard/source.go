@@ -193,6 +193,11 @@ type Source interface {
 	// Health reports the process facts and the reachability taken from the last session-list read (A1.8). It
 	// makes no native call.
 	Health(ctx context.Context) (Health, error)
+	// SessionTimeline reads one page of the session's timeline (ADR-031 section 4, slice S3): the audit ring, the native
+	// messages and the executions merged newest first with a position cursor. It is a reader: it mutates nothing.
+	// ErrNotFound for a session that is not listed, BEFORE any native call; ErrBadCursor and ErrCursorExpired for a
+	// bad token. S3 adds no route: the page, the JSON twin and the redaction are slice S4.
+	SessionTimeline(ctx context.Context, harness, id string, page TimelinePage) (Timeline, error)
 }
 
 // NullSource is the source used when no data source is connected.
@@ -204,6 +209,11 @@ func (NullSource) Sessions(context.Context) ([]Session, error) { return nil, nil
 // SessionDetail finds nothing.
 func (NullSource) SessionDetail(context.Context, string, string) (SessionDetail, error) {
 	return SessionDetail{}, ErrNotFound
+}
+
+// SessionTimeline finds nothing.
+func (NullSource) SessionTimeline(context.Context, string, string, TimelinePage) (Timeline, error) {
+	return Timeline{}, ErrNotFound
 }
 
 // SessionTurns finds nothing.

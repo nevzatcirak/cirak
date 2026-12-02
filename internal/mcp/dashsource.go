@@ -25,14 +25,14 @@ const maxDashTurns = 1000
 // a derived ACL, so the list equals what list_sessions shows, and reads turns and diffs
 // with the same directory-scoped read-only client calls the tools use. It makes no
 // mutating call, runs no git (ADR-023 section 1.3), and never calls the native harness
-// for a claudecode: session (ADR-021 is pending; D17 Q3).
+// for a claudecode: session (sessions, detail, turns and diffs stay OpenCode-only; the timeline reads the Claude history store, see dashsource_timeline.go).
 //
 // archive may be nil: the Server's catalog overlay when the lifecycle catalog is configured,
 // otherwise nothing is archived (EmptyArchiveOverlay). When the catalog is configured its
 // lifecycle roots label the rows (D17 Q6): the label widens nothing, the rows are still exactly
 // the ACL-authorized sessions (the rule of list_catalog, ADR-022 6.1).
 func (s *Server) DashboardSource(archive ArchiveOverlay) dashboard.Source {
-	d := &dashSource{runs: s.Runs, archive: archive, claude: map[string]bool{}, remote: s.Remote,
+	d := &dashSource{gen: newTimelineGeneration(), claudeH: claudeReaderOf(s.Claude), runs: s.Runs, archive: archive, claude: map[string]bool{}, remote: s.Remote,
 		features: []dashboard.Feature{{Name: "Lifecycle", On: s.Catalog != nil}, {Name: "Permission relay", On: s.PermissionRelay != nil}, {Name: "Claude Code", On: s.Claude != nil}}}
 	if s.Catalog != nil {
 		d.roots = s.Catalog.Roots
@@ -67,6 +67,13 @@ type dashSource struct {
 	archive ArchiveOverlay
 	roots   *security.LifecycleRoots // nil: no lifecycle configuration, no label
 	claude  map[string]bool          // claudecode: IDs without the prefix
+	// ADR-031 S3: the read-only audit ring (set by the handler through UseAudit) and the process generation token that
+	// ties a timeline cursor to this Bridge process (the ring, the execution records and their positions are memory only).
+	audit dashboard.AuditSource
+	gen   uint64
+	// claudeH is the Claude adapter, read-only here: the timeline reads its history store and the live state of its
+	// executions; it is never used to send, interrupt or spawn (R787-FIX-1, #789 P2-2).
+	claudeH claudeReader
 
 	// What Health reports (ADR-023 A1.8): the Bridge's own settings, fixed at construction, and the outcome of the
 	// last session-list read, which every Sessions call records. Health makes no native call of its own.

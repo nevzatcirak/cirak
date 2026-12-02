@@ -101,6 +101,11 @@ func (f *fakeSource) TurnDiff(ctx context.Context, harness, id, messageID string
 	return r, nil
 }
 
+// SessionTimeline is the S3 reader; the page tests of S1..S5 do not use it.
+func (f *fakeSource) SessionTimeline(context.Context, string, string, TimelinePage) (Timeline, error) {
+	return Timeline{}, ErrNotFound
+}
+
 func (f *fakeSource) WorkingTreeDiff(ctx context.Context, harness, id string) (DiffResult, error) {
 	f.mu.Lock()
 	f.workCalls++

@@ -1,0 +1,203 @@
+[
+ {
+  "info": {
+   "id": "msg_u1",
+   "sessionID": "ses_t1",
+   "role": "user",
+   "time": {
+    "created": 1764600000000
+   },
+   "agent": "build",
+   "model": {
+    "providerID": "p",
+    "modelID": "a"
+   },
+   "summary": {
+    "title": "fix the parser",
+    "body": "a body",
+    "diffs": [
+     {
+      "file": "a.go",
+      "before": "",
+      "after": "",
+      "additions": 3,
+      "deletions": 1
+     },
+     {
+      "file": "b.go",
+      "before": "",
+      "after": "",
+      "additions": 0,
+      "deletions": 7
+     }
+    ]
+   }
+  },
+  "parts": [
+   {
+    "id": "prt_u1a",
+    "sessionID": "ses_t1",
+    "messageID": "msg_u1",
+    "type": "text",
+    "text": "please fix the parser"
+   }
+  ]
+ },
+ {
+  "info": {
+   "id": "msg_a1",
+   "sessionID": "ses_t1",
+   "role": "assistant",
+   "parentID": "msg_u1",
+   "time": {
+    "created": 1764600001000,
+    "completed": 1764600009000
+   },
+   "modelID": "a",
+   "providerID": "p",
+   "mode": "build",
+   "path": {
+    "cwd": "/w",
+    "root": "/w"
+   },
+   "cost": 0,
+   "tokens": {
+    "input": 1,
+    "output": 2,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "finish": "stop"
+  },
+  "parts": [
+   {
+    "id": "prt_a1a",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "step-start"
+   },
+   {
+    "id": "prt_a1b",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "reasoning",
+    "text": "thinking",
+    "time": {
+     "start": 1764600001100,
+     "end": 1764600001200
+    }
+   },
+   {
+    "id": "prt_a1c",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "tool",
+    "callID": "call_1",
+    "tool": "bash",
+    "state": {
+     "status": "completed",
+     "input": {
+      "command": "go test ./..."
+     },
+     "output": "ok",
+     "title": "go test ./...",
+     "metadata": {},
+     "time": {
+      "start": 1764600002000,
+      "end": 1764600003000
+     }
+    }
+   },
+   {
+    "id": "prt_a1d",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "tool",
+    "callID": "call_2",
+    "tool": "read",
+    "state": {
+     "status": "error",
+     "input": {
+      "filePath": "/w/x"
+     },
+     "error": "not found",
+     "time": {
+      "start": 1764600003000,
+      "end": 1764600003100
+     }
+    }
+   },
+   {
+    "id": "prt_a1e",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "tool",
+    "callID": "call_3",
+    "tool": "edit",
+    "state": {
+     "status": "running",
+     "input": {},
+     "title": "editing",
+     "time": {
+      "start": 1764600004000
+     }
+    }
+   },
+   {
+    "id": "prt_a1f",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "tool",
+    "callID": "call_4",
+    "tool": "grep",
+    "state": {
+     "status": "pending",
+     "input": {},
+     "raw": ""
+    }
+   },
+   {
+    "id": "prt_a1g",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "text",
+    "text": "done",
+    "time": {
+     "start": 1764600008000,
+     "end": 1764600009000
+    }
+   },
+   {
+    "id": "prt_a1h",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "patch",
+    "hash": "abc",
+    "files": [
+     "a.go",
+     "b.go"
+    ]
+   },
+   {
+    "id": "prt_a1i",
+    "sessionID": "ses_t1",
+    "messageID": "msg_a1",
+    "type": "step-finish",
+    "reason": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 2,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+]

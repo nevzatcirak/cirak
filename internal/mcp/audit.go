@@ -194,6 +194,10 @@ func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err
 		if tag := idemTag(a.IdempotencyKey); tag != "" {
 			attrs = append(attrs, "idem", tag)
 		}
+		// ADR-031 S3 (ADR-023 section 1.1 amendment): the SHAPE of the prompt argument, never its value: its length in bytes.
+		if n := len(a.Prompt); n > 0 {
+			attrs = append(attrs, "prompt_bytes", n)
+		}
 		if r.model != "" {
 			attrs = append(attrs, "model", r.model)
 		}

@@ -41,6 +41,8 @@ var auditAttrs = map[string]bool{
 	"settle_ms": true, "allow_missing_user_message": true, "ticket": true,
 	// ADR-030 S2: the effective OpenCode model/agent of a prompt submission; never a prompt.
 	"model": true, "agent": true,
+	// ADR-031 S3: the prompt's length in bytes (an integer); never a prompt.
+	"prompt_bytes": true,
 	// ADR-021 slice 4/wiring: the Claude Code guard_release and mutation keys
 	// (internal/admin/admin.go auditClaude, internal/mcp/audit.go harness). Enum, boolean
 	// and short-token values only; never stream content.
@@ -59,6 +61,9 @@ type AuditAttr struct {
 // AuditEntry is one ring entry: the record time, the message and the allowlisted
 // attributes. It has no free-text field beyond the writer's own constant message.
 type AuditEntry struct {
+	// Seq is the ring's monotonic counter, assigned at append (ADR-031 S3, the `pos` of the timeline's audit source). It
+	// is a decimal STRING on the JSON wire so a JavaScript client cannot lose precision above 2^53.
+	Seq     uint64      `json:"seq,string"`
 	Time    time.Time   `json:"time"`
 	Message string      `json:"message"`
 	Event   string      `json:"event"`
@@ -88,6 +93,7 @@ type AuditRing struct {
 	buf   [AuditRingSize]AuditEntry
 	start int // index of the oldest entry
 	n     int
+	seq   uint64 // the last seq assigned (ADR-031 S3): a counter, never a ring index
 }
 
 // NewAuditRing returns an empty ring.
@@ -96,6 +102,8 @@ func NewAuditRing() *AuditRing { return &AuditRing{} }
 func (r *AuditRing) add(e AuditEntry) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.seq++
+	e.Seq = r.seq
 	if r.n < AuditRingSize {
 		r.buf[(r.start+r.n)%AuditRingSize] = e
 		r.n++

@@ -10,7 +10,7 @@ import (
 func TestSourceInterfaceIsReadOnly(t *testing.T) {
 	typ := reflect.TypeOf((*Source)(nil)).Elem()
 	allowed := map[string]bool{"Sessions": true, "SessionDetail": true, "SessionTurns": true, "TurnDiff": true, "WorkingTreeDiff": true,
-		"Executions": true, "Health": true} // S3a: the executions of the scope set and the process facts, both readers
+		"Executions": true, "Health": true, "SessionTimeline": true} // S3a: the executions of the scope set and the process facts, both readers; S3: the timeline reader
 	if typ.NumMethod() == 0 {
 		t.Fatal("Source has no methods")
 	}
