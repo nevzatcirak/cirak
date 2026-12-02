@@ -267,3 +267,36 @@ func TestInitClaudeNoteHasNoLeadingBlankLine(t *testing.T) {
 		t.Fatalf("the note must follow directly, without a blank line:\n%s", out)
 	}
 }
+
+// The wiring itself: `config check` hands the environment it checks (the unit's under --from-unit) to the
+// single-user rules, so an XDG_RUNTIME_DIR that only that environment carries protects the roots.
+func TestConfigCheckUsesTheCheckedEnvironmentForXDG(t *testing.T) {
+	useFakeClaudeCaller(t)
+	t.Setenv("XDG_RUNTIME_DIR", "") // the process has none
+	f := newFixture(t)
+	svc := filepath.Join(f.dir, "svc")
+	proj := filepath.Join(f.dir, "proj")
+	for _, d := range []string{svc, proj, filepath.Join(svc, "locks")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token := filepath.Join(svc, "token")
+	writeFile(t, token, f.tokenValue+"\n", 0o600)
+	bin := newCSFixture(t)
+	script := writeFake(t, bin.bin, "claude", bin.rec, goodSpec())
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	cfg := filepath.Join(svc, "config.json")
+	writeFile(t, cfg, `{"token":{"file":"`+token+`","expires":"2099-01-01T00:00:00Z"},"acl":{"roots":["`+proj+`"]},"writer":{"lock_dir":"`+filepath.Join(svc, "locks")+`"},`+
+		`"harness":{"claude":{"mode":"single_user","command":"`+script+`","versions":"2.1.325","home":"`+home+`"}}}`, 0o600)
+	if out, _ := check(t, f, map[string]string{}, "--config", cfg); strings.Contains(out, "overlaps a protected path") {
+		t.Fatalf("no XDG_RUNTIME_DIR anywhere: the root must not overlap:\n%s", out)
+	}
+	out, code := check(t, f, map[string]string{"XDG_RUNTIME_DIR": proj}, "--config", cfg)
+	if code != 2 || !strings.Contains(out, "overlaps a protected path") {
+		t.Fatalf("the checked environment's XDG_RUNTIME_DIR must protect the root (exit %d):\n%s", code, out)
+	}
+}
