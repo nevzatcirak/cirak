@@ -48,6 +48,7 @@ type Harness struct {
 	ex    *runner.Executor
 	store *claudecode.Store
 	locks *runner.Locks
+	disc  *claudecode.Discovery // single-user root admission (slice S3); nil in the two-user mode
 }
 
 // ClaudeSessionIDs filters the claudecode: entries out of an ACL list. The OpenCode writer

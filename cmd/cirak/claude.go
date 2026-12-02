@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -153,13 +155,16 @@ func openClaudeAt(env, sys func(string) string, allowedRoots, allowedSessions []
 		return nil, err
 	}
 	if mode == claudeModeSingleUser {
-		// ADR-021 A1 slice S1: the single-user config is validated with the rules of `config check`, then the
-		// adapter stays off: slice S2 has the runner shape, but nothing resolves a transcript until slice S3, so cirak never starts a child in this mode.
+		// ADR-021 A1: the single-user config is validated with the rules of `config check`; slice S3 then starts the adapter
+		// with root admission (the names-only resolution), the caller's own claude binary and real HOME.
 		if probs := claudeSingleUserProblems(env, sys, allowedRoots, claudeCallerUID(), claudeCallerHome, cfgPath); len(probs) > 0 {
 			return nil, fmt.Errorf("harness.claude (single_user): %s", strings.Join(probs, "; "))
 		}
-		log.Printf("harness.claude mode single_user: configuration valid and pinned; the single-user runner shape exists (ADR-021 A1 slice S2) but nothing resolves a session transcript until slice S3, so the Claude Code adapter is not enabled")
-		return nil, nil
+		if readOnly {
+			log.Printf("harness.claude mode single_user ignored: read-only ingress starts no child and takes no writer locks")
+			return nil, nil
+		}
+		return openClaudeSingleUser(env, sys, allowedRoots, cfgPath)
 	}
 	if err := claudeStrayKeys(env); err != nil {
 		return nil, fmt.Errorf("harness.claude: %w", err)
@@ -191,4 +196,81 @@ func splitList(s, sep string) []string {
 		}
 	}
 	return out
+}
+
+// claudeCommandFS is the lstat seam of the single-user command check at start (nil: the real filesystem); a test replaces it
+// because a temp directory sits under /tmp, which the every-ancestor rule refuses.
+var claudeCommandFS claudecode.FS
+
+// openClaudeSingleUser starts the adapter in the single-user mode (slice S3). The configuration was validated by
+// claudeSingleUserProblems; the runtime (resolved deny list) is built by claudeSingleUserRuntime.
+func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, cfgPath string) (*claudewire.Harness, error) {
+	home, err := claudeCallerHome()
+	if err != nil {
+		return nil, fmt.Errorf("harness.claude (single_user): %w", err)
+	}
+	uid := claudeCallerUID()
+	rt, err := claudeSingleUserRuntime(env, sys, home, cfgPath, uid)
+	if err != nil {
+		return nil, fmt.Errorf("harness.claude (single_user): %w", err)
+	}
+	var roots []string
+	for _, r := range allowedRoots {
+		real, err := filepath.EvalSymlinks(r)
+		if err != nil {
+			return nil, fmt.Errorf("harness.claude (single_user): allowed root %s: %w", r, err)
+		}
+		roots = append(roots, real)
+	}
+	turns, runMax, err := claudeLimits(env)
+	if err != nil {
+		return nil, err
+	}
+	lc, err := execution.ParseLivenessEnv(env)
+	if err != nil {
+		return nil, err
+	}
+	histDir, err := claudeHistoryDir(env, home)
+	if err != nil {
+		return nil, fmt.Errorf("harness.claude (single_user): %w", err)
+	}
+	if env("CIRAK_WRITER_LOCK_DIR") == "" {
+		return nil, errors.New("harness.claude (single_user): writer.lock_dir is required (the adapter takes its session locks there)")
+	}
+	cfg := claudewire.SingleUserConfig{
+		Command: env("CIRAK_CLAUDE_COMMAND"), Versions: env("CIRAK_CLAUDE_VERSIONS"), HistoryDir: histDir,
+		LockDir: env("CIRAK_WRITER_LOCK_DIR"), Home: home, Lang: env("CIRAK_CLAUDE_LANG"), Model: env("CIRAK_CLAUDE_MODEL"),
+		AllowedModels: splitList(env("CIRAK_CLAUDE_MODELS"), ","), MaxTurns: 20, MaxBudgetUSD: env("CIRAK_CLAUDE_MAX_BUDGET_USD"),
+		Deny: rt.Deny, Roots: roots, ServiceUID: uint32(uid), FS: claudeCommandFS,
+	}
+	if turns > 0 {
+		cfg.MaxTurns = turns
+	}
+	if runMax > 0 {
+		cfg.Runner = runner.Config{RunMax: runMax}
+	}
+	cfg.Runner.NoProgressS, cfg.Runner.ToolLongS = lc.NoProgressS, lc.ToolLongS
+	h, err := claudewire.OpenSingleUser(cfg)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("Claude Code adapter enabled in single_user mode (sessions admitted by root under %d allowed root(s))", len(roots))
+	return h, nil
+}
+
+// claudeHistoryDir is harness.claude.history_dir, or in single_user, when it is unset, the caller's own state directory
+// ($XDG_STATE_HOME or ~/.local/state, then cirak/claude-history), created private (0700) when absent.
+func claudeHistoryDir(env func(string) string, home string) (string, error) {
+	if d := env("CIRAK_CLAUDE_HISTORY_DIR"); d != "" {
+		return d, nil
+	}
+	base := env("XDG_STATE_HOME")
+	if base == "" || !filepath.IsAbs(base) {
+		base = filepath.Join(home, ".local", "state")
+	}
+	d := filepath.Join(base, "cirak", "claude-history")
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return "", fmt.Errorf("the default history directory %s cannot be created: %w", d, err)
+	}
+	return d, nil
 }

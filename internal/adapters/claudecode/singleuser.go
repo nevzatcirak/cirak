@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,11 @@ type SingleUserRuntime struct {
 	Home       string
 	UID        uint32 // the caller: owner of the command
 	Deny       []string
-	Transcript func(Session) (string, error) // slice S3 resolves it; S2 only consumes it
+	Transcript func(Session) (string, error) // the S2 static resolver; superseded by Resolve when that is set
+	// Resolve is the per-call root admission of slice S3: the names-only resolution of one session by uuid (nil keeps the S2
+	// behaviour). Tree is the filesystem the pre-exec recheck re-reads the admitted chain with.
+	Resolve func(ctx context.Context, uuid string) (Admitted, error)
+	Tree    TreeFS
 }
 
 const maxSingleDeny = 256

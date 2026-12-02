@@ -255,7 +255,7 @@ func (s *Server) discover(ctx context.Context) ([]Session, error) {
 		out = append(out, d.view)
 	}
 	if s.Claude != nil {
-		out = s.mergeClaude(out)
+		out = s.mergeClaude(ctx, out)
 	}
 	return out, nil
 }
@@ -414,7 +414,7 @@ func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
 func (s *Server) discoveryCall(ctx context.Context, name string, a args) (any, error) {
 	if name == "get_harness_capabilities" {
 		if cid, ok := s.claudeID(a.SessionID); ok {
-			return s.claudeCapabilities(cid)
+			return s.claudeCapabilities(ctx, cid)
 		}
 		id, e := native(a.SessionID)
 		if e != nil {

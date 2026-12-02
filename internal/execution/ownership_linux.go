@@ -133,6 +133,41 @@ func (l *SessionLocks) Acquire(session string) error {
 	return nil
 }
 
+// AcquireClaude is Acquire for a Claude Code session (ADR-021 A1 slice S3: the single-writer lock of a root-admitted
+// claudecode: session is taken at its first send_prompt). The ID must be the canonical claudecode:<lower-case uuid>; the
+// lock uses the same directory, hashed file names and flock as AcquireOwnership, so an explicit-list writer excludes it.
+func (l *SessionLocks) AcquireClaude(session string) error {
+	rest, ok := strings.CutPrefix(session, "claudecode:")
+	if !ok || len(rest) != 36 {
+		return errors.New("writer lock: not a Claude Code session ID")
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return errors.New("writer lock: not a Claude Code session ID")
+			}
+		case !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f'):
+			return errors.New("writer lock: not a Claude Code session ID")
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.done {
+		return errors.New("writer locks are closed")
+	}
+	if _, ok := l.held[session]; ok {
+		return nil
+	}
+	file, err := lockSession(l.dir, session)
+	if err != nil {
+		return err
+	}
+	l.held[session] = file
+	return nil
+}
+
 // Close releases every lock. It is safe to call more than once.
 func (l *SessionLocks) Close() {
 	l.mu.Lock()

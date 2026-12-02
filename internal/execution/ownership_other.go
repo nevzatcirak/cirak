@@ -20,4 +20,7 @@ func OpenSessionLocks(string) (*SessionLocks, error) {
 func (*SessionLocks) Acquire(string) error {
 	return fmt.Errorf("writer ownership requires Linux; use read-only mode on this platform")
 }
+func (*SessionLocks) AcquireClaude(string) error {
+	return fmt.Errorf("writer ownership requires Linux; use read-only mode on this platform")
+}
 func (*SessionLocks) Close() {}

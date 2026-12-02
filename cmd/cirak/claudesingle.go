@@ -583,7 +583,7 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 		rep.refuse("%s", p)
 	}
 	if len(probs) == 0 {
-		rep.ok("harness.claude single_user (command, pin, deny paths, roots); this build validates the command, the pin and the deny paths and has the single-user runner shape, but cirak does not start the adapter in single_user until the transcript resolver of slice S3 exists")
+		rep.ok("harness.claude single_user (command, pin, deny paths, roots); sessions are admitted by root (the names-only resolution of ADR-021 A1 section 3), acl.sessions is not required")
 	}
 }
 

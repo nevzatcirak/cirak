@@ -164,6 +164,11 @@ func main() {
 	}
 	if claude != nil {
 		defer claude.Close()
+		// ADR-021 A1 slice S3: in the single-user mode the third admission rule is on (a claudecode: session is admitted
+		// by root, per call); never in the two-user mode.
+		if claude.RootAdmission() {
+			policy.EnableClaudeRootAdmission()
+		}
 	}
 	runs := execution.NewWithLiveness(client, liveness)
 	defer runs.Close()

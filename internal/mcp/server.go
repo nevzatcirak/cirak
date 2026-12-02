@@ -316,7 +316,7 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return x, e
 	case "get_execution_status", "get_execution_result", "interrupt_execution":
 		if s.Claude != nil && s.Claude.Owns(a.ExecutionID) {
-			return s.claudeExecutionCall(name, a)
+			return s.claudeExecutionCall(ctx, name, a)
 		}
 		x, e := s.Runs.Snapshot(ctx, a.ExecutionID)
 		if e != nil {

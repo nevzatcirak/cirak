@@ -29,6 +29,8 @@ type Policy struct {
 	// decided per call (directoryAllowed); nothing is stored. It is set only by NewRootAdmitting, never by
 	// an empty or missing list passed to New.
 	rootAdmission bool
+	// claudeRoot is the single-user rule for claudecode: IDs (ADR-021 A1 section 3, slice S3); see EnableClaudeRootAdmission.
+	claudeRoot bool
 }
 
 func addRoots(policy *Policy, rs []string) error {
@@ -85,12 +87,47 @@ func NewRootAdmitting(roots_ []string) (*Policy, error) {
 	return p, nil
 }
 
+// EnableClaudeRootAdmission switches on the third admission rule of ADR-021 A1 (slice S3): a canonical claudecode: session
+// ID is admitted by root, its project directory (found by the names-only resolution, per call) being checked like any
+// other directory against the roots. It is set at start, only in harness.claude.mode single_user, and never touches the
+// OpenCode rules or the explicit list, which still admits first.
+func (p *Policy) EnableClaudeRootAdmission() {
+	if p != nil {
+		p.claudeRoot = true
+	}
+}
+
+// ClaudeRootAdmission reports whether the third rule is on.
+func (p *Policy) ClaudeRootAdmission() bool { return p != nil && p.claudeRoot }
+
 // RootAdmission reports whether this policy admits by root (no explicit session list).
 func (p *Policy) RootAdmission() bool { return p != nil && p.rootAdmission }
 
 // claudePrefix marks a Claude Code session ID. Root admission covers OpenCode sessions only: a Claude Code
 // session stays admitted by the operator list alone (ADR-021 section 6).
 const claudePrefix = "claudecode:"
+
+// canonicalClaudeID reports whether id is exactly claudecode:<lower-case 8-4-4-4-12 uuid>.
+func canonicalClaudeID(id string) bool {
+	rest, ok := strings.CutPrefix(id, claudePrefix)
+	if !ok || len(rest) != 36 {
+		return false
+	}
+	for i := 0; i < 36; i++ {
+		c := rest[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // Admission reports which rule would admit the session ID before the directory check: AdmittedByACL when it is
 // listed, AdmittedByRoot when no list is configured (and the ID is an OpenCode one), "" otherwise. It never
@@ -102,6 +139,8 @@ func (p *Policy) Admission(id string) string {
 	case p.Sessions[id]:
 		return AdmittedByACL
 	case p.rootAdmission && !strings.HasPrefix(id, claudePrefix):
+		return AdmittedByRoot
+	case p.claudeRoot && canonicalClaudeID(id):
 		return AdmittedByRoot
 	}
 	return ""

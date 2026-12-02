@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"sort"
 	"strconv"
 
@@ -48,16 +50,51 @@ func claudeCanonical(raw string) (string, bool) {
 	return raw, true
 }
 
-// claudeSession authorizes a Claude session: it must be in the operator allowlist (NOT_FOUND
-// otherwise, with no spawn) and in the per-session ACL (FORBIDDEN otherwise; the Executor
-// enforces the same at construction).
-func (s *Server) claudeSession(id string) (claudecode.Session, error) {
-	sess, ok := s.Claude.Session(id)
-	if !ok {
+// ClaudeRootAdmitter is the optional seam of an adapter in the single-user mode (ADR-021 A1 slice S3): sessions are admitted
+// by root, on every call, by the names-only resolution. AdmitByRoot refuses with an error matching
+// claudecode.ErrNotAdmitted or fails closed with claudecode.ErrBudget; the returned session's Root is the one resolved
+// project directory.
+type ClaudeRootAdmitter interface {
+	AdmitByRoot(ctx context.Context, id string) (claudecode.Session, error)
+	ListByRoot(ctx context.Context) ([]claudecode.Session, error)
+}
+
+// claudeSession authorizes a Claude session. A session on the operator allowlist must also be in the per-session ACL
+// (NOT_FOUND / FORBIDDEN otherwise, with no spawn; the Executor enforces the same at construction). In the single-user mode
+// a session that is not on the list may be admitted by root: the adapter resolves it per call, and the workspace check of
+// the Policy decides on the resolved directory exactly as for an OpenCode session. The rule that admitted it is recorded for
+// the audit line (admitted_by).
+func (s *Server) claudeSession(ctx context.Context, id string) (claudecode.Session, error) {
+	if sess, ok := s.Claude.Session(id); ok {
+		if s.Policy == nil || !s.Policy.Sessions[id] {
+			return claudecode.Session{}, execution.Fail("FORBIDDEN", "session not authorized")
+		}
+		if rec, ok := ctx.Value(admissionKey{}).(*admission); ok {
+			rec.set(s.Policy.Admission(id))
+		}
+		return sess, nil
+	}
+	ra, ok := s.Claude.(ClaudeRootAdmitter)
+	if !ok || !s.Policy.ClaudeRootAdmission() || !s.Policy.Admits(id) {
 		return claudecode.Session{}, execution.Fail("NOT_FOUND", "session not found")
 	}
-	if s.Policy == nil || !s.Policy.Sessions[id] {
-		return claudecode.Session{}, execution.Fail("FORBIDDEN", "session not authorized")
+	sess, err := ra.AdmitByRoot(ctx, id)
+	switch {
+	case err == nil:
+	case errors.Is(err, claudecode.ErrNotAdmitted):
+		return claudecode.Session{}, execution.Fail("NOT_FOUND", "session not found")
+	default:
+		return claudecode.Session{}, execution.Fail("UPSTREAM_FAILURE", "the Claude Code session discovery could not complete within its budget")
+	}
+	allowed, e := s.Policy.AllowsContext(ctx, id, sess.Root)
+	if e != nil {
+		return claudecode.Session{}, workspaceCheckUnavailable()
+	}
+	if !allowed {
+		return claudecode.Session{}, execution.Fail("FORBIDDEN", "workspace not authorized")
+	}
+	if rec, ok := ctx.Value(admissionKey{}).(*admission); ok {
+		rec.set(s.Policy.Admission(id))
 	}
 	return sess, nil
 }
@@ -66,29 +103,59 @@ func (s *Server) claudeView(sess claudecode.Session) Session {
 	return Session{SessionID: sess.ID, NativeID: sess.UUID(), Harness: "claudecode", Directory: sess.Root, Title: sess.Label, State: s.Claude.State(sess.ID)}
 }
 
-// claudeViews lists the allowlisted sessions the ACL authorizes (ADR-021 §6: only through
-// the operator list).
-func (s *Server) claudeViews() []Session {
+// claudeViews lists the allowlisted sessions the ACL authorizes and, in the single-user mode, the sessions the names-only
+// resolution admits by root (each revalidated against the roots, as an OpenCode candidate is). A discovery that fails or
+// exceeds its budget returns the Claude part as unavailable (nothing, never a partial set) and logs it; the explicit list is
+// unaffected.
+func (s *Server) claudeViews(ctx context.Context) []Session {
 	var out []Session
+	seen := map[string]bool{}
 	for _, sess := range s.Claude.Sessions() {
 		if s.Policy != nil && s.Policy.Sessions[sess.ID] {
 			out = append(out, s.claudeView(sess))
+			seen[sess.ID] = true
 		}
+	}
+	ra, ok := s.Claude.(ClaudeRootAdmitter)
+	if !ok || !s.Policy.ClaudeRootAdmission() {
+		return out
+	}
+	listed, err := ra.ListByRoot(ctx)
+	if err != nil {
+		slog.Warn("claude code discovery unavailable", "event", "claude_discovery_unavailable", "reason", discoveryReason(err))
+		return out
+	}
+	for _, sess := range listed {
+		if seen[sess.ID] || !s.Policy.Admits(sess.ID) {
+			continue
+		}
+		if allowed, e := s.Policy.AllowsContext(ctx, sess.ID, sess.Root); e != nil || !allowed {
+			continue
+		}
+		out = append(out, s.claudeView(sess))
+		seen[sess.ID] = true
 	}
 	return out
 }
 
+func discoveryReason(err error) string {
+	if errors.Is(err, claudecode.ErrBudget) {
+		return "budget"
+	}
+	return "error"
+}
+
 // mergeClaude appends the Claude sessions to a discovery list and restores the session-ID
 // order. It is only called when the adapter is enabled.
-func (s *Server) mergeClaude(list []Session) []Session {
-	list = append(list, s.claudeViews()...)
+func (s *Server) mergeClaude(ctx context.Context, list []Session) []Session {
+	list = append(list, s.claudeViews(ctx)...)
 	sort.SliceStable(list, func(i, j int) bool { return list[i].SessionID < list[j].SessionID })
 	return list
 }
 
 // claudeSessionCall serves get_session, read_session_history and send_prompt for a Claude ID.
 func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args, record *auditRecord) (any, error) {
-	sess, e := s.claudeSession(id)
+	sess, e := s.claudeSession(ctx, id)
 	if e != nil {
 		return nil, e
 	}
@@ -202,7 +269,7 @@ func claudeMessage(session string, r claudecode.Record) opencode.Message {
 }
 
 // claudeExecutionCall serves the execution tools for an execution the adapter owns.
-func (s *Server) claudeExecutionCall(name string, a args) (any, error) {
+func (s *Server) claudeExecutionCall(ctx context.Context, name string, a args) (any, error) {
 	// Like the session tools (and like the OpenCode path, which authorizes the execution's
 	// session before every execution tool): the execution's session must still be in the
 	// operator allowlist and in the ACL (#266 P3-1, #267 P3-1).
@@ -210,7 +277,7 @@ func (s *Server) claudeExecutionCall(name string, a args) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if _, e = s.claudeSession(x.SessionID); e != nil {
+	if _, e = s.claudeSession(ctx, x.SessionID); e != nil {
 		return nil, e
 	}
 	switch name {
@@ -261,8 +328,8 @@ func (s *Server) claudeDefaultModel() string {
 	return s.Routing.ClaudeDefault
 }
 
-func (s *Server) claudeCapabilities(id string) (any, error) {
-	if _, e := s.claudeSession(id); e != nil {
+func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error) {
+	if _, e := s.claudeSession(ctx, id); e != nil {
 		return nil, e
 	}
 	return Capabilities{
