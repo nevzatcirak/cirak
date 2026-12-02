@@ -235,10 +235,8 @@ func TestOpenClaudeSingleUserStartsWithRootAdmission(t *testing.T) {
 	c.env["CIRAK_WRITER_LOCK_DIR"] = lock
 	c.env["XDG_STATE_HOME"] = filepath.Join(t.TempDir(), "state")
 	envf := func(k string) string { return c.env[k] }
-	oldFS := claudeCommandFS
-	claudeCommandFS = csTrustingFS{cmd: c.env["CIRAK_CLAUDE_COMMAND"], uid: fakeUID}
-	t.Cleanup(func() { claudeCommandFS = oldFS })
-	h, err := openClaude(envf, c.roots, nil, false)
+	trusting := csTrustingFS{cmd: c.env["CIRAK_CLAUDE_COMMAND"], uid: fakeUID}
+	h, err := openClaudeAtFS(envf, claudeGetenv, c.roots, nil, false, envf("CIRAK_CONFIG"), trusting)
 	if err != nil || h == nil {
 		t.Fatalf("a valid single_user config must start the adapter, got %v %v", h, err)
 	}

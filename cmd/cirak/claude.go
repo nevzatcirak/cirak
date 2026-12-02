@@ -150,6 +150,12 @@ func openClaude(env func(string) string, allowedRoots, allowedSessions []string,
 // openClaudeAt is openClaude with the config file the daemon loaded (its directory is protected in single_user
 // whether the path came from --config, the default discovery or CIRAK_CONFIG).
 func openClaudeAt(env, sys func(string) string, allowedRoots, allowedSessions []string, readOnly bool, cfgPath string) (*claudewire.Harness, error) {
+	return openClaudeAtFS(env, sys, allowedRoots, allowedSessions, readOnly, cfgPath, nil)
+}
+
+// openClaudeAtFS is openClaudeAt with the lstat filesystem of the single-user command check as an argument (nil: the real
+// filesystem). A test passes a fake because a temp directory sits under /tmp, which the every-ancestor rule refuses.
+func openClaudeAtFS(env, sys func(string) string, allowedRoots, allowedSessions []string, readOnly bool, cfgPath string, cmdFS claudecode.FS) (*claudewire.Harness, error) {
 	mode, err := claudeModeOf(env)
 	if err != nil {
 		return nil, err
@@ -164,7 +170,7 @@ func openClaudeAt(env, sys func(string) string, allowedRoots, allowedSessions []
 			log.Printf("harness.claude mode single_user ignored: read-only ingress starts no child and takes no writer locks")
 			return nil, nil
 		}
-		return openClaudeSingleUser(env, sys, allowedRoots, cfgPath)
+		return openClaudeSingleUser(env, sys, allowedRoots, cfgPath, cmdFS)
 	}
 	if err := claudeStrayKeys(env); err != nil {
 		return nil, fmt.Errorf("harness.claude: %w", err)
@@ -198,13 +204,9 @@ func splitList(s, sep string) []string {
 	return out
 }
 
-// claudeCommandFS is the lstat seam of the single-user command check at start (nil: the real filesystem); a test replaces it
-// because a temp directory sits under /tmp, which the every-ancestor rule refuses.
-var claudeCommandFS claudecode.FS
-
 // openClaudeSingleUser starts the adapter in the single-user mode (slice S3). The configuration was validated by
 // claudeSingleUserProblems; the runtime (resolved deny list) is built by claudeSingleUserRuntime.
-func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, cfgPath string) (*claudewire.Harness, error) {
+func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, cfgPath string, cmdFS claudecode.FS) (*claudewire.Harness, error) {
 	home, err := claudeCallerHome()
 	if err != nil {
 		return nil, fmt.Errorf("harness.claude (single_user): %w", err)
@@ -241,7 +243,7 @@ func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, c
 		Command: env("CIRAK_CLAUDE_COMMAND"), Versions: env("CIRAK_CLAUDE_VERSIONS"), HistoryDir: histDir,
 		LockDir: env("CIRAK_WRITER_LOCK_DIR"), Home: home, Lang: env("CIRAK_CLAUDE_LANG"), Model: env("CIRAK_CLAUDE_MODEL"),
 		AllowedModels: splitList(env("CIRAK_CLAUDE_MODELS"), ","), MaxTurns: 20, MaxBudgetUSD: env("CIRAK_CLAUDE_MAX_BUDGET_USD"),
-		Deny: rt.Deny, Roots: roots, ServiceUID: uint32(uid), FS: claudeCommandFS,
+		Deny: rt.Deny, Roots: roots, ServiceUID: uint32(uid), FS: cmdFS,
 	}
 	if turns > 0 {
 		cfg.MaxTurns = turns
