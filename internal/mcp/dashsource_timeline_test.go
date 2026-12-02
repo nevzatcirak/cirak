@@ -235,3 +235,99 @@ func fmtJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+// ---- R787-FIX-2 ----------------------------------------------------------------------------------------------
+
+type countingClaude struct {
+	*fakeClaude
+	histories int
+}
+
+func (c *countingClaude) History(s string) (claudecode.ReadResult, error) {
+	c.histories++
+	return c.fakeClaude.History(s)
+}
+
+// #796 P3-1: admission comes before the history read: an unlisted Claude session never reads the store.
+func TestClaudeAdmissionPrecedesTheHistoryRead(t *testing.T) {
+	s, _ := newDashServer(t, []string{dashClaude}, nil)
+	cc := &countingClaude{fakeClaude: newFakeClaude()}
+	s.Claude = cc
+	src := s.DashboardSource(nil)
+	if _, err := src.SessionTimeline(context.Background(), "claudecode", "00000000-0000-4000-8000-000000000002", dashboard.TimelinePage{}); !errors.Is(err, dashboard.ErrNotFound) {
+		t.Fatalf("unlisted: %v", err)
+	}
+	if cc.histories != 0 {
+		t.Fatalf("an unlisted session read the history store %d time(s)", cc.histories)
+	}
+	if _, err := src.SessionTimeline(context.Background(), "claudecode", strings.TrimPrefix(dashClaude, "claudecode:"), dashboard.TimelinePage{}); err != nil {
+		t.Fatal(err)
+	}
+	if cc.histories != 1 {
+		t.Fatalf("a listed session read the store %d times, want once per call", cc.histories)
+	}
+}
+
+// #795 F2 (P2): a live Claude execution carries the liveness block and the unavailable-since time the adapter holds
+// (item 7's liveness half); the permission half stays absent (the Claude runner has no permission relay).
+func TestAClaudeLiveExecutionCarriesItsLivenessBlock(t *testing.T) {
+	s, _ := newDashServer(t, []string{dashClaude}, nil)
+	f := newFakeClaude()
+	at0 := time.Unix(1_700_000_100, 0).UTC()
+	f.history = claudecode.ReadResult{Records: []claudecode.Record{
+		{V: 1, Seq: 7, At: at0, ExecutionID: "e9", Kind: claudecode.KindTurnStart, Prompt: "go"},
+	}}
+	since := at0.Add(30 * time.Second)
+	f.execs["e9"] = execution.Execution{ID: "e9", SessionID: dashClaude, State: "running", Started: at0, Updated: at0.Add(time.Minute),
+		Liveness:         &execution.Liveness{NativeStatus: "busy", StallSuspected: true, StallReason: "no_progress", ObservedAt: at0.Add(time.Minute)},
+		UnavailableSince: &since}
+	s.Claude = f
+	tl, err := s.DashboardSource(nil).SessionTimeline(context.Background(), "claudecode", strings.TrimPrefix(dashClaude, "claudecode:"), dashboard.TimelinePage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var x *dashboard.Execution
+	for i := range tl.Items {
+		if tl.Items[i].Execution != nil {
+			x = &tl.Items[i].Execution.Execution
+		}
+	}
+	if x == nil || x.Liveness == nil || !x.Liveness.StallSuspected || x.Liveness.StallReason != "no_progress" || x.UnavailableSince == nil || !x.UnavailableSince.Equal(since) {
+		t.Fatalf("the live execution lost its liveness block: %+v", x)
+	}
+	if x.Permission != nil {
+		t.Fatalf("a Claude execution has no permission wait: %+v", x.Permission)
+	}
+}
+
+// #796 P3-2: a tool_use block's input never reaches the timeline; #795 P3-2: a partial or corrupt store is marked.
+func TestClaudeToolInputIsNeverShownAndAnIncompleteStoreIsMarked(t *testing.T) {
+	s, _ := newDashServer(t, []string{dashClaude}, nil)
+	f := newFakeClaude()
+	at0 := time.Unix(1_700_000_100, 0).UTC()
+	f.history = claudecode.ReadResult{Partial: true, Records: []claudecode.Record{
+		{V: 1, Seq: 1, At: at0, ExecutionID: "e1", Kind: claudecode.KindTurnStart, Prompt: "p"},
+		{V: 1, Seq: 2, At: at0, ExecutionID: "e1", Kind: claudecode.KindAssistantBlock, Block: &claudecode.Block{Type: "tool_use", Name: "Read", Input: "SECRET-TOOL-INPUT-MARKER"}},
+	}}
+	s.Claude = f
+	src := s.DashboardSource(nil)
+	uuid := strings.TrimPrefix(dashClaude, "claudecode:")
+	tl, err := src.SessionTimeline(context.Background(), "claudecode", uuid, dashboard.TimelinePage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fmtJSON(t, tl), "SECRET-TOOL-INPUT-MARKER") {
+		t.Fatal("a tool input reached the timeline")
+	}
+	if tl.Incomplete[dashboard.SourceNative] == "" {
+		t.Fatalf("a partial store is shown as complete: %v", tl.Incomplete)
+	}
+	f.history.Partial, f.history.Corrupt = false, true
+	if tl, _ := src.SessionTimeline(context.Background(), "claudecode", uuid, dashboard.TimelinePage{}); tl.Incomplete[dashboard.SourceNative] == "" {
+		t.Fatalf("a corrupt store is shown as complete: %v", tl.Incomplete)
+	}
+	f.history.Corrupt = false
+	if tl, _ := src.SessionTimeline(context.Background(), "claudecode", uuid, dashboard.TimelinePage{}); len(tl.Incomplete) != 0 {
+		t.Fatalf("a complete store is marked: %v", tl.Incomplete)
+	}
+}

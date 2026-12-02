@@ -13,6 +13,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
 // ADR-031 slice S3: the timeline reader of the production dashboard source. It adds NO route and NO mutating call; it
@@ -26,6 +27,22 @@ func newTimelineGeneration() uint64 {
 		return uint64(time.Now().UnixNano()) // never reused across restarts in practice; a cursor then expires with the process
 	}
 	return binary.BigEndian.Uint64(b[:])
+}
+
+// claudeReader is all the dashboard may do with the Claude adapter: read its history store and the live view of an execution
+// it holds. It has no way to send, interrupt, release or spawn (R787-FIX-2, #796 O2).
+type claudeReader interface {
+	History(session string) (claudecode.ReadResult, error)
+	Owns(executionID string) bool
+	Get(executionID string) (execution.Execution, error)
+}
+
+// claudeReaderOf narrows the adapter, or returns nil (a nil interface) when there is none.
+func claudeReaderOf(h ClaudeHarness) claudeReader {
+	if h == nil {
+		return nil
+	}
+	return h
 }
 
 // UseAudit hands the source the read-only audit ring the dashboard's audit pages already use.
@@ -46,8 +63,7 @@ const claudeNotEnabled = "the Claude Code adapter is not enabled in this process
 // SessionTimeline reads one page of the session's timeline. An unlisted session is dashboard.ErrNotFound before any
 // native call (the same admission as SessionDetail); a claudecode: session never reaches the OpenCode client: its prompts
 // and assistant text (items 2 and 3) and its executions (item 6) come from the ADR-021 history store, read-only, and its
-// audit items from the ring. Item 7 (liveness, permission wait) does not exist for a Claude execution (no ADR-017 report
-// block is produced for it).
+// audit items from the ring. Item 7 for a live Claude execution is its liveness block; it has no permission wait.
 func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, page dashboard.TimelinePage) (dashboard.Timeline, error) {
 	qualified := harness + ":" + id
 	in := dashboard.TimelineInput{Generation: d.gen}
@@ -227,6 +243,9 @@ func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput) {
 		}
 	}
 	in.Native = &claudeNative{msgs: msgs}
+	if res.Partial || res.Corrupt {
+		in.NativeIncomplete = "history incomplete: the stored Claude history was cut short or could not be fully read"
+	}
 	for _, exec := range order {
 		st := starts[exec]
 		x := dashboard.Execution{ID: exec, SessionID: qualified, State: "unknown", Started: st.At, Updated: st.At}
@@ -237,6 +256,10 @@ func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput) {
 		if d.claudeH.Owns(exec) { // the adapter's own live view of an execution it holds wins over the recorded one
 			if live, err := d.claudeH.Get(exec); err == nil {
 				x.State, x.Updated, x.Ended = live.State, live.Updated, copyTimePtr(live.Ended)
+				// item 7, the liveness half: the report-only block the Claude runner holds for a live execution (ADR-021 section
+				// 8, the ADR-017 analogue) and the first observation of a native-read failure window. There is no permission
+				// half: the Claude runner has no permission relay (permission_relay false), so Permission stays nil.
+				x.Liveness, x.UnavailableSince = dashLiveness(live.Liveness), copyTimePtr(live.UnavailableSince)
 				if !live.Started.IsZero() {
 					x.Started = live.Started
 				}

@@ -227,7 +227,7 @@ type TimelineInput struct {
 	OldestTime time.Time // the record time of the oldest retained ring entry (the gap marker's own time)
 	// Executions are the session's executions with their insertion indexes.
 	Executions []ExecutionPos
-	// Native is nil for a harness whose history is not readable (Claude, until ADR-021 gains a read-only query);
+	// Native is nil for a harness whose history is not read (an adapter that is not enabled in this process);
 	// NativePending is then shown as one explicit row.
 	Native        NativeSource
 	NativePending string
