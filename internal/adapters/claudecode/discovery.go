@@ -529,11 +529,9 @@ func (d *Discovery) List(ctx context.Context) ([]Admitted, error) {
 	}
 	prefixes := d.rootPrefixes()
 	var cands []string
-	isCand := map[string]bool{}
 	for _, n := range all.names {
 		if candidate(n, prefixes) {
 			cands = append(cands, n)
-			isCand[n] = true
 		}
 	}
 	if len(cands) > c.lim.Candidates {
@@ -546,26 +544,39 @@ func (d *Discovery) List(ctx context.Context) ([]Admitted, error) {
 			return nil, err
 		}
 	}
-	var out []Admitted
-	for uuid, list := range byUUID {
-		if len(list) != 1 {
-			continue // the same uuid under two candidate names
+	// item 5, linear: every project directory that did not contribute a listed session is read ONCE (names only, charged as
+	// entries, no file opened), whether it is an unrelated name or a candidate that failed (collision, outside every root,
+	// over its sub-budget, non-ASCII). A uuid found there as well as under its admitted name is refused, as Resolve refuses it.
+	admittedName := map[string]bool{}
+	for _, list := range byUUID {
+		for _, a := range list {
+			admittedName[a.Name] = true
 		}
-		dup := false
-		for _, n := range all.names {
-			if isCand[n] {
-				continue
-			}
-			if _, err := c.lstat(projects + "/" + n + "/" + uuid + ".jsonl"); err == nil {
-				dup = true
-				break
-			} else if errors.Is(err, ErrBudget) {
+	}
+	elsewhere := map[string]bool{}
+	for _, n := range all.names {
+		if admittedName[n] {
+			continue
+		}
+		nr, err := c.readDir(projects + "/" + n)
+		if err != nil {
+			if errors.Is(err, ErrBudget) {
 				return nil, err
 			}
+			continue // a stray file or an unreadable directory holds no session the CLI could have written
 		}
-		if !dup {
-			out = append(out, list[0])
+		for _, e := range nr.names {
+			if uuid, ok := strings.CutSuffix(e, ".jsonl"); ok && byUUID[uuid] != nil {
+				elsewhere[uuid] = true
+			}
 		}
+	}
+	var out []Admitted
+	for uuid, list := range byUUID {
+		if len(list) != 1 || elsewhere[uuid] {
+			continue // the same uuid under two names
+		}
+		out = append(out, list[0])
 	}
 	if len(out) > MaxSessions {
 		return nil, fmt.Errorf("%w: more than %d admitted sessions", ErrBudget, MaxSessions)
