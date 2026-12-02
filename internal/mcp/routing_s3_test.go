@@ -136,3 +136,38 @@ func TestS3ClaudeAgentSyntaxCheckedBeforeAudit(t *testing.T) {
 		t.Fatalf("invalid agent spawned %d children", f.spawned)
 	}
 }
+
+// ADR-031 S3 (ADR-023 section 1.1 amendment): the prompt_submission audit line carries the prompt's length in bytes
+// (the shape of the argument) and still no prompt byte, for an accepted and for a refused call.
+func TestPromptSubmissionAuditCarriesPromptBytesAndNoPromptText(t *testing.T) {
+	buf := captureLog(t)
+	client, _, bridge, _ := integration(t, true)
+	enableClaude(t, bridge)
+	const prompt = "héllo wörld PLANTED-PROMPT-MARKER" // multi-byte: bytes, not characters
+	if _, err := mcpclient.Call[execution.Execution](context.Background(), client, "send_prompt",
+		PromptInput{SessionID: claudeGlobal, Prompt: prompt, IdempotencyKey: "s3-pbytes-000001"}); err != nil {
+		t.Fatal(err)
+	}
+	// a refused call (an unlisted model) is audited with the same attribute
+	if code := s2Code(t, client, PromptInput{SessionID: claudeGlobal, Prompt: prompt + "x", IdempotencyKey: "s3-pbytes-000002", Model: "sonnet"}); code != "MODEL_NOT_ALLOWED" {
+		t.Fatalf("refused call = %q", code)
+	}
+	var lines []map[string]any
+	for _, l := range auditLines(t, buf) {
+		if l["event"] == "prompt_submission" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 2 {
+		t.Fatalf("prompt_submission lines = %d", len(lines))
+	}
+	for i, want := range []int{len(prompt), len(prompt) + 1} {
+		got, _ := lines[i]["prompt_bytes"].(float64)
+		if int(got) != want {
+			t.Errorf("line %d prompt_bytes = %v, want %d bytes", i, lines[i]["prompt_bytes"], want)
+		}
+	}
+	if strings.Contains(buf.String(), "PLANTED-PROMPT-MARKER") || strings.Contains(buf.String(), "llo w") {
+		t.Fatal("the prompt text reached the audit log")
+	}
+}
