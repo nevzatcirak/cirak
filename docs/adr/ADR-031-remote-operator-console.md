@@ -2,8 +2,9 @@
 
 Date: 2026-12-01. Status: **ACCEPTED (D44, 2026-12-01)** (maintainer direction D43, 2026-12-01; task #692; maintainer
 decision D44, 2026-12-01, accepted this document and decided the questions of section 9 as recommended, see the issue
-#117 comment 7320027715). The acceptance commit changes the status line, section 9 and a few wordings only; no
-recommendation, slice, bound, source definition or cursor rule was changed. This document changes no code, no
+#117 comment 7320027715). The acceptance changes the status line, section 9 (now the D44 decisions), the carried list at the end of section 8
+and a few wording fixes (source count, one exact quote, the item state time) only; no recommendation, slice, bound,
+source definition or cursor rule differs from the revision 5 text reviewed in #733. This document changes no code, no
 deployment and no other ADR; every amendment it asks for (ADR-023 T11: one more `Source` reader; ADR-023 section
 1.1: a `seq` on audit-ring entries and the `prompt_bytes` attribute) takes effect only when a slice of section 8 is
 merged. ADR-023 section 2 is **not** amended: option (b) leaves the dashboard's own listener rule alone.
@@ -19,8 +20,10 @@ with an ID-located anchor, and the first page captures a high-water mark per sou
 #730)** answers re-review #725 (B, FAIL: source E invented three states per execution that `Source.Executions()` does
 not provide): executions and their markers are **one snapshot item per execution**, with no transition history. The disposition of every finding is
 in the PR report; the text changed only where a finding needed it. D44 (2026-12-01) accepted the recommendations of this ADR, and **revision 6 (task #737)** records the acceptance in the
-status line and in section 9, with the wording fixes of re-review #733 (the source count, the window shrink, the exact
-server-instruction quote, the item's state time); no design changed.
+status line and in section 9, with the wording fixes of re-review #733 (the source count, the exact server-instruction quote, the item's state time);
+**revision 7 (task #743)** answers re-review #740 (B, P2: the acceptance commit had also changed the section 4 cursor
+rule): the section 4 native-paging text is **restored to the revision-5 text reviewed in #733**, and the window-shrink
+refinement is recorded as a carried design item of section 8; no design changed.
 
 **Maintainer direction D43 (2026-12-01):** see the dashboard through `nevzatcirak.com`; see every stage of the chats
 in a proper interface; open the repository a session works in with an online VS Code; "do from the browser what I do
@@ -284,11 +287,9 @@ exceed 8 MiB** (large tool parts): on `ErrResponseTooLarge` the read is retried 
 window exceeds 8 MiB" for that page and the other sources are served, never a partial read. The anchor is a message **ID**,
 located **by lookup in the window just read**, never by a stored index: the page continues with the messages that are
 older than the anchor in that window, and when the window is exhausted it continues with the window's own returned
-next cursor. If a **shrunk** window (limit 100, 50 or 25) succeeded but does not contain the anchor, the history did not move: the
-read continues **down** through the smaller window's own returned next cursor and looks for the anchor there, within
-the page's remaining read budget. If the anchor ID is **not found** (the message was reverted or deleted, or more than
-the window size in use arrived above it while `h` was empty, or the read budget ran out while paging down), the source
-ends with one explicit gap marker "history moved, reload the first page" and nothing is guessed; an index fallback does not exist. No assumption that message or part IDs sort is
+next cursor. If the anchor ID is **not found** in the window (the message was reverted or deleted, or more than 200
+messages arrived above it while `h` was empty), the source ends with one explicit gap marker "history moved, reload the
+first page" and nothing is guessed; an index fallback does not exist. No assumption that message or part IDs sort is
 made: the native list order is the order, and S3 step 0 records that the list is chronological (no repository reader
 depends on it today: `UnfinishedAssistant`, `client.go:88-95`, scans a whole page and is order-independent).
 
@@ -507,13 +508,14 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
    Mutants: skip the admitted-root check; build from the request; skip encoding; accept `..`; accept a code host
    outside the list; build a command line from a title.
 
-### Carried to the slices (from re-review #733 and this acceptance, no design change here)
+### Carried design items and tests (end of section 8; nothing here is decided by the acceptance)
 
-- **S3:** a test and a mutant for the window shrink: a more than 8 MiB 200-message window whose anchor lies in the older
-  half; page 2 must page down through the smaller window and find the anchor (or end with the marker only when the
-  read budget is exhausted), never "history moved" on a shrink alone; mutant: a shrink that fails to continue.
-- **S3:** one test that the item's own `Updated` time is shown and a later page never presents an earlier state as
-  current.
+- **#733 P3-2 / #740 P3-2, window shrink and anchor (design item for S3):** a successful shrunk window (limit 100, 50 or
+  25) that does not contain the anchor may be a false "history moved". S3 proposes, **as an ADR-031 amendment with its
+  own review**, paging down through the smaller window's returned cursor within the read budget, and states which
+  window's cursor becomes the next page's `h`; tests (a more than 8 MiB 200-message window whose anchor lies in the older
+  half) and a mutant belong to S3. Until that amendment is accepted the section 4 rule above stands as written.
+- **S3 test:** the item's own `Updated` time is shown and a later page never presents an earlier state as current.
 
 ## 9. Decided (D44, 2026-12-01)
 
