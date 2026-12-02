@@ -325,7 +325,10 @@ type wizard struct {
 	claudeDeny []string
 	// the OpenCode user-unit secret sources found by init --claude (R3-LIVE #809 R3-2) and the notes about units it could not read
 	claudeUnitSecrets, claudeUnitNotes []string
-	claudeHome                         string
+	// the model choice of the summary (R3-LIVE #809 R3-3): "" default only, "all" every detected model, "list" modelList; models only
+	modelChoice string
+	modelList   []string
+	claudeHome  string
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }

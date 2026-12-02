@@ -828,6 +828,10 @@ func (w *wizard) confirmSummary() error {
 				return err
 			}
 			w.o.sessions = ids
+		case "models":
+			if err := w.editModels(); err != nil {
+				return err
+			}
 		case "listen":
 			v, err := w.ask("Listen address (loopback)", w.listen)
 			if err != nil {
