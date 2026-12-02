@@ -418,7 +418,8 @@ the maintainer wants a pre-session global view later, it is an additive tool, no
 - The Bridge never runs an orchestration loop, never queues a second prompt, and never chooses the
   worker or the model on its own. The Chat is the supervisor; the existing-session continuation and the
   one-shot `send_prompt` remain the core; `create_session` is the optional fresh-worker entry it already
-  is.
+  is. The contracts and the quickstart carry this flow (`docs/CONTRACTS.md`, create and send sections;
+  `docs/QUICKSTART.md` section 6).
 
 ## 6. Audit
 

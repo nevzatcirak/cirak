@@ -965,7 +965,9 @@ no child"; weaker than OpenCode's `idle`).
   informational) and Bridge facts, each "declared by the Bridge", not probed from the CLI:
   `resume_exact_id: true`, `native_lock: false`, `history_source: "bridge_record"`,
   `permission_relay: false`, `interrupt: "sigint_then_sigterm"`, `active_terminal_control: false`,
-  `session_creation: false`, `read_only_tools: true`.
+  `session_creation: false` with `session_creation_reason` stating the ADR-021 A1/D41 dependency
+  (no Claude creation is offered until the single-user mode lands; use an existing `claudecode:`
+  session), `read_only_tools: true`.
 - **Interrupt.** `interrupt_execution` keeps its contract. For Claude it is SIGINT, a bounded wait
   (default 10 s), SIGTERM, a bounded wait (default 5 s), then the Bridge stops signalling and the
   execution is `unknown` with `child_unconfirmed`; there is no SIGKILL, ever (removing a stuck
@@ -1041,6 +1043,14 @@ idempotency key and input (H5 live finding): every other field is the recorded o
 input schema has no other property: a `prompt`, `permission`, `agent`, `model`, `parentID`,
 `workspaceID` or `harness` is rejected before the handler runs (the first prompt needs the O2
 flag and slice S9, D16 Q7; only `opencode` exists until ADR-021 is wired).
+
+**ADR-030 section 5 worker flow.** The create stays bare: the model/agent are chosen on the
+**first `send_prompt`** of the returned session, after `get_harness_capabilities` has shown the
+allowed models/agents and each agent's permission summary. The first prompt takes the same
+authorization, allowlist and live-validation path as an existing session, and the execution view and
+history carry the effective pair; the same session can be continued with a different pair. A Claude
+Code session **cannot be created** until ADR-021 A1/D41 lands: use an existing `claudecode:` session,
+and `get_harness_capabilities` reports `session_creation: false` with the dependency reason.
 
 - **Authority** is the lifecycle configuration plus the live directory (ADR-022 3.2), not the
   ACL: a created session is NOT in `CIRAK_ALLOWED_SESSIONS` and the existing tools do not act on
