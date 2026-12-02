@@ -398,6 +398,16 @@ func (e *Executor) effectiveModel(requested string) (string, error) {
 		if !claudecode.ValidModelName(requested) {
 			return "", execution.Fail("MODEL_NOT_ALLOWED", "invalid Claude model name")
 		}
+		if len(e.cfg.AllowedModels) == 0 {
+			// A legacy configuration has only harness.claude.model: the configured model is
+			// its own one-entry allowlist, so the MCP layer may pass it explicitly (the
+			// effective value it resolved) without inventing a list. A different explicit
+			// value is still refused.
+			if requested == e.cfg.Model {
+				return requested, nil
+			}
+			return "", execution.Fail("MODEL_NOT_ALLOWED", "model is not the configured single Claude model (no harness.claude.models)")
+		}
 		if !containsModel(e.cfg.AllowedModels, requested) {
 			return "", execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
 		}

@@ -25,20 +25,23 @@ const (
 
 // fakeClaude is an in-memory ClaudeHarness.
 type fakeClaude struct {
-	mu          sync.Mutex
-	sess        []claudecode.Session
-	state       string
-	sends       []string
-	execs       map[string]execution.Execution
-	keys        map[string]string
-	interrupted []string
-	history     claudecode.ReadResult
-	spawned     int
-	models      []string
+	mu              sync.Mutex
+	sess            []claudecode.Session
+	state           string
+	sends           []string
+	execs           map[string]execution.Execution
+	keys            map[string]string
+	interrupted     []string
+	history         claudecode.ReadResult
+	spawned         int
+	models          []string
+	allowedModels   []string
+	configuredModel string
 }
 
 func newFakeClaude() *fakeClaude {
-	return &fakeClaude{sess: []claudecode.Session{{ID: claudeGlobal, Root: "/srv/proj", Label: "demo"}}, state: "idle", execs: map[string]execution.Execution{}, keys: map[string]string{}}
+	return &fakeClaude{sess: []claudecode.Session{{ID: claudeGlobal, Root: "/srv/proj", Label: "demo"}}, state: "idle", execs: map[string]execution.Execution{}, keys: map[string]string{},
+		configuredModel: "claude-sonnet-5-5"}
 }
 
 func (f *fakeClaude) Sessions() []claudecode.Session { return f.sess }
@@ -58,6 +61,18 @@ func (f *fakeClaude) Send(_ context.Context, session, prompt, key, principal, mo
 	defer f.mu.Unlock()
 	if _, ok := f.Session(session); !ok {
 		return execution.Execution{}, false, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
+	}
+	// Mirror the executor's rule, so the MCP tests cannot hide a layer mismatch (R754 P1-1):
+	// no list means only the configured single model; a list means exactly its entries.
+	if model == "" {
+		model = f.configuredModel
+	}
+	if len(f.allowedModels) > 0 {
+		if !containsString(f.allowedModels, model) {
+			return execution.Execution{}, false, execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
+		}
+	} else if model != f.configuredModel {
+		return execution.Execution{}, false, execution.Fail("MODEL_NOT_ALLOWED", "model is not the configured single Claude model")
 	}
 	if id, ok := f.keys[key]; ok {
 		return f.execs[id], true, nil
