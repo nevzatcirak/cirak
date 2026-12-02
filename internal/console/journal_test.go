@@ -1,7 +1,9 @@
 package console
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -51,5 +53,41 @@ func TestGateJournal(t *testing.T) {
 		if strings.Contains(line, secret) {
 			t.Fatalf("the journal carries %q: %s", secret, line)
 		}
+	}
+}
+
+// The production line is the same slog shape as the Bridge's AUDIT-01 lines; the record test
+// above pins the fields, this pins the emitted keys and the omission of reason/session_id when
+// they do not apply.
+func TestSlogAccessLine(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+
+	slogAccess(Access{Operator: testUser, Route: "/session/{harness}/{id}", Outcome: "allowed", SessionID: "opencode:ses_a"})
+	line := buf.String()
+	for _, want := range []string{
+		`"event":"console_access"`, `"operator":"maintainer-decoy"`, `"route":"/session/{harness}/{id}"`,
+		`"outcome":"allowed"`, `"session_id":"opencode:ses_a"`,
+	} {
+		if !strings.Contains(line, want) {
+			t.Errorf("allowed line lacks %s: %s", want, line)
+		}
+	}
+	if strings.Contains(line, `"reason"`) {
+		t.Errorf("an allowed line carries a reason: %s", line)
+	}
+
+	buf.Reset()
+	slogAccess(Access{Route: "/health", Outcome: "refused", Reason: "identity"})
+	line = buf.String()
+	for _, want := range []string{`"outcome":"refused"`, `"reason":"identity"`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("refused line lacks %s: %s", want, line)
+		}
+	}
+	if strings.Contains(line, `"session_id"`) {
+		t.Errorf("a refused line carries a session id: %s", line)
 	}
 }
