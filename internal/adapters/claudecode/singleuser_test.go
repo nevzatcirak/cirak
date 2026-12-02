@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"reflect"
 	"sort"
@@ -434,5 +435,65 @@ func TestCheckArgvSingleUserPinsTheExpectedDenyList(t *testing.T) {
 	// an invalid expected list is an error, not a pass
 	if err := CheckArgvSingleUser(full, suHome, []string{"relative"}); err == nil {
 		t.Error("an invalid expected list was accepted")
+	}
+}
+
+// R767 P3-1: each deny entry renders ten rules, so the inline --settings document (one argv element) must stay under
+// the kernel's single-argument limit (MAX_ARG_STRLEN, 131072 bytes). A list that would exceed it is refused with a clear
+// error where the list is validated (config check, start, preflight) and again when the argv is built.
+func TestSingleUserSettingsDocumentIsBoundedBelowTheArgLimit(t *testing.T) {
+	longPaths := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("/srv/long/%04d/", i) + strings.Repeat("p", 130-len(fmt.Sprintf("/srv/long/%04d/", i)))
+		}
+		return out
+	}
+	maxOK := 0
+	for n := 1; n <= maxSingleDeny; n++ {
+		if _, err := SingleUserDenyEntries(suHome, longPaths(n)); err != nil {
+			break
+		}
+		maxOK = n
+	}
+	if maxOK < 1 || maxOK >= maxSingleDeny {
+		t.Fatalf("the size bound never applied to 130-byte paths (largest accepted list = %d)", maxOK)
+	}
+	// the issue's example: 100 entries of 130-byte paths exceed the limit and are refused with a clear error
+	if _, err := SingleUserDenyEntries(suHome, longPaths(100)); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("100 long entries: %v", err)
+	}
+	longRoot := "/" + strings.Repeat("r", 1023)
+	// the largest accepted list builds an argv whose every element is below the kernel limit, even with the longest root
+	c := suConfig()
+	c.Root = longRoot
+	c.SingleUser.Deny = longPaths(maxOK)
+	argv, err := BuildArgv(c)
+	if err != nil {
+		t.Fatalf("the largest accepted list must build: %v", err)
+	}
+	for i, a := range argv {
+		if len(a) >= 131072 {
+			t.Fatalf("argv[%d] is %d bytes, over MAX_ARG_STRLEN", i, len(a))
+		}
+	}
+	if err := CheckArgvSingleUser(argv, suHome, c.SingleUser.Deny); err != nil {
+		t.Fatalf("the largest accepted list must pass its own check: %v", err)
+	}
+	// one entry more is refused at validation and at build time
+	c.SingleUser.Deny = longPaths(maxOK + 1)
+	if _, err := SingleUserDenyEntries(suHome, c.SingleUser.Deny); err == nil {
+		t.Error("one entry over the bound was accepted by SingleUserDenyEntries")
+	}
+	if _, err := BuildArgv(c); err == nil {
+		t.Error("one entry over the bound built an argv")
+	}
+	// the bound is on bytes, not on entries: many short paths stay valid up to the entry cap
+	short := make([]string, 0, maxSingleDeny-4)
+	for i := 0; i < maxSingleDeny-4; i++ {
+		short = append(short, fmt.Sprintf("/srv/s%03d", i))
+	}
+	if _, err := SingleUserDenyEntries(suHome, short); err != nil {
+		t.Errorf("a long list of short paths must stay valid: %v", err)
 	}
 }

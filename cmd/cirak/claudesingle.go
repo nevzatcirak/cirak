@@ -494,7 +494,9 @@ func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid 
 	if herr == nil {
 		// every protected path becomes an inline deny rule (slice S2); one that cannot be rendered is refused here, not
 		// dropped at the first run
-		if _, err := claudecode.SingleUserDenyEntries(callerHome, claudeDenyList(env, sys, callerHome, cfgPath)); err != nil {
+		if _, err := claudecode.SingleUserDenyEntries(callerHome, claudeDenyList(env, sys, callerHome, cfgPath)); errors.Is(err, claudecode.ErrSingleSettingsTooLarge) {
+			add("the protected paths render a --settings document over the argument-size limit (the kernel refuses a single argument of 128 KiB): reduce or shorten the deny paths")
+		} else if err != nil {
 			add("a protected path cannot be rendered into the inline deny rules (no glob, quote, backslash, parenthesis, comma or control character, at most 1024 bytes)")
 		}
 	}
@@ -592,7 +594,9 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 // The transcript resolver is slice S3's; without it the runner refuses the configuration.
 func claudeSingleUserRuntime(env, sys func(string) string, home, cfgPath string, uid int) (*claudecode.SingleUserRuntime, error) {
 	deny := claudeDenyList(env, sys, home, cfgPath)
-	if _, err := claudecode.SingleUserDenyEntries(home, deny); err != nil {
+	if _, err := claudecode.SingleUserDenyEntries(home, deny); errors.Is(err, claudecode.ErrSingleSettingsTooLarge) {
+		return nil, errors.New("the protected paths render a --settings document over the argument-size limit: reduce or shorten the deny paths")
+	} else if err != nil {
 		return nil, errors.New("a protected path cannot be rendered into the inline deny rules")
 	}
 	return &claudecode.SingleUserRuntime{Home: home, UID: uint32(uid), Deny: deny}, nil

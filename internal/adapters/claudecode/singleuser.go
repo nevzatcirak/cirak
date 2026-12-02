@@ -34,6 +34,15 @@ type SingleUserRuntime struct {
 
 const maxSingleDeny = 256
 
+// maxSingleSettingsBytes bounds the rendered inline --settings document. It is one argv element, and Linux refuses an
+// execve whose single argument exceeds MAX_ARG_STRLEN (131072 bytes): each deny entry renders ten rules, so a long list
+// of long paths would otherwise fail at spawn with E2BIG. The limit leaves headroom below the kernel's.
+const maxSingleSettingsBytes = 120000
+
+// ErrSingleSettingsTooLarge is returned (wrapped) when the rendered inline settings document would exceed
+// maxSingleSettingsBytes.
+var ErrSingleSettingsTooLarge = errors.New("claudecode: the inline settings document is too large")
+
 var transcriptDirPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}$`)
 
 // ValidTranscriptPath accepts exactly <home>/.claude/projects/<N>/<uuid>.jsonl: an absolute clean path, a project
@@ -112,7 +121,15 @@ func SingleUserDenyEntries(home string, extra []string) ([]string, error) {
 	if !validSettingsPath(home) {
 		return nil, errors.New("claudecode: invalid home for the single-user mode")
 	}
-	return denyEntries(home, extra)
+	entries, err := denyEntries(home, extra)
+	if err != nil {
+		return nil, err
+	}
+	// The rendered document must fit one argv element whatever the session root is: size it with the longest root.
+	if _, err := renderSingleSettings("/"+strings.Repeat("r", 1023), entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
 
 func renderSingleSettings(root string, entries []string) (string, error) {
@@ -138,7 +155,11 @@ func renderSingleSettings(root string, entries []string) (string, error) {
 	if err := enc.Encode(d); err != nil {
 		return "", err
 	}
-	return strings.TrimSuffix(b.String(), "\n"), nil
+	doc := strings.TrimSuffix(b.String(), "\n")
+	if len(doc) > maxSingleSettingsBytes {
+		return "", fmt.Errorf("%w (%d bytes, limit %d): too many or too long deny paths", ErrSingleSettingsTooLarge, len(doc), maxSingleSettingsBytes)
+	}
+	return doc, nil
 }
 
 func buildSingleUserArgv(c ArgvConfig) ([]string, error) {

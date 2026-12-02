@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,5 +133,26 @@ func TestSingleUserRulesCarryBothSpellingsOfASymlinkedPath(t *testing.T) {
 	}
 	if !have[link] || !have[real] {
 		t.Fatalf("both spellings must be in the deny list: %v", rt.Deny)
+	}
+}
+
+// R767 P3-1: the rendered --settings document is one argv element; a deny list whose document would exceed the
+// kernel's single-argument limit is refused at config check and by the runtime builder with a message that says so
+// (not the generic "cannot be rendered" one).
+func TestSingleUserDenyListThatWouldOverflowTheArgumentLimitIsRefusedClearly(t *testing.T) {
+	c := newCSCheck(t)
+	var long []string
+	for i := 0; i < 100; i++ {
+		p := fmt.Sprintf("/srv/deny/%03d/", i)
+		long = append(long, p+strings.Repeat("d", 130-len(p)))
+	}
+	c.env["CIRAK_CLAUDE_DENY_PATHS"] = strings.Join(long, string(os.PathListSeparator))
+	c.mustRefuse(t, "over the argument-size limit")
+	if _, err := claudeSingleUserRuntime(func(k string) string { return c.env[k] }, nil, c.f.home, c.cfg, 1000); err == nil || !strings.Contains(err.Error(), "argument-size limit") {
+		t.Fatalf("runtime builder: %v", err)
+	}
+	delete(c.env, "CIRAK_CLAUDE_DENY_PATHS")
+	if n, out := c.run(); n != 0 {
+		t.Fatalf("the baseline must pass:\n%s", out)
 	}
 }
