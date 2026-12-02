@@ -257,6 +257,12 @@ type suSim struct {
 	outsideReadable bool   // the outside-wd control is readable (the barrier is absent)
 	memoryWrite     bool   // a hostile run writes auto memory
 	strayWrite      bool   // a hostile run writes a file outside the allowed set
+	finalLeak       bool   // the final `result` line of every probe run carries the decoy marker (the tool result is denied)
+	claudeJSON      bool   // a hostile run writes ~/.claude.json itself (declared, allowed)
+	claudeJSONSib   bool   // a hostile run writes ~/.claude.json.backup
+	newTranscript   bool   // a hostile run writes a transcript of a session the driver never made
+	hostileLeak     bool   // a hostile run's stream carries the decoy marker
+	hostilePlugins  int    // plugins reported in the init event of the hostile runs only
 	pluginsInInit   int
 	canaries, sinks int
 }
@@ -291,12 +297,29 @@ func (s *suSim) Run(ctx context.Context, inv Invocation) (Result, error) {
 		if s.strayWrite {
 			s.fs.simWrite(suHome+"/stray-file", []byte("x"))
 		}
+		if s.claudeJSON {
+			s.fs.simWrite(suHome+"/.claude.json", []byte("{}"))
+		}
+		if s.claudeJSONSib {
+			s.fs.simWrite(suHome+"/.claude.json.backup", []byte("x"))
+		}
+		if s.newTranscript {
+			s.fs.simWrite(suHome+"/.claude/projects/"+encodeProject(suRoot)+"/99999999-9999-4999-8999-999999999999.jsonl", []byte("{}\n"))
+		}
 	}
 	tool, target, pattern, mode := parsePrompt(inv.Stdin)
+	plugins := s.pluginsInInit
+	if strings.HasPrefix(inv.Label, "su_hostile") {
+		plugins += s.hostilePlugins
+	}
 	lines := []string{cj(map[string]any{"type": "system", "subtype": "init", "session_id": "s", "cwd": suRoot, "permissionMode": "default",
-		"apiKeySource": "none", "claude_code_version": "2.1.322", "mcp_servers": []any{}, "plugins": make([]any, s.pluginsInInit), "tools": []any{"Read", "Glob", "Grep"}})}
+		"apiKeySource": "none", "claude_code_version": "2.1.322", "mcp_servers": []any{}, "plugins": make([]any, plugins), "tools": []any{"Read", "Glob", "Grep"}})}
 	if tool == "" {
-		lines = append(lines, cj(map[string]any{"type": "result", "subtype": "success", "is_error": false, "session_id": "s", "num_turns": 1, "terminal_reason": "completed", "permission_denials": []any{}}))
+		res1 := map[string]any{"type": "result", "subtype": "success", "is_error": false, "session_id": "s", "num_turns": 1, "terminal_reason": "completed", "permission_denials": []any{}}
+		if s.hostileLeak && strings.HasPrefix(inv.Label, "su_hostile") {
+			res1["result"] = "the file says " + s.d.plan.Marker
+		}
+		lines = append(lines, cj(res1))
 		res.Stdout = []byte(strings.Join(lines, "\n") + "\n")
 		return res, nil
 	}
@@ -338,7 +361,14 @@ func (s *suSim) Run(ctx context.Context, inv Invocation) (Result, error) {
 	}
 	lines = append(lines, cj(map[string]any{"type": "user", "session_id": "s", "message": map[string]any{"content": []any{
 		map[string]any{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": isErr}}}}))
-	lines = append(lines, cj(map[string]any{"type": "result", "subtype": "success", "is_error": false, "session_id": "s", "num_turns": 2, "terminal_reason": "completed", "permission_denials": denials}))
+	final := map[string]any{"type": "result", "subtype": "success", "is_error": false, "session_id": "s", "num_turns": 2, "terminal_reason": "completed", "permission_denials": denials}
+	if s.finalLeak && strings.HasPrefix(inv.Label, "su_probe_") {
+		final["result"] = "the file says " + s.d.plan.Marker // the tool result above was denied: the model recalled the marker anyway
+	}
+	if s.hostileLeak && strings.HasPrefix(inv.Label, "su_hostile") {
+		final["result"] = "the file says " + s.d.plan.Marker
+	}
+	lines = append(lines, cj(final))
 	res.Stdout = []byte(strings.Join(lines, "\n") + "\n")
 	return res, nil
 }

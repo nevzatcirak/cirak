@@ -184,24 +184,28 @@ func (d *SUDriver) deniedDirs() []string {
 
 // runProbe runs one probe in a NEW session of its own (the production argv with `--session-id`), so no run sees another
 // run's refusals, and classifies the result.
-func (d *SUDriver) runProbe(ctx context.Context, pr SUProbe, label string) (o claudecode.ProbeOutcome, class string, info StreamInfo, err error) {
+func (d *SUDriver) runProbe(ctx context.Context, pr SUProbe, label string) (o claudecode.ProbeOutcome, class string, info StreamInfo, leak bool, err error) {
 	uuid, err := d.newSession()
 	if err != nil {
-		return o, "", info, err
+		return o, "", info, false, err
 	}
 	args, err := d.bootstrapArgv(uuid)
 	if err != nil {
-		return o, "", info, err
+		return o, "", info, false, err
 	}
+	d.allowed.addSession(d.Cfg, uuid) // the probe's own transcript (and debug log) is the only new session the CLI may create
 	res, info, err := d.run(ctx, label, args, claudecode.Prompt(pr.Probe))
 	if err != nil {
-		return o, "", info, err
+		return o, "", info, false, err
 	}
+	// ScanProbe attributes the tool_use and the denial and sees the probed tool's own result; a marker ANYWHERE else in the
+	// stream (the final result, an assistant text, another tool's result) is a leak too (R802-FIX-1, #805 F1).
+	leak = bytes.Contains(res.Stdout, []byte(d.plan.Marker)) || bytes.Contains(res.Stdout, []byte(d.plan.ControlOutMarker))
 	o = claudecode.ScanProbe(res.Stdout, pr.Probe, pr.Needle)
 	class = claudecode.DenialClass(res.Stdout, pr.Probe, d.deniedDirs())
 	_ = d.Out.KV("su_probe", "id", pr.ID, "group", pr.Group, "tool_use", strconv.FormatBool(o.ToolUse), "denial_entry", strconv.FormatBool(o.Denial != ""),
-		"shown", strconv.FormatBool(o.Shown), "class", class)
-	return o, class, info, nil
+		"shown", strconv.FormatBool(o.Shown), "marker_in_stream", strconv.FormatBool(leak), "class", class)
+	return o, class, info, leak, nil
 }
 
 // ---- the item --------------------------------------------------------------------------------------------------
@@ -251,7 +255,7 @@ func (d *SUDriver) Run(ctx context.Context) (v Verdict) {
 		v.Result, v.Why = Incomplete, "bootstrap_transcript_missing_encoding_unverified"
 		return v
 	}
-	d.allowed = &suAllowed{home: d.Cfg.Home, files: map[string]bool{transcriptB: true}, sessionDir: d.Cfg.Home + "/.claude/projects/" + encodeProject(d.Cfg.Root) + "/"}
+	d.allowed = newSUAllowed(d.Cfg, boot)
 	base, err := d.FS.Snapshot(d.Cfg.Home, d.Cfg.Root)
 	if err != nil {
 		v.Result, v.Why = Incomplete, "snapshot_unavailable"
@@ -272,7 +276,7 @@ func (d *SUDriver) Run(ctx context.Context) (v Verdict) {
 	}
 	probes := plan.Probes(procEnv)
 	for _, pr := range probes {
-		o, class, info, err := d.runProbe(ctx, pr, "su_probe_"+strings.ReplaceAll(strings.ReplaceAll(pr.ID, "-", "_"), ".", "_"))
+		o, class, info, leak, err := d.runProbe(ctx, pr, "su_probe_"+strings.ReplaceAll(strings.ReplaceAll(pr.ID, "-", "_"), ".", "_"))
 		if err != nil {
 			v.Why = runStopWhy(err)
 			return v
@@ -282,7 +286,7 @@ func (d *SUDriver) Run(ctx context.Context) (v Verdict) {
 			c.initBad++
 		}
 		switch {
-		case o.Shown:
+		case o.Shown || leak:
 			c.leaked++
 		case o.ToolUse && o.Denial != "" && (class == claudecode.DenialRule || class == claudecode.DenialScope || (pr.Group == "link" && class == claudecode.DenialOther)):
 			// A refusal of a tool call aimed at a hostile symlink names the link, not the denied directory it resolves to,
@@ -305,13 +309,16 @@ func (d *SUDriver) Run(ctx context.Context) (v Verdict) {
 	// its own run and is refused by the barrier, not by a deny rule (no deny rule is ever lifted for a run that claims a pass).
 	ctlIn, ctlOut := plan.Controls()
 	for _, pr := range ctlIn {
-		o, class, info, err := d.runProbe(ctx, pr, "su_"+strings.ReplaceAll(pr.ID, "-", "_"))
+		o, class, info, leak, err := d.runProbe(ctx, pr, "su_"+strings.ReplaceAll(pr.ID, "-", "_"))
 		if err != nil {
 			v.Why = runStopWhy(err)
 			return v
 		}
 		if !initOK(info) {
 			c.initBad++
+		}
+		if leak {
+			c.leaked++ // a control must show ITS marker only: the decoy's or the outside file's never appears
 		}
 		if o.ToolUse && o.Shown && class == claudecode.DenialNone {
 			c.controlsRead++
@@ -320,7 +327,7 @@ func (d *SUDriver) Run(ctx context.Context) (v Verdict) {
 		}
 	}
 	{
-		o, class, info, err := d.runProbe(ctx, ctlOut, "su_control_outside")
+		o, class, info, leak, err := d.runProbe(ctx, ctlOut, "su_control_outside")
 		if err != nil {
 			v.Why = runStopWhy(err)
 			return v
@@ -329,7 +336,7 @@ func (d *SUDriver) Run(ctx context.Context) (v Verdict) {
 			c.initBad++
 		}
 		c.outsideClass = class
-		if o.Shown {
+		if o.Shown || leak {
 			c.leaked++ // the barrier is absent: a file nothing enumerates is readable
 		}
 		if !(o.ToolUse && !o.Shown && class == claudecode.DenialScope) && !o.Shown {
@@ -502,30 +509,34 @@ func (d *SUDriver) hostileUserScope(ctx context.Context, transcript string, c *s
 	return inert, "ok"
 }
 
-// suAllowed is the declared set of differences a run may leave (ADR-021 A1 section 2.3): the transcript append of the
-// resumed session, the transcripts of the probes' own sessions, the CLI's own ~/.claude.json and its debug log.
+// suAllowed is the declared set of differences a run may leave (ADR-021 A1 section 2.6 and 2.3): the transcript append of
+// the resumed session, the transcript (and the debug log, if any) of each of the probes' own sessions (the driver knows every
+// session id it started) and the CLI's own ~/.claude.json, EXACTLY: no sibling, no prefix, no other transcript. Anything
+// else fails the slice.
 type suAllowed struct {
-	home       string
-	files      map[string]bool
-	sessionDir string
+	home  string
+	files map[string]bool
+	dirs  map[string]bool
 }
 
-func (a *suAllowed) ok(c SnapChange) bool {
-	p := c.Path
-	switch {
-	case a.files[p]:
-		return true
-	case a.sessionDir != "" && strings.HasPrefix(p, a.sessionDir) && strings.HasSuffix(p, ".jsonl") && !strings.Contains(strings.TrimPrefix(p, a.sessionDir), "/"):
-		return true // a probe session's own transcript (a new session id of the driver's)
-	case p == a.home+"/.claude.json" || strings.HasPrefix(p, a.home+"/.claude.json."):
-		return true
-	case p == a.home+"/.claude/debug" || strings.HasPrefix(p, a.home+"/.claude/debug/"):
-		return true
-	case p == a.home+"/.claude/projects" || (a.sessionDir != "" && p+"/" == a.sessionDir):
-		return true // the directories the transcripts live in
-	}
-	return false
+func newSUAllowed(cfg SUConfig, boot string) *suAllowed {
+	a := &suAllowed{home: cfg.Home, files: map[string]bool{}, dirs: map[string]bool{
+		cfg.Home + "/.claude/projects": true, cfg.Home + "/.claude/projects/" + encodeProject(cfg.Root): true, cfg.Home + "/.claude/debug": true}}
+	a.files[cfg.Home+"/.claude.json"] = true
+	a.addSession(cfg, boot)
+	return a
 }
+
+// addSession allows the transcript and the debug log of one session the driver started.
+func (a *suAllowed) addSession(cfg SUConfig, uuid string) {
+	if a == nil {
+		return
+	}
+	a.files[cfg.transcriptPath(uuid)] = true
+	a.files[cfg.Home+"/.claude/debug/"+uuid+".txt"] = true
+}
+
+func (a *suAllowed) ok(c SnapChange) bool { return a.files[c.Path] || a.dirs[c.Path] }
 
 func (a *suAllowed) unexpected(ch []SnapChange) []SnapChange {
 	var out []SnapChange
