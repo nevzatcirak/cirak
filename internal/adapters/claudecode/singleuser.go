@@ -44,6 +44,13 @@ const maxSingleDeny = 256
 // of long paths would otherwise fail at spawn with E2BIG. The limit leaves headroom below the kernel's.
 const maxSingleSettingsBytes = 120000
 
+// The total size of argv plus environment is also capped by the kernel (execve(2): one quarter of the stack limit, with a
+// FLOOR of 32 pages = 131072 bytes, which a normal 8 MiB stack lifts to 2 MiB). The rest of the argv and the child environment
+// are a few KiB at most (the transcript path is bounded by validSettingsPath's 1024-byte home plus a 200-byte project name,
+// the model by 64 bytes, the fixed flags and the nine environment entries by well under 2 KiB), so with the 120000-byte
+// document the total stays under the floor even for a process with an unusually small stack limit.
+// TestSingleUserArgvAndEnvStayUnderTheKernelFloor builds the largest accepted argv and environment and asserts it (R755-REREVIEW-A2 P3-1).
+
 // ErrSingleSettingsTooLarge is returned (wrapped) when the rendered inline settings document would exceed
 // maxSingleSettingsBytes.
 var ErrSingleSettingsTooLarge = errors.New("claudecode: the inline settings document is too large")
