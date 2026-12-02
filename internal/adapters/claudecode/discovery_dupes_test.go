@@ -96,3 +96,16 @@ func TestDiscoveryListWithSixtySessionsAndManyUnrelatedNamesStaysWithinTheDefaul
 		t.Fatalf("List = %d sessions, want 60", len(got))
 	}
 }
+
+// #786 P3-3: a collision stops the walk at once. After the second directory is found nothing more of the name is read.
+func TestDiscoveryStopsReadingAtTheFirstCollision(t *testing.T) {
+	// the name -srv-app-a-b-c: /srv/app/a/b-c is found first, /srv/app/a/b/c collides, /srv/app/a-b must never be read
+	f := world(t, map[string]string{dUUID1: dRoot + "/a/b-c"}, dRoot+"/a/b-c", dRoot+"/a/b/c", dRoot+"/a-b/c")
+	d := newDisc(f)
+	notAdmitted(t, d, dUUID1, "a collision")
+	for _, p := range []string{dRoot + "/a-b"} {
+		if n := f.reads[p]; n != 0 {
+			t.Errorf("%s was read %d time(s) after the collision was known", p, n)
+		}
+	}
+}

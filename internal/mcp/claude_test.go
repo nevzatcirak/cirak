@@ -38,7 +38,7 @@ type fakeClaude struct {
 	allowedModels   []string
 	configuredModel string
 	sendCtxAdmitted *claudecode.Admitted // the chain the Send call's context carried (root admission)
-	sendOK          func(string) bool // a session the explicit list does not hold but the adapter admits (root admission)
+	sendOK          func(string) bool    // a session the explicit list does not hold but the adapter admits (root admission)
 }
 
 func newFakeClaude() *fakeClaude {
