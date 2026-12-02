@@ -1,0 +1,234 @@
+//go:build unix
+
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// config check and start-path rules of single_user mode (ADR-021 A1 section 6).
+
+type csCheck struct {
+	sys   func(string) string // the checked environment's XDG source; nil: the process default
+	f     csFixture
+	env   map[string]string
+	roots []string
+	uid   int
+	cfg   string
+}
+
+func newCSCheck(t *testing.T) *csCheck {
+	f := newCSFixture(t)
+	script := writeFake(t, f.bin, "claude", f.rec, goodSpec())
+	work := filepath.Join(f.home, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &csCheck{f: f, uid: fakeUID, roots: []string{work}, cfg: filepath.Join(f.home, ".config/cirak/config.json"), env: map[string]string{
+		"CIRAK_CLAUDE_MODE": "single_user", "CIRAK_CLAUDE_COMMAND": script, "CIRAK_CLAUDE_VERSIONS": "2.1.325", "CIRAK_CLAUDE_HOME": f.home,
+	}}
+}
+
+func (c *csCheck) run() (refused int, out string) {
+	var buf bytes.Buffer
+	rep := &report{out: &buf}
+	checkClaudeSingleUser(rep, func(k string) string { return c.env[k] }, c.sys, c.roots, c.uid, func() (string, error) { return c.f.home, nil }, c.cfg)
+	return rep.refused, buf.String()
+}
+
+func (c *csCheck) mustRefuse(t *testing.T, want string) {
+	t.Helper()
+	n, out := c.run()
+	if n == 0 || !strings.Contains(out, want) {
+		t.Fatalf("want a refusal containing %q, got %d refusals:\n%s", want, n, out)
+	}
+}
+
+func TestSingleUserBaselineIsValid(t *testing.T) {
+	c := newCSCheck(t)
+	n, out := c.run()
+	if n != 0 || !strings.Contains(out, "harness.claude single_user") {
+		t.Fatalf("baseline refused:\n%s", out)
+	}
+	// acl.sessions absent is accepted (root admission); a non-ASCII root is accepted, never admitted by root (S3)
+	c.roots = []string{filepath.Join(c.f.home, "çalışma")}
+	if n, out := c.run(); n != 0 {
+		t.Fatalf("a non-ASCII root is accepted:\n%s", out)
+	}
+	// model and sessions_file are optional
+	delete(c.env, "CIRAK_CLAUDE_MODEL")
+	delete(c.env, "CIRAK_CLAUDE_SESSIONS")
+}
+
+func TestSingleUserRefusals(t *testing.T) {
+	t.Run("root", func(t *testing.T) {
+		c := newCSCheck(t)
+		c.uid = 0
+		c.mustRefuse(t, "not offered to root")
+	})
+	t.Run("home is not the caller's", func(t *testing.T) {
+		c := newCSCheck(t)
+		c.env["CIRAK_CLAUDE_HOME"] = filepath.Join(c.f.home, "other")
+		c.mustRefuse(t, "harness.claude.home must equal the caller's home")
+		delete(c.env, "CIRAK_CLAUDE_HOME")
+		c.mustRefuse(t, "harness.claude.home")
+	})
+	t.Run("command", func(t *testing.T) {
+		c := newCSCheck(t)
+		cmd := c.env["CIRAK_CLAUDE_COMMAND"]
+		_ = os.Chmod(cmd, 0o775)
+		c.mustRefuse(t, "harness.claude.command")
+		_ = os.Chmod(cmd, 0o755)
+		if n, out := c.run(); n != 0 {
+			t.Fatalf("restored:\n%s", out)
+		}
+		link := filepath.Join(c.f.bin, "claude-link")
+		_ = os.Symlink(cmd, link)
+		c.env["CIRAK_CLAUDE_COMMAND"] = link
+		c.mustRefuse(t, "harness.claude.command")
+		c.env["CIRAK_CLAUDE_COMMAND"] = "relative/claude"
+		c.mustRefuse(t, "harness.claude.command")
+		delete(c.env, "CIRAK_CLAUDE_COMMAND")
+		c.mustRefuse(t, "harness.claude.command is required")
+	})
+	t.Run("a symlinked directory component", func(t *testing.T) {
+		c := newCSCheck(t)
+		realBin := c.f.bin
+		linkDir := filepath.Join(filepath.Dir(realBin), "binlink")
+		_ = os.Symlink(realBin, linkDir)
+		c.env["CIRAK_CLAUDE_COMMAND"] = filepath.Join(linkDir, "claude")
+		c.mustRefuse(t, "symlink component")
+	})
+	t.Run("versions", func(t *testing.T) {
+		c := newCSCheck(t)
+		c.env["CIRAK_CLAUDE_VERSIONS"] = "2.1.325,2.1.330"
+		c.mustRefuse(t, "exactly one version")
+		c.env["CIRAK_CLAUDE_VERSIONS"] = "2.1.x"
+		c.mustRefuse(t, "harness.claude.versions")
+		delete(c.env, "CIRAK_CLAUDE_VERSIONS")
+		c.mustRefuse(t, "harness.claude.versions")
+	})
+	t.Run("overlapping roots", func(t *testing.T) {
+		for name, root := range map[string]func(c *csCheck) string{
+			"the home contains ~/.claude":         func(c *csCheck) string { return c.f.home },
+			"a root inside ~/.claude":             func(c *csCheck) string { return filepath.Join(c.f.home, ".claude/projects/x") },
+			"a root equal to ~/.config/anthropic": func(c *csCheck) string { return filepath.Join(c.f.home, ".config/anthropic") },
+			"a root containing the token dir":     func(c *csCheck) string { return filepath.Dir(filepath.Dir(c.env["CIRAK_TOKEN_FILE"])) },
+			"a root inside the lock dir":          func(c *csCheck) string { return filepath.Join(c.env["CIRAK_WRITER_LOCK_DIR"], "sub") },
+			"a root containing a deny path":       func(c *csCheck) string { return filepath.Dir(c.env["CIRAK_CLAUDE_DENY_PATHS"]) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				c := newCSCheck(t)
+				c.env["CIRAK_TOKEN_FILE"] = filepath.Join(c.f.home, "keep/tokens/token")
+				c.env["CIRAK_WRITER_LOCK_DIR"] = filepath.Join(c.f.home, "locks")
+				c.env["CIRAK_CLAUDE_DENY_PATHS"] = filepath.Join(c.f.home, "svc/opencode.env")
+				c.roots = []string{root(c)}
+				c.mustRefuse(t, "acl.roots")
+			})
+		}
+		c := newCSCheck(t)
+		c.env["CIRAK_TOKEN_FILE"] = filepath.Join(c.f.home, "keep/tokens/token")
+		if n, out := c.run(); n != 0 {
+			t.Fatalf("a disjoint root is accepted:\n%s", out)
+		}
+	})
+	t.Run("both spellings of a protected path", func(t *testing.T) {
+		c := newCSCheck(t)
+		secrets := filepath.Join(c.f.home, "secrets")
+		_ = os.MkdirAll(filepath.Join(secrets, "sub"), 0o700)
+		link := filepath.Join(c.f.home, "deny-link")
+		if err := os.Symlink(secrets, link); err != nil {
+			t.Fatal(err)
+		}
+		c.env["CIRAK_CLAUDE_DENY_PATHS"] = link           // configured through the symlink
+		c.roots = []string{filepath.Join(secrets, "sub")} // the root is spelled with the resolved directory
+		c.mustRefuse(t, "acl.roots")
+		c.roots = []string{filepath.Join(link, "sub")} // and the other way round
+		c.mustRefuse(t, "acl.roots")
+	})
+	t.Run("deny_paths and path entries", func(t *testing.T) {
+		c := newCSCheck(t)
+		for _, bad := range []string{"relative/x", c.f.home + "/*", c.f.home + "/a[1]", c.f.home + "//x"} {
+			c.env["CIRAK_CLAUDE_DENY_PATHS"] = bad
+			c.mustRefuse(t, "harness.claude.deny_paths")
+		}
+		delete(c.env, "CIRAK_CLAUDE_DENY_PATHS")
+		extra := filepath.Join(c.f.home, "tools")
+		_ = os.MkdirAll(extra, 0o700)
+		c.env["CIRAK_CLAUDE_PATH"] = extra
+		if n, out := c.run(); n != 0 {
+			t.Fatalf("a trusted extra PATH directory is accepted:\n%s", out)
+		}
+		_ = os.Chmod(extra, 0o777)
+		c.mustRefuse(t, "harness.claude.path")
+		c.env["CIRAK_CLAUDE_PATH"] = "relative"
+		c.mustRefuse(t, "harness.claude.path")
+	})
+	t.Run("optional files, when set, are checked", func(t *testing.T) {
+		c := newCSCheck(t)
+		_ = os.MkdirAll(filepath.Join(c.f.home, "svc"), 0o700)
+		sf := filepath.Join(c.f.home, "svc/sessions.json")
+		_ = os.WriteFile(sf, []byte("[]"), 0o644)
+		c.env["CIRAK_CLAUDE_SESSIONS"] = sf
+		c.mustRefuse(t, "harness.claude.sessions_file")
+		_ = os.Chmod(sf, 0o600)
+		if n, out := c.run(); n != 0 {
+			t.Fatalf("a private sessions file is accepted:\n%s", out)
+		}
+	})
+}
+
+func TestCheckClaudeModeDispatch(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	home := func() (string, error) { return "/h", nil }
+	run := func(m map[string]string, uid int) (int, string) {
+		var buf bytes.Buffer
+		rep := &report{out: &buf}
+		checkClaude(rep, env(m), nil, nil, nil, false, uid, home, "")
+		return rep.refused, buf.String()
+	}
+	if n, out := run(map[string]string{}, fakeUID); n != 0 || !strings.Contains(out, "harness.claude is off") {
+		t.Errorf("an empty configuration stays off:\n%s", out)
+	}
+	if n, _ := run(map[string]string{"CIRAK_CLAUDE_MODE": "bogus"}, fakeUID); n == 0 {
+		t.Error("an unknown mode is refused")
+	}
+	if n, out := run(map[string]string{"CIRAK_CLAUDE_MODE": "two_user", "CIRAK_CLAUDE_DENY_PATHS": "/x"}, fakeUID); n == 0 || !strings.Contains(out, "used only with harness.claude.mode single_user") {
+		t.Errorf("two_user with deny_paths is refused:\n%s", out)
+	}
+	if n, _ := run(map[string]string{"CIRAK_CLAUDE_PATH": "/x"}, fakeUID); n == 0 {
+		t.Error("an absent mode (two_user) with a path is refused")
+	}
+	// explicit two_user behaves exactly as an absent mode: the same refusal for a partial configuration
+	a, outA := run(map[string]string{"CIRAK_CLAUDE_COMMAND": "/x"}, fakeUID)
+	b, outB := run(map[string]string{"CIRAK_CLAUDE_COMMAND": "/x", "CIRAK_CLAUDE_MODE": "two_user"}, fakeUID)
+	const partial = "is required when CIRAK_CLAUDE_COMMAND is set" // which key is named first is the existing map order
+	if a == 0 || a != b || !strings.Contains(outA, partial) || !strings.Contains(outB, partial) {
+		t.Errorf("explicit two_user differs from the absent mode:\n%s\n--\n%s", outA, outB)
+	}
+	if n, out := run(map[string]string{"CIRAK_CLAUDE_MODE": "single_user"}, fakeUID); n == 0 || !strings.Contains(out, "harness.claude.command is required") {
+		t.Errorf("single_user without a command is refused:\n%s", out)
+	}
+}
+
+func TestOpenClaudeSingleUserIsValidatedButNotStarted(t *testing.T) {
+	old := claudeCallerUID
+	claudeCallerUID = func() int { return fakeUID }
+	oldHome := claudeCallerHome
+	t.Cleanup(func() { claudeCallerUID, claudeCallerHome = old, oldHome })
+	c := newCSCheck(t)
+	claudeCallerHome = func() (string, error) { return c.f.home, nil }
+	c.env["CIRAK_CLAUDE_HOME"] = c.f.home
+	h, err := openClaude(func(k string) string { return c.env[k] }, c.roots, nil, false)
+	if err != nil || h != nil {
+		t.Fatalf("a valid single_user config leaves the adapter off without an error, got %v %v", h, err)
+	}
+	c.env["CIRAK_CLAUDE_VERSIONS"] = "2.1.325,2.1.330"
+	if _, err := openClaude(func(k string) string { return c.env[k] }, c.roots, nil, false); err == nil {
+		t.Fatal("an invalid single_user config must refuse to start (fail closed)")
+	}
+}

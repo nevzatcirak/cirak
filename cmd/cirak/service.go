@@ -42,6 +42,11 @@ type serviceConfig struct {
 	// config file: editing the file would change nothing (flag > environment > file).
 	TokenElsewhere []string
 	Roots          []string
+	// ADR-021 A1 S1 (init --update-claude-pin): the effective single-user Claude settings, and which of the keys
+	// come from a flag or the environment (editing the file would then change nothing).
+	ClaudeMode, ClaudeCommand, ClaudeVersions, ClaudeHome string
+	ClaudePath                                            []string
+	ClaudeElsewhere                                       []string
 }
 
 type serviceRunner interface {
@@ -713,6 +718,13 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		for _, k := range []string{"token.file", "token.expires"} {
 			if src := l.res.Source[k]; src == config.FromFlag || src == config.FromEnv {
 				cfg.TokenElsewhere = append(cfg.TokenElsewhere, k)
+			}
+		}
+		cfg.ClaudeMode, cfg.ClaudeCommand, cfg.ClaudeVersions, cfg.ClaudeHome = g("CIRAK_CLAUDE_MODE"), g("CIRAK_CLAUDE_COMMAND"), g("CIRAK_CLAUDE_VERSIONS"), g("CIRAK_CLAUDE_HOME")
+		cfg.ClaudePath = splitList(g("CIRAK_CLAUDE_PATH"), string(os.PathListSeparator))
+		for _, k := range []string{"harness.claude.mode", "harness.claude.command", "harness.claude.versions"} {
+			if src := l.res.Source[k]; src == config.FromFlag || src == config.FromEnv {
+				cfg.ClaudeElsewhere = append(cfg.ClaudeElsewhere, k)
 			}
 		}
 		raw := g("CIRAK_ALLOWED_SESSIONS")
