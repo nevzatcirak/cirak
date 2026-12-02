@@ -132,6 +132,7 @@ type ExitInfo struct {
 }
 type run struct {
 	mu             sync.Mutex
+	index          uint64 // the insertion index assigned at creation (ADR-031 S3); written once before the run is published
 	view           Execution
 	native         string
 	runner         Runner
@@ -164,7 +165,9 @@ type Manager struct {
 	mu   sync.Mutex
 	r    Runner
 	runs map[string]*run
-	busy map[string]string
+	// nextIndex is the insertion-index counter (ADR-031 S3): each published run takes the next value, under mu.
+	nextIndex uint64
+	busy      map[string]string
 	// ADR-022 5.1 / ADR-025 4.3: the lifecycle reservation kind. A separate table so no
 	// execution ID, x.op or ADR-020 release can ever match it.
 	lifecycle         map[string]string
@@ -507,6 +510,8 @@ retry:
 		release()
 		return Execution{}, false, Fail("UNKNOWN_OUTCOME", "manager closed")
 	}
+	m.nextIndex++
+	x.index = m.nextIndex
 	m.runs[id] = x
 	m.keys[k] = id
 	m.fingerprints[k] = hash

@@ -17,6 +17,9 @@ type DashboardView struct {
 	// Guards maps a harness-qualified session ID ("opencode:ses_...", the same
 	// form as Execution.SessionID) to the guard its holder keeps.
 	Guards map[string]GuardView
+	// Index maps an execution ID to its insertion index: a counter the Manager assigns when it creates the run
+	// (ADR-031 S3, the `pos` of the timeline's execution source). Memory only; unique and strictly increasing.
+	Index map[string]uint64
 }
 
 // DashboardSnapshot enumerates the executions and guards for the dashboard
@@ -44,6 +47,7 @@ func (m *Manager) DashboardSnapshot() DashboardView {
 	for _, x := range m.runs {
 		runs = append(runs, x)
 	}
+	// index is written once, under m.mu, before the run is published, and never changed: reading it needs no run lock
 	busy := make(map[string]string, len(m.busy))
 	for session, id := range m.busy {
 		busy[session] = id
@@ -54,13 +58,14 @@ func (m *Manager) DashboardSnapshot() DashboardView {
 	}
 	m.mu.Unlock()
 
-	view := DashboardView{Executions: make([]Execution, 0, len(runs)), Guards: make(map[string]GuardView, len(busy))}
+	view := DashboardView{Executions: make([]Execution, 0, len(runs)), Guards: make(map[string]GuardView, len(busy)), Index: map[string]uint64{}}
 	state := make(map[string]string, len(runs))
 	for _, x := range runs {
 		x.mu.Lock()
 		e := snapshot(x.view)
 		x.mu.Unlock()
 		view.Executions = append(view.Executions, e)
+		view.Index[e.ID] = x.index
 		state[e.ID] = e.State
 	}
 	sort.Slice(view.Executions, func(i, j int) bool {

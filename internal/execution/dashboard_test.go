@@ -320,3 +320,42 @@ func TestDashboardSnapshotWithManyRunsStaysBounded(t *testing.T) {
 		t.Fatal("a send stalled while 20000 executions were enumerated")
 	}
 }
+
+// ADR-031 S3: the manager assigns every run a unique, strictly increasing insertion index at creation; a state change
+// never changes it, and DashboardSnapshot reports it for each execution.
+func TestDashboardSnapshotCarriesAStableInsertionIndex(t *testing.T) {
+	ctx := context.Background()
+	f := &fake{status: "idle"}
+	m := setup(t, f)
+	var ids []string
+	var prev uint64
+	for i := 0; i < 3; i++ {
+		x, e := m.Send(ctx, "ses_test", "prompt", fmt.Sprintf("index-key-%d", i))
+		if e != nil {
+			t.Fatal(e)
+		}
+		waitState(t, m, x.ID, "running")
+		running := m.DashboardSnapshot().Index[x.ID]
+		if running == 0 || running <= prev {
+			t.Fatalf("run %d: insertion index %d is not above the earlier one %d", i, running, prev)
+		}
+		// a real state change: running -> completed. The index never moves.
+		complete(f, x.MessageID, "stop", "")
+		waitState(t, m, x.ID, "completed")
+		v := m.DashboardSnapshot()
+		if after := v.Index[x.ID]; after != running {
+			t.Fatalf("run %d: a state change moved the index %d -> %d", i, running, after)
+		}
+		prev = running
+		ids = append(ids, x.ID)
+	}
+	v := m.DashboardSnapshot()
+	seen := map[uint64]bool{}
+	for _, id := range ids {
+		idx, ok := v.Index[id]
+		if !ok || seen[idx] {
+			t.Fatalf("every run needs a unique index: %+v", v.Index)
+		}
+		seen[idx] = true
+	}
+}
