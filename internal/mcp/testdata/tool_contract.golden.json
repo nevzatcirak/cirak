@@ -3124,7 +3124,7 @@
     }
   },
   {
-    "description": "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model/agent are exact entries from the configured OpenCode allowlists; omitted values use the configured defaults.",
+    "description": "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode or Claude allowlist; agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

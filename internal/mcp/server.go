@@ -437,7 +437,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		register[SessionInput, Capabilities](server, s, "get_harness_capabilities", "Inspect native agents and API declarations for an authorized session. Prefer native subagents for large exploration/review when permitted; no Claude Chat spawning API is assumed.", func(a SessionInput) args { return args{SessionID: a.SessionID} })
-		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model/agent are exact entries from the configured OpenCode allowlists; omitted values use the configured defaults.", func(a PromptInput) args {
+		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode or Claude allowlist; agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.", func(a PromptInput) args {
 			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent}
 		})
 		for _, name := range []string{"get_execution_status", "interrupt_execution"} {
