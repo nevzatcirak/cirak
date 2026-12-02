@@ -33,7 +33,7 @@ import (
 //	CIRAK_ALLOWED_ROOTS / CIRAK_ALLOWED_SESSIONS  the existing lists; every claudecode:
 //	                            session must be in both the allowlist file and the ACL.
 var claudeEnvNames = []string{"CIRAK_CLAUDE_COMMAND", "CIRAK_CLAUDE_SESSIONS", "CIRAK_CLAUDE_VERSIONS", "CIRAK_CLAUDE_HISTORY_DIR",
-	"CIRAK_CLAUDE_HOME", "CIRAK_CLAUDE_MODEL", "CIRAK_CLAUDE_LANG", "CIRAK_CLAUDE_MAX_TURNS", "CIRAK_CLAUDE_MAX_BUDGET_USD", "CIRAK_CLAUDE_RUN_MAX"}
+	"CIRAK_CLAUDE_HOME", "CIRAK_CLAUDE_MODEL", "CIRAK_CLAUDE_MODELS", "CIRAK_CLAUDE_LANG", "CIRAK_CLAUDE_MAX_TURNS", "CIRAK_CLAUDE_MAX_BUDGET_USD", "CIRAK_CLAUDE_RUN_MAX"}
 
 // claudeConfig resolves the environment. It returns (nil, nil) when the adapter is not
 // configured, and an error for any partial or invalid configuration.
@@ -46,17 +46,27 @@ func claudeConfig(env func(string) string, allowedRoots, allowedSessions []strin
 		}
 		return nil, nil
 	}
+	models := splitList(env("CIRAK_CLAUDE_MODELS"), ",")
 	cfg := &claudewire.Config{
 		Command: env("CIRAK_CLAUDE_COMMAND"), SessionsFile: env("CIRAK_CLAUDE_SESSIONS"), Versions: env("CIRAK_CLAUDE_VERSIONS"),
 		HistoryDir: env("CIRAK_CLAUDE_HISTORY_DIR"), LockDir: env("CIRAK_WRITER_LOCK_DIR"), Home: env("CIRAK_CLAUDE_HOME"),
-		Lang: env("CIRAK_CLAUDE_LANG"), Model: env("CIRAK_CLAUDE_MODEL"), MaxBudgetUSD: env("CIRAK_CLAUDE_MAX_BUDGET_USD"),
+		Lang: env("CIRAK_CLAUDE_LANG"), Model: env("CIRAK_CLAUDE_MODEL"), AllowedModels: models, MaxBudgetUSD: env("CIRAK_CLAUDE_MAX_BUDGET_USD"),
 		AllowedRoots: allowedRoots, AllowedSessions: allowedSessions, ServiceUID: uint32(os.Geteuid()), MaxTurns: 20,
 	}
+	// ADR-030 section 3.1: the first configured entry is the default when the single
+	// harness.claude.model is absent. In single_user with no list the model stays empty (the
+	// CLI default); S3 never invents a value there.
+	if cfg.Model == "" && len(models) > 0 {
+		cfg.Model = models[0]
+	}
 	for name, v := range map[string]string{"CIRAK_CLAUDE_SESSIONS": cfg.SessionsFile, "CIRAK_CLAUDE_VERSIONS": cfg.Versions, "CIRAK_CLAUDE_HISTORY_DIR": cfg.HistoryDir,
-		"CIRAK_CLAUDE_HOME": cfg.Home, "CIRAK_CLAUDE_MODEL": cfg.Model, "CIRAK_WRITER_LOCK_DIR": cfg.LockDir} {
+		"CIRAK_CLAUDE_HOME": cfg.Home, "CIRAK_WRITER_LOCK_DIR": cfg.LockDir} {
 		if v == "" {
 			return nil, fmt.Errorf("%s is required when CIRAK_CLAUDE_COMMAND is set", name)
 		}
+	}
+	if cfg.Model == "" {
+		return nil, fmt.Errorf("CIRAK_CLAUDE_MODEL or a non-empty CIRAK_CLAUDE_MODELS is required when CIRAK_CLAUDE_COMMAND is set")
 	}
 	for name, p := range map[string]string{"CIRAK_CLAUDE_COMMAND": cfg.Command, "CIRAK_CLAUDE_SESSIONS": cfg.SessionsFile, "CIRAK_CLAUDE_HISTORY_DIR": cfg.HistoryDir, "CIRAK_CLAUDE_HOME": cfg.Home} {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p {

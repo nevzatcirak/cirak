@@ -139,18 +139,19 @@ func TestPermissionSummaryDropsHostileAndDeepValues(t *testing.T) {
 	}
 }
 
-// The top-level 64 KiB cap is separate from the nested/per-value cap; pin it so a wide permission
-// object cannot make the reducer walk an unbounded map.
+// The top-level 64 KiB cap is separate from the nested/per-value cap: every nested value here is
+// tiny, so only the head-of-function cap makes the projection "unavailable". Without it the reducer
+// would walk the wide map and report edit=deny from the small direct entry.
 func TestPermissionTopLevelSizeCap(t *testing.T) {
 	var b strings.Builder
-	b.WriteString(`{"edit":{`)
-	for i := 0; i < 20000; i++ {
+	b.WriteString(`{`)
+	for i := 0; i < 3000; i++ {
 		if i > 0 {
 			b.WriteString(",")
 		}
-		fmt.Fprintf(&b, `"pattern-%d":"allow"`, i)
+		fmt.Fprintf(&b, `"tool-%d":{"x":"allow"}`, i)
 	}
-	b.WriteString(`}}`)
+	b.WriteString(`,"edit":"deny"}`)
 	if len(b.String()) <= 64<<10 {
 		t.Fatalf("fixture is only %d bytes", len(b.String()))
 	}

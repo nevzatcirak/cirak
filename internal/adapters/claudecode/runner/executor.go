@@ -23,9 +23,13 @@ type Config struct {
 	FS      claudecode.FS
 	Env     claudecode.EnvConfig
 
-	Model        string
-	MaxTurns     int
-	MaxBudgetUSD string
+	Model string
+	// AllowedModels is harness.claude.models: the exact allowlist for a per-run --model.
+	// Empty keeps the existing single Model. New refuses an invalid entry, and Send
+	// enforces the list at the lowest choke point (ADR-030 section 2.2/3.1).
+	AllowedModels []string
+	MaxTurns      int
+	MaxBudgetUSD  string
 	// ConfigDir is the test-only CLAUDE_CONFIG_DIR deny rule (§8.3 item 6); production
 	// leaves it empty.
 	ConfigDir string
@@ -69,6 +73,9 @@ type Request struct {
 	Prompt    string
 	Key       string // idempotency key, 8..128 bytes
 	Principal string
+	// Model is the optional per-run Claude model/alias. Empty selects the first
+	// harness.claude.models entry, or the existing single Model.
+	Model string
 }
 
 // Executor admits executions and runs one child per execution, at most one per
@@ -233,8 +240,13 @@ func (e *Executor) Send(ctx context.Context, req Request) (execution.Execution, 
 	if perr != nil || strings.TrimSpace(req.Prompt) == "" || len(req.Prompt) > 32768 || len(req.Key) < 8 || len(req.Key) > 128 {
 		return execution.Execution{}, false, execution.Fail("INVALID_INPUT", "invalid session, prompt or idempotency key")
 	}
+	m, merr := e.effectiveModel(req.Model)
+	if merr != nil {
+		return execution.Execution{}, false, merr
+	}
+	req.Model = m
 	k := req.Session + "\x00" + req.Key
-	fp := sha256.Sum256([]byte(req.Prompt))
+	fp := promptModelFingerprint(req.Prompt, req.Model)
 retry:
 	e.mu.Lock()
 	if e.closed {
@@ -377,6 +389,64 @@ func (e *Executor) find(id string) (*run, error) {
 // Version is the claude_code_version of the last correlated init the Executor saw ("" before
 // any run). It is informational (the capabilities block), never used for correctness: the
 // allowlist check is the machine's.
+// Model is the configured single model (harness.claude.model); the MCP layer uses it as
+// the effective value when no per-run model and no allowlist are configured.
+func (e *Executor) Model() string { return e.cfg.Model }
+
+func (e *Executor) effectiveModel(requested string) (string, error) {
+	if requested != "" {
+		if !claudecode.ValidModelName(requested) {
+			return "", execution.Fail("MODEL_NOT_ALLOWED", "invalid Claude model name")
+		}
+		if len(e.cfg.AllowedModels) == 0 {
+			// A legacy configuration has only harness.claude.model: the configured model is
+			// its own one-entry allowlist, so the MCP layer may pass it explicitly (the
+			// effective value it resolved) without inventing a list. A different explicit
+			// value is still refused.
+			if requested == e.cfg.Model {
+				return requested, nil
+			}
+			return "", execution.Fail("MODEL_NOT_ALLOWED", "model is not the configured single Claude model (no harness.claude.models)")
+		}
+		if !containsModel(e.cfg.AllowedModels, requested) {
+			return "", execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
+		}
+		return requested, nil
+	}
+	if len(e.cfg.AllowedModels) > 0 {
+		return e.cfg.AllowedModels[0], nil
+	}
+	return e.cfg.Model, nil
+}
+
+func containsModel(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+func promptModelFingerprint(prompt, model string) [32]byte {
+	h := sha256.New()
+	for _, v := range []string{prompt, model} {
+		// 8-byte big-endian length prefix, written without an extra import (the
+		// runner's import allowlist is a security control, pure_test.go).
+		n := uint64(len(v))
+		var prefix [8]byte
+		for i := 7; i >= 0; i-- {
+			prefix[i] = byte(n)
+			n >>= 8
+		}
+		_, _ = h.Write(prefix[:])
+		_, _ = h.Write([]byte(v))
+	}
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
 func (e *Executor) Version() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -514,8 +584,8 @@ func (e *Executor) newRun(uuid string, req Request) *run {
 	id := token()
 	root := e.sessions[req.Session].Root
 	return &run{
-		e: e, id: id, session: req.Session, uuid: uuid, root: root, done: make(chan struct{}),
-		view:     execution.Execution{ID: id, SessionID: req.Session, MessageID: "msg_" + id[:16], State: "submitting", Started: now, Updated: now},
+		e: e, id: id, session: req.Session, uuid: uuid, root: root, model: req.Model, done: make(chan struct{}),
+		view:     execution.Execution{ID: id, SessionID: req.Session, MessageID: "msg_" + id[:16], Model: req.Model, State: "submitting", Started: now, Updated: now},
 		m:        claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools}),
 		liveness: execution.NewClaudeLiveness(e.cfg.NoProgressS, e.cfg.ToolLongS),
 	}
