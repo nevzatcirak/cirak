@@ -94,12 +94,7 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 	rc.AllowedVersions, rc.Tools = versions, tools
 	h := &Harness{}
 	rc.SingleUser = &claudecode.SingleUserRuntime{Home: cfg.Home, UID: cfg.ServiceUID, Deny: cfg.Deny, Resolve: disc.Resolve, Tree: tree,
-		RootCheck: func(ctx context.Context, session, dir string) (bool, error) {
-			if f, _ := h.rootCheck.Load().(RootCheckFunc); f != nil {
-				return f(ctx, session, dir)
-			}
-			return false, nil // the Policy is not installed yet: nothing starts
-		}}
+		RootCheck: h.CheckRoot}
 	rc.Locks, rc.History = locks, store
 	if cfg.Spawner != nil {
 		rc.Spawner = cfg.Spawner
@@ -118,6 +113,18 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 
 // RootCheckFunc is the Policy's workspace identity check (security.Policy.AllowsContext).
 type RootCheckFunc func(ctx context.Context, session, dir string) (bool, error)
+
+// CheckRoot is the identity check the runner applies to a root-admitted start: the installed Policy check, or a DENIAL while
+// none is installed (default-deny: nothing starts before main has wired the Policy in).
+func (h *Harness) CheckRoot(ctx context.Context, session, dir string) (bool, error) {
+	if h == nil {
+		return false, nil
+	}
+	if f, _ := h.rootCheck.Load().(RootCheckFunc); f != nil {
+		return f(ctx, session, dir)
+	}
+	return false, nil
+}
 
 // SetRootCheck installs the Policy's identity check the runner applies to every root-admitted start.
 func (h *Harness) SetRootCheck(f RootCheckFunc) {

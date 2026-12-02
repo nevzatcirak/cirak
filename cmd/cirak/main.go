@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/admin"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
 	"log"
 	"net/http"
@@ -166,10 +168,7 @@ func main() {
 		defer claude.Close()
 		// ADR-021 A1 slice S3: in the single-user mode the third admission rule is on (a claudecode: session is admitted
 		// by root, per call); never in the two-user mode.
-		if claude.RootAdmission() {
-			policy.EnableClaudeRootAdmission()
-			claude.SetRootCheck(policy.AllowsContext) // the runner repeats the identity check on the resolved directory
-		}
+		wireClaudeRootAdmission(claude, policy)
 	}
 	runs := execution.NewWithLiveness(client, liveness)
 	defer runs.Close()
@@ -267,4 +266,15 @@ func main() {
 	if serveErr == http.ErrServerClosed {
 		<-shutdownDone
 	}
+}
+
+// wireClaudeRootAdmission turns the single-user root admission on in the Policy and installs the Policy's identity check in
+// the runner (which repeats it on the resolved directory before every start; until installed the runner refuses). The
+// two-user mode (RootAdmission false) is untouched.
+func wireClaudeRootAdmission(claude *claudewire.Harness, policy *security.Policy) {
+	if claude == nil || !claude.RootAdmission() {
+		return
+	}
+	policy.EnableClaudeRootAdmission()
+	claude.SetRootCheck(policy.AllowsContext)
 }
