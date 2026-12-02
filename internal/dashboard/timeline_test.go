@@ -171,6 +171,17 @@ func TestEachSourceKeepsItsOwnPosOrderUnderAHostileClock(t *testing.T) {
 		}
 		last[it.Source] = n
 	}
+	// completeness, not only order: every source emits all its items, in exactly descending pos order, even though the
+	// clocks say the opposite (a merge that sorted by time would drop or reorder them)
+	per := map[string][]string{}
+	for _, it := range items {
+		per[it.Source] = append(per[it.Source], it.Pos)
+	}
+	for src, want := range map[string]string{SourceAudit: "3,2,1", SourceExecution: "3,2,1", SourceNative: "msg_00003,msg_00002,msg_00001"} {
+		if got := strings.Join(per[src], ","); got != want {
+			t.Fatalf("source %s emitted %s, want %s", src, got, want)
+		}
+	}
 	// a clock that steps back between two pages changes nothing: re-time every item of page 2 and compare
 	tl1 := build(t, in, "", 4)
 	tl2 := build(t, in, tl1.Next, 100)
