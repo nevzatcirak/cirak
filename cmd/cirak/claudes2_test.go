@@ -107,3 +107,30 @@ func TestPathChangeWarningDoesNotAskForAnAnswerUnderYes(t *testing.T) {
 		t.Fatalf("on a terminal the warning keeps the hint (exit %d):\n%s", code, q.out.String())
 	}
 }
+
+// both spellings of a protected path reach the rendered inline rules (a symlinked directory resolves to another string
+// than the rule, ADR-021 A1 section 2.5 item 2)
+func TestSingleUserRulesCarryBothSpellingsOfASymlinkedPath(t *testing.T) {
+	c := newCSCheck(t)
+	home := c.f.home
+	real := filepath.Join(home, "real-secrets")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "link-secrets")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	c.env["CIRAK_CLAUDE_DENY_PATHS"] = link
+	rt, err := claudeSingleUserRuntime(func(k string) string { return c.env[k] }, nil, home, c.cfg, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, d := range rt.Deny {
+		have[d] = true
+	}
+	if !have[link] || !have[real] {
+		t.Fatalf("both spellings must be in the deny list: %v", rt.Deny)
+	}
+}
