@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +65,72 @@ func TestAgentInfosDecodesPermissionShapes(t *testing.T) {
 	}
 	if len(agents) != 4 {
 		t.Fatalf("Agents returned %d", len(agents))
+	}
+}
+
+// The documented 1.19.4 defaults start with `"*": "allow"`; the default build agent has no edit/bash
+// rule, so only the wildcard name matches. Plan adds an edit deny map with a pattern allow. The summary
+// is the least restrictive action over every matching rule/pattern (a conservative ceiling).
+func TestPermissionSummaryWildcardDefaults(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want map[string]string
+	}{
+		{"build ruleset", `[{"permission":"*","pattern":"*","action":"allow"},{"permission":"doom_loop","pattern":"*","action":"ask"},{"permission":"plan_enter","pattern":"*","action":"allow"}]`, map[string]string{"edit": "allow", "bash": "allow"}},
+		{"plan ruleset", `[{"permission":"*","pattern":"*","action":"allow"},{"permission":"edit","pattern":"*","action":"deny"},{"permission":"edit","pattern":".opencode/plans/*.md","action":"allow"}]`, map[string]string{"edit": "allow", "bash": "allow"}},
+		{"flat wildcard", `{"*":"allow"}`, map[string]string{"edit": "allow", "bash": "allow"}},
+		{"flat wildcard with deny", `{"*":"allow","edit":"deny"}`, map[string]string{"edit": "allow", "bash": "allow"}},
+		{"prefix rule", `[{"permission":"bash","pattern":"*","action":"deny"},{"permission":"ba*","pattern":"*","action":"ask"}]`, map[string]string{"bash": "ask"}},
+		{"exact rule", `[{"permission":"edit","pattern":"*","action":"deny"}]`, map[string]string{"edit": "deny"}},
+		{"empty array", `[]`, map[string]string{}},
+		{"empty object", `{}`, map[string]string{}},
+		{"null", `null`, map[string]string{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ProjectPermission([]byte(tc.raw))
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Errorf("%s = %q, want %q (all %v)", k, got[k], v, got)
+				}
+			}
+		})
+	}
+}
+
+func TestPermissionSummaryDropsHostileAndDeepValues(t *testing.T) {
+	for _, raw := range []string{
+		`[{"permission":"*","pattern":"*","action":"yolo"}]`,
+		`[{"permission":"edit","pattern":"*","action":"allow\u001b[31m"}]`,
+		`{"bash":{"*":"yolo","git *":"allow\u001b[0m"}}`,
+		`{"edit":"allow","bash":"deny","other":"yolo"}`,
+	} {
+		got := ProjectPermission([]byte(raw))
+		for k, v := range got {
+			if k != "edit" && k != "bash" {
+				t.Errorf("%s: unexpected tool %q", raw, k)
+			}
+			if v != "allow" && v != "ask" && v != "deny" {
+				t.Errorf("%s: hostile action reached the summary: %q", raw, v)
+			}
+		}
+	}
+	// 2000 nested records: the depth cap returns an empty summary instead of recursing.
+	var b strings.Builder
+	b.WriteString(`{"edit":`)
+	for i := 0; i < 2000; i++ {
+		b.WriteString(`{"n":`)
+	}
+	b.WriteString(`"allow"`)
+	for i := 0; i < 2000; i++ {
+		b.WriteString(`}`)
+	}
+	b.WriteString(`}`)
+	if got := ProjectPermission([]byte(b.String())); len(got) != 0 {
+		t.Fatalf("deep value produced %v", got)
 	}
 }

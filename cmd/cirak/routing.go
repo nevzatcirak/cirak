@@ -131,6 +131,15 @@ func (w *wizard) detectRouting() {
 		}
 	}
 	inv.Models = kept
+	var keptAgents []routingAgent
+	for _, a := range inv.Agents {
+		if config.ValidOpenCodeAgent(a.Name) == nil {
+			keptAgents = append(keptAgents, a)
+		} else {
+			w.routingDroppedAgents++
+		}
+	}
+	inv.Agents = keptAgents
 	w.routing = inv
 	var notes []string
 	if rerr != nil {
@@ -141,6 +150,9 @@ func (w *wizard) detectRouting() {
 	}
 	if w.routingDroppedModels > 0 {
 		notes = append(notes, fmt.Sprintf("%d detected model ID(s) are outside the allowlist charset and were dropped", w.routingDroppedModels))
+	}
+	if w.routingDroppedAgents > 0 {
+		notes = append(notes, fmt.Sprintf("%d detected agent name(s) are outside the allowlist charset and were dropped", w.routingDroppedAgents))
 	}
 	if inv.DefaultModel == "" {
 		if len(inv.Models) > 0 {
@@ -175,6 +187,20 @@ func (w *wizard) inventoryHasVisiblePrimary(inv routingInventory, name string) b
 
 // routingSummaryLines is the inventory + permission summary shown on the init screen (ADR-030 section
 // 3.2): detected values only, never a written list. The same lines are printed under --yes.
+func safeModelName(s string) string {
+	if config.ValidOpenCodeModel(s) == nil {
+		return s
+	}
+	return "(invalid model name dropped)"
+}
+
+func safeAgentName(s string) string {
+	if config.ValidOpenCodeAgent(s) == nil {
+		return s
+	}
+	return "(invalid agent name dropped)"
+}
+
 func (w *wizard) routingSummaryLines() []string {
 	if !w.routingDetected {
 		return nil
@@ -185,9 +211,9 @@ func (w *wizard) routingSummaryLines() []string {
 	case w.routing.DefaultModel == "":
 		models = append(models, "no global model")
 	case w.routingDefaultModelMissing:
-		models = append(models, fmt.Sprintf("default %s (missing from the live inventory; no model allowlist written)", w.routing.DefaultModel))
+		models = append(models, fmt.Sprintf("default %s (missing from the live inventory; no model allowlist written)", safeModelName(w.routing.DefaultModel)))
 	default:
-		models = append(models, fmt.Sprintf("default %s (global model)", w.routing.DefaultModel))
+		models = append(models, fmt.Sprintf("default %s (global model)", safeModelName(w.routing.DefaultModel)))
 	}
 	models = append(models, fmt.Sprintf("detected %d model(s)", len(w.routing.Models)))
 	if w.routingDroppedModels > 0 {
@@ -205,9 +231,9 @@ func (w *wizard) routingSummaryLines() []string {
 	case w.routing.DefaultAgent == "":
 		agents = append(agents, "no default agent")
 	case w.routingDefaultAgentMissing:
-		agents = append(agents, fmt.Sprintf("default %s (not a visible primary; no agent allowlist written)", w.routing.DefaultAgent))
+		agents = append(agents, fmt.Sprintf("default %s (not a visible primary; no agent allowlist written)", safeAgentName(w.routing.DefaultAgent)))
 	default:
-		agents = append(agents, fmt.Sprintf("default %s", w.routing.DefaultAgent))
+		agents = append(agents, fmt.Sprintf("default %s", safeAgentName(w.routing.DefaultAgent)))
 	}
 	visible := 0
 	for _, a := range w.routing.Agents {
@@ -216,6 +242,9 @@ func (w *wizard) routingSummaryLines() []string {
 		}
 	}
 	agents = append(agents, fmt.Sprintf("detected %d visible primary agent(s)", visible))
+	if w.routingDroppedAgents > 0 {
+		agents = append(agents, fmt.Sprintf("%d invalid name(s) dropped", w.routingDroppedAgents))
+	}
 	if w.o.allDetected {
 		agents = append(agents, "widening: all detected")
 	} else if len(w.o.allowAgents) > 0 {
@@ -230,12 +259,12 @@ func (w *wizard) routingSummaryLines() []string {
 		}
 		edit, bash := a.Permission["edit"], a.Permission["bash"]
 		if edit == "" {
-			edit = "unknown"
+			edit = "unavailable"
 		}
 		if bash == "" {
-			bash = "unknown"
+			bash = "unavailable"
 		}
-		perms = append(perms, fmt.Sprintf("%s edit=%s bash=%s", a.Name, edit, bash))
+		perms = append(perms, fmt.Sprintf("%s edit=%s bash=%s", safeAgentName(a.Name), edit, bash))
 	}
 	if len(perms) > 0 {
 		lines = append(lines, fmt.Sprintf("  %-12s %s", "permissions", strings.Join(perms, "; ")))

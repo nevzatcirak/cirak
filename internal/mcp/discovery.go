@@ -474,6 +474,9 @@ func (s *Server) discoveryCall(ctx context.Context, name string, a args) (any, e
 						aa.Permission, aa.PermissionSource = p, "recorded"
 					}
 				}
+				if len(aa.Permission) == 0 {
+					aa.PermissionSource = "unavailable"
+				}
 				out.AllowedAgents = append(out.AllowedAgents, aa)
 			}
 			if providers, e := c.ConfigProviders(ctx); e == nil {

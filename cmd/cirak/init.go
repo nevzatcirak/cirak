@@ -47,7 +47,9 @@ only when --token-file names a NEW file; an existing file is referenced. --remot
 needs a TLS certificate and key (there is no plaintext fallback), an HTTPS public origin, a named principal and a
 token deadline; init never opens a firewall or edits a proxy. --install-service renders a systemd unit (linux) or a
 launchd plist (macOS) and places it only where you can write it, otherwise it prints the install command; init
-never starts or loads a service.
+never starts or loads a service. init reads the selected OpenCode server's /config, /config/providers and /agent on
+every run (read-only, no prompt); a credential is sent only after the listener-owner check, and the detected inventory
+is shown, not written.
 `
 
 // Defaults of section 2 item 3: 64 characters, 7 days, and the pair written explicitly.
@@ -261,6 +263,7 @@ type wizard struct {
 	routingDetected            bool
 	routingNote                string
 	routingDroppedModels       int
+	routingDroppedAgents       int
 	routingDefaultModelMissing bool
 	routingDefaultAgentMissing bool
 	broadOK                    map[string]bool // roots the user confirmed by typing yes

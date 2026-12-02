@@ -352,8 +352,14 @@ the source (`live /config`, `live /config/providers`, `configuration`).
   `models` list with `id`/`provider`/`default`/`cost` **only when the server declares cost**. The
   existing `PrimaryAgents`/`Subagents` stay; the Claude block gains `models`/`default_model` from the
   configured list and no cost/latency.
-- `allowed_agents` carry `permission_source` (`live` or `recorded`) so the advisory map can never be
-  mistaken for the live definition (A #727 P3-2c).
+- `allowed_agents` carry `permission_source` (`live`, `recorded` or `unavailable`) so the advisory map can
+  never be mistaken for the live definition (A #727 P3-2c). An empty reduction is `unavailable`, never an
+  omitted field.
+- The `permission` summary is a **conservative privilege ceiling**: for each of `edit` and `bash` it is the
+  least restrictive action over every rule whose permission name wildcard-matches the tool (`*`, an exact
+  name or a `prefix*` form), across all patterns. OpenCode evaluates its patterns and last-match order, so
+  the summary can overstate the effective privilege; it is not the effective permission (C #734 P3-2).
+  The reducer is depth- and size-bounded; an over-large, deeply nested or unknown value is `unavailable`.
 - The `/agent` `permission` field is decoded tolerantly: the SDK object whose `bash` is a record, the
   `PermissionV1.Ruleset` array and the flat string object are all accepted; an unknown shape yields an
   empty summary and never fails the agent list or the existing discovery decode. A record's summary is

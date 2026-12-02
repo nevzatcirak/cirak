@@ -60,6 +60,14 @@ type permissionRule struct {
 	Action     string `json:"action"`
 }
 
+const (
+	// maxPermissionBytes and maxPermissionDepth bound the reducer: the documented permission shapes are
+	// tiny; a huge or deeply nested value is a non-conforming server and becomes "unavailable", never
+	// unbounded CPU in get_harness_capabilities or init.
+	maxPermissionBytes = 64 << 10
+	maxPermissionDepth = 4
+)
+
 var permissionRank = map[string]int{"deny": 0, "ask": 1, "allow": 2}
 
 func normalizePermissionAction(s string) string {
@@ -84,45 +92,78 @@ func leastRestrictive(actions []string) string {
 	return best
 }
 
-// ProjectPermission is the tolerant reducer behind PermissionSummary.
+// wildcardPermission reports whether a rule's permission name applies to tool. OpenCode matches the
+// permission name with a wildcard (the runtime `Wildcard.match`); the documented forms are `*`, an
+// exact name and a `prefix*` form.
+func wildcardPermission(pattern, tool string) bool {
+	pattern = strings.ToLower(strings.TrimSpace(pattern))
+	if pattern == "*" || pattern == tool {
+		return true
+	}
+	if strings.HasSuffix(pattern, "*") {
+		return strings.HasPrefix(tool, strings.TrimSuffix(pattern, "*"))
+	}
+	return false
+}
+
+// ProjectPermission is the tolerant reducer behind PermissionSummary. It accepts the flat string object
+// (including a `"*"` key), the SDK object whose values are records, the PermissionV1 rule array and nested
+// combinations. For edit and bash it takes the least restrictive action over every rule whose permission
+// name wildcard-matches the tool, across all rule patterns: a conservative privilege ceiling, never an
+// understatement (see ADR-030 section 3.2). An unknown or over-large/deep shape yields an empty summary and
+// never an error.
 func ProjectPermission(raw json.RawMessage) map[string]string {
 	out := map[string]string{}
-	if len(raw) == 0 {
+	if len(raw) == 0 || len(raw) > maxPermissionBytes {
 		return out
 	}
 	var rules []permissionRule
 	if err := json.Unmarshal(raw, &rules); err == nil && rules != nil {
-		byTool := map[string][]string{}
-		for _, r := range rules {
-			tool := strings.ToLower(strings.TrimSpace(r.Permission))
-			if tool != "edit" && tool != "bash" {
-				continue
-			}
-			if a := normalizePermissionAction(r.Action); a != "" {
-				byTool[tool] = append(byTool[tool], a)
-			}
-		}
-		for _, tool := range []string{"edit", "bash"} {
-			if a := leastRestrictive(byTool[tool]); a != "" {
-				out[tool] = a
-			}
-		}
-		return out
+		return summarizeRules(rules)
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err == nil && obj != nil {
 		for _, tool := range []string{"edit", "bash"} {
-			if v, ok := obj[tool]; ok {
-				if a := summarizePermissionValue(v); a != "" {
-					out[tool] = a
+			var actions []string
+			for name, v := range obj {
+				if !wildcardPermission(name, tool) {
+					continue
 				}
+				if a := summarizePermissionValue(v, tool, 1); a != "" {
+					actions = append(actions, a)
+				}
+			}
+			if a := leastRestrictive(actions); a != "" {
+				out[tool] = a
 			}
 		}
 	}
 	return out
 }
 
-func summarizePermissionValue(raw json.RawMessage) string {
+func summarizeRules(rules []permissionRule) map[string]string {
+	out := map[string]string{}
+	for _, tool := range []string{"edit", "bash"} {
+		var actions []string
+		for _, r := range rules {
+			if !wildcardPermission(r.Permission, tool) {
+				continue
+			}
+			if a := normalizePermissionAction(r.Action); a != "" {
+				actions = append(actions, a)
+			}
+		}
+		if a := leastRestrictive(actions); a != "" {
+			out[tool] = a
+		}
+	}
+	return out
+}
+
+func summarizePermissionValue(raw json.RawMessage, tool string, depth int) string {
+	if depth > maxPermissionDepth || len(raw) == 0 || len(raw) > maxPermissionBytes {
+		return ""
+	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		return normalizePermissionAction(s)
@@ -131,7 +172,7 @@ func summarizePermissionValue(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &m) == nil {
 		var actions []string
 		for _, v := range m {
-			if a := summarizePermissionValue(v); a != "" {
+			if a := summarizePermissionValue(v, tool, depth+1); a != "" {
 				actions = append(actions, a)
 			}
 		}
@@ -140,12 +181,19 @@ func summarizePermissionValue(raw json.RawMessage) string {
 	var rules []permissionRule
 	if json.Unmarshal(raw, &rules) == nil {
 		var actions []string
+		matched := false
 		for _, r := range rules {
+			if r.Permission != "" && !wildcardPermission(r.Permission, tool) {
+				continue
+			}
+			matched = true
 			if a := normalizePermissionAction(r.Action); a != "" {
 				actions = append(actions, a)
 			}
 		}
-		return leastRestrictive(actions)
+		if matched {
+			return leastRestrictive(actions)
+		}
 	}
 	return ""
 }

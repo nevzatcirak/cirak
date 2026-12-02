@@ -227,7 +227,7 @@ func TestDetectRoutingFiltersInvalidIDsAndNotes(t *testing.T) {
 			return routingInventory{
 				Models:       []string{"p/a", "bad model", "p/" + strings.Repeat("a", 130)},
 				DefaultModel: "p/missing",
-				Agents:       []routingAgent{{Name: "hidden", Mode: "primary", Hidden: true}, {Name: "sub", Mode: "subagent"}, {Name: "build", Mode: "primary"}},
+				Agents:       []routingAgent{{Name: "hidden", Mode: "primary", Hidden: true}, {Name: "sub", Mode: "subagent"}, {Name: "build", Mode: "primary"}, {Name: "\x1b[31mred", Mode: "primary"}},
 				DefaultAgent: "sub",
 			}, nil
 		}},
@@ -239,10 +239,10 @@ func TestDetectRoutingFiltersInvalidIDsAndNotes(t *testing.T) {
 	if got := strings.Join(w.routing.Models, ","); got != "p/a" {
 		t.Fatalf("models after filtering = %q", got)
 	}
-	if w.routingDroppedModels != 2 || !w.routingDefaultModelMissing || !w.routingDefaultAgentMissing {
-		t.Fatalf("notes state dropped=%d modelMissing=%v agentMissing=%v", w.routingDroppedModels, w.routingDefaultModelMissing, w.routingDefaultAgentMissing)
+	if w.routingDroppedModels != 2 || w.routingDroppedAgents != 1 || !w.routingDefaultModelMissing || !w.routingDefaultAgentMissing {
+		t.Fatalf("notes state dropped=%d/%d modelMissing=%v agentMissing=%v", w.routingDroppedModels, w.routingDroppedAgents, w.routingDefaultModelMissing, w.routingDefaultAgentMissing)
 	}
-	if !strings.Contains(w.routingNote, "outside the allowlist charset") || !strings.Contains(w.routingNote, "not in the live inventory") || !strings.Contains(w.routingNote, "not a visible primary") {
+	if !strings.Contains(w.routingNote, "outside the allowlist charset") || !strings.Contains(w.routingNote, "not in the live inventory") || !strings.Contains(w.routingNote, "not a visible primary") || !strings.Contains(w.routingNote, "agent name") {
 		t.Fatalf("note = %q", w.routingNote)
 	}
 }
@@ -346,5 +346,34 @@ func TestProductionDepsWiresRouting(t *testing.T) {
 	d := productionDeps(func(string) string { return "" }, strings.NewReader(""), io.Discard, io.Discard)
 	if d.routing == nil {
 		t.Fatal("production init must wire the routing detection; otherwise S1 detection is a no-op")
+	}
+}
+
+func TestRoutingSummaryUnavailableAndEscapesNames(t *testing.T) {
+	w := &wizard{
+		o:               &initOptions{},
+		routingDetected: true,
+		routing: routingInventory{
+			Models: []string{"p/a"}, DefaultModel: "bad model",
+			Agents:       []routingAgent{{Name: "\x1b[31mred", Mode: "primary"}, {Name: "plan", Mode: "primary"}},
+			DefaultAgent: "\x1b]0;x\x07evil",
+		},
+	}
+	got := strings.Join(w.routingSummaryLines(), "\n")
+	if strings.Contains(got, "\x1b") {
+		t.Fatalf("a server-controlled name reached the summary: %q", got)
+	}
+	for _, want := range []string{"(invalid model name dropped)", "(invalid agent name dropped)", "plan edit=unavailable bash=unavailable"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("summary lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestInitUsageNamesTheDetectionReads(t *testing.T) {
+	for _, want := range []string{"/config/providers", "/agent", "listener-owner"} {
+		if !strings.Contains(initUsage, want) {
+			t.Errorf("init help lacks %q", want)
+		}
 	}
 }
