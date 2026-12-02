@@ -1002,7 +1002,124 @@ func TestTheHeaderTakesItsBytesFromTheItemBudget(t *testing.T) {
 	if len(b) > TimelinePageBytes {
 		t.Fatalf("a full first page with its header is %d bytes (cap %d)", len(b), TimelinePageBytes)
 	}
-	if tl.WorkingTree == nil || len(tl.WorkingTree.Files) != TimelineMaxDiffFiles || len(tl.Items) < 2 || tl.Next == "" {
+	hb, _ := json.Marshal(tl.WorkingTree)
+	if tl.WorkingTree == nil || len(tl.WorkingTree.Files)+tl.WorkingTree.More != 150 || len(hb) > TimelineHeaderBytes || len(tl.WorkingTree.Files) == 0 || len(tl.Items) < 2 || tl.Next == "" {
 		t.Fatalf("header %v, %d items, next %q", tl.WorkingTree != nil, len(tl.Items), tl.Next)
+	}
+}
+
+// ---- R787-FIX-2 ---------------------------------------------------------------------------------------------
+
+// #795 F1 (P2): the 512 KiB cap is on the MARSHALED page. JSON escapes a control byte to six bytes and "<", ">", "&" to six
+// too, so raw byte caps are not enough: the header and every item are bounded after marshaling.
+func TestTheMarshaledPageNeverExceedsTheCapWhateverTheBytes(t *testing.T) {
+	ctrl := strings.Repeat("\x01", 1024)
+	var files []DiffFile
+	for i := 0; i < 100; i++ {
+		files = append(files, DiffFile{Path: ctrl, HasPath: true, Status: "modified"})
+	}
+	// one message whose parts are all escape-heavy: 50 parts x 8 KiB of "<" (64 KiB raw per item, ~390 KiB marshaled)
+	parts := make([]PartLine, 50)
+	for i := range parts {
+		parts[i] = PartLine{ID: fmt.Sprintf("p%d", i), Type: "text", Text: strings.Repeat("<", TimelineTextBytes), Title: strings.Repeat("\x02", 600)}
+	}
+	diffs := make([]DiffLine, 100)
+	for i := range diffs {
+		diffs[i] = DiffLine{File: strings.Repeat("\x01", 2000)}
+	}
+	fn := &fakeNative{}
+	for i := 1; i <= 6; i++ {
+		m := nmsg(i, i, "assistant")
+		m.Item = NewMessageItem("assistant", parts, "changes", diffs)
+		fn.msgs = append(fn.msgs, m)
+	}
+	in := baseIn()
+	in.Native = fn
+	in.WorkingTree = func(context.Context) (DiffResult, error) { return DiffResult{Files: files}, nil }
+	for _, limit := range []int{1, 3, 100} {
+		before := ""
+		for page := 0; page < 20; page++ {
+			tl := build(t, in, before, limit)
+			b, _ := json.Marshal(tl)
+			if len(b) > TimelinePageBytes {
+				t.Fatalf("limit %d page %d is %d bytes (cap %d)", limit, page, len(b), TimelinePageBytes)
+			}
+			if len(tl.Items) == 0 && tl.Next != "" {
+				t.Fatalf("limit %d page %d: an empty page with a cursor never advances", limit, page)
+			}
+			if page == 0 && tl.WorkingTree != nil {
+				hb, _ := json.Marshal(tl.WorkingTree)
+				if len(hb) > TimelineHeaderBytes {
+					t.Fatalf("the marshaled header is %d bytes (max %d)", len(hb), TimelineHeaderBytes)
+				}
+			}
+			if tl.Next == "" {
+				break
+			}
+			before = tl.Next
+		}
+	}
+	// an item of ANY kind that is oversized after marshaling is replaced by a marker, never emitted whole
+	huge := ExecutionPos{Index: 1, Execution: Execution{ID: strings.Repeat("\x01", 400_000), State: "running", Started: at(1), Updated: at(2)}}
+	in2 := baseIn()
+	in2.Executions = []ExecutionPos{huge}
+	tl := build(t, in2, "", 10)
+	b, _ := json.Marshal(tl)
+	if len(b) > TimelinePageBytes || len(tl.Items) != 1 || tl.Items[0].Note == "" {
+		t.Fatalf("an oversized item: %d bytes, %d items, note %q", len(b), len(tl.Items), tl.Items[0].Note)
+	}
+}
+
+// #796 P3-5: every string of a part line is capped, not only Text and Title.
+func TestEveryPartLineFieldIsCapped(t *testing.T) {
+	long := strings.Repeat("z", 5_000_000)
+	m := NewMessageItem("assistant", []PartLine{{ID: long, Type: long, Tool: long, Status: long, Title: long, Text: long}}, long, []DiffLine{{File: long}})
+	b, _ := json.Marshal(m)
+	if len(b) > 64<<10 {
+		t.Fatalf("one capped message item is %d bytes", len(b))
+	}
+}
+
+// #796 P3-3: `lo` validation.
+func TestAHostileLoIsRefused(t *testing.T) {
+	in := baseIn()
+	in.Audit = []AuditEntry{auditE(1, 1), auditE(2, 2), auditE(3, 3)}
+	in.Native = &fakeNative{msgs: manyMessages(3)}
+	p1 := build(t, in, "", 1)
+	raw, _ := base64.RawURLEncoding.DecodeString(p1.Next)
+	mutate := func(src, v string) string {
+		var tok struct {
+			G string                    `json:"g"`
+			S map[string]map[string]any `json:"s"`
+		}
+		_ = json.Unmarshal(raw, &tok)
+		tok.S[src]["lo"] = v
+		b, _ := json.Marshal(tok)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	for name, tok := range map[string]string{
+		"lo on the native source":    mutate(SourceNative, "1"),
+		"lo on the execution source": mutate(SourceExecution, "1"),
+		"lo not numeric":             mutate(SourceAudit, "abc"),
+		"lo overflowing":             mutate(SourceAudit, "99999999999999999999"),
+	} {
+		if _, err := BuildTimeline(context.Background(), in, TimelinePage{Before: tok}); !errors.Is(err, ErrBadCursor) {
+			t.Errorf("%s: err = %v, want ErrBadCursor", name, err)
+		}
+	}
+}
+
+// #795 P3-2 / #796 P3-4: a native source that says its history is incomplete is shown with an explicit marker.
+func TestAnIncompleteNativeSourceIsMarked(t *testing.T) {
+	in := baseIn()
+	in.Native = &fakeNative{msgs: manyMessages(3)}
+	in.NativeIncomplete = "history incomplete: only the newest part of the stored history was read"
+	tl := build(t, in, "", 10)
+	if tl.Incomplete[SourceNative] == "" || len(tl.Items) != 3 {
+		t.Fatalf("incomplete = %v, items %d", tl.Incomplete, len(tl.Items))
+	}
+	in.NativeIncomplete = ""
+	if tl := build(t, in, "", 10); len(tl.Incomplete) != 0 {
+		t.Fatalf("a complete history is marked: %v", tl.Incomplete)
 	}
 }

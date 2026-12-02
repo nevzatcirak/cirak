@@ -461,7 +461,11 @@ func BuildTimeline(ctx context.Context, in TimelineInput, page TimelinePage) (Ti
 			break
 		}
 		size := itemSize(heads[best])
-		if len(tl.Items) > 0 && bytes+size > TimelinePageBytes {
+		if size > TimelineItemMarshaledBytes { // an item of ANY kind that is oversized after marshaling is never emitted whole
+			heads[best] = tooLarge(heads[best])
+			size = itemSize(heads[best])
+		}
+		if len(tl.Items) > 0 && bytes+size > TimelinePageBytes-TimelinePageReserve {
 			budgetStop = true // the page ends BEFORE an item that would exceed the cap; the cursor still advances
 			break
 		}
@@ -474,6 +478,9 @@ func BuildTimeline(ctx context.Context, in TimelineInput, page TimelinePage) (Ti
 		if ns, ok := st.(*nativeStream); ok {
 			tl.NativeSkipped = ns.skipped
 		}
+	}
+	if in.NativeIncomplete != "" && in.Native != nil && !dead[SourceNative] {
+		tl.Incomplete = map[string]string{SourceNative: in.NativeIncomplete}
 	}
 	more := budgetStop
 	states := map[string]srcCursor{}
@@ -514,6 +521,14 @@ func setUnavailable(tl *Timeline, source, reason string) {
 		tl.Unavailable = map[string]string{}
 	}
 	tl.Unavailable[source] = reason
+}
+
+// tooLarge keeps the identity of an item (source, kind, time, ID, pos) and drops its payload.
+func tooLarge(it TimelineItem) TimelineItem {
+	id, _ := CapText(it.ID, 256)
+	pos, _ := CapText(it.Pos, 256)
+	return TimelineItem{Source: it.Source, Kind: it.Kind, Time: it.Time, TimeSource: it.TimeSource, ID: id, Pos: pos,
+		Note: "item too large to show: its content was dropped"}
 }
 
 func itemSize(it TimelineItem) int {

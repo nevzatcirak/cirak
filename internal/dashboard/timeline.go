@@ -34,6 +34,13 @@ const (
 	TimelineMaxDiffFiles = 100
 	// TimelineMaxCursorBytes caps the opaque cursor token.
 	TimelineMaxCursorBytes = 4 << 10
+	// TimelineHeaderBytes caps the MARSHALED working-tree header.
+	TimelineHeaderBytes = 64 << 10
+	// TimelineItemMarshaledBytes caps one item AFTER marshaling (JSON turns a control byte, "<", ">" and "&" into six bytes, so
+	// the raw caps alone do not bound the page). 256 KiB plus the 64 KiB header always fits the page.
+	TimelineItemMarshaledBytes = 256 << 10
+	// TimelinePageReserve is what the page keeps free for its cursor, its unavailable/incomplete notes and its envelope.
+	TimelinePageReserve = 16 << 10
 	// TimelineMaxReads is the native read budget of one page, the working-tree diff included: one window, at most three
 	// more window reads (the shrink retries and deeper windows), and the single first-page diff read.
 	TimelineMaxReads = 5
@@ -100,6 +107,8 @@ type MessageItem struct {
 	// Parts are at most TimelineMaxParts; PartsMore counts the rest ("N more, expand").
 	Parts     []PartLine `json:"parts,omitempty"`
 	PartsMore int        `json:"parts_more,omitempty"`
+	// Truncated is set when nested lines were dropped to keep the item under its marshaled cap.
+	Truncated bool `json:"truncated,omitempty"`
 	// DiffState is "changes", "computed_empty" or "not_computed" (user messages only); Diffs are at most
 	// TimelineMaxDiffFiles, DiffsMore counts the rest.
 	DiffState string     `json:"diff_state,omitempty"`
@@ -139,6 +148,8 @@ type Timeline struct {
 	Unavailable map[string]string   `json:"unavailable,omitempty"`
 	// NativeSkipped counts native messages not shown because their ID cannot be a cursor position (R787-FIX-1).
 	NativeSkipped int `json:"native_skipped,omitempty"`
+	// Incomplete maps a source name to a closed text when it was served but is known to be incomplete.
+	Incomplete map[string]string `json:"incomplete,omitempty"`
 }
 
 // WorkingTreeFile is one file of the working-tree summary: never a patch (ADR-031 section 4, W row).
@@ -166,6 +177,15 @@ func summarizeWorkingTree(d DiffResult) WorkingTreeSummary {
 		p, _ := CapText(f.Path, 1024)
 		st, _ := CapText(f.Status, 32)
 		out.Files = append(out.Files, WorkingTreeFile{Path: p, Status: st, Additions: int(f.Additions), Deletions: int(f.Deletions)})
+	}
+	// the header is bounded AFTER marshaling too: files go into `more` until it fits (control bytes marshal six-fold)
+	for len(out.Files) > 0 {
+		b, err := json.Marshal(out)
+		if err == nil && len(b) <= TimelineHeaderBytes {
+			break
+		}
+		out.Files = out.Files[:len(out.Files)-1]
+		out.More++
 	}
 	return out
 }
@@ -211,6 +231,8 @@ type TimelineInput struct {
 	// NativePending is then shown as one explicit row.
 	Native        NativeSource
 	NativePending string
+	// NativeIncomplete, when set, marks the served native source as incomplete (a truncated or corrupt store).
+	NativeIncomplete string
 	// WorkingTree reads the /vcs/diff summary; called only for the first page.
 	WorkingTree func(ctx context.Context) (DiffResult, error)
 }
@@ -358,6 +380,8 @@ func CapText(s string, max int) (string, int) {
 // (the rest counted), each text at most TimelineTextBytes, and the texts of the whole item at most TimelineItemBytes, so
 // one item always fits the page cap. Redaction is slice S4's: it runs BEFORE this truncation there.
 func NewMessageItem(role string, parts []PartLine, diffState string, diffs []DiffLine) MessageItem {
+	role, _ = CapText(role, 32)
+	diffState, _ = CapText(diffState, 32)
 	m := MessageItem{Role: role, DiffState: diffState}
 	budget := TimelineItemBytes
 	for i, p := range parts {
@@ -375,8 +399,11 @@ func NewMessageItem(role string, parts []PartLine, diffState string, diffs []Dif
 			p.TextTruncated += dropped
 		}
 		budget -= len(p.Text)
-		t, _ := CapText(p.Title, 512)
-		p.Title = t
+		p.Title, _ = CapText(p.Title, 512)
+		p.ID, _ = CapText(p.ID, 128)
+		p.Type, _ = CapText(p.Type, 64)
+		p.Tool, _ = CapText(p.Tool, 128)
+		p.Status, _ = CapText(p.Status, 64)
 		m.Parts = append(m.Parts, p)
 	}
 	for i, d := range diffs {
@@ -388,7 +415,29 @@ func NewMessageItem(role string, parts []PartLine, diffState string, diffs []Dif
 		d.File = f
 		m.Diffs = append(m.Diffs, d)
 	}
+	fitMarshaled(&m)
 	return m
+}
+
+// fitMarshaled drops nested lines (counting them) until the item is at most TimelineItemMarshaledBytes after marshaling.
+func fitMarshaled(m *MessageItem) {
+	for {
+		b, err := json.Marshal(m)
+		if err == nil && len(b) <= TimelineItemMarshaledBytes {
+			return
+		}
+		switch {
+		case len(m.Parts) > 0:
+			m.Parts = m.Parts[:len(m.Parts)-1]
+			m.PartsMore++
+		case len(m.Diffs) > 0:
+			m.Diffs = m.Diffs[:len(m.Diffs)-1]
+			m.DiffsMore++
+		default:
+			return
+		}
+		m.Truncated = true
+	}
 }
 
 func clampLimit(n int) int {
