@@ -242,6 +242,9 @@ the two-user mode.
    writable, in a directory with the same property (section 6). A process running as the same user can replace it, which is the
    same trust domain as the token, so this is a consistency check, not a boundary; the version check at the first `init`
    event is what catches a swapped binary.
+   *Implementation note (from #758/#767; stricter, no design change):* the implementation holds **every ancestor** of the
+   `claude` path, not only the holding directory, to the owner (caller or root) and not-group/other-writable rule, as
+   `ValidateWrapper` does for the two-user wrapper; the ADR status is unchanged.
 
 ### 2.6 Is the canary required again? Yes.
 
