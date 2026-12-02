@@ -1,10 +1,12 @@
 # ADR-031: Remote operator console (dashboard + session timeline + web VS Code behind forward-auth, GitHub OAuth)
 
-Date: 2026-12-01. Status: **PROPOSED** (maintainer direction D43, 2026-12-01; task #692). Not accepted: the open
-questions of section 9 need the maintainer. This document changes no code, no deployment and no other ADR; every
-amendment it asks for (ADR-023 T11: one more `Source` reader; ADR-023 section 1.1: a `seq` on audit-ring entries and
-the `prompt_bytes` attribute) is stated as a proposal and takes effect only when this ADR is accepted and a slice of
-section 8 is merged. ADR-023 section 2 is **not** amended: option (b) leaves the dashboard's own listener rule alone.
+Date: 2026-12-01. Status: **ACCEPTED (D44, 2026-12-01)** (maintainer direction D43, 2026-12-01; task #692; maintainer
+decision D44, 2026-12-01, accepted this document and decided the questions of section 9 as recommended, see the issue
+#117 comment 7320027715). The acceptance commit changes the status line, section 9 and a few wordings only; no
+recommendation, slice, bound, source definition or cursor rule was changed. This document changes no code, no
+deployment and no other ADR; every amendment it asks for (ADR-023 T11: one more `Source` reader; ADR-023 section
+1.1: a `seq` on audit-ring entries and the `prompt_bytes` attribute) takes effect only when a slice of section 8 is
+merged. ADR-023 section 2 is **not** amended: option (b) leaves the dashboard's own listener rule alone.
 
 **Revision 2 (2026-12-01, task #703)** answers reviews #698 (B, FAIL: P2-A cursor identity, P2-B Origin policy, 18 P3s)
 and #699 (C, PASS-WITH-NITS, 12 P3s). **Revision 3 (2026-12-01, task #713)** answers re-reviews #711 (B, FAIL: the
@@ -16,8 +18,9 @@ timeline item now has a unique position, the native source is paged by message I
 with an ID-located anchor, and the first page captures a high-water mark per source. **Revision 5 (2026-12-01, task
 #730)** answers re-review #725 (B, FAIL: source E invented three states per execution that `Source.Executions()` does
 not provide): executions and their markers are **one snapshot item per execution**, with no transition history. The disposition of every finding is
-in the PR report; the text changed only where a finding needed it. D44 (2026-12-01) accepted the recommendations of this ADR; the status line stays PROPOSED until a
-separate task records the acceptance.
+in the PR report; the text changed only where a finding needed it. D44 (2026-12-01) accepted the recommendations of this ADR, and **revision 6 (task #737)** records the acceptance in the
+status line and in section 9, with the wording fixes of re-review #733 (the source count, the window shrink, the exact
+server-instruction quote, the item's state time); no design changed.
 
 **Maintainer direction D43 (2026-12-01):** see the dashboard through `nevzatcirak.com`; see every stage of the chats
 in a proper interface; open the repository a session works in with an online VS Code; "do from the browser what I do
@@ -33,7 +36,7 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
    allowlisted identity pair) and reverse-proxies to the socket (section 2).
 2. **Identity.** The identity is read only after the gate passed; the allowlist is Cirak's own config, independent of
    oauth2-proxy's; every request is audited as who, when, which page template, outcome, never content (section 3).
-3. **Timeline.** One page per session merges seven kinds of item from **four sources** (plus a first-page working-tree header) newest first, each source in its own order, with a
+3. **Timeline.** One page per session merges **three item sources** (the audit ring, the native messages and the executions; the table of section 4 has seven rows, some of them nested lines) plus a first-page working-tree header, newest first, each source in its own order, with a
    cursor made of per-source positions (never of times) over **unique item positions**; data the Bridge already holds or reads read-only; redaction and
    bounds reuse the dashboard's (section 4).
 4. **Open in VS Code.** A link built only from the admitted session root; code-server keeps **its own password** as a
@@ -122,7 +125,7 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
   overwrite existing headers if they have identical names", Traefik v2.11 headers middleware page, read 2026-12-01).
 - **Alternative: mTLS** from Traefik (`serversTransport.certificates`). Stronger because no secret sits in a route
   file, but it adds a client CA, two certificate lifetimes and a `ClientCAs` path in the gate. Kept as the option for
-  the maintainer to prefer (question 1); the gate's three checks would become "client certificate, identity pair,
+  the maintainer to prefer (not chosen: D44 Q1); the gate's three checks would become "client certificate, identity pair,
   Host".
 - **What the secret does not prove.** It proves the request went through the Traefik **router** that carries the
   `headers` middleware; it does **not** prove that router also carried `forwardAuth`. A route built without the
@@ -192,8 +195,8 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
   The allowlist is **Cirak's own**: oauth2-proxy's configuration is not trusted to be the only barrier.
   Rationale (an **assumption** about GitHub, not read in GitHub's own documentation): a login can be renamed and the
   old name re-registered by someone else, while the email is verified; the oauth2-proxy GitHub provider source (review
-  #699) does take the email only when it is verified and primary. Requiring both narrows the risk; question 3 asks the
-  maintainer to confirm the match rule.
+  #699) does take the email only when it is verified and primary. Requiring both narrows the risk; the match rule was
+  decided in D44 Q3.
 - **Shown in the UI.** The top bar shows the identity (`user`, taken from the gate's `X-Cirak-Operator`, display only,
   escaped; nothing is shown when the header is absent, which is the loopback case) and a "signed out at the proxy" hint
   (a link to the oauth2-proxy sign-out URL from config, `console.signout_url`, https only). Slice S2 tests the rendering
@@ -223,7 +226,7 @@ native call (ADR-023 T4), and `directory`/`workspace` query values sent to OpenC
 
 ### Items, in one ordered list (each carries `source`, `kind`, `time`, `time_source`, `id`, `pos`)
 
-**Sources and positions.** There are **four sources of timeline items** (A, N, E and, for the first page only, the working-tree header W, which is not an item); each has its own clock-free **position key** `pos`, a strict
+**Sources and positions.** There are **three item sources** (A, N and E) and, for the first page only, the working-tree header W, which is not an item (the table below has seven rows, some of them nested lines of a message or an execution item); each has its own clock-free **position key** `pos`, a strict
 total order in which **no two items of one source share a `pos`** (revision 4; revision 3's message-only position for
 diffs and the "state ordinal" for executions and markers were not unique, and `Source.Executions()` gives no state history). `id` is the item's stable name. The wall-clock `time` of an
 item is display only: no ordering, no cursor and no test of a boundary depends on it.
@@ -231,8 +234,8 @@ item is display only: no ordering, no cursor and no test of a boundary depends o
 | Source | `pos` (unique per item) | Items |
 | --- | --- | --- |
 | **A. audit ring** | `seq`: a new monotonic counter assigned **at append** (a `uint64` field on the ring entry, written by the Bridge process; a decimal **string** on the JSON wire, so a JavaScript client cannot lose precision above 2^53) | row 1 |
-| **N. native messages** (one source for user messages, assistant messages and their parts) | the **native message ID**; the order is the **native list order** (chronological, oldest first, as `GET /session/:id/message` and `HistoryPage` return it: documented by the H4 server instructions for the legacy API, "messages chronologically within a page and `before` continues toward older ones"; UNVERIFIED for 1.19.4, recorded by S3 step 0; no repository reader depends on it), emitted newest first | rows 2, 3, 4 (a message is **one item**, its parts are nested lines), and row 5 (the diff summary of a user turn is a line of that user message's item, from its `info.summary.diffs`) |
-| **E. executions** | the execution's **insertion index**: a counter the manager assigns at creation (an **S3 requirement**, added if the manager does not already expose one; memory only, covered by the generation token). **One item per execution**, unique by construction | rows 6 and 7 together: the execution's **current state at read time**, exactly one of the manager's real states (`submitting`, `running`, `waiting_for_permission`, `unknown`, `completed`, `failed`, `interrupted`, from `Execution.State`) with its `Started`/`Updated`/`Ended` times, and, nested in the same item, the liveness block and the permission wait **if** the dashboard holds them for that execution (the fixed sentences only). There is **no state history**: `Source.Executions()` returns one current record per run (`internal/execution/dashboard.go:41-71`, `manager.go:59-99`), and the item says "state as of this read" |
+| **N. native messages** (one source for user messages, assistant messages and their parts) | the **native message ID**; the order is the **native list order** (chronological, oldest first, as `GET /session/:id/message` and `HistoryPage` return it: stated by the MCP server instructions (`internal/mcp/server.go:379`): "The installed legacy API returns messages chronologically within a page and before continues toward older messages; other harness versions may differ"; UNVERIFIED for 1.19.4, recorded by S3 step 0; no repository reader depends on it), emitted newest first | rows 2, 3, 4 (a message is **one item**, its parts are nested lines), and row 5 (the diff summary of a user turn is a line of that user message's item, from its `info.summary.diffs`) |
+| **E. executions** | the execution's **insertion index**: a counter the manager assigns at creation (an **S3 requirement**, added if the manager does not already expose one; memory only, covered by the generation token). **One item per execution**, unique by construction | rows 6 and 7 together: the execution's **current state at read time**, exactly one of the manager's real states (`submitting`, `running`, `waiting_for_permission`, `unknown`, `completed`, `failed`, `interrupted`, from `Execution.State`) with its `Started`/`Updated`/`Ended` times, and, nested in the same item, the liveness block and the permission wait **if** the dashboard holds them for that execution (the fixed sentences only). There is **no state history**: `Source.Executions()` returns one current record per run (`internal/execution/dashboard.go:41-71`, `manager.go:59-99`), and the item says "state as of the page that emitted this item" and shows the item's own `Updated` time |
 | **W. working-tree diff** | none: it is **not a timeline item**; it is a header block on the **first page only** (no cursor), labelled "working tree, not per turn" | the `/vcs/diff` summary |
 
 `id`: `audit:<seq>`, `<message id>`, `<execution id>`; a nested part or file line is
@@ -248,7 +251,7 @@ its nested lines are capped (at most 50 parts and 100 diff files shown, "N more,
 | 3 | Native assistant message | the same route (`info.role == "assistant"`) | the text parts, redacted and bounded |
 | 4 | Tool part | the `parts` of a message (`type` tool: read, edit, bash, ...), **nested in its message item** | the tool name and the state; the **title** (often the command line) passes the redactor and is **collapsed** for `bash`; **no tool output** by default: an output is available behind a per-item expand (route `GET /session/<harness>/<id>/timeline/item/<message id>[:<part id>]`, in the gate's path allowlist, same redactor and byte cap) |
 | 5 | Diff summary of a turn | the user message's `info.summary.diffs` (ADR-023 section 1.2: present means computed, absent means not computed), **no extra native read**; the patch only through the existing diff view (ADR-023 section 5.2) on demand | file, status, additions, deletions (at most 100 files, then "N more"); "diff not computed" when absent |
-| 6 | Execution (current state) | `Source.Executions()` of the session: **one item per execution**, its state at read time (one of the seven real states) with the execution id | state words from the fixed label maps; "state as of this read", never a transition history |
+| 6 | Execution (current state) | `Source.Executions()` of the session: **one item per execution**, its state at read time (one of the seven real states) with the execution id | state words from the fixed label maps; "state as of the page that emitted this item" with the item's own `Updated` time, never a transition history |
 | 7 | Liveness or permission marker | the ADR-017 report block and the permission wait already on the detail page (`liveness.go` `reportView`, `permView`), **nested in the execution's item** (row 6), not separate items | "no progress for N", "awaiting a human", "native unavailable since"; the fixed sentences only |
 
 ### Ordering rule and cursor
@@ -281,9 +284,11 @@ exceed 8 MiB** (large tool parts): on `ErrResponseTooLarge` the read is retried 
 window exceeds 8 MiB" for that page and the other sources are served, never a partial read. The anchor is a message **ID**,
 located **by lookup in the window just read**, never by a stored index: the page continues with the messages that are
 older than the anchor in that window, and when the window is exhausted it continues with the window's own returned
-next cursor. If the anchor ID is **not found** in the window (the message was reverted or deleted, or more than 200
-messages arrived above it while `h` was empty), the source ends with one explicit gap marker "history moved, reload the
-first page" and nothing is guessed; an index fallback does not exist. No assumption that message or part IDs sort is
+next cursor. If a **shrunk** window (limit 100, 50 or 25) succeeded but does not contain the anchor, the history did not move: the
+read continues **down** through the smaller window's own returned next cursor and looks for the anchor there, within
+the page's remaining read budget. If the anchor ID is **not found** (the message was reverted or deleted, or more than
+the window size in use arrived above it while `h` was empty, or the read budget ran out while paging down), the source
+ends with one explicit gap marker "history moved, reload the first page" and nothing is guessed; an index fallback does not exist. No assumption that message or part IDs sort is
 made: the native list order is the order, and S3 step 0 records that the list is chronological (no repository reader
 depends on it today: `UnfinishedAssistant`, `client.go:88-95`, scans a whole page and is order-independent).
 
@@ -294,7 +299,7 @@ So the properties hold per source:
   item** (new parts on an emitted message, a state change or a new liveness or permission block on an older
   execution) creates **no new item and no new `pos`**: an item not yet emitted is read as it is at its own read time
   (so page 2 may show an older execution in a newer state than page 1 showed another one), an item already emitted is
-  never re-emitted; the page says "state as of this read";
+  never re-emitted; the item says "state as of the page that emitted this item" and shows its own `Updated` time, so a later page never presents an earlier state as current;
 - **rotation-stable:** an anchor below the oldest retained ring entry makes source A emit one explicit **gap marker**
   ("N older audit events have rotated out of the ring (seq a to b)") and end; nothing is skipped silently;
 - **restart-safe:** a cursor whose `g` is not the current generation is refused `400 cursor_expired` and the client
@@ -362,7 +367,7 @@ is paged; a single window over the cap is the stated residual above), and no sou
   `hashed-password` in code-server's own config (`~/.config/code-server/config.yaml`), set by the maintainer, never
   by a worker or a script in the repository. The cost is a second login in the browser; the benefit is that the
   residual risk of `--auth none` ("any request that reaches the private port with a valid Host gets a shell") does not
-  exist. If the maintainer chooses `--auth none` (question 2), the stated residual is: the private port is protected
+  exist. If `--auth none` were ever chosen (D44 Q2 decided against it), the stated residual is: the private port is protected
   only by the firewall instance `code` and Traefik's forward-auth, and any local process of any user that can reach the
   private address gets the `cirak` user's shell.
 - **Separate cookie scope.** One oauth2-proxy instance **per host** with a host-only cookie
@@ -502,7 +507,27 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
    Mutants: skip the admitted-root check; build from the request; skip encoding; accept `..`; accept a code host
    outside the list; build a command line from a title.
 
-## 9. Questions for the maintainer (five, with recommendations)
+### Carried to the slices (from re-review #733 and this acceptance, no design change here)
+
+- **S3:** a test and a mutant for the window shrink: a more than 8 MiB 200-message window whose anchor lies in the older
+  half; page 2 must page down through the smaller window and find the anchor (or end with the marker only when the
+  read budget is exhausted), never "history moved" on a shrink alone; mutant: a shrink that fails to continue.
+- **S3:** one test that the item's own `Updated` time is shown and a later page never presents an earlier state as
+  current.
+
+## 9. Decided (D44, 2026-12-01)
+
+The maintainer answered every question as recommended (issue #117 comment 7320027715). The recommendations below are now
+decisions; the text of the other sections is unchanged by the decision.
+
+1. **Gate trust.** The **shared-secret header** gate; mTLS is not used now.
+2. **code-server second factor.** code-server **keeps its own password**; `--auth none` is not used.
+3. **Identity match.** The GitHub **login and the verified primary email** must both match.
+4. **Claude Code in the timeline.** Ship with the "history pending (ADR-021)" row (items 1, 6 and 7 for Claude) and the
+   OpenCode view now; do not wait for ADR-021's read-only history query.
+5. **code-server's user.** code-server runs as the **`cirak` user** (D43), not a second lower-privilege user.
+
+### Questions and recommendations (unchanged, kept as the rationale)
 
 1. **Gate trust: shared secret header (recommended) or mTLS from Traefik?** Secret is simpler and rotates by replacing
    two files and restarting the gate (a short `403` window while they differ); mTLS (`serversTransport.certificates`, confirmed in Traefik
@@ -519,7 +544,7 @@ test; a survivor adds a test. `GOOS=darwin go build ./...` and `go vet` stay gre
 5. **code-server's user: keep the `cirak` user as decided (recommended by D43), or a second, lower-privilege user that
    can read only the project roots?** The `cirak` user's home holds Cirak's own secrets; a second user needs the
    file-permission work of ADR-021 two-user mode and is the safer, costlier option. No change is proposed here. The
-   blast radius of the `cirak` user's shell is that of the single-user Claude mode (ADR-021 A1, PR #684, PROPOSED).
+   blast radius of the `cirak` user's shell is that of the single-user Claude mode (ADR-021 A1, PR #684, ACCEPTED D44).
 
 ## 10. Alternatives considered
 
