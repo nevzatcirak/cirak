@@ -288,14 +288,28 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 			return nil, e
 		}
 		model, agent, e := s.resolveOpenCodeSelection(a.Model, a.Agent)
-		if e != nil {
-			return nil, e
-		}
 		if record != nil {
 			record.model, record.agent = model, agent
 		}
-		validate := func(vctx context.Context) error {
-			return s.validateOpenCodeSelection(vctx, c, model, agent)
+		if e != nil {
+			return nil, e
+		}
+		var validate func(context.Context) error
+		if model != "" || agent != "" {
+			validate = func(vctx context.Context) error {
+				// A workspace-bound session's native instance is not reachable by
+				// directory (get_harness_capabilities refuses it for the same reason):
+				// the directory-scoped /config/providers and /agent reads would hit a
+				// local instance that does not serve this session (S2 review P3-3).
+				meta, err := c.Get(vctx, id)
+				if err != nil {
+					return err
+				}
+				if workspaceBound(meta) {
+					return execution.Fail("INVALID_INPUT", "live selection validation is unavailable for workspace-bound sessions (native_workspace_id set); get_harness_capabilities is refused for them too")
+				}
+				return s.validateOpenCodeSelection(vctx, c, model, agent)
+			}
 		}
 		x, replay, e := s.Runs.SendPrompt(ctx, c, execution.PromptSpec{Session: id, Prompt: a.Prompt, Key: a.IdempotencyKey, Model: model, Agent: agent, Validate: validate})
 		record.replay = replay
@@ -423,7 +437,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		register[SessionInput, Capabilities](server, s, "get_harness_capabilities", "Inspect native agents and API declarations for an authorized session. Prefer native subagents for large exploration/review when permitted; no Claude Chat spawning API is assumed.", func(a SessionInput) args { return args{SessionID: a.SessionID} })
-		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model/agent are exact entries from the configured OpenCode allowlists; omitted values use the configured defaults.", func(a PromptInput) args {
+		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode or Claude allowlist (a provider/model value for claudecode: is rejected server-side); agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.", func(a PromptInput) args {
 			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent}
 		})
 		for _, name := range []string{"get_execution_status", "interrupt_execution"} {
