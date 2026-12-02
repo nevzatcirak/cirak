@@ -247,7 +247,7 @@ func TestExactIDResumeAndSessionBusy(t *testing.T) {
 	e := newEnv(t)
 	h := e.open(t)
 	id := "claudecode:" + uuid1
-	x, replay, err := h.Send(context.Background(), id, "hello", "key-wire-000001", "local")
+	x, replay, err := h.Send(context.Background(), id, "hello", "key-wire-000001", "local", "")
 	if err != nil || replay {
 		t.Fatalf("send: %v %v", err, replay)
 	}
@@ -257,14 +257,14 @@ func TestExactIDResumeAndSessionBusy(t *testing.T) {
 	if !strings.Contains(joined, "--resume "+uuid1) || spec.Dir != e.root(t) || strings.Contains(joined, "hello") {
 		t.Fatalf("spec dir %q argv %v", spec.Dir, spec.Argv)
 	}
-	if _, _, err := h.Send(context.Background(), id, "second", "key-wire-000002", "local"); errCode(err) != "SESSION_BUSY" || e.sp.count() != 1 {
+	if _, _, err := h.Send(context.Background(), id, "second", "key-wire-000002", "local", ""); errCode(err) != "SESSION_BUSY" || e.sp.count() != 1 {
 		t.Fatalf("second send while busy: %v (children %d)", err, e.sp.count())
 	}
 	if got := h.State(id); got != "running" {
 		t.Fatalf("state %q", got)
 	}
 	// same key replays
-	if y, replay, err := h.Send(context.Background(), id, "hello", "key-wire-000001", "local"); err != nil || !replay || y.ID != x.ID {
+	if y, replay, err := h.Send(context.Background(), id, "hello", "key-wire-000001", "local", ""); err != nil || !replay || y.ID != x.ID {
 		t.Fatalf("replay: %v %v %v", y.ID, replay, err)
 	}
 	c := e.sp.last()
@@ -285,7 +285,7 @@ func TestExactIDResumeAndSessionBusy(t *testing.T) {
 func TestSessionOutsideTheAllowlistStartsNothing(t *testing.T) {
 	e := newEnv(t)
 	h := e.open(t)
-	if _, _, err := h.Send(context.Background(), "claudecode:"+uuid2, "p", "key-wire-000003", "local"); errCode(err) != "NOT_FOUND" || e.sp.count() != 0 {
+	if _, _, err := h.Send(context.Background(), "claudecode:"+uuid2, "p", "key-wire-000003", "local", ""); errCode(err) != "NOT_FOUND" || e.sp.count() != 0 {
 		t.Fatalf("%v (children %d)", err, e.sp.count())
 	}
 	if _, ok := h.Session("claudecode:" + uuid2); ok {
@@ -305,7 +305,7 @@ func TestConcurrentSendsStartOneChild(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, _, err := h.Send(context.Background(), id, "p", fmt.Sprintf("key-wire-conc-%03d", i), "local")
+			_, _, err := h.Send(context.Background(), id, "p", fmt.Sprintf("key-wire-conc-%03d", i), "local", "")
 			codes <- errCode(err)
 		}(i)
 	}

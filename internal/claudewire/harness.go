@@ -27,8 +27,11 @@ type Config struct {
 	Home         string // child HOME (the Claude service user's)
 	Lang         string // child LANG; default C.UTF-8
 	Model        string
-	MaxTurns     int
-	MaxBudgetUSD string
+	// AllowedModels is harness.claude.models (exact aliases/full names). Empty keeps the
+	// existing single Model; the runner enforces the list at spawn (ADR-030 S3).
+	AllowedModels []string
+	MaxTurns      int
+	MaxBudgetUSD  string
 
 	AllowedRoots    []string // CIRAK_ALLOWED_ROOTS
 	AllowedSessions []string // CIRAK_ALLOWED_SESSIONS (every entry; claudecode: ones are used)
@@ -73,6 +76,26 @@ func Open(cfg Config) (*Harness, error) {
 	if _, err := claudecode.ScrubEnv(nil, claudecode.EnvConfig{Home: cfg.Home, Lang: orDefault(cfg.Lang, "C.UTF-8")}); err != nil {
 		return nil, fmt.Errorf("claude: %w", err)
 	}
+	if len(cfg.AllowedModels) > 0 {
+		seen := map[string]bool{}
+		for _, m := range cfg.AllowedModels {
+			if !claudecode.ValidModelName(m) {
+				return nil, errors.New("claude: harness.claude.models contains an invalid model name")
+			}
+			if seen[m] {
+				return nil, errors.New("claude: harness.claude.models contains a duplicate")
+			}
+			seen[m] = true
+		}
+		if cfg.Model == "" {
+			cfg.Model = cfg.AllowedModels[0]
+		}
+	} else if cfg.Model == "" {
+		// Two-user mode requires a model. The A1 single-user wiring (a later slice) may pass
+		// neither a model nor a list; D44 Q3 says it must then render no --model. Do not relax
+		// this branch until that mode is wired and tested; two_user behaviour is unchanged.
+		return nil, errors.New("claude: harness.claude.model is required when harness.claude.models is empty")
+	}
 	if _, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: "00000000-0000-4000-8000-000000000000", Model: cfg.Model, MaxTurns: cfg.MaxTurns,
 		MaxBudgetUSD: cfg.MaxBudgetUSD, Root: "/srv/claude-root", Tools: tools}); err != nil {
 		return nil, fmt.Errorf("claude: %w", err)
@@ -104,7 +127,7 @@ func Open(cfg Config) (*Harness, error) {
 	rc := cfg.Runner
 	rc.Wrapper, rc.FS = cfg.Command, fsys
 	rc.Env = claudecode.EnvConfig{Home: cfg.Home, Lang: orDefault(cfg.Lang, "C.UTF-8")}
-	rc.Model, rc.MaxTurns, rc.MaxBudgetUSD = cfg.Model, cfg.MaxTurns, cfg.MaxBudgetUSD
+	rc.Model, rc.AllowedModels, rc.MaxTurns, rc.MaxBudgetUSD = cfg.Model, cfg.AllowedModels, cfg.MaxTurns, cfg.MaxBudgetUSD
 	rc.AllowedVersions, rc.Tools = versions, tools
 	rc.Sessions, rc.AllowedSessions = sessions, acl
 	rc.Locks, rc.History = locks, store
@@ -180,9 +203,13 @@ func (h *Harness) State(id string) string {
 func (h *Harness) Version() string { return h.ex.Version() }
 
 // Send admits one execution (ADR-010 semantics over the Executor).
-func (h *Harness) Send(ctx context.Context, session, prompt, key, principal string) (execution.Execution, bool, error) {
-	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal})
+func (h *Harness) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
+	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Model: model})
 }
+
+// Model is the configured single model; the MCP layer uses it as the effective value when no
+// allowlist is configured.
+func (h *Harness) Model() string { return h.ex.Model() }
 
 // Owns reports whether the execution belongs to this adapter.
 func (h *Harness) Owns(id string) bool { return h.ex.Owns(id) }

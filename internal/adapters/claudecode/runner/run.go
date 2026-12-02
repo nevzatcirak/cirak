@@ -17,6 +17,7 @@ type run struct {
 	e                    *Executor
 	id, session, uuid    string
 	root                 string
+	model                string
 	done                 chan struct{}
 	mu                   sync.Mutex
 	view                 execution.Execution
@@ -377,7 +378,7 @@ func (e *Executor) work(r *run, prompt string) {
 	defer e.childDone()
 	defer r.stopTimers()
 
-	argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: e.cfg.Model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+	argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 		Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
 	if err == nil {
 		err = claudecode.CheckArgv(argv)

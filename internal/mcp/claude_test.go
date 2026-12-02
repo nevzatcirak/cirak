@@ -25,19 +25,23 @@ const (
 
 // fakeClaude is an in-memory ClaudeHarness.
 type fakeClaude struct {
-	mu          sync.Mutex
-	sess        []claudecode.Session
-	state       string
-	sends       []string
-	execs       map[string]execution.Execution
-	keys        map[string]string
-	interrupted []string
-	history     claudecode.ReadResult
-	spawned     int
+	mu              sync.Mutex
+	sess            []claudecode.Session
+	state           string
+	sends           []string
+	execs           map[string]execution.Execution
+	keys            map[string]string
+	interrupted     []string
+	history         claudecode.ReadResult
+	spawned         int
+	models          []string
+	allowedModels   []string
+	configuredModel string
 }
 
 func newFakeClaude() *fakeClaude {
-	return &fakeClaude{sess: []claudecode.Session{{ID: claudeGlobal, Root: "/srv/proj", Label: "demo"}}, state: "idle", execs: map[string]execution.Execution{}, keys: map[string]string{}}
+	return &fakeClaude{sess: []claudecode.Session{{ID: claudeGlobal, Root: "/srv/proj", Label: "demo"}}, state: "idle", execs: map[string]execution.Execution{}, keys: map[string]string{},
+		configuredModel: "claude-sonnet-5-5"}
 }
 
 func (f *fakeClaude) Sessions() []claudecode.Session { return f.sess }
@@ -51,11 +55,24 @@ func (f *fakeClaude) Session(id string) (claudecode.Session, bool) {
 }
 func (f *fakeClaude) State(string) string { f.mu.Lock(); defer f.mu.Unlock(); return f.state }
 func (f *fakeClaude) Version() string     { return "2.1.322" }
-func (f *fakeClaude) Send(_ context.Context, session, prompt, key, principal string) (execution.Execution, bool, error) {
+func (f *fakeClaude) Model() string       { return "claude-sonnet-5-5" }
+func (f *fakeClaude) Send(_ context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.Session(session); !ok {
 		return execution.Execution{}, false, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
+	}
+	// Mirror the executor's rule, so the MCP tests cannot hide a layer mismatch (R754 P1-1):
+	// no list means only the configured single model; a list means exactly its entries.
+	if model == "" {
+		model = f.configuredModel
+	}
+	if len(f.allowedModels) > 0 {
+		if !containsString(f.allowedModels, model) {
+			return execution.Execution{}, false, execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
+		}
+	} else if model != f.configuredModel {
+		return execution.Execution{}, false, execution.Fail("MODEL_NOT_ALLOWED", "model is not the configured single Claude model")
 	}
 	if id, ok := f.keys[key]; ok {
 		return f.execs[id], true, nil
@@ -65,9 +82,10 @@ func (f *fakeClaude) Send(_ context.Context, session, prompt, key, principal str
 	}
 	f.spawned++
 	id := fmt.Sprintf("%032x", f.spawned)
-	x := execution.Execution{ID: id, SessionID: session, MessageID: "msg_" + id[:16], State: "running", Started: time.Unix(1700000000, 0).UTC(), Updated: time.Unix(1700000000, 0).UTC(), ChildUnconfirmed: false}
+	x := execution.Execution{ID: id, SessionID: session, MessageID: "msg_" + id[:16], Model: model, State: "running", Started: time.Unix(1700000000, 0).UTC(), Updated: time.Unix(1700000000, 0).UTC(), ChildUnconfirmed: false}
 	f.execs[id], f.keys[key], f.state = x, id, "running"
 	f.sends = append(f.sends, principal+"|"+prompt)
+	f.models = append(f.models, model)
 	return x, false, nil
 }
 func (f *fakeClaude) Owns(id string) bool {
@@ -348,5 +366,32 @@ func TestClaudeExecutionToolsRecheckTheSession(t *testing.T) {
 	}
 	if len(f.interrupted) != 1 {
 		t.Fatalf("interrupted %v", f.interrupted)
+	}
+}
+
+// ADR-030 S3: the Claude path never accepts an agent, and a per-prompt model needs the
+// harness.claude.models allowlist; with none configured the explicit value is refused.
+// Both refusals happen before any spawn.
+func TestClaudePerPromptAgentAndModelGate(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	base := map[string]any{"session_id": claudeGlobal, "prompt": "p"}
+	set := func(k, v string) map[string]any {
+		m := map[string]any{}
+		for key, val := range base {
+			m[key] = val
+		}
+		m[k] = v
+		return m
+	}
+	m := set("agent", "build")
+	m["idempotency_key"] = "claude-key-agent-01"
+	if txt := toolText(invoke(t, client, "send_prompt", m, true)); !strings.Contains(txt, "AGENT_NOT_ALLOWED") || f.spawned != 0 {
+		t.Fatalf("Claude agent: %q (spawned %d)", txt, f.spawned)
+	}
+	m = set("model", "sonnet")
+	m["idempotency_key"] = "claude-key-model-01"
+	if txt := toolText(invoke(t, client, "send_prompt", m, true)); !strings.Contains(txt, "MODEL_NOT_ALLOWED") || f.spawned != 0 {
+		t.Fatalf("Claude model without an allowlist: %q (spawned %d)", txt, f.spawned)
 	}
 }

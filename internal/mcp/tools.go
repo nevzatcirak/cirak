@@ -35,8 +35,8 @@ type PromptInput struct {
 	IdempotencyKey string `json:"idempotency_key"`
 	// ADR-030 S2: exact provider/model and visible primary agent; both are optional (the configured
 	// default is used) and are always sent explicitly when a routing list is configured.
-	Model string `json:"model,omitempty" description:"exact provider/model from harness.opencode.models; omitted uses the configured default"`
-	Agent string `json:"agent,omitempty" description:"exact visible primary agent from harness.opencode.agents; omitted uses the configured default"`
+	Model string `json:"model,omitempty" description:"exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default"`
+	Agent string `json:"agent,omitempty" description:"exact visible primary agent from harness.opencode.agents (OpenCode only; a claudecode: session refuses agent); omitted uses the configured default"`
 }
 type HistoryInput struct {
 	SessionID string `json:"session_id"`
@@ -140,9 +140,13 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			p.MinLength = intp(8)
 			p.MaxLength = intp(128)
 		case "model":
-			// ADR-030 S2: exact provider/model, same bounds as the config entries. The server
-			// re-validates and resolves it against the allowlist/live inventory.
-			p.Pattern = `^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$`
+			// ADR-030 S2/S3: the one input serves both harnesses. OpenCode is an exact
+			// provider/model; Claude is an exact alias/full name. The server re-validates and
+			// resolves it against the per-harness allowlist (and the live inventory for OpenCode).
+			p.AnyOf = []*jsonschema.Schema{
+				{Pattern: `^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$`},
+				{Pattern: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`},
+			}
 			p.MaxLength = intp(128)
 		case "agent":
 			p.Pattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`

@@ -73,3 +73,14 @@ func TestParseRejectsEmptyRoutingLists(t *testing.T) {
 		}
 	}
 }
+
+// ADR-030 S3: the aliases with a bracketed context window are outside the existing
+// --model pattern; the narrow policy is kept and the value is refused, not silently mapped.
+func TestClaudeBracketAliasRefused(t *testing.T) {
+	if err := ValidClaudeModel("sonnet[1m]"); err == nil {
+		t.Fatal("sonnet[1m] must be refused by the existing --model pattern")
+	}
+	if err := ValidClaudeModel("opus[1m]"); err == nil {
+		t.Fatal("opus[1m] must be refused by the existing --model pattern")
+	}
+}
