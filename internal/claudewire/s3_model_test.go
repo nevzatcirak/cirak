@@ -84,6 +84,19 @@ func TestS3ClaudeModelComposition(t *testing.T) {
 		}
 		s3Complete(t, e, h, x.ID, uuid1)
 	})
+	t.Run("no list, different explicit refused", func(t *testing.T) {
+		e := newEnv(t)
+		h := e.open(t)
+		id := "claudecode:" + uuid1
+		for _, bad := range []string{e.cfg.Model + "x", e.cfg.Model + "-evil"} {
+			if _, _, err := h.Send(context.Background(), id, "p", "key-s3-comp-0005", "local", bad); errCode(err) != "MODEL_NOT_ALLOWED" {
+				t.Fatalf("a prefix-extended configured model %q = %v", bad, err)
+			}
+		}
+		if e.sp.count() != 0 {
+			t.Fatalf("a prefix-extended model started %d children", e.sp.count())
+		}
+	})
 	t.Run("list, unlisted refused", func(t *testing.T) {
 		e := newEnv(t)
 		e.cfg.Model = ""
