@@ -17,7 +17,8 @@ type run struct {
 	e                    *Executor
 	id, session, uuid    string
 	root                 string
-	model                string
+	model                string // the effective per-run model (ADR-030 S3), "" when none is configured
+	transcript           string // single-user mode: the admitted transcript path (the --resume value)
 	done                 chan struct{}
 	mu                   sync.Mutex
 	view                 execution.Execution
@@ -378,14 +379,26 @@ func (e *Executor) work(r *run, prompt string) {
 	defer e.childDone()
 	defer r.stopTimers()
 
-	argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
-		Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
-	if err == nil {
-		err = claudecode.CheckArgv(argv)
+	var argv []string
+	var err error
+	envCfg := e.cfg.Env
+	if su := e.cfg.SingleUser; su != nil {
+		argv, err = claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+			Root: r.root, Tools: e.cfg.Tools, SingleUser: &claudecode.SingleUser{Home: su.Home, Transcript: r.transcript, Deny: su.Deny}})
+		if err == nil {
+			err = claudecode.CheckArgvSingleUser(argv, su.Home, su.Deny)
+		}
+		envCfg.SingleUser = true
+	} else {
+		argv, err = claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+			Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
+		if err == nil {
+			err = claudecode.CheckArgv(argv)
+		}
 	}
 	var env []string
 	if err == nil {
-		env, err = claudecode.ScrubEnv(nil, e.cfg.Env)
+		env, err = claudecode.ScrubEnv(nil, envCfg)
 	}
 	if err != nil {
 		r.feed(claudecode.Step{Kind: claudecode.StepSpawnFailed})

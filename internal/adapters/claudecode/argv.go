@@ -28,6 +28,11 @@ type ArgvConfig struct {
 	// (§8.3 item 6): the production child environment does not carry it, so production
 	// leaves it empty and relies on the ~/.claude/** and ~/.config/anthropic/** rules.
 	ConfigDir string
+
+	// SingleUser selects the ADR-021 A1 single-user shape (S2): the resume value is the admitted transcript path,
+	// the inline settings carry the single-user document and the resolved deny list, and an empty Model omits
+	// --model (D44 Q3). Nil is the two-user shape, unchanged.
+	SingleUser *SingleUser
 }
 
 var (
@@ -148,6 +153,9 @@ func checkSettings(s string) error {
 // BuildArgv returns the arguments after the wrapper path (ADR-021 §1, §8.3 item 2), in the
 // one fixed order. The permission flags are pinned and never configurable.
 func BuildArgv(c ArgvConfig) ([]string, error) {
+	if c.SingleUser != nil {
+		return buildSingleUserArgv(c)
+	}
 	switch {
 	case !ValidUUID(c.UUID):
 		return nil, errors.New("claudecode: invalid session uuid")

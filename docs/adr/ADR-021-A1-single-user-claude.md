@@ -191,10 +191,11 @@ the two-user mode.
      scope outranks local, project and user: "applies it above your user, project, and local files and below managed settings",
      settings page, verbatim), together with `claudeMdExcludes` for the project's `CLAUDE.md` files as in ADR-021;
    - `autoMemoryEnabled: false`, `fileCheckpointingEnabled: false`, `blockReadsOutsideWorkingDirectories`,
-     `disableClaudeAiConnectors: true` (section 2.3 and item 3; connectors: DOCUMENTED "true from any scope", the
-     admin-source behaviour "needs v2.1.273 or later" is **UNVERIFIED** for this key: the settings reference entry for `disableClaudeAiConnectors`
-     says "true from any scope", and the managed-settings page's v2.1.273 bullet and the settings reference attribute that version to
-     `syncClaudeAiPlugins`, not to this key) because the subscription login syncs account connectors into the CLI
+     `disableClaudeAiConnectors: true` (section 2.3 and item 3; connectors: the settings overview table lists
+     `true` from any scope; the managed-settings page says "`deniedMcpServers` and `disableClaudeAiConnectors`: an entry or a
+     `true` in any admin source applies. Requires Claude Code v2.1.273 or later", so v2.1.273 is the requirement of the
+     **admin-source** behaviour of this key (as quoted by review #742); the settings **reference** entry of the key has no
+     version line, and `syncClaudeAiPlugins` has its own, separate v2.1.273 line) because the subscription login syncs account connectors into the CLI
      (31 `mcp_servers` observed in #305);
    - **`--safe-mode` in addition**, only if slice 2 **observes that it combines** with `--setting-sources`, `--settings` and
      `--strict-mcp-config` (the cli-reference does not say so: UNVERIFIED) and the canary passes with it. What it is documented
@@ -241,6 +242,9 @@ the two-user mode.
    writable, in a directory with the same property (section 6). A process running as the same user can replace it, which is the
    same trust domain as the token, so this is a consistency check, not a boundary; the version check at the first `init`
    event is what catches a swapped binary.
+   *Implementation note (from #758/#767; stricter, no design change):* the implementation holds **every ancestor** of the
+   `claude` path, not only the holding directory, to the owner (caller or root) and not-group/other-writable rule, as
+   `ValidateWrapper` does for the two-user wrapper; the ADR status is unchanged.
 
 ### 2.6 Is the canary required again? Yes.
 
@@ -667,7 +671,7 @@ report); no recommendation, bound or slice design changed.
 | Total cost of the section 3.3 walk on large trees | UNVERIFIED | the per-call budget makes it fail closed; S3 tests the bound |
 | `--resume` lookup: current project and worktrees, then every other project; a cross-project ID resolves only when exactly one other project holds it | DOCUMENTED | sessions page |
 | Credential location `~/.claude/.credentials.json` (0600, Linux); auth precedence | DOCUMENTED | authentication page |
-| `disableClaudeAiConnectors` from any scope; admin-source behaviour (v2.1.273+ is UNVERIFIED for this key); the key's own introduction version | DOCUMENTED (behaviour) / UNVERIFIED (introduction version) | settings, managed-settings |
+| `disableClaudeAiConnectors` from any scope (overview table); the admin-source behaviour "Requires Claude Code v2.1.273 or later" (managed-settings page, as quoted by review #742); the key's own introduction version (the reference entry has no version line) | DOCUMENTED (behaviour, admin-source version) / UNVERIFIED (introduction version) | settings, managed-settings |
 | The sandbox covers shell commands only; off by default; may fall back | DOCUMENTED | sandboxing page |
 | OpenCode V2 keeps provider credentials ("Saved API keys and OAuth tokens live in the server's SQLite database") in `~/.local/share/opencode/opencode.db` (`XDG_DATA_HOME`, `OPENCODE_DB`); the legacy `auth.json` is imported; global config `~/.config/opencode/`; state `~/.local/state/opencode/`; `{file:}`/`{env:}` secret references in config; `opencode debug paths` | DOCUMENTED | opencode.ai/docs `cli/providers` (database, `auth.json`, `XDG_DATA_HOME`, `OPENCODE_DB`), `config`, `troubleshooting`, `cli`; one reviewer could not retrieve `cli/providers` |
 | The OpenCode database also holds every session and message | UNVERIFIED | one fetch summary says so, a second reading found no such sentence |
