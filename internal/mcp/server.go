@@ -50,10 +50,12 @@ type Server struct {
 	// PermissionRelay enables the reply_permission tool (ADR-024 S3). Nil (the default, and the
 	// only production value until S5) leaves it unregistered and refused if called directly.
 	PermissionRelay *PermissionRelayConfig
-	discoveryOnce   sync.Once
-	discoverySlots  chan struct{}
-	once            sync.Once
-	handler         http.Handler
+	// Routing is the ADR-030 S1 configured allowlist/default view. Nil leaves the capability fields omitted.
+	Routing        *RoutingConfig
+	discoveryOnce  sync.Once
+	discoverySlots chan struct{}
+	once           sync.Once
+	handler        http.Handler
 }
 type args struct {
 	SessionID       string `json:"session_id"`

@@ -181,6 +181,11 @@ func main() {
 	// CIRAK_DASHBOARD_ADDR is set; local transports only.
 	// The one server builder (#291): a nil Claude adapter never reaches the interface.
 	mcpServer := newMCPServer(client, runs, token, policy, cfg.remote, cfg.readOnly, claude)
+	routing, err := routingConfig(env)
+	if err != nil {
+		log.Fatal(err)
+	}
+	mcpServer.Routing = routing
 	if sessionLocks != nil {
 		mcpServer.Locks = sessionLocks // never a nil pointer in the interface
 	}

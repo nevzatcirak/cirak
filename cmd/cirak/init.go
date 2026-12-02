@@ -36,6 +36,7 @@ import (
 const initUsage = `usage: cirak init [--yes] [--local | --remote] [--listen addr] [--root path]... [--session id]... [--opencode-url url]
                   [--service-user name] [--config path] [--token-file path] [--expires RFC3339]
                   [--lifecycle-root path]... [--advanced] [--force]
+                  [--all-detected | --allow-model provider/model]... [--allow-agent name]...
                   [--remote --tls-cert path --tls-key path --public-origin https://host --principal name]
                   [--install-service [--launch-daemon] [--claude-home path]] [--no-service]
 
@@ -46,7 +47,9 @@ only when --token-file names a NEW file; an existing file is referenced. --remot
 needs a TLS certificate and key (there is no plaintext fallback), an HTTPS public origin, a named principal and a
 token deadline; init never opens a firewall or edits a proxy. --install-service renders a systemd unit (linux) or a
 launchd plist (macOS) and places it only where you can write it, otherwise it prints the install command; init
-never starts or loads a service.
+never starts or loads a service. init reads the selected OpenCode server's /config, /config/providers and /agent on
+every run (read-only, no prompt); a credential is sent only after the listener-owner check, and the detected inventory
+is shown, not written.
 `
 
 // Defaults of section 2 item 3: 64 characters, 7 days, and the pair written explicitly.
@@ -83,6 +86,8 @@ type initOptions struct {
 	publicOrigin, principal   string
 	roots, sessions           listFlag
 	lifecycleRoots            listFlag
+	allDetected               bool
+	allowModels, allowAgents  listFlag
 }
 
 func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
@@ -113,6 +118,9 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.BoolVar(&o.showToken, "show-token", false, "print the new token once on this terminal (default: ask; never with --yes)")
 	fs.BoolVar(&o.advanced, "advanced", false, "also ask the lifecycle root where Chat may create sessions")
 	fs.BoolVar(&o.force, "force", false, "replace an existing config (a backup is made)")
+	fs.BoolVar(&o.allDetected, "all-detected", false, "write every detected OpenCode model and visible primary agent (explicit widening)")
+	fs.Var(&o.allowModels, "allow-model", "exact provider/model to add to the OpenCode allowlist (repeatable)")
+	fs.Var(&o.allowAgents, "allow-agent", "exact detected visible primary agent to add to the OpenCode allowlist (repeatable)")
 	fs.Usage = func() { fmt.Fprint(stderr, initUsage); fs.PrintDefaults() }
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -131,6 +139,8 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 		return nil, errors.New("--show-token needs a terminal and an answer of yours: it cannot be combined with --yes (--yes never prints a token)")
 	case o.local && o.remote:
 		return nil, errors.New("--local and --remote are exclusive")
+	case o.allDetected && o.yes:
+		return nil, errors.New("--all-detected cannot be combined with --yes: it widens to every detected model and visible primary agent and needs the summary to be shown; use --allow-model/--allow-agent for a non-interactive choice")
 	}
 	return o, nil
 }
@@ -160,6 +170,7 @@ type initDeps struct {
 	random         io.Reader
 	lookup         func(name string) (userInfo, error) // "" is the invoking user
 	probe          func(ctx context.Context, baseURL, username, password string) openCodeProbe
+	routing        func(ctx context.Context, baseURL, username, password string, recheck func() error) (routingInventory, error)
 	readPassword   func(r *bufio.Reader) (string, error)   // reads one line through the wizard's own reader
 	run            func(name string, args ...string) error // only the read-only sudo -u <user> test -r/-x probe
 	stageDir       func() (string, error)
@@ -238,16 +249,24 @@ type wizard struct {
 	logDir      string // the LaunchAgent log directory init creates
 
 	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
-	urlExplicit bool            // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
-	typedURL    string          // a URL typed at the summary's opencode edit: never explicit, whatever the flags say (R672-FIX-1)
-	sendFile    bool            // a FILE credential may go to a listener that is not the invoking user's (D40)
-	sendTyped   bool            // a TYPED password may go to it (its own y/N, R672-FIX-1 F3)
-	sendState   ownerState      // the owner state that was approved: a change of hands cancels the approval
-	sendUID     int             // the owning uid that was approved (-1 unknown, -2 ambiguous): another uid cancels it
-	ocPort      int             // the loopback port of the chosen OpenCode URL (0: unknown)
-	ocOwner     ownerState      // who owned that listener when the server was chosen
-	ocNote      string          // how the server was chosen and who owns it, for the summary
-	broadOK     map[string]bool // roots the user confirmed by typing yes
+	urlExplicit bool             // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
+	typedURL    string           // a URL typed at the summary's opencode edit: never explicit, whatever the flags say (R672-FIX-1)
+	sendFile    bool             // a FILE credential may go to a listener that is not the invoking user's (D40)
+	sendTyped   bool             // a TYPED password may go to it (its own y/N, R672-FIX-1 F3)
+	sendState   ownerState       // the owner state that was approved: a change of hands cancels the approval
+	sendUID     int              // the owning uid that was approved (-1 unknown, -2 ambiguous): another uid cancels it
+	ocPort      int              // the loopback port of the chosen OpenCode URL (0: unknown)
+	ocOwner     ownerState       // who owned that listener when the server was chosen
+	ocNote      string           // how the server was chosen and who owns it, for the summary
+	routing     routingInventory // ADR-030 S1: read-only /config, /config/providers and /agent inventory
+	// ADR-030 S1: what the inventory read established and what the summary must say (never written).
+	routingDetected            bool
+	routingNote                string
+	routingDroppedModels       int
+	routingDroppedAgents       int
+	routingDefaultModelMissing bool
+	routingDefaultAgentMissing bool
+	broadOK                    map[string]bool // roots the user confirmed by typing yes
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }
@@ -350,6 +369,7 @@ func (w *wizard) run() error {
 	if err := w.resolveOpenCode(); err != nil {
 		return err
 	}
+	w.detectRouting()
 	if err := w.checkRoots(); err != nil {
 		return err
 	}
@@ -689,6 +709,41 @@ func (w *wizard) prepareToken() error {
 // written. The config holds file references only, never a secret.
 func (w *wizard) render() (cfg, lc []byte, err error) {
 	opencodeCfg := map[string]any{"url": w.ocURL}
+	models, err := w.selectedModels()
+	if err != nil {
+		return nil, nil, err
+	}
+	agents, err := w.selectedAgents()
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(models) > 0 {
+		opencodeCfg["models"] = models
+	}
+	if len(agents) > 0 {
+		opencodeCfg["agents"] = agents
+		// The advisory permission map is written only when the operator explicitly widens the list; a
+		// default-only init must pass config check without the advisory warning for the server's default
+		// agent (often build, whose edit/bash are allow).
+		if w.o.allDetected || len(w.o.allowAgents) > 0 {
+			perms := w.selectedAgentPermissions(agents)
+			for name, p := range perms {
+				// The advisory map records only the agents whose edit/bash are already ask/deny; a
+				// permissive build agent is still shown in the summary but is not written as a clean
+				// advisory entry (which would make init's own config check warn and fail).
+				if (p.Edit != "" && p.Edit != "ask" && p.Edit != "deny") || (p.Bash != "" && p.Bash != "ask" && p.Bash != "deny") {
+					delete(perms, name)
+				}
+			}
+			if len(perms) > 0 {
+				b, e := json.Marshal(perms)
+				if e != nil {
+					return nil, nil, e
+				}
+				opencodeCfg["agent_permissions"] = string(b)
+			}
+		}
+	}
 	if w.ocUser != "" && (w.typedPw != "" || w.ocPwFile != "") {
 		opencodeCfg["username"] = w.ocUser
 	}
@@ -1101,7 +1156,7 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 	return initDeps{
 		getenv: getenv, stdin: stdin, stdout: stdout, stderr: stderr,
 		isTTY: stdinIsTerminal(), outTTY: stdoutIsTerminal(), uid: os.Geteuid(), gid: os.Getegid(), now: time.Now, random: rand.Reader,
-		lookup: lookupUser, probe: probeOpenCode, readPassword: readPasswordNoEcho,
+		lookup: lookupUser, probe: probeOpenCode, routing: probeRoutingWith, readPassword: readPasswordNoEcho,
 		run:      prodRun,
 		stageDir: func() (string, error) { return os.MkdirTemp("", "cirak-init-") },
 		home:     os.UserHomeDir,
