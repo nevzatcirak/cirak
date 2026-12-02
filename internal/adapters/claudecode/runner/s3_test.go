@@ -878,8 +878,8 @@ func TestExecutionViewCarriesTheClaudeFields(t *testing.T) {
 	}
 }
 
-// R3-LIVE (#809 P1): the failed init checks reach the execution view (`unresolved.detail`) and the history record as closed words
-// and counts, never a reported value. The mismatch stays fail-closed (state unknown, guard held, the child interrupted).
+// R3-LIVE (#809 P1): the failed init checks reach the execution view (`error`) and the history record as closed words
+// and counts, never a reported value, in the existing `error` field (no new field in the tool contract). The mismatch stays fail-closed (state unknown, guard held, the child interrupted).
 func TestAnInitMismatchNamesTheFailedChecksInTheExecutionAndTheHistory(t *testing.T) {
 	h := newHarness(t, s3)
 	x := h.mustSend(1, "p", "key-detail-0000001")
@@ -889,8 +889,8 @@ func TestAnInitMismatchNamesTheFailedChecksInTheExecutionAndTheHistory(t *testin
 	if x.State != "unknown" || x.Unresolved == nil || x.Unresolved.Reason != "IDENTITY_MISMATCH" {
 		t.Fatalf("execution %+v", x)
 	}
-	if got := x.Unresolved.Detail; got != "session_id,mcp_servers=31" {
-		t.Fatalf("unresolved.detail = %q", got)
+	if x.Error != "IDENTITY_MISMATCH: session_id,mcp_servers=31" {
+		t.Fatalf("error = %q", x.Error)
 	}
 	if !h.guardHeld(1) {
 		t.Fatal("the guard must stay held after an init mismatch")

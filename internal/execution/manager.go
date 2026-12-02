@@ -64,9 +64,6 @@ type Unresolved struct {
 	Reason        string     `json:"reason"`
 	Since         time.Time  `json:"since"`
 	LastCheckedAt *time.Time `json:"last_checked_at,omitempty"`
-	// Detail is a closed list of words and counts that says which checks failed behind the reason (the Claude IDENTITY_MISMATCH
-	// names the failed init checks); never a value the harness reported. Empty for every other reason.
-	Detail string `json:"detail,omitempty"`
 }
 
 // LocalFailure is Bridge evidence of a failure before native Prompt invocation.
