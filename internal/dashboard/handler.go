@@ -156,6 +156,10 @@ func NewHandlerOptions(src Source, allowedHosts []string, opts Options) http.Han
 	if src == nil {
 		src = NullSource{}
 	}
+	// ADR-031 S3: a Source that reads the audit ring for the timeline is handed the SAME read-only ring the audit pages use.
+	if aa, ok := src.(interface{ UseAudit(AuditSource) }); ok && opts.Audit != nil {
+		aa.UseAudit(opts.Audit)
+	}
 	table := map[string]Route{}
 	var prefixes []Route
 	for _, r := range routes(src, opts) {
