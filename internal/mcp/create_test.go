@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,7 @@ type createEnv struct {
 	nextID     int
 	postHook   func(w http.ResponseWriter, r *http.Request, dir string) bool
 	listHook   func(w http.ResponseWriter, r *http.Request) bool
+	flowHook   func(w http.ResponseWriter, r *http.Request) bool
 	postStatus int
 	clock      time.Time
 }
@@ -75,11 +77,15 @@ func newCreateEnv(t *testing.T, mod func(*lifecycle.Config)) *createEnv {
 	t.Cleanup(func() { createBound.Store(old) })
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body)) // the flow hook reads it again
 		q := r.URL.Query()
 		e.mu.Lock()
 		e.reqs = append(e.reqs, nativeReq{r.Method, r.URL.Path, q.Get("directory"), q.Get("limit"), string(body)})
-		listHook, postHook, postStatus := e.listHook, e.postHook, e.postStatus
+		listHook, postHook, postStatus, flowHook := e.listHook, e.postHook, e.postStatus, e.flowHook
 		e.mu.Unlock()
+		if flowHook != nil && flowHook(w, r) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/session":
 			if listHook != nil && listHook(w, r) {
@@ -146,6 +152,12 @@ func (e *createEnv) setPostHook(f func(http.ResponseWriter, *http.Request, strin
 func (e *createEnv) setListHook(f func(http.ResponseWriter, *http.Request) bool) {
 	e.mu.Lock()
 	e.listHook = f
+	e.mu.Unlock()
+}
+
+func (e *createEnv) setFlowHook(f func(http.ResponseWriter, *http.Request) bool) {
+	e.mu.Lock()
+	e.flowHook = f
 	e.mu.Unlock()
 }
 

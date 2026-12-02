@@ -390,6 +390,20 @@ Ask Claude to work through the core tools explicitly. The base surface is the 11
 6. **Follow-up:** send a second prompt to the **same** session with a **new** idempotency key; ask the agent to recall
    the first prompt's marker and report its cwd. That proves continuity without creating a session.
 
+### The worker-session flow (ADR-030 section 5)
+
+For a fresh worker, use `create_session` under an allowed lifecycle root: it is deliberately bare
+(`root`, `subdirectory`, `title`, `idempotency_key`) and rejects a prompt, model, agent, permission,
+parent or harness. A Claude Code session **cannot be created** until ADR-021 A1/D41 lands; use an
+existing `claudecode:` session (its capabilities block says `session_creation: false` with the reason).
+
+Before the first prompt, call `get_harness_capabilities` for the chosen session and pick one of the
+listed models/agents; the response carries each allowed agent's permission summary. The first
+`send_prompt` carries that model/agent, goes through the same allowlist and live validation as any
+other prompt, and the returned execution and its history carry the **effective** pair. You can
+continue the same session with a different listed pair; the change is visible in the execution and in
+a fresh capabilities read. The create never bypasses the allowlist or the validation.
+
 If the outcome is unknown (a timeout, a restart, an ambiguous submission), **do not blindly resubmit**. Reconcile from
 the native history/terminal first; an unknown result must never be retried with the same or a new key blindly
 (ADR-005; CONTRACTS "Uncertainty"). A `waiting_for_permission` execution is waiting on the native permission workflow,
