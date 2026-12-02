@@ -74,6 +74,16 @@ whoever can open the dashboard.
   while the tab is visible and not at all while it is hidden. Without script the filters are not shown,
   the list is complete and the Refresh link reloads it. The page is dark; the light theme comes with a later slice.
 - **Audit:** `/audit` shows the last 1000 audit lines the Bridge wrote, with free text removed.
+- **Timeline (ADR-031 S4):** `/session/<harness>/<id>/timeline` (and its JSON twin `/api/session/<harness>/<id>/timeline`)
+  shows one session's items newest first: the MCP calls Chat made (the event, the outcome and the prompt size, never the
+  prompt text), the user and assistant messages the harness stored (text redacted and cut to 8 KiB, at most 50 parts and
+  100 diff files per message), and the session's executions with their state as of that page. `?before=<cursor>&limit=<n>`
+  pages toward older items (50 by default, 100 at most; a cursor expires when the Bridge restarts). A bash command line
+  is collapsed; a tool output is never on the page: its own link, `/session/<harness>/<id>/timeline/item/<message>:<part>`,
+  shows it, through the same redactor and the same 8 KiB cap. Every text passes the redactor **before** it is cut, so a
+  pattern cannot be split by the cut. The page says that Cirak does not see the chat text (what a person types in Claude
+  Chat is not visible until it arrives as `send_prompt`) and that redaction is a convenience. Claude Code sessions show their
+  history from the ADR-021 store; its tool results are not stored, so an expanded Claude tool part shows its redacted input.
 
 ## Limits
 

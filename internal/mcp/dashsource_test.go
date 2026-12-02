@@ -35,7 +35,8 @@ type dashNative struct {
 	requests []string
 	hold     chan struct{} // when non-nil, diff reads block until it closes or the request ends
 	history  func(id string) string
-	down     atomic.Bool // when set, every request answers 503 (the harness is unreachable)
+	message  func(id, mid string) (body string, ok bool) // GET /session/<id>/message/<mid> (ADR-031 S4 expand)
+	down     atomic.Bool                                 // when set, every request answers 503 (the harness is unreachable)
 }
 
 func (n *dashNative) log() []string {
@@ -102,6 +103,19 @@ func (n *dashNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write([]byte(`[]`))
+	case strings.HasPrefix(p, "/session/") && strings.Contains(p, "/message/"):
+		rest := strings.TrimPrefix(p, "/session/")
+		id, mid, _ := strings.Cut(rest, "/message/")
+		if n.message == nil {
+			w.WriteHeader(404)
+			return
+		}
+		body, ok := n.message(id, mid)
+		if !ok {
+			w.WriteHeader(404)
+			return
+		}
+		_, _ = w.Write([]byte(body))
 	case strings.HasPrefix(p, "/session/"):
 		id := strings.TrimPrefix(p, "/session/")
 		switch id {

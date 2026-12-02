@@ -200,6 +200,10 @@ type page struct {
 	Pending    bool // Claude Code: history and diffs pending ADR-021
 	Diff       *diffSection
 	BackHref   string
+	// The session timeline and its per-item expand page (ADR-031 slice S4).
+	Timeline     *tlView
+	TimelineItem *tlExpand
+	TimelineHref string // the detail page's link to the timeline
 	// Polling: the client script polls the JSON model of this view (data-poll). Sig is the signature of the
 	// timeline (see execSignature): when the polled model's signature differs, the page is reloaded.
 	Poll, PollHarness, PollID, Sig string
@@ -475,11 +479,22 @@ func (d *dash) detailHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, sessionPrefix), "/")
 		turn := len(parts) == 4 && parts[2] == "turn"
-		if (len(parts) != 2 && !turn) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
+		// ADR-031 S4: /timeline and /timeline/item/<message id>[:<part id>] under a session
+		tlPage := len(parts) == 3 && parts[2] == timelineSegment
+		tlItem := len(parts) == 5 && parts[2] == timelineSegment && parts[3] == "item" && validItemID(parts[4])
+		if (len(parts) != 2 && !turn && !tlPage && !tlItem) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
 			http.Error(w, notFoundText, http.StatusNotFound)
 			return
 		}
 		harness, id := parts[0], parts[1]
+		switch {
+		case tlPage:
+			d.timelinePage(w, r, harness, id)
+			return
+		case tlItem:
+			d.itemPage(w, r, harness, id, parts[4])
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 		defer cancel()
 		det, err := d.src.SessionDetail(ctx, harness, id)
@@ -500,6 +515,9 @@ func (d *dash) detailHandler() http.Handler {
 		row := toRow(det.Session)
 		row.LastRel = relTimeISO(d.now().UTC(), row.LastISO)
 		p := page{Title: "Session " + truncRunes(det.ID, 128) + " - Cirak", Active: "sessions", Detail: &row, Pending: harness == harnessClaudeCode}
+		if !turn {
+			p.TimelineHref = timelineHref(harness, id)
+		}
 		if turn {
 			d.turnPage(ctx, w, p, harness, id, parts[3])
 			return

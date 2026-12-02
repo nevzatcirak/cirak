@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -67,6 +68,12 @@ var (
 type TimelinePage struct {
 	Before string
 	Limit  int
+	// Redactor is the dashboard's redactor (the default list plus the operator's patterns). A Source applies it to every
+	// text BEFORE truncation (ADR-031 section 4: a pattern cannot be split by the cut). Nil means the default list.
+	Redactor *Redactor
+	// Expand, when not empty, asks for ONE item's collapsed detail instead of a page: "<message id>" or
+	// "<message id>:<part id>" (the per-item expand route). Before and Limit are then ignored.
+	Expand string
 }
 
 // AuditItem is the shape of one MCP call (item 1): the event, the outcome and error code, the principal and execution
@@ -92,6 +99,12 @@ type PartLine struct {
 	Title         string `json:"title,omitempty"`
 	Text          string `json:"text,omitempty"`
 	TextTruncated int    `json:"text_truncated_bytes,omitempty"`
+	// Redactions counts the values the redactor replaced in this part's texts (ADR-031 section 4: shown per item).
+	Redactions int `json:"redactions,omitempty"`
+	// Collapsed marks a part whose title is collapsed by default on the page (a bash command line); HasOutput says the
+	// native part has a tool output, which is NOT carried here: it is behind the per-item expand route.
+	Collapsed bool `json:"collapsed,omitempty"`
+	HasOutput bool `json:"has_output,omitempty"`
 }
 
 // DiffLine is one file of a turn's diff summary (item 5).
@@ -114,6 +127,8 @@ type MessageItem struct {
 	DiffState string     `json:"diff_state,omitempty"`
 	Diffs     []DiffLine `json:"diffs,omitempty"`
 	DiffsMore int        `json:"diffs_more,omitempty"`
+	// Redactions is the total of the item's replaced values (the parts' and the diff file names').
+	Redactions int `json:"redactions,omitempty"`
 }
 
 // ExecutionItem is the execution's CURRENT state at read time (items 6 and 7): there is no state history. AsOf is the
@@ -150,6 +165,8 @@ type Timeline struct {
 	NativeSkipped int `json:"native_skipped,omitempty"`
 	// Incomplete maps a source name to a closed text when it was served but is known to be incomplete.
 	Incomplete map[string]string `json:"incomplete,omitempty"`
+	// Expanded is the answer to TimelinePage.Expand (and then Items is empty).
+	Expanded *ExpandedItem `json:"expanded,omitempty"`
 }
 
 // WorkingTreeFile is one file of the working-tree summary: never a patch (ADR-031 section 4, W row).
@@ -376,10 +393,37 @@ func CapText(s string, max int) (string, int) {
 	return s[:cut], len(s) - cut
 }
 
+// TimelineRedactWindow bounds the work of the redactor on one text: a text longer than this is cut to it BEFORE redaction
+// (so a hostile 8 MiB part costs one 64 KiB scan, not a scan of the whole body). The kept 8 KiB lie wholly inside the
+// redacted window; a match that starts there and runs past the window is replaced by what the window holds of it (the
+// default patterns that can be unbounded, the private-key block and the bearer token, match their prefix).
+const TimelineRedactWindow = 64 << 10
+
+var defaultRedactorOnce = sync.OnceValue(DefaultRedactor)
+
+// redactCap is redact-then-truncate (ADR-031 section 4): the text passes the redactor first, then it is cut to max bytes
+// at a character boundary. It returns the text, the bytes dropped (the cut and, for a very long text, the part left out of
+// the redaction window) and the number of replaced values. A nil redactor is the default list, never "no redaction".
+func redactCap(red *Redactor, s string, max int) (string, int, int) {
+	if red == nil {
+		red = defaultRedactorOnce()
+	}
+	left := 0
+	if len(s) > TimelineRedactWindow {
+		w, _ := CapText(s, TimelineRedactWindow)
+		left, s = len(s)-len(w), w
+	}
+	s, n := red.Redact(s)
+	out, dropped := CapText(s, max)
+	return out, dropped + left, n
+}
+
 // NewMessageItem builds an atomic message item: at most TimelineMaxParts parts and TimelineMaxDiffFiles files shown
 // (the rest counted), each text at most TimelineTextBytes, and the texts of the whole item at most TimelineItemBytes, so
-// one item always fits the page cap. Redaction is slice S4's: it runs BEFORE this truncation there.
-func NewMessageItem(role string, parts []PartLine, diffState string, diffs []DiffLine) MessageItem {
+// one item always fits the page cap. Every text, tool name, title and file name passes red (nil: the default list) BEFORE
+// its cap, so a pattern cannot be split by the cut; the number of replaced values is kept per part and per item. A bash
+// part's title is marked collapsed. A tool OUTPUT is never part of an item.
+func NewMessageItem(red *Redactor, role string, parts []PartLine, diffState string, diffs []DiffLine) MessageItem {
 	role, _ = CapText(role, 32)
 	diffState, _ = CapText(diffState, 32)
 	m := MessageItem{Role: role, DiffState: diffState}
@@ -393,17 +437,23 @@ func NewMessageItem(role string, parts []PartLine, diffState string, diffs []Dif
 		if budget < room {
 			room = budget
 		}
-		var dropped int
-		p.Text, dropped = CapText(p.Text, room)
+		var dropped, n int
+		p.Text, dropped, n = redactCap(red, p.Text, room)
+		p.Redactions = n
 		if dropped > 0 {
 			p.TextTruncated += dropped
 		}
 		budget -= len(p.Text)
-		p.Title, _ = CapText(p.Title, 512)
+		var k int
+		p.Title, _, k = redactCap(red, p.Title, 512)
+		p.Redactions += k
+		p.Tool, _, k = redactCap(red, p.Tool, 128)
+		p.Redactions += k
+		p.Collapsed = p.Type == "tool" && strings.EqualFold(p.Tool, "bash")
 		p.ID, _ = CapText(p.ID, 128)
 		p.Type, _ = CapText(p.Type, 64)
-		p.Tool, _ = CapText(p.Tool, 128)
 		p.Status, _ = CapText(p.Status, 64)
+		m.Redactions += p.Redactions
 		m.Parts = append(m.Parts, p)
 	}
 	for i, d := range diffs {
@@ -411,8 +461,9 @@ func NewMessageItem(role string, parts []PartLine, diffState string, diffs []Dif
 			m.DiffsMore = len(diffs) - TimelineMaxDiffFiles
 			break
 		}
-		f, _ := CapText(d.File, 1024)
+		f, _, k := redactCap(red, d.File, 1024)
 		d.File = f
+		m.Redactions += k
 		m.Diffs = append(m.Diffs, d)
 	}
 	fitMarshaled(&m)

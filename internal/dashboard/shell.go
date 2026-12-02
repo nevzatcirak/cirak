@@ -148,7 +148,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </section>{{end}}
 {{with .Detail}}<section class="session cards" aria-labelledby="h-main">
 <h1 id="h-main">Session <code>{{.ID}}</code></h1>
-<p><a href="/">Back to the sessions</a></p>
+<p><a href="/">Back to the sessions</a>{{if $.TimelineHref}} · <a href="{{$.TimelineHref}}">Timeline</a>{{end}}</p>
 <div class="card">
 <dl class="kv">
 <dt>Harness</dt><dd><span class="badge">{{.HarnessName}}</span></dd>
@@ -195,6 +195,91 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <tbody>
 {{range .Turns}}<tr><td>{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}{{.ID}}{{end}}</td><td>{{.Time}}</td><td>{{.Label}}</td></tr>
 {{end}}</tbody></table></div>{{end}}
+</section>{{end}}{{with .Timeline}}<section class="timeline-page cards" aria-labelledby="h-main">
+<h1 id="h-main">Timeline <code>{{.ID}}</code></h1>
+<p>{{if .SessionHref}}<a href="{{.SessionHref}}">Back to the session</a>{{else}}<a href="/">Back to the sessions</a>{{end}}</p>
+<div class="card">
+<p class="label" id="note-chat">{{.NoteChat}}</p>
+<p class="label" id="note-redaction">{{.NoteRedaction}}</p>
+<p class="label" id="note-order">{{.NoteOrder}}</p>
+<h2 id="h-legend" class="visually-hidden">Legend</h2>
+<ul class="legend" aria-labelledby="h-legend">
+<li><span class="chip chip--outline">MCP call from Chat</span> the audit ring: the event, its outcome and the size of the prompt, never its text</li>
+<li><span class="chip chip--outline">User message</span> and <span class="chip chip--outline">Assistant message</span> the native history: texts are redacted and capped, a tool command line is collapsed, a tool output is behind its own link</li>
+<li><span class="chip chip--outline">Execution</span> the current state of one run, as of this page: there is no state history</li>
+</ul>
+{{range .Unavailable}}<p class="banner" role="status">Source unavailable: {{.}}</p>
+{{end}}{{range .Incomplete}}<p class="label">Source incomplete: {{.}}</p>
+{{end}}{{if .Skipped}}<p class="label">{{.Skipped}}</p>{{end}}
+</div>
+{{if .HasWorking}}<section class="card" aria-labelledby="h-work">
+<h2 id="h-work">Working tree</h2>
+<p class="label">{{.WorkingLabel}}</p>
+{{if .Files}}<ul class="files">{{range .Files}}<li>{{.Status}} <code>{{.Path}}</code> <span class="stat-add">+{{.Additions}}</span> <span class="stat-del">-{{.Deletions}}</span></li>
+{{end}}</ul>{{else}}<p>No changed files.</p>{{end}}
+{{if .FilesMore}}<p class="label">{{.FilesMore}}; the patch is on the session page</p>{{end}}
+</section>{{end}}
+<section class="card" aria-labelledby="h-items">
+<h2 id="h-items">Items, newest first</h2>
+{{if .Items}}<ol class="tl-items">
+{{range .Items}}<li class="tl-item tl-{{.Source}}" id="item-{{.Source}}-{{.Pos}}">
+<p class="tl-head"><span class="chip chip--outline">{{.Label}}</span> {{if .TimeISO}}<time datetime="{{.TimeISO}}" title="{{.Time}}">{{.TimeRel}}</time>, {{.Time}} <span class="label">({{.TimeSource}})</span>{{end}} <code>{{.ID}}</code></p>
+{{if .Note}}<p class="label">{{.Note}}</p>{{end}}
+{{with .Audit}}<dl class="kv">
+<dt>Event</dt><dd><code>{{.Event}}</code></dd>
+{{if .Outcome}}<dt>Outcome</dt><dd>{{.Outcome}}</dd>{{end}}
+{{if .ErrorCode}}<dt>Error code</dt><dd><code>{{.ErrorCode}}</code></dd>{{end}}
+{{if .Principal}}<dt>Principal</dt><dd>{{.Principal}}</dd>{{end}}
+{{if .ExecutionID}}<dt>Execution</dt><dd><code>{{.ExecutionID}}</code></dd>{{end}}
+{{if .PromptBytes}}<dt>Prompt size</dt><dd>{{.PromptBytes}} (the text is not recorded)</dd>{{end}}
+{{if .Idem}}<dt>Idempotency key</dt><dd>present</dd>{{end}}
+</dl>{{end}}
+{{with .Msg}}{{if .Redacted}}<p class="label">{{.Redacted}}</p>{{end}}
+{{range .Parts}}<div class="tl-part">
+{{if .IsText}}<pre class="msg-text">{{.Text}}</pre>{{if .Truncated}}<p class="label">{{.Truncated}}</p>{{end}}{{end}}
+{{if .IsTool}}<p><span class="badge">{{.Tool}}</span> {{if .Status}}<span class="label">{{.Status}}</span>{{end}}</p>
+{{if .Title}}{{if .Collapsed}}<details class="collapse"><summary>command line (collapsed)</summary><code class="cmd">{{.Title}}</code></details>{{else}}<p><code class="cmd">{{.Title}}</code></p>{{end}}{{end}}
+{{if .ExpandHref}}<p><a class="btn" href="{{.ExpandHref}}">Show the collapsed output</a></p>{{end}}{{end}}
+{{if and (not .IsText) (not .IsTool)}}<p class="label">{{.Type}} part</p>{{end}}
+{{if .Redacted}}<p class="label">{{.Redacted}}</p>{{end}}
+</div>
+{{end}}{{if .PartsMore}}<p class="label">{{.PartsMore}}</p>{{end}}
+{{if .DiffLabel}}<p class="label">{{.DiffLabel}}</p>{{end}}
+{{if .Diffs}}<ul class="files">{{range .Diffs}}<li><code>{{.File}}</code> <span class="stat-add">+{{.Additions}}</span> <span class="stat-del">-{{.Deletes}}</span></li>
+{{end}}</ul>{{end}}{{if .DiffsMore}}<p class="label">{{.DiffsMore}}</p>{{end}}
+{{if .Cut}}<p class="label">{{.Cut}}</p>{{end}}{{end}}
+{{with .Exec}}<table class="timeline"><caption class="visually-hidden">The execution of this item</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Execution</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col">Liveness</th></tr></thead>
+<tbody><tr>
+<td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
+<td><code>{{.ID}}</code></td>
+<td>{{if .StartedISO}}<time datetime="{{.StartedISO}}" title="{{.Started}}">{{.StartedRel}}</time>{{else}}-{{end}}</td>
+<td class="num">{{.Duration}}</td>
+<td>{{template "live" .Live}}</td>
+</tr>
+{{with .Report}}<tr class="detail"><td colspan="5">{{template "report" .}}</td></tr>
+{{end}}{{with .Perm}}<tr class="perm-row"><td colspan="5">{{template "perm" .}}</td></tr>
+{{end}}</tbody></table>
+{{end}}{{if .ExecNote}}<p class="label">{{.ExecNote}}, last updated <time datetime="{{.AsOfISO}}" title="{{.AsOf}}">{{.AsOf}}</time></p>{{end}}
+</li>
+{{end}}</ol>{{else}}<p>No items on this page.</p>{{end}}
+{{if .OlderHref}}<p><a class="btn btn--primary" href="{{.OlderHref}}">Older items</a></p>{{end}}
+</section>
+</section>{{end}}{{with .TimelineItem}}<section class="timeline-item cards" aria-labelledby="h-main">
+<h1 id="h-main">Timeline item <code>{{.ItemID}}</code></h1>
+<p><a href="{{.BackHref}}">Back to the timeline</a></p>
+<div class="card">
+<p class="label">{{.NoteRedaction}}</p>
+{{range .Parts}}<section class="tl-part" aria-label="Part {{.ID}}">
+<p><span class="badge">{{.Tool}}</span> {{if .Status}}<span class="label">{{.Status}}</span>{{end}} <code>{{.ID}}</code></p>
+{{if .Title}}<p><code class="cmd">{{.Title}}</code></p>{{end}}
+<h2 class="label">{{.KindLabel}}</h2>
+<pre class="msg-text">{{.Text}}</pre>
+{{if .Truncated}}<p class="label">{{.Truncated}}</p>{{end}}{{if .Redacted}}<p class="label">{{.Redacted}}</p>{{end}}
+</section>
+{{else}}<p>This item has no collapsed detail.</p>{{end}}
+{{if .More}}<p class="label">{{.More}}</p>{{end}}
+</div>
 </section>{{end}}
 {{if .BackHref}}<p><a href="{{.BackHref}}">Back to the session</a></p>{{end}}
 {{if .AuditPage}}<section class="audit cards" aria-labelledby="h-main">
