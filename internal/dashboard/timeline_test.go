@@ -1078,6 +1078,55 @@ func TestEveryPartLineFieldIsCapped(t *testing.T) {
 	if len(b) > 64<<10 {
 		t.Fatalf("one capped message item is %d bytes", len(b))
 	}
+	// the part is KEPT with every field cut to its own cap (not merely dropped by the marshaled-size fit)
+	if len(m.Parts) != 1 || len(m.Parts[0].ID) > 128 || len(m.Parts[0].Type) > 64 || len(m.Parts[0].Tool) > 128 ||
+		len(m.Parts[0].Status) > 64 || len(m.Parts[0].Title) > 512 || len(m.DiffState) > 32 || len(m.Diffs[0].File) > 1024 {
+		t.Fatalf("a part field escaped its cap: %d %d %d %d", len(m.Parts[0].ID), len(m.Parts[0].Type), len(m.Parts[0].Tool), len(m.Parts[0].Status))
+	}
+}
+
+// the marshaled fit keeps as much of an escape-heavy message as fits, with a marker, instead of replacing it by the generic
+// "too large" item.
+func TestAnEscapeHeavyMessageIsFittedNotReplaced(t *testing.T) {
+	parts := make([]PartLine, 8)
+	for i := range parts {
+		parts[i] = PartLine{ID: fmt.Sprintf("p%d", i), Type: "text", Text: strings.Repeat("<", TimelineTextBytes)} // ~48 KiB marshaled each
+	}
+	m := NewMessageItem("assistant", parts, "", nil)
+	b, _ := json.Marshal(m)
+	if len(b) > TimelineItemMarshaledBytes || !m.Truncated || len(m.Parts) == 0 || len(m.Parts) >= 8 || m.PartsMore+len(m.Parts) != 8 {
+		t.Fatalf("fit: %d bytes, truncated %v, %d parts shown, %d more", len(b), m.Truncated, len(m.Parts), m.PartsMore)
+	}
+}
+
+// the page keeps a reserve for its cursor and notes: 16 items that fill the item budget exactly plus a 17th leave a page
+// (items, header, cursor, envelope) that is still under the cap.
+func TestThePageKeepsAReserveForItsCursor(t *testing.T) {
+	mk := func(n, textLen int) NativeMessage {
+		m := nmsg(n, n, "assistant")
+		m.Item = MessageItem{Role: "assistant", Parts: []PartLine{{ID: "p", Type: "text", Text: strings.Repeat("a", textLen)}}}
+		return m
+	}
+	// measure the real marshaled size of one such item through the engine, then size 16 of them to sum to just under the cap
+	probeIn := baseIn()
+	probeIn.Native = &fakeNative{msgs: []NativeMessage{mk(1, 1000)}}
+	one := build(t, probeIn, "", 10)
+	overhead := itemSize(one.Items[0]) - 1000
+	target := (TimelinePageBytes - 100) / 16
+	fn := &fakeNative{}
+	for i := 1; i <= 17; i++ {
+		fn.msgs = append(fn.msgs, mk(i, target-overhead))
+	}
+	in := baseIn()
+	in.Native = fn
+	tl := build(t, in, "", 100)
+	b, _ := json.Marshal(tl)
+	if len(tl.Items) != 16 && len(tl.Items) != 15 {
+		t.Fatalf("calibration: %d items on the page", len(tl.Items))
+	}
+	if len(b) > TimelinePageBytes || tl.Next == "" {
+		t.Fatalf("page of %d items is %d bytes (cap %d), next %q", len(tl.Items), len(b), TimelinePageBytes, tl.Next)
+	}
 }
 
 // #796 P3-3: `lo` validation.
