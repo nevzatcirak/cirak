@@ -316,30 +316,30 @@ func ValidateSingleUserCommand(fsys FS, p string, uid uint32) error {
 	}
 	switch {
 	case info.isSymlink():
-		return errors.New("claudecode: command is a symlink")
+		return faultAt(p, "command is a symlink", "")
 	case !info.isRegular():
-		return errors.New("claudecode: command is not a regular file")
+		return faultAt(p, "command is not a regular file", "")
 	case info.Mode.Perm()&0o111 == 0:
-		return errors.New("claudecode: command is not executable")
+		return faultAt(p, "command is not executable", "")
 	case info.UID != uid && info.UID != 0:
-		return errors.New("claudecode: command is owned by another user")
+		return faultAt(p, "command is owned by another user", "")
 	case info.Mode.Perm()&0o022 != 0:
-		return errors.New("claudecode: command is group or other writable")
+		return faultAt(p, "command is group or other writable", "go-w")
 	case info.Mode&(fs.ModeSetuid|fs.ModeSetgid) != 0:
-		return errors.New("claudecode: command is set-id")
+		return faultAt(p, "command is set-id", "")
 	}
 	for _, d := range ancestors(p) {
 		di, err := fsys.Lstat(d)
 		if err != nil {
-			return fmt.Errorf("claudecode: command directory: %w", err)
+			return fmt.Errorf("claudecode: command directory %s: %w", d, err)
 		}
 		switch {
 		case di.isSymlink() || !di.isDir():
-			return errors.New("claudecode: command path has a non-directory or symlink component")
+			return faultAt(d, "command path has a non-directory or symlink component", "")
 		case di.UID != uid && di.UID != 0:
-			return errors.New("claudecode: command directory is owned by another user")
+			return faultAt(d, "command directory is owned by another user", "")
 		case di.Mode.Perm()&0o022 != 0:
-			return errors.New("claudecode: command directory is group or other writable")
+			return faultAt(d, "command directory is group or other writable", "go-w")
 		}
 	}
 	return nil

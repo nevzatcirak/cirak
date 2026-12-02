@@ -35,6 +35,26 @@ func ancestors(p string) []string {
 	}
 }
 
+// PathFault is a refusal of the startup validators (the command chain and the history directory) that names the offending path.
+// Path is the file or directory at fault; Mode, when not empty, is the chmod mode argument that fixes it (go-w, 700). A refusal
+// that chmod cannot fix (a foreign owner, a symlink) has no Mode. `doctor`, `config check` and `init` print it as the start would.
+type PathFault struct {
+	Path, Reason, Mode string
+}
+
+// Error implements error: the reason and the path.
+func (f *PathFault) Error() string { return "claudecode: " + f.Reason + ": " + f.Path }
+
+// Fix is the exact command that fixes the fault, "" when none exists.
+func (f *PathFault) Fix() string {
+	if f.Mode == "" {
+		return ""
+	}
+	return "chmod " + f.Mode + " " + f.Path
+}
+
+func faultAt(p, reason, mode string) error { return &PathFault{Path: p, Reason: reason, Mode: mode} }
+
 // ValidateWrapper applies ADR-021 §1: an absolute, clean path to a regular file
 // that is not a symlink, owned by root, without group or other write, not set-id
 // and not hard-linked, in directories (every ancestor) that are real directories
@@ -92,27 +112,44 @@ func ValidateHistoryDir(fsys FS, p string, serviceUID uint32) error {
 	}
 	switch {
 	case info.isSymlink():
-		return errors.New("claudecode: history dir is a symlink")
+		return faultAt(p, "history dir is a symlink", "")
 	case !info.isDir():
-		return errors.New("claudecode: history dir is not a directory")
+		return faultAt(p, "history dir is not a directory", "")
 	case info.UID != serviceUID:
-		return errors.New("claudecode: history dir is not owned by the service user")
+		return faultAt(p, "history dir is not owned by the service user", "")
 	case info.Mode.Perm() != 0o700:
-		return errors.New("claudecode: history dir mode must be exactly 0700")
+		return faultAt(p, "history dir mode must be exactly 0700", "700")
 	}
+	return historyAncestors(fsys, p, serviceUID, false)
+}
+
+// ValidateHistoryChain applies the ancestor rules of ValidateHistoryDir to a history directory that may not exist yet (the
+// default one is created at the first start): every ancestor that exists is checked, the first missing one ends the walk. It is
+// what the start would refuse, so `doctor` and `init` can say it before the service does.
+func ValidateHistoryChain(fsys FS, p string, serviceUID uint32) error {
+	if err := cleanAbs(p); err != nil || p == "/" {
+		return errors.New("claudecode: history dir must be absolute and clean")
+	}
+	return historyAncestors(fsys, p, serviceUID, true)
+}
+
+func historyAncestors(fsys FS, p string, serviceUID uint32, stopAtMissing bool) error {
 	for _, d := range ancestors(p) {
 		di, err := fsys.Lstat(d)
 		if err != nil {
-			return fmt.Errorf("claudecode: history dir ancestor: %w", err)
+			if stopAtMissing && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("claudecode: history dir ancestor %s: %w", d, err)
 		}
 		if di.isSymlink() || !di.isDir() {
-			return errors.New("claudecode: history dir ancestor is a symlink or not a directory")
+			return faultAt(d, "history dir ancestor is a symlink or not a directory", "")
 		}
 		if di.UID != 0 && di.UID != serviceUID {
-			return errors.New("claudecode: history dir ancestor has a foreign owner")
+			return faultAt(d, "history dir ancestor has a foreign owner", "")
 		}
 		if di.Mode.Perm()&0o022 != 0 && !(di.Mode&fs.ModeSticky != 0 && di.UID == 0) {
-			return errors.New("claudecode: history dir ancestor is writable by others")
+			return faultAt(d, "history dir ancestor is writable by others", "go-w")
 		}
 	}
 	return nil
