@@ -30,6 +30,12 @@ func TestCheckRootDeniesUntilThePolicyCheckIsInstalled(t *testing.T) {
 	if _, err := h.CheckRoot(ctx, "claudecode:x", "/srv/app"); !errors.Is(err, boom) {
 		t.Fatalf("the check's error must be passed on: %v", err)
 	}
+	// #797 P3-3: SetRootCheck(nil) uninstalls (default deny again); it never panics.
+	h.SetRootCheck(func(context.Context, string, string) (bool, error) { return true, nil })
+	h.SetRootCheck(nil)
+	if ok, err := h.CheckRoot(ctx, "claudecode:x", "/srv/app"); ok || err != nil {
+		t.Fatalf("SetRootCheck(nil) must deny again: %v %v", ok, err)
+	}
 	var nilH *Harness
 	if ok, err := nilH.CheckRoot(ctx, "claudecode:x", "/srv/app"); ok || err != nil {
 		t.Fatalf("a nil Harness must deny: %v %v", ok, err)

@@ -550,12 +550,28 @@ func (d *Discovery) List(ctx context.Context) ([]Admitted, error) {
 	// or not that entry was itself admitted (a symlinked transcript is still an entry). A name that cannot be opened as a
 	// directory (a symlink or a stray file) is counted the way Resolve does, by an lstat per candidate uuid, never skipped.
 	names := map[string]int{}
+	// hit counts the name `n` for `uuid` exactly as Resolve does: an lstat of projects/<n>/<uuid>.jsonl succeeds. A listed
+	// entry that this lstat cannot confirm (a directory that is readable but not searchable) is not a hit.
+	hit := func(n, uuid string) error {
+		if _, err := c.lstat(projects + "/" + n + "/" + uuid + ".jsonl"); err == nil {
+			names[uuid]++
+		} else if errors.Is(err, ErrBudget) {
+			return err
+		}
+		return nil
+	}
 	for _, n := range all.names {
 		nr, err := c.readDir(projects + "/" + n)
 		if err == nil {
+			seen := map[string]bool{}
 			for _, e := range nr.names {
-				if uuid, ok := strings.CutSuffix(e, ".jsonl"); ok && byUUID[uuid] != nil {
-					names[uuid]++
+				// Entry names are compared case-insensitively: on a case-insensitive filesystem an upper-case spelling is
+				// reached by Resolve's lstat of the lower-case name, and that lstat is what confirms it below.
+				if uuid, ok := strings.CutSuffix(strings.ToLower(e), ".jsonl"); ok && byUUID[uuid] != nil && !seen[uuid] {
+					seen[uuid] = true
+					if err := hit(n, uuid); err != nil {
+						return nil, err
+					}
 				}
 			}
 			continue
@@ -564,9 +580,7 @@ func (d *Discovery) List(ctx context.Context) ([]Admitted, error) {
 			return nil, err
 		}
 		for uuid := range byUUID {
-			if _, err := c.lstat(projects + "/" + n + "/" + uuid + ".jsonl"); err == nil {
-				names[uuid]++
-			} else if errors.Is(err, ErrBudget) {
+			if err := hit(n, uuid); err != nil {
 				return nil, err
 			}
 		}
