@@ -141,9 +141,15 @@ type nativeStream struct {
 	start  bool
 	gapOut bool
 	gap    bool
+	// skipped counts messages of this page's windows whose ID cannot be a cursor position (never shown).
+	skipped int
 }
 
 func newNativeStream(src NativeSource, reads *int, c srcCursor, first bool) *nativeStream {
+	if c.R { // the source FAILED on page 1 (not empty): start it from the beginning now, as page 1 would have
+		first = true
+		c = srcCursor{}
+	}
 	n := &nativeStream{src: src, reads: reads, cur: c, first: first}
 	if !first && c.HW == nil {
 		n.cur.D = true
@@ -163,9 +169,24 @@ func (n *nativeStream) readWindow(ctx context.Context, before string) (NativeWin
 		if errors.Is(err, ErrWindowTooLarge) {
 			continue
 		}
-		return w, err
+		return n.usable(w), err
 	}
 	return NativeWindow{}, errWindowCap
+}
+
+// usable drops the messages whose ID cannot be a cursor position (it would make the page-1 cursor unusable on page 2): they are
+// counted, never shown (R787-FIX-1, #789 P3-4 / #790 P3-1).
+func (n *nativeStream) usable(w NativeWindow) NativeWindow {
+	kept := w.Messages[:0:0]
+	for _, m := range w.Messages {
+		if messageID.MatchString(m.ID) {
+			kept = append(kept, m)
+		} else {
+			n.skipped++
+		}
+	}
+	w.Messages = kept
+	return w
 }
 
 func indexOfMessage(msgs []NativeMessage, id string) int {
@@ -343,10 +364,22 @@ func BuildTimeline(ctx context.Context, in TimelineInput, page TimelinePage) (Ti
 		}
 		aItems = append(aItems, posItem{pos: e.Seq, item: auditItem(e)})
 	}
+	// The rotation marker is about THIS session: lo is its oldest retained seq at page 1 (carried in the cursor); the marker
+	// appears only when the ring's oldest retained seq has moved past it (R787-FIX-1, #789 P3-2). A session that started after
+	// the ring rotated has no marker.
+	var lo uint64
+	for _, p := range aItems {
+		if lo == 0 || p.pos < lo {
+			lo = p.pos
+		}
+	}
+	if !first {
+		lo, _ = strconv.ParseUint(cursors[SourceAudit].Lo, 10, 64)
+	}
 	var gap *TimelineItem
-	if in.OldestSeq > 1 {
+	if lo > 0 && in.OldestSeq > lo {
 		gap = &TimelineItem{Source: SourceAudit, Kind: "gap", Time: in.OldestTime, TimeSource: "ring_oldest", ID: "audit:gap", Pos: "gap",
-			Note: gapText(in.OldestSeq)}
+			Note: gapText(lo, in.OldestSeq)}
 	}
 	// Source E: the session's executions, one item each, `pos` = the insertion index.
 	var eItems []posItem
@@ -355,8 +388,12 @@ func BuildTimeline(ctx context.Context, in TimelineInput, page TimelinePage) (Ti
 		eItems = append(eItems, posItem{pos: x.Index, item: executionItem(x)})
 	}
 
+	auditStream := newListStream(SourceAudit, aItems, cursors[SourceAudit], first, gap)
+	if first && lo > 0 {
+		auditStream.cur.Lo = strconv.FormatUint(lo, 10)
+	}
 	streams := []stream{
-		newListStream(SourceAudit, aItems, cursors[SourceAudit], first, gap),
+		auditStream,
 		nil,
 		newListStream(SourceExecution, eItems, cursors[SourceExecution], first, nil),
 	}
@@ -375,17 +412,21 @@ func BuildTimeline(ctx context.Context, in TimelineInput, page TimelinePage) (Ti
 	}
 
 	// The first page carries the working-tree summary as a header block: one read, never an item, never an anchor.
+	bytes := 0
 	if first && in.WorkingTree != nil {
 		if d, err := in.WorkingTree(ctx); err != nil {
 			setUnavailable(&tl, "working_tree", "unavailable")
 		} else {
-			tl.WorkingTree = &d
+			sum := summarizeWorkingTree(d) // a summary: no patch, at most 100 files; it counts against the page cap
+			tl.WorkingTree = &sum
+			if b, err := json.Marshal(sum); err == nil {
+				bytes = len(b)
+			}
 		}
 	}
 
 	dead := map[string]bool{}
 	budgetStop := false
-	bytes := 0
 	for len(tl.Items) < limit {
 		best, bestSec := -1, int64(0)
 		var heads [3]TimelineItem
@@ -429,6 +470,11 @@ func BuildTimeline(ctx context.Context, in TimelineInput, page TimelinePage) (Ti
 		streams[best].pop()
 	}
 
+	for _, st := range streams {
+		if ns, ok := st.(*nativeStream); ok {
+			tl.NativeSkipped = ns.skipped
+		}
+	}
 	more := budgetStop
 	states := map[string]srcCursor{}
 	for _, s := range streams {
@@ -436,7 +482,7 @@ func BuildTimeline(ctx context.Context, in TimelineInput, page TimelinePage) (Ti
 		if dead[s.name()] {
 			// a failed source keeps its previous position so a later page can retry; on page 1 it never started
 			if first {
-				st = srcCursor{D: true}
+				st = srcCursor{R: true} // failed, not empty: a later page retries it (hw stays null until it has read)
 			} else if prev, ok := cursors[s.name()]; ok {
 				st = prev
 			}
@@ -478,8 +524,8 @@ func itemSize(it TimelineItem) int {
 	return len(b)
 }
 
-func gapText(oldest uint64) string {
-	return "older audit events have rotated out of the ring (seq 1 to " + strconv.FormatUint(oldest-1, 10) + ")"
+func gapText(lo, oldest uint64) string {
+	return "older audit events have rotated out of the ring (seq " + strconv.FormatUint(lo, 10) + " to " + strconv.FormatUint(oldest-1, 10) + ")"
 }
 
 func auditItem(e AuditEntry) TimelineItem {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -191,8 +192,29 @@ func TestEachSourceKeepsItsOwnPosOrderUnderAHostileClock(t *testing.T) {
 		in2.Audit[i].Time = in2.Audit[i].Time.Add(-24 * time.Hour)
 	}
 	tl2b := build(t, in2, tl1.Next, 100)
-	if strings.Join(keys(tl2.Items), ",") != strings.Join(keys(tl2b.Items), ",") && len(keys(tl2.Items)) != len(keys(tl2b.Items)) {
-		t.Fatalf("a clock step changed the set of items on page 2")
+	// the cross-source INTERLEAVE is a presentation rule that follows the clocks, so a step may reorder heads of different
+	// sources; what must not change is WHICH items page 2 holds and each source's own order (the cursor holds no time)
+	sorted := func(items []TimelineItem) string {
+		k := keys(items)
+		sort.Strings(k)
+		return strings.Join(k, ",")
+	}
+	if sorted(tl2.Items) != sorted(tl2b.Items) {
+		t.Fatalf("a clock step changed the SET of items on page 2:\n before %v\n after  %v", keys(tl2.Items), keys(tl2b.Items))
+	}
+	perSource := func(items []TimelineItem) string {
+		var out []string
+		for _, src := range []string{SourceAudit, SourceNative, SourceExecution} {
+			for _, it := range items {
+				if it.Source == src {
+					out = append(out, key(it))
+				}
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	if perSource(tl2.Items) != perSource(tl2b.Items) {
+		t.Fatalf("a clock step changed a source's own order on page 2:\n before %s\n after  %s", perSource(tl2.Items), perSource(tl2b.Items))
 	}
 	for _, it := range tl2b.Items {
 		for _, o := range tl1.Items {
@@ -569,7 +591,7 @@ func TestCursorGenerationLimitAndMalformedTokens(t *testing.T) {
 	}
 	for src, c := range f.S {
 		for k := range c {
-			if k != "hw" && k != "a" && k != "h" && k != "d" {
+			if k != "hw" && k != "a" && k != "h" && k != "d" && k != "r" && k != "lo" {
 				t.Errorf("%s cursor field %q", src, k)
 			}
 		}
@@ -763,5 +785,194 @@ func TestAClaudeSessionShowsAnExplicitHistoryPendingRow(t *testing.T) {
 	}
 	if pending != 1 || len(items) != 2 {
 		t.Fatalf("items %v", keys(items))
+	}
+}
+
+// ---- R787-FIX-1 ---------------------------------------------------------------------------------------------
+
+// #789 P2-1: the first-page working-tree header is a SUMMARY (file, status, additions, deletions; never a patch), bounded
+// like items, and it counts against the 512 KiB page cap.
+func TestWorkingTreeHeaderIsASummaryWithoutPatchesAndCountsAgainstThePageCap(t *testing.T) {
+	huge := strings.Repeat("PATCHMARKER\n", 200_000) // ~2.6 MiB
+	var files []DiffFile
+	for i := 0; i < 400; i++ {
+		files = append(files, DiffFile{Path: fmt.Sprintf("dir/file%03d.go", i), HasPath: true, Status: "modified", Additions: 3, Deletions: 1, Patch: huge[:1000], HasPatch: true})
+	}
+	files[0].Patch = huge
+	in := baseIn()
+	for i := uint64(1); i <= 60; i++ {
+		in.Audit = append(in.Audit, auditE(i, int(i)))
+	}
+	in.WorkingTree = func(context.Context) (DiffResult, error) { return DiffResult{Files: files}, nil }
+	tl := build(t, in, "", 100)
+	b, err := json.Marshal(tl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > TimelinePageBytes {
+		t.Fatalf("the first page is %d bytes (cap %d): the header bypassed the cap", len(b), TimelinePageBytes)
+	}
+	if strings.Contains(string(b), "PATCHMARKER") {
+		t.Fatal("a patch reached the working-tree header")
+	}
+	if !strings.Contains(string(b), "dir/file000.go") || !strings.Contains(string(b), `"additions":3`) {
+		t.Fatalf("the summary lost its file, additions or deletions: %.300s", b)
+	}
+	// bounded like items: at most 100 files shown, the rest counted
+	var wt struct {
+		Files []json.RawMessage `json:"files"`
+		More  int               `json:"more"`
+	}
+	raw, _ := json.Marshal(tl.WorkingTree)
+	if err := json.Unmarshal(raw, &wt); err != nil || len(wt.Files) != TimelineMaxDiffFiles || wt.More != 300 {
+		t.Fatalf("header files %d more %d (%v)", len(wt.Files), wt.More, err)
+	}
+}
+
+// #789 P3-1: a source that FAILED on page 1 is not "empty": a later page retries it and shows it once it recovers.
+func TestASourceThatFailedOnPage1IsRetriedOnALaterPage(t *testing.T) {
+	fn := &fakeNative{msgs: manyMessages(5), fail: errors.New("upstream down")}
+	in := baseIn()
+	in.Native = fn
+	for i := uint64(1); i <= 6; i++ {
+		in.Audit = append(in.Audit, auditE(i, int(100+i)))
+	}
+	p1 := build(t, in, "", 2)
+	if p1.Unavailable[SourceNative] == "" || p1.Next == "" {
+		t.Fatalf("page 1: unavailable %v next %q", p1.Unavailable, p1.Next)
+	}
+	fn.fail = nil // the native source recovers before page 2
+	var got []string
+	before := p1.Next
+	for pages := 0; before != "" && pages < 20; pages++ {
+		tl := build(t, in, before, 2)
+		for _, it := range tl.Items {
+			got = append(got, key(it))
+		}
+		before = tl.Next
+	}
+	nativeSeen := 0
+	for _, k := range got {
+		if strings.HasPrefix(k, "native:") {
+			nativeSeen++
+		}
+	}
+	if nativeSeen != 5 {
+		t.Fatalf("the recovered native source showed %d of 5 messages on later pages: %v", nativeSeen, got)
+	}
+	// and while it still fails, every later page says so (it is never silently dropped)
+	fn.fail = errors.New("still down")
+	p2 := build(t, in, p1.Next, 2)
+	if p2.Unavailable[SourceNative] == "" {
+		t.Fatalf("a still-failing source is silent on page 2: %v", p2.Unavailable)
+	}
+}
+
+// #789 P3-2: the rotation marker follows the SESSION's own oldest entry: a session that started after the ring rotated has
+// no marker; one whose first-page entries rotated out between pages does.
+func TestTheRotationMarkerIsAboutTheSessionNotTheWholeRing(t *testing.T) {
+	in := baseIn()
+	in.OldestSeq, in.OldestTime = 5, at(5) // the ring rotated long ago
+	for i := uint64(10); i <= 13; i++ {
+		in.Audit = append(in.Audit, auditE(i, int(i)))
+	}
+	all, _ := drain(t, in, 2)
+	for _, it := range all {
+		if it.Kind == "gap" {
+			t.Fatalf("a session that started after the rotation got a gap marker: %+v", it)
+		}
+	}
+	if len(all) != 4 {
+		t.Fatalf("items = %d", len(all))
+	}
+	// the session's oldest entry (10) rotates out between pages: now the marker is honest
+	p1 := build(t, in, "", 2)
+	in.Audit = in.Audit[2:] // seq 10 and 11 gone
+	in.OldestSeq, in.OldestTime = 12, at(12)
+	tail := build(t, in, p1.Next, 10)
+	var sawGap bool
+	for _, it := range tail.Items {
+		sawGap = sawGap || it.Kind == "gap"
+	}
+	if !sawGap {
+		t.Fatalf("entries of this session rotated out between pages but no marker: %v", keys(tail.Items))
+	}
+}
+
+// #789 P3-3: an invalid or oversized native cursor `h`, `h` on a non-native source and an overflowing position are refused.
+func TestAHostileNativeCursorFieldIsRefused(t *testing.T) {
+	in := baseIn()
+	in.Native = &fakeNative{msgs: manyMessages(30)}
+	p1 := build(t, in, "", 3)
+	raw, _ := base64.RawURLEncoding.DecodeString(p1.Next)
+	mutate := func(f func(s map[string]map[string]any)) string {
+		var tok struct {
+			G string                    `json:"g"`
+			S map[string]map[string]any `json:"s"`
+		}
+		if err := json.Unmarshal(raw, &tok); err != nil {
+			t.Fatal(err)
+		}
+		f(tok.S)
+		b, _ := json.Marshal(tok)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	for name, tok := range map[string]string{
+		"h with a space":        mutate(func(s map[string]map[string]any) { s[SourceNative]["h"] = "bad cursor" }),
+		"h over 2048 bytes":     mutate(func(s map[string]map[string]any) { s[SourceNative]["h"] = strings.Repeat("a", 2049) }),
+		"h on the audit source": mutate(func(s map[string]map[string]any) { s[SourceAudit]["h"] = "abc" }),
+		"overflowing a":         mutate(func(s map[string]map[string]any) { s[SourceExecution]["a"] = "99999999999999999999" }),
+		"overflowing hw":        mutate(func(s map[string]map[string]any) { s[SourceAudit]["hw"] = "18446744073709551616" }),
+	} {
+		if _, err := BuildTimeline(context.Background(), in, TimelinePage{Before: tok}); !errors.Is(err, ErrBadCursor) {
+			t.Errorf("%s: err = %v, want ErrBadCursor", name, err)
+		}
+	}
+	if _, err := BuildTimeline(context.Background(), in, TimelinePage{Before: p1.Next}); err != nil {
+		t.Fatalf("the genuine cursor: %v", err)
+	}
+}
+
+// #790 P3-2: the token must end after the JSON object.
+func TestACursorWithTrailingBytesIsRefused(t *testing.T) {
+	in := baseIn()
+	for i := uint64(1); i <= 5; i++ {
+		in.Audit = append(in.Audit, auditE(i, int(i)))
+	}
+	p1 := build(t, in, "", 2)
+	raw, _ := base64.RawURLEncoding.DecodeString(p1.Next)
+	for name, tail := range map[string]string{"closing brace": "}", "closing bracket": "]", "space": " ", "newline": "\n", "second object": "{}"} {
+		tok := base64.RawURLEncoding.EncodeToString(append(append([]byte(nil), raw...), tail...))
+		if _, err := BuildTimeline(context.Background(), in, TimelinePage{Before: tok}); !errors.Is(err, ErrBadCursor) {
+			t.Errorf("trailing %s: err = %v, want ErrBadCursor", name, err)
+		}
+	}
+}
+
+// #789 P3-4 / #790 P3-1: a native message ID that cannot be a cursor position is not shown (and counted), a long valid ID
+// (up to the adapter's 256) round-trips through the cursor, and one huge ID can never push a page past the cap.
+func TestNativeMessageIDsAreBoundedAtIngestionAndRoundTripThroughTheCursor(t *testing.T) {
+	long := "msg_" + strings.Repeat("a", 250) // 254 bytes, valid for the adapter
+	fn := &fakeNative{}
+	fn.msgs = append(fn.msgs, nmsg(1, 1, "user"), nmsg(2, 2, "user"))
+	fn.msgs = append(fn.msgs, NativeMessage{ID: long, Created: at(3), Item: MessageItem{Role: "user"}})
+	fn.msgs = append(fn.msgs, NativeMessage{ID: "msg with space/slash", Created: at(4), Item: MessageItem{Role: "user"}})
+	fn.msgs = append(fn.msgs, NativeMessage{ID: "msg_" + strings.Repeat("b", 5000), Created: at(5), Item: MessageItem{Role: "assistant"}})
+	fn.msgs = append(fn.msgs, nmsg(6, 6, "assistant"))
+	in := baseIn()
+	in.Native = fn
+	items, _ := drain(t, in, 1)
+	var ids []string
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	want := []string{"msg_00006", long, "msg_00002", "msg_00001"}
+	sameKeys(t, ids, want)
+	tl := build(t, in, "", 100)
+	if tl.NativeSkipped != 2 {
+		t.Fatalf("skipped native messages = %d, want the 2 unusable IDs counted", tl.NativeSkipped)
+	}
+	if b, _ := json.Marshal(tl); len(b) > TimelinePageBytes {
+		t.Fatalf("page of %d bytes", len(b))
 	}
 }

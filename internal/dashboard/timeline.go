@@ -133,10 +133,41 @@ type TimelineItem struct {
 // Timeline is one page. Next is the opaque cursor of the next (older) page, "" when nothing older exists. WorkingTree is
 // the first-page header block (never an item, never an anchor). Unavailable maps a source name to a closed reason.
 type Timeline struct {
-	Items       []TimelineItem    `json:"items"`
-	Next        string            `json:"next,omitempty"`
-	WorkingTree *DiffResult       `json:"working_tree,omitempty"`
-	Unavailable map[string]string `json:"unavailable,omitempty"`
+	Items       []TimelineItem      `json:"items"`
+	Next        string              `json:"next,omitempty"`
+	WorkingTree *WorkingTreeSummary `json:"working_tree,omitempty"`
+	Unavailable map[string]string   `json:"unavailable,omitempty"`
+	// NativeSkipped counts native messages not shown because their ID cannot be a cursor position (R787-FIX-1).
+	NativeSkipped int `json:"native_skipped,omitempty"`
+}
+
+// WorkingTreeFile is one file of the working-tree summary: never a patch (ADR-031 section 4, W row).
+type WorkingTreeFile struct {
+	Path      string `json:"path"`
+	Status    string `json:"status,omitempty"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+}
+
+// WorkingTreeSummary is the first-page header block: the /vcs/diff SUMMARY, at most TimelineMaxDiffFiles files shown and the
+// rest counted. The patch is only ever reached through the existing diff view on demand.
+type WorkingTreeSummary struct {
+	Files []WorkingTreeFile `json:"files"`
+	More  int               `json:"more,omitempty"`
+}
+
+func summarizeWorkingTree(d DiffResult) WorkingTreeSummary {
+	out := WorkingTreeSummary{Files: []WorkingTreeFile{}}
+	for i, f := range d.Files {
+		if i >= TimelineMaxDiffFiles {
+			out.More = len(d.Files) - TimelineMaxDiffFiles
+			break
+		}
+		p, _ := CapText(f.Path, 1024)
+		st, _ := CapText(f.Status, 32)
+		out.Files = append(out.Files, WorkingTreeFile{Path: p, Status: st, Additions: int(f.Additions), Deletions: int(f.Deletions)})
+	}
+	return out
 }
 
 // ExecutionPos is an execution with its insertion index (the `pos` of source E).
@@ -194,6 +225,10 @@ type srcCursor struct {
 	A  string  `json:"a,omitempty"`
 	H  string  `json:"h,omitempty"`
 	D  bool    `json:"d,omitempty"`
+	// R (R787-FIX-1): the source FAILED on page 1, which is not "empty": a later page retries it from the start.
+	R bool `json:"r,omitempty"`
+	// Lo (source A): the session's oldest retained ring seq at page 1; the rotation marker compares the ring's oldest to it.
+	Lo string `json:"lo,omitempty"`
 }
 
 type cursorToken struct {
@@ -203,7 +238,7 @@ type cursorToken struct {
 
 var (
 	decimalPos = regexp.MustCompile(`^[0-9]{1,20}$`)
-	messageID  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
+	messageID  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`) // the adapter's ID bound (opencode.ValidID: [A-Za-z0-9_-], at most 256)
 	nativeCur  = regexp.MustCompile(`^[A-Za-z0-9_=-]+$`)
 )
 
@@ -239,7 +274,7 @@ func decodeCursor(tok string, g uint64) (map[string]srcCursor, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&presence); err != nil || dec.More() {
+	if err := dec.Decode(&presence); err != nil || !tokenEnds(dec, raw) {
 		return nil, ErrBadCursor
 	}
 	if len(presence.S) != 3 {
@@ -248,7 +283,7 @@ func decodeCursor(tok string, g uint64) (map[string]srcCursor, error) {
 	var full cursorToken
 	d2 := json.NewDecoder(bytes.NewReader(raw))
 	d2.DisallowUnknownFields()
-	if err := d2.Decode(&full); err != nil {
+	if err := d2.Decode(&full); err != nil || !tokenEnds(d2, raw) {
 		return nil, ErrBadCursor
 	}
 	for _, name := range []string{SourceAudit, SourceNative, SourceExecution} {
@@ -273,12 +308,25 @@ func decodeCursor(tok string, g uint64) (map[string]srcCursor, error) {
 	return full.S, nil
 }
 
+// tokenEnds reports that nothing but the end of input follows the decoded JSON value (a stray "}", "]" or white space is
+// not canonical and is refused).
+func tokenEnds(dec *json.Decoder, raw []byte) bool {
+	return int(dec.InputOffset()) == len(raw) // the value ends exactly at the end of the token (no "}", "]" or white space after it)
+}
+
 func validSrcCursor(name string, c srcCursor) bool {
 	pos := func(v string) bool {
 		if name == SourceNative {
 			return messageID.MatchString(v)
 		}
-		return decimalPos.MatchString(v)
+		if !decimalPos.MatchString(v) {
+			return false
+		}
+		_, err := strconv.ParseUint(v, 10, 64) // 20 digits can overflow: refused, never read as 0
+		return err == nil
+	}
+	if c.Lo != "" && (name != SourceAudit || !pos(c.Lo)) {
+		return false
 	}
 	if c.HW != nil && !pos(*c.HW) {
 		return false
