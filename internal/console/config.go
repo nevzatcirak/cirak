@@ -1,0 +1,86 @@
+package console
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/security"
+)
+
+// Environment names of the console.* keys (ADR-031 section 7). Secrets are only ever referenced by file.
+const (
+	EnvListen            = "CIRAK_CONSOLE_LISTEN"
+	EnvTLSCert           = "CIRAK_CONSOLE_TLS_CERT"
+	EnvTLSKey            = "CIRAK_CONSOLE_TLS_KEY"
+	EnvSocket            = "CIRAK_CONSOLE_SOCKET"
+	EnvHosts             = "CIRAK_CONSOLE_HOSTS"
+	EnvGateSecretFile    = "CIRAK_CONSOLE_GATE_SECRET_FILE"
+	EnvAllowedIdentities = "CIRAK_CONSOLE_ALLOWED_IDENTITIES"
+)
+
+// Config is the gate's configuration: the S1 subset of the console.* keys.
+type Config struct {
+	Listen         string     // console.listen: a private IP literal and port, like CIRAK_LISTEN
+	TLSCert        string     // console.tls_cert
+	TLSKey         string     // console.tls_key
+	Socket         string     // console.socket: the dashboard's Unix socket
+	Hosts          []string   // console.hosts: lower-case DNS names
+	GateSecretFile string     // console.gate_secret_file
+	Identities     []Identity // console.allowed_identities: exactly one entry in v1
+}
+
+// ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
+// It parses the structured value and lower-cases the hosts; Validate is the start refusal.
+func ConfigFromEnv(env func(string) string) (Config, error) {
+	c := Config{Listen: env(EnvListen), TLSCert: env(EnvTLSCert), TLSKey: env(EnvTLSKey), Socket: env(EnvSocket), GateSecretFile: env(EnvGateSecretFile)}
+	if h := env(EnvHosts); h != "" {
+		for _, e := range strings.Split(h, ",") {
+			c.Hosts = append(c.Hosts, strings.ToLower(strings.TrimSpace(e)))
+		}
+	}
+	if raw := env(EnvAllowedIdentities); raw != "" {
+		ids, err := ParseIdentities(raw)
+		if err != nil {
+			return c, err
+		}
+		c.Identities = ids
+	}
+	return c, nil
+}
+
+// ParseIdentities parses the JSON array of {"user", "email"} objects strictly.
+func ParseIdentities(raw string) ([]Identity, error) { return config.ParseConsoleIdentities(raw) }
+
+// Validate is the start refusal of ADR-031 invariant 3: the gate does not start without TLS, a host list, a secret
+// file, the dashboard socket and an identity allowlist of exactly one entry.
+func (c Config) Validate() error {
+	if c.Listen == "" {
+		return errors.New("console.listen is required")
+	}
+	if err := security.ValidateListen(c.Listen, true); err != nil {
+		return errors.New("console.listen must use loopback or an explicit private IP literal with a numeric port (no wildcard, public address or name)")
+	}
+	for _, f := range []struct{ name, v string }{{"console.tls_cert", c.TLSCert}, {"console.tls_key", c.TLSKey}, {"console.socket", c.Socket}, {"console.gate_secret_file", c.GateSecretFile}} {
+		if f.v == "" {
+			return fmt.Errorf("%s is required: the gate refuses to start without TLS, the dashboard socket and a secret file", f.name)
+		}
+		if !filepath.IsAbs(f.v) || filepath.Clean(f.v) != f.v {
+			return fmt.Errorf("%s must be an absolute, clean path", f.name)
+		}
+	}
+	if len(c.Hosts) == 0 {
+		return errors.New("console.hosts is required: the gate does not start without a host list")
+	}
+	for _, h := range c.Hosts {
+		if !ValidHost(h) {
+			return errors.New("console.hosts entries must be plain lower-case DNS names (no wildcard, port, slash or trailing dot)")
+		}
+	}
+	if len(c.Identities) != 1 {
+		return errors.New("console.allowed_identities must list exactly one identity in v1 (zero or several entries refuse to start)")
+	}
+	return ValidIdentity(c.Identities[0])
+}
