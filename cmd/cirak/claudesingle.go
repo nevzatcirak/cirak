@@ -1,0 +1,574 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+)
+
+// ADR-021 A1 slice S1 (D41, D44): the single-user Claude Code mode. This file holds the config rules, the
+// detection of `cirak init`, the OpenCode deny-path discovery and the stat-only account warning. The runner
+// (S2), the root admission (S3) and the canary (S4) are not here: with mode single_user the adapter is
+// validated and pinned but not started by this build.
+
+const (
+	claudeModeTwoUser    = "two_user"
+	claudeModeSingleUser = "single_user"
+)
+
+// claudeGetenv is the default source of the XDG-relative parts of the protected set (the runtime directory, the
+// default state and config directories) when a caller passes no environment of its own: the process environment.
+// `config check --from-unit` passes the unit's environment instead. A variable so a test can fix it.
+var claudeGetenv = os.Getenv
+
+// claudeFileOwner is the owner lookup of the binary checks; a variable so a test can present a foreign owner
+// even when the suite runs as root.
+var claudeFileOwner = func(info fs.FileInfo) (uint32, bool) { return fileOwner(info) }
+
+type claudeRunner func(ctx context.Context, path string, args, env []string) (out []byte, exit int, err error)
+
+type claudeProbe struct {
+	uid       int
+	home      func() (string, error)
+	lookPath  func(string) (string, error)
+	run       claudeRunner
+	extraPath []string
+}
+
+type claudeFinding struct {
+	Path, Version, Auth string
+	Ready               bool
+	Reason              string
+}
+
+// claudeModeOf is the effective mode: an absent key is two_user, today's behaviour.
+func claudeModeOf(env func(string) string) (string, error) {
+	switch m := env("CIRAK_CLAUDE_MODE"); m {
+	case "", claudeModeTwoUser:
+		return claudeModeTwoUser, nil
+	case claudeModeSingleUser:
+		return claudeModeSingleUser, nil
+	}
+	return "", errors.New("harness.claude.mode must be two_user or single_user")
+}
+
+// claudeBinaryProblem is the binary-trust rule of ADR-021 A1 section 2.5 item 9 and section 6: an absolute clean
+// path to a regular executable file owned by the caller or root, not group/other-writable, in a directory with the
+// same property; with noSymlink also no symlink component at all (the configured form). It returns "" when the
+// file passes, otherwise a short reason without the path. A process of the same uid can still replace the file:
+// this is a consistency check, not a boundary (the version check at the first init event catches a swap).
+func claudeBinaryProblem(p string, uid int, noSymlink bool) string {
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.ContainsRune(p, 0) {
+		return "is not an absolute clean path"
+	}
+	if noSymlink {
+		cur := string(filepath.Separator)
+		for _, part := range strings.Split(strings.TrimPrefix(p, cur), cur) {
+			cur = filepath.Join(cur, part)
+			if info, err := os.Lstat(cur); err != nil {
+				return "cannot be inspected"
+			} else if info.Mode()&os.ModeSymlink != 0 {
+				return "has a symlink component"
+			}
+		}
+	}
+	info, err := os.Lstat(p)
+	switch {
+	case err != nil:
+		return "cannot be inspected"
+	case !info.Mode().IsRegular():
+		return "is not a regular file"
+	case info.Mode().Perm()&0o111 == 0:
+		return "is not executable"
+	}
+	if why := trustedEntry(info, uid); why != "" {
+		return why
+	}
+	dinfo, err := os.Lstat(filepath.Dir(p))
+	if err != nil {
+		return "has a directory that cannot be inspected"
+	}
+	if why := trustedEntry(dinfo, uid); why != "" {
+		return "has a directory that " + strings.TrimPrefix(why, "is ")
+	}
+	return ""
+}
+
+func trustedEntry(info fs.FileInfo, uid int) string {
+	owner, ok := claudeFileOwner(info)
+	if !ok || (owner != uint32(uid) && owner != 0) {
+		return "is owned by another user"
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return "is group or other writable"
+	}
+	return ""
+}
+
+var (
+	versionToken = regexp.MustCompile(`\d+\.\d+\.\d+`)
+	authMethods  = map[string]bool{"none": true, "claude.ai": true, "oauth_token": true, "api_key": true, "api_key_helper": true, "third_party": true}
+)
+
+// env is the scrubbed child environment of ADR-021 A1 section 2.5 item 5 with the caller's real HOME.
+func (p claudeProbe) env() ([]string, error) {
+	home, err := p.home()
+	if err != nil {
+		return nil, err
+	}
+	path := claudecode.DefaultChildPath
+	if len(p.extraPath) > 0 {
+		path += ":" + strings.Join(p.extraPath, ":")
+	}
+	return claudecode.ScrubEnv(nil, claudecode.EnvConfig{Home: home, Lang: "C.UTF-8", Path: path})
+}
+
+// detect is the detection of ADR-021 A1 section 4 items 1 to 3: locate, version, login presence. It never opens a
+// file under ~/.claude and never echoes the CLI's output: only a version token, an enumerated method and the
+// exit codes are used.
+func (p claudeProbe) detect(ctx context.Context) claudeFinding {
+	if p.uid == 0 {
+		return claudeFinding{Reason: claudeRootReason}
+	}
+	found, err := p.lookPath("claude")
+	if err != nil {
+		return claudeFinding{Reason: "not found on PATH"}
+	}
+	if !filepath.IsAbs(found) {
+		return claudeFinding{Reason: "the claude launcher is not trusted (it is not an absolute path)"}
+	}
+	resolved, err := filepath.EvalSymlinks(found)
+	if err != nil {
+		return claudeFinding{Reason: "not found on PATH"}
+	}
+	f := claudeFinding{Path: resolved}
+	if why := claudeBinaryProblem(resolved, p.uid, false); why != "" {
+		f.Reason = "the claude launcher is not trusted (it " + why + ")"
+		return f
+	}
+	env, err := p.env()
+	if err != nil {
+		f.Reason = "the home directory cannot be determined"
+		return f
+	}
+	out, exit, err := p.run(ctx, resolved, []string{"--version"}, env)
+	switch {
+	case err == nil && exit == 127:
+		f.Reason = "the launcher needs a directory outside the fixed PATH"
+		return f
+	case err != nil || exit != 0:
+		f.Reason = "version unreadable"
+		return f
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	ver := versionToken.FindString(line)
+	if _, perr := claudecode.ParseVersions(ver); ver == "" || perr != nil {
+		f.Reason = "version unreadable"
+		return f
+	}
+	f.Version = ver
+	aout, aexit, aerr := p.run(ctx, resolved, []string{"auth", "status"}, env)
+	method := parseAuthMethod(aout)
+	switch {
+	case aerr != nil || (aexit != 0 && aexit != 1) || (aexit == 1 && method == ""):
+		f.Reason = "login status UNVERIFIED"
+	case aexit == 1 || method == "none":
+		f.Reason = "not logged in (run claude to log in)"
+	case method == "":
+		f.Reason = "logged in (method unknown)"
+	case method != "claude.ai":
+		f.Auth = method
+		f.Reason = "logged in with " + method + ", not a subscription login; not enabled"
+	default:
+		f.Auth, f.Ready = method, true
+	}
+	return f
+}
+
+// parseAuthMethod returns the authMethod of `claude auth status` when it is one of the documented values, else "".
+func parseAuthMethod(out []byte) string {
+	var v struct {
+		AuthMethod string `json:"authMethod"`
+	}
+	if json.Unmarshal(out, &v) != nil || !authMethods[v.AuthMethod] {
+		return ""
+	}
+	return v.AuthMethod
+}
+
+// summary is the one line of the init screen (section 4 item 5), without the row name. pinned is true when the
+// Claude section is being written (an explicit --claude); without it the line only reports (section 4 item 6).
+func (f claudeFinding) summary(pinned bool) string {
+	switch {
+	case f.Reason == claudeRootReason:
+		return f.Reason
+	case !f.Ready:
+		return f.Reason + "; Claude Code is not set up"
+	case pinned:
+		return f.Version + " (pinned), logged in as " + f.Auth + ", sessions admitted by root"
+	}
+	return f.Version + " found, logged in as " + f.Auth + "; not enabled until the D41 canary evidence exists (cirak init --claude enables it now)"
+}
+
+// openCodeLabels are the credential-bearing labels of `opencode debug paths` (the others, home, cache, tmp, bin,
+// log and repos, are not credential stores and a reported repos or home path could hold projects).
+var openCodeLabels = map[string]bool{"data": true, "config": true, "state": true, "db": true}
+
+// parseOpenCodePaths reads the labelled lines of `opencode debug paths` (home, data, config, cache, state, tmp,
+// bin, log, repos, db: DOCUMENTED on the cli page; the exact line format is not, so a line is "label", an
+// optional colon, whitespace and the path). Each reported path is validated: absolute, clean, no glob or control
+// character, not the root and not the caller's home or an ancestor of it (denying those would deny every
+// project). Anything else is dropped, duplicates once.
+func parseOpenCodePaths(out []byte, home string) []string {
+	var paths []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		label, rest, ok := strings.Cut(strings.TrimSpace(line), " ")
+		label = strings.ToLower(strings.TrimSuffix(label, ":"))
+		if !ok || !openCodeLabels[label] {
+			continue
+		}
+		p := strings.TrimSpace(rest)
+		if !validDenyPath(p) || p == "/" || seen[p] || isAncestorOrSame(p, home) {
+			continue
+		}
+		seen[p] = true
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// validDenyPath is the rule of the S2 inline-settings renderer (claudecode.ValidSettingsPath: absolute, clean, no
+// glob, quote, backslash or control character, at most 1024 bytes, not "/") plus the rule-syntax characters
+// ( ) and , (a path is written inside Read(...)): one validator for deny_paths, path and the OpenCode output.
+func validDenyPath(p string) bool {
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p || !claudecode.ValidSettingsPath(p) || strings.ContainsAny(p, "*?[]{}()\\,") {
+		return false
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func hasPath(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// claudeValueProblems runs the existing Claude value validators for single_user (the ones the two-user start path
+// applies through claudewire.Open): the limits, the child LANG, the model, the turn limit and the budget, so an
+// invalid value fails `config check` and the start now, not at the first run.
+func claudeValueProblems(env func(string) string, home string) []string {
+	var probs []string
+	turns, _, err := claudeLimits(env)
+	if err != nil {
+		probs = append(probs, err.Error())
+	}
+	if lang := env("CIRAK_CLAUDE_LANG"); lang != "" && home != "" {
+		if _, err := claudecode.ScrubEnv(nil, claudecode.EnvConfig{Home: home, Lang: lang}); err != nil {
+			probs = append(probs, "CIRAK_CLAUDE_LANG: "+err.Error())
+		}
+	}
+	if turns == 0 {
+		turns = 20
+	}
+	model := env("CIRAK_CLAUDE_MODEL")
+	checked := model
+	if checked == "" {
+		checked = "sonnet" // an absent model means no --model; the other values are still checked
+	}
+	if _, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: "00000000-0000-4000-8000-000000000000", Model: checked, MaxTurns: turns,
+		MaxBudgetUSD: env("CIRAK_CLAUDE_MAX_BUDGET_USD"), Root: "/srv/claude-root", Tools: []string{"Read", "Glob", "Grep"}}); err != nil {
+		key := "CIRAK_CLAUDE_MAX_BUDGET_USD"
+		if model != "" && strings.Contains(err.Error(), "model") {
+			key = "CIRAK_CLAUDE_MODEL"
+		}
+		probs = append(probs, key+": "+err.Error())
+	}
+	return probs
+}
+
+// isAncestorOrSame reports whether p equals q or contains it.
+func isAncestorOrSame(p, q string) bool {
+	return p == q || strings.HasPrefix(q, strings.TrimSuffix(p, "/")+"/")
+}
+
+// openCodeDenyPaths is the OpenCode part of the deny list (section 2.5 item 2): the layout of the installed
+// version from `opencode debug paths`, run only when the binary passes the same checks as claude (#707 P3-7),
+// with the scrubbed environment and the 5 s / 4 KiB limits. The V2 defaults are used when the command is
+// absent, untrusted, failing or reports no valid path (UNVERIFIED for 1.19.4). The bool is true when the paths
+// came from the command.
+func (p claudeProbe) openCodeDenyPaths(ctx context.Context) ([]string, bool) {
+	home, err := p.home()
+	if err != nil {
+		return nil, false
+	}
+	defaults := []string{filepath.Join(home, ".config/opencode"), filepath.Join(home, ".local/share/opencode"), filepath.Join(home, ".local/state/opencode")}
+	found, err := p.lookPath("opencode")
+	if err != nil || !filepath.IsAbs(found) {
+		return defaults, false
+	}
+	resolved, err := filepath.EvalSymlinks(found)
+	if err != nil || claudeBinaryProblem(resolved, p.uid, false) != "" {
+		return defaults, false
+	}
+	env, err := p.env()
+	if err != nil {
+		return defaults, false
+	}
+	out, exit, err := p.run(ctx, resolved, []string{"debug", "paths"}, env)
+	if err != nil || exit != 0 {
+		return defaults, false
+	}
+	// the reported paths ADD to the V2 defaults: a legacy auth.json or a leftover database at a default location
+	// stays denied when the installed layout is relocated
+	if paths := parseOpenCodePaths(out, home); len(paths) > 0 {
+		for _, d := range defaults {
+			if !hasPath(paths, d) {
+				paths = append(paths, d)
+			}
+		}
+		return paths, true
+	}
+	return defaults, false
+}
+
+// claudeAccountWarning is the stat-only warning of section 4 item 5: the directories whose presence in the same
+// account the read tools could reach. Only Lstat is used; nothing is opened or read.
+func claudeAccountWarning(home string, extra ...string) string {
+	var held []string
+	seen := map[string]bool{}
+	note := func(abs string) {
+		if _, err := os.Lstat(abs); err != nil {
+			return
+		}
+		name := abs
+		if rel, err := filepath.Rel(home, abs); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			name = "~/" + rel
+		}
+		if !seen[name] {
+			seen[name] = true
+			held = append(held, name)
+		}
+	}
+	for _, rel := range []string{".ssh", ".aws", ".local/share/opencode", ".config/opencode"} {
+		note(filepath.Join(home, rel))
+	}
+	for _, p := range extra { // the detected (possibly relocated) OpenCode layout
+		note(p)
+	}
+	if len(held) == 0 {
+		return ""
+	}
+	return "warning: this account holds " + strings.Join(held, ", ") + "; the Claude read tools could reach them (a dedicated account is recommended)"
+}
+
+var _ = os.Lstat
+
+const (
+	claudeProbeTimeout = 5 * time.Second // ADR-021 A1 section 4: every detection subprocess
+	claudeProbeCap     = 4 << 10         // and its output cap (4 KiB)
+)
+
+// capBuffer keeps at most max bytes and always reports the whole write as consumed, so a chatty child is never
+// blocked and never grows the buffer.
+type capBuffer struct {
+	b   []byte
+	max int
+}
+
+func (c *capBuffer) Write(p []byte) (int, error) {
+	if room := c.max - len(c.b); room > 0 {
+		if len(p) < room {
+			room = len(p)
+		}
+		c.b = append(c.b, p[:room]...)
+	}
+	return len(p), nil
+}
+
+// execFixed runs one fixed-argv, read-only detection command: no shell, no stdin, the given environment only, a
+// 5 s timeout and a 4 KiB output cap. It returns the exit code of a command that ran and failed; err is non-nil
+// when the command could not be started or did not finish.
+func execFixed(ctx context.Context, path string, args, env []string) ([]byte, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, claudeProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = env
+	cmd.Stdin = nil
+	out := &capBuffer{max: claudeProbeCap}
+	cmd.Stdout, cmd.Stderr = out, io.Discard
+	cmd.WaitDelay = time.Second
+	err := cmd.Run()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return out.b, 0, nil
+	case errors.As(err, &ee) && ctx.Err() == nil:
+		return out.b, ee.ExitCode(), nil
+	}
+	return out.b, -1, err
+}
+
+// claudeSingleUserProblems are the refusals of `config check` and of the start path in single_user (ADR-021 A1
+// section 6); empty means valid.
+func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid int, home func() (string, error), cfgPath string) []string {
+	if uid == 0 {
+		return []string{"harness.claude.mode single_user is not offered to root (D44 Q4: Cirak itself may run as root, only the Claude mode refuses it); use a dedicated account"}
+	}
+	var probs []string
+	add := func(format string, a ...any) { probs = append(probs, fmt.Sprintf(format, a...)) }
+	callerHome, herr := home()
+	switch h := env("CIRAK_CLAUDE_HOME"); {
+	case herr != nil:
+		add("harness.claude.home: the caller's home directory cannot be determined")
+	case h == "":
+		add("harness.claude.home is required in single_user (it must equal the caller's home directory)")
+	case h != callerHome:
+		add("harness.claude.home must equal the caller's home directory")
+	}
+	switch cmd := env("CIRAK_CLAUDE_COMMAND"); {
+	case cmd == "":
+		add("harness.claude.command is required in single_user (the claude binary)")
+	default:
+		if why := claudeBinaryProblem(cmd, uid, true); why != "" {
+			add("harness.claude.command %s", why)
+		}
+	}
+	if v := env("CIRAK_CLAUDE_VERSIONS"); true {
+		list, err := claudecode.ParseVersions(v)
+		switch {
+		case err != nil:
+			add("harness.claude.versions: %v", err)
+		case len(list) != 1:
+			add("harness.claude.versions must hold exactly one version in single_user (the pin)")
+		}
+	}
+	for _, n := range []struct{ key, name string }{{"CIRAK_CLAUDE_SESSIONS", "harness.claude.sessions_file"}, {"CIRAK_CLAUDE_HISTORY_DIR", "harness.claude.history_dir"}} {
+		if v := env(n.key); v != "" && (!filepath.IsAbs(v) || filepath.Clean(v) != v) {
+			add("%s must be an absolute clean path", n.name)
+		}
+	}
+	if v := env("CIRAK_CLAUDE_SESSIONS"); v != "" && filepath.IsAbs(v) && filepath.Clean(v) == v {
+		if info, err := os.Lstat(v); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			add("harness.claude.sessions_file, when set, must be a private regular file (mode 0600)")
+		}
+	}
+	for _, d := range splitList(env("CIRAK_CLAUDE_PATH"), string(os.PathListSeparator)) {
+		info, err := os.Lstat(d)
+		if !filepath.IsAbs(d) || filepath.Clean(d) != d || err != nil || !info.IsDir() || trustedEntry(info, uid) != "" {
+			add("harness.claude.path: every entry must be an existing absolute directory owned by the caller or root and not group or other writable")
+			break
+		}
+	}
+	for _, d := range splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator)) {
+		if !validDenyPath(d) {
+			add("harness.claude.deny_paths: every entry must be an absolute clean path without glob, quote, backslash, parenthesis, comma or control characters, at most 1024 bytes")
+			break
+		}
+	}
+	probs = append(probs, claudeValueProblems(env, callerHome)...)
+	// ADR-021 A1 section 2.5 item 7: a root that equals, contains or is contained by a protected path is refused
+	// in both directions (inside the working directory a deny rule is all that is left).
+	if herr == nil {
+		denied := claudeDenyList(env, sys, callerHome, cfgPath)
+		for _, r := range roots {
+			for _, rv := range pathVariants(r) {
+				for _, d := range denied {
+					if isAncestorOrSame(rv, d) || isAncestorOrSame(d, rv) {
+						add("acl.roots entry %s overlaps a protected path (%s): inside a working directory a deny rule is all that is left", r, d)
+						goto nextRoot
+					}
+				}
+			}
+		nextRoot:
+		}
+	}
+	return probs
+}
+
+// claudeDenyList is the part of the deny list of section 2.5 item 2 that the configuration itself names (both
+// spellings of every path: as written and as EvalSymlinks returns it): the CLI's own directories, the declared
+// deny_paths and the directories of every Cirak file and state directory. The OpenCode layout is in deny_paths
+// (init keeps it there, section 4); the generated inline rules are slice S2.
+func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string {
+	if sys == nil {
+		sys = claudeGetenv // the process environment, when the caller has no other source
+	}
+	var out []string
+	add := func(p string) {
+		if p != "" && filepath.IsAbs(p) {
+			out = append(out, pathVariants(filepath.Clean(p))...)
+		}
+	}
+	add(filepath.Join(home, ".claude"))
+	add(filepath.Join(home, ".config/anthropic"))
+	// the process and runtime surfaces of section 2.5 item 2 (the "required" last bullet): /proc, /sys and the
+	// caller's runtime directory, and the default Cirak directories whether or not their keys are set
+	add("/proc")
+	add("/sys")
+	if rt := sys("XDG_RUNTIME_DIR"); rt != "" {
+		add(rt) // covers the default admin socket directory ($XDG_RUNTIME_DIR/cirak)
+	}
+	state, conf := sys("XDG_STATE_HOME"), sys("XDG_CONFIG_HOME")
+	if state == "" {
+		state = filepath.Join(home, ".local/state")
+	}
+	if conf == "" {
+		conf = filepath.Join(home, ".config")
+	}
+	add(filepath.Join(state, "cirak"))
+	add(filepath.Join(conf, "cirak"))
+	for _, d := range splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator)) {
+		add(d)
+	}
+	for _, f := range []string{cfgPath, env("CIRAK_TOKEN_FILE"), env("CIRAK_TLS_CERT"), env("CIRAK_TLS_KEY"), env("OPENCODE_SERVER_PASSWORD_FILE"), env("CIRAK_CLAUDE_SESSIONS"), env("CIRAK_ADMIN_SOCKET")} {
+		if f != "" {
+			add(filepath.Dir(f))
+		}
+	}
+	add(env("CIRAK_WRITER_LOCK_DIR"))
+	add(env("CIRAK_OVERLAY_DIR"))
+	if h := env("CIRAK_CLAUDE_HISTORY_DIR"); h != "" {
+		add(h)
+	} else {
+		add(filepath.Join(home, ".local/state/cirak/claude-history"))
+	}
+	return out
+}
+
+// pathVariants returns the path as written and, when it exists and differs, as EvalSymlinks returns it.
+func pathVariants(p string) []string {
+	if r, err := filepath.EvalSymlinks(p); err == nil && r != p {
+		return []string{p, r}
+	}
+	return []string{p}
+}
+
+func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []string, uid int, home func() (string, error), cfgPath string) {
+	probs := claudeSingleUserProblems(env, sys, roots, uid, home, cfgPath)
+	for _, p := range probs {
+		rep.refuse("%s", p)
+	}
+	if len(probs) == 0 {
+		rep.ok("harness.claude single_user (command, pin, deny paths, roots); the single-user runner is slice S2, so this build validates and pins but does not start it")
+	}
+}

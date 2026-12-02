@@ -219,7 +219,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkOpenCode(rep, ld, env, unit)
 	roots, sessions := checkACL(rep, env, uid, unit)
 	checkWriter(rep, env, sessions, cfg.readOnly, uid)
-	checkClaude(rep, env, roots, sessions, cfg.readOnly)
+	checkClaude(rep, env, getenv, roots, sessions, cfg.readOnly, uid, home, ld.path)
 	checkLifecycle(rep, env, uid)
 	checkDashboard(rep, env, uid)
 	checkPermission(rep, env)
@@ -384,10 +384,27 @@ func checkWriter(rep *report, env func(string) string, sessions []string, readOn
 	}
 }
 
-func checkClaude(rep *report, env func(string) string, roots, sessions []string, readOnly bool) {
+func checkClaude(rep *report, env, sys func(string) string, roots, sessions []string, readOnly bool, uid int, home func() (string, error), cfgPath string) {
 	// The model list is operator-supplied and independent of the adapter: an invalid list or a model
-	// outside it is refused even when the adapter is off (ADR-030 section 3.1/7, C #726 P3-4).
+	// outside it is refused even when the adapter is off (ADR-030 section 3.1/7, C #726 P3-4); it runs for
+	// every mode, single_user included.
 	checkClaudeModels(rep, env)
+	mode, err := claudeModeOf(env)
+	if err != nil {
+		rep.refuse("%v", err)
+		return
+	}
+	uid = claudeEffectiveUID(uid)
+	if mode == claudeModeSingleUser {
+		checkClaudeSingleUser(rep, env, sys, roots, uid, home, cfgPath)
+		return
+	}
+	// ADR-021 A1 section 6: path and deny_paths are "not used" in two_user; a silently ignored deny list would be a
+	// false assurance, so it is refused.
+	if err := claudeStrayKeys(env); err != nil {
+		rep.refuse("harness.claude: %v", err)
+		return
+	}
 	cfg, err := claudeConfig(env, roots, sessions)
 	if err != nil {
 		rep.refuse("harness.claude: %v", err)

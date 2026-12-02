@@ -3,7 +3,8 @@
 Date: 2026-12-01 (revised the same day after reviews #688, #689, then #696 and #697). Status: **ACCEPTED (D44, 2026-12-01)** (maintainer decision
 **D41**, 2026-12-01, chose single-user mode; maintainer decision **D44**, 2026-12-01, accepted this document and decided the
 questions of section 10 as recommended, see the issue #117 comment 7320027715). The acceptance commit changes the status line,
-section 10 and a few wordings only; no recommendation, slice, bound or the D41 canary requirement was changed.
+section 10 and a few wordings only; no recommendation, slice, bound or the D41 canary requirement was changed; one residual, (c) of section 3.3, is stated
+more exactly.
 This document writes no code. It amends, **for one new mode only**:
 
 - [ADR-021](ADR-021-claude-code-adapter.md) section 1 (the wrapper), section 6 (discovery), section 8.1 (two users),
@@ -191,8 +192,9 @@ the two-user mode.
      settings page, verbatim), together with `claudeMdExcludes` for the project's `CLAUDE.md` files as in ADR-021;
    - `autoMemoryEnabled: false`, `fileCheckpointingEnabled: false`, `blockReadsOutsideWorkingDirectories`,
      `disableClaudeAiConnectors: true` (section 2.3 and item 3; connectors: DOCUMENTED "true from any scope", the
-     admin-source behaviour "needs v2.1.273 or later" is **UNVERIFIED** for this key: the fetched settings reference attributes
-     v2.1.273 to `syncClaudeAiPlugins`) because the subscription login syncs account connectors into the CLI
+     admin-source behaviour "needs v2.1.273 or later" is **UNVERIFIED** for this key: the settings reference entry for `disableClaudeAiConnectors`
+     says "true from any scope", and the managed-settings page's v2.1.273 bullet and the settings reference attribute that version to
+     `syncClaudeAiPlugins`, not to this key) because the subscription login syncs account connectors into the CLI
      (31 `mcp_servers` observed in #305);
    - **`--safe-mode` in addition**, only if slice 2 **observes that it combines** with `--setting-sources`, `--settings` and
      `--strict-mcp-config` (the cli-reference does not say so: UNVERIFIED) and the canary passes with it. What it is documented
@@ -378,9 +380,8 @@ root**, subdirectories included (`cd /srv/app/sub && claude` with root `/srv/app
    and lists the startup events that may precede it, `plugin_install` and, while a `SessionStart` or `Setup` hook runs,
    `hook_started`/`hook_progress`/`hook_response`, and says nothing about the first request): if the prompt is
    delivered before the check, a swapped transcript's content can reach the model once. Slice 2 observes both. **If the CLI
-   does not honour a transcript path in `-p` mode**, the fallback is the uuid form plus the duplicate check of item 5 run again
-   immediately before `exec`, and the residual (a) widens to the whole lookup; the mode ships on that fallback only if the
-   maintainer accepts it (maintainer question 2).
+   does not honour a transcript path in `-p` mode, the mode is held (D44 Q2): the uuid form is not shipped**, so no residual
+   (a) over the whole lookup exists in a shipped build.
 9. **Total budget per admission call (review #696 P2-B, #697 P3-B).** One call of `list_sessions`, `get_session`,
    `find_sessions` or `send_prompt` has **one** budget for everything above: at most **10 s** and **200 000 directory entries
    read** in total across the listing, every name's walk, the `lstat` of items 5 and 6 and the whole-chain `lstat` of item 8, plus a per-call cache of every
@@ -406,7 +407,7 @@ exactly one other directory with the same encoding remains, that one member of `
 session's original), which only the post-init `cwd` check can reveal (conditional, item 8 (a)); a deliberate collision, a 200-character name and a root with a non-ASCII byte are not admitted by root
 until the operator lists them; (d) the window of item 8.
 
-### 3.4 Amendment text (applies only if this ADR is accepted)
+### 3.4 Amendment text (applied by slice S4)
 
 - **ADR-021 section 6**, appended: "In single-user mode (ADR-021 A1) a session may also be admitted by root: its project
   directory, found by the names-only resolution of A1 section 3, must resolve under an allowed root. The explicit list
@@ -455,7 +456,7 @@ an output cap (4 KiB); the output is parsed, never echoed.
 6. **Enabling gate.** Until the D41 canary evidence of section 2.6 exists, `init` **reports** the line and writes the
    Claude section only with an explicit `--claude` flag (a deliberate pre-canary override of the operator; "enabled by
    default" waits, "enabled at all" does not); after the evidence, detection enables it by default and Enter on the summary
-   accepts it (maintainer question 1). A root caller (D40) is always told "single-user Claude mode is not offered to root".
+   accepts it (D44 Q1). A root caller (D40) is always told "single-user Claude mode is not offered to root".
 
 ## 5. Version pin UX (recommendation 4)
 
@@ -485,7 +486,7 @@ environment names follow the existing `CIRAK_CLAUDE_*` pattern. All are `Guarded
 | `harness.claude.sessions_file` | `CIRAK_CLAUDE_SESSIONS` | required | **optional** (explicit overrides, section 3) |
 | `harness.claude.versions` | `CIRAK_CLAUDE_VERSIONS` | required | required (the pin, one entry) |
 | `harness.claude.history_dir` | `CIRAK_CLAUDE_HISTORY_DIR` | required | default `~/.local/state/cirak/claude-history`, 0700 |
-| `harness.claude.model` | `CIRAK_CLAUDE_MODEL` | required | **optional**: absent means the argv carries no `--model` (the CLI default); maintainer question 3 |
+| `harness.claude.model` | `CIRAK_CLAUDE_MODEL` | required | **optional**: absent means the argv carries no `--model` (the CLI default); D44 Q3 |
 | `harness.claude.path` | `CIRAK_CLAUDE_PATH` | not used | optional list of **extra absolute directories** for the child's fixed `PATH` (each owned by the caller or root and not group/other-writable); absent keeps today's fixed `PATH` |
 | `harness.claude.deny_paths` | `CIRAK_CLAUDE_DENY_PATHS` | not used | optional list of absolute paths or directories added to the deny list of section 2.5 item 2 (an OpenCode EnvironmentFile or credential file); no glob characters; prefilled by `init` with the OpenCode defaults |
 
@@ -497,7 +498,7 @@ the absence of `acl.sessions` (section 3); an allowed root with a non-ASCII byte
 the `errClaudeNeedsList` refusal). The wrapper argv convention is unchanged: the Bridge appends the same fixed flags to
 `command`, **including `--setting-sources user`, `--strict-mcp-config` and an inline `disableAllHooks:true`** (section 2.5 item
 4), with `--safe-mode` added only where it is observed to combine, `--resume <absolute transcript path>` in place of the uuid
-(section 3.3 item 8; the uuid form is the documented fallback), and the extra inline settings keys of sections 2.3 and 2.5;
+(section 3.3 item 8; the uuid form is not shipped, D44 Q2), and the extra inline settings keys of sections 2.3 and 2.5;
 `CheckArgv` gains the single-user shape as a second allowed pattern, never a looser one.
 
 ## 7. Slices (at most four; each RED first, with mutants; a fake CLI binary, no network, no real login)
@@ -521,8 +522,7 @@ nothing.
 - **S2: single-user runner shape and settings.** `BuildArgv`/`CheckArgv` single-user pattern, the generated inline settings,
   real-`HOME` environment through `ScrubEnv`, direct exec of `command` (no wrapper), the extended post-init check.
   RED/GREEN: the argv equals the pinned shape, **including `--setting-sources user`, `--strict-mcp-config`, an inline document
-  with `disableAllHooks:true` and `claudeMdExcludes`, and `--resume <absolute transcript path>`** (and the uuid fallback shape
-  when selected); `--safe-mode` is present only in the shape the slice observed to combine; **a relocated `token.file`, `writer.lock_dir`, `harness.claude.history_dir`
+  with `disableAllHooks:true` and `claudeMdExcludes`, and `--resume <absolute transcript path>`**; `--safe-mode` is present only in the shape the slice observed to combine; **a relocated `token.file`, `writer.lock_dir`, `harness.claude.history_dir`
   and `overlay.dir` each appear in the deny list, in both spellings (configured and `EvalSymlinks`)**; the OpenCode,
   `deny_paths`, `/proc`, `/sys` and runtime entries are present; `autoMemoryEnabled:false`, `fileCheckpointingEnabled:false`
   and `blockReadsOutsideWorkingDirectories` are in the document; the child environment carries exactly the fixed variables
@@ -531,14 +531,15 @@ nothing.
   run `unknown`; **the fake CLI records the project-scope files it was handed and the test asserts the argv excludes them**.
   Mutants: drop one deny path or one spelling; widen the tool profile; **drop `--setting-sources user`; drop
   `disableAllHooks`; replace them by `--safe-mode` alone**; pass the parent environment; drop `CLAUDE_CODE_DISABLE_AUTO_MEMORY`;
-  pass the uuid instead of the transcript path.
+  pass the uuid instead of the transcript path (a **refusal** mutant: the uuid form is not shipped).
 - **S3: root admission and discovery for `claudecode:`.** The names-only resolution of section 3, bounds, per-call recheck,
   `Policy.Admits` third rule, `config check` change, `admitted_by`. RED/GREEN with a fake store under a temp HOME and a fake
   filesystem tree: a session in `R/sub` and in `R/a/b` is admitted; a session whose name resolves only outside every root is
   refused; **a lookalike `R-sub` outside the root that shares an encoding with `R/sub` makes the name refused (collision)**;
   **`R/a-b` and `R/a/b` under the same root: the name is refused (same-root collision)**; a name that resolves to nothing is
   refused; a name of 200 or more characters is not admitted by root; an entry with a non-ASCII byte met in the walk refuses
-  the name, and a root with a non-ASCII byte is not admitted by root; a uuid under two `projects/*` entries is refused; a
+  the name, and a root with a non-ASCII byte is not admitted by root; a uuid under two `projects/*` entries is refused; **the original directory is deleted and exactly one lookalike with the same encoding remains: the session is admitted with
+that directory's own `cwd`, as documented in section 3.3 residual (c)**; a
   symlinked `~/.claude`, a symlinked `projects`, a symlinked `projects/N` and a symlinked `<uuid>.jsonl` are each refused;
   **the total budget: a tree with many candidate names and a deep candidate exceeds the per-call budget and the call fails
   closed with an explicit error, nothing is admitted from a partial result, a directory is read once per call and nothing is
@@ -555,6 +556,18 @@ nothing.
   section 3.4. The driver is operator-run; the slice's own tests use the fake CLI. Mutants: a driver that lifts a deny rule for
   the denied run; a pass without a positive control; a pass without the no-write snapshot; **a driver that omits the hostile
   project-scope fixtures; a single-user argv that drops `--setting-sources user` or `disableAllHooks` and still passes**.
+
+**Carried to slices (findings of the acceptance reviews #707, #708, #716).**
+- #708 P3-1: put the two disable variables (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING`) in the
+  generated inline settings `env` as well as the process environment (S2).
+- #708 P3-3: pin the resume value to `<caller's home>/.claude/projects/<N>/<uuid>.jsonl` in `CheckArgv`, and state the
+  "append to that exact path" rule in the no-write snapshot (S2, S4).
+- #708 P3-4: refuse a name only for **relevant** non-ASCII entries, not any entry met in the walk (S3).
+- #708 P3-5: per-name sub-budgets, a failed name closed and the others admitted (S3).
+- #707 P3-7: the `opencode debug paths` binary checks (the same checks as for `claude`): **S1**.
+- #729 P3-2 (note for S2): S1 keeps only the credential-bearing labels of `opencode debug paths` (`data`, `config`, `state`, `db`;
+  `home`, `cache`, `tmp`, `bin`, `log` and `repos` are not credential stores and a reported `repos` or `home` path could hold
+  projects) and takes the union with the V2 defaults; S2 renders exactly that set into the inline deny rules.
 
 Order: S1 and S3 are independent; S2 needs S1's config; S4 last and it is the gate of section 2.6. No slice changes two-user
 behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` session ID form is existing).
@@ -597,7 +610,9 @@ behaviour, the OpenCode paths or the MCP tool contract (the `claudecode:` sessio
 ## 10. Decided (D44, 2026-12-01)
 
 The maintainer answered every question as recommended (issue #117 comment 7320027715). The recommendations below are now
-decisions; the text of sections 2 to 9 is unchanged by the decision.
+decisions. The only text of sections 2 to 9 touched by the acceptance commits is wording (the uuid fallback of section 3.3
+item 8 is no longer shipped, residual (c) is stated more exactly, and the wording corrections listed in the acceptance
+report); no recommendation, bound or slice design changed.
 
 1. **Enabling gate.** `cirak init` does **not** enable single-user Claude by default before the D41 canary evidence exists:
    it reports the line and enables only with `--claude` (an explicit pre-canary override), and switches to default-on after
@@ -647,7 +662,7 @@ decisions; the text of sections 2 to 9 is unchanged by the decision.
 | Entry format internal and unstable | DOCUMENTED | sessions page |
 | The truncation hash function; non-ASCII handling of the encoding | UNVERIFIED | not specified; such roots are not admitted by root and a non-ASCII entry met in the walk refuses the name (section 3.3) |
 | `--resume` accepts the absolute path of a session's `.jsonl` transcript ("In place of an ID, you can pass the absolute path to a session's `.jsonl` transcript file") | DOCUMENTED (verbatim, cli-reference, sessions, headless) | the basis of section 3.3 item 8 |
-| The session ID and the working directory the CLI reports when it resumes by path; that the path form works in `-p` in 2.1.325 | UNVERIFIED | slice 2; fallback and maintainer sub-question in section 10 |
+| The session ID and the working directory the CLI reports when it resumes by path; that the path form works in `-p` in 2.1.325 | UNVERIFIED | slice 2; if the path form does not work the mode is held (D44 Q2, section 10) |
 | `system/init` "is the first event in the stream unless startup events precede it"; whether it precedes the first model request, and whether the prompt can be written to stdin only after it | first part DOCUMENTED (headless, verbatim); the rest **UNVERIFIED** | slice 2 (ADR-021 section 1 lists prompt-only-on-stdin as UNVERIFIED too) |
 | Total cost of the section 3.3 walk on large trees | UNVERIFIED | the per-call budget makes it fail closed; S3 tests the bound |
 | `--resume` lookup: current project and worktrees, then every other project; a cross-project ID resolves only when exactly one other project holds it | DOCUMENTED | sessions page |

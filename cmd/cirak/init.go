@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
@@ -38,7 +39,8 @@ const initUsage = `usage: cirak init [--yes] [--local | --remote] [--listen addr
                   [--lifecycle-root path]... [--advanced] [--force]
                   [--all-detected | --allow-model provider/model]... [--allow-agent name]...
                   [--remote --tls-cert path --tls-key path --public-origin https://host --principal name]
-                  [--install-service [--launch-daemon] [--claude-home path]] [--no-service]
+                  [--install-service [--launch-daemon] [--claude-home path]] [--no-service] [--claude]
+       cirak init --update-claude-pin [--config path] [--yes] [--force]
 
 Interactive by default (a terminal is required): init finds an OpenCode server owned by you on loopback, takes the
 current directory as the workspace root, picks the first free loopback port from 8080, shows one summary and
@@ -50,6 +52,14 @@ launchd plist (macOS) and places it only where you can write it, otherwise it pr
 never starts or loads a service. init reads the selected OpenCode server's /config, /config/providers and /agent on
 every run (read-only, no prompt); a credential is sent only after the listener-owner check, and the detected inventory
 is shown, not written.
+--claude (ADR-021 A1, single-user Claude Code) writes the harness.claude section
+for the claude binary found on PATH when it is logged in with a subscription; until the D41 canary evidence exists it is
+the explicit opt-in, and without it init only reports what it found: to report it, init runs the trusted
+claude binary found on PATH (claude --version and claude auth status) and opencode debug paths, read-only, with a
+scrubbed environment; whether auth status touches the network is not documented. A root caller is never offered the mode.
+--update-claude-pin re-detects claude and, after the restart guard and a [y/N] (--yes answers it), rewrites only
+harness.claude.versions and harness.claude.command of the existing config; the old and new version and path
+are printed first (a changed path with a WARNING line).
 `
 
 // Defaults of section 2 item 3: 64 characters, 7 days, and the pair written explicitly.
@@ -76,6 +86,7 @@ type initOptions struct {
 	installService, noService bool
 	showToken                 bool
 	advanced                  bool
+	claude, updateClaudePin   bool // ADR-021 A1 S1: the explicit pre-canary opt-in, and the re-pin command
 	launchDaemon              bool
 	claudeHome                string
 	listen, opencodeURL       string
@@ -117,7 +128,9 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.StringVar(&o.claudeHome, "claude-home", "", "render the unit for a Claude Code adapter with this HOME (no NoNewPrivileges)")
 	fs.BoolVar(&o.showToken, "show-token", false, "print the new token once on this terminal (default: ask; never with --yes)")
 	fs.BoolVar(&o.advanced, "advanced", false, "also ask the lifecycle root where Chat may create sessions")
-	fs.BoolVar(&o.force, "force", false, "replace an existing config (a backup is made)")
+	fs.BoolVar(&o.force, "force", false, "replace an existing config (a backup is made); with --update-claude-pin: override the restart guard")
+	fs.BoolVar(&o.claude, "claude", false, "write the single-user Claude Code section (ADR-021 A1; the explicit opt-in until the D41 canary evidence exists)")
+	fs.BoolVar(&o.updateClaudePin, "update-claude-pin", false, "re-detect claude and re-pin its version and path in the existing config (writes only those two keys)")
 	fs.BoolVar(&o.allDetected, "all-detected", false, "write every detected OpenCode model and visible primary agent (explicit widening)")
 	fs.Var(&o.allowModels, "allow-model", "exact provider/model to add to the OpenCode allowlist (repeatable)")
 	fs.Var(&o.allowAgents, "allow-agent", "exact detected visible primary agent to add to the OpenCode allowlist (repeatable)")
@@ -139,10 +152,29 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 		return nil, errors.New("--show-token needs a terminal and an answer of yours: it cannot be combined with --yes (--yes never prints a token)")
 	case o.local && o.remote:
 		return nil, errors.New("--local and --remote are exclusive")
+	case o.claude && o.updateClaudePin:
+		return nil, errors.New("--claude and --update-claude-pin are exclusive")
+	case o.updateClaudePin && fs.NFlag() != countFlags(fs, "update-claude-pin", "config", "yes", "force"):
+		return nil, errors.New("--update-claude-pin takes only --config, --yes and --force")
+	case o.claude && o.claudeHome != "":
+		return nil, errors.New("--claude and --claude-home are exclusive: --claude-home is the two-user adapter's HOME (single-user Claude Code runs as the invoking user and needs no sudo child)")
 	case o.allDetected && o.yes:
 		return nil, errors.New("--all-detected cannot be combined with --yes: it widens to every detected model and visible primary agent and needs the summary to be shown; use --allow-model/--allow-agent for a non-interactive choice")
 	}
 	return o, nil
+}
+
+// countFlags counts how many of the named flags were set on the command line.
+func countFlags(fs *flag.FlagSet, names ...string) int {
+	n := 0
+	fs.Visit(func(f *flag.Flag) {
+		for _, name := range names {
+			if f.Name == name {
+				n++
+			}
+		}
+	})
+	return n
 }
 
 // userInfo is the service user as the ownership rules need it.
@@ -186,6 +218,12 @@ type initDeps struct {
 	// listenUID is the uid that owns the listener on a port (-1: nobody or unknown, -2: more than one); the
 	// approval of a foreign listener is bound to it (R672-FIX-1, #673 P3-1, #674 F4). Nil: -1 always.
 	listenUID func(port int) int
+	// ADR-021 A1 S1 (detection of the single-user Claude mode and the re-pin). A nil claudeLookPath switches the
+	// detection off, so a test of an unrelated init path never looks for, or runs, a real claude.
+	claudeLookPath func(string) (string, error)
+	claudeRun      claudeRunner // nil: execFixed
+	loadService    func(serveFlags) (serviceConfig, error)
+	inFlight       func(ctx context.Context, socket string) (int, error)
 }
 
 // runInit is the "init" subcommand.
@@ -197,6 +235,9 @@ func runInit(args []string, d initDeps) int {
 		}
 		fmt.Fprintln(d.stderr, "init:", err)
 		return 2
+	}
+	if o.updateClaudePin {
+		return runUpdateClaudePin(o, d)
 	}
 	w := &wizard{d: d, o: o, in: bufio.NewReader(d.stdin)}
 	if err := w.run(); err != nil {
@@ -267,6 +308,14 @@ type wizard struct {
 	routingDefaultModelMissing bool
 	routingDefaultAgentMissing bool
 	broadOK                    map[string]bool // roots the user confirmed by typing yes
+
+	// ADR-021 A1 S1: what the detection found, whether the Claude section is written, and what goes into it.
+	claude     claudeFinding
+	claudeOn   bool
+	claudeLine string
+	claudeWarn string
+	claudeDeny []string
+	claudeHome string
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }
@@ -339,6 +388,10 @@ func (w *wizard) run() error {
 	if err := w.resolvePaths(); err != nil {
 		return err
 	}
+	if o.claude && !w.sameUser {
+		// ADR-021 A1: there is no second account in this mode; refused before any root or service-user check
+		return errors.New("--claude: single-user Claude Code runs as the invoking user; it cannot be combined with a different --service-user")
+	}
 	if !o.yes {
 		if err := w.interview(); err != nil {
 			return err
@@ -371,6 +424,9 @@ func (w *wizard) run() error {
 	}
 	w.detectRouting()
 	if err := w.checkRoots(); err != nil {
+		return err
+	}
+	if err := w.resolveClaude(context.Background()); err != nil {
 		return err
 	}
 	if !o.yes {
@@ -780,6 +836,12 @@ func (w *wizard) render() (cfg, lc []byte, err error) {
 		"writer":  map[string]any{"lock_dir": w.lockDir},
 		"limits":  map[string]any{"token_max_lifetime": tokenMaxLife},
 	}
+	if w.claudeOn {
+		m["harness"].(map[string]any)["claude"] = map[string]any{
+			"mode": claudeModeSingleUser, "command": w.claude.Path, "versions": w.claude.Version,
+			"home": w.claudeHome, "deny_paths": w.claudeDeny,
+		}
+	}
 	if len(w.o.lifecycleRoots) > 0 {
 		m["lifecycle"] = map[string]any{"config_file": w.lcPath}
 		var roots []map[string]any
@@ -1162,7 +1224,9 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 		home:     os.UserHomeDir,
 		goos:     runtime.GOOS, executable: os.Executable, makeTemp: func(p string) (string, error) { return os.MkdirTemp("", p) },
 		listenOwner: productionListenOwner(os.Geteuid()), getwd: os.Getwd, freePort: freeLoopbackPort,
-		listenUID: productionListenUID(),
+		listenUID:      productionListenUID(),
+		claudeLookPath: exec.LookPath, claudeRun: execFixed,
+		loadService: productionServiceDeps(getenv).load, inFlight: admin.CallStatus,
 	}
 }
 

@@ -84,6 +84,10 @@ func validSettingsPath(p string) bool {
 	return p != "" && p != "/" && path.IsAbs(p) && path.Clean(p) == p && !strings.ContainsAny(p, "*?[]{}\\\x00\n\r\t\"'") && len(p) <= 1024
 }
 
+// ValidSettingsPath is validSettingsPath for callers outside the package (the single-user config rules of
+// cmd/cirak use the one validator the renderer uses).
+func ValidSettingsPath(p string) bool { return validSettingsPath(p) }
+
 // renderSettings is the one canonical rendering of the inline settings JSON.
 func renderSettings(root, configDir string) (string, error) {
 	if !validSettingsPath(root) {

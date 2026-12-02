@@ -85,6 +85,12 @@ var Keys = []Key{
 	{Path: "harness.claude.home", Env: "CIRAK_CLAUDE_HOME", Guarded: true, AbsPath: true},
 	{Path: "harness.claude.model", Env: "CIRAK_CLAUDE_MODEL", Guarded: true},
 	{Path: "harness.claude.lang", Env: "CIRAK_CLAUDE_LANG", Guarded: false, Default: "C.UTF-8"},
+	// ADR-021 A1 section 6 (D41, D44): the single-user Claude Code mode. mode is "two_user" (the value of an absent
+	// key) or "single_user"; path and deny_paths are lists of absolute directories or paths, joined with the OS
+	// path-list separator like acl.roots. All three are Guarded like their neighbours.
+	{Path: "harness.claude.mode", Env: "CIRAK_CLAUDE_MODE", Guarded: true, Default: "two_user"},
+	{Path: "harness.claude.path", Env: "CIRAK_CLAUDE_PATH", Kind: List, List: PathList, Guarded: true, AbsPath: true},
+	{Path: "harness.claude.deny_paths", Env: "CIRAK_CLAUDE_DENY_PATHS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
 	{Path: "acl.roots", Env: "CIRAK_ALLOWED_ROOTS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
 	{Path: "acl.sessions", Env: "CIRAK_ALLOWED_SESSIONS", Kind: List, List: Comma, Guarded: true},
 	{Path: "writer.lock_dir", Env: "CIRAK_WRITER_LOCK_DIR", Guarded: true, AbsPath: true},
