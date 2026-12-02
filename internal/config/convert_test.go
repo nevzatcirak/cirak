@@ -51,6 +51,8 @@ func sampleEnv(k Key) string {
 				return "build,plan"
 			case "harness.claude.models":
 				return "sonnet,opus"
+			case "console.hosts":
+				return "console.example.test,other.example.test"
 			}
 			return "ses_a,ses_b"
 		}
@@ -63,6 +65,8 @@ func sampleEnv(k Key) string {
 		return "https://bridge.example"
 	case k.Path == "harness.opencode.agent_permissions":
 		return `{"build":{"edit":"ask","bash":"ask"}}`
+	case k.Path == "console.allowed_identities":
+		return `[{"user":"maintainer","email":"maintainer@example.test"}]`
 	}
 	return "value"
 }

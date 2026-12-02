@@ -1,0 +1,77 @@
+package console
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"time"
+)
+
+// Server is the TLS listener around a Gate.
+type Server struct {
+	cfg  Config
+	gate *Gate
+	tls  *tls.Config
+}
+
+// Open validates the configuration (the start refusal), reads the secret file and the certificate, and builds the
+// gate. It binds nothing: a bad configuration never gets as far as a listener.
+func Open(cfg Config, serviceUID uint32) (*Server, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	secret, err := ReadGateSecret(cfg.GateSecretFile, serviceUID)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
+	if err != nil {
+		return nil, errors.New("console.tls_cert / console.tls_key: cannot load the certificate and key pair")
+	}
+	gate, err := NewGate(Options{Hosts: cfg.Hosts, Secret: secret, Identity: cfg.Identities[0], SocketPath: cfg.Socket})
+	if err != nil {
+		return nil, err
+	}
+	return &Server{cfg: cfg, gate: gate, tls: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}}, nil
+}
+
+// Addr is the configured listen address.
+func (s *Server) Addr() string { return s.cfg.Listen }
+
+// Listen binds the configured address.
+func (s *Server) Listen() (net.Listener, error) {
+	ln, err := net.Listen("tcp", s.cfg.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("console.listen %s: %w", s.cfg.Listen, err)
+	}
+	return ln, nil
+}
+
+// Serve serves TLS on ln until ctx ends, then closes the listener. TLS is the only mode: there is no plain listener.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler: s.gate, TLSConfig: s.tls, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+	}
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if srv.Shutdown(shut) != nil {
+				_ = srv.Close()
+			}
+		case <-stopped:
+		}
+	}()
+	err := srv.ServeTLS(ln, "", "")
+	close(stopped)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
