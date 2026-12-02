@@ -350,3 +350,29 @@ func TestClaudeExecutionToolsRecheckTheSession(t *testing.T) {
 		t.Fatalf("interrupted %v", f.interrupted)
 	}
 }
+
+// ADR-030 S2 P3-1 / S3: the Claude path never accepts an agent, and (until S3 wires the
+// allowlist) never accepts a per-prompt model. Both refusals must happen before any spawn.
+func TestClaudePerPromptAgentAndModelRefused(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	base := map[string]any{"session_id": claudeGlobal, "prompt": "p"}
+	set := func(k, v string) map[string]any {
+		m := map[string]any{}
+		for key, val := range base {
+			m[key] = val
+		}
+		m[k] = v
+		return m
+	}
+	m := set("agent", "build")
+	m["idempotency_key"] = "claude-key-agent-01"
+	if txt := toolText(invoke(t, client, "send_prompt", m, true)); !strings.Contains(txt, "AGENT_NOT_ALLOWED") || f.spawned != 0 {
+		t.Fatalf("Claude agent: %q (spawned %d)", txt, f.spawned)
+	}
+	m = set("model", "sonnet")
+	m["idempotency_key"] = "claude-key-model-01"
+	if txt := toolText(invoke(t, client, "send_prompt", m, true)); !strings.Contains(txt, "INVALID_INPUT") || f.spawned != 0 {
+		t.Fatalf("Claude model before S3: %q (spawned %d)", txt, f.spawned)
+	}
+}

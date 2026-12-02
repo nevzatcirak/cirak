@@ -48,7 +48,16 @@ func (c *SelectionCache) store(key string) {
 		return
 	}
 	c.mu.Lock()
-	c.entries[key] = c.now()
+	// Drop expired entries on every store: the key space is bounded by session
+	// directories times the small allowlists, but a long-lived process should not
+	// grow it without bound (S2 review P3-4).
+	now := c.now()
+	for k, t := range c.entries {
+		if now.Sub(t) >= c.ttl {
+			delete(c.entries, k)
+		}
+	}
+	c.entries[key] = now
 	c.mu.Unlock()
 }
 
@@ -64,15 +73,17 @@ func (s *Server) resolveOpenCodeSelection(model, agent string) (string, string, 
 	}
 	if s.Routing == nil {
 		if model != "" || agent != "" {
-			return "", "", execution.Fail("INVALID_INPUT", "no routing allowlist is configured; model/agent selection is disabled")
+			// The attempted values passed the syntax checks; return them so the audit
+			// line can record the refused attempt (ADR-030 section 6).
+			return model, agent, execution.Fail("INVALID_INPUT", "no routing allowlist is configured; model/agent selection is disabled")
 		}
 		return "", "", nil
 	}
 	if model != "" && !containsString(s.Routing.AllowedModels, model) {
-		return "", "", execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.opencode.models")
+		return model, agent, execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.opencode.models")
 	}
 	if agent != "" && !containsString(s.Routing.AllowedAgents, agent) {
-		return "", "", execution.Fail("AGENT_NOT_ALLOWED", "agent is not in harness.opencode.agents")
+		return model, agent, execution.Fail("AGENT_NOT_ALLOWED", "agent is not in harness.opencode.agents")
 	}
 	if model == "" {
 		model = s.Routing.DefaultModel

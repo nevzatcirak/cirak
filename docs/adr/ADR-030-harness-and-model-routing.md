@@ -709,7 +709,9 @@ known inaccurate and are corrected in this revision; the rest are implementation
   are carried to S1.
 - **C P3-f** — input charset: implement the chosen policy in S1; document whether `@`/`+` variants are out of v1.
 - **A P3-1** — permission drift and per-entry widening: implement per-entry `--allow-agent`/`--allow-model` in S1;
-  the live permission comparison is carried to S1/S2.
+  the live permission comparison is carried to S1/S2. **S2 disposition:** declined — the recorded map is
+  advisory by §3.2/§7, and the live summary in `get_harness_capabilities` is the stated control; `send_prompt`
+  refuses only when the live agent is no longer a visible primary.
 - **A P3-2** — `/agent` projection and citations: implement the decode projection in S1 and finish the citations.
 - **A P3-3** — replay ordering: same as C P3-c, carried to S2.
 - **A P3-4** — auxiliary native agents (`compaction`, `title`, `summary`): state the residual in section 7 in S1.

@@ -17,7 +17,7 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
     "list_sessions": {"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"additionalProperties":false},
     "get_session": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"}},"required":["session_id"],"additionalProperties":false},
     "read_session_history": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"required":["session_id"],"additionalProperties":false},
-    "send_prompt": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"prompt":{"type":"string","minLength":1,"maxLength":32768},"idempotency_key":{"$ref":"#/$defs/idempotencyKey"},"model":{"type":"string","maxLength":128,"pattern":"^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$"},"agent":{"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}},"required":["session_id","prompt","idempotency_key"],"additionalProperties":false},
+    "send_prompt": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"prompt":{"type":"string","minLength":1,"maxLength":32768},"idempotency_key":{"$ref":"#/$defs/idempotencyKey"},"model":{"type":"string","maxLength":128,"anyOf":[{"pattern":"^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$"},{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}]},"agent":{"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}},"required":["session_id","prompt","idempotency_key"],"additionalProperties":false},
     "get_execution_status": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
     "get_execution_result": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
     "interrupt_execution": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"},"reason":{"type":"string","maxLength":1024}},"required":["execution_id"],"additionalProperties":false}
@@ -81,7 +81,7 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 | list_sessions | none (empty object) | `{sessions: Session[]}` |
 | get_session | session_id | `Session` |
 | read_session_history | session_id | `{messages: NativeMessage[]}` |
-| send_prompt | session_id, prompt, idempotency_key, optional model/agent | `Execution` |
+| send_prompt | session_id, prompt, idempotency_key, optional model/agent (model is `provider/model` for `opencode:` and an alias/full name for `claudecode:`; agent is OpenCode-only and is refused for `claudecode:`) | `Execution` |
 | get_execution_status | execution_id | `Execution` |
 | get_execution_result | execution_id | `{execution: Execution, messages: NativeMessage[]}` |
 | interrupt_execution | execution_id | `Execution` |
@@ -503,7 +503,7 @@ from older journal queries are not directly comparable.
 | session_id | `opencode:ses_…` | omitted when the input was not a well-formed session ID; for interrupt, taken from the execution once found |
 | execution_id | 32 lowercase hex | omitted when unknown; a client-supplied value is logged only if it has the manager's format |
 | idem | 12 lowercase hex | prompt only: first 12 hex characters of sha256(idempotency_key); never the raw key |
-| model | exact `provider/model` | prompt only: the effective OpenCode model, after the allowlist/default; never a provider key |
+| model | exact `provider/model` or Claude alias/full name | prompt only: the effective model (OpenCode or Claude), after the allowlist/default; never a provider key |
 | agent | exact agent name | prompt only: the effective OpenCode visible primary agent, after the allowlist/default |
 | admitted_by | `acl`, `root` | ADR-029 A1: the rule that admitted the request (`acl`: the session is in the operator list; `root`: no list, admitted by its live directory under a root). Present once the session gate and the workspace check passed (so also on a later rejection such as `SESSION_BUSY`); absent for a request refused before that. Never a path. |
 | principal | configured remote principal, or `local` | `local` for loopback-token mode, which has no named principal |

@@ -288,14 +288,28 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 			return nil, e
 		}
 		model, agent, e := s.resolveOpenCodeSelection(a.Model, a.Agent)
-		if e != nil {
-			return nil, e
-		}
 		if record != nil {
 			record.model, record.agent = model, agent
 		}
-		validate := func(vctx context.Context) error {
-			return s.validateOpenCodeSelection(vctx, c, model, agent)
+		if e != nil {
+			return nil, e
+		}
+		var validate func(context.Context) error
+		if model != "" || agent != "" {
+			validate = func(vctx context.Context) error {
+				// A workspace-bound session's native instance is not reachable by
+				// directory (get_harness_capabilities refuses it for the same reason):
+				// the directory-scoped /config/providers and /agent reads would hit a
+				// local instance that does not serve this session (S2 review P3-3).
+				meta, err := c.Get(vctx, id)
+				if err != nil {
+					return err
+				}
+				if workspaceBound(meta) {
+					return execution.Fail("INVALID_INPUT", "live selection validation is unavailable for workspace-bound sessions (native_workspace_id set); get_harness_capabilities is refused for them too")
+				}
+				return s.validateOpenCodeSelection(vctx, c, model, agent)
+			}
 		}
 		x, replay, e := s.Runs.SendPrompt(ctx, c, execution.PromptSpec{Session: id, Prompt: a.Prompt, Key: a.IdempotencyKey, Model: model, Agent: agent, Validate: validate})
 		record.replay = replay
