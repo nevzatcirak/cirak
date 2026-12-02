@@ -82,10 +82,12 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
   no name) with TLS (`console.tls_cert`, `console.tls_key`); it refuses to start without both. The Traefik backend
   transport verifies the certificate (`serversTransport`), as for the Bridge.
 - Methods: `GET` and `HEAD` only (anything else is `405`). **No request may carry a body**: the gate refuses with `400`,
-  before any upstream call, when `r.ContentLength != 0` **or** `r.Body != http.NoBody` **or** a `Transfer-Encoding` or an
-  `Expect` header is present. The test is on the request object, not only on headers, because a Go TLS server speaks
-  HTTP/2 by default and an h2 `GET` with DATA frames and no `content-length` arrives with `ContentLength == -1` and no
-  `Transfer-Encoding` header; S1 sends such a request.
+  before any upstream call, when `r.ContentLength != 0` on every protocol, **or** `r.Body != http.NoBody` on HTTP/1
+  only (a Go HTTP/2 server supplies a synthetic body even for END_STREAM), **or** a `Transfer-Encoding` or an `Expect`
+  header is present. The test is on the request object, not only on headers, because an h2 `GET` with DATA frames and
+  no `content-length` arrives with `ContentLength == -1` and no `Transfer-Encoding` header; S1 sends such a request.
+  *Correction (from #763/#764 S1 reviews; no design change):* the HTTP/1-only condition on `r.Body` is the rule S1
+  implements; applying it to HTTP/2 would refuse every request.
 - **Paths.** An explicit allowlist generated from the dashboard route table plus the new timeline routes and the
   per-item expand route (section 4). The **raw** request target is matched (`r.RequestURI`, which must start with `/`, so an
   absolute-form target is refused, and `r.URL.EscapedPath()`): the path must satisfy `path.Clean(p) == p` and contain no
@@ -215,9 +217,12 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
   header values.** Showing these lines in the dashboard (an admin-socket read) is a later, separate amendment,
   UNVERIFIED.
 - **Rate and size.** The gate applies a failure budget **per TCP peer** (10 refusals per minute, then `429` for a
-  minute, counted on the refusal path only). Behind Traefik every request's peer is Traefik, so in the intended
-  deployment the budget is effectively global and protects against **direct access attempts to the private port**, not
-  against one client on the Traefik path; the gate ignores `X-Forwarded-*` for this. The dashboard's existing limits
+  minute). *Correction (from #763/#764 S1 reviews; no design change):* the budget counts **authentication refusals**
+  only — host, origin, secret and identity — and a path, method or body refusal is not an authentication failure (a
+  browser's `/favicon.ico` behind the one Traefik peer must not lock everybody out). Behind Traefik every request's
+  peer is Traefik, so in the intended deployment the budget is effectively global and protects against **direct access
+  attempts to the private port**, not against one client on the Traefik path; the gate ignores `X-Forwarded-*` for
+  this. The dashboard's existing limits
   apply upstream (eight requests at a time, five seconds).
 
 ## 4. Session timeline ("every stage of the chats")

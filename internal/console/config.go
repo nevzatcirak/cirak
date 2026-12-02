@@ -79,8 +79,5 @@ func (c Config) Validate() error {
 			return errors.New("console.hosts entries must be plain lower-case DNS names (no wildcard, port, slash or trailing dot)")
 		}
 	}
-	if len(c.Identities) != 1 {
-		return errors.New("console.allowed_identities must list exactly one identity in v1 (zero or several entries refuse to start)")
-	}
-	return ValidIdentity(c.Identities[0])
+	return ValidateIdentityAllowlist(c.Identities)
 }
