@@ -63,6 +63,49 @@ func claudeModeOf(env func(string) string) (string, error) {
 	return "", errors.New("harness.claude.mode must be two_user or single_user")
 }
 
+// claudeChainFS is the filesystem of the chain validators (the command's directories and the history directory's ancestors); nil is
+// the real one. A test replaces it because a temp tree lives under /tmp, which the every-ancestor rule refuses.
+var claudeChainFS claudecode.FS
+
+func chainFS() claudecode.FS {
+	if claudeChainFS != nil {
+		return claudeChainFS
+	}
+	return claudecode.OSFS{}
+}
+
+// faultText is a validator's refusal for the operator: the reason, the offending path and, when chmod fixes it, the exact command.
+func faultText(err error) string {
+	var pf *claudecode.PathFault
+	if errors.As(err, &pf) {
+		msg := pf.Reason + ": " + pf.Path
+		if fix := pf.Fix(); fix != "" {
+			msg += "; fix: " + fix
+		}
+		return msg
+	}
+	return strings.TrimPrefix(err.Error(), "claudecode: ")
+}
+
+// claudeHistoryProblem runs the validator the START runs on the history directory (the resolved default or the configured one):
+// ValidateHistoryDir on an existing directory, the same ancestor rules on one that is not created yet.
+func claudeHistoryProblem(env func(string) string, home string, uid int) string {
+	dir := claudeHistoryDirPath(env, home)
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "" // the path-shape refusal is made elsewhere
+	}
+	var err error
+	if _, lerr := chainFS().Lstat(dir); lerr == nil {
+		err = claudecode.ValidateHistoryDir(chainFS(), dir, uint32(uid))
+	} else {
+		err = claudecode.ValidateHistoryChain(chainFS(), dir, uint32(uid))
+	}
+	if err != nil {
+		return "harness.claude.history_dir " + faultText(err)
+	}
+	return ""
+}
+
 // claudeBinaryProblem is the binary-trust rule of ADR-021 A1 section 2.5 item 9 and section 6: an absolute clean
 // path to a regular executable file owned by the caller or root, not group/other-writable, in a directory with the
 // same property; with noSymlink also no symlink component at all (the configured form). It returns "" when the
@@ -73,6 +116,10 @@ func claudeBinaryProblem(p string, uid int, noSymlink bool) string {
 		return "is not an absolute clean path"
 	}
 	if noSymlink {
+		// the validator the START runs on the command (every ancestor, not only the directory), with the path and the fix
+		if err := claudecode.ValidateSingleUserCommand(chainFS(), p, uint32(uid)); err != nil {
+			return faultText(err)
+		}
 		cur := string(filepath.Separator)
 		for _, part := range strings.Split(strings.TrimPrefix(p, cur), cur) {
 			cur = filepath.Join(cur, part)
@@ -454,7 +501,10 @@ func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid 
 	case cmd == "":
 		add("harness.claude.command is required in single_user (the claude binary)")
 	default:
-		if why := claudeBinaryProblem(cmd, uid, true); why != "" {
+		// the validator the START runs, with the offending path and the exact fix; the lighter checks follow for what it does not say
+		if err := claudecode.ValidateSingleUserCommand(chainFS(), cmd, uint32(uid)); err != nil {
+			add("harness.claude.command: %s", faultText(err))
+		} else if why := claudeBinaryProblem(cmd, uid, true); why != "" {
 			add("harness.claude.command %s", why)
 		}
 	}
@@ -475,6 +525,11 @@ func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid 
 	if v := env("CIRAK_CLAUDE_SESSIONS"); v != "" && filepath.IsAbs(v) && filepath.Clean(v) == v {
 		if info, err := os.Lstat(v); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 			add("harness.claude.sessions_file, when set, must be a private regular file (mode 0600)")
+		}
+	}
+	if herr == nil {
+		if why := claudeHistoryProblem(env, callerHome, uid); why != "" {
+			add("%s", why)
 		}
 	}
 	for _, d := range splitList(env("CIRAK_CLAUDE_PATH"), string(os.PathListSeparator)) {
