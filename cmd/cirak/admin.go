@@ -32,11 +32,17 @@ func openAdmin(env func(string) string, readOnly bool, runs admin.Releaser, clau
 	}
 	srv := &admin.Server{Runs: runs, UID: uid}
 	// The production manager reports the read-only in-flight count (ADR-029 S3), but it cannot see
-	// Claude Code executions. With the Claude adapter enabled the answer is therefore unknown (the
-	// guard fails closed) rather than a misleading zero (review #652 P2-3).
+	// Claude Code executions. With the Claude adapter enabled the answer is the sum with the adapter's own count when it reports one,
+	// otherwise unknown (the guard fails closed) rather than a misleading zero (review #652 P2-3).
 	if claude == nil {
 		if st, ok := runs.(admin.StatusReporter); ok {
 			srv.Status = st
+		}
+	} else if st, ok := runs.(admin.StatusReporter); ok {
+		// R3-LIVE (#809 P2): an adapter that reports its own in-flight count is ADDED, so `status` and the restart guard have a real
+		// number; one that cannot keeps the answer unknown (fail closed), never a zero
+		if cs, ok := claude.(admin.StatusReporter); ok {
+			srv.Status = sumStatus{st, cs}
 		}
 	}
 	if claude != nil {
@@ -99,3 +105,8 @@ func runAdmin(args []string, env func(string) string, stdout, stderr io.Writer) 
 	}
 	return 0
 }
+
+// sumStatus adds the in-flight counts of the OpenCode manager and the Claude adapter.
+type sumStatus [2]admin.StatusReporter
+
+func (s sumStatus) InFlight() int { return s[0].InFlight() + s[1].InFlight() }

@@ -915,3 +915,32 @@ func TestAnInitMismatchNamesTheFailedChecksInTheExecutionAndTheHistory(t *testin
 		}
 	}
 }
+
+// R3-LIVE (#809 P2): the executor reports its non-terminal executions for the restart guard and the admin status.
+func TestInFlightCountsTheNonTerminalExecutionsOnly(t *testing.T) {
+	h := newHarness(t, s3)
+	if n := h.ex.InFlight(); n != 0 {
+		t.Fatalf("idle: %d", n)
+	}
+	x := h.mustSend(1, "p", "key-inflight-0001")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	until(t, "the run is in flight", func() bool { return h.ex.InFlight() == 1 })
+	c.emit(h.assistantLine(1, "done"))
+	c.emit(h.resultLine(1, nil))
+	c.finish(Exit{Code: 0})
+	if y := h.wait(x.ID); y.State != "completed" {
+		t.Fatalf("final %+v", y)
+	}
+	if n := h.ex.InFlight(); n != 0 {
+		t.Fatalf("after completion: %d", n)
+	}
+	// an init mismatch leaves the execution unknown with the guard held: it still counts (the restart guard must not pass over it)
+	y := h.mustSend(2, "p", "key-inflight-0002")
+	d := h.next(2)
+	d.emit(h.initWith(2, map[string]any{"cwd": "/elsewhere"}))
+	h.wait(y.ID)
+	if n := h.ex.InFlight(); n != 1 {
+		t.Fatalf("an unknown execution with the guard held: %d, want 1", n)
+	}
+}

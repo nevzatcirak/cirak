@@ -160,6 +160,20 @@ func (s *service) applyLines() []string {
 	return out
 }
 
+// dialRetry is the production dial of `status`: it asks once, and while the answer is "no" keeps asking every step until the window
+// ends. A service that was started a moment ago has not bound its listener yet (R3-LIVE, #809: `status` right after `start` said
+// `listening: no` while the log said `Bridge listening`); a service that is really down costs the window, not a wrong answer.
+func dialRetry(addr string, window, step time.Duration) error {
+	deadline := time.Now().Add(window)
+	for {
+		err := dialOnceTimeout(addr)
+		if err == nil || time.Now().Add(step).After(deadline) {
+			return err
+		}
+		time.Sleep(step)
+	}
+}
+
 func dialOnceTimeout(addr string) error {
 	c, err := net.DialTimeout("tcp", addr, time.Second)
 	if err != nil {
