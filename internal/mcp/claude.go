@@ -184,7 +184,8 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	if e != nil {
 		return nil, e
 	}
-	x, replay, e := s.Claude.Send(ctx, id, a.Prompt, a.IdempotencyKey, s.auditPrincipal(), model)
+	// the chain resolved by this call's admission travels with the call: the runner does not resolve a second time
+	x, replay, e := s.Claude.Send(claudecode.WithAdmitted(ctx, sess.Admitted), id, a.Prompt, a.IdempotencyKey, s.auditPrincipal(), model)
 	if record != nil {
 		record.replay = replay
 	}

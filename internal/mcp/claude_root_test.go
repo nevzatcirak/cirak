@@ -54,7 +54,7 @@ func enableRootClaude(t *testing.T, bridge *Server) (*fakeRootClaude, string) {
 	base.sess = nil // nothing on the explicit list
 	f := &fakeRootClaude{fakeClaude: base, admit: map[string]claudecode.Session{}}
 	id := claudecode.SessionPrefix + rootClaudeUUID
-	f.admit[id] = claudecode.Session{ID: id, Root: dir}
+	f.admit[id] = claudecode.Session{ID: id, Root: dir, Admitted: &claudecode.Admitted{ID: id, UUID: rootClaudeUUID, Dir: dir}}
 	f.list = []claudecode.Session{{ID: id, Root: dir}}
 	base.sendOK = func(id string) bool { _, ok := f.admit[id]; return ok }
 	bridge.Claude = f
@@ -70,12 +70,17 @@ func TestClaudeRootAdmittedSessionIsServedAndAuditedAsRoot(t *testing.T) {
 	if v["session_id"] != id || !strings.HasSuffix(v["directory"].(string), "claudeproj") || v["harness"] != "claudecode" {
 		t.Fatalf("get_session = %v", v)
 	}
+	before := f.calls
 	r := invoke(t, client, "send_prompt", map[string]any{"session_id": id, "prompt": "go", "idempotency_key": "claude-root-0000001"}, false)
 	if structured(t, r)["session_id"] != id {
 		t.Fatalf("send_prompt = %v", structured(t, r))
 	}
 	if f.spawned != 1 {
 		t.Fatalf("spawned %d", f.spawned)
+	}
+	// one send, one resolution: the chain resolved by the admission travels to the runner in the context (#785 P3)
+	if f.calls-before != 1 || f.sendCtxAdmitted == nil || f.sendCtxAdmitted.ID != id {
+		t.Fatalf("resolutions = %d, chain in the send context = %+v", f.calls-before, f.sendCtxAdmitted)
 	}
 	var found bool
 	for _, l := range auditLines(t, buf) {

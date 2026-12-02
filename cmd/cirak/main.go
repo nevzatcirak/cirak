@@ -168,6 +168,7 @@ func main() {
 		// by root, per call); never in the two-user mode.
 		if claude.RootAdmission() {
 			policy.EnableClaudeRootAdmission()
+			claude.SetRootCheck(policy.AllowsContext) // the runner repeats the identity check on the resolved directory
 		}
 	}
 	runs := execution.NewWithLiveness(client, liveness)

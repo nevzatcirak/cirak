@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
@@ -49,6 +50,8 @@ type Harness struct {
 	store *claudecode.Store
 	locks *runner.Locks
 	disc  *claudecode.Discovery // single-user root admission (slice S3); nil in the two-user mode
+
+	rootCheck atomic.Value // RootCheckFunc, installed by main once the Policy exists
 }
 
 // ClaudeSessionIDs filters the claudecode: entries out of an ACL list. The OpenCode writer

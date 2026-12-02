@@ -334,3 +334,61 @@ func TestRootAdmittedSessionStillRefusesARootThatOverlapsTheDenyList(t *testing.
 		t.Fatalf("started %d children", h.sp.count())
 	}
 }
+
+// R784-FIX-1 (#785 P3): a send whose context carries the chain admitted in the same call does not resolve again (one budget
+// per call), and still runs in the resolved directory with the pre-exec recheck; a chain for another session is ignored.
+func TestRootSendResolvesOnceWhenTheContextCarriesTheAdmittedChain(t *testing.T) {
+	w := newRootWorld(t)
+	sub := filepath.Join(w.root, "sub")
+	w.session(t, sub, rootUUID)
+	h := newDynHarness(t, w, nil)
+	adm, err := h.disc.Resolve(t.Context(), rootUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := claudecode.WithAdmitted(t.Context(), &adm)
+	x, _, err := h.ex.Send(ctx, Request{Session: "claudecode:" + rootUUID, Prompt: "p", Key: "key-root-0000010", Principal: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.resolves.Load(); got != 0 {
+		t.Fatalf("a send that carried its admission resolved %d more time(s)", got)
+	}
+	finishWith(h, sub, initFor(rootUUID, sub), `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"`+rootUUID+`","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
+	if y := h.wait(x.ID); y.State != "completed" {
+		t.Fatalf("final %+v", y)
+	}
+	// a chain admitted for ANOTHER session is not used
+	other := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	w.session(t, filepath.Join(w.root, "o"), other)
+	ctx2 := claudecode.WithAdmitted(t.Context(), &adm)
+	if _, _, err := h.ex.Send(ctx2, Request{Session: "claudecode:" + other, Prompt: "p", Key: "key-root-0000011", Principal: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.resolves.Load(); got != 1 {
+		t.Fatalf("a chain of another session must be ignored and the session resolved: %d", got)
+	}
+}
+
+// #786 P3-1: the runner repeats the Policy's workspace identity check on the resolved directory before every root start.
+func TestRootStartAppliesTheWorkspaceIdentityCheck(t *testing.T) {
+	w := newRootWorld(t)
+	sub := filepath.Join(w.root, "sub")
+	w.session(t, sub, rootUUID)
+	h := newDynHarness(t, w, nil)
+	var asked []string
+	h.ex.cfg.SingleUser.RootCheck = func(_ context.Context, session, dir string) (bool, error) {
+		asked = append(asked, session+"@"+dir)
+		return false, nil
+	}
+	if _, _, err := h.send(rootUUID, "p", "key-root-0000012"); errCode(err) != "FORBIDDEN" {
+		t.Fatalf("a denied identity check = %v", err)
+	}
+	h.ex.cfg.SingleUser.RootCheck = func(context.Context, string, string) (bool, error) { return false, fmt.Errorf("boom") }
+	if _, _, err := h.send(rootUUID, "p", "key-root-0000013"); errCode(err) != "UPSTREAM_FAILURE" {
+		t.Fatalf("a failing identity check = %v", err)
+	}
+	if h.sp.count() != 0 || len(asked) != 1 || asked[0] != "claudecode:"+rootUUID+"@"+sub {
+		t.Fatalf("children %d, asked %v", h.sp.count(), asked)
+	}
+}

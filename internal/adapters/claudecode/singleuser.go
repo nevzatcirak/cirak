@@ -35,6 +35,10 @@ type SingleUserRuntime struct {
 	// behaviour). Tree is the filesystem the pre-exec recheck re-reads the admitted chain with.
 	Resolve func(ctx context.Context, uuid string) (Admitted, error)
 	Tree    TreeFS
+	// RootCheck is the Policy's workspace identity check (symlink-resolving, per call) on the resolved directory; the runner
+	// applies it before every start so the path does not rely on the caller having run it (defence in depth, R784-FIX-1
+	// #786 P3-1). nil (unit tests) skips it; the production wiring always sets it and refuses until the Policy is installed.
+	RootCheck func(ctx context.Context, session, dir string) (bool, error)
 }
 
 const maxSingleDeny = 256

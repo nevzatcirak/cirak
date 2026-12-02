@@ -653,15 +653,28 @@ func (e *Executor) admitByRoot(ctx context.Context, session, uuid string) (*clau
 	if _, listed := e.sessions[session]; listed {
 		return nil, nil
 	}
-	a, err := su.Resolve(ctx, uuid)
-	switch {
-	case err == nil:
-		return &a, nil
-	case errors.Is(err, claudecode.ErrNotAdmitted):
-		return nil, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist and is not admitted by root")
-	default:
-		return nil, execution.Fail("UPSTREAM_FAILURE", "the session discovery could not complete")
+	adm := claudecode.AdmittedFrom(ctx)
+	if adm == nil || adm.ID != session || adm.UUID != uuid {
+		a, err := su.Resolve(ctx, uuid)
+		switch {
+		case err == nil:
+			adm = &a
+		case errors.Is(err, claudecode.ErrNotAdmitted):
+			return nil, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist and is not admitted by root")
+		default:
+			return nil, execution.Fail("UPSTREAM_FAILURE", "the session discovery could not complete")
+		}
+	} // else: resolved by this same call's admission (one budget per call); the pre-exec recheck still runs
+	if su.RootCheck != nil {
+		ok, err := su.RootCheck(ctx, session, adm.Dir)
+		if err != nil {
+			return nil, execution.Fail("UPSTREAM_FAILURE", "the workspace check could not complete")
+		}
+		if !ok {
+			return nil, execution.Fail("FORBIDDEN", "workspace not authorized")
+		}
 	}
+	return adm, nil
 }
 
 func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *run {

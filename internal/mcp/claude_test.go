@@ -37,6 +37,7 @@ type fakeClaude struct {
 	models          []string
 	allowedModels   []string
 	configuredModel string
+	sendCtxAdmitted *claudecode.Admitted // the chain the Send call's context carried (root admission)
 	sendOK          func(string) bool // a session the explicit list does not hold but the adapter admits (root admission)
 }
 
@@ -57,9 +58,10 @@ func (f *fakeClaude) Session(id string) (claudecode.Session, bool) {
 func (f *fakeClaude) State(string) string { f.mu.Lock(); defer f.mu.Unlock(); return f.state }
 func (f *fakeClaude) Version() string     { return "2.1.322" }
 func (f *fakeClaude) Model() string       { return "claude-sonnet-5-5" }
-func (f *fakeClaude) Send(_ context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
+func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sendCtxAdmitted = claudecode.AdmittedFrom(ctx)
 	if _, ok := f.Session(session); !ok && !(f.sendOK != nil && f.sendOK(session)) {
 		return execution.Execution{}, false, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
 	}
