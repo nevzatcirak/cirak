@@ -976,3 +976,33 @@ func TestNativeMessageIDsAreBoundedAtIngestionAndRoundTripThroughTheCursor(t *te
 		t.Fatalf("page of %d bytes", len(b))
 	}
 }
+
+// #789 P2-1 (mutant "the header is not counted"): with a page full of large items AND a header at its largest, the whole
+// first page still fits the 512 KiB cap: the header's bytes are taken from the items' budget.
+func TestTheHeaderTakesItsBytesFromTheItemBudget(t *testing.T) {
+	fn := &fakeNative{}
+	for i := 1; i <= 12; i++ {
+		parts := make([]PartLine, 10)
+		for j := range parts {
+			parts[j] = PartLine{ID: fmt.Sprintf("prt_%d_%d", i, j), Type: "text", Text: strings.Repeat("a", TimelineTextBytes)}
+		}
+		m := nmsg(i, i, "assistant")
+		m.Item = NewMessageItem("assistant", parts, "", nil)
+		fn.msgs = append(fn.msgs, m)
+	}
+	var files []DiffFile
+	for i := 0; i < 150; i++ {
+		files = append(files, DiffFile{Path: strings.Repeat("d", 1000) + fmt.Sprint(i), HasPath: true, Status: "modified", Additions: 1})
+	}
+	in := baseIn()
+	in.Native = fn
+	in.WorkingTree = func(context.Context) (DiffResult, error) { return DiffResult{Files: files}, nil }
+	tl := build(t, in, "", 100)
+	b, _ := json.Marshal(tl)
+	if len(b) > TimelinePageBytes {
+		t.Fatalf("a full first page with its header is %d bytes (cap %d)", len(b), TimelinePageBytes)
+	}
+	if tl.WorkingTree == nil || len(tl.WorkingTree.Files) != TimelineMaxDiffFiles || len(tl.Items) < 2 || tl.Next == "" {
+		t.Fatalf("header %v, %d items, next %q", tl.WorkingTree != nil, len(tl.Items), tl.Next)
+	}
+}
