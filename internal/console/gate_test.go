@@ -515,3 +515,21 @@ func TestNewGateRefusesAWeakOrIncompleteConfiguration(t *testing.T) {
 	}
 	_ = filepath.Join
 }
+
+// A direct table for the path.Clean guard (R763 C P3-4): the character loop alone accepts
+// "//", "/./" and a trailing slash; only the path.Clean(p) == p test refuses them.
+func TestCleanPathTable(t *testing.T) {
+	valid := []string{"/", "/health", "/session/opencode/ses_a", "/api/state/session/opencode/ses_a", "/dashboard.css"}
+	for _, p := range valid {
+		if !cleanPath(p) {
+			t.Errorf("%q must be valid", p)
+		}
+	}
+	invalid := []string{"", "health", "//", "/./", "/../x", "/session/opencode/ses_a/..",
+		"/session/opencode/ses_a/", "/%2e", "/a%2fb", "/a b", "/a\\b", "/a;b", "/a?b", "/a#b", "/a%00", "/sé"}
+	for _, p := range invalid {
+		if cleanPath(p) {
+			t.Errorf("%q must be refused", p)
+		}
+	}
+}

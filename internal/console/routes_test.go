@@ -54,3 +54,23 @@ func equal(a, b []string) bool {
 	}
 	return true
 }
+
+// The exact routes are pinned literally (R763 C P3-1): the derived test above follows the
+// dashboard table, so a new dashboard route would be accepted by the gate silently. A literal
+// list forces the reviewer to decide whether the new route is exposed and, if it is, to add it
+// here and to the prefix matcher table when needed.
+func TestGateExactRoutesArePinned(t *testing.T) {
+	exact, prefixes := routeTemplates()
+	wantExact := []string{
+		"/", "/api/audit", "/api/state", "/api/state/catalog", "/api/state/executions",
+		"/api/state/health", "/audit", "/catalog", "/dashboard-audit.js", "/dashboard-detail.js",
+		"/dashboard-list.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/theme.js",
+	}
+	wantPrefixes := []string{"/api/state/session/", "/session/"}
+	if !equal(exact, wantExact) {
+		t.Fatalf("exact routes\n gate: %v\n want: %v", exact, wantExact)
+	}
+	if !equal(prefixes, wantPrefixes) {
+		t.Fatalf("prefix routes\n gate: %v\n want: %v", prefixes, wantPrefixes)
+	}
+}
