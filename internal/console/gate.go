@@ -72,6 +72,9 @@ type Options struct {
 	// Observe, when set, receives the reason of every refusal: host, origin, secret, identity, method, body, path or
 	// rate. It is the seam of the S2 journal line and never receives a request value.
 	Observe func(reason string)
+	// Journal, when set, receives one console_access record per request (S2). Nil uses the
+	// process slog logger.
+	Journal func(Access)
 }
 
 // Gate is the http.Handler of the console gate.
@@ -82,6 +85,7 @@ type Gate struct {
 	proxy      *httputil.ReverseProxy
 	budget     *budget
 	observe    func(string)
+	journal    func(Access)
 }
 
 var (
@@ -97,7 +101,7 @@ func ValidIdentity(i Identity) error { return config.ValidateConsoleIdentity(i) 
 
 // NewGate validates the options and builds the gate.
 func NewGate(o Options) (*Gate, error) {
-	g := &Gate{hosts: map[string]bool{}, ident: o.Identity, observe: o.Observe}
+	g := &Gate{hosts: map[string]bool{}, ident: o.Identity, observe: o.Observe, journal: o.Journal}
 	if len(o.Hosts) == 0 {
 		return nil, errors.New("console.hosts is required: the gate does not start without a host list")
 	}
