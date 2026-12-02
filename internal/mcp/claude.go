@@ -8,6 +8,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
@@ -19,7 +20,10 @@ type ClaudeHarness interface {
 	Session(id string) (claudecode.Session, bool)
 	State(id string) string
 	Version() string
-	Send(ctx context.Context, session, prompt, key, principal string) (execution.Execution, bool, error)
+	Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error)
+	// Model is the configured single harness.claude.model (empty when the mode has no
+	// configured model); the MCP layer uses it as the effective value when no allowlist is set.
+	Model() string
 	Owns(executionID string) bool
 	Get(executionID string) (execution.Execution, error)
 	Interrupt(executionID string) (execution.Execution, error)
@@ -94,17 +98,50 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	case "read_session_history":
 		return s.claudeHistory(id, a, "")
 	}
-	if a.Model != "" {
-		return nil, execution.Fail("INVALID_INPUT", "per-prompt model selection is not available for Claude sessions in this slice")
-	}
 	if a.Agent != "" {
+		if record != nil {
+			record.agent = a.Agent
+		}
 		return nil, execution.Fail("AGENT_NOT_ALLOWED", "the Claude harness has no per-prompt agent selection")
 	}
-	x, replay, e := s.Claude.Send(ctx, id, a.Prompt, a.IdempotencyKey, s.auditPrincipal())
+	model, e := s.resolveClaudeModel(a.Model)
+	if record != nil {
+		record.model = model
+	}
+	if e != nil {
+		return nil, e
+	}
+	x, replay, e := s.Claude.Send(ctx, id, a.Prompt, a.IdempotencyKey, s.auditPrincipal(), model)
 	if record != nil {
 		record.replay = replay
 	}
 	return x, e
+}
+
+// resolveClaudeModel applies the ADR-030 section 3.1 allowlist/default to a Claude prompt.
+// An explicit model is syntax-checked and must be in harness.claude.models; omitted uses the
+// first list entry, or the configured single model when no list is set. A single_user mode with
+// no list keeps the value empty (the CLI default): S3 never invents a model init did not choose.
+func (s *Server) resolveClaudeModel(requested string) (string, error) {
+	if requested != "" {
+		if config.ValidClaudeModel(requested) != nil {
+			return "", execution.Fail("MODEL_NOT_ALLOWED", "model does not match the existing --model pattern")
+		}
+		if s.Routing == nil || len(s.Routing.ClaudeModels) == 0 {
+			return requested, execution.Fail("MODEL_NOT_ALLOWED", "no Claude model allowlist is configured; per-prompt model selection is disabled")
+		}
+		if !containsString(s.Routing.ClaudeModels, requested) {
+			return requested, execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
+		}
+		return requested, nil
+	}
+	if s.Routing != nil && s.Routing.ClaudeDefault != "" {
+		return s.Routing.ClaudeDefault, nil
+	}
+	if s.Claude != nil {
+		return s.Claude.Model(), nil
+	}
+	return "", nil
 }
 
 // History additions for the Claude harness (ADR-021 §5, §9): Bridge-normalized messages with
