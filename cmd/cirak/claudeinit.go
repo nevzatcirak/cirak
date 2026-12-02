@@ -162,7 +162,11 @@ func runUpdateClaudePin(o *initOptions, d initDeps) int {
 	}
 	if f.Path != oldPath {
 		// D44 Q5 / ADR-021 A1 section 5: old and new version AND path are printed first; a path change is marked.
-		fmt.Fprintf(d.stdout, "WARNING: the claude path changes (%s -> %s): read it before you answer\n", oldPath, f.Path)
+		hint := ": read it before you answer"
+		if o.yes {
+			hint = "" // nobody answers under --yes
+		}
+		fmt.Fprintf(d.stdout, "WARNING: the claude path changes (%s -> %s)%s\n", oldPath, f.Path, hint)
 	}
 	// the guard runs BEFORE the question and before anything is written
 	if err := (&service{d: serviceDeps{probe: d.inFlight}, cfg: cfg}).guard(ctx, o.force); err != nil {

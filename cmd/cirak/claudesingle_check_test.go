@@ -168,7 +168,7 @@ func TestSingleUserRefusals(t *testing.T) {
 		c.env["CIRAK_CLAUDE_PATH"] = "relative"
 		c.mustRefuse(t, "harness.claude.path")
 	})
-	t.Run("optional files, when set, are checked", func(t *testing.T) {
+	t.Run("optional files when set are checked", func(t *testing.T) {
 		c := newCSCheck(t)
 		_ = os.MkdirAll(filepath.Join(c.f.home, "svc"), 0o700)
 		sf := filepath.Join(c.f.home, "svc/sessions.json")

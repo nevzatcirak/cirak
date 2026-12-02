@@ -14,6 +14,9 @@ type EnvConfig struct {
 	Home string // absolute, clean
 	Lang string // e.g. "C.UTF-8"
 	Path string // optional; default is a fixed minimal path
+	// SingleUser adds the two fixed disable variables of ADR-021 A1 section 2.5 item 5 (auto memory and file
+	// checkpointing off) to the child environment, and nothing else.
+	SingleUser bool
 }
 
 const defaultChildPath = "/usr/local/bin:/usr/bin:/bin"
@@ -43,7 +46,7 @@ func ScrubEnv(parent []string, c EnvConfig) ([]string, error) {
 			return nil, errors.New("claudecode: invalid child PATH")
 		}
 	}
-	return []string{
+	out := []string{
 		"PATH=" + p,
 		"HOME=" + c.Home,
 		"LANG=" + c.Lang,
@@ -51,7 +54,11 @@ func ScrubEnv(parent []string, c EnvConfig) ([]string, error) {
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"DISABLE_AUTOUPDATER=1",
 		"DISABLE_UPDATES=1",
-	}, nil
+	}
+	if c.SingleUser {
+		out = append(out, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1")
+	}
+	return out, nil
 }
 
 func cleanAbs(p string) error {

@@ -77,6 +77,7 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 // mode, the token-expiry badge. A Source that cannot answer just leaves the badge out: the page never fails for it.
 func (d *dash) decorate(ctx context.Context, p *page) {
 	p.TopLabel = d.label
+	p.Operator = operatorFrom(ctx)
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadge(d.now().UTC(), *h.TokenExpires)
 		p.TopBadge = &b

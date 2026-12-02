@@ -52,6 +52,11 @@ type Config struct {
 	// a directory, no symlink in the path).
 	RootCheck func(root string) error
 
+	// SingleUser selects the ADR-021 A1 single-user mode (slice S2): Wrapper is then the claude binary itself, executed
+	// directly with the caller's real HOME (no wrapper, no second user), and the argv, the inline settings and the
+	// environment are the single-user shapes. Nil is the two-user mode, unchanged.
+	SingleUser *claudecode.SingleUserRuntime
+
 	RunMax time.Duration // wall-clock cap per child (default 15 min)
 	// NoProgressS and ToolLongS are the ADR-017 A2 S4 liveness thresholds
 	// (seconds). ToolLongS is capped at RunMax when the adapter is on (D32 Q12).
@@ -147,7 +152,7 @@ func New(cfg Config) (*Executor, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if err := claudecode.ValidateWrapper(cfg.FS, cfg.Wrapper); err != nil {
+	if err := checkCommand(cfg); err != nil {
 		return nil, err
 	}
 	if err := claudecode.CheckVersions(cfg.AllowedVersions); err != nil {
@@ -176,6 +181,25 @@ func New(cfg Config) (*Executor, error) {
 		}
 	}
 	return e, nil
+}
+
+// checkCommand validates the executable: the two-user wrapper rules (ADR-021 section 1), or, in the single-user mode
+// (ADR-021 A1), the command rules, the home, the child HOME, the deny list and the transcript resolver.
+func checkCommand(cfg Config) error {
+	su := cfg.SingleUser
+	if su == nil {
+		return claudecode.ValidateWrapper(cfg.FS, cfg.Wrapper)
+	}
+	switch {
+	case su.Transcript == nil:
+		return errors.New("runner: the single-user mode needs a transcript resolver")
+	case cfg.Env.Home != su.Home:
+		return errors.New("runner: the single-user child HOME must be the caller's home")
+	}
+	if _, err := claudecode.SingleUserDenyEntries(su.Home, su.Deny); err != nil {
+		return err
+	}
+	return claudecode.ValidateSingleUserCommand(cfg.FS, cfg.Wrapper, su.UID)
 }
 
 func checkRoot(root string) error {
@@ -353,8 +377,27 @@ func (e *Executor) preflight(r *run) error {
 	if err := e.cfg.RootCheck(s.Root); err != nil {
 		return execution.Fail("FORBIDDEN", "session root failed the path checks")
 	}
-	if err := claudecode.ValidateWrapper(e.cfg.FS, e.cfg.Wrapper); err != nil {
+	if err := checkCommand(e.cfg); err != nil {
 		return execution.Fail("FORBIDDEN", "the wrapper failed validation")
+	}
+	if su := e.cfg.SingleUser; su != nil {
+		// ADR-021 A1: the resume value is the admitted transcript of exactly this session, and the root must not
+		// equal, contain or lie inside any path of the deny list (inside the working directory a deny rule is all
+		// that is left).
+		tp, err := su.Transcript(s)
+		if err != nil || !claudecode.ValidTranscriptPath(tp, su.Home) || filepath.Base(tp) != s.UUID()+".jsonl" {
+			return execution.Fail("FORBIDDEN", "the session transcript could not be admitted")
+		}
+		entries, err := claudecode.SingleUserDenyEntries(su.Home, su.Deny)
+		if err != nil {
+			return execution.Fail("FORBIDDEN", "the deny list is invalid")
+		}
+		for _, d := range entries {
+			if claudecode.PathsOverlap(s.Root, d) {
+				return execution.Fail("FORBIDDEN", "the session root overlaps a protected path")
+			}
+		}
+		r.transcript = tp
 	}
 	r.root = s.Root
 	return nil
