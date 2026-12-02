@@ -392,3 +392,34 @@ func TestRootStartAppliesTheWorkspaceIdentityCheck(t *testing.T) {
 		t.Fatalf("children %d, asked %v", h.sp.count(), asked)
 	}
 }
+
+// #797 P3-2: a session on the EXPLICIT list is admitted by the list (the ACL rule), not by root: the runner neither resolves
+// it nor applies the root identity check, even when a denying RootCheck is installed. Pinned so that the bypass is a
+// decision and not an accident.
+func TestExplicitListSessionNeverReachesTheRootResolutionOrTheRootCheck(t *testing.T) {
+	var resolves, checks atomic.Int32
+	h := newHarness(t, func(c *Config, sc *claudecode.StoreConfig) {
+		singleUser(c, sc)
+		c.SingleUser.Resolve = func(context.Context, string) (claudecode.Admitted, error) {
+			resolves.Add(1)
+			return claudecode.Admitted{}, claudecode.ErrNotAdmitted
+		}
+		c.SingleUser.Tree = claudecode.OSTree{}
+		c.SingleUser.RootCheck = func(context.Context, string, string) (bool, error) {
+			checks.Add(1)
+			return false, nil // a check that would deny everything
+		}
+	})
+	x := h.mustSend(1, "listed prompt", "key-su-listed-0001")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.emit(h.assistantLine(1, "done"))
+	c.emit(h.resultLine(1, nil))
+	c.finish(Exit{Code: 0})
+	if y := h.wait(x.ID); y.State != "completed" {
+		t.Fatalf("a listed session did not run: %+v", y)
+	}
+	if resolves.Load() != 0 || checks.Load() != 0 {
+		t.Fatalf("a listed session was resolved %d time(s) and root-checked %d time(s)", resolves.Load(), checks.Load())
+	}
+}

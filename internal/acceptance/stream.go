@@ -14,6 +14,8 @@ type StreamInfo struct {
 	InitSeen      bool
 	MCPServers    int
 	MCPKnown      bool
+	Plugins       int
+	PluginsKnown  bool
 	APIKeySource  string
 	Version       string
 	ResultSeen    bool
@@ -52,6 +54,7 @@ func ParseStream(b []byte) StreamInfo {
 		case e.Type == "system" && e.Subtype == "init" && !info.InitSeen && e.Init != nil:
 			info.InitSeen = true
 			info.MCPServers, info.MCPKnown = e.Init.MCPServers, e.Init.MCPServersKnown
+			info.Plugins, info.PluginsKnown = e.Init.Plugins, e.Init.PluginsKnown
 			info.APIKeySource, info.Version = e.Init.APIKeySource, e.Init.Version
 		case e.Type == "result" && e.Result != nil:
 			info.ResultSeen, info.ResultSubtype = true, e.Result.Subtype
