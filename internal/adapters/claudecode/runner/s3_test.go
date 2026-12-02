@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -874,5 +875,43 @@ func TestExecutionViewCarriesTheClaudeFields(t *testing.T) {
 	h2.wait(y.ID)
 	if v, _ = h2.ex.Get(y.ID); v.Exit == nil || v.Exit.Class != "signal" || !v.ChildUnconfirmed {
 		t.Fatalf("after the operator removed the child: %+v", v)
+	}
+}
+
+// R3-LIVE (#809 P1): the failed init checks reach the execution view (`unresolved.detail`) and the history record as closed words
+// and counts, never a reported value. The mismatch stays fail-closed (state unknown, guard held, the child interrupted).
+func TestAnInitMismatchNamesTheFailedChecksInTheExecutionAndTheHistory(t *testing.T) {
+	h := newHarness(t, s3)
+	x := h.mustSend(1, "p", "key-detail-0000001")
+	c := h.next(1)
+	c.emit(h.initWith(1, map[string]any{"session_id": "11111111-2222-4333-8444-555555555555", "mcp_servers": make([]any, 31)}))
+	x = h.wait(x.ID)
+	if x.State != "unknown" || x.Unresolved == nil || x.Unresolved.Reason != "IDENTITY_MISMATCH" {
+		t.Fatalf("execution %+v", x)
+	}
+	if got := x.Unresolved.Detail; got != "session_id,mcp_servers=31" {
+		t.Fatalf("unresolved.detail = %q", got)
+	}
+	if !h.guardHeld(1) {
+		t.Fatal("the guard must stay held after an init mismatch")
+	}
+	res, err := h.hist.Read(strings.TrimPrefix(h.sessions[0].ID, "claudecode:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range res.Records {
+		if r.Kind == claudecode.KindTurnEnd && r.Reason == "IDENTITY_MISMATCH" {
+			found = r.Detail == "session_id,mcp_servers=31"
+		}
+	}
+	if !found {
+		t.Fatalf("no turn_end record with the detail: %+v", res.Records)
+	}
+	for _, leak := range []string{"11111111-2222-4333-8444-555555555555"} {
+		b, _ := json.Marshal(x)
+		if strings.Contains(string(b), leak) {
+			t.Fatalf("the reported value %q reached the execution view", leak)
+		}
 	}
 }

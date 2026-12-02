@@ -200,10 +200,10 @@ func (r *run) sync() {
 		if reason == "" {
 			reason = "UNKNOWN_OUTCOME"
 		}
-		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now}
+		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now, Detail: v.InitDetail}
 	}
 	_ = r.e.cfg.History.EndTurn(r.uuid, r.id, claudecode.TurnEnd{State: v.State, Row: v.Row, Reason: v.Reason, Subtype: v.Subtype,
-		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD})
+		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail})
 	if v.GuardReleased {
 		if r.child != nil && !r.exited {
 			// One child per session (§2): the verdict may be decided early, but the

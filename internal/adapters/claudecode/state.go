@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -73,6 +74,9 @@ type Verdict struct {
 	LateResult       bool     // late_result_seen
 	ForeignEvents    int      // events of another session, counted only
 	Violations       []string // init verification failures (row 0)
+	// InitDetail names the failed init checks as closed words and counts ("session_id,mcp_servers=31,tools_extra=2"), never a
+	// value the CLI reported (R3-LIVE #809): it is how a live IDENTITY_MISMATCH is read without a debugger.
+	InitDetail string
 
 	Subtype           string
 	TerminalReason    string
@@ -230,6 +234,7 @@ func (m *Machine) line(e Event) Action {
 		m.initSeen = true
 		if viol := m.checkInit(e.Init); len(viol) > 0 {
 			m.v.Violations = viol
+			m.v.InitDetail = m.initDetail(e.Init, viol)
 			m.interrupts = append(m.interrupts, "latch")
 			m.latch("0", "unknown", "IDENTITY_MISMATCH", "init_verification")
 			return Action{Interrupt: "latch"}
@@ -301,6 +306,71 @@ func (m *Machine) checkInit(i *InitInfo) []string {
 		v = append(v, "tools")
 	}
 	return v
+}
+
+// initDetail renders the failed checks of the init event as a closed list: the check name and, for the three count checks,
+// the number of entries the CLI reported (never a name, id, path or version it reported).
+func (m *Machine) initDetail(i *InitInfo, viol []string) string {
+	var out []string
+	for _, v := range viol {
+		switch v {
+		case "claude_code_version":
+			out = append(out, "version")
+		case "mcp_servers":
+			out = append(out, countWord("mcp_servers", i != nil && i.MCPServersKnown, func() int { return i.MCPServers }))
+		case "plugins":
+			out = append(out, countWord("plugins", i != nil && i.PluginsKnown, func() int { return i.Plugins }))
+		case "tools":
+			if i == nil || !i.ToolsKnown {
+				out = append(out, "tools=unknown")
+				continue
+			}
+			extra, missing := toolDiff(i.Tools, m.cfg.Tools)
+			if extra > 0 {
+				out = append(out, "tools_extra="+intWord(extra))
+			}
+			if missing > 0 {
+				out = append(out, "tools_missing="+intWord(missing))
+			}
+			if extra == 0 && missing == 0 {
+				out = append(out, "tools_duplicates")
+			}
+		default:
+			out = append(out, v)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func countWord(name string, known bool, n func() int) string {
+	if !known {
+		return name + "=unknown"
+	}
+	return name + "=" + intWord(n())
+}
+
+func intWord(n int) string { return strconv.Itoa(n) }
+
+// toolDiff counts the reported tools that are not in the allowed set and the allowed tools that were not reported.
+func toolDiff(got, want []string) (extra, missing int) {
+	g, w := map[string]bool{}, map[string]bool{}
+	for _, x := range got {
+		g[x] = true
+	}
+	for _, x := range want {
+		w[x] = true
+	}
+	for x := range g {
+		if !w[x] {
+			extra++
+		}
+	}
+	for x := range w {
+		if !g[x] {
+			missing++
+		}
+	}
+	return extra, missing
 }
 
 func contains(list []string, s string) bool {
