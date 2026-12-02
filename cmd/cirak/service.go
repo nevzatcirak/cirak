@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -549,6 +550,11 @@ func (s *service) guard(ctx context.Context, force bool) error {
 	}
 	n, err := s.d.probe(ctx, s.cfg.AdminSocket)
 	if err != nil {
+		// R3-LIVE (#809 R3-1): after an upgrade the RUNNING process is older than the admin socket, so the socket file the config names
+		// does not exist: say that plainly instead of an opaque connection error
+		if _, serr := os.Lstat(s.cfg.AdminSocket); errors.Is(serr, fs.ErrNotExist) {
+			return errors.New("cannot determine whether an execution is in flight: the running process predates the admin socket (writer.admin_socket is configured but no socket exists, so the process was started before it was), and no in-flight check is possible; rerun with --force")
+		}
 		return fmt.Errorf("cannot determine whether an execution is in flight: %w; use --force", err)
 	}
 	if n > 0 {
