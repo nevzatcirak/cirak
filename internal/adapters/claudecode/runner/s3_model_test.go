@@ -149,3 +149,13 @@ func TestS3WrongModelOutcomeIsFailed(t *testing.T) {
 		t.Fatal("the guard must be released after a terminal error")
 	}
 }
+
+// The executor's model syntax check is defense in depth behind Open's list validation. A
+// hand-built executor (bypassing Open) with a bad entry in the list must still refuse the bad
+// value, or the branch is dead (R754 A P3-1).
+func TestS3ModelSyntaxCheckedAtExecutor(t *testing.T) {
+	e := &Executor{cfg: Config{AllowedModels: []string{"bad model"}, Model: "bad model"}}
+	if _, err := e.effectiveModel("bad model"); errCode(err) != "MODEL_NOT_ALLOWED" {
+		t.Fatalf("a syntactically invalid model = %v", err)
+	}
+}

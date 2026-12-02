@@ -24,6 +24,7 @@ func TestS3ClaudeModelSelectionAllowlistDefaultAndAudit(t *testing.T) {
 	client, _, bridge, _ := integration(t, true)
 	f := enableClaude(t, bridge)
 	claudeS3Routing(bridge)
+	f.allowedModels = bridge.Routing.ClaudeModels
 	ctx := context.Background()
 
 	// Explicit entry reaches the harness and the execution view.
@@ -69,6 +70,7 @@ func TestS3ClaudeUnlistedModelAndAgentRefusedAndAudited(t *testing.T) {
 	client, _, bridge, _ := integration(t, true)
 	f := enableClaude(t, bridge)
 	claudeS3Routing(bridge)
+	f.allowedModels = bridge.Routing.ClaudeModels
 
 	if code := s2Code(t, client, PromptInput{SessionID: claudeGlobal, Prompt: "x", IdempotencyKey: "s3-claude-000003", Model: "haiku"}); code != "MODEL_NOT_ALLOWED" {
 		t.Fatalf("unlisted Claude model = %q", code)
@@ -115,5 +117,22 @@ func TestS3ClaudeNoListKeepsTheConfiguredSingleModel(t *testing.T) {
 		if l["tool"] == "send_prompt" && l["outcome"] != "rejected" && l["model"] != "claude-sonnet-5-5" {
 			t.Fatalf("audit model = %v", l["model"])
 		}
+	}
+}
+
+// R754 A P3-2: the Claude agent refusal records only a syntax-valid attempted value; the SDK
+// schema is the first gate, but a caller that bypasses it must not put free text into the
+// audit record.
+func TestS3ClaudeAgentSyntaxCheckedBeforeAudit(t *testing.T) {
+	_, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	record := &auditRecord{}
+	_, err := bridge.claudeSessionCall(context.Background(), "send_prompt", claudeGlobal,
+		args{Prompt: "p", IdempotencyKey: "agent-syntax-0001", Agent: "bad agent"}, record)
+	if codeOf(err) != "AGENT_NOT_ALLOWED" || record.agent != "" {
+		t.Fatalf("invalid agent: code=%q audited=%q", codeOf(err), record.agent)
+	}
+	if f.spawned != 0 {
+		t.Fatalf("invalid agent spawned %d children", f.spawned)
 	}
 }

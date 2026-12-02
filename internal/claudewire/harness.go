@@ -91,6 +91,9 @@ func Open(cfg Config) (*Harness, error) {
 			cfg.Model = cfg.AllowedModels[0]
 		}
 	} else if cfg.Model == "" {
+		// Two-user mode requires a model. The A1 single-user wiring (a later slice) may pass
+		// neither a model nor a list; D44 Q3 says it must then render no --model. Do not relax
+		// this branch until that mode is wired and tested; two_user behaviour is unchanged.
 		return nil, errors.New("claude: harness.claude.model is required when harness.claude.models is empty")
 	}
 	if _, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: "00000000-0000-4000-8000-000000000000", Model: cfg.Model, MaxTurns: cfg.MaxTurns,

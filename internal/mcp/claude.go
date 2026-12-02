@@ -99,6 +99,12 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 		return s.claudeHistory(id, a, "")
 	}
 	if a.Agent != "" {
+		if config.ValidOpenCodeAgent(a.Agent) != nil {
+			// The SDK schema bounds the value already; keep the audit record to a
+			// syntax-valid, bounded attempted value (ADR-030 section 6), like the
+			// OpenCode path.
+			return nil, execution.Fail("AGENT_NOT_ALLOWED", "the Claude harness has no per-prompt agent selection")
+		}
 		if record != nil {
 			record.agent = a.Agent
 		}

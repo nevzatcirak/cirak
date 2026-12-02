@@ -81,7 +81,7 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 | list_sessions | none (empty object) | `{sessions: Session[]}` |
 | get_session | session_id | `Session` |
 | read_session_history | session_id | `{messages: NativeMessage[]}` |
-| send_prompt | session_id, prompt, idempotency_key, optional model/agent (model is `provider/model` for `opencode:` and an alias/full name for `claudecode:`; agent is OpenCode-only and is refused for `claudecode:`) | `Execution` |
+| send_prompt | session_id, prompt, idempotency_key, optional model/agent (model is `provider/model` for `opencode:` and an alias/full name for `claudecode:`; a `provider/model` value for `claudecode:` is rejected server-side; agent is OpenCode-only and is refused for `claudecode:`) | `Execution` |
 | get_execution_status | execution_id | `Execution` |
 | get_execution_result | execution_id | `{execution: Execution, messages: NativeMessage[]}` |
 | interrupt_execution | execution_id | `Execution` |
