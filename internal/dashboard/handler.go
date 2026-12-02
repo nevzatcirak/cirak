@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/theme.js
@@ -39,6 +40,10 @@ const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 
 // DefaultHosts is the Host allowlist for the TCP transport (ADR-023 T3, T9).
 var DefaultHosts = []string{"localhost", "127.0.0.1", "[::1]"}
 
+// operatorMaxBytes bounds the rendered X-Cirak-Operator value (a GitHub login is at most 39 bytes). The dashboard also
+// serves its own loopback/socket listener, where any caller can send the header, so the value is cut (R769 P3-2).
+const operatorMaxBytes = 64
+
 // operatorHeader is the gate's display-only identity header (ADR-031 section 3). The
 // dashboard only reads it; the gate is the only writer.
 const operatorHeader = "X-Cirak-Operator"
@@ -46,6 +51,13 @@ const operatorHeader = "X-Cirak-Operator"
 type operatorKey struct{}
 
 func withOperator(ctx context.Context, operator string) context.Context {
+	if len(operator) > operatorMaxBytes {
+		cut := operatorMaxBytes
+		for cut > 0 && !utf8.RuneStart(operator[cut]) {
+			cut--
+		}
+		operator = operator[:cut]
+	}
 	return context.WithValue(ctx, operatorKey{}, operator)
 }
 
