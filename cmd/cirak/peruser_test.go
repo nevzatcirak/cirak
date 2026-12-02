@@ -397,6 +397,7 @@ func TestD40TheWarningTextIsTheMaintainersLine(t *testing.T) {
 
 func TestD40DoctorNamesTheUserAndTheScope(t *testing.T) {
 	h := newDH(t)
+	h.env["CIRAK_CONFIG"] = h.f.cfg // an explicit config: with none, doctor says "no config: run cirak init" (R2 noise)
 	d := h.deps()
 	d.userName = "alice"
 	d.uid = 1001
@@ -408,6 +409,7 @@ func TestD40DoctorNamesTheUserAndTheScope(t *testing.T) {
 		t.Errorf("a normal user got the root line:\n%s", h.all())
 	}
 	r := newDH(t)
+	r.env["CIRAK_CONFIG"] = r.f.cfg
 	dr := r.deps()
 	dr.userName, dr.uid = "root", 0
 	runDoctor(nil, dr)

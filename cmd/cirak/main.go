@@ -54,7 +54,7 @@ func main() {
 	// never run as root.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "start", "stop", "status", "uninstall":
+		case "start", "stop", "restart", "status", "uninstall":
 			os.Exit(runService(os.Args[1], os.Args[2:], productionServiceDeps(envOnly)))
 		}
 	}

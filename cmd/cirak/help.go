@@ -20,6 +20,7 @@ var commandHelp = []commandInfo{
 	{"init", "", "interactive setup: finds OpenCode, writes and checks the config and the token file"},
 	{"start", "", "start Cirak as a user service (systemd --user, a LaunchAgent, or the foreground)"},
 	{"stop", "", "stop the user service (refused while an execution is in flight; --force)"},
+	{"restart", "", "apply the config on disk to the running service: stop (through the in-flight guard) then start; --force overrides the guard"},
 	{"status", "", "one screen: running or not, config, mode, token expiry, executions in flight"},
 	{"doctor", "", "diagnose a setup: the single troubleshooting entry point (--smoke runs one real call)"},
 	{"connect", "[--tunnel cloudflared]", "print the connector values for Claude Chat; --tunnel starts an EXPERIMENTAL Cloudflare quick tunnel (a third party sees the traffic)"},

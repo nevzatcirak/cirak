@@ -136,7 +136,6 @@ func runConnect(args []string, d connectDeps) int {
 		return 2
 	}
 	c := &connector{d: d, f: f, in: bufio.NewReader(d.svc.stdin)}
-	warnRoot(d.svc.stderr, d.svc.uid)
 	if f.showToken && !d.outTTY {
 		return c.fail("--show-token needs standard output to be a terminal (a redirected output would put the token in a file); nothing was started")
 	}
@@ -149,6 +148,11 @@ func runConnect(args []string, d connectDeps) int {
 		return c.fail("%v", err)
 	}
 	env := l.res.Get
+	if noConfig(l.path, f.config, envExplicit(env)) {
+		fmt.Fprintln(d.svc.stderr, noConfigLine)
+		return 1
+	}
+	warnRoot(d.svc.stderr, d.svc.uid) // after the no-config check: a root with no config sees the one line only (#678 P3-3)
 	if f.tunnel == "" {
 		return c.printOnly(env)
 	}

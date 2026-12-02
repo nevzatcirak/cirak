@@ -90,12 +90,16 @@ func runToken(args []string, d tokenDeps) int {
 		fmt.Fprintln(d.stderr, "token rotate:", err)
 		return 2
 	}
-	warnRoot(d.stderr, d.uid)
 	cfg, err := d.load(serveFlags{config: f.config})
 	if err != nil {
 		fmt.Fprintln(d.stderr, "token rotate:", err)
 		return 1
 	}
+	if noConfig(cfg.Path, f.config, cfg.EnvConfigured) {
+		fmt.Fprintln(d.stderr, noConfigLine)
+		return 1
+	}
+	warnRoot(d.stderr, d.uid) // after the no-config check: a root with no config sees the one line only (#678 P3-3)
 	r := &rotation{d: d, cfg: cfg, f: f}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
