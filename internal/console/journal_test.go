@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -89,5 +90,39 @@ func TestSlogAccessLine(t *testing.T) {
 	}
 	if strings.Contains(line, `"session_id"`) {
 		t.Errorf("a refused line carries a session id: %s", line)
+	}
+}
+
+// R769 P3-3 (#771): a refused request on a route that keeps a query value must journal the reason and nothing of the
+// query: the audit route accepts page=<digits>, so the value really reaches the gate's target, and the journal record
+// (its fields and its formatted line) never carries it.
+func TestRefusalJournalHasTheReasonAndNoQuery(t *testing.T) {
+	var got []Access
+	g, up, _ := newGate(t, func(o *Options) { o.Journal = func(a Access) { got = append(got, a) } })
+	for reason, mod := range map[string]func(*http.Request){
+		"secret":   with(HeaderGate, "wrong"),
+		"identity": with(HeaderUser, "someone-else"),
+		"origin":   with("Origin", "https://evil.example"),
+	} {
+		got = nil
+		r := req("GET", "/audit?page=7&archived=1&x=SECRET-QUERY-VALUE", mod, with("X-Decoy", "HEADER-SECRET-VALUE"))
+		if w := serve(g, r); w.Code != 403 {
+			t.Fatalf("%s: status %d", reason, w.Code)
+		}
+		if len(got) != 1 || got[0].Outcome != "refused" || got[0].Reason != reason || got[0].Operator != "" || got[0].SessionID != "" {
+			t.Fatalf("%s: records = %+v", reason, got)
+		}
+		line := fmt.Sprintf("%+v", got[0])
+		for _, banned := range []string{"page=7", "archived", "SECRET-QUERY-VALUE", "HEADER-SECRET-VALUE", "?"} {
+			if strings.Contains(line, banned) {
+				t.Errorf("%s: the refusal record carries %q: %s", reason, banned, line)
+			}
+		}
+		if got[0].Route != "/audit" {
+			t.Errorf("%s: route = %q, want the template /audit", reason, got[0].Route)
+		}
+	}
+	if up.count() != 0 {
+		t.Fatalf("upstream calls = %d", up.count())
 	}
 }
