@@ -209,10 +209,15 @@ func jobBlock(src, job string) string {
 }
 
 // The agent never creates secrets, environments, tags or releases (AGENTS.md): the workflows reference only the
-// built-in token, define no environment, and run no command that tags, pushes or publishes.
+// built-in token, define no environment, and run no command that tags, pushes or publishes. The one exception is
+// channels.yml (ADR-026 S3), which the maintainer's `release` environment protects; its rules are the tests of
+// channels_test.go (the environment, each secret once in its own step, verification before publication).
 func TestWorkflowsCreateNoSecretsEnvironmentsTagsOrPublications(t *testing.T) {
 	secret := regexp.MustCompile(`secrets\.([A-Za-z0-9_]+)`)
 	for _, f := range workflowFiles(t) {
+		if filepath.Base(f) == "channels.yml" {
+			continue
+		}
 		b, _ := os.ReadFile(f)
 		src := string(b)
 		for _, m := range secret.FindAllStringSubmatch(src, -1) {
@@ -223,7 +228,15 @@ func TestWorkflowsCreateNoSecretsEnvironmentsTagsOrPublications(t *testing.T) {
 		if regexp.MustCompile(`(?m)^\s+environment:`).MatchString(src) {
 			t.Errorf("%s defines an environment; the maintainer creates it (ADR-026 section 6)", filepath.Base(f))
 		}
-		for _, forbidden := range []string{"git tag", "git push", "gh release", "gh api -X", "gh api --method", "npm publish", "brew ", "HOMEBREW_TAP_TOKEN", "NPM_TOKEN"} {
+		forbiddenCmds := []string{"git tag", "git push", "gh release", "gh api -X", "gh api --method", "npm publish", "brew ", "HOMEBREW_TAP_TOKEN", "NPM_TOKEN"}
+		if filepath.Base(f) == "formula.yml" {
+			// the PR-only formula audit (D37) may run brew, but only to style-check and audit a rendered fixture
+			// formula in a throwaway local tap: never to install, test, publish, push or open a pull request
+			forbiddenCmds = []string{"git tag", "git push", "gh release", "gh api", "npm publish", "HOMEBREW_TAP_TOKEN", "NPM_TOKEN", "secrets.",
+				"brew install", "brew reinstall", "brew upgrade", "brew test", "brew fetch", "brew create", "brew bump", "brew pr-", "brew upload",
+				"brew tap ", "brew untap", "--online", "environment:", "curl ", "wget "}
+		}
+		for _, forbidden := range forbiddenCmds {
 			if strings.Contains(src, forbidden) {
 				t.Errorf("%s contains %q", filepath.Base(f), forbidden)
 			}

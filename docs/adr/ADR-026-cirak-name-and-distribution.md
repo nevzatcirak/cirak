@@ -483,6 +483,18 @@ signing key is a later ADR if an apt/yum repository is ever hosted: Q14, decided
 | **S3** | tap formula job, npm wrapper (layout A) and its release job | the rename, a published release |
 | **S4** | nfpm packages, the unit, the scripts, container install tests | S2 (can run before S3) |
 
+**As built (S3, 2026-11-29).** `.github/workflows/channels.yml` runs on `release: published` only (no manual trigger)
+and holds the two channel jobs, both in the `release` environment: `tap` renders `packaging/homebrew/cirak.rb.tmpl`
+with `scripts/render-formula.sh` (our own template, D29 Q7) and commits `Formula/cirak.rb` to `nevzatcirak/homebrew-tap`
+with `HOMEBREW_TAP_TOKEN`, then a `smoke` job runs `brew install` on Linux and macOS; `npm` assembles the layout A
+packages with `scripts/build-npm.js` (`@nevzatcirak/cirak` plus the four platform packages, D33) and publishes them with
+`npm publish --provenance --access public` and `NPM_TOKEN`, the launcher last. Both jobs first verify the Sigstore
+signature of `checksums.txt` against this repository's release workflow at the tag; the npm builder re-checks every
+archive against `checksums.txt`, and the launcher checks the packaged binary against `binaries.json`. No package has an
+install script. The runbook is `docs/deploy/CHANNELS_RUNBOOK.md`. Still **UNVERIFIED** until a real release: the tap
+commit, `brew install` on both runners, `ruby -c`/`brew style` of a rendered formula, the npm publish with provenance
+and the ownership of the npm scope.
+
 ## 8. Test plan (RED first; no live service, no host, no publication)
 
 **S1.**

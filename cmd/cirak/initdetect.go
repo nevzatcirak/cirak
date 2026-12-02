@@ -523,6 +523,9 @@ func (w *wizard) summaryText() string {
 		note = "default, not verified"
 	}
 	row("opencode", fmt.Sprintf("%s (%s)", config.RedactURL(w.ocURL), note))
+	for _, line := range w.routingSummaryLines() {
+		b.WriteString(line + "\n")
+	}
 	if w.d.uid == 0 {
 		row("owner", "root")
 	}
