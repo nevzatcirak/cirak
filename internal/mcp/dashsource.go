@@ -32,7 +32,7 @@ const maxDashTurns = 1000
 // lifecycle roots label the rows (D17 Q6): the label widens nothing, the rows are still exactly
 // the ACL-authorized sessions (the rule of list_catalog, ADR-022 6.1).
 func (s *Server) DashboardSource(archive ArchiveOverlay) dashboard.Source {
-	d := &dashSource{gen: newTimelineGeneration(), runs: s.Runs, archive: archive, claude: map[string]bool{}, remote: s.Remote,
+	d := &dashSource{gen: newTimelineGeneration(), claudeH: s.Claude, runs: s.Runs, archive: archive, claude: map[string]bool{}, remote: s.Remote,
 		features: []dashboard.Feature{{Name: "Lifecycle", On: s.Catalog != nil}, {Name: "Permission relay", On: s.PermissionRelay != nil}, {Name: "Claude Code", On: s.Claude != nil}}}
 	if s.Catalog != nil {
 		d.roots = s.Catalog.Roots
@@ -71,6 +71,9 @@ type dashSource struct {
 	// ties a timeline cursor to this Bridge process (the ring, the execution records and their positions are memory only).
 	audit dashboard.AuditSource
 	gen   uint64
+	// claudeH is the Claude adapter, read-only here: the timeline reads its history store and the live state of its
+	// executions; it is never used to send, interrupt or spawn (R787-FIX-1, #789 P2-2).
+	claudeH ClaudeHarness
 
 	// What Health reports (ADR-023 A1.8): the Bridge's own settings, fixed at construction, and the outcome of the
 	// last session-list read, which every Sessions call records. Health makes no native call of its own.

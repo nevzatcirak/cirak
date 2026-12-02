@@ -6,8 +6,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"sort"
+	"strconv"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 )
@@ -38,11 +41,13 @@ func (d *dashSource) auditSource() dashboard.AuditSource {
 	return d.audit
 }
 
-const claudeHistoryPending = "history pending (ADR-021): the Claude Code history store has no read-only query yet"
+const claudeNotEnabled = "the Claude Code adapter is not enabled in this process, so its history is not read"
 
 // SessionTimeline reads one page of the session's timeline. An unlisted session is dashboard.ErrNotFound before any
-// native call (the same admission as SessionDetail); a claudecode: session never reaches the OpenCode client and shows
-// its audit items, its executions-free row and an explicit "history pending" row.
+// native call (the same admission as SessionDetail); a claudecode: session never reaches the OpenCode client: its prompts
+// and assistant text (items 2 and 3) and its executions (item 6) come from the ADR-021 history store, read-only, and its
+// audit items from the ring. Item 7 (liveness, permission wait) does not exist for a Claude execution (no ADR-017 report
+// block is produced for it).
 func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, page dashboard.TimelinePage) (dashboard.Timeline, error) {
 	qualified := harness + ":" + id
 	in := dashboard.TimelineInput{Generation: d.gen}
@@ -51,7 +56,7 @@ func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, pa
 		if !d.claude[id] {
 			return dashboard.Timeline{}, dashboard.ErrNotFound
 		}
-		in.NativePending = claudeHistoryPending
+		d.claudeInput(id, &in)
 	default:
 		_, c, err := d.authorizedOpenCode(ctx, harness, id)
 		if err != nil {
@@ -173,4 +178,103 @@ func summaryDiffs(raw json.RawMessage) []dashboard.DiffLine {
 		out = append(out, dashboard.DiffLine{File: d.File, Additions: int(d.Additions), Deletions: int(d.Deletions)})
 	}
 	return out
+}
+
+// claudeInput fills the Claude half of the timeline input from the history store (a read-only query) after the admission
+// the caller already made. A history that cannot be read makes the native source unavailable for the page; an adapter that
+// is not enabled leaves one explicit row saying so.
+func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput) {
+	if d.claudeH == nil {
+		in.NativePending = claudeNotEnabled
+		return
+	}
+	qualified := "claudecode:" + id
+	res, err := d.claudeH.History(qualified)
+	if err != nil {
+		in.Native = unavailableNative{}
+		return
+	}
+	recs := append([]claudecode.Record(nil), res.Records...)
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
+	var msgs []dashboard.NativeMessage
+	starts := map[string]claudecode.Record{}
+	ends := map[string]claudecode.Record{}
+	var order []string
+	for _, r := range recs {
+		recID := "rec_" + strconv.FormatInt(r.Seq, 10)
+		switch r.Kind {
+		case claudecode.KindTurnStart:
+			if _, dup := starts[r.ExecutionID]; !dup {
+				starts[r.ExecutionID] = r
+				order = append(order, r.ExecutionID)
+			}
+			msgs = append(msgs, dashboard.NativeMessage{ID: recID, Created: r.At,
+				Item: dashboard.NewMessageItem("user", []dashboard.PartLine{{ID: recID, Type: "text", Text: r.Prompt}}, "", nil)})
+		case claudecode.KindAssistantBlock:
+			if r.Block == nil {
+				continue
+			}
+			line := dashboard.PartLine{ID: recID, Type: r.Block.Type}
+			switch r.Block.Type {
+			case "text":
+				line.Text = r.Block.Text
+			case "tool_use":
+				line.Type, line.Tool = "tool", r.Block.Name // the tool input and any result stay out of S3 (the expand route of S4)
+			}
+			msgs = append(msgs, dashboard.NativeMessage{ID: recID, Created: r.At, Item: dashboard.NewMessageItem("assistant", []dashboard.PartLine{line}, "", nil)})
+		case claudecode.KindTurnEnd:
+			ends[r.ExecutionID] = r
+		}
+	}
+	in.Native = &claudeNative{msgs: msgs}
+	for _, exec := range order {
+		st := starts[exec]
+		x := dashboard.Execution{ID: exec, SessionID: qualified, State: "unknown", Started: st.At, Updated: st.At}
+		if e, ok := ends[exec]; ok {
+			t := e.At
+			x.State, x.Updated, x.Ended = e.State, e.At, &t
+		}
+		if d.claudeH.Owns(exec) { // the adapter's own live view of an execution it holds wins over the recorded one
+			if live, err := d.claudeH.Get(exec); err == nil {
+				x.State, x.Updated, x.Ended = live.State, live.Updated, copyTimePtr(live.Ended)
+				if !live.Started.IsZero() {
+					x.Started = live.Started
+				}
+			}
+		}
+		in.Executions = append(in.Executions, dashboard.ExecutionPos{Index: uint64(st.Seq), Execution: x})
+	}
+}
+
+// claudeNative serves the Claude history as windows with the same contract as HistoryPage: oldest first inside a window,
+// the cursor is the ID of the oldest message of the window, "" at the start.
+type claudeNative struct{ msgs []dashboard.NativeMessage }
+
+func (c *claudeNative) Window(_ context.Context, limit int, before string) (dashboard.NativeWindow, error) {
+	end := len(c.msgs)
+	if before != "" {
+		end = 0
+		for i, m := range c.msgs {
+			if m.ID == before {
+				end = i
+				break
+			}
+		}
+	}
+	start := end - limit
+	if start < 0 {
+		start = 0
+	}
+	w := dashboard.NativeWindow{Messages: append([]dashboard.NativeMessage(nil), c.msgs[start:end]...)}
+	if start > 0 {
+		w.Next = c.msgs[start].ID
+	}
+	return w, nil
+}
+
+// unavailableNative makes the native source "unavailable" for the page (a history that could not be read).
+type unavailableNative struct{}
+
+func (unavailableNative) Window(context.Context, int, string) (dashboard.NativeWindow, error) {
+	return dashboard.NativeWindow{}, errors.New("claude history unavailable")
 }

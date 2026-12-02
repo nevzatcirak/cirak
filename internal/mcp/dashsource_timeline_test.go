@@ -2,13 +2,17 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
 // ADR-031 S3: the production source feeds the timeline merge with ONE admitted session's ring entries, native messages
@@ -107,7 +111,7 @@ func TestSessionTimelineMergesTheRingTheNativeMessagesAndTheWorkingTree(t *testi
 	}
 }
 
-func TestSessionTimelineForAClaudeSessionShowsItsAuditAndAPendingRowAndNeverTouchesNative(t *testing.T) {
+func TestSessionTimelineForAClaudeSessionWithoutTheAdapterShowsItsAuditAndAnExplicitNotEnabledRow(t *testing.T) {
 	s, n := newDashServer(t, []string{dashClaude}, nil)
 	src := s.DashboardSource(nil)
 	ring := dashboard.NewAuditRing()
@@ -120,7 +124,7 @@ func TestSessionTimelineForAClaudeSessionShowsItsAuditAndAPendingRowAndNeverTouc
 	}
 	var sawPending, sawAudit bool
 	for _, it := range tl.Items {
-		sawPending = sawPending || (it.Kind == "pending" && strings.Contains(it.Note, "ADR-021"))
+		sawPending = sawPending || (it.Kind == "pending" && strings.Contains(it.Note, "not enabled"))
 		sawAudit = sawAudit || it.Source == dashboard.SourceAudit
 	}
 	if !sawPending || !sawAudit {
@@ -153,4 +157,81 @@ func TestEveryTimelineCursorBelongsToTheProcessGeneration(t *testing.T) {
 	if _, err := b.SessionTimeline(context.Background(), "opencode", "ses_a", dashboard.TimelinePage{Before: p1.Next}); !errors.Is(err, dashboard.ErrCursorExpired) {
 		t.Fatalf("another process generation = %v, want ErrCursorExpired", err)
 	}
+}
+
+// #789 P2-2 (R787-FIX-1): a Claude session's timeline carries its executions (item 6, one per turn, `pos` = the turn's
+// history sequence number) and its prompts and assistant text (items 2 and 3) from the ADR-021 history store, read-only,
+// after the same admission; a live execution is shown as the adapter holds it; there is no "history pending" row.
+func TestSessionTimelineForAClaudeSessionReadsItsHistoryAndExecutions(t *testing.T) {
+	s, n := newDashServer(t, []string{dashClaude}, nil)
+	f := newFakeClaude()
+	at0 := time.Unix(1_700_000_100, 0).UTC()
+	rec := func(seq int64, exec, kind string, mod func(*claudecode.Record)) claudecode.Record {
+		r := claudecode.Record{V: 1, Seq: seq, At: at0.Add(time.Duration(seq) * time.Second), ExecutionID: exec, Kind: kind}
+		if mod != nil {
+			mod(&r)
+		}
+		return r
+	}
+	f.history = claudecode.ReadResult{Records: []claudecode.Record{
+		rec(1, "e1", claudecode.KindTurnStart, func(r *claudecode.Record) { r.Prompt = "hello claude"; r.Principal = "local" }),
+		rec(2, "e1", claudecode.KindAssistantBlock, func(r *claudecode.Record) { r.Block = &claudecode.Block{Type: "text", Text: "the answer"} }),
+		rec(3, "e1", claudecode.KindToolResult, func(r *claudecode.Record) { r.Content = "TOOL-OUTPUT-MUST-NOT-APPEAR" }),
+		rec(4, "e1", claudecode.KindTurnEnd, func(r *claudecode.Record) { r.State = "completed" }),
+		rec(5, "e2", claudecode.KindTurnStart, func(r *claudecode.Record) { r.Prompt = "second prompt" }),
+	}}
+	f.execs["e2"] = execution.Execution{ID: "e2", SessionID: dashClaude, State: "running", Started: at0.Add(5 * time.Second), Updated: at0.Add(9 * time.Second)}
+	s.Claude = f
+	src := s.DashboardSource(nil)
+	uuid := strings.TrimPrefix(dashClaude, "claudecode:")
+	tl, err := src.SessionTimeline(context.Background(), "claudecode", uuid, dashboard.TimelinePage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	state := map[string]string{}
+	for _, it := range tl.Items {
+		got = append(got, it.Source+":"+it.Kind+":"+it.Pos)
+		if it.Execution != nil {
+			state[it.Execution.Execution.ID] = it.Execution.Execution.State
+		}
+		if it.Kind == "pending" {
+			t.Fatalf("a pending row although the history is readable: %+v", it)
+		}
+	}
+	want := map[string]bool{"native:user_message:rec_5": true, "native:assistant_message:rec_2": true, "native:user_message:rec_1": true, "execution:execution:5": true, "execution:execution:1": true}
+	for k := range want {
+		found := false
+		for _, g := range got {
+			found = found || g == k
+		}
+		if !found {
+			t.Errorf("missing item %s in %v", k, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("items = %v, want exactly %d (tool results and turn ends are not items)", got, len(want))
+	}
+	if state["e1"] != "completed" || state["e2"] != "running" {
+		t.Errorf("execution states = %v (the terminal record for e1, the live adapter state for e2)", state)
+	}
+	if strings.Contains(fmtJSON(t, tl), "TOOL-OUTPUT-MUST-NOT-APPEAR") {
+		t.Error("a tool result reached the timeline")
+	}
+	if got := n.log(); len(got) != 0 {
+		t.Fatalf("a claudecode: session made native requests: %v", got)
+	}
+	// an unlisted Claude session is still ErrNotFound before the history is read
+	if _, err := src.SessionTimeline(context.Background(), "claudecode", "00000000-0000-4000-8000-000000000002", dashboard.TimelinePage{}); !errors.Is(err, dashboard.ErrNotFound) {
+		t.Fatalf("unlisted claude session: %v", err)
+	}
+}
+
+func fmtJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
