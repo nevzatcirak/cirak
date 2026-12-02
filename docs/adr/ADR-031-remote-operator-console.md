@@ -320,6 +320,24 @@ one window; the working-tree diff is **one** read and only on the first page; pe
 messages already read (no extra read). So at most **5 native reads per page**, no read of a whole list (a long session
 is paged; a single window over the cap is the stated residual above), and no source is read from its start to compute anything.
 
+**PROPOSED amendment (slice S3, 2026-12-02; NOT implemented, NOT accepted; own review required; only the desk under D19 or the
+maintainer can accept it; until then the "Native source N, exactly" rule above stands as written and S3 implements it
+as written).** *Problem (#733 P3-2 / #740 P3-2):* after a window shrink (`limit` 100, 50 or 25) a successful smaller
+window may simply not contain the anchor message although the anchor still exists further down the list, and the rule
+above would then report a false "history moved". *Proposal:* when the anchor is not found in a window that was read at a
+shrunk size, do not stop: page down through that window's **own returned cursor** (the `Next` of the shrunk read), one
+shrunk window at a time, and look for the anchor ID in each, spending reads from the same budget of five; the anchor is
+declared vanished ("history moved") only when a window whose cursor is empty (the oldest) or the budget is reached
+without containing it, and in the budget case the source ends with the explicit marker "history window too large to
+resume, reload the first page" instead. *Which cursor becomes the next page's `h`:* the cursor that was passed to the
+read of the window that CONTAINED the last emitted item (the same rule as today, applied to the shrunk window), never
+the cursor of a window that was only skipped over while searching. *Tests to add if accepted:* a session of 200 messages
+whose full window exceeds 8 MiB, read with the shrink, with the anchor in the OLDER half (so the first shrunk window,
+the newest 100, does not contain it): the page continues from the anchor with no duplicate and no gap; the same with the
+budget exhausted (the explicit marker, never a guess); an anchor that really vanished (the marker). *Mutant to add:* the
+search stops after the first shrunk window (a false "history moved"). *Cost:* up to three extra window reads on the
+rare page that both shrinks and resumes, inside the existing budget of five.
+
 ### Pagination, bounds and redaction
 
 - Cursor pagination (above), newest first with `limit` (default 50, maximum 100); a response cap of 512 KiB; a
