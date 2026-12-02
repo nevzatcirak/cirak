@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
 
@@ -324,5 +325,35 @@ func TestWireClaudeRootAdmissionEnablesThePolicyAndInstallsTheIdentityCheck(t *t
 	wireClaudeRootAdmission(nil, p2)
 	if p2.ClaudeRootAdmission() {
 		t.Fatal("a nil adapter must not enable the rule")
+	}
+}
+
+// #798 P3-1: the `!claude.RootAdmission()` guard. An adapter that is not in the single-user mode (the two-user adapter, whose
+// Harness holds no discovery) leaves the Policy rule OFF and installs no check: its CheckRoot still denies even for a
+// directory inside the roots, and the policy still refuses a root admission.
+func TestWireClaudeRootAdmissionLeavesATwoUserAdapterAlone(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "proj")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := security.New([]string{root}, []string{"ses_wire"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	twoUser := &claudewire.Harness{} // no discovery: RootAdmission() is false, as for the two-user adapter
+	if twoUser.RootAdmission() {
+		t.Fatal("test setup: the zero Harness must not admit by root")
+	}
+	wireClaudeRootAdmission(twoUser, policy)
+	if policy.ClaudeRootAdmission() {
+		t.Fatal("the Policy rule was enabled for a two-user adapter")
+	}
+	const id = "claudecode:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+	if ok, _ := twoUser.CheckRoot(t.Context(), id, inside); ok {
+		t.Fatal("a check was installed in a two-user adapter (it would allow a directory inside the root)")
+	}
+	if policy.Admits(id) {
+		t.Fatal("the policy admits a claudecode: ID by root with the rule off")
 	}
 }

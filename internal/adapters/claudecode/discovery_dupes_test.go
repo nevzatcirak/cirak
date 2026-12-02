@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -106,6 +107,46 @@ func TestDiscoveryStopsReadingAtTheFirstCollision(t *testing.T) {
 	for _, p := range []string{dRoot + "/a-b"} {
 		if n := f.reads[p]; n != 0 {
 			t.Errorf("%s was read %d time(s) after the collision was known", p, n)
+		}
+	}
+}
+
+// #797 P3-1 (F2): a name whose directory LISTS the uuid but cannot be searched (an lstat of the transcript fails after a
+// successful listing) is not a hit for Resolve, so List must not count it either.
+func TestDiscoveryListDoesNotCountAnEntryThatResolveCannotConfirm(t *testing.T) {
+	proj := dHome + "/.claude/projects/"
+	f := world(t, map[string]string{dUUID1: dRoot + "/sub"}, dRoot+"/sub")
+	f.dir(proj + "-srv-app-readable-only")
+	f.file(proj + "-srv-app-readable-only/" + dUUID1 + ".jsonl")
+	f.failLstat = map[string]bool{proj + "-srv-app-readable-only/" + dUUID1 + ".jsonl": true}
+	d := newDisc(f)
+	if a, err := d.Resolve(t.Context(), dUUID1); err != nil || a.Dir != dRoot+"/sub" {
+		t.Fatalf("Resolve must admit it (the entry cannot be confirmed): %+v %v", a, err)
+	}
+	if got := listUUIDs(t, d); !got[dUUID1] {
+		t.Fatalf("List omits a uuid that Resolve admits: %v", got)
+	}
+}
+
+// #798 P3-3: on a case-insensitive filesystem the transcript of an upper-case spelling IS a hit of Resolve's lstat of the
+// lower-case name, so List compares entry names case-insensitively and confirms with that same lstat. On a case-sensitive
+// one the lstat finds nothing and the entry is not counted (the same answer as Resolve).
+func TestDiscoveryListMatchesEntryNamesCaseInsensitivelyAndConfirmsLikeResolve(t *testing.T) {
+	proj := dHome + "/.claude/projects/"
+	upper := strings.ToUpper(dUUID1)
+	for _, fold := range []bool{true, false} {
+		f := world(t, map[string]string{dUUID1: dRoot + "/sub"}, dRoot+"/sub")
+		f.dir(proj + "-srv-app-other")
+		f.file(proj + "-srv-app-other/" + upper + ".JSONL")
+		f.foldCase = fold
+		d := newDisc(f)
+		_, rerr := d.Resolve(t.Context(), dUUID1)
+		got := listUUIDs(t, d)
+		if fold && (rerr == nil || got[dUUID1]) {
+			t.Errorf("case-insensitive fs: Resolve err %v, List shows %v (both must refuse the duplicate)", rerr, got[dUUID1])
+		}
+		if !fold && (rerr != nil || !got[dUUID1]) {
+			t.Errorf("case-sensitive fs: Resolve err %v, List shows %v (both must admit)", rerr, got[dUUID1])
 		}
 	}
 }

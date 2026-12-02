@@ -96,13 +96,21 @@ func (r ExecRunner) Run(ctx context.Context, inv Invocation) (Result, error) {
 	} else if err := ValidateArgv(inv.Args); err != nil {
 		return res, err
 	}
+	return runProcess(ctx, r.Wrapper, inv, append([]string{"PATH=/usr/sbin:/usr/bin:/bin"}, inv.Env...))
+}
+
+// runProcess starts one validated invocation of bin with exactly env, reads its stdout line by line (signal plan,
+// reader close, timing) and returns the recorded Result. It is the shared body of ExecRunner (through the wrapper)
+// and SURunner (the single-user form: the claude binary directly).
+func runProcess(ctx context.Context, bin string, inv Invocation, env []string) (Result, error) {
+	res := Result{ExitCode: -1, InitAt: -1, ResultAt: -1, ExitAt: -1}
 	rd, wr, err := os.Pipe()
 	if err != nil {
 		return res, err
 	}
-	cmd := exec.Command(r.Wrapper, inv.Args...)
+	cmd := exec.Command(bin, inv.Args...)
 	cmd.Dir = inv.Dir
-	cmd.Env = append([]string{"PATH=/usr/sbin:/usr/bin:/bin"}, inv.Env...)
+	cmd.Env = env
 	cmd.Stdin = strings.NewReader(inv.Stdin)
 	cmd.Stdout = wr
 	var stderr bytes.Buffer

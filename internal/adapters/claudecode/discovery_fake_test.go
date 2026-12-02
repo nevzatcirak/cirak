@@ -23,6 +23,10 @@ type fakeTree struct {
 	reads    map[string]int // OpenDir count per directory
 	nextIno  uint64
 	readHook func(path string)
+	// failLstat makes Lstat of a path fail with a permission error (a readable but not searchable directory);
+	// foldCase makes Lstat match names case-insensitively (a case-insensitive filesystem such as the default macOS one).
+	failLstat map[string]bool
+	foldCase  bool
 }
 
 type fakeNode struct {
@@ -76,7 +80,18 @@ func (f *fakeTree) Lstat(p string) (NodeInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lstats++
+	if f.failLstat[p] {
+		return NodeInfo{}, &fs.PathError{Op: "lstat", Path: p, Err: fs.ErrPermission}
+	}
 	n, ok := f.nodes[p]
+	if !ok && f.foldCase {
+		for k, v := range f.nodes {
+			if strings.EqualFold(k, p) {
+				n, ok = v, true
+				break
+			}
+		}
+	}
 	if !ok {
 		return NodeInfo{}, &fs.PathError{Op: "lstat", Path: p, Err: fs.ErrNotExist}
 	}

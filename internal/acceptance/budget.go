@@ -35,6 +35,15 @@ func NewBudget(max int) (*Budget, error) {
 	return &Budget{max: max}, nil
 }
 
+// NewBudgetUpTo is NewBudget with the cap of the single-user canary (SUMaxRunsLimit): its closed probe set is larger than
+// the two-user items' (ADR-021 A1 section 2.6). The two-user NewBudget keeps its cap of 30.
+func NewBudgetUpTo(max, limit int) (*Budget, error) {
+	if max < 1 || max > limit {
+		return nil, fmt.Errorf("acceptance: the run budget must be 1..%d", limit)
+	}
+	return &Budget{max: max}, nil
+}
+
 // Take reserves one run, or reports ErrBudget (and stays stopped).
 func (b *Budget) Take() error {
 	b.mu.Lock()

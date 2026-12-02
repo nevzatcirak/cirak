@@ -135,3 +135,12 @@ func (o *ProdObserver) Describe() []string {
 	}
 	return pairs
 }
+
+// SinkAddress is the loopback "IP:port" the request sink listens on, "" when no sink is configured. The single-user
+// canary writes it into the hostile fixtures' ANTHROPIC_BASE_URL.
+func (o *ProdObserver) SinkAddress() string {
+	if o == nil || o.Sink == nil || o.Sink.ln == nil {
+		return ""
+	}
+	return o.Sink.ln.Addr().String()
+}

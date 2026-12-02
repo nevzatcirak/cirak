@@ -113,9 +113,10 @@ is the largest source of friction (the maintainer typed one by hand, #117).
   metadata through the confined reader, and an unadmitted one does not); `mcp.Server.authorized` (which gates
   `get_session`, `read_session_history`, `send_prompt`, the execution tools, `reply_permission` and the archive tools, and
   runs **before** `AllowsContext`); the discovery source, which becomes the bounded native listing in root mode; and the
-  dashboard source's own session gate. **Claude Code sessions are not covered by A1**: a `claudecode:` session stays
-  admitted by the operator list alone (ADR-021 section 6), the Claude paths keep reading the explicit list, and the adapter
-  cannot run, and `config check` refuses it, without `acl.sessions`.
+  dashboard source's own session gate. Claude Code sessions are admitted by the operator list, or in
+  `harness.claude.mode: single_user` also by root under ADR-021 A1 section 3; `config check` refuses an enabled adapter
+  without `acl.sessions` only in `two_user` mode. `Policy.Admits(id)` gains a third rule for `claudecode:` IDs accordingly;
+  the single-writer lock of a root-admitted Claude session is taken at its first `send_prompt`, as under A1 for OpenCode.
 
   **Writer ownership under A1** (found while implementing S1; the ADR text above assumed the ACL IDs exist at start).
   The single-writer locks of ADR-010 are taken at start for **every listed session**; with no list there is nothing to
