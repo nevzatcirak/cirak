@@ -419,11 +419,55 @@ func NewMessageItem(role string, parts []PartLine, diffState string, diffs []Dif
 	return m
 }
 
-// fitMarshaled drops nested lines (counting them) until the item is at most TimelineItemMarshaledBytes after marshaling.
+// fitMarshaled drops nested lines (counting them) until the item is at most TimelineItemMarshaledBytes after marshaling. It
+// is linear (#804 P3-1): every part and every diff line is marshaled ONCE and the sizes are summed, instead of marshaling
+// the whole item again after each dropped line. The envelope is measured with its worst-case markers (Truncated set and
+// the largest counts), so the sum never under-estimates; a last whole-item marshal confirms the result. Parts go first,
+// from the last, then diff files, from the last, exactly as before.
 func fitMarshaled(m *MessageItem) {
+	if n, ok := marshaledLen(m); ok && n <= TimelineItemMarshaledBytes {
+		return
+	}
+	partSize := make([]int, len(m.Parts))
+	diffSize := make([]int, len(m.Diffs))
+	total := 0
+	for i := range m.Parts {
+		n, _ := marshaledLen(m.Parts[i])
+		partSize[i] = n + 1 // the comma
+		total += partSize[i]
+	}
+	for i := range m.Diffs {
+		n, _ := marshaledLen(m.Diffs[i])
+		diffSize[i] = n + 1
+		total += diffSize[i]
+	}
+	env := *m
+	env.Parts, env.Diffs = nil, nil
+	env.Truncated = true
+	env.PartsMore = m.PartsMore + len(m.Parts)
+	env.DiffsMore = m.DiffsMore + len(m.Diffs)
+	n, _ := marshaledLen(env)
+	// the envelope's own "parts":[] / "diffs":[] keys are absent (omitempty) while a non-empty list adds them
+	total += n + len(`,"parts":[],"diffs":[]`)
+	np, nd := len(m.Parts), len(m.Diffs)
+	for total > TimelineItemMarshaledBytes && (np > 0 || nd > 0) {
+		if np > 0 {
+			np--
+			total -= partSize[np]
+		} else {
+			nd--
+			total -= diffSize[nd]
+		}
+	}
+	if np != len(m.Parts) || nd != len(m.Diffs) {
+		m.PartsMore += len(m.Parts) - np
+		m.DiffsMore += len(m.Diffs) - nd
+		m.Parts, m.Diffs = m.Parts[:np], m.Diffs[:nd]
+		m.Truncated = true
+	}
+	// the estimate is an upper bound; the confirming marshal keeps the cap a hard guarantee
 	for {
-		b, err := json.Marshal(m)
-		if err == nil && len(b) <= TimelineItemMarshaledBytes {
+		if n, ok := marshaledLen(m); ok && n <= TimelineItemMarshaledBytes {
 			return
 		}
 		switch {
@@ -438,6 +482,21 @@ func fitMarshaled(m *MessageItem) {
 		}
 		m.Truncated = true
 	}
+}
+
+// countWriter counts the bytes written and keeps none.
+type countWriter struct{ n int }
+
+func (c *countWriter) Write(p []byte) (int, error) { c.n += len(p); return len(p), nil }
+
+// marshaledLen is len(json.Marshal(v)) without keeping the bytes: the encoder reuses a pooled buffer, so measuring a
+// large escape-heavy value does not allocate its size again. ok is false when v cannot be marshaled.
+func marshaledLen(v any) (n int, ok bool) {
+	var c countWriter
+	if json.NewEncoder(&c).Encode(v) != nil {
+		return 0, false
+	}
+	return c.n - 1, true // Encode appends one newline
 }
 
 func clampLimit(n int) int {

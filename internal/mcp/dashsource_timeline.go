@@ -133,11 +133,24 @@ func (o openCodeNative) Window(ctx context.Context, limit int, before string) (d
 	if err != nil {
 		return dashboard.NativeWindow{}, err
 	}
-	w := dashboard.NativeWindow{Next: next, Messages: make([]dashboard.NativeMessage, 0, len(msgs))}
-	for _, m := range msgs {
-		w.Messages = append(w.Messages, convertMessage(m))
+	conv, err := convertWindow(ctx, msgs, convertMessage)
+	if err != nil {
+		return dashboard.NativeWindow{}, err
 	}
-	return w, nil
+	return dashboard.NativeWindow{Next: next, Messages: conv}, nil
+}
+
+// convertWindow converts a window message by message and stops at once when the request context ends (#804 P3-1: a
+// hostile window of escape-heavy messages used to be converted in full whatever the caller did).
+func convertWindow(ctx context.Context, msgs []opencode.Message, conv func(opencode.Message) dashboard.NativeMessage) ([]dashboard.NativeMessage, error) {
+	out := make([]dashboard.NativeMessage, 0, len(msgs))
+	for _, m := range msgs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		out = append(out, conv(m))
+	}
+	return out, nil
 }
 
 // convertMessage turns one native message into an atomic item. Part fields are read defensively and every one is
@@ -254,7 +267,8 @@ func (d *dashSource) claudeInput(id string, in *dashboard.TimelineInput) {
 			x.State, x.Updated, x.Ended = e.State, e.At, &t
 		}
 		if d.claudeH.Owns(exec) { // the adapter's own live view of an execution it holds wins over the recorded one
-			if live, err := d.claudeH.Get(exec); err == nil {
+			// the live record must name THIS session: a record of another session never replaces the recorded state (#804)
+			if live, err := d.claudeH.Get(exec); err == nil && live.SessionID == qualified {
 				x.State, x.Updated, x.Ended = live.State, live.Updated, copyTimePtr(live.Ended)
 				// item 7, the liveness half: the report-only block the Claude runner holds for a live execution (ADR-021 section
 				// 8, the ADR-017 analogue) and the first observation of a native-read failure window. There is no permission
