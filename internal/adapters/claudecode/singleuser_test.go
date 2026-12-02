@@ -25,6 +25,8 @@ func suConfig() ArgvConfig {
 			"/home/u/.config/cirak", "/home/u/.local/share/opencode", "/data/ocdata", "/run/user/1000", "/home/u/.config/opencode/auth.json"}}}
 }
 
+func suDeny() []string { return suConfig().SingleUser.Deny }
+
 func suBuild(t *testing.T, mod func(*ArgvConfig)) []string {
 	t.Helper()
 	c := suConfig()
@@ -67,12 +69,12 @@ func TestSingleUserArgvShapeIsPinned(t *testing.T) {
 			}
 		}
 	}
-	if err := CheckArgvSingleUser(argv, suHome); err != nil {
+	if err := CheckArgvSingleUser(argv, suHome, suDeny()); err != nil {
 		t.Fatalf("the built argv must pass its own check: %v", err)
 	}
 	// D44 Q3: no --model unless the operator set one; budget and model are optional additions
 	with := suBuild(t, func(c *ArgvConfig) { c.Model, c.MaxBudgetUSD = "sonnet", "1.50" })
-	if err := CheckArgvSingleUser(with, suHome); err != nil {
+	if err := CheckArgvSingleUser(with, suHome, suDeny()); err != nil {
 		t.Fatalf("model and budget: %v", err)
 	}
 	if !hasArg(with, "--model") || !hasArg(with, "--max-budget-usd") {
@@ -86,7 +88,7 @@ func TestSingleUserArgvShapeIsPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckArgvSingleUser(two, suHome); err == nil {
+	if err := CheckArgvSingleUser(two, suHome, suDeny()); err == nil {
 		t.Error("the single-user check accepted the two-user argv")
 	}
 }
@@ -127,11 +129,11 @@ func TestSingleUserSettingsDocument(t *testing.T) {
 	for _, v := range perms["deny"].([]any) {
 		rules[v.(string)] = true
 	}
-	// the core set is rendered even when the caller's list omits it; every supplied path too, for the four path tools,
-	// as the path itself and as its subtree
+	// the core set is rendered even when the caller's list omits it; every supplied path too, for the four path tools
+	// and the inert Bash belt (ADR-021 A1 section 2.5 item 2), as the path itself and as its subtree
 	for _, p := range []string{"/home/u/.claude", "/home/u/.config/anthropic", "/proc", "/sys",
 		"/home/u/.config/cirak", "/home/u/.local/share/opencode", "/data/ocdata", "/run/user/1000", "/home/u/.config/opencode/auth.json"} {
-		for _, tool := range []string{"Read", "Glob", "Grep", "Edit"} {
+		for _, tool := range []string{"Read", "Glob", "Grep", "Edit", "Bash"} {
 			for _, suffix := range []string{"", "/**"} {
 				rule := tool + "(/" + p + suffix + ")"
 				if !rules[rule] {
@@ -141,7 +143,7 @@ func TestSingleUserSettingsDocument(t *testing.T) {
 		}
 	}
 	for r := range rules {
-		if strings.HasPrefix(r, "Bash(") || strings.Contains(r, "~") {
+		if strings.Contains(r, "~") {
 			t.Errorf("unexpected rule %s", r)
 		}
 	}
@@ -195,7 +197,7 @@ func manyPaths(n int) []string {
 
 func TestCheckArgvSingleUserRefusesEveryDeviation(t *testing.T) {
 	good := suBuild(t, nil)
-	if err := CheckArgvSingleUser(good, suHome); err != nil {
+	if err := CheckArgvSingleUser(good, suHome, suDeny()); err != nil {
 		t.Fatal(err)
 	}
 	clone := func() []string { return append([]string(nil), good...) }
@@ -203,14 +205,14 @@ func TestCheckArgvSingleUserRefusesEveryDeviation(t *testing.T) {
 	for i := range good {
 		a := clone()
 		a[i] = a[i] + "X"
-		if err := CheckArgvSingleUser(a, suHome); err == nil {
+		if err := CheckArgvSingleUser(a, suHome, suDeny()); err == nil {
 			t.Errorf("accepted a changed argv[%d] %q", i, good[i])
 		}
 	}
 	// every element dropped, and an extra argument, a positional (a prompt) and a reordering
 	for i := range good {
 		a := append(clone()[:i], clone()[i+1:]...)
-		if err := CheckArgvSingleUser(a, suHome); err == nil {
+		if err := CheckArgvSingleUser(a, suHome, suDeny()); err == nil {
 			t.Errorf("accepted argv without element %d %q", i, good[i])
 		}
 	}
@@ -221,12 +223,12 @@ func TestCheckArgvSingleUserRefusesEveryDeviation(t *testing.T) {
 		"uuid resume":      append(append([]string{}, good[:2]...), append([]string{suUUID}, good[3:]...)...),
 		"other transcript": func() []string { a := clone(); a[2] = "/home/u/.ssh/id_rsa"; return a }(),
 	} {
-		if err := CheckArgvSingleUser(a, suHome); err == nil {
+		if err := CheckArgvSingleUser(a, suHome, suDeny()); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}
 	// another home
-	if err := CheckArgvSingleUser(good, "/home/other"); err == nil {
+	if err := CheckArgvSingleUser(good, "/home/other", suDeny()); err == nil {
 		t.Error("the resume path must be pinned to the caller's home")
 	}
 }
@@ -264,7 +266,7 @@ func TestCheckArgvSingleUserSettingsAreCanonicalAndComplete(t *testing.T) {
 		"claudeMd excludes cut": func(m map[string]any) { m["claudeMdExcludes"] = m["claudeMdExcludes"].([]any)[:3] },
 	}
 	for name, mut := range cases {
-		if err := CheckArgvSingleUser(with(mut), suHome); err == nil {
+		if err := CheckArgvSingleUser(with(mut), suHome, suDeny()); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}
@@ -276,7 +278,7 @@ func TestCheckArgvSingleUserSettingsAreCanonicalAndComplete(t *testing.T) {
 			d := perms(m)["deny"].([]any)
 			perms(m)["deny"] = append(append([]any{}, d[:drop]...), d[drop+1:]...)
 		})
-		if err := CheckArgvSingleUser(a, suHome); err == nil {
+		if err := CheckArgvSingleUser(a, suHome, suDeny()); err == nil {
 			t.Errorf("accepted the document without deny rule %d %v", i, rules[i])
 		}
 	}
@@ -366,6 +368,11 @@ func TestValidateSingleUserCommand(t *testing.T) {
 		"dir foreign owner":  func(f fakeFS) { f["/home/u/.local/bin"] = FileInfo{Mode: fs.ModeDir | 0o755, UID: 4242, Nlink: 2} },
 		"ancestor symlink":   func(f fakeFS) { f["/home/u/.local"] = FileInfo{Mode: fs.ModeSymlink | 0o777, UID: uid, Nlink: 1} },
 		"missing":            func(f fakeFS) { delete(f, cmd) },
+		// R755 P3-2 (B): every ancestor is held to the owner and mode rule, as ValidateWrapper does
+		"ancestor foreign owner":  func(f fakeFS) { f["/home/u"] = FileInfo{Mode: fs.ModeDir | 0o755, UID: 4242, Nlink: 2} },
+		"ancestor group writable": func(f fakeFS) { f["/home/u/.local"] = FileInfo{Mode: fs.ModeDir | 0o775, UID: uid, Nlink: 2} },
+		"ancestor other writable": func(f fakeFS) { f["/home"] = FileInfo{Mode: fs.ModeDir | 0o757, UID: 0, Nlink: 2} },
+		"root dir other writable": func(f fakeFS) { f["/"] = FileInfo{Mode: fs.ModeDir | 0o777, UID: 0, Nlink: 2} },
 	}
 	for name, mod := range refuse {
 		if err := ValidateSingleUserCommand(mk(mod), cmd, uid); err == nil {
@@ -390,5 +397,42 @@ func TestPathsOverlap(t *testing.T) {
 		if got := PathsOverlap(c.a, c.b); got != c.want {
 			t.Errorf("PathsOverlap(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+// R755 P2-1: the exec-time check compares the settings document with the EXPECTED deny list (the configured one), not
+// with the entries parsed out of the argv itself, so a list lost on the way to the argv is refused at spawn.
+func TestCheckArgvSingleUserPinsTheExpectedDenyList(t *testing.T) {
+	full := suBuild(t, nil)
+	if err := CheckArgvSingleUser(full, suHome, suDeny()); err != nil {
+		t.Fatal(err)
+	}
+	// the argv lost the configured list (only the core set rendered): refused against the configured list
+	lost := suBuild(t, func(c *ArgvConfig) { c.SingleUser.Deny = nil })
+	if err := CheckArgvSingleUser(lost, suHome, suDeny()); err == nil {
+		t.Error("an argv that dropped the configured deny list was accepted")
+	}
+	// the argv lost one configured entry
+	for i := range suDeny() {
+		one := suBuild(t, func(c *ArgvConfig) {
+			d := suDeny()
+			c.SingleUser.Deny = append(d[:i:i], d[i+1:]...)
+		})
+		if err := CheckArgvSingleUser(one, suHome, suDeny()); err == nil {
+			t.Errorf("an argv without deny entry %q was accepted", suDeny()[i])
+		}
+	}
+	// an argv with an entry the configuration does not have is refused too (not a superset either)
+	more := suBuild(t, func(c *ArgvConfig) { c.SingleUser.Deny = append(suDeny(), "/srv/extra") })
+	if err := CheckArgvSingleUser(more, suHome, suDeny()); err == nil {
+		t.Error("an argv with an extra deny entry was accepted")
+	}
+	// the core set alone is the expected list when the configuration has no extra entries
+	if err := CheckArgvSingleUser(lost, suHome, nil); err != nil {
+		t.Errorf("a core-only argv against an empty list: %v", err)
+	}
+	// an invalid expected list is an error, not a pass
+	if err := CheckArgvSingleUser(full, suHome, []string{"relative"}); err == nil {
+		t.Error("an invalid expected list was accepted")
 	}
 }

@@ -72,10 +72,12 @@ type singleSettingsDoc struct {
 	} `json:"permissions"`
 }
 
-// singleDenyTools are the tools the path rules are written for: the three read tools and Edit as an inert belt (the
-// profile has no Edit). No Bash rule is rendered: a Bash rule matches a command pattern, not a path, so a path-shaped
-// one would be meaningless; the canary of slice S4 observes the Bash exposure instead.
-var singleDenyTools = []string{"Read", "Glob", "Grep", "Edit"}
+// singleDenyTools are the tools the path rules are written for: the three read tools, plus Edit and Bash as inert
+// belts for the same paths (the profile has neither tool; ADR-021 A1 section 2.5 item 2 requires them so that
+// Read/Glob/Grep/Edit/Bash are covered if the profile is ever widened). A Bash rule matches the command text, not a path,
+// so these two rules are belts only: they cannot be relied on to stop a shell command, which is why the profile has no
+// Bash and the canary of slice S4 observes the Bash exposure.
+var singleDenyTools = []string{"Read", "Glob", "Grep", "Edit", "Bash"}
 
 // coreDeny is the set rendered whatever the caller's list holds: the CLI's own credential directories and the
 // process and kernel surfaces.
@@ -180,9 +182,10 @@ func buildSingleUserArgv(c ArgvConfig) ([]string, error) {
 
 // CheckArgvSingleUser is the allow-pattern for the single-user argv about to be exec'd: exactly the
 // buildSingleUserArgv shape, nothing else, with the resume value pinned to the caller's transcript layout and the
-// settings document the canonical rendering of its own deny entries (so a dropped rule, a changed flag, an extra
-// argument or a positional is refused).
-func CheckArgvSingleUser(argv []string, home string) error {
+// settings document the canonical rendering of the EXPECTED deny list (the configured one plus the core set), so a
+// dropped or extra rule, a changed flag, an extra argument or a positional is refused, and so is an argv that lost
+// the configured list on its way here (R755 P2-1: a document that is merely canonical for some list proves nothing).
+func CheckArgvSingleUser(argv []string, home string, deny []string) error {
 	bad := errors.New("claudecode: argv does not match the pinned single-user shape")
 	i := 0
 	expect := func(want ...string) bool {
@@ -212,7 +215,7 @@ func CheckArgvSingleUser(argv []string, home string) error {
 	}
 	settings := argv[i]
 	i++
-	if err := checkSingleSettings(settings, home); err != nil {
+	if err := checkSingleSettings(settings, home, deny); err != nil {
 		return err
 	}
 	if !expect("--tools") || i >= len(argv) {
@@ -241,37 +244,30 @@ func CheckArgvSingleUser(argv []string, home string) error {
 	return nil
 }
 
-func checkSingleSettings(s, home string) error {
+func checkSingleSettings(s, home string, deny []string) error {
+	bad := errors.New("claudecode: --settings is not the pinned single-user document")
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.DisallowUnknownFields()
 	var d singleSettingsDoc
 	if err := dec.Decode(&d); err != nil || dec.More() || len(d.ClaudeMdExcludes) != len(claudeMdNames) {
-		return errors.New("claudecode: --settings is not the pinned single-user document")
+		return bad
 	}
 	root := strings.TrimSuffix(d.ClaudeMdExcludes[0], "/"+claudeMdNames[0])
-	var entries []string
-	for _, r := range d.Permissions.Deny {
-		inner, ok := strings.CutPrefix(r, "Read(/")
-		if !ok || !strings.HasSuffix(inner, ")") || strings.HasSuffix(inner, "/**)") {
-			continue
-		}
-		entries = append(entries, strings.TrimSuffix(inner, ")"))
-	}
-	entries, err := denyEntries(home, entries)
+	entries, err := denyEntries(home, deny)
 	if err != nil {
-		return errors.New("claudecode: --settings is not the pinned single-user document")
+		return bad
 	}
 	want, err := renderSingleSettings(root, entries)
 	if err != nil || want != s {
-		return errors.New("claudecode: --settings is not the pinned single-user document")
+		return bad
 	}
 	return nil
 }
 
 // ValidateSingleUserCommand applies ADR-021 A1 section 2.5 item 9 and section 6 to the claude binary of the single-user
 // mode: an absolute clean path without whitespace to a regular executable file, not a symlink and not set-id, owned by
-// the caller or root and not group/other-writable, in a directory with the same ownership and mode rule and without a
-// symlink or non-directory component anywhere on the path. A process of the same uid can still replace the file: this is a
+// the caller or root and not group/other-writable, in directories that are real directories owned by the caller or
+// root and not group/other-writable at every level of the path (as ValidateWrapper holds every ancestor; R755 P3-2). A process of the same uid can still replace the file: this is a
 // consistency check, not a boundary (the version check at the first init event catches a swap).
 func ValidateSingleUserCommand(fsys FS, p string, uid uint32) error {
 	if err := cleanAbs(p); err != nil || p == "/" || strings.ContainsAny(p, " \t\n\r") {
@@ -295,22 +291,18 @@ func ValidateSingleUserCommand(fsys FS, p string, uid uint32) error {
 	case info.Mode&(fs.ModeSetuid|fs.ModeSetgid) != 0:
 		return errors.New("claudecode: command is set-id")
 	}
-	dirs := ancestors(p)
-	for n, d := range dirs {
+	for _, d := range ancestors(p) {
 		di, err := fsys.Lstat(d)
 		if err != nil {
 			return fmt.Errorf("claudecode: command directory: %w", err)
 		}
-		if di.isSymlink() || !di.isDir() {
+		switch {
+		case di.isSymlink() || !di.isDir():
 			return errors.New("claudecode: command path has a non-directory or symlink component")
-		}
-		if n == len(dirs)-1 { // the directory that holds the file
-			if di.UID != uid && di.UID != 0 {
-				return errors.New("claudecode: command directory is owned by another user")
-			}
-			if di.Mode.Perm()&0o022 != 0 {
-				return errors.New("claudecode: command directory is group or other writable")
-			}
+		case di.UID != uid && di.UID != 0:
+			return errors.New("claudecode: command directory is owned by another user")
+		case di.Mode.Perm()&0o022 != 0:
+			return errors.New("claudecode: command directory is group or other writable")
 		}
 	}
 	return nil

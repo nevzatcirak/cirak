@@ -385,7 +385,7 @@ func (e *Executor) work(r *run, prompt string) {
 		argv, err = claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: e.cfg.Model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.root, Tools: e.cfg.Tools, SingleUser: &claudecode.SingleUser{Home: su.Home, Transcript: r.transcript, Deny: su.Deny}})
 		if err == nil {
-			err = claudecode.CheckArgvSingleUser(argv, su.Home)
+			err = claudecode.CheckArgvSingleUser(argv, su.Home, su.Deny)
 		}
 		envCfg.SingleUser = true
 	} else {

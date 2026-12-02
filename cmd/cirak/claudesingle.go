@@ -581,7 +581,7 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 		rep.refuse("%s", p)
 	}
 	if len(probs) == 0 {
-		rep.ok("harness.claude single_user (command, pin, deny paths, roots); the single-user runner is slice S2, so this build validates and pins but does not start it")
+		rep.ok("harness.claude single_user (command, pin, deny paths, roots); this build validates the command, the pin and the deny paths and has the single-user runner shape, but cirak does not start the adapter in single_user until the transcript resolver of slice S3 exists")
 	}
 }
 

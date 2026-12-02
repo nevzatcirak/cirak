@@ -144,7 +144,7 @@ func openClaudeAt(env, sys func(string) string, allowedRoots, allowedSessions []
 	}
 	if mode == claudeModeSingleUser {
 		// ADR-021 A1 slice S1: the single-user config is validated with the rules of `config check`, then the
-		// adapter stays off: the runner shape is slice S2, so this build never starts a child in this mode.
+		// adapter stays off: slice S2 has the runner shape, but nothing resolves a transcript until slice S3, so cirak never starts a child in this mode.
 		if probs := claudeSingleUserProblems(env, sys, allowedRoots, claudeCallerUID(), claudeCallerHome, cfgPath); len(probs) > 0 {
 			return nil, fmt.Errorf("harness.claude (single_user): %s", strings.Join(probs, "; "))
 		}

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"io/fs"
 	"path/filepath"
 	"reflect"
@@ -56,11 +57,40 @@ func TestSingleUserSpawnIsDirectWithTheSingleUserShape(t *testing.T) {
 	if spec.Path != wrapperPath || spec.Dir != h.root(1) {
 		t.Fatalf("spec path/dir = %q %q", spec.Path, spec.Dir)
 	}
-	if err := claudecode.CheckArgvSingleUser(spec.Argv, suHome); err != nil {
+	if err := claudecode.CheckArgvSingleUser(spec.Argv, suHome, suRuntime().Deny); err != nil {
 		t.Fatalf("argv: %v\n%q", err, spec.Argv)
 	}
 	if err := claudecode.CheckArgv(spec.Argv); err == nil {
 		t.Error("the two-user check accepted the single-user argv")
+	}
+	// R755 P2-1: the configured deny list reaches the spawned --settings: every entry (and the core set) and its subtree
+	// twin, for the four path tools and the inert Bash belt.
+	var settings string
+	for i, a := range spec.Argv {
+		if a == "--settings" {
+			settings = spec.Argv[i+1]
+		}
+	}
+	var doc struct {
+		Permissions struct {
+			Deny []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(settings), &doc); err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	rules := map[string]bool{}
+	for _, r := range doc.Permissions.Deny {
+		rules[r] = true
+	}
+	for _, p := range append([]string{suHome + "/.claude", suHome + "/.config/anthropic", "/proc", "/sys"}, suRuntime().Deny...) {
+		for _, tool := range []string{"Read", "Glob", "Grep", "Edit", "Bash"} {
+			for _, suffix := range []string{"", "/**"} {
+				if rule := tool + "(/" + p + suffix + ")"; !rules[rule] {
+					t.Errorf("the spawned --settings lacks %s", rule)
+				}
+			}
+		}
 	}
 	wantResume, _ := suTranscript(h.sessions[0])
 	var resume string
