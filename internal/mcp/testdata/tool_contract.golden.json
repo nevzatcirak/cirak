@@ -1503,6 +1503,9 @@
                 "session_creation": {
                   "type": "boolean"
                 },
+                "session_creation_reason": {
+                  "type": "string"
+                },
                 "version": {
                   "type": "string"
                 }

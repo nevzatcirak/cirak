@@ -209,7 +209,8 @@ func TestClaudeEnabledRoutesTheSessionTools(t *testing.T) {
 	c := structured(t, invoke(t, client, "get_harness_capabilities", map[string]any{"session_id": claudeGlobal}, false))
 	blk, _ := c["claudecode"].(map[string]any)
 	if blk == nil || blk["harness"] != "claudecode" || blk["version"] != "2.1.322" || blk["resume_exact_id"] != true || blk["native_lock"] != false || blk["history_source"] != "bridge_record" ||
-		blk["permission_relay"] != false || blk["interrupt"] != "sigint_then_sigterm" || blk["active_terminal_control"] != false || blk["session_creation"] != false || blk["read_only_tools"] != true {
+		blk["permission_relay"] != false || blk["interrupt"] != "sigint_then_sigterm" || blk["active_terminal_control"] != false || blk["session_creation"] != false || blk["read_only_tools"] != true ||
+		!strings.Contains(fmt.Sprint(blk["session_creation_reason"]), "D41") {
 		t.Fatalf("capabilities = %v", c)
 	}
 }

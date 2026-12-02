@@ -234,7 +234,12 @@ func parseOpenCodePaths(out []byte, home string) []string {
 	var paths []string
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {
-		label, rest, ok := strings.Cut(strings.TrimSpace(line), " ")
+		line = strings.TrimSpace(line)
+		i := strings.IndexAny(line, " \t")
+		if i < 0 {
+			continue
+		}
+		label, rest, ok := line[:i], line[i+1:], true
 		label = strings.ToLower(strings.TrimSuffix(label, ":"))
 		if !ok || !openCodeLabels[label] {
 			continue
@@ -486,6 +491,15 @@ func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid 
 		}
 	}
 	probs = append(probs, claudeValueProblems(env, callerHome)...)
+	if herr == nil {
+		// every protected path becomes an inline deny rule (slice S2); one that cannot be rendered is refused here, not
+		// dropped at the first run
+		if _, err := claudecode.SingleUserDenyEntries(callerHome, claudeDenyList(env, sys, callerHome, cfgPath)); errors.Is(err, claudecode.ErrSingleSettingsTooLarge) {
+			add("the protected paths render a --settings document over the argument-size limit (the kernel refuses a single argument of 128 KiB): reduce or shorten the deny paths")
+		} else if err != nil {
+			add("a protected path cannot be rendered into the inline deny rules (no glob, quote, backslash, parenthesis, comma or control character, at most 1024 bytes)")
+		}
+	}
 	// ADR-021 A1 section 2.5 item 7: a root that equals, contains or is contained by a protected path is refused
 	// in both directions (inside the working directory a deny rule is all that is left).
 	if herr == nil {
@@ -569,6 +583,21 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 		rep.refuse("%s", p)
 	}
 	if len(probs) == 0 {
-		rep.ok("harness.claude single_user (command, pin, deny paths, roots); the single-user runner is slice S2, so this build validates and pins but does not start it")
+		rep.ok("harness.claude single_user (command, pin, deny paths, roots); this build validates the command, the pin and the deny paths and has the single-user runner shape, but cirak does not start the adapter in single_user until the transcript resolver of slice S3 exists")
 	}
+}
+
+// claudeSingleUserRuntime builds the S2 runner configuration from the effective configuration: the caller's home and
+// uid and the resolved deny list (claudeDenyList: the CLI's directories, the declared deny_paths with the installed
+// OpenCode layout, every Cirak file and state directory, /proc, /sys and the runtime directory, each in both path
+// spellings). An entry that cannot be rendered into the inline deny rules fails closed: nothing is dropped silently.
+// The transcript resolver is slice S3's; without it the runner refuses the configuration.
+func claudeSingleUserRuntime(env, sys func(string) string, home, cfgPath string, uid int) (*claudecode.SingleUserRuntime, error) {
+	deny := claudeDenyList(env, sys, home, cfgPath)
+	if _, err := claudecode.SingleUserDenyEntries(home, deny); errors.Is(err, claudecode.ErrSingleSettingsTooLarge) {
+		return nil, errors.New("the protected paths render a --settings document over the argument-size limit: reduce or shorten the deny paths")
+	} else if err != nil {
+		return nil, errors.New("a protected path cannot be rendered into the inline deny rules")
+	}
+	return &claudecode.SingleUserRuntime{Home: home, UID: uint32(uid), Deny: deny}, nil
 }
