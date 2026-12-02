@@ -20,7 +20,7 @@ import (
 // pureCoreImports is the EXACT import set of the pure core's non-test files;
 // adding an import (any import) fails this test until a reviewer extends the list.
 var pureCoreImports = []string{
-	"bufio", "bytes", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "fmt", "io", "io/fs",
+	"bufio", "bytes", "context", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "fmt", "io", "io/fs",
 	"os", "path", "path/filepath", "regexp", "sort", "strconv", "strings", "sync", "syscall", "time", "unicode/utf8",
 }
 

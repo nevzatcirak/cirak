@@ -37,6 +37,8 @@ type fakeClaude struct {
 	models          []string
 	allowedModels   []string
 	configuredModel string
+	sendCtxAdmitted *claudecode.Admitted // the chain the Send call's context carried (root admission)
+	sendOK          func(string) bool    // a session the explicit list does not hold but the adapter admits (root admission)
 }
 
 func newFakeClaude() *fakeClaude {
@@ -56,10 +58,11 @@ func (f *fakeClaude) Session(id string) (claudecode.Session, bool) {
 func (f *fakeClaude) State(string) string { f.mu.Lock(); defer f.mu.Unlock(); return f.state }
 func (f *fakeClaude) Version() string     { return "2.1.322" }
 func (f *fakeClaude) Model() string       { return "claude-sonnet-5-5" }
-func (f *fakeClaude) Send(_ context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
+func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.Session(session); !ok {
+	f.sendCtxAdmitted = claudecode.AdmittedFrom(ctx)
+	if _, ok := f.Session(session); !ok && !(f.sendOK != nil && f.sendOK(session)) {
 		return execution.Execution{}, false, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
 	}
 	// Mirror the executor's rule, so the MCP tests cannot hide a layer mismatch (R754 P1-1):
@@ -175,7 +178,7 @@ func TestClaudeEnabledRoutesTheSessionTools(t *testing.T) {
 	f := enableClaude(t, bridge)
 	// The merge step on its own (the real list_sessions / find_sessions handlers run end to end
 	// in claude_discovery_test.go, with an OpenCode session and a Claude one in the ACL).
-	merged := bridge.mergeClaude([]Session{{SessionID: "opencode:ses_b", Harness: "opencode"}, {SessionID: "opencode:ses_a", Harness: "opencode"}})
+	merged := bridge.mergeClaude(context.Background(), []Session{{SessionID: "opencode:ses_b", Harness: "opencode"}, {SessionID: "opencode:ses_a", Harness: "opencode"}})
 	var ids []string
 	for _, s := range merged {
 		ids = append(ids, s.SessionID)
@@ -184,7 +187,7 @@ func TestClaudeEnabledRoutesTheSessionTools(t *testing.T) {
 		t.Fatalf("merged = %v", merged)
 	}
 	delete(bridge.Policy.Sessions, claudeGlobal)
-	if v := bridge.claudeViews(); len(v) != 0 {
+	if v := bridge.claudeViews(context.Background()); len(v) != 0 {
 		t.Fatalf("a session outside the ACL is listed: %v", v)
 	}
 	bridge.Policy.Sessions[claudeGlobal] = true

@@ -17,8 +17,9 @@ type run struct {
 	e                    *Executor
 	id, session, uuid    string
 	root                 string
-	model                string // the effective per-run model (ADR-030 S3), "" when none is configured
-	transcript           string // single-user mode: the admitted transcript path (the --resume value)
+	model                string               // the effective per-run model (ADR-030 S3), "" when none is configured
+	transcript           string               // single-user mode: the admitted transcript path (the --resume value)
+	adm                  *claudecode.Admitted // single-user root admission: the resolved directory, transcript and chain
 	done                 chan struct{}
 	mu                   sync.Mutex
 	view                 execution.Execution
@@ -399,6 +400,15 @@ func (e *Executor) work(r *run, prompt string) {
 	var env []string
 	if err == nil {
 		env, err = claudecode.ScrubEnv(nil, envCfg)
+	}
+	if err != nil {
+		r.feed(claudecode.Step{Kind: claudecode.StepSpawnFailed})
+		return
+	}
+	if err == nil && r.adm != nil {
+		// ADR-021 A1 section 3.3 item 8: immediately before exec, the whole chain (/ down to the project directory and the
+		// transcript path) is re-checked; a component, a device or an inode that changed since admission refuses the start.
+		err = r.adm.Recheck(e.cfg.SingleUser.Tree)
 	}
 	if err != nil {
 		r.feed(claudecode.Step{Kind: claudecode.StepSpawnFailed})

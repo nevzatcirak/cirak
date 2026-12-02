@@ -191,8 +191,10 @@ func checkCommand(cfg Config) error {
 		return claudecode.ValidateWrapper(cfg.FS, cfg.Wrapper)
 	}
 	switch {
-	case su.Transcript == nil:
+	case su.Transcript == nil && su.Resolve == nil:
 		return errors.New("runner: the single-user mode needs a transcript resolver")
+	case su.Resolve != nil && su.Tree == nil:
+		return errors.New("runner: the single-user root admission needs the filesystem of its pre-exec recheck")
 	case cfg.Env.Home != su.Home:
 		return errors.New("runner: the single-user child HOME must be the caller's home")
 	}
@@ -264,6 +266,10 @@ func (e *Executor) Send(ctx context.Context, req Request) (execution.Execution, 
 	if perr != nil || strings.TrimSpace(req.Prompt) == "" || len(req.Prompt) > 32768 || len(req.Key) < 8 || len(req.Key) > 128 {
 		return execution.Execution{}, false, execution.Fail("INVALID_INPUT", "invalid session, prompt or idempotency key")
 	}
+	adm, aerr := e.admitByRoot(ctx, req.Session, uuid)
+	if aerr != nil {
+		return execution.Execution{}, false, aerr
+	}
 	m, merr := e.effectiveModel(req.Model)
 	if merr != nil {
 		return execution.Execution{}, false, merr
@@ -306,7 +312,7 @@ retry:
 	// Reserve the guard before any IO, so unrelated sessions are not blocked. The child
 	// slot is taken only after the preflight: a session that is refused is told so
 	// (NOT_FOUND, FORBIDDEN) even at capacity.
-	r := e.newRun(uuid, req)
+	r := e.newRun(uuid, req, adm)
 	e.busy[req.Session] = r.id
 	e.runs[r.id] = r
 	e.pending[k] = make(chan struct{})
@@ -368,10 +374,18 @@ func keyPrefix(key string) string {
 // A failure starts no child and the caller releases only its own reservation.
 func (e *Executor) preflight(r *run) error {
 	s, ok := e.sessions[r.session]
+	if r.adm != nil {
+		// root admission (slice S3): the session exists only as the resolution just found it; its writer lock is taken
+		// now, at its first prompt (ADR-021 A1 section 3.4), like an OpenCode session admitted by root.
+		s, ok = claudecode.Session{ID: r.session, Root: r.adm.Dir}, true
+		if err := e.cfg.Locks.Ensure(r.session); err != nil {
+			return execution.Fail("FORBIDDEN", "writer ownership of the session could not be taken")
+		}
+	}
 	if !ok {
 		return execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
 	}
-	if !e.cfg.Locks.Held(r.session) {
+	if !e.cfg.Locks.Held(r.session) && r.adm == nil {
 		return execution.Fail("FORBIDDEN", "writer ownership of the session is not held")
 	}
 	if err := e.cfg.RootCheck(s.Root); err != nil {
@@ -384,7 +398,13 @@ func (e *Executor) preflight(r *run) error {
 		// ADR-021 A1: the resume value is the admitted transcript of exactly this session, and the root must not
 		// equal, contain or lie inside any path of the deny list (inside the working directory a deny rule is all
 		// that is left).
-		tp, err := su.Transcript(s)
+		var tp string
+		var err error
+		if r.adm != nil {
+			tp = r.adm.Transcript
+		} else {
+			tp, err = su.Transcript(s)
+		}
 		if err != nil || !claudecode.ValidTranscriptPath(tp, su.Home) || filepath.Base(tp) != s.UUID()+".jsonl" {
 			return execution.Fail("FORBIDDEN", "the session transcript could not be admitted")
 		}
@@ -622,12 +642,50 @@ func (e *Executor) Close() []string {
 	return abandoned
 }
 
-func (e *Executor) newRun(uuid string, req Request) *run {
+// admitByRoot is the per-call root admission of the single-user mode (slice S3): a claudecode: session that is not on the
+// explicit list is resolved by the names-only resolution, every call, and nothing is remembered. It returns nil for a
+// listed session, for the two-user mode and when the mode has no resolver (the S2 behaviour).
+func (e *Executor) admitByRoot(ctx context.Context, session, uuid string) (*claudecode.Admitted, error) {
+	su := e.cfg.SingleUser
+	if su == nil || su.Resolve == nil {
+		return nil, nil
+	}
+	if _, listed := e.sessions[session]; listed {
+		return nil, nil
+	}
+	adm := claudecode.AdmittedFrom(ctx)
+	if adm == nil || adm.ID != session || adm.UUID != uuid {
+		a, err := su.Resolve(ctx, uuid)
+		switch {
+		case err == nil:
+			adm = &a
+		case errors.Is(err, claudecode.ErrNotAdmitted):
+			return nil, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist and is not admitted by root")
+		default:
+			return nil, execution.Fail("UPSTREAM_FAILURE", "the session discovery could not complete")
+		}
+	} // else: resolved by this same call's admission (one budget per call); the pre-exec recheck still runs
+	if su.RootCheck != nil {
+		ok, err := su.RootCheck(ctx, session, adm.Dir)
+		if err != nil {
+			return nil, execution.Fail("UPSTREAM_FAILURE", "the workspace check could not complete")
+		}
+		if !ok {
+			return nil, execution.Fail("FORBIDDEN", "workspace not authorized")
+		}
+	}
+	return adm, nil
+}
+
+func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *run {
 	now := e.cfg.Now().UTC()
 	id := token()
 	root := e.sessions[req.Session].Root
+	if adm != nil {
+		root = adm.Dir // the child runs in the ONE project directory the resolution found (ADR-021 A1 section 3.3 item 7)
+	}
 	return &run{
-		e: e, id: id, session: req.Session, uuid: uuid, root: root, model: req.Model, done: make(chan struct{}),
+		e: e, id: id, session: req.Session, uuid: uuid, root: root, adm: adm, model: req.Model, done: make(chan struct{}),
 		view:     execution.Execution{ID: id, SessionID: req.Session, MessageID: "msg_" + id[:16], Model: req.Model, State: "submitting", Started: now, Updated: now},
 		m:        claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools}),
 		liveness: execution.NewClaudeLiveness(e.cfg.NoProgressS, e.cfg.ToolLongS),
