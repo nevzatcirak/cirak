@@ -17,3 +17,10 @@ guessed in a test.
 | `vcs_diff_raw_148842e.txt` | `GET /vcs/diff/raw`: plain `text/x-diff` |
 
 Secrets in these files are fake (`sk-ant-FAKE...`), only there to exercise redaction.
+
+`messages_parts_1_19_4.json` (ADR-031 S3 step 0, 2026-12-02) is **hand-written from the upstream source of the release tag
+`v1.19.4`** (`packages/sdk/js/src/gen/types.gen.ts` and `packages/opencode/src/session/message-v2.ts`, read through a
+read-only fetch), **not captured from a live server (UNVERIFIED)**. It shows the `{info, parts}` shape the timeline reader
+decodes: a user message with `info.summary.diffs`, and an assistant message with a `text`, `reasoning`, `tool` (the four
+states `pending`, `running`, `completed`, `error`), `step-start`, `step-finish` and `patch` part.
+

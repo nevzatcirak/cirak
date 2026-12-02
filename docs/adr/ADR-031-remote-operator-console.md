@@ -333,6 +333,25 @@ is paged; a single window over the cap is the stated residual above), and no sou
 - **Interface additions (amendment of T11, proposed):** `Source` gains exactly one reader,
   `SessionTimeline(ctx, harness, id string, page TimelinePage) (Timeline, error)`; the method-set test is updated in
   the same slice, and a test still proves that no method of `Source` mutates.
+- **S3 step 0 record (2026-12-02; read-only fetch of the upstream source at the release tag `v1.19.4`, output treated as data;
+  fixture `internal/adapters/opencode/testdata/messages_parts_1_19_4.json`, hand-written from it, NOT captured from a live
+  server).** *Part union* (`types.gen.ts`): every part has `id`, `sessionID`, `messageID`, `type`; the variants are `text`
+  (`text`, optional `synthetic`, `ignored`, `time`), `reasoning` (`text`, `time`), `tool` (`callID`, `tool`, `state`), `file`
+  (`mime`, `filename?`, `url`), `subtask`, `step-start`, `step-finish` (`reason`, `cost`, `tokens`), `snapshot`, `patch`
+  (`hash`, `files[]`), `agent`, `retry`, `compaction`. *Tool state:* `pending` has only `input` and `raw`; `running` has `input`,
+  optional `title`, `time.start`; `completed` has `input`, `output`, `title`, `metadata`, `time{start,end}`; `error` has
+  `input`, `error`, `time{start,end}` and **no** `title` or `output`. The timeline therefore treats `title`, `output` and
+  `time` as optional and never assumes them. *Message info:* a user message has `role`, `time.created`, `agent`,
+  `model{providerID,modelID}` (nested) and optional `summary{title?, body?, diffs[]}` with `FileDiff{file, before, after,
+  additions, deletions}` and **no `status` field at this tag**; an assistant message has `time{created, completed?}`,
+  `parentID`, flat `modelID`/`providerID`, `path{cwd,root}`, `finish?`, `error?`, and `summary` is a boolean there (so the
+  diff list is read from user messages only). *Order:* the upstream `page()` queries `ORDER BY time_created DESC, id DESC`
+  with `limit+1`, then reverses, so a page is **oldest-first within the page** and its returned cursor is the **oldest row of
+  the page**, to be passed as `before` for the next older page; parts of a message are ordered by part id. **UNVERIFIED:** the
+  route handler was not fetched, so that `GET /session/:id/message` returns exactly `page()`'s order, that it sets
+  `X-Next-Cursor` (the Bridge's `HistoryPage` reads that header), the default `limit`, and whether the generated SDK's
+  `before` query exists at this tag (the OpenAPI document lists it). The Bridge keeps depending only on "chronological within
+  a page, `before` continues toward older messages" (the stated MCP server instruction), and locates every anchor by ID.
 - **UNVERIFIED:** the response shape of OpenCode `parts` (tool part fields, text part fields). ADR-023 recorded only
   `info.summary`; slice 3 step 0 must record the shapes from the pinned upstream source and fixture them before the
   merge code is written. The routes of this section are those of the ADR-023 pin (`148842ef`, verified against ADR-023
