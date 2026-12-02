@@ -69,6 +69,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(runAdmin(os.Args[2:], envOnly, os.Stdout, os.Stderr))
 	}
+	// ADR-031 S1: the console gate, a separate process of the same binary; it never opens the writer lock, the
+	// native client or the Bridge listener.
+	if len(os.Args) > 1 && os.Args[1] == "console" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runConsole(os.Args[2:], productionConsoleDeps(ctx, envOnly, os.Stdout, os.Stderr))
+		stop()
+		os.Exit(code)
+	}
 	// ADR-027 section 1.2: flag, then environment, then the config file, then the default. With no file
 	// the effective environment is the process environment, exactly as before. Every start logs the path.
 	flags, err := parseServeFlags(os.Args[1:], os.Stderr)
@@ -150,7 +158,7 @@ func main() {
 			defer owner.Close()
 		}
 	}
-	claude, err := openClaude(env, splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), allSessions, cfg.readOnly)
+	claude, err := openClaudeAt(env, nil, splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), allSessions, cfg.readOnly, cfgLoaded.path)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -181,6 +189,11 @@ func main() {
 	// CIRAK_DASHBOARD_ADDR is set; local transports only.
 	// The one server builder (#291): a nil Claude adapter never reaches the interface.
 	mcpServer := newMCPServer(client, runs, token, policy, cfg.remote, cfg.readOnly, claude)
+	routing, err := routingConfig(env)
+	if err != nil {
+		log.Fatal(err)
+	}
+	mcpServer.Routing = routing
 	if sessionLocks != nil {
 		mcpServer.Locks = sessionLocks // never a nil pointer in the interface
 	}

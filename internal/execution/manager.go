@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -25,6 +26,22 @@ type Runner interface {
 	Status(context.Context) (map[string]opencode.Status, error)
 	Prompt(context.Context, string, string, string) error
 	Abort(context.Context, string) error
+}
+
+// RequestRunner is the optional interface a Runner implements to receive the model/agent pair.
+type RequestRunner interface {
+	PromptRequest(context.Context, opencode.PromptRequest) error
+}
+
+// PromptSpec is one admission. Validate runs after the replay/pending/archive/busy checks and before
+// the idempotency key is reserved; it may read the native server and must not submit.
+type PromptSpec struct {
+	Session  string
+	Prompt   string
+	Key      string
+	Model    string
+	Agent    string
+	Validate func(context.Context) error
 }
 type Error struct {
 	Code        string `json:"code"`
@@ -60,6 +77,8 @@ type Execution struct {
 	ID             string        `json:"execution_id"`
 	SessionID      string        `json:"session_id"`
 	MessageID      string        `json:"message_id"`
+	Model          string        `json:"model,omitempty"`
+	Agent          string        `json:"agent,omitempty"`
 	State          string        `json:"state"`
 	Error          string        `json:"error,omitempty"`
 	Started        time.Time     `json:"started_at"`
@@ -116,6 +135,7 @@ type run struct {
 	view           Execution
 	native         string
 	runner         Runner
+	model, agent   string
 	messages       []opencode.Message
 	abortRequested bool
 	// Protected by mu; set once immediately before invoking Runner.Prompt.
@@ -262,6 +282,19 @@ func (m *Manager) InFlight() int {
 	}
 	return n
 }
+func promptFingerprint(prompt, model, agent string) [32]byte {
+	h := sha256.New()
+	for _, value := range []string{prompt, model, agent} {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(value)))
+		_, _ = h.Write(n[:])
+		_, _ = h.Write([]byte(value))
+	}
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
 func (m *Manager) Send(ctx context.Context, session, prompt, key string) (Execution, error) {
 	return m.SendWithRunner(ctx, m.r, session, prompt, key)
 }
@@ -273,15 +306,23 @@ func (m *Manager) SendWithRunner(ctx context.Context, r Runner, session, prompt,
 }
 
 // SendWithRunnerOutcome is SendWithRunner plus the manager's own admission
-// decision for audit: replay is true only when the same session, idempotency key
-// and payload returned the existing accepted execution without a new submission.
-// It adds no other behavior.
+// decision for audit; it keeps the legacy four-string Prompt body and no
+// per-prompt selection.
 func (m *Manager) SendWithRunnerOutcome(ctx context.Context, r Runner, session, prompt, key string) (Execution, bool, error) {
+	return m.SendPrompt(ctx, r, PromptSpec{Session: session, Prompt: prompt, Key: key})
+}
+
+// SendPrompt admits one prompt with an optional model/agent pair. Validate runs after the
+// replay/pending/archive/busy checks and before the key is reserved; a validation failure returns
+// without reserving the key or submitting. The effective pair is fingerprinted and stored on the run.
+func (m *Manager) SendPrompt(ctx context.Context, r Runner, spec PromptSpec) (Execution, bool, error) {
+	session, prompt, key := spec.Session, spec.Prompt, spec.Key
 	if !opencode.ValidID(session, "ses") || strings.TrimSpace(prompt) == "" || len(prompt) > 32768 || len(key) < 8 || len(key) > 128 {
 		return Execution{}, false, Fail("INVALID_INPUT", "invalid session, prompt or idempotency key")
 	}
 	k := session + "\x00" + key
-	hash := sha256.Sum256([]byte(prompt))
+	hash := promptFingerprint(prompt, spec.Model, spec.Agent)
+	validated := false
 retry:
 	m.mu.Lock()
 	if m.closed {
@@ -333,6 +374,14 @@ retry:
 	if m.busy[session] != "" || m.lifecycle[session] != "" {
 		m.mu.Unlock()
 		return Execution{}, false, Fail("SESSION_BUSY", "session has an active or uncertain execution")
+	}
+	if spec.Validate != nil && !validated {
+		m.mu.Unlock()
+		if err := spec.Validate(ctx); err != nil {
+			return Execution{}, false, err
+		}
+		validated = true
+		goto retry
 	}
 	// Reserve before any network IO, without blocking unrelated sessions.
 	id := token()
@@ -451,7 +500,7 @@ retry:
 	// The epoch armed BEFORE the prompt is submitted: if the instance is replaced before the native write
 	// lands, the run carries the old epoch and stays unverifiable (A1.3(c)).
 	submitEpoch := m.admissionEpoch(ctx)
-	x := &run{native: session, runner: r, op: make(chan struct{}, 1), directory: directory, canonicalDirectory: canonical, workspace: workspace, submitEpoch: submitEpoch, view: Execution{ID: id, SessionID: "opencode:" + session, MessageID: messageID(), State: "submitting", Started: now, Updated: now}}
+	x := &run{native: session, runner: r, model: spec.Model, agent: spec.Agent, op: make(chan struct{}, 1), directory: directory, canonicalDirectory: canonical, workspace: workspace, submitEpoch: submitEpoch, view: Execution{ID: id, SessionID: "opencode:" + session, MessageID: messageID(), Model: spec.Model, Agent: spec.Agent, State: "submitting", Started: now, Updated: now}}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -539,7 +588,20 @@ func (m *Manager) work(x *run, prompt string) {
 	x.submissionAttempted = true
 	x.mu.Unlock()
 	// Accepted work is detached from the caller. No retry of Prompt, even on timeout.
-	if err := x.runner.Prompt(ctx, x.native, prompt, x.view.MessageID); err != nil {
+	var promptErr error
+	if x.model != "" || x.agent != "" {
+		rr, ok := x.runner.(RequestRunner)
+		if !ok {
+			x.mu.Lock()
+			unresolved(x, "SUBMISSION_UNCONFIRMED", "runner does not support per-prompt selection", time.Now().UTC(), false)
+			x.mu.Unlock()
+			return
+		}
+		promptErr = rr.PromptRequest(ctx, opencode.PromptRequest{Session: x.native, Prompt: prompt, MessageID: x.view.MessageID, Model: x.model, Agent: x.agent})
+	} else {
+		promptErr = x.runner.Prompt(ctx, x.native, prompt, x.view.MessageID)
+	}
+	if promptErr != nil {
 		x.mu.Lock()
 		unresolved(x, "SUBMISSION_UNCONFIRMED", "submission not confirmed; never replay blindly", time.Now().UTC(), false)
 		x.mu.Unlock()

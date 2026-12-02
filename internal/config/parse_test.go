@@ -12,13 +12,15 @@ func TestParseAcceptsTheDocumentedShape(t *testing.T) {
 	f, err := Parse([]byte(`{
 	  "server": {"listen": "127.0.0.1:8080", "read_only": false, "public_origin": "", "principal": "", "tls": {"cert_file": "", "key_file": ""}},
 	  "token": {"file": "/etc/cirak/token", "credential": "", "expires": "2026-11-28T13:07:47Z"},
-	  "harness": {"opencode": {"url": "http://127.0.0.1:4096", "username": "", "password_file": "/etc/cirak/opencode-password", "password_credential": ""},
-	              "claude": {"command": "", "sessions_file": "", "versions": "", "history_dir": "", "home": "", "model": "", "lang": "C.UTF-8"}},
+	  "harness": {"opencode": {"url": "http://127.0.0.1:4096", "username": "", "password_file": "/etc/cirak/opencode-password", "password_credential": "", "models": ["provider/a"], "agents": ["build"], "agent_permissions": "{}"},
+	              "claude": {"command": "", "sessions_file": "", "versions": "", "history_dir": "", "home": "", "model": "", "lang": "C.UTF-8", "models": ["sonnet"],
+	                         "mode": "two_user", "path": [], "deny_paths": []}},
 	  "acl": {"roots": ["/opt/harness-bridge-test/workspace"], "sessions": ["ses_example", "claudecode:` + goodUUID + `"]},
 	  "writer": {"lock_dir": "/var/lib/cirak/writer-locks", "admin_socket": "/run/cirak-admin/admin.sock"},
 	  "lifecycle": {"config_file": "/etc/cirak/lifecycle.json"}, "overlay": {"dir": "/var/lib/cirak/overlay"},
 	  "permission": {"relay": "off", "incarnation": "off"},
 	  "dashboard": {"socket": "/run/cirak-dashboard/dash.sock", "addr": "", "redact_extra": []},
+	  "console": {"listen": "10.0.0.2:9443", "tls_cert": "/etc/cirak/console.crt", "tls_key": "/etc/cirak/console.key", "socket": "/run/cirak-dashboard/dash.sock", "hosts": ["console.example.test"], "gate_secret_file": "/etc/cirak/console-gate.secret", "allowed_identities": "[{\"user\":\"maintainer\",\"email\":\"maintainer@example.test\"}]"},
 	  "limits": {"token_max_lifetime": "168h", "claude_max_turns": 20, "claude_max_budget_usd": "", "claude_run_max": "15m"},
 	  "liveness": {"no_progress_s": 120, "tool_long_s": 600}
 	}`))
@@ -115,8 +117,8 @@ func TestEveryKeyIsInTheSchemaOnceWithADistinctEnvName(t *testing.T) {
 			t.Errorf("Lookup(%s)", k.Path)
 		}
 	}
-	if len(Keys) != 37 {
-		t.Errorf("ADR-027 section 1.3 plus the ADR-017 A2 liveness keys has 37 keys, the schema has %d", len(Keys))
+	if len(Keys) != 51 {
+		t.Errorf("ADR-027 section 1.3, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys and the seven ADR-031 S1 console keys have 51 keys, the schema has %d", len(Keys))
 	}
 	// Exactly one key is display-only (section 1.2).
 	var open []string

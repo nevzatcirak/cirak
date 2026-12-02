@@ -1,7 +1,7 @@
 # Repository rules
 
 Recorded 2026-11-04 from the live API:
-`gh api repos/nevzatcirak/harness-bridge/rulesets/26467411`
+`gh api repos/nevzatcirak/cirak/rulesets/26467411`
 (ruleset `updated_at` 2026-11-03T20:13:05.176Z). The ruleset is authoritative;
 re-read it before relying on this summary.
 

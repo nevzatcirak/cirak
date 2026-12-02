@@ -18,6 +18,9 @@ type EnvConfig struct {
 
 const defaultChildPath = "/usr/local/bin:/usr/bin:/bin"
 
+// DefaultChildPath is the fixed PATH of the child (and of the single-user detection probes of cmd/cirak).
+const DefaultChildPath = defaultChildPath
+
 var langPattern = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
 
 // ScrubEnv builds the child's environment from an explicit allowlist. The parent

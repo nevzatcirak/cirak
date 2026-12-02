@@ -70,7 +70,7 @@ func TestSDKLocalFailureContract(t *testing.T) {
 		}
 		return r
 	}
-	input := PromptInput{"opencode:ses_existing", "fixture", "local-failure-key"}
+	input := PromptInput{"opencode:ses_existing", "fixture", "local-failure-key", "", ""}
 	x := decode[execution.Execution](t, check("send_prompt", input, false))
 	// Do not let a status tool's authorization GET race with the worker's third
 	// metadata GET: wait via local-only Snapshot before making more MCP calls.

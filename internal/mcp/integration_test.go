@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +29,8 @@ type nativeFixture struct {
 	root                      string
 	messages                  []opencode.Message
 	posts, aborts             int
+	providersErr              bool
+	bodies                    []map[string]any
 	historyReads, statusReads int
 	finish                    bool
 	loseReply                 bool
@@ -51,7 +54,13 @@ func (f *nativeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/session/ses_existing":
 		_ = json.NewEncoder(w).Encode(opencode.Session{ID: "ses_existing", Directory: f.root, Title: "existing fixture"})
 	case "/agent":
-		_, _ = w.Write([]byte(`[{"name":"build","mode":"primary"},{"name":"general","mode":"subagent"}]`))
+		_, _ = w.Write([]byte(`[{"name":"build","mode":"primary","permission":{"*":"allow"}},{"name":"general","mode":"subagent"}]`))
+	case "/config/providers":
+		if f.providersErr {
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		_, _ = w.Write([]byte(`{"providers":[{"id":"p","name":"P","key":"DECOY-KEY","options":{"apiKey":"DECOY-OPTION"},"models":{"a":{"id":"a"},"b":{"id":"b"}}}]}`))
 	case "/doc":
 		_, _ = w.Write([]byte(`{"paths":{"/session":{"post":{}},"/session/{sessionID}/children":{"get":{}}}}`))
 	case "/session/status":
@@ -70,10 +79,14 @@ func (f *nativeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			MessageID string `json:"messageID"`
 		}
-		if json.NewDecoder(r.Body).Decode(&in) != nil {
+		raw, readErr := io.ReadAll(r.Body)
+		if readErr != nil || json.Unmarshal(raw, &in) != nil {
 			http.Error(w, "bad prompt", 400)
 			return
 		}
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		f.bodies = append(f.bodies, body)
 		f.posts++
 		user := opencode.Message{Parts: []json.RawMessage{json.RawMessage(`{"type":"text","text":"fixture prompt"}`)}}
 		user.Info.ID = in.MessageID
@@ -263,7 +276,7 @@ func testSDKContinuation(t *testing.T, remote bool) {
 		if len(before.Messages) != 1+turn*2 {
 			t.Fatal("seed/history lost")
 		}
-		input := PromptInput{"opencode:ses_existing", "fixture prompt", fmt.Sprint("test-key-", turn)}
+		input := PromptInput{"opencode:ses_existing", "fixture prompt", fmt.Sprint("test-key-", turn), "", ""}
 		x := decode[execution.Execution](t, check("send_prompt", input))
 		duplicate := decode[execution.Execution](t, check("send_prompt", input))
 		if duplicate.ID != x.ID {
@@ -321,7 +334,7 @@ func TestSDKCancellationAndInterrupt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, e := client.CallTool(ctx, &sdk.CallToolParams{Name: "send_prompt", Arguments: PromptInput{"opencode:ses_blocked", "test", "blocked-key"}})
+		_, e := client.CallTool(ctx, &sdk.CallToolParams{Name: "send_prompt", Arguments: PromptInput{"opencode:ses_blocked", "test", "blocked-key", "", ""}})
 		done <- e
 	}()
 	select {
@@ -350,13 +363,13 @@ func TestSDKCancellationAndInterrupt(t *testing.T) {
 		t.Fatal("canceled preflight submitted prompt")
 	}
 	ctx, cancel = context.WithCancel(context.Background())
-	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "test", "cancel-key"})
+	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "test", "cancel-key", "", ""})
 	if e != nil {
 		t.Fatal(e)
 	}
 	cancel() // accepted work must survive its caller context
 	awaitExecution(t, client, x.ID, "running")
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "test", "other-key"}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "test", "other-key", "", ""}, true)
 	invoke(t, client, "interrupt_execution", ExecutionInput{x.ID}, false)
 	awaitExecution(t, client, x.ID, "interrupted")
 	result := decode[Result](t, invoke(t, client, "get_execution_result", ExecutionInput{x.ID}, false))
@@ -429,7 +442,7 @@ func TestSDKHTTPGuards(t *testing.T) {
 
 func TestSDKExecutionAuthorization(t *testing.T) {
 	client, _, bridge, _ := integration(t, false)
-	x := decode[execution.Execution](t, invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "test", "guard-key"}, false))
+	x := decode[execution.Execution](t, invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "test", "guard-key", "", ""}, false))
 	awaitExecution(t, client, x.ID, "running")
 	// A second principal with a different root cannot read or abort a known run.
 	policy, err := security.New([]string{t.TempDir()}, []string{"ses_existing"})
@@ -483,7 +496,7 @@ func TestSDKReadOnlyStaging(t *testing.T) {
 		name  string
 		input any
 	}{
-		{"send_prompt", PromptInput{"opencode:ses_existing", "must not execute", "staged-denial"}},
+		{"send_prompt", PromptInput{"opencode:ses_existing", "must not execute", "staged-denial", "", ""}},
 		{"interrupt_execution", ExecutionInput{"exe_staged_denial"}},
 	} {
 		failure := decode[execution.Error](t, invoke(t, client, tc.name, tc.input, true))
@@ -501,7 +514,7 @@ func TestSDKReadOnlyStaging(t *testing.T) {
 
 func TestSDKConcurrentSingleWriter(t *testing.T) {
 	client, f, _, _ := integration(t, false)
-	input := PromptInput{"opencode:ses_existing", "fixture prompt", "concurrent-key"}
+	input := PromptInput{"opencode:ses_existing", "fixture prompt", "concurrent-key", "", ""}
 	start := make(chan struct{})
 	results := make(chan *sdk.CallToolResult, 12)
 	errs := make(chan error, 12)
@@ -552,7 +565,7 @@ func TestSDKLostNativeReplyNeverResubmits(t *testing.T) {
 	f.mu.Lock()
 	f.loseReply = true
 	f.mu.Unlock()
-	input := PromptInput{"opencode:ses_existing", "fixture prompt", "lost-reply-key"}
+	input := PromptInput{"opencode:ses_existing", "fixture prompt", "lost-reply-key", "", ""}
 	x := decode[execution.Execution](t, invoke(t, client, "send_prompt", input, false))
 	awaitExecution(t, client, x.ID, "unknown")
 	replay := decode[execution.Execution](t, invoke(t, client, "send_prompt", input, false))
@@ -599,7 +612,7 @@ func monitorStopped(t *testing.T, m *execution.Manager, id string) execution.Exe
 
 func TestSDKLateCompletionReconciliation(t *testing.T) {
 	client, f, bridge, _ := integrationTiming(t, false, true, 30*time.Millisecond)
-	input := PromptInput{"opencode:ses_existing", "fixture prompt", "sdk-late-key"}
+	input := PromptInput{"opencode:ses_existing", "fixture prompt", "sdk-late-key", "", ""}
 	x := decode[execution.Execution](t, invoke(t, client, "send_prompt", input, false))
 	expired := monitorStopped(t, bridge.Runs, x.ID)
 	if expired.State != "unknown" || expired.Unresolved == nil || expired.Unresolved.Reason != "MONITOR_EXPIRED" {
@@ -638,7 +651,7 @@ func TestSDKLateCompletionReconciliation(t *testing.T) {
 
 func TestSDKReconciliationAuthorizationAndOriginalWorkspace(t *testing.T) {
 	client, f, bridge, _ := integrationTiming(t, false, false, 30*time.Millisecond)
-	x := decode[execution.Execution](t, invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "fixture", "workspace-key"}, false))
+	x := decode[execution.Execution](t, invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "fixture", "workspace-key", "", ""}, false))
 	monitorStopped(t, bridge.Runs, x.ID)
 	// A different path still WITHIN the same allowed root must not be accepted as
 	// the original execution workspace. Native probing must follow authorization.

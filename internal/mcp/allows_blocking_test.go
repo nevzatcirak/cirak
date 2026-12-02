@@ -100,7 +100,7 @@ func TestWorkspaceCheckNotStalledByBlockedStorage(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			start := time.Now()
-			if r, ok := callTool("send_prompt", PromptInput{"opencode:ses_existing", "blocked storage prompt", "allows-block-key-" + string(rune('a'+i))}, true); ok {
+			if r, ok := callTool("send_prompt", PromptInput{"opencode:ses_existing", "blocked storage prompt", "allows-block-key-" + string(rune('a'+i)), "", ""}, true); ok {
 				wantTimeout("send_prompt", start, toolError(t, "send_prompt", r))
 			}
 		}()

@@ -1,0 +1,50 @@
+# Homebrew formula of Cirak (ADR-026 section 4.2, slice S3). This is a TEMPLATE: scripts/render-formula.sh fills the
+# @...@ placeholders from the release version and the signed checksums.txt, and the release workflow commits the
+# result to nevzatcirak/homebrew-tap as Formula/cirak.rb. A formula, not a cask (a command-line tool for Linux and
+# macOS). It downloads only the GitHub release archives, each pinned by the sha256 of checksums.txt. There is no
+# explicit version line: the version is scanned from the release URL (/releases/download/v@VERSION@/), and
+# brew audit --strict rejects an explicit one as redundant (measured on the PR audit job, ubuntu-24.04 and macos-15).
+class Cirak < Formula
+  desc "Local MCP bridge for coding-agent sessions"
+  homepage "https://github.com/nevzatcirak/cirak"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/nevzatcirak/cirak/releases/download/v@VERSION@/cirak_darwin_arm64.tar.gz"
+      sha256 "@SHA256_DARWIN_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/nevzatcirak/cirak/releases/download/v@VERSION@/cirak_darwin_amd64.tar.gz"
+      sha256 "@SHA256_DARWIN_AMD64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/nevzatcirak/cirak/releases/download/v@VERSION@/cirak_linux_arm64.tar.gz"
+      sha256 "@SHA256_LINUX_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/nevzatcirak/cirak/releases/download/v@VERSION@/cirak_linux_amd64.tar.gz"
+      sha256 "@SHA256_LINUX_AMD64@"
+    end
+  end
+
+  def install
+    bin.install "cirak"
+  end
+
+  def caveats
+    return unless OS.mac?
+
+    <<~EOS
+      macOS support for Cirak is experimental: core features only, and the macOS binaries are not runtime-verified
+      upstream. Linux (x86_64 and arm64) is the supported platform. See https://github.com/nevzatcirak/cirak.
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/cirak version")
+  end
+end

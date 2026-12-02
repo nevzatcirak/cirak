@@ -208,6 +208,16 @@ func leaf(k Key, raw any) (Value, error) {
 		if err := checkText(k, s); err != nil {
 			return Value{}, err
 		}
+		if k.Path == "harness.opencode.agent_permissions" {
+			if _, err := ParseAgentPermissions(s); err != nil {
+				return Value{}, err
+			}
+		}
+		if k.Path == "console.allowed_identities" && s != "" { // "" is an explicit unset; the gate refuses to start without an allowlist
+			if _, err := ParseConsoleIdentities(s); err != nil {
+				return Value{}, err
+			}
+		}
 		return Value{Str: s}, nil
 	case Bool:
 		b, ok := raw.(bool)
@@ -256,6 +266,34 @@ func leaf(k Key, raw any) (Value, error) {
 			// ADR-029 A1: an ABSENT list admits by root; a present but empty one is refused, so that emptying
 			// the list (an edit, a template) can never widen access by accident.
 			return Value{}, fmt.Errorf("config key %q is present and empty: remove the key to admit by root (ADR-029 A1), or list at least one session", k.Path)
+		}
+		switch k.Path {
+		case "harness.opencode.models", "harness.opencode.agents", "harness.claude.models":
+			if len(out) == 0 {
+				return Value{}, fmt.Errorf("config key %q is present and empty", k.Path)
+			}
+		}
+		if k.Path == "console.hosts" {
+			if len(out) == 0 {
+				return Value{}, fmt.Errorf("config key %q is present and empty", k.Path)
+			}
+			if err := ValidateConsoleHosts(out); err != nil {
+				return Value{}, fmt.Errorf("config key %q: %w", k.Path, err)
+			}
+		}
+		switch k.Path {
+		case "harness.opencode.models":
+			if err := ValidateOpenCodeModels(out); err != nil {
+				return Value{}, fmt.Errorf("config key %q: %w", k.Path, err)
+			}
+		case "harness.opencode.agents":
+			if err := ValidateOpenCodeAgents(out); err != nil {
+				return Value{}, fmt.Errorf("config key %q: %w", k.Path, err)
+			}
+		case "harness.claude.models":
+			if err := ValidateClaudeModels(out); err != nil {
+				return Value{}, fmt.Errorf("config key %q: %w", k.Path, err)
+			}
 		}
 		return Value{List: out}, nil
 	}

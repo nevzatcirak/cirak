@@ -742,6 +742,9 @@ func (w *wizard) summaryText() string {
 		note = "default, not verified"
 	}
 	row("opencode", fmt.Sprintf("%s (%s)", config.RedactURL(w.ocURL), note))
+	for _, line := range w.routingSummaryLines() {
+		b.WriteString(line + "\n")
+	}
 	if w.d.uid == 0 {
 		row("owner", "root")
 	}
@@ -760,6 +763,9 @@ func (w *wizard) summaryText() string {
 		row("sessions", "every session under the root (root admission)")
 	}
 	row("listen", w.listen)
+	if w.claudeLine != "" {
+		row("claude code", w.claudeLine)
+	}
 	row("config", w.cfgPath)
 	tok := "new file"
 	if _, err := os.Lstat(w.tokenPath); err == nil {
@@ -771,6 +777,9 @@ func (w *wizard) summaryText() string {
 		svc = "none"
 	}
 	row("service", svc)
+	if w.claudeWarn != "" {
+		b.WriteString(w.claudeWarn + "\n")
+	}
 	return b.String()
 }
 

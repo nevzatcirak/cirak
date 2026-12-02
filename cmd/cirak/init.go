@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
@@ -36,8 +37,10 @@ import (
 const initUsage = `usage: cirak init [--yes] [--local | --remote] [--listen addr] [--root path]... [--session id]... [--opencode-url url]
                   [--service-user name] [--config path] [--token-file path] [--expires RFC3339]
                   [--lifecycle-root path]... [--advanced] [--force]
+                  [--all-detected | --allow-model provider/model]... [--allow-agent name]...
                   [--remote --tls-cert path --tls-key path --public-origin https://host --principal name]
-                  [--install-service [--launch-daemon] [--claude-home path]] [--no-service]
+                  [--install-service [--launch-daemon] [--claude-home path]] [--no-service] [--claude]
+       cirak init --update-claude-pin [--config path] [--yes] [--force]
 
 Interactive by default (a terminal is required): init finds an OpenCode server owned by you on loopback, takes the
 current directory as the workspace root, picks the first free loopback port from 8080, shows one summary and
@@ -46,7 +49,17 @@ only when --token-file names a NEW file; an existing file is referenced. --remot
 needs a TLS certificate and key (there is no plaintext fallback), an HTTPS public origin, a named principal and a
 token deadline; init never opens a firewall or edits a proxy. --install-service renders a systemd unit (linux) or a
 launchd plist (macOS) and places it only where you can write it, otherwise it prints the install command; init
-never starts or loads a service.
+never starts or loads a service. init reads the selected OpenCode server's /config, /config/providers and /agent on
+every run (read-only, no prompt); a credential is sent only after the listener-owner check, and the detected inventory
+is shown, not written.
+--claude (ADR-021 A1, single-user Claude Code) writes the harness.claude section
+for the claude binary found on PATH when it is logged in with a subscription; until the D41 canary evidence exists it is
+the explicit opt-in, and without it init only reports what it found: to report it, init runs the trusted
+claude binary found on PATH (claude --version and claude auth status) and opencode debug paths, read-only, with a
+scrubbed environment; whether auth status touches the network is not documented. A root caller is never offered the mode.
+--update-claude-pin re-detects claude and, after the restart guard and a [y/N] (--yes answers it), rewrites only
+harness.claude.versions and harness.claude.command of the existing config; the old and new version and path
+are printed first (a changed path with a WARNING line).
 `
 
 // Defaults of section 2 item 3: 64 characters, 7 days, and the pair written explicitly.
@@ -73,6 +86,7 @@ type initOptions struct {
 	installService, noService bool
 	showToken                 bool
 	advanced                  bool
+	claude, updateClaudePin   bool // ADR-021 A1 S1: the explicit pre-canary opt-in, and the re-pin command
 	launchDaemon              bool
 	claudeHome                string
 	listen, opencodeURL       string
@@ -83,6 +97,8 @@ type initOptions struct {
 	publicOrigin, principal   string
 	roots, sessions           listFlag
 	lifecycleRoots            listFlag
+	allDetected               bool
+	allowModels, allowAgents  listFlag
 }
 
 func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
@@ -112,7 +128,12 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 	fs.StringVar(&o.claudeHome, "claude-home", "", "render the unit for a Claude Code adapter with this HOME (no NoNewPrivileges)")
 	fs.BoolVar(&o.showToken, "show-token", false, "print the new token once on this terminal (default: ask; never with --yes)")
 	fs.BoolVar(&o.advanced, "advanced", false, "also ask the lifecycle root where Chat may create sessions")
-	fs.BoolVar(&o.force, "force", false, "replace an existing config (a backup is made)")
+	fs.BoolVar(&o.force, "force", false, "replace an existing config (a backup is made); with --update-claude-pin: override the restart guard")
+	fs.BoolVar(&o.claude, "claude", false, "write the single-user Claude Code section (ADR-021 A1; the explicit opt-in until the D41 canary evidence exists)")
+	fs.BoolVar(&o.updateClaudePin, "update-claude-pin", false, "re-detect claude and re-pin its version and path in the existing config (writes only those two keys)")
+	fs.BoolVar(&o.allDetected, "all-detected", false, "write every detected OpenCode model and visible primary agent (explicit widening)")
+	fs.Var(&o.allowModels, "allow-model", "exact provider/model to add to the OpenCode allowlist (repeatable)")
+	fs.Var(&o.allowAgents, "allow-agent", "exact detected visible primary agent to add to the OpenCode allowlist (repeatable)")
 	fs.Usage = func() { fmt.Fprint(stderr, initUsage); fs.PrintDefaults() }
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -131,8 +152,29 @@ func parseInitFlags(args []string, stderr io.Writer) (*initOptions, error) {
 		return nil, errors.New("--show-token needs a terminal and an answer of yours: it cannot be combined with --yes (--yes never prints a token)")
 	case o.local && o.remote:
 		return nil, errors.New("--local and --remote are exclusive")
+	case o.claude && o.updateClaudePin:
+		return nil, errors.New("--claude and --update-claude-pin are exclusive")
+	case o.updateClaudePin && fs.NFlag() != countFlags(fs, "update-claude-pin", "config", "yes", "force"):
+		return nil, errors.New("--update-claude-pin takes only --config, --yes and --force")
+	case o.claude && o.claudeHome != "":
+		return nil, errors.New("--claude and --claude-home are exclusive: --claude-home is the two-user adapter's HOME (single-user Claude Code runs as the invoking user and needs no sudo child)")
+	case o.allDetected && o.yes:
+		return nil, errors.New("--all-detected cannot be combined with --yes: it widens to every detected model and visible primary agent and needs the summary to be shown; use --allow-model/--allow-agent for a non-interactive choice")
 	}
 	return o, nil
+}
+
+// countFlags counts how many of the named flags were set on the command line.
+func countFlags(fs *flag.FlagSet, names ...string) int {
+	n := 0
+	fs.Visit(func(f *flag.Flag) {
+		for _, name := range names {
+			if f.Name == name {
+				n++
+			}
+		}
+	})
+	return n
 }
 
 // userInfo is the service user as the ownership rules need it.
@@ -160,6 +202,7 @@ type initDeps struct {
 	random         io.Reader
 	lookup         func(name string) (userInfo, error) // "" is the invoking user
 	probe          func(ctx context.Context, baseURL, username, password string) openCodeProbe
+	routing        func(ctx context.Context, baseURL, username, password string, recheck func() error) (routingInventory, error)
 	readPassword   func(r *bufio.Reader) (string, error)   // reads one line through the wizard's own reader
 	run            func(name string, args ...string) error // only the read-only sudo -u <user> test -r/-x probe
 	stageDir       func() (string, error)
@@ -180,6 +223,12 @@ type initDeps struct {
 	// listenUID is the uid that owns the listener on a port (-1: nobody or unknown, -2: more than one); the
 	// approval of a foreign listener is bound to it (R672-FIX-1, #673 P3-1, #674 F4). Nil: -1 always.
 	listenUID func(port int) int
+	// ADR-021 A1 S1 (detection of the single-user Claude mode and the re-pin). A nil claudeLookPath switches the
+	// detection off, so a test of an unrelated init path never looks for, or runs, a real claude.
+	claudeLookPath func(string) (string, error)
+	claudeRun      claudeRunner // nil: execFixed
+	loadService    func(serveFlags) (serviceConfig, error)
+	inFlight       func(ctx context.Context, socket string) (int, error)
 }
 
 // runInit is the "init" subcommand.
@@ -191,6 +240,9 @@ func runInit(args []string, d initDeps) int {
 		}
 		fmt.Fprintln(d.stderr, "init:", err)
 		return 2
+	}
+	if o.updateClaudePin {
+		return runUpdateClaudePin(o, d)
 	}
 	w := &wizard{d: d, o: o, in: bufio.NewReader(d.stdin)}
 	if err := w.run(); err != nil {
@@ -243,19 +295,35 @@ type wizard struct {
 	logDir      string // the LaunchAgent log directory init creates
 
 	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
-	replacedCfg  bool            // an existing config was replaced (with a backup): a running service still has the old one (R2-9)
-	replaceAsked bool            // the operator already answered the replace question at the start (R2-5)
-	adminSock    string          // the per-user admin socket init configures (R2-7), "" when it cannot
-	urlExplicit  bool            // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
-	typedURL     string          // a URL typed at the summary's opencode edit: never explicit, whatever the flags say (R672-FIX-1)
-	sendFile     bool            // a FILE credential may go to a listener that is not the invoking user's (D40)
-	sendTyped    bool            // a TYPED password may go to it (its own y/N, R672-FIX-1 F3)
-	sendState    ownerState      // the owner state that was approved: a change of hands cancels the approval
-	sendUID      int             // the owning uid that was approved (-1 unknown, -2 ambiguous): another uid cancels it
-	ocPort       int             // the loopback port of the chosen OpenCode URL (0: unknown)
-	ocOwner      ownerState      // who owned that listener when the server was chosen
-	ocNote       string          // how the server was chosen and who owns it, for the summary
-	broadOK      map[string]bool // roots the user confirmed by typing yes
+	replacedCfg  bool             // an existing config was replaced (with a backup): a running service still has the old one (R2-9)
+	replaceAsked bool             // the operator already answered the replace question at the start (R2-5)
+	adminSock    string           // the per-user admin socket init configures (R2-7), "" when it cannot
+	urlExplicit  bool             // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
+	typedURL     string           // a URL typed at the summary's opencode edit: never explicit, whatever the flags say (R672-FIX-1)
+	sendFile     bool             // a FILE credential may go to a listener that is not the invoking user's (D40)
+	sendTyped    bool             // a TYPED password may go to it (its own y/N, R672-FIX-1 F3)
+	sendState    ownerState       // the owner state that was approved: a change of hands cancels the approval
+	sendUID      int              // the owning uid that was approved (-1 unknown, -2 ambiguous): another uid cancels it
+	ocPort       int              // the loopback port of the chosen OpenCode URL (0: unknown)
+	ocOwner      ownerState       // who owned that listener when the server was chosen
+	ocNote       string           // how the server was chosen and who owns it, for the summary
+	routing      routingInventory // ADR-030 S1: read-only /config, /config/providers and /agent inventory
+	// ADR-030 S1: what the inventory read established and what the summary must say (never written).
+	routingDetected            bool
+	routingNote                string
+	routingDroppedModels       int
+	routingDroppedAgents       int
+	routingDefaultModelMissing bool
+	routingDefaultAgentMissing bool
+	broadOK                    map[string]bool // roots the user confirmed by typing yes
+
+	// ADR-021 A1 S1: what the detection found, whether the Claude section is written, and what goes into it.
+	claude     claudeFinding
+	claudeOn   bool
+	claudeLine string
+	claudeWarn string
+	claudeDeny []string
+	claudeHome string
 }
 
 func (w *wizard) say(format string, a ...any) { fmt.Fprintf(w.d.stdout, format+"\n", a...) }
@@ -328,6 +396,10 @@ func (w *wizard) run() error {
 	if err := w.resolvePaths(); err != nil {
 		return err
 	}
+	if o.claude && !w.sameUser {
+		// ADR-021 A1: there is no second account in this mode; refused before any root or service-user check
+		return errors.New("--claude: single-user Claude Code runs as the invoking user; it cannot be combined with a different --service-user")
+	}
 	if err := w.checkExistingConfig(); err != nil {
 		return err
 	}
@@ -361,7 +433,11 @@ func (w *wizard) run() error {
 	if err := w.resolveOpenCode(); err != nil {
 		return err
 	}
+	w.detectRouting()
 	if err := w.checkRoots(); err != nil {
+		return err
+	}
+	if err := w.resolveClaude(context.Background()); err != nil {
 		return err
 	}
 	if !o.yes {
@@ -708,6 +784,41 @@ func (w *wizard) prepareToken() error {
 // written. The config holds file references only, never a secret.
 func (w *wizard) render() (cfg, lc []byte, err error) {
 	opencodeCfg := map[string]any{"url": w.ocURL}
+	models, err := w.selectedModels()
+	if err != nil {
+		return nil, nil, err
+	}
+	agents, err := w.selectedAgents()
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(models) > 0 {
+		opencodeCfg["models"] = models
+	}
+	if len(agents) > 0 {
+		opencodeCfg["agents"] = agents
+		// The advisory permission map is written only when the operator explicitly widens the list; a
+		// default-only init must pass config check without the advisory warning for the server's default
+		// agent (often build, whose edit/bash are allow).
+		if w.o.allDetected || len(w.o.allowAgents) > 0 {
+			perms := w.selectedAgentPermissions(agents)
+			for name, p := range perms {
+				// The advisory map records only the agents whose edit/bash are already ask/deny; a
+				// permissive build agent is still shown in the summary but is not written as a clean
+				// advisory entry (which would make init's own config check warn and fail).
+				if (p.Edit != "" && p.Edit != "ask" && p.Edit != "deny") || (p.Bash != "" && p.Bash != "ask" && p.Bash != "deny") {
+					delete(perms, name)
+				}
+			}
+			if len(perms) > 0 {
+				b, e := json.Marshal(perms)
+				if e != nil {
+					return nil, nil, e
+				}
+				opencodeCfg["agent_permissions"] = string(b)
+			}
+		}
+	}
 	if w.ocUser != "" && (w.typedPw != "" || w.ocPwFile != "") {
 		opencodeCfg["username"] = w.ocUser
 	}
@@ -747,6 +858,12 @@ func (w *wizard) render() (cfg, lc []byte, err error) {
 		"acl":     acl,
 		"writer":  writer,
 		"limits":  map[string]any{"token_max_lifetime": tokenMaxLife},
+	}
+	if w.claudeOn {
+		m["harness"].(map[string]any)["claude"] = map[string]any{
+			"mode": claudeModeSingleUser, "command": w.claude.Path, "versions": w.claude.Version,
+			"home": w.claudeHome, "deny_paths": w.claudeDeny,
+		}
 	}
 	if len(w.o.lifecycleRoots) > 0 {
 		m["lifecycle"] = map[string]any{"config_file": w.lcPath}
@@ -1135,14 +1252,16 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 	return initDeps{
 		getenv: getenv, stdin: stdin, stdout: stdout, stderr: stderr,
 		isTTY: stdinIsTerminal(), outTTY: stdoutIsTerminal(), uid: os.Geteuid(), gid: os.Getegid(), now: time.Now, random: rand.Reader,
-		lookup: lookupUser, probe: probeOpenCode, readPassword: readPasswordNoEcho,
+		lookup: lookupUser, probe: probeOpenCode, routing: probeRoutingWith, readPassword: readPasswordNoEcho,
 		run:      prodRun,
 		stageDir: func() (string, error) { return os.MkdirTemp("", "cirak-init-") },
 		home:     os.UserHomeDir,
 		goos:     runtime.GOOS, executable: os.Executable, makeTemp: func(p string) (string, error) { return os.MkdirTemp("", p) },
 		listenOwner: productionListenOwner(os.Geteuid()), getwd: os.Getwd, freePort: freeLoopbackPort,
-		ownPorts:  productionOwnPorts(os.Geteuid(), runtime.GOOS, prodOutput),
-		listenUID: productionListenUID(),
+		ownPorts:       productionOwnPorts(os.Geteuid(), runtime.GOOS, prodOutput),
+		listenUID:      productionListenUID(),
+		claudeLookPath: exec.LookPath, claudeRun: execFixed,
+		loadService: productionServiceDeps(getenv).load, inFlight: admin.CallStatus,
 	}
 }
 

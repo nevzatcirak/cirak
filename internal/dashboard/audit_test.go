@@ -93,7 +93,7 @@ func TestRingKeepsOnlyAllowlistedEventsAndAttributes(t *testing.T) {
 	l, ring, journal := teeLogger(slog.LevelInfo)
 	l.Info("prompt submission", "event", "prompt_submission", "tool", "send_prompt", "outcome", "new", "accepted", true,
 		"session_id", "opencode:ses_a", "execution_id", "abc", "idem", "0123456789ab", "principal", "local",
-		"prompt", "TOP SECRET PROMPT", "authorization", "Bearer abcdefghijklmnop", "token_x", "sk-ant-aaaaaaaaaaaaaaaa",
+		"model", "p/a", "agent", "build", "prompt", "TOP SECRET PROMPT", "authorization", "Bearer abcdefghijklmnop", "token_x", "sk-ant-aaaaaaaaaaaaaaaa",
 		"settle_ms", int64(250), "ticket", "T-1")
 	l.Info("guard release", "event", "guard_release", "tool", "admin", "outcome", "refused", "accepted", false, "error_code", "INVALID_INPUT",
 		"native_state", "idle", "unfinished", false, "permission_pending", false, "correlated_user", true,
@@ -132,7 +132,7 @@ func TestRingKeepsOnlyAllowlistedEventsAndAttributes(t *testing.T) {
 	for _, a := range pe.Attrs {
 		keys = append(keys, a.Key)
 	}
-	if strings.Join(keys, ",") != "event,tool,outcome,accepted,session_id,execution_id,idem,principal,settle_ms,ticket" {
+	if strings.Join(keys, ",") != "event,tool,outcome,accepted,session_id,execution_id,idem,principal,model,agent,settle_ms,ticket" {
 		t.Errorf("attribute order %v", keys)
 	}
 	ge := got[1]

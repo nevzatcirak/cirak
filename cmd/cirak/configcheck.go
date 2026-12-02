@@ -219,7 +219,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkOpenCode(rep, ld, env, unit)
 	roots, sessions := checkACL(rep, env, uid, unit)
 	checkWriter(rep, env, sessions, cfg.readOnly, uid)
-	checkClaude(rep, env, roots, sessions, cfg.readOnly)
+	checkClaude(rep, env, getenv, roots, sessions, cfg.readOnly, uid, home, ld.path)
 	checkLifecycle(rep, env, uid)
 	checkDashboard(rep, env, uid)
 	checkPermission(rep, env)
@@ -277,6 +277,36 @@ func checkOpenCode(rep *report, ld *loaded, env func(string) string, unit *unitC
 		return
 	}
 	rep.ok("harness.opencode (url and credentials shape)")
+	checkOpenCodeRouting(rep, env)
+}
+
+// checkOpenCodeRouting validates the S1 selection lists when they are present. An absent list keeps the
+// existing H6/today configuration working; S2 is where an absent list becomes unusable for selection.
+func checkOpenCodeRouting(rep *report, env func(string) string) {
+	models := splitList(env("CIRAK_OPENCODE_MODELS"), ",")
+	if len(models) > 0 {
+		if err := config.ValidateOpenCodeModels(models); err != nil {
+			rep.refuse("harness.opencode.models: %v", err)
+		} else {
+			rep.ok("harness.opencode.models (%d exact model(s))", len(models))
+		}
+	}
+	agents := splitList(env("CIRAK_OPENCODE_AGENTS"), ",")
+	if len(agents) > 0 {
+		if err := config.ValidateOpenCodeAgents(agents); err != nil {
+			rep.refuse("harness.opencode.agents: %v", err)
+		} else {
+			rep.ok("harness.opencode.agents (%d exact primary agent(s))", len(agents))
+		}
+	}
+	perms, err := config.ParseAgentPermissions(env("CIRAK_OPENCODE_AGENT_PERMISSIONS"))
+	if err != nil {
+		rep.refuse("harness.opencode.agent_permissions: %v", err)
+		return
+	}
+	for _, a := range config.WarnAgentPermissions(perms) {
+		rep.warn("harness.opencode.agent_permissions: agent %s records edit/bash other than ask/deny (ADR-030 §3.1)", a)
+	}
 }
 
 // rootOwner is fileOwner; a variable so a test can present a root owned by somebody else.
@@ -354,7 +384,27 @@ func checkWriter(rep *report, env func(string) string, sessions []string, readOn
 	}
 }
 
-func checkClaude(rep *report, env func(string) string, roots, sessions []string, readOnly bool) {
+func checkClaude(rep *report, env, sys func(string) string, roots, sessions []string, readOnly bool, uid int, home func() (string, error), cfgPath string) {
+	// The model list is operator-supplied and independent of the adapter: an invalid list or a model
+	// outside it is refused even when the adapter is off (ADR-030 section 3.1/7, C #726 P3-4); it runs for
+	// every mode, single_user included.
+	checkClaudeModels(rep, env)
+	mode, err := claudeModeOf(env)
+	if err != nil {
+		rep.refuse("%v", err)
+		return
+	}
+	uid = claudeEffectiveUID(uid)
+	if mode == claudeModeSingleUser {
+		checkClaudeSingleUser(rep, env, sys, roots, uid, home, cfgPath)
+		return
+	}
+	// ADR-021 A1 section 6: path and deny_paths are "not used" in two_user; a silently ignored deny list would be a
+	// false assurance, so it is refused.
+	if err := claudeStrayKeys(env); err != nil {
+		rep.refuse("harness.claude: %v", err)
+		return
+	}
 	cfg, err := claudeConfig(env, roots, sessions)
 	if err != nil {
 		rep.refuse("harness.claude: %v", err)
@@ -382,6 +432,22 @@ func checkClaude(rep *report, env func(string) string, roots, sessions []string,
 		return
 	}
 	rep.ok("harness.claude (command, versions, sessions file)")
+}
+
+func checkClaudeModels(rep *report, env func(string) string) {
+	models := splitList(env("CIRAK_CLAUDE_MODELS"), ",")
+	if len(models) == 0 {
+		return
+	}
+	if err := config.ValidateClaudeModels(models); err != nil {
+		rep.refuse("harness.claude.models: %v", err)
+		return
+	}
+	if model := env("CIRAK_CLAUDE_MODEL"); model != "" && !contains(models, model) {
+		rep.refuse("harness.claude.model must be one of harness.claude.models")
+		return
+	}
+	rep.ok("harness.claude.models (%d exact model(s))", len(models))
 }
 
 func checkLifecycle(rep *report, env func(string) string, uid int) {
@@ -524,4 +590,13 @@ func unwrapErr(err error) error {
 		return pe.Err
 	}
 	return err
+}
+
+func contains(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
 }

@@ -1,0 +1,588 @@
+// Package console is the ADR-031 remote operator console: the authenticated gate (`cirak console serve`) that fronts
+// the read-only dashboard socket on a private TLS address. It is a separate process from the Bridge and holds no
+// writer state, token or native client; its only upstream is the dashboard's Unix socket.
+//
+// Slice S1 (this file and its neighbours) is the gate itself: TLS-only start, the method, body and path rules, the
+// three gates (Host and Origin, the shared secret, the identity pair), header stripping, the proxy to the socket and
+// the failure budget. Slice S2 adds the identity matrix, the gate's journal line and the top-bar display; where the
+// line between the two was drawn is in the S1 report and in the comments of identity() below.
+package console
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/dashboard"
+)
+
+// Header names the gate reads or writes.
+const (
+	// HeaderGate carries the shared secret (ADR-031 section 2, gate 2).
+	HeaderGate = "X-Cirak-Console-Gate"
+	// HeaderUser and HeaderEmail are the identity pair of the forward-auth hop (gate 3).
+	HeaderUser  = "X-Auth-Request-User"
+	HeaderEmail = "X-Auth-Request-Email"
+	// HeaderOperator is the one header the gate sends upstream, for display only.
+	HeaderOperator = "X-Cirak-Operator"
+)
+
+const (
+	// upstreamHost is a placeholder authority: the transport dials the socket whatever the host is, and the
+	// dashboard socket applies no Host allowlist.
+	upstreamHost = "dashboard.invalid"
+	minSecretLen = 32
+	// failBudget refusals per budgetWindow, per TCP peer, then 429 for blockFor (ADR-031 section 3).
+	failBudget   = 10
+	budgetWindow = time.Minute
+	blockFor     = time.Minute
+	maxPeers     = 4096
+)
+
+// Identity is the one allowlisted identity pair (ADR-031 section 3, D44 Q3: the login and the verified email).
+type Identity = config.ConsoleIdentity
+
+// Options configure a Gate.
+type Options struct {
+	// Hosts is the Host allowlist (console.hosts); entries are lower-cased. There is no default.
+	Hosts []string
+	// Secret is the shared secret, at least 32 bytes, read once at start.
+	Secret []byte
+	// Identity is the single allowlisted pair.
+	Identity Identity
+	// Transport is the upstream round tripper. Nil means the dashboard Unix socket at SocketPath.
+	Transport  http.RoundTripper
+	SocketPath string
+	// Now is the budget clock; nil means time.Now.
+	Now func() time.Time
+	// Observe, when set, receives the reason of every refusal: host, origin, secret, identity, method, body, path or
+	// rate. It is the seam of the S2 journal line and never receives a request value.
+	Observe func(reason string)
+}
+
+// Gate is the http.Handler of the console gate.
+type Gate struct {
+	hosts      map[string]bool
+	secretHash [sha256.Size]byte
+	ident      Identity
+	proxy      *httputil.ReverseProxy
+	budget     *budget
+	observe    func(string)
+}
+
+var (
+	idPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`) // mirrors the dashboard's session ID shape
+	knownHarness = map[string]bool{"opencode": true, "claudecode": true}
+)
+
+// ValidHost reports whether h is an acceptable console.hosts entry (lower-case DNS name, no port, no trailing dot).
+func ValidHost(h string) bool { return config.ValidConsoleHost(h) }
+
+// ValidIdentity checks one allowlist entry.
+func ValidIdentity(i Identity) error { return config.ValidateConsoleIdentity(i) }
+
+// NewGate validates the options and builds the gate.
+func NewGate(o Options) (*Gate, error) {
+	g := &Gate{hosts: map[string]bool{}, ident: o.Identity, observe: o.Observe}
+	if len(o.Hosts) == 0 {
+		return nil, errors.New("console.hosts is required: the gate does not start without a host list")
+	}
+	for _, h := range o.Hosts {
+		h = strings.ToLower(h)
+		if !ValidHost(h) {
+			return nil, fmt.Errorf("console.hosts entry %q is not a plain DNS name (no wildcard, port or trailing dot)", h)
+		}
+		g.hosts[h] = true
+	}
+	if len(o.Secret) < minSecretLen {
+		return nil, fmt.Errorf("the gate secret must be at least %d bytes", minSecretLen)
+	}
+	g.secretHash = sha256.Sum256(o.Secret)
+	if err := ValidIdentity(o.Identity); err != nil {
+		return nil, err
+	}
+	rt := o.Transport
+	if rt == nil {
+		if o.SocketPath == "" || !strings.HasPrefix(o.SocketPath, "/") {
+			return nil, errors.New("console.socket must be an absolute path")
+		}
+		rt = socketTransport(o.SocketPath)
+	}
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	g.budget = newBudget(now)
+	g.proxy = &httputil.ReverseProxy{
+		// Rewrite, not the deprecated Director hook. Go removes hop-by-hop headers (and every header a Connection header names) from the
+		// outbound request BEFORE Rewrite runs but AFTER Director returns, so under Director a client
+		// "Connection: X-Cirak-Operator" would delete the gate's own header (ADR-031 section 2).
+		Rewrite:        rewriteRequest,
+		Transport:      rt,
+		ModifyResponse: func(r *http.Response) error { setSecurityHeaders(r.Header); return nil },
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			setSecurityHeaders(w.Header())
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		},
+	}
+	return g, nil
+}
+
+func socketTransport(socket string) http.RoundTripper {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
+		},
+		ResponseHeaderTimeout: 10 * time.Second,
+		MaxIdleConns:          4,
+		DisableCompression:    true,
+	}
+}
+
+// setSecurityHeaders applies the response headers of ADR-031 section 2; the dashboard's CSP is kept as it is.
+func setSecurityHeaders(h http.Header) {
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+}
+
+// target is the validated upstream request: built from the matched route, never from the raw request string.
+type target struct {
+	path, query, template, operator string
+}
+
+type targetKey struct{}
+
+// forwarded is the only set of client headers that reaches the dashboard (an allowlist: everything else, including
+// every header ADR-031 section 2 names, is dropped).
+var forwarded = []string{"Accept", "If-None-Match"}
+
+func rewriteRequest(pr *httputil.ProxyRequest) {
+	t, _ := pr.In.Context().Value(targetKey{}).(target)
+	out := pr.Out
+	out.URL = &url.URL{Scheme: "http", Host: upstreamHost, Path: t.path, RawQuery: t.query}
+	out.Host = upstreamHost
+	out.RequestURI = ""
+	hdr := http.Header{}
+	for _, k := range forwarded {
+		if v := out.Header.Values(k); len(v) == 1 && v[0] != "" && len(v[0]) <= 512 && !strings.ContainsAny(v[0], "\r\n\x00") {
+			hdr.Set(k, v[0])
+		}
+	}
+	hdr.Set(HeaderOperator, t.operator)
+	out.Header = hdr
+}
+
+// headerValues returns every value of the header name, whatever the case of the map key: a server canonicalises keys,
+// but a handler can be called directly, and a case-variant twin must count as a duplicate.
+func headerValues(h http.Header, name string) []string {
+	var out []string
+	for k, v := range h {
+		if strings.EqualFold(k, name) {
+			out = append(out, v...)
+		}
+	}
+	return out
+}
+
+// ServeHTTP applies, in this order: the failure budget, the method, the body, the path, then the three gates.
+func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	setSecurityHeaders(w.Header())
+	peer := peerOf(r)
+	if wait, blocked := g.budget.blocked(peer); blocked {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
+		g.refuse(w, peer, http.StatusTooManyRequests, "rate", false)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		g.refuse(w, peer, http.StatusMethodNotAllowed, "method", false)
+		return
+	}
+	if bodyPresent(r) {
+		g.refuse(w, peer, http.StatusBadRequest, "body", false)
+		return
+	}
+	t, ok := matchTarget(r)
+	if !ok {
+		g.refuse(w, peer, http.StatusNotFound, "path", false)
+		return
+	}
+	// Gate 1: Host, then Origin.
+	host, ok := g.checkHost(r)
+	if !ok {
+		g.refuse(w, peer, http.StatusForbidden, "host", true)
+		return
+	}
+	if !originOK(r, host) {
+		g.refuse(w, peer, http.StatusForbidden, "origin", true)
+		return
+	}
+	// Gate 2: the shared secret, before the identity headers are looked at.
+	if !g.secretOK(r) {
+		g.refuse(w, peer, http.StatusForbidden, "secret", true)
+		return
+	}
+	// Gate 3: the identity pair.
+	if !g.identityOK(r) {
+		g.refuse(w, peer, http.StatusForbidden, "identity", true)
+		return
+	}
+	t.operator = g.ident.User
+	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
+}
+
+var refusalText = map[int]string{
+	http.StatusForbidden:        "forbidden\n",
+	http.StatusMethodNotAllowed: "method not allowed\n",
+	http.StatusBadRequest:       "bad request\n",
+	http.StatusNotFound:         "not found\n",
+	http.StatusTooManyRequests:  "too many refusals\n",
+}
+
+// refuse answers with a fixed body that echoes nothing. Only authentication-class refusals (host, origin, secret,
+// identity) count against the budget: a path, method or body refusal is not an authentication failure, and a browser
+// asking for /favicon.ico behind the one Traefik peer must not lock everybody out.
+func (g *Gate) refuse(w http.ResponseWriter, peer string, status int, reason string, countable bool) {
+	if countable {
+		g.budget.fail(peer)
+	}
+	if g.observe != nil {
+		g.observe(reason)
+	}
+	http.Error(w, refusalText[status], status)
+}
+
+func peerOf(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// bodyPresent is a test on the request object, not only on headers. An HTTP/2 GET with DATA frames and no
+// content-length arrives with ContentLength -1, a live Body and no Transfer-Encoding header, so ContentLength != 0
+// catches it. The "Body is not http.NoBody" test is applied to HTTP/1 only: Go's HTTP/2 server hands every GET, even one
+// that ended its HEADERS frame, a non-NoBody Body (an S1 finding: applied to HTTP/2 it refuses every request), and
+// probing that body would let an unauthenticated client hold a stream open. The upstream request never carries the
+// body either way: the proxy builds it without one.
+func bodyPresent(r *http.Request) bool {
+	if r.ContentLength != 0 {
+		return true
+	}
+	if r.ProtoMajor == 1 && r.Body != nil && r.Body != http.NoBody {
+		return true
+	}
+	if len(r.TransferEncoding) > 0 || len(headerValues(r.Header, "Transfer-Encoding")) > 0 || len(headerValues(r.Header, "Expect")) > 0 {
+		return true
+	}
+	return false
+}
+
+// checkHost wants exactly one Host, with no port and no trailing dot, equal to an entry after lower-casing.
+func (g *Gate) checkHost(r *http.Request) (string, bool) {
+	if len(headerValues(r.Header, "Host")) > 1 {
+		return "", false
+	}
+	h := r.Host
+	if h == "" || strings.ContainsAny(h, ":@/\\ ") || strings.HasSuffix(h, ".") {
+		return "", false
+	}
+	h = strings.ToLower(h)
+	if !g.hosts[h] {
+		return "", false
+	}
+	return h, true
+}
+
+// originOK: an absent Origin is allowed on GET and HEAD; a present one must be exactly https://<host>, once.
+func originOK(r *http.Request, host string) bool {
+	v := headerValues(r.Header, "Origin")
+	switch len(v) {
+	case 0:
+		return true
+	case 1:
+		return v[0] == "https://"+host
+	}
+	return false
+}
+
+func (g *Gate) secretOK(r *http.Request) bool {
+	v := headerValues(r.Header, HeaderGate)
+	if len(v) != 1 || v[0] == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(v[0]))
+	return subtle.ConstantTimeCompare(sum[:], g.secretHash[:]) == 1
+}
+
+// identityOK is where the S1/S2 line is drawn. S1 needs, and implements, the whole fail-closed check: both headers
+// present exactly once and non-empty, and byte-equal to the one allowlisted entry (a gate that admitted any pair behind
+// the secret would be unsafe to ship alone). S2 owns the test matrix (look-alikes, case and Unicode), the journal line
+// and the top-bar display, and may extend this function; it must not weaken it.
+func (g *Gate) identityOK(r *http.Request) bool {
+	u, e := headerValues(r.Header, HeaderUser), headerValues(r.Header, HeaderEmail)
+	if len(u) != 1 || len(e) != 1 || u[0] == "" || e[0] == "" {
+		return false
+	}
+	okU := subtle.ConstantTimeCompare([]byte(u[0]), []byte(g.ident.User))
+	okE := subtle.ConstantTimeCompare([]byte(e[0]), []byte(g.ident.Email))
+	return okU&okE == 1
+}
+
+// ---- paths ----------------------------------------------------------------------------------------------------
+
+// pageRoutes are the exact routes that accept the audit "page" query value.
+var pageRoutes = map[string]bool{"/audit": true, "/api/audit": true}
+
+type exactRoute struct{ path string }
+
+type prefixRoute struct {
+	prefix string
+	match  func(rest string) (path, template string, ok bool)
+}
+
+func matchSessionPath(rest string) (string, string, bool) {
+	parts := strings.Split(rest, "/")
+	turn := len(parts) == 4 && parts[2] == "turn"
+	if (len(parts) != 2 && !turn) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
+		return "", "", false
+	}
+	if turn {
+		return "/session/" + parts[0] + "/" + parts[1] + "/turn/" + parts[3], "/session/{harness}/{id}/turn/{message}", true
+	}
+	return "/session/" + parts[0] + "/" + parts[1], "/session/{harness}/{id}", true
+}
+
+func matchStateSessionPath(rest string) (string, string, bool) {
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) {
+		return "", "", false
+	}
+	return "/api/state/session/" + parts[0] + "/" + parts[1], "/api/state/session/{harness}/{id}", true
+}
+
+// prefixMatchers are the validators of the dashboard's two prefix routes. A prefix route the dashboard gains without a
+// matcher here is NOT reachable through the gate (fail closed), and TestGateRoutesAreTheDashboardRouteTable fails.
+var prefixMatchers = map[string]func(string) (string, string, bool){
+	"/session/":           matchSessionPath,
+	"/api/state/session/": matchStateSessionPath,
+}
+
+var exactSet, prefixList = buildRoutes()
+
+// buildRoutes derives the allowlist from the dashboard route table: every read-only exact route, and the read-only
+// prefix routes that have a matcher.
+func buildRoutes() (map[string]bool, []prefixRoute) {
+	exact := map[string]bool{}
+	var prefixes []prefixRoute
+	for _, r := range dashboard.Routes(dashboard.NullSource{}) {
+		readOnly := len(r.Methods) > 0
+		for _, m := range r.Methods {
+			if m != http.MethodGet && m != http.MethodHead {
+				readOnly = false
+			}
+		}
+		if !readOnly {
+			continue
+		}
+		if r.Prefix {
+			if m, ok := prefixMatchers[r.Path]; ok {
+				prefixes = append(prefixes, prefixRoute{prefix: r.Path, match: m})
+			}
+			continue
+		}
+		exact[r.Path] = true
+	}
+	return exact, prefixes
+}
+
+// routeTemplates lists the exact paths and the prefixes the gate allows.
+func routeTemplates() (exact, prefixes []string) {
+	for p := range exactSet {
+		exact = append(exact, p)
+	}
+	for _, p := range prefixList {
+		prefixes = append(prefixes, p.prefix)
+	}
+	sort.Strings(exact)
+	sort.Strings(prefixes)
+	return exact, prefixes
+}
+
+// cleanPath accepts only the raw path characters the dashboard routes ever need (letters, digits and / . _ : -), which
+// refuses %2f %2e %5c %25 %00, backslash, ';' and every control or non-ASCII byte, and requires path.Clean(p) == p
+// (no "//", "/./" or "/../", no trailing slash).
+func cleanPath(p string) bool {
+	if p == "" || p[0] != '/' || path.Clean(p) != p {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '/', c == '.', c == '_', c == ':', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// matchTarget matches the RAW request target (r.RequestURI, which must start with '/': an absolute-form target is
+// refused) and builds the upstream path and query from the matched route.
+func matchTarget(r *http.Request) (target, bool) {
+	raw := r.RequestURI
+	if raw == "" || raw[0] != '/' {
+		return target{}, false
+	}
+	p, q, _ := strings.Cut(raw, "?")
+	if !cleanPath(p) {
+		return target{}, false
+	}
+	if exactSet[p] {
+		return target{path: p, query: cleanQuery(q, pageRoutes[p]), template: p}, true
+	}
+	for _, pr := range prefixList {
+		if rest, ok := strings.CutPrefix(p, pr.prefix); ok {
+			if built, tmpl, ok := pr.match(rest); ok {
+				return target{path: built, query: cleanQuery(q, false), template: tmpl}, true
+			}
+			return target{}, false
+		}
+	}
+	return target{}, false
+}
+
+// cleanQuery keeps only the two query values the dashboard reads, each in its one valid form: archived=1 and, on the
+// audit routes, page=<digits>. The first occurrence of a key decides (as url.Values.Get does); every other pair is
+// dropped, never forwarded and never an error.
+func cleanQuery(q string, allowPage bool) string {
+	if q == "" {
+		return ""
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, kv := range strings.Split(q, "&") {
+		k, v, _ := strings.Cut(kv, "=")
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		switch {
+		case k == "archived" && v == "1":
+			out = append(out, "archived=1")
+		case k == "page" && allowPage && validPage(v):
+			out = append(out, "page="+v)
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, "&")
+}
+
+func validPage(v string) bool {
+	if len(v) == 0 || len(v) > 6 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- failure budget ------------------------------------------------------------------------------------------------
+
+// budget is the failure budget per TCP peer (ADR-031 section 3): failBudget refusals per budgetWindow, then the peer is
+// blocked for blockFor. It is keyed on the TCP peer only; X-Forwarded-* are ignored.
+type budget struct {
+	mu    sync.Mutex
+	now   func() time.Time
+	peers map[string]*peerState
+}
+
+type peerState struct {
+	start   time.Time
+	fails   int
+	blocked time.Time
+}
+
+func newBudget(now func() time.Time) *budget {
+	return &budget{now: now, peers: map[string]*peerState{}}
+}
+
+const overflowPeer = "\x00overflow"
+
+func (b *budget) state(peer string, create bool) *peerState {
+	if s, ok := b.peers[peer]; ok {
+		return s
+	}
+	if !create {
+		return nil
+	}
+	if len(b.peers) >= maxPeers {
+		now := b.now()
+		for k, s := range b.peers {
+			if !now.Before(s.blocked) && now.Sub(s.start) >= budgetWindow {
+				delete(b.peers, k)
+			}
+		}
+		if len(b.peers) >= maxPeers {
+			peer = overflowPeer
+			if s, ok := b.peers[peer]; ok {
+				return s
+			}
+		}
+	}
+	s := &peerState{}
+	b.peers[peer] = s
+	return s
+}
+
+func (b *budget) blocked(peer string) (time.Duration, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.state(peer, false)
+	if s == nil {
+		if o := b.peers[overflowPeer]; o != nil && len(b.peers) >= maxPeers {
+			s = o
+		} else {
+			return 0, false
+		}
+	}
+	if now := b.now(); now.Before(s.blocked) {
+		return s.blocked.Sub(now), true
+	}
+	return 0, false
+}
+
+func (b *budget) fail(peer string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	s := b.state(peer, true)
+	if s.start.IsZero() || now.Sub(s.start) >= budgetWindow {
+		s.start, s.fails = now, 0
+	}
+	s.fails++
+	if s.fails >= failBudget {
+		s.blocked = now.Add(blockFor)
+		s.start, s.fails = now, 0
+	}
+}

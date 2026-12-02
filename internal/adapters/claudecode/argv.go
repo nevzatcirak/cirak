@@ -36,6 +36,10 @@ var (
 	turnsPattern  = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
 )
 
+// ValidModelName reports whether s is an exact model string the CLI argv accepts (the same rule
+// CheckArgv applies): one leading alphanumeric and at most 63 following [A-Za-z0-9._-].
+func ValidModelName(s string) bool { return modelPattern.MatchString(s) }
+
 const maxTurnsLimit = 1000
 
 // profileTools is the closed set of built-in tools a profile may name (§7: read-only).
@@ -79,6 +83,10 @@ var claudeMdNames = []string{"CLAUDE.md", "**/CLAUDE.md", "CLAUDE.local.md", "**
 func validSettingsPath(p string) bool {
 	return p != "" && p != "/" && path.IsAbs(p) && path.Clean(p) == p && !strings.ContainsAny(p, "*?[]{}\\\x00\n\r\t\"'") && len(p) <= 1024
 }
+
+// ValidSettingsPath is validSettingsPath for callers outside the package (the single-user config rules of
+// cmd/cirak use the one validator the renderer uses).
+func ValidSettingsPath(p string) bool { return validSettingsPath(p) }
 
 // renderSettings is the one canonical rendering of the inline settings JSON.
 func renderSettings(root, configDir string) (string, error) {

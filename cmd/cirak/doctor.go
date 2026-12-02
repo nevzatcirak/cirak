@@ -55,6 +55,7 @@ type doctorDeps struct {
 	lookupGroup    func(name string) (gid uint32, err error)      // and its Group=
 	procListen     func(pid, port int) (bool, error)              // whether MainPID listens on a port in its own namespace
 	unit           *unitContext                                   // set for --from-unit: the identity every check is made as
+	claudeRun      claudeRunner                                   // ADR-021 A1 S1: the fixed-argv probe of the pinned claude (nil: not probed)
 	userName       string                                         // the invoking user's account name ("" when unknown)
 }
 
@@ -146,6 +147,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	checkSockets(rep, env, cfg, d)
 	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
+	checkClaudeSingleUserHost(rep, env, d)
 	checkEnvironmentNames(rep, environ, o.fromUnit != "" || o.envFile != "")
 	if o.smoke {
 		checkSmoke(rep, ld, env, cfg, d, ctx)
@@ -609,7 +611,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 	return doctorDeps{
 		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
-		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(),
+		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed,
 	}
 }
 

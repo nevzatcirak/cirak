@@ -505,6 +505,9 @@
             "execution": {
               "additionalProperties": false,
               "properties": {
+                "agent": {
+                  "type": "string"
+                },
                 "child_unconfirmed": {
                   "type": "boolean"
                 },
@@ -673,6 +676,9 @@
                   ]
                 },
                 "message_id": {
+                  "type": "string"
+                },
+                "model": {
                   "type": "string"
                 },
                 "monitor_ended_at": {
@@ -991,6 +997,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "agent": {
+              "type": "string"
+            },
             "child_unconfirmed": {
               "type": "boolean"
             },
@@ -1159,6 +1168,9 @@
               ]
             },
             "message_id": {
+              "type": "string"
+            },
+            "model": {
               "type": "string"
             },
             "monitor_ended_at": {
@@ -1395,6 +1407,45 @@
         {
           "additionalProperties": false,
           "properties": {
+            "allowed_agents": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "permission": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "permission_source": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "allowed_models": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
             "bridge_session_creation": {
               "type": "boolean"
             },
@@ -1416,6 +1467,9 @@
                     "array"
                   ]
                 },
+                "default_model": {
+                  "type": "string"
+                },
                 "harness": {
                   "type": "string"
                 },
@@ -1424,6 +1478,15 @@
                 },
                 "interrupt": {
                   "type": "string"
+                },
+                "models": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
                 },
                 "native_lock": {
                   "type": "boolean"
@@ -1461,6 +1524,12 @@
                 "object"
               ]
             },
+            "default_agent": {
+              "type": "string"
+            },
+            "default_model": {
+              "type": "string"
+            },
             "evidence": {
               "type": "string"
             },
@@ -1469,6 +1538,73 @@
             },
             "harness_instance_id": {
               "type": "string"
+            },
+            "models": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "cost": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cache": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "read": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          },
+                          "write": {
+                            "type": [
+                              "null",
+                              "number"
+                            ]
+                          }
+                        },
+                        "type": [
+                          "null",
+                          "object"
+                        ]
+                      },
+                      "input": {
+                        "type": [
+                          "null",
+                          "number"
+                        ]
+                      },
+                      "output": {
+                        "type": [
+                          "null",
+                          "number"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
+                  "default": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "provider"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
             },
             "native_delegation": {
               "type": "string"
@@ -1822,6 +1958,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "agent": {
+              "type": "string"
+            },
             "child_unconfirmed": {
               "type": "boolean"
             },
@@ -1990,6 +2129,9 @@
               ]
             },
             "message_id": {
+              "type": "string"
+            },
+            "model": {
               "type": "string"
             },
             "monitor_ended_at": {
@@ -2982,13 +3124,23 @@
     }
   },
   {
-    "description": "Submit once to the explicitly selected existing session ID; discovery does not grant write access",
+    "description": "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model/agent are exact entries from the configured OpenCode allowlists; omitted values use the configured defaults.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "agent": {
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
         "idempotency_key": {
           "maxLength": 128,
           "minLength": 8,
+          "type": "string"
+        },
+        "model": {
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$",
           "type": "string"
         },
         "prompt": {
@@ -3022,6 +3174,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "agent": {
+              "type": "string"
+            },
             "child_unconfirmed": {
               "type": "boolean"
             },
@@ -3190,6 +3345,9 @@
               ]
             },
             "message_id": {
+              "type": "string"
+            },
+            "model": {
               "type": "string"
             },
             "monitor_ended_at": {

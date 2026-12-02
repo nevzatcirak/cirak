@@ -74,6 +74,10 @@ var Keys = []Key{
 	{Path: "harness.opencode.username", Env: "OPENCODE_SERVER_USERNAME", Guarded: true},
 	{Path: "harness.opencode.password_file", Env: "OPENCODE_SERVER_PASSWORD_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "harness.opencode.password_credential", Env: "CIRAK_OPENCODE_PASSWORD_CREDENTIAL", Guarded: true, Secret: true},
+	{Path: "harness.opencode.models", Env: "CIRAK_OPENCODE_MODELS", Kind: List, List: Comma, Guarded: true},
+	{Path: "harness.opencode.agents", Env: "CIRAK_OPENCODE_AGENTS", Kind: List, List: Comma, Guarded: true},
+	{Path: "harness.opencode.agent_permissions", Env: "CIRAK_OPENCODE_AGENT_PERMISSIONS", Guarded: true},
+	{Path: "harness.claude.models", Env: "CIRAK_CLAUDE_MODELS", Kind: List, List: Comma, Guarded: true},
 	{Path: "harness.claude.command", Env: "CIRAK_CLAUDE_COMMAND", Guarded: true, AbsPath: true},
 	{Path: "harness.claude.sessions_file", Env: "CIRAK_CLAUDE_SESSIONS", Guarded: true, AbsPath: true},
 	{Path: "harness.claude.versions", Env: "CIRAK_CLAUDE_VERSIONS", Guarded: true},
@@ -81,6 +85,12 @@ var Keys = []Key{
 	{Path: "harness.claude.home", Env: "CIRAK_CLAUDE_HOME", Guarded: true, AbsPath: true},
 	{Path: "harness.claude.model", Env: "CIRAK_CLAUDE_MODEL", Guarded: true},
 	{Path: "harness.claude.lang", Env: "CIRAK_CLAUDE_LANG", Guarded: false, Default: "C.UTF-8"},
+	// ADR-021 A1 section 6 (D41, D44): the single-user Claude Code mode. mode is "two_user" (the value of an absent
+	// key) or "single_user"; path and deny_paths are lists of absolute directories or paths, joined with the OS
+	// path-list separator like acl.roots. All three are Guarded like their neighbours.
+	{Path: "harness.claude.mode", Env: "CIRAK_CLAUDE_MODE", Guarded: true, Default: "two_user"},
+	{Path: "harness.claude.path", Env: "CIRAK_CLAUDE_PATH", Kind: List, List: PathList, Guarded: true, AbsPath: true},
+	{Path: "harness.claude.deny_paths", Env: "CIRAK_CLAUDE_DENY_PATHS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
 	{Path: "acl.roots", Env: "CIRAK_ALLOWED_ROOTS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
 	{Path: "acl.sessions", Env: "CIRAK_ALLOWED_SESSIONS", Kind: List, List: Comma, Guarded: true},
 	{Path: "writer.lock_dir", Env: "CIRAK_WRITER_LOCK_DIR", Guarded: true, AbsPath: true},
@@ -92,6 +102,16 @@ var Keys = []Key{
 	{Path: "dashboard.socket", Env: "CIRAK_DASHBOARD_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "dashboard.addr", Env: "CIRAK_DASHBOARD_ADDR", Guarded: true},
 	{Path: "dashboard.redact_extra", Env: "CIRAK_DASHBOARD_REDACT_EXTRA", Kind: List, List: JSONArray, Guarded: true},
+	// ADR-031 S1 (D43, D44): the console gate (`cirak console serve`). Secrets are only ever file references; the
+	// allowlist is a JSON array text like harness.opencode.agent_permissions. The S2-S5 keys (signout_url, code_url,
+	// code_hosts) are added by their slices.
+	{Path: "console.listen", Env: "CIRAK_CONSOLE_LISTEN", Guarded: true},
+	{Path: "console.tls_cert", Env: "CIRAK_CONSOLE_TLS_CERT", Guarded: true, AbsPath: true},
+	{Path: "console.tls_key", Env: "CIRAK_CONSOLE_TLS_KEY", Guarded: true, Secret: true, AbsPath: true},
+	{Path: "console.socket", Env: "CIRAK_CONSOLE_SOCKET", Guarded: true, AbsPath: true},
+	{Path: "console.hosts", Env: "CIRAK_CONSOLE_HOSTS", Kind: List, List: Comma, Guarded: true},
+	{Path: "console.gate_secret_file", Env: "CIRAK_CONSOLE_GATE_SECRET_FILE", Guarded: true, Secret: true, AbsPath: true},
+	{Path: "console.allowed_identities", Env: "CIRAK_CONSOLE_ALLOWED_IDENTITIES", Guarded: true},
 	{Path: "limits.token_max_lifetime", Env: "CIRAK_TOKEN_MAX_LIFETIME", Guarded: true, Default: "24h"},
 	{Path: "limits.claude_max_turns", Env: "CIRAK_CLAUDE_MAX_TURNS", Kind: Int, Guarded: true, Default: "20"},
 	{Path: "limits.claude_max_budget_usd", Env: "CIRAK_CLAUDE_MAX_BUDGET_USD", Guarded: true},

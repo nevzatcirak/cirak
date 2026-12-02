@@ -82,7 +82,7 @@ Freeze SHA: `<FREEZE_SHA>` (Planning Desk). Build exactly as H4 (`docs/evidence/
 "Step 0"):
 
 ```sh
-git clone https://github.com/nevzatcirak/harness-bridge.git h5-build
+git clone https://github.com/nevzatcirak/cirak.git h5-build
 cd h5-build && git checkout <FREEZE_SHA> && git status --porcelain   # must be empty
 CGO_ENABLED=0 go build -trimpath -o out/harness-bridge-h5 ./cmd/cirak
 sha256sum out/harness-bridge-h5

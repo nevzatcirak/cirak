@@ -307,7 +307,7 @@ func TestAuditCarriesAdmittedByAndNoPath(t *testing.T) {
 	seen := 0
 	ctx := context.Background()
 	// explicit list (the integration default): admitted_by=acl
-	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "first", "adm-key-1"})
+	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "first", "adm-key-1", "", ""})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -321,7 +321,7 @@ func TestAuditCarriesAdmittedByAndNoPath(t *testing.T) {
 	}
 	bridge.Policy = rp
 	bridge.Locks = &fakeLocker{}
-	y, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "second", "adm-key-2"})
+	y, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "second", "adm-key-2", "", ""})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -330,7 +330,7 @@ func TestAuditCarriesAdmittedByAndNoPath(t *testing.T) {
 	awaitExecution(t, client, y.ID, "completed")
 	// refused by the workspace rule: no admission rule is claimed
 	bridge.Policy, _ = security.NewRootAdmitting([]string{t.TempDir()})
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "third", "adm-key-3"}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "third", "adm-key-3", "", ""}, true)
 	want(t, lastAudit(t, buf, &seen), map[string]any{"outcome": "rejected", "error_code": "FORBIDDEN", "admitted_by": ""})
 
 	log := buf.String()
@@ -378,7 +378,7 @@ func TestRootModeTakesTheSessionLockBeforeTheFirstMutation(t *testing.T) {
 	if got := locker.taken(); len(got) != 0 {
 		t.Fatalf("a read took a writer lock: %v", got)
 	}
-	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "go", "lock-key-1"})
+	x, e := mcpclient.Call[execution.Execution](ctx, client, "send_prompt", PromptInput{"opencode:ses_existing", "go", "lock-key-1", "", ""})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -395,7 +395,7 @@ func TestRootModeRefusesTheMutationWhenTheLockIsUnavailable(t *testing.T) {
 	f.mu.Lock()
 	before := f.posts
 	f.mu.Unlock()
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "go", "lock-key-2"}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "go", "lock-key-2", "", ""}, true)
 	f.mu.Lock()
 	after := f.posts
 	f.mu.Unlock()
@@ -412,7 +412,7 @@ func TestRootModeWithoutALockerNeverMutates(t *testing.T) {
 	f.mu.Lock()
 	before := f.posts
 	f.mu.Unlock()
-	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "go", "lock-key-3"}, true)
+	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "go", "lock-key-3", "", ""}, true)
 	f.mu.Lock()
 	after := f.posts
 	f.mu.Unlock()
@@ -429,7 +429,7 @@ func TestExplicitModeNeverUsesTheLazyLocker(t *testing.T) {
 	client, _, bridge, _ := integration(t, true)
 	locker := &fakeLocker{}
 	bridge.Locks = locker
-	x, e := mcpclient.Call[execution.Execution](context.Background(), client, "send_prompt", PromptInput{"opencode:ses_existing", "go", "lock-key-4"})
+	x, e := mcpclient.Call[execution.Execution](context.Background(), client, "send_prompt", PromptInput{"opencode:ses_existing", "go", "lock-key-4", "", ""})
 	if e != nil {
 		t.Fatal(e)
 	}

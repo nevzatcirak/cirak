@@ -10,7 +10,7 @@ the slices.
 
 Binding inputs: ADR-010 (single writer), ADR-011/017/018/020 (execution, liveness, admin), ADR-012
 and ADR-029 A1 (ACL and root admission), ADR-021 (Claude Code, two-user) and its A1 single-user mode
-(**PROPOSED**, PR #684), ADR-029 D40 (per-user Cirak) and D41 (single-user Claude Code chosen),
+(**ACCEPTED D44**, #684), ADR-029 D40 (per-user Cirak) and D41 (single-user Claude Code chosen),
 ADR-022 (lifecycle `create_session`), ADR-027 (configuration) and AGENTS.md (native permissions, no
 secrets as authority, no automatic replay).
 
@@ -32,7 +32,7 @@ Sources used here:
 | OpenCode **1.19.4** SDK types: `https://github.com/anomalyco/opencode/blob/v1.19.4/packages/sdk/js/src/gen/types.gen.ts` | `SessionPromptAsyncData`/`SessionPromptData`: `model?: {providerID, modelID}`, `agent?: string`; `Provider` (`key?`, `options`, `env`); `Agent` (`mode`, `permission`, `tools`; no `hidden`); `Model.cost` |
 | OpenCode **1.19.4** `packages/opencode/src/session/prompt.ts` | `PromptInput`; `model = input.model ?? ag.model ?? currentModel(sessionID)`; `agent = agentName ? agents.get(agentName) : agents.defaultInfo()`; `currentModel` reads the session's stored model, then the last user message's model, then `provider.defaultModel()`; the agent is not sticky when omitted; explicit `model` bypasses `ag.model`; an unknown agent errors before the user message; an unknown model fails later in the run loop; `sessions.setAgentModel` runs when the pair differs |
 | OpenCode **1.19.4** `packages/opencode/src/server/routes/instance/httpapi/handlers/session.ts` | `prompt_async`: `requireSession`, `promptSvc.prompt(...)` forked in the background, failures caught and published as `Session.Event.Error`, `HttpApiSchema.NoContent` (204); only a missing session fails synchronously |
-| OpenCode **1.19.4** `.../handlers/config.ts`, `.../handlers/agent.ts` | `/config/providers` returns `{providers, default}` and can carry `Provider.key?`/`options` (credential-bearing); `/config` carries the global `model` and `default_agent`; `/agent` returns the SDK `Agent` shape (no `hidden`; the internal info has `hidden`) |
+| OpenCode **1.19.4** `.../handlers/config.ts`, `packages/opencode/src/agent/agent.ts` | `/config/providers` returns `{providers, default}` and can carry `Provider.key?`/`options` (credential-bearing); `/config` carries the global `model` (DOCUMENTED); `default_agent` in its response is **UNVERIFIED** (the SDK type does not establish it; S1 step 0 records it and the first visible primary is the fallback); `/agent` returns the SDK `Agent` shape (no `hidden`; the internal info has `hidden`) |
 | Claude Code CLI reference: `https://code.claude.com/docs/en/cli-reference` (accessed 2026-12-01); model-config page | `--model` aliases (`sonnet`, `opus`, `haiku`, `fable`, `default`, `best`, `opusplan`, `sonnet[1m]`, `opus[1m]`) or full name; `--model` overrides the model a resumed session was saved on; aliases float; `--fallback-model`; `--resume`; `--session-id`; `--agent`; `--tools`; `--safe-mode`; a mistyped model is not rejected up front and fails on the first request |
 | `README.md:47`, `docs/QUICKSTART.md` | the installed OpenCode is **1.19.4** (pinned) |
 | `internal/adapters/opencode/client.go:169-227,259-263,298-315` | the typed decode/status-only error path, the current prompt body (`prompt_async`, `messageID`+`parts`), `/agent`, `/doc` |
@@ -128,8 +128,9 @@ below is the residual race.
 call, `prompt_async` still returns 204. The manager marks the execution `running` (`manager.go`
 `work`); the native server publishes `session.error` before a user message (unknown agent) or later in
 the run loop (unknown model). The observer (`reconcile.go`) looks for a correlated terminal assistant;
-with no terminal proof it keeps the run `running` until the monitor deadline, then `unresolved` sets
-`unknown` with `MONITOR_EXPIRED` and the session guard is **not** released. A correlated terminal
+with no terminal proof it stays `running` only until the **first observe tick**; that probe finds the native
+status absent or idle without terminal proof and `unresolved` sets `unknown` with `OBSERVATION_UNAVAILABLE` (the
+session guard is still held). The later monitor deadline replaces the reason with `MONITOR_EXPIRED`. A correlated terminal
 assistant error promotes the run to `failed` and releases the guard; a later correlated terminal proof
 does the same. For the unknown-model case the native user message (and `setAgentModel`) has already
 stored the bad pair before the run-loop failure, so the session's native selection now points at it;
@@ -137,8 +138,8 @@ after the guard is released, the next Bridge prompt re-sends the configured effe
 only the ADR-020 operator-only
 `release_guard` (or a restart) clears the guard. The operator runbook must say this; S2 tests both the
 no-message/`session.error` path
-(`running` then `unknown`/`MONITOR_EXPIRED`, guard held, no replay) and the terminal-assistant-error
-path (`failed`, guard released).
+(`running`, then `unknown`/`OBSERVATION_UNAVAILABLE` at the first tick, then `MONITOR_EXPIRED` at the monitor
+deadline; guard held, no replay) and the terminal-assistant-error path (`failed`, guard released).
 
 **Agent scope.** The `agent` selects the native primary agent for that session. The `harness.opencode.agents`
 allowlist is restricted to visible **primary** agents (`mode` `primary` or `all`, not hidden); a
@@ -156,9 +157,9 @@ exclude them by the recorded names (UNVERIFIED until S1 records it).
 
 - The CLI accepts `--model <alias|full name>` (`sonnet`, `opus`, `haiku`, `fable`, `default`, `best`,
   `opusplan`, `sonnet[1m]`, `opus[1m]`, or a full model name) for the current session (DOCUMENTED, Claude Code CLI
-  reference and model-config page, 2026-12-01). `--model` **overrides the model a resumed session was
-  saved on**; aliases **float** ("Aliases point to the recommended version for your provider and update
-  over time"). The Bridge already passes `--model c.Model` in the fixed argv
+  reference and model-config page, 2026-12-01). The model-config page says, verbatim, **"To resume on a model you
+  choose, pass `--model` or set `ANTHROPIC_MODEL`"**; an explicit `--model` therefore overrides the saved model.
+  Aliases **float** ("Aliases point to the recommended version for your provider and update over time"). The Bridge already passes `--model c.Model` in the fixed argv
   (`internal/adapters/claudecode/argv.go:160-164`) and validates the name with
   `modelPattern = ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; the pattern **rejects the bracketed `[1m]`
   aliases**, so v1 lists neither `sonnet[1m]` nor `opus[1m]`. If the operator needs them, the pattern
@@ -223,7 +224,7 @@ The audit line uses the same effective values.
 | `harness.opencode.models` | `CIRAK_OPENCODE_MODELS` | exact `provider/model` strings; first = default; at least one when the OpenCode adapter is enabled |
 | `harness.opencode.agents` | `CIRAK_OPENCODE_AGENTS` | exact visible primary agent names; first = default; at least one when the OpenCode adapter is enabled |
 | `harness.claude.models` | `CIRAK_CLAUDE_MODELS` | exact Claude Code alias/full-name strings; first = default; at least one when the Claude adapter is enabled |
-| `harness.claude.model` (existing, ADR-021/027) | `CIRAK_CLAUDE_MODEL` | the existing single model: in two-user mode it must appear in `harness.claude.models`; in the A1 single-user mode (PROPOSED) it is optional and, when present, must appear in the list. The first list entry is the default when it is absent or when `send_prompt` omits the model. |
+| `harness.claude.model` (existing, ADR-021/027) | `CIRAK_CLAUDE_MODEL` | the existing single model: in two-user mode it must appear in `harness.claude.models`; in the A1 single-user mode (ACCEPTED D44) it is optional and, when present, must appear in the list. The first list entry is the default when it is absent or when `send_prompt` omits the model. |
 | `harness.opencode.agent_permissions` (optional) | `CIRAK_OPENCODE_AGENT_PERMISSIONS` | advisory JSON map `agent -> {"edit":"…","bash":"…"}` written by `init` from the live `/agent` `permission` field; used only for the offline `config check` warning, never as authority (a project config can redefine the agent). |
 
 All are `Guarded` like their neighbours. The new env names use the `CIRAK_` prefix so they are not
@@ -231,7 +232,8 @@ confused with OpenCode's own `OPENCODE_*` server variables. The `config check`:
 
 - validates each list entry's syntax (OpenCode: split at the first `/`, non-empty provider and model —
   the model ID may contain further `/`; no whitespace/control; Claude: the existing `modelPattern`) and
-  rejects duplicates;
+  rejects duplicates; the same 128-byte provider/model and 64-byte agent bounds the `send_prompt`
+  schema uses apply here too (A #727 P3-4);
 - requires a non-empty list for an enabled adapter; an empty list is a refusal, not “no restriction”;
 - requires `harness.claude.model`, when set, to be one of the Claude entries;
 - cannot verify that an OpenCode model/agent exists on the live server (the check is offline); the
@@ -244,7 +246,10 @@ confused with OpenCode's own `OPENCODE_*` server variables. The `config check`:
   (`CIRAK_OPENCODE_AGENT_PERMISSIONS`, JSON `agent -> {"edit": "...", "bash": "..."}`) that `init`
   writes from the live `/agent` `permission` field. It is advisory, not authority: a project config can
   redefine an agent, and the live `get_harness_capabilities`/`init` read is authoritative. When the map
-  is absent, `config check` says the warning is unavailable rather than guessing.
+  is absent, `config check` says the warning is unavailable rather than guessing. `init` records only
+  entries whose live `edit`/`bash` are `ask`/`deny`, so its own `config check` stays clean; a permissive
+  agent is shown in the `init` summary and in the live capabilities read, and the warning covers a
+  hand-edited map (C #726 P3-5).
 
 A `send_prompt` model/agent not in the list is refused before any native call with a structured error
 (`MODEL_NOT_ALLOWED` / `AGENT_NOT_ALLOWED`, additive to the existing `execution.Error` code set); a
@@ -255,8 +260,9 @@ attempted value (bounded),
 never the prompt. No free-form model or agent string reaches OpenCode or Claude.
 
 **Input bounds.** The generated `send_prompt` schema gives `model` a maximum of 128 bytes and `agent` a
-maximum of 64 bytes, with the allowlist's character set (OpenCode `provider/model` and agent names:
-`[A-Za-z0-9][A-Za-z0-9._:/-]*`, no whitespace/control; Claude: the existing `modelPattern`). The handler
+maximum of 64 bytes, with the allowlist's character set (OpenCode `provider/model`: a provider part and one or
+more model parts of `[A-Za-z0-9][A-Za-z0-9._:@+-]*`; `@`/`+` are accepted so Vertex-style IDs are not
+unrepresentable; agent names `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; Claude: the existing `modelPattern`). The handler
 checks the syntax and the list before any live read or native call; a refused value is audited only when
 it passes the syntax check, and the attempted value is truncated at the same bound. The same bound
 applies to the live reads and the audit line, so a hostile multi-megabyte string cannot reach the
@@ -266,11 +272,12 @@ server, a log or the dashboard.
 
 After the existing OpenCode selection/authentication, `init` may read, read-only:
 
-- `GET /config` — the server's global `model` (`provider/model`) and `default_agent` (DOCUMENTED,
-  OpenCode 1.19.4 server docs). This is the source of the **global** default; the `default` map of
-  `/config/providers` is a **per-provider** map, not the global default. `/config` can also carry
-  provider configuration, so the same allowlist decode applies: read only `model`/`default_agent`, never
-  a provider `options`/`key`/`env` value.
+- `GET /config` — the server's global `model` (`provider/model`, DOCUMENTED) and `default_agent`
+  (**UNVERIFIED**: the OpenCode 1.19.4 server docs do not establish the field; S1 step 0 records it, and
+  the first visible primary agent is the fallback). This is the source of the **global** model default;
+  the `default` map of `/config/providers` is a **per-provider** map, not the global default. `/config`
+  can also carry provider configuration, so the same allowlist decode applies: read only
+  `model`/`default_agent` when present, never a provider `options`/`key`/`env` value.
 - `GET /config/providers` — `{providers: Provider[], default: {[key: string]: string}}` (DOCUMENTED).
   This response is **credential-bearing**: the `Provider` type has `key?`, `options` (whose config form
   can carry `apiKey`/`baseURL`) and `env`. `init` decodes only `id`, `name`, model IDs, the
@@ -293,13 +300,21 @@ claude      2 models configured (sonnet default, opus)
 ```
 
 The common case asks **no new question**, but `init` writes only the **current default model and
-agent**: the global `model` from `GET /config` and the `default_agent` (or, when that is absent, the
-first visible primary agent). It writes no other list entry by default. The detected inventory and each
+agent**: the global `model` from `GET /config` (DOCUMENTED) and the `default_agent` when the live response
+establishes it (**UNVERIFIED**; when absent, the first visible primary agent). It writes no other list entry by
+default. The detected inventory and each
 agent's `permission` summary are shown, not written. Widening the lists requires an explicit operator
 choice — an explicit flag (for example `--all-detected`) or editing the file — and the choice displays
 the permission summary and, when declared, the model cost; a plain `init` never grants the MCP caller a
 new agent or a new expensive model silently. If `GET /config` has no global model, `init` writes no
-model list and tells the operator to supply one; it does not guess the first provider/model.
+model list and tells the operator to supply one; it does not guess the first provider/model. If the
+global model or default agent is absent from the live inventory (a provider not yet authenticated, a
+custom provider not loaded, or a default that is hidden/subagent), the default-only path writes no
+list for that value and says so in the summary; only an explicit `--allow-model`/`--allow-agent`
+entry that names an absent value refuses (C #726 P2-1, P3-2). `--all-detected` is refused together
+with `--yes`: the all-or-nothing widening needs the summary on screen, and the per-entry flags are the
+non-interactive form (A #727 P3-2a). The detection re-reads the listener owner immediately before each
+credential-bearing read, so a listener that changes hands cannot receive it (A #727 P3-1).
 
 If the live server is unreachable or `/config`, `/config/providers` or `/agent` is not available,
 `init` reports the affected values as UNVERIFIED and writes no new list (the existing config is kept);
@@ -315,9 +330,9 @@ enabling gate for the mode, not this ADR.
 ### 3.3 Defaults and cost/latency
 
 For `send_prompt`, the first list entry is the default for both harnesses; the Bridge sends it
-explicitly. For `init`, the default written first is the **global** `model` from `GET /config` (and
-`default_agent` or the first visible primary); the `default` map of `/config/providers` is a
-per-provider map and is not treated as the global default. Cost and latency are **never invented or
+explicitly. For `init`, the default written first is the **global** `model` from `GET /config`
+(DOCUMENTED) and `default_agent` when established (**UNVERIFIED**; otherwise the first visible primary);
+the `default` map of `/config/providers` is a per-provider map and is not treated as the global default. Cost and latency are **never invented or
 converted**: OpenCode model metadata may carry `cost` and `limit`, but the units are not stated in the
 documentation read; the fields are labelled "as declared by the server, unit not stated" and are never
 converted or compared across providers. They are exposed only when the installed response carries them;
@@ -337,6 +352,24 @@ the source (`live /config`, `live /config/providers`, `configuration`).
   `models` list with `id`/`provider`/`default`/`cost` **only when the server declares cost**. The
   existing `PrimaryAgents`/`Subagents` stay; the Claude block gains `models`/`default_model` from the
   configured list and no cost/latency.
+- `allowed_agents` carry `permission_source` (`live`, `recorded` or `unavailable`) so the advisory map can
+  never be mistaken for the live definition (A #727 P3-2c). An empty reduction is `unavailable`, never an
+  omitted field.
+- The `permission` summary is a **conservative privilege ceiling**: for each of `edit` and `bash` it is the
+  least restrictive action over every rule whose permission name wildcard-matches the tool (`*`, an exact
+  name or a `prefix*` form), across all patterns. OpenCode evaluates its patterns and last-match order, so
+  the summary can overstate the effective privilege; it is not the effective permission (C #734 P3-2).
+  The reducer is depth- and size-bounded; an over-large, deeply nested or unknown value is `unavailable`.
+  A documented-shape value nested deeper than four levels is deliberately `unavailable` rather than reduced.
+- The `/agent` `permission` field is decoded tolerantly: the SDK object whose `bash` is a record, the
+  `PermissionV1.Ruleset` array and the flat string object are all accepted; an unknown shape yields an
+  empty summary and never fails the agent list or the existing discovery decode. A record's summary is
+  the least restrictive action (`allow` > `ask` > `deny`), because the summary must expose the
+  privilege delta (C #726 P1-1).
+- `cost` is projected to the documented numeric `input`, `output`, `cache.read` and `cache.write`
+  fields and re-encoded; any other or malformed value is not declared and never fails the provider
+  list. The live model list is capped at 500 entries and the evidence says so, so a large catalogue is
+  not relayed unbounded (C #726 P3-3).
 - The `evidence` string names the live/config source; a `/config`, `/config/providers` or `/agent`
   failure makes the affected fields `unknown` (the rest of the capabilities still answer), never a
   fabricated list. `allowed_agents` is the configured list; the live `/agent` definition is included
@@ -378,7 +411,7 @@ the maintainer wants a pre-session global view later, it is an additive tool, no
   4. read `get_execution_status`/`get_execution_result` — the effective model/agent are on the
      execution view — then continue the same session for follow-ups.
 - A **Claude Code session cannot be created** today: ADR-021 has no creation path, the A1 single-user
-  mode (PROPOSED, D41) lists `--session-id` as out of scope, and the existing Claude sessions are the
+  mode (ACCEPTED D44, D41) lists `--session-id` as out of scope, and the existing Claude sessions are the
   only usable ones (`claudecode:` IDs from the operator list/root admission once A1 lands). The ADR
   records this dependency explicitly. A future per-harness creation can add a `harness` field and a
   Claude path; it is not part of this proposal.
@@ -477,8 +510,8 @@ records the exact argv and environment. No slice touches OpenCode itself, the ne
   declared cost; the `get_harness_capabilities` fields (allowed/default/live/permission summary/cost
   only if declared); the Claude configured list; the `harness.claude.model` relationship; the
   credential-safe decode. RED/GREEN: the lists parse and refuse duplicates/empty/invalid; a non-listed
-  entry is refused; the default is the global `/config.model`/`default_agent` (not a per-provider
-  `default` entry); the init summary golden shows inventory + permission summary but writes only the
+  entry is refused; the default is the global `/config.model` (DOCUMENTED) and `default_agent` when established
+  (**UNVERIFIED**, S1 step 0) — not a per-provider `default` entry; the init summary golden shows inventory + permission summary but writes only the
   default; a widening without the explicit flag writes nothing extra; a missing `/config`,
   `/config/providers` or `/agent` is UNVERIFIED, not a failure; the capabilities include the live
   agents/models, each allowed agent's permission summary and no invented/converted cost; a decoy
@@ -499,8 +532,9 @@ records the exact argv and environment. No slice touches OpenCode itself, the ne
   length-prefixed and a prompt containing NUL cannot collide with a different pair; the effective values
   are audited, are on the execution view, and the prompt is not; the dashboard ring shows `model`/
   `agent` after `auditAttrs` is amended; a decoy provider key never appears; the 204-then-`session.error`
-  / no-user-message fake yields `running` then `unknown`/`MONITOR_EXPIRED` with the guard held and no
-  replay, while a correlated terminal assistant error yields `failed` and releases the guard.
+  / no-user-message fake yields `running`, then `unknown`/`OBSERVATION_UNAVAILABLE` at the first tick and
+  `MONITOR_EXPIRED` at the deadline, with the guard held and no replay, while a correlated terminal assistant error
+  yields `failed` and releases the guard.
   Mutants: skip the live validation; validate after the key is reserved; treat 204 as success; release
   the guard on `unknown`; accept a free-form model; an unlisted model reaches the harness; the
   fingerprint ignores the model or remains NUL-delimited; the default is not sent; the agent is not
@@ -574,8 +608,9 @@ tool contract, the existing-session continuation, or the D40/A1 security control
   agent can be renamed between `init` and a prompt. The Bridge refuses before the key/Prompt when the
   live read says it is gone (`MODEL_UNAVAILABLE`/`AGENT_UNAVAILABLE`). If it disappears in the small
   race after validation, `prompt_async` still returns 204 and the native server publishes
-  `session.error`; the run is `running` until the monitor deadline, then `unknown`/`MONITOR_EXPIRED`
-  with the guard held, or `failed` if a correlated terminal assistant error arrives. The operator
+  `session.error`; the run is `running` only until the first observe tick, then `unknown`/`OBSERVATION_UNAVAILABLE`,
+  or `failed` if a correlated terminal assistant error arrives; the monitor deadline later replaces the reason with
+  `MONITOR_EXPIRED`. The guard is held in the unknown case. The operator
   release is ADR-020's `release_guard`; the runbook says so. `get_harness_capabilities` is the truthful
   live view. The exact live list on the host is UNVERIFIED until S1/S2 run there.
 - The Claude model aliases/full names accepted by the installed 2.1.325 are UNVERIFIED; aliases float,
@@ -596,6 +631,14 @@ tool contract, the existing-session continuation, or the D40/A1 security control
   or a custom provider `options.baseURL` can change what a listed name means. The live capabilities
   show the definition summary; the ADR states this residual instead of claiming the name pins the
   endpoint or the tool set.
+- **Native auxiliary agents run outside the selectable list.** `compaction`, `title` and `summary` are
+  native primary (hidden) agents; their model is chosen by native configuration (`small_model` or the
+  provider default), not by `send_prompt`, so session content can reach a model outside the list through
+  that native mechanism. This is stated as a residual, not a Chat-selectable path (review #710 P3-4).
+- **No extra prompt fields.** The Bridge never sends `tools`, `system` or `noReply`; `send_prompt`
+  carries the prompt parts, the effective model and the effective agent only (review #710 P3-5).
+- The 10 s live-validation cache means a model/agent that vanishes can still be accepted for up to 10 s;
+  the 204 path of section 2.1 is the stated bound (review #710 P3-5).
 - `/config/providers` is credential-bearing; the allowlist decode and the decoy-key tests bound the
   exposure, but a compromised OpenCode server remains outside Cirak's authority. Cost fields are
   labelled "as declared by the server, unit not stated" and are not converted or compared.
@@ -621,7 +664,7 @@ recommended.
 
 ### Questions and recommendations (unchanged)
 
-1. **Agent allowlist.** Require `harness.opencode.agents` (exact visible primary names, first default)
+1. **Question 1 — Agent allowlist.** Require `harness.opencode.agents` (exact visible primary names, first default)
    and detect it at `init`, or accept any agent the live `/agent` returns? **Recommend the exact
    config list, with `init` writing only the current default and widening only by explicit choice**:
    it is stable, auditable and least-privilege. The consequence is stated: the MCP caller (Chat, which
@@ -629,24 +672,50 @@ recommended.
    `permission`/`tools` (`build` vs `plan`); `get_harness_capabilities` returns each allowed agent's
    permission summary and `config check` warns on an `edit`/`bash` that is not `ask`/`deny`. Native
    subagents remain the primary agent's delegation.
-2. **Default model/agent.** Use the first configured entry as the default and always send it, or defer
+2. **Question 2 — Default model/agent.** Use the first configured entry as the default and always send it, or defer
    to the OpenCode server's current/default model when the prompt omits one? **Recommend the first
    configured entry, sent explicitly** (the server's default may change outside the allowlist; `init`
-   writes the **global** `/config.model` and `default_agent` first, not a per-provider `default`; the
-   audit is the effective value). An explicit model bypasses an agent's own `ag.model`; state that in
+   writes the **global** `/config.model` and `default_agent` when established (**UNVERIFIED**, S1 step 0) first,
+   not a per-provider `default`; the audit is the effective value). An explicit model bypasses an agent's own `ag.model`; state that in
    the runbook.
-3. **Claude model list.** Keep `harness.claude.models` operator-only exact strings, or have `init`
+3. **Question 3 — Claude model list.** Keep `harness.claude.models` operator-only exact strings, or have `init`
    attempt to enumerate the CLI? **Recommend operator-only**: the CLI documents aliases but no
    machine-readable model list, aliases float, and the A1 Q3 forbids invented names; `init` reports the
    configured list. Prefer full names; `[1m]` is out under the current pattern; `--fallback-model` is
    never passed.
-4. **Worker sessions.** Reuse ADR-022 `create_session` and wait for D41 for Claude creation, or add a
+4. **Question 4 — Worker sessions.** Reuse ADR-022 `create_session` and wait for D41 for Claude creation, or add a
    new per-harness creation now? **Recommend reuse**; keep `create_session` free of prompt/model/agent;
    the first `send_prompt` carries them and the live validation; Claude creation is a D41 follow-up.
-5. **Discovery surface.** Add the lists to `get_harness_capabilities`, or a new global `list_models`?
+5. **Question 5 — Discovery surface.** Add the lists to `get_harness_capabilities`, or a new global `list_models`?
    **Recommend the capabilities field** (no new tool, already session-scoped and live; it gains
    `/config`, `/config/providers`, the allowed-agent permission summary and the live definition
    evidence); add a `list_models` later only if a pre-session global view is needed.
+
+### Carried to S1 (known corrections)
+
+The eleven P3s from the accept reviews #709 (C) and #710 (A) are carried to ADR-030 S1. Three statements were
+known inaccurate and are corrected in this revision; the rest are implementation/verification work for the slice:
+
+- **C P3-a** — the 204-path intermediate state/reason code: corrected in section 2.1, section 10 and the
+  verification table; the S2 expectation (first tick `OBSERVATION_UNAVAILABLE`, deadline `MONITOR_EXPIRED`) is
+  carried to S2.
+- **C P3-b** — `default_agent` on `GET /config`: marked **UNVERIFIED** in sections 0/3.2/12; S1 step 0 records it
+  and uses the first visible primary fallback.
+- **C P3-c** — live validation versus replay: carry to S2 (validate only a new submission, after the replay/pending
+  branches, and add the replay test).
+- **C P3-d** — the Claude executor's own prompt-only fingerprint: carry to S3.
+- **C P3-e** — citation/quote hygiene: corrected the `handlers/agent.ts` path (now `agent/agent.ts`) and the
+  `--model` sentence (verbatim model-config quote). The `/agent` projection rule and the remaining citation work
+  are carried to S1.
+- **C P3-f** — input charset: implement the chosen policy in S1; document whether `@`/`+` variants are out of v1.
+- **A P3-1** — permission drift and per-entry widening: implement per-entry `--allow-agent`/`--allow-model` in S1;
+  the live permission comparison is carried to S1/S2.
+- **A P3-2** — `/agent` projection and citations: implement the decode projection in S1 and finish the citations.
+- **A P3-3** — replay ordering: same as C P3-c, carried to S2.
+- **A P3-4** — auxiliary native agents (`compaction`, `title`, `summary`): state the residual in section 7 in S1.
+- **A P3-5** — charset, `tools`/`system`/`noReply`, and the 10 s cache bound: carry the wording and bounds to S1.
+
+No recommendation, bound or D44 answer changes.
 
 ## 12. Verification status
 
@@ -654,7 +723,7 @@ recommended.
 | --- | --- | --- |
 | OpenCode 1.19.4 accepts `model: {providerID, modelID}` and `agent` on `POST /session/:id/prompt_async` and `POST /session/:id/message`; `prompt_async` returns 204 and reports failures as a later `session.error`, while `message` maps errors to 400 | DOCUMENTED | 1.19.4 server docs; SDK `SessionPromptAsyncData`; `handlers/session.ts`; `prompt.ts` |
 | The 1.19.4 prompt resolves `model = input.model ?? ag.model ?? currentModel(sessionID)` and `agent = agentName ? agents.get(agentName) : agents.defaultInfo()`; the agent is not sticky when omitted; explicit `model` bypasses `ag.model`; `currentModel` reads session model, last user model, then provider default | DOCUMENTED | 1.19.4 `prompt.ts` |
-| `GET /config/providers` returns `{providers, default}` and can carry `Provider.key?`/`options`; `GET /config` carries the global `model` and `default_agent`; `GET /agent` returns the SDK `Agent` shape (no `hidden`; the internal info has `hidden`) | DOCUMENTED | 1.19.4 server docs; SDK types; `handlers/config.ts`; `handlers/agent.ts` |
+| `GET /config/providers` returns `{providers, default}` and can carry `Provider.key?`/`options`; `GET /config` carries the global `model` (DOCUMENTED), while `default_agent` in its response is **UNVERIFIED** (S1 step 0; first visible primary fallback); `GET /agent` returns the SDK `Agent` shape (no `hidden`; the internal info has `hidden`) | DOCUMENTED / default_agent UNVERIFIED | 1.19.4 server docs; SDK types; `handlers/config.ts`; `packages/opencode/src/agent/agent.ts` |
 | The `default` map of `/config/providers` is per-provider; the global default is `/config.model` | DOCUMENTED | 1.19.4 server docs/SDK |
 | The installed OpenCode on `cirak.nevzatcirak.com` is 1.19.4 | DOCUMENTED (README pin); host live version OBSERVED only for the agent list in D42 | README/QUICKSTART; the model/agent body is not yet exercised |
 | The current Bridge `send_prompt` has no model/agent and the manager fingerprints the prompt only | OBSERVED | repo code; D42 host |
@@ -666,7 +735,7 @@ recommended.
 | The live OpenCode model list, agent list, hidden shape and cost fields on the host | UNVERIFIED | S1/S2 against the live `/config`, `/config/providers`/`/agent` |
 | Cost/limit units are declared by the server with an unstated unit; no conversion/comparison | UNVERIFIED | provider metadata; label only |
 | The `send_prompt` audit currently logs no prompt and will carry the effective model/agent; the dashboard ring needs `model`/`agent` added to `auditAttrs` | OBSERVED (current) / proposal | `internal/mcp/audit.go`; `internal/dashboard/audit.go`; S2/S3 |
-| A 204 after a stale pair leaves the run `running` then `unknown`/`MONITOR_EXPIRED` with the guard held, unless a correlated terminal error promotes it to `failed` | OBSERVED in code / derived; live UNVERIFIED | `manager.go`; `reconcile.go`; ADR-020; S2 |
+| A 204 after a stale pair leaves the run `running` until the first observe tick, then `unknown`/`OBSERVATION_UNAVAILABLE` (the monitor deadline later says `MONITOR_EXPIRED`) with the guard held, unless a correlated terminal error promotes it to `failed` | OBSERVED in code / derived; live UNVERIFIED | `manager.go`; `reconcile.go`; ADR-020; S2 |
 | The whole flow on a live host with both harnesses | UNVERIFIED | after D41; S1–S4 |
 
 ## References
@@ -676,10 +745,10 @@ recommended.
 - OpenCode 1.19.4 SDK types: `https://github.com/anomalyco/opencode/blob/v1.19.4/packages/sdk/js/src/gen/types.gen.ts`.
 - OpenCode 1.19.4 `packages/opencode/src/session/prompt.ts` (`PromptInput`, resolution, errors) and
   `packages/opencode/src/server/routes/instance/httpapi/handlers/session.ts` (`prompt_async`),
-  `handlers/config.ts`, `handlers/agent.ts`, `packages/opencode/src/agent/agent.ts`.
+  `handlers/config.ts`, `packages/opencode/src/agent/agent.ts`.
 - Claude Code CLI reference: `https://code.claude.com/docs/en/cli-reference`; model configuration:
   `https://code.claude.com/docs/en/model-config` (2026-12-01).
-- ADR-021 §6/§7/§8.1/§8.5; ADR-021 A1 single-user (PROPOSED, PR #684); ADR-029 D40/D41; ADR-022;
+- ADR-021 §6/§7/§8.1/§8.5; ADR-021 A1 single-user (ACCEPTED D44, #684); ADR-029 D40/D41; ADR-022;
   ADR-027; ADR-012; ADR-010; ADR-020; AGENTS.md.
 - This repository: `internal/adapters/opencode/client.go`, `internal/execution/manager.go`,
   `internal/execution/reconcile.go`, `internal/mcp/{tools,server,audit,discovery,claude,create}.go`,

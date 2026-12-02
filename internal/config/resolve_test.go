@@ -34,12 +34,28 @@ func sampleFor(k Key) sample {
 		case JSONArray:
 			return sample{`["a"]`, `["b"]`, `["a"]`, `["b"]`}
 		case Comma:
+			switch k.Path {
+			case "harness.opencode.models":
+				return sample{`["provider/a"]`, `["provider/b"]`, "provider/a", "provider/b"}
+			case "harness.opencode.agents":
+				return sample{`["build"]`, `["plan"]`, "build", "plan"}
+			case "harness.claude.models":
+				return sample{`["sonnet"]`, `["opus"]`, "sonnet", "opus"}
+			case "console.hosts":
+				return sample{`["console.example.test"]`, `["other.example.test"]`, "console.example.test", "other.example.test"}
+			}
 			return sample{`["ses_a"]`, `["ses_b"]`, "ses_a", "ses_b"}
 		}
 		return sample{`["/a"]`, `["/b"]`, "/a", "/b"}
 	}
 	if k.AbsPath {
 		return sample{`"/a/one"`, `"/a/two"`, "/a/one", "/a/two"}
+	}
+	if k.Path == "harness.opencode.agent_permissions" {
+		return sample{`"{\"build\":{\"edit\":\"ask\"}}"`, `"{}"`, `{"build":{"edit":"ask"}}`, "{}"}
+	}
+	if k.Path == "console.allowed_identities" {
+		return sample{`"[{\"user\":\"a\",\"email\":\"a@example.test\"}]"`, `"[{\"user\":\"b\",\"email\":\"b@example.test\"}]"`, `[{"user":"a","email":"a@example.test"}]`, `[{"user":"b","email":"b@example.test"}]`}
 	}
 	return sample{`"one"`, `"two"`, "one", "two"}
 }
@@ -66,9 +82,8 @@ func TestPrecedenceTableForEveryKey(t *testing.T) {
 		if k.Kind == Bool || k.Kind == Int {
 			empty = ""
 		}
-		if k.Path == "acl.sessions" {
-			// ADR-029 A1: a present but EMPTY list is refused at parse time (TestACLSessionsPresentAndEmptyIsRefused), so it
-			// is not an explicit unset for this key; an absent list is the root-admission signal.
+		if k.Path == "acl.sessions" || k.Path == "harness.opencode.models" || k.Path == "harness.opencode.agents" || k.Path == "harness.claude.models" || k.Path == "console.hosts" {
+			// ADR-029 A1 / ADR-030 S1: a present but EMPTY list is refused at parse time, so it is not an explicit unset.
 			empty = ""
 		}
 		get := func(env map[string]string, f *File) (string, Source, error) {
