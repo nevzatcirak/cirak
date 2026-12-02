@@ -32,7 +32,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <li><a href="/health"{{if eq .Active "health"}} aria-current="page"{{end}}>About and health</a></li>
 </ul></nav></details>
 <span class="spacer"></span>
-{{if .TopLabel}}<span class="label" id="instance">{{.TopLabel}}</span>
+{{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
+{{end}}{{if .TopLabel}}<span class="label" id="instance">{{.TopLabel}}</span>
 {{end}}{{with .TopBadge}}<span class="{{.Class}}" title="{{.Title}}">{{.Text}}</span>
 {{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
 <span class="label">Read-only</span>

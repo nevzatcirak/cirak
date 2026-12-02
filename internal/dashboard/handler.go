@@ -39,6 +39,21 @@ const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 
 // DefaultHosts is the Host allowlist for the TCP transport (ADR-023 T3, T9).
 var DefaultHosts = []string{"localhost", "127.0.0.1", "[::1]"}
 
+// operatorHeader is the gate's display-only identity header (ADR-031 section 3). The
+// dashboard only reads it; the gate is the only writer.
+const operatorHeader = "X-Cirak-Operator"
+
+type operatorKey struct{}
+
+func withOperator(ctx context.Context, operator string) context.Context {
+	return context.WithValue(ctx, operatorKey{}, operator)
+}
+
+func operatorFrom(ctx context.Context) string {
+	v, _ := ctx.Value(operatorKey{}).(string)
+	return v
+}
+
 // requestBound is the per-request context bound of ADR-023 section 4.
 const requestBound = 5 * time.Second
 
@@ -196,6 +211,7 @@ func NewHandlerOptions(src Source, allowedHosts []string, opts Options) http.Han
 		defer release()
 		ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 		defer cancel()
+		ctx = withOperator(ctx, r.Header.Get(operatorHeader))
 		// D17 Q7: archived sessions are hidden by default, with a filter. The filter is exactly
 		// "archived=1", read here once for every data route; it only asks a Source to include
 		// sessions its own authorization already lists.
