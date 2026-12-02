@@ -94,8 +94,8 @@ non-root OS user through a fixed wrapper, resuming one exact session ID in the
 session's approved root, with permissions pinned to deny. The Bridge, not Claude
 Code, owns the single-writer lock, the execution and idempotency records and the
 history record. Outcome decisions use only the child's own stream-json output and
-its exit status. Nothing is inferred from `~/.claude`, and nothing reads the CLI's
-transcript files.
+its exit status. No content of any file under `~/.claude` is read; in single-user mode the names under
+`~/.claude/projects` are listed.
 
 Consequences stated up front, because they differ from OpenCode:
 
@@ -542,6 +542,9 @@ listing NOT SUPPORTED, and the transcript layout is internal).
   "Use a specific session ID for the conversation (must be a valid UUID)",
   accessed 2026-11-11; collision behavior UNVERIFIED) and forking are **out of
   scope**: the product continues existing sessions.
+
+In single-user mode (ADR-021 A1) a session may also be admitted by root: its project directory, found by the names-only
+resolution of A1 section 3, must resolve under an allowed root. The explicit list remains valid and overrides.
 
 ## 7. Permissions
 
