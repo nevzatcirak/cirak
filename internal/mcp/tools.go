@@ -33,6 +33,10 @@ type PromptInput struct {
 	SessionID      string `json:"session_id"`
 	Prompt         string `json:"prompt"`
 	IdempotencyKey string `json:"idempotency_key"`
+	// ADR-030 S2: exact provider/model and visible primary agent; both are optional (the configured
+	// default is used) and are always sent explicitly when a routing list is configured.
+	Model string `json:"model,omitempty" description:"exact provider/model from harness.opencode.models; omitted uses the configured default"`
+	Agent string `json:"agent,omitempty" description:"exact visible primary agent from harness.opencode.agents; omitted uses the configured default"`
 }
 type HistoryInput struct {
 	SessionID string `json:"session_id"`
@@ -135,6 +139,14 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 		case "idempotency_key":
 			p.MinLength = intp(8)
 			p.MaxLength = intp(128)
+		case "model":
+			// ADR-030 S2: exact provider/model, same bounds as the config entries. The server
+			// re-validates and resolves it against the allowlist/live inventory.
+			p.Pattern = `^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$`
+			p.MaxLength = intp(128)
+		case "agent":
+			p.Pattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
+			p.MaxLength = intp(64)
 		case "permission_id":
 			// ADR-024 section 4: native IDs start with per; closed pattern, no free text.
 			p.Pattern = `^per[A-Za-z0-9_-]{1,125}$`

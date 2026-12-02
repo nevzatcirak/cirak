@@ -29,6 +29,9 @@ type auditRecord struct {
 	replyCtx   context.Context
 	// replay is the execution manager's own decision (SendWithRunnerOutcome).
 	replay bool
+	// model and agent are the effective ADR-030 S2 values of an OpenCode prompt; empty on every
+	// other tool and on a refusal before selection.
+	model, agent string
 	// admitted is the rule that admitted the request (ADR-029 A1): set once the session gate and the workspace
 	// check passed, empty for a request that was refused before that.
 	admitted admission
@@ -190,6 +193,12 @@ func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err
 	if event == "prompt_submission" {
 		if tag := idemTag(a.IdempotencyKey); tag != "" {
 			attrs = append(attrs, "idem", tag)
+		}
+		if r.model != "" {
+			attrs = append(attrs, "model", r.model)
+		}
+		if r.agent != "" {
+			attrs = append(attrs, "agent", r.agent)
 		}
 	}
 	if by := r.admitted.get(); by != "" {

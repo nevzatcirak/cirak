@@ -94,6 +94,12 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	case "read_session_history":
 		return s.claudeHistory(id, a, "")
 	}
+	if a.Model != "" {
+		return nil, execution.Fail("INVALID_INPUT", "per-prompt model selection is not available for Claude sessions in this slice")
+	}
+	if a.Agent != "" {
+		return nil, execution.Fail("AGENT_NOT_ALLOWED", "the Claude harness has no per-prompt agent selection")
+	}
 	x, replay, e := s.Claude.Send(ctx, id, a.Prompt, a.IdempotencyKey, s.auditPrincipal())
 	if record != nil {
 		record.replay = replay

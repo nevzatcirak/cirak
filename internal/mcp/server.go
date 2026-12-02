@@ -51,7 +51,10 @@ type Server struct {
 	// only production value until S5) leaves it unregistered and refused if called directly.
 	PermissionRelay *PermissionRelayConfig
 	// Routing is the ADR-030 S1 configured allowlist/default view. Nil leaves the capability fields omitted.
-	Routing        *RoutingConfig
+	Routing *RoutingConfig
+	// Selection is the ADR-030 S2 short-TTL positive cache of the pre-submission live validation.
+	// Nil disables caching (the validation still runs).
+	Selection      *SelectionCache
 	discoveryOnce  sync.Once
 	discoverySlots chan struct{}
 	once           sync.Once
@@ -62,6 +65,8 @@ type args struct {
 	ExecutionID     string `json:"execution_id"`
 	Prompt          string `json:"prompt"`
 	IdempotencyKey  string `json:"idempotency_key"`
+	Model           string `json:"model"`
+	Agent           string `json:"agent"`
 	RepositoryID    string
 	WorkspaceID     string
 	ParentSessionID string
@@ -282,7 +287,17 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		if e = s.ownSession(id); e != nil {
 			return nil, e
 		}
-		x, replay, e := s.Runs.SendWithRunnerOutcome(ctx, c, id, a.Prompt, a.IdempotencyKey)
+		model, agent, e := s.resolveOpenCodeSelection(a.Model, a.Agent)
+		if e != nil {
+			return nil, e
+		}
+		if record != nil {
+			record.model, record.agent = model, agent
+		}
+		validate := func(vctx context.Context) error {
+			return s.validateOpenCodeSelection(vctx, c, model, agent)
+		}
+		x, replay, e := s.Runs.SendPrompt(ctx, c, execution.PromptSpec{Session: id, Prompt: a.Prompt, Key: a.IdempotencyKey, Model: model, Agent: agent, Validate: validate})
 		record.replay = replay
 		return x, e
 	case "get_execution_status", "get_execution_result", "interrupt_execution":
@@ -408,8 +423,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		register[SessionInput, Capabilities](server, s, "get_harness_capabilities", "Inspect native agents and API declarations for an authorized session. Prefer native subagents for large exploration/review when permitted; no Claude Chat spawning API is assumed.", func(a SessionInput) args { return args{SessionID: a.SessionID} })
-		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access", func(a PromptInput) args {
-			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey}
+		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model/agent are exact entries from the configured OpenCode allowlists; omitted values use the configured defaults.", func(a PromptInput) args {
+			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent}
 		})
 		for _, name := range []string{"get_execution_status", "interrupt_execution"} {
 			register[ExecutionInput, execution.Execution](server, s, name, name, func(a ExecutionInput) args { return args{ExecutionID: a.ExecutionID} })

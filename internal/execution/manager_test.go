@@ -19,6 +19,8 @@ type fake struct {
 	permissionList   []opencode.Permission
 	sends, aborts    int
 	mid              string
+	selModel         string
+	selAgent         string
 	entered, release chan struct{}
 	nativeStatus     *opencode.Status // overrides status when set
 	// quiesced is a message ID whose native turn ended without a terminal
@@ -103,6 +105,13 @@ func (f *fake) Permissions(context.Context) ([]opencode.Permission, error) {
 	}
 	return nil, nil
 }
+func (f *fake) PromptRequest(ctx context.Context, req opencode.PromptRequest) error {
+	f.mu.Lock()
+	f.selModel, f.selAgent = req.Model, req.Agent
+	f.mu.Unlock()
+	return f.Prompt(ctx, req.Session, req.Prompt, req.MessageID)
+}
+
 func (f *fake) Prompt(ctx context.Context, session, _, mid string) error {
 	f.mu.Lock()
 	f.sends++
