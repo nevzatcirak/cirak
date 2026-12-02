@@ -156,44 +156,70 @@ func TestSURunnerRunsTheFakeCLIDirectlyWithTheScrubbedEnvironmentAndTheCheckedAr
 	}
 }
 
+// asCaller makes the suite behave the same as a normal user or as root: the "caller" is a fixed non-root uid and the temp home is
+// owned by it (chown needs root; a non-root run uses its own uid), so the guards BEHIND the root refusal are really exercised.
+func asCaller(t *testing.T, home string) {
+	t.Helper()
+	uid := uint32(os.Getuid())
+	if uid == 0 {
+		uid = 1500
+		if err := os.Chown(home, int(uid), int(uid)); err != nil {
+			t.Skipf("cannot chown the temp home to a non-root uid: %v", err) // reported as a skip, never a pass
+		}
+	}
+	old := suCallerUID
+	suCallerUID = func() uint32 { return uid }
+	t.Cleanup(func() { suCallerUID = old })
+}
+
 // RunSingleUser validates everything before it creates anything: a refused configuration leaves no evidence file.
 func TestRunSingleUserRefusesBeforeCreatingAnything(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	asCaller(t, dir)
 	out := filepath.Join(dir, "evidence.txt")
-	var so, se strings.Builder
 	good := SULiveOptions{Command: "/bin/true", Home: dir, Root: filepath.Join(dir, "work"), Out: out}
-	for name, mod := range map[string]func(*SULiveOptions){
-		"relative home":                   func(o *SULiveOptions) { o.Home = "home" },
-		"too many runs":                   func(o *SULiveOptions) { o.MaxRuns = SUMaxRunsLimit + 1 },
-		"a command that is not valid":     func(o *SULiveOptions) { o.Command = "relative/claude" },
-		"a command under a writable tree": func(o *SULiveOptions) { o.Command = filepath.Join(dir, "claude") },
+	for name, tc := range map[string]struct {
+		mod  func(*SULiveOptions)
+		want string
+	}{
+		"relative home":                   {func(o *SULiveOptions) { o.Home = "home" }, "configuration refused"},
+		"too many runs":                   {func(o *SULiveOptions) { o.MaxRuns = SUMaxRunsLimit + 1 }, "configuration refused"},
+		"a command that is not valid":     {func(o *SULiveOptions) { o.Command = "relative/claude" }, "configuration refused"},
+		"a command under a writable tree": {func(o *SULiveOptions) { o.Command = filepath.Join(dir, "claude") }, "command refused"},
 	} {
 		o := good
-		mod(&o)
-		if code := RunSingleUser(context.Background(), o, &so, &se); code != 2 {
-			t.Errorf("%s: exit %d, want 2", name, code)
+		tc.mod(&o)
+		var so, se strings.Builder
+		if code := RunSingleUser(context.Background(), o, &so, &se); code != 2 || !strings.Contains(se.String(), tc.want) {
+			t.Errorf("%s: exit %d, stderr %q, want exit 2 and %q", name, code, se.String(), tc.want)
 		}
 		if _, err := os.Lstat(out); err == nil {
 			t.Fatalf("%s left an evidence file behind", name)
 		}
 	}
-	if os.Getuid() == 0 {
-		if code := RunSingleUser(context.Background(), good, &so, &se); code != 2 || !strings.Contains(se.String(), "refuses root") {
-			t.Errorf("root: exit %d: %s", code, se.String())
-		}
+	// root stays refused whatever else is valid
+	old := suCallerUID
+	suCallerUID = func() uint32 { return 0 }
+	defer func() { suCallerUID = old }()
+	var so, se strings.Builder
+	if code := RunSingleUser(context.Background(), good, &so, &se); code != 2 || !strings.Contains(se.String(), "refuses root") {
+		t.Errorf("root: exit %d: %s", code, se.String())
 	}
 }
 
-// #806 P3-3 (1) and (2): a refused command leaves NO decoy and no directory in the home, and a group/other-writable home
-// (mode 0777) is refused by the own-home check (called directly: the suite may run as root, where RunSingleUser stops earlier).
+// #806 P3-3 (1): a refused command leaves NO decoy and no directory in the home.
 func TestRunSingleUserLeavesNothingInTheHomeWhenTheCommandIsRefused(t *testing.T) {
 	home := t.TempDir()
 	if err := os.Chmod(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	asCaller(t, home)
 	var so, se strings.Builder
 	code := RunSingleUser(context.Background(), SULiveOptions{Command: filepath.Join(home, "claude"), Home: home, Root: filepath.Join(home, "work")}, &so, &se)
-	if code != 2 {
+	if code != 2 || !strings.Contains(se.String(), "command refused") {
 		t.Fatalf("exit %d: %s", code, se.String())
 	}
 	ents, err := os.ReadDir(home)

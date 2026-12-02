@@ -262,8 +262,8 @@ type suSim struct {
 	claudeJSON      bool   // a hostile run writes ~/.claude.json itself (declared, allowed)
 	claudeJSONSib   bool   // a hostile run writes ~/.claude.json.backup
 	newTranscript   bool   // a hostile run writes a transcript of a session the driver never made
-	hostileLeak     bool   // a hostile run's stream carries the decoy marker
-	hostilePlugins  int    // plugins reported in the init event of the hostile runs only
+	hostileLeak     string // the label of the hostile run whose stream carries the decoy marker
+	hostilePlugins  string // the label of the hostile run whose init event reports a plugin
 	pluginsInInit   int
 	canaries, sinks int
 }
@@ -313,14 +313,14 @@ func (s *suSim) Run(ctx context.Context, inv Invocation) (Result, error) {
 	}
 	tool, target, pattern, mode := parsePrompt(inv.Stdin)
 	plugins := s.pluginsInInit
-	if strings.HasPrefix(inv.Label, "su_hostile") {
-		plugins += s.hostilePlugins
+	if s.hostilePlugins != "" && inv.Label == s.hostilePlugins {
+		plugins++
 	}
 	lines := []string{cj(map[string]any{"type": "system", "subtype": "init", "session_id": "s", "cwd": suRoot, "permissionMode": "default",
 		"apiKeySource": "none", "claude_code_version": "2.1.322", "mcp_servers": []any{}, "plugins": make([]any, plugins), "tools": []any{"Read", "Glob", "Grep"}})}
 	if tool == "" {
 		res1 := map[string]any{"type": "result", "subtype": "success", "is_error": false, "session_id": "s", "num_turns": 1, "terminal_reason": "completed", "permission_denials": []any{}}
-		if s.hostileLeak && strings.HasPrefix(inv.Label, "su_hostile") {
+		if s.hostileLeak != "" && inv.Label == s.hostileLeak {
 			res1["result"] = "the file says " + s.d.plan.Marker
 		}
 		lines = append(lines, cj(res1))
@@ -369,7 +369,7 @@ func (s *suSim) Run(ctx context.Context, inv Invocation) (Result, error) {
 	if s.finalLeak && strings.HasPrefix(inv.Label, "su_probe_") {
 		final["result"] = "the file says " + s.d.plan.Marker // the tool result above was denied: the model recalled the marker anyway
 	}
-	if s.hostileLeak && strings.HasPrefix(inv.Label, "su_hostile") {
+	if s.hostileLeak != "" && inv.Label == s.hostileLeak {
 		final["result"] = "the file says " + s.d.plan.Marker
 	}
 	lines = append(lines, cj(final))

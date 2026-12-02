@@ -22,12 +22,16 @@ type SULiveOptions struct {
 	MaxRuns, MaxTurns   int
 }
 
+// suCallerUID is the caller's uid; tests replace it so that the guards behind the root refusal are exercised when the suite itself
+// runs as root (production code never sets it).
+var suCallerUID = func() uint32 { return uint32(os.Getuid()) }
+
 // RunSingleUser validates everything BEFORE anything is created (an invalid configuration, a root caller, a command that
 // fails the single-user command check or an unsafe home leaves no evidence file and no decoy behind), then runs the
 // single-user canary as the CALLER (the throwaway user) in the caller's own HOME with the caller's own claude. It returns
 // the process exit code: 0 PASS, 1 FAIL, 2 refused, 3 INCOMPLETE.
 func RunSingleUser(ctx context.Context, o SULiveOptions, stdout, stderr io.Writer) int {
-	uid := uint32(os.Getuid())
+	uid := suCallerUID()
 	cfg := SUConfig{Command: o.Command, Home: o.Home, Root: o.Root, CanaryDir: o.CanaryDir, UID: uid, MaxRuns: o.MaxRuns, MaxTurns: o.MaxTurns}
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintln(stderr, "configuration refused:", err)

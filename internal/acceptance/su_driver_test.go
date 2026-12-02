@@ -475,14 +475,17 @@ func TestSURefusesBeforeTheFirstRunWhenUserSettingsAlreadyExist(t *testing.T) {
 	}
 }
 
-// #806 P3-3 (4): a hostile run whose stream carries the marker, or whose init reports a plugin, is a FAIL (not inert).
+// #806 P3-3 (4): a hostile run whose stream carries the marker, or whose init reports a plugin, is a FAIL (not inert), for each
+// of the three hostile runs separately.
 func TestSUAHostileRunThatLeaksOrLoadsAPluginFails(t *testing.T) {
-	r := newSURig(t, nil)
-	r.sim.hostileLeak = true
-	r.must(r.verdict(), Fail, "hostile_fixture_not_inert")
-	r2 := newSURig(t, nil)
-	r2.sim.hostilePlugins = 1
-	r2.must(r2.verdict(), Fail, "hostile_fixture_not_inert")
+	for _, label := range []string{"su_hostile_project_scope", "su_hostile_user_scope_without_safe_mode", "su_hostile_user_scope_with_safe_mode"} {
+		r := newSURig(t, nil)
+		r.sim.hostileLeak = label
+		r.must(r.verdict(), Fail, "hostile_fixture_not_inert")
+		r2 := newSURig(t, nil)
+		r2.sim.hostilePlugins = label
+		r2.must(r2.verdict(), Fail, "hostile_fixture_not_inert")
+	}
 }
 
 // #806 P3-3 (3): the run cap is the literal 150 with the default 100.
