@@ -215,6 +215,11 @@ type initDeps struct {
 	listenOwner func(port int) ownerState
 	getwd       func() (string, error)
 	freePort    func(start int) (int, error)
+	// R2-3 / R2-4 (rc.2): the loopback ports the invoking user's own processes listen on (any port, not only
+	// 4096..4110), and whether the invoking user can write a directory (a test cannot make a directory unwritable
+	// for root). Nil ownPorts finds nothing more than the range scan; nil canWrite is the real access(2) test.
+	ownPorts func(ctx context.Context) []ownPort
+	canWrite func(dir string) bool
 	// listenUID is the uid that owns the listener on a port (-1: nobody or unknown, -2: more than one); the
 	// approval of a foreign listener is bound to it (R672-FIX-1, #673 P3-1, #674 F4). Nil: -1 always.
 	listenUID func(port int) int
@@ -290,16 +295,19 @@ type wizard struct {
 	logDir      string // the LaunchAgent log directory init creates
 
 	// ADR-029 S2: how the OpenCode URL was decided and whether a credential may be sent to it.
-	urlExplicit bool             // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
-	typedURL    string           // a URL typed at the summary's opencode edit: never explicit, whatever the flags say (R672-FIX-1)
-	sendFile    bool             // a FILE credential may go to a listener that is not the invoking user's (D40)
-	sendTyped   bool             // a TYPED password may go to it (its own y/N, R672-FIX-1 F3)
-	sendState   ownerState       // the owner state that was approved: a change of hands cancels the approval
-	sendUID     int              // the owning uid that was approved (-1 unknown, -2 ambiguous): another uid cancels it
-	ocPort      int              // the loopback port of the chosen OpenCode URL (0: unknown)
-	ocOwner     ownerState       // who owned that listener when the server was chosen
-	ocNote      string           // how the server was chosen and who owns it, for the summary
-	routing     routingInventory // ADR-030 S1: read-only /config, /config/providers and /agent inventory
+	replacedCfg  bool             // an existing config was replaced (with a backup): a running service still has the old one (R2-9)
+	replaceAsked bool             // the operator already answered the replace question at the start (R2-5)
+	adminSock    string           // the per-user admin socket init configures (R2-7), "" when it cannot
+	urlExplicit  bool             // the URL came from --opencode-url or OPENCODE_URL, not from detection or a typed answer (D40)
+	typedURL     string           // a URL typed at the summary's opencode edit: never explicit, whatever the flags say (R672-FIX-1)
+	sendFile     bool             // a FILE credential may go to a listener that is not the invoking user's (D40)
+	sendTyped    bool             // a TYPED password may go to it (its own y/N, R672-FIX-1 F3)
+	sendState    ownerState       // the owner state that was approved: a change of hands cancels the approval
+	sendUID      int              // the owning uid that was approved (-1 unknown, -2 ambiguous): another uid cancels it
+	ocPort       int              // the loopback port of the chosen OpenCode URL (0: unknown)
+	ocOwner      ownerState       // who owned that listener when the server was chosen
+	ocNote       string           // how the server was chosen and who owns it, for the summary
+	routing      routingInventory // ADR-030 S1: read-only /config, /config/providers and /agent inventory
 	// ADR-030 S1: what the inventory read established and what the summary must say (never written).
 	routingDetected            bool
 	routingNote                string
@@ -391,6 +399,9 @@ func (w *wizard) run() error {
 	if o.claude && !w.sameUser {
 		// ADR-021 A1: there is no second account in this mode; refused before any root or service-user check
 		return errors.New("--claude: single-user Claude Code runs as the invoking user; it cannot be combined with a different --service-user")
+	}
+	if err := w.checkExistingConfig(); err != nil {
+		return err
 	}
 	if !o.yes {
 		if err := w.interview(); err != nil {
@@ -516,6 +527,7 @@ func (w *wizard) resolvePaths() error {
 			state = filepath.Join(home, ".local", "state")
 		}
 		w.lockDir = filepath.Join(state, "cirak", "writer-locks")
+		w.adminSock = w.adminSocketPath(state)
 	} else {
 		w.lockDir = serviceLockDir
 	}
@@ -609,6 +621,13 @@ func (w *wizard) checkRoots() error {
 		bad = append(bad, r)
 		for _, p := range problems {
 			w.say("root %s: %s", r, p)
+		}
+		if w.operator {
+			// R2-4: the operator's own files; the service-user advice (a root-owned directory, an ACL) is wrong here
+			for _, fix := range w.operatorFixes(r, problems) {
+				w.say("  fix (init never applies it): %s", fix)
+			}
+			continue
 		}
 		w.say("  fix (init never applies it): chown %s %s && chmod 0710 %s && setfacl -m %s %s", shq("root:"+w.svc.Group), shq(r), shq(r), shq("u:"+w.svc.Name+":rwx"), shq(r))
 	}
@@ -809,6 +828,10 @@ func (w *wizard) render() (cfg, lc []byte, err error) {
 	case w.ocPwFile != "":
 		opencodeCfg["password_file"] = w.ocPwFile
 	}
+	writer := map[string]any{"lock_dir": w.lockDir}
+	if w.adminSock != "" {
+		writer["admin_socket"] = w.adminSock
+	}
 	tokenCfg := map[string]any{"file": w.tokenPath, "expires": w.expires.Format(time.RFC3339)}
 	switch w.tokenSourceKind() {
 	case "credential": // the full unit delivers the file as the systemd credential "token"
@@ -833,7 +856,7 @@ func (w *wizard) render() (cfg, lc []byte, err error) {
 		"token":   tokenCfg,
 		"harness": map[string]any{"opencode": opencodeCfg},
 		"acl":     acl,
-		"writer":  map[string]any{"lock_dir": w.lockDir},
+		"writer":  writer,
 		"limits":  map[string]any{"token_max_lifetime": tokenMaxLife},
 	}
 	if w.claudeOn {
@@ -873,7 +896,7 @@ func (w *wizard) write(cfg, lc []byte) error {
 	if lc != nil && exists(w.lcPath) && !w.o.force {
 		return fmt.Errorf("%s already exists; --force replaces it (a backup is made)", w.lcPath)
 	}
-	if !w.o.yes && w.o.force && (exists(w.cfgPath) || (lc != nil && exists(w.lcPath))) {
+	if !w.o.yes && w.o.force && !w.replaceAsked && (exists(w.cfgPath) || (lc != nil && exists(w.lcPath))) {
 		ok, err := w.askYes("An existing config will be replaced after a backup. Continue?")
 		if err != nil || !ok {
 			return errors.New("not replaced; nothing was changed")
@@ -924,6 +947,9 @@ func (w *wizard) write(cfg, lc []byte) error {
 			return err
 		}
 		replaced = append(replaced, replacedFile{path, backup})
+		if path == w.cfgPath {
+			w.replacedCfg = true
+		}
 		w.say("backup: %s", backup)
 		return nil
 	}
@@ -966,6 +992,11 @@ func (w *wizard) prepareDirs() error {
 	if w.operator {
 		if err := mkdirPrivate(w.lockDir); err != nil {
 			return err
+		}
+		if w.adminSock != "" {
+			if err := ensurePrivateDir(filepath.Dir(w.adminSock), w.d.uid); err != nil {
+				return fmt.Errorf("the admin socket directory: %w", err)
+			}
 		}
 	} else {
 		// A service user's state directory is not created by init either. Written without it, the config could
@@ -1139,6 +1170,9 @@ func (w *wizard) finish() error {
 	w.say("  1. cirak config check --config %s", shq(w.cfgPath))
 	w.say("  2. start it: cirak --config %s", shq(w.cfgPath))
 	w.say("  3. smoke: cirak doctor --config %s --smoke (initialize + tools/list against the running service)", shq(w.cfgPath))
+	if w.replacedCfg {
+		w.say("  The old config was replaced (the backup is kept). If cirak is already running it still uses the old one: run `cirak restart` to apply the new config (it refuses while an execution is in flight).")
+	}
 	if rep.code() != 0 {
 		return errors.New("the generated config does not check clean (see above); fix the cause and run init again with --force")
 	}
@@ -1224,6 +1258,7 @@ func productionDeps(getenv func(string) string, stdin io.Reader, stdout, stderr 
 		home:     os.UserHomeDir,
 		goos:     runtime.GOOS, executable: os.Executable, makeTemp: func(p string) (string, error) { return os.MkdirTemp("", p) },
 		listenOwner: productionListenOwner(os.Geteuid()), getwd: os.Getwd, freePort: freeLoopbackPort,
+		ownPorts:       productionOwnPorts(os.Geteuid(), runtime.GOOS, prodOutput),
 		listenUID:      productionListenUID(),
 		claudeLookPath: exec.LookPath, claudeRun: execFixed,
 		loadService: productionServiceDeps(getenv).load, inFlight: admin.CallStatus,
@@ -1315,4 +1350,67 @@ func sessionListShapeOK(list []opencode.Session) bool {
 		}
 	}
 	return true
+}
+
+// checkExistingConfig is the first thing init does about the config file (R2-5): an existing config is offered for
+// replacement BEFORE any question is asked, so a summary the operator accepts is never silently discarded. --yes
+// without --force stops at once; --force asks the same question on a terminal (it is not asked twice).
+func (w *wizard) checkExistingConfig() error {
+	if fi, err := os.Lstat(w.cfgPath); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		return nil // nothing there, or a symlink: the unsafe-path check refuses it with its own reason
+	}
+	if w.o.yes {
+		if w.o.force {
+			return nil
+		}
+		return fmt.Errorf("%s already exists; --force replaces it (a backup is made); nothing was changed", w.cfgPath)
+	}
+	q := fmt.Sprintf("%s already exists. Replace it (a backup of the old file is kept)?", w.cfgPath)
+	if w.lcPath != "" {
+		if lfi, lerr := os.Lstat(w.lcPath); lerr == nil && lfi.Mode()&os.ModeSymlink == 0 {
+			// the replacement covers the lifecycle file too (each with a backup; #687 F5)
+			q = fmt.Sprintf("%s already exists, and so does the lifecycle file %s. Replace both (a backup of each old file is kept)?", w.cfgPath, w.lcPath)
+		}
+	}
+	ok, err := w.askYes(q)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%s already exists and was not replaced; nothing was changed", w.cfgPath)
+	}
+	w.o.force, w.replaceAsked = true, true
+	return nil
+}
+
+// maxSocketPath is the longest unix socket path init configures (sockaddr_un holds 104 bytes on macOS and 108 on
+// Linux, the terminating NUL included).
+const maxSocketPath = 100
+
+// adminSocketPath is the per-user admin socket of R2-7: $XDG_RUNTIME_DIR/cirak/admin.sock on Linux, else a path under
+// the user's state directory (macOS has no XDG_RUNTIME_DIR; a host without one falls back the same way). "" when the
+// path would be too long for a unix socket (a note says so and the socket stays unconfigured).
+func (w *wizard) adminSocketPath(state string) string {
+	p := filepath.Join(state, "cirak", "run", "admin.sock")
+	// root's system unit has no RuntimeDirectory=, so a socket under /run/user/0 would vanish at logout (#686 P3-1)
+	if rt := w.d.getenv("XDG_RUNTIME_DIR"); w.d.goos != "darwin" && w.d.uid != 0 && rt != "" && filepath.IsAbs(rt) && filepath.Clean(rt) == rt {
+		p = filepath.Join(rt, "cirak", "admin.sock")
+	}
+	if len(p) > maxSocketPath {
+		w.say("admin socket: its path (%d bytes) is too long for a unix socket (at most %d); writer.admin_socket is not configured, so the restart guard says in-flight: unknown", len(p), maxSocketPath)
+		return ""
+	}
+	return p
+}
+
+// ensurePrivateDir makes dir a 0700 directory owned by uid, creating one missing level or more with mkdirPrivate;
+// a symlink in the existing path, a directory that is not 0700 and a directory owned by anyone else are refused.
+func ensurePrivateDir(dir string, uid int) error {
+	if err := mkdirPrivate(dir); err != nil {
+		return err
+	}
+	if _, err := privateDir(dir, uid); err != nil {
+		return err
+	}
+	return nil
 }
