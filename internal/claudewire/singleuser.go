@@ -129,7 +129,7 @@ func (h *Harness) CheckRoot(ctx context.Context, session, dir string) (bool, err
 // SetRootCheck installs the Policy's identity check the runner applies to every root-admitted start.
 func (h *Harness) SetRootCheck(f RootCheckFunc) {
 	if h != nil {
-		h.rootCheck.Store(f)
+		h.rootCheck.Store(f) // a typed nil func is a valid value: CheckRoot treats it as "not installed" (default deny)
 	}
 }
 
