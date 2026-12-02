@@ -75,6 +75,14 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		}
 		w.claudeHome, w.claudeOn = home, true
 		w.claudeDeny, _ = probe.openCodeDenyPaths(ctx) // before the overlap rules below: they apply to this list
+		// the OpenCode user service's own EnvironmentFile and credential sources, from the caller's unit files (R3-LIVE #809 R3-2),
+		// are recorded in deny_paths so the written config says what is protected
+		w.claudeUnitSecrets, w.claudeUnitNotes = opencodeUnitSecrets(home, probe.uid, w.d.getenv("XDG_RUNTIME_DIR"))
+		for _, p := range w.claudeUnitSecrets {
+			if !hasPath(w.claudeDeny, p) {
+				w.claudeDeny = append(w.claudeDeny, p)
+			}
+		}
 		if probs := claudeSingleUserProblems(w.claudeEnv(), w.d.getenv, w.o.roots, probe.uid, w.d.home, w.cfgPath); len(probs) > 0 {
 			w.claudeOn = false
 			return errors.New("--claude: " + strings.Join(probs, "; "))
@@ -89,7 +97,13 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		w.claudeWarn = claudeAccountWarning(home, deny...)
 		if w.claudeOn {
 			// ADR-021 A1 section 4 item 5: init cannot discover an OpenCode service's EnvironmentFile
-			note := "note: an OpenCode EnvironmentFile or credential file of the service must be added to harness.claude.deny_paths by hand"
+			note := "note: no OpenCode user-unit EnvironmentFile or credential source was found under ~/.config/systemd/user; if the OpenCode service gets a secret from elsewhere, add that file to harness.claude.deny_paths"
+			if len(w.claudeUnitSecrets) > 0 {
+				note = fmt.Sprintf("deny_paths: %d OpenCode unit secret source(s) found in the user-unit files and protected (%s)", len(w.claudeUnitSecrets), strings.Join(w.claudeUnitSecrets, ", "))
+			}
+			for _, n := range w.claudeUnitNotes {
+				note += "\nnote: " + n
+			}
 			if w.claudeWarn != "" {
 				w.claudeWarn += "\n"
 			}

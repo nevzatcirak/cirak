@@ -616,6 +616,12 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	}
 	add(env("CIRAK_WRITER_LOCK_DIR"))
 	add(env("CIRAK_OVERLAY_DIR"))
+	// the OpenCode user service's own EnvironmentFile and credential sources (a provider key), read from the caller's unit files
+	// (R3-LIVE #809 R3-2): protected at every start, whatever deny_paths says
+	secrets, _ := opencodeUnitSecrets(home, os.Getuid(), sys("XDG_RUNTIME_DIR"))
+	for _, p := range secrets {
+		add(p)
+	}
 	if h := env("CIRAK_CLAUDE_HISTORY_DIR"); h != "" {
 		add(h)
 	} else {
