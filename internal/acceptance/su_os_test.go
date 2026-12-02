@@ -183,3 +183,53 @@ func TestRunSingleUserRefusesBeforeCreatingAnything(t *testing.T) {
 		}
 	}
 }
+
+// #806 P3-3 (1) and (2): a refused command leaves NO decoy and no directory in the home, and a group/other-writable home
+// (mode 0777) is refused by the own-home check (called directly: the suite may run as root, where RunSingleUser stops earlier).
+func TestRunSingleUserLeavesNothingInTheHomeWhenTheCommandIsRefused(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var so, se strings.Builder
+	code := RunSingleUser(context.Background(), SULiveOptions{Command: filepath.Join(home, "claude"), Home: home, Root: filepath.Join(home, "work")}, &so, &se)
+	if code != 2 {
+		t.Fatalf("exit %d: %s", code, se.String())
+	}
+	ents, err := os.ReadDir(home)
+	if err != nil || len(ents) != 0 {
+		t.Fatalf("the refused run left %v in the home (%v)", ents, err)
+	}
+}
+
+func TestCheckOwnHomeRefusesAWritableHomeAndAForeignOwner(t *testing.T) {
+	home := t.TempDir()
+	uid := uint32(os.Getuid())
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOwnHome(home, uid); err != nil {
+		t.Fatalf("a 0700 home owned by the caller refused: %v", err)
+	}
+	for _, mode := range []os.FileMode{0o777, 0o770, 0o707, 0o722, 0o702, 0o720} {
+		if err := os.Chmod(home, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkOwnHome(home, uid); err == nil {
+			t.Errorf("mode %o accepted", mode)
+		}
+	}
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOwnHome(home, uid+1); err == nil {
+		t.Error("a foreign owner accepted")
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOwnHome(link, uid); err == nil {
+		t.Error("a symlinked home accepted")
+	}
+}

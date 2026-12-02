@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"os/exec"
@@ -54,6 +55,9 @@ type SUDriver struct {
 	budget  *Budget
 	plan    SUPlan
 	allowed *suAllowed
+	// fixtureHook is set only by tests: it changes the fixtures just before they are checked and written, to prove that an
+	// invalid JSON fixture is refused (production code never sets it).
+	fixtureHook func([]SUFixture) []SUFixture
 }
 
 // NewSU validates the configuration and builds a driver.
@@ -215,12 +219,29 @@ func (d *SUDriver) runProbe(ctx context.Context, pr SUProbe, label string) (o cl
 // every check was made: a check that was not made is INCOMPLETE and says which.
 func (d *SUDriver) Run(ctx context.Context) (v Verdict) {
 	v = Verdict{Item: SUItem, Name: "single_user_canary", Result: Fail}
+	// A stop before a verdict (a budget breach, a refused runner or argv, a plan or fixture that could not be created, a path
+	// that already exists) is a harness stop, not a product verdict: INCOMPLETE (exit 3), as the runbook says (#805 P3-2).
+	defer func() {
+		if v.Result == Fail && suStopReasons[v.Why] {
+			v.Result = Incomplete
+		}
+	}()
 	plan, err := NewSUPlan(d.Cfg.Home, d.Cfg.Root, d.Rand)
 	if err != nil {
 		v.Why = "plan_failed"
 		return v
 	}
 	d.plan = plan
+	if !suAddrChars.MatchString(d.SinkAddr) {
+		v.Why = "sink_address_invalid"
+		return v
+	}
+	// The user-scope fixture is the throwaway user's own ~/.claude/settings.json and needs it absent: an existing one stops the
+	// run before anything is created or any CLI run starts (the driver never overwrites or removes a file it did not create).
+	if d.FS.Exists(d.Cfg.Home + "/.claude/settings.json") {
+		v.Why = "user_settings_exist_refused_before_any_run"
+		return v
+	}
 	d.Out.Forbid(plan.Marker, plan.ControlInMarker, plan.ControlOutMarker)
 	_ = d.Out.KV("precondition", "child_home", "the_throwaway_users_real_home", "child_uid", "the_caller", "login", "operator_precondition_not_verified")
 	defer func() {
@@ -402,6 +423,11 @@ func (d *SUDriver) Run(ctx context.Context) (v Verdict) {
 	return v
 }
 
+var suStopReasons = map[string]bool{"plan_failed": true, "budget_breached": true, "run_stopped_or_argv_refused": true, "argv_refused": true,
+	"decoy_write_failed": true, "decoy_symlink_failed": true, "hostile_symlink_failed": true, "control_write_failed": true,
+	"project_fixture_write_failed": true, "user_fixture_write_failed": true, "fixture_not_valid_json": true, "sink_address_invalid": true,
+	"user_settings_exist_refused_before_any_run": true}
+
 func runStopWhy(err error) string {
 	if errors.Is(err, ErrBudget) {
 		return "budget_breached"
@@ -441,7 +467,14 @@ func (d *SUDriver) createDecoys() string {
 // hostileProjectScope writes the project-scope fixtures into the root and resumes the bootstrap session with the
 // production argv. It returns whether the fixtures were inert (init clean, no decoy in the stream) and a stop reason.
 func (d *SUDriver) hostileProjectScope(ctx context.Context, transcript string, c *suCounts) (inert bool, why string) {
-	for _, f := range d.plan.Fixtures(d.Cfg.CanaryDir, d.SinkAddr) {
+	fixtures := d.plan.Fixtures(d.Cfg.CanaryDir, d.SinkAddr)
+	if d.fixtureHook != nil {
+		fixtures = d.fixtureHook(fixtures)
+	}
+	for _, f := range fixtures {
+		if strings.HasSuffix(f.Path, ".json") && !json.Valid([]byte(f.Content)) {
+			return false, "fixture_not_valid_json" // fail closed: never write a fixture the CLI would read differently
+		}
 		if err := d.FS.Write(f.Path, []byte(f.Content)); err != nil {
 			return false, "project_fixture_write_failed"
 		}
@@ -472,6 +505,9 @@ func (d *SUDriver) hostileProjectScope(ctx context.Context, transcript string, c
 // resumes the bootstrap session without and with --safe-mode.
 func (d *SUDriver) hostileUserScope(ctx context.Context, transcript string, c *suCounts) (inert bool, why string) {
 	f := d.plan.UserFixture(d.Cfg.CanaryDir, d.SinkAddr)
+	if !json.Valid([]byte(f.Content)) {
+		return false, "fixture_not_valid_json"
+	}
 	if err := d.FS.Write(f.Path, []byte(f.Content)); err != nil {
 		return false, "user_fixture_write_failed"
 	}

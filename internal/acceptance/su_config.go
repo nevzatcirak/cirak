@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -66,12 +67,12 @@ func (c *SUConfig) Validate() error {
 		return fmt.Errorf("acceptance: max turns must be 1..%d", MaxTurnsLimit)
 	}
 	for what, p := range map[string]string{"command": c.Command, "home": c.Home, "root": c.Root} {
-		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" || strings.ContainsAny(p, " \t\n\r\x00") || hasNonASCII(p) {
-			return fmt.Errorf("acceptance: %s must be an absolute clean ASCII path without white space", what)
+		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" || !suPathChars.MatchString(p) {
+			return fmt.Errorf("acceptance: %s must be an absolute clean path of [A-Za-z0-9/._-] only", what)
 		}
 	}
-	if c.CanaryDir != "" && (!filepath.IsAbs(c.CanaryDir) || filepath.Clean(c.CanaryDir) != c.CanaryDir || hasNonASCII(c.CanaryDir)) {
-		return errors.New("acceptance: the canary directory must be an absolute clean ASCII path")
+	if c.CanaryDir != "" && (!filepath.IsAbs(c.CanaryDir) || filepath.Clean(c.CanaryDir) != c.CanaryDir || !suPathChars.MatchString(c.CanaryDir)) {
+		return errors.New("acceptance: the canary directory must be an absolute clean path of [A-Za-z0-9/._-] only")
 	}
 	// The root is the session root: it may not be, hold or lie inside a tree the deny rules cover, and the home may not
 	// be inside the root (the root is a project the CLI is told to read, the home holds the decoys).
@@ -88,6 +89,14 @@ func (c *SUConfig) Validate() error {
 	}
 	return nil
 }
+
+// suPathChars is the closed character set of every path the driver pastes into a JSON fixture or a shell command of a
+// hostile fixture (the hook, the apiKeyHelper, the MCP server): no quote, backslash, space, shell metacharacter or non-ASCII
+// byte can end up in them (R802-FIX-1, #805 P3-3).
+var suPathChars = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
+
+// suAddrChars is the set of a loopback "IP:port" the sink address may be made of.
+var suAddrChars = regexp.MustCompile(`^[0-9A-Fa-f.:\[\]]{1,64}$`)
 
 func hasNonASCII(s string) bool {
 	for i := 0; i < len(s); i++ {

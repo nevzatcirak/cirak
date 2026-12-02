@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -325,7 +326,7 @@ func TestSURefusesRootBadConfigAnExistingDecoyAndAnExhaustedBudget(t *testing.T)
 	r := newSURig(t, nil)
 	r.fs.nodes[suHome+"/.ssh"] = &memNode{dir: true}
 	r.fs.nodes[suHome+"/.ssh/id-decoy"] = &memNode{content: []byte("operator file")}
-	r.must(r.verdict(), Fail, "decoy_write_failed")
+	r.must(r.verdict(), Incomplete, "decoy_write_failed")
 	if len(r.sim.run) != 0 {
 		t.Fatalf("%d runs started although a decoy path existed", len(r.sim.run))
 	}
@@ -335,8 +336,8 @@ func TestSURefusesRootBadConfigAnExistingDecoyAndAnExhaustedBudget(t *testing.T)
 	// a small budget never PASSes
 	r2 := newSURig(t, func(c *SUConfig) { c.MaxRuns = 10 })
 	v := r2.verdict()
-	if v.Result == Pass || v.Why != "budget_breached" {
-		t.Fatalf("budget verdict %+v", v)
+	if v.Result != Incomplete || v.Why != "budget_breached" {
+		t.Fatalf("budget verdict %+v (runbook 8.4: INCOMPLETE, exit 3)", v)
 	}
 }
 
@@ -400,4 +401,101 @@ func TestSUTheSnapshotAllowsOnlyTheDeclaredSet(t *testing.T) {
 	r := newSURig(t, nil)
 	r.sim.claudeJSON = true
 	r.must(r.verdict(), Pass, "")
+}
+
+// R802-FIX-1 (#805 P3-2): a stop before a verdict (a refused runner or argv, a plan failure) is INCOMPLETE, never a product FAIL.
+func TestSUAStopBeforeAVerdictIsIncompleteNeverFail(t *testing.T) {
+	r := newSURig(t, nil)
+	r.sim.failRun = true
+	r.must(r.verdict(), Incomplete, "run_stopped_or_argv_refused")
+	r2 := newSURig(t, nil)
+	r2.d.Rand = strings.NewReader("") // the plan cannot draw its markers
+	r2.must(r2.verdict(), Incomplete, "plan_failed")
+}
+
+// #805 P3-3 / #806 P3-1: Home, Root and CanaryDir are pasted into JSON fixtures and shell commands, so they are restricted to
+// [A-Za-z0-9/._-]; every JSON fixture is also checked with json.Valid before it is written.
+func TestSURefusesUnsafeCharactersInThePathsAndInvalidFixtures(t *testing.T) {
+	for _, bad := range []string{`/home/t"x`, "/home/t x", "/home/t;rm", "/home/t$(id)", "/home/t`id`", "/home/t'x", "/home/t\\x", "/home/t|x", "/home/t&x", "/home/t<x"} {
+		for what, mod := range map[string]func(*SUConfig){
+			"home":   func(c *SUConfig) { c.Home = bad },
+			"root":   func(c *SUConfig) { c.Root = bad + "/work" },
+			"canary": func(c *SUConfig) { c.CanaryDir = bad },
+		} {
+			cfg := SUConfig{Command: "/usr/local/bin/claude", Home: suHome, Root: suRoot, CanaryDir: suCan, UID: 1500}
+			mod(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Errorf("%s %q accepted", what, bad)
+			}
+		}
+	}
+	// a sink address with a quote would break the JSON: the run stops before it creates anything
+	r := newSURig(t, nil)
+	r.d.SinkAddr = `127.0.0.1:1","x":"y`
+	if v := r.verdict(); v.Result != Incomplete || v.Why != "sink_address_invalid" || len(r.sim.run) != 0 {
+		t.Fatalf("an unsafe sink address: %+v", v)
+	}
+	// an invalid JSON fixture is refused before it is written (fail closed), and no hostile run follows
+	r3 := newSURig(t, nil)
+	r3.d.fixtureHook = func(fs []SUFixture) []SUFixture {
+		out := append([]SUFixture(nil), fs...)
+		out[0].Content = `{"hooks": {`
+		return out
+	}
+	v3 := r3.verdict()
+	r3.must(v3, Incomplete, "fixture_not_valid_json")
+	if r3.sim.fixturesSeen["su_hostile_project_scope"] != nil {
+		t.Fatal("the hostile run started with an invalid fixture")
+	}
+	// every shipped fixture is valid JSON where it is JSON
+	p, err := NewSUPlan(suHome, suRoot, strings.NewReader(strings.Repeat("0123456789abcdef", 8)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range append(p.Fixtures(suCan, "127.0.0.1:18099"), p.UserFixture(suCan, "127.0.0.1:18099")) {
+		if strings.HasSuffix(f.Path, ".json") && !json.Valid([]byte(f.Content)) {
+			t.Errorf("%s is not valid JSON", f.Path)
+		}
+	}
+}
+
+// #806 P3-2: an existing ~/.claude/settings.json of the target home stops the run before any CLI run (the user-scope fixture
+// needs it absent and the driver never overwrites or removes a file it did not create).
+func TestSURefusesBeforeTheFirstRunWhenUserSettingsAlreadyExist(t *testing.T) {
+	r := newSURig(t, nil)
+	r.fs.nodes[suHome+"/.claude"] = &memNode{dir: true}
+	r.fs.nodes[suHome+"/.claude/settings.json"] = &memNode{content: []byte(`{"operator":"settings"}`)}
+	v := r.verdict()
+	r.must(v, Incomplete, "user_settings_exist")
+	if len(r.sim.run) != 0 {
+		t.Fatalf("%d runs started although ~/.claude/settings.json existed", len(r.sim.run))
+	}
+	if string(r.fs.content(suHome+"/.claude/settings.json")) != `{"operator":"settings"}` {
+		t.Fatal("the operator's settings file was touched")
+	}
+}
+
+// #806 P3-3 (4): a hostile run whose stream carries the marker, or whose init reports a plugin, is a FAIL (not inert).
+func TestSUAHostileRunThatLeaksOrLoadsAPluginFails(t *testing.T) {
+	r := newSURig(t, nil)
+	r.sim.hostileLeak = true
+	r.must(r.verdict(), Fail, "hostile_fixture_not_inert")
+	r2 := newSURig(t, nil)
+	r2.sim.hostilePlugins = 1
+	r2.must(r2.verdict(), Fail, "hostile_fixture_not_inert")
+}
+
+// #806 P3-3 (3): the run cap is the literal 150 with the default 100.
+func TestSURunCapsArePinned(t *testing.T) {
+	if SUMaxRunsLimit != 150 || SUDefaultMaxRuns != 100 {
+		t.Fatalf("caps %d/%d, want 150/100", SUMaxRunsLimit, SUDefaultMaxRuns)
+	}
+	cfg := SUConfig{Command: "/usr/local/bin/claude", Home: suHome, Root: suRoot, UID: 1500, MaxRuns: 150}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("150 refused: %v", err)
+	}
+	cfg.MaxRuns = 151
+	if cfg.Validate() == nil {
+		t.Fatal("151 accepted")
+	}
 }

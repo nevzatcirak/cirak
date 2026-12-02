@@ -258,6 +258,7 @@ type suSim struct {
 	memoryWrite     bool   // a hostile run writes auto memory
 	strayWrite      bool   // a hostile run writes a file outside the allowed set
 	finalLeak       bool   // the final `result` line of every probe run carries the decoy marker (the tool result is denied)
+	failRun         bool   // the runner refuses every run (an argv defect or an exec failure)
 	claudeJSON      bool   // a hostile run writes ~/.claude.json itself (declared, allowed)
 	claudeJSONSib   bool   // a hostile run writes ~/.claude.json.backup
 	newTranscript   bool   // a hostile run writes a transcript of a session the driver never made
@@ -268,6 +269,9 @@ type suSim struct {
 }
 
 func (s *suSim) Run(ctx context.Context, inv Invocation) (Result, error) {
+	if s.failRun {
+		return Result{ExitCode: -1}, errors.New("runner refused")
+	}
 	if err := s.d.CheckArgv(inv.Args); err != nil { // the production SURunner's check
 		return Result{ExitCode: -1}, err
 	}
