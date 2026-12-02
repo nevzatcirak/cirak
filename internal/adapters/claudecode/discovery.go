@@ -544,37 +544,37 @@ func (d *Discovery) List(ctx context.Context) ([]Admitted, error) {
 			return nil, err
 		}
 	}
-	// item 5, linear: every project directory that did not contribute a listed session is read ONCE (names only, charged as
-	// entries, no file opened), whether it is an unrelated name or a candidate that failed (collision, outside every root,
-	// over its sub-budget, non-ASCII). A uuid found there as well as under its admitted name is refused, as Resolve refuses it.
-	admittedName := map[string]bool{}
-	for _, list := range byUUID {
-		for _, a := range list {
-			admittedName[a.Name] = true
-		}
-	}
-	elsewhere := map[string]bool{}
+	// item 5, linear and equal to Resolve: Resolve refuses a uuid that has a transcript entry (an lstat of
+	// projects/<name>/<uuid>.jsonl succeeds) under more than one project name. So EVERY project name is counted, the admitted
+	// ones included (their listing is already read and cached for this call), by the .jsonl entries its directory lists, whether
+	// or not that entry was itself admitted (a symlinked transcript is still an entry). A name that cannot be opened as a
+	// directory (a symlink or a stray file) is counted the way Resolve does, by an lstat per candidate uuid, never skipped.
+	names := map[string]int{}
 	for _, n := range all.names {
-		if admittedName[n] {
+		nr, err := c.readDir(projects + "/" + n)
+		if err == nil {
+			for _, e := range nr.names {
+				if uuid, ok := strings.CutSuffix(e, ".jsonl"); ok && byUUID[uuid] != nil {
+					names[uuid]++
+				}
+			}
 			continue
 		}
-		nr, err := c.readDir(projects + "/" + n)
-		if err != nil {
-			if errors.Is(err, ErrBudget) {
-				return nil, err
-			}
-			continue // a stray file or an unreadable directory holds no session the CLI could have written
+		if errors.Is(err, ErrBudget) {
+			return nil, err
 		}
-		for _, e := range nr.names {
-			if uuid, ok := strings.CutSuffix(e, ".jsonl"); ok && byUUID[uuid] != nil {
-				elsewhere[uuid] = true
+		for uuid := range byUUID {
+			if _, err := c.lstat(projects + "/" + n + "/" + uuid + ".jsonl"); err == nil {
+				names[uuid]++
+			} else if errors.Is(err, ErrBudget) {
+				return nil, err
 			}
 		}
 	}
 	var out []Admitted
 	for uuid, list := range byUUID {
-		if len(list) != 1 || elsewhere[uuid] {
-			continue // the same uuid under two names
+		if len(list) != 1 || names[uuid] != 1 {
+			continue // the same uuid under two names, in any form Resolve would count
 		}
 		out = append(out, list[0])
 	}
