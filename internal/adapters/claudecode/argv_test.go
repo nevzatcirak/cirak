@@ -80,6 +80,7 @@ func TestBuildArgvRejectsBadConfig(t *testing.T) {
 		"empty model":     bad(func(c *ArgvConfig) { c.Model = "" }),
 		"model with sp":   bad(func(c *ArgvConfig) { c.Model = "son net" }),
 		"model flag":      bad(func(c *ArgvConfig) { c.Model = "--bare" }),
+		"bracket alias":   bad(func(c *ArgvConfig) { c.Model = "sonnet[1m]" }),
 		"zero turns":      bad(func(c *ArgvConfig) { c.MaxTurns = 0 }),
 		"huge turns":      bad(func(c *ArgvConfig) { c.MaxTurns = 100000 }),
 		"budget text":     bad(func(c *ArgvConfig) { c.MaxBudgetUSD = "lots" }),

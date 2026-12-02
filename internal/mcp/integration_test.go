@@ -30,6 +30,7 @@ type nativeFixture struct {
 	messages                  []opencode.Message
 	posts, aborts             int
 	providersErr              bool
+	workspaceID               string
 	bodies                    []map[string]any
 	historyReads, statusReads int
 	finish                    bool
@@ -52,9 +53,9 @@ func (f *nativeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/session/ses_existing":
-		_ = json.NewEncoder(w).Encode(opencode.Session{ID: "ses_existing", Directory: f.root, Title: "existing fixture"})
+		_ = json.NewEncoder(w).Encode(opencode.Session{ID: "ses_existing", Directory: f.root, Title: "existing fixture", WorkspaceID: f.workspaceID})
 	case "/agent":
-		_, _ = w.Write([]byte(`[{"name":"build","mode":"primary","permission":{"*":"allow"}},{"name":"general","mode":"subagent"}]`))
+		_, _ = w.Write([]byte(`[{"name":"build","mode":"primary","permission":{"*":"allow"}},{"name":"general","mode":"subagent"},{"name":"hidden","mode":"primary","hidden":true,"permission":{"*":"allow"}}]`))
 	case "/config/providers":
 		if f.providersErr {
 			http.Error(w, "unavailable", 503)

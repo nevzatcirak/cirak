@@ -69,6 +69,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(runAdmin(os.Args[2:], envOnly, os.Stdout, os.Stderr))
 	}
+	// ADR-031 S1: the console gate, a separate process of the same binary; it never opens the writer lock, the
+	// native client or the Bridge listener.
+	if len(os.Args) > 1 && os.Args[1] == "console" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runConsole(os.Args[2:], productionConsoleDeps(ctx, envOnly, os.Stdout, os.Stderr))
+		stop()
+		os.Exit(code)
+	}
 	// ADR-027 section 1.2: flag, then environment, then the config file, then the default. With no file
 	// the effective environment is the process environment, exactly as before. Every start logs the path.
 	flags, err := parseServeFlags(os.Args[1:], os.Stderr)

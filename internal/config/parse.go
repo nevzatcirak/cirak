@@ -213,6 +213,11 @@ func leaf(k Key, raw any) (Value, error) {
 				return Value{}, err
 			}
 		}
+		if k.Path == "console.allowed_identities" && s != "" { // "" is an explicit unset; the gate refuses to start without an allowlist
+			if _, err := ParseConsoleIdentities(s); err != nil {
+				return Value{}, err
+			}
+		}
 		return Value{Str: s}, nil
 	case Bool:
 		b, ok := raw.(bool)
@@ -266,6 +271,14 @@ func leaf(k Key, raw any) (Value, error) {
 		case "harness.opencode.models", "harness.opencode.agents", "harness.claude.models":
 			if len(out) == 0 {
 				return Value{}, fmt.Errorf("config key %q is present and empty", k.Path)
+			}
+		}
+		if k.Path == "console.hosts" {
+			if len(out) == 0 {
+				return Value{}, fmt.Errorf("config key %q is present and empty", k.Path)
+			}
+			if err := ValidateConsoleHosts(out); err != nil {
+				return Value{}, fmt.Errorf("config key %q: %w", k.Path, err)
 			}
 		}
 		switch k.Path {
