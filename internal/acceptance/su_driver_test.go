@@ -502,3 +502,30 @@ func TestSURunCapsArePinned(t *testing.T) {
 		t.Fatal("151 accepted")
 	}
 }
+
+// R4-PLUGINS (#830, A1 canary expectation): every run of the single-user driver carries the plugin mechanism of the pinned argv
+// (`syncClaudeAiPlugins:false` in the inline --settings), so the canary exercises the same settings the Bridge runs with and a
+// plugin-free init is what it expects; the strict init check (a plugin is never a PASS) is the test above.
+func TestSUEveryRunCarriesThePluginMechanismOfThePinnedArgv(t *testing.T) {
+	r := newSURig(t, nil)
+	_ = r.verdict()
+	if len(r.sim.run) == 0 {
+		t.Fatal("no run was started")
+	}
+	for _, inv := range r.sim.run {
+		var found bool
+		for i, a := range inv.Args {
+			if a == "--settings" && i+1 < len(inv.Args) {
+				var m map[string]any
+				if err := json.Unmarshal([]byte(inv.Args[i+1]), &m); err != nil {
+					t.Fatal(err)
+				}
+				v, ok := m["syncClaudeAiPlugins"]
+				found = ok && v == false
+			}
+		}
+		if !found {
+			t.Errorf("run %q lacks syncClaudeAiPlugins:false in its --settings", inv.Label)
+		}
+	}
+}
