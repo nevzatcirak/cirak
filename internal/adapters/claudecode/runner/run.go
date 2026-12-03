@@ -31,6 +31,7 @@ type run struct {
 	pendingInt           bool
 	pendingRelease       bool // a decided verdict frees the guard, but a child still runs
 	graceStarted, exited bool
+	gone                 bool // the child exited (a known exit) AND its process group is empty: nothing of the run is left alive (R4-INFLIGHT)
 	timers               []*time.Timer
 	esc                  int // escalation step: escNone, escInt (SIGINT sent), escTerm (SIGTERM sent), escDone (exhausted)
 }
@@ -350,6 +351,7 @@ func (r *run) markExited(x Exit, groupEmpty bool) {
 		return
 	}
 	r.exited = true
+	r.gone = groupEmpty
 	r.esc = escDone
 	if r.pendingRelease && groupEmpty {
 		r.pendingRelease = false

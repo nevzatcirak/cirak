@@ -263,6 +263,13 @@ func messageID() string {
 }
 func terminal(s string) bool { return s == "completed" || s == "failed" || s == "interrupted" }
 
+// UnresolvedRun names one execution whose verdict is unknown while its child is GONE (it exited and its process group is empty):
+// it still counts as in flight (the session guard is held, D14 Q3), but nothing is running. Only closed, bounded identifiers.
+type UnresolvedRun struct {
+	SessionID   string `json:"session_id"`
+	ExecutionID string `json:"execution_id"`
+}
+
 // InFlight returns the number of executions a restart would lose: every run
 // whose state is not terminal (submitting, running or unknown). It is the
 // read-only source of the ADR-029 S3 restart guard, never a release or a

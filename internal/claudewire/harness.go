@@ -236,6 +236,10 @@ func (h *Harness) History(session string) (claudecode.ReadResult, error) {
 // InFlight is the read-only count of Claude Code executions that are not terminal (the admin status adds it to the OpenCode count).
 func (h *Harness) InFlight() int { return h.ex.InFlight() }
 
+// UnresolvedExited lists, bounded, the executions that still count in flight although their child is gone (R4-INFLIGHT): the admin
+// status carries it so `cirak status` and the restart refusal can name them.
+func (h *Harness) UnresolvedExited() []execution.UnresolvedRun { return h.ex.UnresolvedExited() }
+
 // ReleaseGuard is the admin release (ADR-020 extension, slice 4).
 func (h *Harness) ReleaseGuard(ctx context.Context, session, executionID string, opt claudecode.ReleaseOptions) (claudecode.ReleaseEvidence, error) {
 	return h.ex.ReleaseGuard(ctx, session, executionID, opt)
