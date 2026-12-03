@@ -184,3 +184,28 @@ func TestAdminStatusCountsClaudeExecutionsWhenTheAdapterReports(t *testing.T) {
 		t.Fatalf("status = %d, %v; want 1", n, err)
 	}
 }
+
+// R836-FIX-1 (#845 P2-1): through openAdmin, an adapter that reports the unresolved-with-child-gone list reaches the admin status
+// (the mutant "sumStatus returns nil" must not survive); the production Harness satisfies the same interface (admin.go).
+type claudeUnresolved struct {
+	claudeCounting
+	list []execution.UnresolvedRun
+}
+
+func (c *claudeUnresolved) UnresolvedExited() []execution.UnresolvedRun { return c.list }
+
+func TestAdminStatusCarriesTheClaudeAdaptersUnresolvedList(t *testing.T) {
+	path := filepath.Join(adminDir(t), "admin.sock")
+	want := execution.UnresolvedRun{SessionID: "claudecode:ee47ece4-ff62-423e-9b27-67c9401e5c60", ExecutionID: "112bc40e64d7f9b9f28cd647847fb2e2"}
+	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 0}, &claudeUnresolved{claudeCounting{n: 1}, []execution.UnresolvedRun{want}})
+	if err != nil || srv == nil {
+		t.Fatalf("openAdmin: srv=%v err=%v", srv, err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := admin.CallStatusDetail(ctx, path)
+	if err != nil || st.InFlight != 1 || len(st.Unresolved) != 1 || st.Unresolved[0] != want {
+		t.Fatalf("status = %+v, %v; want the adapter's unresolved list", st, err)
+	}
+}

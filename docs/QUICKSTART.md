@@ -290,6 +290,18 @@ socket, whether an execution is in flight and **refuse** if one is, or if the an
 `--force` until you configure the admin socket (it is the guard failing closed, not a fault); with the Claude Code
 adapter enabled the answer is also unknown.
 
+**An execution that ended unresolved with its child gone** (R4-INFLIGHT; for example a Claude run that ended `unknown` with
+`IDENTITY_MISMATCH` and whose CLI exited) still counts as in flight, because its session guard is held and only the operator
+releases it (ADR-021 D14 Q3): the restart does not do that for you. `cirak status` then prints `unresolved (child exited): N of the
+in-flight executions` and the refusal of `stop`/`restart` names the class and prints the exact command, for example
+`cirak admin release-guard --session claudecode:<uuid> --execution <execution_id> --ticket TICKET` (run it as the service user;
+`TICKET` is a label you choose). The list is a snapshot as of the child's exit; the release re-checks live that the child exited and
+its process group is empty. **After a successful release the run no longer counts in flight and is no longer listed**, so the restart
+proceeds without `--force`. `--force` still overrides, and then drops the memory-only guard without that check. A child that may still be
+alive (a running one, one whose exit is unknown, or one whose process group is not empty) is never listed as exited and keeps the plain
+refusal. The ids are validated against their closed forms before they are printed; the admin `status` answer carries the same list,
+bounded to ten entries, and so does the client.
+
 `uninstall --purge` removes only files Cirak wrote, checked again right before each removal: the config and the token
 only if they look like the files `init` writes, the overlay and lock directories only at `<state>/cirak/overlay` and
 `<state>/cirak/writer-locks`, and a lock directory that holds lock files is left alone (ADR-010). It needs a typed `yes`
