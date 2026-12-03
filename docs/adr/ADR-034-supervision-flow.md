@@ -18,18 +18,21 @@ autonomy hidden inside the Bridge: it is a **bounded, explicit** way for the Cha
 turn, for the operator to be told when work ends, and for the token cost of a result or a history read to
 be proportional to what the caller needs.
 
-Base inspected: `main` `c6d4ab9` (2026-12-03). Evidence marking follows ADR-030: **OBSERVED** = reproduced
+Base inspected: `main` `c6d4ab9` (2026-12-03); the branch is merged with `main` `a6718bc` (2026-12-03).
+The MCP/manager/contract files cited here are unchanged by that merge; the line numbers are from `c6d4ab9`.
+Evidence marking follows ADR-030: **OBSERVED** = reproduced
 in this repository or reported by the planner from the live host (the live execution is the planner's
 report, not re-run here); **DOCUMENTED** = a cited repository contract or official page; **UNVERIFIED** =
 neither, and the slice that must verify it is named.
 
 ## 0. Summary of the recommendations
 
-1. **`wait_execution(execution_id, timeout_s ≤ 55, until: terminal|attention)`** — a bounded long-poll
+1. **`wait_execution(execution_id, timeout_s ≤ 25, until: terminal|attention)`** — a bounded long-poll
    over the existing execution monitor. It returns as soon as the execution is terminal or needs
    attention (pending permission/question, suspected stall, unresolved outcome, unknown state) or the
    timeout passes, with the **status only** (never messages). The Chat agent loops on it inside one turn
-   (section 2).
+   (section 2). The 25 s cap is the Bridge's own HTTP write deadline (30 s `WriteTimeout`) minus a 5 s
+   margin; the Chat client's limit is not binding (section 2, section 10).
 2. **Compact results** — `get_execution_result(execution_id, view: summary|final_text|full, max_bytes,
    cursor)`, default `summary` (final assistant text, diff stat, tool counts, errors, cost/tokens if
    declared) with a hard 16 KiB cap; `full` is paginated (≤ 64 KiB per page) with an opaque cursor. The
@@ -39,7 +42,7 @@ neither, and the slice that must verify it is named.
    `parts=all` and larger pages are explicit opt-ins. The tool descriptions and server instructions say
    status → summary → targeted history, never a full transcript (section 4).
 4. **Completion notifications** — an optional notifier on terminal/attention transitions, off by default,
-   with a **file-referenced** secret and a fixed, content-free payload (session/execution id, state,
+   with a **file-referenced** secret and a fixed, metadata-only payload (session/execution id, state,
    console link; never prompt, output, tool text or title). Recommended transport: a generic HTTPS
    webhook (the same payload reaches ntfy/Telegram/email through the operator's own bridge), with an
    ntfy URL adapter for the simplest setup (section 5).
@@ -61,8 +64,8 @@ Four slices carry the work (section 8); five maintainer questions with recommend
 | The execution monitor already polls `observe`/`probe` on an interval and knows terminal states, `PendingPermission`, `Liveness.StallSuspected` and `Unresolved`. | `internal/execution/manager.go:264,552-660`; `internal/execution/manager.go:97-108`; `internal/execution/liveness.go:31-72` |
 | There is **no** notifier, webhook, ntfy, Telegram or mail code in the repository, and no `console.public_url`. | repository search; `internal/config/schema.go:107-117` |
 | The console route for one session is `GET /session/<harness>/<id>` (HTML) and `/api/session/<harness>/<id>` (JSON), behind the console gate. | `internal/dashboard/handler.go:87-123`; ADR-031 S4 |
-| The tool surface is pinned by an exact-list test; `wait_execution` is a new tool and updates it. | `internal/mcp/admin_surface_test.go:13-14` |
-| The design contract is `docs/CONTRACTS.md`; `get_execution_result` currently **requires** `messages`, and `read_session_history` accepts `limit`/`before`. | `docs/CONTRACTS.md:19-44,83-86` |
+| The tool surface is pinned by an exact-list test (11 base tools); `docs/QUICKSTART.md:398` says a default daemon lists 12 (11 + `reply_permission`) and `docs/CONTRACTS.md` says 11/12; `wait_execution` makes it 12/13. S1 updates the test, both docs and the server instructions together. | `internal/mcp/admin_surface_test.go:13-14`; `docs/QUICKSTART.md:398`; `docs/CONTRACTS.md:916` |
+| The design contract is `docs/CONTRACTS.md`; `get_execution_result` currently **requires** `messages`, and the code's `read_session_history` accepts `limit`/`before`, while CONTRACTS line 19 still says `cursor` and max 100. S3 updates CONTRACTS to `before`/1..200 and lists the change. | `docs/CONTRACTS.md:19-44,83-86`; `internal/mcp/tools.go` |
 | The roadmap already states: **"Do not assume automatic Chat wake-up, push notification or endless polling. Specify bounded active-turn polling and an explicit user follow-up/reconnect path."** | `docs/ROADMAP.md:331` |
 | ADR-024 S1 exposes `pending_permission`/`pending_permission_count` while `waiting_for_permission`; ADR-024 A2 (D47) is the proposed Chat answer path. | `internal/execution/manager.go:97-108`; ADR-024; open PR #840 |
 | The run and its messages are **memory only**; a Bridge restart loses them and the generation token expires a stale reference (ADR-010/011). | ADR-010/011; `internal/execution/manager.go:133-160` |
@@ -86,9 +89,14 @@ console gate. Nothing below weakens one.
 Input:
 
 - `execution_id` (required; the existing `executionId` shape).
-- `timeout_s` integer, **1..55**, default **25**. The 55 s maximum is the task's bound; the exact Chat/MCP
-  per-call client limit is **UNVERIFIED** here, so the value leaves margin under a 60 s client timeout and
-  is capped on the server, never trusted from the client.
+- `timeout_s` integer, **1..25**, default **25**. The 25 s maximum is set by the Bridge's own HTTP server:
+  `cmd/cirak/main.go:239` builds the only server mounting `/mcp` with `WriteTimeout: 30s` (also
+  `ReadTimeout: 15s`, `IdleTimeout: 60s`); the MCP handler is `JSONResponse: true` with
+  `SessionTimeout: time.Minute` (`internal/mcp/server.go:451`). A response written after 30 s is dropped,
+  so 25 s leaves a 5 s margin for serialization and transport. The Chat/MCP client limit is **reported**
+  at 240 s by the connector page but remains **UNVERIFIED** (and Claude Code's `MCP_TOOL_TIMEOUT` in
+  particular); it is not the binding limit. A proxy or tunnel in front of the Bridge is **UNVERIFIED** (nothing in the repository
+  states one). The value is capped on the server, never trusted from the client.
 - `until` enum `terminal|attention`, default **`attention`**. `terminal` waits for a terminal state only;
   `attention` also returns when a human decision or a stall needs the operator.
 
@@ -105,6 +113,11 @@ Output — the same status shape as `get_execution_status` (the `execution` obje
   (ADR-024); a future answerable question (ADR-024 A2/D47) when it lands; `liveness.stall_suspected`
   (ADR-017); `unresolved` (unknown outcome); state `unknown`. `stall_suspected` is report-only and never
   success or failure (ADR-017), so it only wakes the caller; it never changes the state.
+- **`attention` is level-triggered, not an edge.** A pending permission/question or a persistent stall
+  stays true until the caller acts or the run changes; a second `until=attention` call returns
+  immediately. The caller must act on the permission/question, or switch to `until=terminal` and back off
+  for a stall/unresolved/unknown; a tight `until=attention` loop is a client bug. The tool description and
+  the server instructions say this; no `since`/edge parameter is added in S1.
 - A terminal state (`completed|failed|interrupted`) returns immediately with `reason=terminal`.
 - The timeout returns the current snapshot with `reason=timeout`; the caller may loop. There is no
   "completed" fabricated from a timeout.
@@ -116,9 +129,19 @@ Server mechanics:
   takes a snapshot, checks terminal/attention, then selects on `ctx.Done`, a `time.Timer`, and the wake
   channel, and re-snapshots. No polling loop, no ticker, no manager lock held while waiting; the monitor
   never blocks on a waiter.
-- **No new native read.** The wait reads the in-memory execution record; it does not call
-  `get_execution_status`'s refresh. A caller that needs a fresh native probe still calls
-  `get_execution_status`.
+- **No new native read.** `wait_execution` reads the in-memory execution record through a snapshot
+  accessor (no refresh) and adds no native read. The result views keep the existing `Manager.Get`/`Result`
+  refresh (`internal/execution/manager.go:716,729`), which can do a bounded native probe once the monitor
+  has ended (`internal/execution/reconcile.go:158-200`, the `nextProbe` cooldown); while the monitor runs,
+  `refresh` returns without a read. `wait_execution` on a run whose monitor has ended therefore sees no
+  native change: it returns the current in-memory state (`unknown`/attention) at once; the next
+  `get_execution_status` (or the monitor's own refresh) updates it. `get_execution_result` keeps the
+  existing refresh, so "no new native read" means no extra call beyond it. A caller that needs a fresh
+  native probe still calls `get_execution_status` or waits for the existing refresh.
+- **One view-change funnel.** The run view is assigned at many sites in `manager.go`/`reconcile.go`.
+  S1 adds one `setViewLocked` helper (name) that every assignment uses and that closes/replaces the per-run
+  wake channel under `run.mu`; a static test (or an assignment counter) asserts no site bypasses it. This
+  is what makes the wake channel correct without a polling ticker.
 - **Admission first**, exactly as the other execution tools: the execution's session must still be in
   the ACL and the caller must be admitted; an unknown execution is `NOT_FOUND`, a non-admitted session
   is `FORBIDDEN`/`NOT_FOUND` before any wait. A wait is not a guard and never holds one; `interrupt_execution`
@@ -126,7 +149,8 @@ Server mechanics:
 - **Concurrency bound**: at most **4** active waits per authenticated principal (the server is
   single-principal today, so the cap is enforced per server; `limits.wait_max` if made configurable, a
   constant in S1 is acceptable), and **one per execution** — a second wait on the same execution
-  returns `SESSION_BUSY`/`BUSY_WAIT` with a retry hint. The cap is a resource guard, not an authorization
+  returns the new closed code **`BUSY_WAIT`** with a retry hint (not `SESSION_BUSY`, which keeps its
+  guard meaning). The cap is a resource guard, not an authorization
   rule; a rejected wait changes nothing.
 - A restart loses the run (memory only): `NOT_FOUND` after restart; the client re-discovers and starts a
   new execution (ADR-010/011). This is not a retry of an uncertain mutation.
@@ -136,7 +160,7 @@ Server mechanics:
 ### Security and invariants
 
 - Read-only: no state, guard, permission, audit or native write changes. One request goroutine is held
-  for at most 55 s; the cap bounds that.
+  for at most 25 s; the cap bounds that.
 - No transcript or native content; the response is the existing status object.
 - No hidden autonomy: the wait is inside a Chat tool call; nothing acts while the user is away.
 - The per-execution admission prevents a wait on another session's execution; the existing execution
@@ -147,13 +171,14 @@ Server mechanics:
 RED: a fake monitor reaches `completed` before the timeout → returns `terminal` early; reaches
 `waiting_for_permission` → returns `attention=permission`; a suspected stall → `attention=stall`; no event
 → `timeout` at the bound; unknown id → `NOT_FOUND`; a non-admitted session → refused before the wait; the
-response contains no messages; two waits on one execution → the second `BUSY_WAIT`; six concurrent waits →
+response contains no messages; two waits on one execution → the second `BUSY_WAIT`; a second wait on a standing permission returns immediately (the level-trigger test); six concurrent waits →
 the cap; the request context cancel returns promptly; no manager/extend lock is held (a concurrent
 `Send`/`Interrupt` completes); no extra native read (the fake counts `Get` calls).
 
 Mutants: a busy poll without the wake channel (a snapshot-count test); a wait that returns messages (a
-no-messages test); `attention` ignores permission; a timeout longer than 55; a wait that holds the
-manager lock (a concurrent-send test); a wait on a non-admitted execution (admission test).
+no-messages test); `attention` ignores permission; a timeout longer than 25; a wait that holds the
+manager lock (a concurrent-send test); a wait on a non-admitted execution (admission test); a view
+assignment that bypasses `setViewLocked` fails the static test.
 
 ## 3. Item 2 — compact results
 
@@ -172,7 +197,10 @@ Input:
 - `execution_id` (required).
 - `view` enum **`summary|final_text|full`**, default **`summary`**.
 - `max_bytes` integer, default **16384**, max **65536**; the summary has a hard **16 KiB** cap regardless
-  of `max_bytes` (the cap is a bound, not a suggestion); `full` pages honor `max_bytes` up to 64 KiB.
+  of `max_bytes` (the cap is a bound, not a suggestion); `full` pages honor `max_bytes` up to 64 KiB. The
+  default 16 KiB is inside Claude Code's documented 25,000-token default; the opt-in 64 KiB page can
+  exceed it for dense JSON, so a caller keeps the default unless it needs a page. The cap is a byte
+  bound, not a token guarantee.
 - `cursor` opaque (only with `view=full`; empty for the first page).
 
 Output:
@@ -182,38 +210,58 @@ Output:
  "view": "summary|final_text|full",
  "summary": {...} (summary/final_text),
  "messages": [...] (full only; empty for summary/final_text),
+ "messages_omitted": true (summary/final_text; false for full),
+ "untrusted": true (message and final text are untrusted harness output; true for every view),
  "next_cursor": "..." (full only, when more),
  "truncated": bool,
  "bytes": <marshaled size>}
 ```
 
+A summary/final_text response with `messages: []` carries `messages_omitted: true`, so an existing client
+cannot read it as "no output". `final_text` and the history text are untrusted harness output; the
+response carries `untrusted: true` and the description says so, as the dashboard timeline does.
+
 `summary` fields (all derived from the run's own captured messages and `Execution`, no invention):
 
 - `state`, `started_at`, `updated_at`, `ended_at`, `error` (the existing `Execution` fields).
 - `final_text`: the text of the last completed assistant message, each part capped at 8 KiB and the whole
-  at 16 KiB; a truncation marker with the dropped byte count when cut. The source message id is included
-  (an id, not content).
+  at **8 KiB inside the summary's 16 KiB total**; the separate `view=final_text` may use 16 KiB. A
+  truncation marker with the dropped byte count when cut. The source message id is included (an id, not
+  content).
+- **Summary budget and drop order.** The fixed fields (`state`, `errors`, `diff_stat`, `tool_calls`,
+  `cost`, `message_count`) are built first; `tool_calls` is capped at 32 entries plus a "more" count; the
+  remaining budget goes to `final_text` up to 8 KiB. If the fixed fields alone would exceed 16 KiB,
+  `tool_calls` entries beyond the cap are dropped first, then `final_text` is truncated; the envelope says
+  `truncated`. The cap is therefore always satisfiable and the "summary < 16 KiB with all fields" test is
+  meaningful.
 - `diff_stat`: from the user prompt message's `info.summary.diffs` (ADR-023 §1.2): file count,
   additions, deletions, and `computed` (present) vs `not_computed` (absent); **never a patch**.
 - `tool_calls`: `[{tool, status, count}]` parsed from the parts; no tool input, output, title, path or
   time. A tool with no state is counted under `unknown`.
 - `errors`: `execution.error`, `unresolved` (closed reason), `local_failure` (closed code), `permission_rejection`
-  (closed), `exit` (Claude closed class); never raw provider text.
+  (closed), `exit` (Claude closed class); never raw provider text (the existing `execution.error`
+  closedness is **UNVERIFIED**; S2 checks it before relying on the sentence).
 - `cost`: `cost_usd_reported` when the harness declares it; `tokens` only from a declared `step-finish`
   part (OpenCode) — omitted when absent, never estimated. Unknown is omitted, not zero.
 - `message_count` and the `truncated`/`bytes` envelope.
 
-`final_text`: only `final_text` plus the execution identity, capped like the summary.
+`final_text`: only `final_text` plus the execution identity, capped at 16 KiB (the summary's
+`final_text` share is 8 KiB).
 
 `full`:
 
-- Pages over the run's stored `x.messages` (no native re-read; the run is memory).
+- Pages over the run's stored `x.messages` (no native re-read beyond the existing `Manager.Result`/`Get`
+  refresh; the run is memory).
 - Each page's **marshaled** size is at most `max_bytes` (≤ 64 KiB); a page ends before a message that
   would exceed it (the message is atomic; an oversized message is a single-page marker).
-- The cursor is opaque, at most 512 bytes, and bound to the execution id, the page index and a per-process
-  random generation; it contains no time, no session content and no secret. A malformed, foreign or
-  expired cursor is `INVALID_INPUT`; a stale one after a restart is `NOT_FOUND` (the run is gone).
-- No native read, no guard change; the same message content the operator was already authorized to read.
+- The cursor is opaque, at most 512 bytes, and bound to the execution id, the **message offset** (not a
+  page index), the request's `max_bytes` (a cursor presented with a different `max_bytes` is
+  `INVALID_INPUT`, never silently re-paginated) and a per-process random generation; it contains no time,
+  no session content and no secret. A malformed, foreign or expired cursor is `INVALID_INPUT`; a stale
+  one after a restart is `NOT_FOUND` (the run is gone). The offset is the index of the next stored
+  message, so a list that grew while the run is open still resumes exactly.
+- No additional native read beyond the existing refresh, no guard change; the same message content the
+  operator was already authorized to read.
 
 The current `messages` output becomes `view=full`; the default `summary` is a **contract change** and
 S2 updates `docs/CONTRACTS.md`, the output schema and the server instructions. The current `Result` field
@@ -222,11 +270,11 @@ S2 updates `docs/CONTRACTS.md`, the output schema and the server instructions. T
 ### Security and invariants
 
 - The summary and the full pages are the same data the operator is already authorized to read; no new
-  authority and no new native read.
+  authority and no additional native read beyond the existing refresh.
 - The 16 KiB/64 KiB caps are hard; the summary is computed before any transport, so a huge execution
   cannot recreate the 1.5 MB incident.
 - Redaction is unchanged: the MCP result is the operator's own read (the dashboard redactor remains the
-  S4 surface). The notifier, not the result, is the content-free surface (section 5).
+  S4 surface). The notifier, not the result, is the metadata-only surface (section 5).
 - The cursor carries no secret; forging it changes only which page of the same execution is returned.
 
 ### RED-first tests and mutants (S2)
@@ -234,11 +282,13 @@ S2 updates `docs/CONTRACTS.md`, the output schema and the server instructions. T
 RED: the planner's shape (79 messages, ~1.5 MB of tool outputs) → the default summary is **< 16 KiB**;
 the summary contains the final text, diff stat, tool counts and errors; a `view=final_text` response is
 bounded; a `view=full` page is ≤ 64 KiB and the cursor resumes exactly; a bad/foreign/stale cursor is
-refused; the summary contains no `messages`; a 5 MB final text is truncated with the byte count; the
+refused; a cursor with a changed `max_bytes` is `INVALID_INPUT`; the cursor resumes at the message offset
+after the list grew; a summary with a 16 KiB final_text and all fields is ≤ 16 KiB; the summary contains no `messages`; a 5 MB final text is truncated with the byte count; the
 marshaled summary is measured, not estimated.
 
 Mutants: the summary includes all messages (size test); `full` is unbounded (page test); the cursor is an
-index without the execution/generation (foreign-cursor test); the summary invents tokens (golden); the
+index without the execution/generation or the `max_bytes` binding (foreign-cursor test); a summary that
+exceeds 16 KiB with all fields; the summary invents tokens (golden); the
 diff stat is read from the assistant instead of the user message (golden); `max_bytes` is ignored.
 
 ## 4. Item 3 — token economy (`read_session_history` and the instructions)
@@ -251,13 +301,16 @@ S2 covers (a); S1 covers (c) (`wait_execution` returns status only).
 - `HistoryInput` gains `parts` enum **`text_only|all`**, default **`text_only`**.
   - `text_only` keeps `text`/`reasoning` parts and the **tool metadata** (`id`, `type: "tool"`, `tool`,
     `status`); it drops tool `input`, `output`, `error`, `title`, `metadata`, `time` and any other
-    part payload. A tool call stays visible as a name/status, never as its output.
+    part payload. Message-level `info.error` and `info.finish` stay in the default (they are how a
+    supervisor sees a provider failure); only the tool part payload is dropped. A tool call stays visible
+    as a name/status, never as its output.
   - `all` is the current raw native shape, explicit opt-in.
   - For Claude, the Bridge-normalized part is the record's API whitelist (`claudecode.Record.API`);
     `text_only` drops `content` (tool result), `block.input` and other payload fields and keeps the
     prompt text, `block.text` and the tool name/state. `all` keeps the record's current form.
 - The default limit becomes **5** (not the full list): `limit=0`/omitted → 5; `limit` 1..200; a `before`
-  cursor pages; the former "omit pagination for the full legacy list" path is removed. The Claude path
+  cursor pages; the former "omit pagination for the full legacy list" path is removed. CONTRACTS's
+  `cursor`/max 100 is stale against the code's `before`/1..200; S3 updates it. The Claude path
   slices the last `limit` records as today; it has no cursor (unchanged).
 - The response stays the `History` shape (`messages`, `next_cursor`, and for Claude the
   `history_complete`/`history_truncated` flags), with the `text_only` messages substituted.
@@ -301,14 +354,22 @@ leaks.
 ### Recommendation
 
 - Optional notifier, **off by default**, on **terminal/attention** transitions only (the same closed
-  reason set as `wait_execution`), at most once per `(execution_id, event)`.
+  reason set as `wait_execution`), at most once per `(execution_id, event, attention kind, request id)`;
+  a per-execution cap of 10 notices with one "more suppressed" notice.
 - Config (new, S4): `notify.kind` (`none|webhook|ntfy`, default `none`); `notify.url_file` (0600 file,
   a file reference, never a config value); `notify.token_file` (webhook bearer, also a file reference);
   `notify.timeout_s` default 3; `notify.queue` default 8. A webhook/ntfy kind without a readable,
   correctly-permissioned file is a **startup error** (explicit opt-in fails closed); `none` needs no file.
-  The file lives outside every lifecycle/clone root and inside `harness.claude.deny_paths` (Claude
-  single-user). `config check`/`doctor` name the file and the problem, never its content or URL.
-- Payload (fixed, ≤ 2 KiB, content-free):
+  The files live outside every lifecycle/clone root; `notify.url_file` and `notify.token_file` are added to
+  `claudeDenyList` **explicitly** (the unit-secret scan of R3-LIVE scans unit files and does not know these
+  keys), with an S4 test and a mutant for the wiring. This protects the **Claude** side only. `config
+  check`/`doctor` name the file and the problem, never its content or URL.
+- **ntfy.sh is a public third party.** The topic URL is the secret; topics are public by default. ntfy.sh
+  sees the topic, the IP and the payload (metadata: session/execution id, state, console link), caches
+  published messages for 12 hours, and limits a message to 4,096 bytes and 250 messages a day. The payload
+  is **metadata only**, not "no content". Recommend a self-hosted ntfy or the operator's own webhook
+  receiver for anything but a trial; the webhook primary path avoids the public broker.
+- Payload (fixed, ≤ 2 KiB, metadata-only):
 
 ```
 {"v":1,"event":"execution.terminal|execution.attention",
@@ -326,7 +387,8 @@ leaks.
   value is `https://console.nevzatcirak.com`.
 - Delivery: one bounded worker goroutine and a buffered queue; a full queue drops with one rate-limited
   log line (never blocks the monitor or a run); one HTTP attempt with a 3 s timeout, TLS verification,
-  **no redirects** (a redirect is a failure), and a 2xx required; a failure logs `{kind, outcome,
+  **no redirects** (the client sets `CheckRedirect` to return `http.ErrUseLastResponse`; any 3xx is a
+  failure, never followed), and a 2xx required; a failure logs `{kind, outcome,
   status}` without the URL, body or secret; no retry storm (the next `wait_execution`/status is the
   recovery path). Shutdown drains the queue for a bounded interval and then stops.
 - The notifier is a push to an **operator-chosen endpoint**; it never acts, never wakes the Chat and
@@ -336,6 +398,12 @@ leaks.
 
 - The URL/token are **file references**, 0600, outside roots, never printed, never in argv or the config
   file, never in the payload or a log.
+- **Same-account residual.** In the live same-user deployment an OpenCode agent with a shell can read the
+  notifier files and post forged notices to the operator's endpoint (attacker-chosen text shown to the
+  maintainer). The notifier is not an approval channel; an optional `X-Cirak-Signature` HMAC (key file)
+  lets the receiver reject forgeries; S4 tests the header when configured and records the residual in the
+  runbook. A separate OpenCode user (or the ADR-033 §4 alternatives: a per-clone App token or a systemd
+  credential) is the only isolation.
 - The payload carries only ids/state/link; the session/execution id and state are the minimum needed to
   act; no transcript or prompt.
 - TLS verification, no redirects, a fixed host, a small timeout and a queue bound; the monitor's critical
@@ -345,13 +413,15 @@ leaks.
 ### RED-first tests and mutants (S4)
 
 RED: a terminal event produces the exact golden payload; an attention event carries the closed
-`attention`; a payload golden with a hostile session id/title/prompt is still content-free; `kind=none`
+`attention`; a payload golden with a hostile session id/title/prompt is still metadata-only; `kind=none`
 sends nothing; a failing endpoint does not block a `Send`/`interrupt` (the monitor completes within the
 bound); a full queue drops and logs once; the secret never appears in the formatted log; a redirect is a
-failure; a 0600 check is enforced; `console_url` is omitted when unset and rejected when the host is not
-in `console.hosts`.
+failure; a default client following a 302 is caught by the test (the mutant); a 0600 check is enforced; the deny-list
+wiring for both files; the optional HMAC header when configured; `console_url` is omitted when unset and
+rejected when the host is not in `console.hosts`.
 
-Mutants: add `prompt`/`output`/`title` to the payload (content test); log the URL/token (log test);
+Mutants: add `prompt`/`output`/`title` to the payload (content test); log the URL/token (log test); the
+notifier files not in `claudeDenyList`; a default client follows a 302;
 synchronous send inside the monitor (blocking test); infinite retries (count test); notifier on by
 default; a request header/Host injected into the link (host test).
 
@@ -390,20 +460,22 @@ prompt.
 
 - **No hidden background autonomy.** The notifier only pushes an operator notice; `wait_execution` is a
   bounded read inside a Chat turn; the supervisor is external and explicit.
-- **Chat cannot wake itself.** The active-turn loop is bounded (≤ 55 s per call); the away path is a
+- **Chat cannot wake itself.** The active-turn loop is bounded (≤ 25 s per call); the away path is a
   pushed notice or the user's external supervisor.
 - **No new authority.** `wait_execution` is read-only and admitted like the other execution tools; the
   summary/full/history views return only data the caller could already read; the notifier has no tool or
   approval path.
 - **Single writer, guard, audit and permission contracts unchanged** (ADR-010/011/020/022/024).
 - **No secret in any output/log/notification/cursor**; file references only (ADR-019/027/031).
-- **Hard bounds** (55 s wait, 4 waits, 16 KiB summary, 64 KiB full page, 5 history messages, 2 KiB
+- **Hard bounds** (25 s wait, 4 waits, 16 KiB summary, 64 KiB full page, 5 history messages, 2 KiB
   notification); a bound hit is an explicit timeout/truncation, never a silent partial.
 - **Fail closed**: a notifier config error with an explicit kind fails start; a bad cursor is
   `INVALID_INPUT`; an unknown execution `NOT_FOUND`; a timeout is not a completion.
 - **Contract changes** (S2/S3): `docs/CONTRACTS.md` input/output schemas, the `get_execution_result`
-  default, `read_session_history` defaults/`parts`, a new `wait_execution`, the MCP tool surface test
-  and the server instructions. No other ADR amendment is required; the console link uses the S4 route.
+  default, `read_session_history` defaults/`parts` (and its stale `cursor`/max 100 text → `before`/1..200),
+  a new `wait_execution`, the new `BUSY_WAIT` code in the error enum (line 36), the MCP tool surface test
+  and the server instructions, and the tool count in `docs/QUICKSTART.md:398`/`docs/CONTRACTS.md`
+  (11/12 → 12/13). No other ADR amendment is required; the console link uses the S4 route.
   If the desk prefers no contract break, the fallback is `view=full` default with a deprecation notice
   and `summary` opt-in (question 1).
 - ADR-024 A2 (D47) remains the approval/question design; `wait_execution` only reports the attention.
@@ -412,10 +484,10 @@ prompt.
 
 | Slice | Scope | RED-first tests | Mutants (examples) | Acceptance |
 | --- | --- | --- | --- | --- |
-| **S1 `wait_execution`** | Per-run wake channel + `Manager.WaitExecution`; MCP tool; attention set; 25/55 s; 4 waits/1 per execution; tool surface/instructions. | Terminal early, permission early, stall early, timeout, unknown/non-admitted, no messages, cap, cancel, concurrent Send/Interrupt not blocked, no extra native read. | Busy poll; transcript in response; attention misses permission; >55 s; holds manager lock; admits a foreign execution. | The fake-monitor suite green; the exact tool list updated; the contract input added; no message in the output. |
+| **S1 `wait_execution`** | Per-run wake channel + `Manager.WaitExecution`; the single `setViewLocked` funnel; MCP tool; attention set; 25 s cap/default; 4 waits/1 per execution; tool surface/instructions. | Terminal early, permission early, stall early, timeout, unknown/non-admitted, no messages, cap, cancel, concurrent Send/Interrupt not blocked, no extra native read; a wait at the 25 s cap completes through the real `http.Server` construction (30 s `WriteTimeout`; skipped under `-short` if needed; the server constants are asserted separately). | Busy poll; transcript in response; attention misses permission; >25 s; holds manager lock; admits a foreign execution. | The fake-monitor suite green; the real-server cap test; the exact tool list updated; the contract input added; no message in the output. |
 | **S2 compact results** | `view`/`max_bytes`/cursor; summary builder; final_text; full pages; 16/64 KiB; contract/instructions. | 79 messages/1.5 MB → summary <16 KiB; final_text bound; full page ≤64 KiB + resumable; bad/foreign/stale cursor; no messages in summary; 5 MB text truncates; marshaled measurement. | Summary includes messages; unbounded full; index-only cursor; invented tokens; wrong diff source; ignored `max_bytes`. | Golden 1.5 MB; page/cursor tests; `docs/CONTRACTS.md` and the instructions updated. |
 | **S3 token economy history** | `parts` enum/default; default limit 5; OpenCode/Claude filters; descriptions/instructions; golden 1.5 MB and 5 MB. | Default 5/text_only; 1.5 MB → <16 KiB; `all` shows output; metadata kept; both harnesses; cursor; old full path removed. | Default full; output leaks; limit ignored; drops the message; Claude output leaks. | Golden; both harnesses; contract/description updated. |
-| **S4 notifications + supervisor doc** | `internal/notify` (webhook/ntfy), config file refs, payload, queue/timeout, console link; runbook/example. | Payload golden; content-free; off by default; failure not blocking; queue full; no secret in logs; redirect failure; 0600; link host; runbook contract lines. | Content added; secret logged; synchronous/blocking send; retry storm; on by default; request header in link. | Golden/no-content/no-block suite; the runbook test; no in-Bridge scheduler. |
+| **S4 notifications + supervisor doc** | `internal/notify` (webhook/ntfy), config file refs, payload, queue/timeout, console link; runbook/example. | Payload golden; metadata-only; off by default; failure not blocking; queue full; no secret in logs; redirect failure; 0600; link host; runbook contract lines. | Content added; secret logged; synchronous/blocking send; retry storm; on by default; request header in link. | Golden/metadata-only/no-block suite; the runbook test; no in-Bridge scheduler. |
 
 S1/S2 both touch the execution manager/read path; they can land in either order. S3 is independent. S4
 uses the same terminal/attention transition as S1 (the observer can be shared). Each slice adds its
@@ -435,9 +507,10 @@ behaviour fails).
    URL and optional bearer) plus an **ntfy URL adapter**; the operator's receiver fans out to Telegram or
    mail. Alternatives: ntfy-only, native Telegram/SMTP. Which endpoint/secret file will the live host
    use, and is `console.public_url = https://console.nevzatcirak.com` correct?
-4. **`wait_execution` defaults.** Recommended: 25 s default, 55 s maximum, `until=attention` default,
-   4 active waits per server and 1 per execution; the attention set is
-   permission/question/stall/unresolved/unknown. Approve, or change the bound/cap?
+4. **`wait_execution` defaults.** Recommended: **25 s maximum and default** (the Bridge's 30 s
+   `WriteTimeout` minus 5 s; the 55 s range is not serviceable), `until=attention` default, 4 active waits
+   per server and 1 per execution; the attention set is permission/question/stall/unresolved/unknown.
+   Approve, or change the bound/cap?
 5. **Supervisor.** Recommended: **defer** an in-Bridge scheduler and ship the external contract +
    runbook/example in S4; the user or the desk tick runs it, approvals stay human (D47). Alternative:
    build an in-Bridge scheduler (not recommended: hidden autonomy, new authority, token cost). Approve
@@ -452,8 +525,18 @@ behaviour fails).
 - ADR-009 (JSON MCP handler), ADR-010/011 (memory execution/idempotency), ADR-017 (report-only
   liveness), ADR-019/027 (file-referenced secrets), ADR-023 §1.2 (diff summary presence), ADR-024 S1/A2
   (pending permission, D47), ADR-031 S4 (console session route/Host gate): **DOCUMENTED**.
-- The 55 s maximum is the task's design bound; the actual Chat/MCP client timeout is **UNVERIFIED**
-  (no official page was fetched for this ADR). The slice keeps the server bound and does not rely on
-  the client limit.
+- The **25 s maximum** is the Bridge's own limit: `cmd/cirak/main.go:239` sets `WriteTimeout: 30s` on the
+  only server mounting `/mcp`; 25 s leaves a 5 s margin. The 55 s design bound was **not serviceable** and
+  is withdrawn. The Chat/MCP client limit is reported at 240 s (connector page) and remains **UNVERIFIED**
+  (Claude Code's `MCP_TOOL_TIMEOUT` in particular); a proxy or tunnel in front is **UNVERIFIED**. The
+  slice keeps the server bound and does not rely on the client limit.
+- `Manager.Get`/`Result` call `refresh` first (`internal/execution/manager.go:716,729`); the bounded probe
+  after the monitor ends (`internal/execution/reconcile.go:158-200`) is the existing path the new views
+  keep. The `execution.error` closedness assumed by `errors` is **UNVERIFIED** until S2.
+- ntfy.sh is a public broker with a 12-hour cache, 4,096-byte messages and 250 messages/day; the webhook
+  path is the primary. Go's `http.Client` follows redirects by default; S4 sets
+  `CheckRedirect`/`ErrUseLastResponse`.
+- Contract drift: `read_session_history` says `cursor`/max 100 while the code/ADR use `before`/1..200; the
+  documented tool count is 11/12 and becomes 12/13. S1/S3 update them with the surface test.
 - No live host, Bridge, OpenCode, Claude CLI, console, proxy, tunnel or connector was contacted; no
   credential or provider/harness config file was read; no code, deployment or release was changed.
