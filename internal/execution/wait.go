@@ -1,0 +1,172 @@
+package execution
+
+import (
+	"context"
+	"time"
+)
+
+// ADR-034 S1 (D53): wait_execution, a bounded, read-only long-poll over the in-memory execution record.
+//
+// The wait takes snapshots of the run view and sleeps on a per-run wake channel that setViewLocked closes on EVERY view change, so there is
+// no polling loop, no ticker, no native read and no manager or run lock held while waiting. It never changes state, never holds the session
+// guard and never blocks Send or Interrupt.
+const (
+	// MaxWait is the longest wait one call may hold: the Bridge's own HTTP server writes with a 30 s WriteTimeout, so 25 s leaves a 5 s margin
+	// (ADR-034 section 2). It caps the caller's request; a larger value is clamped, never trusted.
+	MaxWait = 25 * time.Second
+	// MaxWaits is the number of waits one Manager serves at once (the server is single-principal, so the cap is per server).
+	MaxWaits = 4
+)
+
+// Wait reasons and attention kinds (a closed set).
+const (
+	WaitTerminal  = "terminal"
+	WaitAttention = "attention"
+	WaitTimeout   = "timeout"
+
+	AttentionPermission = "permission"
+	AttentionStall      = "stall"
+	AttentionUnresolved = "unresolved"
+	AttentionUnknown    = "unknown"
+	// ADR-034 names a "question" kind for the answerable questions of ADR-024 A2 (D47). That path is not implemented, so no run can report it yet;
+	// when it lands, attentionOf gains one branch and this closed set one value.
+)
+
+// WaitInfo is the wait block of a wait_execution response: why the call returned, which attention kind (attention only) and how long it waited.
+type WaitInfo struct {
+	Reason    string `json:"reason"`
+	Attention string `json:"attention,omitempty"`
+	WaitedMS  int64  `json:"waited_ms"`
+}
+
+// setViewLocked is the ONE funnel through which every write to a run's Execution view passes (a static test asserts that no other site
+// assigns it). Caller holds x.mu. After f has run it closes the run's wake channel, if a wait created one, so every waiter re-reads the view;
+// a run nobody waits on pays nothing (the channel is created only by a waiter).
+func (x *run) setViewLocked(f func(v *Execution)) {
+	f(&x.view)
+	if x.wake != nil {
+		close(x.wake)
+		x.wake = nil
+	}
+}
+
+// attentionOf reports the closed attention kind a snapshot needs from the operator, or "". It is LEVEL-triggered: a standing permission, a
+// standing stall, an unresolved or unknown run stays true until the caller acts or the run changes. stall_suspected is report-only (ADR-017)
+// and only wakes the caller; it never changes the state.
+func attentionOf(v Execution) string {
+	switch {
+	case v.State == "waiting_for_permission" || (v.PendingPermissionCount != nil && *v.PendingPermissionCount > 0):
+		return AttentionPermission
+	case v.Unresolved != nil:
+		return AttentionUnresolved
+	case v.State == "unknown":
+		return AttentionUnknown
+	case v.Liveness != nil && v.Liveness.StallSuspected:
+		return AttentionStall
+	}
+	return ""
+}
+
+// WaitExecution waits up to timeout (clamped to MaxWait; a value at or below zero returns the current snapshot at once) for the execution to
+// reach a terminal state (until == WaitTerminal) or to need attention as well (until == WaitAttention), and returns the snapshot and why it
+// returned. A terminal state returns at once with reason terminal; the timeout returns the current snapshot with reason timeout, never a
+// fabricated completion. It reads only the in-memory record (no native call): the monitor already updates it. At most MaxWaits waits run per
+// Manager and one per execution; an extra wait is refused with BUSY_WAIT and changes nothing.
+func (m *Manager) WaitExecution(ctx context.Context, id, until string, timeout time.Duration) (Execution, WaitInfo, error) {
+	start := time.Now()
+	if until != WaitTerminal && until != WaitAttention {
+		return Execution{}, WaitInfo{}, Fail("INVALID_INPUT", "until must be terminal or attention")
+	}
+	if err := ctx.Err(); err != nil {
+		return Execution{}, WaitInfo{}, err
+	}
+	timeout = clampWait(timeout)
+	x, err := m.find(id)
+	if err != nil {
+		return Execution{}, WaitInfo{}, err
+	}
+	// One wait per execution, then the per-Manager cap. A refused wait takes nothing.
+	x.mu.Lock()
+	if x.waiting {
+		x.mu.Unlock()
+		return Execution{}, WaitInfo{}, &Error{Code: "BUSY_WAIT", Message: "a wait on this execution is already in flight; retry after it returns", Retryable: true, ExecutionID: id}
+	}
+	if m.waits.Add(1) > MaxWaits {
+		m.waits.Add(-1)
+		x.mu.Unlock()
+		return Execution{}, WaitInfo{}, &Error{Code: "BUSY_WAIT", Message: "too many waits are in flight; retry after one returns", Retryable: true}
+	}
+	x.waiting = true
+	x.mu.Unlock()
+	defer func() {
+		x.mu.Lock()
+		x.waiting = false
+		x.mu.Unlock()
+		m.waits.Add(-1)
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	info := func(reason, attention string) WaitInfo {
+		return WaitInfo{Reason: reason, Attention: attention, WaitedMS: time.Since(start).Milliseconds()}
+	}
+	for {
+		m.waitLoops.Add(1)
+		x.mu.Lock()
+		v := snapshot(x.view)
+		if terminal(v.State) {
+			x.mu.Unlock()
+			return v, info(WaitTerminal, ""), nil
+		}
+		if until == WaitAttention {
+			if a := attentionOf(v); a != "" {
+				x.mu.Unlock()
+				return v, info(WaitAttention, a), nil
+			}
+		}
+		if timeout <= 0 {
+			x.mu.Unlock()
+			return v, info(WaitTimeout, ""), nil
+		}
+		if x.wake == nil {
+			x.wake = make(chan struct{})
+		}
+		wake := x.wake
+		x.mu.Unlock()
+		select {
+		case <-wake:
+		case <-timer.C:
+			x.mu.Lock()
+			v = snapshot(x.view)
+			x.mu.Unlock()
+			// A view change that landed together with the deadline still counts.
+			if terminal(v.State) {
+				return v, info(WaitTerminal, ""), nil
+			}
+			if until == WaitAttention {
+				if a := attentionOf(v); a != "" {
+					return v, info(WaitAttention, a), nil
+				}
+			}
+			return v, info(WaitTimeout, ""), nil
+		case <-ctx.Done():
+			return Execution{}, WaitInfo{}, ctx.Err()
+		case <-m.ctx.Done():
+			return Execution{}, WaitInfo{}, Fail("UNKNOWN_OUTCOME", "manager closed")
+		}
+	}
+}
+
+// clampWait bounds a requested wait to MaxWait; a negative value is zero (the current snapshot, no waiting).
+func clampWait(d time.Duration) time.Duration {
+	if d > MaxWait {
+		return MaxWait
+	}
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+// waitsInFlight reports the number of waits in flight (tests).
+func (m *Manager) waitsInFlight() int { return int(m.waits.Load()) }

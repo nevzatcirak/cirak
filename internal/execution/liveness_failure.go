@@ -68,14 +68,14 @@ func (m *Manager) nativeFailureLiveness(x *run, ctx context.Context, reason stri
 	}
 	if !counting {
 		x.unavailableSince = time.Time{}
-		x.view.UnavailableSince = nil
+		x.setViewLocked(func(v *Execution) { v.UnavailableSince = nil })
 		return l
 	}
 	if x.unavailableSince.IsZero() {
 		x.unavailableSince = now
 	}
 	since := x.unavailableSince
-	x.view.UnavailableSince = &since
+	x.setViewLocked(func(v *Execution) { v.UnavailableSince = &since })
 	// A2.4 item 1: consecutive counting probes over unavailable_s (120 s). The
 	// boundary is "at or after" the fixed window (test plan item 9: for 120 s).
 	if now.Sub(since) >= unavailableThreshold {

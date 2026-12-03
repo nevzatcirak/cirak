@@ -245,8 +245,8 @@ func TestReplyPermissionIsUnregisteredByDefault(t *testing.T) {
 				t.Fatalf("mode %q: reply_permission is listed", mode)
 			}
 		}
-		if len(tools.Tools) != 11 {
-			t.Fatalf("mode %q: %d tools, want the deployed 11", mode, len(tools.Tools))
+		if len(tools.Tools) != 12 {
+			t.Fatalf("mode %q: %d tools, want the deployed 11 plus wait_execution", mode, len(tools.Tools))
 		}
 	}
 }
@@ -256,7 +256,7 @@ func TestReplyPermissionContractOverTheMCPTransport(t *testing.T) {
 	client := e.connect()
 	ctx := context.Background()
 	tools, err := client.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 12 {
+	if err != nil || len(tools.Tools) != 13 {
 		t.Fatalf("tools %d %v", len(tools.Tools), err)
 	}
 	var tool *sdk.Tool
@@ -555,8 +555,8 @@ func TestReplyPermissionSupersedeOverTheTransport(t *testing.T) {
 	}
 }
 
-// The tool surface after the merge of the relay: eleven (no create, no relay), twelve (either one),
-// thirteen (both). create_session is configured by tests only; cmd/cirak does not wire it.
+// The tool surface after the merge of the relay and ADR-034 S1 (wait_execution): twelve (no create, no relay), thirteen (either one),
+// fourteen (both). create_session is configured by tests only; cmd/cirak does not wire it.
 func TestToolCountsElevenTwelveThirteen(t *testing.T) {
 	count := func(create, relay bool) int {
 		e := newCreateEnv(t, nil)
@@ -586,7 +586,7 @@ func TestToolCountsElevenTwelveThirteen(t *testing.T) {
 	for _, c := range []struct {
 		create, relay bool
 		want          int
-	}{{false, false, 11}, {false, true, 12}, {true, false, 12}, {true, true, 13}} {
+	}{{false, false, 12}, {false, true, 13}, {true, false, 13}, {true, true, 14}} {
 		if got := count(c.create, c.relay); got != c.want {
 			t.Errorf("create=%v relay=%v: %d tools, want %d", c.create, c.relay, got, c.want)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -19,6 +20,20 @@ type SessionInput struct {
 }
 type ExecutionInput struct {
 	ExecutionID string `json:"execution_id"`
+}
+
+// WaitInput is the wait_execution input (ADR-034 S1, D53). timeout_s is 1..25 (the Bridge's HTTP write deadline is 30 s) and defaults to 25;
+// until is terminal or attention and defaults to attention.
+type WaitInput struct {
+	ExecutionID string `json:"execution_id"`
+	TimeoutS    int    `json:"timeout_s,omitempty"`
+	Until       string `json:"until,omitempty"`
+}
+
+// WaitOutput is the wait_execution result: the execution status object plus why the call returned. It never carries messages.
+type WaitOutput struct {
+	Execution execution.Execution `json:"execution"`
+	Wait      execution.WaitInfo  `json:"wait"`
 }
 
 // ReplyPermissionInput is the whole input of reply_permission (ADR-024 section 4): four
@@ -134,6 +149,12 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			p.MaxLength = intp(maxCreateTitle)
 		case "execution_id":
 			p.MinLength = intp(1)
+		case "timeout_s":
+			p.Minimum, p.Maximum = floatp(1), floatp(float64(maxWaitSeconds))
+			p.Default = json.RawMessage(strconv.Itoa(maxWaitSeconds))
+		case "until":
+			p.Enum = []any{execution.WaitTerminal, execution.WaitAttention}
+			p.Default = json.RawMessage(`"attention"`)
 		case "prompt":
 			p.MinLength = intp(1)
 			p.MaxLength = intp(32768)
@@ -188,8 +209,12 @@ var toolAnnotations = map[string]*sdk.ToolAnnotations{
 	"reply_permission": {ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)},
 }
 
-func boolp(b bool) *bool { return &b }
-func intp(n int) *int    { return &n }
+func boolp(b bool) *bool        { return &b }
+func intp(n int) *int           { return &n }
+func floatp(f float64) *float64 { return &f }
+
+// maxWaitSeconds is the longest wait_execution timeout_s (execution.MaxWait in whole seconds).
+const maxWaitSeconds = int(execution.MaxWait / time.Second)
 
 const claudeSessionPattern = `^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 

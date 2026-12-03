@@ -1,0 +1,496 @@
+package execution
+
+import (
+	"context"
+	"errors"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// ADR-034 S1 (D53): wait_execution. The monitor of a fake runner (2 ms interval) drives the run; the wait is a bounded long-poll over the
+// in-memory record, woken by the single view-change funnel (setViewLocked).
+
+type waitResult struct {
+	x    Execution
+	info WaitInfo
+	err  error
+	took time.Duration
+}
+
+// startWait runs WaitExecution in a goroutine and returns a function that collects the result (failing the test after limit).
+func startWait(m *Manager, ctx context.Context, id, until string, timeout time.Duration) func(t *testing.T, limit time.Duration) waitResult {
+	ch := make(chan waitResult, 1)
+	go func() {
+		start := time.Now()
+		x, info, err := m.WaitExecution(ctx, id, until, timeout)
+		ch <- waitResult{x, info, err, time.Since(start)}
+	}()
+	return func(t *testing.T, limit time.Duration) waitResult {
+		t.Helper()
+		select {
+		case r := <-ch:
+			return r
+		case <-time.After(limit):
+			t.Fatalf("WaitExecution did not return within %v", limit)
+			return waitResult{}
+		}
+	}
+}
+
+// waitInFlight blocks until the Manager reports n waits in flight (the wait goroutine has started).
+func waitInFlight(t *testing.T, m *Manager, n int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if m.waitsInFlight() == n {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("waits in flight = %d, want %d", m.waitsInFlight(), n)
+}
+
+func runningExecution(t *testing.T) (*Manager, *fake, Execution) {
+	t.Helper()
+	f := &fake{status: "idle"}
+	m := setup(t, f)
+	x, e := m.Send(context.Background(), "ses_test", "prompt", "wait-key-0001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return m, f, waitState(t, m, x.ID, "running")
+}
+
+// quietRunningExecution is a running execution whose monitor does not probe again (its interval is an hour), so a test that edits the view by hand
+// is not overwritten by the next observation.
+func quietRunningExecution(t *testing.T) (*Manager, *fake, Execution) {
+	t.Helper()
+	f := &fake{status: "idle"}
+	m := NewWithTiming(f, time.Minute, time.Hour)
+	t.Cleanup(m.Close)
+	x, e := m.Send(context.Background(), "ses_test", "prompt", "quiet-key-0001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return m, f, waitState(t, m, x.ID, "running")
+}
+
+func asError(err error) *Error {
+	var e *Error
+	if errors.As(err, &e) {
+		return e
+	}
+	return nil
+}
+
+func TestWaitReturnsTerminalEarly(t *testing.T) {
+	for _, until := range []string{WaitTerminal, WaitAttention} {
+		t.Run(until, func(t *testing.T) {
+			m, f, x := runningExecution(t)
+			collect := startWait(m, context.Background(), x.ID, until, 10*time.Second)
+			waitInFlight(t, m, 1)
+			complete(f, x.MessageID, "stop", "")
+			r := collect(t, 3*time.Second)
+			if r.err != nil || r.info.Reason != WaitTerminal || r.x.State != "completed" || r.info.Attention != "" {
+				t.Fatalf("got %+v", r)
+			}
+			if r.took > 2*time.Second {
+				t.Fatalf("did not return early: %v", r.took)
+			}
+		})
+	}
+}
+
+func TestWaitReturnsAttentionPermissionEarly(t *testing.T) {
+	m, f, x := runningExecution(t)
+	collect := startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	f.mu.Lock()
+	f.permission = true
+	f.mu.Unlock()
+	r := collect(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionPermission || r.x.State != "waiting_for_permission" {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestWaitUntilTerminalIgnoresPermissionAttention(t *testing.T) {
+	m, f, x := runningExecution(t)
+	f.mu.Lock()
+	f.permission = true
+	f.mu.Unlock()
+	waitState(t, m, x.ID, "waiting_for_permission")
+	r := startWait(m, context.Background(), x.ID, WaitTerminal, 150*time.Millisecond)(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitTimeout || r.x.State != "waiting_for_permission" {
+		t.Fatalf("until=terminal must not return for attention: %+v", r)
+	}
+}
+
+func TestWaitReturnsAttentionStallEarly(t *testing.T) {
+	f := &fake{status: "idle"}
+	start := time.Now()
+	clock := &fakeClock{t: start}
+	m := NewWithTiming(f, time.Minute, 2*time.Millisecond)
+	m.clock = clock.Now
+	t.Cleanup(m.Close)
+	x, err := m.Send(context.Background(), "ses_test", "fixture", "stall-key-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyNow(f)
+	assistant(f, x.MessageID, ms(start), 0, "", "", textPart(start))
+	waitLiveness(t, m, x.ID, func(e Execution) bool {
+		l := e.Liveness
+		return l != nil && !l.StallSuspected && l.NativeStatus != "absent" && l.LastNativeProgressAt != nil
+	})
+	collect := startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	clock.Advance(m.stallThreshold + 2*time.Second)
+	r := collect(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionStall || r.x.State != "running" {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestWaitReportsUnresolvedAndUnknownAsAttention(t *testing.T) {
+	m, _, x := quietRunningExecution(t)
+	run, err := m.find(x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.mu.Lock()
+	unresolved(run, "TEST", "a test", time.Now().UTC(), false)
+	run.mu.Unlock()
+	r := startWait(m, context.Background(), x.ID, WaitAttention, time.Second)(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionUnresolved || r.x.State != "unknown" {
+		t.Fatalf("unresolved: %+v", r)
+	}
+	run.mu.Lock()
+	run.setViewLocked(func(v *Execution) { v.Unresolved = nil })
+	run.mu.Unlock()
+	r = startWait(m, context.Background(), x.ID, WaitAttention, time.Second)(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionUnknown {
+		t.Fatalf("unknown: %+v", r)
+	}
+}
+
+func TestWaitTimesOutWithTheCurrentSnapshot(t *testing.T) {
+	m, _, x := runningExecution(t)
+	r := startWait(m, context.Background(), x.ID, WaitAttention, 120*time.Millisecond)(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitTimeout || r.x.State != "running" || r.info.Attention != "" {
+		t.Fatalf("got %+v", r)
+	}
+	if r.took < 100*time.Millisecond || r.info.WaitedMS < 100 {
+		t.Fatalf("returned before the bound: %v / %d ms", r.took, r.info.WaitedMS)
+	}
+}
+
+func TestWaitWithZeroTimeoutReturnsTheSnapshotAtOnce(t *testing.T) {
+	m, _, x := runningExecution(t)
+	r := startWait(m, context.Background(), x.ID, WaitTerminal, 0)(t, time.Second)
+	if r.err != nil || r.info.Reason != WaitTimeout || r.x.State != "running" {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestWaitRefusesUnknownExecutionAndBadUntil(t *testing.T) {
+	m, _, x := runningExecution(t)
+	if _, _, err := m.WaitExecution(context.Background(), "exe_nope", WaitAttention, time.Second); asError(err) == nil || asError(err).Code != "NOT_FOUND" {
+		t.Fatalf("unknown id: %v", err)
+	}
+	if _, _, err := m.WaitExecution(context.Background(), x.ID, "forever", time.Second); asError(err) == nil || asError(err).Code != "INVALID_INPUT" {
+		t.Fatalf("bad until: %v", err)
+	}
+}
+
+func TestWaitSecondWaitOnOneExecutionIsBusyWait(t *testing.T) {
+	m, f, x := runningExecution(t)
+	first := startWait(m, context.Background(), x.ID, WaitTerminal, 10*time.Second)
+	waitInFlight(t, m, 1)
+	_, _, err := m.WaitExecution(context.Background(), x.ID, WaitTerminal, time.Second)
+	e := asError(err)
+	if e == nil || e.Code != "BUSY_WAIT" || !e.Retryable {
+		t.Fatalf("second wait: %v", err)
+	}
+	if m.waitsInFlight() != 1 {
+		t.Fatalf("a refused wait must take nothing: %d in flight", m.waitsInFlight())
+	}
+	complete(f, x.MessageID, "stop", "")
+	if r := first(t, 3*time.Second); r.err != nil || r.info.Reason != WaitTerminal {
+		t.Fatalf("the first wait was disturbed: %+v", r)
+	}
+	// the slot and the per-execution flag are free again
+	if _, info, err := m.WaitExecution(context.Background(), x.ID, WaitTerminal, time.Second); err != nil || info.Reason != WaitTerminal {
+		t.Fatalf("after release: %v %+v", err, info)
+	}
+}
+
+func TestWaitCapIsFourPerManager(t *testing.T) {
+	f := &fake{status: "idle"}
+	m := setup(t, f)
+	var ids []string
+	for i, session := range []string{"ses_a", "ses_b", "ses_c", "ses_d", "ses_e"} {
+		x, e := m.Send(context.Background(), session, "prompt", "cap-key-000"+string(rune('1'+i)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		ids = append(ids, x.ID)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var collects []func(*testing.T, time.Duration) waitResult
+	for _, id := range ids[:MaxWaits] {
+		collects = append(collects, startWait(m, ctx, id, WaitTerminal, 20*time.Second))
+	}
+	waitInFlight(t, m, MaxWaits)
+	_, _, err := m.WaitExecution(context.Background(), ids[MaxWaits], WaitTerminal, time.Second)
+	if e := asError(err); e == nil || e.Code != "BUSY_WAIT" || !e.Retryable {
+		t.Fatalf("fifth wait: %v", err)
+	}
+	if m.waitsInFlight() != MaxWaits {
+		t.Fatalf("a refused wait must take nothing: %d", m.waitsInFlight())
+	}
+	cancel()
+	for _, c := range collects {
+		if r := c(t, 3*time.Second); !errors.Is(r.err, context.Canceled) {
+			t.Fatalf("cancelled wait: %+v", r)
+		}
+	}
+	waitInFlight(t, m, 0)
+}
+
+func TestWaitCancelledContextReturnsPromptlyAndFreesTheSlot(t *testing.T) {
+	m, _, x := runningExecution(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	collect := startWait(m, ctx, x.ID, WaitTerminal, 20*time.Second)
+	waitInFlight(t, m, 1)
+	cancel()
+	r := collect(t, 2*time.Second)
+	if !errors.Is(r.err, context.Canceled) || r.took > time.Second {
+		t.Fatalf("got %+v", r)
+	}
+	waitInFlight(t, m, 0)
+	if _, info, err := m.WaitExecution(context.Background(), x.ID, WaitTerminal, 50*time.Millisecond); err != nil || info.Reason != WaitTimeout {
+		t.Fatalf("slot not freed: %v %+v", err, info)
+	}
+}
+
+// attention is level-triggered: a standing permission returns at once, every time.
+func TestWaitStandingPermissionReturnsImmediatelyEachTime(t *testing.T) {
+	m, _, x := waitingExecution(t, nil, nil)
+	for i := 0; i < 3; i++ {
+		r := startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)(t, 2*time.Second)
+		if r.err != nil || r.info.Attention != AttentionPermission || r.took > time.Second {
+			t.Fatalf("call %d: %+v", i, r)
+		}
+	}
+}
+
+// A wait holds no lock: Interrupt, Snapshot and the guard answer while it is in flight.
+func TestWaitHoldsNoLockSendAndInterruptCompleteMeanwhile(t *testing.T) {
+	m, f, x := runningExecution(t)
+	collect := startWait(m, context.Background(), x.ID, WaitTerminal, 20*time.Second)
+	waitInFlight(t, m, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.Interrupt(context.Background(), x.ID)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("interrupt: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Interrupt blocked behind a wait")
+	}
+	if _, err := m.Send(context.Background(), "ses_test", "another", "other-key-0001"); asError(err) == nil || asError(err).Code != "SESSION_BUSY" {
+		t.Fatalf("send must still be refused by the guard, not blocked: %v", err)
+	}
+	if held, _ := m.SessionGuard("ses_test"); !held {
+		t.Fatal("a wait must not release the guard")
+	}
+	f.mu.Lock()
+	aborts := f.aborts
+	f.mu.Unlock()
+	if aborts != 1 {
+		t.Fatalf("aborts = %d", aborts)
+	}
+	complete(f, x.MessageID, "stop", "")
+	if r := collect(t, 3*time.Second); r.err != nil || r.info.Reason != WaitTerminal {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+// The wait adds no native read: with the monitor's interval far away, its reads are fixed after the first probes.
+func TestWaitAddsNoNativeRead(t *testing.T) {
+	f := &fake{status: "idle"}
+	m := NewWithTiming(f, time.Minute, time.Hour)
+	t.Cleanup(m.Close)
+	x, e := m.Send(context.Background(), "ses_test", "prompt", "reads-key-0001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	waitState(t, m, x.ID, "running")
+	time.Sleep(50 * time.Millisecond)
+	before := f.reads()
+	r := startWait(m, context.Background(), x.ID, WaitAttention, 150*time.Millisecond)(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitTimeout {
+		t.Fatalf("got %+v", r)
+	}
+	if after := f.reads(); after != before {
+		t.Fatalf("the wait made native reads: %v -> %v", before, after)
+	}
+}
+
+// No busy poll: with no view change, the wait takes a handful of snapshots, not one per millisecond.
+func TestWaitIsNotABusyPoll(t *testing.T) {
+	f := &fake{status: "idle"}
+	m := NewWithTiming(f, time.Minute, time.Hour)
+	t.Cleanup(m.Close)
+	x, e := m.Send(context.Background(), "ses_test", "prompt", "poll-key-0001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	waitState(t, m, x.ID, "running")
+	time.Sleep(50 * time.Millisecond)
+	before := m.waitLoops.Load()
+	if r := startWait(m, context.Background(), x.ID, WaitTerminal, 250*time.Millisecond)(t, 3*time.Second); r.info.Reason != WaitTimeout {
+		t.Fatalf("got %+v", r)
+	}
+	if n := m.waitLoops.Load() - before; n > 5 {
+		t.Fatalf("%d snapshot iterations in 250 ms: the wait polls instead of sleeping on the wake channel", n)
+	}
+}
+
+func TestWaitIsClampedToTwentyFiveSeconds(t *testing.T) {
+	if MaxWait != 25*time.Second {
+		t.Fatalf("MaxWait = %v, want 25 s (the HTTP WriteTimeout is 30 s)", MaxWait)
+	}
+	for in, want := range map[time.Duration]time.Duration{
+		-time.Second: 0, 0: 0, time.Second: time.Second, 25 * time.Second: 25 * time.Second, 26 * time.Second: 25 * time.Second, time.Hour: 25 * time.Second,
+	} {
+		if got := clampWait(in); got != want {
+			t.Errorf("clampWait(%v) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// The wait never returns the transcript: the response type carries the execution view only.
+func TestWaitReturnsNoMessages(t *testing.T) {
+	m, f, x := runningExecution(t)
+	complete(f, x.MessageID, "stop", "")
+	r := startWait(m, context.Background(), x.ID, WaitTerminal, 3*time.Second)(t, 4*time.Second)
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if got := keys(t, r.x); contains(got, "messages") || contains(got, "parts") {
+		t.Fatalf("wait result carries message content: %v", got)
+	}
+}
+
+func contains(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// Many waiters wake on one view change.
+func TestWaitWakesOnEveryViewChangeThroughTheFunnel(t *testing.T) {
+	m, _, x := quietRunningExecution(t)
+	run, err := m.find(x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collect := startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	n := 1
+	run.mu.Lock()
+	run.setViewLocked(func(v *Execution) { v.State = "waiting_for_permission"; v.PendingPermissionCount = &n })
+	run.mu.Unlock()
+	if r := collect(t, 2*time.Second); r.err != nil || r.info.Attention != AttentionPermission {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+// Static test: no site of the package assigns the run's view except through setViewLocked (a bypass would leave waiters asleep).
+func TestNoSiteBypassesTheViewFunnel(t *testing.T) {
+	fset := gotoken.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offences []string
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := parser.ParseFile(fset, name, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			inFunnel := fn.Name.Name == "setViewLocked"
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				var targets []ast.Expr
+				switch s := n.(type) {
+				case *ast.AssignStmt:
+					targets = s.Lhs
+				case *ast.IncDecStmt:
+					targets = []ast.Expr{s.X}
+				case *ast.UnaryExpr:
+					if s.Op == gotoken.AND {
+						targets = []ast.Expr{s.X} // &x.view hands out a writable alias
+					}
+				}
+				for _, t := range targets {
+					if touchesRunView(t) && !inFunnel {
+						offences = append(offences, fset.Position(n.Pos()).String())
+					}
+				}
+				return true
+			})
+		}
+	}
+	if len(offences) > 0 {
+		t.Fatalf("these sites write a run view without setViewLocked:\n%s", strings.Join(offences, "\n"))
+	}
+}
+
+// touchesRunView reports whether the expression is, or selects into or indexes, a field named view of some value (x.view, x.view.State, x.view.Unresolved.LastCheckedAt).
+func touchesRunView(e ast.Expr) bool {
+	for {
+		switch v := e.(type) {
+		case *ast.SelectorExpr:
+			if v.Sel.Name == "view" {
+				return true
+			}
+			e = v.X
+		case *ast.IndexExpr:
+			e = v.X
+		case *ast.StarExpr:
+			e = v.X
+		case *ast.ParenExpr:
+			e = v.X
+		default:
+			return false
+		}
+	}
+}

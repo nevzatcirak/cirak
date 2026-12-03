@@ -138,7 +138,7 @@ func (m *Manager) setLiveness(x *run, l *Liveness) {
 	if m.noLiveness {
 		return
 	}
-	x.view.Liveness = l
+	x.setViewLocked(func(v *Execution) { v.Liveness = l })
 }
 
 // updateRetryMemory keeps the ADR-017 A2 retry_attempt_since memory on the
@@ -153,7 +153,7 @@ func (x *run) updateRetryMemory(status opencode.Status, exists bool, now time.Ti
 	if status.Type != "retry" {
 		x.retrySince = time.Time{}
 		x.retryAttemptSeen = 0
-		x.view.RetryAttemptSince = nil
+		x.setViewLocked(func(v *Execution) { v.RetryAttemptSince = nil })
 		return
 	}
 	attempt := int64(-1) // absent or malformed attempt
@@ -165,7 +165,7 @@ func (x *run) updateRetryMemory(status opencode.Status, exists bool, now time.Ti
 		x.retryAttemptSeen = attempt
 	}
 	t := x.retrySince
-	x.view.RetryAttemptSince = &t
+	x.setViewLocked(func(v *Execution) { v.RetryAttemptSince = &t })
 }
 
 // nativeMillis accepts only a positive JSON integer literal no later than
