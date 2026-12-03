@@ -24,8 +24,11 @@ const (
 	// timelineNoteChat and timelineNoteRedaction are the two sentences ADR-031 section 4 requires on the page.
 	timelineNoteChat      = "Cirak does not see the chat text: what a person types in Claude Chat is not visible here until it arrives as a send_prompt call, so this page is not a full chat transcript."
 	timelineNoteRedaction = "Redaction is a convenience: a secret that matches no pattern is still shown, and a secret split across two parts or messages is not caught. Tool outputs and bash command text are collapsed by default."
-	timelineNoteOrder     = "Newest first. Items come from three sources (the audit ring, the native messages and the executions); each source keeps its own order, and the times are display only."
-	workingTreeLabel      = "working tree, not per turn"
+	// redactionLine is the one visible line of the redaction caveat (ADR-023 A2 section 5): it is the first sentence of
+	// timelineNoteRedaction, which stays whole inside the page's hint and in the JSON twin.
+	redactionLine     = "Redaction is a convenience: a secret that matches no pattern is still shown."
+	timelineNoteOrder = "Newest first. Items come from three sources (the audit ring, the native messages and the executions); each source keeps its own order, and the times are display only."
+	workingTreeLabel  = "working tree, not per turn"
 	// timelineExecNote says what the execution item is: a current record, not a history.
 	timelineExecNote = "state as of the page that emitted this item"
 )

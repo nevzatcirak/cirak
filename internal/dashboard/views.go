@@ -188,6 +188,9 @@ type page struct {
 	Active   string // the current destination of the top bar: sessions or audit
 	Truncate string
 	Rows     []sessionRow
+	// ColLife, ColGuard and ColCurrent say whether the optional columns of the sessions table are rendered: a column that is
+	// empty for every row is not (ADR-023 A2 section 5). The list script applies the same rule.
+	ColLife, ColGuard, ColCurrent bool
 	// The sessions screen (A1.4 item 1).
 	ListPage                            bool
 	State                               *stateBlock
@@ -384,6 +387,11 @@ func (d *dash) indexHandler() http.Handler {
 			return
 		}
 		p.Rows, p.Truncate = listRows(rows)
+		for _, r := range p.Rows {
+			p.ColLife = p.ColLife || r.LifecycleRoot != ""
+			p.ColGuard = p.ColGuard || r.GuardText != "None"
+			p.ColCurrent = p.ColCurrent || r.Current != ""
+		}
 		p.CountText = sessionsCountText(len(rows))
 		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), relTime(now, now)
 		for i := range p.Rows {
