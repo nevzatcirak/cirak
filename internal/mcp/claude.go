@@ -103,10 +103,35 @@ func (s *Server) claudeView(sess claudecode.Session) Session {
 	return Session{SessionID: sess.ID, NativeID: sess.UUID(), Harness: "claudecode", Directory: sess.Root, Title: sess.Label, State: s.Claude.State(sess.ID)}
 }
 
+// claudeRootSessions is the root half of the Claude listing, shared by the MCP tools and the dashboard so both admit exactly the
+// same sessions: the sessions the names-only resolution admits by root (single-user mode), each admitted by the Policy and
+// revalidated against the roots on its resolved directory, as an OpenCode candidate is. It is empty when the adapter has no
+// root admission. A discovery that fails or exceeds its budget returns the error and nothing (never a partial set).
+func (s *Server) claudeRootSessions(ctx context.Context) ([]claudecode.Session, error) {
+	ra, ok := s.Claude.(ClaudeRootAdmitter)
+	if !ok || !s.Policy.ClaudeRootAdmission() {
+		return nil, nil
+	}
+	listed, err := ra.ListByRoot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []claudecode.Session
+	for _, sess := range listed {
+		if !s.Policy.Admits(sess.ID) {
+			continue
+		}
+		if allowed, e := s.Policy.AllowsContext(ctx, sess.ID, sess.Root); e != nil || !allowed {
+			continue
+		}
+		out = append(out, sess)
+	}
+	return out, nil
+}
+
 // claudeViews lists the allowlisted sessions the ACL authorizes and, in the single-user mode, the sessions the names-only
-// resolution admits by root (each revalidated against the roots, as an OpenCode candidate is). A discovery that fails or
-// exceeds its budget returns the Claude part as unavailable (nothing, never a partial set) and logs it; the explicit list is
-// unaffected.
+// resolution admits by root (claudeRootSessions). A discovery that fails or exceeds its budget returns the Claude part as
+// unavailable (nothing, never a partial set) and logs it; the explicit list is unaffected.
 func (s *Server) claudeViews(ctx context.Context) []Session {
 	var out []Session
 	seen := map[string]bool{}
@@ -116,20 +141,13 @@ func (s *Server) claudeViews(ctx context.Context) []Session {
 			seen[sess.ID] = true
 		}
 	}
-	ra, ok := s.Claude.(ClaudeRootAdmitter)
-	if !ok || !s.Policy.ClaudeRootAdmission() {
-		return out
-	}
-	listed, err := ra.ListByRoot(ctx)
+	listed, err := s.claudeRootSessions(ctx)
 	if err != nil {
 		slog.Warn("claude code discovery unavailable", "event", "claude_discovery_unavailable", "reason", discoveryReason(err))
 		return out
 	}
 	for _, sess := range listed {
-		if seen[sess.ID] || !s.Policy.Admits(sess.ID) {
-			continue
-		}
-		if allowed, e := s.Policy.AllowsContext(ctx, sess.ID, sess.Root); e != nil || !allowed {
+		if seen[sess.ID] {
 			continue
 		}
 		out = append(out, s.claudeView(sess))

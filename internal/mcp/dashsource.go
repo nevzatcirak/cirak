@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -32,7 +33,7 @@ const maxDashTurns = 1000
 // lifecycle roots label the rows (D17 Q6): the label widens nothing, the rows are still exactly
 // the ACL-authorized sessions (the rule of list_catalog, ADR-022 6.1).
 func (s *Server) DashboardSource(archive ArchiveOverlay) dashboard.Source {
-	d := &dashSource{gen: newTimelineGeneration(), claudeH: claudeReaderOf(s.Claude), runs: s.Runs, archive: archive, claude: map[string]bool{}, remote: s.Remote,
+	d := &dashSource{gen: newTimelineGeneration(), claudeH: claudeReaderOf(s.Claude), runs: s.Runs, archive: archive, claude: map[string]bool{}, remote: s.Remote, now: time.Now,
 		features: []dashboard.Feature{{Name: "Lifecycle", On: s.Catalog != nil}, {Name: "Permission relay", On: s.PermissionRelay != nil}, {Name: "Claude Code", On: s.Claude != nil}}}
 	if s.Catalog != nil {
 		d.roots = s.Catalog.Roots
@@ -41,6 +42,12 @@ func (s *Server) DashboardSource(archive ArchiveOverlay) dashboard.Source {
 		}
 	}
 	d.srv = &Server{Client: s.Client, Runs: s.Runs, ReadOnly: true}
+	if s.Claude != nil {
+		// DASH-CLAUDE-LIST: the Claude sessions admitted by root are re-listed through the SAME admission the MCP tools use (the live
+		// Policy, not the derived OpenCode copy), so the set is not frozen at construction. Read-only: ListByRoot is a names-only
+		// resolution and nothing here sends, interrupts or spawns.
+		d.cl = &Server{Claude: s.Claude, Policy: s.Policy}
+	}
 	if s.Policy != nil {
 		p := *s.Policy
 		p.Sessions = map[string]bool{}
@@ -66,7 +73,17 @@ type dashSource struct {
 	runs    *execution.Manager
 	archive ArchiveOverlay
 	roots   *security.LifecycleRoots // nil: no lifecycle configuration, no label
-	claude  map[string]bool          // claudecode: IDs without the prefix
+	claude  map[string]bool          // claudecode: IDs without the prefix: the explicit acl.sessions entries, fixed at construction
+	// cl is the Claude half of the MCP server (the adapter and the live Policy) for the root-admitted listing; nil without the adapter.
+	cl  *Server
+	now func() time.Time
+	// The root-admitted Claude IDs of the last discovery, kept at most claudeRootTTL (the dashboard's poll interval) so a page
+	// refresh does not repeat a names-only resolution; claudeMu serializes the discoveries (a second caller waits for the first).
+	claudeMu  sync.Mutex
+	claudeAt  time.Time
+	claudeIDs map[string]bool
+	claudeErr error
+	claudeOK  bool // a discovery has run
 	// ADR-031 S3: the read-only audit ring (set by the handler through UseAudit) and the process generation token that
 	// ties a timeline cursor to this Bridge process (the ring, the execution records and their positions are memory only).
 	audit dashboard.AuditSource
@@ -179,9 +196,15 @@ func (d *dashSource) Sessions(ctx context.Context) ([]dashboard.Session, error) 
 		row.Archived = archived
 		out = append(out, row)
 	}
-	ids := make([]string, 0, len(d.claude))
+	rootIDs, _ := d.rootClaude(ctx) // a failed discovery is the Claude part unavailable (Health says why); the OpenCode rows stand
+	ids := make([]string, 0, len(d.claude)+len(rootIDs))
 	for id := range d.claude {
 		ids = append(ids, id)
+	}
+	for id := range rootIDs {
+		if !d.claude[id] {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
@@ -225,7 +248,7 @@ func (d *dashSource) authorizedOpenCode(ctx context.Context, harness, id string)
 func (d *dashSource) SessionDetail(ctx context.Context, harness, id string) (dashboard.SessionDetail, error) {
 	snap := d.snapshot()
 	if harness == "claudecode" {
-		if !d.claude[id] {
+		if !d.claudeListed(ctx, id) {
 			return dashboard.SessionDetail{}, dashboard.ErrNotFound
 		}
 		return detail(snap, snap.row("claudecode", id, "claudecode:"+id), "claudecode:"+id), nil
@@ -462,7 +485,66 @@ func (d *dashSource) Health(context.Context) (dashboard.Health, error) {
 			oc.State = "reachable"
 		}
 	}
-	// Claude Code sessions are listed as pending rows only (ADR-021): the dashboard reads nothing from that harness.
-	h.Reach = []dashboard.Reachability{oc, {Harness: "claudecode", State: "not read"}}
+	// Claude Code sessions are listed as pending rows (the explicit list) and, when root admission is on, from the names-only
+	// resolution (rootClaude): the state says whether that discovery last worked, as a bounded word, never an error text.
+	h.Reach = []dashboard.Reachability{oc, d.claudeReach()}
 	return h, nil
+}
+
+// claudeRootTTL bounds how long one root discovery is reused: the dashboard's own poll interval (ADR-023 section 4).
+const claudeRootTTL = 2 * time.Second
+
+// rootClaude returns the Claude session IDs (without the prefix) admitted by root, from the discovery shared with the MCP
+// tools (Server.claudeRootSessions), re-run when the last one is older than claudeRootTTL. It never returns a partial set: a
+// failed discovery returns the error and no IDs, and the failure is itself kept for the TTL.
+func (d *dashSource) rootClaude(ctx context.Context) (map[string]bool, error) {
+	if d.cl == nil || !d.cl.Policy.ClaudeRootAdmission() {
+		return nil, nil
+	}
+	d.claudeMu.Lock()
+	defer d.claudeMu.Unlock()
+	if d.claudeOK && d.now().Sub(d.claudeAt) < claudeRootTTL {
+		return d.claudeIDs, d.claudeErr
+	}
+	listed, err := d.cl.claudeRootSessions(ctx)
+	ids := map[string]bool{}
+	for _, sess := range listed {
+		ids[strings.TrimPrefix(sess.ID, "claudecode:")] = true
+	}
+	if err != nil {
+		ids = nil
+	}
+	d.claudeAt, d.claudeIDs, d.claudeErr, d.claudeOK = d.now(), ids, err, true
+	return ids, err
+}
+
+// claudeListed reports whether a Claude session is one the dashboard lists: an explicit acl.sessions entry or a root-admitted
+// one. Detail, timeline and expand go through it, so a page is served for exactly the sessions the list shows.
+func (d *dashSource) claudeListed(ctx context.Context, id string) bool {
+	if d.claude[id] {
+		return true
+	}
+	ids, _ := d.rootClaude(ctx)
+	return ids[id]
+}
+
+// claudeReach is the Claude row of Health: "not read" until a root discovery has run (or without root admission), then
+// "reachable" or "unavailable (budget|error)".
+func (d *dashSource) claudeReach() dashboard.Reachability {
+	r := dashboard.Reachability{Harness: "claudecode", State: "not read"}
+	d.claudeMu.Lock()
+	defer d.claudeMu.Unlock()
+	if !d.claudeOK {
+		return r
+	}
+	r.At = d.claudeAt
+	switch {
+	case d.claudeErr == nil:
+		r.State = "reachable"
+	case errors.Is(d.claudeErr, claudecode.ErrBudget):
+		r.State = "unavailable (budget)"
+	default:
+		r.State = "unavailable (error)"
+	}
+	return r
 }

@@ -1466,7 +1466,8 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   `Cache-Control: no-store`.
 - **Rows (D17 Q6):** exactly the sessions the existing authorization lists (the ACL, the same set as
   `list_sessions`, sorted by native ID), then one pending row per `claudecode:` ACL entry (no native
-  call, "ADR-021 pending"). When the lifecycle catalog is configured (ADR-022), each row carries
+  call, "ADR-021 pending") and, in the single-user mode, the Claude sessions admitted by root exactly as `list_sessions` admits them
+  (re-listed on each refresh, one discovery reused for at most 2 s). When the lifecycle catalog is configured (ADR-022), each row carries
   `lifecycle_root`, the lifecycle root that contains the session directory, **as a label only**: the
   rule is that of `list_catalog` (ADR-022 6.1), so a session under a lifecycle root that the ACL does
   not list is **not** shown (reading it would need the O2 flag, D16 Q7). The production Bridge wires the
