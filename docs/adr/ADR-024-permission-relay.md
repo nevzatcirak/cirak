@@ -22,6 +22,10 @@ accepted in the section "Amendment A1: Incarnation source" before section 13. Th
 slice (Q2); the assistant-message pin (e) is deferred (Q6) and (b) stays a later optional hardening (Q3);
 until S7 is accepted and exercised live, the operator runs with `BRIDGE_PERMISSION_RELAY=off` (Q7).
 
+**Amendment A2 (PROPOSED, D47, 2026-12-03):** [ADR-024-A2-chat-relay.md](ADR-024-A2-chat-relay.md) proposes answering harness permissions
+and questions from Chat under a server-enforced policy; it would supersede the D15 Q1 "policy mode OFF" line if the maintainer accepts it.
+Nothing in this ADR changes until then.
+
 **Acceptance note (2026-11-12, planner task #205).** The Planning Desk accepted
 this ADR under decision D12 (issue #117): PR #162 was merged (`479e917`) after
 independent reviews #179 (B) and #197 (A), both PASS-WITH-NITS with no open
