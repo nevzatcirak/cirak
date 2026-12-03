@@ -59,6 +59,9 @@ type Request struct {
 // Status is the read-only answer of OpStatus (ADR-029 S3).
 type Status struct {
 	InFlight int `json:"in_flight"`
+	// Unresolved lists, bounded, the executions that still count in InFlight although their child is gone (exited, process group
+	// empty) and whose verdict is unknown (R4-INFLIGHT). Absent from an older server: the reader then knows only the count.
+	Unresolved []execution.UnresolvedRun `json:"unresolved,omitempty"`
 }
 
 // Response is the JSON evidence returned to the operator.
@@ -83,6 +86,11 @@ type Releaser interface {
 // manager implements it; a nil reporter refuses the operation.
 type StatusReporter interface {
 	InFlight() int
+}
+
+// UnresolvedReporter is the optional second source of OpStatus: the executions that count in flight with their child gone.
+type UnresolvedReporter interface {
+	UnresolvedExited() []execution.UnresolvedRun
 }
 
 // ClaudeReleaser is the Claude Code release (ADR-021 §3 last bullet, D14 Q8): the same admin
@@ -292,7 +300,11 @@ func (s *Server) Handle(ctx context.Context, req Request, principal string) Resp
 		if s.Status == nil {
 			return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "status is not available"}}
 		}
-		return Response{Outcome: "ok", Status: &Status{InFlight: s.Status.InFlight()}}
+		st := &Status{InFlight: s.Status.InFlight()}
+		if u, ok := s.Status.(UnresolvedReporter); ok {
+			st.Unresolved = u.UnresolvedExited()
+		}
+		return Response{Outcome: "ok", Status: st}
 	}
 	if req.Op != OpReleaseGuard {
 		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "unsupported operation"))
@@ -492,15 +504,21 @@ func Call(ctx context.Context, socket string, req Request) (Response, error) {
 // read-only source of the ADR-029 S3 restart guard; an unreachable socket or a
 // refusal is an unknown answer, never zero.
 func CallStatus(ctx context.Context, socket string) (int, error) {
+	st, err := CallStatusDetail(ctx, socket)
+	return st.InFlight, err
+}
+
+// CallStatusDetail is CallStatus with the bounded list of unresolved executions whose child is gone.
+func CallStatusDetail(ctx context.Context, socket string) (Status, error) {
 	resp, err := Call(ctx, socket, Request{Op: OpStatus})
 	if err != nil {
-		return 0, err
+		return Status{}, err
 	}
 	if resp.Outcome != "ok" || resp.Status == nil {
 		if resp.Error != nil {
-			return 0, fmt.Errorf("admin status: %s: %s", resp.Error.Code, resp.Error.Message)
+			return Status{}, fmt.Errorf("admin status: %s: %s", resp.Error.Code, resp.Error.Message)
 		}
-		return 0, fmt.Errorf("admin status: no status in response")
+		return Status{}, fmt.Errorf("admin status: no status in response")
 	}
-	return resp.Status.InFlight, nil
+	return *resp.Status, nil
 }

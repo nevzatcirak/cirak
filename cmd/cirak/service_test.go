@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/admin"
+	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
 // S3 acceptance harness: a fake runner records the exact argv, nothing here
@@ -68,6 +71,8 @@ type serviceHarness struct {
 	probeN    int
 	probeErr  error
 	probeCall int
+	// probeUnres is the list of unresolved executions whose child is gone that the admin status carries (R4-INFLIGHT)
+	probeUnres []execution.UnresolvedRun
 
 	execArgv []string
 	execEnv  []string
@@ -124,6 +129,10 @@ func (h *serviceHarness) deps() serviceDeps {
 		probe: func(context.Context, string) (int, error) {
 			h.probeCall++
 			return h.probeN, h.probeErr
+		},
+		probeDetail: func(context.Context, string) (admin.Status, error) {
+			h.probeCall++
+			return admin.Status{InFlight: h.probeN, Unresolved: h.probeUnres}, h.probeErr
 		},
 	}
 }

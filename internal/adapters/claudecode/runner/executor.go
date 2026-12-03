@@ -692,7 +692,8 @@ func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *r
 	}
 }
 
-// InFlight is the number of executions that are not in a terminal state (submitting, running, unknown): the read-only count of
+// InFlight is the number of executions that are not in a terminal state (submitting, running, unknown) and whose guard the operator
+// has not released: the read-only count of
 // the restart guard (R3-LIVE, #809). It copies the run pointers under the executor lock, then locks each run alone, as the
 // OpenCode manager's count does.
 func (e *Executor) InFlight() int {
@@ -708,9 +709,38 @@ func (e *Executor) InFlight() int {
 		switch r.view.State {
 		case "completed", "failed", "interrupted":
 		default:
-			n++
+			// a run the OPERATOR released (ReleaseGuard re-checked that the child exited and its process group is empty) has nothing
+			// alive left: it no longer blocks a restart (R836-FIX-1, #846 P2-1). Nothing here releases a guard.
+			if r.view.GuardReleasedAt == nil {
+				n++
+			}
 		}
 		r.mu.Unlock()
 	}
 	return n
+}
+
+// maxUnresolvedListed bounds the list UnresolvedExited returns (the admin answer stays small).
+const maxUnresolvedListed = 10
+
+// UnresolvedExited lists the runs whose verdict is unknown while the child is gone (exited, process group empty): they still count
+// in InFlight and keep their session guard (D14 Q3: only the operator releases it), but nothing is running, so the operator can be
+// told exactly what clears them (R4-INFLIGHT, #835). A run whose exit is unknown, or whose group still has members, is NOT listed:
+// its child may be alive. At most maxUnresolvedListed entries, in no particular order.
+func (e *Executor) UnresolvedExited() []execution.UnresolvedRun {
+	e.mu.Lock()
+	runs := make([]*run, 0, len(e.runs))
+	for _, r := range e.runs {
+		runs = append(runs, r)
+	}
+	e.mu.Unlock()
+	var out []execution.UnresolvedRun
+	for _, r := range runs {
+		r.mu.Lock()
+		if r.view.State == "unknown" && r.view.GuardReleasedAt == nil && r.exited && r.gone && len(out) < maxUnresolvedListed {
+			out = append(out, execution.UnresolvedRun{SessionID: r.session, ExecutionID: r.id})
+		}
+		r.mu.Unlock()
+	}
+	return out
 }
