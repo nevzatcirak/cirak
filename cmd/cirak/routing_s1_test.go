@@ -443,3 +443,26 @@ func TestTheRoutingSummaryTellsWhereTheModelChoiceIs(t *testing.T) {
 		t.Fatalf("after the choice:\n%s", got)
 	}
 }
+
+// #817 P3-4: --allow-model / --all-detected give an explicit model list that wins over the summary's `models` choice; the edit says so
+// and changes nothing (it is refused, never silently ignored).
+func TestTheModelsEditIsRefusedWhenTheCommandLineGaveAnExplicitList(t *testing.T) {
+	for name, set := range map[string]func(*initOptions){
+		"allow-model":  func(o *initOptions) { o.allowModels = []string{"p/b"} },
+		"all-detected": func(o *initOptions) { o.allDetected = true },
+	} {
+		w, out := newModelWizard("a\n")
+		set(w.o)
+		before, _ := w.selectedModels()
+		if err := w.editModels(); err != nil {
+			t.Fatal(err)
+		}
+		after, _ := w.selectedModels()
+		if w.modelChoice != "" || strings.Join(before, ",") != strings.Join(after, ",") {
+			t.Errorf("%s: the edit changed the choice (%q) or the list (%v -> %v)", name, w.modelChoice, before, after)
+		}
+		if !strings.Contains(out.String(), "wins") || !strings.Contains(out.String(), "rerun init without") {
+			t.Errorf("%s: the edit did not say that the explicit list wins: %q", name, out.String())
+		}
+	}
+}

@@ -967,7 +967,11 @@ no child"; weaker than OpenCode's `idle`).
   `permission_relay: false`, `interrupt: "sigint_then_sigterm"`, `active_terminal_control: false`,
   `session_creation: false` with `session_creation_reason` stating the ADR-021 A1/D41 dependency
   (no Claude creation is offered until the single-user mode lands; use an existing `claudecode:`
-  session), `read_only_tools: true`.
+  session), `read_only_tools: true`. `models_reason` (optional string, additive; present only in the
+  single_user mode, absent in the two-user mode): why no model can be selected per prompt. With it the
+  block carries no `models` list: single_user passes no `--model` to the CLI (ADR-021 A1, D44 Q3), so the
+  model is the CLI's own default for the account and the ADR-030 per-prompt selection is the two-user
+  mode's.
 - **Interrupt.** `interrupt_execution` keeps its contract. For Claude it is SIGINT, a bounded wait
   (default 10 s), SIGTERM, a bounded wait (default 5 s), then the Bridge stops signalling and the
   execution is `unknown` with `child_unconfirmed`; there is no SIGKILL, ever (removing a stuck

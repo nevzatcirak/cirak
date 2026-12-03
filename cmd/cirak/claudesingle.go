@@ -66,6 +66,13 @@ func claudeModeOf(env func(string) string) (string, error) {
 
 // claudeChainFS is the filesystem of the chain validators (the command's directories and the history directory's ancestors); nil is
 // the real one. A test replaces it because a temp tree lives under /tmp, which the every-ancestor rule refuses.
+//
+// Why a package variable and not an argument (#817 P3-3, recorded in R813-FIX-1): the validators are reached from four independent
+// entry points (the start, config check, init and the binary probe) through claudeSingleUserProblems, claudeHistoryProblem,
+// claudeBinaryProblem and the probe's detection, i.e. about a dozen signatures and every one of their test call sites; production
+// never sets it (nil is the real filesystem, and no production code writes it), and no test in this package runs in parallel
+// (t.Parallel is unused), so the seam cannot race. #786 P3-2 injected claudeCommandFS because that one had a single caller. If a
+// parallel test is ever added to cmd/cirak, thread the FS through those signatures first.
 var claudeChainFS claudecode.FS
 
 func chainFS() claudecode.FS {

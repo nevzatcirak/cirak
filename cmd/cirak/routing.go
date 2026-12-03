@@ -502,6 +502,11 @@ func (w *wizard) editModels() error {
 		w.say("there are no detected models to choose from")
 		return nil
 	}
+	if w.o.allDetected || len(w.o.allowModels) > 0 {
+		// the explicit list of the command line wins over this choice (selectedModels): refuse the edit, never ignore it silently
+		w.say("the model list comes from --all-detected / --allow-model on the command line and wins over this choice; rerun init without it to choose here (nothing changed)")
+		return nil
+	}
 	v, err := w.ask(fmt.Sprintf("Allow which models? d = default only, a = all %d detected, or provider/model,provider/model", len(w.routing.Models)), "d")
 	if err != nil {
 		return err

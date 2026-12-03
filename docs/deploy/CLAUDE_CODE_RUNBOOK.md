@@ -485,13 +485,15 @@ and counts, with no value the CLI reported: in the execution's `error` field (`I
 `turn_end` record of `read_session_history` (`detail`). The names are `session_id`, `cwd`, `version`, `permission_mode`,
 `api_key_source`, `mcp_servers=N` (or `=unknown`), `plugins=N`, `tools_extra=N`, `tools_missing=N`. The check itself is unchanged: any
 of them still fails closed. **Send one more prompt to the same session and read that field; that names the cause.** It is not guessed
-from the code: the official pages say a resume is a fork only with `--fork-session`, but none states what `session_id` the `system/init`
+from the code: the official pages are reported to say a resume is a fork only with `--fork-session` (a claim made when R3-LIVE was
+written and not re-fetched for this runbook: UNVERIFIED), but none is known to state what `session_id` the `system/init`
 event of a plain `--resume` carries, nor whether `disableClaudeAiConnectors` set through `--settings` removes the account's
 connectors; both stay UNVERIFIED for 2.1.333.
 
 **A read-only check by hand** (as the service user, in the project directory; it reads no credential and writes only a throwaway
-session's own transcript; each CLI call is one tiny turn on your subscription). Step A creates a throwaway session with the Bridge's
-single-user flags and prints the init fields of the event the Bridge verifies; step B resumes that session by its transcript path, as
+session's own transcript; each CLI call is one tiny turn on your subscription). Step A creates a throwaway session with the init-relevant
+flags of the Bridge's single-user argv (the profile that decides the init event: not every flag the Bridge passes in production, so a
+difference that only shows in a production-only flag is not found here) and prints the init fields of the event the Bridge verifies; step B resumes that session by its transcript path, as
 the Bridge does, and prints the same fields. The field that differs from what the Bridge expects (session id equal to the one you
 passed, `cwd` equal to the directory, the version equal to the pin, `permissionMode` `default`, `apiKeySource` `none`, 0
 `mcp_servers`, 0 `plugins`, `tools` exactly `Read, Glob, Grep`) is the cause.
