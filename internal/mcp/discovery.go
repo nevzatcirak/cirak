@@ -271,31 +271,62 @@ const maxDiscovered = 1000
 // explicitly, like the session bound; a single failing project is different: it is skipped with a reason (partial).
 const maxProjects = 64
 
-// listNativeProjects returns the sessions of every project whose worktree lies under an allowed root, plus one note for
-// a project that could not be listed. OpenCode 1.19.4 exposes GET /project (all projects, independent of the server cwd)
-// and GET /session?scope=project&directory=<worktree> (all sessions of that project); the plain GET /session only lists
-// the server's current project (R4-DISC). A server without /project (404) keeps the pre-R4-DISC current-project list.
+// listNativeProjects returns the sessions of every project whose worktree lies under an allowed root, plus the
+// sessions of each configured root's own project and (via the per-root scoped query) the global project. OpenCode
+// 1.19.4 exposes GET /project (all projects, independent of the server cwd) and
+// GET /session?scope=project&directory=<directory> (all sessions of the project containing that directory); the
+// plain GET /session only lists the server's current project (R4-DISC). A server without /project (404) keeps the
+// pre-R4-DISC current-project list.
+//
+// The global project is why the per-root query exists: a non-git directory's global project has the literal
+// worktree "/" upstream, so a worktree filter alone drops every session outside a git repository (review #866 P1-1,
+// #867 P1-1). The root's own scoped query resolves the project that contains the root, global or a git top level
+// above it, which also covers a root below its repository's toplevel (P2-2). Every listed session is still only a
+// candidate: rootCandidates and authorized() re-check it per call.
 func (s *Server) listNativeProjects(ctx context.Context) ([]opencode.Session, []string, error) {
 	projects, e := s.Client.Projects(ctx)
 	if e != nil {
 		var he *opencode.HTTPError
 		if errors.As(e, &he) && he.Status == 404 {
-			listed, e2 := s.Client.List(ctx)
+			listed, e2 := s.Client.ListLimit(ctx, maxDiscovered+1)
 			if e2 != nil {
 				return nil, nil, e2
 			}
-			return listed, []string{"the server has no /project endpoint; only its current project is listed"}, nil
+			s.projects404Once.Do(func() {
+				log.Printf("opencode discovery: the server has no /project endpoint; only its current project is listed")
+			})
+			return listed, nil, nil
 		}
 		return nil, nil, e
 	}
-	if len(projects) > maxProjects {
-		return nil, nil, execution.Fail("INVALID_INPUT", "discovery exceeds 64 OpenCode projects; narrow acl.roots or list the sessions in acl.sessions")
+	// The cap applies to the projects that are in scope, not to every project OpenCode ever opened
+	// (review #866 P2-1, #867 P2-2): narrowing the roots must be able to make discovery succeed.
+	inScope := make([]opencode.Project, 0, len(projects))
+	for _, p := range projects {
+		if p.Worktree == "" || !s.Policy.UnderRoot(p.Worktree) {
+			continue
+		}
+		inScope = append(inScope, p)
+	}
+	if len(inScope) > maxProjects {
+		return nil, nil, execution.Fail("INVALID_INPUT", "discovery exceeds 64 OpenCode projects under the allowed roots; narrow acl.roots or list the sessions in acl.sessions")
 	}
 	var listed []opencode.Session
 	var notes []string
-	for _, p := range projects {
-		if p.Worktree == "" || !s.Policy.UnderRoot(p.Worktree) {
-			continue // only a project whose own worktree is under a root is in scope
+	seen := map[string]bool{}
+	add := func(sessions []opencode.Session) {
+		for _, v := range sessions {
+			if !seen[v.ID] {
+				seen[v.ID] = true
+				listed = append(listed, v)
+			}
+		}
+	}
+	for _, p := range inScope {
+		// Do not boot an instance at a worktree whose real path is outside the roots (review #866 P3-2, #867 P3-1).
+		if ok, e := s.Policy.DirectoryAllowed(ctx, p.Worktree); e != nil || !ok {
+			notes = append(notes, fmt.Sprintf("project %s skipped: its worktree is not a real path under the allowed roots", p.ID))
+			continue
 		}
 		sessions, e := s.Client.WithDirectory(p.Worktree).ListScoped(ctx, maxDiscovered+1)
 		if e != nil {
@@ -304,7 +335,22 @@ func (s *Server) listNativeProjects(ctx context.Context) ([]opencode.Session, []
 			notes = append(notes, fmt.Sprintf("project %s skipped: %v", p.ID, e))
 			continue
 		}
-		listed = append(listed, sessions...)
+		add(sessions)
+	}
+	// One scoped query per configured root: the server resolves the project that contains the root, so the global
+	// project (worktree "/") and a project whose git top level is above the root are covered without trusting either
+	// literal. The root itself is an admitted directory; DirectoryAllowed re-checks its real path.
+	for _, root := range s.Policy.Roots {
+		if ok, e := s.Policy.DirectoryAllowed(ctx, root); e != nil || !ok {
+			notes = append(notes, fmt.Sprintf("root %s skipped: not a real path under the allowed roots", root))
+			continue
+		}
+		sessions, e := s.Client.WithDirectory(root).ListScoped(ctx, maxDiscovered+1)
+		if e != nil {
+			notes = append(notes, fmt.Sprintf("root %s skipped: %v", root, e))
+			continue
+		}
+		add(sessions)
 	}
 	return listed, notes, nil
 }

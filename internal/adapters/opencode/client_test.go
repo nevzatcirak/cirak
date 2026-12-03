@@ -387,3 +387,27 @@ func TestProjectsAndScopedSessionList(t *testing.T) {
 		t.Fatalf("queries = %v", queries)
 	}
 }
+
+// R4-DISC review #866 P3-1: the 404 fallback bounds the plain list with limit=maxDiscovered+1; List keeps the
+// server default (no limit parameter).
+func TestListLimitSendsTheLimitAndListKeepsTheDefault(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Query().Get("limit"))
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListLimit(context.Background(), 1001); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "1001" || got[1] != "" {
+		t.Fatalf("limits sent = %q, want [1001 \"\"]", got)
+	}
+}

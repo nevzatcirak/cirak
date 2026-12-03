@@ -225,9 +225,18 @@ func (c *Client) doHeaders(ctx context.Context, method, path string, body, out a
 	}
 	return nil
 }
-func (c *Client) List(ctx context.Context) ([]Session, error) {
+func (c *Client) List(ctx context.Context) ([]Session, error) { return c.ListLimit(ctx, 0) }
+
+// ListLimit is List with an optional server-side limit on the plain GET /session (the server's own current
+// project). A limit of 0 keeps the server default (100 on OpenCode 1.19.4); the R4-DISC 404 fallback asks for
+// maxDiscovered+1 so a long fallback list is not silently cut at 100.
+func (c *Client) ListLimit(ctx context.Context, limit int) ([]Session, error) {
+	path := "/session"
+	if limit > 0 {
+		path += "?limit=" + strconv.Itoa(limit)
+	}
 	var s []Session
-	e := c.do(ctx, "GET", "/session", nil, &s)
+	e := c.do(ctx, "GET", path, nil, &s)
 	return s, e
 }
 

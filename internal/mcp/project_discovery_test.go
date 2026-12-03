@@ -39,6 +39,7 @@ type projectUpstream struct {
 	prompts     []string
 	aborts      []string
 	failProject string
+	noProjects  bool
 }
 
 func (u *projectUpstream) setFailProject(id string) {
@@ -64,6 +65,10 @@ func (u *projectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	switch {
 	case r.URL.Path == "/project" && r.Method == http.MethodGet:
+		if u.noProjects {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(u.projects)
 	case r.URL.Path == "/session" && r.Method == http.MethodGet:
 		dir, scope, limit := q.Get("directory"), q.Get("scope"), q.Get("limit")
@@ -73,11 +78,15 @@ func (u *projectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(u.projectSessions("global"))
 			return
 		}
-		pid := ""
+		// The live resolver picks the project that contains the directory (the longest matching worktree; the
+		// global project's literal "/" contains every absolute directory), not an exact worktree match.
+		pid, best := "", ""
 		for _, p := range u.projects {
-			if p.Worktree == dir {
-				pid = p.ID
-				break
+			if p.Worktree != "/" && dir != p.Worktree && !strings.HasPrefix(dir, strings.TrimSuffix(p.Worktree, "/")+"/") {
+				continue
+			}
+			if len(p.Worktree) > len(best) {
+				pid, best = p.ID, p.Worktree
 			}
 		}
 		if pid == "" {
@@ -142,7 +151,7 @@ func newProjectServer(t *testing.T) (*Server, *projectUpstream, string, string, 
 	}
 	u := &projectUpstream{
 		projects: []opencode.Project{
-			{ID: "global", Worktree: root},
+			{ID: "global", Worktree: "/"},
 			{ID: "git", Worktree: gitDir},
 			{ID: "out", Worktree: outside},
 		},
@@ -294,5 +303,169 @@ func TestRootModeDiscoveryIsPartialWhenOneProjectFails(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "project git skipped") {
 		t.Fatalf("the skipped project's reason is not logged: %q", buf.String())
+	}
+}
+
+// newProjectServerFrom builds a fake with the supplied projects/sessions and roots (R4-DISC review fixes).
+func newProjectServerFrom(t *testing.T, projects []opencode.Project, sessions map[string]opencode.Session, roots []string) (*Server, *projectUpstream) {
+	t.Helper()
+	u := &projectUpstream{projects: projects, sessions: sessions}
+	ts := httptest.NewServer(u)
+	t.Cleanup(ts.Close)
+	c, err := opencode.New(ts.URL, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := security.NewRootAdmitting(roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Server{Client: c, Policy: p, ReadOnly: true}, u
+}
+
+// R4-DISC review #866 P1-1/#867 P1-1: the real upstream global project has worktree "/"; a session in a non-git
+// directory under a root must still be discovered. The fixture in newProjectServer now carries the real shape.
+func TestRootModeDiscoveryListsTheGlobalProjectAtSlash(t *testing.T) {
+	s, u, root, _, _ := newProjectServer(t)
+	if len(u.projects) == 0 || u.projects[0].ID != "global" || u.projects[0].Worktree != "/" {
+		t.Fatalf("the fixture must model the upstream global worktree: %+v", u.projects)
+	}
+	list, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, v := range list {
+		ids = append(ids, v.NativeID)
+	}
+	if !hasString(ids, "ses_hello") {
+		t.Fatalf("the global project's session is missing: %v", ids)
+	}
+	if !hasString(u.lists, root+"|project|1001") {
+		t.Fatalf("no per-root scoped query for %q: %v", root, u.lists)
+	}
+}
+
+// R4-DISC review #866 P2-2/#867 P2-1: a root below the git toplevel must list the sessions whose own directory is
+// under the root, even though the project worktree is above it.
+func TestRootModeDiscoveryListsARootBelowTheRepositoryToplevel(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projects := []opencode.Project{{ID: "global", Worktree: "/"}, {ID: "git", Worktree: repo}}
+	sessions := map[string]opencode.Session{
+		"ses_sub":        {ID: "ses_sub", Directory: sub, ProjectID: "git"},
+		"ses_repo_other": {ID: "ses_repo_other", Directory: repo, ProjectID: "git"},
+	}
+	s, u := newProjectServerFrom(t, projects, sessions, []string{sub})
+	list, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, v := range list {
+		ids = append(ids, v.NativeID)
+	}
+	if !hasString(ids, "ses_sub") {
+		t.Fatalf("the session under the subdirectory root is missing: %v", ids)
+	}
+	if hasString(ids, "ses_repo_other") {
+		t.Fatalf("a session outside the subdirectory root was listed: %v", ids)
+	}
+	if !hasString(u.lists, sub+"|project|1001") {
+		t.Fatalf("no per-root query for %q: %v", sub, u.lists)
+	}
+}
+
+// R4-DISC review #866 P2-1/#867 P2-2: unrelated projects must not trip the 64-project cap; the in-scope set is capped.
+func TestRootModeDiscoveryIgnoresUnrelatedProjectsBeforeTheCap(t *testing.T) {
+	s, u, _, gitDir, _ := newProjectServer(t)
+	outside := t.TempDir()
+	u.mu.Lock()
+	u.projects = nil
+	for i := 0; i < 100; i++ {
+		u.projects = append(u.projects, opencode.Project{ID: fmt.Sprintf("x%03d", i), Worktree: outside})
+	}
+	u.projects = append(u.projects, opencode.Project{ID: "git", Worktree: gitDir}, opencode.Project{ID: "global", Worktree: "/"})
+	u.mu.Unlock()
+	list, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatalf("100 unrelated projects plus one in scope must succeed: %v", err)
+	}
+	var ids []string
+	for _, v := range list {
+		ids = append(ids, v.NativeID)
+	}
+	if !hasString(ids, "ses_shyntr") || !hasString(ids, "ses_hello") {
+		t.Fatalf("in-scope sessions missing: %v", ids)
+	}
+}
+
+// R4-DISC review #867 P3-4: a lexical prefix lookalike (/w2 next to root /w) and an unclean worktree are refused.
+func TestRootModeDiscoveryRefusesPrefixLookalikes(t *testing.T) {
+	root := t.TempDir()
+	lookalike := root + "2"
+	if err := os.MkdirAll(lookalike, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projects := []opencode.Project{
+		{ID: "global", Worktree: "/"},
+		{ID: "lookalike", Worktree: lookalike},
+		{ID: "unclean", Worktree: root + "/../x"},
+	}
+	sessions := map[string]opencode.Session{
+		"ses_root":      {ID: "ses_root", Directory: root, ProjectID: "global"},
+		"ses_lookalike": {ID: "ses_lookalike", Directory: root, ProjectID: "lookalike"},
+		"ses_unclean":   {ID: "ses_unclean", Directory: root, ProjectID: "unclean"},
+	}
+	s, u := newProjectServerFrom(t, projects, sessions, []string{root})
+	list, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, v := range list {
+		ids = append(ids, v.NativeID)
+	}
+	if !hasString(ids, "ses_root") || hasString(ids, "ses_lookalike") || hasString(ids, "ses_unclean") {
+		t.Fatalf("prefix lookalike handling: %v", ids)
+	}
+	for _, l := range u.lists {
+		if strings.HasPrefix(l, lookalike+"|") || strings.HasPrefix(l, root+"/../x|") {
+			t.Fatalf("a lookalike worktree was queried: %v", u.lists)
+		}
+	}
+}
+
+// R4-DISC review #866 P3-1: the 404 fallback asks for maxDiscovered+1 and logs the old-server notice once.
+func TestRootModeDiscoveryFallsBackOnceToTheCurrentProject(t *testing.T) {
+	s, u, _, _, _ := newProjectServer(t)
+	u.mu.Lock()
+	u.noProjects = true
+	u.mu.Unlock()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for i := 0; i < 2; i++ {
+		list, err := s.discover(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, v := range list {
+			ids = append(ids, v.NativeID)
+		}
+		if !hasString(ids, "ses_hello") {
+			t.Fatalf("fallback run %d lost the current project: %v", i, ids)
+		}
+	}
+	if n := strings.Count(buf.String(), "no /project endpoint"); n != 1 {
+		t.Fatalf("the 404 notice was logged %d times, want once: %q", n, buf.String())
+	}
+	if !hasString(u.lists, "||1001") {
+		t.Fatalf("the fallback did not send limit 1001: %v", u.lists)
 	}
 }
