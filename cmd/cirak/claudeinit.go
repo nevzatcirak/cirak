@@ -98,12 +98,20 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		if w.claudeOn {
 			// ADR-021 A1 section 4 item 5: init cannot discover an OpenCode service's EnvironmentFile
 			note := "note: no OpenCode user-unit EnvironmentFile or credential source was found under ~/.config/systemd/user; if the OpenCode service gets a secret from elsewhere, add that file to harness.claude.deny_paths"
+			if len(w.claudeUnitSecrets) == 0 && len(w.claudeUnitNotes) > 0 {
+				note = "note: no OpenCode user-unit EnvironmentFile or credential source could be taken from ~/.config/systemd/user"
+			}
 			if len(w.claudeUnitSecrets) > 0 {
 				note = fmt.Sprintf("deny_paths: %d OpenCode unit secret source(s) found in the user-unit files and protected (%s)", len(w.claudeUnitSecrets), strings.Join(w.claudeUnitSecrets, ", "))
 			}
 			for _, n := range w.claudeUnitNotes {
 				note += "\nnote: " + n
 			}
+			if len(w.claudeUnitNotes) > 0 {
+				// a skipped or unreadable source never reads as a complete list (#818 P3-2, #817 P3-1)
+				note += "\nWARNING: the protection of the OpenCode unit secrets is INCOMPLETE: " + fmt.Sprintf("%d source note(s)", len(w.claudeUnitNotes)) + ": at least one source was not taken (see the notes above); add each missing file to harness.claude.deny_paths"
+			}
+			note += "\nnote: only files named by EnvironmentFile= and LoadCredential[Encrypted]= are covered: inline Environment= / SetCredential= values and the unit files themselves are not (add the unit files to harness.claude.deny_paths if they hold a secret)"
 			if w.claudeWarn != "" {
 				w.claudeWarn += "\n"
 			}

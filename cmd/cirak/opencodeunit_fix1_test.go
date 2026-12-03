@@ -88,3 +88,37 @@ func TestASymlinkedDropInDirectoryIsNotFollowed(t *testing.T) {
 		t.Fatalf("the refused directory is not named: %v", notes)
 	}
 }
+
+// #818 P3-2 / #817 P3-1: config check (doctor) says the protection is incomplete when a source was skipped, and stays quiet otherwise.
+func TestDoctorWarnsWhenAnOpenCodeUnitSourceWasSkipped(t *testing.T) {
+	c := newCSCheck(t)
+	n, out := c.run()
+	if n != 0 || strings.Contains(out, "INCOMPLETE") {
+		t.Fatalf("no unit files: no warning expected:\n%s", out)
+	}
+	writeUnit(t, filepath.Join(c.f.home, ".config", "systemd", "user", "opencode.service"), "[Service]\nEnvironmentFile=/srv/a.env \\\n /srv/b.env\nEnvironmentFile=/glob/*.env\n")
+	n, out = c.run()
+	if n != 0 {
+		t.Fatalf("a skipped source must warn, not refuse:\n%s", out)
+	}
+	if !strings.Contains(out, "warning") || !strings.Contains(out, "INCOMPLETE") {
+		t.Fatalf("a skipped source did not produce an INCOMPLETE warning:\n%s", out)
+	}
+}
+
+// init --claude: a skipped source is a WARNING that says INCOMPLETE; and the summary always says what is NOT covered.
+func TestInitClaudeSaysTheUnitProtectionIsIncompleteAndWhatIsNotCovered(t *testing.T) {
+	c := newClaudeIH(t, goodSpec())
+	home := filepath.Join(c.base, "home")
+	writeUnit(t, filepath.Join(home, ".config", "systemd", "user", "opencode.service"), "[Service]\nEnvironmentFile=/srv/*.env\n")
+	// exit 1 is the warning exit of the config check init runs on what it wrote (the INCOMPLETE warning is a warning, never an OK)
+	if code := c.init(c.yesArgs("--claude")...); code != 1 {
+		t.Fatalf("exit %d (want 1, warnings):\n%s", code, c.all())
+	}
+	out := c.out.String()
+	for _, want := range []string{"INCOMPLETE", "inline Environment= / SetCredential= values and the unit files themselves are not"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the summary lacks %q:\n%s", want, out)
+		}
+	}
+}

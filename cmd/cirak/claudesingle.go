@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,10 +75,33 @@ func chainFS() claudecode.FS {
 	return claudecode.OSFS{}
 }
 
+// safeFixPath reports whether p is made only of [A-Za-z0-9/._-], the one alphabet a printed shell command may carry unquoted.
+func safeFixPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '/' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // faultText is a validator's refusal for the operator: the reason, the offending path and, when chmod fixes it, the exact command.
 func faultText(err error) string {
 	var pf *claudecode.PathFault
 	if errors.As(err, &pf) {
+		// a path with a character outside [A-Za-z0-9/._-] is shown quoted (so a control byte never reaches the terminal) and no
+		// copy-paste fix is printed for it (#818 P3-4): a shell would read a space or ; in it as syntax
+		if !safeFixPath(pf.Path) {
+			msg := pf.Reason + ": " + strconv.Quote(pf.Path)
+			if pf.Fix() != "" {
+				msg += "; no fix command is printed for a path with unusual characters: change its mode (" + pf.Mode + ") by hand"
+			}
+			return msg
+		}
 		msg := pf.Reason + ": " + pf.Path
 		if fix := pf.Fix(); fix != "" {
 			msg += "; fix: " + fix
@@ -645,6 +669,15 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 	}
 	if len(probs) == 0 {
 		rep.ok("harness.claude single_user (command, pin, deny paths, roots); sessions are admitted by root (the names-only resolution of ADR-021 A1 section 3), acl.sessions is not required")
+		// a unit source that could not be taken is a warning, never an OK: the protection of the OpenCode secrets is incomplete
+		if sys == nil {
+			sys = claudeGetenv
+		}
+		if h, err := home(); err == nil {
+			if _, notes := opencodeUnitSecrets(h, uid, sys("XDG_RUNTIME_DIR")); len(notes) > 0 {
+				rep.warn("the protection of the OpenCode unit secrets is INCOMPLETE (%s); add each missing file to harness.claude.deny_paths", strings.Join(notes, "; "))
+			}
+		}
 	}
 }
 
