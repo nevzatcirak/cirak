@@ -31,20 +31,20 @@
 <text x="412" y="262" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">Bars start at zero; the five counts sum to the whole.</text>
 <text x="24" y="330" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">Last 24 h by session (each bar is one execution; newest 200 executions)</text>
 <line x1="380" y1="372" x2="1170" y2="372" stroke="#333333"/>
-<text x="24" y="366" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">shyntr/shyntr  Fix flaky retry test</text>
+<text x="24" y="366" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">example-org/app  Fix flaky retry test</text>
 <rect x="420" y="355" width="118" height="14" fill="#81c784"/>
 <rect x="570" y="355" width="47" height="14" fill="#ef9a9a"/>
 <rect x="933" y="355" width="237" height="14" fill="#64b5f6"/>
 <line x1="380" y1="402" x2="1170" y2="402" stroke="#333333"/>
-<text x="24" y="396" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">shyntr/shyntr  Migrate config loader</text>
+<text x="24" y="396" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">example-org/app  Migrate config loader</text>
 <rect x="475" y="385" width="221" height="14" fill="#81c784"/>
 <rect x="870" y="385" width="300" height="14" fill="#ffb74d"/>
 <line x1="380" y1="432" x2="1170" y2="432" stroke="#333333"/>
-<text x="24" y="426" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">shyntr/sdk-go  Spike: cache layer</text>
+<text x="24" y="426" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">example-org/sdk  Spike: cache layer</text>
 <rect x="617" y="415" width="118" height="14" fill="#81c784"/>
 <rect x="775" y="415" width="284" height="14" fill="#e57373"/>
 <line x1="380" y1="462" x2="1170" y2="462" stroke="#333333"/>
-<text x="24" y="456" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">shyntr/docs  Fix broken links</text>
+<text x="24" y="456" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">example-org/docs  Fix broken links</text>
 <rect x="814" y="445" width="55" height="14" fill="#81c784"/>
 <text x="380" y="488" fill="#a6a6a6" font-size="11" font-weight="400" text-anchor="start">24 h ago</text>
 <text x="775.0" y="488" fill="#a6a6a6" font-size="11" font-weight="400" text-anchor="middle">12 h ago</text>
@@ -56,19 +56,19 @@
 <text x="700" y="578" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">Last activity</text>
 <text x="1000" y="578" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">Editor</text>
 <line x1="24" y1="586" x2="1176" y2="586" stroke="#333333"/>
-<text x="40" y="611" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">shyntr/shyntr</text>
+<text x="40" y="611" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">example-org/app</text>
 <circle cx="406" cy="607" r="5" fill="#64b5f6"/><rect x="425" y="602" width="10" height="10" fill="#ffb74d"/><text x="700" y="611" fill="#e0e0e0" font-size="13" font-weight="400" text-anchor="start">4 min ago</text>
 <text x="1000" y="611" fill="#64b5f6" font-size="13" font-weight="400" text-anchor="start">Open in VS Code</text>
 <line x1="24" y1="626" x2="1176" y2="626" stroke="#333333"/>
-<text x="40" y="651" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">shyntr/docs</text>
+<text x="40" y="651" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">example-org/docs</text>
 <circle cx="406" cy="647" r="5" fill="none" stroke="#81c784" stroke-width="2"/><text x="700" y="651" fill="#e0e0e0" font-size="13" font-weight="400" text-anchor="start">2 h ago</text>
 <text x="1000" y="651" fill="#64b5f6" font-size="13" font-weight="400" text-anchor="start">Open in VS Code</text>
 <line x1="24" y1="666" x2="1176" y2="666" stroke="#333333"/>
-<text x="40" y="691" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">shyntr/sdk-go</text>
+<text x="40" y="691" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">example-org/sdk</text>
 <polygon points="406,681 412,692 400,692" fill="#e57373"/><circle cx="430" cy="687" r="5" fill="none" stroke="#81c784" stroke-width="2"/><text x="700" y="691" fill="#e0e0e0" font-size="13" font-weight="400" text-anchor="start">31 min ago</text>
 <text x="1000" y="691" fill="#64b5f6" font-size="13" font-weight="400" text-anchor="start">Open in VS Code</text>
 <line x1="24" y1="706" x2="1176" y2="706" stroke="#333333"/>
-<text x="40" y="731" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">shyntr/infra</text>
+<text x="40" y="731" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">example-org/infra</text>
 <text x="400" y="731" fill="#a6a6a6" font-size="13" font-weight="400" text-anchor="start">no sessions yet</text>
 <text x="700" y="731" fill="#e0e0e0" font-size="13" font-weight="400" text-anchor="start">3 d ago</text>
 <text x="1000" y="731" fill="#64b5f6" font-size="13" font-weight="400" text-anchor="start">Open in VS Code</text>
