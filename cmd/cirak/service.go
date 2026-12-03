@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
 // ADR-029 S3: the user service commands start, stop, status and uninstall, and
@@ -562,8 +564,8 @@ func (s *service) guard(ctx context.Context, force bool) error {
 	}
 	if n > 0 {
 		msg := fmt.Sprintf("%d execution(s) in flight; use --force to stop anyway", n)
-		if len(st.Unresolved) > 0 {
-			msg += "\n" + unresolvedHelp(st)
+		if h := unresolvedHelp(st); h != "" {
+			msg += "\n" + h
 		}
 		return errors.New(msg)
 	}
@@ -579,17 +581,43 @@ func (s *service) inflight(ctx context.Context) (admin.Status, error) {
 	return admin.Status{InFlight: n}, err
 }
 
-// unresolvedHelp says what the unresolved-with-child-gone executions are and how the operator clears them. The guard of such a
-// session stays held and only the operator releases it (ADR-021 D14 Q3); a restart without --force is NOT allowed for them
-// (the restart would clear the memory-only guard without that decision). Nothing here is built from untrusted text: the IDs are the
-// closed session and execution forms the admin server validated.
-func unresolvedHelp(st admin.Status) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%d of them ended with an unresolved identity and their child has exited (process group empty): nothing is running, but the session guard is held. Release it as the operator, then restart:", len(st.Unresolved))
-	for _, u := range st.Unresolved {
-		fmt.Fprintf(&b, "\n  cirak admin release-guard --session %s --execution %s --ticket <ticket>", u.SessionID, u.ExecutionID)
+var (
+	unresolvedSessionPattern   = regexp.MustCompile(`^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	unresolvedExecutionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+)
+
+// maxUnresolvedPrinted bounds what the client prints, whatever the server sent.
+const maxUnresolvedPrinted = 10
+
+// validUnresolved keeps only the entries whose ids have the closed forms (`claudecode:<uuid>`, a 32-hex execution id), at most
+// maxUnresolvedPrinted: a socket peer's text is never printed unvalidated (R836-FIX-1, #845 P3-2, #846 P3-1).
+func validUnresolved(in []execution.UnresolvedRun) []execution.UnresolvedRun {
+	var out []execution.UnresolvedRun
+	for _, u := range in {
+		if len(out) == maxUnresolvedPrinted {
+			break
+		}
+		if unresolvedSessionPattern.MatchString(u.SessionID) && unresolvedExecutionPattern.MatchString(u.ExecutionID) {
+			out = append(out, u)
+		}
 	}
-	b.WriteString("\n(or use --force: the restart then drops the in-memory guard without that check)")
+	return out
+}
+
+// unresolvedHelp says what the unresolved-with-child-gone executions are and how the operator clears them: it prints only
+// validated ids. The guard of such a session stays held and only the operator releases it (ADR-021 D14 Q3); once released, the run
+// no longer counts in flight and the restart proceeds. The list is a snapshot as of the child's exit; the release re-checks live.
+func unresolvedHelp(st admin.Status) string {
+	list := validUnresolved(st.Unresolved)
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d of them ended with an unresolved identity and, as of the child's exit, nothing of them is running (process group empty), but the session guard is held. Release it as the operator (TICKET is a label you choose: letters, digits, dot, dash, underscore, up to 64), then run the restart again:", len(list))
+	for _, u := range list {
+		fmt.Fprintf(&b, "\n  cirak admin release-guard --session %s --execution %s --ticket TICKET", u.SessionID, u.ExecutionID)
+	}
+	b.WriteString("\n(the release re-checks live that the child exited and its process group is empty; or use --force: the restart then drops the in-memory guard without that check)")
 	return b.String()
 }
 
@@ -631,8 +659,8 @@ func (s *service) status(ctx context.Context) error {
 		fmt.Fprintf(s.d.stdout, "in-flight: unknown (%v)\n", err)
 	} else {
 		fmt.Fprintf(s.d.stdout, "in-flight: %d\n", st.InFlight)
-		if len(st.Unresolved) > 0 {
-			fmt.Fprintf(s.d.stdout, "unresolved (child exited): %d of the in-flight executions\n%s\n", len(st.Unresolved), unresolvedHelp(st))
+		if h := unresolvedHelp(st); h != "" {
+			fmt.Fprintf(s.d.stdout, "unresolved (child exited): %d of the in-flight executions\n%s\n", len(validUnresolved(st.Unresolved)), h)
 		}
 	}
 	fmt.Fprintln(s.d.stdout, "doctor: run `cirak doctor` for the full check")

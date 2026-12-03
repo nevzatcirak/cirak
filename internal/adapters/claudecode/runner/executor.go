@@ -692,7 +692,8 @@ func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *r
 	}
 }
 
-// InFlight is the number of executions that are not in a terminal state (submitting, running, unknown): the read-only count of
+// InFlight is the number of executions that are not in a terminal state (submitting, running, unknown) and whose guard the operator
+// has not released: the read-only count of
 // the restart guard (R3-LIVE, #809). It copies the run pointers under the executor lock, then locks each run alone, as the
 // OpenCode manager's count does.
 func (e *Executor) InFlight() int {
@@ -708,7 +709,11 @@ func (e *Executor) InFlight() int {
 		switch r.view.State {
 		case "completed", "failed", "interrupted":
 		default:
-			n++
+			// a run the OPERATOR released (ReleaseGuard re-checked that the child exited and its process group is empty) has nothing
+			// alive left: it no longer blocks a restart (R836-FIX-1, #846 P2-1). Nothing here releases a guard.
+			if r.view.GuardReleasedAt == nil {
+				n++
+			}
 		}
 		r.mu.Unlock()
 	}
@@ -732,7 +737,7 @@ func (e *Executor) UnresolvedExited() []execution.UnresolvedRun {
 	var out []execution.UnresolvedRun
 	for _, r := range runs {
 		r.mu.Lock()
-		if r.view.State == "unknown" && r.exited && r.gone && len(out) < maxUnresolvedListed {
+		if r.view.State == "unknown" && r.view.GuardReleasedAt == nil && r.exited && r.gone && len(out) < maxUnresolvedListed {
 			out = append(out, execution.UnresolvedRun{SessionID: r.session, ExecutionID: r.id})
 		}
 		r.mu.Unlock()

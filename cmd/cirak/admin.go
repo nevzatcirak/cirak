@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/admin"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
@@ -106,6 +107,10 @@ func runAdmin(args []string, env func(string) string, stdout, stderr io.Writer) 
 	}
 	return 0
 }
+
+// The production Claude adapter must report the unresolved-with-child-gone list, or sumStatus would answer nil on the real host
+// (R836-FIX-1, #845 P2-1): a compile-time check.
+var _ admin.UnresolvedReporter = (*claudewire.Harness)(nil)
 
 // sumStatus adds the in-flight counts of the OpenCode manager and the Claude adapter.
 type sumStatus [2]admin.StatusReporter
