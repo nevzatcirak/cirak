@@ -116,7 +116,8 @@ func TestInitClaudeSaysTheUnitProtectionIsIncompleteAndWhatIsNotCovered(t *testi
 		t.Fatalf("exit %d (want 1, warnings):\n%s", code, c.all())
 	}
 	out := c.out.String()
-	for _, want := range []string{"INCOMPLETE", "inline Environment= / SetCredential= values and the unit files themselves are not"} {
+	// init's OWN summary line, not the config-check text that also says INCOMPLETE (#824 P3-3)
+	for _, want := range []string{"WARNING: the protection of the OpenCode unit secrets is INCOMPLETE", "inline Environment= / SetCredential= values and the unit files themselves are not"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the summary lacks %q:\n%s", want, out)
 		}

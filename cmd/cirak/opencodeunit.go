@@ -22,34 +22,82 @@ import (
 // at. A path that is not absolute and clean, or has a glob, quote, backslash or control character, is not taken and is reported as a
 // note, never dropped silently. A symlinked, non-regular or oversized (over 64 KiB) unit file is not read and is named in a note.
 func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes []string) {
-	dir := filepath.Join(home, ".config", "systemd", "user")
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, nil
+	r := scanOpenCodeUnits(unitEnv{home: home, uid: uid, runtimeDir: runtimeDir})
+	return r.Paths, append(append([]string(nil), r.Skipped...), r.Info...)
+}
+
+// unitEnv is what the unit scan needs from the caller's environment: the home, the uid, and the XDG directories the user manager
+// itself uses (systemd.unit: $XDG_CONFIG_HOME is used if set, ~/.config otherwise; likewise state and cache for %S and %C).
+type unitEnv struct {
+	home                          string
+	uid                           int
+	runtimeDir                    string
+	xdgConfig, xdgState, xdgCache string
+}
+
+// unitEnvFrom builds the scan environment from a getenv; an XDG value that is not an absolute clean path is ignored (the
+// default under home applies).
+func unitEnvFrom(home string, uid int, getenv func(string) string) unitEnv {
+	abs := func(k string) string {
+		if v := getenv(k); v != "" && filepath.IsAbs(v) && filepath.Clean(v) == v {
+			return v
+		}
+		return ""
 	}
+	return unitEnv{home: home, uid: uid, runtimeDir: getenv("XDG_RUNTIME_DIR"), xdgConfig: abs("XDG_CONFIG_HOME"), xdgState: abs("XDG_STATE_HOME"), xdgCache: abs("XDG_CACHE_HOME")}
+}
+
+// unitScan is the result of the scan: the secret sources, the informational notes (something was handled: nothing was lost) and
+// the skipped sources (something could NOT be taken: the protection is incomplete).
+type unitScan struct {
+	Paths, Info, Skipped []string
+}
+
+func (e unitEnv) configDir() string {
+	if e.xdgConfig != "" {
+		return e.xdgConfig
+	}
+	return filepath.Join(e.home, ".config")
+}
+
+func scanOpenCodeUnits(e unitEnv) (res unitScan) {
+	home, runtimeDir := e.home, e.runtimeDir
+	notes := &res.Skipped
 	var files []string
-	for _, e := range ents {
-		n := e.Name()
-		if !strings.HasPrefix(n, "opencode") {
+	// ~/.config/systemd/user and, when XDG_CONFIG_HOME is set elsewhere, $XDG_CONFIG_HOME/systemd/user (systemd.unit, user load path)
+	dirs := []string{filepath.Join(home, ".config", "systemd", "user")}
+	if d := filepath.Join(e.configDir(), "systemd", "user"); d != dirs[0] {
+		dirs = append(dirs, d)
+	}
+	for _, dir := range dirs {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
 			continue
 		}
-		switch {
-		case strings.HasSuffix(n, ".service"):
-			files = append(files, filepath.Join(dir, n))
-		case strings.HasSuffix(n, ".service.d"):
-			// lstat first: a symlinked drop-in directory is not followed, exactly like a symlinked unit file (#818 P3-5)
-			if li, err := os.Lstat(filepath.Join(dir, n)); err != nil || li.Mode()&os.ModeSymlink != 0 || !li.IsDir() {
-				notes = append(notes, "the OpenCode unit directory "+n+" is not a plain directory (a symlink or another type) and was not read")
+		for _, de := range ents {
+			n := de.Name()
+			// the OpenCode units, and the top-level per-type drop-in service.d, which applies to every service (systemd.unit)
+			if !strings.HasPrefix(n, "opencode") && n != "service.d" {
 				continue
 			}
-			sub, err := os.ReadDir(filepath.Join(dir, n))
-			if err != nil {
-				notes = append(notes, "the OpenCode unit directory "+n+" cannot be read")
-				continue
-			}
-			for _, s := range sub {
-				if strings.HasSuffix(s.Name(), ".conf") {
-					files = append(files, filepath.Join(dir, n, s.Name()))
+			switch {
+			case strings.HasSuffix(n, ".service") && n != "service.d":
+				files = append(files, filepath.Join(dir, n))
+			case strings.HasSuffix(n, ".service.d") || n == "service.d":
+				// lstat first: a symlinked drop-in directory is not followed, exactly like a symlinked unit file (#818 P3-5)
+				if li, err := os.Lstat(filepath.Join(dir, n)); err != nil || li.Mode()&os.ModeSymlink != 0 || !li.IsDir() {
+					*notes = append(*notes, "the OpenCode unit directory "+n+" is not a plain directory (a symlink or another type) and was not read")
+					continue
+				}
+				sub, err := os.ReadDir(filepath.Join(dir, n))
+				if err != nil {
+					*notes = append(*notes, "the OpenCode unit directory "+n+" cannot be read")
+					continue
+				}
+				for _, s := range sub {
+					if strings.HasSuffix(s.Name(), ".conf") {
+						files = append(files, filepath.Join(dir, n, s.Name()))
+					}
 				}
 			}
 		}
@@ -67,16 +115,16 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 		}
 		info, err := os.Lstat(f)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			notes = append(notes, "the OpenCode unit file "+filepath.Base(f)+" is not a regular file (a symlink or another type) and was not read")
+			*notes = append(*notes, "the OpenCode unit file "+filepath.Base(f)+" is not a regular file (a symlink or another type) and was not read")
 			continue
 		}
 		if info.Size() > 64<<10 {
-			notes = append(notes, "the OpenCode unit file "+filepath.Base(f)+" is over 64 KiB and was not read")
+			*notes = append(*notes, "the OpenCode unit file "+filepath.Base(f)+" is over 64 KiB and was not read")
 			continue
 		}
 		data, err := os.ReadFile(f)
 		if err != nil {
-			notes = append(notes, "the OpenCode unit file "+filepath.Base(f)+" cannot be read")
+			*notes = append(*notes, "the OpenCode unit file "+filepath.Base(f)+" cannot be read")
 			continue
 		}
 		for _, ll := range logicalLines(string(data)) {
@@ -96,7 +144,7 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 			}
 			if ll.continued {
 				// a line continued with a trailing backslash is not followed: never a silent gap (#818 P3-2)
-				notes = append(notes, "a "+key+" entry of "+filepath.Base(f)+" is a continued line (trailing backslash) and was not taken")
+				*notes = append(*notes, "a "+key+" entry of "+filepath.Base(f)+" is a continued line (trailing backslash) and was not taken")
 				continue
 			}
 			if val == "" {
@@ -116,16 +164,16 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 				// no path: systemd looks the id up in the credstore directories of the user manager (systemd.exec, Credentials)
 				cands, why := credstoreCandidates(val, key == "LoadCredentialEncrypted", home, runtimeDir)
 				if why != "" {
-					notes = append(notes, fmt.Sprintf("a %s entry of %s was not taken: %s", key, filepath.Base(f), why))
+					*notes = append(*notes, fmt.Sprintf("a %s entry of %s was not taken: %s", key, filepath.Base(f), why))
 					continue
 				}
-				notes = append(notes, fmt.Sprintf("a %s entry of %s names no path: the credstore candidate paths of the user manager were protected", key, filepath.Base(f)))
+				res.Info = append(res.Info, fmt.Sprintf("a %s entry of %s names no path: the credstore candidate paths of the user manager were protected", key, filepath.Base(f)))
 				state[unit][key] = append(state[unit][key], cands...)
 				continue
 			}
-			abs, why := expandUnitPath(val, home, uid, runtimeDir)
+			abs, why := expandUnitPath(val, e)
 			if why != "" {
-				notes = append(notes, fmt.Sprintf("a %s path of %s was not taken: %s", key, filepath.Base(f), why))
+				*notes = append(*notes, fmt.Sprintf("a %s path of %s was not taken: %s", key, filepath.Base(f), why))
 				continue
 			}
 			state[unit][key] = append(state[unit][key], abs)
@@ -137,13 +185,13 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 			for _, p := range list {
 				if !seen[p] {
 					seen[p] = true
-					paths = append(paths, p)
+					res.Paths = append(res.Paths, p)
 				}
 			}
 		}
 	}
-	sort.Strings(paths)
-	return paths, notes
+	sort.Strings(res.Paths)
+	return res
 }
 
 func unitOrder(p string) string {
@@ -155,7 +203,8 @@ func unitOrder(p string) string {
 	return base + "\x00"
 }
 
-func expandUnitPath(v, home string, uid int, runtimeDir string) (string, string) {
+func expandUnitPath(v string, e unitEnv) (string, string) {
+	home, uid, runtimeDir := e.home, e.uid, e.runtimeDir
 	var b strings.Builder
 	for i := 0; i < len(v); i++ {
 		if v[i] != '%' {
@@ -172,11 +221,19 @@ func expandUnitPath(v, home string, uid int, runtimeDir string) (string, string)
 		case 'h':
 			b.WriteString(home)
 		case 'E':
-			b.WriteString(filepath.Join(home, ".config"))
+			b.WriteString(e.configDir())
 		case 'S':
-			b.WriteString(filepath.Join(home, ".local", "state"))
+			if e.xdgState != "" {
+				b.WriteString(e.xdgState)
+			} else {
+				b.WriteString(filepath.Join(home, ".local", "state"))
+			}
 		case 'C':
-			b.WriteString(filepath.Join(home, ".cache"))
+			if e.xdgCache != "" {
+				b.WriteString(e.xdgCache)
+			} else {
+				b.WriteString(filepath.Join(home, ".cache"))
+			}
 		case 'U':
 			b.WriteString(strconv.Itoa(uid))
 		case 't':
@@ -208,14 +265,25 @@ type logicalLine struct {
 	continued bool // the line was joined from several physical lines
 }
 
-// logicalLines joins lines that end with a backslash (systemd.syntax: a continuation), marking the joined line.
+// logicalLines joins lines that end with an ODD run of backslashes (systemd.syntax: a trailing backslash merges the line with the
+// next one; an even run is escaped backslashes, not a continuation), marking the joined line. Comment lines (first non-blank
+// character # or ;) never start a continuation, and a comment block inside a continuation is dropped while the continuation goes
+// on with what follows (systemd.syntax). The even-run and comment-never-continues rules are those of systemd's own parser
+// (conf-parser.c, reported by the reviewer); the man page states the comment-inside-continuation rule only, so they are UNVERIFIED
+// against the pages. The safe direction is kept: a doubtful line is a note, never a silent gap.
 func logicalLines(data string) []logicalLine {
 	var out []logicalLine
 	var cur strings.Builder
 	joined := false
 	for _, raw := range strings.Split(data, "\n") {
-		if strings.HasSuffix(raw, "\\") {
-			cur.WriteString(strings.TrimSuffix(raw, "\\"))
+		if t := strings.TrimSpace(raw); t != "" && (t[0] == '#' || t[0] == ';') {
+			if !joined {
+				out = append(out, logicalLine{text: raw}) // a comment line: kept as is (the caller skips it); never continued
+			}
+			continue // inside a continuation: dropped, the continuation goes on
+		}
+		if n := trailingBackslashes(raw); n%2 == 1 {
+			cur.WriteString(raw[:len(raw)-1])
 			cur.WriteByte(' ')
 			joined = true
 			continue
@@ -229,6 +297,14 @@ func logicalLines(data string) []logicalLine {
 		out = append(out, logicalLine{text: cur.String(), continued: true})
 	}
 	return out
+}
+
+func trailingBackslashes(s string) int {
+	n := 0
+	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
+		n++
+	}
+	return n
 }
 
 // credstoreCandidates are the paths where the user manager looks up a credential id given without a path (systemd.exec,

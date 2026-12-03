@@ -77,7 +77,8 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		w.claudeDeny, _ = probe.openCodeDenyPaths(ctx) // before the overlap rules below: they apply to this list
 		// the OpenCode user service's own EnvironmentFile and credential sources, from the caller's unit files (R3-LIVE #809 R3-2),
 		// are recorded in deny_paths so the written config says what is protected
-		w.claudeUnitSecrets, w.claudeUnitNotes = opencodeUnitSecrets(home, probe.uid, w.d.getenv("XDG_RUNTIME_DIR"))
+		scan := scanOpenCodeUnits(unitEnvFrom(home, probe.uid, w.d.getenv))
+		w.claudeUnitSecrets, w.claudeUnitNotes, w.claudeUnitInfo = scan.Paths, scan.Skipped, scan.Info
 		for _, p := range w.claudeUnitSecrets {
 			if !hasPath(w.claudeDeny, p) {
 				w.claudeDeny = append(w.claudeDeny, p)
@@ -104,7 +105,10 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 			if len(w.claudeUnitSecrets) > 0 {
 				note = fmt.Sprintf("deny_paths: %d OpenCode unit secret source(s) found in the user-unit files and protected (%s)", len(w.claudeUnitSecrets), strings.Join(w.claudeUnitSecrets, ", "))
 			}
-			for _, n := range w.claudeUnitNotes {
+			for _, n := range w.claudeUnitInfo { // handled, nothing lost: informational only
+				note += "\nnote: " + n
+			}
+			for _, n := range w.claudeUnitNotes { // a source that could NOT be taken
 				note += "\nnote: " + n
 			}
 			if len(w.claudeUnitNotes) > 0 {

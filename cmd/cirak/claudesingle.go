@@ -649,7 +649,7 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	add(env("CIRAK_OVERLAY_DIR"))
 	// the OpenCode user service's own EnvironmentFile and credential sources (a provider key), read from the caller's unit files
 	// (R3-LIVE #809 R3-2): protected at every start, whatever deny_paths says
-	secrets, _ := opencodeUnitSecrets(home, os.Getuid(), sys("XDG_RUNTIME_DIR"))
+	secrets := scanOpenCodeUnits(unitEnvFrom(home, os.Getuid(), sys)).Paths
 	for _, p := range secrets {
 		add(p)
 	}
@@ -681,8 +681,9 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 			sys = claudeGetenv
 		}
 		if h, err := home(); err == nil {
-			if _, notes := opencodeUnitSecrets(h, uid, sys("XDG_RUNTIME_DIR")); len(notes) > 0 {
-				rep.warn("the protection of the OpenCode unit secrets is INCOMPLETE (%s); add each missing file to harness.claude.deny_paths", strings.Join(notes, "; "))
+			if skipped := scanOpenCodeUnits(unitEnvFrom(h, uid, sys)).Skipped; len(skipped) > 0 {
+				// only a source that could NOT be taken is a warning; a handled one (credstore candidates) is informational
+				rep.warn("the protection of the OpenCode unit secrets is INCOMPLETE (%s); add each missing file to harness.claude.deny_paths", strings.Join(skipped, "; "))
 			}
 		}
 	}
