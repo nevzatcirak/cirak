@@ -14,7 +14,10 @@ import (
 // secret they name: `EnvironmentFile=` and the path of `LoadCredential=` / `LoadCredentialEncrypted=`. Those files hold the
 // provider key of the OpenCode service, so the inline deny rules of the Claude mode must cover them.
 //
-// It follows systemd's own rules where they matter: an empty assignment resets the list of that key; a leading `-` of an
+// It follows systemd's own rules where they matter: an empty EnvironmentFile= resets that list, but only within ONE unit (its unit
+// file and its own drop-ins; the scoping sentence is not in systemd.unit(5), so it is UNVERIFIED against the pages and the fail-safe
+// reading of the union over units is used) and an empty LoadCredential[Encrypted]= is not documented, so it is not honoured; a
+// LoadCredential id without a path is protected at the credstore candidates of the user manager; a leading `-` of an
 // EnvironmentFile is "optional" and dropped; the specifiers %h %E %S %C %t %U %% are expanded and any other specifier is not guessed
 // at. A path that is not absolute and clean, or has a glob, quote, backslash or control character, is not taken and is reported as a
 // note, never dropped silently. A symlinked, non-regular or oversized (over 64 KiB) unit file is not read and is named in a note.
