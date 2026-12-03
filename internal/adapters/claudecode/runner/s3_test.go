@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -874,5 +875,72 @@ func TestExecutionViewCarriesTheClaudeFields(t *testing.T) {
 	h2.wait(y.ID)
 	if v, _ = h2.ex.Get(y.ID); v.Exit == nil || v.Exit.Class != "signal" || !v.ChildUnconfirmed {
 		t.Fatalf("after the operator removed the child: %+v", v)
+	}
+}
+
+// R3-LIVE (#809 P1): the failed init checks reach the execution view (`error`) and the history record as closed words
+// and counts, never a reported value, in the existing `error` field (no new field in the tool contract). The mismatch stays fail-closed (state unknown, guard held, the child interrupted).
+func TestAnInitMismatchNamesTheFailedChecksInTheExecutionAndTheHistory(t *testing.T) {
+	h := newHarness(t, s3)
+	x := h.mustSend(1, "p", "key-detail-0000001")
+	c := h.next(1)
+	c.emit(h.initWith(1, map[string]any{"session_id": "11111111-2222-4333-8444-555555555555", "mcp_servers": make([]any, 31)}))
+	x = h.wait(x.ID)
+	if x.State != "unknown" || x.Unresolved == nil || x.Unresolved.Reason != "IDENTITY_MISMATCH" {
+		t.Fatalf("execution %+v", x)
+	}
+	if x.Error != "IDENTITY_MISMATCH: session_id,mcp_servers=31" {
+		t.Fatalf("error = %q", x.Error)
+	}
+	if !h.guardHeld(1) {
+		t.Fatal("the guard must stay held after an init mismatch")
+	}
+	res, err := h.hist.Read(strings.TrimPrefix(h.sessions[0].ID, "claudecode:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range res.Records {
+		if r.Kind == claudecode.KindTurnEnd && r.Reason == "IDENTITY_MISMATCH" {
+			found = r.Detail == "session_id,mcp_servers=31"
+		}
+	}
+	if !found {
+		t.Fatalf("no turn_end record with the detail: %+v", res.Records)
+	}
+	for _, leak := range []string{"11111111-2222-4333-8444-555555555555"} {
+		b, _ := json.Marshal(x)
+		if strings.Contains(string(b), leak) {
+			t.Fatalf("the reported value %q reached the execution view", leak)
+		}
+	}
+}
+
+// R3-LIVE (#809 P2): the executor reports its non-terminal executions for the restart guard and the admin status.
+func TestInFlightCountsTheNonTerminalExecutionsOnly(t *testing.T) {
+	h := newHarness(t, s3)
+	if n := h.ex.InFlight(); n != 0 {
+		t.Fatalf("idle: %d", n)
+	}
+	x := h.mustSend(1, "p", "key-inflight-0001")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	until(t, "the run is in flight", func() bool { return h.ex.InFlight() == 1 })
+	c.emit(h.assistantLine(1, "done"))
+	c.emit(h.resultLine(1, nil))
+	c.finish(Exit{Code: 0})
+	if y := h.wait(x.ID); y.State != "completed" {
+		t.Fatalf("final %+v", y)
+	}
+	if n := h.ex.InFlight(); n != 0 {
+		t.Fatalf("after completion: %d", n)
+	}
+	// an init mismatch leaves the execution unknown with the guard held: it still counts (the restart guard must not pass over it)
+	y := h.mustSend(2, "p", "key-inflight-0002")
+	d := h.next(2)
+	d.emit(h.initWith(2, map[string]any{"cwd": "/elsewhere"}))
+	h.wait(y.ID)
+	if n := h.ex.InFlight(); n != 1 {
+		t.Fatalf("an unknown execution with the guard held: %d, want 1", n)
 	}
 }

@@ -219,10 +219,17 @@ func (w *wizard) routingSummaryLines() []string {
 	if w.routingDroppedModels > 0 {
 		models = append(models, fmt.Sprintf("%d invalid ID(s) dropped", w.routingDroppedModels))
 	}
-	if w.o.allDetected {
+	switch {
+	case w.o.allDetected:
 		models = append(models, "widening: all detected")
-	} else if len(w.o.allowModels) > 0 {
+	case len(w.o.allowModels) > 0:
 		models = append(models, fmt.Sprintf("widening: %d explicit", len(w.o.allowModels)))
+	case w.modelChoice == "all":
+		models = append(models, fmt.Sprintf("allowed: all %d detected", len(w.routing.Models)))
+	case w.modelChoice == "list":
+		models = append(models, fmt.Sprintf("allowed: %d chosen", len(w.modelList)))
+	case len(w.routing.Models) > 1 && !w.routingDefaultModelMissing && w.routing.DefaultModel != "":
+		models = append(models, "default only: Chat cannot route to the others; type `models` at the prompt to allow all or a list")
 	}
 	lines = append(lines, fmt.Sprintf("  %-12s %s", "models", strings.Join(models, "; ")))
 
@@ -310,6 +317,10 @@ func (w *wizard) selectedModels() ([]string, error) {
 	var out []string
 	explicit := len(w.o.allowModels) > 0
 	switch {
+	case w.modelChoice == "all" && !explicit:
+		out = append(out, w.routing.Models...)
+	case w.modelChoice == "list" && !explicit:
+		out = append(out, w.modelList...)
 	case w.o.allDetected:
 		out = append(out, w.routing.Models...)
 	case explicit:
@@ -481,4 +492,44 @@ func permissionMap(in map[string]config.AgentPermission) map[string]map[string]s
 		out[name] = map[string]string{"edit": p.Edit, "bash": p.Bash}
 	}
 	return out
+}
+
+// editModels is the `models` line of the init summary (R3-LIVE, #809 R3-3): default only (Enter), all detected, or a comma list
+// of detected provider/model IDs. It changes the model allowlist only, never the agents. An unknown model is refused and the
+// earlier choice stays.
+func (w *wizard) editModels() error {
+	if !w.routingDetected || len(w.routing.Models) < 2 {
+		w.say("there are no detected models to choose from")
+		return nil
+	}
+	if w.o.allDetected || len(w.o.allowModels) > 0 {
+		// the explicit list of the command line wins over this choice (selectedModels): refuse the edit, never ignore it silently
+		w.say("the model list comes from --all-detected / --allow-model on the command line and wins over this choice; rerun init without it to choose here (nothing changed)")
+		return nil
+	}
+	v, err := w.ask(fmt.Sprintf("Allow which models? d = default only, a = all %d detected, or provider/model,provider/model", len(w.routing.Models)), "d")
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "d", "default":
+		w.modelChoice, w.modelList = "", nil
+		return nil
+	case "a", "all":
+		w.modelChoice, w.modelList = "all", nil
+		return nil
+	}
+	list := uniqueStrings(strings.Split(v, ","))
+	for _, m := range list {
+		if !containsString(w.routing.Models, m) {
+			w.say("model %s is not in the detected inventory; unchanged", safeModelName(m))
+			return nil
+		}
+	}
+	if err := config.ValidateOpenCodeModels(list); err != nil {
+		w.say("the chosen models: %v; unchanged", err)
+		return nil
+	}
+	w.modelChoice, w.modelList = "list", list
+	return nil
 }

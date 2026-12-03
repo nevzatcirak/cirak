@@ -115,6 +115,7 @@ type Record struct {
 	Reason         string  `json:"reason,omitempty"`
 	Subtype        string  `json:"subtype,omitempty"`
 	TerminalReason string  `json:"terminal_reason,omitempty"`
+	Detail         string  `json:"detail,omitempty"`
 	Denials        int     `json:"permission_denials,omitempty"`
 	NumTurns       int     `json:"num_turns,omitempty"`
 	ExitClass      string  `json:"exit_class,omitempty"`
@@ -135,8 +136,10 @@ type TurnStart struct {
 // TurnEnd carries the terminal decision of §3.
 type TurnEnd struct {
 	State, Row, Reason, Subtype, TerminalReason, ExitClass string
-	NumTurns, Denials                                      int
-	CostUSD                                                float64
+	// Detail is the closed list of failed init checks of an IDENTITY_MISMATCH (state.go initDetail); empty otherwise.
+	Detail            string
+	NumTurns, Denials int
+	CostUSD           float64
 }
 
 // ReadResult is the readable history of one session. Corrupt is set when reading
@@ -284,7 +287,7 @@ func (s *Store) EndTurn(uuid, exec string, e TurnEnd) error {
 	}
 	e, invalid := e.closed()
 	rec := Record{Kind: KindTurnEnd, ExecutionID: exec, State: e.State, Row: e.Row, Reason: e.Reason, Subtype: e.Subtype,
-		TerminalReason: e.TerminalReason, Denials: e.Denials, NumTurns: e.NumTurns, ExitClass: e.ExitClass, CostUSD: e.CostUSD}
+		TerminalReason: e.TerminalReason, Denials: e.Denials, NumTurns: e.NumTurns, ExitClass: e.ExitClass, CostUSD: e.CostUSD, Detail: e.Detail}
 	err = s.write(uuid, st, rec, nil)
 	delete(st.turns, exec)
 	if err == nil && invalid {
@@ -550,6 +553,7 @@ var (
 		"SUBMISSION_UNCONFIRMED": true, "IDENTITY_MISMATCH": true, "PROCESS_ENDED_WITHOUT_RESULT": true}
 	turnEndExits = map[string]bool{"": true, "zero": true, "nonzero": true, "signal": true, "unknown": true, "none": true}
 	enumString   = regexp.MustCompile(`^[A-Za-z0-9_.-]{0,64}$`)
+	detailString = regexp.MustCompile(`^[A-Za-z0-9_=+,.-]{1,96}$`)
 )
 
 // closed returns e with every out-of-set field replaced by a safe value and
@@ -576,6 +580,9 @@ func (e TurnEnd) closed() (TurnEnd, bool) {
 	if !enumString.MatchString(e.TerminalReason) {
 		e.TerminalReason = "other"
 	}
+	if e.Detail != "" && !detailString.MatchString(e.Detail) {
+		e.Detail = "other"
+	}
 	return e, invalid
 }
 
@@ -598,6 +605,7 @@ type APIRecord struct {
 	Reason         string  `json:"reason,omitempty"`
 	Subtype        string  `json:"subtype,omitempty"`
 	TerminalReason string  `json:"terminal_reason,omitempty"`
+	Detail         string  `json:"detail,omitempty"`
 	Denials        int     `json:"permission_denials,omitempty"`
 	NumTurns       int     `json:"num_turns,omitempty"`
 	ExitClass      string  `json:"exit_class,omitempty"`
@@ -618,7 +626,7 @@ func (r Record) API() APIRecord {
 	case KindToolResult:
 		a.ToolUseID, a.Content = r.ToolUseID, r.Content
 	case KindTurnEnd:
-		a.State, a.Reason, a.Subtype, a.TerminalReason = r.State, r.Reason, r.Subtype, r.TerminalReason
+		a.State, a.Reason, a.Subtype, a.TerminalReason, a.Detail = r.State, r.Reason, r.Subtype, r.TerminalReason, r.Detail
 		a.Denials, a.NumTurns, a.ExitClass, a.CostUSD = r.Denials, r.NumTurns, r.ExitClass, r.CostUSD
 	case KindTruncated:
 		a.OriginalKind, a.OriginalSize = r.OriginalKind, r.OriginalSize

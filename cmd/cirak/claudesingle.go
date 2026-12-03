@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,6 +64,79 @@ func claudeModeOf(env func(string) string) (string, error) {
 	return "", errors.New("harness.claude.mode must be two_user or single_user")
 }
 
+// claudeChainFS is the filesystem of the chain validators (the command's directories and the history directory's ancestors); nil is
+// the real one. A test replaces it because a temp tree lives under /tmp, which the every-ancestor rule refuses.
+//
+// Why a package variable and not an argument (#817 P3-3, recorded in R813-FIX-1): the validators are reached from four independent
+// entry points (the start, config check, init and the binary probe) through claudeSingleUserProblems, claudeHistoryProblem,
+// claudeBinaryProblem and the probe's detection, i.e. about a dozen signatures and every one of their test call sites; production
+// never sets it (nil is the real filesystem, and no production code writes it), and no test in this package runs in parallel
+// (t.Parallel is unused), so the seam cannot race. #786 P3-2 injected claudeCommandFS because that one had a single caller. If a
+// parallel test is ever added to cmd/cirak, thread the FS through those signatures first.
+var claudeChainFS claudecode.FS
+
+func chainFS() claudecode.FS {
+	if claudeChainFS != nil {
+		return claudeChainFS
+	}
+	return claudecode.OSFS{}
+}
+
+// safeFixPath reports whether p is made only of [A-Za-z0-9/._-], the one alphabet a printed shell command may carry unquoted.
+func safeFixPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '/' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// faultText is a validator's refusal for the operator: the reason, the offending path and, when chmod fixes it, the exact command.
+func faultText(err error) string {
+	var pf *claudecode.PathFault
+	if errors.As(err, &pf) {
+		// a path with a character outside [A-Za-z0-9/._-] is shown quoted (so a control byte never reaches the terminal) and no
+		// copy-paste fix is printed for it (#818 P3-4): a shell would read a space or ; in it as syntax
+		if !safeFixPath(pf.Path) {
+			msg := pf.Reason + ": " + strconv.Quote(pf.Path)
+			if pf.Fix() != "" {
+				msg += "; no fix command is printed for a path with unusual characters: change its mode (" + pf.Mode + ") by hand"
+			}
+			return msg
+		}
+		msg := pf.Reason + ": " + pf.Path
+		if fix := pf.Fix(); fix != "" {
+			msg += "; fix: " + fix
+		}
+		return msg
+	}
+	return strings.TrimPrefix(err.Error(), "claudecode: ")
+}
+
+// claudeHistoryProblem runs the validator the START runs on the history directory (the resolved default or the configured one):
+// ValidateHistoryDir on an existing directory, the same ancestor rules on one that is not created yet.
+func claudeHistoryProblem(env func(string) string, home string, uid int) string {
+	dir := claudeHistoryDirPath(env, home)
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "" // the path-shape refusal is made elsewhere
+	}
+	var err error
+	if _, lerr := chainFS().Lstat(dir); lerr == nil {
+		err = claudecode.ValidateHistoryDir(chainFS(), dir, uint32(uid))
+	} else {
+		err = claudecode.ValidateHistoryChain(chainFS(), dir, uint32(uid))
+	}
+	if err != nil {
+		return "harness.claude.history_dir " + faultText(err)
+	}
+	return ""
+}
+
 // claudeBinaryProblem is the binary-trust rule of ADR-021 A1 section 2.5 item 9 and section 6: an absolute clean
 // path to a regular executable file owned by the caller or root, not group/other-writable, in a directory with the
 // same property; with noSymlink also no symlink component at all (the configured form). It returns "" when the
@@ -73,6 +147,10 @@ func claudeBinaryProblem(p string, uid int, noSymlink bool) string {
 		return "is not an absolute clean path"
 	}
 	if noSymlink {
+		// the validator the START runs on the command (every ancestor, not only the directory), with the path and the fix
+		if err := claudecode.ValidateSingleUserCommand(chainFS(), p, uint32(uid)); err != nil {
+			return faultText(err)
+		}
 		cur := string(filepath.Separator)
 		for _, part := range strings.Split(strings.TrimPrefix(p, cur), cur) {
 			cur = filepath.Join(cur, part)
@@ -454,7 +532,10 @@ func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid 
 	case cmd == "":
 		add("harness.claude.command is required in single_user (the claude binary)")
 	default:
-		if why := claudeBinaryProblem(cmd, uid, true); why != "" {
+		// the validator the START runs, with the offending path and the exact fix; the lighter checks follow for what it does not say
+		if err := claudecode.ValidateSingleUserCommand(chainFS(), cmd, uint32(uid)); err != nil {
+			add("harness.claude.command: %s", faultText(err))
+		} else if why := claudeBinaryProblem(cmd, uid, true); why != "" {
 			add("harness.claude.command %s", why)
 		}
 	}
@@ -475,6 +556,11 @@ func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid 
 	if v := env("CIRAK_CLAUDE_SESSIONS"); v != "" && filepath.IsAbs(v) && filepath.Clean(v) == v {
 		if info, err := os.Lstat(v); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 			add("harness.claude.sessions_file, when set, must be a private regular file (mode 0600)")
+		}
+	}
+	if herr == nil {
+		if why := claudeHistoryProblem(env, callerHome, uid); why != "" {
+			add("%s", why)
 		}
 	}
 	for _, d := range splitList(env("CIRAK_CLAUDE_PATH"), string(os.PathListSeparator)) {
@@ -561,6 +647,12 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	}
 	add(env("CIRAK_WRITER_LOCK_DIR"))
 	add(env("CIRAK_OVERLAY_DIR"))
+	// the OpenCode user service's own EnvironmentFile and credential sources (a provider key), read from the caller's unit files
+	// (R3-LIVE #809 R3-2): protected at every start, whatever deny_paths says
+	secrets := scanOpenCodeUnits(unitEnvFrom(home, os.Getuid(), sys)).Paths
+	for _, p := range secrets {
+		add(p)
+	}
 	if h := env("CIRAK_CLAUDE_HISTORY_DIR"); h != "" {
 		add(h)
 	} else {
@@ -584,6 +676,16 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 	}
 	if len(probs) == 0 {
 		rep.ok("harness.claude single_user (command, pin, deny paths, roots); sessions are admitted by root (the names-only resolution of ADR-021 A1 section 3), acl.sessions is not required")
+		// a unit source that could not be taken is a warning, never an OK: the protection of the OpenCode secrets is incomplete
+		if sys == nil {
+			sys = claudeGetenv
+		}
+		if h, err := home(); err == nil {
+			if skipped := scanOpenCodeUnits(unitEnvFrom(h, uid, sys)).Skipped; len(skipped) > 0 {
+				// only a source that could NOT be taken is a warning; a handled one (credstore candidates) is informational
+				rep.warn("the protection of the OpenCode unit secrets is INCOMPLETE (%s); add each missing file to harness.claude.deny_paths", strings.Join(skipped, "; "))
+			}
+		}
 	}
 }
 

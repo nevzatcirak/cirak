@@ -691,3 +691,26 @@ func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *r
 		liveness: execution.NewClaudeLiveness(e.cfg.NoProgressS, e.cfg.ToolLongS),
 	}
 }
+
+// InFlight is the number of executions that are not in a terminal state (submitting, running, unknown): the read-only count of
+// the restart guard (R3-LIVE, #809). It copies the run pointers under the executor lock, then locks each run alone, as the
+// OpenCode manager's count does.
+func (e *Executor) InFlight() int {
+	e.mu.Lock()
+	runs := make([]*run, 0, len(e.runs))
+	for _, r := range e.runs {
+		runs = append(runs, r)
+	}
+	e.mu.Unlock()
+	n := 0
+	for _, r := range runs {
+		r.mu.Lock()
+		switch r.view.State {
+		case "completed", "failed", "interrupted":
+		default:
+			n++
+		}
+		r.mu.Unlock()
+	}
+	return n
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -374,6 +375,94 @@ func TestInitUsageNamesTheDetectionReads(t *testing.T) {
 	for _, want := range []string{"/config/providers", "/agent", "listener-owner"} {
 		if !strings.Contains(initUsage, want) {
 			t.Errorf("init help lacks %q", want)
+		}
+	}
+}
+
+// R3-LIVE (#809 R3-3): the init summary lets the operator choose which detected models Chat may route to: default only (Enter), all
+// detected, or a list. The choice is models-only (it never widens the agents) and an unknown model is refused.
+func newModelWizard(answers string) (*wizard, *strings.Builder) {
+	var out strings.Builder
+	w := &wizard{
+		routing: routingInventory{Models: []string{"p/b", "p/a", "p/c"}, DefaultModel: "p/a", DefaultAgent: "plan",
+			Agents: []routingAgent{{Name: "plan", Mode: "primary"}, {Name: "build", Mode: "primary"}}},
+		routingDetected: true, o: &initOptions{},
+		in: bufio.NewReader(strings.NewReader(answers)),
+	}
+	w.d.stdout = &out
+	return w, &out
+}
+
+func TestTheModelChoiceOfTheSummaryIsDefaultOnlyAllDetectedOrAList(t *testing.T) {
+	// Enter keeps default only
+	w, _ := newModelWizard("\n")
+	if err := w.editModels(); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := w.selectedModels(); err != nil || strings.Join(m, ",") != "p/a" {
+		t.Fatalf("default only: %v %v", m, err)
+	}
+	// all detected: the default first, models only (agents stay default only)
+	w, _ = newModelWizard("a\n")
+	if err := w.editModels(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := w.selectedModels()
+	if err != nil || len(m) != 3 || m[0] != "p/a" {
+		t.Fatalf("all detected: %v %v", m, err)
+	}
+	if ag, err := w.selectedAgents(); err != nil || strings.Join(ag, ",") != "plan" {
+		t.Fatalf("the model choice widened the agents: %v %v", ag, err)
+	}
+	// a list: only those, the default first when it is among them
+	w, _ = newModelWizard("p/c,p/a\n")
+	if err := w.editModels(); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := w.selectedModels(); err != nil || strings.Join(m, ",") != "p/a,p/c" {
+		t.Fatalf("a list: %v %v", m, err)
+	}
+	// an unknown model is refused and the earlier choice stays
+	w, out := newModelWizard("p/zzz\n")
+	if err := w.editModels(); err != nil {
+		t.Fatal(err)
+	}
+	if w.modelChoice != "" || !strings.Contains(out.String(), "not in the detected") {
+		t.Fatalf("an unknown model: choice %q, output %q", w.modelChoice, out.String())
+	}
+}
+
+func TestTheRoutingSummaryTellsWhereTheModelChoiceIs(t *testing.T) {
+	w, _ := newModelWizard("")
+	lines := strings.Join(w.routingSummaryLines(), "\n")
+	if !strings.Contains(lines, "default only") || !strings.Contains(lines, "models") {
+		t.Fatalf("the summary does not say how to allow more models:\n%s", lines)
+	}
+	w.modelChoice = "all"
+	if got := strings.Join(w.routingSummaryLines(), "\n"); !strings.Contains(got, "allowed: all 3 detected") {
+		t.Fatalf("after the choice:\n%s", got)
+	}
+}
+
+// #817 P3-4: --allow-model / --all-detected give an explicit model list that wins over the summary's `models` choice; the edit says so
+// and changes nothing (it is refused, never silently ignored).
+func TestTheModelsEditIsRefusedWhenTheCommandLineGaveAnExplicitList(t *testing.T) {
+	for name, set := range map[string]func(*initOptions){
+		"allow-model":  func(o *initOptions) { o.allowModels = []string{"p/b"} },
+		"all-detected": func(o *initOptions) { o.allDetected = true },
+	} {
+		w, out := newModelWizard("a\n")
+		set(w.o)
+		before, _ := w.selectedModels()
+		if err := w.editModels(); err != nil {
+			t.Fatal(err)
+		}
+		after, _ := w.selectedModels()
+		if w.modelChoice != "" || strings.Join(before, ",") != strings.Join(after, ",") {
+			t.Errorf("%s: the edit changed the choice (%q) or the list (%v -> %v)", name, w.modelChoice, before, after)
+		}
+		if !strings.Contains(out.String(), "wins") || !strings.Contains(out.String(), "rerun init without") {
+			t.Errorf("%s: the edit did not say that the explicit list wins: %q", name, out.String())
 		}
 	}
 }

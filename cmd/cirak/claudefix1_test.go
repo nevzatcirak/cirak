@@ -263,7 +263,7 @@ func TestInitClaudeNoteHasNoLeadingBlankLine(t *testing.T) {
 		t.Fatalf("exit %d:\n%s", code, c.all())
 	}
 	out := c.out.String()
-	if strings.Contains(out, "\n\nnote: an OpenCode EnvironmentFile") || !strings.Contains(out, "\nnote: an OpenCode EnvironmentFile") {
+	if strings.Contains(out, "\n\nnote: no OpenCode user-unit") || !strings.Contains(out, "\nnote: no OpenCode user-unit") {
 		t.Fatalf("the note must follow directly, without a blank line:\n%s", out)
 	}
 }

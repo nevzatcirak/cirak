@@ -477,3 +477,45 @@ symlink names the link or its target (the evidence prints the class `other` for 
 directory refusal; whether `--safe-mode` combines with `--setting-sources`, `--settings` and `--strict-mcp-config`; whether a
 `-p` run writes auto memory or debug logs; whether `autoMemoryEnabled: false` survives a user-scope `env` force-on; the Bash exposure
 (the tool profile has no Bash, so it is `not_exercised`).
+
+## 9. Diagnosing `unknown / IDENTITY_MISMATCH` (single_user; R3-LIVE, #809)
+
+**What the Bridge tells you now.** A run that ends `unknown` with `IDENTITY_MISMATCH` carries the failed init checks as closed words
+and counts, with no value the CLI reported: in the execution's `error` field (`IDENTITY_MISMATCH: session_id,mcp_servers=31`) and in the
+`turn_end` record of `read_session_history` (`detail`). The names are `session_id`, `cwd`, `version`, `permission_mode`,
+`api_key_source`, `mcp_servers=N` (or `=unknown`), `plugins=N`, `tools_extra=N`, `tools_missing=N`. The check itself is unchanged: any
+of them still fails closed. **Send one more prompt to the same session and read that field; that names the cause.** It is not guessed
+from the code: the official pages are reported to say a resume is a fork only with `--fork-session` (a claim made when R3-LIVE was
+written and not re-fetched for this runbook: UNVERIFIED), but none is known to state what `session_id` the `system/init`
+event of a plain `--resume` carries, nor whether `disableClaudeAiConnectors` set through `--settings` removes the account's
+connectors; both stay UNVERIFIED for 2.1.333.
+
+**A read-only check by hand** (as the service user, in the project directory; it reads no credential and writes only a throwaway
+session's own transcript; each CLI call is one tiny turn on your subscription). Step A creates a throwaway session with the init-relevant
+flags of the Bridge's single-user argv (the profile that decides the init event: not every flag the Bridge passes in production, so a
+difference that only shows in a production-only flag is not found here) and prints the init fields of the event the Bridge verifies; step B resumes that session by its transcript path, as
+the Bridge does, and prints the same fields. The field that differs from what the Bridge expects (session id equal to the one you
+passed, `cwd` equal to the directory, the version equal to the pin, `permissionMode` `default`, `apiKeySource` `none`, 0
+`mcp_servers`, 0 `plugins`, `tools` exactly `Read, Glob, Grep`) is the cause.
+
+```
+cd /opt/cirak/workspace/hello
+U=$(python3 -c 'import uuid; print(uuid.uuid4())')
+FLAGS='--output-format stream-json --verbose --permission-mode default --permission-prompts none --setting-sources user --strict-mcp-config --tools Read,Glob,Grep --disallowedTools mcp__* --max-turns 1'
+SET='{"disableAllHooks":true,"disableClaudeAiConnectors":true,"autoMemoryEnabled":false,"fileCheckpointingEnabled":false}'
+SHOW='import sys,json
+for l in sys.stdin:
+    e=json.loads(l)
+    if e.get("type")=="system" and e.get("subtype")=="init":
+        print({k:(len(v) if k in ("mcp_servers","plugins") else v) for k,v in e.items() if k in ("session_id","cwd","claude_code_version","apiKeySource","permissionMode","mcp_servers","plugins","tools")}); break'
+echo "expected session_id: $U"
+echo ok | CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1 claude -p --session-id "$U" $FLAGS --settings "$SET" | python3 -c "$SHOW"
+T=$(ls ~/.claude/projects/*/"$U".jsonl)
+echo ok | CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1 claude -p --resume "$T" $FLAGS --settings "$SET" | python3 -c "$SHOW"
+```
+
+What each output proves: if step A already shows `mcp_servers` above 0 or a `tools` list longer than three, the account's connectors or the CLI's
+tool set differ from the profile (the inline `--settings` is not enough; the fix is a configuration decision, not a relaxed check). If step A is
+clean and step B's `session_id` is not `$U`, the CLI starts a NEW session on a path resume (the Bridge's `--resume <path>` form needs the
+`--resume <uuid>` form instead, a change to ADR-021 A1 section 3.3 item 8 for the maintainer to decide). If `cwd` differs, the project path
+is not the resolved directory. The throwaway session's transcript can be deleted afterwards: `rm ~/.claude/projects/*/"$U".jsonl`.

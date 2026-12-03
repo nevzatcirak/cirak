@@ -75,6 +75,15 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		}
 		w.claudeHome, w.claudeOn = home, true
 		w.claudeDeny, _ = probe.openCodeDenyPaths(ctx) // before the overlap rules below: they apply to this list
+		// the OpenCode user service's own EnvironmentFile and credential sources, from the caller's unit files (R3-LIVE #809 R3-2),
+		// are recorded in deny_paths so the written config says what is protected
+		scan := scanOpenCodeUnits(unitEnvFrom(home, probe.uid, w.d.getenv))
+		w.claudeUnitSecrets, w.claudeUnitNotes, w.claudeUnitInfo = scan.Paths, scan.Skipped, scan.Info
+		for _, p := range w.claudeUnitSecrets {
+			if !hasPath(w.claudeDeny, p) {
+				w.claudeDeny = append(w.claudeDeny, p)
+			}
+		}
 		if probs := claudeSingleUserProblems(w.claudeEnv(), w.d.getenv, w.o.roots, probe.uid, w.d.home, w.cfgPath); len(probs) > 0 {
 			w.claudeOn = false
 			return errors.New("--claude: " + strings.Join(probs, "; "))
@@ -89,7 +98,24 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 		w.claudeWarn = claudeAccountWarning(home, deny...)
 		if w.claudeOn {
 			// ADR-021 A1 section 4 item 5: init cannot discover an OpenCode service's EnvironmentFile
-			note := "note: an OpenCode EnvironmentFile or credential file of the service must be added to harness.claude.deny_paths by hand"
+			note := "note: no OpenCode user-unit EnvironmentFile or credential source was found under ~/.config/systemd/user; if the OpenCode service gets a secret from elsewhere, add that file to harness.claude.deny_paths"
+			if len(w.claudeUnitSecrets) == 0 && len(w.claudeUnitNotes) > 0 {
+				note = "note: no OpenCode user-unit EnvironmentFile or credential source could be taken from ~/.config/systemd/user"
+			}
+			if len(w.claudeUnitSecrets) > 0 {
+				note = fmt.Sprintf("deny_paths: %d OpenCode unit secret source(s) found in the user-unit files and protected (%s)", len(w.claudeUnitSecrets), strings.Join(w.claudeUnitSecrets, ", "))
+			}
+			for _, n := range w.claudeUnitInfo { // handled, nothing lost: informational only
+				note += "\nnote: " + n
+			}
+			for _, n := range w.claudeUnitNotes { // a source that could NOT be taken
+				note += "\nnote: " + n
+			}
+			if len(w.claudeUnitNotes) > 0 {
+				// a skipped or unreadable source never reads as a complete list (#818 P3-2, #817 P3-1)
+				note += "\nWARNING: the protection of the OpenCode unit secrets is INCOMPLETE: " + fmt.Sprintf("%d source note(s)", len(w.claudeUnitNotes)) + ": at least one source was not taken (see the notes above); add each missing file to harness.claude.deny_paths"
+			}
+			note += "\nnote: only files named by EnvironmentFile= and LoadCredential[Encrypted]= are covered: inline Environment= / SetCredential= values and the unit files themselves are not (add the unit files to harness.claude.deny_paths if they hold a secret)"
 			if w.claudeWarn != "" {
 				w.claudeWarn += "\n"
 			}

@@ -313,7 +313,13 @@ type ClaudeCapabilities struct {
 	ReadOnlyTools         bool     `json:"read_only_tools"`
 	Models                []string `json:"models,omitempty"`
 	DefaultModel          string   `json:"default_model,omitempty"`
+	// ModelsReason says why no model can be selected per prompt (single_user mode: no --model is passed to the CLI, ADR-021 A1 D44 Q3,
+	// so Chat cannot pick the Claude model; ADR-030 S3 per-prompt selection is the two-user mode's). Absent in the two-user mode.
+	ModelsReason string `json:"models_reason,omitempty"`
 }
+
+// claudeModelsReasonSingleUser is the ModelsReason of the single-user mode.
+const claudeModelsReasonSingleUser = "single_user mode passes no --model to the Claude Code CLI (ADR-021 A1, D44 Q3): the model is the CLI's own default for this account, and a per-prompt model (ADR-030) is not available for Claude sessions"
 
 func (s *Server) claudeModels() []string {
 	if s.Routing == nil {
@@ -333,6 +339,10 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 	if _, e := s.claudeSession(ctx, id); e != nil {
 		return nil, e
 	}
+	reason := ""
+	if ra, ok := s.Claude.(interface{ RootAdmission() bool }); ok && ra.RootAdmission() && len(s.claudeModels()) == 0 {
+		reason = claudeModelsReasonSingleUser
+	}
 	return Capabilities{
 		HarnessInstanceID: "claudecode", PrimaryAgents: []string{}, Subagents: []string{}, NativeDelegation: "unknown",
 		Evidence: "Declared by the Bridge (ADR-021 section 9); nothing was probed from the Claude Code CLI",
@@ -340,6 +350,6 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 		ClaudeCode: &ClaudeCapabilities{Harness: "claudecode", Version: s.Claude.Version(), Capabilities: []string{"Read", "Glob", "Grep"}, ResumeExactID: true, NativeLock: false,
 			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: false,
 			SessionCreationReason: "Claude Code session creation is unavailable until ADR-021 A1 single-user mode (D41) lands; use an existing claudecode: session.",
-			ReadOnlyTools:         true, Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel()},
+			ReadOnlyTools:         true, Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
 	}, nil
 }

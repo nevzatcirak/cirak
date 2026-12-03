@@ -201,9 +201,13 @@ func (r *run) sync() {
 			reason = "UNKNOWN_OUTCOME"
 		}
 		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now}
+		if v.InitDetail != "" {
+			// which init checks failed, as closed words and counts (R3-LIVE #809): the existing error field, so the tool contract is unchanged
+			x.Error = reason + ": " + v.InitDetail
+		}
 	}
 	_ = r.e.cfg.History.EndTurn(r.uuid, r.id, claudecode.TurnEnd{State: v.State, Row: v.Row, Reason: v.Reason, Subtype: v.Subtype,
-		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD})
+		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail})
 	if v.GuardReleased {
 		if r.child != nil && !r.exited {
 			// One child per session (§2): the verdict may be decided early, but the

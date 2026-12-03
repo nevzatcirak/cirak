@@ -260,17 +260,26 @@ func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, c
 	return h, nil
 }
 
-// claudeHistoryDir is harness.claude.history_dir, or in single_user, when it is unset, the caller's own state directory
-// ($XDG_STATE_HOME or ~/.local/state, then cirak/claude-history), created private (0700) when absent.
-func claudeHistoryDir(env func(string) string, home string) (string, error) {
+// claudeHistoryDirPath is harness.claude.history_dir or, in single_user when it is unset, the caller's own state directory
+// ($XDG_STATE_HOME or ~/.local/state, then cirak/claude-history). It only computes the path: the start creates the directory
+// (claudeHistoryDir), `config check`, `doctor` and `init` validate it without creating anything.
+func claudeHistoryDirPath(env func(string) string, home string) string {
 	if d := env("CIRAK_CLAUDE_HISTORY_DIR"); d != "" {
-		return d, nil
+		return d
 	}
 	base := env("XDG_STATE_HOME")
 	if base == "" || !filepath.IsAbs(base) {
 		base = filepath.Join(home, ".local", "state")
 	}
-	d := filepath.Join(base, "cirak", "claude-history")
+	return filepath.Join(base, "cirak", "claude-history")
+}
+
+// claudeHistoryDir is claudeHistoryDirPath created private (0700) when it is the default and absent.
+func claudeHistoryDir(env func(string) string, home string) (string, error) {
+	d := claudeHistoryDirPath(env, home)
+	if env("CIRAK_CLAUDE_HISTORY_DIR") != "" {
+		return d, nil
+	}
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return "", fmt.Errorf("the default history directory %s cannot be created: %w", d, err)
 	}

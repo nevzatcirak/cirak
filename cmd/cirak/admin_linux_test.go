@@ -149,3 +149,38 @@ func TestAdminStatusIsUnknownWhenClaudeEnabled(t *testing.T) {
 		})
 	}
 }
+
+type claudeCounting struct {
+	claudeStub
+	n int
+}
+
+func (c *claudeCounting) InFlight() int { return c.n }
+
+// R3-LIVE (#809 P2): with the Claude adapter enabled the admin status ADDS the adapter's own in-flight count to the OpenCode
+// manager's, so `status` and the restart guard have a real number; an adapter that cannot report keeps the answer unknown
+// (fail closed), never a misleading zero.
+func TestAdminStatusCountsClaudeExecutionsWhenTheAdapterReports(t *testing.T) {
+	path := filepath.Join(adminDir(t), "admin.sock")
+	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 2}, &claudeCounting{n: 3})
+	if err != nil || srv == nil {
+		t.Fatalf("openAdmin: srv=%v err=%v", srv, err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	n, callErr := admin.CallStatus(ctx, path)
+	if callErr != nil || n != 5 {
+		t.Fatalf("status = %d, %v; want 2 (OpenCode) + 3 (Claude) = 5", n, callErr)
+	}
+	// a Claude-only deployment (the OpenCode side reports nothing in flight)
+	path2 := filepath.Join(adminDir(t), "admin2.sock")
+	srv2, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path2}), false, &statusReleaser{n: 0}, &claudeCounting{n: 1})
+	if err != nil || srv2 == nil {
+		t.Fatal(err)
+	}
+	defer srv2.Close()
+	if n, err := admin.CallStatus(ctx, path2); err != nil || n != 1 {
+		t.Fatalf("status = %d, %v; want 1", n, err)
+	}
+}

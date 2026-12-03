@@ -233,6 +233,9 @@ func (h *Harness) History(session string) (claudecode.ReadResult, error) {
 	return h.store.Read(uuid)
 }
 
+// InFlight is the read-only count of Claude Code executions that are not terminal (the admin status adds it to the OpenCode count).
+func (h *Harness) InFlight() int { return h.ex.InFlight() }
+
 // ReleaseGuard is the admin release (ADR-020 extension, slice 4).
 func (h *Harness) ReleaseGuard(ctx context.Context, session, executionID string, opt claudecode.ReleaseOptions) (claudecode.ReleaseEvidence, error) {
 	return h.ex.ReleaseGuard(ctx, session, executionID, opt)
