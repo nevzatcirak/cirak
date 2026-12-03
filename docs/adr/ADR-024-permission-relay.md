@@ -23,7 +23,8 @@ slice (Q2); the assistant-message pin (e) is deferred (Q6) and (b) stays a later
 until S7 is accepted and exercised live, the operator runs with `BRIDGE_PERMISSION_RELAY=off` (Q7).
 
 **Amendment A2 (PROPOSED, D47, 2026-12-03):** [ADR-024-A2-chat-relay.md](ADR-024-A2-chat-relay.md) proposes answering harness permissions
-and questions from Chat under a server-enforced policy; it would supersede the D15 Q1 "policy mode OFF" line if the maintainer accepts it.
+and questions from Chat under a server-enforced policy; it would supersede the D15 Q1 "policy mode OFF" line if the maintainer accepts it. **D15 Q7
+stays in force** (per-call claude.ai approval while policy mode is on).
 Nothing in this ADR changes until then.
 
 **Acceptance note (2026-11-12, planner task #205).** The Planning Desk accepted
