@@ -8,16 +8,19 @@ host (user `cirak`, `v0.1.0-rc.1` → `rc.4`, `cirak.nevzatcirak.com`); the goal
 gets through them without the desk. Mandatory reviewers: **C** (B authored) and **A** for items 2, 4, 7
 and 10 (security-relevant).
 
-**Revision 2 (2026-12-03, task #875)** answers reviews #864 (C, FAIL: 3 × P2, 5 × P3) and #865 (A, FAIL:
-2 × P2, 7 × P3). The changes: `cirak upgrade` verifies the **signed** release by default (the release
-workflow's pinned identity; the checksum-only path is an explicit `--insecure-checksum-only`, printed and
-audited and refused under `--yes`); `cirak opencode setup` creates an **authenticated** server (a `0600`
-password file in the deny paths, `harness.opencode.password_file`, a non-default free port, an absolute
-binary); item 10 adds the native `console.allowed_identities` array and `cirak console setup`/`config set
-console.*`; the console-install checklist (#117) and the P3s are folded in. No maintainer decision (D-item)
-changes; section 13 says which question was extended. This revision merges `main` `a6718bc`.
+**Revision 3 (2026-12-03, task #899)** answers reviews #882 (C, FAIL: 1 × P2, 5 × P3) and #883 (A,
+PASS-WITH-NITS: 5 × P3) of revision 2. The changes: `cirak opencode setup` writes **two** files from one
+generated secret — a **raw** `opencode-password` that Cirak's `readSecret` reads and a `server.env`
+(`OPENCODE_SERVER_PASSWORD=…`) for the unit's `EnvironmentFile=` — and sets `harness.opencode.username`,
+the password-file path and the URL; `cirak upgrade` verifies `checksums.txt` first and compares the
+archive hash only against its **verified** entry, pins the workflow path and the `refs/tags/v*` ref,
+embeds its trust root, and writes every printed decision to a private audit file; a console identity
+**replacement** needs `--yes`; the exactly-one rule is stated at the gate start; the trailing blank line
+is removed. Revision 2 (task #875) answered #864/#865 (signed upgrade default, authenticated OpenCode,
+item 10, console-install checklist). No maintainer decision (D-item) changes; section 13 keeps the five
+questions. This revision merges `main` `a158b3d`.
 
-Base inspected: `main` `a6718bc` (2026-12-03). Evidence marking follows ADR-030: **OBSERVED** = reproduced
+Base inspected: `main` `a158b3d` (2026-12-03). Evidence marking follows ADR-030: **OBSERVED** = reproduced
 on the live host or in the repository (the live findings are the planner's, not re-run by this document);
 **DOCUMENTED** = an official page or the installed source, cited; **UNVERIFIED** = neither, and the slice
 that must verify it is named.
@@ -30,20 +33,23 @@ that must verify it is named.
    (section 2).
 2. **Versioned admin handshake and one upgrade command.** `hello {protocol, version, ops}` first, then
    `cirak upgrade [--version vX]` that downloads and verifies the **signed** release by default (the
-   release workflow's pinned cosign identity and issuer; the sha256 is also checked), checks in-flight
-   through whatever the old process supports, refuses a downgrade without `--allow-downgrade`, resolves a
-   symlinked executable, refuses a package-manager-managed path, replaces the binary atomically (`O_EXCL`
-   temp + `.old`, the directory chain checked) and restarts and verifies the new version (section 3).
+   release workflow's pinned identity and issuer; the sigstore bundle is verified over `checksums.txt`
+   first and the archive hash is compared with its **verified** entry, with the trust root embedded in the
+   binary), checks in-flight through whatever the old process supports, refuses a downgrade without
+   `--allow-downgrade`, resolves a symlinked executable, refuses a package-manager-managed path, replaces
+   the binary atomically (`O_EXCL` temp + `.old`, the directory chain checked) and restarts and verifies
+   the new version (section 3).
 3. **Permission preflight with an offered fix.** One shared per-component path check; `doctor --fix` and
    `init --claude` list every caller-owned group/other-writable component and offer `chmod go-w` (y/N);
    `doctor --fix` fchmods an `O_NOFOLLOW` descriptor (no lstat/chmod race), the console gate files join the
    chain, and a single-member private group (UPG) is noted; foreign and system directories are never
    touched (section 4).
 4. **OpenCode as a user service, authenticated.** `cirak opencode setup` writes a marked user unit on a
-   **non-default free** port with an absolute binary and a generated/required `0600` password file
-   (`EnvironmentFile=` and `harness.opencode.password_file` in one step; `--no-password` is explicit with a
-   multi-user warning); `cirak opencode set-key <provider>` writes a `0600` env file with a validated
-   provider name and `O_EXCL`; the key is never printed, never in argv and never read back (section 5).
+   **non-default free** port with an absolute binary and **two `0600` files from one generated secret** (a
+   raw password file for `harness.opencode.password_file`, an env file for the unit's
+   `EnvironmentFile=`; `harness.opencode.username` and the URL are written too; `--no-password` is
+   explicit with a multi-user warning); `cirak opencode set-key <provider>` writes a `0600` env file with
+   a validated provider name and `O_EXCL`; no secret is ever printed, in argv or read back (section 5).
 5. **Config edits without JSON by hand.** `cirak config set|add|remove` for the documented list keys and
    the `console.*` non-secret keys (Q4), validated by the same checker the start uses, with a backup and an
    atomic write; removing from the deny paths or adding to roots needs a printed warning and `--yes`
@@ -62,8 +68,9 @@ that must verify it is named.
    re-run the tag (section 10).
 10. **Console identities and setup (item 10).** `console.allowed_identities` accepts a native JSON array of
     `{user,email}` in the config file (the string form stays for the env var; exactly one identity at the
-    gate), and `cirak console setup`/`config set console.*` writes it with the same confirmation as a
-    widening; the console-install checklist (#117) goes to `CONSOLE.md` and `doctor` (section 11).
+    gate start), and `cirak console setup`/`config set console.*` writes it; **any change of the identity
+    pair** (with one identity a replacement changes who can open the console) takes `--yes`, as does
+    adding a host; the console-install checklist (#117) goes to `CONSOLE.md` and `doctor` (section 11).
 
 Six slices carry all ten items (section 12); the five maintainer questions with recommendations are
 section 13.
@@ -160,14 +167,20 @@ Rules:
    a prerelease (`rc.4`) a bare upgrade would find no newer stable or would **downgrade**; a target older
    than the running version is refused unless `--allow-downgrade` is typed, and a prerelease is chosen with
    `--version`. The refusal/choice is printed and audited. Only `https://github.com/nevzatcirak/cirak/releases`.
-2. **Verify — the signature is the default.** Fetch the archive, `checksums.txt` and the sigstore bundle
-   for the tag; verify the bundle **in-process** (the sigstore/cosign library) or with an **absolute,
-   packaged** verifier (never a PATH search) against the release workflow's **pinned identity and issuer**
-   (the `install.sh` pattern); the sha256 is also checked. The unauthenticated path exists only as
-   `--insecure-checksum-only`, which must be typed, is printed and audited, and is **refused under
-   `--yes`** (non-interactive); the default can never silently degrade the way `install.sh`’s
-   “cosign-when-present” does. Do **not** execute the new file (`cirak version`) or start it before the
-   signature check. A parity test keeps the rules aligned with `install.sh` where they overlap.
+2. **Verify — the signature is the default, and it binds the archive through `checksums.txt`.** Fetch the
+   archive, `checksums.txt` and the sigstore bundle for the tag. Verify the bundle over **`checksums.txt`**
+   first, **in-process** (the sigstore/cosign library, with its trust root embedded in the binary: the
+   Fulcio/Rekor TUF material is compiled in and refreshed only by a new signed release, so an upgrade
+   fetches nothing beyond the fixed release URL) or with an **absolute, packaged** verifier that carries
+   its own roots (never a PATH search). The certificate identity is pinned to the release workflow's
+   **path** and the **`refs/tags/v*` ref**, not the repository alone. **Then** compare the archive's
+   sha256 with the matching entry of that **verified** `checksums.txt`; never hash the archive against an
+   unverified checksums file, and do **not** execute the new file (`cirak version`) or start it before both
+   checks pass. The unauthenticated path exists only as `--insecure-checksum-only`, which must be typed, is
+   printed and audited, and is **refused under `--yes`** (non-interactive); the default can never silently
+   degrade the way `install.sh`’s “cosign-when-present” does. A parity test keeps the rules aligned with
+   `install.sh` where they overlap; the embedded-trust-root choice and its dependency are called out in
+   section 14.
 3. **Extract safely.** Only the `cirak` member; refuse `..`, absolute paths, symlinks and hardlinks; the
    byte bound is on the `cirak` member itself (not only a name check).
 4. **In-flight.** `hello` → `status` → unknown. Unknown requires `--force` or an interactive `[y/N]`
@@ -183,12 +196,22 @@ Rules:
    `--dry-run` stops before download.
 7. **Fallback text.** Every failure ends with the manual path: `install.sh --version vX` + `cirak restart`
    (or the package command), never with “unknown, try again”.
+8. **Where “printed and audited” goes.** `cirak upgrade` is a client: the Bridge's audit ring belongs to a
+   different process and is unavailable to it. Every decision the steps above print
+   (`--insecure-checksum-only`, the downgrade refusal or `--allow-downgrade` acceptance, the `[y/N]`
+   answer, `--force`, the rollback) goes to **stderr** and is appended as one line to
+   `<state dir>/cirak/upgrade-audit.log` (`$XDG_STATE_HOME/cirak` or `~/.local/state/cirak`; directory
+   `0700`, file `0600`, `O_APPEND|O_NOFOLLOW`, one line per decision with the tag and the decision, never
+   a token or a value). A failure to open the audit file refuses the upgrade before the replacement
+   starts; `--dry-run` writes neither.
 
 ### Security notes
 
-The tool never prints or logs a token; the release URL is fixed to the repository and `https`; the signed
-bundle is verified against the pinned identity before extraction, and the checksum-only path is explicit,
-printed, audited and unavailable under `--yes`; the new file is not executed before that check. `--force`
+The tool never prints or logs a token; the release URL is fixed to the repository and `https`; the sigstore
+bundle over `checksums.txt` is verified against the pinned workflow path and `refs/tags/v*` ref before the
+archive is hashed or extracted, with the trust root embedded in the binary; the checksum-only path is
+explicit, printed, audited and unavailable under `--yes`; the new file is not executed before that check.
+The audit file lives in the caller's `0700` state directory, is `0600` and never holds a token. `--force`
 is explicit and printed. The upgrade replaces only the caller's own binary; a package-manager or system
 path is a printed instruction, not an escalation. Rollback keeps the previous binary in the same directory,
 mode `0755`, not world-writable.
@@ -253,7 +276,7 @@ it never reads a file. A component that cannot be `lstat`ed is a refusal, not a 
 | --- | --- | --- |
 | (a) | Keep the hand-written unit and the `nohup` server. | **Rejected.** That is the live finding: a lost server, a hand-made drop-in, the key outside the deny list. |
 | (b) | A system unit (root). | **Rejected for the default.** It needs root, runs OpenCode as a service user, and moves the key out of the caller's own deny list; the live setup is a user service. |
-| (c) | `cirak opencode setup` + `set-key`: a marked, **authenticated** user unit, a marked drop-in, a 0600 env file inside the default deny path, restart. | **Recommended.** Minimal privilege, no secret in the unit/journal/argv, and the existing unit reader (`opencodeunit.go`) sees the source it should protect. |
+| (c) | `cirak opencode setup` + `set-key`: a marked, **authenticated** user unit, a marked drop-in, two `0600` files from one secret (a raw password file and an env file) inside the default deny path, restart. | **Recommended.** Minimal privilege, no secret in the unit/journal/argv, and the existing unit reader (`opencodeunit.go`) sees the source it should protect. |
 
 ### Recommendation
 
@@ -262,17 +285,30 @@ it never reads a file. A component that cannot be `lstat`ed is a refusal, not a 
   `systemUnitUserPattern`) with the marker `Written by "cirak opencode setup"`; `ExecStart` is the
   **absolute, clean, regular** `opencode` binary (owned by the caller or root, not group/other-writable, in
   directories likewise — the A1 command rule), resolved once and never a PATH lookup; `WorkingDirectory` the
-  first admitted root; `Restart=on-failure`; `WantedBy=default.target`. **Authentication is on by default:**
-  generate a random server password into `~/.config/opencode/server.env` (mode `0600`, `O_EXCL`, inside the
-  default deny paths; no value printed), add the marked drop-in `EnvironmentFile=%h/.config/opencode/server.env`,
-  and set `harness.opencode.password_file` in the Cirak config to the same file in one step (no value read
-  or printed). Refuse to write a unit without a password unless `--no-password` is typed; that flag prints
-  a multi-user warning (any local user/process can drive the server with the caller's provider key and file
-  access). The **port** defaults to a **free non-default** port (scan from 4196; never 4096; `--port N`
-  validated 1024–65535 and refused if bound; a listener check). An existing unmarked unit is never
-  overwritten: print its path and stop. Verify the installed `opencode serve --help` accepts the flags
+  first admitted root; `Restart=on-failure`; `WantedBy=default.target`. **Authentication is on by default,
+  in two files from one secret.** Generate one random password and write, inside the default deny paths,
+  both `~/.config/opencode/opencode-password` (**raw**: the password plus one trailing newline — the format
+  `cmd/cirak/secret.go` `readSecret` reads) and `~/.config/opencode/server.env`
+  (**`OPENCODE_SERVER_PASSWORD=<the same value>`** — the format systemd's `EnvironmentFile=` reads), each
+  `0600` and created `O_EXCL`; the value is never printed, logged or put in argv. Add the marked drop-in
+  `EnvironmentFile=%h/.config/opencode/server.env`, and in **one atomic config write** set
+  `harness.opencode.password_file` to the **raw** file, `harness.opencode.username` to the basic-auth user
+  the server expects (default `opencode`, the QUICKSTART value) and `harness.opencode.url` to the chosen
+  non-default port (the old text only printed the URL key, which left Cirak on 4096). `--password-file PATH`
+  uses an existing absolute, private, caller-owned **raw** file for Cirak instead, allowed only under
+  the effective deny paths, and renders `server.env` from it without printing the value; it never modifies
+  the given file. If either generated file or a target config key exists without this command's mark,
+  refuse and change nothing; a partially written pair is removed before exit. Refuse to write a unit
+  without a password unless `--no-password` is typed; that flag prints a multi-user warning (any local
+  user/process can drive the server with the caller's provider key and file access), writes neither
+  password file nor the two password/username config keys, and leaves the unit without an
+  `EnvironmentFile=`. The **port** defaults to a **free non-default** port (scan from 4196; never 4096;
+  `--port N` validated 1024–65535 and refused if bound; a listener check). An existing unmarked unit is
+  never overwritten: print its path and stop. Verify the installed `opencode serve --help` accepts the flags
   (UNVERIFIED for 1.19.4; the slice refuses with the detected usage if not). Print the `loginctl
-  enable-linger "$USER"` hint (a system-level action Cirak never runs).
+  enable-linger "$USER"` hint (a system-level action Cirak never runs). After the restart, **probe** the
+  server: an unauthenticated request is refused and a request with the generated username/password
+  succeeds; `setup` does not report success until both hold.
 - `cirak opencode set-key <provider>`: validate `<provider>` as a closed name
   (`^[a-z][a-z0-9-]{0,31}$`, so `../x` cannot escape the file name), map it to a closed env name or an
   explicit `--env-name` (`^[A-Z][A-Z0-9_]{1,63}$`), read the value **without echo** (no argv; `--stdin` is
@@ -280,8 +316,9 @@ it never reads a file. A component that cannot be `lstat`ed is a refusal, not a 
   `~/.config/opencode/<provider>.env` with `O_CREATE|O_EXCL` and mode `0600` **before** writing (not chmod
   afterwards), one `NAME=value` line; if it exists, refuse unless `--force`, and never read it (no backup of
   an old key). Write or refresh the marked drop-in with `EnvironmentFile=%h/.config/opencode/<provider>.env`,
-  `daemon-reload`, restart `opencode.service`, verify active, and (for a non-default port) print the exact
-  `harness.opencode.url` key. **Residual:** an `EnvironmentFile=` key lands in the OpenCode process
+  `daemon-reload`, restart `opencode.service`, verify active, and when the unit's port is non-default
+  write `harness.opencode.url` in the same atomic config write (print the key, never a value).
+  **Residual:** an `EnvironmentFile=` key lands in the OpenCode process
   environment, visible to its own shell tools and `/proc/<pid>/environ` to the same-user agent; the deny
   list protects the Claude side only. A later drop-in with an empty `EnvironmentFile=` would silently drop
   the key from the unit **and** Cirak's own unit scan (the per-unit reset rule of R3-LIVE); `doctor`
@@ -295,11 +332,16 @@ it never reads a file. A component that cannot be `lstat`ed is a refusal, not a 
 ### Security notes
 
 The password and the provider key never appear in the unit, the journal, the process argv, the config JSON
-or an error message; the files are `0600` and in a directory the read tools cannot open; the drop-in is
-marked and replaceable only by the same command; a foreign `opencode.service` or env file is left alone.
-`set-key` never reads an existing key (only `Lstat`s the path). The service binds loopback only and
-requires the generated password by default; `--no-password` is a printed multi-user warning, not a silent
-default. The provider-key residual (`/proc/<pid>/environ`, the agent's own shell) is stated, not hidden.
+or an error message; the two password files are `0600`, derived from one generated value that is never
+printed, and live in a directory the read tools cannot open; the drop-in is marked and replaceable only by
+the same command; a foreign `opencode.service` or env file is left alone. The raw file is the only one
+Cirak reads and the `NAME=value` file is the only one systemd reads, so the two formats never share a
+path; the authenticated probe catches a miswiring (the env file read as a password returns the whole
+`NAME=value` line, and a raw file in `EnvironmentFile=` leaves the server open) before success is
+reported. `set-key` never reads an existing key (only `Lstat`s the path). The service binds loopback only
+and requires the generated password by default; `--no-password` is a printed multi-user warning, not a
+silent default. The provider-key residual (`/proc/<pid>/environ`, the agent's own shell) is stated, not
+hidden.
 
 ## 6. Item 5 — configuration edits without hand-editing JSON
 
@@ -326,8 +368,10 @@ default. The provider-key residual (`/proc/<pid>/environ`, the agent's own shell
   `0600` and never the gate secret or TLS key.
 - **Weakening edits** (`remove harness.claude.deny_paths`, `add acl.roots`) need a printed warning and
   `--yes`: the caller is the same user, so no new authority, but a one-line command must not silently
-  widen what the read tools reach or which roots are admitted. A widening of the console identity/hosts
-  (item 10.1) takes the same warning.
+  widen what the read tools reach or which roots are admitted. **Any change of
+  `console.allowed_identities`** takes the same warning and `--yes`: with exactly one identity a
+  replacement does not widen the set but changes who can open the console entirely, so it is never a
+  no-confirmation edit. Adding a console host is a widening and needs `--yes`; removing a host needs none.
 - **Read** through the strict loader (owner, `0600`, parent not `022`, no symlink); **modify** the typed
   value; **validate** the candidate with the same effective-config checker the start uses (the `config
   check` path, no listener, no write) and refuse on any refusal (warnings are printed; `--dry-run` prints
@@ -488,18 +532,24 @@ objects”), while `console.hosts`/`console.code_hosts` accept native arrays. Th
 - **Format.** The config **file** accepts a native JSON **array of `{user,email}` objects**; the **env var
   stays the string form** (a JSON array text), because the environment has no types. One parser handles
   both; both fields are required (non-empty; the case/whitespace rules of ADR-031); the gate keeps its
-  **exactly-one identity** rule, so an array with two entries is refused at config load and by the gate;
-  a native array in the env var is still refused (it is the string form there).
+  **exactly-one identity** rule. The parser validates the shape only (as today: it accepts any count); an
+  array with two entries is refused by the **gate start** and by `cirak config check` — the same
+  effective-config check the start runs — not by the config load. A native array in the env var is still
+  refused (it is the string form there).
 - **`cirak console setup`** (or `cirak config set console.*` with a printed confirmation) writes the
   identity pair, the hosts and the file paths (the gate secret and TLS key paths, not their contents) with
   the same strict loader/backup/atomic `0600` write as item 5; it never writes the gate secret or the TLS
-  key. A change that **widens** the console (a new identity or host) is printed and needs `--yes`, because
-  it widens who can open the console; narrowing needs no extra confirmation. The `console.*` non-secret
-  keys join the `config set` allowlist in Q4; the gate secret/TLS keys stay manual.
+  key. **Any change of the identity pair** is printed and needs `--yes`: with exactly one identity a
+  replacement changes who can open the console entirely, so it is neither a widening (a new entry) nor a
+  narrowing (a removal) and never a no-confirmation edit. Adding a console host is a widening and needs
+  `--yes`; removing a host needs no extra confirmation. The `console.*` non-secret keys join the
+  `config set` allowlist in Q4; the gate secret/TLS keys stay manual.
 - **Tests/mutants.** String form accepted (env and file); native array accepted (file); two entries
-  refused; empty user/email refused; a native array in the env refused; `console setup` writes `0600` and
-  no secret; widening needs `--yes`; mutants “native array accepts two”, “empty user accepted”, “setup
-  writes the secret”, “widening without `--yes`”. Fold into Q4; **S5** carries the slice.
+  refused by the **gate start** (the parser accepts the shape) and by `config check`; empty user/email
+  refused; a native array in the env refused; `console setup` writes `0600` and no secret; an identity
+  replacement and a host addition need `--yes`; mutants “the gate accepts two entries”, “empty user
+  accepted”, “setup writes the secret”, “identity replacement without `--yes`”. Fold into Q4; **S5**
+  carries the slice — its two-entries test names the gate start, not the loader.
 - **Why the gate rule stays.** The identity is the only forward-auth subject Cirak trusts; a second entry
   would make “exactly one operator” ambiguous and widen console access silently. The config accepts the
   array for operator convenience, but the **one** entry is the contract.
@@ -577,16 +627,23 @@ console-install checklist.
 - **RED tests:** a local `--from-dir` (test-only, like `install.sh`) with a signed good archive → replaced,
   `.old` kept, version verified; a checksum-only archive with **no bundle** and no flag → refused; with
   `--insecure-checksum-only --yes` → refused, with the flag typed → printed/audited and allowed; a bundle
-  with the wrong identity/issuer → refused; `cosign` only on PATH → not used; `..`/symlink member → refused;
-  a member over the byte bound → refused; an older target without `--allow-downgrade` → refused; a
-  package-manager path → the manager command, no write; a symlinked executable → the resolved target
-  replaced, the link kept; an unknown in-flight (legacy `INVALID_INPUT`) without `--force` → refused with
-  the exact message; the interactive `[y/N]` default No is printed/audited; a start that never answers the
-  new version → `.old` restored and reported; non-writable system binary → the printed system command, no
-  sudo; the directory not passing the section 4 chain → refused. **Mutants:** unsigned download accepted by
-  default; any certificate identity accepted; cosign found via PATH; the new file executed before verify;
-  skip the checksum; treat unknown in-flight as 0; skip the post-start version check; install without an
-  `O_EXCL` temp+rename; drop `.old`; a downgrade accepted silently; a package-manager path overwritten.
+  with the wrong identity, a wrong workflow path or a ref other than `refs/tags/v*` → refused; a bundle
+  whose chain does not reach the embedded trust root → refused (no network fetch); a `checksums.txt` whose
+  entry does not match the archive → refused, and the archive is never hashed against an unverified
+  `checksums.txt`; `cosign` only on PATH → not used; `..`/symlink member → refused; a member over the byte
+  bound → refused; an older target without `--allow-downgrade` → refused; a package-manager path → the
+  manager command, no write; a symlinked executable → the resolved target replaced, the link kept; an
+  unknown in-flight (legacy `INVALID_INPUT`) without `--force` → refused with the exact message; the
+  interactive `[y/N]` default No is printed; each printed decision (insecure path, downgrade, `[y/N]`,
+  `--force`, rollback) also appears as one line in a `0600` `upgrade-audit.log` under a temp
+  `$XDG_STATE_HOME`, with no secret; a start that never answers the new version → `.old` restored and
+  reported; non-writable system binary → the printed system command, no sudo; the directory not passing
+  the section 4 chain → refused. **Mutants:** unsigned download accepted by default; any certificate
+  identity accepted; the repository name enough (workflow path/ref not checked); cosign found via PATH;
+  the new file executed before verify; skip the checksum; hash the archive against an **unverified**
+  `checksums.txt`; fetch the trust root over the network; treat unknown in-flight as 0; skip the post-start
+  version check; install without an `O_EXCL` temp+rename; drop `.old`; a downgrade accepted silently; a
+  package-manager path overwritten; a printed decision not written to the audit file or the file `0644`.
 
 ### S4 — `cirak opencode setup` and `set-key` (item 4)
 
@@ -594,16 +651,27 @@ console-install checklist.
   if needed, a doctor check for the password/key files and the effective unit.
 - **RED tests:** fake systemd runner + temp HOME → unit written with the marker, loopback, a **free
   non-default** port, the absolute binary and the first root; `--port 4096`/a bound port/`0.0.0.0`
-  refused; a generated password file is `0600`, the unit has `EnvironmentFile=`, the config
-  `harness.opencode.password_file` points at it, no value in output; no `--no-password` and no password →
-  refused; `--no-password` → the multi-user warning; an unmarked existing unit → refused and unchanged;
+  refused; **two files from one secret**: `opencode-password` is raw (the password plus one trailing
+  newline, `0600`, `O_EXCL`) and `server.env` is `OPENCODE_SERVER_PASSWORD=<the same value>` (`0600`,
+  `O_EXCL`); the unit's `EnvironmentFile=` names `server.env`; the config has
+  `harness.opencode.password_file` pointing at the **raw** file, `harness.opencode.username` and the
+  non-default `harness.opencode.url`; no value in output; the Cirak reader (`readSecret`) accepts the raw
+  file and returns exactly the generated value, while the env-format text read as a secret returns the
+  whole `OPENCODE_SERVER_PASSWORD=…` line and a fake server answers 401 for it; against a fake server an
+  unauthenticated request is refused and a basic-auth request with the generated pair succeeds, and
+  `setup` does not report success unless both hold; no `--no-password` and no password → refused;
+  `--no-password` → the multi-user warning and no password files/keys; an unmarked existing unit →
+  refused and unchanged; `--password-file` outside the deny paths or not private → refused;
   `set-key` with a fake terminal (no echo) writes `0600` via `O_EXCL`, one line, no key in stdout/stderr;
   an existing env file without `--force` → refused and not read; `--force` → replaced without a backup; a
   newline/`../x` provider/`--env-name` invalid → refused; `--stdin` prints the warning; the drop-in is
-  marked and the unit restarted; a non-default port prints the config key; an empty-`EnvironmentFile=`
+  marked and the unit restarted; a non-default port writes the config key; an empty-`EnvironmentFile=`
   drop-in is reported by doctor. **Mutants:** key/password echoed; a value in `Environment=`;
-  unit unmarked or `0.0.0.0`; env file `0644`; chmod-after-write; read the existing key; path escape via
-  the provider name; skip the drop-in/restart; 4096 accepted; a PATH binary; no-password silent.
+  `password_file` points at the **env-format** file (Cirak reads `OPENCODE_SERVER_PASSWORD=…` as the
+  password); the unit's `EnvironmentFile=` points at the **raw** file (systemd ignores it, the server
+  starts open); no password but `setup` reports success; `username` not written; unit unmarked or
+  `0.0.0.0`; env file `0644`; chmod-after-write; read the existing key; path escape via the provider name;
+  skip the drop-in/restart; 4096 accepted; a PATH binary; no-password silent.
 
 ### S5 — `cirak config set|add|remove` and item 10.1 (items 5, 10)
 
@@ -611,14 +679,16 @@ console-install checklist.
   init backup/atomic helpers; `internal/config/parse.go`/`console.go` for the native array; a
   `console setup` renderer.
 - **RED tests:** `add`/`remove` on the five keys, dedup/order, `set` replaces; a `console.allowed_identities`
-  native array in the file, the string form in env and file, two entries refused, empty user/email refused,
-  a native array in the env refused, the gate’s exactly-one rule; `console setup` writes `0600`, no gate
-  secret/TLS, a widening needs `--yes`; an invalid model or a relative root → refused, file byte-identical;
+  native array in the file, the string form in env and file, **two entries refused by the gate start** (the
+  parser accepts the shape) and by `config check`, empty user/email refused, a native array in the env
+  refused, the gate’s exactly-one rule; `console setup` writes `0600`, no gate
+  secret/TLS; an **identity replacement** and a host addition need `--yes`, a host removal does not; an
+  invalid model or a relative root → refused, file byte-identical;
   a secret key or an unknown key → refused; a config with `0644`/`0775` parent/symlink → refused; removing
   `harness.claude.deny_paths` or adding `acl.roots` → a printed warning + `--yes`; backup `0600`, final
   `0600` and valid; `--dry-run` writes nothing. **Mutants:** write without the checker; widen mode; follow a
-  symlink; allow a secret key; no dedup; native array accepts two; empty user accepted; setup writes the
-  secret; widening without `--yes`; a deny-path removal without the warning.
+  symlink; allow a secret key; no dedup; the gate accepts two entries; empty user accepted; setup writes
+  the secret; identity replacement without `--yes`; a deny-path removal without the warning.
 
 ### S6 — Proxy snippet, identity preflight, release bytes, console-install checklist (items 6, 7, 9, 10.2)
 
@@ -641,7 +711,9 @@ console-install checklist.
 
 The five numbered questions remain; **Q4 is extended, not replaced** (it now includes the `console.*`
 non-secret keys of item 10 and the console setup). No D-item is changed; the P2 fixes (signed upgrade by
-default, authenticated OpenCode) are recommendations in the text, not new questions.
+default, authenticated OpenCode) are recommendations in the text, not new questions. Revision 3 corrects
+the wiring of those fixes (two password files, the verified-checksums binding, the audit sink) and the
+console confirmation rule; it adds no question.
 
 1. **`cirak upgrade` in the binary, or a wrapper over `install.sh --version`?** Recommend **in the binary**
    (no `curl | sh`, one verification implementation, testable; `install.sh` stays the bootstrap). The
@@ -653,9 +725,9 @@ default, authenticated OpenCode) are recommendations in the text, not new questi
    **runbook step now** (the snippet is the product's part; a CA private key should not be user-owned and a
    new privileged command needs its own review). A later ADR can add it.
 4. **`config set|add|remove` scope:** the five named list keys, the `console.*` non-secret keys (item 10),
-   or every non-secret schema key? Recommend **the five + the `console.*` keys** (closed allowlist; the
-   identity pair/hosts with the widening `--yes`; the gate secret/TLS never), expanded only by an ADR
-   amendment.
+   or every non-secret schema key? Recommend **the five + the `console.*` keys** (closed allowlist; any
+   identity-pair change and a host addition with `--yes`, a host removal without; the gate secret/TLS
+   never), expanded only by an ADR amendment.
 5. **`doctor.acknowledge`:** a config key (persistent, printed) or a CLI flag? Recommend **the config key**
    with `doctor --no-ack` for a fresh look; the acknowledgement never suppresses a refusal.
 
@@ -666,10 +738,17 @@ default, authenticated OpenCode) are recommendations in the text, not new questi
   migration of a hand-written OpenCode unit), a root `tls backend` command, a provider catalog beyond the
   closed map, a second console identity (the gate keeps exactly one), and any change to the release
   signing/SBOM policy.
-- **UNVERIFIED:** the exact OpenCode 1.19.4 `serve` flags (`--hostname/--port/--password`-equivalent) — S4
-  verifies them and refuses with the detected usage if they differ; the GoReleaser `file_info.mtime`
-  spelling — S6 step 0 builds twice and falls back to a tar/gzip post-process; the signature library API
-  and the release identity pinning — S3 implements and tests it before acceptance; the `hello` refused
+- **UNVERIFIED:** the exact OpenCode 1.19.4 `serve` flags (`--hostname/--port/--password`-equivalent) and
+  the env var/username the server actually accepts (`OPENCODE_SERVER_PASSWORD` and the basic-auth user) —
+  S4 verifies them, refuses with the detected usage if they differ, and its authenticated probe is the
+  acceptance evidence; the GoReleaser `file_info.mtime` spelling — S6 step 0 builds twice and falls back
+  to a tar/gzip post-process; the signature library API **and its embedded TUF trust root material** — S3
+  implements and tests them; the recommendation embeds the root in the binary and refreshes it only with a
+  signed release (no network fetch at upgrade time), so S3 must also pin how the root is emitted and
+  rotated, and the in-process path adds the sigstore/cosign library to `go.mod` (the absolute packaged
+  verifier is the dependency-free alternative, with its own embedded roots); the release identity pinning
+  (the workflow path and the `refs/tags/v*` ref, not the repository alone) — S3 tests it before
+  acceptance; the `hello` refused
   audit line — S2 confirms it; the `systemctl --user show` effective-EnvironmentFile comparison — S4
   doctor (UNVERIFIED until the command is available); the console-install deployment facts (`${VAR:?}`,
   `--trusted-proxy-ip`, `read:org`, `--whitelist-domain`, primary email, code-server `config.yaml`) — S6
@@ -678,6 +757,5 @@ default, authenticated OpenCode) are recommendations in the text, not new questi
   multi-user console (the one-identity rule), and anything that would read a credential or write a
   foreign/system file. No slice prints, logs, commits or reads a secret value.
 
-**Disposition:** PROPOSED, revision 2 (task #875). After delta review by C and A, the maintainer accepts or
-rejects each item; only then do the six slices become implementable tasks. No D-item changed.
-
+**Disposition:** PROPOSED, revision 3 (task #899). After the delta re-review by C, the maintainer accepts
+or rejects each item; only then do the six slices become implementable tasks. No D-item changed.
