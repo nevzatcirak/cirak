@@ -34,9 +34,10 @@ type PromptInput struct {
 	Prompt         string `json:"prompt"`
 	IdempotencyKey string `json:"idempotency_key"`
 	// ADR-030 S2: exact provider/model and visible primary agent; both are optional (the configured
-	// default is used) and are always sent explicitly when a routing list is configured.
-	Model string `json:"model,omitempty" description:"exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default"`
-	Agent string `json:"agent,omitempty" description:"exact visible primary agent from harness.opencode.agents (OpenCode only; a claudecode: session refuses agent); omitted uses the configured default"`
+	// default is used) and are always sent explicitly when a routing list is configured. The guidance text is a `jsonschema` tag:
+	// jsonschema-go reads only that tag for the advertised description (a `description` tag is silently ignored; SCHEMA-DESC).
+	Model string `json:"model,omitempty" jsonschema:"exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default"`
+	Agent string `json:"agent,omitempty" jsonschema:"exact visible primary agent from harness.opencode.agents (OpenCode only; a claudecode: session refuses agent); omitted uses the configured default"`
 }
 type HistoryInput struct {
 	SessionID string `json:"session_id"`

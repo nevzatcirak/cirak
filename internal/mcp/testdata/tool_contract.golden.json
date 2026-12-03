@@ -3135,6 +3135,7 @@
       "additionalProperties": false,
       "properties": {
         "agent": {
+          "description": "exact visible primary agent from harness.opencode.agents (OpenCode only; a claudecode: session refuses agent); omitted uses the configured default",
           "maxLength": 64,
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
           "type": "string"
@@ -3153,6 +3154,7 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
             }
           ],
+          "description": "exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default",
           "maxLength": 128,
           "type": "string"
         },
