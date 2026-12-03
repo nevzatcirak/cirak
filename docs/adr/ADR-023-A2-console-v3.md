@@ -279,4 +279,3 @@ Every P3 is folded or declined here in one line.
 | A P3-5 the redaction caveat inside a closed `<details>` | **Folded**: one visible line stays on every page that shows harness text; both ADR-031 S4 sentences stay in the page and in the JSON twin (section 5) |
 | A P3-6 the Hallmark commit date; the Overview twin | **Folded**: the commit is dated 2026-11-11 and A1.13 is task #469 of 2026-11-21 (section 1.1); the twin is stated (above) |
 | A note: 426 versus 422 visible words | **Declined as a finding**: a counting difference; B recomputed exactly 422 and 212 from the same golden, so the figures stay |
-
