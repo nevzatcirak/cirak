@@ -107,6 +107,10 @@ type Options struct {
 	Audit AuditSource
 	// Label is the instance label of the top bar (CIRAK_DASHBOARD_LABEL); empty shows none.
 	Label string
+	// CodeLink builds the "Open in VS Code" deep link of a session's root (ADR-031 S5): it receives the roots of every session the
+	// Source lists and the root of THIS session, and returns ok=false for anything it will not link. Nil means the feature is not
+	// configured: the session page then shows neither the link nor the terminal commands.
+	CodeLink func(admittedRoots []string, root string) (string, bool)
 }
 
 func routes(src Source, opts Options) []Route {

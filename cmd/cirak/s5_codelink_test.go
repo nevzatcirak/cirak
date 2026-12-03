@@ -1,0 +1,62 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/console"
+)
+
+// ADR-031 S5: the deep-link keys are checked by `config check` (and so by `doctor`) the way the start checks them, and an invalid
+// value is a dashboard startup error.
+func TestConfigCheckAndStartRefuseAnInvalidDeepLinkConfig(t *testing.T) {
+	cases := map[string]map[string]string{
+		"an http code_url":     {console.EnvCodeURL: "http://code.example.test/", console.EnvCodeHosts: "code.example.test"},
+		"a host not in list":   {console.EnvCodeURL: "https://code.example.test/", console.EnvCodeHosts: "other.example.test"},
+		"a url without hosts":  {console.EnvCodeURL: "https://code.example.test/"},
+		"hosts without a url":  {console.EnvCodeHosts: "code.example.test"},
+		"a url with a path":    {console.EnvCodeURL: "https://code.example.test/x", console.EnvCodeHosts: "code.example.test"},
+		"a url with userinfo":  {console.EnvCodeURL: "https://u@code.example.test/", console.EnvCodeHosts: "code.example.test"},
+		"an upper-case host":   {console.EnvCodeURL: "https://CODE.example.test/", console.EnvCodeHosts: "code.example.test"},
+		"a wildcard code host": {console.EnvCodeURL: "https://code.example.test/", console.EnvCodeHosts: "*.example.test"},
+	}
+	for name, env := range cases {
+		var out strings.Builder
+		rep := &report{out: &out}
+		checkConsoleCodeLink(rep, func(k string) string { return env[k] })
+		if rep.refused != 1 || !strings.Contains(out.String(), "console.code_url / console.code_hosts") {
+			t.Errorf("%s: config check refused %d: %q", name, rep.refused, out.String())
+		}
+		if _, err := openDashboard(func(k string) string { return env[k] }, nil); err == nil {
+			t.Errorf("%s: the dashboard started with an invalid deep link", name)
+		}
+	}
+	good := map[string]string{console.EnvCodeURL: "https://code.example.test/", console.EnvCodeHosts: "code.example.test"}
+	var out strings.Builder
+	rep := &report{out: &out}
+	checkConsoleCodeLink(rep, func(k string) string { return good[k] })
+	if rep.refused != 0 || !strings.Contains(out.String(), "console deep link") {
+		t.Errorf("a valid config: refused %d: %q", rep.refused, out.String())
+	}
+	out.Reset()
+	rep = &report{out: &out}
+	checkConsoleCodeLink(rep, func(string) string { return "" })
+	if rep.refused != 0 || out.Len() != 0 {
+		t.Errorf("an unset link must be silent: %q", out.String())
+	}
+	// the builder the dashboard receives is nil without a link and builds only an admitted root with one
+	if codeLinkFunc(console.CodeLink{}) != nil {
+		t.Error("a disabled link produced a builder")
+	}
+	c, err := console.CodeLinkFromEnv(func(k string) string { return good[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := codeLinkFunc(c)
+	if u, ok := f([]string{"/srv/p"}, "/srv/p"); !ok || u != "https://code.example.test/?folder=/srv/p" {
+		t.Errorf("builder: %q %v", u, ok)
+	}
+	if _, ok := f([]string{"/srv/p"}, "/srv/q"); ok {
+		t.Error("the builder linked a root that is not admitted")
+	}
+}

@@ -204,6 +204,9 @@ type page struct {
 	Timeline     *tlView
 	TimelineItem *tlExpand
 	TimelineHref string // the detail page's link to the timeline
+	// The deep link and the terminal commands of the session page (ADR-031 S5).
+	CodeHref string
+	Terminal []termLine
 	// Polling: the client script polls the JSON model of this view (data-poll). Sig is the signature of the
 	// timeline (see execSignature): when the polled model's signature differs, the page is reloaded.
 	Poll, PollHarness, PollID, Sig string
@@ -314,6 +317,8 @@ type dash struct {
 	mod    map[string]modStamp
 	label  string // the instance label of the top bar
 	hc     healthCache
+	// codeLink builds the deep link of a session's root (Options.CodeLink); nil when the feature is not configured.
+	codeLink func(admittedRoots []string, root string) (string, bool)
 }
 
 func newDash(src Source, opts Options) *dash {
@@ -326,7 +331,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax)}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then
@@ -527,6 +532,7 @@ func (d *dash) detailHandler() http.Handler {
 		clockRows(p.Executions, d.now().UTC())
 		p.Poll, p.PollHarness, p.PollID = "detail", harness, id
 		p.Diff = d.detailSection(ctx, harness, id)
+		d.sessionExtras(ctx, harness, id, &p)
 		d.render(ctx, w, http.StatusOK, p)
 	})
 }
