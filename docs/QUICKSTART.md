@@ -119,6 +119,15 @@ under a workspace root is usable (ADR-029 A1); `--session <id>` restricts Cirak 
 workspace roots (and session IDs) you trust; discovery can make OpenCode bootstrap a directory's `.opencode` plugins, so an
 untrusted root is not safe even in read-only mode (CONTRACTS, "Discovery bootstraps native instances").
 
+One OpenCode server serves every repository under the roots: discovery lists the sessions of every project whose own
+worktree is under a root (OpenCode 1.19.4 `GET /project` plus `GET /session?scope=project` with that worktree) and, for
+every configured root, the sessions of the project that contains the root. The root's own scoped query resolves the
+project for that directory, which covers OpenCode's `global` project (used for a non-git directory, whose upstream
+worktree is the literal `/`) and a git project whose top level is above the root (for example `acl.roots=/repo/sub` for
+the repository at `/repo`); a project whose worktree is outside every root is not listed. A new repository under the
+same root therefore does not need its own server or a `WorkingDirectory` change. The session's own directory still has
+to be under a root for every call (ADR-029 A1).
+
 ## 3. `cirak init`: write and check the configuration
 
 ### 3.1 Interactive local mode (the normal path)
@@ -284,6 +293,18 @@ socket, whether an execution is in flight and **refuse** if one is, or if the an
 `--force`. A default setup has no `writer.admin_socket`, so the answer is "cannot determine" and these commands need
 `--force` until you configure the admin socket (it is the guard failing closed, not a fault); with the Claude Code
 adapter enabled the answer is also unknown.
+
+**An execution that ended unresolved with its child gone** (R4-INFLIGHT; for example a Claude run that ended `unknown` with
+`IDENTITY_MISMATCH` and whose CLI exited) still counts as in flight, because its session guard is held and only the operator
+releases it (ADR-021 D14 Q3): the restart does not do that for you. `cirak status` then prints `unresolved (child exited): N of the
+in-flight executions` and the refusal of `stop`/`restart` names the class and prints the exact command, for example
+`cirak admin release-guard --session claudecode:<uuid> --execution <execution_id> --ticket TICKET` (run it as the service user;
+`TICKET` is a label you choose). The list is a snapshot as of the child's exit; the release re-checks live that the child exited and
+its process group is empty. **After a successful release the run no longer counts in flight and is no longer listed**, so the restart
+proceeds without `--force`. `--force` still overrides, and then drops the memory-only guard without that check. A child that may still be
+alive (a running one, one whose exit is unknown, or one whose process group is not empty) is never listed as exited and keeps the plain
+refusal. The ids are validated against their closed forms before they are printed; the admin `status` answer carries the same list,
+bounded to ten entries, and so does the client.
 
 `uninstall --purge` removes only files Cirak wrote, checked again right before each removal: the config and the token
 only if they look like the files `init` writes, the overlay and lock directories only at `<state>/cirak/overlay` and

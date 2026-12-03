@@ -227,3 +227,35 @@ func TestACopiedPolicyKeepsItsAdmissionMode(t *testing.T) {
 		t.Error("a copied root-admission policy changed mode")
 	}
 }
+
+// R4-DISC review #866 P3-2/#867 P3-1: the directory-only check used before a discovery bootstrap refuses a path
+// whose real path is outside the roots (and a symlink that resolves elsewhere).
+func TestDirectoryAllowedChecksTheRealPathUnderARoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	sub := filepath.Join(root, "sub")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{sub, outside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := NewRootAdmitting([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if ok, err := p.DirectoryAllowed(ctx, sub); err != nil || !ok {
+		t.Fatalf("a directory under the root: ok=%v err=%v", ok, err)
+	}
+	if ok, err := p.DirectoryAllowed(ctx, outside); err != nil || ok {
+		t.Fatalf("a directory outside the root: ok=%v err=%v", ok, err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := p.DirectoryAllowed(ctx, link); err != nil || ok {
+		t.Fatalf("a symlink resolving outside the root: ok=%v err=%v", ok, err)
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
 // S3 restart guard: a read-only status operation that returns the in-flight
@@ -49,5 +51,29 @@ func TestAdminStatusRespectsThePeerUID(t *testing.T) {
 	defer cancel()
 	if _, err := CallStatus(ctx, h.socket); err == nil {
 		t.Fatal("a foreign peer read the in-flight status")
+	}
+}
+
+// R4-INFLIGHT (#835): a reporter that also lists the executions whose child is gone adds the bounded list to the answer; one that
+// does not, answers the count only (an older or OpenCode-only reporter).
+type stubStatusUnresolved struct {
+	stubStatus
+	list []execution.UnresolvedRun
+}
+
+func (s stubStatusUnresolved) UnresolvedExited() []execution.UnresolvedRun { return s.list }
+
+func TestAdminStatusCarriesTheUnresolvedExitedList(t *testing.T) {
+	h := start(t, os.Geteuid(), &stubReleaser{})
+	want := execution.UnresolvedRun{SessionID: "claudecode:ee47ece4-ff62-423e-9b27-67c9401e5c60", ExecutionID: "112bc40e64d7f9b9f28cd647847fb2e2"}
+	h.srv.Status = stubStatusUnresolved{stubStatus{n: 1}, []execution.UnresolvedRun{want}}
+	st, err := CallStatusDetail(context.Background(), h.socket)
+	if err != nil || st.InFlight != 1 || len(st.Unresolved) != 1 || st.Unresolved[0] != want {
+		t.Fatalf("CallStatusDetail = %+v, %v", st, err)
+	}
+	h.srv.Status = stubStatus{n: 1}
+	st, err = CallStatusDetail(context.Background(), h.socket)
+	if err != nil || st.InFlight != 1 || len(st.Unresolved) != 0 {
+		t.Fatalf("a count-only reporter: %+v, %v", st, err)
 	}
 }

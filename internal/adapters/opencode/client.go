@@ -225,9 +225,47 @@ func (c *Client) doHeaders(ctx context.Context, method, path string, body, out a
 	}
 	return nil
 }
-func (c *Client) List(ctx context.Context) ([]Session, error) {
+func (c *Client) List(ctx context.Context) ([]Session, error) { return c.ListLimit(ctx, 0) }
+
+// ListLimit is List with an optional server-side limit on the plain GET /session (the server's own current
+// project). A limit of 0 keeps the server default (100 on OpenCode 1.19.4); the R4-DISC 404 fallback asks for
+// maxDiscovered+1 so a long fallback list is not silently cut at 100.
+func (c *Client) ListLimit(ctx context.Context, limit int) ([]Session, error) {
+	path := "/session"
+	if limit > 0 {
+		path += "?limit=" + strconv.Itoa(limit)
+	}
 	var s []Session
-	e := c.do(ctx, "GET", "/session", nil, &s)
+	e := c.do(ctx, "GET", path, nil, &s)
+	return s, e
+}
+
+// Project is one OpenCode project as GET /project (OpenCode 1.19.4) returns it. Worktree is the project's main checkout;
+// the extra sandboxes are not part of admission (the session's own Directory is revalidated per call).
+type Project struct {
+	ID       string `json:"id"`
+	Worktree string `json:"worktree"`
+}
+
+// Projects lists every project the server knows (GET /project), independent of the server's current working directory.
+// An older server without this endpoint answers 404; the caller may fall back to List (its current project only).
+func (c *Client) Projects(ctx context.Context) ([]Project, error) {
+	var p []Project
+	e := c.do(ctx, "GET", "/project", nil, &p)
+	return p, e
+}
+
+// ListScoped lists the sessions of the project selected by this client's directory (GET /session with scope=project,
+// OpenCode 1.19.4). The server's plain GET /session is project-scoped to its own cwd; scope=project resolves the project
+// from the request directory and returns all its sessions. limit > 0 bounds the page; the caller checks the bound.
+func (c *Client) ListScoped(ctx context.Context, limit int) ([]Session, error) {
+	q := url.Values{}
+	q.Set("scope", "project")
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var s []Session
+	e := c.do(ctx, "GET", "/session?"+q.Encode(), nil, &s)
 	return s, e
 }
 func (c *Client) Get(ctx context.Context, id string) (Session, error) {
