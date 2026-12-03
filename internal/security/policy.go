@@ -195,7 +195,18 @@ var allowChecks = bounded.NewGroup[allowKey, bool](16, 2*time.Second)
 // (false, ErrCheckUnavailable): never allowed by default. Concurrent callers for
 // the same policy and directory share one check.
 func (p *Policy) AllowsContext(ctx context.Context, id, directory string) (bool, error) {
-	if !p.Admits(id) || !filepath.IsAbs(directory) {
+	if p == nil || !p.Admits(id) {
+		return false, nil
+	}
+	return p.DirectoryAllowed(ctx, directory)
+}
+
+// DirectoryAllowed is the directory half of AllowsContext: the directory is its own canonical path, lies under
+// an approved root that is still the same directory as at startup, and the check is bounded like AllowsContext.
+// It is for the paths a discovery call is about to bootstrap natively before any session is listed (R4-DISC,
+// review #866 P3-2/#867 P3-1); the per-session check remains AllowsContext.
+func (p *Policy) DirectoryAllowed(ctx context.Context, directory string) (bool, error) {
+	if p == nil || !filepath.IsAbs(directory) {
 		return false, nil
 	}
 	ok, e := allowChecks.Do(ctx, allowKey{p, directory}, func(context.Context) bool { return p.directoryAllowed(directory) })

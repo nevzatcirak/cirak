@@ -461,7 +461,9 @@ func TestProductionSourceSingleSupersedingReject(t *testing.T) {
 // D12 exception (b): allow_once is never sent, and the refusal needs no native call at all.
 func TestProductionSourceNeverSendsAllowOnce(t *testing.T) {
 	fx := newSourceFixture(t, withEpoch())
+	fx.nat.mu.Lock() // nativeFake.ServeHTTP appends to reqs under this mutex from the fixture's own goroutines
 	before := len(fx.nat.reqs)
+	fx.nat.mu.Unlock()
 	in := fx.in()
 	in.Decision = "allow_once"
 	_, err := fx.m.ReplyPermission(context.Background(), in)
