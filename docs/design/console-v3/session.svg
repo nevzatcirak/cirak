@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 820" width="1200" height="820" role="img" aria-labelledby="t d" font-family="system-ui, sans-serif" font-size="13">
+<title id="t">Session page wireframe (sample data)</title>
+<desc id="d">Wireframe of the proposed session page: a compact header, a visual execution timeline on a time axis, and the changes beside it. Sample data, not a screenshot.</desc>
+<rect width="1200" height="820" fill="#121212"/>
+<rect x="0" y="0" width="1200" height="48" fill="#1e1e1e"/><line x1="0" y1="48" x2="1200" y2="48" stroke="#333333"/>
+<text x="24" y="30" fill="#e0e0e0" font-size="17" font-weight="700" text-anchor="start">Cirak</text>
+<text x="120" y="30" fill="#a6a6a6" font-size="14" font-weight="400" text-anchor="start">Overview</text>
+<text x="220" y="30" fill="#e0e0e0" font-size="14" font-weight="700" text-anchor="start">Sessions</text>
+<line x1="220" y1="40" x2="284" y2="40" stroke="#64b5f6" stroke-width="2"/>
+<text x="320" y="30" fill="#a6a6a6" font-size="14" font-weight="400" text-anchor="start">Audit</text>
+<text x="396" y="30" fill="#a6a6a6" font-size="14" font-weight="400" text-anchor="start">Health</text>
+<text x="1176" y="30" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="end">read-only</text>
+<text x="24" y="90" fill="#e0e0e0" font-size="22" font-weight="700" text-anchor="start">Fix flaky retry test</text>
+<rect x="24" y="104" width="88" height="26" rx="13" fill="#1e1e1e" stroke="#333333"/>
+<circle cx="40" cy="117" r="5" fill="#64b5f6"/><text x="54" y="122" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">running</text>
+<rect x="119.80000000000001" y="104" width="83" height="26" rx="13" fill="#1e1e1e" stroke="#333333"/>
+<text x="131.8" y="122" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">OpenCode</text>
+<rect x="211.0" y="104" width="172" height="26" rx="13" fill="#1e1e1e" stroke="#333333"/>
+<text x="223.0" y="122" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">model provider/model</text>
+<rect x="391.0" y="104" width="105" height="26" rx="13" fill="#1e1e1e" stroke="#333333"/>
+<text x="403.0" y="122" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">agent build</text>
+<rect x="504.4" y="104" width="120" height="26" rx="13" fill="#1e1e1e" stroke="#333333"/>
+<text x="516.4" y="122" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">shyntr/shyntr</text>
+<rect x="632.5999999999999" y="104" width="83" height="26" rx="13" fill="#1e1e1e" stroke="#333333"/>
+<text x="644.5999999999999" y="122" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">53 s ago</text>
+<text x="24" y="156" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">Details (id, path, guard) are one click away.</text>
+<text x="24" y="196" fill="#e0e0e0" font-size="15" font-weight="700" text-anchor="start">Executions</text>
+<rect x="24" y="206" width="730" height="300" fill="#1e1e1e" stroke="#333333"/>
+<text x="40" y="230" fill="#a6a6a6" font-size="11" font-weight="400" text-anchor="start">execution</text>
+<text x="730" y="230" fill="#a6a6a6" font-size="11" font-weight="400" text-anchor="end">state</text>
+<line x1="190" y1="266" x2="730" y2="266" stroke="#333333" stroke-dasharray="1 0"/>
+<text x="40" y="271" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">7a2c91e0</text>
+<rect x="443" y="256" width="207" height="20" fill="#64b5f6"/>
+<rect x="646" y="249" width="8" height="8" fill="#ffb74d"/><circle cx="664" cy="266" r="5" fill="#64b5f6"/><text x="676" y="271" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">running</text>
+<line x1="190" y1="310" x2="730" y2="310" stroke="#333333" stroke-dasharray="1 0"/>
+<text x="40" y="315" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">b81f03d4</text>
+<rect x="365" y="300" width="78" height="20" fill="#ffb74d"/>
+<rect x="439" y="293" width="8" height="8" fill="#ffb74d"/><rect x="659" y="305" width="10" height="10" fill="#ffb74d"/><text x="676" y="315" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">waiting</text>
+<line x1="190" y1="354" x2="730" y2="354" stroke="#333333" stroke-dasharray="1 0"/>
+<text x="40" y="359" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">c4d2aa10</text>
+<rect x="273" y="344" width="87" height="20" fill="#81c784"/>
+<circle cx="664" cy="354" r="5" fill="none" stroke="#81c784" stroke-width="2"/><text x="676" y="359" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">completed</text>
+<line x1="190" y1="398" x2="730" y2="398" stroke="#333333" stroke-dasharray="1 0"/>
+<text x="40" y="403" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">e90b7731</text>
+<rect x="227" y="388" width="41" height="20" fill="#ef9a9a"/>
+<path d="M227 388l41 20" stroke="#121212" stroke-width="2"/><path d="M659 393L669 403M669 393L659 403" stroke="#ef9a9a" stroke-width="2.5"/><text x="676" y="403" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">failed</text>
+<line x1="190" y1="442" x2="730" y2="442" stroke="#333333" stroke-dasharray="1 0"/>
+<text x="40" y="447" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">1f3a5c92</text>
+<rect x="190" y="432" width="32" height="20" fill="#e57373"/>
+<polygon points="222,426 229,436 215,436" fill="#e57373"/><polygon points="664,436 670,447 658,447" fill="#e57373"/><text x="676" y="447" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">stalled</text>
+<text x="190" y="496" fill="#a6a6a6" font-size="11" font-weight="400" text-anchor="start">11:58</text>
+<text x="420.0" y="496" fill="#a6a6a6" font-size="11" font-weight="400" text-anchor="start">12:20</text>
+<text x="650" y="496" fill="#a6a6a6" font-size="11" font-weight="400" text-anchor="start">now</text>
+<text x="24" y="530" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">Each bar is one execution; its length is wall time. Markers show a permission wait or a stall at the time observed.</text>
+<text x="790" y="196" fill="#e0e0e0" font-size="15" font-weight="700" text-anchor="start">Changes in the working tree</text>
+<rect x="790" y="206" width="386" height="300" fill="#1e1e1e" stroke="#333333"/>
+<text x="806" y="232" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">services/billing/retry.go</text>
+<rect x="806" y="240" width="159" height="12" fill="#81c784"/><rect x="965" y="240" width="34" height="12" fill="#ef9a9a"/>
+<text x="1160" y="251" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="end">+14 -3</text>
+<text x="806" y="284" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">services/billing/retry_test.go</text>
+<rect x="806" y="292" width="250" height="12" fill="#81c784"/><rect x="1056" y="292" width="0" height="12" fill="#ef9a9a"/>
+<text x="1160" y="303" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="end">+22 -0</text>
+<text x="806" y="336" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">docs/runbook.md</text>
+<rect x="806" y="344" width="34" height="12" fill="#81c784"/><rect x="840" y="344" width="102" height="12" fill="#ef9a9a"/>
+<text x="1160" y="355" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="end">+3 -9</text>
+<text x="806" y="388" fill="#e0e0e0" font-size="12" font-weight="400" text-anchor="start">go.mod</text>
+<rect x="806" y="396" width="11" height="12" fill="#81c784"/><rect x="817" y="396" width="11" height="12" fill="#ef9a9a"/>
+<text x="1160" y="407" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="end">+1 -1</text>
+<text x="24" y="570" fill="#e0e0e0" font-size="15" font-weight="700" text-anchor="start">Timeline</text>
+<rect x="24" y="588" width="1152" height="46" fill="#1e1e1e" stroke="#333333"/>
+<text x="40" y="616" fill="#e0e0e0" font-size="13" font-weight="700" text-anchor="start">assistant</text>
+<text x="130" y="616" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">12:31</text>
+<text x="200" y="616" fill="#e0e0e0" font-size="13" font-weight="400" text-anchor="start">Tests pass after the retry backoff change.</text>
+<rect x="24" y="644" width="1152" height="46" fill="#1e1e1e" stroke="#333333"/>
+<text x="40" y="672" fill="#e0e0e0" font-size="13" font-weight="700" text-anchor="start">tool</text>
+<text x="130" y="672" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">12:30</text>
+<text x="200" y="672" fill="#e0e0e0" font-size="13" font-weight="400" text-anchor="start">bash: go test ./services/billing/ (command collapsed)</text>
+<rect x="24" y="700" width="1152" height="46" fill="#1e1e1e" stroke="#333333"/>
+<text x="40" y="728" fill="#e0e0e0" font-size="13" font-weight="700" text-anchor="start">user</text>
+<text x="130" y="728" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">12:28</text>
+<text x="200" y="728" fill="#e0e0e0" font-size="13" font-weight="400" text-anchor="start">Please fix the flaky retry test.</text>
+<text x="24" y="780" fill="#a6a6a6" font-size="12" font-weight="400" text-anchor="start">Redaction is a convenience; Cirak does not see the chat text. These two sentences sit behind a ? control.</text>
+</svg>
