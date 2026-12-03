@@ -81,17 +81,22 @@ func ValidTranscriptPath(p, home string) bool {
 }
 
 // singleSettingsDoc is the fixed inline --settings JSON of the single-user mode (ADR-021 A1 section 2.5 items 2 to 4):
-// hooks off, the root's CLAUDE.md files excluded, auto memory, checkpointing and account connectors off, the two
+// hooks off, the root's CLAUDE.md files excluded, auto memory, checkpointing, account connectors and account-synced plugins off, the two
 // disable variables again in env (#708 P3-1: a user-scope env block must not beat the process environment), reads
 // outside the working directory blocked, and the deny rules.
 type singleSettingsDoc struct {
-	DisableAllHooks           bool              `json:"disableAllHooks"`
-	ClaudeMdExcludes          []string          `json:"claudeMdExcludes"`
-	AutoMemoryEnabled         bool              `json:"autoMemoryEnabled"`
-	FileCheckpointingEnabled  bool              `json:"fileCheckpointingEnabled"`
-	DisableClaudeAiConnectors bool              `json:"disableClaudeAiConnectors"`
-	Env                       map[string]string `json:"env"`
-	Permissions               struct {
+	DisableAllHooks           bool     `json:"disableAllHooks"`
+	ClaudeMdExcludes          []string `json:"claudeMdExcludes"`
+	AutoMemoryEnabled         bool     `json:"autoMemoryEnabled"`
+	FileCheckpointingEnabled  bool     `json:"fileCheckpointingEnabled"`
+	DisableClaudeAiConnectors bool     `json:"disableClaudeAiConnectors"`
+	// SyncClaudeAiPlugins is false: the plugins an account has switched on in claude.ai are not synced into this run (R4-PLUGINS,
+	// #830: the live run named `plugins=5` and nothing else). Per-invocation, in the inline settings, nothing written to the
+	// account's own files. It does not cover plugins installed locally or required by an organization; the init check stays strict
+	// (plugins must be 0), so a plugin this key does not remove still fails the run closed.
+	SyncClaudeAiPlugins bool              `json:"syncClaudeAiPlugins"`
+	Env                 map[string]string `json:"env"`
+	Permissions         struct {
 		BlockReadsOutsideWorkingDirectories bool     `json:"blockReadsOutsideWorkingDirectories"`
 		Deny                                []string `json:"deny"`
 	} `json:"permissions"`
@@ -159,6 +164,7 @@ func renderSingleSettings(root string, entries []string) (string, error) {
 	}
 	d.Env = map[string]string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"}
 	d.DisableClaudeAiConnectors = true
+	d.SyncClaudeAiPlugins = false
 	d.Permissions.BlockReadsOutsideWorkingDirectories = true
 	for _, tool := range singleDenyTools {
 		for _, p := range entries {

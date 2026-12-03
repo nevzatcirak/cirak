@@ -502,7 +502,7 @@ passed, `cwd` equal to the directory, the version equal to the pin, `permissionM
 cd /opt/cirak/workspace/hello
 U=$(python3 -c 'import uuid; print(uuid.uuid4())')
 FLAGS='--output-format stream-json --verbose --permission-mode default --permission-prompts none --setting-sources user --strict-mcp-config --tools Read,Glob,Grep --disallowedTools mcp__* --max-turns 1'
-SET='{"disableAllHooks":true,"disableClaudeAiConnectors":true,"autoMemoryEnabled":false,"fileCheckpointingEnabled":false}'
+SET='{"disableAllHooks":true,"disableClaudeAiConnectors":true,"syncClaudeAiPlugins":false,"autoMemoryEnabled":false,"fileCheckpointingEnabled":false}'
 SHOW='import sys,json
 for l in sys.stdin:
     e=json.loads(l)
@@ -519,3 +519,28 @@ tool set differ from the profile (the inline `--settings` is not enough; the fix
 clean and step B's `session_id` is not `$U`, the CLI starts a NEW session on a path resume (the Bridge's `--resume <path>` form needs the
 `--resume <uuid>` form instead, a change to ADR-021 A1 section 3.3 item 8 for the maintainer to decide). If `cwd` differs, the project path
 is not the resolved directory. The throwaway session's transcript can be deleted afterwards: `rm ~/.claude/projects/*/"$U".jsonl`.
+
+### 9.1 `IDENTITY_MISMATCH: plugins=N` (R4-PLUGINS, #830)
+
+**Live finding (rc.4, 2026-12-03).** A run on `claudecode:ee47ece4-...` ended `unknown` with `IDENTITY_MISMATCH: plugins=5`: the session id, cwd,
+version, permission mode, API key source, `mcp_servers` and tools all matched; only the five plugins the account loads into a headless
+run differed from the profile (0). The check was right to fail closed, and it is unchanged: plugins must still be 0.
+
+**What the Bridge now passes.** The fixed inline `--settings` document carries `"syncClaudeAiPlugins":false`, per invocation, nothing written to the
+account's files. Source (official Claude Code docs, accessed 2026-12-03; the pages carry no version for this entry): the plugin-loading page
+(https://code.claude.com/docs/en/plugins/loading) says a plugin turned on for the claude.ai account "also loads in Claude Code", that terminal
+sessions sync them at start (v2.1.273 or later), and that `"<name>@synced": false` or `syncClaudeAiPlugins` set to `false` in user settings turns
+the sync off; the CLI reference (https://code.claude.com/docs/en/cli-reference) has no `--no-plugins` flag, and no `CLAUDE_CODE_DISABLE_PLUGINS`
+variable appears in the env-var page read. Precedence (https://code.claude.com/docs/en/settings): managed, command line, local, project, user.
+
+**UNVERIFIED, to confirm live (operator-present).** (1) The pages document `syncClaudeAiPlugins` under USER settings; that the same key in the
+inline `--settings` (the command-line scope, higher precedence) takes effect on 2.1.333 is inferred from the precedence rule, not stated. (2)
+It covers account-synced plugins only. A plugin installed locally for the service account, or one an organization requires ("Org-required plugins
+load regardless" per the loading page), is NOT removed by it; per-id `enabledPlugins` overrides need the ids, which the Bridge cannot know. (3)
+`--bare` skips synced plugins but "doesn't use your subscription login" (https://code.claude.com/docs/en/headless): not usable here.
+
+**Check after the upgrade.** Send one prompt to the same session. If the run completes, the mechanism took effect. If it still ends
+`IDENTITY_MISMATCH: plugins=N`, list what the account loads, read-only, as the service user, and decide: `claude plugin list --json` (counts and ids;
+do not paste private marketplace names into a ticket). A locally installed plugin can be switched off with `claude plugin disable <id>` (the loading page: it saves
+`"<name>@synced": false` in the user's settings for a synced one); that changes that account's own state, so it is an operator action, not the Bridge's. An
+uninstall form was not checked (UNVERIFIED). The profile is not relaxed.
