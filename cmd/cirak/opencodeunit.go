@@ -34,6 +34,11 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 		case strings.HasSuffix(n, ".service"):
 			files = append(files, filepath.Join(dir, n))
 		case strings.HasSuffix(n, ".service.d"):
+			// lstat first: a symlinked drop-in directory is not followed, exactly like a symlinked unit file (#818 P3-5)
+			if li, err := os.Lstat(filepath.Join(dir, n)); err != nil || li.Mode()&os.ModeSymlink != 0 || !li.IsDir() {
+				notes = append(notes, "the OpenCode unit directory "+n+" is not a plain directory (a symlink or another type) and was not read")
+				continue
+			}
 			sub, err := os.ReadDir(filepath.Join(dir, n))
 			if err != nil {
 				notes = append(notes, "the OpenCode unit directory "+n+" cannot be read")
@@ -49,8 +54,14 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 	sort.Strings(files)
 	// the unit file before its drop-ins, per unit (systemd reads the unit, then the drop-ins in name order)
 	sort.SliceStable(files, func(i, j int) bool { return unitOrder(files[i]) < unitOrder(files[j]) })
-	state := map[string][]string{} // key -> paths of the files read so far (so a reset clears them)
+	// unit -> key -> paths read so far for that unit: a reset clears only the list of the SAME unit (its unit file and its own
+	// drop-ins), never the sources another unit named (#818 P2-1). The result is the union over all units.
+	state := map[string]map[string][]string{}
 	for _, f := range files {
+		unit := secretUnitOf(f)
+		if state[unit] == nil {
+			state[unit] = map[string][]string{}
+		}
 		info, err := os.Lstat(f)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			notes = append(notes, "the OpenCode unit file "+filepath.Base(f)+" is not a regular file (a symlink or another type) and was not read")
@@ -65,8 +76,8 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 			notes = append(notes, "the OpenCode unit file "+filepath.Base(f)+" cannot be read")
 			continue
 		}
-		for _, raw := range strings.Split(string(data), "\n") {
-			line := strings.TrimSpace(raw)
+		for _, ll := range logicalLines(string(data)) {
+			line := strings.TrimSpace(ll.text)
 			if line == "" || line[0] == '#' || line[0] == ';' {
 				continue
 			}
@@ -80,16 +91,33 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 			default:
 				continue
 			}
+			if ll.continued {
+				// a line continued with a trailing backslash is not followed: never a silent gap (#818 P3-2)
+				notes = append(notes, "a "+key+" entry of "+filepath.Base(f)+" is a continued line (trailing backslash) and was not taken")
+				continue
+			}
 			if val == "" {
-				state[key] = nil // systemd: an empty assignment resets the list
+				// systemd.exec documents the reset for EnvironmentFile= only; for LoadCredential[Encrypted]= it is not documented,
+				// so it is NOT honoured (the list stays: over-protecting is the safe side)
+				if key == "EnvironmentFile" {
+					state[unit][key] = nil
+				}
 				continue
 			}
 			if key == "EnvironmentFile" {
 				val = strings.TrimPrefix(val, "-")
-			} else if _, p, ok := strings.Cut(val, ":"); ok {
+			} else if id, p, ok := strings.Cut(val, ":"); ok {
+				_ = id
 				val = p
 			} else {
-				notes = append(notes, "a "+key+" entry of "+filepath.Base(f)+" has no path and was not taken")
+				// no path: systemd looks the id up in the credstore directories of the user manager (systemd.exec, Credentials)
+				cands, why := credstoreCandidates(val, key == "LoadCredentialEncrypted", home, runtimeDir)
+				if why != "" {
+					notes = append(notes, fmt.Sprintf("a %s entry of %s was not taken: %s", key, filepath.Base(f), why))
+					continue
+				}
+				notes = append(notes, fmt.Sprintf("a %s entry of %s names no path: the credstore candidate paths of the user manager were protected", key, filepath.Base(f)))
+				state[unit][key] = append(state[unit][key], cands...)
 				continue
 			}
 			abs, why := expandUnitPath(val, home, uid, runtimeDir)
@@ -97,15 +125,17 @@ func opencodeUnitSecrets(home string, uid int, runtimeDir string) (paths, notes 
 				notes = append(notes, fmt.Sprintf("a %s path of %s was not taken: %s", key, filepath.Base(f), why))
 				continue
 			}
-			state[key] = append(state[key], abs)
+			state[unit][key] = append(state[unit][key], abs)
 		}
 	}
 	seen := map[string]bool{}
-	for _, list := range state {
-		for _, p := range list {
-			if !seen[p] {
-				seen[p] = true
-				paths = append(paths, p)
+	for _, byKey := range state {
+		for _, list := range byKey {
+			for _, p := range list {
+				if !seen[p] {
+					seen[p] = true
+					paths = append(paths, p)
+				}
 			}
 		}
 	}
@@ -160,4 +190,66 @@ func expandUnitPath(v, home string, uid int, runtimeDir string) (string, string)
 		return "", "it is not an absolute clean path without glob, quote or control characters"
 	}
 	return p, ""
+}
+
+// secretUnitOf is the unit a file belongs to: the unit file's own name, or the unit of a drop-in directory ("x.service.d" -> "x.service").
+func secretUnitOf(p string) string {
+	if filepath.Base(filepath.Dir(p)) != "user" {
+		return strings.TrimSuffix(filepath.Base(filepath.Dir(p)), ".d")
+	}
+	return filepath.Base(p)
+}
+
+type logicalLine struct {
+	text      string
+	continued bool // the line was joined from several physical lines
+}
+
+// logicalLines joins lines that end with a backslash (systemd.syntax: a continuation), marking the joined line.
+func logicalLines(data string) []logicalLine {
+	var out []logicalLine
+	var cur strings.Builder
+	joined := false
+	for _, raw := range strings.Split(data, "\n") {
+		if strings.HasSuffix(raw, "\\") {
+			cur.WriteString(strings.TrimSuffix(raw, "\\"))
+			cur.WriteByte(' ')
+			joined = true
+			continue
+		}
+		cur.WriteString(raw)
+		out = append(out, logicalLine{text: cur.String(), continued: joined})
+		cur.Reset()
+		joined = false
+	}
+	if cur.Len() > 0 {
+		out = append(out, logicalLine{text: cur.String(), continued: true})
+	}
+	return out
+}
+
+// credstoreCandidates are the paths where the user manager looks up a credential id given without a path (systemd.exec,
+// "Credentials": $XDG_CONFIG_HOME/credstore, $XDG_RUNTIME_DIR/credstore, $HOME/.local/lib/credstore, and for the Encrypted variant
+// the .encrypted directories). The id must be a plain file name. The candidates are assumed under ~/.config for XDG_CONFIG_HOME.
+func credstoreCandidates(id string, encrypted bool, home, runtimeDir string) ([]string, string) {
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/%\x00\\\"*?[") || strings.IndexFunc(id, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return nil, "the credential id is not a plain file name"
+	}
+	dirs := []string{filepath.Join(home, ".config", "credstore"), filepath.Join(home, ".local", "lib", "credstore")}
+	if encrypted {
+		dirs = append(dirs, filepath.Join(home, ".config", "credstore.encrypted"), filepath.Join(home, ".local", "lib", "credstore.encrypted"))
+	}
+	if runtimeDir != "" {
+		dirs = append(dirs, filepath.Join(runtimeDir, "credstore"))
+		if encrypted {
+			dirs = append(dirs, filepath.Join(runtimeDir, "credstore.encrypted"))
+		}
+	}
+	var out []string
+	for _, d := range dirs {
+		if p := filepath.Join(d, id); validDenyPath(p) {
+			out = append(out, p)
+		}
+	}
+	return out, ""
 }
