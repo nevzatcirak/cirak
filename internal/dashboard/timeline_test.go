@@ -256,7 +256,7 @@ func TestEveryItemOfEverySourceHasAUniquePos(t *testing.T) {
 		diffs[i] = DiffLine{File: fmt.Sprintf("f%03d.go", i), Additions: i}
 	}
 	big := nmsg(1, 30, "user")
-	big.Item = NewMessageItem("user", parts, "changes", diffs)
+	big.Item = NewMessageItem(nil, "user", parts, "changes", diffs)
 	in.Native = &fakeNative{msgs: []NativeMessage{big, nmsg(2, 31, "assistant")}}
 	items, _ := drain(t, in, 100)
 	seen := map[string]bool{}
@@ -409,7 +409,7 @@ func TestAPageEndsBeforeAnItemThatWouldExceedTheCapAndTheCursorAdvances(t *testi
 			parts[j] = PartLine{ID: fmt.Sprintf("prt_%d_%d", i, j), Type: "text", Text: strings.Repeat("a", TimelineTextBytes)}
 		}
 		m := nmsg(i, i, "assistant")
-		m.Item = NewMessageItem("assistant", parts, "", nil) // ~64 KiB of text: capped by the item rule
+		m.Item = NewMessageItem(nil, "assistant", parts, "", nil) // ~64 KiB of text: capped by the item rule
 		fn.msgs = append(fn.msgs, m)
 	}
 	in.Native = fn
@@ -440,7 +440,7 @@ func TestAPageEndsBeforeAnItemThatWouldExceedTheCapAndTheCursorAdvances(t *testi
 	}
 	// a single oversized item is truncated by its own caps and the cursor still advances
 	one := nmsg(1, 1, "user")
-	one.Item = NewMessageItem("user", []PartLine{{ID: "p", Type: "text", Text: strings.Repeat("z", 4*TimelineTextBytes)}}, "", nil)
+	one.Item = NewMessageItem(nil, "user", []PartLine{{ID: "p", Type: "text", Text: strings.Repeat("z", 4*TimelineTextBytes)}}, "", nil)
 	if got := len(one.Item.Parts[0].Text); got != TimelineTextBytes || one.Item.Parts[0].TextTruncated != 3*TimelineTextBytes {
 		t.Fatalf("one text: %d bytes shown, %d dropped", got, one.Item.Parts[0].TextTruncated)
 	}
@@ -987,7 +987,7 @@ func TestTheHeaderTakesItsBytesFromTheItemBudget(t *testing.T) {
 			parts[j] = PartLine{ID: fmt.Sprintf("prt_%d_%d", i, j), Type: "text", Text: strings.Repeat("a", TimelineTextBytes)}
 		}
 		m := nmsg(i, i, "assistant")
-		m.Item = NewMessageItem("assistant", parts, "", nil)
+		m.Item = NewMessageItem(nil, "assistant", parts, "", nil)
 		fn.msgs = append(fn.msgs, m)
 	}
 	var files []DiffFile
@@ -1030,7 +1030,7 @@ func TestTheMarshaledPageNeverExceedsTheCapWhateverTheBytes(t *testing.T) {
 	fn := &fakeNative{}
 	for i := 1; i <= 6; i++ {
 		m := nmsg(i, i, "assistant")
-		m.Item = NewMessageItem("assistant", parts, "changes", diffs)
+		m.Item = NewMessageItem(nil, "assistant", parts, "changes", diffs)
 		fn.msgs = append(fn.msgs, m)
 	}
 	in := baseIn()
@@ -1073,7 +1073,7 @@ func TestTheMarshaledPageNeverExceedsTheCapWhateverTheBytes(t *testing.T) {
 // #796 P3-5: every string of a part line is capped, not only Text and Title.
 func TestEveryPartLineFieldIsCapped(t *testing.T) {
 	long := strings.Repeat("z", 5_000_000)
-	m := NewMessageItem("assistant", []PartLine{{ID: long, Type: long, Tool: long, Status: long, Title: long, Text: long}}, long, []DiffLine{{File: long}})
+	m := NewMessageItem(nil, "assistant", []PartLine{{ID: long, Type: long, Tool: long, Status: long, Title: long, Text: long}}, long, []DiffLine{{File: long}})
 	b, _ := json.Marshal(m)
 	if len(b) > 64<<10 {
 		t.Fatalf("one capped message item is %d bytes", len(b))
@@ -1092,7 +1092,7 @@ func TestAnEscapeHeavyMessageIsFittedNotReplaced(t *testing.T) {
 	for i := range parts {
 		parts[i] = PartLine{ID: fmt.Sprintf("p%d", i), Type: "text", Text: strings.Repeat("<", TimelineTextBytes)} // ~48 KiB marshaled each
 	}
-	m := NewMessageItem("assistant", parts, "", nil)
+	m := NewMessageItem(nil, "assistant", parts, "", nil)
 	b, _ := json.Marshal(m)
 	if len(b) > TimelineItemMarshaledBytes || !m.Truncated || len(m.Parts) == 0 || len(m.Parts) >= 8 || m.PartsMore+len(m.Parts) != 8 {
 		t.Fatalf("fit: %d bytes, truncated %v, %d parts shown, %d more", len(b), m.Truncated, len(m.Parts), m.PartsMore)

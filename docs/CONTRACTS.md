@@ -1428,7 +1428,9 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_DASHBOARD_REDACT_EXTRA` | **Slice-5a proposal name** (the ADR names none): a JSON array of at most 16 RE2 patterns of 1 to 256 bytes, additive to the shipped redaction list (always on). An invalid value is a startup error and is never logged. |
 
 - **Routes:** `/` (session list), `/session/<harness>/<id>` (detail, executions, diffs),
-  `/session/<harness>/<id>/turn/<message>` (one turn's diff), `/api/state` and
+  `/session/<harness>/<id>/turn/<message>` (one turn's diff), `/session/<harness>/<id>/timeline` with its JSON twin
+  `/api/session/<harness>/<id>/timeline` (`?before=<cursor>&limit=<n>`) and the per-item expand page
+  `/session/<harness>/<id>/timeline/item/<message>[:<part>]` (ADR-031 S4: redact-then-truncate, 8 KiB per text), `/api/state` and
   `/api/state/session/<harness>/<id>` (the JSON view models the page polls while it is visible: 5 s list, 2 s detail),
   `/executions`, `/catalog` and `/health` with their JSON twins `/api/state/executions`, `/api/state/catalog` and
   `/api/state/health` (ADR-023 A1, slice S3a), `/audit` (`?page=N`) and `/api/audit` (the 1000-entry audit ring),

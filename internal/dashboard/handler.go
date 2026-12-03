@@ -116,6 +116,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: sessionPrefix, Methods: getHead, Handler: d.detailHandler(), Prefix: true, Data: true},
 		{Path: "/api/state", Methods: getHead, Handler: d.stateListHandler(), Data: true},
 		{Path: statePrefix, Methods: getHead, Handler: d.stateDetailHandler(), Prefix: true, Data: true},
+		{Path: apiSessionPrefix, Methods: getHead, Handler: d.timelineJSONHandler(), Prefix: true, Data: true},
 		{Path: "/executions", Methods: getHead, Handler: d.executionsHandler(), Data: true},
 		{Path: "/catalog", Methods: getHead, Handler: d.catalogHandler(), Data: true},
 		{Path: "/health", Methods: getHead, Handler: d.healthHandler(), Data: true},

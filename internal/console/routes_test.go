@@ -66,7 +66,7 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 		"/api/state/health", "/audit", "/catalog", "/dashboard-audit.js", "/dashboard-detail.js",
 		"/dashboard-list.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/theme.js",
 	}
-	wantPrefixes := []string{"/api/state/session/", "/session/"}
+	wantPrefixes := []string{"/api/session/", "/api/state/session/", "/session/"}
 	if !equal(exact, wantExact) {
 		t.Fatalf("exact routes\n gate: %v\n want: %v", exact, wantExact)
 	}

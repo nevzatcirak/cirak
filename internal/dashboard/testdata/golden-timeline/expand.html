@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timeline item msg_a2:prt_a2 - Cirak</title>
+<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<span class="brand">Cirak</span>
+<details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
+<li><a href="/" aria-current="page">Sessions</a></li>
+<li><a href="/executions">Executions</a></li>
+<li><a href="/catalog">Catalog and archived</a></li>
+<li><a href="/audit">Audit</a></li>
+<li><a href="/health">About and health</a></li>
+</ul></nav></details>
+<span class="spacer"></span>
+<span class="label" id="instance">demo</span>
+<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+<span class="label">Read-only</span>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<p class="banner" id="stale" role="status" hidden></p>
+
+
+
+
+
+<section class="timeline-item cards" aria-labelledby="h-main">
+<h1 id="h-main">Timeline item <code>msg_a2:prt_a2</code></h1>
+<p><a href="/session/opencode/ses_a/timeline">Back to the timeline</a></p>
+<div class="card">
+<p class="label">Redaction is a convenience: a secret that matches no pattern is still shown, and a secret split across two parts or messages is not caught. Tool outputs and bash command text are collapsed by default.</p>
+<section class="tl-part" aria-label="Part prt_a2">
+<p><span class="badge">bash</span> <span class="label">completed</span> <code>prt_a2</code></p>
+<p><code class="cmd">curl https://example.test [redacted]</code></p>
+<h2 class="label">Output</h2>
+<pre class="msg-text">token=[redacted]
+&lt;script&gt;alert(2)&lt;/script&gt;
+[redacted]</pre>
+<p class="label">3 values redacted</p>
+</section>
+
+
+</div>
+</section>
+
+
+</main>
+<script src="/dashboard.js"></script>
+</body>
+</html>
