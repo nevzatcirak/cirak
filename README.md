@@ -21,7 +21,8 @@ operator-enabled lifecycle tool (ADR-022). The session, its workspace and its pe
 - **One writer per native session** — a shared filesystem lock and guard keep cooperating writers apart
   ([ADR-010](docs/adr/ADR-010-single-writer.md)).
 - **Read-only dashboard** — sessions, diffs and the audit ring over a private unix socket, with a dark/light toggle
-  ([DASHBOARD](docs/deploy/DASHBOARD.md)).
+  ([DASHBOARD](docs/deploy/DASHBOARD.md)); behind a sign-in on a private host it is the remote operator console with a session timeline
+  and an "Open in VS Code" link ([CONSOLE](docs/deploy/CONSOLE.md), ADR-031).
 - **Report-only liveness** — stalled, retrying, tool-running and provider-error badges; no state change, no
   auto-approval ([ADR-017](docs/adr/ADR-017-native-stall-liveness.md)).
 - **Configuration you can check** — `cirak init` writes a strict `0600` JSON file, `cirak config check` validates it,

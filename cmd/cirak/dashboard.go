@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 )
 
@@ -24,6 +25,12 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	if err != nil {
 		return nil, err
 	}
+	// ADR-031 S5: the "Open in VS Code" deep link, built by the console package from console.code_url and console.code_hosts (an
+	// invalid value is a startup error; unset is no link)
+	code, err := console.CodeLinkFromEnv(env)
+	if err != nil {
+		return nil, err
+	}
 	var src dashboard.Source = dashboard.NullSource{}
 	if cfg.Enabled() && source != nil {
 		src = source()
@@ -33,7 +40,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, CodeLink: codeLinkFunc(code)})
 	if err != nil {
 		return nil, err
 	}
@@ -42,4 +49,12 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 		log.Printf("dashboard (read-only) listening on %s", srv.Addr())
 	}
 	return srv, nil
+}
+
+// codeLinkFunc is the dashboard's deep-link builder: nil when no link is configured.
+func codeLinkFunc(c console.CodeLink) func([]string, string) (string, bool) {
+	if !c.Enabled() {
+		return nil
+	}
+	return c.Build
 }

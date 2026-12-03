@@ -1,0 +1,139 @@
+# Remote operator console (ADR-031): operator runbook
+
+This page is for the operator who puts the Cirak dashboard, the session timeline and "Open in VS Code" behind a sign-in on a
+private host. It follows ADR-031 (accepted, D44). **Everything under "Prepared change" is a change a person with access to the
+proxy host prepares and applies: Cirak's repository, its tests and its workers make no host, proxy or DNS change and contact
+none.** Nothing here was run against a live host by the author; every claim about a product's behaviour carries its source or
+is marked UNVERIFIED.
+
+## What runs where
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| The dashboard | the Bridge process, a `0700` Unix socket | read-only pages and JSON (ADR-023): sessions, executions, audit, the session timeline (S3, S4) |
+| `cirak console serve` (the gate) | a separate process of the same binary, a private address with TLS | `GET`/`HEAD` only; checks Host and Origin, a shared secret header and one identity pair; then proxies to the socket |
+| oauth2-proxy and Traefik | the proxy host (not Cirak) | GitHub sign-in with MFA, forward-auth, the two routers `console` and `code` |
+| code-server | a `cirak` user service on a private address | the editor and terminal the "Open in VS Code" link opens |
+
+The gate, the Bridge and code-server run as the same `cirak` user, so the real boundary is forward-auth plus the gate secret
+plus code-server's own password, not the process split.
+
+**Precondition outside Cirak (D43):** the maintainer's GitHub account has **MFA** enabled. It is a GitHub account setting;
+Cirak cannot check or enforce it, and the sign-in is the only door to the forward-auth session.
+
+## Configuration keys
+
+Every key is a `console.*` setting with a `CIRAK_CONSOLE_*` environment name (the effective configuration of ADR-027); secrets
+are file references only, never a value in the file, the environment or argv.
+
+| Key | Environment | Meaning |
+| --- | --- | --- |
+| `console.listen` | `CIRAK_CONSOLE_LISTEN` | the gate's private address and port (loopback or an explicit private IP literal; no wildcard, public address or name) |
+| `console.tls_cert`, `console.tls_key` | `CIRAK_CONSOLE_TLS_CERT`, `CIRAK_CONSOLE_TLS_KEY` | the gate's certificate and key; it refuses to start without both |
+| `console.socket` | `CIRAK_CONSOLE_SOCKET` | the dashboard's Unix socket the gate proxies to |
+| `console.hosts` | `CIRAK_CONSOLE_HOSTS` | the Host names the gate answers to (lower-case DNS names; none by default) |
+| `console.gate_secret_file` | `CIRAK_CONSOLE_GATE_SECRET_FILE` | a `0600` file of at least 32 random bytes, owned by the service user, read once at start; the proxy sends its content in `X-Cirak-Console-Gate` |
+| `console.allowed_identities` | `CIRAK_CONSOLE_ALLOWED_IDENTITIES` | a JSON array with exactly one `{"user", "email"}` entry: the GitHub login and the verified email, both must match `X-Auth-Request-User` and `X-Auth-Request-Email` |
+| `console.code_url` | `CIRAK_CONSOLE_CODE_URL` | the code-server address of the deep link: `https://<host>` only (no userinfo, port, path, query or fragment) |
+| `console.code_hosts` | `CIRAK_CONSOLE_CODE_HOSTS` | the hosts the deep link may use (lower-case DNS names); the host of `console.code_url` must be byte-equal to one of them |
+
+`console.code_url` and `console.code_hosts` are set together or not at all. `cirak config check` and `cirak doctor` refuse an
+invalid pair (an `http` URL, a host outside the list, an upper-case host, a trailing dot, a wildcard); so does the Bridge at
+start. Without them the session page shows neither the link nor the terminal commands.
+
+Rotation of the gate secret is a replacement of its file followed by a restart of the gate.
+
+## Prepared change (proxy, forward-auth, cookies, DNS)
+
+This is the change the desk prepares and the operator applies; the gate refuses a request that does not carry what it names.
+
+- **One oauth2-proxy instance per host**, with a host-only cookie: `console.<domain>` and `code.<domain>`, never one cookie for
+  the parent domain (code-server renders extension webviews, and a domain cookie would be reachable by a compromise of that
+  host). Name the cookie with a `__Host-` prefix (it defeats cookie tossing from a sibling application) and set
+  `--cookie-samesite=lax`, `--cookie-httponly=true` and `--cookie-secure=true` explicitly (the oauth2-proxy overview documents
+  `HttpOnly` and `Secure` as defaults; name them anyway).
+- The identity headers by `--set-xauthrequest` (or, with the alpha configuration, `injectResponseHeaders`), `--reverse-proxy`
+  with `--trusted-proxy-ip` set, `--authenticated-emails-file` with one email, no `--trusted-ip`, no `--pass-access-token`.
+- **Traefik:** the routers `console` and `code` share one `forwardAuth` middleware chain whose `authResponseHeaders` list the
+  identity headers and, preferred, the gate secret header; the fallback is a `headers` middleware carrying the secret
+  (with `trustForwardHeader`, the entry-point `trustedIPs`, `aliasHeadersStrategy` and `maxResponseBodySize` set, and
+  `tls.insecureSkipVerify` false). The backend transport verifies the gate's certificate. The Traefik API and dashboard do not
+  expose dynamic configuration.
+- **`cirak.<domain>/mcp` gets no forward-auth:** it keeps its bearer token (ADR-019) and is not part of this change.
+- Firewall instances `console` and `code`, the code-server unit, its certificate and password, the user unit for
+  `cirak console serve` with its `0600` secret file, and DNS for the two hosts.
+
+No secret value belongs in this page, in the repository or in a worker's output: the gate secret file, the oauth2-proxy
+client secret and cookie secret, and code-server's `hashed-password` are set by the maintainer on the host.
+
+## Deep link ("Open in VS Code")
+
+The session page shows `https://<code host>/?folder=<root>` only for a session the dashboard lists, built from that session's
+own admitted root, percent-encoded, with the host of `console.code_url`; nothing from the request reaches it (invariant 5). The
+builder refuses a root that is not byte-equal to an admitted one, a relative path, a path with `..`, a NUL or a control
+character, and a code host that is not https or not in `console.code_hosts`. A `#`, `?`, `&`, `+`, `%`, space or non-ASCII
+character in a root is percent-encoded and round-trips.
+
+code-server resolves the folder to open in this order (its FAQ, read 2026-12-01): the `workspace` query, then `folder`, then
+the command line, then the last opened workspace or directory; the link always supplies `folder`. **The link is a convenience,
+not a confinement:** code-server can open any folder the `cirak` user can read.
+
+**code-server as a `cirak` user service.** Bind a private address (`--bind-addr <private ip>:<port>`) with TLS (`--cert`,
+`--cert-key`); `--disable-telemetry` and `--disable-file-downloads` are documented. These flags were not found in the code-server
+documentation that was read, so do not put any of them in a unit without checking `code-server --help` on the deployed version:
+`--disable-update-check`, `--disable-file-uploads` and `--disable-workspace-trust`. `loginctl enable-linger` for a user
+unit is UNVERIFIED for code-server. **Workspace Trust:** the link opens agent-touched and third-party content in an editor with
+a terminal, and Workspace Trust is what restricts tasks, workspace terminal profiles and extensions in an untrusted folder. Do
+not disable Workspace Trust and do not pre-trust the roots; verify the deployed version's support and default before enabling
+the link (UNVERIFIED in the documentation read).
+
+**Second factor.** A code-server session is an editor and an integrated terminal as the user that runs it (it is how the product
+works; the documentation read does not state it, so it is UNVERIFIED in the docs). That user's home holds the Bridge token
+file, the OpenCode password, the TLS key and the CLI login. Use forward-auth **and** code-server's own password
+(`hashed-password` in its config, set by the maintainer); `--auth none` is not recommended and was decided against (D44 Q2): with
+it any request that reaches the private port with a valid Host gets a shell, and the port is protected only by the firewall
+instance and the forward-auth. code-server's documentation says never to expose it to the internet without authentication and
+encryption, and it rate-limits password attempts.
+
+## Terminal commands
+
+The session page also shows commands as text to copy; no button runs anything. A line is built only from a session ID that
+passes its strict pattern (a lower-case UUID for Claude Code, `ses_` followed by letters and digits for OpenCode), never from a
+title or a path, and is omitted otherwise.
+
+- Claude Code: `claude --resume <session-id>`. The official sessions documentation says it can be run from any directory.
+  **Do not resume a session in a terminal while Cirak is running a prompt in it:** Cirak does not prevent it (ADR-021 D14 Q1
+  accepts the residual risk and tells operators not to resume concurrently). The behaviour of two writers in one session is
+  not verified.
+- OpenCode: `opencode attach http://127.0.0.1:4196`. This form is UNVERIFIED: the `attach` subcommand and its argument form were
+  not checked against the pinned OpenCode version or a running instance, and the port is the maintainer's deployment's. Run
+  `opencode attach --help` before relying on it.
+
+## Acceptance checklist
+
+The desk runs it after the prepared change is applied and records the exact status per case; never guess.
+
+| # | Case | Expected |
+| --- | --- | --- |
+| 1 | no session cookie on the console host | `401` from the auth endpoint through forwardAuth (or a `302` to the sign-in only if the deployment added an error-redirect; record which), and no upstream call |
+| 2 | a forged `X-Auth-Request-*` pair with no session cookie, on every router that carries the secret | the same status as case 1, never `200` |
+| 3 | a valid session whose identity is not on the allowlist | `403` and one `outcome=refused reason=identity` journal line |
+| 4 | a request straight to the private port without the secret header | `403`, zero upstream calls |
+| 5 | `Origin: https://evil.example` -> `403`; no `Origin` on `GET` -> `200`; `Origin: null` -> `403` | as stated |
+| 6 | `POST`, `PUT`, `DELETE` -> `405`; a path outside the allowlist -> `404`; a `GET` with a body -> `400` | as stated |
+| 7 | the code-server WebSocket works through Traefik with the Host unchanged | works |
+| 8 | `/mcp` still works with its bearer and has no forward-auth | works |
+| 9 | the gate secret appears on no router without forwardAuth and in no client response (the preferred delivery, with an auth-only oauth2-proxy), or the forged-identity test of case 2 fails closed (the fallback) | holds |
+| 10 | the `401` or `302` that an unauthenticated request receives carries no gate-secret header | holds |
+
+## Limits
+
+- Redaction is a convenience: a secret that matches no pattern is still shown on the timeline, and one split across two parts or
+  messages is not caught (docs/deploy/DASHBOARD.md). Tool outputs and bash command text are collapsed by default.
+- Cirak does not see the text a person types in Claude Chat until it arrives as `send_prompt`; the timeline is not a full chat
+  transcript.
+- The gate writes one `console_access` journal line per request, refusals included; a client that keeps sending refused
+  requests produces one line each. Size or rate-limit the journal accordingly; the `rate` reason marks the lines written while
+  a peer is blocked. Nothing is sampled or dropped.
+- The dashboard's Claude session set is the one its source was built with: a session admitted later by root admission is not
+  shown (recorded limitation).
