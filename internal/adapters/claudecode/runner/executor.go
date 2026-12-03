@@ -714,3 +714,28 @@ func (e *Executor) InFlight() int {
 	}
 	return n
 }
+
+// maxUnresolvedListed bounds the list UnresolvedExited returns (the admin answer stays small).
+const maxUnresolvedListed = 10
+
+// UnresolvedExited lists the runs whose verdict is unknown while the child is gone (exited, process group empty): they still count
+// in InFlight and keep their session guard (D14 Q3: only the operator releases it), but nothing is running, so the operator can be
+// told exactly what clears them (R4-INFLIGHT, #835). A run whose exit is unknown, or whose group still has members, is NOT listed:
+// its child may be alive. At most maxUnresolvedListed entries, in no particular order.
+func (e *Executor) UnresolvedExited() []execution.UnresolvedRun {
+	e.mu.Lock()
+	runs := make([]*run, 0, len(e.runs))
+	for _, r := range e.runs {
+		runs = append(runs, r)
+	}
+	e.mu.Unlock()
+	var out []execution.UnresolvedRun
+	for _, r := range runs {
+		r.mu.Lock()
+		if r.view.State == "unknown" && r.exited && r.gone && len(out) < maxUnresolvedListed {
+			out = append(out, execution.UnresolvedRun{SessionID: r.session, ExecutionID: r.id})
+		}
+		r.mu.Unlock()
+	}
+	return out
+}

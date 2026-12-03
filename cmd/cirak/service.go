@@ -85,8 +85,10 @@ type serviceDeps struct {
 	exec       func(string, []string, []string) error
 	load       func(serveFlags) (serviceConfig, error)
 	probe      func(context.Context, string) (int, error)
-	userName   string                  // the invoking user's account name (a system unit's name, ADR-029 D40); "" when unknown
-	dial       func(addr string) error // one TCP dial of the configured listen address, for status (R2-9); nil: not asked
+	// probeDetail is probe with the bounded list of unresolved executions whose child is gone (R4-INFLIGHT); nil: the count only
+	probeDetail func(context.Context, string) (admin.Status, error)
+	userName    string                  // the invoking user's account name (a system unit's name, ADR-029 D40); "" when unknown
+	dial        func(addr string) error // one TCP dial of the configured listen address, for status (R2-9); nil: not asked
 }
 
 // rootWarning is the one line every per-user command prints when it runs as root (D40): root is a user like any
@@ -548,7 +550,8 @@ func (s *service) guard(ctx context.Context, force bool) error {
 	if s.cfg.AdminSocket == "" {
 		return errors.New("cannot determine whether an execution is in flight: writer.admin_socket is not configured; use --force")
 	}
-	n, err := s.d.probe(ctx, s.cfg.AdminSocket)
+	st, err := s.inflight(ctx)
+	n := st.InFlight
 	if err != nil {
 		// R3-LIVE (#809 R3-1): after an upgrade the RUNNING process is older than the admin socket, so the socket file the config names
 		// does not exist: say that plainly instead of an opaque connection error
@@ -558,9 +561,36 @@ func (s *service) guard(ctx context.Context, force bool) error {
 		return fmt.Errorf("cannot determine whether an execution is in flight: %w; use --force", err)
 	}
 	if n > 0 {
-		return fmt.Errorf("%d execution(s) in flight; use --force to stop anyway", n)
+		msg := fmt.Sprintf("%d execution(s) in flight; use --force to stop anyway", n)
+		if len(st.Unresolved) > 0 {
+			msg += "\n" + unresolvedHelp(st)
+		}
+		return errors.New(msg)
 	}
 	return nil
+}
+
+// inflight asks the admin socket: the count and, from a server that has it, the executions whose child is gone.
+func (s *service) inflight(ctx context.Context) (admin.Status, error) {
+	if s.d.probeDetail != nil {
+		return s.d.probeDetail(ctx, s.cfg.AdminSocket)
+	}
+	n, err := s.d.probe(ctx, s.cfg.AdminSocket)
+	return admin.Status{InFlight: n}, err
+}
+
+// unresolvedHelp says what the unresolved-with-child-gone executions are and how the operator clears them. The guard of such a
+// session stays held and only the operator releases it (ADR-021 D14 Q3); a restart without --force is NOT allowed for them
+// (the restart would clear the memory-only guard without that decision). Nothing here is built from untrusted text: the IDs are the
+// closed session and execution forms the admin server validated.
+func unresolvedHelp(st admin.Status) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d of them ended with an unresolved identity and their child has exited (process group empty): nothing is running, but the session guard is held. Release it as the operator, then restart:", len(st.Unresolved))
+	for _, u := range st.Unresolved {
+		fmt.Fprintf(&b, "\n  cirak admin release-guard --session %s --execution %s --ticket <ticket>", u.SessionID, u.ExecutionID)
+	}
+	b.WriteString("\n(or use --force: the restart then drops the in-memory guard without that check)")
+	return b.String()
 }
 
 func (s *service) status(ctx context.Context) error {
@@ -597,10 +627,13 @@ func (s *service) status(ctx context.Context) error {
 	}
 	if s.cfg.AdminSocket == "" {
 		fmt.Fprintln(s.d.stdout, "in-flight: unknown (writer.admin_socket is not configured)")
-	} else if n, err := s.d.probe(ctx, s.cfg.AdminSocket); err != nil {
+	} else if st, err := s.inflight(ctx); err != nil {
 		fmt.Fprintf(s.d.stdout, "in-flight: unknown (%v)\n", err)
 	} else {
-		fmt.Fprintf(s.d.stdout, "in-flight: %d\n", n)
+		fmt.Fprintf(s.d.stdout, "in-flight: %d\n", st.InFlight)
+		if len(st.Unresolved) > 0 {
+			fmt.Fprintf(s.d.stdout, "unresolved (child exited): %d of the in-flight executions\n%s\n", len(st.Unresolved), unresolvedHelp(st))
+		}
 	}
 	fmt.Fprintln(s.d.stdout, "doctor: run `cirak doctor` for the full check")
 	return nil
@@ -768,7 +801,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		goos: runtime.GOOS, uid: os.Geteuid(), getenv: getenv, home: os.UserHomeDir,
 		executable: os.Executable, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		isTTY: stdinIsTerminalPortable(), runner: execServiceRunner{}, exec: serviceExec,
-		probe: admin.CallStatus, userName: currentUserName(), dial: func(addr string) error { return dialRetry(addr, 3*time.Second, 250*time.Millisecond) },
+		probe: admin.CallStatus, probeDetail: admin.CallStatusDetail, userName: currentUserName(), dial: func(addr string) error { return dialRetry(addr, 3*time.Second, 250*time.Millisecond) },
 	}
 	d.load = func(f serveFlags) (serviceConfig, error) {
 		l, err := loadEffective(f, d.getenv, uint32(d.uid), d.home)
