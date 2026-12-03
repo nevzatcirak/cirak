@@ -105,7 +105,7 @@ func hasArg(list []string, s string) bool {
 
 func TestSingleUserSettingsDocument(t *testing.T) {
 	doc, _ := suSettings(t, suBuild(t, nil))
-	for k, want := range map[string]any{"disableAllHooks": true, "autoMemoryEnabled": false, "fileCheckpointingEnabled": false, "disableClaudeAiConnectors": true} {
+	for k, want := range map[string]any{"disableAllHooks": true, "autoMemoryEnabled": false, "fileCheckpointingEnabled": false, "disableClaudeAiConnectors": true, "syncClaudeAiPlugins": false} {
 		if doc[k] != want {
 			t.Errorf("%s = %v, want %v", k, doc[k], want)
 		}
@@ -258,6 +258,8 @@ func TestCheckArgvSingleUserSettingsAreCanonicalAndComplete(t *testing.T) {
 		"auto memory on":        func(m map[string]any) { m["autoMemoryEnabled"] = true },
 		"checkpointing on":      func(m map[string]any) { m["fileCheckpointingEnabled"] = true },
 		"connectors on":         func(m map[string]any) { m["disableClaudeAiConnectors"] = false },
+		"plugin sync on":        func(m map[string]any) { m["syncClaudeAiPlugins"] = true },
+		"plugin sync key gone":  func(m map[string]any) { delete(m, "syncClaudeAiPlugins") },
 		"env missing":           func(m map[string]any) { delete(m, "env") },
 		"env value 0":           func(m map[string]any) { m["env"].(map[string]any)["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "0" },
 		"env extra variable":    func(m map[string]any) { m["env"].(map[string]any)["ANTHROPIC_API_KEY"] = "x" },
