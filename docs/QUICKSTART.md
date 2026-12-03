@@ -119,6 +119,15 @@ under a workspace root is usable (ADR-029 A1); `--session <id>` restricts Cirak 
 workspace roots (and session IDs) you trust; discovery can make OpenCode bootstrap a directory's `.opencode` plugins, so an
 untrusted root is not safe even in read-only mode (CONTRACTS, "Discovery bootstraps native instances").
 
+One OpenCode server serves every repository under the roots: discovery lists the sessions of every project whose own
+worktree is under a root (OpenCode 1.19.4 `GET /project` plus `GET /session?scope=project` with that worktree) and, for
+every configured root, the sessions of the project that contains the root. The root's own scoped query resolves the
+project for that directory, which covers OpenCode's `global` project (used for a non-git directory, whose upstream
+worktree is the literal `/`) and a git project whose top level is above the root (for example `acl.roots=/repo/sub` for
+the repository at `/repo`); a project whose worktree is outside every root is not listed. A new repository under the
+same root therefore does not need its own server or a `WorkingDirectory` change. The session's own directory still has
+to be under a root for every call (ADR-029 A1).
+
 ## 3. `cirak init`: write and check the configuration
 
 ### 3.1 Interactive local mode (the normal path)
