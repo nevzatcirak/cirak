@@ -60,3 +60,17 @@ func TestConfigCheckAndStartRefuseAnInvalidDeepLinkConfig(t *testing.T) {
 		t.Error("the builder linked a root that is not admitted")
 	}
 }
+
+// the real `config check` (and so `doctor`, which runs it) refuses an invalid pair and knows both names.
+func TestConfigCheckRunsTheDeepLinkCheckAndKnowsTheNames(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, cleanConfig)
+	out, code := check(t, f, map[string]string{console.EnvCodeURL: "http://code.example.test/", console.EnvCodeHosts: "code.example.test"}, "--config", f.cfg)
+	if code != 2 || !strings.Contains(out, "console.code_url / console.code_hosts") {
+		t.Errorf("an http code_url: exit %d\n%s", code, out)
+	}
+	out, code = check(t, f, map[string]string{console.EnvCodeURL: "https://code.example.test/", console.EnvCodeHosts: "code.example.test"}, "--config", f.cfg)
+	if code == 2 || strings.Contains(out, "unknown environment name") || !strings.Contains(out, "console deep link") {
+		t.Errorf("a valid pair: exit %d\n%s", code, out)
+	}
+}
