@@ -452,7 +452,8 @@ func NewMessageItem(red *Redactor, role string, parts []PartLine, diffState stri
 		p.Collapsed = p.Type == "tool" && strings.EqualFold(p.Tool, "bash")
 		p.ID, _ = CapText(p.ID, 128)
 		p.Type, _ = CapText(p.Type, 64)
-		p.Status, _ = CapText(p.Status, 64)
+		p.Status, _, k = redactCap(red, p.Status, 64)
+		p.Redactions += k
 		m.Redactions += p.Redactions
 		m.Parts = append(m.Parts, p)
 	}
