@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
 
@@ -229,6 +230,34 @@ func TestRootModeDiscoveryListsEveryProjectUnderTheRoots(t *testing.T) {
 	}
 	if !hasString(u.prompts, gitDir) || !hasString(u.aborts, gitDir) || !hasString(u.messages, gitDir) {
 		t.Fatalf("send/abort/history did not carry %q: %v / %v / %v", gitDir, u.prompts, u.aborts, u.messages)
+	}
+
+	// The dashboard's own Source (Sessions/Detail/Timeline) uses the same discovery and authorized client; the second
+	// project's row, detail and native window must carry its directory too.
+	src := s.DashboardSource(nil)
+	rows, err := src.Sessions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rowIDs []string
+	for _, r := range rows {
+		rowIDs = append(rowIDs, r.ID)
+	}
+	if strings.Join(rowIDs, ",") != "ses_hello,ses_shyntr" {
+		t.Fatalf("dashboard sessions = %v", rowIDs)
+	}
+	detail, err := src.SessionDetail(ctx, "opencode", "ses_shyntr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Session.Root != gitDir {
+		t.Fatalf("dashboard detail directory = %q, want %q", detail.Session.Root, gitDir)
+	}
+	if _, err := src.SessionTimeline(ctx, "opencode", "ses_shyntr", dashboard.TimelinePage{}); err != nil {
+		t.Fatalf("dashboard timeline: %v", err)
+	}
+	if !hasString(u.messages, gitDir) {
+		t.Fatalf("dashboard timeline did not read the second project with its directory: %v", u.messages)
 	}
 }
 
