@@ -407,9 +407,9 @@ removing the connector in claude.ai and adding it again.
 4. Enable the connector in a chat via **+ → Connectors**. Restrict its tool permissions and keep **per-call approval**
    on `send_prompt` and `interrupt_execution`; approve or reject OpenCode permission prompts in OpenCode itself. Cirak
    never auto-approves them.
-5. After you **upgrade Cirak**, refresh or reconnect the connector in claude.ai so Chat picks up the new tool schemas. The server advertises
-   the `send_prompt` `model` and `agent` inputs in `tools/list` (pinned by `cmd/cirak/toolslist_test.go`), so a Chat that still shows the old
-   `send_prompt` without them is holding a cached schema, not talking to a server that lacks them.
+5. After you **upgrade and restart Cirak**, refresh or reconnect the connector in claude.ai so Chat picks up the new tool schemas. The server
+   advertises the `send_prompt` `model` and `agent` inputs, with their descriptions, in `tools/list` (pinned by `cmd/cirak/toolslist_test.go`), so a
+   Chat that still shows the old `send_prompt` without them is holding a cached schema or talking to an older or unrestarted server.
 
 A 401 means the Bearer prefix/token or its expiry/rotation is wrong; 403 means the exact Host, TLS-to-backend or Origin
 check failed; a TLS error means certificate chain/DNS — never disable verification. See the H3 guide for the exact
