@@ -1426,6 +1426,8 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_DASHBOARD_SOCKET` | Path of a unix socket in a `0700` directory owned by the service user (the recommended transport, D17 Q1). |
 | `CIRAK_DASHBOARD_ADDR` | `host:port` where host is exactly `127.0.0.1` or `::1`; any other address is a startup error. Requests need a `Host` of `localhost`, `127.0.0.1` or `[::1]`. |
 | `CIRAK_DASHBOARD_REDACT_EXTRA` | **Slice-5a proposal name** (the ADR names none): a JSON array of at most 16 RE2 patterns of 1 to 256 bytes, additive to the shipped redaction list (always on). An invalid value is a startup error and is never logged. |
+| `CIRAK_CONSOLE_CODE_URL` (`console.code_url`) | ADR-031 S5: the code-server address of the "Open in VS Code" deep link, `https://<host>` only (no userinfo, port, path, query or fragment). Set together with `console.code_hosts`; an invalid pair is a `config check`/`doctor` refusal and a startup error. Operator runbook: `docs/deploy/CONSOLE.md`. |
+| `CIRAK_CONSOLE_CODE_HOSTS` (`console.code_hosts`) | ADR-031 S5: comma-separated lower-case DNS names; the host of `console.code_url` must be byte-equal to one. The deep link is built only from a listed session's admitted root, percent-encoded; the session page then also shows the terminal commands as text. |
 
 - **Routes:** `/` (session list), `/session/<harness>/<id>` (detail, executions, diffs),
   `/session/<harness>/<id>/turn/<message>` (one turn's diff), `/session/<harness>/<id>/timeline` with its JSON twin

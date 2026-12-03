@@ -84,6 +84,9 @@ whoever can open the dashboard.
   pattern cannot be split by the cut. The page says that Cirak does not see the chat text (what a person types in Claude
   Chat is not visible until it arrives as `send_prompt`) and that redaction is a convenience. Claude Code sessions show their
   history from the ADR-021 store; its tool results are not stored, so an expanded Claude tool part shows its redacted input.
+  The redactor covers every text the page renders: message and part text, tool names, tool titles, statuses, file names and
+  the expanded output or input. The native identifiers (`id`, `type`) are only length-capped: they are system-generated
+  names the page needs verbatim to build its links, and the page renders them escaped.
 
 ## Limits
 

@@ -35,9 +35,10 @@ func NewExpandedPart(red *Redactor, p ExpandedPart) ExpandedPart {
 	p.Redactions = n + k
 	p.Tool, _, k = redactCap(red, p.Tool, 128)
 	p.Redactions += k
+	p.Status, _, k = redactCap(red, p.Status, 64)
+	p.Redactions += k
 	p.ID, _ = CapText(p.ID, 128)
 	p.Type, _ = CapText(p.Type, 64)
-	p.Status, _ = CapText(p.Status, 64)
 	p.Kind, _ = CapText(p.Kind, 16)
 	return p
 }

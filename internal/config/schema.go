@@ -103,8 +103,8 @@ var Keys = []Key{
 	{Path: "dashboard.addr", Env: "CIRAK_DASHBOARD_ADDR", Guarded: true},
 	{Path: "dashboard.redact_extra", Env: "CIRAK_DASHBOARD_REDACT_EXTRA", Kind: List, List: JSONArray, Guarded: true},
 	// ADR-031 S1 (D43, D44): the console gate (`cirak console serve`). Secrets are only ever file references; the
-	// allowlist is a JSON array text like harness.opencode.agent_permissions. The S2-S5 keys (signout_url, code_url,
-	// code_hosts) are added by their slices.
+	// allowlist is a JSON array text like harness.opencode.agent_permissions. The S2 key (signout_url) is added by its slice;
+	// code_url and code_hosts are S5's.
 	{Path: "console.listen", Env: "CIRAK_CONSOLE_LISTEN", Guarded: true},
 	{Path: "console.tls_cert", Env: "CIRAK_CONSOLE_TLS_CERT", Guarded: true, AbsPath: true},
 	{Path: "console.tls_key", Env: "CIRAK_CONSOLE_TLS_KEY", Guarded: true, Secret: true, AbsPath: true},
@@ -112,6 +112,9 @@ var Keys = []Key{
 	{Path: "console.hosts", Env: "CIRAK_CONSOLE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	{Path: "console.gate_secret_file", Env: "CIRAK_CONSOLE_GATE_SECRET_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "console.allowed_identities", Env: "CIRAK_CONSOLE_ALLOWED_IDENTITIES", Guarded: true},
+	// ADR-031 S5: the "Open in VS Code" deep link (https only; the host must be one of code_hosts).
+	{Path: "console.code_url", Env: "CIRAK_CONSOLE_CODE_URL", Guarded: true},
+	{Path: "console.code_hosts", Env: "CIRAK_CONSOLE_CODE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	{Path: "limits.token_max_lifetime", Env: "CIRAK_TOKEN_MAX_LIFETIME", Guarded: true, Default: "24h"},
 	{Path: "limits.claude_max_turns", Env: "CIRAK_CLAUDE_MAX_TURNS", Kind: Int, Guarded: true, Default: "20"},
 	{Path: "limits.claude_max_budget_usd", Env: "CIRAK_CLAUDE_MAX_BUDGET_USD", Guarded: true},

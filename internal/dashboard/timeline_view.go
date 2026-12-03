@@ -119,6 +119,8 @@ func (d *dash) redactTimeline(tl *Timeline) {
 				n += k
 				p.Tool, _, k = redactCap(d.red, p.Tool, 128)
 				n += k
+				p.Status, _, k = redactCap(d.red, p.Status, 64)
+				n += k
 				p.Redactions += n
 				m.Redactions += n
 				// collapsed is decided here, whatever the Source said: a bash command line is never open by default
@@ -150,6 +152,10 @@ func (d *dash) redactTimeline(tl *Timeline) {
 			p.Text, dropped, n = redactCap(d.red, p.Text, TimelineTextBytes)
 			p.TruncatedBytes += dropped
 			p.Title, _, k = redactCap(d.red, p.Title, 512)
+			n += k
+			p.Tool, _, k = redactCap(d.red, p.Tool, 128)
+			n += k
+			p.Status, _, k = redactCap(d.red, p.Status, 64)
 			p.Redactions += n + k
 		}
 	}
@@ -418,6 +424,15 @@ func diffStateLabel(s string) string {
 	return ""
 }
 
+// expandItemID is the expand target of a part: "<message id>:<part id>", or the message ID alone when the part IS the message
+// (a Claude history record is both: its part ID is its record ID, #814 P3-1), the one form the source answers for it.
+func expandItemID(msgID, partID string) string {
+	if partID == msgID {
+		return msgID
+	}
+	return msgID + ":" + partID
+}
+
 func (d *dash) messageView(m MessageItem, harness, id, msgID string) *tlMessage {
 	out := &tlMessage{DiffLabel: diffStateLabel(m.DiffState), Redacted: redactionCountText(m.Redactions)}
 	if m.PartsMore > 0 {
@@ -431,8 +446,8 @@ func (d *dash) messageView(m MessageItem, harness, id, msgID string) *tlMessage 
 		tp := tlPart{ID: truncRunes(p.ID, 128), Type: truncRunes(p.Type, 64), Tool: truncRunes(p.Tool, 128), Status: truncRunes(p.Status, 64),
 			Title: truncRunes(p.Title, 512), Text: p.Text, IsTool: p.Type == "tool", IsText: p.Type == "text" || p.Type == "reasoning",
 			Collapsed: p.Collapsed, Truncated: truncatedText(p.TextTruncated), Redacted: redactionCountText(p.Redactions)}
-		if p.HasOutput && base != "" && validItemID(msgID+":"+p.ID) {
-			tp.ExpandHref = base + "/item/" + msgID + ":" + p.ID
+		if item := expandItemID(msgID, p.ID); p.HasOutput && base != "" && validItemID(item) {
+			tp.ExpandHref = base + "/item/" + item
 		}
 		out.Parts = append(out.Parts, tp)
 	}

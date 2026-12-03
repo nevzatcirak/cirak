@@ -161,7 +161,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <dt>Current execution</dt><dd data-f="current">{{if .Current}}<code>{{.Current}}</code>{{else}}None{{end}}</dd>
 <dt>Last activity</dt><dd data-f="last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>, {{.LastActivity}}{{else}}-{{end}}</dd>
 </dl>
-{{if $.Pending}}<p class="label">Claude Code: history and diffs unavailable (ADR-021 pending).</p>{{end}}
+{{if $.Pending}}<p class="label">Claude Code: history and diffs unavailable (ADR-021 pending).</p>{{end}}{{if $.CodeHref}}<p><a class="btn btn--primary" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <span class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</span></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code> <span class="label">{{.Note}}</span></li>{{end}}</ul>{{end}}
 </div>
 </section>
 {{if not $.BackHref}}<section class="card" aria-labelledby="h-tl">

@@ -16,6 +16,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/security"
@@ -222,6 +223,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkClaude(rep, env, getenv, roots, sessions, cfg.readOnly, uid, home, ld.path)
 	checkLifecycle(rep, env, uid)
 	checkDashboard(rep, env, uid)
+	checkConsoleCodeLink(rep, env)
 	checkPermission(rep, env)
 	checkLiveness(rep, env)
 	checkUnknownNames(rep, environ)
@@ -469,6 +471,19 @@ func checkLifecycle(rep *report, env func(string) string, uid int) {
 		return
 	}
 	rep.ok("lifecycle (%d root(s))", len(cfg.Roots))
+}
+
+// checkConsoleCodeLink validates the S5 deep-link keys the way the start does (ADR-031 S5): both or neither, https only, the
+// host in console.code_hosts. Unset is silent: the link is an optional convenience of the console.
+func checkConsoleCodeLink(rep *report, env func(string) string) {
+	c, err := console.CodeLinkFromEnv(env)
+	if err != nil {
+		rep.refuse("console.code_url / console.code_hosts: %v", err)
+		return
+	}
+	if c.Enabled() {
+		rep.ok("console deep link (code-server host in console.code_hosts)")
+	}
 }
 
 func checkDashboard(rep *report, env func(string) string, uid int) {
