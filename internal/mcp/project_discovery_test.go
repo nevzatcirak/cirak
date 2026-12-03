@@ -1,0 +1,269 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/security"
+)
+
+// R4-DISC (rc.5): OpenCode 1.19.4 exposes GET /project (all projects, independent of the server cwd) and
+// GET /session?scope=project&directory=<worktree> (all sessions of that project). Discovery must therefore list the
+// sessions of every project whose worktree is under an allowed root, not only the server's current project. The
+// per-session calls still carry the session's own directory (the existing authorized()/WithDirectory path).
+//
+// The fake models the live server: a plain GET /session (no scope) answers the server's own project (the global one);
+// only scope=project with a directory answers another project.
+
+type projectUpstream struct {
+	mu          sync.Mutex
+	projects    []opencode.Project
+	sessions    map[string]opencode.Session
+	lists       []string
+	statuses    []string
+	permissions []string
+	messages    []string
+	prompts     []string
+	aborts      []string
+	failProject string
+}
+
+func (u *projectUpstream) setFailProject(id string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.failProject = id
+}
+
+func (u *projectUpstream) projectSessions(pid string) []opencode.Session {
+	out := []opencode.Session{}
+	for _, s := range u.sessions {
+		if s.ProjectID == pid {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (u *projectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	q := r.URL.Query()
+	switch {
+	case r.URL.Path == "/project" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(u.projects)
+	case r.URL.Path == "/session" && r.Method == http.MethodGet:
+		dir, scope, limit := q.Get("directory"), q.Get("scope"), q.Get("limit")
+		u.lists = append(u.lists, dir+"|"+scope+"|"+limit)
+		if scope != "project" {
+			// The live plain list is the server's own project (the global one); it never sees the git project.
+			_ = json.NewEncoder(w).Encode(u.projectSessions("global"))
+			return
+		}
+		pid := ""
+		for _, p := range u.projects {
+			if p.Worktree == dir {
+				pid = p.ID
+				break
+			}
+		}
+		if pid == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if u.failProject == pid {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(u.projectSessions(pid))
+	case r.URL.Path == "/session/status" && r.Method == http.MethodGet:
+		u.statuses = append(u.statuses, q.Get("directory"))
+		_, _ = w.Write([]byte(`{}`))
+	case r.URL.Path == "/permission" && r.Method == http.MethodGet:
+		u.permissions = append(u.permissions, q.Get("directory"))
+		_, _ = w.Write([]byte(`[]`))
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/prompt_async"):
+		u.prompts = append(u.prompts, q.Get("directory"))
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/abort"):
+		u.aborts = append(u.aborts, q.Get("directory"))
+		_, _ = w.Write([]byte(`true`))
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/message"):
+		u.messages = append(u.messages, q.Get("directory"))
+		_, _ = w.Write([]byte(`[]`))
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/session/") && !strings.Contains(strings.TrimPrefix(r.URL.Path, "/session/"), "/"):
+		id := strings.TrimPrefix(r.URL.Path, "/session/")
+		s, ok := u.sessions[id]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(s)
+	default:
+		http.Error(w, "unexpected endpoint "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+	}
+}
+
+func hasString(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// newProjectServer builds the fake with three projects: global (/w), git (/w/repo), out (/outside). The out project's
+// session is placed UNDER the root on purpose: dropping the project-worktree filter would admit it, although its
+// project is outside every root.
+func newProjectServer(t *testing.T) (*Server, *projectUpstream, string, string, string) {
+	t.Helper()
+	root := t.TempDir()
+	outside := t.TempDir()
+	gitDir := filepath.Join(root, "repo")
+	inside := filepath.Join(root, "inside")
+	for _, d := range []string{gitDir, inside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := &projectUpstream{
+		projects: []opencode.Project{
+			{ID: "global", Worktree: root},
+			{ID: "git", Worktree: gitDir},
+			{ID: "out", Worktree: outside},
+		},
+		sessions: map[string]opencode.Session{
+			"ses_hello":  {ID: "ses_hello", Directory: root, ProjectID: "global"},
+			"ses_shyntr": {ID: "ses_shyntr", Directory: gitDir, ProjectID: "git"},
+			"ses_out":    {ID: "ses_out", Directory: inside, ProjectID: "out"},
+		},
+	}
+	ts := httptest.NewServer(u)
+	t.Cleanup(ts.Close)
+	c, err := opencode.New(ts.URL, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := security.NewRootAdmitting([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Server{Client: c, Policy: p, ReadOnly: true}, u, root, gitDir, outside
+}
+
+func TestRootModeDiscoveryListsEveryProjectUnderTheRoots(t *testing.T) {
+	s, u, root, gitDir, outside := newProjectServer(t)
+	list, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, v := range list {
+		ids = append(ids, v.NativeID)
+	}
+	if got := strings.Join(ids, ","); got != "ses_hello,ses_shyntr" {
+		t.Fatalf("discovered %s, want the two sessions of the root projects (not the out project)", got)
+	}
+	for _, v := range list {
+		if v.NativeID == "ses_out" {
+			t.Fatalf("a session of a project whose worktree is outside the roots was listed: %+v", v)
+		}
+	}
+	// The global and git projects are listed explicitly with scope=project; the out project is never read.
+	if !hasString(u.lists, root+"|project|1001") || !hasString(u.lists, gitDir+"|project|1001") {
+		t.Fatalf("project-scoped list calls = %v", u.lists)
+	}
+	for _, l := range u.lists {
+		if strings.HasPrefix(l, outside+"|") {
+			t.Fatalf("a project outside the roots was listed: %v", u.lists)
+		}
+	}
+
+	ctx := context.Background()
+	// get_session on the non-default project: its own directory rides on the status and permission reads.
+	v, e := s.call(ctx, "get_session", args{SessionID: "opencode:ses_shyntr"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if sc := v.(Session); sc.Directory != gitDir {
+		t.Fatalf("session directory = %q, want %q", sc.Directory, gitDir)
+	}
+	if !hasString(u.statuses, gitDir) || !hasString(u.permissions, gitDir) {
+		t.Fatalf("status/permission reads did not carry %q: %v / %v", gitDir, u.statuses, u.permissions)
+	}
+
+	// read_session_history on the non-default project carries its directory.
+	if _, e := s.call(ctx, "read_session_history", args{SessionID: "opencode:ses_shyntr", Limit: 1}); e != nil {
+		t.Fatal(e)
+	}
+	if !hasString(u.messages, gitDir) {
+		t.Fatalf("history read did not carry %q: %v", gitDir, u.messages)
+	}
+
+	// send / abort / read through the same authorized client on the second project.
+	_, c, e := s.authorized(ctx, "ses_shyntr")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Prompt(ctx, "ses_shyntr", "hello", "msg_r4disc"); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Abort(ctx, "ses_shyntr"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.History(ctx, "ses_shyntr"); e != nil {
+		t.Fatal(e)
+	}
+	if !hasString(u.prompts, gitDir) || !hasString(u.aborts, gitDir) || !hasString(u.messages, gitDir) {
+		t.Fatalf("send/abort/history did not carry %q: %v / %v / %v", gitDir, u.prompts, u.aborts, u.messages)
+	}
+}
+
+func TestRootModeDiscoveryRefusesMoreThanSixtyFourProjects(t *testing.T) {
+	s, u, root, _, _ := newProjectServer(t)
+	u.mu.Lock()
+	u.projects = nil
+	for i := 0; i < maxProjects+1; i++ {
+		u.projects = append(u.projects, opencode.Project{ID: fmt.Sprintf("p%03d", i), Worktree: root})
+	}
+	u.mu.Unlock()
+	list, err := s.discover(context.Background())
+	if err == nil || envelope(err).Code != "INVALID_INPUT" || len(list) != 0 {
+		t.Fatalf("65 projects must fail explicitly, got %d sessions and %v", len(list), err)
+	}
+}
+
+func TestRootModeDiscoveryIsPartialWhenOneProjectFails(t *testing.T) {
+	s, u, _, _, _ := newProjectServer(t)
+	u.setFailProject("git")
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	list, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatalf("one failing project must not fail the list: %v", err)
+	}
+	var ids []string
+	for _, v := range list {
+		ids = append(ids, v.NativeID)
+	}
+	if got := strings.Join(ids, ","); got != "ses_hello" {
+		t.Fatalf("partial discovery = %s, want the healthy project's session", got)
+	}
+	if !strings.Contains(buf.String(), "project git skipped") {
+		t.Fatalf("the skipped project's reason is not logged: %q", buf.String())
+	}
+}

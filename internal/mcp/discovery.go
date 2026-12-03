@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -264,6 +267,48 @@ func (s *Server) discover(ctx context.Context) ([]Session, error) {
 // allowed roots (ADR-012: 1000 entries). Past the bound discovery FAILS, it never lists a partial set.
 const maxDiscovered = 1000
 
+// maxProjects bounds the native project list one discovery may enumerate (R4-DISC). Past the bound discovery fails
+// explicitly, like the session bound; a single failing project is different: it is skipped with a reason (partial).
+const maxProjects = 64
+
+// listNativeProjects returns the sessions of every project whose worktree lies under an allowed root, plus one note for
+// a project that could not be listed. OpenCode 1.19.4 exposes GET /project (all projects, independent of the server cwd)
+// and GET /session?scope=project&directory=<worktree> (all sessions of that project); the plain GET /session only lists
+// the server's current project (R4-DISC). A server without /project (404) keeps the pre-R4-DISC current-project list.
+func (s *Server) listNativeProjects(ctx context.Context) ([]opencode.Session, []string, error) {
+	projects, e := s.Client.Projects(ctx)
+	if e != nil {
+		var he *opencode.HTTPError
+		if errors.As(e, &he) && he.Status == 404 {
+			listed, e2 := s.Client.List(ctx)
+			if e2 != nil {
+				return nil, nil, e2
+			}
+			return listed, []string{"the server has no /project endpoint; only its current project is listed"}, nil
+		}
+		return nil, nil, e
+	}
+	if len(projects) > maxProjects {
+		return nil, nil, execution.Fail("INVALID_INPUT", "discovery exceeds 64 OpenCode projects; narrow acl.roots or list the sessions in acl.sessions")
+	}
+	var listed []opencode.Session
+	var notes []string
+	for _, p := range projects {
+		if p.Worktree == "" || !s.Policy.UnderRoot(p.Worktree) {
+			continue // only a project whose own worktree is under a root is in scope
+		}
+		sessions, e := s.Client.WithDirectory(p.Worktree).ListScoped(ctx, maxDiscovered+1)
+		if e != nil {
+			// A slow, unreachable or oversized project must not fail the others; the one warning carries the project id
+			// and the error class, never session content or a prompt.
+			notes = append(notes, fmt.Sprintf("project %s skipped: %v", p.ID, e))
+			continue
+		}
+		listed = append(listed, sessions...)
+	}
+	return listed, notes, nil
+}
+
 // rootCandidates is the candidate set of root admission: the native sessions with a valid OpenCode ID whose
 // listed directory lies lexically under an allowed root. The prefilter can only exclude; each candidate is still
 // authorized per call. More than maxDiscovered candidates is an explicit failure.
@@ -305,10 +350,14 @@ func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
 	if s.Policy.RootAdmission() {
 		// ADR-029 A1: no explicit list, so the candidates come from the NATIVE listing. They are only
 		// candidates: every one still goes through authorized() below (a per-session read and the per-call
-		// directory check), exactly like a listed session.
-		listed, e := s.Client.List(ctx)
+		// directory check), exactly like a listed session. R4-DISC: every project whose worktree is under a
+		// root is enumerated, not only the server's current project; a failing project is partial with a reason.
+		listed, notes, e := s.listNativeProjects(ctx)
 		if e != nil {
 			return nil, e
+		}
+		for _, n := range notes {
+			log.Printf("opencode discovery: %s", n)
 		}
 		if ids, e = s.rootCandidates(listed); e != nil {
 			return nil, e
