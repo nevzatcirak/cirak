@@ -28,11 +28,12 @@ type sendPromptSchema struct {
 	AdditionalProperties *bool  `json:"additionalProperties"`
 	Required             []string
 	Properties           map[string]struct {
-		Type      string `json:"type"`
-		MaxLength *int   `json:"maxLength"`
-		MinLength *int   `json:"minLength"`
-		Pattern   string `json:"pattern"`
-		AnyOf     []struct {
+		Type        string `json:"type"`
+		Description string `json:"description"`
+		MaxLength   *int   `json:"maxLength"`
+		MinLength   *int   `json:"minLength"`
+		Pattern     string `json:"pattern"`
+		AnyOf       []struct {
 			Pattern string `json:"pattern"`
 		} `json:"anyOf"`
 	} `json:"properties"`
@@ -113,6 +114,11 @@ func assertSendPromptModelAgent(t *testing.T, s sendPromptSchema) {
 		model.AnyOf[1].Pattern != `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` {
 		t.Fatalf("model schema = %+v", model)
 	}
+	// SCHEMA-DESC: the guidance text must reach the connector; jsonschema-go reads only the `jsonschema` struct tag, so a
+	// `description` tag is silently dropped (the advertised property then has no description).
+	if strings.TrimSpace(model.Description) == "" {
+		t.Fatalf("send_prompt model advertises no description: %+v", model)
+	}
 	agent, ok := s.Properties["agent"]
 	if !ok {
 		t.Fatalf("send_prompt does not advertise agent (properties %v)", keys(s.Properties))
@@ -138,6 +144,9 @@ func assertSendPromptModelAgent(t *testing.T, s sendPromptSchema) {
 		if anyMatch(bad) {
 			t.Errorf("model %q is accepted by the advertised schema", bad)
 		}
+	}
+	if strings.TrimSpace(agent.Description) == "" {
+		t.Fatalf("send_prompt agent advertises no description: %+v", agent)
 	}
 	agentRe := regexp.MustCompile(agent.Pattern)
 	for _, ok := range []string{"build", "plan", "my-agent.v2"} {
@@ -165,7 +174,9 @@ func TestToolsListAdvertisesSendPromptModelAndAgentByDefault(t *testing.T) {
 	assertSendPromptModelAgent(t, advertisedSendPrompt(t, nil))
 }
 
-// main() assigns routingConfig(env) to the server; the allowlists are enforced server-side and must not change the advertised shape.
+// main() assigns routingConfig(env) to the server. The routing allowlists are enforced server-side and do not change the advertised
+// schema, so this case asserts nothing routing-dependent: it only guards against a future schema change coupled to routing (it does not
+// prove that main() applies the routing; the default case above already pins the shape).
 func TestToolsListAdvertisesSendPromptModelAndAgentWithRoutingConfigured(t *testing.T) {
 	env := map[string]string{
 		"CIRAK_OPENCODE_MODELS": "anthropic/claude-sonnet-4,openai/gpt-5",
