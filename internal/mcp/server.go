@@ -57,8 +57,10 @@ type Server struct {
 	Selection      *SelectionCache
 	discoveryOnce  sync.Once
 	discoverySlots chan struct{}
-	once           sync.Once
-	handler        http.Handler
+	// projects404Once logs the old-server /project fallback once (R4-DISC; review #866 P3-1).
+	projects404Once sync.Once
+	once            sync.Once
+	handler         http.Handler
 }
 type args struct {
 	SessionID       string `json:"session_id"`
