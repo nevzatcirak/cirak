@@ -1,8 +1,9 @@
-# ADR-032: Install and upgrade hardening from the live findings (PROPOSED)
+# ADR-032: Install and upgrade hardening from the live findings (ACCEPTED, D54)
 
-Date: 2026-12-03. Status: **PROPOSED** — design only: this document changes no code, no deployment, no
-unit, no release and no other ADR. Every slice of section 12 takes effect only when it is accepted and
-merged. Maintainer direction **2026-12-03** (verbatim): "Sürekli karşılaştığımız hatalara göre
+Date: 2026-12-03. Status: **ACCEPTED (D54, 2026-12-03)** (merged PROPOSED in #831; the maintainer accepted all five
+recommendations of section 13, whose answers are recorded there). Design only: this document changes no code, no
+deployment, no unit, no release and no other ADR. Every slice of section 12 takes effect only when it is merged
+(the implementation slices are queued behind the earlier rc.6 work). Maintainer direction **2026-12-03** (verbatim): "Sürekli karşılaştığımız hatalara göre
 installation yapımızı da iyileştirecek tasklar çıkar." The ten findings below all happened on the live
 host (user `cirak`, `v0.1.0-rc.1` → `rc.4`, `cirak.nevzatcirak.com`); the goal is that the next operator
 gets through them without the desk. Mandatory reviewers: **C** (B authored) and **A** for items 2, 4, 7
@@ -707,7 +708,10 @@ console-install checklist.
   the console checklist item omitted.
 
 
-## 13. Maintainer questions (five, with recommendations)
+## 13. Maintainer questions and the D54 answers (five)
+
+**D54** (maintainer, 2026-12-03, recorded in #117) accepted all five recommendations; each answer is stated after its
+question. No slice changes: every recommendation was the design the slices already implement.
 
 The five numbered questions remain; **Q4 is extended, not replaced** (it now includes the `console.*`
 non-secret keys of item 10 and the console setup). No D-item is changed; the P2 fixes (signed upgrade by
@@ -718,18 +722,25 @@ console confirmation rule; it adds no question.
 1. **`cirak upgrade` in the binary, or a wrapper over `install.sh --version`?** Recommend **in the binary**
    (no `curl | sh`, one verification implementation, testable; `install.sh` stays the bootstrap). The
    wrapper would still need the same signed default; the parity test keeps the two rule sets equal.
+   **Decided (D54 Q1, 2026-12-03): `cirak upgrade` in the binary, signed by default;** `install.sh` stays the bootstrap and the
+   parity test keeps the two rule sets equal (S3).
 2. **`opencode set-key` mapping:** only a closed provider map, or a validated `--env-name` too? Recommend
    **closed map for the known providers + `--env-name` (`^[A-Z][A-Z0-9_]{1,63}$`) as the explicit escape
    hatch**, so a new provider does not block the operator but nothing arbitrary is written.
+   **Decided (D54 Q2, 2026-12-03): a closed provider map plus a validated `--env-name`** (`^[A-Z][A-Z0-9_]{1,63}$`) (S4).
 3. **Backend CA:** implement a root `cirak tls backend --user` now, or keep the runbook step? Recommend
    **runbook step now** (the snippet is the product's part; a CA private key should not be user-owned and a
    new privileged command needs its own review). A later ADR can add it.
+   **Decided (D54 Q3, 2026-12-03): the backend CA stays a runbook step;** no privileged command now (S6 ships the proxy snippet only).
 4. **`config set|add|remove` scope:** the five named list keys, the `console.*` non-secret keys (item 10),
    or every non-secret schema key? Recommend **the five + the `console.*` keys** (closed allowlist; any
    identity-pair change and a host addition with `--yes`, a host removal without; the gate secret/TLS
    never), expanded only by an ADR amendment.
+   **Decided (D54 Q4, 2026-12-03): the five list keys plus the `console.*` non-secret keys;** an identity-pair change and a host
+   addition need `--yes`, the gate secret and TLS are never edited by this command (S5).
 5. **`doctor.acknowledge`:** a config key (persistent, printed) or a CLI flag? Recommend **the config key**
    with `doctor --no-ack` for a fresh look; the acknowledgement never suppresses a refusal.
+   **Decided (D54 Q5, 2026-12-03): the `doctor.acknowledge` config key plus `doctor --no-ack`;** it never suppresses a refusal (S1).
 
 
 ## 14. What this ADR does not decide, and UNVERIFIED items
@@ -757,5 +768,5 @@ console confirmation rule; it adds no question.
   multi-user console (the one-identity rule), and anything that would read a credential or write a
   foreign/system file. No slice prints, logs, commits or reads a secret value.
 
-**Disposition:** PROPOSED, revision 3 (task #899). After the delta re-review by C, the maintainer accepts
-or rejects each item; only then do the six slices become implementable tasks. No D-item changed.
+**Disposition:** ACCEPTED (D54, 2026-12-03), revision 3 (task #899) plus the status and the recorded answers (task #918). The six slices
+become implementable tasks; each still needs its own review (A and C on the security-relevant items). No D-item is changed.

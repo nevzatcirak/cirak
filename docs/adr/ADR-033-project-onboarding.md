@@ -1,8 +1,10 @@
 # ADR-033: Project onboarding from the console and Chat (repository registry, clone, instruction files)
 
-Date: 2026-12-03. Status: **PROPOSED** (maintainer direction D46, 2026-12-03; task #837; revised by task #856 after the reviews #847 and #848). This document changes no code, no
-deployment and no other ADR. Every amendment it asks for (ADR-022 section 3.1 a new lifecycle mode, ADR-031 invariant 1 and the gate's
-GET-only rule, ADR-021 A1 nothing) takes effect only when a slice of section 9 is merged. The names are **proposals** until slice 1.
+Date: 2026-12-03. Status: **ACCEPTED (D55, 2026-12-03)** (maintainer direction D46, 2026-12-03; task #837; revised by task #856 after the reviews #847 and #848;
+merged PROPOSED in #838; the maintainer accepted all five recommendations of section 12, whose answers are recorded there). This document changes no code,
+no deployment and no other ADR. Every amendment it asks for (ADR-022 section 3.1 a new lifecycle mode, ADR-031 invariant 1 and the gate's
+GET-only rule for the S5 family only, ADR-021 A1 nothing) takes effect only when a slice of section 9 is merged. The names are **proposals** until slice 1.
+**D55 Q3 supersedes the harness-clones wish of D46 quoted below:** the maintainer chose explicitly that **Cirak runs the clone** (section 5).
 
 **Maintainer direction D46 (2026-12-03), quoted:** "Dashboard'dan hangi GitHub path'ini kullanacağını girelim; bu tarz ayarları
 oradan yapalım. Git clone işlerini harness'lara yaptır, her repo için elle çalıştırmayayım. Repoların içinde AGENTS.md ve CLAUDE.md
@@ -244,8 +246,8 @@ is trusted by the operator*, including `.opencode` plugins.
   `trust_project_config` in the **config file** (never the console), because opening such a directory executes the plugins (ADR-022 F-2).
 - **Claude Code:** Cirak has **no** supported way to create a Claude session (`SessionCreation: false`); sessions are admitted by root
   once a transcript exists. Onboarding therefore **registers the root** (it is inside `clone_root`, an allowed Claude root) and reports
-  `claudecode: root_ready`; the first session comes from the operator's own `claude` run in that directory or from a future decision of the
-  maintainer (Q4).
+  `claudecode: root_ready`; **the first session comes from the maintainer's own `claude` run in that directory, once per project (D55 Q4)**. No slice makes Cirak
+  start a Claude session.
 - The onboarding result and the state of each step are shown on the Projects page and in `get_repository` (section 8).
 - **Dependency on R4-DISC (#843, re-issued as #852; P1, rc.5).** The planner reported live (OpenCode 1.19.4, 2026-12-03) that discovery
   queries **only the default project**: a session created in `/opt/cirak/workspace/shyntr` was not returned by `list_sessions`, and the other
@@ -336,7 +338,7 @@ killed by a named test; a survivor adds a test. `GOOS=darwin go build ./...` and
    inline script, the CSP unchanged, the docs test (no token value, the credential expiry stated, the not-verified items marked).
    **Mutants:** a text rendered unescaped; the form posting with a token field.
 
-Dependencies: S2 needs S1; S3 needs S2, **R4-DISC (#843 / #852) merged for its live acceptance** and, for Claude, the outcome of Q4; S5 needs S2; S6
+Dependencies: S2 needs S1; S3 needs S2 and **R4-DISC (#843 / #852) merged for its live acceptance** (for Claude, S3 only registers the root: the maintainer starts the first session, D55 Q4); S5 needs S2; S6
 needs S1, S4, (for the form) S5 and (for the session list) **R4-DISC**.
 
 ## 10. Threat model and invariants
@@ -369,24 +371,34 @@ Claude mode and the MCP tools that exist are unchanged (the new tools are additi
 - **A token typed into the console.** Rejected: invariant 4 of ADR-031 and the project rule that a credential is created on the host.
 - **Edit the config file from the console.** Rejected: the config is the trust anchor and is immutable at runtime by design.
 
-## 12. Questions for the maintainer (at most five)
+## 12. Questions for the maintainer and the D55 answers (five)
+
+**D55** (maintainer, 2026-12-03, recorded in #117) accepted all five recommendations; the answer follows each question.
 
 1. **Write surface.** Do you accept option (c): a dedicated projects socket and **one** console `POST` family (S5), with ADR-031 invariant 1
    amended? The recommendation is yes, after the Chat path (S1 to S4) is reviewed. The alternative is (b): the console stays GET-only and shows
    copyable Chat commands.
+   **Decided (D55 Q1, 2026-12-03): option (c)**: the projects socket and **one** console `POST` family (S5), built **after the Chat path S1 to S4 is
+   reviewed**; ADR-031 invariant 1 is amended **only for that family** (S5), nowhere else; until S5 the console stays GET-only.
 2. **Credential and its residual.** A fine-grained **read-only PAT** limited to the repositories actually being onboarded, with a 30 to 90 day
    expiry (recommended), a GitHub App later when write is needed, or the App from the start? **And do you accept the residual that, while OpenCode runs as
    the same user as Cirak, the OpenCode agent can read that token** (the read-only scope and the repository list are the only bound; a separate OpenCode
    user is the only isolation and is not part of this ADR)? Recommendation: accept the residual for the first onboarding, with `trust_instructions`
    default false until isolation exists.
+   **Decided (D55 Q2, 2026-12-03): a fine-grained read-only PAT limited to the onboarded repositories, with a 30 to 90 day expiry; the residual (a same-user
+   OpenCode agent can read it) is accepted for now.** `trust_instructions` stays false by default until isolation exists.
 3. **Who clones, and how.** Cirak runs the `git clone` with the fixed argv, **full-history single-branch, no tags** (recommended; the disk cost is
    bounded by `projects.clone_max_bytes`), or do you want the harness to run `git` itself (it then needs a shell tool, a credential reachable by the
    agent and a per-prompt conversation per repository)?
+   **Decided (D55 Q3, 2026-12-03): Cirak runs the clone** (fixed argv, full-history, single-branch, no tags, bounded by `projects.clone_max_bytes`). This
+   **supersedes the earlier "harness clones" wish of D46**; the maintainer chose it explicitly. Slice S2 is unchanged: it already specifies exactly this clone.
 4. **Claude Code sessions.** Cirak cannot create one. Should a future slice let Cirak start the first Claude session of an onboarded project
    (the single-user driver already does it with `--session-id` in the acceptance canary), or is "you start `claude` once in that directory" enough?
+   **Decided (D55 Q4, 2026-12-03): the maintainer starts the first Claude session once** per project; no slice lets Cirak start one (section 6: S3 registers the root only).
 5. **Instruction trust.** May the fixed preamble ask the harness to read `AGENTS.md` / `CLAUDE.md`? Recommendation: **opt-in per project now**
    (`trust_instructions` default false while OpenCode and Cirak share a user), default true only once the acceptance checklist records a separate
    OpenCode user or the App path; the Claude profile's automatic exclusion stays unchanged.
+   **Decided (D55 Q5, 2026-12-03): `trust_instructions` is an opt-in per project, default false** (S4).
 
 ## 13. Limitations and UNVERIFIED
 
@@ -402,4 +414,4 @@ Claude mode and the MCP tools that exist are unchanged (the new tools are additi
 - **Operator duties the code cannot enforce:** the clone root is not writable by the agents; the organisation's token policy and approval; the
   token's expiry and rotation; removing a partial clone directory.
 - **Not designed here:** write credentials, push and pull requests; model and agent allowlist editing from the console; a hot-reload of the
-  configuration; Claude Code session creation (Q4); the Windows and macOS hosts (the gate and the projects socket follow ADR-031 and ADR-028).
+  configuration; Claude Code session creation by Cirak (D55 Q4: the maintainer starts the first session); the Windows and macOS hosts (the gate and the projects socket follow ADR-031 and ADR-028).
