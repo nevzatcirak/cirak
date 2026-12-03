@@ -135,5 +135,7 @@ The desk runs it after the prepared change is applied and records the exact stat
 - The gate writes one `console_access` journal line per request, refusals included; a client that keeps sending refused
   requests produces one line each. Size or rate-limit the journal accordingly; the `rate` reason marks the lines written while
   a peer is blocked. Nothing is sampled or dropped.
-- The dashboard's Claude session set is the one its source was built with: a session admitted later by root admission is not
-  shown (recorded limitation).
+- The dashboard lists the Claude sessions that `list_sessions` admits by root (single-user mode) on each refresh, through the same
+  admission, and reuses one discovery for at most 2 s; a failing Claude discovery shows the Claude part as unavailable (`Health`:
+  `unavailable (budget)` or `unavailable (error)`) and leaves the OpenCode list intact. The explicit `acl.sessions` entries are
+  listed as before.

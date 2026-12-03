@@ -69,7 +69,7 @@ func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, pa
 	in := dashboard.TimelineInput{Generation: d.gen}
 	switch harness {
 	case "claudecode":
-		if !d.claude[id] {
+		if !d.claudeListed(ctx, id) {
 			return dashboard.Timeline{}, dashboard.ErrNotFound
 		}
 		if page.Expand != "" {
