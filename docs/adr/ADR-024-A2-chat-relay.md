@@ -1,22 +1,28 @@
-# ADR-024 Amendment A2: Answer harness permissions and questions from Chat (PROPOSED, D47)
+# ADR-024 Amendment A2: Answer harness permissions and questions from Chat (ACCEPTED, D52)
 
-Date: 2026-12-03 (revised the same day after reviews #857 and #858, task #873). Status: **PROPOSED** (design only; nothing implemented, nothing
-deployed, no behaviour changes). Amends [ADR-024](ADR-024-permission-relay.md) (permission relay). Written for maintainer decision **D47**
+Date: 2026-12-03 (revised the same day after reviews #857 and #858, task #873, and again after the delta re-reviews #890 and #891). Status:
+**ACCEPTED (D52, 2026-12-03)**. It was merged PROPOSED in #840; the maintainer accepted all five recommendations of section A2.5 (the answers are
+recorded there). This is a design document: nothing is implemented, nothing is deployed and no behaviour changes until a slice of A2.4 is merged
+(the implementation slices go to the rc.6 lane). Enabling `allow_once` or policy mode on a host stays a maintainer exception (D12 (b), D19). Amends [ADR-024](ADR-024-permission-relay.md) (permission relay). Written for maintainer decision **D47**
 (2026-12-03): "Harness'lara gelen onaylari buradan, Chat'ten verebileceğiz; harness'a girip yapmamiza gerek olmamali. Sorular vs. de buraya
 gelecek; bazen sen (Chat'teki Claude) yapacaksin, yapamiyorsan kullaniciya cikaracaksin."
 
 **What this reverses, and what it does not.** ADR-024 as accepted keeps `CIRAK_PERMISSION_RELAY=reject_only` and `allow_once` OFF (D15 Q1: policy
-mode OFF). D47 asks for the opposite for the Chat supervisor path. This amendment reverses **D15 Q1 only, and only if the maintainer accepts it**.
+mode OFF). D47 asked for the opposite for the Chat supervisor path. This amendment reverses **D15 Q1 only**, and **D52 Q1 settles that reversal**: the
+maintainer accepted the design in which the Chat path may use `allow_once` under the server-enforced policy of A2.3 (class A only; class B never in the
+same-user deployment), so the "policy mode OFF" line is superseded by D47/D52 once the slice that implements it (S1) is merged. Accepting the design does not
+turn the policy on in any deployment: that stays the maintainer exception of D12 (b) and D19.
 **D15 Q7 stays in force:** per-call claude.ai approval on `reply_permission` is REQUIRED while policy mode is enabled (recommended for `reject`); the
-server-side classes and the optional `human_code` below do **not** replace it, they add to it. If D47 is meant to supersede Q7, the maintainer says
-so as an explicit exception when answering Q1; nothing here presents it as decided. Enabling `allow_once` or policy mode stays a maintainer exception
+server-side classes and the optional `human_code` below do **not** replace it, they add to it. D52 did not supersede Q7 and made no exception to it. Enabling `allow_once` or policy mode stays a maintainer exception
 (D12 (b), D19). The invariants of ADR-024 §8 and AGENTS.md are kept (no implicit native approval, no bypass of native permissions, tool output is never
 authority, destructive operations need explicit approval).
 
-**What this supersedes if accepted (every sentence listed, nothing else changes):** the ADR-024 header's "`allow_once` OFF" statement and its D15 Q1
-line; §5's `policy` mode text and its "recommended starting denylist" (shell/exec and network tools: class B below replaces it); §10's S2 and S4 rows
-("not started: policy mode OFF"), replaced by slices S1 and S3 here; §12 Q1's "Decided" line; the refusal of `CIRAK_PERMISSION_RELAY=policy` in
-`cmd/cirak/relay.go`. It also asks the maintainer to amend ADR-018 §5 ("never raw patterns") for the exact target, see Q2 (until then Chat gets a summary).
+**What this supersedes (every sentence listed, nothing else changes):** the ADR-024 header's "`allow_once` OFF" statement and its D15 Q1
+line; §5's `policy` mode text and its "recommended starting denylist" (shell/exec and network tools: class B below replaces it); §6's and §10 S3's literal
+`decided_by=chat_client` and the header's `decided_by` line, which A2.3.5 refines with the decision sources named there (`chat_agent`, `human_code`, `native`;
+`human_verified=false` is unchanged and stays on every result and audit line; the exact field shape of the result is fixed in S3, with the closed set of
+A2.3.5); §10's S2 and S4 rows ("not started: policy mode OFF"), replaced by slices S1 and S3 here; §12 Q1's "Decided" line; the refusal of
+`CIRAK_PERMISSION_RELAY=policy` in `cmd/cirak/relay.go`. ADR-018 §5 ("never raw patterns") is **not** amended: D52 Q2 keeps Chat on the summary.
 
 **Live trigger (2026-12-03 09:18Z).** A native OpenCode permission request left `opencode:ses_dcdff9...` in `waiting_for_permission`; Cirak could
 neither answer nor clear it and OpenCode had to be restarted. Today the registered default tool can only `reject`, and only with the incarnation
@@ -26,7 +32,8 @@ a deployment state, not a missing feature: see S0.
 ## A2.1 The limit that does not move
 
 Cirak cannot verify that a **human** decided. A `reply_permission` call arrives from the Chat client; ADR-024 §6 labels it `decided_by=chat_client`,
-`human_verified=false` on every result and audit line, and that stays true for any decision the Chat agent makes on its own.
+`human_verified=false` on every result and audit line, and that stays true for any decision the Chat agent makes on its own. (`decided_by` itself takes
+the values of A2.3.5 once S3 lands; the invariant that does not move is `human_verified=false`.)
 
 Two attackers matter, and the live deployment joins them:
 
@@ -83,9 +90,9 @@ Claude Code CLI (`claude -p`):
   (`permission_id` or `question_id`), `created_at`, the closed observer kind (ADR-024 §2), the **class** the server computed (A, B or C), and a **path
   class** (`inside_root`, `outside_root`, `not_a_path`); for a question, the **tool identity** that raised it (for example `plan_exit`, `question`) and the
   number of options, **not** the text. All bounded (50 entries) and labelled `untrusted: true` where any harness-derived word remains.
-- **The exact target** (path, command line, URL, the question text and its options) is shown to Chat only after the maintainer accepts the amendment of
-  **ADR-018 §5 ("never raw patterns") and answers the deferred D15 Q2: Q2 below.** Until then it is shown on the operator channel only (A2.3.3), and
-  Chat's role for class A is to trigger what the server already decides.
+- **The exact target** (path, command line, URL, the question text and its options) would be shown to Chat only after an amendment of
+  **ADR-018 §5 ("never raw patterns") and an answer to the deferred D15 Q2. D52 Q2 decided against it: Chat sees only the summary and ADR-018 §5 is not
+  amended.** The exact target is shown on the operator channel only (A2.3.3), and Chat's role for class A is to trigger what the server already decides.
 *Alternative:* extend only `get_execution_status`: smaller, but Chat must know which execution to poll. Not recommended.
 Claude Code: nothing is pending (a denied call ends the turn, A2.2). Surfacing the `permission_denials` of a finished run as read-only information
 (a count and the tool names) is possible once their shape is read from a real stream; it is not an answer path.
@@ -134,7 +141,8 @@ can tell them apart. Class A never includes `bash` or a delete.
   socket as the same user, and the Chat agent reads the harness's output through MCP (A2.1), so the code does not defend against the injected Chat agent
   there. It is enabled **only** in a deployment whose acceptance checklist records a **separate OS user for the harness** (the channel is then unreachable by
   the harness), and `config check` refuses `human_code` while the OpenCode listener's owner uid equals the Bridge's uid (the owner is what `init` already
-  reads). Even then it proves "someone who can read the operator channel saw this request", not "a human decided".
+  reads). **Fail closed:** an owner that cannot be determined (no lookup on the host, a closed listener, an unreadable owner) is treated as the same user and
+  the mechanism is refused. Even then it proves "someone who can read the operator channel saw this request", not "a human decided".
 - **Mechanics, when enabled.** A random code of 10 base32 characters from a CSPRNG; **only its SHA-256 is stored**; the code is bound to
   `(execution_id, permission_id, incarnation, digest of kind + patterns)`; 10-minute TTL, single use; compared in constant time (the ADR-031 precedent). The
   attempt counter is per request and shared with the agent, so three wrong calls would let an injected agent burn the code: after three wrong attempts the
@@ -156,8 +164,8 @@ dashboard `Source` method set is the proof that the dashboard cannot mutate) **u
 A one-time code on a page is a secret, so this is a **clarification of ADR-031 invariant 4** ("no secret value in pages"): the page carries
 `Cache-Control: no-store`, the code is excluded from every JSON twin, from the dashboard's polling model (`/api/state`, ADR-023 A1.7) and from the journal,
 and a test pins each. **Approve once / Reject buttons** need a POST with CSRF, the forward-auth identity and an audit line; ADR-031 fixes the console as
-GET/HEAD only, so buttons are a **write surface that needs an amendment of ADR-031** (Q4), not a change this ADR may make. Until then the maintainer answers
-natively. (A button posted through the gate to a socket the harness can reach as the same user has the same same-user caveat as the code.)
+GET/HEAD only, so buttons are a **write surface that needs an amendment of ADR-031**, not a change this ADR may make. **D52 Q4: no console approve/reject
+buttons; the console stays GET-only**, so the maintainer answers natively (or through the Chat path where A2.3.3 allows it). (A button posted through the gate to a socket the harness can reach as the same user has the same same-user caveat as the code.)
 
 ### 5. Audit
 
@@ -174,7 +182,7 @@ no mutation line (read-only), counted by the read audit of ADR-031.
 | The Chat agent obtains the `human_code` through a shell-capable harness | in a same-user deployment the mechanism is **disabled** (`config check` refuses it) because the harness can read the channel and Chat can read the harness output (A2.1); it is enabled only with a separate harness user |
 | Code replay, brute force, reuse for another request | one use, 10-minute TTL, bound to the request digest and the incarnation, rate-limited rotation, constant-time compare; a changed request invalidates it |
 | **An injected question answer raises capability (`plan_exit`)** | a question is classified like a permission (item 7): a capability or agent-switch question, identified by **tool identity, never by text**, is human-required; the default for any unrecognised question is "leave pending"; S0 enumerates every question caller |
-| An injected question answer steers the harness without raising capability | answers are length-capped and control-stripped, free text is data for the harness model and is never written to the audit line; every action it leads to arrives as a permission request (class A/B/C again) |
+| An injected question answer steers the harness without raising capability | answers are length-capped and control-stripped, free text is data for the harness model and is never written to the audit line. `answer_question` carries no more authority than `send_prompt`, which the Chat client already has; an action the steered harness then takes arrives as a permission request only where the active agent's permission rules ask (the `build` agent of ADR-030 has `edit=allow bash=allow` and asks for nothing), which is why a capability or agent-switch question is QB, never QA |
 | The agent approves in a loop | per-execution and per-hour caps for class A; one request per call; no bulk form |
 | A stale or foreign handle | incarnation binding (A1); refusal reasons closed |
 | Class widening by the target text (a `bash` command that looks like a read) | classification is by native tool kind and canonical patterns, never by parsing command text; any `bash` is class B; any wildcard is class B |
@@ -186,7 +194,11 @@ no mutation line (read-only), counted by the read audit of ADR-031.
 question request names its message and call; the tool part gives the tool name). Three classes:
 - **QB, human-required:** a question raised by a **capability or agent-switch tool** (`plan_exit`, and any other the S0 enumeration finds). Chat never
   answers it alone: with class B's rule (B1 in the same-user deployment, the native UI), because answering "Yes" can move the session to an agent that edits
-  and runs shell without a further permission request (A2.2).
+  and runs shell without a further permission request (A2.2). **The server refuses any `answer_question` for a QB question, not only "Yes":** the pinned
+  `plan_exit` treats every answer other than "No" as approval (it checks only the first label of the first answer), so an empty or unexpected answer also
+  switches the agent. `decline_question` (the `/reject` route) stays allowed to Chat for QB, as the safe direction. The tool identity of a **pending**
+  question is **UNVERIFIED** over the V1 `GET /question` shape the running service uses (the V2 schema names `tool` with `messageID` and `callID`; the V1 file
+  was not read): S0 reads it, and the default already covers the gap (an unattributed question is left pending, the last bullet below).
 - **QA, Chat may answer:** a question raised by a tool the maintainer has put on the **allowlist of answerable question tools** (config, **default empty**),
   typically the generic `question` tool asking a clarifying choice. Guards: the server refuses an `answer_question` whose free text is empty after
   stripping, longer than 2 KiB, or that names an option label the question does not have.
@@ -203,26 +215,28 @@ settle. *Not recommended as a default, but the allowlist's default of empty reac
 | **S0** (before any policy) | Read the OpenCode schema package (`Question.Prompt`, `Answer`, event names) and **enumerate every `question.ask` caller of the pinned version** (not only `plan.ts` and `question.ts`); settle the permission route from the pinned source; turn the incarnation source on in the deployment and exercise `reject` live (A1 live acceptance). Resolves the live trigger without any `allow_once`. | n/a (evidence) |
 | **S1** | Pure policy classifier (default class C; concrete in-root read only is A; wildcard, `bash`, network, outside-root write, delete tool are B; credential list, deny paths, in-root write are C), the policy file and `CIRAK_PERMISSION_POLICY_FILE` in the schema and `config check`, canonical paths and realpath at decision | class B treated as A; a wildcard classed A; a write inside the root classed A; a deny path or a credential-list entry allowed; `..` or symlink escape accepted; unparseable pattern allowed; a default of A instead of C |
 | **S2** (optional, gated) | `human_code`: mint (random, stored hash), bind, TTL, single use, constant-time compare, rotation; `cirak approvals` and the console GET page with the request shown; `ApprovalsSource`; the deployment gate that refuses the mechanism for a same-user deployment; the code absent from every output including harness-run results | code in an MCP output or in a harness-run result; reuse accepted; stale digest accepted; expired code accepted; unlimited attempts; non-constant-time compare; the gate absent; the code in a JSON twin or the poll model |
-| **S3** | `allow_once` for class A under the policy and (where enabled) class B with a valid code; `list_pending` (summary view, ACL scope); caps; `allow_always` unrepresentable; **a live acceptance of the first `allow_once` on a throw-away session (R5b style) before S3 is called done** | `allow_always` reachable; class B approved without a code (or at all in a same-user deployment); stale handle accepted; deny-path request allowed; `list_pending` shows another ACL's session; the exact target shown before Q2 |
+| **S3** | `allow_once` for class A under the policy and (where enabled) class B with a valid code; `list_pending` (summary view, ACL scope); caps; `allow_always` unrepresentable; **a live acceptance of the first `allow_once` on a throw-away session (R5b style) before S3 is called done** | `allow_always` reachable; class B approved without a code (or at all in a same-user deployment); stale handle accepted; deny-path request allowed; `list_pending` shows another ACL's session; the exact target shown to Chat (D52 Q2) |
 | **S4** | Questions: observer with tool identity, `pending_question` fields, `answer_question`, `decline_question`, the QA allowlist, the QB rule, audit | **`plan_exit` answered by Chat without a code or the native UI**; a question from an unknown tool answered; an unattributed question answered; wrong question id accepted; oversize answer accepted; answer to another session accepted |
-| (S5, gated) | Console POST approve/reject: only after the ADR-031 amendment (Q4) | n/a |
+| (S5, **NOT PLANNED**, D52 Q4) | Console POST approve/reject: the maintainer decided against console buttons; it would need an ADR-031 amendment first | n/a |
 
 Claude Code gets no slice: A2.2 shows no documented headless answer path for `claude -p` (only the SDK `canUseTool` and an undocumented-input-schema
 `--permission-prompt-tool`), and A1's profile removes `AskUserQuestion`. A spike on the SDK embedding or on the prompt-tool input schema is its own ADR.
 
-## A2.5 Maintainer questions (five; what replaced what)
+## A2.5 Maintainer questions and the D52 answers (five; what replaced what)
 
-1. **Class B channel** (replaces the earlier Q1). Accept **B1** (recommended): in the same-user deployment the Chat path never approves class B, and the
-   optional `human_code` is enabled only with a separate OS user for the harness, never as a human verification? (If D47 is meant to supersede D15 Q7, say
-   so here as an explicit exception.)
-2. **Exact target to Chat** (replaces the earlier Q2, class A scope, which is now a recommendation: reads of concrete in-root paths only, in-root writes
-   refused by default). May Chat see the exact target (redacted, bounded, untrusted), an amendment of ADR-018 §5 and the deferred D15 Q2, or only the
-   summary (recommended until you decide)?
-3. **Questions** (replaces the earlier Q3). Accept the classification by tool identity: capability or agent-switch tools human-required, an allowlist of
-   answerable question tools (default empty), everything else left pending?
-4. **Console buttons.** Do you want an ADR-031 amendment to allow POST approve/reject with forward-auth identity and CSRF?
-5. **Claude Code and S0.** Park the Claude Code relay (recommended) and start with S0 now (the live trigger: enable the incarnation source, exercise
-   `reject`, enumerate the question callers)?
+All five recommendations were accepted by **D52** (maintainer, 2026-12-03, recorded in #117). The questions are kept with the answer as decided.
+
+1. **Class B channel** (replaces the earlier Q1). **Decided (D52 Q1): B1.** In the same-user deployment the Chat path never approves class B, whatever
+   the call carries. `human_code` is enabled only with a separate OS user for the harness and is never presented as human verification. **D15 Q7 stays in
+   force** (D15 Q7 was not superseded and no exception was made). This answer also settles the reversal of D15 Q1 (policy mode for the Chat path) in the form
+   of A2.3: class A only, class B never in a same-user deployment; whether a deployment turns it on stays D12 (b)/D19.
+2. **Exact target to Chat** (replaces the earlier Q2, class A scope, which is a recommendation: reads of concrete in-root paths only, in-root writes
+   refused by default). **Decided (D52 Q2): Chat sees only the summary.** No ADR-018 §5 amendment; the exact target stays on the operator channel.
+3. **Questions** (replaces the earlier Q3). **Decided (D52 Q3):** questions are classified by tool identity; capability and agent-switch tools are
+   human-required; the allowlist of answerable question tools is **empty by default**; an unknown question is left pending.
+4. **Console buttons.** **Decided (D52 Q4): no console approve/reject buttons.** The console stays GET-only; no ADR-031 amendment; slice S5 is not planned.
+5. **Claude Code and S0.** **Decided (D52 Q5): the Claude Code relay is parked; start with S0** (the live trigger: enable the incarnation source, exercise
+   `reject`, enumerate the question callers; the live part is maintainer-run).
 
 ## A2.6 Limitations
 
@@ -231,5 +245,5 @@ permission route the docs page shows (S0 uses the pinned source); the `Prompt`, 
 not read for this record); the Claude `permission_denials` shape, the `--permission-prompt-tool` input schema and the `canUseTool` details. The
 `human_code` mechanism proves possession of a code from an operator channel, not a human decision, and proves nothing in a same-user deployment (A2.1,
 A2.3.3). The numbers (10 characters, 10 minutes, 3 attempts, 60 seconds, 4 KiB, 2 KiB, 50 entries) are proposals for the maintainer to adjust. This
-amendment changes no accepted ADR text; if accepted, ADR-024's header and sections 4, 5, 10 and 12 and `relay.go`'s refusal are updated by S1 to point
-here, the D15 Q1 "policy mode OFF" line is superseded by D47, D15 Q7 stays, and ADR-018 §5 is amended only if Q2 is accepted.
+amendment changes no accepted ADR text by itself; ADR-024's header and sections 4, 5, 6, 10 and 12 and `relay.go`'s refusal are updated by S1 (and S3 for
+the result fields) to point here, the D15 Q1 "policy mode OFF" line is superseded by D47/D52, D15 Q7 stays, and ADR-018 §5 is **not** amended (D52 Q2).
