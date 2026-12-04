@@ -1,0 +1,327 @@
+package projects
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// ADR-033 S2 (D55 Q3): Cirak runs the clone. The argv is a Go slice built from validated parts, there is no shell in Cirak's own argv, git runs in a private
+// environment, the destination is measured while git runs, and the result is verified before the project counts as cloned. The credential reaches git only
+// through the configured helper (the helper protocol): never argv, never the environment, never the URL, never .git/config.
+
+// Error is the closed outcome of an onboarding step. The MCP layer maps Code to the typed error the client sees. Message never carries a URL, a credential or
+// any git output; it may name the exact destination path the operator must look at (ADR-033 section 5).
+type Error struct {
+	Code      string
+	Reason    string
+	Message   string
+	Retryable bool
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func fail(code, reason, msg string) *Error { return &Error{Code: code, Reason: reason, Message: msg} }
+
+// ErrNotStarted is returned by a Runner when git could not be started at all: nothing ran, nothing changed.
+var ErrNotStarted = errors.New("git could not be started")
+
+// RunSpec is one git invocation: Argv[0] is the literal "git", Env the COMPLETE environment (nothing is inherited), Dir the working directory.
+type RunSpec struct {
+	Argv []string
+	Env  []string
+	Dir  string
+}
+
+// RunResult is the exit status of a git run. The output of git is never kept: it is read through a cap and discarded, so it can reach neither a log nor
+// a result.
+type RunResult struct{ ExitCode int }
+
+// Runner starts git. The production runner is ExecRunner; the tests use a fake, so no test starts a process or touches a network.
+type Runner interface {
+	Run(ctx context.Context, spec RunSpec) (RunResult, error)
+}
+
+// ExecRunner runs the git binary at Path directly (os/exec, never a shell), with exactly spec.Env, its own process group (the whole group is killed when the
+// context ends) and its output discarded.
+type ExecRunner struct{ Path string }
+
+// Run implements Runner.
+func (r *ExecRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
+	if r == nil || r.Path == "" || len(spec.Argv) == 0 {
+		return RunResult{}, ErrNotStarted
+	}
+	cmd := exec.Command(r.Path, spec.Argv[1:]...)
+	cmd.Args[0] = spec.Argv[0]
+	cmd.Env = append(make([]string, 0, len(spec.Env)), spec.Env...) // non-nil: an empty list is an empty environment, never "inherit"
+	cmd.Dir = spec.Dir
+	cmd.Stdin = nil
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return RunResult{}, fmt.Errorf("%w: %v", ErrNotStarted, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		var ee *exec.ExitError
+		switch {
+		case err == nil:
+			return RunResult{}, nil
+		case errors.As(err, &ee):
+			return RunResult{ExitCode: ee.ExitCode()}, nil
+		default:
+			return RunResult{}, err
+		}
+	case <-ctx.Done():
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		return RunResult{}, ctx.Err()
+	}
+}
+
+// CloneArgv is the clone of ADR-033 section 5, element by element: no shell, `--` before the built URL and the destination, protocols restricted to https,
+// hooks and fsmonitor off, the inherited credential helpers reset and the helper scoped to the organisation's URL (omitted without a helper: an anonymous
+// clone), fsck on transfer, redirects off, one branch and no tags. The URL is the one Remote.URL builds from the validated parts.
+func CloneArgv(rem Remote, helper, dest string) []string {
+	argv := []string{"git",
+		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+		"-c", "credential.helper="}
+	if helper != "" {
+		argv = append(argv, "-c", "credential.https://github.com/"+rem.Org+".helper="+helper)
+	}
+	return append(argv, "-c", "credential.useHttpPath=true", "-c", "transfer.fsckObjects=true", "-c", "http.followRedirects=false",
+		"clone", "--no-tags", "--single-branch", "--", rem.URL(), dest)
+}
+
+// CloneEnv is the COMPLETE private environment of git (ADR-033 section 4): an empty Cirak-owned HOME and gitconfig, the system config off, no prompt, no LFS
+// filter driver, a fixed locale and PATH. No GIT_* variable and no proxy variable of the Bridge's own environment is inherited.
+func CloneEnv(home, gitConfig string) []string {
+	path := os.Getenv("PATH")
+	if path == "" {
+		path = "/usr/bin:/bin"
+	}
+	return []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=" + gitConfig, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1",
+		"PATH=" + path, "LC_ALL=C"}
+}
+
+// Cloner clones one repository under projects.clone_root. It reads its bounds from the configuration at every call.
+type Cloner struct {
+	cfg  *Config
+	reg  *Registry
+	run  Runner
+	poll time.Duration // how often the destination is measured while git runs
+}
+
+// NewCloner builds a Cloner over a Runner.
+func NewCloner(cfg *Config, reg *Registry, run Runner) *Cloner {
+	return &Cloner{cfg: cfg, reg: reg, run: run, poll: 250 * time.Millisecond}
+}
+
+// Dest is the destination of a project: always <clone_root>/<name>, never a path from a request.
+func (c *Cloner) Dest(name string) string { return filepath.Join(c.cfg.CloneRoot, name) }
+
+// Preflight is everything that can refuse a clone before any state changes: the clone root itself is Lstat-ed and owner-checked, and the destination must
+// not exist (an existing path, a symbolic link included, is CONFLICT: nothing here reuses, overwrites or deletes it).
+func (c *Cloner) Preflight(name string) *Error {
+	if err := CheckCloneRoot(c.cfg.CloneRoot); err != nil {
+		return fail("FORBIDDEN", "clone_root_unsafe", err.Error())
+	}
+	dest := c.Dest(name)
+	if filepath.Dir(dest) != c.cfg.CloneRoot {
+		return fail("INVALID_INPUT", "destination_outside", "the destination is not directly under the clone root")
+	}
+	_, err := os.Lstat(dest)
+	switch {
+	case err == nil:
+		return fail("CONFLICT", "destination_exists", "the destination "+dest+" already exists and is never reused or overwritten; look at it, remove it by hand if it is a leftover, and onboard again with a new idempotency key")
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	default:
+		return &Error{Code: "UPSTREAM_FAILURE", Reason: "destination_unreadable", Message: "the destination cannot be inspected", Retryable: true}
+	}
+}
+
+// Run clones rem into <clone_root>/<name> (Preflight has passed) and verifies the result. The timeout and the disk bound abort git; a timeout or a lost
+// process is UNKNOWN_OUTCOME (never retried here), every other failure UPSTREAM_FAILURE. Nothing is deleted on a failure.
+func (c *Cloner) Run(ctx context.Context, name string, rem Remote) *Error {
+	dest := c.Dest(name)
+	home, err := os.MkdirTemp(c.cfg.RegistryDir, "git-home-")
+	if err != nil {
+		return &Error{Code: "UPSTREAM_FAILURE", Reason: "private_home", Message: "the private git home could not be created", Retryable: true}
+	}
+	defer os.RemoveAll(home) // Cirak's own temporary directory, created just above; never a clone or a registry entry
+	gitConfig := filepath.Join(home, "gitconfig")
+	if err := os.WriteFile(gitConfig, nil, 0o600); err != nil {
+		return &Error{Code: "UPSTREAM_FAILURE", Reason: "private_home", Message: "the private git config could not be created", Retryable: true}
+	}
+	spec := RunSpec{Argv: CloneArgv(rem, c.cfg.CredentialHelper, dest), Env: CloneEnv(home, gitConfig), Dir: c.cfg.CloneRoot}
+
+	rctx, cancel := context.WithTimeout(ctx, c.cfg.CloneTimeout)
+	defer cancel()
+	var over atomic.Bool
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { // the disk bound: a timeout alone is not a size bound
+		defer wg.Done()
+		t := time.NewTicker(c.poll)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				if n, err := diskUse(dest); err == nil && n > c.cfg.CloneMaxBytes {
+					over.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	res, rerr := c.run.Run(rctx, spec)
+	close(stop)
+	wg.Wait()
+	switch {
+	case errors.Is(rerr, ErrNotStarted):
+		return &Error{Code: "UPSTREAM_FAILURE", Reason: "git_unavailable", Message: "git could not be started; nothing was cloned", Retryable: true}
+	case over.Load():
+		return fail("UPSTREAM_FAILURE", "over_clone_max_bytes", fmt.Sprintf("the clone was aborted: it passed projects.clone_max_bytes (%d); the partial directory %s was left in place, remove it by hand before onboarding again", c.cfg.CloneMaxBytes, dest))
+	case rerr != nil && errors.Is(rctx.Err(), context.DeadlineExceeded):
+		return fail("UNKNOWN_OUTCOME", "clone_timeout", "the clone did not finish within projects.clone_timeout_s and was stopped; it is NOT retried: look at "+dest+", remove it by hand if it is partial, and onboard again with a new idempotency key")
+	case rerr != nil:
+		return fail("UNKNOWN_OUTCOME", "clone_lost", "the clone process was lost; it is NOT retried: look at "+dest+", remove it by hand if it is partial, and onboard again with a new idempotency key")
+	case res.ExitCode != 0:
+		return fail("UPSTREAM_FAILURE", "clone_failed", "git clone failed; the directory "+dest+" may hold a partial clone, remove it by hand before onboarding again")
+	}
+	return verifyClone(dest, rem)
+}
+
+const maxGitConfigBytes = 64 << 10
+
+// verifyClone is the post-clone check of ADR-033 section 5, before any session: the destination is a real directory owned by the service user, .git is a real
+// directory directly in it (no symbolic link, no gitdir: file, so the Git top level is the destination), the single origin is exactly the built URL
+// without credentials, and no hook is executable. Nothing in a failure message repeats text read from the clone.
+func verifyClone(dest string, rem Remote) *Error {
+	fi, err := os.Lstat(dest)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fail("UPSTREAM_FAILURE", "verify_dest", "the destination is not a real directory after the clone")
+	}
+	if owner, ok := ownerFn(fi); !ok || owner != uint32(os.Geteuid()) {
+		return fail("UPSTREAM_FAILURE", "verify_dest", "the destination is not owned by the service user after the clone")
+	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return fail("UPSTREAM_FAILURE", "verify_dest", "the destination cannot be opened after the clone")
+	}
+	defer root.Close()
+	gi, err := root.Lstat(".git")
+	if err != nil || gi.Mode()&os.ModeSymlink != 0 || !gi.IsDir() {
+		return fail("UPSTREAM_FAILURE", "verify_git_dir", ".git is not a real directory in the destination (no symbolic link, no gitdir: file)")
+	}
+	if err := checkOrigin(root, rem.URL()); err != nil {
+		return fail("UPSTREAM_FAILURE", "verify_origin", "the origin of the clone is not the built URL")
+	}
+	if err := checkHooks(root); err != nil {
+		return fail("UPSTREAM_FAILURE", "verify_hook", "the clone has an executable or unexpected hook")
+	}
+	return nil
+}
+
+// checkOrigin reads .git/config (written by git itself, bounded) and requires exactly one url under [remote "origin"], equal to want.
+func checkOrigin(root *os.Root, want string) error {
+	ci, err := root.Lstat(".git/config")
+	if err != nil || !ci.Mode().IsRegular() || ci.Size() > maxGitConfigBytes {
+		return errors.New("config")
+	}
+	f, err := root.Open(".git/config")
+	if err != nil {
+		return errors.New("config")
+	}
+	defer f.Close()
+	var urls []string
+	inOrigin := false
+	sc := bufio.NewScanner(io.LimitReader(f, maxGitConfigBytes+1))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		switch {
+		case strings.HasPrefix(line, "["):
+			inOrigin = strings.EqualFold(strings.Join(strings.Fields(line), " "), `[remote "origin"]`)
+		case inOrigin:
+			if k, v, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(k), "url") {
+				urls = append(urls, strings.TrimSpace(v))
+			}
+		}
+	}
+	if sc.Err() != nil || len(urls) != 1 || urls[0] != want {
+		return errors.New("origin")
+	}
+	return nil
+}
+
+// checkHooks refuses an executable file (or a symbolic link) in .git/hooks: clone copies no hooks, so any entry that can run is unexpected.
+func checkHooks(root *os.Root) error {
+	hi, err := root.Lstat(".git/hooks")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || hi.Mode()&os.ModeSymlink != 0 || !hi.IsDir() {
+		return errors.New("hooks")
+	}
+	d, err := root.Open(".git/hooks")
+	if err != nil {
+		return errors.New("hooks")
+	}
+	defer d.Close()
+	entries, err := d.ReadDir(-1)
+	if err != nil {
+		return errors.New("hooks")
+	}
+	for _, e := range entries {
+		info, err := root.Lstat(".git/hooks/" + e.Name())
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o111 != 0 {
+			return errors.New("hooks")
+		}
+	}
+	return nil
+}
+
+// diskUse sums the size of the files under dir with Lstat semantics (a symbolic link counts as itself, its target is never followed). A directory that does
+// not exist yet is zero.
+func diskUse(dir string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	return total, err
+}

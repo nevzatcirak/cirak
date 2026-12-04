@@ -326,3 +326,62 @@ func TestListReturnsCopiesSortedByName(t *testing.T) {
 		t.Fatalf("List returned a shared slice: %+v", again[0])
 	}
 }
+
+// ADR-033 S2: the state transitions of onboarding are compare-and-set, atomic and persistent.
+func TestSetStateIsCompareAndSetAtomicAndPersistent(t *testing.T) {
+	cfg, dir := testConfig(t)
+	r := open(t, cfg, true)
+	if _, err := r.Add("a", "shyntr/a", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetState("a", StateCloned, StateSessionReady); err == nil {
+		t.Fatal("a transition from a state the project is not in was accepted")
+	}
+	if err := r.SetState("a", StateRegistered, "exploded"); err == nil {
+		t.Fatal("an unknown target state was accepted")
+	}
+	if err := r.SetState("nope", StateRegistered, StateCloning); err == nil {
+		t.Fatal("an unknown project was accepted")
+	}
+	if err := r.SetState("a", StateRegistered, StateCloning); err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	again := open(t, cfg, true)
+	if got := again.List(); len(got) != 1 || got[0].State != StateCloning {
+		t.Fatalf("the state did not persist: %+v", got)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("temp files left behind: %v", entries)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, FileName)); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("registry file mode: %v %v", fi, err)
+	}
+}
+
+func TestSetStateNeedsTheWriterRoleAndChangesNothingOnAFailedWrite(t *testing.T) {
+	cfg, dir := testConfig(t)
+	w := open(t, cfg, true)
+	if _, err := w.Add("a", "shyntr/a", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	ro := open(t, cfg, false)
+	if err := ro.SetState("a", StateRegistered, StateCloning); err == nil {
+		t.Fatal("a read-only registry changed a state")
+	}
+	w2 := open(t, cfg, true)
+	if err := os.Chmod(dir, 0o500); err != nil { // the next atomic write cannot create its temp file
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	if os.Geteuid() != 0 { // root ignores the mode: the failed-write branch is only reachable as an ordinary user
+		if err := w2.SetState("a", StateRegistered, StateCloning); err == nil {
+			t.Fatal("a failed write was reported as success")
+		}
+		if got := w2.List(); got[0].State != StateRegistered {
+			t.Fatalf("memory changed although the write failed: %+v", got)
+		}
+	}
+}

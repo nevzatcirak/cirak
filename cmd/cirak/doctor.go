@@ -534,6 +534,9 @@ func expectedTools(env func(string) string, uid int, readOnly bool) (required, a
 	}
 	if pcfg, err := projects.FromEnv(env); err == nil && pcfg != nil {
 		required["list_projects"], allowed["list_projects"] = true, true // ADR-033 S1: the read-only registry listing
+		if onboardingEnabled(env, uid, pcfg, readOnly) {
+			required["onboard_repository"], allowed["onboard_repository"] = true, true // ADR-033 S2: a writer whose clone root is an onboard lifecycle root
+		}
 	}
 	if cfg, overlayDir, err := lifecycleConfig(env, uid); err == nil && cfg != nil {
 		required["list_catalog"], allowed["list_catalog"] = true, true

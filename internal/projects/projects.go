@@ -1,6 +1,7 @@
-// Package projects is the project registry of ADR-033 (D55), slice S1: the configuration, the one validation function every project input passes, the
-// Bridge-owned registry file and the read-only listing. It clones nothing, opens no network connection and never opens the credential file: those are the
-// later slices (S2 and after). A remote is never taken from the input: the clone URL is BUILT here from the validated organisation and repository.
+// Package projects is the project registry of ADR-033 (D55): the configuration, the one validation function every project input passes, the Bridge-owned
+// registry file and the read-only listing (slice S1), and the clone runner of slice S2 (the fixed git argv, the private environment, the post-clone
+// verification, the onboarding service). Cirak never opens the credential file: git reaches the token only through the configured helper. A remote is
+// never taken from the input: the clone URL is BUILT here from the validated organisation and repository.
 package projects
 
 import (
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Environment names of the keys of ADR-033 section 3 (the file keys resolve to these, ADR-027 section 1.5).
@@ -22,6 +24,10 @@ const (
 	EnvRegistryDir      = "CIRAK_PROJECTS_REGISTRY_DIR"
 	EnvMaxProjects      = "CIRAK_PROJECTS_MAX_PROJECTS"
 	EnvOnboardPerHour   = "CIRAK_PROJECTS_ONBOARD_PER_HOUR"
+	// ADR-033 S2: the credential helper path and the clone bounds (section 4 and section 5).
+	EnvCredentialHelper = "CIRAK_PROJECTS_CREDENTIAL_HELPER"
+	EnvCloneMaxBytes    = "CIRAK_PROJECTS_CLONE_MAX_BYTES"
+	EnvCloneTimeoutS    = "CIRAK_PROJECTS_CLONE_TIMEOUT_S"
 )
 
 // The harness names a project may use.
@@ -40,6 +46,14 @@ const (
 	MaxRemoteInput = 200
 	// MaxAllowOrgs bounds the organisation allowlist.
 	MaxAllowOrgs = 32
+
+	// The clone bounds (ADR-033 section 5: "a wall-clock timeout (default 10 minutes), a disk bound (projects.clone_max_bytes)").
+	DefaultCloneMaxBytes int64 = 2 << 30
+	MinCloneMaxBytes     int64 = 1 << 20
+	MaxCloneMaxBytes     int64 = 100 << 30
+	DefaultCloneTimeoutS       = 600
+	MinCloneTimeoutS           = 10
+	MaxCloneTimeoutS           = 3600
 )
 
 var (
@@ -47,6 +61,8 @@ var (
 	repoShape = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 	nameShape = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	keyShape  = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
+	// helperShape: git runs a credential.helper value through the shell, so the helper path is confined to a closed character set (ADR-033 section 4).
+	helperShape = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
 )
 
 // Remote is a validated repository: an allowlisted organisation and a repository name.
@@ -135,8 +151,14 @@ type Config struct {
 	CloneRoot string
 	// DefaultHarnesses applies to a project registered without a harness list.
 	DefaultHarnesses []string
-	// CredentialFile is a REFERENCE to the read-only token file. S1 never opens it; S2 wires it into the Claude deny list.
+	// CredentialFile is a REFERENCE to the read-only token file. Cirak never opens it (only the helper does); it is wired into the Claude deny list.
 	CredentialFile string
+	// CredentialHelper is the absolute path of the credential helper git runs for the allowlisted organisation (ADR-033 section 4). Empty means an
+	// anonymous clone (public repositories). Confined to [A-Za-z0-9/._-] because git runs it through the shell.
+	CredentialHelper string
+	// CloneMaxBytes aborts a clone whose destination passes it; CloneTimeout is the wall-clock bound of one clone (ADR-033 section 5).
+	CloneMaxBytes int64
+	CloneTimeout  time.Duration
 	// RegistryDir is the 0700 directory that holds the registry file.
 	RegistryDir string
 	// MaxProjects and OnboardPerHour are the caps.
@@ -148,7 +170,8 @@ type Config struct {
 // set (the feature is absent and the tool set is unchanged). A partial configuration is a refusal, never "start without it": the allowlist, the clone
 // root and the registry directory are all required together.
 func FromEnv(env func(string) string) (*Config, error) {
-	names := []string{EnvRemoteAllow, EnvCloneRoot, EnvDefaultHarnesses, EnvCredentialFile, EnvRegistryDir, EnvMaxProjects, EnvOnboardPerHour}
+	names := []string{EnvRemoteAllow, EnvCloneRoot, EnvDefaultHarnesses, EnvCredentialFile, EnvRegistryDir, EnvMaxProjects, EnvOnboardPerHour,
+		EnvCredentialHelper, EnvCloneMaxBytes, EnvCloneTimeoutS}
 	set := false
 	for _, n := range names {
 		if env(n) != "" {
@@ -158,7 +181,8 @@ func FromEnv(env func(string) string) (*Config, error) {
 	if !set {
 		return nil, nil
 	}
-	c := &Config{MaxProjects: DefaultMaxProjects, OnboardPerHour: DefaultOnboardPerHour}
+	c := &Config{MaxProjects: DefaultMaxProjects, OnboardPerHour: DefaultOnboardPerHour, CloneMaxBytes: DefaultCloneMaxBytes,
+		CloneTimeout: DefaultCloneTimeoutS * time.Second}
 	var err error
 	if c.RemoteAllow, err = parseOrgs(env(EnvRemoteAllow)); err != nil {
 		return nil, fmt.Errorf("%s: %w", EnvRemoteAllow, err)
@@ -203,7 +227,41 @@ func FromEnv(env func(string) string) (*Config, error) {
 	if c.OnboardPerHour, err = intIn(env(EnvOnboardPerHour), DefaultOnboardPerHour, 1, MaxOnboardPerHour); err != nil {
 		return nil, fmt.Errorf("%s: %w", EnvOnboardPerHour, err)
 	}
+	if v := env(EnvCloneMaxBytes); v != "" {
+		n, perr := strconv.ParseInt(v, 10, 64)
+		if perr != nil || n < MinCloneMaxBytes || n > MaxCloneMaxBytes {
+			return nil, fmt.Errorf("%s: must be an integer from %d to %d", EnvCloneMaxBytes, MinCloneMaxBytes, MaxCloneMaxBytes)
+		}
+		c.CloneMaxBytes = n
+	}
+	secs, err := intIn(env(EnvCloneTimeoutS), DefaultCloneTimeoutS, MinCloneTimeoutS, MaxCloneTimeoutS)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", EnvCloneTimeoutS, err)
+	}
+	c.CloneTimeout = time.Duration(secs) * time.Second
+	if h := env(EnvCredentialHelper); h != "" {
+		if err := ValidHelperPath(h); err != nil {
+			return nil, fmt.Errorf("%s: %w", EnvCredentialHelper, err)
+		}
+		if c.CredentialFile == "" {
+			return nil, fmt.Errorf("%s needs %s: the token file the helper reads must be named so the Claude deny list covers it", EnvCredentialHelper, EnvCredentialFile)
+		}
+		c.CredentialHelper = h
+	}
 	return c, nil
+}
+
+// ValidHelperPath validates a credential helper path at configuration load: git executes the value through the shell, so the path is absolute, clean and
+// made only of [A-Za-z0-9/._-] (a space or any metacharacter refuses to start). "No shell" in ADR-033 means no shell in Cirak's own argv; this is the one
+// shell git uses, and it only ever sees this constrained path.
+func ValidHelperPath(p string) error {
+	if err := absClean(p); err != nil {
+		return err
+	}
+	if !helperShape.MatchString(p) {
+		return errors.New("the credential helper path may contain only A-Z a-z 0-9 / . _ - (git runs it through the shell)")
+	}
+	return nil
 }
 
 func parseOrgs(v string) ([]string, error) {

@@ -19,6 +19,9 @@ type ProjectsConfig struct {
 	Registry ProjectLister
 	// Max is projects.max_projects, reported so a client sees the cap.
 	Max int
+	// Onboarder enables onboard_repository (ADR-033 S2). Nil leaves the tool unregistered: a deployment that only lists projects, and every read-only
+	// ingress, is unchanged.
+	Onboarder OnboardRunner
 }
 
 // ProjectView is one listed project: the registry entry only. It carries no path, no URL and no credential reference.
