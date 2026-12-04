@@ -340,10 +340,11 @@ func TestV3ArchivedFlagIsPartOfTheCacheKeyOfEveryTwin(t *testing.T) {
 
 func TestV3CatalogGroupsByLifecycleRoot(t *testing.T) {
 	body := s3Pages(t)["catalog"]
-	heads := regexp.MustCompile(`<h2 id="(g[^"]+)">(.*?)</h2>`).FindAllStringSubmatch(body, -1)
+	// A2 S1 (gate 38iii): the session count is the paragraph under the heading, not an accent span inside it
+	heads := regexp.MustCompile(`<h2 id="(g[^"]+)">(.*?)</h2>\s*<p class="label">(.*?)</p>`).FindAllStringSubmatch(body, -1)
 	var got []string
 	for _, h := range heads {
-		got = append(got, textOf(h[2]))
+		got = append(got, textOf(h[2])+" "+textOf(h[3]))
 	}
 	if strings.Join(got, "|") != "/srv/demo/work 2 sessions|/srv/lab 1 session|No lifecycle root 2 sessions" {
 		t.Errorf("groups: %v", got)

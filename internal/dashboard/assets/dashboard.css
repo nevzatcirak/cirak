@@ -1,7 +1,7 @@
 /* Hallmark · shape: app screen · genre: modern-minimal · theme: custom (by request)
- * nav: top bar, five destinations, a menu under 60rem · signature: the per-session execution timeline with its liveness report and stall reason · states: empty, error, stale, full (loading is not applicable to a server-rendered page)
- * axes: system face, dark default with a light theme, restrained accent · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P3 H4 E3 S4 R4 V3 · weakest: E, the mock has not been rendered in a browser; checked by sloplint and by the contrast script only */
+ * nav: top bar, five destinations (ADR-023 A2 S1 shortens the labels; four destinations land in S3), a menu under 60rem · signature: the per-session execution timeline with its liveness report and stall reason · states: empty, error, stale, full (loading is not applicable to a server-rendered page)
+ * axes: system face, dark default with a light theme, restrained accent · contrast: pass · v2.1.0 (ADR-023 A2 S1) */
+/* Hallmark · pre-emit critique: P3 H4 E3 S4 R4 V3 · weakest: E, the mock has not been rendered in a browser; checked by sloplint and by the contrast script only · A2 S1: the S4 timeline CSS is on the --space-* tokens (gates 24a, 24b), no card inside a card (gate 4), no middle dot (gate 63), no accent word in a heading (gate 38iii), nowrap on long buttons (gate 49) */
 /* Hallmark · waive 7b · stamp surface: absolute, genre modern-minimal allows #fff paper, no tinted base is derived · the maintainer's light paper token is pure white and the dashboard keeps it as its card surface and as text on the primary colour */
 /* Embedded copy of the reference stylesheet under docs/design (ADR-023 A1, D31 Q10): dark default, the light theme by media query and by the toggle (slice S3b). */
 :root {
@@ -285,11 +285,20 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 }
 
 /* ADR-031 slice S4: the session timeline page (no script; the collapses are <details> elements). */
-.tl-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.tl-item { border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: var(--space-3); }
-.tl-head { margin: 0 0 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
-.tl-part { margin: 6px 0; }
+.tl-items { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.tl-item { padding: 0; }
+.tl-item + .tl-item { border-top: 1px solid var(--hairline); padding-top: var(--space-3); }
+.tl-head { margin: 0 0 var(--space-2); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
+.tl-part { margin: var(--space-2) 0; }
 .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: inherit; }
 .cmd { overflow-wrap: anywhere; }
 .collapse > summary { cursor: pointer; }
-.legend { margin: 6px 0; padding-left: 18px; }
+.legend { margin: var(--space-2) 0; padding-left: var(--space-4); }
+
+/* ADR-023 A2 slice S1: foundations. The hint is a native <details> (no script): a "?" summary opens the explanation inline. */
+.hint { margin: var(--space-2) 0; }
+.hint > summary { cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--chip-h); font-size: var(--fs-0); color: var(--text-muted); }
+.hint > summary::before { content: "?"; display: inline-block; min-width: var(--space-4); text-align: center; border: 1px solid var(--hairline); border-radius: var(--radius-pill); font-weight: 600; }
+.hint[open] > summary { color: var(--text); }
+.nowrap { white-space: nowrap; }
+.links { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0 0 var(--space-2); }

@@ -28,7 +28,7 @@
 
   // the sessions table, rebuilt from the model
   function cell(tr, text, cls) { var td = el('td', text, cls); tr.appendChild(td); return td; }
-  function sessionRow(s) {
+  function sessionRow(s, cols) {
     var tr = el('tr');
     tr.setAttribute('data-harness', s.harness);
     tr.setAttribute('data-state', s.state);
@@ -49,19 +49,23 @@
     var path = el('span', s.path_short);
     path.setAttribute('title', s.root);
     cell(tr, null, 'path').appendChild(path);
-    var life = cell(tr, null, 'path');
-    if (s.lifecycle_root) { life.appendChild(el('span', s.lifecycle_root)); } else { life.textContent = 'None'; }
+    if (cols.life) {
+      var life = cell(tr, null, 'path');
+      if (s.lifecycle_root) { life.appendChild(el('span', s.lifecycle_root)); } else { life.textContent = 'None'; }
+    }
     var chip = el('span', s.state_label, D.chipClass(s.state_tone));
     chip.setAttribute('title', s.state);
     cell(tr).appendChild(chip);
-    cell(tr, s.guard_text);
-    var cur = cell(tr);
-    if (s.current_execution) { cur.appendChild(el('code', s.current_execution)); } else { cur.textContent = 'None'; }
-    if (s.current_execution && s.liveness && s.liveness.badges && s.liveness.badges.length) {
-      var live = el('span', null, 'live');
-      D.renderLive(live, s.liveness);
-      cur.appendChild(doc.createTextNode(' '));
-      cur.appendChild(live);
+    if (cols.guard) { cell(tr, s.guard_text); }
+    if (cols.current) {
+      var cur = cell(tr);
+      if (s.current_execution) { cur.appendChild(el('code', s.current_execution)); } else { cur.textContent = 'None'; }
+      if (s.current_execution && s.liveness && s.liveness.badges && s.liveness.badges.length) {
+        var live = el('span', null, 'live');
+        D.renderLive(live, s.liveness);
+        cur.appendChild(doc.createTextNode(' '));
+        cur.appendChild(live);
+      }
     }
     var last = cell(tr);
     if (s.last_activity_iso) {
@@ -94,14 +98,21 @@
     var table = el('table');
     table.appendChild(el('caption', 'Sessions known to this Bridge', 'visually-hidden'));
     var head = el('tr');
-    ['Harness', 'Session', 'Repository and path', 'Lifecycle root', 'State', 'Guard', 'Current execution', 'Last activity'].forEach(function (t) {
+    // a column that is empty for every row is not rendered (ADR-023 A2 section 5); the server applies the same rule
+    var cols = { life: false, guard: false, current: false };
+    m.sessions.forEach(function (s) {
+      cols.life = cols.life || !!s.lifecycle_root;
+      cols.guard = cols.guard || s.guard_text !== 'None';
+      cols.current = cols.current || !!s.current_execution;
+    });
+    ['Harness', 'Session', 'Repository and path', cols.life ? 'Lifecycle root' : '', 'State', cols.guard ? 'Guard' : '', cols.current ? 'Current execution' : '', 'Last activity'].filter(Boolean).forEach(function (t) {
       var th = el('th', t);
       th.setAttribute('scope', 'col');
       head.appendChild(th);
     });
     table.appendChild(el('thead')).appendChild(head);
     var body = el('tbody');
-    m.sessions.forEach(function (s) { body.appendChild(sessionRow(s)); });
+    m.sessions.forEach(function (s) { body.appendChild(sessionRow(s, cols)); });
     table.appendChild(body);
     wrap.appendChild(table);
     live.appendChild(wrap);
