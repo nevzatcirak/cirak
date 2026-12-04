@@ -294,7 +294,7 @@ func (m *Manager) commitRelease(x *run, session, executionID string, ev *Release
 	delete(m.busy, session)
 	m.mu.Unlock()
 	now := time.Now().UTC()
-	x.view.GuardReleasedAt = &now
+	x.setViewLocked(func(v *Execution) { v.GuardReleasedAt = &now })
 	ev.GuardReleasedAt = copyTime(&now)
 	return nil
 }

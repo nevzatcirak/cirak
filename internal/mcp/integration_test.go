@@ -221,7 +221,7 @@ func testSDKContinuation(t *testing.T, remote bool) {
 		t.Fatal(v)
 	}
 	tools, err := client.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 11 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatal(tools, err)
 	}
 	names := map[string]bool{}
@@ -486,7 +486,7 @@ func TestSDKReadOnlyStaging(t *testing.T) {
 	}
 	defer client.Close()
 	tools, err := client.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 11 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatal("tool surface changed", err)
 	}
 	for _, name := range []string{"get_session", "read_session_history"} {

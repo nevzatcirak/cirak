@@ -543,7 +543,7 @@ func TestCatalogOverTheMCPTransport(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	tools, err := client.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 12 {
+	if err != nil || len(tools.Tools) != 13 {
 		t.Fatalf("tools: %d %v", len(tools.Tools), err)
 	}
 	var found bool

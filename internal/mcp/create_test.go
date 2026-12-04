@@ -885,7 +885,7 @@ func TestCreateOverTheMCPTransport(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	tools, err := client.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 12 {
+	if err != nil || len(tools.Tools) != 13 {
 		t.Fatalf("tools %d %v", len(tools.Tools), err)
 	}
 	out := decode[CreateOutput](t, invoke(t, client, "create_session", map[string]any{"root": e.rootA, "title": "via mcp", "idempotency_key": "key-mcp-000001"}, false))
@@ -938,7 +938,7 @@ func TestCreateToolIsAbsentWithoutConfiguration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	tools, err := client.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 11 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatalf("the default tool set changed: %d %v", len(tools.Tools), err)
 	}
 }

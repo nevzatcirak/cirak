@@ -145,8 +145,8 @@ func TestClaudeDisabledChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 11 {
-		t.Fatalf("%d tools, want the deployed 11", len(tools.Tools))
+	if len(tools.Tools) != 12 {
+		t.Fatalf("%d tools, want the deployed 11 plus wait_execution", len(tools.Tools))
 	}
 	for _, tool := range []string{"get_session", "read_session_history", "get_harness_capabilities"} {
 		if txt := toolText(invoke(t, client, tool, map[string]any{"session_id": claudeGlobal}, true)); !strings.Contains(txt, "not enabled") {
