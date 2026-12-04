@@ -155,6 +155,14 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 		case "until":
 			p.Enum = []any{execution.WaitTerminal, execution.WaitAttention}
 			p.Default = json.RawMessage(`"attention"`)
+		case "view":
+			p.Enum = []any{ResultViewSummary, ResultViewFinalText, ResultViewFull}
+			p.Default = json.RawMessage(`"summary"`)
+		case "max_bytes":
+			p.Minimum, p.Maximum = floatp(resultMinBytes), floatp(resultMaxBytes)
+			p.Default = json.RawMessage(strconv.Itoa(resultDefaultBytes))
+		case "cursor":
+			p.MaxLength = intp(resultCursorMax)
 		case "prompt":
 			p.MinLength = intp(1)
 			p.MaxLength = intp(32768)

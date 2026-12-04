@@ -257,7 +257,7 @@ func TestClaudeEnabledSendStatusResultInterrupt(t *testing.T) {
 		{Seq: 1, ExecutionID: id, Kind: claudecode.KindTurnStart, Prompt: "list the files", At: time.Unix(1700000001, 0)},
 		{Seq: 2, ExecutionID: "ffffffffffffffffffffffffffffffff", Kind: claudecode.KindTurnStart, Prompt: "other", At: time.Unix(1700000002, 0)},
 	}}
-	res := structured(t, invoke(t, client, "get_execution_result", map[string]any{"execution_id": id}, false))
+	res := structured(t, invoke(t, client, "get_execution_result", map[string]any{"execution_id": id, "view": "full"}, false))
 	msgs, _ := res["messages"].([]any)
 	if len(msgs) != 1 || res["execution"].(map[string]any)["execution_id"] != id {
 		t.Fatalf("result = %v", res)
