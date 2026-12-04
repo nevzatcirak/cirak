@@ -110,8 +110,10 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 the `Execution` status object (never messages, parts, prompt or output text) and `wait.reason`: `terminal` (completed, failed or interrupted),
 `attention` (with `wait.attention` one of `permission`, `stall`, `unresolved`, `unknown`; only for `until=attention`, the default) or `timeout`
 (the current snapshot, never a fabricated completion). `timeout_s` is capped at 25 s on the server because the Bridge's HTTP write deadline is 30 s;
-the clock starts at the **request** (where Go starts the write deadline, right after the header is read, stamped by the MCP handler), so a body that arrives late and the
-per-session authorization before the wait are spent from the same budget; the server's `WriteTimeout` is a named constant that a never-skipped test holds at least `MaxWait + 5 s`. Attention is
+the clock starts when the tool call starts (after the request body is read), so the per-session authorization before the wait is spent from the same budget. The handler
+moves the connection's write deadline, after the body is read, to that moment plus `MaxWait` and a 5 s margin (`http.NewResponseController`), so a body that arrives late cannot cut the response
+(nothing is carried through the SDK context: it holds the values of the request that started the MCP session, not of the current one); the server's `WriteTimeout` is a named constant that a never-skipped test
+holds at least `MaxWait + 5 s`. Attention is
 **level-triggered**: a standing permission, a stall suspicion or an unresolved or unknown run stays true until the caller acts or the run changes,
 so the next `until=attention` call returns at once; act on it, or use `until=terminal`, instead of calling it in a loop. `until=terminal` waits for a terminal state only, except
 that a run whose monitor has **ended** and that is not terminal (it is `unknown` or unresolved) returns at once with its attention reason, because nothing will change it and the wait

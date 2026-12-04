@@ -262,14 +262,14 @@ func TestWaitArgsAreValidatedByTheServerToo(t *testing.T) {
 	}
 }
 
-// ADR-034 S1 / B P2-1: the budget starts where Go's write deadline starts, at the REQUEST (right after the header is read), not at the handler. A body that
-// arrives late spends the same time the response needs. The server below has a 4 s write deadline and the client sends the body after 1.5 s with
-// timeout_s 3: counted from the request the wait ends at about 3 s and the response arrives; counted from the handler it would end at about 4.5 s and the
-// connection would be cut.
-func TestWaitBudgetIsCountedFromTheRequestNotTheHandler(t *testing.T) {
+// ADR-034 S1 / B P2-1: a body that arrives late must not cut the response. Go starts the write deadline when the header has been read; ServeHTTP moves it
+// after the body read (SetWriteDeadline). The server below has a 2 s write deadline and a 3.5 s window after the body, and the client sends the body after 1.5 s with timeout_s 3: the wait
+// ends about 3 s after the body (about 4.5 s after the request), past the original deadline and past 3.5 s from the request, and the response must still arrive.
+func TestWaitResponseSurvivesALateBodyPastTheWriteDeadline(t *testing.T) {
 	_, _, bridge, _ := integrationTiming(t, false, false, time.Minute)
+	bridge.writeAfterBody = 3500 * time.Millisecond // shorter than 1.5 s of body plus 3 s: only a deadline moved AFTER the body read is long enough
 	srv := httptest.NewUnstartedServer(bridge)
-	srv.Config.WriteTimeout = 4 * time.Second
+	srv.Config.WriteTimeout = 2 * time.Second
 	srv.Start()
 	t.Cleanup(srv.Close)
 	// the execution is started through the bridge's own client
@@ -305,18 +305,27 @@ func TestWaitBudgetIsCountedFromTheRequestNotTheHandler(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 || !strings.Contains(string(raw), `"reason":"timeout"`) {
 		t.Fatalf("status %d after %v: %v %s", resp.StatusCode, took, err, raw)
 	}
-	if took < 2500*time.Millisecond || took > 3800*time.Millisecond {
-		t.Fatalf("the wait ended after %v, want about 3 s from the request start (1.5 s of body plus the rest of timeout_s)", took)
+	if took < 4200*time.Millisecond || took > 5500*time.Millisecond {
+		t.Fatalf("the wait ended after %v, want about 4.5 s (1.5 s of body plus timeout_s 3 s from the tool call)", took)
 	}
 }
 
-func TestRequestStartComesFromTheContextWhenThereIsOne(t *testing.T) {
-	then := time.Now().Add(-7 * time.Second)
-	if got := requestStart(context.WithValue(context.Background(), requestStartKey{}, then)); !got.Equal(then) {
-		t.Fatalf("requestStart = %v, want %v", got, then)
+// B N-P1 (#947): the budget of wait_execution belongs to the CURRENT request. go-sdk runs a tool handler with a context that carries the values of the
+// request that STARTED the MCP session, so nothing carried in the request context can say when this call began. A session older than timeout_s must
+// still wait the whole timeout (it returned at once, waited_ms 0, while the budget was taken from the session's first request).
+func TestWaitOnASessionOlderThanTheTimeoutStillWaits(t *testing.T) {
+	client, _, _, _ := integrationTiming(t, false, false, time.Minute)
+	x := startExecution(t, client)
+	time.Sleep(3500 * time.Millisecond) // the session is now older than timeout_s
+	started := time.Now()
+	r, err := callWait(t, client, map[string]any{"execution_id": x.ID, "timeout_s": 3, "until": "terminal"})
+	took := time.Since(started)
+	if err != nil || r.IsError {
+		t.Fatalf("wait: %v %+v", err, r)
 	}
-	before := time.Now()
-	if got := requestStart(context.Background()); got.Before(before) || time.Since(got) > time.Second {
-		t.Fatalf("without a stamp requestStart must be now, got %v", got)
+	out := structured(t, r)
+	w, _ := out["wait"].(map[string]any)
+	if w["reason"] != "timeout" || took < 2500*time.Millisecond || took > 4500*time.Millisecond {
+		t.Fatalf("waited %v, wait=%v: want a timeout after about 3 s on a running execution", took, w)
 	}
 }

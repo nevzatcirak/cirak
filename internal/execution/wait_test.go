@@ -580,3 +580,37 @@ func TestWaitOnAClosedManagerIsRetryableAndNotUnknownOutcome(t *testing.T) {
 		t.Fatalf("got %+v", r.err)
 	}
 }
+
+// B N-P2: a Manager that is closed answers a wait with the retryable error even when the run's monitor has already ended (the ended-monitor attention rule
+// must not win by chance over the shutdown). Deterministic: the monitor has ended before the wait starts.
+func TestWaitOnAClosedManagerWithAnEndedMonitorIsRetryable(t *testing.T) {
+	f := &fake{status: "idle"}
+	m := NewWithTiming(f, time.Minute, 2*time.Millisecond)
+	x, e := m.Send(context.Background(), "ses_test", "prompt", "closed-key-0002")
+	if e != nil {
+		t.Fatal(e)
+	}
+	waitState(t, m, x.ID, "running")
+	r, err := m.find(x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		done := r.monitorDone
+		r.mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for _, until := range []string{WaitTerminal, WaitAttention} {
+		_, _, werr := m.WaitExecution(context.Background(), x.ID, until, time.Second)
+		e2 := asError(werr)
+		if e2 == nil || e2.Code != "UPSTREAM_FAILURE" || !e2.Retryable {
+			t.Fatalf("until=%s: got %v", until, werr)
+		}
+	}
+}

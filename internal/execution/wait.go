@@ -118,6 +118,12 @@ func (m *Manager) WaitExecution(ctx context.Context, id, until string, timeout t
 			x.mu.Unlock()
 			return v, info(WaitTerminal, ""), nil
 		}
+		// A closing Manager wins over everything but a terminal answer (B N-P2): Close cancels m.ctx BEFORE the monitor writes its final view, so a waiter that
+		// saw that view also sees the cancellation here, and the outcome no longer depends on which channel the select below happened to pick.
+		if m.ctx.Err() != nil {
+			x.mu.Unlock()
+			return Execution{}, WaitInfo{}, closedWait(id)
+		}
 		// A run whose monitor has ended and that is not terminal is never written again by the monitor (a refresh from another call may), so waiting for
 		// terminal on it would hold one of the slots for the whole timeout: it returns at once with its attention reason, whatever until says (B P3-1).
 		if until == WaitAttention || x.monitorDone {
@@ -154,8 +160,7 @@ func (m *Manager) WaitExecution(ctx context.Context, id, until string, timeout t
 		case <-ctx.Done():
 			return Execution{}, WaitInfo{}, ctx.Err()
 		case <-m.ctx.Done():
-			// a wait is a read, not an uncertain mutation: a retryable upstream word, never UNKNOWN_OUTCOME (C P3-4a)
-			return Execution{}, WaitInfo{}, &Error{Code: "UPSTREAM_FAILURE", Message: "the Bridge is shutting down; retry the wait after it restarts", Retryable: true, ExecutionID: id}
+			return Execution{}, WaitInfo{}, closedWait(id)
 		}
 	}
 }
@@ -173,3 +178,9 @@ func clampWait(d time.Duration) time.Duration {
 
 // waitsInFlight reports the number of waits in flight (tests).
 func (m *Manager) waitsInFlight() int { return int(m.waits.Load()) }
+
+// closedWait is the answer of a wait on a Manager that is closing: a wait is a read, not an uncertain mutation, so a retryable upstream word, never
+// UNKNOWN_OUTCOME (C P3-4a).
+func closedWait(id string) error {
+	return &Error{Code: "UPSTREAM_FAILURE", Message: "the Bridge is shutting down; retry the wait after it restarts", Retryable: true, ExecutionID: id}
+}
