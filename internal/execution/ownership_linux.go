@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/security"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,11 @@ type Ownership struct{ files []*os.File }
 func openLockDir(directory string) (int, error) {
 	if !filepath.IsAbs(directory) {
 		return -1, fmt.Errorf("absolute shared writer lock directory and sessions required")
+	}
+	// ADR-032 S1: every component from the root down, not only the leaf (a group member could rename an ancestor). The start refuses
+	// with the components named and the doctor --fix command; it never changes a mode itself.
+	if issues, _, err := security.CheckPrivateChain(filepath.Clean(directory), os.Geteuid(), security.ChainOptions{}); err == nil && len(issues) > 0 {
+		return -1, fmt.Errorf("writer lock directory: %w", &security.ChainError{Issues: issues})
 	}
 	fd, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {

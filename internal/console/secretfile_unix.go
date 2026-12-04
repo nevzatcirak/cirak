@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/nevzatcirak/cirak/internal/security"
 	"golang.org/x/sys/unix"
 )
 
@@ -55,4 +56,30 @@ func readGateSecret(path string, serviceUID uint32) ([]byte, error) {
 		return nil, errors.New("gate secret file: unreadable or size out of range")
 	}
 	return parseSecret(b)
+}
+
+// checkAncestors applies the every-ancestor rule from the root down to dir with the shared private path chain of ADR-032 S1
+// (security.CheckPrivateChain), so the gate, config check and doctor cannot drift: each component must be a directory owned by
+// root or the service user and not group- or other-writable, unless it is sticky and root-owned. The messages stay the gate's own.
+func checkAncestors(dir string, serviceUID uint32, stat func(string) (fs.FileInfo, error)) error {
+	issues, exists, err := security.CheckPrivateChain(dir, int(serviceUID), security.ChainOptions{Lstat: stat,
+		Owner: func(_ string, info fs.FileInfo) (uint32, bool) { return ownerUID(info) }})
+	if err != nil || !exists {
+		return errors.New("gate secret file: an ancestor directory cannot be inspected")
+	}
+	if len(issues) == 0 {
+		return nil
+	}
+	switch issues[0].Kind {
+	case security.ChainNotDir:
+		return errors.New("gate secret file: an ancestor is not a directory")
+	case security.ChainSymlink:
+		return errors.New("gate secret file: an ancestor is a symbolic link")
+	case security.ChainNotOwned:
+		return errors.New("gate secret file: an ancestor directory is owned by neither root nor the service user")
+	case security.ChainWritable:
+		return errors.New("gate secret file: an ancestor directory is group- or other-writable")
+	default:
+		return errors.New("gate secret file: an ancestor directory cannot be inspected")
+	}
 }

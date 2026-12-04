@@ -19,8 +19,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/security"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -207,6 +209,10 @@ func Open(dir string, opts Options) (*Store, error) {
 func (s *Store) openDir() error {
 	if !strings.HasPrefix(s.dir, "/") || strings.Contains(s.dir, "\x00") {
 		return errors.New("overlay directory must be an absolute path")
+	}
+	// ADR-032 S1: the private path chain from the root down (the leaf rule below stays).
+	if issues, _, err := security.CheckPrivateChain(filepath.Clean(s.dir), os.Geteuid(), security.ChainOptions{}); err == nil && len(issues) > 0 {
+		return fmt.Errorf("overlay directory: %w", &security.ChainError{Issues: issues})
 	}
 	li, err := os.Lstat(s.dir)
 	if err != nil {
