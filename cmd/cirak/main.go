@@ -203,6 +203,19 @@ func main() {
 	}
 	lc.apply(mcpServer, runs)
 	log.Print(lc.summary(cfg.readOnly))
+	// ADR-033 S1 (D55): the project registry and the read-only list_projects tool; inert until a projects key is set.
+	pw, err := openProjects(env, claude != nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer pw.Close()
+	pw.apply(mcpServer)
+	log.Print(pw.summary())
+	if pw != nil {
+		for _, w := range pw.reg.Warnings() {
+			log.Printf("projects: %s", w)
+		}
+	}
 	// ADR-024 S5 (D15 Q3): reply_permission is registered in reject_only by default;
 	// CIRAK_PERMISSION_RELAY=off keeps the eleven-tool surface.
 	relay, err := permissionRelayMode(env)
