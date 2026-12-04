@@ -361,3 +361,42 @@ func TestS3ServerSideDefaultsWithoutTheSchema(t *testing.T) {
 		t.Fatalf("the Claude page without schema defaults: %d records, leak %v", len(h.Messages), strings.Contains(string(raw), s3ToolOutput))
 	}
 }
+
+// R940-FIX-2 (#958 P3-1): the server instructions carry the S1, S2 and S3 sentences together; a merge or an edit that drops one of them fails here.
+func TestInstructionsKeepTheS1S2AndS3Sentences(t *testing.T) {
+	client, _, _, _ := integration(t, true)
+	instr := client.InitializeResult().Instructions
+	for name, want := range map[string]string{
+		"S1 wait_execution":      "To supervise a running execution, call wait_execution (at most 25 s per call, until=attention by default)",
+		"S1 level-triggered":     "its attention result is level-triggered",
+		"S2 bounded summary":     "Read execution results through the default bounded summary (get_execution_result, at most 16 KiB, no messages)",
+		"S2 view=full pages":     "use view=full pages only when the transcript itself is needed, following next_cursor with the same max_bytes",
+		"S3 history sequence":    "read_session_history (limit 5, text_only by default) only for what the summary cannot answer",
+		"S3 no whole transcript": "never request a whole transcript",
+	} {
+		if !strings.Contains(instr, want) {
+			t.Errorf("the server instructions lost the %s sentence (%q)", name, want)
+		}
+	}
+}
+
+// R940-FIX-2 (#958 P3-2): max_bytes reaches the full view over MCP. A cursor is bound to the max_bytes it was issued for, so a cursor for 9000 is
+// accepted with max_bytes 9000 and refused with the default; a server that dropped max_bytes from the registration would see the default for both.
+func TestResultMaxBytesReachesTheFullViewOverMCP(t *testing.T) {
+	c, _, _, _ := integration(t, true)
+	x := startResultRun(t, c)
+	awaitExecution(t, c, x.ID, "completed")
+	page := decode[ResultView](t, invoke(t, c, "get_execution_result", ResultInput{ExecutionID: x.ID, View: "full", MaxBytes: 9000}, false))
+	if page.View != ResultViewFull || len(page.Messages) == 0 || page.Bytes > 9000 {
+		t.Fatalf("full view with max_bytes 9000 = %+v", page)
+	}
+	cursor := encodeResultCursor(x.ID, 1, 9000)
+	ok := decode[ResultView](t, invoke(t, c, "get_execution_result", ResultInput{ExecutionID: x.ID, View: "full", MaxBytes: 9000, Cursor: cursor}, false))
+	if ok.View != ResultViewFull || len(ok.Messages) != 1 {
+		t.Fatalf("the 9000 cursor with max_bytes 9000 = %+v", ok)
+	}
+	r, err := callResultRaw(t, c, ResultInput{ExecutionID: x.ID, View: "full", Cursor: cursor})
+	if err == nil && (r == nil || !r.IsError) {
+		t.Fatal("a cursor issued for max_bytes 9000 was accepted with the default max_bytes: max_bytes did not reach the view")
+	}
+}
