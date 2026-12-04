@@ -261,10 +261,10 @@ func (failingJournal) Handle(context.Context, slog.Record) error { return errors
 func (h failingJournal) WithAttrs([]slog.Attr) slog.Handler      { return h }
 func (h failingJournal) WithGroup(string) slog.Handler           { return h }
 
-// D15 Q3: reject_only registers reply_permission by default; off keeps the eleven tools.
+// D15 Q3: reject_only registers reply_permission by default; off keeps the twelve base tools (the eleven plus wait_execution, ADR-034 S1).
 func TestRegistrationDefaultAndOff(t *testing.T) {
 	journal(t)
-	for mode, want := range map[string]int{"reject_only": 12, "off": 11} {
+	for mode, want := range map[string]int{"reject_only": 13, "off": 12} {
 		st := newRelayStack(t, mode, false)
 		tools, err := st.client.ListTools(context.Background(), nil)
 		if err != nil {

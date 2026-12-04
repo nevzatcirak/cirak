@@ -515,13 +515,13 @@ func checkEnvironmentNames(rep *report, environ []string, fromSource bool) {
 	rep.ok("environment %s: %d CIRAK_ name(s) %v, %d legacy name(s) %v, OPENCODE_ names unchanged (not legacy) %v", src, len(cirak), cirak, len(legacy), legacy, upstream)
 }
 
-// doctorBaseTools are the 11 tools every daemon registers; the others of the 17 of the contract golden depend on the
+// doctorBaseTools are the 12 tools every daemon registers (the 11 of the original surface plus wait_execution, ADR-034 S1); the others of the 18 of the contract golden depend on the
 // configuration.
 var doctorBaseTools = []string{"find_sessions", "get_execution_result", "get_execution_status", "get_harness_capabilities", "get_repository", "get_session",
-	"interrupt_execution", "list_repositories", "list_sessions", "read_session_history", "send_prompt"}
+	"interrupt_execution", "list_repositories", "list_sessions", "read_session_history", "send_prompt", "wait_execution"}
 var doctorArchiveTools = []string{"archive_session", "close_session", "unarchive_session"}
 
-// expectedTools is the surface the configuration asks for: the 11 base tools, list_projects when the projects keys are set (ADR-033 S1), reply_permission unless the relay
+// expectedTools is the surface the configuration asks for: the 12 base tools, list_projects when the projects keys are set (ADR-033 S1), reply_permission unless the relay
 // is off, list_catalog with a lifecycle config, create_session when it is not read-only; the archive trio is
 // allowed (not required) with an overlay and no read-only, because a second writer without the lock lacks them.
 func expectedTools(env func(string) string, uid int, readOnly bool) (required, allowed map[string]bool) {
@@ -597,7 +597,7 @@ func checkSmoke(rep *report, ld *loaded, env func(string) string, cfg ingress, d
 	sort.Strings(extra)
 	switch {
 	case len(missing) > 0:
-		rep.refuse("smoke: tools/list lacks %v", missing)
+		rep.refuse("smoke: tools/list lacks %v (daemon older than this binary? restart it)", missing)
 	case len(extra) > 0:
 		rep.refuse("smoke: tools/list shows a wider surface than configured: %v", extra)
 	default:

@@ -37,7 +37,7 @@ func TestSDKLocalFailureContract(t *testing.T) {
 	bridge.Runs = execution.NewWithTiming(c, time.Second, 5*time.Millisecond)
 	t.Cleanup(bridge.Runs.Close)
 	tools, err := client.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 11 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatal(tools, err)
 	}
 	schemas := map[string]*jsonschema.Resolved{}
