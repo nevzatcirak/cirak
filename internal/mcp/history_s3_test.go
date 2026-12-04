@@ -1,12 +1,14 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 )
@@ -60,6 +62,16 @@ func s3Messages(n, outputBytes int) []opencode.Message {
 
 func s3Call(t *testing.T, args map[string]any, msgs []opencode.Message) (map[string]any, []map[string]any, int) {
 	t.Helper()
+	return s3CallWithin(t, args, msgs, 0)
+}
+
+// s3LargeCallDeadline is the call deadline of the large-history test only: the 1.5 MB and 5 MB native reads and their projection are slow under a
+// loaded -race run, and the 2 s of invoke made that test flaky (R940-FIX-1). The size assertion is unchanged; only the time allowed to answer is.
+const s3LargeCallDeadline = 60 * time.Second
+
+// s3CallWithin is s3Call with an explicit call deadline (0: the 2 s of invoke).
+func s3CallWithin(t *testing.T, args map[string]any, msgs []opencode.Message, deadline time.Duration) (map[string]any, []map[string]any, int) {
+	t.Helper()
 	client, f, _, _ := integration(t, true)
 	f.mu.Lock()
 	f.messages = msgs
@@ -68,7 +80,20 @@ func s3Call(t *testing.T, args map[string]any, msgs []opencode.Message) (map[str
 		args = map[string]any{}
 	}
 	args["session_id"] = "opencode:ses_existing"
-	r := invoke(t, client, "read_session_history", args, false)
+	var r *sdk.CallToolResult
+	if deadline == 0 {
+		r = invoke(t, client, "read_session_history", args, false)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), deadline)
+		defer cancel()
+		var err error
+		if r, err = client.CallTool(ctx, &sdk.CallToolParams{Name: "read_session_history", Arguments: args}); err != nil {
+			t.Fatal(err)
+		}
+		if r.IsError {
+			t.Fatalf("read_session_history error: %v", r.Content)
+		}
+	}
 	h := structured(t, r)
 	raw, err := json.Marshal(h)
 	if err != nil {
@@ -151,13 +176,13 @@ func TestS3HistoryDefaultIsTheNewestFiveTextOnly(t *testing.T) {
 
 func TestS3IncidentHistoryPageIsUnderSixteenKiB(t *testing.T) {
 	// the planner's live shape: 79 messages, about 1.5 MB of tool outputs
-	_, msgs, size := s3Call(t, nil, s3Messages(79, 19*1024))
+	_, msgs, size := s3CallWithin(t, nil, s3Messages(79, 19*1024), s3LargeCallDeadline)
 	if len(msgs) != 5 || size >= 16*1024 {
 		t.Fatalf("default page: %d messages, %d bytes (want 5 and < 16 KiB)", len(msgs), size)
 	}
 	// one 5 MB tool output in the page (inside the 8 MiB native read bound)
 	big := s3Messages(2, 5<<20)
-	_, msgs, size = s3Call(t, nil, big)
+	_, msgs, size = s3CallWithin(t, nil, big, s3LargeCallDeadline)
 	if len(msgs) != 2 || size >= 16*1024 {
 		t.Fatalf("5 MB page: %d messages, %d bytes (want < 16 KiB)", len(msgs), size)
 	}
