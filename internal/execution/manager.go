@@ -160,11 +160,19 @@ type run struct {
 	unavailableSince time.Time
 	// ADR-024 A1 S7: the continuity epoch armed at admission ("" = none, never verifiable).
 	submitEpoch string
+	// ADR-034 S1: wake is created by a waiter and closed (then nil) by setViewLocked on every view change; waiting marks the one wait
+	// allowed per execution. Both are guarded by mu.
+	wake    chan struct{}
+	waiting bool
 }
 type Manager struct {
-	mu   sync.Mutex
-	r    Runner
-	runs map[string]*run
+	// waits counts the wait_execution calls in flight (ADR-034 S1); at most MaxWaits.
+	waits atomic.Int32
+	// waitLoops counts the snapshot iterations of all waits (a busy poll would make it grow with time; tests only).
+	waitLoops atomic.Int64
+	mu        sync.Mutex
+	r         Runner
+	runs      map[string]*run
 	// nextIndex is the insertion-index counter (ADR-031 S3): each published run takes the next value, under mu.
 	nextIndex uint64
 	busy      map[string]string
@@ -538,17 +546,19 @@ func (m *Manager) finalizeUnsubmitted(x *run) {
 		return
 	}
 	now := time.Now().UTC()
-	x.view.State = "failed"
-	x.view.Error = "PRE_SUBMISSION_UNAVAILABLE: native Prompt was not invoked"
-	x.view.LocalFailure = &LocalFailure{Code: "PRE_SUBMISSION_UNAVAILABLE", RecordedAt: now}
-	x.view.Updated = now
-	x.view.Unresolved = nil
-	x.view.Ended = nil
-	x.view.ReconciledAt = nil
+	x.setViewLocked(func(v *Execution) {
+		v.State = "failed"
+		v.Error = "PRE_SUBMISSION_UNAVAILABLE: native Prompt was not invoked"
+		v.LocalFailure = &LocalFailure{Code: "PRE_SUBMISSION_UNAVAILABLE", RecordedAt: now}
+		v.Updated = now
+		v.Unresolved = nil
+		v.Ended = nil
+		v.ReconciledAt = nil
+		v.MonitorEndedAt = &now
+	})
 	x.messages = nil
 	x.observationValid = false
 	x.monitorDone = true
-	x.view.MonitorEndedAt = &now
 	m.mu.Lock()
 	if m.busy[x.native] == x.view.ID {
 		delete(m.busy, x.native)
@@ -566,7 +576,7 @@ func (m *Manager) work(x *run, prompt string) {
 		now := time.Now().UTC()
 		if !x.monitorDone {
 			x.monitorDone = true
-			x.view.MonitorEndedAt = &now
+			x.setViewLocked(func(v *Execution) { v.MonitorEndedAt = &now })
 		}
 		if !terminal(x.view.State) && m.ctx.Err() != nil {
 			unresolved(x, "MANAGER_CLOSED", "bridge shutdown; native work may continue", now, false)
@@ -624,8 +634,10 @@ func (m *Manager) work(x *run, prompt string) {
 		x.mu.Unlock()
 		return
 	}
-	x.view.State = "running"
-	x.view.Updated = time.Now().UTC()
+	x.setViewLocked(func(v *Execution) {
+		v.State = "running"
+		v.Updated = time.Now().UTC()
+	})
 	x.mu.Unlock()
 	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
@@ -812,6 +824,6 @@ func (m *Manager) Interrupt(ctx context.Context, id string) (Execution, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.abortRequested = true
-	x.view.Updated = time.Now().UTC()
+	x.setViewLocked(func(v *Execution) { v.Updated = time.Now().UTC() })
 	return snapshot(x.view), nil
 }

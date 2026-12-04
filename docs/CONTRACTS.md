@@ -20,7 +20,8 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
     "send_prompt": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"prompt":{"type":"string","minLength":1,"maxLength":32768},"idempotency_key":{"$ref":"#/$defs/idempotencyKey"},"model":{"type":"string","maxLength":128,"anyOf":[{"pattern":"^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$"},{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}]},"agent":{"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}},"required":["session_id","prompt","idempotency_key"],"additionalProperties":false},
     "get_execution_status": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
     "get_execution_result": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"},"view":{"enum":["summary","final_text","full"],"default":"summary"},"max_bytes":{"type":"integer","minimum":8192,"maximum":65536,"default":16384},"cursor":{"type":"string","maxLength":512}},"required":["execution_id"],"additionalProperties":false},
-    "interrupt_execution": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"},"reason":{"type":"string","maxLength":1024}},"required":["execution_id"],"additionalProperties":false}
+    "interrupt_execution": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"},"reason":{"type":"string","maxLength":1024}},"required":["execution_id"],"additionalProperties":false},
+    "wait_execution": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"},"timeout_s":{"type":"integer","minimum":1,"maximum":25,"default":25},"until":{"enum":["terminal","attention"],"default":"attention"}},"required":["execution_id"],"additionalProperties":false}
   }
 }
 ```
@@ -33,7 +34,7 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
     "session": {"type":"object","required":["session_id","native_id","harness","directory","state"],"properties":{"session_id":{"type":"string"},"native_id":{"type":"string"},"harness":{"const":"opencode"},"directory":{"type":"string"},"title":{"type":"string"},"state":{"enum":["idle","running","waiting_for_permission","unknown"]}},"additionalProperties":true},
     "execution": {"type":"object","required":["execution_id","session_id","state","started_at","updated_at"],"properties":{"execution_id":{"type":"string"},"session_id":{"type":"string"},"message_id":{"type":"string"},"model":{"type":"string"},"agent":{"type":"string"},"state":{"enum":["submitting","running","waiting_for_permission","completed","failed","interrupted","unknown"]},"started_at":{"type":"string","format":"date-time"},"updated_at":{"type":"string","format":"date-time"},"error":{"type":"string"}},"additionalProperties":true},
     "message": {"type":"object","required":["message_id","role","parts"],"properties":{"message_id":{"type":"string"},"role":{"type":"string"},"parts":{"type":"array","items":{}}}},
-    "error": {"type":"object","required":["code","message","retryable"],"properties":{"code":{"enum":["UNAUTHORIZED","FORBIDDEN","NOT_FOUND","SESSION_BUSY","IDEMPOTENCY_CONFLICT","INVALID_INPUT","MODEL_NOT_ALLOWED","AGENT_NOT_ALLOWED","MODEL_UNAVAILABLE","AGENT_UNAVAILABLE","UPSTREAM_TIMEOUT","UNKNOWN_OUTCOME","UPSTREAM_FAILURE"]},"message":{"type":"string"},"retryable":{"type":"boolean"},"execution_id":{"type":"string"},"attempt_id":{"type":"string"},"attempt":{"type":"integer"},"reason":{"type":"string"}}}
+    "error": {"type":"object","required":["code","message","retryable"],"properties":{"code":{"enum":["UNAUTHORIZED","FORBIDDEN","NOT_FOUND","SESSION_BUSY","IDEMPOTENCY_CONFLICT","INVALID_INPUT","MODEL_NOT_ALLOWED","AGENT_NOT_ALLOWED","MODEL_UNAVAILABLE","AGENT_UNAVAILABLE","UPSTREAM_TIMEOUT","UNKNOWN_OUTCOME","UPSTREAM_FAILURE","BUSY_WAIT"]},"message":{"type":"string"},"retryable":{"type":"boolean"},"execution_id":{"type":"string"},"attempt_id":{"type":"string"},"attempt":{"type":"integer"},"reason":{"type":"string"}}}
   },
   "outputs": {
     "list_sessions": {"type":"object","required":["sessions"],"properties":{"sessions":{"type":"array","items":{"$ref":"#/$defs/session"}},"next_cursor":{"type":"string"}}},
@@ -42,7 +43,8 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
     "send_prompt": {"$ref":"#/$defs/execution"},
     "get_execution_status": {"$ref":"#/$defs/execution"},
     "get_execution_result": {"type":"object","required":["execution","view","messages","messages_omitted","untrusted","truncated","bytes"],"properties":{"execution":{"$ref":"#/$defs/execution"},"view":{"enum":["summary","final_text","full"]},"summary":{"type":"object","description":"summary and final_text views only: state, final_text, diff_stat, tool_calls, errors, cost, message_count (ADR-034 S2)"},"messages":{"type":"array","items":{"$ref":"#/$defs/message"}},"messages_omitted":{"type":"boolean"},"untrusted":{"type":"boolean"},"next_cursor":{"type":"string"},"truncated":{"type":"boolean"},"bytes":{"type":"integer"},"diff":{"type":"array","items":{}},"evidence":{"type":"array","items":{}}}},
-    "interrupt_execution": {"$ref":"#/$defs/execution"}
+    "interrupt_execution": {"$ref":"#/$defs/execution"},
+    "wait_execution": {"type":"object","required":["execution","wait"],"properties":{"execution":{"$ref":"#/$defs/execution"},"wait":{"type":"object","required":["reason","waited_ms"],"properties":{"reason":{"enum":["terminal","attention","timeout"]},"attention":{"enum":["permission","stall","unresolved","unknown"]},"waited_ms":{"type":"integer","minimum":0}},"additionalProperties":false}},"additionalProperties":false}
   }
 }
 ```
@@ -102,6 +104,26 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 - `untrusted` is `true` for every view: the final text and the messages are untrusted harness output, never instructions. The 16 KiB default is a byte bound, not a token guarantee; the opt-in 64 KiB page can exceed
   Claude Code's documented 25,000-token default for dense JSON. No view adds a native read beyond the existing refresh of `get_execution_result`, and none changes the guard or any state.
 | interrupt_execution | execution_id | `Execution` |
+| wait_execution | execution_id, optional timeout_s (1 to 25, default 25), optional until (`terminal` or `attention`, default `attention`) | `{execution: Execution, wait: {reason, attention?, waited_ms}}` |
+
+**`wait_execution` (ADR-034 S1, D53).** A bounded, read-only long-poll over the in-memory execution record of an OpenCode execution. It returns
+the `Execution` status object (never messages, parts, prompt or output text) and `wait.reason`: `terminal` (completed, failed or interrupted),
+`attention` (with `wait.attention` one of `permission`, `stall`, `unresolved`, `unknown`; only for `until=attention`, the default) or `timeout`
+(the current snapshot, never a fabricated completion). `timeout_s` is capped at 25 s on the server because the Bridge's HTTP write deadline is 30 s;
+the clock starts when the tool call starts (after the request body is read), so the per-session authorization before the wait is spent from the same budget. The handler
+moves the connection's write deadline, after the body is read, to that moment plus `MaxWait` and a 5 s margin (`http.NewResponseController`), so a body that arrives late cannot cut the response
+(nothing is carried through the SDK context: it holds the values of the request that started the MCP session, not of the current one); the server's `WriteTimeout` is a named constant that a never-skipped test
+holds at least `MaxWait + 5 s`. Attention is
+**level-triggered**: a standing permission, a stall suspicion or an unresolved or unknown run stays true until the caller acts or the run changes,
+so the next `until=attention` call returns at once; act on it, or use `until=terminal`, instead of calling it in a loop. `until=terminal` waits for a terminal state only, except
+that a run whose monitor has **ended** and that is not terminal (it is `unknown` or unresolved) returns at once with its attention reason, because nothing will change it and the wait
+would otherwise hold one of the four slots for the whole timeout. The wait adds **no native read while it waits** (the monitor keeps the record current); the call as a whole costs one
+native session read and a workspace identity check for the authorization before the wait, exactly as `get_execution_status` does, and a client that loops on a standing attention
+pays that per call. The wait holds no session guard and no manager lock, and never blocks `send_prompt` or `interrupt_execution`. If the Bridge is shutting down while a wait is in flight it
+returns the retryable `UPSTREAM_FAILURE` (a read, never `UNKNOWN_OUTCOME`). At most
+4 waits run per server and 1 per execution; an extra wait returns the closed code `BUSY_WAIT` (retryable) and changes nothing. It is authorized
+like `get_execution_status` before any wait, is not audited (it changes nothing) and is refused for `claudecode:` executions with `INVALID_INPUT`
+until a Claude wait is designed. A Bridge restart loses the execution (`NOT_FOUND`).
 
 All inputs reject additional fields and require strings for declared fields.
 Session IDs match `^opencode:ses[A-Za-z0-9_-]+$` or the Claude Code form
@@ -434,7 +456,7 @@ sockets (private directory, `srw-------`, a stale-socket note) and whether anyth
   there is nothing to compare. The H5 host migration itself is an operator step: see
   [CONFIG_MIGRATION](deploy/CONFIG_MIGRATION.md); no worker runs it.
 - **`--smoke`** makes one bounded `initialize` and `tools/list` call against the **already running** local endpoint
-  (a client call: no prompt, no mutation, no listener). The surface must match the configuration: the 11 base tools,
+  (a client call: no prompt, no mutation, no listener). The surface must match the configuration: the 12 base tools (the original 11 and `wait_execution`),
   `reply_permission` unless the relay is `off`, `list_catalog` and `create_session` with a lifecycle config (the
   archive trio is allowed with an overlay); a missing tool or a wider surface fails, no answer warns, a token the
   process cannot see is `UNVERIFIED`.
@@ -931,8 +953,8 @@ configuration**. With no `CIRAK_CLAUDE_COMMAND` (the default) nothing here is se
 every OpenCode response and every OpenCode audit line are byte-identical to a build without the
 adapter, and `cirak admin release-guard` refuses `claudecode:` IDs. With it, the Bridge builds the
 adapter at startup or refuses to start (no partial enablement; see "Enabling" below). A read-only
-ingress never enables it. Tool names, input fields and output fields of the eleven base tools (twelve with `reply_permission` under the
-default `reject_only` relay) do not change.
+ingress never enables it. Tool names, input fields and output fields of the eleven original tools do not change (`wait_execution`, ADR-034 S1, is added to them: twelve base
+tools, thirteen with `reply_permission` under the default `reject_only` relay).
 
 **Enabling.** `CIRAK_CLAUDE_COMMAND` (absolute path of the root-owned wrapper) turns the adapter on and
 then requires `CIRAK_CLAUDE_SESSIONS` (allowlist file, mode 0600), `CIRAK_CLAUDE_VERSIONS` (exact
@@ -1151,7 +1173,7 @@ and `get_harness_capabilities` reports `session_creation: false` with the depend
 - The tool is registered only when the server has a create configuration, which `cmd/cirak` builds when
   `CIRAK_LIFECYCLE_CONFIG` is set and valid and the ingress is **not** read-only (D22,
   `cmd/cirak/lifecycle.go`). With the variable unset a deployed Bridge gains no lifecycle tool and keeps its
-  base tools (eleven with `CIRAK_PERMISSION_RELAY=off`, twelve with the default `reject_only` relay,
+  base tools (twelve with `CIRAK_PERMISSION_RELAY=off`, thirteen with the default `reject_only` relay,
   `cmd/cirak/relay.go:12-32`); see "Registration and production wiring" for the full count.
 
 ### ADR-022 S6 and ADR-025: `archive_session`, `unarchive_session`, `close_session` (against a fake native; registered only when configured, wired by `cmd/cirak` from `CIRAK_OVERLAY_DIR`, D22)
@@ -1252,14 +1274,14 @@ call is refused and the overlay is unchanged).
 The lifecycle surface is enabled by default (D22): no extra switch. `lifecycle.FromEnv` and
 `CIRAK_OVERLAY_DIR` are read at startup; unset, lifecycle is inert; an invalid value refuses to start.
 The startup log names the registered lifecycle tools and the root count (no path). **Tool counts** (the base
-is eleven; `reply_permission` is the twelfth under the default `reject_only` relay, `cmd/cirak/relay.go:12-32`):
+is twelve since ADR-034 S1 added `wait_execution` to the original eleven; `reply_permission` is the thirteenth under the default `reject_only` relay, `cmd/cirak/relay.go:12-32`):
 
 | Configuration | `CIRAK_PERMISSION_RELAY` default | `=off` |
 |---|---|---|
-| no `CIRAK_LIFECYCLE_CONFIG` | 12 | 11 |
-| config, no overlay | 14 (`list_catalog`, `create_session`) | 13 |
-| config and overlay (writer with the lock) | 17 | 16 |
-| config, read-only ingress (with or without overlay) | 13 (`list_catalog` only) | 12 |
+| no `CIRAK_LIFECYCLE_CONFIG` | 13 | 12 |
+| config, no overlay | 15 (`list_catalog`, `create_session`) | 14 |
+| config and overlay (writer with the lock) | 18 | 17 |
+| config, read-only ingress (with or without overlay) | 14 (`list_catalog` only) | 13 |
 Operator view: `docs/deploy/SESSION_LIFECYCLE_RUNBOOK.md`.
 
 ### ADR-024 S3: `reply_permission` (reject only, against a fake native; registered only when configured)
@@ -1332,7 +1354,7 @@ per-call approval is configured: the server cannot verify which, and says so in 
 ### ADR-024 S5: `reply_permission` audit lines, production replier, default registration
 
 - **Registration (D15 Q3).** `cmd/cirak` registers `reply_permission` in `reject_only` by default: a
-  deployed Bridge now lists **twelve** tools (eleven plus this one; thirteen with `create_session`).
+  deployed Bridge now lists **twelve** tools (eleven plus this one; thirteen with `create_session`; ADR-034 S1 later adds `wait_execution`: thirteen and fourteen).
   `CIRAK_PERMISSION_RELAY` is the switch: unset or `reject_only` registers it, `off` keeps the
   eleven-tool surface, `policy` and any other value refuse startup (policy mode, ADR-024 S2/S4, is
   not started: D15 Q1). The name and its values are a maintainer proposal (ADR-024 section 5 names
@@ -1561,6 +1583,13 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   `/api/state/session/*` models gain the same optional `liveness` object (closed words, bounded values, absolute
   timestamps only; `badges` carries the HTML labels); the `/api/state/executions` rows carry the same optional `liveness` object (in S3a it was a string); the live polls update the list rows and the detail cell in
   place where the page already polls. No new route, token, write or free text.
+- **Session page v3 (ADR-023 A2, slice S2).** The session page gains a header chip row (harness, state, model, agent, repository, last
+  activity; the identity block is a closed `<details>`), the **visual execution timeline** (one bar per execution on a zero-based time axis,
+  drawn by the template as inline SVG from typed numbers, labels and the executions table in HTML as the linked text alternative), Timeline
+  and Changes side by side from 72 rem, and diff stat bars in the file lists of the session and turn pages. The `/api/state/session/*`
+  executions gain optional `model` and `agent` strings (the execution record's own per-prompt selection, passed through the page's
+  redactor and capped at 128 and 64 characters); the session `title`, `root` and `lifecycle_root` of that model pass the same redactor.
+  No new route, token, write or script; the chart is rendered with the page and refreshes when the page reloads on a changed execution set.
 - **Session detail (ADR-023 A1, slice S2).** The header card (copyable ID: the button is hidden until the script runs
   and the clipboard can be written, the ID is selectable text), the **execution timeline** (state chip, execution,
   start with its absolute time, duration, a liveness cell), and the changes of the working tree (totals, the redaction

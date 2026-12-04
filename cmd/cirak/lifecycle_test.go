@@ -25,7 +25,7 @@ import (
 // to start with an invalid one. These tests build the real wiring and list the tools of an in-process
 // MCP server, so the registration is what a client would see.
 
-var baseTools = []string{"find_sessions", "get_execution_result", "get_execution_status", "get_harness_capabilities", "get_repository", "get_session", "interrupt_execution", "list_repositories", "list_sessions", "read_session_history", "send_prompt"}
+var baseTools = []string{"find_sessions", "get_execution_result", "get_execution_status", "get_harness_capabilities", "get_repository", "get_session", "interrupt_execution", "list_repositories", "list_sessions", "read_session_history", "send_prompt", "wait_execution"}
 
 func lifecycleTool(names ...string) []string {
 	return append(append([]string(nil), baseTools...), names...)
@@ -561,11 +561,11 @@ func TestLifecycleToolCountsMatchTheContracts(t *testing.T) {
 		}
 	}
 	rows := []row{
-		{"no lifecycle configuration", func() *lifecycleWiring { return nil }, false, map[string]int{"reject_only": 12, "off": 11}},
-		{"configuration, no overlay", open(false, false), false, map[string]int{"reject_only": 14, "off": 13}},
-		{"configuration and overlay", open(true, false), false, map[string]int{"reject_only": 17, "off": 16}},
-		{"configuration, read-only", open(false, true), true, map[string]int{"reject_only": 13, "off": 12}},
-		{"configuration and overlay, read-only", open(true, true), true, map[string]int{"reject_only": 13, "off": 12}},
+		{"no lifecycle configuration", func() *lifecycleWiring { return nil }, false, map[string]int{"reject_only": 13, "off": 12}},
+		{"configuration, no overlay", open(false, false), false, map[string]int{"reject_only": 15, "off": 14}},
+		{"configuration and overlay", open(true, false), false, map[string]int{"reject_only": 18, "off": 17}},
+		{"configuration, read-only", open(false, true), true, map[string]int{"reject_only": 14, "off": 13}},
+		{"configuration and overlay, read-only", open(true, true), true, map[string]int{"reject_only": 14, "off": 13}},
 	}
 	for _, r := range rows {
 		for mode, want := range r.want {

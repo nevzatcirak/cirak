@@ -11,7 +11,7 @@ import (
 // tool list is exactly the existing one, in local and remote mode.
 func TestGuardReleaseNotOnMCPSurface(t *testing.T) {
 	want := []string{"find_sessions", "get_execution_result", "get_execution_status", "get_harness_capabilities", "get_repository", "get_session",
-		"interrupt_execution", "list_repositories", "list_sessions", "read_session_history", "send_prompt"}
+		"interrupt_execution", "list_repositories", "list_sessions", "read_session_history", "send_prompt", "wait_execution"}
 	for _, remote := range []bool{false, true} {
 		client, _, _, _ := integrationMode(t, true, remote)
 		tools, err := client.ListTools(context.Background(), nil)

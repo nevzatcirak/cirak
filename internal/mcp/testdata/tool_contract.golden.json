@@ -3927,5 +3927,450 @@
       ],
       "type": "object"
     }
+  },
+  {
+    "description": "Wait up to timeout_s (1 to 25, default 25) for an OpenCode execution to finish or to need attention, then return its status object and why it returned (wait.reason terminal, attention or timeout); never messages or output text. until=attention (default) also returns for a pending permission, a stall suspicion or an unresolved or unknown outcome; until=terminal waits for completed, failed or interrupted only, except that a run whose monitor has ended and that is not terminal returns at once with its attention reason, because nothing will change it. Attention is level-triggered: while the condition stands, the next call returns at once, so act on it (or switch to until=terminal) instead of looping. A timeout is not completion. Read-only: it starts nothing and changes nothing; at most 4 waits run at once and 1 per execution (BUSY_WAIT, retryable). Not available for claudecode: executions.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "execution_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeout_s": {
+          "default": 25,
+          "maximum": 25,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "until": {
+          "default": "attention",
+          "enum": [
+            "terminal",
+            "attention"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution_id"
+      ],
+      "type": "object"
+    },
+    "name": "wait_execution",
+    "outputSchema": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "execution": {
+              "additionalProperties": false,
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "child_unconfirmed": {
+                  "type": "boolean"
+                },
+                "cost_usd_reported": {
+                  "type": "number"
+                },
+                "ended_at": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "error": {
+                  "type": "string"
+                },
+                "execution_id": {
+                  "type": "string"
+                },
+                "exit": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "class"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
+                "guard_released_at": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "liveness": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cause_hint": {
+                      "type": "string"
+                    },
+                    "cause_source": {
+                      "type": "string"
+                    },
+                    "degradation_reason": {
+                      "type": "string"
+                    },
+                    "degraded": {
+                      "type": "boolean"
+                    },
+                    "explanation": {
+                      "type": "string"
+                    },
+                    "last_native_progress_at": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "native_status": {
+                      "type": "string"
+                    },
+                    "observed_at": {
+                      "type": "string"
+                    },
+                    "progress_source": {
+                      "type": "string"
+                    },
+                    "retry_attempt": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ]
+                    },
+                    "retry_max": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ]
+                    },
+                    "retry_next_at": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "retry_overdue": {
+                      "type": "boolean"
+                    },
+                    "stall_reason": {
+                      "type": "string"
+                    },
+                    "stall_suspected": {
+                      "type": "boolean"
+                    },
+                    "thresholds": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "no_progress_s": {
+                          "type": "integer"
+                        },
+                        "tool_long_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "no_progress_s",
+                        "tool_long_s"
+                      ],
+                      "type": [
+                        "null",
+                        "object"
+                      ]
+                    },
+                    "tool": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "running_since": {
+                          "type": "string"
+                        },
+                        "tool_name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "tool_name",
+                        "running_since"
+                      ],
+                      "type": [
+                        "null",
+                        "object"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "native_status",
+                    "stall_suspected",
+                    "observed_at"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
+                "local_failure": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "recorded_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "recorded_at"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
+                "message_id": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "monitor_ended_at": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "pending_permission": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "attribution": {
+                      "type": "string"
+                    },
+                    "call_id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "message_id": {
+                      "type": "string"
+                    },
+                    "pattern_count": {
+                      "type": "integer"
+                    },
+                    "permission_id": {
+                      "type": "string"
+                    },
+                    "scope_digest": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "permission_id",
+                    "call_id",
+                    "message_id",
+                    "tool",
+                    "kind",
+                    "pattern_count",
+                    "scope_digest",
+                    "attribution"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
+                "pending_permission_count": {
+                  "type": [
+                    "null",
+                    "integer"
+                  ]
+                },
+                "permission_denials": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "input": {
+                        "type": "string"
+                      },
+                      "tool_name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "tool_name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "permission_rejection": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "basis": {
+                      "type": "string"
+                    },
+                    "observed_at": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    },
+                    "tool_call_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "observed_at",
+                    "tool",
+                    "tool_call_id",
+                    "basis"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
+                "reconciled_at": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "retry_attempt_since": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "session_id": {
+                  "type": "string"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "unavailable_since": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "unresolved": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "last_checked_at": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "since": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "since"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
+                "updated_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "execution_id",
+                "session_id",
+                "message_id",
+                "state",
+                "started_at",
+                "updated_at"
+              ],
+              "type": "object"
+            },
+            "wait": {
+              "additionalProperties": false,
+              "properties": {
+                "attention": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "waited_ms": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "waited_ms"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "execution",
+            "wait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "type": "integer"
+            },
+            "attempt_id": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "execution_id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   }
 ]
