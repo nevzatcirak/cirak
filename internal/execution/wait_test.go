@@ -78,7 +78,48 @@ func quietRunningExecution(t *testing.T) (*Manager, *fake, Execution) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	return m, f, waitState(t, m, x.ID, "running")
+	running := waitState(t, m, x.ID, "running")
+	// the monitor probes once right after the running transition and then sleeps for an hour: let that one probe finish, so a hand-written view change
+	// is never overwritten by it (the 5% race of the first version of these tests)
+	deadline := time.Now().Add(3 * time.Second)
+	for f.reads()[1] == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+	return m, f, running
+}
+
+// endedMonitorExecution is an execution whose monitor has ENDED (its time bound expired): the run is unknown with the closed reason MONITOR_EXPIRED
+// and nothing writes its view any more, so a test can read and edit it without racing a probe (as the release tests do).
+func endedMonitorExecution(t *testing.T) (*Manager, *run, Execution) {
+	t.Helper()
+	f := &fake{status: "idle"}
+	m := NewWithTiming(f, 80*time.Millisecond, time.Hour)
+	t.Cleanup(m.Close)
+	x, e := m.Send(context.Background(), "ses_test", "prompt", "ended-key-0001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	r, err := m.find(x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		done := r.monitorDone
+		r.mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.monitorDone || r.view.State != "unknown" || r.view.Unresolved == nil || r.view.Unresolved.Reason != "MONITOR_EXPIRED" {
+		t.Fatalf("the monitor did not end unknown: %+v done=%v", r.view, r.monitorDone)
+	}
+	return m, r, snapshot(r.view)
 }
 
 func asError(err error) *Error {
@@ -159,14 +200,7 @@ func TestWaitReturnsAttentionStallEarly(t *testing.T) {
 }
 
 func TestWaitReportsUnresolvedAndUnknownAsAttention(t *testing.T) {
-	m, _, x := quietRunningExecution(t)
-	run, err := m.find(x.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run.mu.Lock()
-	unresolved(run, "TEST", "a test", time.Now().UTC(), false)
-	run.mu.Unlock()
+	m, run, x := endedMonitorExecution(t)
 	r := startWait(m, context.Background(), x.ID, WaitAttention, time.Second)(t, 3*time.Second)
 	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionUnresolved || r.x.State != "unknown" {
 		t.Fatalf("unresolved: %+v", r)
@@ -492,5 +526,57 @@ func touchesRunView(e ast.Expr) bool {
 		default:
 			return false
 		}
+	}
+}
+
+// B P3-1: a run whose monitor has ended and that is not terminal can never be woken by a writer, so even until=terminal returns at once with its attention
+// reason instead of holding one of the four slots for the whole timeout.
+func TestWaitUntilTerminalOnAnEndedMonitorReturnsAttentionAtOnce(t *testing.T) {
+	m, run, x := endedMonitorExecution(t)
+	r := startWait(m, context.Background(), x.ID, WaitTerminal, 20*time.Second)(t, 2*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionUnresolved || r.took > time.Second {
+		t.Fatalf("unresolved: %+v", r)
+	}
+	run.mu.Lock()
+	run.setViewLocked(func(v *Execution) { v.Unresolved = nil })
+	run.mu.Unlock()
+	r = startWait(m, context.Background(), x.ID, WaitTerminal, 20*time.Second)(t, 2*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionUnknown || r.took > time.Second {
+		t.Fatalf("unknown: %+v", r)
+	}
+	if m.waitsInFlight() != 0 {
+		t.Fatalf("a slot is still held: %d", m.waitsInFlight())
+	}
+}
+
+// while the monitor is alive, until=terminal still waits for terminal only (the early return is for a monitor that has ended)
+func TestWaitUntilTerminalOnALiveMonitorStillIgnoresAttention(t *testing.T) {
+	m, f, x := runningExecution(t)
+	f.mu.Lock()
+	f.permission = true
+	f.mu.Unlock()
+	waitState(t, m, x.ID, "waiting_for_permission")
+	r := startWait(m, context.Background(), x.ID, WaitTerminal, 150*time.Millisecond)(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitTimeout {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+// C P3-4a: a wait on a Manager that is closing is a read, not an uncertain mutation: a retryable upstream word, never UNKNOWN_OUTCOME
+func TestWaitOnAClosedManagerIsRetryableAndNotUnknownOutcome(t *testing.T) {
+	f := &fake{status: "idle"}
+	m := NewWithTiming(f, time.Minute, 2*time.Millisecond)
+	x, e := m.Send(context.Background(), "ses_test", "prompt", "closed-key-0001")
+	if e != nil {
+		t.Fatal(e)
+	}
+	waitState(t, m, x.ID, "running")
+	collect := startWait(m, context.Background(), x.ID, WaitTerminal, 20*time.Second)
+	waitInFlight(t, m, 1)
+	m.Close()
+	r := collect(t, 3*time.Second)
+	e2 := asError(r.err)
+	if e2 == nil || e2.Code == "UNKNOWN_OUTCOME" || !e2.Retryable {
+		t.Fatalf("got %+v", r.err)
 	}
 }

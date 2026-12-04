@@ -593,7 +593,7 @@ func checkSmoke(rep *report, ld *loaded, env func(string) string, cfg ingress, d
 	sort.Strings(extra)
 	switch {
 	case len(missing) > 0:
-		rep.refuse("smoke: tools/list lacks %v", missing)
+		rep.refuse("smoke: tools/list lacks %v (daemon older than this binary? restart it)", missing)
 	case len(extra) > 0:
 		rep.refuse("smoke: tools/list shows a wider surface than configured: %v", extra)
 	default:

@@ -525,7 +525,7 @@ func TestDoctorSmokeChecksTheExpectedSurface(t *testing.T) {
 		text  string
 	}{
 		{"expected surface", all13, nil, 0, "13 tools (13 required by the configuration), no prompt sent"},
-		{"a tool missing", all13[:12], nil, 2, "tools/list lacks [reply_permission]"},
+		{"a tool missing", all13[:12], nil, 2, "tools/list lacks [reply_permission] (daemon older than this binary? restart it)"},
 		{"a wider surface", append(append([]string(nil), all13...), "create_session"), nil, 2, "wider surface than configured: [create_session]"},
 		{"relay off keeps the twelve base tools", doctorBaseTools, func(h *dh) { h.env["CIRAK_PERMISSION_RELAY"] = "off" }, 0, "12 tools (12 required"},
 		{"relay off but reply_permission shown", all13, func(h *dh) { h.env["CIRAK_PERMISSION_RELAY"] = "off" }, 2, "wider surface"},

@@ -374,6 +374,9 @@ func envelope(err error) *execution.Error {
 	return &execution.Error{Code: "UPSTREAM_FAILURE", Message: "upstream unavailable or request canceled"}
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// ADR-034 S1: Go starts the write deadline when the request header has been read, which is right now. Stamp that moment on the request context, so a
+	// tool that bounds its own wait (wait_execution) counts the body read and every step before it against the same deadline.
+	r = r.WithContext(context.WithValue(r.Context(), requestStartKey{}, time.Now()))
 	if s.Remote != nil && !s.Remote.Check(w, r) {
 		return
 	}

@@ -118,7 +118,9 @@ func (m *Manager) WaitExecution(ctx context.Context, id, until string, timeout t
 			x.mu.Unlock()
 			return v, info(WaitTerminal, ""), nil
 		}
-		if until == WaitAttention {
+		// A run whose monitor has ended and that is not terminal is never written again by the monitor (a refresh from another call may), so waiting for
+		// terminal on it would hold one of the slots for the whole timeout: it returns at once with its attention reason, whatever until says (B P3-1).
+		if until == WaitAttention || x.monitorDone {
 			if a := attentionOf(v); a != "" {
 				x.mu.Unlock()
 				return v, info(WaitAttention, a), nil
@@ -152,7 +154,8 @@ func (m *Manager) WaitExecution(ctx context.Context, id, until string, timeout t
 		case <-ctx.Done():
 			return Execution{}, WaitInfo{}, ctx.Err()
 		case <-m.ctx.Done():
-			return Execution{}, WaitInfo{}, Fail("UNKNOWN_OUTCOME", "manager closed")
+			// a wait is a read, not an uncertain mutation: a retryable upstream word, never UNKNOWN_OUTCOME (C P3-4a)
+			return Execution{}, WaitInfo{}, &Error{Code: "UPSTREAM_FAILURE", Message: "the Bridge is shutting down; retry the wait after it restarts", Retryable: true, ExecutionID: id}
 		}
 	}
 }

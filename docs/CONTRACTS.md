@@ -93,10 +93,15 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 the `Execution` status object (never messages, parts, prompt or output text) and `wait.reason`: `terminal` (completed, failed or interrupted),
 `attention` (with `wait.attention` one of `permission`, `stall`, `unresolved`, `unknown`; only for `until=attention`, the default) or `timeout`
 (the current snapshot, never a fabricated completion). `timeout_s` is capped at 25 s on the server because the Bridge's HTTP write deadline is 30 s;
-the clock starts when the call starts, so the per-session authorization before the wait is spent from the same budget. Attention is
+the clock starts at the **request** (where Go starts the write deadline, right after the header is read, stamped by the MCP handler), so a body that arrives late and the
+per-session authorization before the wait are spent from the same budget; the server's `WriteTimeout` is a named constant that a never-skipped test holds at least `MaxWait + 5 s`. Attention is
 **level-triggered**: a standing permission, a stall suspicion or an unresolved or unknown run stays true until the caller acts or the run changes,
-so the next `until=attention` call returns at once; act on it, or use `until=terminal`, instead of calling it in a loop. The wait reads no native API
-(the monitor keeps the record current), holds no session guard and no manager lock, and never blocks `send_prompt` or `interrupt_execution`. At most
+so the next `until=attention` call returns at once; act on it, or use `until=terminal`, instead of calling it in a loop. `until=terminal` waits for a terminal state only, except
+that a run whose monitor has **ended** and that is not terminal (it is `unknown` or unresolved) returns at once with its attention reason, because nothing will change it and the wait
+would otherwise hold one of the four slots for the whole timeout. The wait adds **no native read while it waits** (the monitor keeps the record current); the call as a whole costs one
+native session read and a workspace identity check for the authorization before the wait, exactly as `get_execution_status` does, and a client that loops on a standing attention
+pays that per call. The wait holds no session guard and no manager lock, and never blocks `send_prompt` or `interrupt_execution`. If the Bridge is shutting down while a wait is in flight it
+returns the retryable `UPSTREAM_FAILURE` (a read, never `UNKNOWN_OUTCOME`). At most
 4 waits run per server and 1 per execution; an extra wait returns the closed code `BUSY_WAIT` (retryable) and changes nothing. It is authorized
 like `get_execution_status` before any wait, is not audited (it changes nothing) and is refused for `claudecode:` executions with `INVALID_INPUT`
 until a Claude wait is designed. A Bridge restart loses the execution (`NOT_FOUND`).
