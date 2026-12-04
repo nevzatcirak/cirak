@@ -302,3 +302,37 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .hint[open] > summary { color: var(--text); }
 .nowrap { white-space: nowrap; }
 .links { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0 0 var(--space-2); }
+
+/* ADR-023 A2 slice S2: the session page. Chips in the header, the identity block behind <details>, the visual timeline (inline SVG drawn
+ * from typed numbers; every fill and stroke is a token through a class, no colour literal and no style attribute), Timeline and Changes
+ * side by side from 72 rem, and the diff stat bars. Colour is never the only signal: each state has its word in the row, failed is hatched,
+ * interrupted and unknown are dashed outlines, a permission wait carries a square and a stall a triangle. */
+.head-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0 0 var(--space-2); }
+.details > summary { cursor: pointer; padding: var(--space-1) 0; }
+.jump { display: flex; gap: var(--space-3); margin: 0 0 var(--space-2); }
+.session-grid { display: grid; gap: var(--space-3); }
+@media (min-width: 72rem) {
+  .session-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .jump { display: none; }
+}
+.tl-chart { margin: 0 0 var(--space-3); }
+.tl-defs { position: absolute; }
+.tl-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.tl-row, .tl-axis { display: grid; grid-template-columns: minmax(5rem, 11rem) minmax(0, 1fr) minmax(5rem, 9rem); gap: var(--space-2); align-items: center; }
+.tl-label { overflow-wrap: anywhere; }
+.tl-track { display: block; width: 100%; height: 20px; }
+.tl-base { stroke: var(--hairline); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.tl-ticks { grid-column: 2; display: flex; justify-content: space-between; font-size: var(--fs-0); color: var(--text-muted); }
+.st-running, .st-submitting { fill: var(--info); stroke: var(--info); }
+.st-completed { fill: var(--ok); stroke: var(--ok); }
+.st-waiting { fill: var(--secondary); stroke: var(--secondary); }
+.st-failed { fill: url(#tl-hatch); stroke: var(--error); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.st-interrupted { fill: none; stroke: var(--warn); stroke-width: 2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.st-unknown { fill: none; stroke: var(--warn); stroke-width: 2; stroke-dasharray: 1 3; vector-effect: non-scaling-stroke; }
+.hatch-line { stroke: var(--error); stroke-width: 2; }
+.tl-notch { fill: var(--text); }
+.mk-perm { fill: var(--secondary); stroke: var(--text); }
+.mk-stall { fill: var(--warn); stroke: var(--text); }
+.statbar { width: 6rem; height: 6px; vertical-align: middle; }
+.bar-add { fill: var(--ok); }
+.bar-del { fill: var(--error); }

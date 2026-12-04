@@ -32,8 +32,10 @@
 <section class="session cards" aria-labelledby="h-main">
 <h1 id="h-main">Session <code>ses_demo0001</code></h1>
 <p class="links"><a href="/">Back to the sessions</a> <a href="/session/opencode/ses_demo0001/timeline">Timeline</a></p>
+<p class="head-chips"><span class="badge">OpenCode</span> <span id="h-state"><span class="chip chip--info" title="running">Running</span></span> <span class="chip chip--outline" title="/srv/demo/work/payments-api/services/billing">…/services/billing</span> <span id="h-last"><time datetime="2026-11-21T17:47:12Z" title="2026-11-21 17:47:12Z">53 s ago</time></span></p>
 <p class="label" id="note-redaction">Redaction is a convenience: a secret that matches no pattern is still shown.</p>
 <div class="card">
+<details class="details"><summary>Details</summary>
 <dl class="kv">
 <dt>Harness</dt><dd><span class="badge">OpenCode</span></dd>
 <dt>Session ID</dt><dd><code class="copyable">ses_demo0001</code> <button class="btn" type="button" id="copy" data-copy="ses_demo0001" hidden>Copy ID</button></dd>
@@ -45,17 +47,29 @@
 <dt>Current execution</dt><dd data-f="current"><code>7a2c91e0</code></dd>
 <dt>Last activity</dt><dd data-f="last"><time datetime="2026-11-21T17:47:12Z" title="2026-11-21 17:47:12Z">53 s ago</time>, 2026-11-21 17:47:12Z</dd>
 </dl>
+</details>
 
 </div>
 </section>
-<section class="card" aria-labelledby="h-tl">
+<p class="jump"><a href="#h-tl">Timeline</a> <a href="#h-changes">Changes</a></p>
+<div class="session-grid"><section class="card" aria-labelledby="h-tl">
 <h2 id="h-tl">Execution timeline</h2>
-<p class="label">Newest first. The liveness report is advisory: it never changes an execution and the Bridge takes no action.</p>
+<details class="hint"><summary>How to read this chart</summary><p class="label">Newest first. The liveness report is advisory: it never changes an execution and the Bridge takes no action. Each bar is one execution, coloured by its state as of this page; there is no state history, and the list starts when the Bridge started because it is kept in memory only.</p></details>
+<figure class="tl-chart" role="group" aria-label="4 executions of this session over the last 1 h 00 min, newest first; each bar links to its row in the table below">
+<svg class="tl-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><pattern id="tl-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
+<ol class="tl-rows">
+<li class="tl-row"><span class="tl-label"><code>7a2c91e0</code></span><svg class="tl-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><a class="tl-bar" href="#exec-7a2c91e0"><title>7a2c91e0: Running, started 2026-11-21 17:39:15Z, Running for 8 min 50 s (state as of this page)</title><rect class="st-running" x="853" y="4" width="147" height="12"/></a></svg><span class="tl-state">Running</span></li>
+<li class="tl-row"><span class="tl-label"><code>5d03aa17</code></span><svg class="tl-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><a class="tl-bar" href="#exec-5d03aa17"><title>5d03aa17: Completed, started 2026-11-21 17:21:05Z, 6 min 02 s; a stall is suspected (state as of this page)</title><rect class="st-completed" x="550" y="4" width="101" height="12"/><polygon class="mk-stall" points="550,18 554,2 558,18"/></a></svg><span class="tl-state">Completed</span></li>
+<li class="tl-row"><span class="tl-label"><code>0c9be452</code></span><svg class="tl-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><a class="tl-bar" href="#exec-0c9be452"><title>0c9be452: Failed, started 2026-11-21 17:02:05Z, 1 min 15 s (state as of this page)</title><rect class="st-failed" x="233" y="4" width="21" height="12"/></a></svg><span class="tl-state">Failed</span></li>
+<li class="tl-row"><span class="tl-label"><code>e41d77b9</code></span><svg class="tl-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><a class="tl-bar" href="#exec-e41d77b9"><title>e41d77b9: Interrupted, started 2026-11-21 16:48:05Z, 3 min 30 s (state as of this page)</title><rect class="st-interrupted" x="0" y="4" width="58" height="12"/></a></svg><span class="tl-state">Interrupted</span></li>
+</ol>
+<div class="tl-axis"><span class="tl-ticks"><span>1 h 00 min ago</span><span>30 min 00 s ago</span><span>now</span></span></div>
+</figure>
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-tl"><table class="timeline">
 <caption class="visually-hidden">Executions of this session with the liveness report of the current one</caption>
 <thead><tr><th scope="col">State</th><th scope="col">Execution</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col">Liveness</th></tr></thead>
 <tbody>
-<tr>
+<tr id="exec-7a2c91e0">
 <td><span class="chip chip--info" title="running">Running</span> <span class="label">current</span></td>
 <td><code>7a2c91e0</code></td>
 <td><time datetime="2026-11-21T17:39:15Z" title="2026-11-21 17:39:15Z">8 min ago</time>, 2026-11-21 17:39:15Z</td>
@@ -71,21 +85,21 @@
 <dt>Observed</dt><dd><time datetime="2026-11-21T17:48:01Z" title="2026-11-21 17:48:01Z">4 s ago</time>, 2026-11-21 17:48:01Z</dd>
 </dl>
 <p class="label">This is a report, not a verdict; the Bridge takes no action.</p></div></td></tr>
-<tr>
+<tr id="exec-5d03aa17">
 <td><span class="chip chip--ok" title="completed">Completed</span></td>
 <td><code>5d03aa17</code></td>
 <td><time datetime="2026-11-21T17:21:05Z" title="2026-11-21 17:21:05Z">27 min ago</time>, 2026-11-21 17:21:05Z</td>
 <td class="num">6 min 02 s</td>
 <td data-live="5d03aa17"><span class="label">Ended</span></td>
 </tr>
-<tr>
+<tr id="exec-0c9be452">
 <td><span class="chip chip--error" title="failed">Failed</span></td>
 <td><code>0c9be452</code></td>
 <td><time datetime="2026-11-21T17:02:05Z" title="2026-11-21 17:02:05Z">46 min ago</time>, 2026-11-21 17:02:05Z</td>
 <td class="num">1 min 15 s</td>
 <td data-live="0c9be452"><span class="label">Ended</span></td>
 </tr>
-<tr>
+<tr id="exec-e41d77b9">
 <td><span class="chip chip--warn" title="interrupted">Interrupted</span></td>
 <td><code>e41d77b9</code></td>
 <td><time datetime="2026-11-21T16:48:05Z" title="2026-11-21 16:48:05Z">1 h ago</time>, 2026-11-21 16:48:05Z</td>
@@ -100,9 +114,9 @@
 
 <div class="diff-block"><p class="label"><span class="badge label-changes">changes</span> working tree (not per turn). 3 files, &#43;42 -7</p>
 <p class="label">redaction on: 0 values redacted</p>
-<ul class="files"><li>Modified <code>services/billing/retry_test.go</code> <span class="stat-add">+11</span> <span class="stat-del">-2</span></li>
-<li>Modified <code>services/billing/retry.go</code> <span class="stat-add">+30</span> <span class="stat-del">-5</span></li>
-<li>Added <code>docs/NOTE.md</code> <span class="stat-add">+1</span> <span class="stat-del">-0</span></li>
+<ul class="files"><li>Modified <code>services/billing/retry_test.go</code> <span class="stat-add">+11</span> <span class="stat-del">-2</span> <svg class="statbar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="bar-add" x="0" width="31" y="0" height="6"/><rect class="bar-del" x="31" width="6" y="0" height="6"/></svg></li>
+<li>Modified <code>services/billing/retry.go</code> <span class="stat-add">+30</span> <span class="stat-del">-5</span> <svg class="statbar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="bar-add" x="0" width="86" y="0" height="6"/><rect class="bar-del" x="86" width="14" y="0" height="6"/></svg></li>
+<li>Added <code>docs/NOTE.md</code> <span class="stat-add">+1</span> <span class="stat-del">-0</span> <svg class="statbar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="bar-add" x="0" width="3" y="0" height="6"/><rect class="bar-del" x="3" width="0" y="0" height="6"/></svg></li>
 </ul>
 <details class="file" open><summary>services/billing/retry_test.go</summary>
 <pre class="diff"><span class="ln hunk">--- a/services/billing/retry_test.go</span><span class="ln hunk">&#43;&#43;&#43; b/services/billing/retry_test.go</span><span class="ln hunk">@@ -18,6 &#43;18,15 @@ func TestRetryBackoff(t *testing.T) {</span><span class="ln">     clock := fakeClock()</span><span class="ln del">-    time.Sleep(50 * time.Millisecond)</span><span class="ln add">&#43;    clock.Advance(50 * time.Millisecond)</span><span class="ln add">&#43;    if got := r.Attempts(); got != 3 {</span><span class="ln add">&#43;        t.Fatalf(&#34;attempts = %d, want 3&#34;, got)</span><span class="ln add">&#43;    }</span></pre></details>
@@ -120,7 +134,7 @@
 <tr><td><a href="/session/opencode/ses_demo0001/turn/msg_turn_one">msg_turn_one</a></td><td>2026-11-21 17:28:05Z</td><td>changes</td></tr>
 <tr><td>msg_turn_two</td><td>2026-11-21 17:38:05Z</td><td>not computed</td></tr>
 </tbody></table></div>
-</section>
+</section></div>
 
 
 </main>

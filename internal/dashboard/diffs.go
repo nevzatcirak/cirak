@@ -82,10 +82,14 @@ type fileView struct {
 	Path, Status         string
 	StatusWord           string // the sentence-case word of the file list: Modified, Added, Deleted, Unknown status
 	Additions, Deletions string
-	Patch                string
-	Lines                []diffLine // Patch split into the lines the page tints (A1.4 item 2); nil when no patch is shown
-	Note                 string     // why Patch is empty, or that it was cut
-	ShowPatch            bool
+	// ShowBar, BarAdd and BarDel draw the diff stat bar (ADR-023 A2 S2): additions and deletions as two zero-based segments of 0..100, both against
+	// the largest file of the same list. ShowBar is false when either count is not a plain number (a guess is never drawn).
+	ShowBar        bool
+	BarAdd, BarDel int
+	Patch          string
+	Lines          []diffLine // Patch split into the lines the page tints (A1.4 item 2); nil when no patch is shown
+	Note           string     // why Patch is empty, or that it was cut
+	ShowPatch      bool
 }
 
 // diffLine is one line of a unified diff: its text as received (with the "+" or "-" character) and the class
@@ -293,7 +297,34 @@ func buildDiffView(label, scope string, res DiffResult, red *Redactor) diffView 
 	}
 	v.Redaction = fmt.Sprintf("redaction on: %d values redacted", redacted)
 	v.Totals = diffTotals(files)
+	statBars(v.Files, files)
 	return v
+}
+
+// statBars fills the stat bar of every file row from the same answer rows (the lists are parallel). The scale is zero-based: the largest
+// additions-plus-deletions of the list is 100 units, every segment is its count against that, rounded to the nearest unit.
+func statBars(rows []fileView, files []DiffFile) {
+	var maxTotal int64
+	for i := range rows {
+		if i >= len(files) || countText(files[i].Additions) == "?" || countText(files[i].Deletions) == "?" {
+			continue
+		}
+		if t := int64(files[i].Additions) + int64(files[i].Deletions); t > maxTotal {
+			maxTotal = t
+		}
+	}
+	if maxTotal == 0 {
+		return
+	}
+	for i := range rows {
+		if i >= len(files) || countText(files[i].Additions) == "?" || countText(files[i].Deletions) == "?" {
+			continue
+		}
+		a, d := int64(files[i].Additions), int64(files[i].Deletions)
+		rows[i].ShowBar = true
+		rows[i].BarAdd = int((a*100 + maxTotal/2) / maxTotal)
+		rows[i].BarDel = int((d*100 + maxTotal/2) / maxTotal)
+	}
 }
 
 // diffTotals is "N files, +A -D". When any count of the answer is not a plain number the sums would be a guess, so

@@ -394,7 +394,7 @@ func (d *dash) timelineView(tl Timeline, harness, id, query string, now time.Tim
 		if x := it.Execution; x != nil {
 			e := x.Execution
 			e.Current = true // the nested liveness report and permission wait are shown for the item's own state
-			rows, _ := execRows([]Execution{e})
+			rows, _ := execRows([]Execution{e}, d.red)
 			clockRows(rows, now)
 			if len(rows) == 1 {
 				row.Exec = &rows[0]
@@ -559,7 +559,7 @@ func (d *dash) timelineJSON(tl Timeline, harness, id string) apiTimeline {
 		if x := it.Execution; x != nil {
 			e := x.Execution
 			e.Current = true
-			rows, _ := execRows([]Execution{e})
+			rows, _ := execRows([]Execution{e}, d.red)
 			if len(rows) == 1 {
 				r := rows[0]
 				a.Execution = &apiTimelineExec{apiExec: apiExec{ID: r.ID, State: r.State, Started: r.Started, Updated: r.Updated, Ended: r.Ended, Current: r.Current,

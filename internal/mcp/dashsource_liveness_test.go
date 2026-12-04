@@ -143,3 +143,22 @@ func TestRowAndDetailCopyUnavailableSinceAndRetryMax(t *testing.T) {
 		t.Error("the dashboard copy aliases the Manager's retry_max")
 	}
 }
+
+// ADR-023 A2 S2: the dashboard's execution carries the execution record's own model and agent (display data for the session header).
+func TestDetailCarriesTheModelAndAgentOfEachExecution(t *testing.T) {
+	at := time.Date(2026, 11, 21, 17, 40, 0, 0, time.UTC)
+	v := dashView{bySession: map[string][]execution.Execution{"opencode:ses_a": {
+		{ID: "exec_2", State: "running", Started: at, Updated: at, Model: "anthropic/claude-sonnet-5", Agent: "build"},
+		{ID: "exec_1", State: "completed", Started: at.Add(-time.Hour), Updated: at},
+	}}}
+	d := detail(v, dashRow("exec_2"), "opencode:ses_a")
+	if len(d.Executions) != 2 {
+		t.Fatalf("%d executions", len(d.Executions))
+	}
+	if x := d.Executions[0]; x.Model != "anthropic/claude-sonnet-5" || x.Agent != "build" {
+		t.Errorf("model and agent were not carried: %+v", x)
+	}
+	if x := d.Executions[1]; x.Model != "" || x.Agent != "" {
+		t.Errorf("an execution without a selection shows one: %+v", x)
+	}
+}
