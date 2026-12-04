@@ -20,6 +20,8 @@ const (
 	maxListRows       = 200
 	maxDetailRows     = 100
 	maxTitleRunes     = 120
+	maxModelRunes     = 128 // the model and agent of an execution (the send_prompt schema caps are 128 and 64)
+	maxAgentRunes     = 64
 	maxRootRunes      = 256
 	maxBodyBytes      = 2 << 20
 	unavailableText   = "data source unavailable"
@@ -175,6 +177,10 @@ type execRow struct {
 	Perm                   *permView
 	Liveness               *Liveness
 	UnavailableSince       *time.Time
+	// ADR-023 A2 S2: Anchor is the id of the table row and the target of the chart's bar link; Model and Agent are the execution's
+	// per-prompt selection after the redactor and the caps; updatedAt ends a terminal bar that has no Ended.
+	Anchor, Model, Agent string
+	updatedAt            time.Time
 }
 
 // stateBlock is an empty, error or not-connected state of a data region (A1.4 item 7): a heading, a sentence
@@ -200,9 +206,13 @@ type page struct {
 	// Detail view
 	Detail     *sessionRow
 	Executions []execRow
-	Pending    bool // Claude Code: history and diffs pending ADR-021
-	Diff       *diffSection
-	BackHref   string
+	// Chart is the visual execution timeline of the session page (nil when no execution has a start time); HeadModel and HeadAgent are the
+	// model and agent of the newest execution that has them, for the header chips.
+	Chart                *tlChart
+	HeadModel, HeadAgent string
+	Pending              bool // Claude Code: history and diffs pending ADR-021
+	Diff                 *diffSection
+	BackHref             string
 	// The session timeline and its per-item expand page (ADR-031 slice S4).
 	Timeline     *tlView
 	TimelineItem *tlExpand
@@ -526,6 +536,7 @@ func (d *dash) detailHandler() http.Handler {
 			return
 		}
 		row := toRow(det.Session)
+		redactRow(d.red, &row)
 		row.LastRel = relTimeISO(d.now().UTC(), row.LastISO)
 		p := page{Title: "Session " + truncRunes(det.ID, 128) + " - Cirak", Active: "sessions", Detail: &row, Pending: harness == harnessClaudeCode}
 		if !turn {
@@ -535,9 +546,11 @@ func (d *dash) detailHandler() http.Handler {
 			d.turnPage(ctx, w, p, harness, id, parts[3])
 			return
 		}
-		p.Executions, p.Truncate = execRows(det.Executions)
+		p.Executions, p.Truncate = execRows(det.Executions, d.red)
 		p.Sig = execSignature(p.Executions)
 		clockRows(p.Executions, d.now().UTC())
+		p.Chart = buildChart(p.Executions, d.now().UTC())
+		p.HeadModel, p.HeadAgent = headModelAgent(p.Executions)
 		p.Poll, p.PollHarness, p.PollID = "detail", harness, id
 		p.Diff = d.detailSection(ctx, harness, id)
 		d.sessionExtras(ctx, harness, id, &p)
@@ -603,4 +616,42 @@ func (d *dash) turnPage(ctx context.Context, w http.ResponseWriter, p page, harn
 	}
 	p.Diff = &diffSection{Single: v}
 	d.render(ctx, w, http.StatusOK, p)
+}
+
+// displayText is a received text as the page may show it: bounded first (so the redactor never reads an unbounded input), redacted, then cut
+// to n runes on a rune boundary with a marker. A nil redactor leaves the text as received (callers always pass the page's).
+func displayText(red *Redactor, s string, n int) string {
+	if s == "" {
+		return ""
+	}
+	s = truncRunes(s, 4*n)
+	if red != nil {
+		s, _ = red.Redact(s)
+	}
+	return truncRunes(s, n)
+}
+
+// redactRow passes the free-text fields of a session row through the page's redactor (ADR-023 A2 section 7: a session title or a path that
+// reaches the new header, the chart text or the JSON twin goes through the existing redactor and caps). The short path is derived again from
+// the redacted root.
+func redactRow(red *Redactor, r *sessionRow) {
+	r.Title = displayText(red, r.Title, maxTitleRunes)
+	r.Root = displayText(red, r.Root, maxRootRunes)
+	r.PathShort = shortPath(r.Root)
+	r.LifecycleRoot = displayText(red, r.LifecycleRoot, maxRootRunes)
+}
+
+// headModelAgent is the model and agent of the newest execution that has either, for the header chips of the session page.
+func headModelAgent(rows []execRow) (model, agent string) {
+	var newest time.Time
+	picked := false
+	for _, r := range rows {
+		if r.Model == "" && r.Agent == "" {
+			continue
+		}
+		if !picked || r.startedAt.After(newest) {
+			model, agent, newest, picked = r.Model, r.Agent, r.startedAt, true
+		}
+	}
+	return model, agent
 }

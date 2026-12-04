@@ -517,7 +517,7 @@ func TestUnitEnvironmentParsers(t *testing.T) {
 // ---- --smoke ----
 
 func TestDoctorSmokeChecksTheExpectedSurface(t *testing.T) {
-	all12 := append(append([]string(nil), doctorBaseTools...), "reply_permission")
+	all13 := append(append([]string(nil), doctorBaseTools...), "reply_permission")
 	cases := []struct {
 		name  string
 		tools []string
@@ -525,11 +525,11 @@ func TestDoctorSmokeChecksTheExpectedSurface(t *testing.T) {
 		want  int
 		text  string
 	}{
-		{"expected surface", all12, nil, 0, "12 tools (12 required by the configuration), no prompt sent"},
-		{"a tool missing", all12[:11], nil, 2, "tools/list lacks [reply_permission]"},
-		{"a wider surface", append(append([]string(nil), all12...), "create_session"), nil, 2, "wider surface than configured: [create_session]"},
-		{"relay off keeps eleven", doctorBaseTools, func(h *dh) { h.env["CIRAK_PERMISSION_RELAY"] = "off" }, 0, "11 tools (11 required"},
-		{"relay off but reply_permission shown", all12, func(h *dh) { h.env["CIRAK_PERMISSION_RELAY"] = "off" }, 2, "wider surface"},
+		{"expected surface", all13, nil, 0, "13 tools (13 required by the configuration), no prompt sent"},
+		{"a tool missing", all13[:12], nil, 2, "tools/list lacks [reply_permission] (daemon older than this binary? restart it)"},
+		{"a wider surface", append(append([]string(nil), all13...), "create_session"), nil, 2, "wider surface than configured: [create_session]"},
+		{"relay off keeps the twelve base tools", doctorBaseTools, func(h *dh) { h.env["CIRAK_PERMISSION_RELAY"] = "off" }, 0, "12 tools (12 required"},
+		{"relay off but reply_permission shown", all13, func(h *dh) { h.env["CIRAK_PERMISSION_RELAY"] = "off" }, 2, "wider surface"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -574,11 +574,11 @@ func TestDoctorSmokeChecksTheExpectedSurface(t *testing.T) {
 func TestExpectedToolsFollowTheConfiguration(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	req, allowed := expectedTools(env(nil), os.Geteuid(), false)
-	if len(req) != 12 || !req["reply_permission"] || len(allowed) != 12 {
+	if len(req) != 13 || !req["reply_permission"] || len(allowed) != 13 {
 		t.Fatalf("default: %d required, %d allowed", len(req), len(allowed))
 	}
 	req, _ = expectedTools(env(map[string]string{"CIRAK_PERMISSION_RELAY": "off"}), os.Geteuid(), false)
-	if len(req) != 11 || req["reply_permission"] {
+	if len(req) != 12 || req["reply_permission"] {
 		t.Fatalf("relay off: %d", len(req))
 	}
 }

@@ -417,10 +417,10 @@ failure map.
 
 ## 6. The first conversation
 
-Ask Claude to work through the core tools explicitly. The base surface is the 11 tools: the seven below plus
+Ask Claude to work through the core tools explicitly. The base surface is the 12 tools: the seven below, `wait_execution` (a bounded wait of at most 25 s for an execution to finish or need you), plus
 `find_sessions`, `list_repositories`, `get_repository` and `get_harness_capabilities`; a lifecycle config adds
-`list_catalog`, and the default reject-only relay adds `reply_permission`, so a default daemon lists 12. Set
-`CIRAK_PERMISSION_RELAY=off` for the 11 ([`docs/CONTRACTS.md:74-87`](../docs/CONTRACTS.md), `cmd/cirak/relay.go:13-20`,
+`list_catalog`, and the default reject-only relay adds `reply_permission`, so a default daemon lists 13. Set
+`CIRAK_PERMISSION_RELAY=off` for the 12 ([`docs/CONTRACTS.md:74-87`](../docs/CONTRACTS.md), `cmd/cirak/relay.go:13-20`,
 `cmd/cirak/doctor.go:492-515`). `doctor --smoke` checks the surface the configuration asks for. A safe first run:
 
 1. **Discover:** “List the Cirak sessions and show me the session `opencode:ses_demo0001`.” Claude calls

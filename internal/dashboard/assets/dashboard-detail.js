@@ -44,6 +44,18 @@
     if ((d = field('guard'))) { d.textContent = s.guard_text; }
     if ((d = field('current'))) { clear(d); if (s.current_execution) { d.appendChild(el('code', s.current_execution)); } else { d.textContent = 'None'; } }
     if ((d = field('last'))) { clear(d); addParts(d, [s.last_activity_iso ? { kind: 'time', iso: s.last_activity_iso, abs: s.last_activity } : { kind: 'text', text: '-' }]); }
+    // the header chips (ADR-023 A2 S2) show the same state and last activity as the Details block
+    var hs = byId('h-state'), hl = byId('h-last');
+    if (hs) { clear(hs); var hc = el('span', s.state_label, chipClass(s.state_tone)); hc.setAttribute('title', s.state); hs.appendChild(hc); }
+    if (hl) {
+      clear(hl);
+      if (s.last_activity_iso) {
+        var ht = el('time', D.rel(s.last_activity_iso));
+        ht.setAttribute('datetime', s.last_activity_iso);
+        ht.setAttribute('title', s.last_activity);
+        hl.appendChild(ht);
+      } else { hl.textContent = '-'; }
+    }
     // the timeline changed shape: reload
     if (m.sig !== app.getAttribute('data-sig')) { window.location.reload(); return; }
     (m.executions || []).forEach(function (x) {

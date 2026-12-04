@@ -469,9 +469,15 @@ func TestS3bStylesheetCarriesBothThemes(t *testing.T) {
 // A1.10 item 4: no external URL, no import, no font face, no url() in the code of the stylesheet.
 func TestV2S1StylesheetHasNoExternalReference(t *testing.T) {
 	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
-	for _, bad := range []string{"@import", "@font-face", "url(", "http:", "https:", "//"} {
+	for _, bad := range []string{"@import", "@font-face", "http:", "https:", "//"} {
 		if strings.Contains(css, bad) {
 			t.Errorf("the stylesheet contains %q", bad)
+		}
+	}
+	// ADR-023 A2 S2: the one allowed url() is a same-document fragment (the hatch pattern of the chart); never a path or a scheme
+	for _, m := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {
+		if !regexp.MustCompile(`^#[A-Za-z][A-Za-z0-9_-]*$`).MatchString(m[1]) {
+			t.Errorf("the stylesheet has url(%s): only a same-document #fragment is allowed", m[1])
 		}
 	}
 }
@@ -534,7 +540,7 @@ func TestV2S1StylesheetTypographyAndFloors(t *testing.T) {
 
 // A1.1 reserved colour and A1.10 item 6: only the pending selectors refer to the secondary tokens.
 func TestV2S1SecondaryColourIsReservedForPending(t *testing.T) {
-	allowed := map[string]bool{".chip--secondary": true, ".timeline .perm-row td": true, ".perm-row .chip": true}
+	allowed := map[string]bool{".chip--secondary": true, ".timeline .perm-row td": true, ".perm-row .chip": true, ".st-waiting": true, ".mk-perm": true} // ADR-023 A2 S2: the chart marks a permission wait with the same reserved colour
 	src := readCSS(t, embeddedCSS)
 	n := 0
 	for _, r := range flatRules(src) {

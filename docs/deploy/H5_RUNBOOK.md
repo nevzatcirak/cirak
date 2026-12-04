@@ -60,7 +60,7 @@ re-checked against the freeze SHA.
 | `BRIDGE_ADMIN_SOCKET` | writer-only admin socket; parent `0700`, service user; ignored under read-only | `cmd/cirak/admin.go:18-31` |
 | `BRIDGE_LIFECYCLE_CONFIG` | absolute path of the lifecycle JSON; unset = no lifecycle tool; invalid = startup error | `cmd/cirak/lifecycle.go:20,64-78`; `internal/lifecycle/config.go:24,141-148` |
 | `BRIDGE_OVERLAY_DIR` | overlay directory; needs `BRIDGE_LIFECYCLE_CONFIG`; absolute, real directory (no symlink in the final component), owned by the service user, mode exactly `0700`; set without lifecycle = startup error | `cmd/cirak/lifecycle.go:21,30,69-101`; `internal/overlay/overlay.go:163-233` |
-| `BRIDGE_PERMISSION_RELAY` | unset/`reject_only` = `reply_permission` registered; `off` = 11 tools; `policy`/other = startup error | `cmd/cirak/relay.go:17-28` |
+| `BRIDGE_PERMISSION_RELAY` | unset/`reject_only` = `reply_permission` registered; `off` = 12 tools (the original 11 and `wait_execution`); `policy`/other = startup error | `cmd/cirak/relay.go:17-28` |
 | `BRIDGE_PERMISSION_INCARNATION` | unset/`off` = no incarnation source (every request `not_verified`); `observed` = Bridge-observed epoch (S7, not exercised) | `cmd/cirak/relay.go:35-44,50-60` |
 | `BRIDGE_DASHBOARD_SOCKET` | unix socket path in a `0700` directory (recommended); never both dashboard variables | `internal/dashboard/config.go:24-29`; `docs/deploy/DASHBOARD.md` |
 | `BRIDGE_DASHBOARD_ADDR` | `host:port`; host exactly `127.0.0.1` or `::1`; loopback only | `internal/dashboard/config.go:31-68` |
@@ -473,7 +473,7 @@ stays on disk unread — archived sessions become visible and accept prompts aga
 and this stage is **NOT_RUN**; it is not a pass. Keep `BRIDGE_PERMISSION_INCARNATION` unset/`off`
 (the S7 tracker is off; `relay.go:35-44,50-60`). The startup log says
 `permission relay: reject_only; no native incarnation source ...` only when the relay is registered;
-with `off` there is no relay line and 11 tools.
+with `off` there is no relay line and 12 tools (the original 11 and `wait_execution`).
 
 After S7 acceptance (a later sitting): unset `BRIDGE_PERMISSION_RELAY`, confirm 12 tools, the
 startup line for `incarnation=observed` if it is enabled, and use
@@ -583,7 +583,7 @@ journal excerpts, and the workspace diff. Skips, blocked steps and unobserved be
    needs the operator's ACL edit + restart between create and prompt. Confirm that is acceptable
    inside the sitting (it is the only way to prompt the new session today).
 3. **Relay default:** `reject_only` is the registration default (D15 Q3) while the sitting rule is
-   "each default OFF"; H5 uses `off` (D21 Q7), 11 tools. Confirm for the freeze SHA.
+   "each default OFF"; H5 uses `off` (D21 Q7), 12 tools (11 plus `wait_execution`, ADR-034 S1). Confirm for the freeze SHA.
 4. **`BRIDGE_OVERLAY_DIR` naming:** ADR-025 §9 Q5/Q6 (D18) name it; §4.1 and §10 still call it a
    proposal; the code reads it (`cmd/cirak/lifecycle.go:30`). Recorded in BACKLOG.
 5. **Claude enablement:** R6 run 5 must pass first; the wrapper/users/host prerequisites are the

@@ -276,7 +276,8 @@ func detail(v dashView, r dashboard.Session, qualified string) dashboard.Session
 	out := dashboard.SessionDetail{Session: r}
 	for _, e := range v.bySession[qualified] {
 		x := dashboard.Execution{ID: e.ID, State: e.State, Started: e.Started, Updated: e.Updated, Ended: e.Ended, Current: e.ID == r.CurrentExecution,
-			Liveness: dashLiveness(e.Liveness), Permission: dashPermission(e), UnavailableSince: copyTimePtr(e.UnavailableSince)}
+			Liveness: dashLiveness(e.Liveness), Permission: dashPermission(e), UnavailableSince: copyTimePtr(e.UnavailableSince),
+			Model: e.Model, Agent: e.Agent}
 		// SessionID is carried by the /executions page only; the detail of one session does not need it
 		out.Executions = append(out.Executions, x)
 	}
