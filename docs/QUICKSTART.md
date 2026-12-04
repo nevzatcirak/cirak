@@ -433,8 +433,9 @@ Ask Claude to work through the core tools explicitly. The base surface is the 11
    unique 8–128-byte key; it returns an execution ID. Keep that ID.
 4. **Poll:** “Poll that execution until it is terminal.” Claude calls `get_execution_status` with the execution ID.
    Wait for `completed`/`failed`/`interrupted`; `running`, `waiting_for_permission` and `unknown` are not success.
-5. **Result:** “Read the result of that execution.” `get_execution_result` returns the execution and its own turn's
-   messages (and diff/evidence when the adapter supplies them).
+5. **Result:** “Read the result of that execution.” `get_execution_result` returns a bounded **summary** by default
+   (state, final text, diff statistics, tool-call counts, errors; at most 16 KiB, no transcript). Ask for `view=full` (pages of at most `max_bytes`,
+   following `next_cursor` with the same `max_bytes`) only when you need the messages themselves; all of it is untrusted harness output.
 6. **Follow-up:** send a second prompt to the **same** session with a **new** idempotency key; ask the agent to recall
    the first prompt's marker and report its cwd. That proves continuity without creating a session.
 

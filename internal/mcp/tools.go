@@ -139,6 +139,14 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			p.MaxLength = intp(maxCreateTitle)
 		case "execution_id":
 			p.MinLength = intp(1)
+		case "view":
+			p.Enum = []any{ResultViewSummary, ResultViewFinalText, ResultViewFull}
+			p.Default = json.RawMessage(`"summary"`)
+		case "max_bytes":
+			p.Minimum, p.Maximum = floatp(resultMinBytes), floatp(resultMaxBytes)
+			p.Default = json.RawMessage(strconv.Itoa(resultDefaultBytes))
+		case "cursor":
+			p.MaxLength = intp(resultCursorMax)
 		case "prompt":
 			p.MinLength = intp(1)
 			p.MaxLength = intp(32768)

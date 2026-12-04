@@ -316,7 +316,7 @@ func testSDKContinuation(t *testing.T, remote bool) {
 			t.Fatal(conflict)
 		}
 		awaitExecution(t, client, x.ID, "completed")
-		result := decode[Result](t, check("get_execution_result", ExecutionInput{x.ID}))
+		result := decode[Result](t, check("get_execution_result", ResultInput{ExecutionID: x.ID, View: "full"}))
 		if len(result.Messages) != 2 || result.Messages[1].Info.ParentID != x.MessageID || result.Messages[1].Info.Path.Cwd != f.root {
 			t.Fatal("correlation/directory lost")
 		}
@@ -400,7 +400,7 @@ func TestSDKCancellationAndInterrupt(t *testing.T) {
 	invoke(t, client, "send_prompt", PromptInput{"opencode:ses_existing", "test", "other-key", "", ""}, true)
 	invoke(t, client, "interrupt_execution", ExecutionInput{x.ID}, false)
 	awaitExecution(t, client, x.ID, "interrupted")
-	result := decode[Result](t, invoke(t, client, "get_execution_result", ExecutionInput{x.ID}, false))
+	result := decode[Result](t, invoke(t, client, "get_execution_result", ResultInput{ExecutionID: x.ID, View: "full"}, false))
 	if len(result.Messages) != 2 {
 		t.Fatal(result)
 	}
@@ -666,7 +666,7 @@ func TestSDKLateCompletionReconciliation(t *testing.T) {
 	last.Info.Finish = "stop"
 	f.mu.Unlock()
 	done := awaitExecution(t, client, x.ID, "completed")
-	result := decode[Result](t, invoke(t, client, "get_execution_result", ExecutionInput{x.ID}, false))
+	result := decode[Result](t, invoke(t, client, "get_execution_result", ResultInput{ExecutionID: x.ID, View: "full"}, false))
 	if done.ReconciledAt == nil || done.Unresolved != nil || len(result.Messages) != 2 || result.Execution.ID != x.ID || result.Messages[1].Info.ParentID != x.MessageID {
 		t.Fatal(done, result.Execution)
 	}
