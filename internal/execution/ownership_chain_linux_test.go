@@ -39,3 +39,30 @@ func TestLockDirRefusesAGroupWritableAncestor(t *testing.T) {
 	}
 	syscall.Close(fd)
 }
+
+// R950-FIX-3 (A #966 finding 1): the start never checks one string and opens another. A path that is not clean is refused before anything is
+// checked or opened. Shape: <T>/x/link/../locks, link -> <T>/aw/sub with aw 0777; the kernel opens <T>/aw/locks, the lexical form is <T>/x/locks.
+func TestLockDirRefusesAnUncleanPathItWouldOpenElsewhere(t *testing.T) {
+	T := t.TempDir()
+	for _, d := range []string{"x", "x/locks", "aw", "aw/sub", "aw/locks"} {
+		if err := os.MkdirAll(filepath.Join(T, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(T, "aw"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(T, "aw", "sub"), filepath.Join(T, "x", "link")); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := openLockDir(T + "/x/link/../locks")
+	if err == nil {
+		syscall.Close(fd)
+		t.Fatal("an unclean path was checked in one form and opened in another")
+	}
+	fd, err = openLockDir(filepath.Join(T, "x", "locks"))
+	if err != nil {
+		t.Fatalf("a clean private path was refused: %v", err)
+	}
+	syscall.Close(fd)
+}

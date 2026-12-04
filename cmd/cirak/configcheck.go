@@ -602,9 +602,13 @@ func unknownEnvNames(environ []string) []string {
 // error is a *security.ChainError naming every offending component and, when one is fixable, `cirak doctor --fix`. An unclean absolute
 // path is checked in its clean form; only a relative path keeps the leaf-only check (the config validator refuses one before this).
 func privateDir(path string, uid int) (bool, error) {
-	// an unclean absolute path is checked in its clean form (R950-FIX-2, A #957 N3), never by the leaf-only fallback
-	if clean := filepath.Clean(path); filepath.IsAbs(clean) {
-		issues, exists, err := security.CheckPrivateChain(clean, uid, chainOptions(true))
+	// an unclean absolute path is refused (R950-FIX-3, A #966 finding 1): the start opens the string it checks and refuses an unclean one, so the
+	// diagnostics never report on a cleaned form the start would not open
+	if filepath.IsAbs(path) && filepath.Clean(path) != path {
+		return true, fmt.Errorf("%s must be an absolute, clean path", path)
+	}
+	if filepath.IsAbs(path) {
+		issues, exists, err := security.CheckPrivateChain(path, uid, chainOptions(true))
 		if err == nil {
 			if len(issues) > 0 {
 				return true, &security.ChainError{Issues: issues}

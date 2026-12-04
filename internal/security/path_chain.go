@@ -195,7 +195,33 @@ func walkChain(path string, uid int, opt ChainOptions) ([]ChainIssue, bool) {
 		}
 		cur = c
 	}
+	// The private-leaf rules apply to the directory the walk ENDED on (R950-FIX-3, A #966 finding 2): a link text that ends in "." or ".." leaves
+	// cur on a directory the loop inspected as an ancestor, never as the leaf.
+	if opt.PrivateLeaf {
+		info, err := opt.Lstat(cur)
+		if err != nil {
+			return append(issues, ChainIssue{Path: cur, Kind: ChainUninspect, Leaf: true}), true
+		}
+		owner, ok := opt.Owner(cur, info)
+		if !ok {
+			return append(issues, ChainIssue{Path: cur, Kind: ChainUninspect, Leaf: true}), true
+		}
+		issues = leafRules(cur, info, owner, uid, issues)
+	}
 	return issues, true
+}
+
+// leafRules adds the private-leaf issues of the final directory: owned by uid, and mode 0700 once group and other write are removed. A component that
+// is not trusted at all was already named not_owned by checkInfo.
+func leafRules(c string, info fs.FileInfo, owner uint32, uid int, issues []ChainIssue) []ChainIssue {
+	trusted := owner == uint32(uid) || owner == 0
+	if trusted && owner != uint32(uid) {
+		issues = append(issues, ChainIssue{Path: c, Kind: ChainNotOwned, Mode: info.Mode(), Owner: owner, Leaf: true})
+	}
+	if info.Mode().Perm()&^0o022 != 0o700 {
+		issues = append(issues, ChainIssue{Path: c, Kind: ChainLeafMode, Mode: info.Mode(), Owner: owner, Leaf: true})
+	}
+	return issues
 }
 
 func splitComponents(p string) []string {
@@ -248,14 +274,6 @@ func checkInfo(c string, info fs.FileInfo, owner uint32, leaf bool, uid int, opt
 		}
 		*issues = append(*issues, i)
 		ok = false
-	}
-	if leaf && opt.PrivateLeaf {
-		if trusted && owner != uint32(uid) {
-			*issues = append(*issues, ChainIssue{Path: c, Kind: ChainNotOwned, Mode: info.Mode(), Owner: owner, Leaf: true})
-		}
-		if perm&^0o022 != 0o700 {
-			*issues = append(*issues, ChainIssue{Path: c, Kind: ChainLeafMode, Mode: info.Mode(), Owner: owner, Leaf: true})
-		}
 	}
 	clean[c] = ok
 	return false, *issues, true

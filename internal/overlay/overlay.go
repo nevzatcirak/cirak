@@ -210,8 +210,12 @@ func (s *Store) openDir() error {
 	if !strings.HasPrefix(s.dir, "/") || strings.Contains(s.dir, "\x00") {
 		return errors.New("overlay directory must be an absolute path")
 	}
+	// R950-FIX-3 (A #966 finding 1): checked and opened as the same string; an unclean path is refused, never cleaned.
+	if filepath.Clean(s.dir) != s.dir {
+		return errors.New("overlay directory must be an absolute, clean path")
+	}
 	// ADR-032 S1: the private path chain from the root down (the leaf rule below stays).
-	switch issues, _, err := security.CheckPrivateChain(filepath.Clean(s.dir), os.Geteuid(), security.ChainOptions{}); {
+	switch issues, _, err := security.CheckPrivateChain(s.dir, os.Geteuid(), security.ChainOptions{}); {
 	case err != nil: // fail closed (R950-FIX-1, A F5)
 		return fmt.Errorf("overlay directory: %w", err)
 	case len(issues) > 0:

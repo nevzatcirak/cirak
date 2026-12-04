@@ -74,18 +74,22 @@ func TestS1InitClaudePrintsTheAcknowledgement(t *testing.T) {
 	}
 }
 
-// R950-FIX-2 (A #957 N3): an unclean absolute path is checked as a chain in its clean form, not by the leaf-only fallback.
-func TestS1PrivateDirChecksTheChainOfAnUncleanAbsolutePath(t *testing.T) {
+// R950-FIX-3 (A #966 finding 1, replacing the #957 N3 clean-form check): an unclean path is refused, so config check and doctor never report on a
+// string the start would not open. A clean path is still checked as a chain.
+func TestS1PrivateDirRefusesAnUncleanPath(t *testing.T) {
 	base := privDir(t)
 	shared := filepath.Join(base, "shared")
 	leaf := filepath.Join(shared, "locks")
 	if err := os.MkdirAll(leaf, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	chmodT(t, shared, 0o775)
-	for _, p := range []string{shared + "//locks", shared + "/./locks", leaf + "/"} {
-		if _, err := privateDir(p, os.Geteuid()); err == nil || !strings.Contains(err.Error(), shared+" is group- or other-writable") {
+	for _, p := range []string{shared + "//locks", shared + "/./locks", leaf + "/", shared + "/x/../locks"} {
+		if _, err := privateDir(p, os.Geteuid()); err == nil || !strings.Contains(err.Error(), "absolute, clean path") {
 			t.Errorf("privateDir(%q): %v", p, err)
 		}
+	}
+	chmodT(t, shared, 0o775)
+	if _, err := privateDir(leaf, os.Geteuid()); err == nil || !strings.Contains(err.Error(), shared+" is group- or other-writable") {
+		t.Errorf("a clean path is no longer checked as a chain: %v", err)
 	}
 }

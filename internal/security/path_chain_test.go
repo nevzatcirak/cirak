@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // ADR-032 S1 (item 3, D54): the per-component private path chain. Ownership is presented through the Owner hook, so the tests run
@@ -560,7 +561,17 @@ func TestChainRootLinkLoopsAndLongChainsStopAtTheCap(t *testing.T) {
 		owners[l] = 0
 	}
 	for name, p := range map[string]string{"self-loop": loop, "chain over the cap": links[0]} {
-		issues, _, _ := CheckPrivateChain(p, me, ChainOptions{Owner: ownerAs(owners)})
+		done := make(chan []ChainIssue, 1)
+		go func(p string) {
+			issues, _, _ := CheckPrivateChain(p, me, ChainOptions{Owner: ownerAs(owners)})
+			done <- issues
+		}(p)
+		var issues []ChainIssue
+		select {
+		case issues = <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the walk did not terminate (the link cap is gone)", name)
+		}
 		found := false
 		for _, i := range issues {
 			found = found || i.Kind == ChainSymlink
@@ -582,5 +593,66 @@ func TestFixGoWRefusesARelativeOrUncleanPathThatWouldResolveFromRoot(t *testing.
 	}
 	if modeOf(t, dir).Perm() != 0o777 {
 		t.Fatal("a refused path still changed the directory")
+	}
+}
+
+// R950-FIX-3 (A #966 finding 2): the leaf rules apply to the final resolved directory even when a root link's text ends in "." or "..".
+func TestChainLeafRulesApplyAfterATrailingDotOrDotDotInARootLink(t *testing.T) {
+	T := t.TempDir()
+	o := filepath.Join(T, "o755")
+	mkdirMode(t, o, 0o755) // not a private leaf
+	mkdirMode(t, filepath.Join(o, "sub"), 0o700)
+	for _, text := range []string{o + "/.", o + "/sub/.."} {
+		_, link, owners := linkTree(t, text)
+		owners = systemOwners(T, owners)
+		owners[T] = 0
+		issues, _, _ := CheckPrivateChain(link, me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+		if kinds(issues)[o] != ChainLeafMode {
+			t.Errorf("link -> %q: the leaf rule was skipped: %v", text, paths(issues))
+		}
+	}
+	// a trailing ".." onto a directory that is not ours: not_owned and leaf_mode, as the direct path gives
+	_, link, owners := linkTree(t, o+"/sub/..")
+	owners = systemOwners(T, owners)
+	owners[T], owners[o] = 0, 777
+	issues, _, _ := CheckPrivateChain(link, me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	if kinds(issues)[o] == "" {
+		t.Errorf("a foreign leaf reached through a trailing .. is not named: %v", paths(issues))
+	}
+}
+
+// R950-FIX-3 (A #966 finding 3): the root component itself is checked.
+func TestChainChecksTheRootComponent(t *testing.T) {
+	home, leaf := chainHome(t)
+	owners := systemOwners(home, nil)
+	owners["/"] = 777 // "/" presented as another account's directory
+	issues, _, _ := CheckPrivateChain(leaf, me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	if kinds(issues)["/"] != ChainNotOwned {
+		t.Fatalf("an unsafe / is not named: %v", paths(issues))
+	}
+}
+
+// The link cap is pinned with its own deadline: a walk that does not terminate fails here instead of hanging the package.
+func TestChainSelfLoopTerminatesWithinADeadline(t *testing.T) {
+	base := t.TempDir()
+	sys := filepath.Join(base, "sys")
+	mkdirMode(t, sys, 0o755)
+	loop := filepath.Join(sys, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	owners := systemOwners(base, map[string]uint32{base: 0, sys: 0, loop: 0})
+	done := make(chan []ChainIssue, 1)
+	go func() {
+		issues, _, _ := CheckPrivateChain(loop, me, ChainOptions{Owner: ownerAs(owners)})
+		done <- issues
+	}()
+	select {
+	case issues := <-done:
+		if kinds(issues)[loop] != ChainSymlink {
+			t.Fatalf("a self-loop is not refused at the cap: %v", paths(issues))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the walk of a self-loop did not terminate (the link cap is gone)")
 	}
 }
