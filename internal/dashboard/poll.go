@@ -72,6 +72,9 @@ type apiExec struct {
 	Updated string `json:"updated"`
 	Ended   string `json:"ended"`
 	Current bool   `json:"current"`
+	// Model and Agent are the per-prompt selection after the redactor and the caps (ADR-023 A2 S2); omitted when the execution has none.
+	Model string `json:"model,omitempty"`
+	Agent string `json:"agent,omitempty"`
 	// Report and Permission are the liveness report and the pending-permission row of the CURRENT execution, as the
 	// same parts the page renders; the script rebuilds those two blocks from them without deciding any label.
 	Report     *reportView `json:"report,omitempty"`
@@ -263,19 +266,22 @@ func disambiguatePaths(rows []sessionRow) {
 
 // execRows applies the detail cap and normalization once, for the HTML and the JSON. The liveness report and the
 // pending-permission row are built for the current execution only (A1.4 item 2).
-func execRows(execs []Execution) (out []execRow, truncated string) {
+func execRows(execs []Execution, red *Redactor) (out []execRow, truncated string) {
 	if len(execs) > maxDetailRows {
 		truncated = fmt.Sprintf("Showing the first %d of %d executions.", maxDetailRows, len(execs))
 		execs = execs[:maxDetailRows]
 	}
+	seen := map[string]bool{}
 	for _, e := range execs {
 		state := normExecutionState(e.State)
 		c := stateChip(state)
+		id := truncRunes(e.ID, 128)
 		row := execRow{
-			ID: truncRunes(e.ID, 128), State: state, Current: e.Current,
+			ID: id, State: state, Current: e.Current,
 			Started: fmtTime(e.Started), Updated: fmtTime(e.Updated), Ended: fmtTimePtr(e.Ended),
 			StateLabel: c.Label, StateClass: chipClass(c.Tone), StartedISO: isoTime(e.Started), Live: cellFor(e),
-			startedAt: e.Started, endedAt: e.Ended, Liveness: e.Liveness, UnavailableSince: e.UnavailableSince,
+			startedAt: e.Started, endedAt: e.Ended, updatedAt: e.Updated, Liveness: e.Liveness, UnavailableSince: e.UnavailableSince,
+			Anchor: anchorFor(id, seen), Model: displayText(red, e.Model, maxModelRunes), Agent: displayText(red, e.Agent, maxAgentRunes),
 		}
 		if e.Current {
 			row.Report = buildReport(e.Liveness, e.UnavailableSince)
@@ -380,11 +386,14 @@ func (d *dash) buildDetail(ctx context.Context, harness, id string) ([]byte, err
 	if det.Harness != harness || det.ID != id {
 		return nil, ErrNotFound // never a session other than the one requested
 	}
-	m := apiDetail{Kind: "detail", Session: toAPISession(toRow(det.Session)), Pending: harness == harnessClaudeCode, Executions: []apiExec{}}
-	execs, trunc := execRows(det.Executions)
+	row := toRow(det.Session)
+	redactRow(d.red, &row)
+	m := apiDetail{Kind: "detail", Session: toAPISession(row), Pending: harness == harnessClaudeCode, Executions: []apiExec{}}
+	execs, trunc := execRows(det.Executions, d.red)
 	m.Truncated = trunc
 	for _, e := range execs {
 		m.Executions = append(m.Executions, apiExec{ID: e.ID, State: e.State, Started: e.Started, Updated: e.Updated, Ended: e.Ended, Current: e.Current,
+			Model: e.Model, Agent: e.Agent,
 			Report: e.Report, Permission: e.Perm, Liveness: apiLivenessFor(e.Liveness, e.UnavailableSince, e.Live)})
 	}
 	m.Sig = execSignature(execs)

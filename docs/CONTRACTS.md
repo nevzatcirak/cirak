@@ -1570,6 +1570,13 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   `/api/state/session/*` models gain the same optional `liveness` object (closed words, bounded values, absolute
   timestamps only; `badges` carries the HTML labels); the `/api/state/executions` rows carry the same optional `liveness` object (in S3a it was a string); the live polls update the list rows and the detail cell in
   place where the page already polls. No new route, token, write or free text.
+- **Session page v3 (ADR-023 A2, slice S2).** The session page gains a header chip row (harness, state, model, agent, repository, last
+  activity; the identity block is a closed `<details>`), the **visual execution timeline** (one bar per execution on a zero-based time axis,
+  drawn by the template as inline SVG from typed numbers, labels and the executions table in HTML as the linked text alternative), Timeline
+  and Changes side by side from 72 rem, and diff stat bars in the file lists of the session and turn pages. The `/api/state/session/*`
+  executions gain optional `model` and `agent` strings (the execution record's own per-prompt selection, passed through the page's
+  redactor and capped at 128 and 64 characters); the session `title`, `root` and `lifecycle_root` of that model pass the same redactor.
+  No new route, token, write or script; the chart is rendered with the page and refreshes when the page reloads on a changed execution set.
 - **Session detail (ADR-023 A1, slice S2).** The header card (copyable ID: the button is hidden until the script runs
   and the clipboard can be written, the ID is selectable text), the **execution timeline** (state chip, execution,
   start with its absolute time, duration, a liveness cell), and the changes of the working tree (totals, the redaction

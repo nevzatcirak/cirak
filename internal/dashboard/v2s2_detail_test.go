@@ -239,13 +239,14 @@ func TestV2S2TheReportIsUnderTheCurrentExecutionOnly(t *testing.T) {
 	if n := strings.Count(body, `<div id="report">`); n != 1 {
 		t.Fatalf("%d reports, want 1", n)
 	}
-	cur := strings.Index(body, `<code>7a2c91e0</code>`)
-	rep := strings.Index(body, `<div id="report">`)
-	next := strings.Index(body, `<code>5d03aa17</code>`)
+	tbl := tailFrom(body, `<table class="timeline"`) // the chart (ADR-023 A2 S2) names the executions before the table does
+	cur := strings.Index(tbl, `<code>7a2c91e0</code>`)
+	rep := strings.Index(tbl, `<div id="report">`)
+	next := strings.Index(tbl, `<code>5d03aa17</code>`)
 	if !(cur < rep && rep < next) {
 		t.Errorf("the report is not between the current execution and the next one (%d, %d, %d)", cur, rep, next)
 	}
-	ended := between(t, body, `<code>5d03aa17</code>`, `</tr>`)
+	ended := between(t, tbl, `<code>5d03aa17</code>`, `</tr>`)
 	if !strings.Contains(ended, ">Ended</span>") || strings.Contains(ended, "Stalled") {
 		t.Errorf("an ended execution shows a liveness chip:\n%s", ended)
 	}
@@ -293,7 +294,7 @@ func TestV2S2PendingPermissionRow(t *testing.T) {
 		t.Errorf("a malformed digest was shown: %q", txt)
 	}
 	// the row follows the execution that carries it and is a row of the same table
-	body := s2Pages(t)["detail-perm-attributed"]
+	body := tailFrom(s2Pages(t)["detail-perm-attributed"], `<table class="timeline"`)
 	if !(strings.Index(body, `<code>7a2c91e0</code>`) < strings.Index(body, `<tr class="perm-row">`) && strings.Index(body, `<tr class="perm-row">`) < strings.Index(body, `<code>5d03aa17</code>`)) {
 		t.Error("the pending row is not directly under the current execution")
 	}
@@ -318,7 +319,7 @@ func TestV2S2TheSourceTypesCarryNoPatternAndNoNativeText(t *testing.T) {
 		{Liveness{}, "CauseHint CauseSource DegradationReason Degraded Explanation LastNativeProgressAt NativeStatus ObservedAt ProgressSource RetryAttempt RetryMax RetryNextAt RetryOverdue StallReason StallSuspected Thresholds Tool"},
 		{LivenessTool{}, "Name RunningSince"},
 		{LivenessThresholds{}, "NoProgressS ToolLongS"},
-		{Execution{}, "Current Ended ID Liveness Permission SessionID Started State UnavailableSince Updated"},
+		{Execution{}, "Agent Current Ended ID Liveness Model Permission SessionID Started State UnavailableSince Updated"}, // ADR-023 A2 S2: Model and Agent are the execution's own per-prompt selection (closed length, redacted by the page), not native text
 		// S3a: the process facts carry a version, a build, a timestamp and flags: never the token, the Host or the origin
 		{Health{}, "Build Features Reach TokenExpires Version"},
 		{Feature{}, "Name On"},

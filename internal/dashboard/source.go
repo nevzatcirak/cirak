@@ -41,6 +41,9 @@ type Execution struct {
 	// UnavailableSince is the ADR-017 A2 S3 first observation of the current native-read failure window, stored
 	// on the execution record (not in the per-probe block). nil when no failure window is open.
 	UnavailableSince *time.Time
+	// Model and Agent are the per-prompt selection of the execution (execution.Execution carries both), display data for the
+	// session header and its JSON twin (ADR-023 A2 section 2). They pass the page's redactor and caps before they are shown.
+	Model, Agent string
 }
 
 // Liveness is the ADR-017 (A1 and A2) report-only block of one execution, copied from the Manager's record. Every

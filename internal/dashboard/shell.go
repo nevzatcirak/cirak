@@ -150,8 +150,10 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{with .Detail}}<section class="session cards" aria-labelledby="h-main">
 <h1 id="h-main">Session <code>{{.ID}}</code></h1>
 <p class="links"><a href="/">Back to the sessions</a>{{if $.TimelineHref}} <a href="{{$.TimelineHref}}">Timeline</a>{{end}}</p>
+<p class="head-chips"><span class="badge">{{.HarnessName}}</span> <span id="h-state"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></span>{{if $.HeadModel}} <span class="chip chip--outline">{{$.HeadModel}}</span>{{end}}{{if $.HeadAgent}} <span class="chip chip--outline">{{$.HeadAgent}}</span>{{end}} <span class="chip chip--outline" title="{{.Root}}">{{.PathShort}}</span> <span id="h-last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</span></p>
 <p class="label" id="note-redaction">{{redactionLine}}</p>
 <div class="card">
+<details class="details"><summary>Details</summary>
 <dl class="kv">
 <dt>Harness</dt><dd><span class="badge">{{.HarnessName}}</span></dd>
 <dt>Session ID</dt><dd><code class="copyable">{{.ID}}</code> <button class="btn" type="button" id="copy" data-copy="{{.ID}}" hidden>Copy ID</button></dd>
@@ -163,17 +165,26 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <dt>Current execution</dt><dd data-f="current">{{if .Current}}<code>{{.Current}}</code>{{else}}None{{end}}</dd>
 <dt>Last activity</dt><dd data-f="last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>, {{.LastActivity}}{{else}}-{{end}}</dd>
 </dl>
+</details>
 {{if $.Pending}}<p class="label">Claude Code: history and diffs unavailable (ADR-021 pending).</p>{{end}}{{if $.CodeHref}}<p><a class="btn btn--primary nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <details class="hint"><summary>About this link</summary><p class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</p></details></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code>{{if .Note}} <details class="hint"><summary>Note</summary><p class="label">{{.Note}}</p></details>{{end}}</li>{{end}}</ul>{{end}}
 </div>
 </section>
-{{if not $.BackHref}}<section class="card" aria-labelledby="h-tl">
+{{if not $.BackHref}}<p class="jump"><a href="#h-tl">Timeline</a>{{if $.Diff}} <a href="#h-changes">Changes</a>{{end}}</p>
+<div class="session-grid"><section class="card" aria-labelledby="h-tl">
 <h2 id="h-tl">Execution timeline</h2>
-<p class="label">Newest first. The liveness report is advisory: it never changes an execution and the Bridge takes no action.</p>
-{{if $.Executions}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-tl"><table class="timeline">
+<details class="hint"><summary>How to read this chart</summary><p class="label">Newest first. The liveness report is advisory: it never changes an execution and the Bridge takes no action. Each bar is one execution, coloured by its state as of this page; there is no state history, and the list starts when the Bridge started because it is kept in memory only.</p></details>
+{{with $.Chart}}<figure class="tl-chart" role="group" aria-label="{{.Summary}}">
+<svg class="tl-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><pattern id="tl-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
+<ol class="tl-rows">
+{{range .Bars}}<li class="tl-row"><span class="tl-label"><code>{{.ID}}</code></span><svg class="tl-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><a class="tl-bar" href="#{{.Anchor}}"><title>{{.Title}}</title><rect class="{{.Class}}" x="{{.X}}" y="4" width="{{.W}}" height="12"/>{{if .Clipped}}<polygon class="tl-notch" points="0,4 8,10 0,16"/>{{end}}{{if eq .Mark "stall"}}<polygon class="mk-stall" points="{{.MarkX}},18 {{.MarkMid}},2 {{.MarkRight}},18"/>{{else if eq .Mark "perm"}}<rect class="mk-perm" x="{{.MarkX}}" y="6" width="8" height="8"/>{{end}}</a></svg><span class="tl-state">{{.State}}</span></li>
+{{end}}</ol>
+<div class="tl-axis"><span class="tl-ticks"><span>{{.AxisStart}}</span><span>{{.AxisMiddle}}</span><span>now</span></span></div>
+</figure>
+{{end}}{{if $.Executions}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-tl"><table class="timeline">
 <caption class="visually-hidden">Executions of this session with the liveness report of the current one</caption>
 <thead><tr><th scope="col">State</th><th scope="col">Execution</th><th scope="col">Started</th><th scope="col">Duration</th><th scope="col">Liveness</th></tr></thead>
 <tbody>
-{{range $.Executions}}<tr>
+{{range $.Executions}}<tr id="{{.Anchor}}">
 <td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span>{{if .Current}} <span class="label">current</span>{{end}}</td>
 <td><code>{{.ID}}</code></td>
 <td>{{if .StartedISO}}<time datetime="{{.StartedISO}}" title="{{.Started}}">{{.StartedRel}}</time>, {{.Started}}{{else}}-{{end}}</td>
@@ -197,7 +208,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <tbody>
 {{range .Turns}}<tr><td>{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}{{.ID}}{{end}}</td><td>{{.Time}}</td><td>{{.Label}}</td></tr>
 {{end}}</tbody></table></div>{{end}}
-</section>{{end}}{{with .Timeline}}<section class="timeline-page cards" aria-labelledby="h-main">
+</section>{{end}}{{if and .Detail (not .BackHref)}}</div>{{end}}{{with .Timeline}}<section class="timeline-page cards" aria-labelledby="h-main">
 <h1 id="h-main">Timeline <code>{{.ID}}</code></h1>
 <p>{{if .SessionHref}}<a href="{{.SessionHref}}">Back to the session</a>{{else}}<a href="/">Back to the sessions</a>{{end}}</p>
 <div class="card">
@@ -309,7 +320,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </html>
 {{define "diffview"}}<div class="diff-block"><p class="label"><span class="badge label-{{.LabelClass}}">{{.Label}}</span> {{.Scope}}{{if .Reason}} ({{.Reason}}){{end}}{{if .Totals}}. {{.Totals}}{{end}}</p>
 {{if .Redaction}}<p class="label">{{.Redaction}}</p>{{end}}
-{{if .Files}}<ul class="files">{{range .Files}}<li>{{.StatusWord}} <code>{{.Path}}</code> <span class="stat-add">+{{.Additions}}</span> <span class="stat-del">-{{.Deletions}}</span></li>
+{{if .Files}}<ul class="files">{{range .Files}}<li>{{.StatusWord}} <code>{{.Path}}</code> <span class="stat-add">+{{.Additions}}</span> <span class="stat-del">-{{.Deletions}}</span>{{if .ShowBar}} <svg class="statbar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="bar-add" x="0" width="{{.BarAdd}}" y="0" height="6"/><rect class="bar-del" x="{{.BarAdd}}" width="{{.BarDel}}" y="0" height="6"/></svg>{{end}}</li>
 {{end}}</ul>{{end}}
 {{range $i, $f := .Files}}<details class="file"{{if eq $i 0}} open{{end}}><summary>{{$f.Path}}</summary>
 {{if $f.Note}}<p class="label">{{$f.Note}}</p>{{end}}{{if $f.ShowPatch}}<pre class="diff">{{range $f.Lines}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>{{end}}</details>
