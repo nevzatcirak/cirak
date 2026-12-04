@@ -25,9 +25,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <header class="topbar"><div class="wrap bar">
 <span class="brand">Cirak</span>
 <details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
-<li><a href="/"{{if eq .Active "sessions"}} aria-current="page"{{end}}>Sessions</a></li>
-<li><a href="/executions"{{if eq .Active "executions"}} aria-current="page"{{end}}>Executions</a></li>
-<li><a href="/catalog"{{if eq .Active "catalog"}} aria-current="page"{{end}}>Catalog</a></li>
+<li><a href="/"{{if eq .Active "overview"}} aria-current="page"{{end}}>Overview</a></li>
+<li><a href="/sessions"{{if eq .Active "sessions"}} aria-current="page"{{end}}>Sessions</a></li>
 <li><a href="/audit"{{if eq .Active "audit"}} aria-current="page"{{end}}>Audit</a></li>
 <li><a href="/health"{{if eq .Active "health"}} aria-current="page"{{end}}>Health</a></li>
 </ul></nav></details>
@@ -58,23 +57,22 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </div>
 <div id="live">
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
-{{else}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
+{{else}}{{range .SessionGroups}}<section class="group" aria-labelledby="{{.Anchor}}">
+<h2 id="{{.Anchor}}">{{if .Root}}<span title="{{.Root}}">{{.Label}}</span>{{else}}{{.Label}}{{end}}</h2>
+<p class="label">{{.CountTxt}}</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="{{.Anchor}}">
 <table>
-<caption class="visually-hidden">Sessions known to this Bridge</caption>
-<thead><tr><th scope="col">Harness</th><th scope="col">Session</th><th scope="col">Repository and path</th>{{if .ColLife}}<th scope="col">Lifecycle root</th>{{end}}<th scope="col">State</th>{{if .ColGuard}}<th scope="col">Guard</th>{{end}}{{if .ColCurrent}}<th scope="col">Current execution</th>{{end}}<th scope="col">Last activity</th></tr></thead>
+<caption class="visually-hidden">Sessions of this repository</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
 <tbody>
 {{range .Rows}}<tr data-harness="{{.Harness}}" data-state="{{.State}}">
-<td><span class="badge">{{.HarnessName}}</span></td>
-<td>{{if .Title}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}<br><code>{{.ID}}</code>{{else}}{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}{{end}}</td>
-<td class="path"><span title="{{.Root}}">{{.PathShort}}</span></td>
-{{if $.ColLife}}<td class="path">{{if .LifecycleRoot}}<span>{{.LifecycleRoot}}</span>{{else}}None{{end}}</td>
-{{end}}<td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
-{{if $.ColGuard}}<td>{{.GuardText}}</td>
-{{end}}{{if $.ColCurrent}}<td>{{if .Current}}<code>{{.Current}}</code>{{else}}None{{end}}{{if .Live.Badges}} <span class="live">{{template "live" .Live}}</span>{{end}}</td>{{end}}
+<td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
+<td><span class="badge">{{.HarnessName}}</span> {{if .Title}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}<br><code>{{.ID}}</code>{{else}}{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}{{end}}{{if .LifecycleRoot}}<br><span class="label">Lifecycle root <code>{{.LifecycleRoot}}</code></span>{{end}}{{if .Guard.Held}}<br><span class="label">Guard: {{.GuardText}}</span>{{end}}{{if .Current}}<br><span class="label">Current execution <code>{{.Current}}</code></span>{{if .Live.Badges}} <span class="live">{{template "live" .Live}}</span>{{end}}{{end}}</td>
 <td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</td>
 </tr>
 {{end}}</tbody></table></div>
-{{if .Truncate}}<p class="label">{{.Truncate}}</p>{{end}}{{end}}
+</section>
+{{end}}{{if .Truncate}}<p class="label">{{.Truncate}}</p>{{end}}{{end}}
 </div>
 </div>
 </section>{{end}}

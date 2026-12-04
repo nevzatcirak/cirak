@@ -419,8 +419,12 @@ func TestSessionPrefixRouteIsGetOnlyAndExactRoutesWin(t *testing.T) {
 			t.Errorf("GET %s = %d", p, code)
 		}
 	}
-	if code, _, _ := fetch(h, "/sessions"); code != http.StatusNotFound {
-		t.Errorf("/sessions = %d: only /session/ is a prefix route", code)
+	// ADR-023 A2 S3: /sessions is its own exact route (the grouped list); it is not the prefix route, and a path under it is not found.
+	if code, _, _ := fetch(h, "/sessions"); code != http.StatusOK {
+		t.Errorf("/sessions = %d: it is the exact route of the grouped list", code)
+	}
+	if code, _, _ := fetch(h, "/sessions/x"); code != http.StatusNotFound {
+		t.Errorf("/sessions/x = %d: only /session/ is a prefix route", code)
 	}
 }
 

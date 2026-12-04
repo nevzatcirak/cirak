@@ -194,9 +194,8 @@ type page struct {
 	Active   string // the current destination of the top bar: sessions or audit
 	Truncate string
 	Rows     []sessionRow
-	// ColLife, ColGuard and ColCurrent say whether the optional columns of the sessions table are rendered: a column that is
-	// empty for every row is not (ADR-023 A2 section 5). The list script applies the same rule.
-	ColLife, ColGuard, ColCurrent bool
+	// Groups are the rows of the sessions list grouped by repository (ADR-023 A2 S3); the list script groups the JSON model the same way.
+	SessionGroups []sessionGroup
 	// The sessions screen (A1.4 item 1).
 	ListPage                            bool
 	State                               *stateBlock
@@ -374,15 +373,22 @@ func (d *dash) unavailablePage(ctx context.Context, w http.ResponseWriter, p pag
 	renderPage(w, http.StatusServiceUnavailable, p)
 }
 
-func (d *dash) indexHandler() http.Handler {
+// indexHandler serves the session list at / (the current landing page until the Overview of ADR-023 A2 S4 replaces it); sessionsHandler serves the
+// same list at /sessions (ADR-023 A2 S3, D50). Both group the rows by repository; they differ only in their own links and in which nav destination
+// is current (Overview for /, Sessions for /sessions).
+func (d *dash) indexHandler() http.Handler { return d.listHandler("/", "overview") }
+
+func (d *dash) sessionsHandler() http.Handler { return d.listHandler("/sessions", "sessions") }
+
+func (d *dash) listHandler(base, active string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 		defer cancel()
 		now := d.now().UTC()
-		p := page{Title: "Sessions - Cirak", Active: "sessions", ListPage: true, Poll: "list"}
-		p.RefreshHref, p.ToggleHref, p.ToggleText = "/", "/?archived=1", "Show archived"
+		p := page{Title: "Sessions - Cirak", Active: active, ListPage: true, Poll: "list"}
+		p.RefreshHref, p.ToggleHref, p.ToggleText = base, base+"?archived=1", "Show archived"
 		if ArchivedShown(ctx) {
-			p.RefreshHref, p.ToggleHref, p.ToggleText = "/?archived=1", "/", "Hide archived"
+			p.RefreshHref, p.ToggleHref, p.ToggleText = base+"?archived=1", base, "Hide archived"
 		}
 		if _, none := d.src.(NullSource); none {
 			p.State = &stateBlock{Class: "state", Heading: "No data source", Text: "No data source is connected."}
@@ -396,17 +402,13 @@ func (d *dash) indexHandler() http.Handler {
 			d.unavailablePage(ctx, w, p)
 			return
 		}
-		p.Rows, p.Truncate = listRows(rows)
-		for _, r := range p.Rows {
-			p.ColLife = p.ColLife || r.LifecycleRoot != ""
-			p.ColGuard = p.ColGuard || r.GuardText != "None"
-			p.ColCurrent = p.ColCurrent || r.Current != ""
-		}
+		p.Rows, p.Truncate = listRows(rows, d.red)
 		p.CountText = sessionsCountText(len(rows))
 		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), relTime(now, now)
 		for i := range p.Rows {
 			p.Rows[i].LastRel = relTimeISO(now, p.Rows[i].LastISO)
 		}
+		p.SessionGroups = groupRows(p.Rows)
 		if len(p.Rows) == 0 {
 			p.State = &stateBlock{Class: "state", Heading: "No sessions", Text: "This Bridge lists no session you may see. Archived sessions are hidden unless you ask for them.",
 				LinkHref: p.ToggleHref, LinkText: p.ToggleText}

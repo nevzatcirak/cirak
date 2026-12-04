@@ -13,9 +13,8 @@
 <header class="topbar"><div class="wrap bar">
 <span class="brand">Cirak</span>
 <details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
-<li><a href="/" aria-current="page">Sessions</a></li>
-<li><a href="/executions">Executions</a></li>
-<li><a href="/catalog">Catalog</a></li>
+<li><a href="/" aria-current="page">Overview</a></li>
+<li><a href="/sessions">Sessions</a></li>
 <li><a href="/audit">Audit</a></li>
 <li><a href="/health">Health</a></li>
 </ul></nav></details>
@@ -44,57 +43,81 @@
 <span class="label" id="status">5 sessions, updated <time datetime="2026-11-21T17:48:05Z" title="2026-11-21 17:48:05Z">0 s ago</time></span>
 </div>
 <div id="live">
-<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
+<section class="group" aria-labelledby="grp-1">
+<h2 id="grp-1"><span title="/srv/demo/work/payments-api">/srv/demo/work/payments-api</span></h2>
+<p class="label">1 session</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-1">
 <table>
-<caption class="visually-hidden">Sessions known to this Bridge</caption>
-<thead><tr><th scope="col">Harness</th><th scope="col">Session</th><th scope="col">Repository and path</th><th scope="col">Lifecycle root</th><th scope="col">State</th><th scope="col">Last activity</th></tr></thead>
+<caption class="visually-hidden">Sessions of this repository</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
 <tbody>
 <tr data-harness="opencode" data-state="running">
-<td><span class="badge">OpenCode</span></td>
-<td><a href="/session/opencode/ses_demo0001">Fix flaky retry test</a><br><code>ses_demo0001</code></td>
-<td class="path"><span title="/srv/demo/work/payments-api">/srv/demo/work/payments-api</span></td>
-<td class="path"><span>/srv/demo/work</span></td>
 <td><span class="chip chip--info" title="running">Running</span></td>
-
+<td><span class="badge">OpenCode</span> <a href="/session/opencode/ses_demo0001">Fix flaky retry test</a><br><code>ses_demo0001</code><br><span class="label">Lifecycle root <code>/srv/demo/work</code></span></td>
 <td><time datetime="2026-11-21T17:47:12Z" title="2026-11-21 17:47:12Z">53 s ago</time></td>
 </tr>
+</tbody></table></div>
+</section>
+<section class="group" aria-labelledby="grp-2">
+<h2 id="grp-2"><span title="/srv/demo/work/tools">/srv/demo/work/tools</span></h2>
+<p class="label">1 session</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-2">
+<table>
+<caption class="visually-hidden">Sessions of this repository</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
 <tr data-harness="opencode" data-state="waiting_for_permission">
-<td><span class="badge">OpenCode</span></td>
-<td><a href="/session/opencode/ses_demo0002">Migrate config loader</a><br><code>ses_demo0002</code></td>
-<td class="path"><span title="/srv/demo/work/tools">/srv/demo/work/tools</span></td>
-<td class="path"><span>/srv/demo/work</span></td>
 <td><span class="chip chip--secondary" title="waiting_for_permission">Waiting for permission</span></td>
-
+<td><span class="badge">OpenCode</span> <a href="/session/opencode/ses_demo0002">Migrate config loader</a><br><code>ses_demo0002</code><br><span class="label">Lifecycle root <code>/srv/demo/work</code></span></td>
 <td><time datetime="2026-11-21T17:42:05Z" title="2026-11-21 17:42:05Z">6 min ago</time></td>
 </tr>
-<tr data-harness="opencode" data-state="idle">
-<td><span class="badge">OpenCode</span></td>
-<td><a href="/session/opencode/ses_lab0001">Lab notes</a><br><code>ses_lab0001</code></td>
-<td class="path"><span title="/srv/lab/notes">/srv/lab/notes</span></td>
-<td class="path"><span>/srv/lab</span></td>
-<td><span class="chip" title="idle">Idle</span></td>
-
-<td><time datetime="2026-11-21T15:48:05Z" title="2026-11-21 15:48:05Z">2 h ago</time></td>
-</tr>
+</tbody></table></div>
+</section>
+<section class="group" aria-labelledby="grp-3">
+<h2 id="grp-3"><span title="/srv/other/docs">/srv/other/docs</span></h2>
+<p class="label">1 session</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-3">
+<table>
+<caption class="visually-hidden">Sessions of this repository</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
 <tr data-harness="claudecode" data-state="unknown">
-<td><span class="badge">Claude Code</span></td>
-<td><a href="/session/claudecode/cc-demo-1">Docs pass</a><br><code>cc-demo-1</code></td>
-<td class="path"><span title="/srv/other/docs">/srv/other/docs</span></td>
-<td class="path">None</td>
 <td><span class="chip chip--warn" title="unknown">Unknown</span></td>
-
+<td><span class="badge">Claude Code</span> <a href="/session/claudecode/cc-demo-1">Docs pass</a><br><code>cc-demo-1</code></td>
 <td><time datetime="2026-11-21T16:48:05Z" title="2026-11-21 16:48:05Z">1 h ago</time></td>
 </tr>
+</tbody></table></div>
+</section>
+<section class="group" aria-labelledby="grp-4">
+<h2 id="grp-4"><span title="/srv/lab/notes">/srv/lab/notes</span></h2>
+<p class="label">1 session</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-4">
+<table>
+<caption class="visually-hidden">Sessions of this repository</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
 <tr data-harness="opencode" data-state="idle">
-<td><span class="badge">OpenCode</span></td>
-<td><a href="/session/opencode/ses_none0001">Spike: cache layer</a><br><code>ses_none0001</code></td>
-<td class="path"><span title="/home/op/spikes/cache">/home/op/spikes/cache</span></td>
-<td class="path">None</td>
 <td><span class="chip" title="idle">Idle</span></td>
-
+<td><span class="badge">OpenCode</span> <a href="/session/opencode/ses_lab0001">Lab notes</a><br><code>ses_lab0001</code><br><span class="label">Lifecycle root <code>/srv/lab</code></span></td>
+<td><time datetime="2026-11-21T15:48:05Z" title="2026-11-21 15:48:05Z">2 h ago</time></td>
+</tr>
+</tbody></table></div>
+</section>
+<section class="group" aria-labelledby="grp-5">
+<h2 id="grp-5"><span title="/home/op/spikes/cache">/home/op/spikes/cache</span></h2>
+<p class="label">1 session</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-5">
+<table>
+<caption class="visually-hidden">Sessions of this repository</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
+<tr data-harness="opencode" data-state="idle">
+<td><span class="chip" title="idle">Idle</span></td>
+<td><span class="badge">OpenCode</span> <a href="/session/opencode/ses_none0001">Spike: cache layer</a><br><code>ses_none0001</code></td>
 <td><time datetime="2026-11-20T11:48:05Z" title="2026-11-20 11:48:05Z">1 d ago</time></td>
 </tr>
 </tbody></table></div>
+</section>
 
 </div>
 </div>
