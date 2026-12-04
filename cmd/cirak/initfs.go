@@ -68,7 +68,10 @@ func checkTargetDir(dir string) error {
 		return fmt.Errorf("%s must not be group or world writable", dir)
 	}
 	// ADR-032 S1: the same private path chain as config check and doctor: an offending ancestor is named, not only the leaf.
-	if issues, _, err := security.CheckPrivateChain(dir, os.Geteuid(), chainOptions(false)); err == nil && len(issues) > 0 {
+	switch issues, _, err := security.CheckPrivateChain(dir, os.Geteuid(), chainOptions(false)); {
+	case err != nil: // fail closed (R950-FIX-1, A F5)
+		return fmt.Errorf("%s: %w", dir, err)
+	case len(issues) > 0:
 		return &security.ChainError{Issues: issues}
 	}
 	if !canWriteDir(dir) {

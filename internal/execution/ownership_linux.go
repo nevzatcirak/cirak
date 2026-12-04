@@ -26,7 +26,10 @@ func openLockDir(directory string) (int, error) {
 	}
 	// ADR-032 S1: every component from the root down, not only the leaf (a group member could rename an ancestor). The start refuses
 	// with the components named and the doctor --fix command; it never changes a mode itself.
-	if issues, _, err := security.CheckPrivateChain(filepath.Clean(directory), os.Geteuid(), security.ChainOptions{}); err == nil && len(issues) > 0 {
+	switch issues, _, err := security.CheckPrivateChain(filepath.Clean(directory), os.Geteuid(), security.ChainOptions{}); {
+	case err != nil: // fail closed (R950-FIX-1, A F5): an unchecked chain is never a pass
+		return -1, fmt.Errorf("writer lock directory: %w", err)
+	case len(issues) > 0:
 		return -1, fmt.Errorf("writer lock directory: %w", &security.ChainError{Issues: issues})
 	}
 	fd, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)

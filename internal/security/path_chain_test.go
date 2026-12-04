@@ -310,3 +310,163 @@ func TestFixGoWChangesTheDescriptorItCheckedNotThePath(t *testing.T) {
 }
 
 var _ = syscall.Getuid
+
+// R950-FIX-1 (A F1/F2, C P3-1): the one exception to "never follow a symlink" (a root-owned link in a clean root-owned parent) and its
+// target chain, checked hop by hop.
+
+// linkTree builds <base>/sys (root-owned, 0755) holding the root-owned link "rl" -> target, and returns base, the link and the owners map.
+func linkTree(t *testing.T, target string) (base, link string, owners map[string]uint32) {
+	t.Helper()
+	base = t.TempDir()
+	sys := filepath.Join(base, "sys")
+	mkdirMode(t, sys, 0o755)
+	link = filepath.Join(sys, "rl")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	owners = systemOwners(base, map[string]uint32{base: 0, sys: 0, link: 0})
+	return base, link, owners
+}
+
+func kinds(issues []ChainIssue) map[string]string {
+	m := map[string]string{}
+	for _, i := range issues {
+		m[i.Path] = i.Kind
+	}
+	return m
+}
+
+func TestChainRootLinkToACleanTreeIsAccepted(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "dest")
+	mkdirMode(t, dest, 0o755)
+	mkdirMode(t, filepath.Join(dest, "leaf"), 0o700)
+	_, link, owners := linkTree(t, dest)
+	owners = systemOwners(filepath.Dir(dest), owners)
+	issues, exists, err := CheckPrivateChain(filepath.Join(link, "leaf"), me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	if err != nil || !exists || len(issues) != 0 {
+		t.Fatalf("a root-owned link in a clean root-owned parent to a clean tree: %v exists %v err %v", paths(issues), exists, err)
+	}
+}
+
+func TestChainRootLinkIntoAGroupWritableTreeNamesTheTarget(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "dest")
+	mkdirMode(t, dest, 0o775)
+	mkdirMode(t, filepath.Join(dest, "leaf"), 0o700)
+	_, link, owners := linkTree(t, dest)
+	owners = systemOwners(filepath.Dir(dest), owners)
+	issues, _, _ := CheckPrivateChain(filepath.Join(link, "leaf"), me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	if kinds(issues)[dest] != ChainWritable {
+		t.Fatalf("the followed target chain is not re-checked: %v", paths(issues))
+	}
+}
+
+func TestChainRootLinkInAGroupWritableParentIsRefusedUnfollowed(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "dest")
+	mkdirMode(t, dest, 0o777) // would be named if the link were followed
+	mkdirMode(t, filepath.Join(dest, "leaf"), 0o700)
+	base, link, owners := linkTree(t, dest)
+	chmodSecurity(t, filepath.Join(base, "sys"), 0o775)
+	issues, _, _ := CheckPrivateChain(filepath.Join(link, "leaf"), me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	k := kinds(issues)
+	if k[link] != ChainSymlink || k[filepath.Join(base, "sys")] != ChainWritable {
+		t.Fatalf("a root link in an unclean parent: %v", paths(issues))
+	}
+	if _, followed := k[dest]; followed {
+		t.Fatalf("the link in an unclean parent was followed: %v", paths(issues))
+	}
+}
+
+// A F2 probe T6b: a root-owned link whose target path holds a world-writable root directory and a link owned by another user. Resolving
+// the whole target at once hid both; hop by hop names them.
+func TestChainRootLinkTargetIsCheckedHopByHop(t *testing.T) {
+	w := t.TempDir()
+	w6 := filepath.Join(w, "w6")
+	mkdirMode(t, w6, 0o777)
+	dest := filepath.Join(w, "dest6")
+	mkdirMode(t, dest, 0o700)
+	mkdirMode(t, filepath.Join(dest, "leaf"), 0o700)
+	hop := filepath.Join(w6, "hop")
+	if err := os.Symlink(dest, hop); err != nil {
+		t.Fatal(err)
+	}
+	_, link, owners := linkTree(t, hop)
+	owners = systemOwners(w, owners)
+	owners[w], owners[w6], owners[hop] = 0, 0, 1234
+	issues, _, _ := CheckPrivateChain(filepath.Join(link, "leaf"), me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	k := kinds(issues)
+	if k[w6] != ChainWritable || k[hop] != ChainSymlink {
+		t.Fatalf("T6b: the nested hop is not named: %v", paths(issues))
+	}
+	for _, i := range issues {
+		if strings.HasPrefix(i.Path, dest) {
+			t.Fatalf("T6b: a link owned by another user was followed: %v", paths(issues))
+		}
+	}
+}
+
+// T6c, the control: a root-owned link to a clean root-owned directory holding a second root-owned link to a clean tree is accepted.
+func TestChainNestedCleanRootLinksAreAccepted(t *testing.T) {
+	w := t.TempDir()
+	mid := filepath.Join(w, "mid")
+	mkdirMode(t, mid, 0o755)
+	dest := filepath.Join(w, "dest")
+	mkdirMode(t, dest, 0o755)
+	mkdirMode(t, filepath.Join(dest, "leaf"), 0o700)
+	hop := filepath.Join(mid, "hop")
+	if err := os.Symlink(dest, hop); err != nil {
+		t.Fatal(err)
+	}
+	_, link, owners := linkTree(t, hop)
+	owners = systemOwners(w, owners)
+	owners[w], owners[mid], owners[hop] = 0, 0, 0
+	issues, exists, _ := CheckPrivateChain(filepath.Join(link, "leaf"), me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	if len(issues) != 0 || !exists {
+		t.Fatalf("T6c: clean nested root links: %v", paths(issues))
+	}
+}
+
+func TestChainUninspectableComponentIsExactlyOneIssue(t *testing.T) {
+	home, leaf := chainHome(t)
+	for _, p := range []string{filepath.Join(home, ".local"), filepath.Join(home, ".local", "state")} {
+		chmodSecurity(t, p, 0o755)
+	}
+	denied := filepath.Join(home, ".local")
+	lstat := func(p string) (fs.FileInfo, error) {
+		if p == denied {
+			return nil, &fs.PathError{Op: "lstat", Path: p, Err: syscall.EACCES}
+		}
+		return os.Lstat(p)
+	}
+	issues, exists, err := CheckPrivateChain(leaf, me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(systemOwners(home, nil)), Lstat: lstat})
+	if err != nil || !exists || len(issues) != 1 || issues[0].Path != denied || issues[0].Kind != ChainUninspect || issues[0].Fixable {
+		t.Fatalf("an uninspectable component: %+v exists %v err %v", issues, exists, err)
+	}
+}
+
+// A F4 / C P3-3: FixGoW resolves the path component by component without following a symlinked ancestor.
+func TestFixGoWRefusesASymlinkedAncestor(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	mkdirMode(t, real, 0o755)
+	mkdirMode(t, filepath.Join(real, "b"), 0o777)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := FixGoW(filepath.Join(link, "b"), os.Geteuid()); err == nil {
+		t.Fatal("FixGoW followed a symlinked ancestor")
+	}
+	if modeOf(t, filepath.Join(real, "b")).Perm() != 0o777 {
+		t.Fatal("the directory behind a symlinked ancestor was changed")
+	}
+	if _, _, err := FixGoW("relative/b", os.Geteuid()); err == nil {
+		t.Fatal("a relative path was accepted")
+	}
+}
+
+func chmodSecurity(t *testing.T, p string, m fs.FileMode) {
+	t.Helper()
+	if err := os.Chmod(p, m); err != nil {
+		t.Fatal(err)
+	}
+}

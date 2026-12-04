@@ -493,6 +493,12 @@ and an atomic move), or install the new package, then restart the service. `cira
 ([install.sh:236-260](../install.sh)). A restart loses in-memory executions, idempotency and parent-ID records, so
 reconcile any open execution first and never reuse an idempotency key from before the restart (ADR-010/ADR-019).
 
+**After an upgrade, if the service refuses to start with "group- or other-writable" or "symbolic link":** from v0.1.0-rc.6 the lock,
+overlay and console directories are checked as a private path chain (every ancestor, not only the last directory; ADR-032 S1). Run
+`cirak doctor`, then `cirak doctor --fix` (it asks before each `chmod go-w`, only for directories you own), or `chmod g-w,o-w <path>`.
+A root-owned group-writable ancestor (for example `/usr/local` 2775 on Debian) or a user-owned symlink in the path cannot be fixed this
+way: use a path without them. Details: [docs/RELEASE_NOTES.md](RELEASE_NOTES.md).
+
 **Token rotation: `cirak token rotate`.** The token is a rotation deadline in local mode; remote mode also enforces
 expiry at every request. One command does the rotation (ADR-029 D):
 

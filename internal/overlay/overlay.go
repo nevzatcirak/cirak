@@ -211,7 +211,10 @@ func (s *Store) openDir() error {
 		return errors.New("overlay directory must be an absolute path")
 	}
 	// ADR-032 S1: the private path chain from the root down (the leaf rule below stays).
-	if issues, _, err := security.CheckPrivateChain(filepath.Clean(s.dir), os.Geteuid(), security.ChainOptions{}); err == nil && len(issues) > 0 {
+	switch issues, _, err := security.CheckPrivateChain(filepath.Clean(s.dir), os.Geteuid(), security.ChainOptions{}); {
+	case err != nil: // fail closed (R950-FIX-1, A F5)
+		return fmt.Errorf("overlay directory: %w", err)
+	case len(issues) > 0:
 		return fmt.Errorf("overlay directory: %w", &security.ChainError{Issues: issues})
 	}
 	li, err := os.Lstat(s.dir)

@@ -23,7 +23,7 @@ import (
 // The rule is the classic secure-path rule: a component must be owned by the user or by root (root can change any path anyway) and
 // must not be group- or other-writable, except a sticky root-owned directory such as /tmp (sticky prevents a rename of another
 // user's entry). A symbolic link is refused and never followed, except a root-owned link in a clean root-owned parent (a system
-// layout such as /var -> /private/var), whose target chain is then checked the same way. A component that cannot be inspected is an
+// layout such as /var -> /private/var): its text is read once and its target is walked from the root, hop by hop, with the same rules. A component that cannot be inspected is an
 // issue, never a skip. Only metadata is read; no file is opened.
 
 // Issue kinds (a closed set).
@@ -156,12 +156,18 @@ func walkChain(path string, uid int, opt ChainOptions, links int) ([]ChainIssue,
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
 			if owner == 0 && parentClean && idx > 0 && links < maxChainLinks {
-				real, err := filepath.EvalSymlinks(c)
-				if err != nil || !filepath.IsAbs(real) {
+				// Read the link ONCE and walk its text from the root with the same rules (R950-FIX-1, A F2): a nested link that is not
+				// root-owned, or one in a parent that is not clean, is refused and named, never resolved silently. Every component above c is
+				// a real directory (a link there would already have restarted the walk), so a relative target is joined to c's own parent.
+				target, err := os.Readlink(c)
+				if err != nil || target == "" {
 					return append(issues, ChainIssue{Path: c, Kind: ChainUninspect, Leaf: leaf}), true
 				}
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(c), target)
+				}
 				rest := strings.TrimPrefix(path, c)
-				sub, exists := walkChain(filepath.Clean(real+rest), uid, opt, links+1)
+				sub, exists := walkChain(filepath.Clean(target+rest), uid, opt, links+1)
 				return append(issues, sub...), exists
 			}
 			return append(issues, ChainIssue{Path: c, Kind: ChainSymlink, Mode: info.Mode(), Owner: owner, Leaf: leaf}), true
@@ -239,13 +245,16 @@ func privateGroup(_ string, info fs.FileInfo) bool {
 var fixHook func()
 
 // FixGoW removes group and other write from one directory owned by uid, and nothing else (the owner's bits, the other bits and the
-// special bits stay; never 0700). It opens the component with O_NOFOLLOW|O_DIRECTORY, checks the descriptor and changes the same
-// descriptor with fchmod: a component swapped for a symlink between the check and the change is never followed. A symlink, a
+// special bits stay; never 0700). It opens the path one component at a time with O_NOFOLLOW|O_DIRECTORY (no symlinked ancestor or leaf is
+// followed), checks the descriptor and changes the same descriptor with fchmod: a component swapped for a symlink between the check and the change is never followed. A symlink, a
 // non-directory and a component of another owner are refused.
 func FixGoW(path string, uid int) (before, after fs.FileMode, err error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return 0, 0, fmt.Errorf("%s: refused (the path must be absolute and clean)", path)
+	}
+	fd, err := openNoFollow(path)
 	if err != nil {
-		return 0, 0, fmt.Errorf("%s: refused (not a directory, a symbolic link, or inaccessible)", path)
+		return 0, 0, fmt.Errorf("%s: refused (not a directory, a symbolic link in the path, or inaccessible)", path)
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
@@ -266,6 +275,27 @@ func FixGoW(path string, uid int) (before, after fs.FileMode, err error) {
 		return before, before, fmt.Errorf("%s: cannot be re-inspected", path)
 	}
 	return before, unixMode(uint32(st.Mode)), nil
+}
+
+// openNoFollow opens an absolute directory path one component at a time with openat(O_NOFOLLOW|O_DIRECTORY) from the root, so no component,
+// ancestor or leaf, can be a symbolic link (R950-FIX-1, A F4 / C P3-3).
+func openNoFollow(path string) (int, error) {
+	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	for _, name := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if name == "" {
+			continue
+		}
+		next, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = next
+	}
+	return fd, nil
 }
 
 func unixMode(m uint32) fs.FileMode {
