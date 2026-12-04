@@ -1,8 +1,10 @@
-# ADR-034: Uninterrupted supervision — `wait_execution`, compact results, completion notifications (PROPOSED)
+# ADR-034: Uninterrupted supervision — `wait_execution`, compact results, completion notifications (ACCEPTED, D53; notifier DEFERRED)
 
-Date: 2026-12-03. Status: **PROPOSED** (maintainer direction **D48**, 2026-12-03; task #841). This document
-changes no code, no deployment, no MCP wire behaviour and no other ADR. Every slice of section 8 takes
-effect only when it is accepted and merged. Mandatory reviewers: **C** (B authored) and **A** for the
+Date: 2026-12-03. Status: **ACCEPTED (D53, 2026-12-03)** (maintainer direction **D48**, 2026-12-03; task #841;
+merged PROPOSED in #844). The maintainer's answers are recorded in section 9. **Completion notifications are NOT
+accepted for this round: the notifier slice is DEFERRED (D53 Q3).** This document changes no code, no deployment,
+no MCP wire behaviour and no other ADR. Every slice of section 8 takes effect only when it is merged (the
+implementation slices go to the rc.6 lane). Mandatory reviewers: **C** (B authored) and **A** for the
 notifier secret handling (section 5).
 
 Maintainer direction D48 (verbatim): "Harness işini bitirmiş gibi görünüyor; ne zaman kontrol etmeyi
@@ -41,7 +43,8 @@ neither, and the slice that must verify it is named.
    `parts=text_only` (text/reasoning and tool metadata only; tool input/output/error dropped);
    `parts=all` and larger pages are explicit opt-ins. The tool descriptions and server instructions say
    status → summary → targeted history, never a full transcript (section 4).
-4. **Completion notifications** — an optional notifier on terminal/attention transitions, off by default,
+4. **Completion notifications — DEFERRED (D53 Q3).** The design below is kept for a later decision; no notifier code
+   (webhook, ntfy, Telegram, SMTP) is written in this round. An optional notifier on terminal/attention transitions, off by default,
    with a **file-referenced** secret and a fixed, metadata-only payload (session/execution id, state,
    console link; never prompt, output, tool text or title). Recommended transport: a generic HTTPS
    webhook (the same payload reaches ntfy/Telegram/email through the operator's own bridge), with an
@@ -51,7 +54,7 @@ neither, and the slice that must verify it is named.
    contract (operator-owned plan file, iteration/wall/cost budgets, stop conditions, human approvals per
    D47) and an example; the user (or the desk tick) owns the schedule (section 6).
 
-Four slices carry the work (section 8); five maintainer questions with recommendations are section 9.
+Four slices carry the work (section 8; the S4 notifier half is DEFERRED, D53 Q3); the five maintainer questions and the D53 answers are section 9.
 
 ## 1. Measured starting point
 
@@ -67,7 +70,7 @@ Four slices carry the work (section 8); five maintainer questions with recommend
 | The tool surface is pinned by an exact-list test (11 base tools); `docs/QUICKSTART.md:398` says a default daemon lists 12 (11 + `reply_permission`) and `docs/CONTRACTS.md` says 11/12; `wait_execution` makes it 12/13. S1 updates the test, both docs and the server instructions together. | `internal/mcp/admin_surface_test.go:13-14`; `docs/QUICKSTART.md:398`; `docs/CONTRACTS.md:916` |
 | The design contract is `docs/CONTRACTS.md`; `get_execution_result` currently **requires** `messages`, and the code's `read_session_history` accepts `limit`/`before`, while CONTRACTS line 19 still says `cursor` and max 100. S3 updates CONTRACTS to `before`/1..200 and lists the change. | `docs/CONTRACTS.md:19-44,83-86`; `internal/mcp/tools.go` |
 | The roadmap already states: **"Do not assume automatic Chat wake-up, push notification or endless polling. Specify bounded active-turn polling and an explicit user follow-up/reconnect path."** | `docs/ROADMAP.md:331` |
-| ADR-024 S1 exposes `pending_permission`/`pending_permission_count` while `waiting_for_permission`; ADR-024 A2 (D47) is the proposed Chat answer path. | `internal/execution/manager.go:97-108`; ADR-024; open PR #840 |
+| ADR-024 S1 exposes `pending_permission`/`pending_permission_count` while `waiting_for_permission`; ADR-024 A2 (D47, ACCEPTED D52) is the Chat answer path; its slices are not implemented yet. | `internal/execution/manager.go:97-108`; ADR-024; ADR-024-A2 (PR #840) |
 | The run and its messages are **memory only**; a Bridge restart loses them and the generation token expires a stale reference (ADR-010/011). | ADR-010/011; `internal/execution/manager.go:133-160` |
 
 The existing fences are the right ones to extend: the bearer single principal, the per-session
@@ -93,7 +96,14 @@ Input:
   `cmd/cirak/main.go:239` builds the only server mounting `/mcp` with `WriteTimeout: 30s` (also
   `ReadTimeout: 15s`, `IdleTimeout: 60s`); the MCP handler is `JSONResponse: true` with
   `SessionTimeout: time.Minute` (`internal/mcp/server.go:451`). A response written after 30 s is dropped,
-  so 25 s leaves a 5 s margin for serialization and transport. The Chat/MCP client limit is **reported**
+  so 25 s leaves a 5 s margin for serialization and transport. **The clock starts at the request, not at the
+  handler:** Go starts the write deadline when the request header has been read, so reading the body (up to
+  `ReadTimeout` 15 s) and any queueing before the handler count against the same 30 s. The wait is therefore
+  bounded by `min(timeout_s, write deadline − now − margin)` taken at handler start (or the handler extends the
+  deadline with `http.NewResponseController(w).SetWriteDeadline`); which of the two is S1's choice, with a test
+  of a delayed body and the mutant "the wait ignores time already spent". `SessionTimeout` (1 min) cannot expire
+  inside one 25 s wait; whether an in-flight wait counts as idle for it is **UNVERIFIED** and matters only if the
+  cap is ever raised. The Chat/MCP client limit is **reported**
   at 240 s by the connector page but remains **UNVERIFIED** (and Claude Code's `MCP_TOOL_TIMEOUT` in
   particular); it is not the binding limit. A proxy or tunnel in front of the Bridge is **UNVERIFIED** (nothing in the repository
   states one). The value is capped on the server, never trusted from the client.
@@ -115,9 +125,11 @@ Output — the same status shape as `get_execution_status` (the `execution` obje
   success or failure (ADR-017), so it only wakes the caller; it never changes the state.
 - **`attention` is level-triggered, not an edge.** A pending permission/question or a persistent stall
   stays true until the caller acts or the run changes; a second `until=attention` call returns
-  immediately. The caller must act on the permission/question, or switch to `until=terminal` and back off
-  for a stall/unresolved/unknown; a tight `until=attention` loop is a client bug. The tool description and
-  the server instructions say this; no `since`/edge parameter is added in S1.
+  immediately. The supervisor loop (section 6) must act on the permission/question, or switch to
+  `until=terminal` and back off for a stall/unresolved/unknown, before it calls `wait_execution` again with
+  `until=attention`; a tight `until=attention` loop is a client bug. The tool description and the server
+  instructions carry this sentence, and a drift test pins it (as the surface test pins the tool list); no
+  `since`/edge parameter is added in S1.
 - A terminal state (`completed|failed|interrupted`) returns immediately with `reason=terminal`.
 - The timeout returns the current snapshot with `reason=timeout`; the caller may loop. There is no
   "completed" fabricated from a timeout.
@@ -131,7 +143,8 @@ Server mechanics:
   never blocks on a waiter.
 - **No new native read.** `wait_execution` reads the in-memory execution record through a snapshot
   accessor (no refresh) and adds no native read. The result views keep the existing `Manager.Get`/`Result`
-  refresh (`internal/execution/manager.go:716,729`), which can do a bounded native probe once the monitor
+  refresh (`Manager.Get` and `Manager.Result` in `internal/execution/manager.go`; line numbers are re-verified in
+  S1, they moved after #836), which can do a bounded native probe once the monitor
   has ended (`internal/execution/reconcile.go:158-200`, the `nextProbe` cooldown); while the monitor runs,
   `refresh` returns without a read. `wait_execution` on a run whose monitor has ended therefore sees no
   native change: it returns the current in-memory state (`unknown`/attention) at once; the next
@@ -240,7 +253,10 @@ response carries `untrusted: true` and the description says so, as the dashboard
   time. A tool with no state is counted under `unknown`.
 - `errors`: `execution.error`, `unresolved` (closed reason), `local_failure` (closed code), `permission_rejection`
   (closed), `exit` (Claude closed class); never raw provider text (the existing `execution.error`
-  closedness is **UNVERIFIED**; S2 checks it before relying on the sentence).
+  closedness is **UNVERIFIED**; S2 checks it before relying on the sentence). **Bound:** each entry is capped
+  (proposal: 1 KiB, truncated with the dropped byte count) and the list is capped (proposal: 8 entries plus a
+  "more" count), so the fixed fields stay small enough for the 16 KiB cap and the drop order always has something
+  to drop; S2 tests a 1 MiB error text.
 - `cost`: `cost_usd_reported` when the harness declares it; `tokens` only from a declared `step-finish`
   part (OpenCode) — omitted when absent, never estimated. Unknown is omitted, not zero.
 - `message_count` and the `truncated`/`bytes` envelope.
@@ -342,6 +358,14 @@ leaks.
 
 ## 5. Item 4 — completion notifications
 
+**DEFERRED (D53 Q3).** The maintainer decided **not now**: approvals and questions reach the maintainer through
+Chat and the Claude app, and the notifier slice (S4's notifier half) is deferred. **No webhook, ntfy, Telegram or
+SMTP code is written in this round.** This section is kept as the recorded design for a later decision, not as an
+accepted slice; nothing below is implemented or scheduled. `console.public_url` stays as configured (the live
+value is `https://console.nevzatcirak.com`) for deep links.
+*DESIGN-QUESTION (not decided here):* whether `console.public_url` is added to the config schema by a slice other
+than the notifier, and with which validation (the section below specifies it only as a notifier requirement).
+
 ### Options
 
 | Option | What it is | Verdict |
@@ -400,9 +424,11 @@ leaks.
   file, never in the payload or a log.
 - **Same-account residual.** In the live same-user deployment an OpenCode agent with a shell can read the
   notifier files and post forged notices to the operator's endpoint (attacker-chosen text shown to the
-  maintainer). The notifier is not an approval channel; an optional `X-Cirak-Signature` HMAC (key file)
-  lets the receiver reject forgeries; S4 tests the header when configured and records the residual in the
-  runbook. A separate OpenCode user (or the ADR-033 §4 alternatives: a per-clone App token or a systemd
+  maintainer). The notifier is not an approval channel. An `X-Cirak-Signature` HMAC that lets the receiver
+  reject forgeries is a **later option, not part of the notifier tests**: its key file is not a listed `notify.*`
+  key, is not in the `claudeDenyList` wiring above, and the scheme (what is signed, a timestamp or nonce
+  against replay, the header format) is not specified; if it is added, the same slice specifies the key
+  (`0600`, deny list, startup validation) and the scheme. The residual is recorded in the runbook. A separate OpenCode user (or the ADR-033 §4 alternatives: a per-clone App token or a systemd
   credential) is the only isolation.
 - The payload carries only ids/state/link; the session/execution id and state are the minimum needed to
   act; no transcript or prompt.
@@ -417,7 +443,7 @@ RED: a terminal event produces the exact golden payload; an attention event carr
 sends nothing; a failing endpoint does not block a `Send`/`interrupt` (the monitor completes within the
 bound); a full queue drops and logs once; the secret never appears in the formatted log; a redirect is a
 failure; a default client following a 302 is caught by the test (the mutant); a 0600 check is enforced; the deny-list
-wiring for both files; the optional HMAC header when configured; `console_url` is omitted when unset and
+wiring for both files; `console_url` is omitted when unset and
 rejected when the host is not in `console.hosts`.
 
 Mutants: add `prompt`/`output`/`title` to the payload (content test); log the URL/token (log test); the
@@ -427,6 +453,7 @@ default; a request header/Host injected into the link (host test).
 
 ## 6. Item 5 — supervisor continuation
 
+**Decided (D53 Q5): no in-Bridge scheduler.** The supervisor stays external.
 **Recommendation: defer an in-Bridge scheduler.** The Bridge must not gain hidden background autonomy
 and Claude Chat cannot invoke itself (D48 and `docs/ROADMAP.md:331`). The supported way to continue a
 multi-step plan while away is an **external** scheduler the user owns — the same pattern as the desk
@@ -440,7 +467,7 @@ Minimal external contract (runbook, S4):
   harness declares cost), and `stop_on: [terminal, attention]`.
 - The loop: `send_prompt` once (with the plan's prompt) or resume the known session → `wait_execution`
   (`until=attention`) → on terminal, `get_execution_result(view=summary)`; on attention, **stop and
-  notify the human** (the notifier) — never auto-approve; on timeout, the bounded loop continues until
+  tell the human** (through the Chat/Claude app path of D53 Q3, or the notifier if it is ever accepted) — never auto-approve; on timeout, the bounded loop continues until
   the budgets/stop conditions.
 - One supervisor per session (an operator lock file); the token and connector are the operator's
   existing ones; the supervisor runs as the user, never root; the plan is data, not authority; every
@@ -458,7 +485,7 @@ prompt.
 
 ## 7. Invariants and amendments
 
-- **No hidden background autonomy.** The notifier only pushes an operator notice; `wait_execution` is a
+- **No hidden background autonomy.** The notifier (deferred, D53 Q3) would only push an operator notice; `wait_execution` is a
   bounded read inside a Chat turn; the supervisor is external and explicit.
 - **Chat cannot wake itself.** The active-turn loop is bounded (≤ 25 s per call); the away path is a
   pushed notice or the user's external supervisor.
@@ -484,37 +511,32 @@ prompt.
 
 | Slice | Scope | RED-first tests | Mutants (examples) | Acceptance |
 | --- | --- | --- | --- | --- |
-| **S1 `wait_execution`** | Per-run wake channel + `Manager.WaitExecution`; the single `setViewLocked` funnel; MCP tool; attention set; 25 s cap/default; 4 waits/1 per execution; tool surface/instructions. | Terminal early, permission early, stall early, timeout, unknown/non-admitted, no messages, cap, cancel, concurrent Send/Interrupt not blocked, no extra native read; a wait at the 25 s cap completes through the real `http.Server` construction (30 s `WriteTimeout`; skipped under `-short` if needed; the server constants are asserted separately). | Busy poll; transcript in response; attention misses permission; >25 s; holds manager lock; admits a foreign execution. | The fake-monitor suite green; the real-server cap test; the exact tool list updated; the contract input added; no message in the output. |
+| **S1 `wait_execution`** | Per-run wake channel + `Manager.WaitExecution`; the single `setViewLocked` funnel; MCP tool; attention set; 25 s cap/default; 4 waits/1 per execution; tool surface/instructions. | Terminal early, permission early, stall early, timeout, unknown/non-admitted, no messages, cap, cancel, concurrent Send/Interrupt not blocked, no extra native read; the cap is a variable the test shortens, and a **separate non-skipping test asserts the production `WriteTimeout` constant is above the cap plus the margin** (this is the required form; a test skipped under `-short` is not PASS); a delayed-body request does not lose its response (the wait is bounded from the request start); a test pins the level-trigger sentence in the tool description and the server instructions. | Busy poll; transcript in response; attention misses permission; >25 s; wait ignores time already spent; holds manager lock; admits a foreign execution. | The fake-monitor suite green; the real-server cap test; the exact tool list updated; the contract input added; no message in the output. |
 | **S2 compact results** | `view`/`max_bytes`/cursor; summary builder; final_text; full pages; 16/64 KiB; contract/instructions. | 79 messages/1.5 MB → summary <16 KiB; final_text bound; full page ≤64 KiB + resumable; bad/foreign/stale cursor; no messages in summary; 5 MB text truncates; marshaled measurement. | Summary includes messages; unbounded full; index-only cursor; invented tokens; wrong diff source; ignored `max_bytes`. | Golden 1.5 MB; page/cursor tests; `docs/CONTRACTS.md` and the instructions updated. |
 | **S3 token economy history** | `parts` enum/default; default limit 5; OpenCode/Claude filters; descriptions/instructions; golden 1.5 MB and 5 MB. | Default 5/text_only; 1.5 MB → <16 KiB; `all` shows output; metadata kept; both harnesses; cursor; old full path removed. | Default full; output leaks; limit ignored; drops the message; Claude output leaks. | Golden; both harnesses; contract/description updated. |
-| **S4 notifications + supervisor doc** | `internal/notify` (webhook/ntfy), config file refs, payload, queue/timeout, console link; runbook/example. | Payload golden; metadata-only; off by default; failure not blocking; queue full; no secret in logs; redirect failure; 0600; link host; runbook contract lines. | Content added; secret logged; synchronous/blocking send; retry storm; on by default; request header in link. | Golden/metadata-only/no-block suite; the runbook test; no in-Bridge scheduler. |
+| **S4 notifications + supervisor doc** — **notifier half DEFERRED (D53 Q3); the supervisor runbook/example is not deferred** | *(deferred)* `internal/notify` (webhook/ntfy), config file refs, payload, queue/timeout, console link; *(kept)* runbook/example. | Payload golden; metadata-only; off by default; failure not blocking; queue full; no secret in logs; redirect failure; 0600; link host; runbook contract lines. | Content added; secret logged; synchronous/blocking send; retry storm; on by default; request header in link. | Golden/metadata-only/no-block suite; the runbook test; no in-Bridge scheduler. |
 
-S1/S2 both touch the execution manager/read path; they can land in either order. S3 is independent. S4
+The S4 notifier half is DEFERRED (D53 Q3) and has no dependency in the other slices. S1/S2 both touch the execution manager/read path; they can land in either order. S3 is independent. S4
 uses the same terminal/attention transition as S1 (the observer can be shared). Each slice adds its
 RED test before the code (where a slice changes a default, the test asserts the new default and the old
 behaviour fails).
 
-## 9. Questions for the maintainer (≤ 5), with recommendations
+## 9. Maintainer questions and the D53 answers (five)
 
-1. **`get_execution_result` default `summary` is a breaking change.** Accept it (recommended: summary
-   default, 16 KiB hard cap, `full` opt-in with pages, update `docs/CONTRACTS.md`), or keep `full` as
-   the default for one release with `summary` opt-in? Recommendation: **summary default now**; the
-   current 1.5 MB default is the incident.
-2. **`read_session_history` default 5 + `text_only` is a breaking change.** Accept it (recommended), or
-   keep the full/raw default and only document `parts=text_only`? Recommendation: **new defaults now**;
-   `parts=all`/larger pages remain available; update the contract.
-3. **Notification transport.** Recommended: **generic HTTPS webhook as the primary** (file-referenced
-   URL and optional bearer) plus an **ntfy URL adapter**; the operator's receiver fans out to Telegram or
-   mail. Alternatives: ntfy-only, native Telegram/SMTP. Which endpoint/secret file will the live host
-   use, and is `console.public_url = https://console.nevzatcirak.com` correct?
-4. **`wait_execution` defaults.** Recommended: **25 s maximum and default** (the Bridge's 30 s
-   `WriteTimeout` minus 5 s; the 55 s range is not serviceable), `until=attention` default, 4 active waits
-   per server and 1 per execution; the attention set is permission/question/stall/unresolved/unknown.
-   Approve, or change the bound/cap?
-5. **Supervisor.** Recommended: **defer** an in-Bridge scheduler and ship the external contract +
-   runbook/example in S4; the user or the desk tick runs it, approvals stay human (D47). Alternative:
-   build an in-Bridge scheduler (not recommended: hidden autonomy, new authority, token cost). Approve
-   the deferral?
+**D53** (maintainer, 2026-12-03, recorded in #117) answered all five. The questions are kept with the answer as decided.
+
+1. **`get_execution_result` default `summary` is a breaking change.** **Decided (D53 Q1): `summary` default**, 16 KiB hard
+   cap, `full` opt-in and paged; update `docs/CONTRACTS.md` (S2). The current 1.5 MB default is the incident.
+2. **`read_session_history` default 5 + `text_only` is a breaking change.** **Decided (D53 Q2): the new defaults now**
+   (default 5, `text_only`); `parts=all` and larger pages remain available; update the contract (S3).
+3. **Notification transport.** **Decided (D53 Q3): NOT now.** The maintainer's approvals and questions reach him through
+   Chat and the Claude app; the notifier slice is **DEFERRED** (no webhook, ntfy, Telegram or SMTP code in this round).
+   The webhook/ntfy design of section 5 stays as the recorded option for a later decision. `console.public_url` stays as
+   configured for deep links.
+4. **`wait_execution` defaults.** **Decided (D53 Q4): 25 s maximum and default**, `until=attention` default, **4 active waits
+   per server and 1 per execution**; the attention set is permission/question/stall/unresolved/unknown.
+5. **Supervisor.** **Decided (D53 Q5): no in-Bridge scheduler**; the external contract and runbook/example stay in S4's
+   documentation half; the user or the desk tick runs it, approvals stay human (D47).
 
 ## 10. Evidence and sources
 
@@ -524,13 +546,13 @@ behaviour fails).
   bounded active-turn polling and an explicit user follow-up.
 - ADR-009 (JSON MCP handler), ADR-010/011 (memory execution/idempotency), ADR-017 (report-only
   liveness), ADR-019/027 (file-referenced secrets), ADR-023 §1.2 (diff summary presence), ADR-024 S1/A2
-  (pending permission, D47), ADR-031 S4 (console session route/Host gate): **DOCUMENTED**.
+  (pending permission, D47; A2 ACCEPTED, D52), ADR-031 S4 (console session route/Host gate): **DOCUMENTED**.
 - The **25 s maximum** is the Bridge's own limit: `cmd/cirak/main.go:239` sets `WriteTimeout: 30s` on the
   only server mounting `/mcp`; 25 s leaves a 5 s margin. The 55 s design bound was **not serviceable** and
   is withdrawn. The Chat/MCP client limit is reported at 240 s (connector page) and remains **UNVERIFIED**
   (Claude Code's `MCP_TOOL_TIMEOUT` in particular); a proxy or tunnel in front is **UNVERIFIED**. The
   slice keeps the server bound and does not rely on the client limit.
-- `Manager.Get`/`Result` call `refresh` first (`internal/execution/manager.go:716,729`); the bounded probe
+- `Manager.Get`/`Result` call `refresh` first (`Manager.Get`/`Result` in `internal/execution/manager.go`; line numbers re-verified in S1); the bounded probe
   after the monitor ends (`internal/execution/reconcile.go:158-200`) is the existing path the new views
   keep. The `execution.error` closedness assumed by `errors` is **UNVERIFIED** until S2.
 - ntfy.sh is a public broker with a 12-hour cache, 4,096-byte messages and 250 messages/day; the webhook

@@ -22,10 +22,10 @@ accepted in the section "Amendment A1: Incarnation source" before section 13. Th
 slice (Q2); the assistant-message pin (e) is deferred (Q6) and (b) stays a later optional hardening (Q3);
 until S7 is accepted and exercised live, the operator runs with `BRIDGE_PERMISSION_RELAY=off` (Q7).
 
-**Amendment A2 (PROPOSED, D47, 2026-12-03):** [ADR-024-A2-chat-relay.md](ADR-024-A2-chat-relay.md) proposes answering harness permissions
-and questions from Chat under a server-enforced policy; it would supersede the D15 Q1 "policy mode OFF" line if the maintainer accepts it. **D15 Q7
-stays in force** (per-call claude.ai approval while policy mode is on).
-Nothing in this ADR changes until then.
+**Amendment A2 (ACCEPTED, D52, 2026-12-03):** [ADR-024-A2-chat-relay.md](ADR-024-A2-chat-relay.md) answers harness permissions
+and questions from Chat under a server-enforced policy; it supersedes the D15 Q1 "policy mode OFF" line once its slice S1 is merged. **D15 Q7
+stays in force** (per-call claude.ai approval while policy mode is on). The A2 slices are not implemented yet (rc.6 lane); nothing in this ADR
+changes in behaviour until they are merged, and enabling policy mode on a host stays a maintainer exception (D12 (b), D19).
 
 **Acceptance note (2026-11-12, planner task #205).** The Planning Desk accepted
 this ADR under decision D12 (issue #117): PR #162 was merged (`479e917`) after

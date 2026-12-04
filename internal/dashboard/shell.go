@@ -10,7 +10,7 @@ import "html/template"
 //
 // The session detail and the audit page keep their S0 content inside the shell until slices S2 and S3
 // redesign them; the headings, captions and column scopes already follow A1.5.
-var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"chipClass": chipClass}).Parse(`<!doctype html>
+var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"chipClass": chipClass, "redactionLine": func() string { return redactionLine }}).Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -27,9 +27,9 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
 <li><a href="/"{{if eq .Active "sessions"}} aria-current="page"{{end}}>Sessions</a></li>
 <li><a href="/executions"{{if eq .Active "executions"}} aria-current="page"{{end}}>Executions</a></li>
-<li><a href="/catalog"{{if eq .Active "catalog"}} aria-current="page"{{end}}>Catalog and archived</a></li>
+<li><a href="/catalog"{{if eq .Active "catalog"}} aria-current="page"{{end}}>Catalog</a></li>
 <li><a href="/audit"{{if eq .Active "audit"}} aria-current="page"{{end}}>Audit</a></li>
-<li><a href="/health"{{if eq .Active "health"}} aria-current="page"{{end}}>About and health</a></li>
+<li><a href="/health"{{if eq .Active "health"}} aria-current="page"{{end}}>Health</a></li>
 </ul></nav></details>
 <span class="spacer"></span>
 {{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
@@ -61,16 +61,16 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{else}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
 <table>
 <caption class="visually-hidden">Sessions known to this Bridge</caption>
-<thead><tr><th scope="col">Harness</th><th scope="col">Session</th><th scope="col">Repository and path</th><th scope="col">Lifecycle root</th><th scope="col">State</th><th scope="col">Guard</th><th scope="col">Current execution</th><th scope="col">Last activity</th></tr></thead>
+<thead><tr><th scope="col">Harness</th><th scope="col">Session</th><th scope="col">Repository and path</th>{{if .ColLife}}<th scope="col">Lifecycle root</th>{{end}}<th scope="col">State</th>{{if .ColGuard}}<th scope="col">Guard</th>{{end}}{{if .ColCurrent}}<th scope="col">Current execution</th>{{end}}<th scope="col">Last activity</th></tr></thead>
 <tbody>
 {{range .Rows}}<tr data-harness="{{.Harness}}" data-state="{{.State}}">
 <td><span class="badge">{{.HarnessName}}</span></td>
 <td>{{if .Title}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}<br><code>{{.ID}}</code>{{else}}{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}{{end}}</td>
 <td class="path"><span title="{{.Root}}">{{.PathShort}}</span></td>
-<td class="path">{{if .LifecycleRoot}}<span>{{.LifecycleRoot}}</span>{{else}}None{{end}}</td>
-<td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
-<td>{{.GuardText}}</td>
-<td>{{if .Current}}<code>{{.Current}}</code>{{else}}None{{end}}{{if .Live.Badges}} <span class="live">{{template "live" .Live}}</span>{{end}}</td>
+{{if $.ColLife}}<td class="path">{{if .LifecycleRoot}}<span>{{.LifecycleRoot}}</span>{{else}}None{{end}}</td>
+{{end}}<td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
+{{if $.ColGuard}}<td>{{.GuardText}}</td>
+{{end}}{{if $.ColCurrent}}<td>{{if .Current}}<code>{{.Current}}</code>{{else}}None{{end}}{{if .Live.Badges}} <span class="live">{{template "live" .Live}}</span>{{end}}</td>{{end}}
 <td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</td>
 </tr>
 {{end}}</tbody></table></div>
@@ -115,7 +115,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <p class="label">Sessions grouped by the lifecycle root that contains them. The root is a label only: it widens nothing.</p>
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>{{end}}
 {{range .Groups}}<section aria-labelledby="{{.Anchor}}">
-<h2 id="{{.Anchor}}">{{if .Root}}<code>{{.Root}}</code>{{else}}No lifecycle root{{end}} <span class="label">{{.CountTxt}}</span></h2>
+<h2 id="{{.Anchor}}">{{if .Root}}<code>{{.Root}}</code>{{else}}No lifecycle root{{end}}</h2>
+<p class="label">{{.CountTxt}}</p>
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="{{.Anchor}}">
 <table>
 <caption class="visually-hidden">Sessions {{if .Root}}under one lifecycle root{{else}}under no lifecycle root{{end}}</caption>
@@ -148,7 +149,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </section>{{end}}
 {{with .Detail}}<section class="session cards" aria-labelledby="h-main">
 <h1 id="h-main">Session <code>{{.ID}}</code></h1>
-<p><a href="/">Back to the sessions</a>{{if $.TimelineHref}} · <a href="{{$.TimelineHref}}">Timeline</a>{{end}}</p>
+<p class="links"><a href="/">Back to the sessions</a>{{if $.TimelineHref}} <a href="{{$.TimelineHref}}">Timeline</a>{{end}}</p>
+<p class="label" id="note-redaction">{{redactionLine}}</p>
 <div class="card">
 <dl class="kv">
 <dt>Harness</dt><dd><span class="badge">{{.HarnessName}}</span></dd>
@@ -161,7 +163,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <dt>Current execution</dt><dd data-f="current">{{if .Current}}<code>{{.Current}}</code>{{else}}None{{end}}</dd>
 <dt>Last activity</dt><dd data-f="last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>, {{.LastActivity}}{{else}}-{{end}}</dd>
 </dl>
-{{if $.Pending}}<p class="label">Claude Code: history and diffs unavailable (ADR-021 pending).</p>{{end}}{{if $.CodeHref}}<p><a class="btn btn--primary" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <span class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</span></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code> <span class="label">{{.Note}}</span></li>{{end}}</ul>{{end}}
+{{if $.Pending}}<p class="label">Claude Code: history and diffs unavailable (ADR-021 pending).</p>{{end}}{{if $.CodeHref}}<p><a class="btn btn--primary nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <details class="hint"><summary>About this link</summary><p class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</p></details></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code>{{if .Note}} <details class="hint"><summary>Note</summary><p class="label">{{.Note}}</p></details>{{end}}</li>{{end}}</ul>{{end}}
 </div>
 </section>
 {{if not $.BackHref}}<section class="card" aria-labelledby="h-tl">
@@ -199,8 +201,10 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <h1 id="h-main">Timeline <code>{{.ID}}</code></h1>
 <p>{{if .SessionHref}}<a href="{{.SessionHref}}">Back to the session</a>{{else}}<a href="/">Back to the sessions</a>{{end}}</p>
 <div class="card">
+<p class="label" id="note-redaction">{{redactionLine}}</p>
+<details class="hint"><summary>How to read this page</summary>
 <p class="label" id="note-chat">{{.NoteChat}}</p>
-<p class="label" id="note-redaction">{{.NoteRedaction}}</p>
+<p class="label" id="note-redaction-full">{{.NoteRedaction}}</p>
 <p class="label" id="note-order">{{.NoteOrder}}</p>
 <h2 id="h-legend" class="visually-hidden">Legend</h2>
 <ul class="legend" aria-labelledby="h-legend">
@@ -208,6 +212,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <li><span class="chip chip--outline">User message</span> and <span class="chip chip--outline">Assistant message</span> the native history: texts are redacted and capped, a tool command line is collapsed, a tool output is behind its own link</li>
 <li><span class="chip chip--outline">Execution</span> the current state of one run, as of this page: there is no state history</li>
 </ul>
+</details>
 {{range .Unavailable}}<p class="banner" role="status">Source unavailable: {{.}}</p>
 {{end}}{{range .Incomplete}}<p class="label">Source incomplete: {{.}}</p>
 {{end}}{{if .Skipped}}<p class="label">{{.Skipped}}</p>{{end}}
@@ -239,7 +244,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{if .IsText}}<pre class="msg-text">{{.Text}}</pre>{{if .Truncated}}<p class="label">{{.Truncated}}</p>{{end}}{{end}}
 {{if .IsTool}}<p><span class="badge">{{.Tool}}</span> {{if .Status}}<span class="label">{{.Status}}</span>{{end}}</p>
 {{if .Title}}{{if .Collapsed}}<details class="collapse"><summary>command line (collapsed)</summary><code class="cmd">{{.Title}}</code></details>{{else}}<p><code class="cmd">{{.Title}}</code></p>{{end}}{{end}}
-{{if .ExpandHref}}<p><a class="btn" href="{{.ExpandHref}}">Show the collapsed output</a></p>{{end}}{{end}}
+{{if .ExpandHref}}<p><a class="btn nowrap" href="{{.ExpandHref}}">Show the collapsed output</a></p>{{end}}{{end}}
 {{if and (not .IsText) (not .IsTool)}}<p class="label">{{.Type}} part</p>{{end}}
 {{if .Redacted}}<p class="label">{{.Redacted}}</p>{{end}}
 </div>

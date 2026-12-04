@@ -1,7 +1,8 @@
-# ADR-021 A2: Operator-chosen plugins and MCP servers in harness runs (PROPOSED, D50)
+# ADR-021 A2: Operator-chosen plugins and MCP servers in harness runs (ACCEPTED, D56)
 
-Date: 2026-12-03 (revised the same day after reviews #859 and #860, task #876, and again after the delta re-reviews #892 and #893, task #900). Status: **PROPOSED** (design only; no code, no deployment, no
-behaviour change). Amends, for the single-user Claude mode only, [ADR-021 A1](ADR-021-A1-single-user-claude.md) section 2.5 (the inline settings and
+Date: 2026-12-03 (revised the same day after reviews #859 and #860, task #876, and again after the delta re-reviews #892 and #893, task #900). Status: **ACCEPTED (D56, 2026-12-03)** (merged PROPOSED in #851; the maintainer accepted Q1 to Q4 as recommended and named the first extensions in Q5; the answers
+are section A2.5). Design only: no code, no deployment, no behaviour change; every slice takes effect only when it is merged (the implementation slices are queued
+behind the earlier rc.6 work). Amends, for the single-user Claude mode only, [ADR-021 A1](ADR-021-A1-single-user-claude.md) section 2.5 (the inline settings and
 the fixed argv) and the post-init identity check of section 8.3 of [ADR-021](ADR-021-claude-code-adapter.md) (`plugins=0`, `mcp_servers=0`). The two-user
 mode and OpenCode behave as today.
 
@@ -15,8 +16,8 @@ weakening the fail-closed identity check**.
 **Precondition, stated plainly.** #832 stops the **synced** plugins only. A plugin installed **locally** in the account's user scope still loads under
 `--setting-sources user`, and `--settings` cannot turn the rest off (A2.1). The name-exact check below rejects such a run. So this feature needs an
 account with **no other local plugins** (the dedicated account A1 recommends), or the operator removing each one from that account's own state. A run that
-fails with `plugins=N` after vendoring a plugin means a stray local plugin, not a broken feature; `doctor` says so (S1). Q1 asks the maintainer to
-confirm the account is clean.
+fails with `plugins=N` after vendoring a plugin means a stray local plugin, not a broken feature; `doctor` says so (S1). Q1 asked the maintainer to
+confirm the account is clean; **D56 accepted Q1 as recommended, but whether the live account really has no other local plugin is not established by this record: UNVERIFIED, S0 and S1's `doctor` check it.**
 
 ## A2.1 Facts (official docs, read-only through subagents, accessed 2026-12-03; [V] = read verbatim, [S] = the tool's summary, to re-verify)
 
@@ -169,20 +170,43 @@ and a name outside `[A-Za-z0-9._-]` is refused at config load), and **counts onl
 | **S3** | Identity check: the decoder reads `plugins[].name`/`path`, `plugin_errors`, `mcp_servers[].name`/`status`, `mcp_server_errors`, `tools` (bounded); the exact `(name, path)` multiset, the exact `connected` word, errors empty, the tools reconciliation, closed-word diagnostics (counts only), the audit name source; fake CLI reporting allowlisted, extra, missing, duplicated, same-name-different-path and unreadable sets | count-only check (an equal count with a different name passes); **same name, different path accepted**; **`plugin_errors` ignored**; a duplicated name accepted; an extra server accepted; a `pending` or `failed` server accepted; an init-reported name in the audit or the diagnostic; the tools check dropped; **"a server tool outside `mcp_tools` fails the run"** (it must NOT fail: a server exposing `a`, `b`, `c` with only `a` allowed passes); **"an `mcp__` name of an unlisted server accepted"**; **"a non-MCP extra tool (`Bash`) accepted"**; a missing `mcp_tools` entry accepted; `mcp_server_errors` absent treated as failure (or present-and-non-empty as success) |
 | **S4** | `extensions` in the capabilities block (golden, additive), the console line, audit names (config names on a match, counts on a mismatch), and the A1 canary/acceptance driver expectations with an allowlisted fake server | a name outside the pattern shown; the capabilities block lists a name the config lacks |
 
-**S0 (evidence, before S2 and S3, not a PR of this record):** run the pinned CLI with an allowlisted fake MCP server and a vendored plugin, under the operator's eye, and record
+**S0 (evidence, before S2 and S3, not a PR of this record):** besides the fake-server run below, S0 **verifies the five first extensions of D56 Q5 (section A2.5)** from their official sources; run the pinned CLI with an allowlisted fake MCP server and a vendored plugin, under the operator's eye, and record
 (a) whether init `tools` lists MCP tool names (the docs say it does for connected servers), (b) whether a plugin's MCP server appears in `mcp_servers`, (c) whether `disableAllHooks`
 stops plugin hooks and whether a plugin `PermissionRequest` hook can approve a call, (d) that `plugins[].path` is reported on the pinned version and the minimum version for it,
 (e) whether `${VAR}` expands in `--mcp-config`, (f) the managed-MCP behaviour of `--strict-mcp-config`, and (g) how often the pinned version reports `pending` at init for a healthy local server, and whether a bounded wait before the first prompt is possible in `-p`. Nothing in S2 or S3 is final until S0.
 
-## A2.5 Maintainer questions (five)
+**S0b (the D56 Q5 extensions; part of S0, read-only, official sources only, no config written before it is done).** For each of GitHub MCP (read-only), Context7 MCP, codegraph MCP
+(https://github.com/colbymchenry/codegraph), Hallmark (https://www.usehallmark.com/) and superpowers skills (https://claudecowork.im/resources/superpowers), S0 records: the **type**
+(MCP server, plugin, or skills), the **transport** (stdio, http), the **secrets needed** (which token, which file), whether it exposes **read-only or write tools** (and whether the write ones
+can be excluded), the **license**, and a **pinnable version** (a tag, a digest, a vendored copy). Anything S0 cannot establish from an official source is marked UNVERIFIED in its record and the
+extension is not configured. **No secret is created by a worker**: a token or key file is the maintainer's to create and place (item 2 of section A2.3). Until S0b is done, all five are
+UNVERIFIED on the six points above; nothing in this record states any of them.
+
+## A2.5 Maintainer questions and the D56 answers (five)
+
+**D56** (maintainer, 2026-12-03, recorded in #117) accepted Q1 to Q4 as recommended and answered Q5; each answer follows its question.
 
 1. **Plugin source and the account.** Vendored directories with a recomputed digest copied to a per-run staging directory (recommended), or marketplace plugins by name; **and is the
    account clean** (no local plugins in its user scope; the dedicated account of A1)?
+   **Decided (D56 Q1, 2026-12-03): vendored plugin directories with a recomputed digest, copied to a per-run staging directory.** The clean dedicated account stays the precondition; whether the live account is clean is UNVERIFIED (S0, S1's `doctor`).
 2. **MCP tool approval.** Exact tool names in `mcp_tools` (recommended; naming a tool is your standing approval), or a per-server wildcard for `read_only` servers?
+   **Decided (D56 Q2, 2026-12-03): exact MCP tool names in `mcp_tools`** (naming a tool is the standing approval); no per-server wildcard.
 3. **MCP secrets.** The server reads its token from a file listed in `mcp_secret_files` and covered by the deny list (recommended), or Cirak exports referenced variables from a `0600`
    env file; and do you accept the residual that a same-user OpenCode agent can read those files?
+   **Decided (D56 Q3, 2026-12-03): MCP secrets live in files covered by the deny list** (`mcp_secret_files`); **the same-user residual is accepted.**
 4. **OpenCode.** Report-only (recommended, after S0 finds the endpoint) or refuse a session whose loaded set differs from an allowlist?
+   **Decided (D56 Q4, 2026-12-03): OpenCode is report-only** (after S0 finds the native endpoint); no refusal on a differing loaded set.
 5. **First extension.** Which concrete plugin or MCP server do you want first? It decides what S0 exercises and whether `trust: write` is needed at all.
+   **Decided (D56 Q5, 2026-12-03): the first extensions are** GitHub MCP (read-only), Context7 MCP, codegraph MCP (https://github.com/colbymchenry/codegraph), Hallmark
+   (https://www.usehallmark.com/) and the superpowers skills (https://claudecowork.im/resources/superpowers). **S0 exercises and verifies each from official sources** (S0b above:
+   type, transport, secrets needed, read-only versus write tools, license, pinnable version) **before any configuration; no secret is created by a worker.** Everything about these
+   five is **UNVERIFIED** in this record (nothing was fetched for it). Open points, not decisions:
+   - **`trust: write`:** needed for none of the five **only if** S0b confirms that GitHub MCP can be limited to read-only tools; if any of them exposes write tools that cannot be
+     excluded, that is a DESIGN-QUESTION for the maintainer, not decided here.
+   - **DESIGN-QUESTION (not decided here):** this amendment models two extension kinds, plugin directories (`--plugin-dir`) and MCP servers (`--mcp-config`). Hallmark and the
+     superpowers skills may be skills or plugin-packaged skills; if S0b finds a skills-only artifact that neither kind carries, whether A2 gains a third kind (the skills vendored inside
+     a plugin directory is already allowed by the existing model) is a maintainer decision.
+   - Whether each of the five works at all in a headless single-user `claude -p` run (an MCP server reported `pending` at init, S0 item g) is UNVERIFIED.
 
 ## A2.6 Limitations
 

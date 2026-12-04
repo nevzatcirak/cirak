@@ -16,8 +16,8 @@ This document writes no code. It amends, **for one new mode only**:
 
 The two-user mode of ADR-021 (wrapper, sudoers, `hbclaude`) is unchanged and stays the hardened option.
 
-**Amendment A2 (PROPOSED, D50, 2026-12-03):** [ADR-021-A2-extensions.md](ADR-021-A2-extensions.md) proposes operator-chosen plugins and MCP servers
-under a name-exact identity check. Nothing in this document changes until it is accepted.
+**Amendment A2 (ACCEPTED, D56, 2026-12-03):** [ADR-021-A2-extensions.md](ADR-021-A2-extensions.md) adds operator-chosen plugins and MCP servers
+under a name-exact identity check. Nothing in this document changes until a slice of A2 is merged (the implementation slices are queued).
 
 Binding inputs: ADR-010 (single writer), ADR-011/017/018/020, ADR-021 as accepted live (R6, 2026-11-21), ADR-029 and its
 D40 amendment (every user, root included, has an independent Cirak), AGENTS.md security invariants (no bypass of native
