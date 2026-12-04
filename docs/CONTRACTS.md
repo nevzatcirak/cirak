@@ -1007,6 +1007,21 @@ no child"; weaker than OpenCode's `idle`).
   for old behavior. No promised numeric total, snapshot consistency or synthetic
   cursor; an upstream server ignoring the limit fails closed.
 
+### ADR-033 S1: `list_projects` (read-only; registered only when configured)
+
+`list_projects {}` (no input; the schema is the empty closed object) -> `{projects: [{name, remote, harnesses, trust_instructions, state, created_at}], count, limit}`, sorted by
+`name`, where `remote` is `<org>/<repo>`, `harnesses` a subset of `opencode` and `claudecode`, `state` one of `registered`, `cloning`, `cloned`, `clone_failed`, `session_ready`,
+`paused` and `limit` is `projects.max_projects`. It is **read-only and additive**: it clones nothing, opens no network connection, reads no credential and lists no session; it
+never shows a path, a URL, the organisation allowlist or the credential file. It is registered only when the projects keys below are set, so a deployment without them lists the
+same tools as before (with them, `doctor --smoke` expects it). The registry is a Bridge-owned `0600` file `projects.json` in the `0700` directory `projects.registry_dir`, written
+atomically (temp file, fsync, rename, directory fsync) and opened through an `os.Root`; an unsafe or malformed file is a startup refusal, and an entry that fails the allowlist, the
+name, the harness or the state rules is ignored with a warning (the registry widens nothing). S1 opens the registry **read-only** and has no tool that adds a project: the write path
+(`Registry.Add`) exists for the S2 clone runner and is covered by tests only. The dashboard's future Projects page reads it through the separate read-only `ProjectsSource` interface
+(its method set is pinned; `Source` is unchanged). **Validation** (one function for Chat and the console): a remote is `<org>/<repo>` or `github.com/<org>/<repo>` (one optional
+`github.com/` prefix, then an optional `.git`, then exactly one slash), the organisation lower-case, `^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$` and in `projects.remote_allow`, the
+repository `^[A-Za-z0-9._-]{1,100}$` and not `.` or `..`, at most 200 bytes; no scheme, `@`, `:`, `?`, `#`, `%`, backslash, space or control character can pass, and the clone URL
+is **built** as `https://github.com/<org>/<repo>.git`, never taken from the input. A project name is `^[a-z0-9][a-z0-9._-]{0,63}$`.
+
 ### ADR-022 S3: `list_catalog` (read-only; registered only when configured)
 
 `list_catalog {root?, state?, updated_since?, created_by_bridge?, harness_name?,
@@ -1432,6 +1447,13 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_DASHBOARD_REDACT_EXTRA` | **Slice-5a proposal name** (the ADR names none): a JSON array of at most 16 RE2 patterns of 1 to 256 bytes, additive to the shipped redaction list (always on). An invalid value is a startup error and is never logged. |
 | `CIRAK_CONSOLE_CODE_URL` (`console.code_url`) | ADR-031 S5: the code-server address of the "Open in VS Code" deep link, `https://<host>` only (no userinfo, port, path, query or fragment). Set together with `console.code_hosts`; an invalid pair is a `config check`/`doctor` refusal and a startup error. Operator runbook: `docs/deploy/CONSOLE.md`. |
 | `CIRAK_CONSOLE_CODE_HOSTS` (`console.code_hosts`) | ADR-031 S5: comma-separated lower-case DNS names; the host of `console.code_url` must be byte-equal to one. The deep link is built only from a listed session's admitted root, percent-encoded; the session page then also shows the terminal commands as text. |
+| `CIRAK_PROJECTS_REMOTE_ALLOW` (`projects.remote_allow`) | ADR-033 S1: comma-separated lower-case GitHub **organisation** names (at most 32), never a URL; the organisation of every remote must be in it. Setting any `projects.*` key requires this, `projects.clone_root` and `projects.registry_dir` together (a partial set is a startup and `config check` refusal). |
+| `CIRAK_PROJECTS_CLONE_ROOT` (`projects.clone_root`) | ADR-033 S1: absolute, clean directory the S2 clones will live under (`<clone_root>/<name>`); S1 never writes there. |
+| `CIRAK_PROJECTS_REGISTRY_DIR` (`projects.registry_dir`) | ADR-033 S1 (a design gap of the ADR, which names no location, flagged for the maintainer): absolute directory, mode `0700`, owned by the service user, holding the registry file `projects.json`. |
+| `CIRAK_PROJECTS_DEFAULT_HARNESSES` (`projects.default_harnesses`) | ADR-033 S1: comma-separated subset of `opencode`, `claudecode` applied to a project registered without a list (default `opencode`). |
+| `CIRAK_PROJECTS_CREDENTIAL_FILE` (`projects.credential_file`) | ADR-033 S1: a **reference** to the read-only token file (a secret reference: shown only as set or unset). **S1 never opens it**; S2 reads it only through a credential helper and adds it to the Claude deny list. |
+| `CIRAK_PROJECTS_MAX_PROJECTS` (`projects.max_projects`) | ADR-033 S1: 1 to 500 (default 50); `Add` refuses at the cap and a registry file over it loads with a warning. |
+| `CIRAK_PROJECTS_ONBOARD_PER_HOUR` (`projects.onboard_per_hour`) | ADR-033 S1: 1 to 100 (default 10); validated and reported only, enforced by the S2 onboarding path. |
 
 - **Routes:** `/` (session list), `/session/<harness>/<id>` (detail, executions, diffs),
   `/session/<harness>/<id>/turn/<message>` (one turn's diff), `/session/<harness>/<id>/timeline` with its JSON twin

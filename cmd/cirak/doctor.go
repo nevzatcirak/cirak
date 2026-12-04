@@ -19,6 +19,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // `cirak doctor` (ADR-027 section 3): read-only diagnostics, safe to paste. It runs everything `config check`
@@ -520,7 +521,7 @@ var doctorBaseTools = []string{"find_sessions", "get_execution_result", "get_exe
 	"interrupt_execution", "list_repositories", "list_sessions", "read_session_history", "send_prompt"}
 var doctorArchiveTools = []string{"archive_session", "close_session", "unarchive_session"}
 
-// expectedTools is the surface the configuration asks for: the 11 base tools, reply_permission unless the relay
+// expectedTools is the surface the configuration asks for: the 11 base tools, list_projects when the projects keys are set (ADR-033 S1), reply_permission unless the relay
 // is off, list_catalog with a lifecycle config, create_session when it is not read-only; the archive trio is
 // allowed (not required) with an overlay and no read-only, because a second writer without the lock lacks them.
 func expectedTools(env func(string) string, uid int, readOnly bool) (required, allowed map[string]bool) {
@@ -530,6 +531,9 @@ func expectedTools(env func(string) string, uid int, readOnly bool) (required, a
 	}
 	if mode, err := permissionRelayMode(env); err == nil && mode != "off" {
 		required["reply_permission"], allowed["reply_permission"] = true, true
+	}
+	if pcfg, err := projects.FromEnv(env); err == nil && pcfg != nil {
+		required["list_projects"], allowed["list_projects"] = true, true // ADR-033 S1: the read-only registry listing
 	}
 	if cfg, overlayDir, err := lifecycleConfig(env, uid); err == nil && cfg != nil {
 		required["list_catalog"], allowed["list_catalog"] = true, true

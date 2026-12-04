@@ -39,6 +39,9 @@ type Server struct {
 	// Catalog enables the read-only list_catalog tool (ADR-022 S3). Nil leaves the tool
 	// unregistered, so a deployment without lifecycle configuration is unchanged.
 	Catalog *CatalogConfig
+	// Projects enables the read-only list_projects tool (ADR-033 S1). Nil leaves the tool unregistered, so a deployment without projects configuration is
+	// unchanged.
+	Projects *ProjectsConfig
 	// Claude is the ADR-021 Claude Code adapter. Nil (the default) leaves every claudecode:
 	// session ID refused as "not enabled" and every OpenCode response untouched.
 	Claude ClaudeHarness
@@ -253,6 +256,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		tctx, trace := execution.WithReplyTrace(ctx)
 		record.replyTrace, record.replyCtx = trace, tctx
 		return s.replyPermissionCall(tctx, a)
+	case "list_projects":
+		return s.listProjects(), nil
 	case "list_sessions":
 		list, e := s.discover(ctx)
 		return Sessions{Sessions: nonnil(list)}, e
@@ -418,6 +423,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		register[FindInput, FoundSessions](server, s, "find_sessions", "Find authorized sessions by repository, workspace or parent; sorted by session ID; limit 1–200, offset 0–1000", func(a FindInput) args {
 			return args{RepositoryID: a.RepositoryID, WorkspaceID: a.WorkspaceID, ParentSessionID: a.ParentSessionID, Limit: a.Limit, Offset: a.Offset}
 		})
+		if s.Projects != nil && s.Projects.Registry != nil {
+			register[EmptyInput, ProjectsOutput](server, s, "list_projects", listProjectsDescription, func(EmptyInput) args { return args{} })
+		}
 		if s.Catalog != nil && s.Catalog.Roots != nil {
 			register[CatalogInput, Catalog](server, s, "list_catalog", "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are omitted until their adapter is wired.", func(a CatalogInput) args {
 				return args{Root: a.Root, State: a.State, UpdatedSince: a.UpdatedSince, CreatedByBridge: a.CreatedByBridge, HarnessName: a.HarnessName, IncludeArchived: a.IncludeArchived, Limit: a.Limit, Offset: a.Offset}
@@ -473,7 +481,7 @@ func validateArgs(name string, a args) error {
 	}
 	allowed := map[string]bool{}
 	switch name {
-	case "list_sessions", "list_repositories", "get_repository", "find_sessions":
+	case "list_sessions", "list_repositories", "get_repository", "find_sessions", "list_projects":
 	case "list_catalog":
 		if _, e := parseCatalogFilter(a); e != nil {
 			return e

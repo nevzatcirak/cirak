@@ -21,6 +21,7 @@ func TestParseAcceptsTheDocumentedShape(t *testing.T) {
 	  "permission": {"relay": "off", "incarnation": "off"},
 	  "dashboard": {"socket": "/run/cirak-dashboard/dash.sock", "addr": "", "redact_extra": []},
 	  "console": {"listen": "10.0.0.2:9443", "tls_cert": "/etc/cirak/console.crt", "tls_key": "/etc/cirak/console.key", "socket": "/run/cirak-dashboard/dash.sock", "hosts": ["console.example.test"], "gate_secret_file": "/etc/cirak/console-gate.secret", "code_url": "https://code.example.test/", "code_hosts": ["code.example.test"], "allowed_identities": "[{\"user\":\"maintainer\",\"email\":\"maintainer@example.test\"}]"},
+	  "projects": {"remote_allow": ["shyntr"], "clone_root": "/srv/cirak/projects", "registry_dir": "/var/lib/cirak/projects", "default_harnesses": ["opencode"], "credential_file": "/etc/cirak/github-token", "max_projects": 50, "onboard_per_hour": 10},
 	  "limits": {"token_max_lifetime": "168h", "claude_max_turns": 20, "claude_max_budget_usd": "", "claude_run_max": "15m"},
 	  "liveness": {"no_progress_s": 120, "tool_long_s": 600}
 	}`))
@@ -117,8 +118,8 @@ func TestEveryKeyIsInTheSchemaOnceWithADistinctEnvName(t *testing.T) {
 			t.Errorf("Lookup(%s)", k.Path)
 		}
 	}
-	if len(Keys) != 53 {
-		t.Errorf("ADR-027 section 1.3, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys and the seven ADR-031 S1 console keys and the two S5 deep-link keys have 53 keys, the schema has %d", len(Keys))
+	if len(Keys) != 60 {
+		t.Errorf("ADR-027 section 1.3, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys, the seven ADR-031 S1 console keys, the two S5 deep-link keys and the seven ADR-033 S1 projects keys have 60 keys, the schema has %d", len(Keys))
 	}
 	// Exactly one key is display-only (section 1.2).
 	var open []string
