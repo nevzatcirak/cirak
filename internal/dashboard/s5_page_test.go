@@ -63,7 +63,7 @@ func s5Page(t *testing.T, src Source, link func([]string, string) (string, bool)
 	return rec.Code, rec.Body.String()
 }
 
-var s5LinkRe = regexp.MustCompile(`<a class="btn btn--primary" href="([^"]*)"[^>]*>Open the project folder in VS Code</a>`)
+var s5LinkRe = regexp.MustCompile(`<a class="btn btn--primary nowrap" href="([^"]*)"[^>]*>Open the project folder in VS Code</a>`)
 
 func TestS5TheLinkIsOnlyForAListedSessionsOwnRoot(t *testing.T) {
 	var calls s5Calls

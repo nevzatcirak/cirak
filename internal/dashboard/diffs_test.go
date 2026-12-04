@@ -165,12 +165,12 @@ func TestClaudeCodeSessionsShowDiffUnavailableAdr021Pending(t *testing.T) {
 // still renders within the 5 s bound.
 func TestFailingOrSlowNativeDiffIsUnavailableAndThePageRenders(t *testing.T) {
 	src := diffSource(t)
-	src.workErr = errors.New("boom <b>secret</b>")
+	src.workErr = errors.New("boom <b>leakedvalue</b>")
 	src.turnsErr = context.DeadlineExceeded
 	src.turnDiffErr = errors.New("native 500")
 	h := NewHandler(src, nil)
 	code, body, _ := fetch(h, "/session/opencode/"+sesID)
-	if code != http.StatusOK || !strings.Contains(body, `">`+LabelUnavailable+`</span>`) || strings.Contains(body, "boom") || strings.Contains(body, "secret") {
+	if code != http.StatusOK || !strings.Contains(body, `">`+LabelUnavailable+`</span>`) || strings.Contains(body, "boom") || strings.Contains(body, "leakedvalue") {
 		t.Fatalf("detail with failing reads = %d\n%s", code, body)
 	}
 	if !strings.Contains(body, "turn list unavailable (timeout)") {
