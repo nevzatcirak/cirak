@@ -402,7 +402,7 @@ func (d *dash) listHandler(base, active string) http.Handler {
 			d.unavailablePage(ctx, w, p)
 			return
 		}
-		p.Rows, p.Truncate = listRows(rows)
+		p.Rows, p.Truncate = listRows(rows, d.red)
 		p.CountText = sessionsCountText(len(rows))
 		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), relTime(now, now)
 		for i := range p.Rows {

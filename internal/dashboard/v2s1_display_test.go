@@ -78,7 +78,7 @@ func TestV2S1ShortPathCollisionGetsStableSuffix(t *testing.T) {
 		{Harness: "opencode", ID: "ses_a", Root: long(a)}, {Harness: "opencode", ID: "ses_b", Root: long(b)},
 		{Harness: "opencode", ID: "ses_c", Root: long(c)}, {Harness: "opencode", ID: "ses_d", Root: "/srv/other/project/services/shipping/extra-extra-extra"},
 	}
-	out, _ := listRows(rows)
+	out, _ := listRows(rows, nil)
 	sum := func(p string) string { s := sha256.Sum256([]byte(p)); return hex.EncodeToString(s[:])[:6] }
 	want := map[string]string{
 		"ses_a": "…/billing/extra (" + sum(long(a)) + ")", "ses_b": "…/billing/extra (" + sum(long(b)) + ")",
@@ -90,14 +90,14 @@ func TestV2S1ShortPathCollisionGetsStableSuffix(t *testing.T) {
 		}
 	}
 	// Stable: the same input gives the same suffix on every call, and the suffix is 6 lowercase hex digits.
-	again, _ := listRows(rows)
+	again, _ := listRows(rows, nil)
 	for i := range out {
 		if out[i].PathShort != again[i].PathShort {
 			t.Errorf("%s: the suffix is not stable", out[i].ID)
 		}
 	}
 	// Two rows with the very same full path are the same place: no suffix on either.
-	same, _ := listRows([]Session{{Harness: "opencode", ID: "ses_1", Root: long(a)}, {Harness: "opencode", ID: "ses_2", Root: long(a)}})
+	same, _ := listRows([]Session{{Harness: "opencode", ID: "ses_1", Root: long(a)}, {Harness: "opencode", ID: "ses_2", Root: long(a)}}, nil)
 	for _, r := range same {
 		if strings.Contains(r.PathShort, "(") {
 			t.Errorf("%s: a suffix on an unambiguous path: %q", r.ID, r.PathShort)

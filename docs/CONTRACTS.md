@@ -1581,7 +1581,9 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   "Show archived" toggle (`?archived=1`) replaces the Catalog destination and keeps its own base (`/sessions` or `/`). The top bar now has **four**
   destinations, Overview (`/`), Sessions (`/sessions`), Audit and Health; `/executions`, `/catalog` and their JSON twins keep working (bookmarks, the gate
   allowlist) and mark no destination. The console gate's exact-route allowlist gains `/sessions` (GET and HEAD only; the pin test lists it). No new script,
-  token, write or free text; redaction is unchanged.
+  token, write or free text. **Redaction (DQ6):** every list row (the `/` and `/sessions` pages, the `/api/state` JSON twin and the catalog) goes through the page's
+  redactor and the display caps for its title, root and lifecycle root, before the paths are disambiguated and before the rows are grouped, so the group
+  heading and its tooltip are built from the redacted root (two sessions whose roots differ only in a secret share one group).
 - **Session page v3 (ADR-023 A2, slice S2).** The session page gains a header chip row (harness, state, model, agent, repository, last
   activity; the identity block is a closed `<details>`), the **visual execution timeline** (one bar per execution on a zero-based time axis,
   drawn by the template as inline SVG from typed numbers, labels and the executions table in HTML as the linked text alternative), Timeline

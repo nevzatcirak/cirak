@@ -230,14 +230,17 @@ func toAPISession(r sessionRow) apiSession {
 }
 
 // listRows applies the list cap and the row normalization once, for the HTML and
-// the JSON alike.
-func listRows(rows []Session) (out []sessionRow, truncated string) {
+// the JSON alike. Every row goes through the page's redactor and the display caps (ADR-023 A2 S3, DQ6) before the paths are disambiguated and
+// before the rows are grouped, so the group key and heading are built from the redacted root. A nil redactor only caps.
+func listRows(rows []Session, red *Redactor) (out []sessionRow, truncated string) {
 	if len(rows) > maxListRows {
 		truncated = fmt.Sprintf("Showing the first %d of %d sessions.", maxListRows, len(rows))
 		rows = rows[:maxListRows]
 	}
 	for _, s := range rows {
-		out = append(out, toRow(s))
+		row := toRow(s)
+		redactRow(red, &row)
+		out = append(out, row)
 	}
 	disambiguatePaths(out)
 	return out, truncated
@@ -370,7 +373,7 @@ func (d *dash) buildList(ctx context.Context) ([]byte, error) {
 	m.Connected = true
 	m.Message = fmt.Sprintf("%d sessions.", len(rows))
 	m.Count, m.CountText = len(rows), sessionsCountText(len(rows))
-	shown, trunc := listRows(rows)
+	shown, trunc := listRows(rows, d.red)
 	m.Truncated = trunc
 	for _, r := range shown {
 		m.Sessions = append(m.Sessions, toAPISession(r))
