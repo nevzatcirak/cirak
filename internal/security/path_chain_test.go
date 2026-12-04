@@ -3,6 +3,7 @@
 package security
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -468,5 +469,118 @@ func chmodSecurity(t *testing.T, p string, m fs.FileMode) {
 	t.Helper()
 	if err := os.Chmod(p, m); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// R950-FIX-2 (A #957 N1): a ".." in a root-owned link's text is applied to the RESOLVED directory, as the kernel does, never collapsed lexically.
+// Shape: root link s/rl -> <T>/t/hop/../dest, t root-owned 0755, t/hop a link owned by uid 1234 -> <T>/w/evil, w root-owned 0777. The kernel
+// resolves hop first and goes up from its target (w), so hop must be inspected (and refused); the lexical form <T>/t/dest is clean and hid it.
+func TestChainDotDotAfterALinkInARootLinkIsResolvedNotCollapsed(t *testing.T) {
+	T := t.TempDir()
+	tdir := filepath.Join(T, "t")
+	mkdirMode(t, tdir, 0o755)
+	mkdirMode(t, filepath.Join(tdir, "dest"), 0o700) // the lexical decoy: clean
+	w := filepath.Join(T, "w")
+	mkdirMode(t, w, 0o777)
+	mkdirMode(t, filepath.Join(w, "evil"), 0o755)
+	mkdirMode(t, filepath.Join(w, "dest"), 0o700) // where the kernel really lands
+	hop := filepath.Join(tdir, "hop")
+	if err := os.Symlink(filepath.Join(w, "evil"), hop); err != nil {
+		t.Fatal(err)
+	}
+	_, link, owners := linkTree(t, tdir+"/hop/../dest") // the raw text: filepath.Join would collapse it
+	owners = systemOwners(T, owners)
+	owners[T], owners[tdir], owners[w], owners[hop] = 0, 0, 0, 1234
+	issues, ex, err := CheckPrivateChain(link, me, ChainOptions{Owner: ownerAs(owners)})
+	_, _ = ex, err
+	if kinds(issues)[hop] != ChainSymlink {
+		t.Fatalf("N1: the link before the .. was not inspected: %v", paths(issues))
+	}
+}
+
+// The control: a ".." after a real directory (no link before it) is still accepted.
+func TestChainCleanDotDotInARootLinkIsAccepted(t *testing.T) {
+	T := t.TempDir()
+	a := filepath.Join(T, "a")
+	mkdirMode(t, a, 0o755)
+	dest := filepath.Join(T, "dest")
+	mkdirMode(t, dest, 0o755)
+	mkdirMode(t, filepath.Join(dest, "leaf"), 0o700)
+	_, link, owners := linkTree(t, a+"/../dest") // the raw text
+	owners = systemOwners(T, owners)
+	owners[T], owners[a] = 0, 0
+	issues, exists, _ := CheckPrivateChain(filepath.Join(link, "leaf"), me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	if len(issues) != 0 || !exists {
+		t.Fatalf("a clean .. was refused: %v exists %v", paths(issues), exists)
+	}
+}
+
+// A #957 R7: a RELATIVE target is resolved against the link's own directory, not the root.
+func TestChainRelativeRootLinkTargetIsResolvedFromTheLinkDirectory(t *testing.T) {
+	base := t.TempDir()
+	sys := filepath.Join(base, "sys")
+	mkdirMode(t, sys, 0o755)
+	mkdirMode(t, filepath.Join(sys, "dest"), 0o775) // group-writable: must be named when reached through the relative link
+	mkdirMode(t, filepath.Join(sys, "dest", "leaf"), 0o700)
+	link := filepath.Join(sys, "rl")
+	if err := os.Symlink("dest", link); err != nil {
+		t.Fatal(err)
+	}
+	owners := systemOwners(base, map[string]uint32{base: 0, sys: 0, link: 0})
+	issues, exists, _ := CheckPrivateChain(filepath.Join(link, "leaf"), me, ChainOptions{PrivateLeaf: true, Owner: ownerAs(owners)})
+	if !exists || kinds(issues)[filepath.Join(sys, "dest")] != ChainWritable {
+		t.Fatalf("a relative root link target: %v exists %v", paths(issues), exists)
+	}
+}
+
+// A #957 R6: a link loop and a chain longer than the cap end with a symlink issue (no hang, no silent pass).
+func TestChainRootLinkLoopsAndLongChainsStopAtTheCap(t *testing.T) {
+	base := t.TempDir()
+	sys := filepath.Join(base, "sys")
+	mkdirMode(t, sys, 0o755)
+	loop := filepath.Join(sys, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	owners := systemOwners(base, map[string]uint32{base: 0, sys: 0, loop: 0})
+	links := []string{}
+	for i := 0; i < maxChainLinks+2; i++ {
+		links = append(links, filepath.Join(sys, fmt.Sprintf("l%02d", i)))
+	}
+	dest := filepath.Join(sys, "dest")
+	mkdirMode(t, dest, 0o700)
+	for i, l := range links {
+		next := dest
+		if i+1 < len(links) {
+			next = links[i+1]
+		}
+		if err := os.Symlink(next, l); err != nil {
+			t.Fatal(err)
+		}
+		owners[l] = 0
+	}
+	for name, p := range map[string]string{"self-loop": loop, "chain over the cap": links[0]} {
+		issues, _, _ := CheckPrivateChain(p, me, ChainOptions{Owner: ownerAs(owners)})
+		found := false
+		for _, i := range issues {
+			found = found || i.Kind == ChainSymlink
+		}
+		if !found {
+			t.Errorf("%s: no symlink issue at the cap: %v", name, paths(issues))
+		}
+	}
+}
+
+// A #957 R5: a relative or unclean path is refused before anything is opened, even when the same text exists below "/".
+func TestFixGoWRefusesARelativeOrUncleanPathThatWouldResolveFromRoot(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "d")
+	mkdirMode(t, dir, 0o777)
+	for _, p := range []string{strings.TrimPrefix(dir, "/"), dir + "/.", filepath.Dir(dir) + "//d"} {
+		if _, _, err := FixGoW(p, os.Geteuid()); err == nil {
+			t.Errorf("FixGoW(%q) was accepted", p)
+		}
+	}
+	if modeOf(t, dir).Perm() != 0o777 {
+		t.Fatal("a refused path still changed the directory")
 	}
 }

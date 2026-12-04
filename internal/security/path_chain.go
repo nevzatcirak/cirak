@@ -36,7 +36,7 @@ const (
 	ChainUninspect = "cannot_inspect"
 )
 
-// maxChainLinks bounds the system symlinks one check resolves.
+// maxChainLinks bounds the system symlinks one check resolves (in total, across nested links).
 const maxChainLinks = 8
 
 // ChainIssue is one offending component. Fixable is true only for a directory owned by the user whose only fault is group or other
@@ -120,7 +120,7 @@ func CheckPrivateChain(path string, uid int, opt ChainOptions) (issues []ChainIs
 	if opt.Lstat == nil {
 		opt.Lstat = os.Lstat
 	}
-	issues, exists = walkChain(path, uid, opt, 0)
+	issues, exists = walkChain(path, uid, opt)
 	return dedupeIssues(issues), exists, nil
 }
 
@@ -137,12 +137,33 @@ func components(path string) []string {
 	return out
 }
 
-func walkChain(path string, uid int, opt ChainOptions, links int) ([]ChainIssue, bool) {
+func walkChain(path string, uid int, opt ChainOptions) ([]ChainIssue, bool) {
+	// The walk resolves one component at a time, like the kernel (R950-FIX-2, A #957 N1). cur is always a directory the walk has
+	// inspected and found to be a real directory, so "." is ignored and ".." moves to cur's parent, which the walk has also inspected
+	// (every ancestor of cur was walked first). An allowed root-owned link is read ONCE and its text is pushed in front of the remaining
+	// components: an absolute text restarts at "/", a relative text continues from the link's directory. Nothing is ever collapsed
+	// lexically, so a ".." after a link applies to the link's resolved target, and that link is inspected first.
 	var issues []ChainIssue
-	comps := components(path)
-	parentClean := true
-	for idx, c := range comps {
-		leaf := idx == len(comps)-1
+	queue := splitComponents(path)
+	cur := "/"
+	clean := map[string]bool{"/": true}
+	links := 0
+	// "/" itself is checked like any other component.
+	if done, iss, exists := checkComponent("/", len(queue) == 0, uid, opt, &issues, clean); done {
+		return iss, exists
+	}
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		c := filepath.Join(cur, name)
+		leaf := len(queue) == 0
 		info, err := opt.Lstat(c)
 		if errors.Is(err, fs.ErrNotExist) {
 			return issues, false
@@ -155,53 +176,89 @@ func walkChain(path string, uid int, opt ChainOptions, links int) ([]ChainIssue,
 			return append(issues, ChainIssue{Path: c, Kind: ChainUninspect, Leaf: leaf}), true
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			if owner == 0 && parentClean && idx > 0 && links < maxChainLinks {
-				// Read the link ONCE and walk its text from the root with the same rules (R950-FIX-1, A F2): a nested link that is not
-				// root-owned, or one in a parent that is not clean, is refused and named, never resolved silently. Every component above c is
-				// a real directory (a link there would already have restarted the walk), so a relative target is joined to c's own parent.
+			if owner == 0 && clean[cur] && links < maxChainLinks {
 				target, err := os.Readlink(c)
 				if err != nil || target == "" {
 					return append(issues, ChainIssue{Path: c, Kind: ChainUninspect, Leaf: leaf}), true
 				}
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(filepath.Dir(c), target)
+				links++
+				if filepath.IsAbs(target) {
+					cur = "/"
 				}
-				rest := strings.TrimPrefix(path, c)
-				sub, exists := walkChain(filepath.Clean(target+rest), uid, opt, links+1)
-				return append(issues, sub...), exists
+				queue = append(splitComponents(target), queue...)
+				continue
 			}
 			return append(issues, ChainIssue{Path: c, Kind: ChainSymlink, Mode: info.Mode(), Owner: owner, Leaf: leaf}), true
 		}
-		if !info.IsDir() {
-			return append(issues, ChainIssue{Path: c, Kind: ChainNotDir, Mode: info.Mode(), Owner: owner, Leaf: leaf}), true
+		if done, iss, exists := checkInfo(c, info, owner, leaf, uid, opt, &issues, clean); done {
+			return iss, exists
 		}
-		perm := info.Mode().Perm()
-		trusted := owner == uint32(uid) || owner == 0
-		clean := true
-		if !trusted {
-			issues = append(issues, ChainIssue{Path: c, Kind: ChainNotOwned, Mode: info.Mode(), Owner: owner, Leaf: leaf})
-			clean = false
-		}
-		// a sticky root-owned directory (/tmp) is exempt; a private leaf is held to its own mode rule below
-		if perm&0o022 != 0 && trusted && !(info.Mode()&fs.ModeSticky != 0 && owner == 0) {
-			i := ChainIssue{Path: c, Kind: ChainWritable, Mode: info.Mode(), Owner: owner, Fixable: owner == uint32(uid), Leaf: leaf}
-			if perm&0o002 == 0 && opt.PrivateGroup(c, info) {
-				i.Note = "a single-member private group makes this harmless in practice, but the rule is no group write"
-			}
-			issues = append(issues, i)
-			clean = false
-		}
-		if leaf && opt.PrivateLeaf {
-			if trusted && owner != uint32(uid) {
-				issues = append(issues, ChainIssue{Path: c, Kind: ChainNotOwned, Mode: info.Mode(), Owner: owner, Leaf: true})
-			}
-			if perm&^0o022 != 0o700 {
-				issues = append(issues, ChainIssue{Path: c, Kind: ChainLeafMode, Mode: info.Mode(), Owner: owner, Leaf: true})
-			}
-		}
-		parentClean = clean
+		cur = c
 	}
 	return issues, true
+}
+
+func splitComponents(p string) []string {
+	var out []string
+	for _, n := range strings.Split(p, "/") {
+		if n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// checkComponent lstats one path and applies checkInfo (used for "/").
+func checkComponent(c string, leaf bool, uid int, opt ChainOptions, issues *[]ChainIssue, clean map[string]bool) (bool, []ChainIssue, bool) {
+	info, err := opt.Lstat(c)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, *issues, false
+	}
+	if err != nil {
+		return true, append(*issues, ChainIssue{Path: c, Kind: ChainUninspect, Leaf: leaf}), true
+	}
+	owner, ok := opt.Owner(c, info)
+	if !ok {
+		return true, append(*issues, ChainIssue{Path: c, Kind: ChainUninspect, Leaf: leaf}), true
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return true, append(*issues, ChainIssue{Path: c, Kind: ChainSymlink, Mode: info.Mode(), Owner: owner, Leaf: leaf}), true
+	}
+	return checkInfo(c, info, owner, leaf, uid, opt, issues, clean)
+}
+
+// checkInfo applies the directory rules to one inspected component that is not a symlink. done is true when the walk must stop (a
+// component that is not a directory); clean[c] records whether c is a clean parent for an allowed root-owned link.
+func checkInfo(c string, info fs.FileInfo, owner uint32, leaf bool, uid int, opt ChainOptions, issues *[]ChainIssue, clean map[string]bool) (bool, []ChainIssue, bool) {
+	if !info.IsDir() {
+		return true, append(*issues, ChainIssue{Path: c, Kind: ChainNotDir, Mode: info.Mode(), Owner: owner, Leaf: leaf}), true
+	}
+	perm := info.Mode().Perm()
+	trusted := owner == uint32(uid) || owner == 0
+	ok := true
+	if !trusted {
+		*issues = append(*issues, ChainIssue{Path: c, Kind: ChainNotOwned, Mode: info.Mode(), Owner: owner, Leaf: leaf})
+		ok = false
+	}
+	// a sticky root-owned directory (/tmp) is exempt; a private leaf is held to its own mode rule below
+	if perm&0o022 != 0 && trusted && !(info.Mode()&fs.ModeSticky != 0 && owner == 0) {
+		i := ChainIssue{Path: c, Kind: ChainWritable, Mode: info.Mode(), Owner: owner, Fixable: owner == uint32(uid), Leaf: leaf}
+		if perm&0o002 == 0 && opt.PrivateGroup(c, info) {
+			i.Note = "a single-member private group makes this harmless in practice, but the rule is no group write"
+		}
+		*issues = append(*issues, i)
+		ok = false
+	}
+	if leaf && opt.PrivateLeaf {
+		if trusted && owner != uint32(uid) {
+			*issues = append(*issues, ChainIssue{Path: c, Kind: ChainNotOwned, Mode: info.Mode(), Owner: owner, Leaf: true})
+		}
+		if perm&^0o022 != 0o700 {
+			*issues = append(*issues, ChainIssue{Path: c, Kind: ChainLeafMode, Mode: info.Mode(), Owner: owner, Leaf: true})
+		}
+	}
+	clean[c] = ok
+	return false, *issues, true
 }
 
 func dedupeIssues(in []ChainIssue) []ChainIssue {

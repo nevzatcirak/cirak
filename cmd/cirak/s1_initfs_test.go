@@ -73,3 +73,19 @@ func TestS1InitClaudePrintsTheAcknowledgement(t *testing.T) {
 		t.Fatalf("init --claude does not print the acknowledgement with what is held:\n%s", c.out.String())
 	}
 }
+
+// R950-FIX-2 (A #957 N3): an unclean absolute path is checked as a chain in its clean form, not by the leaf-only fallback.
+func TestS1PrivateDirChecksTheChainOfAnUncleanAbsolutePath(t *testing.T) {
+	base := privDir(t)
+	shared := filepath.Join(base, "shared")
+	leaf := filepath.Join(shared, "locks")
+	if err := os.MkdirAll(leaf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	chmodT(t, shared, 0o775)
+	for _, p := range []string{shared + "//locks", shared + "/./locks", leaf + "/"} {
+		if _, err := privateDir(p, os.Geteuid()); err == nil || !strings.Contains(err.Error(), shared+" is group- or other-writable") {
+			t.Errorf("privateDir(%q): %v", p, err)
+		}
+	}
+}

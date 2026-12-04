@@ -598,11 +598,12 @@ func unknownEnvNames(environ []string) []string {
 // not an error here (exists false): a service may create it at start.
 // privateDir checks the private path chain of a directory (ADR-032 S1): every component from the root down must be owned by uid or
 // root and not group- or other-writable (a sticky root-owned /tmp is exempt), and the leaf must be owned by uid with mode 0700. The
-// error is a *security.ChainError naming every offending component and, when one is fixable, `cirak doctor --fix`. A path that is not
-// absolute and clean keeps the leaf-only check.
+// error is a *security.ChainError naming every offending component and, when one is fixable, `cirak doctor --fix`. An unclean absolute
+// path is checked in its clean form; only a relative path keeps the leaf-only check (the config validator refuses one before this).
 func privateDir(path string, uid int) (bool, error) {
-	if filepath.IsAbs(path) && filepath.Clean(path) == path {
-		issues, exists, err := security.CheckPrivateChain(path, uid, chainOptions(true))
+	// an unclean absolute path is checked in its clean form (R950-FIX-2, A #957 N3), never by the leaf-only fallback
+	if clean := filepath.Clean(path); filepath.IsAbs(clean) {
+		issues, exists, err := security.CheckPrivateChain(clean, uid, chainOptions(true))
 		if err == nil {
 			if len(issues) > 0 {
 				return true, &security.ChainError{Issues: issues}
