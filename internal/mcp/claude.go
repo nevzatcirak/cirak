@@ -248,15 +248,21 @@ func (s *Server) claudeHistory(id string, a args, onlyExecution string) (History
 	if err != nil {
 		return History{}, &execution.Error{Code: "UPSTREAM_FAILURE", Message: "claudecode history unavailable"}
 	}
+	// ADR-034 S3: a history page (no execution filter) is the newest 5 records by default, text_only by default; the execution
+	// result (onlyExecution) keeps every record of the execution in its record form.
+	limit, textOnly := a.Limit, false
+	if onlyExecution == "" {
+		limit, textOnly = historyLimit(a), historyTextOnly(a)
+	}
 	msgs := []opencode.Message{}
 	for _, r := range res.Records {
 		if onlyExecution != "" && r.ExecutionID != onlyExecution {
 			continue
 		}
-		msgs = append(msgs, claudeMessage(id, r))
+		msgs = append(msgs, claudeMessage(id, r, textOnly))
 	}
-	if a.Limit > 0 && len(msgs) > a.Limit {
-		msgs = msgs[len(msgs)-a.Limit:]
+	if limit > 0 && len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
 	}
 	complete, truncated := !res.Partial && !res.Corrupt, res.Partial
 	h := History{Messages: msgs, Source: "bridge_record", HistoryComplete: &complete, HistoryTruncated: &truncated}
@@ -267,8 +273,11 @@ func (s *Server) claudeHistory(id string, a args, onlyExecution string) (History
 	return h, nil
 }
 
-func claudeMessage(session string, r claudecode.Record) opencode.Message {
+func claudeMessage(session string, r claudecode.Record, textOnly bool) opencode.Message {
 	api := r.API()
+	if textOnly {
+		api = textOnlyRecord(api)
+	}
 	role := "system"
 	switch r.Kind {
 	case claudecode.KindTurnStart:

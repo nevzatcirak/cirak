@@ -1,0 +1,335 @@
+package projects
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// FileName is the registry file inside the registry directory.
+const FileName = "projects.json"
+
+const (
+	fileBound = 256 << 10
+	tmpPrefix = ".projects.tmp-"
+	timeForm  = "2006-01-02T15:04:05Z"
+	fileV     = 1
+)
+
+// The states of a project (ADR-033 section 3). S1 only ever writes "registered"; the other states belong to later slices and are accepted when read.
+const (
+	StateRegistered   = "registered"
+	StateCloning      = "cloning"
+	StateCloned       = "cloned"
+	StateCloneFailed  = "clone_failed"
+	StateSessionReady = "session_ready"
+	StatePaused       = "paused"
+)
+
+var states = map[string]bool{StateRegistered: true, StateCloning: true, StateCloned: true, StateCloneFailed: true, StateSessionReady: true, StatePaused: true}
+
+// Entry is one registered project: {name, remote: "<org>/<repo>", harnesses, trust_instructions, state, created_at}. It carries no path, no URL and no
+// credential: the clone directory is <clone_root>/<name> and the URL is built from the remote.
+type Entry struct {
+	Name              string   `json:"name"`
+	Remote            string   `json:"remote"`
+	Harnesses         []string `json:"harnesses"`
+	TrustInstructions bool     `json:"trust_instructions"`
+	State             string   `json:"state"`
+	CreatedAt         string   `json:"created_at"`
+}
+
+type fileBody struct {
+	V       int     `json:"v"`
+	Entries []Entry `json:"entries"`
+}
+
+// Registry is the Bridge-owned registry file (ADR-033 section 3): 0600, written atomically (a temp file created with O_EXCL, synced, renamed, the
+// directory synced), in a 0700 directory owned by the service user, opened through an os.Root so no path component can be swapped for a symlink. The
+// registry WIDENS NOTHING: every entry must satisfy the configuration allowlist at load, and one that does not is ignored with a warning.
+type Registry struct {
+	cfg     *Config
+	enabled map[string]bool
+	writer  bool
+	now     func() time.Time
+
+	mu       sync.RWMutex
+	root     *os.Root
+	entries  map[string]Entry
+	warnings []string
+}
+
+// Open opens the registry directory and loads the file. An absent file is the empty registry; an unreadable, unsafe or malformed file is an error (the
+// state is unknown, never guessed). enabled names the harnesses this process runs; writer allows Add.
+func Open(cfg *Config, enabled map[string]bool, writer bool) (*Registry, error) {
+	if cfg == nil || cfg.RegistryDir == "" {
+		return nil, errors.New("projects registry: no registry directory configured")
+	}
+	li, err := os.Lstat(cfg.RegistryDir)
+	if err != nil {
+		return nil, fmt.Errorf("projects registry directory: %w", err)
+	}
+	if li.Mode()&os.ModeSymlink != 0 || !li.IsDir() {
+		return nil, errors.New("projects registry directory must be a real directory (no symlink in the final component)")
+	}
+	root, err := os.OpenRoot(cfg.RegistryDir)
+	if err != nil {
+		return nil, fmt.Errorf("projects registry directory: %w", err)
+	}
+	st, err := root.Stat(".")
+	if err != nil || !os.SameFile(st, li) {
+		root.Close()
+		return nil, errors.New("projects registry directory changed while opening")
+	}
+	if st.Mode().Perm() != 0o700 || !ownedByUs(st) {
+		root.Close()
+		return nil, errors.New("projects registry directory must be owned by the service user with mode 0700")
+	}
+	r := &Registry{cfg: cfg, enabled: enabled, writer: writer, now: time.Now, root: root, entries: map[string]Entry{}}
+	if err := r.load(); err != nil {
+		root.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+func ownedByUs(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid()
+}
+
+func nlink(fi os.FileInfo) uint64 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Nlink)
+	}
+	return 0
+}
+
+// Close releases the directory handle.
+func (r *Registry) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.root != nil {
+		r.root.Close()
+	}
+}
+
+func (r *Registry) load() error {
+	li, err := r.root.Lstat(FileName)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("projects registry file: %w", err)
+	}
+	if li.Mode()&os.ModeSymlink != 0 || !li.Mode().IsRegular() {
+		return errors.New("projects registry file is not a regular file")
+	}
+	if li.Mode().Perm() != 0o600 || !ownedByUs(li) || nlink(li) != 1 {
+		return errors.New("projects registry file must be owned by the service user, mode 0600, single link")
+	}
+	if li.Size() > fileBound {
+		return errors.New("projects registry file is over the size bound")
+	}
+	f, err := r.root.Open(FileName)
+	if err != nil {
+		return fmt.Errorf("projects registry file: %w", err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !os.SameFile(fi, li) {
+		return errors.New("projects registry file replaced while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, fileBound+1))
+	if err != nil || len(data) > fileBound {
+		return errors.New("projects registry file unreadable or over the size bound")
+	}
+	var body fileBody
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		return errors.New("projects registry file is not valid JSON of the registry shape")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("projects registry file has trailing data")
+	}
+	if body.V != fileV {
+		return fmt.Errorf("projects registry file has version %d, want %d", body.V, fileV)
+	}
+	for i, e := range body.Entries {
+		if err := r.check(e); err != nil {
+			r.warnings = append(r.warnings, fmt.Sprintf("registry entry %d ignored: %v", i, err))
+			continue
+		}
+		if _, dup := r.entries[e.Name]; dup {
+			r.warnings = append(r.warnings, fmt.Sprintf("registry entry %d ignored: the name is listed twice", i))
+			continue
+		}
+		r.entries[e.Name] = e
+	}
+	if len(r.entries) > r.cfg.MaxProjects {
+		r.warnings = append(r.warnings, fmt.Sprintf("the registry holds %d projects, over projects.max_projects (%d): none can be added", len(r.entries), r.cfg.MaxProjects))
+	}
+	return nil
+}
+
+// check validates one entry against the configuration: the remote through ParseRemote with the allowlist (an entry outside it never loads), the name, the
+// harnesses against the enabled set, the state against the closed set and the time.
+func (r *Registry) check(e Entry) error {
+	if err := ValidName(e.Name); err != nil {
+		return err
+	}
+	if _, err := ParseRemote(e.Remote, r.cfg.RemoteAllow); err != nil {
+		return err
+	}
+	if e.Remote != "" && len(e.Remote) > MaxRemoteInput {
+		return errors.New("remote too long")
+	}
+	if len(e.Harnesses) == 0 {
+		return errors.New("a project needs at least one harness")
+	}
+	if _, err := ParseHarnesses(e.Harnesses, r.enabled); err != nil {
+		return err
+	}
+	if !states[e.State] {
+		return fmt.Errorf("state %q is not a project state", e.State)
+	}
+	if _, err := time.Parse(timeForm, e.CreatedAt); err != nil {
+		return errors.New("created_at is not an RFC 3339 UTC time")
+	}
+	return nil
+}
+
+// Warnings returns what load ignored.
+func (r *Registry) Warnings() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]string(nil), r.warnings...)
+}
+
+// List returns the registered projects sorted by name, as copies.
+func (r *Registry) List() []Entry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]Entry, 0, len(r.entries))
+	for _, e := range r.entries {
+		e.Harnesses = append([]string(nil), e.Harnesses...)
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Len is the number of registered projects.
+func (r *Registry) Len() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.entries)
+}
+
+// Add validates and registers a project with state "registered" and writes the file atomically; on any failure nothing changes in memory or on disk.
+// remote is the typed form (<org>/<repo> or github.com/<org>/<repo>); an empty harness list means the configured defaults. It never clones and never
+// touches the network (ADR-033 S1); the S2 clone runner is the only code that does.
+func (r *Registry) Add(name, remote string, harnesses []string, trustInstructions bool) (Entry, error) {
+	if !r.writer {
+		return Entry{}, errors.New("projects registry is read-only in this process")
+	}
+	if err := ValidName(name); err != nil {
+		return Entry{}, err
+	}
+	rem, err := ParseRemote(remote, r.cfg.RemoteAllow)
+	if err != nil {
+		return Entry{}, err
+	}
+	if len(harnesses) == 0 {
+		harnesses = r.cfg.DefaultHarnesses
+	}
+	hs, err := ParseHarnesses(harnesses, r.enabled)
+	if err != nil {
+		return Entry{}, err
+	}
+	if len(hs) == 0 {
+		return Entry{}, errors.New("a project needs at least one harness")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, dup := r.entries[name]; dup {
+		return Entry{}, errors.New("a project with this name already exists")
+	}
+	if len(r.entries) >= r.cfg.MaxProjects {
+		return Entry{}, fmt.Errorf("projects.max_projects (%d) reached", r.cfg.MaxProjects)
+	}
+	e := Entry{Name: name, Remote: rem.String(), Harnesses: hs, TrustInstructions: trustInstructions, State: StateRegistered, CreatedAt: r.now().UTC().Format(timeForm)}
+	next := make(map[string]Entry, len(r.entries)+1)
+	for k, v := range r.entries {
+		next[k] = v
+	}
+	next[name] = e
+	if err := r.write(next); err != nil {
+		return Entry{}, err
+	}
+	r.entries = next
+	e.Harnesses = append([]string(nil), e.Harnesses...)
+	return e, nil
+}
+
+func (r *Registry) write(entries map[string]Entry) error {
+	list := make([]Entry, 0, len(entries))
+	for _, e := range entries {
+		list = append(list, e)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(fileBody{V: fileV, Entries: list}); err != nil {
+		return err
+	}
+	if buf.Len() > fileBound {
+		return errors.New("the registry would exceed its size bound")
+	}
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	tmp := tmpPrefix + hex.EncodeToString(rnd[:])
+	f, err := r.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("registry temp file: %w", err)
+	}
+	cleanup := func() { f.Close(); _ = r.root.Remove(tmp) }
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		cleanup()
+		return fmt.Errorf("registry write: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("registry fsync: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = r.root.Remove(tmp)
+		return fmt.Errorf("registry close: %w", err)
+	}
+	if err := r.root.Rename(tmp, FileName); err != nil {
+		_ = r.root.Remove(tmp)
+		return fmt.Errorf("registry rename: %w", err)
+	}
+	d, err := r.root.Open(".")
+	if err != nil {
+		return fmt.Errorf("registry directory fsync: %w", err)
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("registry directory fsync: %w", err)
+	}
+	return nil
+}
