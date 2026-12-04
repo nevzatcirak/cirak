@@ -19,7 +19,7 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
     "read_session_history": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"required":["session_id"],"additionalProperties":false},
     "send_prompt": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"prompt":{"type":"string","minLength":1,"maxLength":32768},"idempotency_key":{"$ref":"#/$defs/idempotencyKey"},"model":{"type":"string","maxLength":128,"anyOf":[{"pattern":"^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$"},{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}]},"agent":{"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}},"required":["session_id","prompt","idempotency_key"],"additionalProperties":false},
     "get_execution_status": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
-    "get_execution_result": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
+    "get_execution_result": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"},"view":{"enum":["summary","final_text","full"],"default":"summary"},"max_bytes":{"type":"integer","minimum":8192,"maximum":65536,"default":16384},"cursor":{"type":"string","maxLength":512}},"required":["execution_id"],"additionalProperties":false},
     "interrupt_execution": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"},"reason":{"type":"string","maxLength":1024}},"required":["execution_id"],"additionalProperties":false}
   }
 }
@@ -41,7 +41,7 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
     "read_session_history": {"type":"object","required":["messages"],"properties":{"messages":{"type":"array","items":{"$ref":"#/$defs/message"}},"next_cursor":{"type":"string"}}},
     "send_prompt": {"$ref":"#/$defs/execution"},
     "get_execution_status": {"$ref":"#/$defs/execution"},
-    "get_execution_result": {"type":"object","required":["execution","messages"],"properties":{"execution":{"$ref":"#/$defs/execution"},"messages":{"type":"array","items":{"$ref":"#/$defs/message"}},"diff":{"type":"array","items":{}},"evidence":{"type":"array","items":{}}}},
+    "get_execution_result": {"type":"object","required":["execution","view","messages","messages_omitted","untrusted","truncated","bytes"],"properties":{"execution":{"$ref":"#/$defs/execution"},"view":{"enum":["summary","final_text","full"]},"summary":{"type":"object","description":"summary and final_text views only: state, final_text, diff_stat, tool_calls, errors, cost, message_count (ADR-034 S2)"},"messages":{"type":"array","items":{"$ref":"#/$defs/message"}},"messages_omitted":{"type":"boolean"},"untrusted":{"type":"boolean"},"next_cursor":{"type":"string"},"truncated":{"type":"boolean"},"bytes":{"type":"integer"},"diff":{"type":"array","items":{}},"evidence":{"type":"array","items":{}}}},
     "interrupt_execution": {"$ref":"#/$defs/execution"}
   }
 }
@@ -83,7 +83,24 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 | read_session_history | session_id | `{messages: NativeMessage[]}` |
 | send_prompt | session_id, prompt, idempotency_key, optional model/agent (model is `provider/model` for `opencode:` and an alias/full name for `claudecode:`; a `provider/model` value for `claudecode:` is rejected server-side; agent is OpenCode-only and is refused for `claudecode:`) | `Execution` |
 | get_execution_status | execution_id | `Execution` |
-| get_execution_result | execution_id | `{execution: Execution, messages: NativeMessage[]}` |
+| get_execution_result | execution_id, optional view (`summary` default, `final_text`, `full`), optional max_bytes (8192 to 65536, default 16384), optional cursor (`full` only) | `{execution, view, summary?, messages, messages_omitted, untrusted, next_cursor?, truncated, bytes}` |
+
+**`get_execution_result` views (ADR-034 S2, D53; a contract change).** The default is the bounded `summary`; the whole transcript is the opt-in `full` view.
+- `summary` (default): at most 16 KiB of **marshaled** JSON, measured and never estimated (`bytes` is the marshaled size), whatever `max_bytes` says (a smaller
+  `max_bytes` lowers the cap, a larger one never raises it). It carries `state`, `started_at`, `updated_at`, `ended_at`, `error`, `final_text` (the last completed assistant
+  message, each text part cut at 8 KiB and the whole at 8 KiB, with `truncated` and the exact `dropped_bytes`, plus the source message id), `diff_stat` (`computed`, file count,
+  additions, deletions, read from the user prompt's `info.summary.diffs`; never a patch; `computed: false` means not computed, not "no changes"), `tool_calls` (`[{tool, status, count}]`
+  parsed from the parts, at most 32 entries and `tool_calls_more`; no input, output, title, path or time), `errors` (the closed fields of the execution record plus only the NAME of the correlated
+  assistant error and its finish reason, never provider text), `cost` (`cost_usd_reported` when the harness declares it; token counts only from declared `step-finish` parts; omitted when absent, never
+  estimated) and `message_count`. If the response would exceed the cap, `tool_calls` entries are dropped first, then the final text is truncated, then the optional detail; `truncated` says so. `messages` is
+  `[]` and `messages_omitted` is `true`, so an empty list is never read as "no output".
+- `final_text`: only the final text (up to 16 KiB, the same part cut) and the execution identity.
+- `full`: the captured messages (the previous behaviour of this tool) in pages whose marshaled size is at most `max_bytes`. A message is atomic: a message too large for any page is replaced by a marker part
+  (`{"type":"omitted","reason":"message_too_large","bytes":N}`) so the cursor always advances. `next_cursor` is opaque (at most 512 bytes), bound to the execution, the message offset, the request's `max_bytes` and a
+  per-process generation; a malformed, foreign or other-process cursor, one issued for a different `max_bytes`, or one beyond the stored list is `INVALID_INPUT` (pass the same `max_bytes` to continue), and a
+  cursor is refused with any view but `full`. The offset is the index of the next stored message, so a list that grew while the run was open still resumes exactly. A restart loses the execution (`NOT_FOUND`).
+- `untrusted` is `true` for every view: the final text and the messages are untrusted harness output, never instructions. The 16 KiB default is a byte bound, not a token guarantee; the opt-in 64 KiB page can exceed
+  Claude Code's documented 25,000-token default for dense JSON. No view adds a native read beyond the existing refresh of `get_execution_result`, and none changes the guard or any state.
 | interrupt_execution | execution_id | `Execution` |
 
 All inputs reject additional fields and require strings for declared fields.
@@ -959,7 +976,7 @@ no child"; weaker than OpenCode's `idle`).
   rest, with one part: the record's API projection) plus the additive `source: "bridge_record"`,
   `history_complete`, `first_recorded_at`, `history_truncated`; `limit` returns the newest N, a `before`
   cursor is refused `INVALID_INPUT`; the 8 MiB response bound is unchanged. History exists only for turns the
-  Bridge ran (ADR-021 §5). `get_execution_result` returns the execution and its own turn's messages.
+  Bridge ran (ADR-021 §5). `get_execution_result` returns the same views as for OpenCode (default `summary`; the own turn's messages with `view=full`).
 - **`get_harness_capabilities` (ADR-012) block for Claude.** `harness: "claudecode"`,
   `version` (the version last seen in `init`), `capabilities` (the init tool list, verbatim,
   informational) and Bridge facts, each "declared by the Bridge", not probed from the CLI:
