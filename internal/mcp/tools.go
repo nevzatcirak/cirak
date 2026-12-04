@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -134,6 +135,14 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			p.MaxLength = intp(maxCreateTitle)
 		case "execution_id":
 			p.MinLength = intp(1)
+		case "view":
+			p.Enum = []any{ResultViewSummary, ResultViewFinalText, ResultViewFull}
+			p.Default = json.RawMessage(`"summary"`)
+		case "max_bytes":
+			p.Minimum, p.Maximum = floatp(resultMinBytes), floatp(resultMaxBytes)
+			p.Default = json.RawMessage(strconv.Itoa(resultDefaultBytes))
+		case "cursor":
+			p.MaxLength = intp(resultCursorMax)
 		case "prompt":
 			p.MinLength = intp(1)
 			p.MaxLength = intp(32768)
@@ -188,8 +197,9 @@ var toolAnnotations = map[string]*sdk.ToolAnnotations{
 	"reply_permission": {ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)},
 }
 
-func boolp(b bool) *bool { return &b }
-func intp(n int) *int    { return &n }
+func boolp(b bool) *bool        { return &b }
+func intp(n int) *int           { return &n }
+func floatp(f float64) *float64 { return &f }
 
 const claudeSessionPattern = `^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 

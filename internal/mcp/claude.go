@@ -309,7 +309,7 @@ func (s *Server) claudeExecutionCall(ctx context.Context, name string, a args) (
 	if e != nil {
 		return nil, e
 	}
-	return Result{Execution: x, Messages: nonnil(h.Messages)}, nil
+	return s.resultView(a, x, h.Messages)
 }
 
 // ClaudeCapabilities is the per-harness block of ADR-021 §9. Every fact is declared by the
