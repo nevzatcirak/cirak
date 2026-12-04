@@ -50,7 +50,7 @@ error; it has no effect with `CIRAK_PERMISSION_RELAY=off`, no tracker is started
 | `CIRAK_PERMISSION_RELAY` | Result |
 |---|---|
 | unset or `reject_only` | the tool is registered (twelve tools; thirteen with `create_session`), the OpenCode client is the one replier, the audit writer is installed |
-| `off` | nothing is installed; the Bridge keeps its eleven tools |
+| `off` | nothing is installed; the Bridge keeps its twelve base tools (the original eleven and `wait_execution`) |
 | `policy` or anything else | the Bridge refuses to start (policy mode is not started) |
 
 **D21 Q7 (operator):** until S7 is accepted and exercised live, the operating setting is `off`
@@ -108,7 +108,7 @@ run is UNVERIFIED, not PASS.
    `{"reply":"reject"}`, an `attempt` and a `result` journal line, and the execution is then reported
    through ADR-018's `permission_rejection` without the Bridge releasing its guard. Answering the
    request in OpenCode first, then calling: `NOT_FOUND` / `resolved_elsewhere_or_dropped`, no retry.
-6. `CIRAK_PERMISSION_RELAY=off`: eleven tools, no source, no replier.
+6. `CIRAK_PERMISSION_RELAY=off`: twelve base tools (eleven plus `wait_execution`), no source, no replier.
 
 ## Out of scope here
 

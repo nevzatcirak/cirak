@@ -72,7 +72,7 @@ func TestToolContractGolden(t *testing.T) {
 		t.Fatalf("the tool contract changed (%d bytes, golden %d bytes): a rename must keep every tool name, description, annotation and schema byte-identical", len(got), len(want))
 	}
 	var tools []struct{ Name string }
-	if err := json.Unmarshal(got, &tools); err != nil || len(tools) != 17 {
-		t.Fatalf("the full surface lists %d tools (want 17: the 11 default, list_catalog, create_session, three archive tools, reply_permission): %v", len(tools), err)
+	if err := json.Unmarshal(got, &tools); err != nil || len(tools) != 18 {
+		t.Fatalf("the full surface lists %d tools (want 18: the 12 default (11 + wait_execution), list_catalog, create_session, three archive tools, reply_permission): %v", len(tools), err)
 	}
 }

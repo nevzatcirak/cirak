@@ -464,7 +464,7 @@ func TestBinaryDoctorSmokeAgainstTheRealDaemon(t *testing.T) {
 	token := strings.TrimSpace(readF(t, tok))
 	_ = c.Process.Signal(syscall.SIGTERM)
 	_ = c.Wait()
-	if code != 0 || !strings.Contains(out, "smoke: initialize and tools/list answered, 12 tools (12 required by the configuration), no prompt sent") ||
+	if code != 0 || !strings.Contains(out, "smoke: initialize and tools/list answered, 13 tools (13 required by the configuration), no prompt sent") ||
 		!strings.Contains(out, "opencode reachable at "+oc.URL) || !strings.Contains(out, "result: all checks pass") {
 		t.Fatalf("doctor against the daemon: exit %d\n%s", code, out)
 	}

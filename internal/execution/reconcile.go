@@ -78,10 +78,12 @@ func unresolved(x *run, reason, message string, now time.Time, preserve bool) {
 		}
 		u.LastCheckedAt = copyTime(old.LastCheckedAt)
 	}
-	x.view.Unresolved = u
-	x.view.State = "unknown"
-	x.view.Error = "UNKNOWN_OUTCOME: " + message
-	x.view.Updated = now
+	x.setViewLocked(func(v *Execution) {
+		v.Unresolved = u
+		v.State = "unknown"
+		v.Error = "UNKNOWN_OUTCOME: " + message
+		v.Updated = now
+	})
 }
 
 // validateSession re-checks the accepted workspace identity. Its filesystem
@@ -232,12 +234,14 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 			now := time.Now().UTC()
 			unresolved(x, reason, message, now, x.monitorDone)
 			if reconciling {
-				x.view.Unresolved.LastCheckedAt = &now
+				x.setViewLocked(func(v *Execution) { v.Unresolved.LastCheckedAt = &now })
 			}
 			m.setLiveness(x, m.nativeFailureLiveness(x, ctx, reason, err))
-			x.view.PermissionRejection = nil
 			// Observation failed: never keep a stale actionable detail or count.
-			x.view.PendingPermission, x.view.PendingPermissionCount = nil, nil
+			x.setViewLocked(func(v *Execution) {
+				v.PermissionRejection = nil
+				v.PendingPermission, v.PendingPermissionCount = nil, nil
+			})
 		}
 		// The error is threaded out for classification only: an
 		// OBSERVATION_UNAVAILABLE probe keeps its existing public outcome (the
@@ -323,7 +327,7 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.unavailableSince = time.Time{}
-	x.view.UnavailableSince = nil
+	x.setViewLocked(func(v *Execution) { v.UnavailableSince = nil })
 	if terminal(x.view.State) {
 		return nil
 	}
@@ -350,11 +354,13 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 				x.observationValid = false
 				unresolved(x, "IDENTITY_MISMATCH", "correlated assistant workspace differs", now, x.monitorDone)
 				if reconciling {
-					x.view.Unresolved.LastCheckedAt = &now
+					x.setViewLocked(func(v *Execution) { v.Unresolved.LastCheckedAt = &now })
 				}
 				m.setLiveness(x, unavailableLiveness(m.clock().UTC(), m.thresholdsObject()))
-				x.view.PermissionRejection = nil
-				x.view.PendingPermission, x.view.PendingPermissionCount = nil, nil
+				x.setViewLocked(func(v *Execution) {
+					v.PermissionRejection = nil
+					v.PendingPermission, v.PendingPermissionCount = nil, nil
+				})
 				return Fail("FORBIDDEN", "correlated assistant workspace differs")
 			}
 		}
@@ -398,19 +404,23 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 	for _, p := range permissions {
 		if p.SessionID == x.native {
 			m.setLiveness(x, liveness)
-			x.view.PermissionRejection = nil
+			x.setViewLocked(func(v *Execution) { v.PermissionRejection = nil })
 			if x.monitorDone {
 				unresolved(x, "MONITOR_EXPIRED", "native permission pending after tracking stopped", now, true)
-				x.view.Unresolved.LastCheckedAt = &now
+				x.setViewLocked(func(v *Execution) { v.Unresolved.LastCheckedAt = &now })
 			} else {
-				x.view.Error = ""
-				x.view.Unresolved = nil
+				x.setViewLocked(func(v *Execution) {
+					v.Error = ""
+					v.Unresolved = nil
+				})
 			}
-			x.view.State = "waiting_for_permission"
 			n := pendingN
-			x.view.PendingPermissionCount = &n
-			x.view.PendingPermission = pendingDetail
-			x.view.Updated = now
+			x.setViewLocked(func(v *Execution) {
+				v.State = "waiting_for_permission"
+				v.PendingPermissionCount = &n
+				v.PendingPermission = pendingDetail
+				v.Updated = now
+			})
 			return nil
 		}
 	}
@@ -419,22 +429,24 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 		m.setLiveness(x, nil)
 		x.retrySince = time.Time{}
 		x.retryAttemptSeen = 0
-		x.view.RetryAttemptSince = nil
 		x.unavailableSince = time.Time{}
-		x.view.UnavailableSince = nil
-		x.view.PermissionRejection = nil
-		x.view.State = terminalState(*proof)
-		x.view.Updated = now
 		ended := time.UnixMilli(proof.Info.Time.Completed).UTC()
-		x.view.Ended = &ended
-		x.view.Unresolved = nil
-		x.view.Error = ""
-		if x.view.State == "failed" {
-			x.view.Error = "UPSTREAM_FAILURE: correlated assistant error (inspect result)"
-		}
-		if reconciling {
-			x.view.ReconciledAt = &now
-		}
+		x.setViewLocked(func(v *Execution) {
+			v.RetryAttemptSince = nil
+			v.UnavailableSince = nil
+			v.PermissionRejection = nil
+			v.State = terminalState(*proof)
+			v.Updated = now
+			v.Ended = &ended
+			v.Unresolved = nil
+			v.Error = ""
+			if v.State == "failed" {
+				v.Error = "UPSTREAM_FAILURE: correlated assistant error (inspect result)"
+			}
+			if reconciling {
+				v.ReconciledAt = &now
+			}
+		})
 		m.mu.Lock()
 		if m.busy[x.native] == x.view.ID {
 			delete(m.busy, x.native)
@@ -443,19 +455,21 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 		return nil
 	}
 	m.setLiveness(x, liveness)
-	x.view.PermissionRejection = rejection
+	x.setViewLocked(func(v *Execution) { v.PermissionRejection = rejection })
 	if x.monitorDone {
 		unresolved(x, "MONITOR_EXPIRED", "native terminal evidence remains inconclusive", now, true)
-		x.view.Unresolved.LastCheckedAt = &now
+		x.setViewLocked(func(v *Execution) { v.Unresolved.LastCheckedAt = &now })
 	} else if !exists || (status.Type != "busy" && status.Type != "retry") {
 		// An explicit idle entry without terminal proof is treated exactly like
 		// an absent one: never reported as running (#86 finding 3).
 		unresolved(x, "OBSERVATION_UNAVAILABLE", "native status absent, idle or unsupported without terminal proof", now, false)
 	} else {
-		x.view.State = "running"
-		x.view.Error = ""
-		x.view.Unresolved = nil
-		x.view.Updated = now
+		x.setViewLocked(func(v *Execution) {
+			v.State = "running"
+			v.Error = ""
+			v.Unresolved = nil
+			v.Updated = now
+		})
 	}
 	return nil
 }
