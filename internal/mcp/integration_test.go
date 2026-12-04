@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -75,7 +76,33 @@ func (f *nativeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[]`))
 	case "/session/ses_existing/message":
 		f.historyReads++
-		_ = json.NewEncoder(w).Encode(f.messages)
+		// Like the installed API: without limit the whole list; with limit the newest limit messages before the cursor
+		// (a message ID), chronological within the page, and X-Next-Cursor naming the oldest message of the page when
+		// older ones remain.
+		q := r.URL.Query()
+		if q.Get("limit") == "" {
+			_ = json.NewEncoder(w).Encode(f.messages)
+			return
+		}
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		end := len(f.messages)
+		if before := q.Get("before"); before != "" {
+			end = -1
+			for i, m := range f.messages {
+				if m.Info.ID == before {
+					end = i
+				}
+			}
+			if end < 0 {
+				http.Error(w, "unknown cursor", 400)
+				return
+			}
+		}
+		start := max(end-limit, 0)
+		if start > 0 {
+			w.Header().Set("X-Next-Cursor", f.messages[start].Info.ID)
+		}
+		_ = json.NewEncoder(w).Encode(f.messages[start:end])
 	case "/session/ses_existing/prompt_async":
 		var in struct {
 			MessageID string `json:"messageID"`

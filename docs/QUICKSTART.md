@@ -425,8 +425,9 @@ Ask Claude to work through the core tools explicitly. The base surface is the 11
 
 1. **Discover:** “List the Cirak sessions and show me the session `opencode:ses_demo0001`.” Claude calls
    `list_sessions` and `get_session`. Confirm the directory is the workspace you intended.
-2. **Read history:** “Read the last messages of that session.” Claude calls `read_session_history`; it returns native
-   messages, so the assistant/tool history is the native one, not a copy.
+2. **Read history:** “Read the last messages of that session.” Claude calls `read_session_history`; it returns the newest
+   5 native messages with `parts=text_only` (texts and tool names/statuses, no tool output); ask for `parts=all` or a larger
+   `limit` only when you need them (ADR-034 S3).
 3. **Send a prompt:** “Send this harmless prompt to that exact session, with a new idempotency key:
    `Quickstart check: report your cwd and say OK.`” Claude calls `send_prompt` with the `opencode:` session ID and a
    unique 8–128-byte key; it returns an execution ID. Keep that ID.

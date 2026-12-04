@@ -16,7 +16,7 @@ Common rules: tool input objects have `additionalProperties:false`; all IDs are 
   "tools": {
     "list_sessions": {"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"additionalProperties":false},
     "get_session": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"}},"required":["session_id"],"additionalProperties":false},
-    "read_session_history": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}},"required":["session_id"],"additionalProperties":false},
+    "read_session_history": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"limit":{"type":"integer","minimum":1,"maximum":200,"default":5},"before":{"type":"string"},"parts":{"enum":["text_only","all"],"default":"text_only"}},"required":["session_id"],"additionalProperties":false},
     "send_prompt": {"type":"object","properties":{"session_id":{"$ref":"#/$defs/sessionId"},"prompt":{"type":"string","minLength":1,"maxLength":32768},"idempotency_key":{"$ref":"#/$defs/idempotencyKey"},"model":{"type":"string","maxLength":128,"anyOf":[{"pattern":"^[A-Za-z0-9][A-Za-z0-9._:@+-]*/[A-Za-z0-9][A-Za-z0-9._:@+/-]*$"},{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}]},"agent":{"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}},"required":["session_id","prompt","idempotency_key"],"additionalProperties":false},
     "get_execution_status": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
     "get_execution_result": {"type":"object","properties":{"execution_id":{"$ref":"#/$defs/executionId"}},"required":["execution_id"],"additionalProperties":false},
@@ -80,7 +80,7 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 |---|---|---|
 | list_sessions | none (empty object) | `{sessions: Session[]}` |
 | get_session | session_id | `Session` |
-| read_session_history | session_id | `{messages: NativeMessage[]}` |
+| read_session_history | session_id, optional limit (1–200, default 5), before, parts (`text_only` default, `all`) | `{messages: NativeMessage[], next_cursor?}` (text_only parts by default) |
 | send_prompt | session_id, prompt, idempotency_key, optional model/agent (model is `provider/model` for `opencode:` and an alias/full name for `claudecode:`; a `provider/model` value for `claudecode:` is rejected server-side; agent is OpenCode-only and is refused for `claudecode:`) | `Execution` |
 | get_execution_status | execution_id | `Execution` |
 | get_execution_result | execution_id | `{execution: Execution, messages: NativeMessage[]}` |
@@ -94,8 +94,9 @@ the adapter is enabled, which it is not by default), max 265 characters, with na
 ID validation and authorization enforced again at execution. Execution IDs must
 be nonempty. Prompt schema length is 1–32768 characters; H1 additionally rejects
 blank prompts and enforces its stricter 32768-byte bound. Keys have schema length
-8–128 characters and retain the 8–128-byte execution guard. There is no
-cursor/limit/reason argument; history remains bounded by the 8 MiB upstream read.
+8–128 characters and retain the 8–128-byte execution guard. History takes
+the optional limit/before/parts inputs described below (ADR-034 S3: default 5 messages,
+`text_only`); it remains bounded by the 8 MiB upstream read.
 
 Session fields: `session_id`, `native_id`, `harness`, `directory`, `title`,
 `state` (H1–H3: conservatively `unknown`; from H4-A per "Session state and the
@@ -957,8 +958,8 @@ no child"; weaker than OpenCode's `idle`).
 - **`read_session_history`.** Bridge-normalized messages (each record becomes one message whose `role` is
   `user` for a turn start, `assistant` for an assistant block, `tool` for a tool result and `system` for the
   rest, with one part: the record's API projection) plus the additive `source: "bridge_record"`,
-  `history_complete`, `first_recorded_at`, `history_truncated`; `limit` returns the newest N, a `before`
-  cursor is refused `INVALID_INPUT`; the 8 MiB response bound is unchanged. History exists only for turns the
+  `history_complete`, `first_recorded_at`, `history_truncated`; `limit` returns the newest N (default 5,
+  `parts` as for OpenCode, ADR-034 S3), a `before` cursor is refused `INVALID_INPUT`; the 8 MiB response bound is unchanged. History exists only for turns the
   Bridge ran (ADR-021 §5). `get_execution_result` returns the execution and its own turn's messages.
 - **`get_harness_capabilities` (ADR-012) block for Claude.** `harness: "claudecode"`,
   `version` (the version last seen in `init`), `capabilities` (the init tool list, verbatim,
@@ -1002,10 +1003,22 @@ no child"; weaker than OpenCode's `idle`).
   `INVALID_INPUT` (`retryable:false`, message "unavailable for workspace-bound
   sessions") without any `/agent` or `/doc` request (H4A-F2-FOLLOWUP).
 - `read_session_history` retains session_id and messages; optional limit (1–200)
-  and before (opaque native cursor, <=2048 URL-safe characters) enable bounded
-  native pages; optional next_cursor comes from X-Next-Cursor. Omit both inputs
-  for old behavior. No promised numeric total, snapshot consistency or synthetic
-  cursor; an upstream server ignoring the limit fails closed.
+  and before (opaque native cursor, <=2048 URL-safe characters) page the native
+  history; optional next_cursor comes from X-Next-Cursor. No promised numeric
+  total, snapshot consistency or synthetic cursor; an upstream server ignoring the
+  limit fails closed.
+- **ADR-034 S3 (D53), a breaking change:** the history is always a bounded page.
+  `limit` defaults to **5** (the former "omit both inputs for the whole list" path
+  is removed) and `parts` defaults to **`text_only`**: a text or reasoning part
+  keeps `{id, type, text}`, a tool part keeps `{id, type, tool, status}` (no input,
+  output, error, title, metadata or time), every other part keeps `{id, type}`, and
+  a part that does not decode becomes `{type: "unknown"}`. Messages and their
+  `info` (including `info.error` and `info.finish`) are never dropped.
+  `parts=all` returns the raw native parts (an explicit opt-in). For `claudecode:`
+  sessions the same defaults apply to the newest records; `text_only` drops a tool
+  result's `content` and a `tool_use` block's `input` and keeps the prompt, the
+  block text, the tool name and id and the turn-end fields. `get_execution_result`
+  is not a history page and keeps its own messages unchanged.
 
 ### ADR-022 S3: `list_catalog` (read-only; registered only when configured)
 

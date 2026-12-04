@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -39,10 +40,14 @@ type PromptInput struct {
 	Model string `json:"model,omitempty" jsonschema:"exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default"`
 	Agent string `json:"agent,omitempty" jsonschema:"exact visible primary agent from harness.opencode.agents (OpenCode only; a claudecode: session refuses agent); omitted uses the configured default"`
 }
+
+// HistoryInput is the read_session_history input. ADR-034 S3 (D53): limit defaults to 5 (1..200) and parts to text_only (text and
+// reasoning parts plus the tool name and status; parts=all is the raw native shape, an explicit opt-in).
 type HistoryInput struct {
 	SessionID string `json:"session_id"`
 	Limit     int    `json:"limit,omitempty"`
 	Before    string `json:"before,omitempty"`
+	Parts     string `json:"parts,omitempty"`
 }
 type Session struct {
 	Repository        *repository.Repository `json:"repository,omitempty"`
@@ -160,6 +165,14 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			p.Enum = []any{"reject", "allow_once"}
 		case "supersedes":
 			p.Pattern = `^[A-Za-z0-9_-]{22}$`
+		case "limit":
+			if name == "read_session_history" {
+				p.Minimum, p.Maximum = floatp(1), floatp(historyMaxLimit)
+				p.Default = json.RawMessage(strconv.Itoa(historyDefaultLimit))
+			}
+		case "parts":
+			p.Enum = []any{historyPartsTextOnly, historyPartsAll}
+			p.Default = json.RawMessage(`"` + historyPartsTextOnly + `"`)
 		}
 	}
 	sdk.AddTool(server, &sdk.Tool{Name: name, Description: description, Annotations: toolAnnotations[name], InputSchema: input, OutputSchema: &jsonschema.Schema{Type: "object", AnyOf: []*jsonschema.Schema{schema[O](), schema[execution.Error]()}}}, func(ctx context.Context, _ *sdk.CallToolRequest, in I) (*sdk.CallToolResult, toolOutput[O], error) {
@@ -188,8 +201,9 @@ var toolAnnotations = map[string]*sdk.ToolAnnotations{
 	"reply_permission": {ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)},
 }
 
-func boolp(b bool) *bool { return &b }
-func intp(n int) *int    { return &n }
+func boolp(b bool) *bool        { return &b }
+func intp(n int) *int           { return &n }
+func floatp(f float64) *float64 { return &f }
 
 const claudeSessionPattern = `^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 
