@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/admin"
 )
 
 // The service identity and the credentials of a unit (H6-FIX-2, #599; ADR-027 "As built"). `doctor --from-unit`
@@ -473,6 +475,62 @@ func reportListener(rep *report, addr string, d doctorDeps) {
 		}
 	}
 }
+
+// reportListenerWithProcess is the ADR-032 S2 listener check: when the running process reports its bound listener over the
+// admin socket (protocol 1), that report is the verdict. In remote mode the host's dial is then only labelled, because the
+// Bridge's own firewall may drop host-originated connections (the live rc.4/rc.5 false alarm), and /proc/<MainPID> is
+// corroboration. In local mode the dial stays the verdict (a dial also proves acceptance) and the report is added. Without
+// a report (no socket, unreachable, a legacy server, not bound yet) the check is reportListener, unchanged.
+func reportListenerWithProcess(rep *report, addr string, remote bool, rpt *admin.Report, d doctorDeps) {
+	if rpt == nil || rpt.Protocol < 1 || rpt.Status.Listen == nil || !validBound(rpt.Status.Listen.Bound) {
+		reportListener(rep, addr, d)
+		return
+	}
+	l := rpt.Status.Listen
+	tls := "no TLS"
+	if l.TLS {
+		tls = "TLS"
+	}
+	version := rpt.Version
+	if !versionWord.MatchString(version) {
+		version = "unknown version"
+	}
+	rep.ok("listener: the process reports bound %s (%s) over the admin socket (protocol %d, %s)", l.Bound, tls, rpt.Protocol, version)
+	if !remote {
+		reportListener(rep, addr, d)
+		return
+	}
+	err := d.dial("tcp", addr, 2*time.Second)
+	if err == nil {
+		rep.ok("listener: the host dial to %s answers", addr)
+		return
+	}
+	note := fmt.Sprintf("listener: the host dial to %s failed (%s); in remote mode the host's path may be filtered, so the process report above is the verdict", addr, dialReason(err))
+	u := d.unit
+	if u == nil || u.svc.MainPID <= 0 {
+		rep.ok("%s", note)
+		return
+	}
+	port := 0
+	if _, p, perr := net.SplitHostPort(l.Bound); perr == nil {
+		port, _ = strconv.Atoi(p)
+	}
+	listen := d.procListen
+	if listen == nil {
+		listen = pidListens
+	}
+	switch ok, lerr := listen(u.svc.MainPID, port); {
+	case lerr != nil:
+		rep.ok("%s (MainPID %d's own sockets could not be inspected: %v)", note, u.svc.MainPID, lerr)
+	case ok:
+		rep.ok("%s (corroborated: MainPID %d listens on port %d in its own network namespace)", note, u.svc.MainPID, port)
+	default:
+		rep.warn("%s, but MainPID %d has no listener on port %d: the report and the process's sockets disagree", note, u.svc.MainPID, port)
+	}
+}
+
+// versionWord is the shape of a version a socket peer may report; anything else is not printed.
+var versionWord = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 
 func stateWord(u *unitContext) string {
 	if u.svc.Active == "" {

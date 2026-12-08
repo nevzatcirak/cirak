@@ -621,6 +621,28 @@ console-install checklist.
   one; use the dial in remote mode; send new fields in a legacy request; report “not listening” when only
   the dial failed; a second audit line per `hello`.
 
+**As built (S2, 2026-12-08, task #984).** Protocol 1 is in `internal/admin/admin.go`: `OpHello` answers
+`{"outcome":"ok","protocol":1,"version":…,"ops":["hello","status","release_guard"]}`, and it is the **quiet op** of section 3
+rule 5: it writes no audit line. A legacy (rc.2 to rc.6) server refuses it with one refused line, and the client sends
+`hello` once and never retries it. The hello request is exactly `{"op":"hello"}`. The status request stays byte-identical
+to the legacy one. `Status` gains `protocol`, `version` and `listen` (`bound`, `tls`, `started_at`; `bound` is `unknown`
+before the bind). `admin.Probe` runs hello, then status: status only when hello lists it, or as the legacy request for
+protocol 0. A status refusal is an error, never a zero.
+
+`cmd/cirak/listener.go` `bindBridge` binds with `net.Listen` before serving (`Serve`/`ServeTLS`), records the
+kernel's address through `Server.SetListen`, and logs `Bridge listening on <configured> (bound <actual>, tls=…)`.
+A failed bind records nothing.
+
+`status` (`service_apply.go`) and `doctor` (`unitsvc.go` `reportListenerWithProcess`) use the report as the
+verdict when it is protocol 1 and validly bound. In remote mode a failed host dial prints
+`listening: unknown from the host (the process reports bound <addr>; the host dial is filtered)`, and in doctor it is
+an `ok` note with `/proc/<MainPID>` corroboration. In local mode the dial stays (it proves acceptance) and is labelled
+beside the report. With no socket, no answer, a legacy server or no bind yet, the wording is unchanged. The `cirak
+restart` guard still sends only `status`, so a restart against an old server writes no extra refused line.
+Limitations:
+- A process without an in-flight reporter refuses `status`, so it gives no listener report either.
+- A peer's `bound` and `version` text is printed only when it is shape-valid.
+
 ### S3 — `cirak upgrade` (item 2b)
 
 - **Files:** a new `cmd/cirak/upgrade.go` + a small `internal/release` verify/extract package; reuse the

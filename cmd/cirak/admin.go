@@ -13,6 +13,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/version"
 )
 
 // openAdmin opens the ADR-020 (b) admin socket in writer mode only, after
@@ -32,7 +33,7 @@ func openAdmin(env func(string) string, readOnly bool, runs admin.Releaser, clau
 	if err != nil {
 		return nil, err
 	}
-	srv := &admin.Server{Runs: runs, UID: uid}
+	srv := &admin.Server{Runs: runs, UID: uid, Version: version.Version()}
 	// The production manager reports the read-only in-flight count (ADR-029 S3), but it cannot see
 	// Claude Code executions. With the Claude adapter enabled the answer is the sum with the adapter's own count when it reports one,
 	// otherwise unknown (the guard fails closed) rather than a misleading zero (review #652 P2-3).

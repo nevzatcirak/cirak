@@ -91,6 +91,8 @@ type serviceDeps struct {
 	probeDetail func(context.Context, string) (admin.Status, error)
 	userName    string                  // the invoking user's account name (a system unit's name, ADR-029 D40); "" when unknown
 	dial        func(addr string) error // one TCP dial of the configured listen address, for status (R2-9); nil: not asked
+	// report is the ADR-032 S2 admin probe (hello, then status): the listener the running process bound. nil: not asked
+	report func(ctx context.Context, socket string) (admin.Report, error)
 }
 
 // rootWarning is the one line every per-user command prints when it runs as root (D40): root is a user like any
@@ -649,7 +651,7 @@ func (s *service) status(ctx context.Context) error {
 	running := s.runningLine(ctx)
 	fmt.Fprintln(s.d.stdout, running)
 	if strings.HasPrefix(running, "running: yes") {
-		for _, l := range s.applyLines() {
+		for _, l := range s.applyLines(ctx) {
 			fmt.Fprintln(s.d.stdout, l)
 		}
 	}
@@ -829,7 +831,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		goos: runtime.GOOS, uid: os.Geteuid(), getenv: getenv, home: os.UserHomeDir,
 		executable: os.Executable, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		isTTY: stdinIsTerminalPortable(), runner: execServiceRunner{}, exec: serviceExec,
-		probe: admin.CallStatus, probeDetail: admin.CallStatusDetail, userName: currentUserName(), dial: func(addr string) error { return dialRetry(addr, 3*time.Second, 250*time.Millisecond) },
+		probe: admin.CallStatus, probeDetail: admin.CallStatusDetail, report: admin.Probe, userName: currentUserName(), dial: func(addr string) error { return dialRetry(addr, 3*time.Second, 250*time.Millisecond) },
 	}
 	d.load = func(f serveFlags) (serviceConfig, error) {
 		l, err := loadEffective(f, d.getenv, uint32(d.uid), d.home)

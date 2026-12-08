@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
 	"github.com/nevzatcirak/cirak/internal/projects"
@@ -55,16 +56,17 @@ type doctorDeps struct {
 	openCode       func(ctx context.Context, baseURL, username, password string) openCodeLive
 	dial           func(network, addr string, timeout time.Duration) error
 	smoke          func(ctx context.Context, endpoint, token string) ([]string, error)
-	stageDir       func() (string, error)                         // a private directory for a file `config import` may not write itself
-	random         io.Reader                                      // the names of temporary files and nothing else
-	lookupUser     func(name string) (uid, gid uint32, err error) // the account database, for the unit's User=
-	lookupGroup    func(name string) (gid uint32, err error)      // and its Group=
-	procListen     func(pid, port int) (bool, error)              // whether MainPID listens on a port in its own namespace
-	unit           *unitContext                                   // set for --from-unit: the identity every check is made as
-	claudeRun      claudeRunner                                   // ADR-021 A1 S1: the fixed-argv probe of the pinned claude (nil: not probed)
-	userName       string                                         // the invoking user's account name ("" when unknown)
-	stdin          io.Reader                                      // the answers of the --fix prompts (ADR-032 S1)
-	noAck          bool                                           // --no-ack: print acknowledged warnings raw (ADR-032 S1)
+	stageDir       func() (string, error)                                         // a private directory for a file `config import` may not write itself
+	random         io.Reader                                                      // the names of temporary files and nothing else
+	lookupUser     func(name string) (uid, gid uint32, err error)                 // the account database, for the unit's User=
+	lookupGroup    func(name string) (gid uint32, err error)                      // and its Group=
+	procListen     func(pid, port int) (bool, error)                              // whether MainPID listens on a port in its own namespace
+	unit           *unitContext                                                   // set for --from-unit: the identity every check is made as
+	claudeRun      claudeRunner                                                   // ADR-021 A1 S1: the fixed-argv probe of the pinned claude (nil: not probed)
+	userName       string                                                         // the invoking user's account name ("" when unknown)
+	stdin          io.Reader                                                      // the answers of the --fix prompts (ADR-032 S1)
+	noAck          bool                                                           // --no-ack: print acknowledged warnings raw (ADR-032 S1)
+	adminReport    func(ctx context.Context, socket string) (admin.Report, error) // ADR-032 S2: hello + status of the running process (nil: not asked)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -477,7 +479,15 @@ func checkSockets(rep *report, env func(string) string, cfg ingress, d doctorDep
 		} else if cfg.cert != "" && cfg.key != "" {
 			rep.ok("remote mode: TLS pair, public origin and principal are consistent")
 		}
-		reportListener(rep, cfg.addr, d)
+		var rpt *admin.Report
+		if socket := env("CIRAK_ADMIN_SOCKET"); socket != "" && d.adminReport != nil && !cfg.readOnly {
+			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if r, err := d.adminReport(c, socket); err == nil {
+				rpt = &r
+			}
+			cancel()
+		}
+		reportListenerWithProcess(rep, cfg.addr, cfg.remote != nil, rpt, d)
 	}
 }
 
@@ -696,7 +706,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 	return doctorDeps{
 		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
-		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin,
+		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe,
 	}
 }
 

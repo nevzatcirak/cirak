@@ -9,8 +9,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/admin"
 )
 
 // R2-9 (rc.2 maintainer finding, #685): a service that is already running keeps the config it started with. After
@@ -137,9 +140,12 @@ func probeAddress(listen string) string {
 	return net.JoinHostPort(host, port)
 }
 
-// applyLines are the two status lines about a RUNNING service: whether it runs the config on disk and whether the
-// configured listen address answers. They never contradict `doctor`, which reports the same listen address.
-func (s *service) applyLines() []string {
+// applyLines are the two status lines about a RUNNING service: whether it runs the config on disk and whether it listens.
+// The listener verdict comes from the process itself when its admin socket reports the bound listener (ADR-032 S2); the
+// host's dial is then a second, labelled check, and in remote mode a failed dial means "filtered from the host", never "no"
+// (the live rc.4/rc.5 false alarm: the Bridge's own firewall drops host-originated connections). Without a report the
+// dial is the verdict, worded as before. They never contradict `doctor`, which reports the same listener.
+func (s *service) applyLines(ctx context.Context) []string {
 	var out []string
 	switch s.appliedState() {
 	case appliedYes:
@@ -148,6 +154,9 @@ func (s *service) applyLines() []string {
 		out = append(out, "applied: no (the config file changed after the service started; run `cirak restart`)")
 	default:
 		out = append(out, "applied: unknown (no record of the last start; `cirak restart` applies the config on disk)")
+	}
+	if l := s.boundListener(ctx); l != nil && s.cfg.Listen != "" {
+		return append(out, s.reportedLine(*l))
 	}
 	if s.d.dial != nil && s.cfg.Listen != "" {
 		addr := probeAddress(s.cfg.Listen)
@@ -158,6 +167,54 @@ func (s *service) applyLines() []string {
 		}
 	}
 	return out
+}
+
+// boundListener is the listener the running process reports over the admin socket, or nil: no socket configured, not
+// reachable, a legacy (protocol 0) server, or a process that has not bound yet. A read-only ingress opens no admin socket.
+func (s *service) boundListener(ctx context.Context) *admin.Listener {
+	if s.d.report == nil || s.cfg.AdminSocket == "" {
+		return nil
+	}
+	c, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	r, err := s.d.report(c, s.cfg.AdminSocket)
+	if err != nil || r.Protocol < 1 || r.Status.Listen == nil || !validBound(r.Status.Listen.Bound) {
+		return nil
+	}
+	return r.Status.Listen
+}
+
+// validBound accepts only a host:port the kernel could have returned: a socket peer's text is never printed unvalidated.
+func validBound(b string) bool {
+	host, port, err := net.SplitHostPort(b)
+	if err != nil || len(b) > 64 || strings.ContainsAny(host, " \t\n\r/") {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n < 65536 && net.ParseIP(strings.Split(host, "%")[0]) != nil
+}
+
+// reportedLine is the status line when the process reports its bound listener: the report is the verdict, the dial is labelled.
+func (s *service) reportedLine(l admin.Listener) string {
+	tls := "no TLS"
+	if l.TLS {
+		tls = "TLS"
+	}
+	addr := probeAddress(s.cfg.Listen)
+	var dialErr error
+	asked := s.d.dial != nil
+	if asked {
+		dialErr = s.d.dial(addr)
+	}
+	switch {
+	case s.cfg.Remote && asked && dialErr != nil:
+		return fmt.Sprintf("listening: unknown from the host (the process reports bound %s; the host dial is filtered)", l.Bound)
+	case s.cfg.Remote || !asked:
+		return fmt.Sprintf("listening: yes (bound %s, %s, reported by the process)", l.Bound, tls)
+	case dialErr != nil:
+		return fmt.Sprintf("listening: yes (bound %s, %s, reported by the process; the dial to %s failed)", l.Bound, tls, addr)
+	}
+	return fmt.Sprintf("listening: yes (bound %s, %s, reported by the process; %s answers)", l.Bound, tls, addr)
 }
 
 // dialRetry is the production dial of `status`: it asks once, and while the answer is "no" keeps asking every step until the window
