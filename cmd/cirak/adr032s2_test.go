@@ -78,7 +78,7 @@ func TestS2LocalStatusKeepsTheDial(t *testing.T) {
 		t.Errorf("local mode, dial answers:\n%s (dialed %v)", out, dialed)
 	}
 	out, _ = s2Status(t, false, errors.New("connection refused"), boundReport("127.0.0.1:8080", false))
-	if !strings.Contains(out, "listening: yes (bound 127.0.0.1:8080, no TLS, reported by the process; the dial to 127.0.0.1:8080 failed)") || strings.Contains(out, "listening: no") {
+	if !strings.Contains(out, "listening: bound but not answering (the process reports bound 127.0.0.1:8080, no TLS; the dial to 127.0.0.1:8080 failed)") || strings.Contains(out, "listening: no") {
 		t.Errorf("local mode, dial fails but the process reports its listener:\n%s", out)
 	}
 }
@@ -175,7 +175,9 @@ func TestS2DoctorLocalKeepsTheDialVerdictBesideTheReport(t *testing.T) {
 	rep := &report{out: &out}
 	d := doctorDeps{dial: func(string, string, time.Duration) error { return errors.New("connection refused") }}
 	reportListenerWithProcess(rep, "127.0.0.1:8080", false, rpt, d)
-	if !strings.Contains(out.String(), "the process reports bound 127.0.0.1:8080 (no TLS)") || !strings.Contains(out.String(), "nothing is listening on 127.0.0.1:8080") {
+	// R985-FIX-1 (#986 A P3-3): the process has just answered on its admin socket, so the failed dial is "bound but does
+	// not accept connections", the same verdict as `status`, never "nothing is listening ... not running"
+	if !strings.Contains(out.String(), "the process reports bound 127.0.0.1:8080 (no TLS)") || !strings.Contains(out.String(), "does not accept connections there") || strings.Contains(out.String(), "not running") {
 		t.Errorf("local mode keeps the dial and adds the report:\n%s", out.String())
 	}
 }
