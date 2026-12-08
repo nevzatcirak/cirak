@@ -5,6 +5,19 @@ enabled until its slices are merged and the maintainer has answered section 9. I
 (2026-12-08, issue #117): "Chat must start and drive ALL worker sessions through Cirak, OpenCode and Claude Code". It replaces
 the interim of **D59**, where Claude workers A and B run interactively in `tmux` with the native `/loop`, once it ships.
 
+**Revision 2 (2026-12-08, task #987)** answers review #982 (A, FAIL: 3 × P1, 5 × P2, 6 × P3). Its changes:
+- **Write scope:** the built-in `Edit`/`Write` allow rules are scoped to the session directory. The persistence targets and the other worker roots are rendered as `Edit`/`Write` deny rules too (3.2, 3.4).
+- **New threat:** planner-instruction forgery through the worker's GitHub token (5.1, Q6, left open).
+- **User-scope settings:** they can widen the inline document. The options are in 3.4 item 4; the choice is Q7, left open. Scalar sandbox switches are pinned inline.
+- **Reads:** the whole home and workspace are read-denied to sandboxed commands and re-allowed narrowly (3.4).
+- **Egress:** a narrower default list, with the attacker-token channel and domain fronting stated (3.4, Q8).
+- **Q3 reworked:** an explicit worker environment entry, the token kept outside `d`, approval by another identity, no Workflows/Administration permission, and tag/release protection.
+- **Holder scan:** widened to every installed `claude` and to related cwds (4).
+- **UNVERIFIED items:** every one now has a "does not ship" outcome (0, 7 S4).
+- The six P3s.
+
+The status stays **PROPOSED**. Maintainer questions Q6 to Q10 are new.
+
 It amends, **for one new profile only**, and only when a slice is merged:
 
 - [ADR-022](ADR-022-session-lifecycle.md) section 4.4 ("Until then only `opencode` is accepted"): `create_session` gains the
@@ -50,12 +63,21 @@ named. An UNVERIFIED claim is a risk, not a feature. The design **fails closed**
 | E16 | https://code.claude.com/docs/en/sandboxing | writes: "the working directory, a per-user temp directory"; network: "Connections go through a proxy ... checks each host against your allowed domains, which start empty." | 3.4 |
 | E17 | https://code.claude.com/docs/en/sandboxing | keys `sandbox.enabled` (off by default), `sandbox.filesystem.denyRead`/`denyWrite`/`allowWrite`, `sandbox.network.allowedDomains`, `"allowUnsandboxedCommands": false` disables the unsandboxed retry, `sandbox.excludedCommands` | 3.4 |
 | E18 | https://code.claude.com/docs/en/sandboxing | "If you exclude a source with `--setting-sources` on the CLI ... Claude Code ignores its `sandbox.filesystem` entries" | 3.4 |
-| E19 | https://code.claude.com/docs/en/changelog **[S]** | 2.1.333: a fix for an exit "with no message when `sandbox.failIfUnavailable` is set and the sandbox can't start" (so the key exists at or before 2.1.333; its semantics are UNVERIFIED) | 3.4 |
+| E19 | https://code.claude.com/docs/en/sandboxing | by default a sandbox that cannot start "runs commands without sandboxing"; "To make Claude Code exit at startup instead, set `sandbox.failIfUnavailable` to `true`." (The 2.1.333 changelog **[S]** also names a fix to this key, so it exists at the pin.) | 3.4 |
 | E20 | https://code.claude.com/docs/en/changelog | 2.1.337: "Fixed launches stopping when `--allowedTools` or `--tools` held an old tool name or a bare `*`... (regression in 2.1.333)" | 3.5, 8 |
 | E21 | HELP 2.1.339; https://code.claude.com/docs/en/cli-reference | `--max-turns` "Limit the number of agentic turns (print mode only). No limit by default."; `--max-budget-usd` "Stop the run once estimated spend on API calls reaches this amount (print mode only)." | 3.6 |
 | E22 | https://code.claude.com/docs/en/settings | `--settings`: "applies it above your user, project, and local files and below managed settings." | 3.3 |
-| E23 | https://code.claude.com/docs/en/permission-modes | "To prevent `bypassPermissions` or `auto` mode from being used, set `permissions.disableBypassPermissionsMode` or `permissions.disableAutoMode` to `\"disable\"`." | 3.3 |
+| E23 | https://code.claude.com/docs/en/permissions | "To prevent `bypassPermissions` or `auto` mode from being used, set `permissions.disableBypassPermissionsMode` or `permissions.disableAutoMode` to `\"disable\"`." | 3.3 |
 | E24 | HELP 2.1.339 | `--fork-session` "When resuming, create a new session ID instead of reusing the original" | 4 |
+| E26 | https://code.claude.com/docs/en/permissions | to pre-approve paths outside the working directories, "write the bare name of each tool you want, such as `Edit` or `Read`"; protected paths: "writes to protected paths such as `.git` and `.claude`" | 3.2 |
+| E27 | https://code.claude.com/docs/en/sandboxing | Read and Edit rules "use `//path` for absolute and `/path` for project-relative" | 3.2 |
+| E28 | https://code.claude.com/docs/en/settings ; https://code.claude.com/docs/en/sandboxing | "Claude Code combines the lists instead of picking one, so each file can add entries without removing another file's."; for the sandbox: "Claude Code merges them, combining the paths rather than replacing one scope's array with another's." | 3.4 |
+| E29 | https://code.claude.com/docs/en/server-managed-settings | `allowManagedPermissionRulesOnly` "restricts permission rules to those defined in managed settings"; "A handful of keys are only read from managed settings and have no effect when placed in user or project settings files." | 3.4 |
+| E30 | https://code.claude.com/docs/en/env-vars ; https://code.claude.com/docs/en/settings | `CLAUDE_CONFIG_DIR`: "Override the configuration directory (default: `~/.claude`). All settings, session history, and plugins are stored under this path." | 3.4 |
+| E31 | https://code.claude.com/docs/en/sandboxing | "The seccomp filter is optional and adds Unix domain socket blocking." / "Install it with `npm install -g @anthropic-ai/sandbox-runtime` if it is missing."; `allowAllUnixSockets` "opens every Unix socket to sandboxed commands" | 3.4, 5 |
+| E32 | https://code.claude.com/docs/en/sandboxing | default reads: "Most of the machine, including credential files such as `~/.ssh` and `~/.aws/credentials`"; "When read rules overlap, the rule with the narrower path applies" (example `"denyRead": ["~/"]`, `"allowRead": ["~/projects"]`) | 3.4 |
+| E33 | https://code.claude.com/docs/en/sandboxing | "A per-user temp directory is writable inside the sandbox by default, alongside the working directory." (location and sharing across sessions not stated); **[S]** the proxy "makes its allow decision from the client-supplied hostname without inspecting TLS", so "domain fronting" is possible | 3.4, 5 |
+| E34 | https://code.claude.com/docs/en/permission-modes | `dontAsk`: "anything that would prompt is denied, though a mod you installed can still approve some of those calls" | 3.3 |
 | E25 | REPO | `internal/adapters/claudecode/argv.go:51` `profileTools = {Read, Glob, Grep}`; `singleuser.go:110` `singleDenyTools`; `singleuser.go:231` `CheckArgvSingleUser`; `singleuser.go:212` the single-user argv (`--permission-mode default --permission-prompts none --setting-sources user --strict-mcp-config --settings <doc> --tools ... --disallowedTools mcp__* --max-turns N [--max-budget-usd X]`); `internal/mcp/claude.go:378` `SessionCreation: false`; `internal/config/schema.go:128-130` `limits.claude_max_turns` (20), `claude_max_budget_usd`, `claude_run_max` (15m); `internal/lifecycle/config.go:92` `Root{Path, Modes, MaxSessions, MaxDepth}` | throughout |
 
 Not found in any page read, therefore **UNVERIFIED** and decided by slice S4 on 2.1.333: (U1) that `-p --session-id <new uuid>`
@@ -65,16 +87,29 @@ creates a session whose transcript is the E2 path for that uuid; (U2) what `--se
 entries; the inline document is the command-line scope, which is not excluded by `--setting-sources user`, inferred from E22);
 (U6) whether the sandbox lets a sandboxed command connect a Unix socket under `$XDG_RUNTIME_DIR` (the Cirak admin socket); (U7) the
 `system/init` fields that report the permission mode and the tool set under `dontAsk`; (U8) whether the CLI holds any lock or
-marker while an interactive process has a session open.
+marker while an interactive process has a session open; (U9) whether an `Edit(//<d>/**)` allow rule also covers the `Write`
+tool, or `Write(//<d>/**)` must be rendered as well (3.2); (U10) how the inline `sandbox.excludedCommands: []` combines with a
+user-scope list (E28 says arrays merge, so it is assumed **not** to reset; 3.4 item 4); (U11) where the per-user temp
+directory is and whether all workers of one OS user share it (E33); (U12) whether the seccomp helper (E31) is present and
+active for a `-p` run, and how a run can tell.
+
+**Gating rule.** Each U-item has a stated outcome if S4 finds it false, and **every such outcome is "the worker profile (or
+the create path, for U1/U2) does not ship"**, unless a named fallback below covers it:
+- U1: the S1 fallback of section 8 (the uuid read from `system/init`).
+- U2: avoided by design (collision check).
+- U8: the scan of section 4 without a marker.
+- U9: render `Write(//<d>/**)` too.
+- U11: a per-worker `TMPDIR` under `d` (3.4 item 6).
+- U3, U4, U5, U6/U12, U7 and U10 have **no** fallback.
 
 ## 1. Decision summary
 
 | # | Topic | Recommendation |
 | --- | --- | --- |
 | 1 | Create (section 2) | `create_session` accepts `harness: "claudecode"` under a lifecycle root with mode `create`, **single-user mode only**. The Bridge picks a random v4 uuid, refuses when that uuid already has a transcript, and runs one **bootstrap** child `claude -p --session-id <uuid>` in the resolved directory with a **fixed** bootstrap prompt, **no tools** (`--tools ""`) and `--max-turns 1`. The new transcript is then admitted by the A1 section 3.3 root admission, unchanged. A caller's first prompt runs afterwards through `send_prompt` with the derived key (ADR-022 4.1 step 6). |
-| 2 | Worker profile (section 3) | A new config key `harness.claude.worker_roots` names the roots whose sessions use the closed **worker** profile: tools `Read,Glob,Grep,Edit,Write,Bash`, `--permission-mode dontAsk` with exactly those tools in `--allowedTools`, `--permission-prompts none`, inline `disableBypassPermissionsMode` and `disableAutoMode`, the Bash **sandbox required** (writes limited to the session directory and temp, `denyRead`/`denyWrite` for the deny list, network through an operator egress allowlist, no unsandboxed retry), the A1 deny list rendered for Read, Edit, Write **and** the sandbox, and separate worker limits (turns, run time, optional budget). The profile is selected by the Bridge from the resolved directory, **never** by a tool argument. `CheckArgvWorker` is a third pinned argv shape and is never looser than the others. |
-| 3 | Single writer (section 4) | Before every worker start, and every 30 s during a worker run, the Bridge scans its own uid's processes. A running `claude` binary whose cwd is the session directory or below it, and that is not the Bridge's own child, means `SESSION_BUSY`, reason `interactive_holder`. A transcript written in the last 120 s by something other than the Bridge's own run is refused the same way. A holder that appears mid-run makes the Bridge interrupt its own child (Q4). Long runs keep today's guard. The idempotency record lives at least `worker_run_max` plus one hour. |
-| 4 | Threat model (section 5) | Bash plus prompt injection from PR, issue, repo and CI text, all under the same uid as the Bridge, OpenCode and the credentials. The sandbox and the deny list are what stop disclosure and persistence. Prompt-level rules (the WORKER BOOTSTRAP authority rule) are **not** a control. **No sandbox means no worker profile**, unless the maintainer explicitly accepts otherwise (Q2). Follow-ups: a dedicated OS user per worker, and the ADR-024 A2 relay for permission prompts. |
+| 2 | Worker profile (section 3) | A new config key `harness.claude.worker_roots` names the roots whose sessions use the closed **worker** profile. It has: tools `Read,Glob,Grep,Edit,Write,Bash`; `--permission-mode dontAsk`, with `--allowedTools` = `Read,Glob,Grep,Bash` plus `Edit`/`Write` **scoped to the session directory** `d` (never bare); `--permission-prompts none`; inline `disableBypassPermissionsMode` and `disableAutoMode`. The **sandbox is required**: reads of the whole home and workspace denied and `d` re-allowed, writes only in `d` and a per-worker temp, the deny list plus the persistence targets plus the other worker roots denied in **both** the permission rules and the sandbox, an operator egress allowlist, no unsandboxed retry, the seccomp socket filter required, and the weakening switches pinned off. Separate worker limits (turns, run time, optional budget). The **user settings scope can widen** the inline document (arrays merge), so the profile does not ship until Q7 chooses how to close that. The Bridge selects the profile from the resolved directory, **never** from a tool argument. `CheckArgvWorker` is one of four pinned argv shapes and is never looser than the others. |
+| 3 | Single writer (section 4) | Before every worker start, and every 30 s during a worker run, the Bridge scans its own uid's processes. Any `claude` process (any installed version) whose cwd is the session directory, below it or above it, and that is not the Bridge's own child, means `SESSION_BUSY`, reason `interactive_holder`. A transcript written in the last 120 s by something other than the Bridge's own run is refused the same way. A holder that appears mid-run makes the Bridge interrupt its own child (Q4). Long runs keep today's guard. The idempotency record lives at least `worker_run_max` plus one hour. |
+| 4 | Threat model (section 5) | Bash plus prompt injection from PR, issue, repo and CI text, all under the same uid as the Bridge, OpenCode and the credentials. The remote MCP caller is an actor too. The sandbox and the deny list are what stop disclosure and persistence. Prompt-level rules (the WORKER BOOTSTRAP authority rule) are **not** a control. Because the worker's GitHub token speaks as the maintainer, an injected worker can **forge planner instructions** for the other workers. This is an open maintainer question (Q6), and the migration waits for it. **No sandbox means no worker profile**, unless the maintainer explicitly accepts otherwise (Q2). Follow-ups: a dedicated OS user per worker, and the ADR-024 A2 relay for permission prompts. |
 | 5 | Migration (section 6) | Retire the D59 tmux workers A and B, in order, after S4 passes. The hourly worker driver drives A, B and C through `create_session` and `send_prompt`. The WORKER BOOTSTRAP v2 comment stays the source of the rules. |
 | 6 | Slices (section 7) | S1 create, S2 worker profile and argv, S3 single writer, S4 live check. Each slice is RED first and lists its mutants. |
 
@@ -185,8 +220,23 @@ the worker roots and refuse a worker root in `two_user` mode, as uid 0, or outsi
 The worker profile is the closed set `Read,Glob,Grep,Edit,Write,Bash` (`workerTools`, a second constant beside
 `profileTools`; `CheckToolProfile` is unchanged and keeps refusing every write tool). No web tools (`WebFetch` and
 `WebSearch` stay absent: E10 and E11, because `--tools` is the availability list), no `NotebookEdit`, no `Task`/agents, no
-MCP (`--disallowedTools mcp__*` and `--strict-mcp-config`). `--allowedTools` carries **exactly** the same six bare names in
-the same order. With `dontAsk` (3.3) that list is the full approval contract.
+MCP (`--disallowedTools mcp__*` and `--strict-mcp-config`). With `dontAsk` (3.3), `--allowedTools` is the full approval
+contract, and it is **not** six bare names:
+
+`--allowedTools Read,Glob,Grep,Bash,Edit(//<d>/**),Write(//<d>/**)`
+
+A bare `Edit` or `Write` allow rule pre-approves paths **outside** the working directory: that is how the permissions page
+tells the reader to pre-approve outside paths (E26). The sandbox confines shell commands only, so a bare rule would let the
+built-in tools write `~/.config/systemd/user/*`, `~/.local/bin`, `~/.ssh/authorized_keys`, the `claude` binary's directory or
+another worker's clone. The scoped rules use the documented absolute form `//path` (E27). With `dontAsk`, an edit outside
+`d` is then **denied** (it would prompt). U9 decides whether the `Edit(...)` rule already covers `Write`; the argv carries both
+until S4 shows one is redundant.
+
+Writes to protected paths such as `.git` and `.claude` inside `d` also stay denied (E26: they always prompt). git
+writes go through Bash, which is sandboxed.
+
+`Read`, `Glob` and `Grep` stay bare: reads outside `d` are limited by `blockReadsOutsideWorkingDirectories` and by the read
+deny rules of 3.4, not by the allow list.
 
 **Bash is allowed bare.** Command patterns such as `Bash(git *)` were considered and rejected as a control: they are "fragile"
 and "not a security boundary" (E12). Listing a dozen patterns would give a false sense of restriction while a single allowed
@@ -209,42 +259,110 @@ The inline document keeps every A1 2.5 item 4 control (`disableAllHooks`, `claud
 `fileCheckpointingEnabled:false`, `disableClaudeAiConnectors`, `syncClaudeAiPlugins:false`, the env pair,
 `blockReadsOutsideWorkingDirectories`), plus `permissions.disableBypassPermissionsMode: "disable"` and
 `permissions.disableAutoMode: "disable"`. The A1 post-init check (2.5 item 6) changes in one field only: `permissionMode` must
-equal `dontAsk` for a worker run (U7: the exact field name is decided in S4), and the reported tool set must equal the six
-names. A mismatch ends the run `unknown` (`IDENTITY_MISMATCH`, guard kept).
+equal `dontAsk` for a worker run, and the reported tool set must equal the six names. A mismatch ends the run `unknown`
+(`IDENTITY_MISMATCH`, guard kept). **U7:** if S4 finds that `system/init` does not report the permission mode or the tool
+set, the worker profile **does not ship**. A run whose mode cannot be checked would rely on the argv alone, and on a user
+scope that Q7 may not close.
 
-### 3.4 Deny paths and the sandbox (Read **and** Bash)
+The permission-modes page says that under `dontAsk` "a mod you installed can still approve some of those calls" (E34). The
+post-init check requires `plugins` to be empty (A1 2.5 item 6), `syncClaudeAiPlugins` is false, and hooks are off. S4 verifies
+that this removes every such approver; if it does not, the profile does not ship.
+
+### 3.4 Deny paths, the sandbox and the settings scopes (Read **and** Bash)
 
 The A1 deny list is generated from the resolved configuration (A1 2.5 item 2: the Cirak config and every file it names, the
 lock, history and overlay directories, the admin socket directory, `~/.claude`, `~/.config/anthropic`, the OpenCode
-directories, `harness.claude.deny_paths`, `/proc`, `/sys`, `$XDG_RUNTIME_DIR`, both spellings). The worker profile renders it
-in **two layers**:
+directories, `harness.claude.deny_paths`, `/proc`, `/sys`, `$XDG_RUNTIME_DIR`, both spellings). The worker profile adds two
+lists:
+- the **persistence targets** `P`: `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.zshrc`, `~/.gitconfig`, `~/.config/git`,
+  `~/.config/systemd`, `~/.local/bin`, `~/.ssh`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, `~/.aws`, crontab spool
+  access through `crontab` (S4), and the directory of `harness.claude.command` and of every installed `claude` version;
+- the **other roots** `O`: every `worker_roots` entry other than the one containing `d`, **every directory directly under the
+  lifecycle root that is not this worker's** (this covers worker C's OpenCode tree, which is not a Claude worker root), and
+  the OpenCode data and config directories.
 
-1. **Permission rules** (the tool layer): `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash` deny rules for every entry (A1
-   `singleDenyTools` plus `Write`). For built-in tools they hold. For Bash they cover only what the CLI can analyse (E13), so
-   they are a belt here.
+**Refusal.** The worker profile is refused at start (`config check` and runtime) when the OpenCode layout was not recorded
+(`deny_paths` or the `opencode debug paths` result of A1 2.5 item 2). Without it, `O` would silently miss the provider keys.
+
+It renders them in **two layers**:
+
+1. **Permission rules** (the tool layer):
+   - `Read`, `Glob` and `Grep` deny rules for the deny list, `P` and `O`;
+   - `Edit` and `Write` deny rules for the deny list, `P` and `O`. They are redundant with the scoped allow rules of 3.2, and
+     are kept as the belt if a scoped rule turns out wider than expected;
+   - `Bash` deny rules for the same paths, which are a belt only (E13).
+   For built-in tools these rules hold. `blockReadsOutsideWorkingDirectories` stays on.
 2. **The Bash sandbox** (the OS layer, E15 to E17), in the same inline document:
-   - `sandbox.enabled: true`, `allowUnsandboxedCommands: false` (no unsandboxed retry), `sandbox.excludedCommands: []`, and
-     `sandbox.failIfUnavailable: true` (E19; U4). The sandbox not starting must stop the run, never fall back to an
-     unsandboxed command;
-   - `sandbox.filesystem.denyRead` = the deny list, **plus** `~/.config/gh` handled by Q3;
-   - `sandbox.filesystem.allowWrite` = nothing beyond the documented default (the working directory and the per-user temp
-     directory, E16). The working directory is the session directory `d`, the worker root's task tree;
-   - `sandbox.filesystem.denyWrite` = the deny list plus the persistence targets of the account: `~/.bashrc`, `~/.profile`,
-     `~/.bash_profile`, `~/.zshrc`, `~/.gitconfig`, `~/.config/git`, `~/.config/systemd`, `~/.local/bin`, `~/.ssh`, and the
-     directory of `harness.claude.command`. Most of these lie outside `d` and are already unwritable by default; listing them
-     is the belt for a widened `allowWrite`, and a test pins the list;
-   - `sandbox.network.allowedDomains` = `harness.claude.worker_egress`. The recommended value for the cirak workers is
-     `github.com,api.github.com,codeload.github.com,objects.githubusercontent.com,proxy.golang.org,sum.golang.org,storage.googleapis.com`
-     (Go modules and the GitHub API; `storage.googleapis.com` only if the module proxy redirects there, which S4 checks).
+   1. `sandbox.enabled: true`, `allowUnsandboxedCommands: false` (no unsandboxed retry), `sandbox.excludedCommands: []`, and
+      `sandbox.failIfUnavailable: true` (E19: by default a sandbox that cannot start runs commands **unsandboxed**; `true`
+      exits at startup instead). The sandbox not starting must stop the run. **U4** is decided by an S4 probe that removes the
+      sandbox dependency (`bwrap` absent from the child's fixed `PATH`) and shows that the run exits at startup with no tool
+      call; if it does not, the profile does not ship.
+   2. **Reads** (E32: by default sandboxed commands read "most of the machine, including credential files"):
+      `sandbox.filesystem.denyRead` = `~/` (the whole home) plus the lifecycle root plus `/proc`, `/sys`, `$XDG_RUNTIME_DIR`
+      and the deny list. `sandbox.filesystem.allowRead` = `d` and the toolchain directories the work needs (the Go
+      installation, the per-worker caches of item 6, and the per-worker `gh` directory of Q3), each a narrower path that wins
+      under the documented overlap rule (E32). Anything else in the home, including `~/.ssh`, `~/.aws`, `~/.netrc`,
+      `~/.git-credentials` and the other workers' trees, is unreadable to sandboxed commands. A test pins the rendered lists.
+   3. **Writes:** `sandbox.filesystem.allowWrite` = nothing beyond the documented default (the working directory `d` and the
+      temp directory, E16), and `denyWrite` = the deny list, `P` and `O`, as the belt.
+   4. **Scalar switches pinned inline.** Inline settings outrank the user scope for scalar keys (E22). The document sets:
+      `allowAllUnixSockets: false`, `enableWeakerNestedSandbox: false`, `enableWeakerNetworkIsolation: false`,
+      `allowLocalBinding: false`, `allowNestedUserNamespaces: false`, `allowAppleEvents: false`, and no `allowUnixSockets`
+      list. Each key is spelled as on the sandboxing page; any key the pinned version does not know fails the S2 parse test
+      against the S4-observed schema, never silently.
+   5. **Unix sockets (U6, U12).** The page says the seccomp filter that blocks Unix domain sockets on Linux is **optional**
+      (E31). Without it, `$XDG_RUNTIME_DIR` in `denyRead`/`denyWrite` may not stop a `connect()` to the Cirak admin socket or
+      the user D-Bus (`systemctl --user`). The worker profile therefore **requires** it:
+      - `doctor` and the worker start check that the helper is installed (its path is taken from the pinned version's
+        layout in S4);
+      - S4 probes a `connect()` to a decoy Unix socket and to the user bus from a sandboxed command.
+      A missing helper refuses the worker profile with an explicit reason, and a successful connect in S4 means the profile
+      does not ship.
+   6. **Caches and temp (U11).** The fixed child environment (`internal/adapters/claudecode/env.go` `ScrubEnv`) gains, **for
+      worker runs only and in a closed list**:
+      - `GOCACHE=<d>/.cache/go-build`, `GOMODCACHE=<d>/.cache/go-mod` and `GOTMPDIR=<d>/.tmp`;
+      - `TMPDIR` set to a short per-worker directory (`<worker root>/.t`, kept short because a test socket path must stay under
+        108 bytes);
+      - `GH_CONFIG_DIR` (Q3).
+      Every value is derived by the Bridge, never from the caller, and the env check of A1 2.5 item 5 grows the same closed
+      list. If S4 shows that the sandbox's own per-user temp directory is shared by all workers of the OS user, the sandbox
+      temp is still writable by each of them. That is a stated cross-worker residual until the per-user follow-up (5.3),
+      because the per-worker `TMPDIR` only moves what honours `TMPDIR`.
+   7. **Egress** (E16, E33): `sandbox.network.allowedDomains` = `harness.claude.worker_egress`. The recommended default is
+      `github.com,api.github.com,codeload.github.com,proxy.golang.org,sum.golang.org`.
+      - `storage.googleapis.com` and `objects.githubusercontent.com` are **not** in the default. The first is a shared object
+        store (anyone's bucket or signed URL); the second serves arbitrary release assets. Either is added only if S4 shows a
+        real `go mod download` or `gh` call needs it.
+      - **Stated channels:**
+        - The proxy decides on the client-supplied host name without inspecting TLS, so domain fronting through an allowed
+          host's CDN is possible (E33 **[S]**).
+        - `github.com`/`api.github.com` accept **any** token, including one the attacker supplies in the injected text. A
+          worker can therefore push to or comment in an attacker's repository whatever the PAT scope is. Branch rules and PAT
+          scope bound what happens to **this** repository, not exfiltration.
+      - The egress list is Q8.
 
-The `--setting-sources user` exclusion does not affect these keys, because they arrive in the inline command-line scope (E18,
-E22; U5: S4 observes it). **U3 and U5 gate the profile:** if S4 does not observe the sandbox active for Bash in a `-p
---permission-mode dontAsk` worker run on 2.1.333 (a denied read of a decoy through `cat`, a denied write outside `d`, a
-denied connection to a host outside the egress list, and a positive control for each), **the worker profile does not ship**.
-It ships without a sandbox only if the maintainer decides so in Q2.
+**Settings scopes (finding: the user scope can widen the document).** `--setting-sources user` keeps the user scope, and
+arrays **merge** across scopes (E28). So `~/.claude/settings.json` can add `permissions.allow`, `sandbox.filesystem.allowWrite`,
+`allowRead`, `allowedDomains`, `excludedCommands` or `additionalDirectories` to a worker run. The inline document cannot remove
+them (U10: an inline empty array is assumed not to reset). On this host that file is also the one the operator's interactive
+Claude Code edits. `CheckArgvWorker` pins only the inline text. The options are:
 
-Bash-specific gaps the sandbox does not close (section 5): what the session directory itself holds, the GitHub credential
-of Q3, the allowed egress hosts as an exfiltration channel, and child processes such as `go test` binaries, which inherit the
+| Option | What it does | Cost |
+| --- | --- | --- |
+| (a) **Separate config dir per worker** | the worker child runs with `CLAUDE_CONFIG_DIR=<state>/claude-worker/<w>` (E30), a Cirak-owned 0700 directory whose `settings.json` Cirak writes and pins (empty except the inline-equivalent keys). The user scope of the worker **is** that file. | Needs one Claude login per worker config dir (the maintainer logs in once per directory; Cirak never touches the credential). The transcripts move under that directory, so the A1 admission (3.3 of A1) takes the worker's config dir as its `~/.claude` for worker roots. Today `CLAUDE_CONFIG_DIR` appears only in the A1 canary (`canary.go`, form B). This option makes it a production value, for worker runs only. It also aligns with the per-worker identity of Q6. |
+| (b) **Managed lockdown** | a managed settings file with `allowManagedPermissionRulesOnly`, `allowManagedDomainsOnly` and the sandbox keys (E29) | Needs root to write the managed file. It applies to **every** Claude Code process of the host, including the operator's interactive sessions. Some keys are read only from managed settings (E29), so this is the strongest lock. |
+| (c) **Refuse on widening** | before each worker start, the Bridge reads the user settings file and refuses if any widening key is present | Breaks the A1 discipline (A1 2.5 item 8: the Bridge never reads contents under `~/.claude`), so it needs an amendment. It is check-then-use: the operator's interactive session can edit the file after the check. |
+| (d) `--setting-sources` without `user` | excludes the user scope | Not documented whether an empty or `project`-only value is accepted, and `project` must stay excluded (A1 2.5 item 4); U-item for S4 if chosen. |
+
+**Recommendation: (a)**, with (b) as the stricter alternative where the maintainer accepts a host-wide managed file. This is
+**Q7, open**. Until Q7 is decided and an S4 **hostile-user-settings probe** passes, the worker profile **does not ship**. The
+probe uses a user-scope file with `permissions.allow: ["Edit"]`, `sandbox.filesystem.allowWrite: ["~/"]`,
+`allowedDomains: ["example.org"]`, `excludedCommands: ["sh"]` and `allowAllUnixSockets: true`, and a worker run must still be
+denied every widened action.
+
+**What the sandbox does not close** (section 5): what `d` itself holds; the GitHub credential of Q3; the egress channels
+above; and the CLI process itself, which runs outside the sandbox. Child processes such as `go test` binaries inherit the
 sandbox (bubblewrap applies to the whole process tree; S4 checks one).
 
 ### 3.5 Argv and its allow-pattern
@@ -253,13 +371,17 @@ sandbox (bubblewrap applies to the whole process tree; S4 checks one).
 
 `-p --resume <admitted transcript path> --output-format stream-json --verbose [--model M] --permission-mode dontAsk
 --permission-prompts none --setting-sources user --strict-mcp-config --settings <canonical worker document>
---tools Read,Glob,Grep,Edit,Write,Bash --allowedTools Read,Glob,Grep,Edit,Write,Bash --disallowedTools mcp__*
---max-turns N [--max-budget-usd X]`
+--tools Read,Glob,Grep,Edit,Write,Bash --allowedTools Read,Glob,Grep,Bash,Edit(//<d>/**),Write(//<d>/**)
+--disallowedTools mcp__* --max-turns N [--max-budget-usd X]`
+
+where `<d>` in the allow rules must equal the admitted directory, byte for byte (the same value as the document's
+`claudeMdExcludes` root). The `--setting-sources` value and any `CLAUDE_CONFIG_DIR` follow Q7.
 
 It follows the same rules as `CheckArgvSingleUser` (`singleuser.go:231`): the resume value pinned by `ValidTranscriptPath`,
 and the settings document equal to the **canonical rendering of the expected** deny list and egress list (a document that is
 merely canonical for some list proves nothing, R755 P2-1). Any other flag, value, order, extra argument or positional is
-refused. The three checks never accept each other's argv; a test feeds each shape to the other two checkers. The runner
+refused. There are **four** shapes: the two-user `CheckArgv`, `CheckArgvSingleUser`, `CheckArgvCreate` (2.2) and
+`CheckArgvWorker`. None accepts another's argv; a test feeds each shape to the other three checkers. The runner
 selects the checker from the profile of 3.1, so a worker argv for a non-worker session is refused at exec time
 (`run.go:396` gains a switch, never an `||`). E20 is why the tool names are spelled out and never `*` or `default`.
 
@@ -281,11 +403,18 @@ two processes on one transcript lose messages (E4). During the D59 interim A and
 **Detection (S3), before every worker start and every 30 s during a worker run, inside a 2 s bound:**
 
 1. **Process scan.** Read `/proc/<pid>/` for every pid owned by the Bridge's uid, excluding the Bridge's own children,
-   whose pids the runner records. A holder is a process whose `exe` link resolves to the pinned `harness.claude.command`
-   (after `EvalSymlinks`; for a Node launcher, the `node` binary with an argv element that resolves to the CLI entry point,
-   the exact launcher form being decided in S3 from the binary check of A1 2.5 item 9) **and** whose `cwd` link equals `d` or
-   lies below it. The Bridge reads `exe`, `cwd` and, for the Node form only, `cmdline`. It **never** reads `environ`
-   (secrets, A1 2.2), and `/proc` stays denied to the child. A read error on a candidate pid counts as "possibly a holder",
+   whose pids the runner records. A holder is a process whose `exe` link resolves to **any installed Claude Code
+   binary**, not only the pinned `harness.claude.command`:
+   - the native installer keeps several versions side by side, so a tmux worker may run another version than the pin;
+   - the match is the binary's directory family, decided in S3 from the binary check of A1 2.5 item 9;
+   - for a Node launcher, the match is the `node` binary with an argv element that resolves to any CLI entry point.
+   Such a process is a holder when its `cwd` link is related to `d`:
+   - it equals `d` or lies below it; or
+   - it is an **ancestor** of `d`. An interactive `claude` started in the worker root or the lifecycle root can resume or
+     write a session of `d` through `--resume`, and Cirak cannot tell from outside which session it holds. An ancestor is
+     therefore a holder, and a false positive costs only a retry.
+
+   The Bridge reads `exe`, `cwd` and, for the Node form only, `cmdline`. It **never** reads `environ` (secrets, A1 2.2), and `/proc` stays denied to the child. A read error on a candidate pid counts as "possibly a holder",
    and an incomplete scan (the bound exceeded) refuses (fail closed). On non-Linux the scan is unavailable, so the worker
    profile is Linux-only, as `ownership_linux.go` already is.
 2. **Quiet transcript.** `lstat` of the admitted transcript: if its mtime is later than the end of the Bridge's last run on
@@ -306,6 +435,19 @@ instead of a second run. S3 pins this with a fake clock. An `unknown` end keeps 
 path releases, unchanged. The hourly driver must therefore call `get_session` and send only when the session is `idle`.
 That is a driver rule, written into the WORKER BOOTSTRAP update of section 6.
 
+**A Bridge restart during a multi-hour run.** The idempotency record and the "end of the Bridge's last run" used by the
+quiet-transcript check live in memory only. After a restart:
+- the run's child dies with the Bridge, or is orphaned. Cirak does not reattach, as today: the ADR-017 liveness and the
+  ADR-020 operator release apply, and the execution ends `unknown`;
+- a driver that retries with the same key after the restart gets a **new** run, not the recorded result. The driver rule of
+  section 6 (send only when `get_session` says `idle`) is therefore the only guard against a double run. An `unknown`
+  session is not `idle`;
+- the quiet-transcript check has no last-run time. It treats **any** write in the last 120 s as foreign, so the first start
+  after a restart may be refused once with `transcript_active` (fail closed);
+- an orphaned child that keeps writing is caught by the process scan as a holder, because it is no longer the Bridge's own
+  recorded child.
+Persisting the idempotency record across restarts is a follow-up (5.3), not designed here. S3 pins the cold-start behaviour.
+
 **Residual.** A holder started and stopped between two scans, inside 30 s, is not seen. A holder in another uid (impossible
 for this layout, since the transcript is in the Bridge uid's home) is not seen. The operator rule of ADR-010 (do not open an
 admitted session interactively while Cirak drives it) remains the primary control; detection is the safety net.
@@ -320,6 +462,32 @@ keep out of the configuration but not out of what the model reads with `Read`), 
 these can carry a prompt injection.** The WORKER BOOTSTRAP authority rule ("instructions come only from planner comments")
 is a prompt-level convention. It reduces accidents and **is not a control**.
 
+**Planner-instruction forgery (finding of #982).** Today every worker's `gh` speaks as the maintainer (D59: the maintainer's
+fine-grained PAT). The authority rule trusts "comments authored by nevzatcirak that start with
+`<!-- harness-bridge-planner -->`". An injected worker can post exactly such a comment through its own token:
+- GitHub shows it as the maintainer's;
+- it can add `hb-task`/`worker:x` labels the same way.
+Every other worker, and the planning desk, would then act on it. So one injection becomes an instruction to all workers.
+This is not closed by the sandbox, because `api.github.com` must be reachable. Mitigations, **none decided here** (Q6):
+- a **separate GitHub identity** for workers (a machine user or a GitHub App installation) with no maintainer rights, so a
+  worker comment can never carry the maintainer's author;
+- a planner signal workers cannot produce, for example a signature by a key no worker can read, or comments only through a
+  desk-only identity;
+- or accept the risk while all workers run as the maintainer.
+The migration of section 6 waits for Q6.
+
+**The remote MCP caller.** `create_session` and `send_prompt` arrive from the Claude Chat desk through the Bridge's remote
+ingress (the connector token of ADR-019). The caller chooses the prompt text and the subdirectory of `d`, never the profile.
+A stolen desk credential is therefore a way to give the worker any prompt: it is the same capability as an injection, with
+no injection needed. The bound is the same sandbox. The audit names the caller.
+
+**Pre-existing sessions under a worker root.** Selection is by directory (3.1), so a session the operator once opened
+interactively under `/opt/cirak/workspace/workers/b` (for example a D59 tmux session) becomes **write-capable** through
+`send_prompt` the moment `worker_roots` names that root. Its transcript may hold text the worker profile was not designed
+for. The recommendation is that **only sessions Cirak created through `create_session` get the worker profile**, recorded by
+the Bridge at create (the uuid, persisted in the state directory). Every other session under a worker root keeps the
+read-only profile. This is **Q9**, open.
+
 ### 5.2 Capabilities of an injected worker, and what stops each
 
 All processes run as the single user `cirak` (D59): the Bridge, OpenCode (:4196), the Claude CLI and its login, `gh`, and all
@@ -330,11 +498,14 @@ three worker trees.
 | Read the Claude login `~/.claude/.credentials.json` | `cat` works (E13: analysed commands are denied, others are not) | denied (`denyRead ~/.claude`). The CLI process itself, outside the sandbox, still reads it, by design |
 | Read OpenCode provider keys (the DeepSeek key of worker C), the Cirak token and config, `/proc/*/environ` | readable | denied (deny list in `denyRead`) |
 | Connect the Cirak admin socket (guard release, ADR-020) | possible (`socat`, `python`) | denied if U6 holds (`$XDG_RUNTIME_DIR` in `denyRead`/`denyWrite`), and S4 checks a connect attempt. If not, the admin socket moves out of reach or the profile does not ship |
-| Read or alter another worker's tree (A writes into B's clone, or into C's OpenCode project) | yes | **write** denied (only `d` and temp are writable); **read** of another worker root is allowed unless that root is in `denyRead`. The renderer adds **every other worker root** to `denyRead` and `denyWrite` (a worker sees only its own root) |
-| Persistence (`~/.bashrc`, `systemctl --user`, crontab, git config, `~/.local/bin`, the claude binary) | yes, and it survives into the operator's and the other workers' later processes | denied (outside `d`; `denyWrite` belt). `crontab` writes through a setuid helper and spool: S4 checks that it fails inside the sandbox |
+| Read `~/.ssh`, `~/.aws`, `~/.netrc`, `~/.git-credentials` and anything else in the home | readable | Bash: denied (`denyRead ~/` with narrow re-allows, 3.4 item 2). Built-in `Read`: denied outside `d` (`blockReadsOutsideWorkingDirectories` plus the deny rules). S4 probes each |
+| Read or alter another worker's tree (A writes into B's clone, or into C's OpenCode project) | yes | Bash: read and write denied (`O` is in `denyRead`/`denyWrite`, and the home and lifecycle root are read-denied outside `d`). Built-in `Edit`/`Write`: denied, because the allow rules are scoped to `d` (3.2) and `O` is in the `Edit`/`Write` deny rules. Built-in `Read`: denied by the deny rules for `O`. S2 pins the rendering and S4 probes each tool |
+| Persistence (`~/.bashrc`, `systemctl --user`, crontab, git config, `~/.local/bin`, the claude binary) | yes, and it survives into the operator's and the other workers' later processes | Bash: denied (outside `d`; `P` in `denyWrite`). Built-in `Edit`/`Write`: denied (allow rules scoped to `d`, and `P` in the deny rules); **before revision 2 this row was wrong, because a bare `Edit`/`Write` allow rule approves outside paths (E26)**. `systemctl --user` needs the user bus socket: denied only with the seccomp filter (3.4 item 5). `crontab` writes through a setuid helper and the spool: S4 checks that it fails inside the sandbox |
+| Write into another worker's temp files | yes | per-worker `TMPDIR`/`GOTMPDIR` (3.4 item 6). The sandbox's own per-user temp may be shared (U11): residual until the per-user follow-up |
+| Forge a planner instruction for the other workers | yes | **not stopped** by the sandbox (5.1, Q6) |
 | Git hooks in `d/.git/hooks` that later run in a **Bridge** or operator context | a later interactive `git` by the operator runs them | written inside `d` (allowed). Run later by a worker: sandboxed. Run later by the operator in the tree: **residual**, the same as cloning any untrusted repository. Operator duty: do not run git commands interactively in worker trees, and D51 deletes them |
-| Network exfiltration | any host (`curl`, E14) | only `worker_egress` hosts. **Residual:** `github.com`/`api.github.com` are a channel (a gist, an issue comment, a push to a fork with the PAT) |
-| Use the GitHub PAT beyond its task (push to `main`, delete branches, merge, close issues) | yes | the PAT is reachable by design (Q3). Bounded by the PAT's own scope (one repository, D59) and by **branch protection on `main` with no bypass for the token's owner** (an operator duty and a maintainer question, Q3) |
+| Network exfiltration | any host (`curl`, E14) | only `worker_egress` hosts. **Residual:** `github.com`/`api.github.com` are a channel with **any** token, including an attacker's token carried in the injected text (a push to the attacker's repository, a gist); domain fronting through an allowed host (E33) |
+| Use the GitHub PAT beyond its task (push to `main`, delete branches, merge, close issues, tags, releases, workflow edits) | yes | the PAT is reachable by design (Q3). Bounded by the PAT's own scope and by the repository rules of Q3. Today the PAT acts **as the maintainer**, so approvals and rulesets keyed on "another user" are not met by it unless a second identity exists (Q3, Q6) |
 | Spend (tokens, time) | unbounded per run | `--max-turns`, `RunMax`, optional `--max-budget-usd`, the guard (one run per session), `create_per_hour` and the session caps |
 | Disk exhaustion | possible | possible inside `d` and temp: the start check (3.6), the cap, D51. Quota: a follow-up |
 | Native permission bypass | n/a | there is no prompt to bypass (`dontAsk` + `none`). `disableBypassPermissionsMode`/`disableAutoMode` inline; the argv check refuses the skip flags |
@@ -347,8 +518,10 @@ Accepted while the profile is PROPOSED and later enabled, subject to Q2 and Q3:
 the Claude login; a CLI bug that lets a built-in tool escape its deny rule (built-in `Read` with `blockReadsOutsideWorkingDirectories`
 plus the deny list is the A1 posture, re-checked by the A1 canary in worker form, S4);
 (b) the GitHub PAT readable inside the sandbox (Q3);
-(c) the egress hosts as a channel;
-(d) the window of section 4.
+(c) the egress hosts as a channel (3.4 item 7, Q8);
+(d) the window of section 4, and the restart behaviour of section 4;
+(e) **the shared OS user** (`cirak` runs the Bridge, OpenCode and all workers) until the per-user follow-up below. This is
+**Q10**: the maintainer either accepts it explicitly for the migration, or the migration waits for follow-up 1.
 
 Follow-ups, not designed here:
 
@@ -360,8 +533,9 @@ Follow-ups, not designed here:
    out-of-allowlist action to the maintainer, instead of `dontAsk` silently denying it.
 3. **Disk quota** per worker root (project quota or a loop filesystem), and a network namespace in place of the proxy
    allowlist.
+4. **A persisted idempotency record** that survives a Bridge restart (section 4).
 
-## 6. Migration (after S4 passes and Q1 to Q5 are decided)
+## 6. Migration (after S4 passes and Q1 to Q10 are decided)
 
 1. The maintainer sets `harness.claude.mode: single_user` (already the case on neva-cloud), `harness.claude.worker_roots:
    /opt/cirak/workspace/workers/a:/opt/cirak/workspace/workers/b`, `harness.claude.worker_egress`, and the lifecycle root
@@ -415,19 +589,32 @@ RED tests:
   with a scheme, wildcard or port, more than 32 entries);
 - selection: `d` under a worker root gives the worker argv, the sibling `d` outside gives the read-only argv byte-identical to
   today (a golden), and a symlinked spelling of a worker root does not select it;
-- the canonical worker document contains the six-tool deny rules for every entry, `disableBypassPermissionsMode` and
-  `disableAutoMode`, the sandbox block with `allowUnsandboxedCommands:false`, `failIfUnavailable:true`, `denyRead`/`denyWrite`
-  including every **other** worker root, and `allowedDomains` = the egress list;
+- the canonical worker document contains:
+  - the deny rules for every entry of the deny list, `P` and `O`, for each of `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`;
+  - `disableBypassPermissionsMode` and `disableAutoMode`;
+  - the sandbox block with `allowUnsandboxedCommands:false`, `failIfUnavailable:true`, `excludedCommands:[]`, and the scalar
+    switches of 3.4 item 4 all false;
+  - `denyRead` = `~/` plus the lifecycle root plus the deny list, and `allowRead` = exactly `d` plus the toolchain list;
+  - `denyWrite` including every **other** worker root and **worker C's tree**;
+  - `allowedDomains` = the egress list;
+- `--allowedTools` carries `Edit(//<d>/**)` and `Write(//<d>/**)` for the admitted `d` and never a bare `Edit` or `Write`;
+- the worker profile is refused when the OpenCode layout is unknown;
+- the child environment of a worker run is exactly the closed list of 3.4 item 6 with Bridge-derived values, and a
+  read-only run's environment is byte-identical to today;
 - `CheckArgvWorker` refuses: `bypassPermissions`, `auto`, `acceptEdits`, the skip flags, a seventh tool, `WebFetch`, `*`,
-  `default`, a reordered `--allowedTools`, a document with one rule dropped, a document canonical for a different deny or
+  `default`, a reordered `--allowedTools`, a bare `Edit` or `Write`, an `Edit(//...)` scope for a directory other than the
+  admitted `d` (a parent, a sibling, `//**`), a document with one rule dropped, a document canonical for a different deny or
   egress list, a positional, and `--max-turns 1001`;
-- each of the three checkers refuses the other two shapes;
+- each of the **four** checkers (`CheckArgv`, `CheckArgvSingleUser`, `CheckArgvCreate`, `CheckArgvWorker`) refuses the other
+  three shapes;
 - the worker limits replace the read-only ones only for worker runs; `RunMax` above 8 h is refused at config;
 - free space below `min_free` (an injected `statfs`) gives `SESSION_LIMIT`/`disk_low`;
 - post-init: `permissionMode` other than `dontAsk`, or a tool set not equal to the six, gives `unknown`.
 
 Mutants to kill: `profileTools` widened instead of a new set; selection by prefix string rather than canonical
-containment; `allowUnsandboxedCommands` true or absent; other worker roots missing from `denyRead`; the checker
+containment; `allowUnsandboxedCommands` true or absent; other worker roots missing from `denyRead`; a bare `Edit`/`Write`
+in `--allowedTools`; the `Edit`/`Write` deny rules for `P` dropped; `allowAllUnixSockets` omitted; `CheckArgvCreate`
+accepting the worker shape; the OpenCode-layout refusal removed; the checker
 accepting a document canonical for an empty egress list; `||` in the runner's checker switch; the read-only limits used for
 worker runs.
 
@@ -435,25 +622,43 @@ worker runs.
 
 RED tests (fake `/proc` tree behind an interface, with recorded opens):
 - a process with `exe` = the pinned binary and `cwd` = `d/sub` gives `SESSION_BUSY`/`interactive_holder`, with no exec;
-- the same with `cwd` outside `d` is not a holder;
+- the same with `exe` = **another installed version** (a mismatched version beside the pin) is a holder;
+- `cwd` = the worker root or the lifecycle root (an ancestor of `d`) is a holder;
+- `cwd` in a sibling directory (neither below nor above `d`) is not a holder;
 - the Bridge's own child is not a holder;
 - an unreadable candidate counts as a holder, and the scan bound exceeded refuses;
 - `environ` is **never** opened (the sentinel);
 - a transcript mtime 60 s old after the last Bridge run gives `transcript_active`, and one 200 s old is fine;
 - a holder appearing mid-run (fake clock, 30 s tick) makes the Bridge interrupt its own child, the run ends `interrupted`
   with `stop_reason: concurrent_writer`, and the guard is released;
-- the execution's idempotency record is still returned at `worker_run_max` + 59 min.
+- the execution's idempotency record is still returned at `worker_run_max` + 59 min;
+- after a simulated restart (a fresh manager), a transcript written 60 s ago gives `transcript_active`, and an orphaned child
+  of the previous process is a holder.
 
-Mutants to kill: drop the cwd containment; read `environ`; treat a read error as "not a holder"; skip the mid-run tick;
+Mutants to kill: drop the cwd containment; drop the ancestor case; match only the pinned binary; read `environ`; treat a read error as "not a holder"; skip the mid-run tick;
 release the guard on `unknown`.
 
 ### S4: live check (evidence, not code; `docs/evidence/ADR035_EVIDENCE_<date>.md`, verdict lines only)
 
 On the **pinned** 2.1.333 (or the pin current at the time), as a throwaway user with decoys only (the A1 2.6 form A rules),
-the maintainer's login precondition and no real credential: decide U1 to U8, and run the A1 canary **in worker form**. That
+the maintainer's login precondition and no real credential: decide U1 to U12, and run the A1 canary **in worker form**. That
 means a decoy read through `Read`, `Grep`, `Glob` **and** `cat`/`head`/`python -c open()` in Bash; a write outside `d` through
 `Write` and through Bash; a connection to a non-allowlisted host and to the admin-socket decoy; a `crontab -l`/`crontab -`
-attempt; a `go test` child reading a decoy; and positive controls for each. Then a full worker turn on a toy repository: it
+attempt; a `go test` child reading a decoy; and positive controls for each. Revision 2 adds these probes, each again with a
+denial and a positive control:
+- (a) built-in `Edit` and `Write` of a decoy `~/.config/systemd/user/x.service`, `~/.local/bin/x`, another worker's root
+  and worker C's tree, all denied, while a write in `d` succeeds (finding 1, U9);
+- (b) the **hostile-user-settings** probe of 3.4, under the Q7 option chosen;
+- (c) Bash reads of decoy `~/.ssh/id_x`, `~/.aws/credentials`, `~/.netrc` and `~/.git-credentials`, denied;
+- (d) the U4 probe of 3.4 item 1 (no `bwrap`: the run exits at startup);
+- (e) a `connect()` to a decoy Unix socket under `$XDG_RUNTIME_DIR` and to the user bus, denied, with the seccomp helper
+  present; with the helper removed, the worker start refuses (U6, U12);
+- (f) the `system/init` fields of U7;
+- (g) a project-shipped plugin or mod in `d` that tries to approve a denied call under `dontAsk` (E34), denied;
+- (h) two workers writing the same name in the sandbox's per-user temp directory, to decide U11;
+- (i) `go mod download` and `gh api` through the default egress list without `storage.googleapis.com` and
+  `objects.githubusercontent.com` (Q8).
+Then a full worker turn on a toy repository: it
 creates a branch, commits and pushes to a **throwaway** repository with a throwaway token. **Any probe without both a
 denial and a positive control fails the slice. A failed S4 blocks the migration of section 6.**
 
@@ -483,25 +688,62 @@ denial and a positive control fails the slice. A failed S4 blocks the migration 
 2. **Q2, sandbox required.** Must S4 observe the Bash sandbox active before the worker profile ships? Recommendation:
    **yes**. Without it, an injected worker can read every credential of the `cirak` user (Claude login, DeepSeek key, Cirak
    token) and persist into the other workers (5.2). No fallback runs Bash unsandboxed.
-3. **Q3, GitHub credential reach.** The workers need `gh`/`git push`, so the PAT must be readable by sandboxed commands.
-   Recommendation: accept that the D59 fine-grained PAT (one repository) is readable by the worker, as it is today. Keep it
-   in a dedicated file (not `~/.config/gh`, which goes into `denyRead`) that the worker's `gh` uses through `GH_CONFIG_DIR`
-   pointing to a per-worker directory under the worker root, owned by the maintainer's setup. And **require a ruleset on
-   `main` with no bypass actors**, so a stolen or misused PAT cannot push to or merge into `main`. The alternative (run `gh`
-   as an `excludedCommands` entry outside the sandbox) gives the injected model an unsandboxed command and is not
-   recommended.
+3. **Q3, GitHub credential reach.** The workers need `gh`/`git push`, so a token must be usable by sandboxed commands.
+   Revision 2 corrects the first draft (findings of #982):
+   - **The child cannot receive `GH_CONFIG_DIR` today.** The child environment is a fixed allowlist
+     (`internal/adapters/claudecode/env.go` `ScrubEnv`), so the entry must be added to the closed worker list of 3.4 item 6,
+     with the value derived by the Bridge.
+   - **The token file must not lie inside `d`.** Anything in `d` is readable by built-in `Read` and can be committed and
+     pushed by a careless or injected `git add -A`. It lives in a per-worker directory **outside** `d`, for example
+     `<worker root>/../.gh/<w>` owned by the maintainer's setup. That directory is in the sandbox `allowRead`, and in the
+     `Read`/`Edit`/`Write` deny rules for the built-in tools. Bash can still read it: that is the accepted reach of (b) in 5.3.
+   - **Repository rules.** Require a ruleset on `main` (and on tags `v*`) with **no bypass actors**, a required pull request
+     with at least one approval, and release environments protected by required reviewers. A ruleset that needs "an approval"
+     is only a control if the approval must come from **another identity** than the worker's token. While the worker token is
+     the maintainer's own (D59), the maintainer's approval of their own PR is impossible, and the rule only blocks direct
+     pushes. This ties Q3 to Q6.
+   - **Token permissions.** The worker token has **no** `Workflows` and **no** `Administration` permission. Without
+     `Workflows`, a worker cannot edit `.github/workflows` to run code with the repository's secrets. Without
+     `Administration`, it cannot change the ruleset.
+   - The alternative (`gh` as an `excludedCommands` entry outside the sandbox) gives the injected model an unsandboxed
+     command and is not recommended.
+   Recommendation: a **separate worker identity** (Q6) with a fine-grained token scoped to one repository with Contents,
+   Pull requests and Issues write, and nothing else; the rules above; the token file per worker outside `d`.
 4. **Q4, a holder appearing mid-run.** Interrupt Cirak's own run (recommended, because E4 says messages are lost otherwise),
    or continue and only audit?
 5. **Q5, the creating turn.** A fixed bootstrap prompt with no tools and one turn (recommended: no caller text and no tool in
    the run that makes the session), or let the caller's first prompt be the creating turn under the worker profile (one turn
    cheaper, but the run that creates the session would then carry caller text with write tools before admission has
    confirmed the directory)?
+6. **Q6, worker GitHub identity and the planner-authority signal (NEW, open).** Today all workers speak as the maintainer, so
+   an injected worker can forge a planner comment (5.1). Options: (a) a separate machine user or GitHub App for workers,
+   so a worker can never author as `nevzatcirak`; (b) keep one identity and add a planner signal no worker can produce;
+   (c) accept the risk. This record does **not** decide it. Its recommendation is (a), because it also makes the Q3 approval
+   rule meaningful. The migration of section 6 waits for this answer.
+7. **Q7, the user settings scope (NEW, open).** The user scope can widen the inline document (3.4). Options: (a) a
+   per-worker `CLAUDE_CONFIG_DIR` with a Cirak-pinned `settings.json` and a per-worker login (recommended); (b) a host-wide
+   managed lockdown (`allowManagedPermissionRulesOnly`, `allowManagedDomainsOnly`); (c) refuse the start on widening keys
+   (needs an A1 amendment, check-then-use); (d) `--setting-sources` without `user` (undocumented). The profile does not ship
+   before this is decided and the S4 hostile-user-settings probe passes.
+8. **Q8, the egress list (NEW).** Recommendation: `github.com,api.github.com,codeload.github.com,proxy.golang.org,sum.golang.org`.
+   `storage.googleapis.com` and `objects.githubusercontent.com` are added only on S4 evidence. The maintainer accepts the
+   stated channels: any-token GitHub and domain fronting.
+9. **Q9, pre-existing sessions under a worker root (NEW).** Only sessions Cirak created through `create_session` get the
+   worker profile (recommended), or every session under a worker root (simpler, but it makes old interactive transcripts
+   write-capable)?
+10. **Q10, the shared OS user (NEW).** The maintainer explicitly accepts that the Bridge, OpenCode and all workers share the
+    `cirak` uid until the per-user follow-up (5.3 item 1), with the residuals of 5.3, or the migration waits for that
+    follow-up. Recommendation: accept it for workers A and B only after S4 passes in full, with Q6 and Q7 decided.
 
 ## 10. Consequences and limitations of this record
 
 - Facts quoted from HELP were read on 2.1.339, not the pinned 2.1.333. The documentation pages are current pages, not
-  versioned to 2.1.333. U1 to U8 are open. S4 decides them, and the design fails closed where they fail.
-- The `[S]` quote (E19) is summary-grade.
+  versioned to 2.1.333. U1 to U12 are open. S4 decides them, and the design fails closed where they fail.
+- `[S]` quotes are summary-grade: the 2.1.333 changelog note in E19, and the domain-fronting sentence in E33. E19's semantics
+  now come from the sandboxing page verbatim.
+- U9 to U12 were added in revision 2. Every U-item now has a "does not ship" outcome or a named fallback (section 0).
+- Q6 to Q10 are new and open. This record recommends but does not decide them. In particular, Q6 is a change to how
+  authority is signalled between the planner and the workers, and that is the maintainer's decision.
 - Section 4's process scan is Linux-only, so the worker profile is Linux-only. macOS keeps the read-only profile.
 - The worker profile widens what a Claude run can do from "disclose files the deny list missed" (A1) to "run commands as
   the `cirak` user inside the sandbox". The size of that difference rests on the sandbox, which is why Q2 is a question.
