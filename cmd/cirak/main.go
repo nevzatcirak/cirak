@@ -204,7 +204,7 @@ func main() {
 	lc.apply(mcpServer, runs)
 	log.Print(lc.summary(cfg.readOnly))
 	// ADR-033 S1 (D55): the project registry and the read-only list_projects tool; inert until a projects key is set.
-	pw, err := openProjects(env, claude != nil)
+	pw, err := openProjects(env, claude != nil, cfg.readOnly)
 	if err != nil {
 		log.Fatal(err)
 	}

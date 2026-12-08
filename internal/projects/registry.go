@@ -229,6 +229,51 @@ func (r *Registry) List() []Entry {
 	return out
 }
 
+// Get returns one project by name, as a copy.
+func (r *Registry) Get(name string) (Entry, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.entries[name]
+	if ok {
+		e.Harnesses = append([]string(nil), e.Harnesses...)
+	}
+	return e, ok
+}
+
+// Writable reports whether this process holds the registry's writer role.
+func (r *Registry) Writable() bool { return r.writer }
+
+// SetState moves one project from state `from` to state `to` (compare-and-set: a project that is not in `from` is refused) and writes the file
+// atomically; on any failure nothing changes in memory or on disk. It is the only write the onboarding path makes besides Add (ADR-033 S2).
+func (r *Registry) SetState(name, from, to string) error {
+	if !r.writer {
+		return errors.New("projects registry is read-only in this process")
+	}
+	if !states[from] || !states[to] {
+		return fmt.Errorf("%q to %q is not a transition between project states", from, to)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.entries[name]
+	if !ok {
+		return errors.New("no project with this name")
+	}
+	if e.State != from {
+		return fmt.Errorf("the project is %q, not %q", e.State, from)
+	}
+	e.State = to
+	next := make(map[string]Entry, len(r.entries))
+	for k, v := range r.entries {
+		next[k] = v
+	}
+	next[name] = e
+	if err := r.write(next); err != nil {
+		return err
+	}
+	r.entries = next
+	return nil
+}
+
 // Len is the number of registered projects.
 func (r *Registry) Len() int {
 	r.mu.RLock()

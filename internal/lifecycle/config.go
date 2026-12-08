@@ -27,6 +27,9 @@ const EnvConfig = "CIRAK_LIFECYCLE_CONFIG"
 const (
 	ModeCreate  = "create"
 	ModeArchive = "archive"
+	// ModeOnboard (ADR-033 section 6, slice S2): the projects service may run ONE git clone directly under the root, and nothing else. It authorizes no
+	// session directory (the Authorizer refuses it) and no other mutation.
+	ModeOnboard = "onboard"
 )
 
 // Defaults (ADR-022 section 8, accepted as proposed by D16 Q3).
@@ -349,11 +352,11 @@ func (v validator) checkRootPath(path string) error {
 
 func checkModes(path string, modes []string) ([]string, error) {
 	if len(modes) == 0 {
-		return nil, refuse(ReasonModes, path, "a root needs at least one mode (create, archive)")
+		return nil, refuse(ReasonModes, path, "a root needs at least one mode (create, archive, onboard)")
 	}
 	seen := map[string]bool{}
 	for _, m := range modes {
-		if m != ModeCreate && m != ModeArchive {
+		if m != ModeCreate && m != ModeArchive && m != ModeOnboard {
 			return nil, refuse(ReasonModes, path, "unknown mode")
 		}
 		if seen[m] {
