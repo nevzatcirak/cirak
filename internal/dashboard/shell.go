@@ -76,6 +76,41 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </div>
 </div>
 </section>{{end}}
+{{if .OverviewPage}}<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Overview</h1>
+<div class="toolbar"><a class="btn btn--primary" href="/">Refresh</a><span class="label" id="status">{{if .StatusISO}}Updated <time datetime="{{.StatusISO}}" title="{{.StatusAbs}}">{{.StatusRel}}</time>{{end}}</span></div>
+{{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
+{{else}}{{with .Overview}}<div class="card overview">
+{{if .Hero.Empty}}<p>No executions since the Bridge started.</p>
+{{else}}<p class="hero"><span class="hero-num">{{.Hero.Running}}</span> running now{{if .Hero.Qualifier}}<span class="hero-qual">, {{.Hero.Qualifier}}</span>{{end}}</p>
+{{end}}{{if .StateBar}}<div class="ob">
+<h2 class="ob-title">State of the last 24 h (executions)</h2>
+<svg class="ob-bar" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .StateBar.Segments}}<rect class="{{.Class}}" x="{{.X}}" y="0" width="{{.W}}" height="16"/>{{end}}</svg>
+<p class="ob-caption">Bars start at zero; the five counts sum to the whole.</p>
+<ul class="ob-legend" aria-label="State of the last 24 hours">{{range .Legend}}<li><span class="ob-swatch ob-{{.Key}}"></span> <span class="ob-word">{{.Label}}</span> <span class="num">{{.Count}}</span></li>
+{{end}}</ul>
+</div>{{end}}
+</div>{{if .Fleet}}<section class="card" aria-labelledby="h-fleet">
+<h2 id="h-fleet">Last 24 h by session</h2>
+<p class="label">{{.Caption}}</p>
+<svg class="tl-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><pattern id="tl-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
+<figure class="fleet" role="img" aria-label="{{.Fleet.Summary}}">
+<ol class="fleet-rows">
+{{range .Fleet.Lanes}}<li class="fleet-lane"><span class="fleet-label">{{if .Repo}}<span class="fleet-repo" title="{{.Repo}}">{{.Repo}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></span><svg class="fleet-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/>{{range .Bars}}<rect class="{{.Class}}" x="{{.X}}" y="4" width="{{.W}}" height="12"><title>{{.Title}}</title></rect>{{end}}</svg></li>
+{{end}}</ol>
+<div class="tl-axis"><span class="tl-ticks"><span>{{.Fleet.AxisStart}}</span><span>{{.Fleet.AxisMiddle}}</span><span>now</span></span></div>
+</figure>
+{{if .Fleet.MoreSessions}}<p class="label">{{.Fleet.MoreSessions}}</p>{{end}}
+</section>{{end}}<section class="card" aria-labelledby="h-repos">
+<h2 id="h-repos">Repositories</h2>
+{{if .Repos}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-repos"><table class="repos">
+<caption class="visually-hidden">Repositories of the sessions this Bridge lists, with the state of each session</caption>
+<thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th><th scope="col">Editor</th></tr></thead>
+<tbody>
+{{range .Repos}}<tr><td>{{if .Root}}<span title="{{.Root}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td><td>{{range .Sessions}}{{if .Href}}<a href="{{.Href}}"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></a>{{else}}<span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span>{{end}} {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td><td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td></tr>
+{{end}}</tbody></table></div>{{else}}<p>No repositories listed: this Bridge lists no session you may see.</p>{{end}}
+</section>{{end}}{{end}}
+</section>{{end}}
 {{if .ExecPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Executions</h1>
 <div class="card">

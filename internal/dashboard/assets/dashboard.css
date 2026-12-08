@@ -341,3 +341,39 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .group + .group { margin-top: var(--space-5); }
 .group > h2 { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 .group > h2 + .label { margin: 0 0 var(--space-2); }
+/* A2 S3 desk check: the status column aligns across groups (one fixed layout, so every group's table uses the same
+ * column widths). */
+.group table { table-layout: fixed; }
+.group th:first-child, .group td:first-child { width: 12rem; }
+.group th:last-child, .group td:last-child { width: 9.5rem; }
+
+/* ADR-023 A2 slice S4: the Overview at /. The hero figure, the stacked state bar (no donut), the fleet timeline and the
+ * repositories table. No new colour: every segment and swatch fills from an existing tone token through a class, and the
+ * legend carries the counts as text (colour is never the only signal). */
+.overview { display: grid; gap: var(--space-4); }
+.hero { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
+.hero-num { font-size: 3.5rem; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hero-qual { color: var(--text-muted); }
+.ob { display: grid; gap: var(--space-2); }
+.ob-title { font-size: var(--fs-1); }
+.ob-bar { display: block; width: 100%; height: 16px; }
+.ob-caption { margin: 0; }
+.ob-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.ob-legend li { display: inline-flex; align-items: center; gap: var(--space-1); }
+.ob-swatch { display: inline-block; width: var(--space-3); height: var(--space-3); border-radius: var(--space-1); }
+.ob-word { color: var(--text-muted); }
+.ob-running { fill: var(--info); background: var(--info); }
+.ob-waiting { fill: var(--secondary); background: var(--secondary); }
+.ob-stalled { fill: var(--warn); background: var(--warn); }
+.ob-completed { fill: var(--ok); background: var(--ok); }
+.ob-failed { fill: var(--error); background: var(--error); }
+.fleet { margin: 0 0 var(--space-2); }
+.fleet-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.fleet-lane { display: grid; grid-template-columns: minmax(9rem, 18rem) minmax(0, 1fr); gap: var(--space-2); align-items: center; }
+.fleet-label { overflow-wrap: anywhere; }
+.fleet-repo { color: var(--text-muted); }
+.fleet-track { display: block; width: 100%; height: 20px; }
+@media (max-width: 60rem) {
+  .fleet-lane { grid-template-columns: minmax(6rem, 11rem) minmax(0, 1fr); }
+}
+.repos td:last-child { text-align: right; white-space: nowrap; }

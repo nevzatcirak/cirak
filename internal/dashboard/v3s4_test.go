@@ -1,0 +1,353 @@
+package dashboard
+
+// ADR-023 Amendment A2 (console v3), slice S4: the Overview at / and its JSON twin /api/state/overview. The hero figure
+// and its stacked state bar, the fleet timeline of the last 24 hours, and the repositories table. The five bar buckets
+// are a complete partition of the execution states, so they always sum to the executions in the window; the bar is a
+// zero-based stack of rectangles (never a donut); the legend carries every state as text; and the "since the Bridge
+// started, newest 200" caption appears when the executions are capped.
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func ov4Sessions() []Session {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	return []Session{
+		{Harness: "opencode", ID: "ses_ov1", Title: "Fix retry", Root: "/srv/demo/work/payments-api/services/billing", LifecycleRoot: "/srv/demo/work", State: "running", LastActivity: ago(53 * time.Second)},
+		{Harness: "opencode", ID: "ses_ov2", Title: "Config loader", Root: "/srv/demo/work/tools/config-loader", LifecycleRoot: "/srv/demo/work", State: "waiting_for_permission", LastActivity: ago(6 * time.Minute)},
+		{Harness: "opencode", ID: "ses_ov3", Title: "Docs", Root: "/srv/demo/work/site/docs", LifecycleRoot: "/srv/demo/work", State: "idle", LastActivity: ago(2 * time.Hour)},
+	}
+}
+
+// ov4Execs is the overview fixture: six executions in the last 24 hours across three sessions, every bucket filled.
+func ov4Execs() []Execution {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	endAt := func(d time.Duration) *time.Time { t := ago(d); return &t }
+	return []Execution{
+		{ID: "e-run-1", State: "running", Started: ago(2 * time.Hour), Updated: ago(time.Minute), SessionID: "opencode:ses_ov1", Current: true},
+		{ID: "e-stall-1", State: "running", Started: ago(5 * time.Hour), Updated: ago(3 * time.Minute), SessionID: "opencode:ses_ov1",
+			Liveness: &Liveness{StallReason: "NO_PROGRESS", ObservedAt: ago(3 * time.Minute)}},
+		{ID: "e-wait-1", State: "waiting_for_permission", Started: ago(10 * time.Hour), Updated: ago(9 * time.Hour), SessionID: "opencode:ses_ov2", Current: true},
+		{ID: "e-done-1", State: "completed", Started: ago(20 * time.Hour), Updated: ago(19 * time.Hour), Ended: endAt(19 * time.Hour), SessionID: "opencode:ses_ov1"},
+		{ID: "e-done-2", State: "completed", Started: ago(22 * time.Hour), Updated: ago(21 * time.Hour), Ended: endAt(21 * time.Hour), SessionID: "opencode:ses_ov3"},
+		{ID: "e-fail-1", State: "failed", Started: ago(23 * time.Hour), Updated: ago(22 * time.Hour), Ended: endAt(22 * time.Hour), SessionID: "opencode:ses_ov3"},
+	}
+}
+
+func ov4Source() *fakeSource {
+	return &fakeSource{rows: ov4Sessions(), execs: ov4Execs()}
+}
+
+func ov4Page(t *testing.T, path string) string {
+	t.Helper()
+	code, body, _ := v2Get(t, v2Handler(ov4Source()), path)
+	if code != http.StatusOK {
+		t.Fatalf("GET %s = %d", path, code)
+	}
+	return body
+}
+
+// ---- routes and nav --------------------------------------------------------------------------------------------
+
+func TestV3S4OverviewAnswersAtRootAndHasAJSONTwin(t *testing.T) {
+	body := ov4Page(t, "/")
+	for _, want := range []string{`<h1 id="h-main">Overview</h1>`, `running now`, `State of the last 24 h`, `Last 24 h by session`, `Repositories`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the Overview lacks %q", want)
+		}
+	}
+	if strings.Contains(body, `<h1 id="h-main">Sessions</h1>`) {
+		t.Error("the Overview still renders the sessions list")
+	}
+	code, js, _ := v2Get(t, v2Handler(ov4Source()), "/api/state/overview")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/state/overview = %d", code)
+	}
+	var m struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal([]byte(js), &m); err != nil || m.Kind != "overview" {
+		t.Fatalf("the overview twin is %q: %v", js, err)
+	}
+	// the twin is GET and HEAD only
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		if rec := doRequest(v2Handler(ov4Source()), method, "/api/state/overview"); rec != http.StatusMethodNotAllowed {
+			t.Errorf("%s /api/state/overview = %d, want 405", method, rec)
+		}
+	}
+}
+
+func TestV3S4NavMarksOverviewAndSessionsCurrent(t *testing.T) {
+	// an old / bookmark lands on the Overview, which marks Overview; /sessions marks Sessions (the S3 desk check).
+	overview := ov4Page(t, "/")
+	if !strings.Contains(overview, `<a href="/" aria-current="page">Overview</a>`) {
+		t.Error("on / the nav does not mark Overview current")
+	}
+	sessions := ov4Page(t, "/sessions")
+	if !strings.Contains(sessions, `<a href="/sessions" aria-current="page">Sessions</a>`) {
+		t.Error("on /sessions the nav does not mark Sessions current")
+	}
+	if strings.Contains(sessions, `<a href="/" aria-current="page">Overview</a>`) {
+		t.Error("on /sessions the nav still marks Overview current")
+	}
+}
+
+// ---- the hero and the stacked bar -----------------------------------------------------------------------------
+
+func TestV3S4FiveCountsSumToTheExecutionsInTheWindow(t *testing.T) {
+	buckets := overviewBuckets(ov4Execs(), v2Now)
+	total := 0
+	byKey := map[string]int{}
+	for _, b := range buckets {
+		total += b.Count
+		byKey[b.Key] = b.Count
+	}
+	if total != 6 {
+		t.Fatalf("the five counts sum to %d, want 6", total)
+	}
+	if byKey["running"] != 1 || byKey["waiting"] != 1 || byKey["stalled"] != 1 || byKey["completed"] != 2 || byKey["failed"] != 1 {
+		t.Errorf("the buckets are %v", byKey)
+	}
+	// a partition: the sum equals the number of executions with Updated in the last 24 h
+	inWindow := 0
+	for _, e := range ov4Execs() {
+		tt := e.Updated
+		if tt.IsZero() {
+			tt = e.Started
+		}
+		if !tt.IsZero() && !tt.Before(v2Now.Add(-overviewWindow)) && !tt.After(v2Now) {
+			inWindow++
+		}
+	}
+	if total != inWindow {
+		t.Errorf("the five counts sum to %d but %d executions are in the window", total, inWindow)
+	}
+}
+
+func TestV3S4StateBarIsZeroBasedAndFillsTheWholeAxis(t *testing.T) {
+	buckets := overviewBuckets(ov4Execs(), v2Now)
+	sb := buildStateBar(buckets)
+	if sb == nil || sb.Total != 6 {
+		t.Fatalf("bar = %+v", sb)
+	}
+	x := 0
+	sum := 0
+	for i, seg := range sb.Segments {
+		if seg.X != x {
+			t.Errorf("segment %d starts at %d, want %d (zero-based, contiguous)", i, seg.X, x)
+		}
+		x += seg.W
+		sum += seg.W
+		if seg.Class != "ob-"+seg.Key {
+			t.Errorf("segment %d class %q", i, seg.Class)
+		}
+	}
+	if x != 1000 {
+		t.Errorf("the segments end at %d, want 1000 (they fill the whole)", x)
+	}
+	if sum != 1000 {
+		t.Errorf("the segment widths sum to %d", sum)
+	}
+}
+
+func TestV3S4HeroFigureAndQualifier(t *testing.T) {
+	h := buildHero(ov4Execs())
+	if h.Running != 1 || h.Waiting != 1 || h.Stalled != 1 {
+		t.Errorf("hero = %+v, want 1 running, 1 waiting, 1 stalled", h)
+	}
+	if h.Qualifier != "1 waiting for a permission, 1 stalled" {
+		t.Errorf("qualifier = %q", h.Qualifier)
+	}
+	body := ov4Page(t, "/")
+	if !strings.Contains(body, `<span class="hero-num">1</span> running now`) {
+		t.Error("the hero figure is wrong")
+	}
+	if !strings.Contains(body, "1 waiting for a permission, 1 stalled") {
+		t.Error("the qualifier is missing")
+	}
+}
+
+func TestV3S4EmptyStateSaysNoExecutionsSinceTheBridgeStarted(t *testing.T) {
+	body := ov4PageWith(t, &fakeSource{rows: []Session{}, execs: []Execution{}}, "/")
+	if !strings.Contains(body, "No executions since the Bridge started.") {
+		t.Error("the empty hero does not say so")
+	}
+	if strings.Contains(body, "hero-num") || strings.Contains(body, "ob-bar") {
+		t.Error("an empty overview still draws the figure or the bar")
+	}
+}
+
+func ov4PageWith(t *testing.T, src Source, path string) string {
+	t.Helper()
+	code, body, _ := v2Get(t, v2Handler(src), path)
+	if code != http.StatusOK {
+		t.Fatalf("GET %s = %d", path, code)
+	}
+	return body
+}
+
+// ---- the fleet timeline ----------------------------------------------------------------------------------------
+
+func TestV3S4FleetGroupsByRepositoryAndOneBarPerExecution(t *testing.T) {
+	rows, _ := listRows(ov4Sessions(), DefaultRedactor())
+	f := buildFleet(ov4Execs(), rows, v2Now)
+	if f == nil {
+		t.Fatal("no fleet chart")
+	}
+	if len(f.Lanes) != 3 {
+		t.Fatalf("%d lanes, want 3", len(f.Lanes))
+	}
+	bars := 0
+	for _, l := range f.Lanes {
+		bars += len(l.Bars)
+		if l.Repo == "" || l.Title == "" || l.StateLabel == "" {
+			t.Errorf("a lane is missing its label, title or state word: %+v", l)
+		}
+		for _, b := range l.Bars {
+			if b.X < 0 || b.W < tlMinW || b.X+b.W > tlAxis {
+				t.Errorf("a bar leaves the axis: %+v", b)
+			}
+			if b.Class == "" {
+				t.Errorf("a bar has no state class (colour must not be the only signal): %+v", b)
+			}
+		}
+	}
+	if bars != 6 {
+		t.Errorf("%d bars, want 6 (one per execution)", bars)
+	}
+	// the lane labels are the repository-relative names
+	names := []string{f.Lanes[0].Repo, f.Lanes[1].Repo, f.Lanes[2].Repo}
+	if strings.Join(names, "|") != "payments-api/services/billing|site/docs|tools/config-loader" {
+		t.Errorf("the lanes are %v, want the repositories in order", names)
+	}
+}
+
+func TestV3S4FleetIsBoundedAtTwelveLanesAndTwoHundredBars(t *testing.T) {
+	var sessions []Session
+	var execs []Execution
+	for i := 0; i < 20; i++ {
+		sessions = append(sessions, Session{Harness: "opencode", ID: "ses_f" + strconv.Itoa(i), Title: "s" + strconv.Itoa(i), Root: "/srv/f" + strconv.Itoa(i), State: "idle"})
+		for j := 0; j < 15; j++ {
+			execs = append(execs, Execution{ID: "e" + strconv.Itoa(i) + "_" + strconv.Itoa(j), State: "completed",
+				Started: v2Now.Add(-time.Duration(j+1) * time.Minute), Updated: v2Now.Add(-time.Duration(j+1) * time.Minute),
+				SessionID: "opencode:ses_f" + strconv.Itoa(i)})
+		}
+	}
+	rows, _ := listRows(sessions, DefaultRedactor())
+	f := buildFleet(execs, rows, v2Now)
+	if f == nil {
+		t.Fatal("no fleet")
+	}
+	if len(f.Lanes) > fleetMaxLanes {
+		t.Errorf("%d lanes, want at most %d", len(f.Lanes), fleetMaxLanes)
+	}
+	bars := 0
+	for _, l := range f.Lanes {
+		bars += len(l.Bars)
+	}
+	if bars > fleetMaxBars {
+		t.Errorf("%d bars, want at most %d", bars, fleetMaxBars)
+	}
+	if f.MoreSessions == "" {
+		t.Error("the lane cap is not counted in a line")
+	}
+}
+
+// ---- the repositories table -----------------------------------------------------------------------------------
+
+func TestV3S4RepositoriesTableListsTheSessionsAsStateLabels(t *testing.T) {
+	body := ov4Page(t, "/")
+	// three repository rows, each with a session state label and a last activity
+	if strings.Count(body, `<th scope="col">Repository</th>`) != 1 {
+		t.Error("the repositories table has no header")
+	}
+	for _, want := range []string{"payments-api/services/billing", "tools/config-loader", "site/docs", "Running", "Waiting for permission", "Idle"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the repositories table lacks %q", want)
+		}
+	}
+}
+
+// ---- the caption and the byte budget --------------------------------------------------------------------------
+
+func TestV3S4CaptionSaysSinceTheBridgeStartedAndNewestTwoHundred(t *testing.T) {
+	body := ov4Page(t, "/")
+	if !strings.Contains(body, "since the Bridge started") {
+		t.Error("the caption does not say since the Bridge started")
+	}
+	if strings.Contains(body, "newest 200") {
+		t.Error("an uncapped list must not say newest 200")
+	}
+	// 250 executions: the cap applies and the caption names it
+	var execs []Execution
+	for i := 0; i < 250; i++ {
+		execs = append(execs, Execution{ID: "cap" + strconv.Itoa(i), State: "completed", Started: v2Now.Add(-time.Duration(i+1) * time.Minute),
+			Updated: v2Now.Add(-time.Duration(i+1) * time.Minute), SessionID: "opencode:ses_ov1"})
+	}
+	capped := ov4PageWith(t, &fakeSource{rows: ov4Sessions(), execs: execs}, "/")
+	if !strings.Contains(capped, "newest 200") {
+		t.Error("the cap note is dropped from the caption")
+	}
+}
+
+func TestV3S4OverviewStaysUnderTheByteBudget(t *testing.T) {
+	var execs []Execution
+	for i := 0; i < 250; i++ {
+		execs = append(execs, Execution{ID: "bb" + strconv.Itoa(i), State: "completed", Started: v2Now.Add(-time.Duration(i+1) * time.Minute),
+			Updated: v2Now.Add(-time.Duration(i+1) * time.Minute), SessionID: "opencode:ses_ov1"})
+	}
+	body := ov4PageWith(t, &fakeSource{rows: ov4Sessions(), execs: execs}, "/")
+	if len(body) > 64<<10 {
+		t.Errorf("the Overview is %d bytes, over the 64 KiB budget", len(body))
+	}
+}
+
+// ---- the mutants (each killed by a named assertion) -----------------------------------------------------------
+
+// The bar is a stack of rectangles, never a donut path: no path element in the state bar, and no arc command.
+func TestV3S4StateBarIsNotADonut(t *testing.T) {
+	body := ov4Page(t, "/")
+	bar := tailFrom(body, `class="ob-bar"`)
+	if strings.Contains(bar, "<path") || regexp.MustCompile(`\sd=["']M`).MatchString(bar) {
+		t.Error("the state bar is drawn as a donut path")
+	}
+	if !strings.Contains(bar, "<rect") {
+		t.Error("the state bar has no rectangle segments")
+	}
+}
+
+// Every state appears in the legend as text (a state dropped from the legend is the mutant).
+func TestV3S4LegendListsEveryState(t *testing.T) {
+	body := ov4Page(t, "/")
+	legend := tailFrom(body, `class="ob-legend"`)
+	for _, word := range []string{"running", "waiting", "stalled", "completed", "failed"} {
+		if !regexp.MustCompile(`ob-word">` + word + `<`).MatchString(legend) {
+			t.Errorf("the legend lacks the state %q", word)
+		}
+	}
+}
+
+// A planted secret in a session title or root never reaches the Overview HTML or its JSON twin.
+func TestV3S4PlantedSecretsNeverReachTheOverview(t *testing.T) {
+	rows := ov4Sessions()
+	rows[0].Title = "t " + plantedAnt
+	rows[1].Root = "/srv/" + plantedGhp + "/repo"
+	src := &fakeSource{rows: rows, execs: ov4Execs()}
+	h := v2Handler(src)
+	_, html, _ := v2Get(t, h, "/")
+	_, js, _ := v2Get(t, h, "/api/state/overview")
+	for _, s := range s4Planted {
+		if strings.Contains(html, s) {
+			t.Errorf("the Overview HTML shows the planted value %q", s)
+		}
+		if strings.Contains(js, s) {
+			t.Errorf("the Overview JSON shows the planted value %q", s)
+		}
+	}
+}

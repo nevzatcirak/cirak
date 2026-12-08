@@ -3,6 +3,7 @@ package dashboard
 import (
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // ADR-023 A2 S3: the sessions list is grouped by repository, the session's root (the ADR-033 project name will replace it when a source holds
@@ -31,13 +32,29 @@ func sessionsCount(n int) string {
 	return strconv.Itoa(n) + " sessions"
 }
 
+// groupLabel is the heading text of one group (ADR-023 A2 S3 desk check): when the root lies under a lifecycle root
+// the heading is the root RELATIVE to that root, one consistent rule across groups (a short path is shortened by a
+// character count, which made "…/services/billing" sit beside a full absolute path); otherwise the short path of A1.4.
+// The full root stays in the heading's title attribute, so no group is ambiguous.
+func groupLabel(root, lifecycleRoot string) string {
+	if lifecycleRoot != "" && root != "" {
+		if rel, ok := strings.CutPrefix(root, lifecycleRoot); ok {
+			rel = strings.TrimPrefix(rel, "/")
+			if rel != "" {
+				return rel
+			}
+		}
+	}
+	return shortPath(root)
+}
+
 func groupRows(rows []sessionRow) []sessionGroup {
 	byRoot := map[string]*sessionGroup{}
 	var order []*sessionGroup
 	for _, r := range rows {
 		g := byRoot[r.Root]
 		if g == nil {
-			g = &sessionGroup{Root: r.Root, Label: r.PathShort}
+			g = &sessionGroup{Root: r.Root, Label: r.RootLabel}
 			if r.Root == "" {
 				g.Label = unrootedLabel
 			}

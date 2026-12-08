@@ -153,7 +153,7 @@ func renderS3Pages(t *testing.T) map[string]string {
 	local := newS3Src()
 	local.health = s3Health(nil)
 	get("health-local", s3Handler(local, ""), "/health", 200)
-	get("list-labelled", full, "/", 200)
+	get("list-labelled", full, "/sessions", 200)
 
 	empty := newS3Src()
 	empty.execs, empty.rows = nil, nil

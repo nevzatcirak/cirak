@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview - Cirak</title>
+<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<span class="brand">Cirak</span>
+<details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
+<li><a href="/" aria-current="page">Overview</a></li>
+<li><a href="/sessions">Sessions</a></li>
+<li><a href="/audit">Audit</a></li>
+<li><a href="/health">Health</a></li>
+</ul></nav></details>
+<span class="spacer"></span>
+<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+<span class="label">Read-only</span>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<p class="banner" id="stale" role="status" hidden></p>
+
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Overview</h1>
+<div class="toolbar"><a class="btn btn--primary" href="/">Refresh</a><span class="label" id="status">Updated <time datetime="2026-11-21T17:48:05Z" title="2026-11-21 17:48:05Z">0 s ago</time></span></div>
+<div class="card overview">
+<p>No executions since the Bridge started.</p>
+
+</div><section class="card" aria-labelledby="h-repos">
+<h2 id="h-repos">Repositories</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-repos"><table class="repos">
+<caption class="visually-hidden">Repositories of the sessions this Bridge lists, with the state of each session</caption>
+<thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th><th scope="col">Editor</th></tr></thead>
+<tbody>
+<tr><td><span title="/srv/demo/work/payments-api/services/billing">payments-api/services/billing</span></td><td><a href="/session/opencode/ses_demo0001"><span class="chip chip--info" title="running">Running</span></a> </td><td><time datetime="2026-11-21T17:47:12Z" title="2026-11-21 17:47:12Z">53 s ago</time></td><td></td></tr>
+<tr><td><span title="/srv/demo/work/tools/config-loader">tools/config-loader</span></td><td><a href="/session/opencode/ses_demo0002"><span class="chip chip--secondary" title="waiting_for_permission">Waiting for permission</span></a> </td><td><time datetime="2026-11-21T17:42:05Z" title="2026-11-21 17:42:05Z">6 min ago</time></td><td></td></tr>
+<tr><td><span title="/srv/demo/work/site/docs">site/docs</span></td><td><a href="/session/claudecode/claudecode-4e59c1bd"><span class="chip chip--warn" title="unknown">Unknown</span></a> </td><td><time datetime="2026-11-21T16:46:05Z" title="2026-11-21 16:46:05Z">1 h ago</time></td><td></td></tr>
+<tr><td><span title="/srv/demo/work/spikes/cache">/srv/demo/work/spikes/cache</span></td><td><a href="/session/opencode/ses_demo0003"><span class="chip" title="idle">Idle</span></a> </td><td><time datetime="2026-11-20T11:48:05Z" title="2026-11-20 11:48:05Z">1 d ago</time></td><td></td></tr>
+</tbody></table></div>
+</section>
+</section>
+
+
+
+
+
+
+
+</main>
+<script src="/dashboard.js"></script>
+</body>
+</html>
+
+
+
+
