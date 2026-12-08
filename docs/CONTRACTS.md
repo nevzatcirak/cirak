@@ -1082,17 +1082,23 @@ registered only when the process **can write** (not `CIRAK_READ_ONLY`; a read-on
 mode `onboard` (ADR-022 amendment); otherwise a deployment keeps only `list_projects`. `doctor --smoke` then expects it.
 
 **What a call does, in order** (every refusal before the state is written changes nothing and frees the idempotency key): validate the input with the S1 validators (`INVALID_INPUT`);
-the idempotency lookup (a recorded outcome is returned with `replay: true` and git is **not** run again; the same key with another input is `IDEMPOTENCY_CONFLICT`); the hourly cap
-(`SESSION_LIMIT`, retryable); one clone at a time; the project rules (a name that exists is reused only for the same remote and only in state `registered` or `clone_failed`, else
+the idempotency lookup (see below; the same key with another input is `IDEMPOTENCY_CONFLICT`); one clone at a time (a request while another clone runs is **refused**, not queued:
+`SESSION_LIMIT`, reason `clone_in_progress`, retryable); the project rules (a name that exists is reused only for the same remote and only in state `registered` or `clone_failed`, else
 `CONFLICT`; `projects.max_projects` is `SESSION_LIMIT`); the clone root is Lstat-ed again and the destination `<clone_root>/<name>` must **not exist** (an existing path, a symbolic link
-included, is `CONFLICT` with reason `destination_exists`; nothing reuses, overwrites or deletes it); then the project is registered, its state is written as `cloning` **before** git
-runs, and git runs. The project ends `cloned`, or `clone_failed`.
+included, is `CONFLICT` with reason `destination_exists`; nothing reuses, overwrites or deletes it); the hourly cap, checked and counted in one step (`SESSION_LIMIT`, retryable); then the
+project is registered, its state is written as `cloning` **before** git runs, git is started and **the call returns** with `state: "cloning"`, `cloned: false`. It never waits for git.
+
+**Following a clone:** `list_projects` shows `cloning`, then `cloned` or `clone_failed`. The same key and input never run git again: while the clone runs they return the project as it stands
+(`replay: true`); afterwards the recorded result (`cloned: true`) or the recorded error. Idempotency records are in memory (a restart forgets them). If git could not be started after the call
+had returned, nothing ran: the project goes back to its previous state, the hourly count is returned and the key is free again.
+
+**When the Bridge stops** it kills a running clone's process group and records it as `clone_lost` (state `clone_failed`).
 
 **The clone** is a fixed argv, no shell (ADR-033 section 5): `git -c protocol.allow=never -c protocol.https.allow=always -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper=
--c credential.https://github.com/<org>.helper=<helper> -c credential.useHttpPath=true -c transfer.fsckObjects=true -c http.followRedirects=false clone --no-tags --single-branch --
+-c credential.https://github.com/<org>.helper=<helper> -c credential.useHttpPath=true -c transfer.fsckObjects=true -c http.followRedirects=false clone --template= --no-tags --single-branch --
 https://github.com/<org>/<repo>.git <clone_root>/<name>` (the scoped helper pair is absent without a helper). The URL is built from the validated parts. git runs in a **private
-environment**: an empty Cirak-owned `HOME` (created inside the registry directory, mode `0700`, removed after the run) with an empty `gitconfig`, `GIT_CONFIG_NOSYSTEM=1`,
-`GIT_TERMINAL_PROMPT=0`, `GIT_LFS_SKIP_SMUDGE=1`, `LC_ALL=C` and `PATH`; **no `GIT_*` or proxy variable of the Bridge is inherited**, so a deployment that reaches GitHub only through a
+environment**: an empty Cirak-owned `HOME` (created inside the registry directory, mode `0700`, removed after the run; one left by a killed Bridge is removed at the next start) with an empty `gitconfig`, `GIT_CONFIG_NOSYSTEM=1`,
+`GIT_TERMINAL_PROMPT=0`, `GIT_LFS_SKIP_SMUDGE=1`, `LC_ALL=C` and the **fixed** `PATH=/usr/bin:/bin` (not the Bridge's own; a credential helper that needs a program elsewhere names it by absolute path); **no `GIT_*` or proxy variable of the Bridge is inherited**, so a deployment that reaches GitHub only through a
 proxy needs a different design (UNVERIFIED, ADR-033 section 13). The output of git is read through a cap and discarded: it never reaches a log or a result. The helper scope was
 measured against git 2.43.0 with `git credential fill` (offline): the helper answers for `https://github.com/<org>/...` and not for `shyntr2`, `other` or `shyntr.evil`.
 
@@ -1107,23 +1113,27 @@ printf 'username=x-access-token\npassword=%s\n' "$(cat /etc/cirak/projects-token
 ```
 
 **Bounds:** `projects.clone_timeout_s` and `projects.clone_max_bytes` (the destination is measured every 250 ms with Lstat semantics, a symbolic link counts as itself); one clone at a time;
-`projects.onboard_per_hour`. A client that disconnects does not abort a clone half way: the outcome is recorded.
+`projects.onboard_per_hour`. The end of the request does not abort a clone.
 
 **After the clone** (before the project counts as cloned): the destination is a real directory owned by the service user; `.git` is a real directory directly in it (no symbolic link, no
 `gitdir:` file, so the Git top level is the destination); the **single** `origin` URL in `.git/config` equals the built URL exactly (no credentials, no other URL); no entry of `.git/hooks`
 is executable or a link. A failure is `UPSTREAM_FAILURE` with reason `verify_dest`, `verify_git_dir`, `verify_origin` or `verify_hook`, state `clone_failed`, and **nothing is deleted**.
 
-**Outcomes** (closed `code` and `reason`; no URL, credential or git text): `UNKNOWN_OUTCOME` (`clone_timeout`, `clone_lost`: the state is `clone_failed`; `registry_write`: the repository was cloned but
-the registry could not be updated, the state stays `cloning`; the clone is **never**
-retried by the Bridge: look at the directory, remove it by hand if it is partial, onboard again with a **new** key; a project left in `cloning` by a restart is `CONFLICT` and never cloned
-again); `UPSTREAM_FAILURE` (`clone_failed`, `over_clone_max_bytes` and the `verify_*` reasons: state `clone_failed`; `git_unavailable`, `private_home`, `destination_unreadable` and `registry_write` before git ran:
+**Outcomes** (closed `code` and `reason`; no URL, credential or git text). The errors of a clone that was already started are not in the first answer: the same key returns them. `UNKNOWN_OUTCOME` (`clone_timeout`, `clone_lost`: the state is `clone_failed`; `registry_write`: the repository was cloned but
+the registry could not be updated, the state stays `cloning`). A clone is **never**
+retried by the Bridge: for `clone_failed`, look at the directory, remove it by hand if it is partial, and onboard again with a **new** key); `UPSTREAM_FAILURE` (`clone_failed`, `over_clone_max_bytes` `private_home` and the `verify_*` reasons: state `clone_failed`; `git_unavailable`, `destination_unreadable`, `shutting_down` and `registry_write` before git ran:
 retryable, nothing cloned, the state goes back); `CONFLICT` (`destination_exists`,
-`project_exists`, `project_state`; the code is new in S2 and named by ADR-033); `FORBIDDEN` (`read_only`, `clone_root_unsafe`); `SESSION_LIMIT` (`onboard_per_hour`, `max_projects`).
+`project_exists`, `project_state`; the code is new in S2 and named by ADR-033); `FORBIDDEN` (`read_only`, `clone_root_unsafe`); `SESSION_LIMIT` (`clone_in_progress`, `onboard_per_hour`, `max_projects`).
 The message of `clone_failed`, a timeout and `destination_exists` names the exact destination path to look at (the project's own directory, never a file's content).
 
-**Audit** (AUDIT-01, one line per call on every return path, also for a call the schema rejected): `event=project_onboard`, `tool`, `outcome` (`onboarded`, `replay`, `rejected`), `accepted`,
+**A project stuck in `cloning`** (the Bridge was killed mid-clone, or the registry write after the clone failed) has **no way out through the Bridge**: every `onboard_repository` for it is
+`CONFLICT` (`project_state`), with any key, and no start-up step changes it. The manual operator step: **stop the Bridge**; look at `<clone_root>/<name>` and remove it by hand; edit
+`<registry_dir>/projects.json` and set that entry's `state` to `clone_failed` (keep the file owned by the service user, mode `0600`, a single link); start the Bridge; onboard again with a new key.
+
+**Audit** (AUDIT-01, one `project_onboard` line per call on every return path, also for a call the schema rejected): `event=project_onboard`, `tool`, `outcome` (`started`, `replay`, `rejected`), `accepted`,
 `error_code` and the closed `reason` when rejected, `project` (a value of the name shape), `remote` (an `org/repo` shape taken from the registry entry), `state`, `key_hash` (the first 16 hex
 characters of the key's SHA-256; never the key), `principal`. No URL, query, header, path, git output or free text is ever logged. It is not an AUDIT-01 prompt or interrupt mutation.
+Every started clone writes one more line when it ends: `event=project_onboard_result`, `outcome` (`cloned`, `failed`), `error_code` and `reason` when failed, `project`, `remote`, `state`, `key_hash`, `principal`.
 
 ### ADR-022 S3: `list_catalog` (read-only; registered only when configured)
 
@@ -1556,7 +1566,7 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_PROJECTS_DEFAULT_HARNESSES` (`projects.default_harnesses`) | ADR-033 S1: comma-separated subset of `opencode`, `claudecode` applied to a project registered without a list (default `opencode`). |
 | `CIRAK_PROJECTS_CREDENTIAL_FILE` (`projects.credential_file`) | ADR-033 S1: a **reference** to the read-only token file (a secret reference: shown only as set or unset). **Cirak never opens it** (a test pins that the checking code has no open or read call): it is Lstat-ed at start (a regular, single-link file owned by the service user, mode `0600`, under ancestors that are not group- or other-writable), only the credential helper git runs reads it, and **S2 adds it to the Claude deny list explicitly** (the file, not its directory). Set without a helper, clones are anonymous and `config check` warns. |
 | `CIRAK_PROJECTS_MAX_PROJECTS` (`projects.max_projects`) | ADR-033 S1: 1 to 500 (default 50); `Add` refuses at the cap and a registry file over it loads with a warning. |
-| `CIRAK_PROJECTS_ONBOARD_PER_HOUR` (`projects.onboard_per_hour`) | ADR-033 S1: 1 to 100 (default 10); enforced by S2 over a rolling hour, in memory (a restart forgets it): the next clone is `SESSION_LIMIT` (retryable). |
+| `CIRAK_PROJECTS_ONBOARD_PER_HOUR` (`projects.onboard_per_hour`) | ADR-033 S1: 1 to 100 (default 10); enforced by S2 over a rolling hour, in memory (a restart forgets it), parallel requests included: the next clone is `SESSION_LIMIT` (retryable). |
 | `CIRAK_PROJECTS_CREDENTIAL_HELPER` (`projects.credential_helper`) | ADR-033 S2: absolute path of the credential helper git runs for `https://github.com/<org>` (the helper protocol: the token never enters argv, the environment, the URL or `.git/config`). git runs the value **through the shell**, so the path is confined at config load to `[A-Za-z0-9/._-]` (a space or any metacharacter refuses to start); the file must be a regular, executable file owned by the service user, not group- or other-writable. It needs `projects.credential_file`, and an onboard lifecycle root. Unset: an anonymous clone (public repositories). |
 | `CIRAK_PROJECTS_CLONE_MAX_BYTES` (`projects.clone_max_bytes`) | ADR-033 S2: 1 MiB to 100 GiB (default 2 GiB); the destination is measured while git runs and the clone is aborted past it. |
 | `CIRAK_PROJECTS_CLONE_TIMEOUT_S` (`projects.clone_timeout_s`) | ADR-033 S2: 10 to 3600 seconds (default 600); a clone that passes it is stopped and is `UNKNOWN_OUTCOME`, never retried. |

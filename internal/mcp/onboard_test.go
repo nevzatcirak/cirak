@@ -310,7 +310,7 @@ func TestOnboardRepositoryWritesOneClosedAuditLinePerOutcomeAndNoURLKeyOrQuery(t
 	if len(lines) != 3 {
 		t.Fatalf("%d project_onboard lines for 3 calls:\n%s", len(lines), buf.String())
 	}
-	want := []string{"onboarded", "replay", "rejected"}
+	want := []string{"started", "replay", "rejected"}
 	for i, l := range lines {
 		if l["tool"] != "onboard_repository" || l["outcome"] != want[i] || l["principal"] != "local" {
 			t.Errorf("line %d: %v", i, l)

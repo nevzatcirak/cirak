@@ -78,7 +78,12 @@ func openProjects(env func(string) string, claudeEnabled, readOnly bool) (*proje
 	w := &projectsWiring{cfg: cfg, reg: reg}
 	if onboard {
 		git, _ := exec.LookPath("git") // an absent git is not a start refusal: the tool answers UPSTREAM_FAILURE (git_unavailable) and `config check` warns
-		w.onboard = projects.NewService(cfg, reg, projects.NewCloner(cfg, reg, &projects.ExecRunner{Path: git}), enabled)
+		cloner := projects.NewCloner(cfg, reg, &projects.ExecRunner{Path: git})
+		if err := cloner.RemoveStaleHomes(); err != nil {
+			reg.Close()
+			return nil, fmt.Errorf("projects: removing a stale private git home: %w", err)
+		}
+		w.onboard = projects.NewService(cfg, reg, cloner, enabled)
 	}
 	return w, nil
 }
@@ -91,11 +96,15 @@ func (w *projectsWiring) apply(s *mcp.Server) {
 	s.Projects = &mcp.ProjectsConfig{Registry: w.reg, Max: w.cfg.MaxProjects}
 	if w.onboard != nil {
 		s.Projects.Onboarder = w.onboard // only a non-nil service: a nil *Service in the interface would register a tool that panics
+		w.onboard.OnFinish(s.AuditOnboardResult)
 	}
 }
 
-// Close releases the registry. It is safe on a nil wiring.
+// Close stops a running clone, then releases the registry. It is safe on a nil wiring.
 func (w *projectsWiring) Close() {
+	if w != nil && w.onboard != nil {
+		w.onboard.Close()
+	}
 	if w != nil && w.reg != nil {
 		w.reg.Close()
 	}

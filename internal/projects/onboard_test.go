@@ -2,6 +2,8 @@ package projects
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -112,8 +114,24 @@ func newHarness(t *testing.T) *harness {
 	return &harness{cfg: cfg, reg: reg, run: run, cloner: cl, svc: NewService(cfg, reg, cl, bothHarnesses), root: cfg.CloneRoot}
 }
 
+// onboard starts a request and, when it started a clone, waits for the end and returns the recorded outcome.
 func (h *harness) onboard(name, remote, key string) (OnboardResult, error) {
-	return h.svc.Onboard(context.Background(), OnboardInput{Name: name, Remote: remote, IdempotencyKey: key})
+	res, err := h.svc.Onboard(context.Background(), OnboardInput{Name: name, Remote: remote, IdempotencyKey: key})
+	if err != nil || res.Replay {
+		return res, err
+	}
+	h.svc.running.Wait()
+	sum := sha256.Sum256([]byte(key))
+	h.svc.mu.Lock()
+	rec := h.svc.recs[hex.EncodeToString(sum[:])]
+	h.svc.mu.Unlock()
+	switch {
+	case rec == nil:
+		return res, errors.New("no record after the clone")
+	case rec.err != nil:
+		return OnboardResult{}, rec.err
+	}
+	return *rec.out, nil
 }
 
 func code(err error) string {
@@ -513,18 +531,23 @@ func TestFailedCloneIsClassifiedWithoutAnyGitOutput(t *testing.T) {
 	}
 }
 
+// noGit is a runner that knows it has no git binary: the call itself is refused, before anything is written.
+type noGit struct{ *fakeRunner }
+
+func (noGit) Available() bool { return false }
+
 func TestGitUnavailableChangesNothingAndIsRetryable(t *testing.T) {
 	h := newHarness(t)
-	h.run.fn = func(context.Context, RunSpec) (RunResult, error) { return RunResult{}, ErrNotStarted }
+	h.cloner.run = noGit{h.run}
 	_, err := h.onboard("x", "shyntr/x", "key-nogit-0001")
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "UPSTREAM_FAILURE" || e.Reason != "git_unavailable" || !e.Retryable {
 		t.Fatalf("git not found: %v", err)
 	}
-	if stateOf(t, h, "x") != StateRegistered {
-		t.Fatalf("state %q: nothing ran, so the entry stays registered", stateOf(t, h, "x"))
+	if h.reg.Len() != 0 || h.run.count() != 0 {
+		t.Fatalf("%d entries, %d runs: nothing ran, so nothing is written", h.reg.Len(), h.run.count())
 	}
-	h.run.fn = goodClone(t)
+	h.cloner.run = h.run
 	if res, err := h.onboard("x", "shyntr/x", "key-nogit-0001"); err != nil || !res.Cloned {
 		t.Fatalf("the same key is free again after a refusal that changed nothing: %+v %v", res, err)
 	}
@@ -609,41 +632,6 @@ func TestMaxProjectsRefusesBeforeAnyCloneRuns(t *testing.T) {
 	}
 	if h.run.count() != 1 {
 		t.Fatal("git ran for a refused project")
-	}
-}
-
-func TestOnlyOneCloneRunsAtATime(t *testing.T) {
-	h := newHarness(t)
-	release := make(chan struct{})
-	started := make(chan struct{}, 4)
-	h.run.fn = func(ctx context.Context, spec RunSpec) (RunResult, error) {
-		started <- struct{}{}
-		<-release
-		return goodClone(t)(ctx, spec)
-	}
-	var wg sync.WaitGroup
-	errs := make([]error, 2)
-	for i, n := range []string{"a", "b"} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, errs[i] = h.onboard(n, "shyntr/"+n, "key-conc-000"+string(rune('1'+i)))
-		}()
-	}
-	<-started
-	time.Sleep(80 * time.Millisecond) // the second request must be waiting, not running
-	if p := h.run.peak.Load(); p != 1 {
-		t.Fatalf("%d clones ran at once", p)
-	}
-	close(release)
-	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			t.Fatalf("clone %d: %v", i, err)
-		}
-	}
-	if h.run.peak.Load() != 1 || h.run.count() != 2 {
-		t.Fatalf("peak %d, runs %d", h.run.peak.Load(), h.run.count())
 	}
 }
 

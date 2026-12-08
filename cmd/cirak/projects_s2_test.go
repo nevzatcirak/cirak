@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
@@ -238,14 +239,22 @@ func TestOnboardThroughTheRealRunnerWithAFakeGit(t *testing.T) {
 	defer w.Close()
 	s := serverWith(t, w, false)
 	res, err := w.onboard.Onboard(context.Background(), projects.OnboardInput{Name: "shyntr", Remote: "shyntr/shyntr", IdempotencyKey: "key-e2e-0001"})
-	if err != nil || !res.Cloned || res.Entry.State != projects.StateCloned {
+	if err != nil || res.Cloned || res.Entry.State != projects.StateCloning {
 		t.Fatalf("onboard: %+v %v", res, err)
 	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if e, _ := w.reg.Get("shyntr"); e.State == projects.StateCloned {
+			break
+		} else if e.State != projects.StateCloning || time.Now().After(deadline) {
+			t.Fatalf("final state %q", e.State)
+		}
+	}
+	w.onboard.Close() // waits for the clone's goroutine, so its private home is gone below
 	if s.Projects.Onboarder == nil {
 		t.Fatal("the server has no onboarder")
 	}
 	argv, _ := os.ReadFile(record + ".argv")
-	for _, want := range []string{"clone\n--no-tags\n--single-branch\n--\nhttps://github.com/shyntr/shyntr.git\n" + filepath.Join(f.root, "shyntr") + "\n",
+	for _, want := range []string{"clone\n--template=\n--no-tags\n--single-branch\n--\nhttps://github.com/shyntr/shyntr.git\n" + filepath.Join(f.root, "shyntr") + "\n",
 		"credential.https://github.com/shyntr.helper=" + f.helper + "\n", "transfer.fsckObjects=true\n", "http.followRedirects=false\n"} {
 		if !strings.Contains(string(argv), want) {
 			t.Errorf("argv lacks %q:\n%s", want, argv)

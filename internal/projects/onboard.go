@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// ADR-033 S2: the onboarding service. It validates the request (the one validation of S1), registers or reuses the project, clones through the Cloner and
-// records the state at each step. It keeps the idempotency records and the hourly counter in memory, like create_session: a restart forgets them, and a
+// ADR-033 S2: the onboarding service. It validates the request (the one validation of S1), registers or reuses the project, records the state "cloning",
+// starts the clone and returns: git runs detached from the request and its outcome is recorded in the registry and in the idempotency record. It keeps the idempotency records and the hourly counter in memory, like create_session: a restart forgets them, and a
 // project left in state "cloning" by a restart is never cloned again by the Bridge. Nothing here deletes a repository, a directory or a registry entry.
 
 const (
@@ -27,8 +28,8 @@ type OnboardInput struct {
 	IdempotencyKey string
 }
 
-// OnboardResult is the outcome of an onboarding: the registry entry as it stands, whether the repository was cloned by this request, and whether the
-// answer is a recorded outcome returned again for the same idempotency key.
+// OnboardResult is the state of an onboarding: the registry entry as it stands, whether the repository is on disk (never true in the answer that starts
+// the clone), and whether this answer repeats an earlier request with the same idempotency key.
 type OnboardResult struct {
 	Entry  Entry
 	Cloned bool
@@ -36,10 +37,19 @@ type OnboardResult struct {
 }
 
 type onboardRecord struct {
-	fp   [32]byte
-	done chan struct{}
-	out  *OnboardResult
-	err  *Error
+	fp    [32]byte
+	name  string
+	ready chan struct{} // closed once the request is admitted (the clone started) or refused
+	// under Service.mu
+	settled bool // out or err is final
+	out     *OnboardResult
+	err     *Error
+}
+
+// Finished is the end of one clone that was started: what the audit line of the outcome needs. Err is nil on success.
+type Finished struct {
+	Name, Remote, State, KeyHash string
+	Err                          *Error
 }
 
 // Service is the onboarding service of one writer process.
@@ -49,24 +59,50 @@ type Service struct {
 	cl      *Cloner
 	enabled map[string]bool
 	now     func() time.Time
-	sem     chan struct{} // one clone at a time (the writer-lock pattern)
+	sem     chan struct{} // one clone at a time (the writer-lock pattern); held until the clone ends
 
-	mu    sync.Mutex
-	recs  map[string]*onboardRecord
-	order []string
-	posts []time.Time
+	stopping context.Context // ends when Close is called: a running clone is stopped
+	stop     context.CancelFunc
+	running  sync.WaitGroup
+
+	mu       sync.Mutex
+	recs     map[string]*onboardRecord
+	order    []string
+	posts    []time.Time
+	closed   bool
+	onFinish func(Finished)
 }
 
 // NewService builds the service. enabled names the harnesses the process runs (as Open's).
 func NewService(cfg *Config, reg *Registry, cl *Cloner, enabled map[string]bool) *Service {
-	return &Service{cfg: cfg, reg: reg, cl: cl, enabled: enabled, now: time.Now, sem: make(chan struct{}, 1), recs: map[string]*onboardRecord{}}
+	stopping, stop := context.WithCancel(context.Background())
+	return &Service{cfg: cfg, reg: reg, cl: cl, enabled: enabled, now: time.Now, sem: make(chan struct{}, 1), stopping: stopping, stop: stop, recs: map[string]*onboardRecord{}}
+}
+
+// OnFinish sets the observer of every started clone's end (the audit line of the outcome). It is called from the clone's own goroutine.
+func (s *Service) OnFinish(fn func(Finished)) {
+	s.mu.Lock()
+	s.onFinish = fn
+	s.mu.Unlock()
+}
+
+// Close stops a running clone (its process group is killed, so no git outlives the Bridge unbounded), waits until its outcome is recorded and refuses
+// further requests. It must run before the registry is closed.
+func (s *Service) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.stop()
+	s.running.Wait()
 }
 
 func invalid(msg string) *Error { return fail("INVALID_INPUT", "", msg) }
 
-// Onboard registers (or reuses) the project and clones it. Order, with the reason for each step: the writer role and the input are checked with no state
-// touched; the idempotency lookup comes next, so a recorded outcome is returned before any cap; then the hourly cap, the one-clone-at-a-time lock, the
-// project and destination rules (all refusals that change nothing), and only then the state is written and git runs.
+// Onboard registers (or reuses) the project and starts its clone; it never waits for git (the caller follows the state with list_projects, or by repeating
+// the request with the same key). Order, with the reason for each step: the writer role and the input are checked with no state touched; the idempotency
+// lookup comes next, so a recorded outcome is returned before any cap; then the one-clone-at-a-time slot (refused, not waited for), the project and
+// destination rules and the hourly cap, which is checked and reserved in one step (all refusals that change nothing); only then the state is written and
+// git is started.
 func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, error) {
 	if !s.reg.Writable() {
 		return OnboardResult{}, fail("FORBIDDEN", "read_only", "this process cannot write the project registry")
@@ -95,52 +131,49 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 	sum := sha256.Sum256([]byte(in.IdempotencyKey))
 	keyHash := hex.EncodeToString(sum[:])
 	fp := sha256.Sum256([]byte(strings.Join([]string{in.Name, rem.String(), strings.Join(hs, ",")}, "\x00")))
-	rec, owner, ierr := s.reserve(keyHash, fp)
+	rec, owner, ierr := s.reserve(keyHash, fp, in.Name)
 	if ierr != nil {
 		return OnboardResult{}, ierr
 	}
 	if !owner {
-		select {
-		case <-rec.done:
-		case <-ctx.Done():
-			return OnboardResult{}, &Error{Code: "UPSTREAM_TIMEOUT", Message: "an identical request is in flight; wait and retry", Retryable: true}
-		}
-		if rec.err != nil {
-			return OnboardResult{}, rec.err
-		}
-		out := *rec.out
-		out.Replay = true
-		return out, nil
+		return s.repeat(ctx, rec)
 	}
-	effect := false
+	handedOff, slot, reserved := false, false, false
+	var postAt time.Time
 	defer func() {
+		if handedOff {
+			return
+		}
 		if p := recover(); p != nil {
-			select {
-			case <-rec.done:
-			default:
-				if effect {
-					s.finish(keyHash, rec, nil, fail("UNKNOWN_OUTCOME", "internal", "the Bridge failed during the clone; look at the project's directory; it is not retried"))
-				} else {
-					s.abandon(keyHash, rec, fail("INTERNAL", "", "panic during onboard_repository"))
-				}
-			}
-			panic(p)
+			s.abandon(keyHash, rec, fail("INTERNAL", "", "panic during onboard_repository"))
+			defer panic(p)
+		}
+		if reserved {
+			s.unreservePost(postAt)
+		}
+		if slot {
+			<-s.sem
+			s.running.Done()
 		}
 	}()
 	refuse := func(e *Error) (OnboardResult, error) {
 		s.abandon(keyHash, rec, e)
 		return OnboardResult{}, e
 	}
-	// the hourly cap, then the one-clone-at-a-time lock
-	if s.postsInWindow() >= s.cfg.OnboardPerHour {
-		return refuse(&Error{Code: "SESSION_LIMIT", Reason: "onboard_per_hour", Message: "projects.onboard_per_hour reached; retry after the window", Retryable: true})
-	}
 	select {
 	case s.sem <- struct{}{}:
-		defer func() { <-s.sem }()
-	case <-ctx.Done():
-		return refuse(&Error{Code: "UPSTREAM_TIMEOUT", Message: "another onboarding is in progress; retry", Retryable: true})
+	default:
+		return refuse(&Error{Code: "SESSION_LIMIT", Reason: "clone_in_progress", Message: "another clone is running; follow it with list_projects and retry when it ends", Retryable: true})
 	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		<-s.sem
+		return refuse(&Error{Code: "UPSTREAM_FAILURE", Reason: "shutting_down", Message: "the Bridge is stopping; nothing was cloned", Retryable: true})
+	}
+	s.running.Add(1)
+	s.mu.Unlock()
+	slot = true
 	// the project rules: a name that exists is reused only when it is the same remote and nothing was cloned (or the last clone failed)
 	prev := StateRegistered
 	existing, exists := s.reg.Get(in.Name)
@@ -158,6 +191,10 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 	if perr := s.cl.Preflight(in.Name); perr != nil {
 		return refuse(perr)
 	}
+	postAt, reserved = s.reservePost()
+	if !reserved {
+		return refuse(&Error{Code: "SESSION_LIMIT", Reason: "onboard_per_hour", Message: "projects.onboard_per_hour reached; retry after the window", Retryable: true})
+	}
 	if !exists {
 		if _, aerr := s.reg.Add(in.Name, in.Remote, hs, false); aerr != nil {
 			return refuse(invalid(aerr.Error()))
@@ -166,33 +203,84 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 	if serr := s.reg.SetState(in.Name, prev, StateCloning); serr != nil {
 		return refuse(&Error{Code: "UPSTREAM_FAILURE", Reason: "registry_write", Message: "the project registry could not be written; nothing was cloned", Retryable: true})
 	}
-	s.notePost()
-	effect = true
-	cerr := s.cl.Run(context.WithoutCancel(ctx), in.Name, rem) // a client that disconnects does not abort a clone half way: the outcome is recorded
+	entry, _ := s.reg.Get(in.Name)
+	handedOff = true
+	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx)) // the request ending never aborts the clone; only Close does
+	unhook := context.AfterFunc(s.stopping, cancel)
+	close(rec.ready) // before the goroutine: it may abandon the record, which closes ready only when still open
+	go func() {
+		defer s.running.Done()
+		defer func() { <-s.sem }()
+		defer cancel()
+		defer unhook()
+		s.clone(cctx, keyHash, rec, in.Name, rem, prev, postAt)
+	}()
+	return OnboardResult{Entry: entry}, nil
+}
+
+// clone runs git for an admitted request and records the outcome.
+func (s *Service) clone(ctx context.Context, keyHash string, rec *onboardRecord, name string, rem Remote, prev string, postAt time.Time) {
+	var out *OnboardResult
+	var cerr *Error
+	defer func() {
+		if p := recover(); p != nil { // there is no request to unwind into: an escaped panic would end the Bridge
+			out, cerr = nil, fail("UNKNOWN_OUTCOME", "internal", "the Bridge failed during the clone; look at the project's directory; it is not retried")
+			_ = s.reg.SetState(name, StateCloning, StateCloneFailed)
+		}
+		s.mu.Lock()
+		observe := s.onFinish
+		s.mu.Unlock()
+		if observe != nil {
+			entry, _ := s.reg.Get(name)
+			observe(Finished{Name: name, Remote: entry.Remote, State: entry.State, KeyHash: keyHash, Err: cerr})
+		}
+		if cerr != nil && cerr.Reason == "git_unavailable" {
+			s.abandon(keyHash, rec, cerr) // nothing ran: the key is free again
+			return
+		}
+		s.finish(keyHash, rec, out, cerr)
+	}()
+	cerr = s.cl.Run(ctx, name, rem)
 	switch {
 	case cerr == nil:
-		if serr := s.reg.SetState(in.Name, StateCloning, StateCloned); serr != nil {
-			e := fail("UNKNOWN_OUTCOME", "registry_write", "the repository was cloned but the registry could not be updated; the project stays in state cloning; it is not retried")
-			s.finish(keyHash, rec, nil, e)
-			return OnboardResult{}, e
+		if serr := s.reg.SetState(name, StateCloning, StateCloned); serr != nil {
+			cerr = fail("UNKNOWN_OUTCOME", "registry_write", "the repository was cloned but the registry could not be updated; the project stays in state cloning; it is not retried")
+			return
 		}
-		entry, _ := s.reg.Get(in.Name)
-		out := OnboardResult{Entry: entry, Cloned: true}
-		s.finish(keyHash, rec, &out, nil)
-		return out, nil
+		entry, _ := s.reg.Get(name)
+		out = &OnboardResult{Entry: entry, Cloned: true}
 	case cerr.Reason == "git_unavailable":
-		// nothing ran: the state goes back and the key is free again
-		_ = s.reg.SetState(in.Name, StateCloning, prev)
-		s.abandon(keyHash, rec, cerr)
-		return OnboardResult{}, cerr
+		// nothing ran: the state and the hourly count go back
+		_ = s.reg.SetState(name, StateCloning, prev)
+		s.unreservePost(postAt)
 	default:
-		_ = s.reg.SetState(in.Name, StateCloning, StateCloneFailed)
-		s.finish(keyHash, rec, nil, cerr)
-		return OnboardResult{}, cerr
+		_ = s.reg.SetState(name, StateCloning, StateCloneFailed)
 	}
 }
 
-func (s *Service) reserve(key string, fp [32]byte) (*onboardRecord, bool, *Error) {
+// repeat answers a request whose key and input are already known: the recorded outcome when the clone has ended, otherwise the project as it stands.
+func (s *Service) repeat(ctx context.Context, rec *onboardRecord) (OnboardResult, error) {
+	select {
+	case <-rec.ready:
+	case <-ctx.Done():
+		return OnboardResult{}, &Error{Code: "UPSTREAM_TIMEOUT", Message: "an identical request is in flight; wait and retry", Retryable: true}
+	}
+	s.mu.Lock()
+	settled, out, err := rec.settled, rec.out, rec.err
+	s.mu.Unlock()
+	switch {
+	case settled && err != nil:
+		return OnboardResult{}, err
+	case settled:
+		res := *out
+		res.Replay = true
+		return res, nil
+	}
+	entry, _ := s.reg.Get(rec.name)
+	return OnboardResult{Entry: entry, Cloned: entry.State == StateCloned, Replay: true}, nil
+}
+
+func (s *Service) reserve(key string, fp [32]byte, name string) (*onboardRecord, bool, *Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if rec, ok := s.recs[key]; ok {
@@ -201,49 +289,61 @@ func (s *Service) reserve(key string, fp [32]byte) (*onboardRecord, bool, *Error
 		}
 		return rec, false, nil
 	}
-	rec := &onboardRecord{fp: fp, done: make(chan struct{})}
+	rec := &onboardRecord{fp: fp, name: name, ready: make(chan struct{})}
 	s.recs[key] = rec
 	return rec, true, nil
 }
 
-// finish records an outcome after git was started: the same key and input return it again and never run git again.
+// finish records the outcome of a started clone: the same key and input return it again and never run git again.
 func (s *Service) finish(key string, rec *onboardRecord, out *OnboardResult, err *Error) {
 	s.mu.Lock()
-	rec.out, rec.err = out, err
-	close(rec.done)
+	defer s.mu.Unlock()
+	rec.settled, rec.out, rec.err = true, out, err
 	s.order = append(s.order, key)
 	for len(s.recs) > onboardRegistryMax && len(s.order) > 0 {
 		delete(s.recs, s.order[0])
 		s.order = s.order[1:]
 	}
-	s.mu.Unlock()
 }
 
-// abandon drops a record whose request was refused without any effect: waiters get the same error and a retry is a fresh request.
+// abandon drops a record whose request had no effect: waiters get the same error and a retry is a fresh request.
 func (s *Service) abandon(key string, rec *onboardRecord, err *Error) {
 	s.mu.Lock()
-	rec.err = err
-	close(rec.done)
+	defer s.mu.Unlock()
+	rec.settled, rec.err = true, err
+	select {
+	case <-rec.ready:
+	default:
+		close(rec.ready)
+	}
 	if s.recs[key] == rec {
 		delete(s.recs, key)
 	}
-	s.mu.Unlock()
 }
 
-func (s *Service) postsInWindow() int {
+// reservePost checks the hourly cap and counts the clone in one step, so parallel requests cannot all pass the check.
+func (s *Service) reservePost() (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cut := s.now().Add(-onboardWindow)
+	now := s.now()
+	cut := now.Add(-onboardWindow)
 	i := 0
 	for i < len(s.posts) && !s.posts[i].After(cut) {
 		i++
 	}
 	s.posts = s.posts[i:]
-	return len(s.posts)
+	if len(s.posts) >= s.cfg.OnboardPerHour {
+		return time.Time{}, false
+	}
+	s.posts = append(s.posts, now)
+	return now, true
 }
 
-func (s *Service) notePost() {
+// unreservePost gives a reservation back when nothing ran.
+func (s *Service) unreservePost(at time.Time) {
 	s.mu.Lock()
-	s.posts = append(s.posts, s.now())
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if i := slices.IndexFunc(s.posts, at.Equal); i >= 0 {
+		s.posts = slices.Delete(s.posts, i, i+1)
+	}
 }

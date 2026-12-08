@@ -57,6 +57,9 @@ type Runner interface {
 // context ends) and its output discarded.
 type ExecRunner struct{ Path string }
 
+// Available reports whether there is a git binary to start.
+func (r *ExecRunner) Available() bool { return r != nil && r.Path != "" }
+
 // Run implements Runner.
 func (r *ExecRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
 	if r == nil || r.Path == "" || len(spec.Argv) == 0 {
@@ -93,7 +96,7 @@ func (r *ExecRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
 }
 
 // CloneArgv is the clone of ADR-033 section 5, element by element: no shell, `--` before the built URL and the destination, protocols restricted to https,
-// hooks and fsmonitor off, the inherited credential helpers reset and the helper scoped to the organisation's URL (omitted without a helper: an anonymous
+// hooks and fsmonitor off, an empty template (git would otherwise copy the system template's executable hooks/*.sample into every clone), the inherited credential helpers reset and the helper scoped to the organisation's URL (omitted without a helper: an anonymous
 // clone), fsck on transfer, redirects off, one branch and no tags. The URL is the one Remote.URL builds from the validated parts.
 func CloneArgv(rem Remote, helper, dest string) []string {
 	argv := []string{"git",
@@ -103,18 +106,17 @@ func CloneArgv(rem Remote, helper, dest string) []string {
 		argv = append(argv, "-c", "credential.https://github.com/"+rem.Org+".helper="+helper)
 	}
 	return append(argv, "-c", "credential.useHttpPath=true", "-c", "transfer.fsckObjects=true", "-c", "http.followRedirects=false",
-		"clone", "--no-tags", "--single-branch", "--", rem.URL(), dest)
+		"clone", "--template=", "--no-tags", "--single-branch", "--", rem.URL(), dest)
 }
+
+// clonePath is the PATH of git and of the credential helper it runs: fixed, never the Bridge's own.
+const clonePath = "/usr/bin:/bin"
 
 // CloneEnv is the COMPLETE private environment of git (ADR-033 section 4): an empty Cirak-owned HOME and gitconfig, the system config off, no prompt, no LFS
 // filter driver, a fixed locale and PATH. No GIT_* variable and no proxy variable of the Bridge's own environment is inherited.
 func CloneEnv(home, gitConfig string) []string {
-	path := os.Getenv("PATH")
-	if path == "" {
-		path = "/usr/bin:/bin"
-	}
 	return []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=" + gitConfig, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1",
-		"PATH=" + path, "LC_ALL=C"}
+		"PATH=" + clonePath, "LC_ALL=C"}
 }
 
 // Cloner clones one repository under projects.clone_root. It reads its bounds from the configuration at every call.
@@ -130,6 +132,30 @@ func NewCloner(cfg *Config, reg *Registry, run Runner) *Cloner {
 	return &Cloner{cfg: cfg, reg: reg, run: run, poll: 250 * time.Millisecond}
 }
 
+const gitHomePrefix = "git-home-"
+
+// RemoveStaleHomes deletes the private git homes a killed Bridge left in the registry directory. Only real directories with Cirak's own prefix go, through
+// an os.Root so nothing outside the registry directory can be reached. Call it at start, before any clone.
+func (c *Cloner) RemoveStaleHomes() error {
+	root, err := os.OpenRoot(c.cfg.RegistryDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), gitHomePrefix) {
+			if err := root.RemoveAll(e.Name()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Dest is the destination of a project: always <clone_root>/<name>, never a path from a request.
 func (c *Cloner) Dest(name string) string { return filepath.Join(c.cfg.CloneRoot, name) }
 
@@ -138,6 +164,9 @@ func (c *Cloner) Dest(name string) string { return filepath.Join(c.cfg.CloneRoot
 func (c *Cloner) Preflight(name string) *Error {
 	if err := CheckCloneRoot(c.cfg.CloneRoot); err != nil {
 		return fail("FORBIDDEN", "clone_root_unsafe", err.Error())
+	}
+	if a, ok := c.run.(interface{ Available() bool }); ok && !a.Available() { // answered in the call, before any state changes
+		return &Error{Code: "UPSTREAM_FAILURE", Reason: "git_unavailable", Message: "git could not be started; nothing was cloned", Retryable: true}
 	}
 	dest := c.Dest(name)
 	if filepath.Dir(dest) != c.cfg.CloneRoot {
@@ -158,7 +187,7 @@ func (c *Cloner) Preflight(name string) *Error {
 // process is UNKNOWN_OUTCOME (never retried here), every other failure UPSTREAM_FAILURE. Nothing is deleted on a failure.
 func (c *Cloner) Run(ctx context.Context, name string, rem Remote) *Error {
 	dest := c.Dest(name)
-	home, err := os.MkdirTemp(c.cfg.RegistryDir, "git-home-")
+	home, err := os.MkdirTemp(c.cfg.RegistryDir, gitHomePrefix)
 	if err != nil {
 		return &Error{Code: "UPSTREAM_FAILURE", Reason: "private_home", Message: "the private git home could not be created", Retryable: true}
 	}

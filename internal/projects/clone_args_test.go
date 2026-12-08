@@ -29,7 +29,7 @@ func TestCloneArgvIsExactlyTheDocumentedOne(t *testing.T) {
 		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 		"-c", "credential.helper=", "-c", "credential.https://github.com/shyntr.helper=" + helperPath, "-c", "credential.useHttpPath=true",
 		"-c", "transfer.fsckObjects=true", "-c", "http.followRedirects=false",
-		"clone", "--no-tags", "--single-branch", "--", "https://github.com/shyntr/shyntr.git", "/srv/p/shyntr"}
+		"clone", "--template=", "--no-tags", "--single-branch", "--", "https://github.com/shyntr/shyntr.git", "/srv/p/shyntr"}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("argv\n got %q\nwant %q", got, want)
 	}
