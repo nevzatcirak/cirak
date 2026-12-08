@@ -100,7 +100,7 @@ func TestArchivedFlagIsReadFromTheQueryOnEveryDataRoute(t *testing.T) {
 func TestListShowsTheLifecycleRootAndArchivedRows(t *testing.T) {
 	h := dashboard.NewHandlerOptions(&flagSource{}, nil, dashboard.Options{})
 	_, plain := get(t, h, "/")
-	if !strings.Contains(plain, "<span>/srv/life</span>") || strings.Contains(plain, "ses_old") || strings.Contains(plain, "Archived</span>") {
+	if !strings.Contains(plain, "<code>/srv/life</code>") || strings.Contains(plain, "ses_old") || strings.Contains(plain, "Archived</span>") {
 		t.Fatalf("default list: %s", plain)
 	}
 	if !strings.Contains(plain, `href="/?archived=1"`) {

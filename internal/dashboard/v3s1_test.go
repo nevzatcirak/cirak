@@ -9,12 +9,10 @@ package dashboard
 // that is empty for every row is not rendered.
 
 import (
-	"encoding/json"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
 
 func v3CSS(t *testing.T) string {
@@ -136,7 +134,7 @@ func TestV3S1NavLabels(t *testing.T) {
 		for _, m := range label.FindAllStringSubmatch(navOf(body), -1) {
 			got = append(got, m[1])
 		}
-		if strings.Join(got, "|") != "Sessions|Executions|Catalog|Audit|Health" {
+		if strings.Join(got, "|") != "Overview|Sessions|Audit|Health" { // ADR-023 A2 S3: four destinations
 			t.Errorf("page %s: the nav labels are %v", name, got)
 		}
 	}
@@ -272,69 +270,5 @@ func TestV3S1WordBudget(t *testing.T) {
 	}
 }
 
-// A2 section 5: a column that is empty for every row is not rendered; a column with a value in any row is
-// rendered for all rows.
-func TestV3S1ConditionalColumns(t *testing.T) {
-	bare := []Session{
-		{Harness: "opencode", ID: "ses_a", Title: "A", Root: "/srv/a", State: "idle", LastActivity: v2Now},
-		{Harness: "claudecode", ID: "ses_b", Title: "B", Root: "/srv/b", State: "idle", LastActivity: v2Now},
-	}
-	_, body, _ := v2Get(t, v2Handler(&fakeSource{rows: bare}), "/")
-	for _, gone := range []string{"Lifecycle root", "Guard", "Current execution"} {
-		if strings.Contains(body, `<th scope="col">`+gone+`</th>`) {
-			t.Errorf("the empty column %q is rendered", gone)
-		}
-	}
-	if strings.Contains(body, ">None<") {
-		t.Error(`a "None" cell is rendered for a column nobody uses`)
-	}
-	for _, keep := range []string{"Harness", "Session", "Repository and path", "State", "Last activity"} {
-		if !strings.Contains(body, `<th scope="col">`+keep+`</th>`) {
-			t.Errorf("the column %q is missing", keep)
-		}
-	}
-	rows := append([]Session{}, bare...)
-	rows[0].LifecycleRoot = "/srv/life"
-	rows[1].Guard = Guard{Held: true, State: "running"}
-	rows[1].CurrentExecution = "exec_9"
-	_, body, _ = v2Get(t, v2Handler(&fakeSource{rows: rows}), "/")
-	for _, want := range []string{"Lifecycle root", "Guard", "Current execution"} {
-		if !strings.Contains(body, `<th scope="col">`+want+`</th>`) {
-			t.Errorf("the column %q is not rendered although a row has a value", want)
-		}
-	}
-	// with one value in a column, every row has that cell: the header count equals the cell count of each row
-	ths := strings.Count(body[strings.Index(body, "<thead>"):strings.Index(body, "</thead>")], "<th ")
-	for _, tr := range regexp.MustCompile(`(?s)<tr data-harness.*?</tr>`).FindAllString(body, -1) {
-		if tds := strings.Count(tr, "<td"); tds != ths {
-			t.Errorf("a row has %d cells under %d headers", tds, ths)
-		}
-	}
-}
-
-// The script rebuilds the table on every poll: it must render the same conditional columns as the server.
-func TestV3S1ScriptRendersTheConditionalColumnsTheServerRenders(t *testing.T) {
-	bare := []Session{
-		{Harness: "opencode", ID: "ses_a", Title: "A", Root: "/srv/a", State: "idle", LastActivity: v2Now.Add(-time.Second)},
-		{Harness: "claudecode", ID: "ses_b", Root: "/srv/b", State: "idle"},
-	}
-	mixed := append([]Session{}, bare...)
-	mixed[0].LifecycleRoot = "/srv/life"
-	mixed[1].CurrentExecution = "exec_9"
-	for name, rows := range map[string][]Session{"bare": bare, "mixed": mixed} {
-		t.Run(name, func(t *testing.T) {
-			h := v2Handler(&fakeSource{rows: rows})
-			live, _, model, etag := serverLive(t, h, "/")
-			var body any
-			if err := json.Unmarshal(model, &body); err != nil {
-				t.Fatal(err)
-			}
-			res := runJS(t, map[string]any{"dom": listDOM(), "now": v2Now.Add(-5 * time.Second).Format(time.RFC3339), "search": "",
-				"responses": []any{map[string]any{"status": 200, "body": body, "headers": map[string]string{"ETag": etag}}},
-				"steps":     []any{map[string]any{"advance": 5000}}})
-			if normHTML(res.Live) != live {
-				t.Errorf("the script's live region differs from the server's.\nscript: %s\nserver: %s", normHTML(res.Live), live)
-			}
-		})
-	}
-}
+// ADR-023 A2 S3 replaced the conditional columns of S1 by status-first rows whose non-empty extras are text of the title line: see
+// TestV3S3RowsAreStatusFirstWithoutEmptyColumns and TestV3S3ScriptRendersTheGroupsTheServerRenders.

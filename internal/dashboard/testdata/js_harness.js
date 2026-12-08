@@ -44,9 +44,10 @@ function serialize(e) {
   if (e.tagName === '#text') { return esc(e.textContent); }
   const tag = e.tagName.toLowerCase();
   const a = Object.keys(e.attrs).map(function (k) { return ' ' + k + '="' + esc(e.attrs[k]) + '"'; }).join('');
+  const hid = e.hidden && !('hidden' in e.attrs) ? ' hidden=""' : ''; // the property the script set (filters hide rows and groups through it)
   if (tag === 'br') { return '<br>'; }
   const inner = e.children.length ? e.children.map(serialize).join('') : esc(e._text);
-  return '<' + tag + a + '>' + inner + '</' + tag + '>';
+  return '<' + tag + a + hid + '>' + inner + '</' + tag + '>';
 }
 
 const ids = {};

@@ -283,8 +283,8 @@ type catalogGroup struct {
 // groupCatalog groups the rows by lifecycle root: the roots in alphabetical order, then the sessions with none. The
 // 200-row cap of the Sessions page applies to the whole catalog, so a hidden session never appears and the page stays
 // as small as the list.
-func groupCatalog(rows []Session) (groups []catalogGroup, truncated string) {
-	shown, trunc := listRows(rows)
+func groupCatalog(rows []Session, red *Redactor) (groups []catalogGroup, truncated string) {
+	shown, trunc := listRows(rows, red)
 	byRoot := map[string][]sessionRow{}
 	var roots []string
 	for _, r := range shown {
@@ -324,7 +324,7 @@ func (d *dash) catalogHandler() http.Handler {
 			d.unavailablePage(ctx, w, p)
 			return
 		}
-		p.Groups, p.Truncate = groupCatalog(rows)
+		p.Groups, p.Truncate = groupCatalog(rows, d.red)
 		for gi := range p.Groups {
 			for i := range p.Groups[gi].Rows {
 				p.Groups[gi].Rows[i].LastRel = relTimeISO(now, p.Groups[gi].Rows[i].LastISO)
@@ -363,7 +363,7 @@ func (d *dash) buildCatalog(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	m.Connected, m.Count = true, len(rows)
-	groups, trunc := groupCatalog(rows)
+	groups, trunc := groupCatalog(rows, d.red)
 	m.Truncated = trunc
 	for _, g := range groups {
 		ag := apiCatalogGroup{Root: g.Root, Sessions: []apiSession{}}
