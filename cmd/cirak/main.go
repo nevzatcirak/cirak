@@ -262,12 +262,20 @@ func main() {
 			_ = dash.Shutdown(c)
 		}
 	}()
-	log.Printf("Bridge listening on %s", cfg.addr)
+	var record func(admin.Listener)
+	if adminServer != nil {
+		record = adminServer.SetListen // the admin status reports the listener the process bound (ADR-032 S2)
+	}
+	ln, line, err := bindBridge(cfg.addr, cfg.remote != nil, record, time.Now)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Print(line)
 	var serveErr error
 	if cfg.remote != nil {
-		serveErr = srv.ListenAndServeTLS(cfg.cert, cfg.key)
+		serveErr = srv.ServeTLS(ln, cfg.cert, cfg.key)
 	} else {
-		serveErr = srv.ListenAndServe()
+		serveErr = srv.Serve(ln)
 	}
 	if err := serveErr; err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
