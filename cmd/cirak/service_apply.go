@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -178,20 +179,44 @@ func (s *service) boundListener(ctx context.Context) *admin.Listener {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	r, err := s.d.report(c, s.cfg.AdminSocket)
-	if err != nil || r.Protocol < 1 || r.Status.Listen == nil || !validBound(r.Status.Listen.Bound) {
+	if err != nil || r.Protocol < 1 || r.Status.Listen == nil {
 		return nil
 	}
-	return r.Status.Listen
+	return renderedListener(*r.Status.Listen)
 }
 
-// validBound accepts only a host:port the kernel could have returned: a socket peer's text is never printed unvalidated.
-func validBound(b string) bool {
-	host, port, err := net.SplitHostPort(b)
-	if err != nil || len(b) > 64 || strings.ContainsAny(host, " \t\n\r/") {
-		return false
+// renderedListener is a copy of a peer's listener whose Bound is the re-rendered address, or nil when Bound is not one.
+func renderedListener(l admin.Listener) *admin.Listener {
+	b, ok := renderBound(l.Bound)
+	if !ok {
+		return nil
 	}
-	n, err := strconv.Atoi(port)
-	return err == nil && n > 0 && n < 65536 && net.ParseIP(strings.Split(host, "%")[0]) != nil
+	l.Bound = b
+	return &l
+}
+
+// renderBound parses a socket peer's bound address and returns it as the parser renders it: an IP literal and a port
+// 1..65535, with no zone (R985-FIX-1, #986 A P2: a zone suffix carried ESC, C1 and backspace bytes to the terminal). Only
+// the rendered value is ever printed, never the peer's text.
+func renderBound(b string) (string, bool) {
+	if len(b) > 64 {
+		return "", false
+	}
+	ap, err := netip.ParseAddrPort(b)
+	if err != nil || ap.Port() == 0 || ap.Addr().Zone() != "" {
+		return "", false
+	}
+	return ap.String(), true
+}
+
+// boundPort is the port of a host:port, or 0.
+func boundPort(addr string) int {
+	_, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(p)
+	return n
 }
 
 // reportedLine is the status line when the process reports its bound listener: the report is the verdict, the dial is labelled.
@@ -201,6 +226,11 @@ func (s *service) reportedLine(l admin.Listener) string {
 		tls = "TLS"
 	}
 	addr := probeAddress(s.cfg.Listen)
+	if want := boundPort(addr); want != 0 && want != boundPort(l.Bound) {
+		// the process bound another port than the config names (the config changed after the start): a dial to the
+		// configured address says nothing about the process, so it is neither "filtered" nor a verdict (#986 A P3-4)
+		return fmt.Sprintf("listening: yes (bound %s, %s, reported by the process; the config names port %d: the config changed after the start, run `cirak restart` to apply it)", l.Bound, tls, want)
+	}
 	var dialErr error
 	asked := s.d.dial != nil
 	if asked {
@@ -212,7 +242,8 @@ func (s *service) reportedLine(l admin.Listener) string {
 	case s.cfg.Remote || !asked:
 		return fmt.Sprintf("listening: yes (bound %s, %s, reported by the process)", l.Bound, tls)
 	case dialErr != nil:
-		return fmt.Sprintf("listening: yes (bound %s, %s, reported by the process; the dial to %s failed)", l.Bound, tls, addr)
+		// local mode: the process answers on its admin socket but not on the dial; doctor says the same (#986 A P3-3)
+		return fmt.Sprintf("listening: bound but not answering (the process reports bound %s, %s; the dial to %s failed)", l.Bound, tls, addr)
 	}
 	return fmt.Sprintf("listening: yes (bound %s, %s, reported by the process; %s answers)", l.Bound, tls, addr)
 }

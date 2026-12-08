@@ -482,11 +482,14 @@ func reportListener(rep *report, addr string, d doctorDeps) {
 // corroboration. In local mode the dial stays the verdict (a dial also proves acceptance) and the report is added. Without
 // a report (no socket, unreachable, a legacy server, not bound yet) the check is reportListener, unchanged.
 func reportListenerWithProcess(rep *report, addr string, remote bool, rpt *admin.Report, d doctorDeps) {
-	if rpt == nil || rpt.Protocol < 1 || rpt.Status.Listen == nil || !validBound(rpt.Status.Listen.Bound) {
+	var l *admin.Listener
+	if rpt != nil && rpt.Protocol >= 1 && rpt.Status.Listen != nil {
+		l = renderedListener(*rpt.Status.Listen) // only the re-rendered address is printed (#986 A P2)
+	}
+	if l == nil {
 		reportListener(rep, addr, d)
 		return
 	}
-	l := rpt.Status.Listen
 	tls := "no TLS"
 	if l.TLS {
 		tls = "TLS"
@@ -496,11 +499,24 @@ func reportListenerWithProcess(rep *report, addr string, remote bool, rpt *admin
 		version = "unknown version"
 	}
 	rep.ok("listener: the process reports bound %s (%s) over the admin socket (protocol %d, %s)", l.Bound, tls, rpt.Protocol, version)
-	if !remote {
-		reportListener(rep, addr, d)
+	if want := boundPort(addr); want != 0 && want != boundPort(l.Bound) {
+		// the config changed after the start: a dial to the configured port says nothing about this process (#986 A P3-4)
+		rep.warn("listener: the process reports bound port %d but the config names port %d (the config changed after the start; run `cirak restart` to apply it)", boundPort(l.Bound), want)
 		return
 	}
 	err := d.dial("tcp", addr, 2*time.Second)
+	if !remote {
+		if err != nil {
+			// the process has just answered on its admin socket, so it is running: never "not running" (#986 A P3-3,
+			// the same verdict as `status`)
+			rep.warn("listener: the process reports bound %s (%s) but the dial to %s failed (%s): it is running and bound but does not accept connections there", l.Bound, tls, addr, dialReason(err))
+			return
+		}
+		once := d
+		once.dial = func(string, string, time.Duration) error { return nil } // the dial above answered: one dial, one verdict
+		reportListener(rep, addr, once)
+		return
+	}
 	if err == nil {
 		rep.ok("listener: the host dial to %s answers", addr)
 		return

@@ -361,6 +361,11 @@ func (s *Server) listener() *Listener {
 // exactly one audit line; the read-only hello and status operations write none.
 func (s *Server) Handle(ctx context.Context, req Request, principal string) Response {
 	if req.Op == OpHello {
+		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage {
+			// the hello request is exactly {"op":"hello"} on the server side too (#986 A P3-6): refused and audited
+			// like any malformed request
+			return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "hello takes no fields"))
+		}
 		return Response{Outcome: "ok", Protocol: Protocol, Version: s.Version, Ops: append([]string(nil), ops...)}
 	}
 	if req.Op == OpStatus {
