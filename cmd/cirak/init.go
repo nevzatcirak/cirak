@@ -999,14 +999,22 @@ func (w *wizard) prepareDirs() error {
 			return err
 		}
 		if w.adminSock != "" {
-			if err := ensurePrivateDir(filepath.Dir(w.adminSock), w.d.uid); err != nil {
+			err := ensurePrivateDir(filepath.Dir(w.adminSock), w.d.uid)
+			if err != nil && w.offerChainFix(err) {
+				err = ensurePrivateDir(filepath.Dir(w.adminSock), w.d.uid)
+			}
+			if err != nil {
 				return fmt.Errorf("the admin socket directory: %w", err)
 			}
 		}
 	} else {
 		// A service user's state directory is not created by init either. Written without it, the config could
 		// not check clean (the check warns that the lock directory does not exist), so stop before writing.
-		switch exists, err := privateDir(w.lockDir, w.svc.UID); {
+		exists, err := privateDir(w.lockDir, w.svc.UID)
+		if err != nil && w.offerChainFix(err) {
+			exists, err = privateDir(w.lockDir, w.svc.UID)
+		}
+		switch {
 		case err != nil:
 			w.say("directory %s: %v", w.lockDir, err)
 			return errors.New("the writer lock directory is not ready; nothing was written")
@@ -1406,6 +1414,45 @@ func (w *wizard) adminSocketPath(state string) string {
 		return ""
 	}
 	return p
+}
+
+// offerChainFix is init's per-component fix (ADR-032 S1, the same as `doctor --fix`): at the first private-path failure it prints the
+// offending components and offers chmod go-w for each one the caller owns ([y/N], default No; --yes applies all). A component that is
+// not the caller's is named and never changed. It reports whether a fix was applied, so the caller re-checks once; it never
+// continues silently.
+func (w *wizard) offerChainFix(err error) bool {
+	var ce *security.ChainError
+	if !errors.As(err, &ce) {
+		return false
+	}
+	w.say("private path chain: %v", ce)
+	fixed := 0
+	for _, i := range ce.Issues {
+		if !i.Fixable {
+			w.say("  not fixed here: %s", i.String())
+			continue
+		}
+		apply := w.o.yes
+		if !apply {
+			v, aerr := w.ask("chmod go-w "+i.Path+"? [y/N]", "")
+			if aerr != nil {
+				break
+			}
+			apply = strings.EqualFold(v, "y") || strings.EqualFold(v, "yes")
+		}
+		if !apply {
+			w.say("  skipped: %s (still offending)", i.Path)
+			continue
+		}
+		before, after, ferr := security.FixGoW(i.Path, w.d.uid)
+		if ferr != nil {
+			w.say("  not fixed: %v", ferr)
+			continue
+		}
+		fixed++
+		w.say("  fixed: %s %04o -> %04o", i.Path, before.Perm(), after.Perm())
+	}
+	return fixed > 0
 }
 
 // ensurePrivateDir makes dir a 0700 directory owned by uid, creating one missing level or more with mkdirPrivate;

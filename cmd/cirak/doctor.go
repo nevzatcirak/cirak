@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
 	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/security"
 )
 
 // `cirak doctor` (ADR-027 section 3): read-only diagnostics, safe to paste. It runs everything `config check`
@@ -29,13 +31,16 @@ import (
 // restarts anything, and never includes a token, a password or a free-text provider error.
 
 const doctorUsage = `usage: cirak doctor [--config path] [--listen addr] [--read-only] [--token-file path]
-                    [--from-unit name | --env-file path] [--smoke]
+                    [--from-unit name | --env-file path] [--smoke] [--fix [--yes | --dry-run]] [--no-ack]
 
 Read-only diagnostics of the configuration a start would use, with no listener and no write. Exit 0 all checks
 pass, 1 warnings or unverified items, 2 a check failed. --from-unit reads the environment of a systemd unit
 (systemctl show, then its EnvironmentFile= files; run as root or as a user that can read them) instead of your
 shell; --env-file reads one environment file the same way. --smoke makes one bounded initialize + tools/list call
-against the ALREADY RUNNING local service: no prompt, no mutation.
+against the ALREADY RUNNING local service: no prompt, no mutation. --fix is the one mutation: for each offending
+directory of a private path that you own it asks chmod go-w <path>? [y/N] (--yes applies all, --dry-run changes
+nothing), removes only group/other write, never follows a symlink, never touches another owner's directory, and
+re-checks. --no-ack prints acknowledged warnings (doctor.acknowledge) raw.
 `
 
 // doctorDeps is every side effect of the doctor, injected: tests use temp files, loopback servers and fakes.
@@ -58,6 +63,8 @@ type doctorDeps struct {
 	unit           *unitContext                                   // set for --from-unit: the identity every check is made as
 	claudeRun      claudeRunner                                   // ADR-021 A1 S1: the fixed-argv probe of the pinned claude (nil: not probed)
 	userName       string                                         // the invoking user's account name ("" when unknown)
+	stdin          io.Reader                                      // the answers of the --fix prompts (ADR-032 S1)
+	noAck          bool                                           // --no-ack: print acknowledged warnings raw (ADR-032 S1)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -72,6 +79,9 @@ type doctorOptions struct {
 	fromUnit string
 	envFile  string
 	smoke    bool
+	// ADR-032 S1: --fix offers chmod go-w for every offending private-path component the caller owns; --yes applies all, --dry-run
+	// lists and changes nothing; --no-ack prints acknowledged warnings raw.
+	fix, yes, dryRun, noAck bool
 }
 
 var unitNamePattern = regexp.MustCompile(`^[A-Za-z0-9:_.@-]{1,200}$`)
@@ -82,6 +92,10 @@ func runDoctor(args []string, d doctorDeps) int {
 	fs.StringVar(&opts.fromUnit, "from-unit", "", "read the environment of this systemd unit instead of the shell")
 	fs.StringVar(&opts.envFile, "env-file", "", "read this environment file instead of the shell")
 	fs.BoolVar(&opts.smoke, "smoke", false, "one initialize + tools/list call against the running local service")
+	fs.BoolVar(&opts.fix, "fix", false, "offer chmod go-w for each offending private-path component you own (y/N)")
+	fs.BoolVar(&opts.yes, "yes", false, "with --fix: apply every offered fix without a prompt")
+	fs.BoolVar(&opts.dryRun, "dry-run", false, "with --fix: list the fixes and change nothing")
+	fs.BoolVar(&opts.noAck, "no-ack", false, "print acknowledged warnings (doctor.acknowledge) raw, with the acknowledgement state")
 	fs.Usage = func() { fmt.Fprint(d.stderr, doctorUsage) }
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprint(d.stderr, doctorUsage)
@@ -94,6 +108,15 @@ func runDoctor(args []string, d doctorDeps) int {
 		fmt.Fprintln(d.stderr, "doctor: --from-unit and --env-file are exclusive")
 		return 2
 	}
+	if (opts.yes || opts.dryRun) && !opts.fix {
+		fmt.Fprintln(d.stderr, "doctor: --yes and --dry-run need --fix")
+		return 2
+	}
+	if opts.yes && opts.dryRun {
+		fmt.Fprintln(d.stderr, "doctor: --yes and --dry-run are exclusive")
+		return 2
+	}
+	d.noAck = opts.noAck
 	opts.serve = *sf
 	if opts.fromUnit == "" && opts.envFile == "" && sf.config == "" {
 		// rc.2 "noise": with no config file and no explicit environment there is nothing to diagnose
@@ -104,6 +127,11 @@ func runDoctor(args []string, d doctorDeps) int {
 	}
 	rep := &report{out: d.stdout}
 	doctor(rep, opts, d)
+	if opts.fix && fixChain(rep.chain, opts, d) > 0 {
+		fmt.Fprintln(d.stdout, "re-check after the fix:")
+		rep = &report{out: d.stdout}
+		doctor(rep, opts, d)
+	}
 	switch rep.code() {
 	case 0:
 		fmt.Fprintln(d.stdout, "result: all checks pass")
@@ -113,6 +141,59 @@ func runDoctor(args []string, d doctorDeps) int {
 		fmt.Fprintln(d.stdout, "result: a check failed (exit 2)")
 	}
 	return rep.code()
+}
+
+// fixChain is `doctor --fix` (ADR-032 S1): it offers chmod go-w for every fixable component of the collected private path chains,
+// once per path, in the order found (root first), and returns how many it changed. A component that is not the caller's is named
+// and never modified; a symlink or a non-directory is never fixed. The change is security.FixGoW: O_NOFOLLOW|O_DIRECTORY plus
+// fchmod on that descriptor.
+func fixChain(issues []security.ChainIssue, o doctorOptions, d doctorDeps) int {
+	in := d.stdin
+	if in == nil {
+		in = os.Stdin
+	}
+	answers := bufio.NewReader(in)
+	seen := map[string]bool{}
+	fixed, offered := 0, 0
+	for _, i := range issues {
+		if seen[i.Path] {
+			continue
+		}
+		seen[i.Path] = true
+		if !i.Fixable {
+			if i.Kind == security.ChainWritable || i.Kind == security.ChainNotOwned {
+				fmt.Fprintf(d.stdout, "not yours; ask its owner: %s (%s)\n", i.Path, i.String())
+			} else {
+				fmt.Fprintf(d.stdout, "not fixed by --fix: %s\n", i.String())
+			}
+			continue
+		}
+		offered++
+		switch {
+		case o.dryRun:
+			fmt.Fprintf(d.stdout, "would chmod go-w %s (mode %04o)\n", i.Path, i.Mode.Perm())
+			continue
+		case !o.yes:
+			fmt.Fprintf(d.stdout, "chmod go-w %s? [y/N] ", i.Path)
+			line, _ := answers.ReadString('\n')
+			fmt.Fprintln(d.stdout)
+			if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+				fmt.Fprintf(d.stdout, "skipped: %s (still offending)\n", i.Path)
+				continue
+			}
+		}
+		before, after, err := security.FixGoW(i.Path, d.uid)
+		if err != nil {
+			fmt.Fprintf(d.stdout, "not fixed: %v\n", err)
+			continue
+		}
+		fixed++
+		fmt.Fprintf(d.stdout, "fixed: %s %04o -> %04o\n", i.Path, before.Perm(), after.Perm())
+	}
+	if offered == 0 {
+		fmt.Fprintln(d.stdout, "fix: no offending private-path component of yours to fix")
+	}
+	return fixed
 }
 
 func doctor(rep *report, o doctorOptions, d doctorDeps) {
@@ -618,7 +699,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 	return doctorDeps{
 		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
-		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed,
+		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin,
 	}
 }
 

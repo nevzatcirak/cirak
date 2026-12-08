@@ -437,6 +437,25 @@ func (p claudeProbe) openCodeDenyPaths(ctx context.Context) ([]string, bool) {
 // claudeAccountWarning is the stat-only warning of section 4 item 5: the directories whose presence in the same
 // account the read tools could reach. Only Lstat is used; nothing is opened or read.
 func claudeAccountWarning(home string, extra ...string) string {
+	held := claudeHeldPaths(home, extra...)
+	if len(held) == 0 {
+		return ""
+	}
+	return "warning: this account holds " + strings.Join(held, ", ") + "; the Claude read tools could reach them (a dedicated account is recommended)"
+}
+
+// claudeAcknowledgedLine is the doctor.acknowledge: [shared_account] form of the same fact (ADR-032 item 8): it still names what is
+// held, so the operator's decision stays visible; "" when nothing is held.
+func claudeAcknowledgedLine(home string, extra ...string) string {
+	held := claudeHeldPaths(home, extra...)
+	if len(held) == 0 {
+		return ""
+	}
+	return "acknowledged: shared_account (this account holds " + strings.Join(held, ", ") + "; the Claude read tools could reach them)"
+}
+
+// claudeHeldPaths lists the held directories (Lstat only), home-relative where possible.
+func claudeHeldPaths(home string, extra ...string) []string {
 	var held []string
 	seen := map[string]bool{}
 	note := func(abs string) {
@@ -458,10 +477,7 @@ func claudeAccountWarning(home string, extra ...string) string {
 	for _, p := range extra { // the detected (possibly relocated) OpenCode layout
 		note(p)
 	}
-	if len(held) == 0 {
-		return ""
-	}
-	return "warning: this account holds " + strings.Join(held, ", ") + "; the Claude read tools could reach them (a dedicated account is recommended)"
+	return held
 }
 
 var _ = os.Lstat

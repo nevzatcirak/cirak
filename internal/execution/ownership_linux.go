@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/security"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,19 @@ type Ownership struct{ files []*os.File }
 func openLockDir(directory string) (int, error) {
 	if !filepath.IsAbs(directory) {
 		return -1, fmt.Errorf("absolute shared writer lock directory and sessions required")
+	}
+	// R950-FIX-3 (A #966 finding 1): the string that is checked is the string that is opened. An unclean path (a "..", ".", "//" or trailing "/") is
+	// refused: cleaning it would check a lexical path while the kernel resolves a link before the "..".
+	if filepath.Clean(directory) != directory {
+		return -1, fmt.Errorf("writer lock directory must be an absolute, clean path")
+	}
+	// ADR-032 S1: every component from the root down, not only the leaf (a group member could rename an ancestor). The start refuses
+	// with the components named and the doctor --fix command; it never changes a mode itself.
+	switch issues, _, err := security.CheckPrivateChain(directory, os.Geteuid(), security.ChainOptions{}); {
+	case err != nil: // fail closed (R950-FIX-1, A F5): an unchecked chain is never a pass
+		return -1, fmt.Errorf("writer lock directory: %w", err)
+	case len(issues) > 0:
+		return -1, fmt.Errorf("writer lock directory: %w", &security.ChainError{Issues: issues})
 	}
 	fd, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {

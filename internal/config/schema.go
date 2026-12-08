@@ -115,6 +115,8 @@ var Keys = []Key{
 	// ADR-031 S5: the "Open in VS Code" deep link (https only; the host must be one of code_hosts).
 	{Path: "console.code_url", Env: "CIRAK_CONSOLE_CODE_URL", Guarded: true},
 	{Path: "console.code_hosts", Env: "CIRAK_CONSOLE_CODE_HOSTS", Kind: List, List: Comma, Guarded: true},
+	// ADR-032 S1 (D54 Q5): closed tokens the doctor prints as acknowledged instead of counting as a warning; never a refusal.
+	{Path: "doctor.acknowledge", Env: "CIRAK_DOCTOR_ACKNOWLEDGE", Kind: List, List: Comma, Guarded: true},
 	// ADR-033 S1 (D55): the project registry. remote_allow is a list of GitHub ORGANISATION names (never a URL); clone_root and registry_dir are absolute
 	// directories; credential_file is a REFERENCE to the read-only token file (a secret reference, never read in S1); the two caps are integers.
 	{Path: "projects.remote_allow", Env: "CIRAK_PROJECTS_REMOTE_ALLOW", Kind: List, List: Comma, Guarded: true},
