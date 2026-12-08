@@ -46,6 +46,20 @@ type report struct {
 	out      io.Writer
 	refused  int
 	warnings int
+	// chain collects the private path chain issues of every warning and refusal (ADR-032 S1), for `doctor --fix`.
+	chain []security.ChainIssue
+}
+
+// collect keeps the chain issues carried by an error argument of a warning or a refusal.
+func (r *report) collect(a []any) {
+	for _, v := range a {
+		if err, ok := v.(error); ok {
+			var ce *security.ChainError
+			if errors.As(err, &ce) {
+				r.chain = append(r.chain, ce.Issues...)
+			}
+		}
+	}
 }
 
 func (r *report) ok(format string, a ...any) {
@@ -53,6 +67,7 @@ func (r *report) ok(format string, a ...any) {
 }
 func (r *report) warn(format string, a ...any) {
 	r.warnings++
+	r.collect(a)
 	fmt.Fprintf(r.out, "warning  %s\n", fmt.Sprintf(format, a...))
 }
 func (r *report) unverified(format string, a ...any) {
@@ -61,6 +76,7 @@ func (r *report) unverified(format string, a ...any) {
 }
 func (r *report) refuse(format string, a ...any) {
 	r.refused++
+	r.collect(a)
 	fmt.Fprintf(r.out, "REFUSED  %s\n", fmt.Sprintf(format, a...))
 }
 
@@ -225,6 +241,8 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkProjects(rep, env)
 	checkDashboard(rep, env, uid)
 	checkConsoleCodeLink(rep, env)
+	checkConsolePaths(rep, env, uid)
+	checkDoctorAcknowledge(rep, env)
 	checkPermission(rep, env)
 	checkLiveness(rep, env)
 	checkUnknownNames(rep, environ)
@@ -579,7 +597,34 @@ func unknownEnvNames(environ []string) []string {
 
 // privateDir checks an existing directory is owned by the service user with mode 0700. A missing directory is
 // not an error here (exists false): a service may create it at start.
+// privateDir checks the private path chain of a directory (ADR-032 S1): every component from the root down must be owned by uid or
+// root and not group- or other-writable (a sticky root-owned /tmp is exempt), and the leaf must be owned by uid with mode 0700. The
+// error is a *security.ChainError naming every offending component and, when one is fixable, `cirak doctor --fix`. An unclean absolute
+// path is checked in its clean form; only a relative path keeps the leaf-only check (the config validator refuses one before this).
 func privateDir(path string, uid int) (bool, error) {
+	// an unclean absolute path is refused (R950-FIX-3, A #966 finding 1): the start opens the string it checks and refuses an unclean one, so the
+	// diagnostics never report on a cleaned form the start would not open
+	if filepath.IsAbs(path) && filepath.Clean(path) != path {
+		return true, fmt.Errorf("%s must be an absolute, clean path", path)
+	}
+	if filepath.IsAbs(path) {
+		issues, exists, err := security.CheckPrivateChain(path, uid, chainOptions(true))
+		if err == nil {
+			if len(issues) > 0 {
+				return true, &security.ChainError{Issues: issues}
+			}
+			return exists, nil
+		}
+	}
+	return leafPrivateDir(path, uid)
+}
+
+// chainOptions presents ownership through fileOwnerFn, so a test can show a component owned by somebody else.
+func chainOptions(privateLeaf bool) security.ChainOptions {
+	return security.ChainOptions{PrivateLeaf: privateLeaf, Owner: func(_ string, info fs.FileInfo) (uint32, bool) { return fileOwnerFn(info) }}
+}
+
+func leafPrivateDir(path string, uid int) (bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -611,6 +656,54 @@ func unwrapErr(err error) error {
 func contains(list []string, want string) bool {
 	for _, v := range list {
 		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// checkConsolePaths applies the private path chain to the console gate's own files (ADR-032 S1, item 3): the directories of the gate
+// secret, the TLS key and certificate, and the console socket. The live ~/.config 0775 refusal of the gate was not caught before.
+func checkConsolePaths(rep *report, env func(string) string, uid int) {
+	for _, k := range []struct{ name, env string }{{"console.gate_secret_file", "CIRAK_CONSOLE_GATE_SECRET_FILE"}, {"console.tls_key", "CIRAK_CONSOLE_TLS_KEY"},
+		{"console.tls_cert", "CIRAK_CONSOLE_TLS_CERT"}, {"console.socket", "CIRAK_CONSOLE_SOCKET"}} {
+		p := env(k.env)
+		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
+			continue // unset, or refused by the console's own validation
+		}
+		issues, exists, err := security.CheckPrivateChain(filepath.Dir(p), uid, chainOptions(false))
+		switch {
+		case err != nil:
+		case len(issues) > 0:
+			rep.refuse("%s: %v", k.name, &security.ChainError{Issues: issues})
+		case exists:
+			rep.ok("%s: the directory chain is owned by you or root and not group- or other-writable", k.name)
+		}
+	}
+}
+
+// doctorAckTokens is the closed set of doctor.acknowledge (ADR-032 item 8).
+var doctorAckTokens = map[string]bool{"shared_account": true}
+
+// checkDoctorAcknowledge refuses an unknown doctor.acknowledge token: it is never silently ignored.
+func checkDoctorAcknowledge(rep *report, env func(string) string) {
+	var known []string
+	for _, t := range splitList(env("CIRAK_DOCTOR_ACKNOWLEDGE"), ",") {
+		if !doctorAckTokens[t] {
+			rep.refuse("doctor.acknowledge: unknown token %q (known: shared_account)", t)
+			return
+		}
+		known = append(known, t)
+	}
+	if len(known) > 0 {
+		rep.ok("doctor.acknowledge: %s (printed as acknowledged; it never suppresses a refusal)", strings.Join(known, ", "))
+	}
+}
+
+// acknowledged reports whether doctor.acknowledge holds token.
+func acknowledged(env func(string) string, token string) bool {
+	for _, t := range splitList(env("CIRAK_DOCTOR_ACKNOWLEDGE"), ",") {
+		if t == token {
 			return true
 		}
 	}

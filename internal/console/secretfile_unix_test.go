@@ -271,7 +271,8 @@ func TestAncestorRuleTable(t *testing.T) {
 	if err := checkAncestors("/a/b/c", svc, stat); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(seen, ",") != "/a/b/c,/a/b,/a,/" {
+	// ADR-032 S1: the shared private path chain walks from the root down; every component is still visited exactly once
+	if strings.Join(seen, ",") != "/,/a,/a/b,/a/b/c" {
 		t.Errorf("visited %v", seen)
 	}
 }
