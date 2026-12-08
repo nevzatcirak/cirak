@@ -115,6 +115,8 @@ var Keys = []Key{
 	// ADR-031 S5: the "Open in VS Code" deep link (https only; the host must be one of code_hosts).
 	{Path: "console.code_url", Env: "CIRAK_CONSOLE_CODE_URL", Guarded: true},
 	{Path: "console.code_hosts", Env: "CIRAK_CONSOLE_CODE_HOSTS", Kind: List, List: Comma, Guarded: true},
+	// ADR-032 S1 (D54 Q5): closed tokens the doctor prints as acknowledged instead of counting as a warning; never a refusal.
+	{Path: "doctor.acknowledge", Env: "CIRAK_DOCTOR_ACKNOWLEDGE", Kind: List, List: Comma, Guarded: true},
 	// ADR-033 S1 (D55): the project registry. remote_allow is a list of GitHub ORGANISATION names (never a URL); clone_root and registry_dir are absolute
 	// directories; credential_file is a REFERENCE to the read-only token file (a secret reference, never read in S1); the two caps are integers.
 	{Path: "projects.remote_allow", Env: "CIRAK_PROJECTS_REMOTE_ALLOW", Kind: List, List: Comma, Guarded: true},
@@ -124,6 +126,9 @@ var Keys = []Key{
 	{Path: "projects.credential_file", Env: "CIRAK_PROJECTS_CREDENTIAL_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "projects.max_projects", Env: "CIRAK_PROJECTS_MAX_PROJECTS", Kind: Int, Guarded: true, Default: "50"},
 	{Path: "projects.onboard_per_hour", Env: "CIRAK_PROJECTS_ONBOARD_PER_HOUR", Kind: Int, Guarded: true, Default: "10"},
+	{Path: "projects.credential_helper", Env: "CIRAK_PROJECTS_CREDENTIAL_HELPER", Guarded: true, AbsPath: true},
+	{Path: "projects.clone_max_bytes", Env: "CIRAK_PROJECTS_CLONE_MAX_BYTES", Kind: Int, Guarded: true, Default: "2147483648"},
+	{Path: "projects.clone_timeout_s", Env: "CIRAK_PROJECTS_CLONE_TIMEOUT_S", Kind: Int, Guarded: true, Default: "600"},
 	{Path: "limits.token_max_lifetime", Env: "CIRAK_TOKEN_MAX_LIFETIME", Guarded: true, Default: "24h"},
 	{Path: "limits.claude_max_turns", Env: "CIRAK_CLAUDE_MAX_TURNS", Kind: Int, Guarded: true, Default: "20"},
 	{Path: "limits.claude_max_budget_usd", Env: "CIRAK_CLAUDE_MAX_BUDGET_USD", Guarded: true},

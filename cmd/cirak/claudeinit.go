@@ -96,6 +96,10 @@ func (w *wizard) resolveClaude(ctx context.Context) error {
 			deny, _ = probe.openCodeDenyPaths(ctx) // only after the same binary checks as claude
 		}
 		w.claudeWarn = claudeAccountWarning(home, deny...)
+		if w.claudeWarn != "" && acknowledged(w.d.getenv, "shared_account") {
+			// ADR-032 item 8: the acknowledgement is printed with what is held, never a silent drop
+			w.claudeWarn = claudeAcknowledgedLine(home, deny...)
+		}
 		if w.claudeOn {
 			// ADR-021 A1 section 4 item 5: init cannot discover an OpenCode service's EnvironmentFile
 			note := "note: no OpenCode user-unit EnvironmentFile or credential source was found under ~/.config/systemd/user; if the OpenCode service gets a secret from elsewhere, add that file to harness.claude.deny_paths"
@@ -316,7 +320,18 @@ func checkClaudeSingleUserHost(rep *report, env func(string) string, d doctorDep
 	default:
 		rep.warn("claude code: %s", f.Reason)
 	}
-	if w := claudeAccountWarning(home, splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator))...); w != "" {
-		rep.warn("%s", strings.TrimPrefix(w, "warning: "))
+	deny := splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator))
+	if w := claudeAccountWarning(home, deny...); w != "" {
+		// ADR-032 item 8 (D54 Q5): an acknowledged shared account is printed, with what it holds, and not counted; --no-ack shows the raw
+		// warning and the acknowledgement state. Nothing else is suppressed: every other warning and every refusal still counts.
+		switch ack := acknowledged(env, "shared_account"); {
+		case ack && !d.noAck:
+			fmt.Fprintln(rep.out, claudeAcknowledgedLine(home, deny...))
+		case ack:
+			rep.warn("%s", strings.TrimPrefix(w, "warning: "))
+			fmt.Fprintln(rep.out, "acknowledgement: shared_account is configured (not applied: --no-ack)")
+		default:
+			rep.warn("%s", strings.TrimPrefix(w, "warning: "))
+		}
 	}
 }

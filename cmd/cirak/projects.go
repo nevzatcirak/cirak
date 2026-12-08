@@ -2,19 +2,46 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
-// ADR-033 S1 (D55) production wiring: the project registry and the read-only list_projects tool. It is inert until a projects key is set (no tool, exactly
-// the previous tool set); an invalid or partial configuration, an unsafe registry directory or file, is a refusal to start, never "start without it". S1
-// opens the registry read-only: nothing here clones, writes the registry, contacts a network or opens the credential file.
+// ADR-033 S1 and S2 (D55) production wiring: the project registry, the read-only list_projects tool and, when the process can write and the clone root is a
+// lifecycle root with the mode onboard, the clone runner and onboard_repository. It is inert until a projects key is set (no tool, exactly the previous tool
+// set); an invalid or partial configuration, an unsafe registry directory or file, an unsafe clone root, credential file or helper, is a refusal to start,
+// never "start without it". The registry is opened read-only unless onboarding is enabled. Nothing here opens the credential file: only the helper git runs
+// does, and Cirak only Lstat-s it.
 
 // projectsWiring is the validated projects state of one process. A nil *projectsWiring means the feature is not configured.
 type projectsWiring struct {
 	cfg *projects.Config
 	reg *projects.Registry
+	// onboard is non-nil only when this process registers onboard_repository (a writer whose clone root is a lifecycle root with mode onboard).
+	onboard *projects.Service
+}
+
+// onboardRoot reports whether the lifecycle configuration grants the mode onboard on exactly projects.clone_root (ADR-033 section 6: the clone root IS a
+// lifecycle root with the mode onboard). An absent lifecycle configuration is "no"; an invalid one was already refused by openLifecycle.
+func onboardRoot(env func(string) string, uid int, cloneRoot string) bool {
+	cfg, _, err := lifecycleConfig(env, uid)
+	if err != nil || cfg == nil {
+		return false
+	}
+	for _, r := range cfg.Roots {
+		if r.Path == cloneRoot && r.Allows(lifecycle.ModeOnboard) {
+			return true
+		}
+	}
+	return false
+}
+
+// onboardingEnabled is the one decision shared by the start, `config check` and doctor's expected tool list: this process registers onboard_repository.
+func onboardingEnabled(env func(string) string, uid int, cfg *projects.Config, readOnly bool) bool {
+	return cfg != nil && !readOnly && onboardRoot(env, uid, cfg.CloneRoot)
 }
 
 // enabledHarnesses is the set of harnesses this process runs: OpenCode always, Claude Code only when its adapter is wired.
@@ -24,28 +51,60 @@ func enabledHarnesses(claudeEnabled bool) map[string]bool {
 
 // openProjects validates the configuration and opens the registry. `cirak config check` uses projects.FromEnv and the same Open, so the check and
 // the start share one validator (ADR-027 section 1.5).
-func openProjects(env func(string) string, claudeEnabled bool) (*projectsWiring, error) {
+func openProjects(env func(string) string, claudeEnabled, readOnly bool) (*projectsWiring, error) {
 	cfg, err := projects.FromEnv(env)
 	if err != nil || cfg == nil {
 		return nil, err
 	}
-	reg, err := projects.Open(cfg, enabledHarnesses(claudeEnabled), false)
+	uid := os.Geteuid()
+	if cfg.CredentialHelper != "" && !onboardRoot(env, uid, cfg.CloneRoot) {
+		return nil, fmt.Errorf("projects: %s is set but %s is not a lifecycle root with mode onboard in %s: the clones it configures could never run", projects.EnvCredentialHelper, projects.EnvCloneRoot, lifecycle.EnvConfig)
+	}
+	enabled := enabledHarnesses(claudeEnabled)
+	onboard := onboardingEnabled(env, uid, cfg, readOnly)
+	if onboard {
+		// the clone root itself and the credential files are Lstat-ed at START (ADR-033 sections 4 and 5), before any request
+		if err := projects.CheckCloneRoot(cfg.CloneRoot); err != nil {
+			return nil, fmt.Errorf("projects: %w", err)
+		}
+		if err := projects.CheckCredential(cfg); err != nil {
+			return nil, fmt.Errorf("projects: %w", err)
+		}
+	}
+	reg, err := projects.Open(cfg, enabled, onboard)
 	if err != nil {
 		return nil, fmt.Errorf("projects: %w", err)
 	}
-	return &projectsWiring{cfg: cfg, reg: reg}, nil
+	w := &projectsWiring{cfg: cfg, reg: reg}
+	if onboard {
+		git, _ := exec.LookPath("git") // an absent git is not a start refusal: the tool answers UPSTREAM_FAILURE (git_unavailable) and `config check` warns
+		cloner := projects.NewCloner(cfg, reg, &projects.ExecRunner{Path: git})
+		if err := cloner.RemoveStaleHomes(); err != nil {
+			reg.Close()
+			return nil, fmt.Errorf("projects: removing a stale private git home: %w", err)
+		}
+		w.onboard = projects.NewService(cfg, reg, cloner, enabled)
+	}
+	return w, nil
 }
 
-// apply registers list_projects on the server. A nil wiring changes nothing.
+// apply registers list_projects (and onboard_repository when onboarding is enabled) on the server. A nil wiring changes nothing.
 func (w *projectsWiring) apply(s *mcp.Server) {
 	if w == nil {
 		return
 	}
 	s.Projects = &mcp.ProjectsConfig{Registry: w.reg, Max: w.cfg.MaxProjects}
+	if w.onboard != nil {
+		s.Projects.Onboarder = w.onboard // only a non-nil service: a nil *Service in the interface would register a tool that panics
+		w.onboard.OnFinish(s.AuditOnboardResult)
+	}
 }
 
-// Close releases the registry. It is safe on a nil wiring.
+// Close stops a running clone, then releases the registry. It is safe on a nil wiring.
 func (w *projectsWiring) Close() {
+	if w != nil && w.onboard != nil {
+		w.onboard.Close()
+	}
 	if w != nil && w.reg != nil {
 		w.reg.Close()
 	}
@@ -56,11 +115,15 @@ func (w *projectsWiring) summary() string {
 	if w == nil {
 		return "projects are off"
 	}
-	return fmt.Sprintf("projects: list_projects registered, %d project(s), %d allowlisted organisation(s), cap %d", w.reg.Len(), len(w.cfg.RemoteAllow), w.cfg.MaxProjects)
+	tools := "list_projects"
+	if w.onboard != nil {
+		tools += " and onboard_repository"
+	}
+	return fmt.Sprintf("projects: %s registered, %d project(s), %d allowlisted organisation(s), cap %d", tools, w.reg.Len(), len(w.cfg.RemoteAllow), w.cfg.MaxProjects)
 }
 
 // checkProjects is the `config check` section: the same validators as the start.
-func checkProjects(rep *report, env func(string) string) {
+func checkProjects(rep *report, env func(string) string, readOnly bool) {
 	cfg, err := projects.FromEnv(env)
 	if err != nil {
 		rep.refuse("projects: %v", err)
@@ -69,6 +132,23 @@ func checkProjects(rep *report, env func(string) string) {
 	if cfg == nil {
 		rep.ok("projects are off")
 		return
+	}
+	uid := os.Geteuid()
+	rootOK := onboardRoot(env, uid, cfg.CloneRoot)
+	if cfg.CredentialHelper != "" && !rootOK {
+		rep.refuse("projects: %s is set but %s is not a lifecycle root with mode onboard in %s: the clones it configures could never run", projects.EnvCredentialHelper, projects.EnvCloneRoot, lifecycle.EnvConfig)
+		return
+	}
+	onboard := onboardingEnabled(env, uid, cfg, readOnly)
+	if onboard {
+		if err := projects.CheckCloneRoot(cfg.CloneRoot); err != nil {
+			rep.refuse("projects: %v", err)
+			return
+		}
+		if err := projects.CheckCredential(cfg); err != nil {
+			rep.refuse("projects: %v", err)
+			return
+		}
 	}
 	reg, err := projects.Open(cfg, enabledHarnesses(env("CIRAK_CLAUDE_COMMAND") != ""), false)
 	if err != nil {
@@ -80,4 +160,22 @@ func checkProjects(rep *report, env func(string) string) {
 		rep.warn("projects: %s", w)
 	}
 	rep.ok("projects (%d registered, %d allowlisted organisation(s), cap %d)", reg.Len(), len(cfg.RemoteAllow), cfg.MaxProjects)
+	switch {
+	case onboard:
+		rep.ok("projects onboarding: onboard_repository registered (the clone root is a lifecycle root with mode onboard; clone timeout %s, size bound %d bytes, %d clone(s) an hour)",
+			cfg.CloneTimeout, cfg.CloneMaxBytes, cfg.OnboardPerHour)
+		if cfg.CredentialFile != "" && cfg.CredentialHelper == "" {
+			rep.warn("projects.credential_file is set without projects.credential_helper: nothing reads the token, so clones are anonymous (public repositories only)")
+		}
+		if cfg.CredentialFile == "" {
+			rep.ok("projects onboarding is anonymous: no credential is configured (public repositories only)")
+		}
+		if _, err := exec.LookPath("git"); err != nil {
+			rep.warn("git is not on PATH: onboard_repository will answer UPSTREAM_FAILURE (git_unavailable) until it is installed")
+		}
+	case readOnly:
+		rep.ok("projects onboarding is not registered in a read-only process")
+	default:
+		rep.ok("projects onboarding is off: the clone root is not a lifecycle root with mode onboard (list_projects only)")
+	}
 }

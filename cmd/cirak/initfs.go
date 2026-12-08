@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/security"
 	"io"
 	"os"
 	"path/filepath"
@@ -65,6 +66,13 @@ func checkTargetDir(dir string) error {
 	}
 	if info.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("%s must not be group or world writable", dir)
+	}
+	// ADR-032 S1: the same private path chain as config check and doctor: an offending ancestor is named, not only the leaf.
+	switch issues, _, err := security.CheckPrivateChain(dir, os.Geteuid(), chainOptions(false)); {
+	case err != nil: // fail closed (R950-FIX-1, A F5)
+		return fmt.Errorf("%s: %w", dir, err)
+	case len(issues) > 0:
+		return &security.ChainError{Issues: issues}
 	}
 	if !canWriteDir(dir) {
 		return fmt.Errorf("%s is not writable by the invoking user", dir)

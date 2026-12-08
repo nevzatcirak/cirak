@@ -206,8 +206,13 @@ run anything by hand per repository) without putting the credential into the age
 git -c protocol.allow=never -c protocol.https.allow=always -c core.hooksPath=/dev/null -c core.fsmonitor=false \
     -c credential.helper= -c credential.https://github.com/<org>.helper=<helper path> -c credential.useHttpPath=true \
     -c transfer.fsckObjects=true -c http.followRedirects=false \
-    clone --no-tags --single-branch -- https://github.com/<org>/<repo>.git <clone_root>/<name>
+    clone --template= --no-tags --single-branch -- https://github.com/<org>/<repo>.git <clone_root>/<name>
 ```
+
+- *Clarification (R970-FIX-1):* `--template=` (an empty template) was added because a real `git clone` copies the system template's executable
+  `hooks/*.sample`, which the post-clone check below refuses. D55 Q3 is unchanged.
+- *Behaviour (R970-FIX-1, for the maintainer to confirm):* the tool call returns when the project is `cloning` and git has started; it does not
+  wait for the clone. A second clone is refused while one runs.
 
 - argv is a Go slice built from validated parts, with `--` before the URL and destination; the destination is `<clone_root>/<name>` after a
   `Lstat` that finds **nothing** there (an existing path is `CONFLICT`, never reused or overwritten).
