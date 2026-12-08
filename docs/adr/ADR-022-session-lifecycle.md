@@ -132,6 +132,13 @@ another configured root. Overlaps with `BRIDGE_ALLOWED_ROOTS` are allowed; the
 two grants stay distinct (ADR-012 already requires a mutation/workspace grant
 to be separate from a metadata grant).
 
+**Amendment (ADR-033 S2, D55): the mode `onboard`.** A root may also grant `onboard` (`"modes": ["onboard"]`, alone or with `create` and `archive`). It lets the
+projects service run exactly **one `git clone` that creates one new directory directly under the root** (`<root>/<project name>`), and nothing else: it authorizes no
+session directory (the Authorizer refuses the mode: `create` under an `onboard`-only root is `FORBIDDEN`, `onboard` itself is `INVALID_INPUT`), and "the Bridge never
+creates directories" is otherwise unchanged. `projects.clone_root` must be such a root for `onboard_repository` to be registered; the root-trust statement now reads
+*everything the allowlisted organisation puts in a repository is trusted by the operator*, including `.opencode` plugins. A session in a clone needs the same root to
+also grant `create` with `max_depth` of at least 1 (slice S3 of ADR-033).
+
 ### 3.2 Effective authorization
 
 A session is **authorized for lifecycle actions** when, at call time:

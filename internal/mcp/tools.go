@@ -11,6 +11,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/repository"
 )
 
@@ -167,6 +168,21 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			p.Default = json.RawMessage(strconv.Itoa(resultDefaultBytes))
 		case "cursor":
 			p.MaxLength = intp(resultCursorMax)
+		case "name":
+			// ADR-033 S2: the project name becomes the directory <clone_root>/<name>; the closed shape of projects.ValidName.
+			p.Pattern = `^[a-z0-9][a-z0-9._-]{0,63}$`
+			p.MinLength = intp(1)
+			p.MaxLength = intp(64)
+		case "remote":
+			// <org>/<repo> or github.com/<org>/<repo>(.git): a closed character set with no scheme, @, :, ?, # or space; the service validates the rest.
+			p.Pattern = `^[A-Za-z0-9._/-]{3,200}$`
+			p.MaxLength = intp(projects.MaxRemoteInput)
+		case "harnesses":
+			p.MaxItems = intp(2)
+			p.UniqueItems = true
+			if p.Items != nil {
+				p.Items.Enum = []any{projects.HarnessOpenCode, projects.HarnessClaude}
+			}
 		case "prompt":
 			p.MinLength = intp(1)
 			p.MaxLength = intp(32768)
