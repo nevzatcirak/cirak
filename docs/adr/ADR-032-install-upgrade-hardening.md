@@ -82,7 +82,7 @@ section 13.
 | # | Live finding (planner-provided, OBSERVED) | Code today |
 | --- | --- | --- |
 | 1 | Behind `hb-firewall --instance cirak`, only Traefik may reach `172.18.0.1:8444`; `status`/`doctor` dial from the host and print `listening: no` while the Bridge logs `Bridge listening`. | `cmd/cirak/service_apply.go:142-160` (dial of `probeAddress`); `cmd/cirak/unitsvc.go:430-456` (doctor probe); `cmd/cirak/main.go:239-256` (bind inside `ListenAndServe`). |
-| 2 | rc.3's admin socket answers `status` with `INVALID_INPUT`, so rc.4's `restart` refuses without `--force`; rc.2 had no socket. | `internal/admin/admin.go:268-286` (`DisallowUnknownFields`), `:290-299` (status and unknown op), `cmd/cirak/service.go:544-566` (guard). |
+| 2 | rc.3's admin socket answers `status` with `INVALID_INPUT`, so rc.4's `restart` refuses without `--force`; rc.2 had no socket. | `internal/admin/admin.go` `readRequest` (`DisallowUnknownFields`, `:332`), `Handle` (status and unknown op, `:371-382`), `cmd/cirak/service.go:544-566` (guard). |
 | 3 | `~/.local`, `~/.local/state`, `~/.local/share` were 0775 (umask-002 installers) → three failed starts. | `cmd/cirak/configcheck.go:581-600` (leaf only), `internal/execution/ownership_linux.go:22-43`, `internal/overlay/overlay.go:207-230`, `cmd/cirak/initfs.go:52-73`. |
 | 4 | Hand-written `opencode.service` + drop-in + env file; the key landed outside the deny list once; a `nohup` server died on shell exit. | `cmd/cirak/unit.go` (marked units, `cirak` only); `cmd/cirak/opencodeunit.go` (read-only scan); `cmd/cirak/claudesingle.go:407` (default deny paths). |
 | 5 | The model allowlist was edited with a Python one-liner. | `internal/config/schema.go:60-120` (closed keys), `internal/config/parse.go:84`, `internal/config/file.go:18-70`; no write path. |
@@ -136,7 +136,7 @@ listener address is the process's own; it cannot be steered by a request.
 | Option | What it is | Verdict |
 | --- | --- | --- |
 | (a) | Keep `--force` as the upgrade path. | **Rejected.** It teaches the operator to override the guard on every upgrade; unknown must stay unknown. |
-| (b) | New fields on the existing `status` request. | **Rejected.** Old servers refuse unknown fields (`DisallowUnknownFields`, `internal/admin/admin.go:277-281`), so a newer client would break the very check it needs. |
+| (b) | New fields on the existing `status` request. | **Rejected.** Old servers refuse unknown fields (`DisallowUnknownFields` in `readRequest`, `internal/admin/admin.go:332`), so a newer client would break the very check it needs. |
 | (c) | A minimal `hello` op first, then only the ops the server advertises; a client-side degrade to legacy `status` and then to “unknown”. `cirak upgrade` in the binary, **signed by default**. | **Recommended.** The request that must work on old servers (`{"op":"hello"}` and `{"op":"status"}`) carries no new field; the upgrade is one authenticated command with a clear fallback. |
 
 ### Recommendation — protocol
@@ -154,7 +154,7 @@ Rules:
 4. The in-flight answer stays tri-state: `n`, `0`, or **unknown**; the restart guard refuses on unknown and
    names `--force`, exactly as `cmd/cirak/service.go:544-566` does now.
 5. A `hello` to an rc.2–rc.4 server reaches the same `s.refuse(...)` path as an unsupported op
-   (`internal/admin/admin.go:297-298`), so that one probe would write a refused guard-release audit line;
+   (`Handle`, `internal/admin/admin.go:381-382`), so that one probe would write a refused guard-release audit line;
    S2 either accepts that single line and documents it or adds a quiet, non-auditing `hello` op. Cross-
    reference **R4-INFLIGHT** (#835/#836): an unresolved Claude run still counts in flight and `cirak
    upgrade` meets the same guard; the operator release (`cirak admin release-guard`) is the remedy.
@@ -642,6 +642,28 @@ restart` guard still sends only `status`, so a restart against an old server wri
 Limitations:
 - A process without an in-flight reporter refuses `status`, so it gives no listener report either.
 - A peer's `bound` and `version` text is printed only when it is shape-valid.
+
+**As built, revision (task #988, review #986 A).**
+- **Peer text.** `bound` is parsed with `netip.ParseAddrPort`. Any zone and port `0` are refused, and only the
+  re-rendered value is printed (`renderBound`). Before this revision, a zone suffix could carry ESC, C1 and
+  backspace bytes to the terminal. `version` is printed only when it matches `[A-Za-z0-9._+-]{1,64}`; otherwise the
+  output says `unknown version`.
+- **Local mode, report present, dial failed.** `status` says `listening: bound but not answering (…)` and
+  `doctor` warns that the process "is running and bound but does not accept connections there". Neither says
+  "not running", because the process has just answered on its admin socket.
+- **Reported port differs from the configured one.** Both `status` and `doctor` name the configured port and
+  say the config changed after the start (`cirak restart`). The failed dial is not called "filtered".
+- **Server-side `hello`.** The server refuses a `hello` that carries any other field (`INVALID_INPUT`, one
+  refused audit line), so "exactly `{"op":"hello"}`" holds on both sides.
+- **Deviations from the design text above:**
+  - **Read-only ingress.** It opens no admin socket, so `status` and `doctor` print the unchanged dial wording.
+    No separate "read-only process, dial only" wording exists.
+  - **Malformed `hello` answer.** An answer that is neither `ok` with protocol ≥ 1 nor the legacy refusal (for
+    example a malformed or empty line) is an **error** in `admin.CallHello`, not protocol 0 as section 3 rule 1
+    says. This is stricter: a peer that answers garbage is not treated as a legacy server, and no `status` is sent
+    to it.
+  - Line citations of `internal/admin/admin.go` in this record now name the function. Line numbers are as of
+    this revision and may drift.
 
 ### S3 — `cirak upgrade` (item 2b)
 
