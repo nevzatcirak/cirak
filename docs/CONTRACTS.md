@@ -1659,6 +1659,20 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   `/api/state/session/*` models gain the same optional `liveness` object (closed words, bounded values, absolute
   timestamps only; `badges` carries the HTML labels); the `/api/state/executions` rows carry the same optional `liveness` object (in S3a it was a string); the live polls update the list rows and the detail cell in
   place where the page already polls. No new route, token, write or free text.
+- **Sessions grouped and the four-destination nav (ADR-023 A2, slice S3, D50).** A new GET route `/sessions` serves the session list grouped by repository
+  (the session's root; the ADR-033 project name will replace it when a source holds one): one section per group with a heading (the shortened root, its
+  full root as the tooltip, "No repository path" for sessions without one), a count line, and a table of status-first rows (state chip, then the session
+  cell with the harness badge, the title or ID, an Archived chip, and the non-empty lifecycle root, guard and current execution as text of that cell, then
+  the last activity; a column that no row uses is not drawn). Every session is in exactly one group; the groups are ordered by the newest activity of their
+  rows (newest first, a row without a time is oldest, ties by root) and the rows keep the list's own order; the 200-row cap and its note are unchanged. The
+  filters of A1 (search, state, harness) keep working and hide a group none of whose rows is shown. `/` still serves the same list until the Overview of S4
+  replaces it; `/api/state` is **unchanged** (the flat model; the page script groups it the same way, and the two renderings are compared by a test); the
+  "Show archived" toggle (`?archived=1`) replaces the Catalog destination and keeps its own base (`/sessions` or `/`). The top bar now has **four**
+  destinations, Overview (`/`), Sessions (`/sessions`), Audit and Health; `/executions`, `/catalog` and their JSON twins keep working (bookmarks, the gate
+  allowlist) and mark no destination. The console gate's exact-route allowlist gains `/sessions` (GET and HEAD only; the pin test lists it). No new script,
+  token, write or free text. **Redaction (DQ6):** every list row (the `/` and `/sessions` pages, the `/api/state` JSON twin and the catalog) goes through the page's
+  redactor and the display caps for its title, root and lifecycle root, before the paths are disambiguated and before the rows are grouped, so the group
+  heading and its tooltip are built from the redacted root (two sessions whose roots differ only in a secret share one group).
 - **Session page v3 (ADR-023 A2, slice S2).** The session page gains a header chip row (harness, state, model, agent, repository, last
   activity; the identity block is a closed `<details>`), the **visual execution timeline** (one bar per execution on a zero-based time axis,
   drawn by the template as inline SVG from typed numbers, labels and the executions table in HTML as the linked text alternative), Timeline

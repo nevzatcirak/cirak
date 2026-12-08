@@ -168,8 +168,10 @@ func TestV2S1AccessibilityStructureOnEveryPage(t *testing.T) {
 		if n := strings.Count(body, "<h1"); n != 1 {
 			t.Errorf("%s: %d h1 elements, want 1", name, n)
 		}
-		if n := strings.Count(body, `aria-current="page"`); n != 1 {
-			t.Errorf("%s: %d aria-current links, want exactly 1", name, n)
+		// ADR-023 A2 S3: the Executions and Catalog pages left the nav (they keep their routes), so they mark no destination; every other page marks one
+		offNav := strings.HasPrefix(name, "executions") || strings.HasPrefix(name, "catalog")
+		if n := strings.Count(body, `aria-current="page"`); n > 1 || (n == 0 && !offNav) {
+			t.Errorf("%s: %d aria-current links (exactly 1, or 0 on a page that is not in the nav)", name, n)
 		}
 		if strings.Index(body, `class="skip"`) > strings.Index(body, `<header`) {
 			t.Errorf("%s: the skip link is not the first thing in the body", name)
@@ -248,19 +250,19 @@ func TestV2S1ShellHasOnlyExistingDestinations(t *testing.T) {
 		if !strings.Contains(body, `<details class="menu" id="menu" open>`) {
 			t.Errorf("%s: the menu is not open without script", name)
 		}
-		// S3a: all five destinations of A1.3 exist, in this order, and nothing else is in the menu
+		// ADR-023 A2 S3: four destinations (Overview, Sessions, Audit, Health), in this order, and nothing else is in the menu
 		var got []string
 		for _, l := range links {
 			got = append(got, l[1])
 		}
-		if strings.Join(got, " ") != "/ /executions /catalog /audit /health" {
+		if strings.Join(got, " ") != "/ /sessions /audit /health" {
 			t.Errorf("%s: the menu is %v", name, got)
 		}
 	}
 	if body := v2Pages(t)["audit"]; !strings.Contains(body, `href="/audit" aria-current="page"`) {
 		t.Error("the audit page does not mark its own destination")
 	}
-	if body := v2Pages(t)["detail"]; !strings.Contains(body, `href="/" aria-current="page"`) {
+	if body := v2Pages(t)["detail"]; !strings.Contains(body, `href="/sessions" aria-current="page"`) {
 		t.Error("the session detail does not mark Sessions as the current destination")
 	}
 }
@@ -269,10 +271,9 @@ func TestV2S1ShellHasOnlyExistingDestinations(t *testing.T) {
 func TestV2S1SessionsTableShape(t *testing.T) {
 	body := v2Pages(t)["list"]
 	for _, want := range []string{
-		`<h1 id="h-main">Sessions</h1>`, `<caption class="visually-hidden">Sessions known to this Bridge</caption>`,
-		`<th scope="col">Harness</th>`, `<th scope="col">Session</th>`, `<th scope="col">Repository and path</th>`,
-		`<th scope="col">Lifecycle root</th>`, `<th scope="col">State</th>`, `<th scope="col">Guard</th>`,
-		`<th scope="col">Current execution</th>`, `<th scope="col">Last activity</th>`,
+		`<h1 id="h-main">Sessions</h1>`, `<caption class="visually-hidden">Sessions of this repository</caption>`,
+		// ADR-023 A2 S3: status-first rows in groups by repository; the harness, path, lifecycle root, guard and current execution are no columns
+		`<th scope="col">State</th>`, `<th scope="col">Session</th>`, `<th scope="col">Last activity</th>`,
 		// harness badge with the harness name (D17 Q8)
 		`<span class="badge">OpenCode</span>`, `<span class="badge">Claude Code</span>`,
 		// the label is the word; the raw closed word stays in title

@@ -117,6 +117,7 @@ func routes(src Source, opts Options) []Route {
 	d := newDash(src, opts)
 	table := []Route{
 		{Path: "/", Methods: getHead, Handler: d.indexHandler(), Data: true},
+		{Path: "/sessions", Methods: getHead, Handler: d.sessionsHandler(), Data: true},
 		{Path: sessionPrefix, Methods: getHead, Handler: d.detailHandler(), Prefix: true, Data: true},
 		{Path: "/api/state", Methods: getHead, Handler: d.stateListHandler(), Data: true},
 		{Path: statePrefix, Methods: getHead, Handler: d.stateDetailHandler(), Prefix: true, Data: true},

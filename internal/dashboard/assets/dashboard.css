@@ -336,3 +336,8 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .statbar { width: 6rem; height: 6px; vertical-align: middle; }
 .bar-add { fill: var(--ok); }
 .bar-del { fill: var(--error); }
+
+/* ADR-023 A2 slice S3: the sessions list grouped by repository (the session's root), status-first rows. */
+.group + .group { margin-top: var(--space-5); }
+.group > h2 { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.group > h2 + .label { margin: 0 0 var(--space-2); }
