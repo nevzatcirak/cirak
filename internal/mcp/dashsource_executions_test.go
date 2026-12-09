@@ -164,12 +164,18 @@ func TestDashboardSourceExecutionsJoinTheFullScopeSetNotTheDisplayCap(t *testing
 	if len(got) != 3 || got[0] != "opencode:ses_n204" || got[1] != "opencode:ses_n200" || got[2] != "opencode:ses_n000" {
 		t.Fatalf("executions %v: want newest first, with the sessions beyond the first 200 rows included", got)
 	}
-	// through the handler: the Sessions page shows 200 rows and the truncation note; /executions lists the 201st
+	// through the handler: the Sessions page (now /sessions, D50) shows 200 rows and the truncation note; the
+	// Overview at / does not leak the 201st session either; /executions lists the 201st
 	h := dashboard.NewHandler(src, nil)
 	list := httptest.NewRecorder()
-	h.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/", nil))
+	h.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/sessions", nil))
 	if !strings.Contains(list.Body.String(), "Showing the first 200 of 205 sessions.") || strings.Contains(list.Body.String(), "ses_n200") {
 		t.Error("the Sessions page must show 200 rows and the truncation note, without the 201st session")
+	}
+	ov := httptest.NewRecorder()
+	h.ServeHTTP(ov, httptest.NewRequest(http.MethodGet, "/", nil))
+	if strings.Contains(ov.Body.String(), "ses_n200") || strings.Contains(ov.Body.String(), "ses_n204") {
+		t.Error("the Overview must not list a session beyond the 200-row cap (its execution stays on /executions)")
 	}
 	page := httptest.NewRecorder()
 	h.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/executions", nil))

@@ -24,6 +24,9 @@ func goldenPages(t *testing.T) map[string]string {
 		Attrs: []AuditAttr{{Key: "event", Value: "interrupt"}, {Key: "outcome", Value: "accepted"}, {Key: "session_id", Value: "ses_demo0001"}, {Key: "principal", Value: "operator"}, {Key: "reason", Value: "user"}}})
 	_, body, _ := v2Get(t, NewHandlerOptions(&fakeSource{}, nil, opts), "/audit")
 	pages["audit-on"] = body
+	// The Overview with executions (D50, desk item 1): the hero figure, the stacked state bar with its legend and the
+	// fleet timeline across all five execution states. Kept as its own golden next to the empty-state overview.html.
+	_, pages["overview-executions"], _ = v2Get(t, v2Handler(ov4GoldenSource()), "/")
 	return pages
 }
 

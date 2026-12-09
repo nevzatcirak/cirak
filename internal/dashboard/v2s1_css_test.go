@@ -540,7 +540,7 @@ func TestV2S1StylesheetTypographyAndFloors(t *testing.T) {
 
 // A1.1 reserved colour and A1.10 item 6: only the pending selectors refer to the secondary tokens.
 func TestV2S1SecondaryColourIsReservedForPending(t *testing.T) {
-	allowed := map[string]bool{".chip--secondary": true, ".timeline .perm-row td": true, ".perm-row .chip": true, ".st-waiting": true, ".mk-perm": true} // ADR-023 A2 S2: the chart marks a permission wait with the same reserved colour
+	allowed := map[string]bool{".chip--secondary": true, ".timeline .perm-row td": true, ".perm-row .chip": true, ".st-waiting": true, ".mk-perm": true, ".ob-waiting": true} // ADR-023 A2 S2: the chart marks a permission wait with the same reserved colour; S4's stacked bar uses it for the waiting segment
 	src := readCSS(t, embeddedCSS)
 	n := 0
 	for _, r := range flatRules(src) {

@@ -276,7 +276,7 @@ func TestStateHeadHasHeadersAndNoBody(t *testing.T) {
 func TestNewRoutesAreGetAndHeadOnly(t *testing.T) {
 	want := map[string]bool{"/": false, "/session/": false, "/api/state": false, "/api/state/session/": false, "/api/session/": false, "/audit": false, "/api/audit": false, "/dashboard.css": false, "/dashboard.js": false,
 		"/dashboard-list.js": false, "/dashboard-detail.js": false, "/dashboard-audit.js": false, "/theme.js": false,
-		"/sessions": false, "/executions": false, "/catalog": false, "/health": false, "/api/state/executions": false, "/api/state/catalog": false, "/api/state/health": false}
+		"/sessions": false, "/executions": false, "/catalog": false, "/health": false, "/api/state/executions": false, "/api/state/catalog": false, "/api/state/health": false, "/api/state/overview": false}
 	for _, r := range Routes(NullSource{}) {
 		if _, ok := want[r.Path]; !ok {
 			t.Errorf("unexpected route %s", r.Path)
@@ -362,7 +362,7 @@ func TestPagesCarryThePollingHooks(t *testing.T) {
 	src := diffSource(t)
 	src.rows = sampleRows()
 	h := NewHandler(src, nil)
-	_, list, _ := fetch(h, "/")
+	_, list, _ := fetch(h, "/sessions")
 	if !strings.Contains(list, `data-poll="list"`) || !strings.Contains(list, `id="live"`) {
 		t.Errorf("list page lacks its polling hooks")
 	}

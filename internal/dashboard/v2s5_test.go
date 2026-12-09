@@ -127,7 +127,7 @@ func TestV2S5PollJSONCarriesTheA2Fields(t *testing.T) {
 }
 
 func TestV2S5SessionsListShowsTheCurrentLivenessBadges(t *testing.T) {
-	_, body, _ := v2Get(t, v2Handler(v2Src{&fakeSource{rows: v2Rows()}}), "/")
+	_, body, _ := v2Get(t, v2Handler(v2Src{&fakeSource{rows: v2Rows()}}), "/sessions")
 	for _, want := range []string{">Retrying</span>", ">Stalled</span>", ">Tool running</span>", `class="live"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the sessions list lacks %q", want)
