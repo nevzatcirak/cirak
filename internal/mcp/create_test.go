@@ -894,7 +894,7 @@ func TestCreateOverTheMCPTransport(t *testing.T) {
 	}
 	posts := e.count("POST")
 	for _, bad := range []map[string]any{
-		{"prompt": "hi"}, {"permission": []any{}}, {"agent": "build"}, {"model": "x"}, {"parentID": "ses_x"}, {"workspaceID": "wrk_x"}, {"harness": "claudecode"},
+		{"prompt": "hi"}, {"permission": []any{}}, {"agent": "build"}, {"model": "x"}, {"parentID": "ses_x"}, {"workspaceID": "wrk_x"}, {"harness": "cursor"},
 		{"idempotency_key": "short"}, {"title": ""}, {"title": strings.Repeat("x", 201)},
 	} {
 		args := map[string]any{"root": e.rootA, "idempotency_key": "key-mcp-bad-001"}

@@ -252,7 +252,7 @@ func TestS4CreateSessionContractIsBare(t *testing.T) {
 		if tool.Name != "create_session" {
 			continue
 		}
-		for _, forbidden := range []string{"model", "agent", "prompt", "permission", "parentID", "workspaceID", "harness"} {
+		for _, forbidden := range []string{"model", "agent", "prompt", "permission", "parentID", "workspaceID"} {
 			if _, ok := tool.InputSchema.Properties[forbidden]; ok {
 				t.Errorf("create_session accepts %q", forbidden)
 			}

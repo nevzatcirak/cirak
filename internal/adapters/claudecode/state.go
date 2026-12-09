@@ -16,6 +16,9 @@ type Config struct {
 	CanonicalRoot   string   // the session's approved root, after ADR-014 checks
 	AllowedVersions []string // exact claude_code_version strings (§8.5)
 	Tools           []string // the configured built-in tool profile
+	// PermissionMode is the permissionMode the init event must report: empty means "default" (every resume shape). The
+	// create bootstrap of ADR-035 S1 sets "dontAsk", the mode its argv pins.
+	PermissionMode string
 }
 
 // StepKind is the kind of one input to the machine, in the order it happened.
@@ -281,7 +284,11 @@ func (m *Machine) checkInit(i *InitInfo) []string {
 		return []string{"init_unreadable"}
 	}
 	var v []string
-	if i.PermissionMode != "default" {
+	wantMode := m.cfg.PermissionMode
+	if wantMode == "" {
+		wantMode = "default"
+	}
+	if i.PermissionMode != wantMode {
 		v = append(v, "permission_mode")
 	}
 	if i.APIKeySource != "none" {
