@@ -164,6 +164,8 @@ type run struct {
 	// allowed per execution. Both are guarded by mu.
 	wake    chan struct{}
 	waiting bool
+	// BUG-UNKNOWN-BUSY (#993): the class of the last logged history read failure, so a probe that repeats logs it once. Guarded by mu.
+	historyFailureLogged string
 }
 type Manager struct {
 	// waits counts the wait_execution calls in flight (ADR-034 S1); at most MaxWaits.

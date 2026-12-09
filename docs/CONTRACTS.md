@@ -606,6 +606,15 @@ never reported as `running` (#86 finding 3, changed 2026-11-08; earlier builds
 reported `running` for an explicit `idle` entry). OpenCode 1.19.4 deletes idle
 entries from `/session/status`, so it only ever shows the absent case.
 
+**History read of a reconciliation (BUG-UNKNOWN-BUSY #993).** The probe needs only the turn's own user message and every message after it, so it reads
+the native history in bounded pages (newest first, 50 messages a page, at most 40 pages) and stops at the page that holds the user message. The earlier
+single unpaged `GET /session/<id>/message` outgrows a long session (the 8 MiB response cap, the 5 s probe window) while the paged read of the same session
+keeps working, which left a natively finished turn `unknown` (`native history unavailable`) and the session busy for ever. A turn whose user message lies
+beyond the 40 pages is `unknown` (never decided from the newest pages alone), and a failed page read is `unknown`; the guard is held in both. The rule that
+only final evidence completes a turn is unchanged (idle is not proof). The first failure of each class per execution is logged once as
+`event=history_read_failed class=<response_too_large|beyond_window|timeout|http_status_4xx|http_status_5xx|transport|invalid_response|other>`
+(no identifier, no content). The admission read and the operator release still use the unpaged read.
+
 The original unresolved reason/since are retained while late checks remain
 inconclusive; the error string gives a sanitized current explanation. Identity
 violations return typed FORBIDDEN, never native content. Metadata/permission
