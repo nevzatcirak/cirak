@@ -142,6 +142,14 @@ func TestExistsFindsTheUUIDUnderAnyProjectNameWithoutOpeningIt(t *testing.T) {
 	if f.sawJSONL() {
 		t.Fatal("a transcript was opened")
 	}
+	// R998-FIX-1 (#1008, C P3): the collision under the LAST of several project names, so a check of the first name alone
+	// does not find it
+	l := newFakeTree()
+	l.dir("/home/u/.claude/projects/-aa-first").dir("/home/u/.claude/projects/-mm-middle").dir("/home/u/.claude/projects/-zz-last")
+	l.file("/home/u/.claude/projects/-zz-last/" + dUUID1 + ".jsonl")
+	if hit, err := (&Discovery{FS: l, Home: "/home/u", Roots: []string{"/srv/app"}}).Exists(t.Context(), dUUID1); !hit || err != nil {
+		t.Fatalf("collision under a non-first project name: %v %v", hit, err)
+	}
 	// no store at all: nothing was ever created
 	if hit, err := (&Discovery{FS: newFakeTree(), Home: "/home/v"}).Exists(t.Context(), dUUID1); hit || err != nil {
 		t.Fatalf("no store: %v %v", hit, err)

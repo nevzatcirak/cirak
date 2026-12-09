@@ -23,15 +23,30 @@ type fakeCreator struct {
 	calls []claudecode.CreateParams
 	res   claudecode.CreateResult
 	err   error
+	// hook runs inside CreateSession after the call is recorded, outside the lock (R998-FIX-1: a panic, a replaced directory).
+	hook func(claudecode.CreateParams)
+	// listHook runs inside ListByRoot, which create_session calls between the authorization and the re-check.
+	listHook func()
+}
+
+func (f *fakeCreator) ListByRoot(ctx context.Context) ([]claudecode.Session, error) {
+	if f.listHook != nil {
+		f.listHook()
+	}
+	return f.fakeRootClaude.ListByRoot(ctx)
 }
 
 func (f *fakeCreator) CanCreate() bool { return f.can }
 
 func (f *fakeCreator) CreateSession(_ context.Context, p claudecode.CreateParams) (claudecode.CreateResult, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, p)
-	return f.res, f.err
+	res, err, hook := f.res, f.err, f.hook
+	f.mu.Unlock()
+	if hook != nil {
+		hook(p)
+	}
+	return res, err
 }
 
 func (f *fakeCreator) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
