@@ -20,6 +20,8 @@ type run struct {
 	model                string               // the effective per-run model (ADR-030 S3), "" when none is configured
 	transcript           string               // single-user mode: the admitted transcript path (the --resume value)
 	adm                  *claudecode.Admitted // single-user root admission: the resolved directory, transcript and chain
+	create               bool                 // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
+	runMax               time.Duration        // the wall-clock cap of this child (RunMax, or CreateRunMax for a bootstrap)
 	done                 chan struct{}
 	mu                   sync.Mutex
 	view                 execution.Execution
@@ -319,7 +321,11 @@ func (r *run) attach(c Child) {
 	if r.decided {
 		r.view.State = r.verdict.State
 	}
-	r.timers = append(r.timers, time.AfterFunc(r.e.cfg.RunMax, r.capFired))
+	runMax := r.runMax
+	if runMax <= 0 {
+		runMax = r.e.cfg.RunMax
+	}
+	r.timers = append(r.timers, time.AfterFunc(runMax, r.capFired))
 	if r.pendingInt {
 		r.pendingInt = false
 		r.interrupt()
@@ -389,7 +395,14 @@ func (e *Executor) work(r *run, prompt string) {
 	var argv []string
 	var err error
 	envCfg := e.cfg.Env
-	if su := e.cfg.SingleUser; su != nil {
+	if su := e.cfg.SingleUser; su != nil && r.create {
+		// ADR-035 S1: the create-only shape, checked by its own allow-pattern (never the resume checkers).
+		argv, err = claudecode.BuildCreateArgv(claudecode.CreateArgvConfig{UUID: r.uuid, Model: r.model, Root: r.root, Home: su.Home, Deny: su.Deny})
+		if err == nil {
+			err = claudecode.CheckArgvCreate(argv, su.Home, su.Deny)
+		}
+		envCfg.SingleUser = true
+	} else if su != nil {
 		argv, err = claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.root, Tools: e.cfg.Tools, SingleUser: &claudecode.SingleUser{Home: su.Home, Transcript: r.transcript, Deny: su.Deny}})
 		if err == nil {

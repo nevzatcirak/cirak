@@ -147,6 +147,8 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			p.MaxLength = intp(40)
 		case "harness_name":
 			p.Pattern = harnessNamePattern.String()
+		case "harness":
+			p.Enum = []any{"opencode", "claudecode"}
 		case "subdirectory":
 			p.MaxLength = intp(maxCreateSubdir)
 		case "title":

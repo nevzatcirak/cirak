@@ -176,10 +176,17 @@
     }
   },
   {
-    "description": "Create a new OpenCode session in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission, agent or model, makes exactly one native write per accepted request and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. Unavailable under BRIDGE_READ_ONLY.",
+    "description": "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, read_only profile, no title stored) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission, agent or model, makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Unavailable under BRIDGE_READ_ONLY.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "harness": {
+          "enum": [
+            "opencode",
+            "claudecode"
+          ],
+          "type": "string"
+        },
         "idempotency_key": {
           "maxLength": 128,
           "minLength": 8,
@@ -215,6 +222,9 @@
               "type": "boolean"
             },
             "directory": {
+              "type": "string"
+            },
+            "profile": {
               "type": "string"
             },
             "replay": {

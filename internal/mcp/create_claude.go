@@ -1,0 +1,193 @@
+package mcp
+
+// ADR-035 slice S1 (D61): create_session for claudecode. The path, idempotency, the hourly cap and the audit line are the
+// OpenCode tool's; the native write is the adapter's fixed no-tool one-turn bootstrap child, and the session exists only as
+// root admission finds it afterwards. A bootstrap that may have run is never retried.
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
+)
+
+// ClaudeCreator is the part of the Claude adapter that creates a session (internal/claudewire). CanCreate is true only in the
+// single-user mode with root admission.
+type ClaudeCreator interface {
+	CanCreate() bool
+	CreateSession(ctx context.Context, p claudecode.CreateParams) (claudecode.CreateResult, error)
+}
+
+// The create_session harness values (ADR-035 2.1).
+const (
+	harnessOpenCode   = "opencode"
+	harnessClaudeCode = "claudecode"
+	profileReadOnly   = "read_only"
+)
+
+// claudeCreator returns the configured creator, or the closed reason it is not available: claude_off (no Claude adapter) or
+// claude_two_user (the adapter is not in the single-user mode with root admission).
+func (s *Server) claudeCreator() (ClaudeCreator, string) {
+	if s.Claude == nil {
+		return nil, "claude_off"
+	}
+	cr, ok := s.Claude.(ClaudeCreator)
+	if !ok || !cr.CanCreate() {
+		return nil, "claude_two_user"
+	}
+	if _, ok := s.Claude.(ClaudeRootAdmitter); !ok {
+		return nil, "claude_two_user"
+	}
+	return cr, ""
+}
+
+// claudeCreateRefusal is the FORBIDDEN of a create_session for claudecode the configuration does not allow. Nothing is
+// started.
+func claudeCreateRefusal(reason string) error {
+	if reason == "claude_off" {
+		return execution.Fail("FORBIDDEN", "claude_off: the Claude Code adapter is not enabled on this bridge")
+	}
+	return execution.Fail("FORBIDDEN", "claude_two_user: create_session for claudecode needs harness.claude.mode single_user")
+}
+
+// runClaude is steps 3 to 5 of createCall for claudecode.
+func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle.Root, a args, keyHash string, rec *createRecord) (any, error) {
+	refuse := func(err error) (any, error) {
+		c.reg.abandon(keyHash, rec, err)
+		return nil, err
+	}
+	ev := createEv(ctx)
+	cr, reason := s.claudeCreator()
+	if cr == nil {
+		return refuse(claudeCreateRefusal(reason))
+	}
+	dir := root.Path
+	if a.Subdirectory != "" {
+		dir = root.Path + "/" + a.Subdirectory
+	}
+	grant, err := c.auth.Authorize(ctx, dir, lifecycle.ModeCreate)
+	if err != nil {
+		return refuse(authRefusal(err))
+	}
+	select {
+	case c.sem <- struct{}{}:
+		defer func() { <-c.sem }()
+	case <-ctx.Done():
+		return refuse(&execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "another create_session is in progress; retry", Retryable: true})
+	}
+	ev.rootMax, ev.totalMax, ev.hourMax = root.MaxSessions, c.cfg.MaxTotalSessions, c.cfg.CreatePerHour
+	ev.hour, ev.hourKnown = c.reg.postsInWindow(c.now()), true
+	if ev.hour >= c.cfg.CreatePerHour {
+		return refuse(sessionLimit("create_per_hour reached; retry after the window"))
+	}
+	if err := c.checkClaudeCaps(ctx, s, root); err != nil {
+		return refuse(err)
+	}
+	if err := grant.Recheck(ctx); err != nil {
+		return refuse(authRefusal(err))
+	}
+	// The bootstrap may start inside the call: from here on a panic records an unknown outcome and the key is never used
+	// for a second bootstrap (A P2-1, ADR-035 2.2 item 5). The hourly unit is charged now and given back on a definite refusal.
+	posted := c.now()
+	c.reg.notePost(posted)
+	ev.hour++
+	ev.posted = true
+	res, cerr := cr.CreateSession(ctx, claudecode.CreateParams{Dir: grant.Directory, Principal: s.auditPrincipal(), KeyHash: keyHash[:16]})
+	ev.uuidRedraw = res.Redraw
+	if id, ok := claudeCanonical(res.SessionID); ok {
+		ev.sessionID = id
+	}
+	if !res.Started {
+		if cerr == nil {
+			cerr = execution.Fail("UPSTREAM_FAILURE", "the bootstrap child was not started")
+		}
+		ev.sessionID = "" // no session can exist: the drawn id is not logged as one
+		// A definite refusal (nothing started): the key is free again and the hourly unit is given back (A P3-3).
+		ev.posted = false
+		c.reg.unnotePost(posted)
+		ev.hour--
+		return refuse(cerr)
+	}
+	ev.counted = false
+	ev.bootstrapOutcome, ev.identityMismatch = res.Outcome, res.IdentityMismatch
+	hint := "find it through the catalog"
+	if ev.sessionID != "" {
+		hint = "look for " + ev.sessionID + " through the catalog"
+	}
+	if res.IdentityMismatch {
+		e := &createError{E: &execution.Error{Code: "UNKNOWN_OUTCOME", Message: "identity_mismatch=true: the bootstrap child reported another session or directory; the session is not used: " + hint + "; it is not retried"}, IdentityMismatch: true}
+		c.reg.finish(keyHash, rec, nil, e)
+		return nil, e
+	}
+	if res.Outcome != "completed" || !res.Admitted || grant.Recheck(ctx) != nil {
+		e := unknownOutcome(fmt.Sprintf("the bootstrap child ended %s or its session was not admitted in the requested directory; a session may exist: %s; it is not retried", outcomeWord(res.Outcome), hint), false)
+		c.reg.finish(keyHash, rec, nil, e)
+		return nil, e
+	}
+	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: grant.Directory, Title: "", Created: true, Profile: profileReadOnly}
+	ev.created = true
+	c.reg.finish(keyHash, rec, out, nil)
+	return *out, nil
+}
+
+func outcomeWord(o string) string {
+	switch o {
+	case "completed", "failed", "interrupted", "unknown":
+		return o
+	}
+	return "unknown"
+}
+
+// checkClaudeCaps counts the root-admitted Claude sessions (ADR-035 2.3: caps per harness): those under this root against
+// max_sessions, those under any lifecycle root against max_total_sessions. A listing that fails (the discovery budget, an
+// unreadable store) is a count that cannot be established: SESSION_LIMIT, nothing started.
+func (c *CreateConfig) checkClaudeCaps(ctx context.Context, s *Server, target *lifecycle.Root) error {
+	ra, ok := s.Claude.(ClaudeRootAdmitter)
+	if !ok {
+		return sessionLimit("the number of existing Claude sessions could not be established (cap state unknown); no session was created")
+	}
+	list, err := ra.ListByRoot(ctx)
+	if err != nil {
+		return sessionLimit("the number of existing Claude sessions could not be established (cap state unknown); no session was created")
+	}
+	perRoot, total := 0, 0
+	for _, sess := range list {
+		in := false
+		for _, r := range c.cfg.Roots {
+			if within(r.Path, sess.Root) {
+				in = true
+			}
+		}
+		if in {
+			total++
+		}
+		if within(target.Path, sess.Root) {
+			perRoot++
+		}
+	}
+	if ev := createEv(ctx); ev != nil {
+		ev.rootN, ev.totalN, ev.counted = perRoot, total, true
+	}
+	if perRoot >= target.MaxSessions {
+		return sessionLimit(fmt.Sprintf("max_sessions %d of the root reached", target.MaxSessions))
+	}
+	if total >= c.cfg.MaxTotalSessions {
+		return sessionLimit(fmt.Sprintf("max_total_sessions %d reached", c.cfg.MaxTotalSessions))
+	}
+	return nil
+}
+
+// claudeCreationCapability is get_harness_capabilities' session_creation for claudecode (ADR-035 S1): true only when
+// create_session is registered (a lifecycle configuration in a writer process) and the adapter can create (single_user mode
+// with root admission). Otherwise the reason names what is missing.
+func (s *Server) claudeCreationCapability() (bool, string) {
+	if s.Create == nil || s.ReadOnly {
+		return false, "Claude Code session creation needs create_session: a lifecycle configuration with a create root, in a writer (not CIRAK_READ_ONLY) process."
+	}
+	if _, reason := s.claudeCreator(); reason != "" {
+		return false, "Claude Code session creation needs harness.claude.mode single_user (ADR-021 A1); use an existing claudecode: session."
+	}
+	return true, ""
+}
