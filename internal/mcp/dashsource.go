@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
@@ -303,8 +304,9 @@ func (d *dashSource) claudeSummary(session string) (title string, lastAt time.Ti
 }
 
 // readClaudeSummary is the one history-store read behind claudeSummary: it derives the small values the dashboard
-// shows and drops the full Records. The title is the first turn_start prompt, the last activity the newest record time,
-// and the execution list the turn_start/turn_end pairs reduced to ID, state and times.
+// shows and drops the full Records. The title is the first turn_start prompt (bounded to the page's title cap), the last
+// activity the newest record time, and the execution list the turn_start/turn_end pairs reduced to ID, state and times
+// (bounded to the newest maxClaudeDetailExecs).
 func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []dashboard.Execution, error) {
 	res, err := d.claudeH.History(session)
 	if err != nil {
@@ -334,6 +336,7 @@ func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []das
 			ends[r.ExecutionID] = r
 		}
 	}
+	title = boundedRunes(title, maxClaudeTitleRunes)
 	execs := make([]dashboard.Execution, 0, len(order))
 	for _, exec := range order {
 		st := starts[exec]
@@ -344,7 +347,21 @@ func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []das
 		}
 		execs = append(execs, x)
 	}
+	if len(execs) > maxClaudeDetailExecs {
+		execs = execs[len(execs)-maxClaudeDetailExecs:]
+	}
 	return title, lastAt, execs, nil
+}
+
+// boundedRunes cuts s to at most n runes on a rune boundary, marking the cut (the same shape the dashboard renders
+// with), so a cached value keeps only what the page can show and never a full 32 KiB prompt.
+func boundedRunes(s string, n int) string {
+	s = strings.ToValidUTF8(s, "�")
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n]) + "…"
 }
 
 // claudeExecutions lists the executions of one Claude session from the history store and the adapter's live view, newest first
@@ -381,16 +398,23 @@ func (d *dashSource) claudeTitleAndActivity(session string) (title string, at ti
 	return title, at
 }
 
-// claudeTranscript builds the compact transcript of one Claude session from the history store (the read_session_history
-// source), newest last: the turn_start prompts and the assistant text blocks. The full read is NOT cached (it is made once per
-// detail page and dropped after rendering), so it does not keep Record payloads resident; the page redacts and caps each line.
-func (d *dashSource) claudeTranscript(session string) []dashboard.TranscriptLine {
-	if d.claudeH == nil {
-		return nil
+// ClaudeTranscript builds the compact transcript of one Claude session from the history store (the read_session_history
+// source), newest last: the turn_start prompts and the assistant text blocks, with the tool_use/tool output blocks dropped.
+// It is the dashboard's optional ClaudeTranscriptSource: the HTML detail route reads it once per page load, and the detail
+// JSON poll (buildDetail) never calls it, so the poll does not hold the store lock for a transcript it discards. The full
+// read is NOT cached (it is made once per detail page and dropped after rendering), so it does not keep Record payloads
+// resident; the page redacts and caps each line. ErrNotFound for a session the dashboard does not list.
+func (d *dashSource) ClaudeTranscript(ctx context.Context, harness, id string) ([]dashboard.TranscriptLine, error) {
+	if harness != "claudecode" || d.claudeH == nil {
+		return nil, dashboard.ErrNotFound
 	}
-	res, err := d.claudeH.History(session)
+	sess, ok := d.claudeSessionByID(ctx, id)
+	if !ok {
+		return nil, dashboard.ErrNotFound
+	}
+	res, err := d.claudeH.History(sess.ID)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	recs := append([]claudecode.Record(nil), res.Records...)
 	sort.Slice(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
@@ -409,7 +433,7 @@ func (d *dashSource) claudeTranscript(session string) []dashboard.TranscriptLine
 	if len(out) > maxClaudeTranscript {
 		out = out[len(out)-maxClaudeTranscript:]
 	}
-	return out
+	return out, nil
 }
 
 // claudeRow builds one Claude dashboard row: the directory, the title (the native label, else the first prompt), the live state,
@@ -472,8 +496,7 @@ func (d *dashSource) SessionDetail(ctx context.Context, harness, id string) (das
 		if !ok {
 			return dashboard.SessionDetail{}, dashboard.ErrNotFound
 		}
-		return dashboard.SessionDetail{Session: d.claudeRow(snap, sess), Executions: d.claudeExecutions(sess.ID),
-			ClaudeTranscript: d.claudeTranscript(sess.ID)}, nil
+		return dashboard.SessionDetail{Session: d.claudeRow(snap, sess), Executions: d.claudeExecutions(sess.ID)}, nil
 	}
 	v, _, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {
@@ -778,6 +801,14 @@ const claudeHistoryMax = 256
 // maxClaudeTranscript bounds the transcript the Claude detail page lists (the newest lines), so the page stays compact
 // and the transient read never grows unbounded. The full read is NOT cached: it is made once per detail page.
 const maxClaudeTranscript = 40
+
+// maxClaudeTitleRunes bounds the cached title of one Claude session (the dashboard shows at most maxTitleRunes = 120
+// runes of it), and maxClaudeDetailExecs bounds the cached execution list (the detail page shows at most
+// maxDetailRows = 100 executions). Both keep a cache entry small regardless of a session's turn count or prompt length.
+const (
+	maxClaudeTitleRunes  = 120
+	maxClaudeDetailExecs = 100
+)
 
 // claudeDiscoveryBudget bounds the detached discovery (the same ten seconds as the OpenCode discovery).
 const claudeDiscoveryBudget = 10 * time.Second

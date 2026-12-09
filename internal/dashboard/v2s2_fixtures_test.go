@@ -189,11 +189,12 @@ func renderS2Pages(t *testing.T) map[string]string {
 	get("detail-diff-empty", empty, "/session/opencode/ses_demo0001")
 
 	claude := Session{Harness: "claudecode", ID: "claudecode-4e59c1bd", Title: "Docs pass", Root: "/srv/demo/work/site/docs", State: "unknown", LastActivity: v2Now.Add(-time.Hour)}
-	claudeDetail := SessionDetail{Session: claude, ClaudeTranscript: []TranscriptLine{
-		{Role: "user", Text: "Fix the flaky retry test", At: v2Now.Add(-2 * time.Hour)},
-		{Role: "assistant", Text: "I changed the retry loop to back off and added a timeout.", At: v2Now.Add(-2*time.Hour + time.Minute)},
-	}}
-	get("detail-claude", &fakeSource{rows: []Session{claude}, details: map[string]SessionDetail{"claudecode/claudecode-4e59c1bd": claudeDetail}}, "/session/claudecode/claudecode-4e59c1bd")
+	claudeDetail := SessionDetail{Session: claude}
+	get("detail-claude", &fakeSource{rows: []Session{claude}, details: map[string]SessionDetail{"claudecode/claudecode-4e59c1bd": claudeDetail},
+		transcripts: map[string][]TranscriptLine{"claudecode/claudecode-4e59c1bd": {
+			{Role: "user", Text: "Fix the flaky retry test", At: v2Now.Add(-2 * time.Hour)},
+			{Role: "assistant", Text: "I changed the retry loop to back off and added a timeout.", At: v2Now.Add(-2*time.Hour + time.Minute)},
+		}}}, "/session/claudecode/claudecode-4e59c1bd")
 	return out
 }
 

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -162,5 +163,75 @@ func TestClaudeHistoryCacheEntryRetainsNoRecords(t *testing.T) {
 	}
 	if strings.Contains(e.title, "SECRET-ASSISTANT-TEXT") {
 		t.Errorf("the assistant text leaked into the cached title")
+	}
+}
+
+// SessionDetail (the detail JSON poll's reader) never reads the history store for the transcript: it reads the store once
+// per TTL for the summary (title, activity, executions), and the transcript is a separate capability read only by the HTML
+// route. Five SessionDetail calls inside one TTL make exactly one store read (A's/B's finding 2 mutant, which re-added the
+// transcript read to SessionDetail, made six).
+func TestSessionDetailDoesNotReadHistoryForTheTranscript(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	h := &histReader{hist: map[string]claudecode.ReadResult{
+		claudeGlobal: {Records: []claudecode.Record{histTurnStart(1, "e1", "t", t0)}},
+	}, calls: map[string]int{}}
+	d, _ := histSource(t, h)
+	for i := 0; i < 5; i++ {
+		if _, err := d.SessionDetail(context.Background(), "claudecode", claudeUUID); err != nil {
+			t.Fatalf("SessionDetail: %v", err)
+		}
+	}
+	if h.calls[claudeGlobal] != 1 {
+		t.Fatalf("SessionDetail read the history store %d times for 5 calls, want 1 (summary only, cached)", h.calls[claudeGlobal])
+	}
+}
+
+// The transcript lists the newest maxClaudeTranscript lines only (B's finding 3 / A's nit 1): a 50-line history renders
+// the newest 40, and the cap-removed mutant returns all 50.
+func TestClaudeTranscriptCapsAtTheNewestLines(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	var recs []claudecode.Record
+	for i := 0; i < maxClaudeTranscript+10; i++ {
+		recs = append(recs, histTurnStart(int64(i), fmt.Sprintf("e%03d", i), fmt.Sprintf("prompt %02d", i), t0.Add(time.Duration(i)*time.Second)))
+	}
+	h := &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: recs}}, calls: map[string]int{}}
+	d, _ := histSource(t, h)
+	lines, err := d.ClaudeTranscript(context.Background(), "claudecode", claudeUUID)
+	if err != nil {
+		t.Fatalf("ClaudeTranscript: %v", err)
+	}
+	if len(lines) != maxClaudeTranscript {
+		t.Fatalf("transcript has %d lines, want %d", len(lines), maxClaudeTranscript)
+	}
+	if lines[0].Text != "prompt 10" || lines[len(lines)-1].Text != "prompt 49" {
+		t.Errorf("the newest lines are not kept: first %q last %q", lines[0].Text, lines[len(lines)-1].Text)
+	}
+}
+
+// The transcript lists only user prompts and assistant text blocks: tool_use blocks and tool results are dropped, as the
+// page promises (A's nit 1b).
+func TestClaudeTranscriptListsOnlyUserPromptsAndAssistantText(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	recs := []claudecode.Record{
+		histTurnStart(1, "e1", "user prompt", t0),
+		histAssistant(2, "e1", "assistant text", t0.Add(time.Second)),
+		{Seq: 3, At: t0.Add(2 * time.Second), Kind: claudecode.KindAssistantBlock, ExecutionID: "e1", Block: &claudecode.Block{Type: "tool_use", Name: "Bash", Input: "ls -la"}},
+		{Seq: 4, At: t0.Add(3 * time.Second), Kind: claudecode.KindToolResult, ExecutionID: "e1", Content: "tool output"},
+		histTurnEnd(5, "e1", "completed", t0.Add(4*time.Second)),
+	}
+	h := &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: recs}}, calls: map[string]int{}}
+	d, _ := histSource(t, h)
+	lines, err := d.ClaudeTranscript(context.Background(), "claudecode", claudeUUID)
+	if err != nil {
+		t.Fatalf("ClaudeTranscript: %v", err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("transcript has %d lines, want 2 (user prompt + assistant text)", len(lines))
+	}
+	if lines[0].Role != "user" || lines[0].Text != "user prompt" {
+		t.Errorf("first line %+v, want the user prompt", lines[0])
+	}
+	if lines[1].Role != "assistant" || lines[1].Text != "assistant text" {
+		t.Errorf("second line %+v, want the assistant text", lines[1])
 	}
 }

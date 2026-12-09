@@ -557,7 +557,7 @@ func (d *dash) detailHandler() http.Handler {
 			return
 		}
 		p.Executions, p.Truncate = execRows(det.Executions, d.red)
-		p.ClaudeTranscript = transcriptRows(det.ClaudeTranscript, d.red)
+		p.ClaudeTranscript = transcriptRows(d.claudeTranscript(ctx, harness, id), d.red)
 		p.Sig = execSignature(p.Executions)
 		clockRows(p.Executions, d.now().UTC())
 		p.Chart = buildChart(p.Executions, d.now().UTC())
@@ -674,6 +674,23 @@ func transcriptRows(lines []TranscriptLine, red *Redactor) []transcriptLine {
 		out = append(out, transcriptLine{Role: l.Role, Text: text, At: fmtTime(l.At), AtISO: isoTime(l.At)})
 	}
 	return out
+}
+
+// claudeTranscript asks the Source for the compact Claude transcript, read on the HTML detail route only. A Source without
+// the optional capability (or a non-Claude session, or an unreadable history) contributes no transcript section.
+func (d *dash) claudeTranscript(ctx context.Context, harness, id string) []TranscriptLine {
+	if harness != harnessClaudeCode {
+		return nil
+	}
+	src, ok := d.src.(ClaudeTranscriptSource)
+	if !ok {
+		return nil
+	}
+	lines, err := src.ClaudeTranscript(ctx, harness, id)
+	if err != nil {
+		return nil
+	}
+	return lines
 }
 
 // headModelAgent is the model and agent of the newest execution that has either, for the header chips of the session page.

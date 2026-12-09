@@ -139,11 +139,6 @@ type Session struct {
 type SessionDetail struct {
 	Session
 	Executions []Execution
-	// ClaudeTranscript is the compact transcript of a Claude session's history (the read_session_history source),
-	// newest last: a short list of user prompts and assistant text, so the detail page lists the conversation even when
-	// this Bridge process ran nothing. nil for a non-Claude session or when the history is unreadable. HTML only; the
-	// text is raw (write-time redacted) and is redacted and capped by the page before it is rendered.
-	ClaudeTranscript []TranscriptLine
 }
 
 // TranscriptLine is one line of the Claude transcript: a role ("user" or "assistant") and the raw text of one turn
@@ -152,6 +147,16 @@ type TranscriptLine struct {
 	Role string
 	Text string
 	At   time.Time
+}
+
+// ClaudeTranscriptSource is an optional capability of a Source: it can read the compact transcript of one Claude
+// session's history (the read_session_history source), newest last, so the detail page lists the conversation even
+// when this Bridge process ran nothing. It is read on the HTML detail route only, never on the detail JSON poll
+// (buildDetail), so the poll does not hold the store lock for a transcript it discards. The text is raw
+// (write-time redacted) and is redacted and capped by the page before it is rendered. ErrNotFound for a session
+// that is not listed. A Source that does not implement it simply has no transcript section.
+type ClaudeTranscriptSource interface {
+	ClaudeTranscript(ctx context.Context, harness, id string) ([]TranscriptLine, error)
 }
 
 // Health is what the About and health page shows (ADR-023 A1.4 item 6, A1.8): facts about the process and the

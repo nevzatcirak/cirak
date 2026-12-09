@@ -29,6 +29,10 @@ type fakeSource struct {
 	lastDeadline bool
 	override     *SessionDetail // returned whatever was asked (a misbehaving source)
 
+	// Claude transcript (the optional ClaudeTranscriptSource): key harness/id.
+	transcripts map[string][]TranscriptLine
+	transErr    error
+
 	// Diff reads (slice 3).
 	turns         []Turn
 	turnsErr      error
@@ -143,6 +147,16 @@ func (f *fakeSource) SessionDetail(ctx context.Context, harness, id string) (Ses
 		return SessionDetail{}, ErrNotFound
 	}
 	return d, nil
+}
+
+func (f *fakeSource) ClaudeTranscript(ctx context.Context, harness, id string) ([]TranscriptLine, error) {
+	if f.transErr != nil {
+		return nil, f.transErr
+	}
+	if f.transcripts == nil {
+		return nil, nil
+	}
+	return f.transcripts[harness+"/"+id], nil
 }
 
 var t0 = time.Date(2026, 11, 12, 12, 4, 11, 0, time.UTC)
