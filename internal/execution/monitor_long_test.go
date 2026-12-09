@@ -205,6 +205,17 @@ func TestAdmissionScansTheNewestPagesFailClosed(t *testing.T) {
 	if err := send(&pagedRunner{fake: f, tooLarge: 10}); err == nil || !strings.Contains(err.Error(), "SESSION_BUSY") {
 		t.Fatalf("an unfinished assistant in the newest page: %v", err)
 	}
+	// unfinished on the third page of four: still scanned, refused
+	f = mk(10)
+	f.messages = append(f.messages, unfinished)
+	for i := 0; i < 2*probeHistoryPage; i++ {
+		m := opencode.Message{}
+		m.Info.ID, m.Info.Role, m.Info.SessionID = "msg_mid"+strconv.Itoa(100000+i), "user", "ses_test"
+		f.messages = append(f.messages, m)
+	}
+	if err := send(&pagedRunner{fake: f, tooLarge: 10}); err == nil || !strings.Contains(err.Error(), "SESSION_BUSY") {
+		t.Fatalf("an unfinished assistant on the third page: %v", err)
+	}
 	// unfinished older than the scanned window: not scanned (the documented bound)
 	f = mk(10)
 	f.messages = append(f.messages, unfinished)
