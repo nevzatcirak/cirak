@@ -58,6 +58,11 @@ type Config struct {
 	SingleUser *claudecode.SingleUserRuntime
 
 	RunMax time.Duration // wall-clock cap per child (default 15 min)
+	// CreateRunMax is the wall-clock cap of a create bootstrap (ADR-035 2.2 item 5: create_run_max, 120 s); settable only so
+	// a test can shorten it.
+	CreateRunMax time.Duration
+	// NewUUID draws the uuid of a new session (default NewSessionUUID); a test seam only.
+	NewUUID func() (string, error)
 	// NoProgressS and ToolLongS are the ADR-017 A2 S4 liveness thresholds
 	// (seconds). ToolLongS is capped at RunMax when the adapter is on (D32 Q12).
 	NoProgressS int
@@ -116,6 +121,12 @@ func New(cfg Config) (*Executor, error) {
 	}
 	if cfg.RunMax <= 0 {
 		cfg.RunMax = 15 * time.Minute
+	}
+	if cfg.CreateRunMax <= 0 {
+		cfg.CreateRunMax = 120 * time.Second
+	}
+	if cfg.NewUUID == nil {
+		cfg.NewUUID = NewSessionUUID
 	}
 	if cfg.NoProgressS <= 0 {
 		cfg.NoProgressS = 120
