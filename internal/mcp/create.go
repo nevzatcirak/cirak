@@ -236,6 +236,19 @@ func (r *createRegistry) notePost(now time.Time) {
 	r.mu.Unlock()
 }
 
+// unnotePost gives back one unit noted at t (the newest with that time): a claudecode create the adapter refused before
+// anything started (R998-FIX-1, A P3-3).
+func (r *createRegistry) unnotePost(t time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.posts) - 1; i >= 0; i-- {
+		if r.posts[i].Equal(t) {
+			r.posts = append(r.posts[:i], r.posts[i+1:]...)
+			return
+		}
+	}
+}
+
 // ---- the tool -------------------------------------------------------------------------
 
 func validCreateTitle(t string) bool {

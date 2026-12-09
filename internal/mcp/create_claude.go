@@ -88,8 +88,12 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if err := grant.Recheck(ctx); err != nil {
 		return refuse(authRefusal(err))
 	}
-	c.reg.notePost(c.now())
+	// The bootstrap may start inside the call: from here on a panic records an unknown outcome and the key is never used
+	// for a second bootstrap (A P2-1, ADR-035 2.2 item 5). The hourly unit is charged now and given back on a definite refusal.
+	posted := c.now()
+	c.reg.notePost(posted)
 	ev.hour++
+	ev.posted = true
 	res, cerr := cr.CreateSession(ctx, claudecode.CreateParams{Dir: grant.Directory, Principal: s.auditPrincipal(), KeyHash: keyHash[:16]})
 	ev.uuidRedraw = res.Redraw
 	if id, ok := claudeCanonical(res.SessionID); ok {
@@ -100,9 +104,13 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 			cerr = execution.Fail("UPSTREAM_FAILURE", "the bootstrap child was not started")
 		}
 		ev.sessionID = "" // no session can exist: the drawn id is not logged as one
+		// A definite refusal (nothing started): the key is free again and the hourly unit is given back (A P3-3).
+		ev.posted = false
+		c.reg.unnotePost(posted)
+		ev.hour--
 		return refuse(cerr)
 	}
-	ev.posted, ev.counted = true, false
+	ev.counted = false
 	ev.bootstrapOutcome, ev.identityMismatch = res.Outcome, res.IdentityMismatch
 	hint := "find it through the catalog"
 	if ev.sessionID != "" {
