@@ -164,6 +164,8 @@ type run struct {
 	// allowed per execution. Both are guarded by mu.
 	wake    chan struct{}
 	waiting bool
+	// BUG-UNKNOWN-BUSY (#993): the history read failure classes already logged for this run (a probe repeats every interval). Guarded by mu.
+	historyFailuresLogged map[string]bool
 }
 type Manager struct {
 	// waits counts the wait_execution calls in flight (ADR-034 S1); at most MaxWaits.
@@ -216,6 +218,9 @@ type Manager struct {
 	processStart string
 	// releaseSleep replaces the ADR-020 settle sleep in tests only.
 	releaseSleep func(context.Context, time.Duration) error
+	// monitorMax is how long the monitor follows a run that is still natively busy when timeout passes (0: it does not). Set by
+	// NewWithLiveness; New keeps the single 5 minute window.
+	monitorMax time.Duration
 }
 
 func New(r Runner) *Manager { return NewWithTiming(r, 5*time.Minute, 500*time.Millisecond) }
@@ -487,7 +492,7 @@ retry:
 		release()
 		return Execution{}, false, Fail("SESSION_BUSY", "native session busy")
 	}
-	history, err := r.History(ctx, session)
+	history, err := readAdmissionHistory(ctx, r, session)
 	if err != nil {
 		release()
 		return Execution{}, false, err
@@ -568,7 +573,14 @@ func (m *Manager) finalizeUnsubmitted(x *run) {
 
 func (m *Manager) work(x *run, prompt string) {
 	defer m.wg.Done()
-	ctx, cancel := context.WithTimeout(m.ctx, m.timeout)
+	// The monitor window is m.timeout; a run that is still natively busy (or waiting for a permission) then, keeps being followed up
+	// to monitorMax, because a turn longer than the window is not lost (#993). The context carries the hard cap.
+	limit := m.timeout
+	if m.monitorMax > limit {
+		limit = m.monitorMax
+	}
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(m.ctx, limit)
 	defer cancel()
 	defer func() {
 		x.mu.Lock()
@@ -641,9 +653,24 @@ func (m *Manager) work(x *run, prompt string) {
 	x.mu.Unlock()
 	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
+	extended := false
 	for {
 		if m.observe(ctx, x) {
 			return
+		}
+		if time.Since(started) >= m.timeout {
+			if !m.followsPastTheWindow(x) {
+				x.mu.Lock()
+				if !terminal(x.view.State) {
+					unresolved(x, "MONITOR_EXPIRED", "background monitor expired; native work may continue", time.Now().UTC(), false)
+				}
+				x.mu.Unlock()
+				return
+			}
+			if !extended { // a longer poll in the extended phase: hours of 500 ms probes would hammer the native server
+				extended = true
+				ticker.Reset(max(10*m.interval, 5*time.Second))
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -656,6 +683,18 @@ func (m *Manager) work(x *run, prompt string) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// followsPastTheWindow reports whether the last probe saw the run natively working: running (native busy or retry) or waiting for
+// a permission that may still be answered. Anything else (unknown, an unreadable native, no proof) ends the monitor at the window
+// exactly as before.
+func (m *Manager) followsPastTheWindow(x *run) bool {
+	if m.monitorMax <= m.timeout {
+		return false
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.view.State == "running" || x.view.State == "waiting_for_permission"
 }
 
 func (m *Manager) observe(ctx context.Context, x *run) bool {
