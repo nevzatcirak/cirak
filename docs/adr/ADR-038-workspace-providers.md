@@ -11,10 +11,29 @@ maintainer decision **D64** (2026-12-09, issue #117). D64's words:
 > retention). Inspiration only from Coder (templates, autostop, dormancy, auto-delete); Coder is AGPL — no code copied.
 > Design as ADR-038 (research, rc.8+ lane); no Kubernetes code before the ADR states the proven-need threshold.
 
+**Revision 1 (task #1040, after reviews #1035 A and #1036 C).** Status stays PROPOSED; the D64 scope and Q1 to Q5 are unchanged. The
+changes are:
+- **Host-mode harnesses hold the Bridge's key.** The workspace plane's isolation depends on the end of the migration. Until then, the
+  socket and directories are denied to every host-mode harness, and OpenCode cannot enforce that (section 7.1, 9.1, 10.4, 10.5, 11,
+  new Q6).
+- **Stopping a Claude child inside a container** is part of U4, with a "does not ship" outcome and the candidates (section 4.3, W4).
+- **New U6:** whether the ADR-035 sandbox runs inside the container.
+- **Text and safeguards:**
+  - no loopback `-p`;
+  - a dedicated group;
+  - the pinned `settings.json` mounted read-only;
+  - the auto-archive conflict added to Q2;
+  - an "attached human" signal;
+  - the export receipt names what is not kept;
+  - egress proxy hardening;
+  - the Kubernetes Role's real reach.
+- **C's three nits:** the evidence commit, the interface types as a sketch, and the in-container `CLAUDE_CONFIG_DIR`.
+
 It changes no D-item. Where D64 meets an earlier record that says otherwise (ADR-036 section 7: "No timer deletes anything"),
 this record names the conflict and asks (Q2); it does not resolve it.
 
-**Evidence base.** Facts about Cirak cite `main` at `72a525c`. Facts about Docker, Kubernetes and Coder are static reading of
+**Evidence base.** Facts about Cirak cite `main` at `4871bf5` (revision 1 merge); the code facts R1 to R8 are unchanged since `72a525c`,
+where the first draft read them. ADR-037 is cited from the same base. Facts about Docker, Kubernetes and Coder are static reading of
 public documentation on 2026-12-09 through a read-only fetch; nothing was run against a Docker daemon, a cluster, a live Bridge
 or a harness. Section 2 lists each fact with its source. A fact not settled by a source is marked **UNVERIFIED**, and every
 UNVERIFIED item that a slice depends on has a "does not ship" outcome in that slice.
@@ -41,7 +60,7 @@ That model is simple and it stays. It has three costs that D64 targets:
 
 ## 2. Verified facts
 
-### 2.1 Cirak (repo, `main` `72a525c`)
+### 2.1 Cirak (repo, `main` `4871bf5`; unchanged since `72a525c`)
 
 | # | Fact | Where |
 |---|---|---|
@@ -90,8 +109,30 @@ first.
   uses. W3 pins it against the pinned image.
 - U3: whether the Claude CLI's transcripts land under `CLAUDE_CONFIG_DIR` when that variable is set inside a container (the
   host fact is ADR-037 C3). W4 pins it.
-- U4: the Engine API exec call shape and its stdin/stdout streaming for the runner's stream-json protocol. W4 pins it
-  against the pinned daemon version with a fake Engine API server first.
+- U4: the Engine API exec call shape, its stdin/stdout streaming for the runner's stream-json protocol, **and the stop path**
+  (review #1035 A P2-2).
+  - **The problem.** The runner's `Spawner` contract (R2) is a child the Bridge can interrupt and kill: its own process group,
+    SIGINT then SIGTERM, the run cap, then the guard release. The Engine API's exec has create, start, resize and inspect, but
+    A's read-only fetch of the API index found **no endpoint that signals or kills an exec instance**.
+    `POST /containers/{id}/kill` kills the whole container. The exec'd process lives in the rootless daemon's namespaces, where
+    `cirak` cannot signal it.
+  - **The candidates, in order of preference:**
+    - (a) an **in-container wrapper**, a small static binary in the image, exec'd instead of `claude`. It owns the child's pid,
+      forwards a stop request (a line on its stdin, or closing stdin) as SIGINT then SIGTERM, enforces the run deadline itself,
+      and exits only after the child is reaped. Its exit then proves the child is gone;
+    - (b) a **container-level stop** (`kill`/`stop` of the workspace container). It stops every other session of that workspace
+      too, so it is acceptable only for a template with **one** session per workspace (`max_sessions: 1` on the root);
+    - (c) the **workspace agent** of Q3.
+  - **Outcome.** If none of (a) to (c) is shown in W4 to stop the child and prove it reaped, within the run cap plus the
+    existing grace, **Claude in Docker mode does not ship**: the single-writer rule (ADR-010, ADR-035 section 4) and the run
+    cap (`limits.claude_run_max`) cannot be kept otherwise. An interrupt or cap that cannot be proved leaves the execution
+    `unknown` and the guard held, as today. It never releases the guard on a guess.
+- U6: whether the ADR-035 worker sandbox (bubblewrap with the seccomp socket filter) runs inside a `--cap-drop ALL --read-only`
+  container on a rootless daemon (review #1035 A P3-3). Docker's default seccomp profile does not block `CLONE_NEWUSER`, so
+  seccomp alone does not decide it. Capabilities, the read-only root and the host's restricted unprivileged user namespaces
+  (Ubuntu 24.04, named on Docker's rootless page) may. **Outcome:** if W4 cannot show the sandbox active inside the container
+  (the ADR-035 S4 probe), the **Claude worker profile does not ship in Docker mode** (ADR-035 Q2: no sandbox, no worker
+  profile). The container alone is not accepted as a replacement without a new maintainer decision.
 - U5: `--security-opt no-new-privileges` (D6).
 
 ## 3. Decision summary
@@ -143,6 +184,9 @@ type Spec struct {
 }
 ```
 
+The types other than `Spec` (`ID`, `Workspace`, `Status`, `Endpoint`, `Receipt`, `ArtifactSink`) are a sketch: W0 defines them,
+and the shape above is the intent, not a contract.
+
 Every method takes the caller's context and is bounded by a per-call deadline, like every native call today. A provider error is
 `UPSTREAM_FAILURE` with a closed reason (`workspace_unavailable`, `workspace_quota`, `workspace_image`), never the daemon's text.
 
@@ -178,8 +222,12 @@ provider is selected when `workspace.provider` is absent.
 - The Claude config directory and the Bridge's history store for that workspace are **host directories bind-mounted** into
   the container (`<state_dir>/<id>/claude`). The adapter's discovery, admission and history (R4) keep reading the host
   path, unchanged. U3 pins that the transcripts land there.
-- The ADR-035 worker profile and sandbox still apply inside the container (defence in depth). The container is the outer
-  bound and the Claude sandbox the inner one.
+- **Stopping the child** is U4's stop path: the in-container wrapper (U4 (a)), a one-session container stop (U4 (b)) or the
+  agent (U4 (c)). Without one of them, Claude does not run in Docker mode.
+- **Inside the container,** `CLAUDE_CONFIG_DIR` is set to `/home/ws/.claude`, the bind target of `<state_dir>/<id>/claude`
+  (7.3). The Bridge's host-side readers use the host path. U3 pins that the CLI honours the variable there.
+- The ADR-035 worker profile and sandbox are **intended** to apply inside the container as the inner bound, with the container
+  as the outer one. That is not established: U6 decides it, and the worker profile does not ship in Docker mode without it.
 
 **What a workspace never gets:** the Bridge's token, the console gate secret, the Docker socket, the host network, another
 workspace's directory, or ADR-033's read token (the clone stays on the host, R5).
@@ -234,7 +282,13 @@ A template is a named, strict JSON object in `workspace.templates_file`. It has 
 | failed | down | kept | listed | a start or health check failed; never auto-deleted (X4: Coder stops, it does not delete) |
 
 "Idle" uses Cirak's own evidence: no Bridge execution `running`, `submitting`, `waiting_for_permission` or `unknown` in any
-session of the workspace, and no held guard. An `unknown` execution blocks every transition, as it blocks archive today. The
+session of the workspace, no held guard, and **no attached human**.
+- **The signal for an attached human** (review #1035 A P3-7): any exec instance in the workspace container that the runner did
+  not start. The provider lists the container's exec instances (container inspect) and compares them with the runner's own.
+- Any other running exec means "a human is attached", for example ADR-037's attach once it is extended to workspaces (section
+  14). It blocks stop and every later transition.
+- Whether the inspect call lists exec instances reliably on the pinned daemon is part of U4. If it does not, the workspace is
+  never stopped automatically while the console reports an open attach, and idle stop is off for templates that allow attach. An `unknown` execution blocks every transition, as it blocks archive today. The
 activity bump of X1 is "any new execution resets the idle clock".
 
 ### 6.2 Transitions
@@ -258,7 +312,12 @@ Archive writes to `workspace.artifact_dir/<id>/<UTC timestamp>/`, owned by the B
   Bridge's existing read path (`read_session_history`, all pages, bounded), written as JSON;
 - **reports:** files the template lists under `export_paths` (for example `docs/evidence/`), copied from the volume, bounded
   by size and count, no symlink followed;
-- **manifest:** `manifest.json` with every file's size and SHA-256. The receipt is the manifest's hash.
+- **untracked work:** a bounded tar of the untracked, non-ignored files of the working tree (`git ls-files --others
+  --exclude-standard`, run in the workspace);
+- **manifest:** `manifest.json` with every file's size and SHA-256, **and a `not_kept` list** naming what the export does not
+  contain: ignored files, stashes (`git stash list` count), the reflog, local git configuration and hooks, caches and build
+  outputs (review #1035 A P3-8). The receipt is the manifest's hash, so a later delete is always against a known list of what
+  is lost. A workspace with stashes is never deleted automatically; it is reported instead.
 
 The export is bounded (`artifact_max_bytes`, default 2 GiB per workspace). An export over the bound fails the Archive, and the
 workspace stays stopped, never dormant. Exports are **never deleted by a timer**: they are the record of the work.
@@ -294,7 +353,7 @@ records must say which rule governs which. The recommendation is in Q2.
 | `workspace.docker.host` | config | none | `unix://` path of the **rootless** daemon's socket (section 7.1) |
 | `template` | lifecycle root | none | a template name; only with a non-host provider |
 | `idle_stop_minutes` | lifecycle file | 60 | 10 to 1440 |
-| `dormant_after_days` | lifecycle file | 14 | 1 to 365 (14 matches ADR-036's recommended auto-archive) |
+| `dormant_after_days` | lifecycle file | 14 (**off** if Q2 follows ADR-036 section 7's opt-in rule, the recommendation) | 1 to 365 (14 matches ADR-036's recommended auto-archive) |
 | `delete_after_days` | lifecycle file | **off** | 7 to 365, only if Q2 allows; recommended 30 |
 | `max_workspaces` | lifecycle file | 8 | 1 to 64 (running plus stopped) |
 | `workspace_create_per_hour` / `workspace_start_per_hour` | lifecycle file | 5 / 20 | 1 to 100 |
@@ -313,8 +372,29 @@ records must say which rule governs which. The recommendation is in Q2.
   stronger than today's host mode, where a harness *is* `cirak`. The ADR-035 follow-up "a dedicated OS user per worker" is
   then one `cirak-ws` daemon per worker, if the maintainer wants that later.
 - **Files across the boundary.** The Bridge (`cirak`) must read the bind-mounted Claude directory (4.3) and write the
-  initial clone. W2 pins the ownership: a group shared by `cirak` and `cirak-ws`, with mode 2770 directories, or an ACL. It
-  never makes the directories world-readable. U1 and this mapping are verified in W2 against a fake daemon first, and in W7
+  initial clone. W2 pins the ownership:
+  - a **dedicated** group, `cirak-wsx`, whose only members are `cirak` and `cirak-ws`, with mode 2770 directories (or an ACL);
+  - never `cirak`'s primary group, because an escape would then read every group-readable file of the Bridge's account;
+  - never world-readable.
+
+  The per-worker `claude/` directory is writable (the CLI writes transcripts there). The Cirak-pinned user-scope
+  `settings.json` of ADR-035 Q7 (a) is therefore **bind-mounted read-only over** `claude/settings.json`, so the worker
+  cannot rewrite its own settings. The pinned file itself lives outside `claude/` in a 0700 directory of the Bridge user,
+  keeping ADR-032's private-chain rule.
+- **Host-mode harnesses hold the same key** (review #1035 A P2-1). The Bridge's uid can reach everything the workspace plane
+  needs:
+  - the daemon socket;
+  - `state_dir`, `artifact_dir` and `templates_file`;
+  - every worker's `gh_dir` and `claude/` directory.
+
+  Every harness that still runs in **host mode** has that same uid: the Claude children and the shared OpenCode server. An
+  injected host-mode harness can therefore drive the daemon (create a container mounting any path `cirak-ws` can read) and read
+  every workspace's tokens, logins and exports.
+  - **The isolation of Docker mode holds against a container.** It holds against another worker only once **no
+    write-capable harness runs as the Bridge's uid**: the end of the migration (section 11, ADR-035 Q10).
+  - **Until then,** the socket path, `state_dir`, `artifact_dir`, `templates_file` and every secret directory are added to
+    the deny list of every host-mode Claude worker (ADR-035 3.4: permission rules **and** sandbox).
+  - **OpenCode in host mode has no sandbox** to enforce such a list. This is a residual (10.5) and a maintainer question (Q6). U1 and this mapping are verified in W2 against a fake daemon first, and in W7
   live.
 
 ### 7.2 Plain containers, not Swarm services (Q5)
@@ -346,10 +426,23 @@ docker create --name cirak-ws-<id> --label cirak.workspace=<id> --label cirak.br
 - **One internal network per workspace** (`--internal`, D7): no route out, and workspaces cannot reach each other.
 - **The Bridge reaches the harness** through that network. The Bridge joins no container network. A small forwarding
   endpoint owned by the provider (a Unix socket under `state_dir/<id>/` bound to the container's OpenCode port) is the only
-  path in. The exact mechanism is chosen in W3 and recorded. A host TCP port is never published.
+  path in. The exact mechanism is chosen in W3 and recorded.
+  - On a rootless daemon a container's address "is not reachable from the host without `nsenter`-ing" (Docker's rootless
+    page, as quoted by review #1035 A), and the page points to `-p`.
+  - A published port, **even on loopback** (`-p 127.0.0.1:…`), is **not acceptable**: every local process of every uid could
+    then try the password, every host-mode harness included.
+  - The Unix-socket forwarder, in a 0700 directory of the Bridge user, is the only path. W3 refuses a create body with any
+    port binding.
 - **Egress allowlist.** Docker networks filter by IP, not by domain. Egress therefore goes through an **egress proxy**
   container on the workspace network, which allows `CONNECT` only to the template's domains, gives no plain HTTP and resolves
   DNS itself. The harness gets `HTTPS_PROXY`. Domain fronting remains the accepted residual of ADR-035 Q8.
+- **The proxy is the single egress control**, and it sits on two networks: the workspace's internal one and an egress network.
+  It gets the same hardening as the workspace (7.3): `--cap-drop ALL`, `--read-only`, limits, no socket, no host network, its
+  own non-root user.
+  - Its image is pinned by digest in the templates file (`egress_proxy_image`) and built like the workspace images (10.3).
+  - The provider runs one proxy container per workspace, created and removed with it, so a proxy never serves two
+    workspaces.
+  - The proxy's configuration (the allowed domains) is generated by the Bridge from the template and mounted read-only.
 
 ### 7.5 Volume layout
 
@@ -398,8 +491,14 @@ design into a corner.
   - nothing on `secrets` beyond `create` and `delete` of the per-workspace password secret;
   - no `pods/exec`, no `roles` or `rolebindings`, no `nodes`.
 
-  K3's warning applies: the right to create pods in that namespace is broad. The restricted profile (K4) and the quota (K7)
-  are what bound it.
+  **This Role is namespace-admin-equivalent** (review #1035 A P3-10). The good-practices page says that creating workloads
+  "implicitly grants access to many other resources in that namespace, such as Secrets", and "the API access levels of any
+  service account in that namespace" (both verbatim, as fetched by review #1035 A). "Nothing on secrets beyond create and
+  delete" therefore reads stronger than it is: a pod the Bridge creates can mount any secret of the namespace by reference.
+  The mitigations bound it, they do not remove it:
+  - the namespace holds **only** workspace objects (no other secret lives there);
+  - the restricted profile (K4) and the quota (K7);
+  - an admission policy (when K1 is built) that refuses a pod mounting a secret not named for that workspace.
 - **Packaging.** Plain kustomize manifests in `deploy/kubernetes/` (namespace, quota, policies, Role). No Helm chart until a
   second consumer exists.
 
@@ -410,7 +509,9 @@ design into a corner.
 Docker mode may be built when **any** of these holds. Each is true or measurable today:
 1. **Isolation between write-capable workers.** Two or more workers write concurrently (A, B, C today), and ADR-035 Q10
    accepted the shared uid only as an interim, pending a per-worker user. A rootless daemon per worker group is that follow-up
-   in a form the operator can run.
+   in a form the operator can run. **It isolates a worker from another worker only once no write-capable harness runs as
+   the Bridge's uid** (7.1, "Host-mode harnesses hold the same key"); until then it isolates the workspaces from the host,
+   not from host-mode workers.
 2. **A harness without its own sandbox.** OpenCode has none; a container is its first real bound.
 3. **Host pressure.** The file system holding the workspaces has had less than 10 GiB free on 3 or more days in a month, or
    one workspace has used more than 25 % of the host's CPU over a 1-hour window. Worker reports already show 6.7 to 8.1 GiB
@@ -466,14 +567,23 @@ records it as a D-item.
 
 ### 10.4 Credential scope
 
-- **The Bridge's own reach grows.** It controls the workspace daemon, so it can run anything in any workspace. That equals
-  today's reach (the Bridge already spawns harnesses as `cirak`). It is bounded to `cirak-ws`, not root, which is why the
-  rootful socket is refused (Q1).
+- **The Bridge's own reach grows, and so does every host-mode harness's.** The Bridge controls the workspace daemon, so it
+  can run anything in any workspace, and it can read every workspace's secrets.
+  - This is **not** "today's reach". Today the Bridge reaches the host-mode harnesses. In Docker mode the same uid also
+    reaches the workspace plane: the socket, `state_dir`, `artifact_dir`, the templates and every worker's `gh_dir` and
+    `claude/`.
+  - Every harness still running in host mode shares that uid, so it shares that reach (7.1). The reach is bounded to
+    `cirak-ws`, not root, which is why the rootful socket is refused (Q1).
+  - It is bounded per worker only at the end of the migration (section 11).
 - **OpenCode passwords:** per workspace, generated, 0600, mounted read-only, never in argv, labels or logs.
 - **Worker GitHub tokens:** ADR-035 Q3/Q6 unchanged. A workspace mounts only its own worker's `gh_dir`.
 - **ADR-033 read token:** never enters a workspace (clone on the host).
 
 ### 10.5 Residuals (stated, accepted only by the maintainer)
+
+- **During the migration, a host-mode harness can drive the workspace plane** (7.1). Claude host-mode workers get the deny
+  list; **OpenCode in host mode has no sandbox**, so an injected host-mode OpenCode session can reach the daemon socket and
+  every workspace's secrets. Q6 asks how to close it.
 
 - **Shared kernel:** a kernel exploit crosses the container boundary.
 - **The egress proxy is a single control;** a bypass through an allowed domain stays possible (ADR-035 Q8).
@@ -492,6 +602,12 @@ records it as a D-item.
    (`FORBIDDEN workspace_provider_off`). Its workspaces are listed but not started. Nothing is deleted. `workspaces.json` is
    ignored by an older binary (6.4).
 6. Workers A, B and C move one at a time, after W7 and after ADR-035's S4 for the Claude worker profile.
+7. **During the migration,** every host-mode Claude worker's deny list gains the daemon socket path, `state_dir`,
+   `artifact_dir`, `templates_file` and the secret directories (7.1). The host-mode OpenCode residual stays until Q6 is
+   answered.
+8. **The isolation between workers is claimed only after the last write-capable host-mode harness has moved** (or the host
+   OpenCode server no longer runs as the Bridge's uid). Until then, the record and the console say "isolated from the host",
+   not "isolated from each other".
 
 ## 12. Slices
 
@@ -503,9 +619,9 @@ harness servers and a temp `HOME`. There is no Docker daemon in CI; the live che
 | **W0** | `Provider` interface; host provider = today | the host provider is the default; every existing golden unchanged; `Delete` on host refuses | default provider changed; host `Delete` allowed |
 | **W1** | templates file (strict), `workspaces.json` (separate, v1), config keys | tag-only image refused; unknown key refused; corrupt state file refuses every workspace operation but not host roots; an older binary ignores the file | digest check dropped; state error treated as empty |
 | **W2** | Docker provider over the Engine API (create/start/stop/list/status), rootless socket check, quota or watermark | a root-owned socket refused; the create body has exactly the flags of 7.3 (no privileged, no host network, no socket mount); labels filter `List`; orphan never deleted | a flag dropped; rootful socket accepted; orphan deleted |
-| **W3** | OpenCode per workspace: password generation, client per endpoint, session → workspace routing, the in-path of 7.4 | a session routes only to its workspace's endpoint; the password never appears in argv, labels or logs; a stopped workspace is not called natively | routing by tool argument; password in a label |
-| **W4** | Claude Spawner via exec; bind-mounted config directory | the `Spec` maps to the exec body exactly (closed environment); the transcript appears in the host path (U3 against a fake); worker profile argv unchanged | env widened; `Dir` from a tool argument |
-| **W5** | lifecycle: idle → stop, autostart with health check, dormant with export and manifest, audit lines | an `unknown` execution blocks stop; autostart failure sends no prompt; an export over the bound keeps the workspace stopped; the manifest hashes re-verify | idle check ignores `unknown`; prompt sent before health |
+| **W3** | OpenCode per workspace: password generation, client per endpoint, session → workspace routing, the in-path of 7.4, the egress proxy | a session routes only to its workspace's endpoint; the password never appears in argv, labels or logs; a stopped workspace is not called natively; a create body with any port binding (loopback included) is refused; the proxy has the 7.3 flags and one proxy per workspace | routing by tool argument; password in a label; a loopback `-p` accepted |
+| **W4** | Claude Spawner via exec; bind-mounted config directory; the stop path (U4) and the sandbox check (U6) | the `Spec` maps to the exec body exactly (closed environment); the transcript appears in the host path (U3 against a fake); worker profile argv unchanged; an interrupt and the run cap stop the child and prove it reaped (U4); the pinned `settings.json` is read-only in the container; the worker profile refuses to start when the sandbox is not active (U6) | env widened; `Dir` from a tool argument; the guard released without proof of reap; a writable `settings.json` |
+| **W5** | lifecycle: idle → stop, autostart with health check, dormant with export and manifest, audit lines | an `unknown` execution blocks stop; a non-runner exec (an attached human) blocks stop; the manifest lists `not_kept`; a workspace with stashes is never auto-deleted; autostart failure sends no prompt; an export over the bound keeps the workspace stopped; the manifest hashes re-verify | idle check ignores `unknown`; prompt sent before health |
 | **W6** | delete, **only if Q2 allows** | delete without a receipt refuses; delete re-verifies hashes; host workspace never deleted; default off | receipt check dropped |
 | **W7** | live check (evidence only): one rootless daemon, one image, one worker run end to end, escape probes (socket absent, host paths absent, egress blocked off the list) | n/a (verdict lines in `docs/evidence/ADR038_EVIDENCE_<date>.md`) | n/a |
 | **K1** | Kubernetes provider: **not scheduled**; only after 9.2 and a D-item | n/a | n/a |
@@ -525,6 +641,12 @@ harness servers and a temp `HOME`. There is no Docker daemon in CI; the live che
      timer after export; native per-session delete stays explicit").
 
    Without that answer, W6 is not built and dormant is the last automatic state.
+
+   **The same conflict for auto-archive** (review #1035 A P3-6). `dormant_after_days` overlay-archives sessions **by timer**
+   whenever a provider is configured. ADR-036 section 7 makes auto-archive opt-in (`lifecycle.auto_archive_idle_days`, default
+   **off**). Recommendation: make dormancy follow the same rule. `dormant_after_days` is **off** unless the operator sets it
+   (14 recommended), and stop stays automatic. If the maintainer prefers dormancy on by default for workspaces, it is a
+   one-line amendment of ADR-036 section 7 for provider-created workspaces only.
 3. **Q3, how Claude runs in a workspace.** Engine API exec from the Bridge for Docker mode (recommended now; it reuses R2's
    `Spawner` unchanged), or the Cirak workspace agent from the start (needed for Kubernetes, more code now)?
    Recommendation: exec for Docker; the agent is built when 9.2's preconditions are being met.
@@ -533,6 +655,16 @@ harness servers and a temp `HOME`. There is no Docker daemon in CI; the live che
    running workspace.
 5. **Q5, Swarm services or plain containers.** Recommendation: **plain containers** with `--restart=no` (D5). A service's
    desired state fights stop and dormant, and a single node gains nothing from scheduling.
+
+6. **Q6, host-mode OpenCode during the migration (NEW).** While any OpenCode server runs as the Bridge's uid in host mode, an
+   injected OpenCode session can reach the workspace daemon's socket and every workspace's secrets (7.1, 10.5). Options:
+   - (a) accept the residual until the migration ends, stated in the console;
+   - (b) move OpenCode to Docker mode **first**, so no unsandboxed host-mode harness remains before any secret is placed in
+     the workspace plane;
+   - (c) run the host OpenCode server under a separate OS user that is not in `cirak-wsx` and cannot read the Bridge's state.
+
+   Recommendation: **(b)**. OpenCode gains the most from a container, and doing it first removes the residual instead of
+   accepting it. (c) is the fallback if OpenCode cannot run in a container (U2).
 
 ## 14. Consequences and limitations of this record
 
