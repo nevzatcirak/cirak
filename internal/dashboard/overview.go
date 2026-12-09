@@ -272,6 +272,12 @@ func buildFleet(execs []Execution, rows []sessionRow, now time.Time) *fleetChart
 		if bars >= fleetMaxBars {
 			break
 		}
+		// A lane needs the session's redacted, capped row (title, root, state, link). An execution of a session
+		// beyond the 200-row list cap has no row, so it is not drawn: the Overview must not leak a session the
+		// Sessions page caps out (the execution itself still appears on /executions, which lists the full scope).
+		if _, listed := sess[e.SessionID]; !listed {
+			continue
+		}
 		add(e.SessionID, e)
 		bars++
 	}
