@@ -176,7 +176,7 @@ func (c *CreateConfig) checkClaudeCaps(ctx context.Context, s *Server, target *l
 // with root admission). Otherwise the reason names what is missing.
 func (s *Server) claudeCreationCapability() (bool, string) {
 	if s.Create == nil || s.ReadOnly {
-		return false, "Claude Code session creation needs create_session: a lifecycle configuration with a create root, in a writer (not BRIDGE_READ_ONLY) process."
+		return false, "Claude Code session creation needs create_session: a lifecycle configuration with a create root, in a writer (not CIRAK_READ_ONLY) process."
 	}
 	if _, reason := s.claudeCreator(); reason != "" {
 		return false, "Claude Code session creation needs harness.claude.mode single_user (ADR-021 A1); use an existing claudecode: session."
