@@ -257,3 +257,20 @@ func TestAHistoryReadFailureIsLoggedOncePerClass(t *testing.T) {
 		t.Fatalf("a native identifier reached the log:\n%s", got)
 	}
 }
+
+// Only the user message of this session ends the walk: an assistant message or another session's message with the same ID does not.
+func TestOnlyThisSessionsUserMessageEndsTheWalk(t *testing.T) {
+	mk := func(session, role string) []opencode.Message {
+		m := opencode.Message{}
+		m.Info.ID, m.Info.Role, m.Info.SessionID = "msg_user", role, session
+		return []opencode.Message{m}
+	}
+	if !holdsUserMessage(mk("ses_test", "user"), "ses_test", "msg_user") {
+		t.Fatal("the user message of this session was not recognised")
+	}
+	for name, page := range map[string][]opencode.Message{"assistant": mk("ses_test", "assistant"), "other session": mk("ses_other", "user")} {
+		if holdsUserMessage(page, "ses_test", "msg_user") {
+			t.Errorf("%s message ended the walk", name)
+		}
+	}
+}
