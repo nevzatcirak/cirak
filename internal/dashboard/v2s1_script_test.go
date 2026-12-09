@@ -436,7 +436,7 @@ func TestV2S1ScriptFiltersRoundTripThroughTheURL(t *testing.T) {
 		sessionTR("claudecode", "running", "Docs pass claudecode-4e59c1bd /srv/work/site/docs"),
 	}
 	res := runJS(t, map[string]any{
-		"dom": listDOM(rows...), "pathname": "/", "search": "?archived=1&q=BILLING&state=running&harness=opencode",
+		"dom": listDOM(rows...), "pathname": "/sessions", "search": "?archived=1&q=BILLING&state=running&harness=opencode",
 		"steps": []any{
 			map[string]any{"read": []string{"f-q", "f-state", "f-harness", "filters"}},
 			map[string]any{"input": map[string]string{"id": "f-q", "value": ""}},
@@ -456,11 +456,11 @@ func TestV2S1ScriptFiltersRoundTripThroughTheURL(t *testing.T) {
 		t.Error("the filter group is still hidden after the script ran")
 	}
 	// Only the first row matches q=billing, state=running, harness=opencode: the others are hidden.
-	if len(res.Log.ReplaceState) == 0 || res.Log.ReplaceState[0] != "/?archived=1&q=BILLING&state=running&harness=opencode" {
+	if len(res.Log.ReplaceState) == 0 || res.Log.ReplaceState[0] != "/sessions?archived=1&q=BILLING&state=running&harness=opencode" {
 		t.Errorf("replaceState = %v", res.Log.ReplaceState)
 	}
 	last := res.Log.ReplaceState[len(res.Log.ReplaceState)-1]
-	if last != "/?archived=1&state=idle&harness=opencode" {
+	if last != "/sessions?archived=1&state=idle&harness=opencode" {
 		t.Errorf("after clearing q and choosing idle the URL is %q", last)
 	}
 }
@@ -469,7 +469,7 @@ func TestV2S1ScriptFilterValuesAreCheckedAndNeverMarkup(t *testing.T) {
 	evil := "<img src=x onerror=alert(1)>"
 	long := strings.Repeat("a", 200)
 	res := runJS(t, map[string]any{
-		"dom": listDOM(sessionTR("opencode", "idle", "one")), "pathname": "/",
+		"dom": listDOM(sessionTR("opencode", "idle", "one")), "pathname": "/sessions",
 		"search": "?q=" + strings.ReplaceAll(strings.ReplaceAll(evil, "<", "%3C"), ">", "%3E") + "&state=" + strings.ReplaceAll(evil, "<", "%3C") + "&harness=nope&x=" + long,
 		"steps": []any{map[string]any{"read": []string{"f-q", "f-state", "f-harness", "live"}},
 			map[string]any{"input": map[string]string{"id": "f-q", "value": long}}},
@@ -582,11 +582,11 @@ func TestV2S1ScriptRendersTheMarkupTheServerRenders(t *testing.T) {
 		src          Source
 		want         string // a fragment that must be in the live region
 	}{
-		{"full", "/", v2Src{&fakeSource{rows: rows}}, "ses_demo0001"},
-		{"archived", "/?archived=1", v2Src{&fakeSource{rows: rows}}, "Archived"},
-		{"empty", "/", &fakeSource{rows: []Session{}}, "No sessions"},
-		{"empty-archived", "/?archived=1", &fakeSource{rows: []Session{}}, "Hide archived"},
-		{"not-connected", "/", NullSource{}, "No data source is connected."},
+		{"full", "/sessions", v2Src{&fakeSource{rows: rows}}, "ses_demo0001"},
+		{"archived", "/sessions?archived=1", v2Src{&fakeSource{rows: rows}}, "Archived"},
+		{"empty", "/sessions", &fakeSource{rows: []Session{}}, "No sessions"},
+		{"empty-archived", "/sessions?archived=1", &fakeSource{rows: []Session{}}, "Hide archived"},
+		{"not-connected", "/sessions", NullSource{}, "No data source is connected."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := v2Handler(tc.src)
@@ -602,7 +602,7 @@ func TestV2S1ScriptRendersTheMarkupTheServerRenders(t *testing.T) {
 			if strings.Contains(tc.target, "archived=1") {
 				search = "?archived=1"
 			}
-			res := runJS(t, map[string]any{"dom": listDOM(), "now": v2Now.Add(-5 * time.Second).Format(time.RFC3339), "search": search, // the poll runs 5 s later, at v2Now
+			res := runJS(t, map[string]any{"dom": listDOM(), "now": v2Now.Add(-5 * time.Second).Format(time.RFC3339), "search": search, "pathname": "/sessions", // the poll runs 5 s later, at v2Now
 				"responses": []any{map[string]any{"status": 200, "body": body, "headers": map[string]string{"ETag": etag}}},
 				"steps":     []any{map[string]any{"advance": 5000}}})
 			if normHTML(res.Live) != live {

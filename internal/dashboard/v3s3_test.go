@@ -123,8 +123,11 @@ func TestV3S3NavHasFourDestinationsInOrder(t *testing.T) {
 	if c := current(pages["sessions"]); c != "Sessions" {
 		t.Errorf("on /sessions the current destination is %q", c)
 	}
-	if c := current(pages["list"]); c != "Overview" {
-		t.Errorf("on / the current destination is %q (Overview, until the S4 page lands)", c)
+	if c := current(pages["list"]); c != "Sessions" {
+		t.Errorf("on the list (now /sessions) the current destination is %q", c)
+	}
+	if c := current(pages["overview"]); c != "Overview" {
+		t.Errorf("on the Overview (/ after S4) the current destination is %q", c)
 	}
 	if c := current(pages["detail"]); c != "Sessions" {
 		t.Errorf("on a session page the current destination is %q", c)
@@ -203,10 +206,10 @@ func TestV3S3ArchivedToggleShowsTheArchivedSessionInItsOwnGroup(t *testing.T) {
 	if strings.Contains(plain, "ses_old") {
 		t.Error("an archived session is listed without the flag")
 	}
-	// / keeps its own toggle until the Overview lands
+	// / is the Overview now (ADR-023 A2 S4): no archived toggle, no list, but it still answers.
 	root := v3ListPage(t, "/", v3Sessions())
-	if !strings.Contains(root, `href="/?archived=1"`) {
-		t.Error("the list at / keeps its own archived link")
+	if strings.Contains(root, "Show archived") || strings.Contains(root, `<h1 id="h-main">Sessions</h1>`) {
+		t.Error("the Overview still renders the sessions list or its archived toggle")
 	}
 }
 

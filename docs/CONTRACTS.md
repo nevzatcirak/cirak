@@ -1610,7 +1610,7 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_PROJECTS_CLONE_MAX_BYTES` (`projects.clone_max_bytes`) | ADR-033 S2: 1 MiB to 100 GiB (default 2 GiB); the destination is measured while git runs and the clone is aborted past it. |
 | `CIRAK_PROJECTS_CLONE_TIMEOUT_S` (`projects.clone_timeout_s`) | ADR-033 S2: 10 to 3600 seconds (default 600); a clone that passes it is stopped and is `UNKNOWN_OUTCOME`, never retried. |
 
-- **Routes:** `/` (session list), `/session/<harness>/<id>` (detail, executions, diffs),
+- **Routes:** `/` (Overview, ADR-023 A2 S4) and `/sessions` (the session list, grouped), `/session/<harness>/<id>` (detail, executions, diffs),
   `/session/<harness>/<id>/turn/<message>` (one turn's diff), `/session/<harness>/<id>/timeline` with its JSON twin
   `/api/session/<harness>/<id>/timeline` (`?before=<cursor>&limit=<n>`) and the per-item expand page
   `/session/<harness>/<id>/timeline/item/<message>[:<part>]` (ADR-031 S4: redact-then-truncate, 8 KiB per text), `/api/state` and
@@ -1714,9 +1714,9 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   cell with the harness badge, the title or ID, an Archived chip, and the non-empty lifecycle root, guard and current execution as text of that cell, then
   the last activity; a column that no row uses is not drawn). Every session is in exactly one group; the groups are ordered by the newest activity of their
   rows (newest first, a row without a time is oldest, ties by root) and the rows keep the list's own order; the 200-row cap and its note are unchanged. The
-  filters of A1 (search, state, harness) keep working and hide a group none of whose rows is shown. `/` still serves the same list until the Overview of S4
-  replaces it; `/api/state` is **unchanged** (the flat model; the page script groups it the same way, and the two renderings are compared by a test); the
-  "Show archived" toggle (`?archived=1`) replaces the Catalog destination and keeps its own base (`/sessions` or `/`). The top bar now has **four**
+  filters of A1 (search, state, harness) keep working and hide a group none of whose rows is shown. `/` serves the Overview of S4 (its JSON twin is
+  `/api/state/overview`); `/api/state` is **unchanged** (the flat model; the page script groups it the same way, and the two renderings are compared by a test); the
+  "Show archived" toggle (`?archived=1`) replaces the Catalog destination and keeps its own base (`/sessions`). The top bar now has **four**
   destinations, Overview (`/`), Sessions (`/sessions`), Audit and Health; `/executions`, `/catalog` and their JSON twins keep working (bookmarks, the gate
   allowlist) and mark no destination. The console gate's exact-route allowlist gains `/sessions` (GET and HEAD only; the pin test lists it). No new script,
   token, write or free text. **Redaction (DQ6):** every list row (the `/` and `/sessions` pages, the `/api/state` JSON twin and the catalog) goes through the page's

@@ -99,18 +99,18 @@ func TestArchivedFlagIsReadFromTheQueryOnEveryDataRoute(t *testing.T) {
 // The list shows the lifecycle-root label, the archived badge, and a link that keeps the filter.
 func TestListShowsTheLifecycleRootAndArchivedRows(t *testing.T) {
 	h := dashboard.NewHandlerOptions(&flagSource{}, nil, dashboard.Options{})
-	_, plain := get(t, h, "/")
+	_, plain := get(t, h, "/sessions")
 	if !strings.Contains(plain, "<code>/srv/life</code>") || strings.Contains(plain, "ses_old") || strings.Contains(plain, "Archived</span>") {
 		t.Fatalf("default list: %s", plain)
 	}
-	if !strings.Contains(plain, `href="/?archived=1"`) {
+	if !strings.Contains(plain, `href="/sessions?archived=1"`) {
 		t.Errorf("no link to show archived sessions: %s", plain)
 	}
-	_, all := get(t, h, "/?archived=1")
+	_, all := get(t, h, "/sessions?archived=1")
 	if !strings.Contains(all, "ses_old") || !strings.Contains(all, `chip chip--outline">Archived</span>`) || !strings.Contains(all, `href="/session/opencode/ses_old?archived=1"`) {
 		t.Fatalf("list with the filter: %s", all)
 	}
-	if !strings.Contains(all, `href="/"`) {
+	if !strings.Contains(all, `href="/sessions"`) {
 		t.Errorf("no link back to hide archived sessions")
 	}
 	_, js := get(t, h, "/api/state?archived=1")
