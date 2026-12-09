@@ -1,0 +1,254 @@
+# ADR-037: Console → VS Code attach to the session's harness
+
+Date: 2026-12-09. Status: **PROPOSED**. This is a design document only. It writes no code and changes no default, and nothing in it is
+enabled until its slices are merged and the maintainer has answered section 8. It was written for maintainer decision **D63**
+(2026-12-09, issue #117): the console's "Open in VS Code" link should open VS Code **already attached** to that session's harness in a
+terminal, without the maintainer typing the attach command by hand. It extends ADR-031 section 5 (the code-server deep link) and ties
+into ADR-035 section 4 (the single writer) and Q4 (a holder appearing mid-run interrupts Cirak's run).
+
+It changes no D-item. D63 is an extension of D17 Q1/Q2's code-server link, not a reversal of anything.
+
+**Evidence base.** Facts about Cirak cite `main` at `1f6bb0a`. Facts about the harnesses and code-server are static reading of public
+sources on 2026-12-09; nothing was run against a live Bridge, OpenCode, Claude Code or code-server. Section 2 lists each fact with its
+source, and anything not settled by a source is marked **UNVERIFIED**. Where a fix would need a new write path or an amendment of
+ADR-020/-031/-033, section 8 states it as an open maintainer question with a recommendation, instead of deciding it.
+
+## 1. Problem
+
+The maintainer uses the console's "Open in VS Code" link to reach a session's folder, then has to type the attach command by hand:
+which harness, which session id, in which directory. That is exactly the error-prone, manual step D63 wants gone. The link should carry
+the session, and code-server should run the right attach command in a named terminal.
+
+The hard part is not the link; it is that attaching is **another writer** to the same session (ADR-010, ADR-035 section 4). Opening a
+terminal attached to a session Cirak is currently driving corrupts the transcript (Claude: E4 "messages from one of them can be
+missing"; OpenCode: one server, one session, two clients). So the attach must first check single-writer, fall back to watch-only when
+busy, and only hand the operator the existing take-over steps — the extension itself never triggers an interrupt or a guard release.
+
+## 2. Verified facts
+
+### 2.1 OpenCode (1.19.x, the live install)
+
+| # | Fact | Source | Status |
+|---|---|---|---|
+| O1 | Every local OpenCode client connects to one shared background server, which owns sessions, configuration, permissions and tool execution; `--server <url>` connects a client to a specific server | https://opencode.ai/docs/cli/ ("Background service") | VERIFIED (current docs, version not pinned) |
+| O2 | `opencode mini` is a minimal interactive client whose `--help` lists "session, model, agent, prompt, and replay options" | https://opencode.ai/docs/cli/ ("Mini") | VERIFIED (current docs, version not pinned) |
+| O3 | The TUI/`mini` client opens a *given* session by a `--session <id>` flag (and `opencode run` is the non-interactive prompt path) | not in the docs page; the exact flag and its semantics on 1.19.x | **UNVERIFIED** (S1 re-checks with `--help` of the pinned version) |
+
+The Bridge runs the OpenCode server at the configured `harness.opencode.url` (default `http://127.0.0.1:4096`), authenticated with the
+`harness.opencode.password_file` secret (ADR-017/ADR-021, `internal/config/schema.go`). An attach is therefore "a client of that server
+opening the given session": `opencode mini --session <id> --server <harness.opencode.url>` (or the equivalent `--session` spelling S1
+pins). The URL is taken from configuration, never a literal, and the password is read from the configured file, never placed in a URL or
+a log.
+
+### 2.2 Claude Code (2.1.333 pinned, docs up to 2.1.339)
+
+| # | Fact | Source | Status |
+|---|---|---|---|
+| C1 | `claude --resume <session-id>` resumes a specific session by ID (searches the current project then every project) | https://code.claude.com/docs/en/cli-reference (`--resume`) | VERIFIED |
+| C2 | `claude attach <id>` attaches to a running **background** session in the terminal (background sessions only; this ADR does not use `attach`) | same page (`claude attach`) | VERIFIED |
+| C3 | The transcript lives at `~/.claude/projects/<project>/<session-id>.jsonl`; the config dir can be moved with `CLAUDE_CONFIG_DIR` | https://code.claude.com/docs/en/sessions | VERIFIED |
+
+An attach for Claude is `claude --resume <id>` run with `cwd` = the session's directory (its `Root`, under the admitted root) and the
+same `CLAUDE_CONFIG_DIR`/settings the worker profile will use (ADR-035 Q7 (a), a per-worker `CLAUDE_CONFIG_DIR`).
+
+### 2.3 code-server (4.146.0)
+
+| # | Fact | Source | Status |
+|---|---|---|---|
+| V1 | code-server loads VS Code extensions; an extension is installed from a `.vsix` file (`--install-extension <path>`), not only from the marketplace | code-server install docs / `code-server --help` | VERIFIED |
+| V2 | An extension can create and run a terminal via the VS Code API (`vscode.window.createTerminal({ shellPath, shellArgs, cwd })`); it can also send text to an existing terminal | VS Code extension API (Terminal) | VERIFIED |
+| V3 | code-server's open-folder deep link is `/?folder=<path>` (the link ADR-031 section 5 already builds) | ADR-031 section 5, `internal/console/deeplink.go` | VERIFIED (repo) |
+| V4 | code-server is served behind the oauth2-proxy + the console gate (ADR-031 section 1) | ADR-031 section 1 | VERIFIED (repo) |
+
+## 3. Mechanism (recommendation: a first-party extension, not a `tasks.json`)
+
+Two ways to make "open the folder and run a command" happen. The ADR recommends a **first-party "Cirak attach" extension**.
+
+| Option | What it is | Verdict |
+|---|---|---|
+| (a) **First-party extension** | A small VS Code extension, installed from a pinned `.vsix` (never a marketplace fetch), that reads the session from the deep link and opens a named terminal running the attach command | **Recommended** |
+| (b) `.vscode/tasks.json` with `runOn: folderOpen` | A task file committed into the repository, auto-run when the folder opens | Rejected: needs automatic-task trust; writes into the operator's repositories (untrusted worker trees); and the command would be fixed per repo, not per session |
+
+**The deep link.** The existing link is `https://<code host>/?folder=<root>`. S1 adds one query parameter, `session=<harness>:<id>`
+(percent-encoded, the harness-qualified id the console already renders as `/session/<harness>/<id>`), and a `harness=<opencode|claudecode>`
+parameter. Nothing else is carried, and **no secret, path or command is ever in the URL**. The extension reads `folder`, `harness` and
+`session` and ignores everything else.
+
+**Validation of the session id.** The extension never trusts the URL. It validates the id the same way the console does:
+- the shape: `opencode:ses_<hex>` (ADR-022) or `claudecode:<uuid>` (`claudecode.ParseSessionID`);
+- the folder is a directory **under an admitted root** (the extension asks the console's `GET /api/state` for the list of sessions and
+  refuses an id or a folder that is not in it — the same source the console uses, so a forged or stale id is refused);
+- the harness parameter matches the session's harness;
+- the working directory is the session's own directory (its `Root` from the console list, the same byte string the console lists), which
+  must lie under the admitted root and is **re-checked after validation** against the console list before the terminal opens.
+
+**Console reachability (fail closed).** The extension reads `GET /api/state` over the console's local transport (the same localhost
+socket the console forwards for code-server, ADR-031), with the operator identity the gate already established — no new secret, no
+network beyond localhost. If the console cannot be reached or the list cannot be read, the extension **fails closed**: no attach and no
+watch-only view is opened, and the banner says why.
+
+**The attach command is built shell-less, never from URL text.** The extension opens the terminal with
+`vscode.window.createTerminal({ shellPath, shellArgs, cwd })` — the argv is a closed array, so no shell interprets a path or an id. It
+never uses `sendText` for the attach command (which would hand the text to a shell). The templates are:
+
+- OpenCode: `shellPath = opencode binary`, `shellArgs = [mini, --session, <id>, --server, <harness.opencode.url>]`, `cwd = <session
+  directory>` (O1, O3; the exact flag S1 pins from `--help`). The `--server` URL is the configured `harness.opencode.url` (default
+  `http://127.0.0.1:4096`), never a literal, and the client's password is read from the configured `harness.opencode.password_file`
+  and passed through the environment, never in a URL and never logged.
+- Claude: `shellPath = claude binary`, `shellArgs = [--resume, <id>]`, `cwd = <session directory>` and `CLAUDE_CONFIG_DIR` = the
+  session's config dir when one is configured (C1, C3; ADR-035 Q7).
+
+The extension has no network access beyond `localhost` (the console and the harness), runs in code-server behind the oauth2-proxy +
+gate (V4), and is a first-party artifact installed from a pinned `.vsix` (V1).
+
+**Confirmation before a writer.** A bare deep link never opens a writer terminal by itself. By default the extension opens the
+**watch-only** view (or the session detail) and shows an explicit in-extension confirmation ("Attach to `<harness>` session `<id>` as a
+writer?"). A writer terminal is opened only after that confirmation.
+
+## 4. Single writer (before any attach)
+
+Before the extension opens a writer terminal, it asks the console (a GET, read-only) whether the session is currently active or
+uncertain:
+
+1. **Idle** (no Bridge execution `running`/`submitting`/`unknown`, no held guard) → after the confirmation of section 3, open the
+   attach terminal.
+2. **Busy or unknown** → do not attach. Instead open a **watch-only** view with a visible banner:
+   - OpenCode: a read-only view of the session if the harness supports one (else the session detail page).
+   - Claude: a tail of the transcript (read-only), the same data the console detail shows.
+   - The banner says the session is busy and names the run, and shows the take-over **instructions** (step 3).
+3. **Take over (instructions only, never automatic).** The extension never calls an interrupt or a guard release: it shows the
+   operator the existing commands to run by hand —
+   - a `running` run: the Chat `interrupt_execution` tool;
+   - an `unknown` session: the operator's own `cirak admin release-guard … --ticket <ticket>` (ADR-020's mandatory ticket and evidence
+     step stay in the operator's hands, never reduced to a button).
+   Only after the run reads idle (the extension re-polls the console, GET-only) does the extension offer the writer attach again. This
+   is ADR-035 Q4 (a holder appearing mid-run interrupts Cirak's run) applied to a human holder, in the other direction.
+
+The watch-only view is a **separate** mode from attach: it never opens the native client, so it cannot corrupt the transcript. The idle
+check is re-run once before the terminal opens; the residual race (a prompt arrives between the check and the attach) is **not** "the
+same as archive's" (ADR-022 5.1) — after a writer attaches, both Cirak and the human can keep writing to the same session for as long
+as the terminal is open. Section 4a states the Bridge's behaviour for that window.
+
+### 4a. While a writer terminal is attached
+
+A human writer is now attached, and the Bridge has no reservation or lease. What Cirak does next is stated here, per harness:
+
+- **Claude:** S2 is gated on ADR-035 §4 S3's single-writer **process scan** shipping first: before a `send_prompt`, the Bridge scans
+  for a human `claude --resume`/`attach` process on the session and refuses with `SESSION_BUSY` while one is found (the same scan that
+  is the only control that can see a human holder).
+- **OpenCode:** there is no equivalent scan today, so a human writer is an **open residual**: a `send_prompt` while a terminal is
+  attached can still produce two clients. A durable fix would be a "human attached" marker on the Bridge (a new write path) or a
+  `SESSION_BUSY` guard on the harness — both are **maintainer decisions** and are raised in section 8, Q6, with a recommendation.
+
+In both cases, whether Chat additionally surfaces a warning ("a human writer is attached") is the same maintainer question (Q6); the
+ADR does not decide it.
+
+## 5. Security
+
+- **No command injection.** The attach argv is a closed array (`shellPath`, `shellArgs`, `cwd`), built from a template with a
+  validated id and folder; `sendText` is never used for the attach command, so a folder name containing `$(…)`, `;`, a backtick or a
+  space cannot be interpreted by a shell. The id matches a strict shape, and the folder is re-checked against the console list before
+  the terminal opens.
+- **No session confusion.** The id is harness-qualified and must match the console's current list; a forged, stale or other-user id is
+  refused (section 3).
+- **No secrets in the URL or argv.** Only `folder`, `harness` and `session` travel in the URL; the OpenCode password is read from the
+  configured `harness.opencode.password_file` and passed through the environment, never in a URL, never in argv and never logged.
+- **No path outside admitted roots.** The folder must be under an admitted root; the extension refuses anything else.
+- **code-server stays behind the oauth2-proxy + gate** (V4), and the extension has no network access beyond `localhost`.
+- **Same-UID residual.** The attach terminal runs as the `cirak` user and can read what that user can read; this is the ADR-020 trust
+  boundary, unchanged, and the code link has always been "a convenience, not a confinement".
+
+## 6. Slices
+
+Each slice: RED first, then GREEN; a fake harness client and a temp tree; no network, no login, no real `~/.claude`; gates as in the
+task template.
+
+### S0: the extension itself (skeleton, build, provenance)
+
+- A first-party "Cirak attach" extension lives in this repo (a `console/` or `internal/console/extension` tree), builds to a pinned
+  `.vsix`, and is installed by code-server from that file (V1), never from the marketplace.
+- The `.vsix` is pinned by content hash and its provenance is recorded (who built it, from which commit). The repo's "no Node build
+  chain" principle (ADR-023 Consequences) is the conflict here: a VS Code extension is TypeScript/Node. This is raised as a maintainer
+  question (Q7, section 8); until it is answered, S0 is the place the decision lands, and the extension stays out of the default build.
+- RED tests: the built `.vsix` is the exact artifact from the pinned commit (hash); `sendText` is not used anywhere in the attach path.
+
+### S1: OpenCode attach
+
+- The deep link gains `harness` and `session` (section 3); `CodeLink.Build` and `ParseCodeLink` unchanged in shape (the folder is still
+  the admitted root; the two new parameters are validated in the extension).
+- The extension's attach template for OpenCode is `createTerminal({ shellPath, shellArgs: [mini, --session, <id>, --server, <url>],
+  cwd })`, pinned by a RED test: the wrong `--session` spelling, a dropped `--server`, an injected flag, or `sendText` usage is refused.
+- RED tests: a forged id (wrong shape) is refused; an id not in the console list is refused; a folder not under an admitted root is
+  refused; the happy path builds the exact argv; no secret is ever in the link; a folder name with `$(…)`, `;`, a backtick or a space
+  does not change argv; the `--server` value is the configured `harness.opencode.url`, never a literal; the password comes from the
+  configured password file and never appears in the URL, argv or a log.
+
+Mutants: the id shape check dropped; the console-list check dropped; the closed template widened to accept a free command or `sendText`;
+a URL parameter reaching argv; a literal server URL; a secret in the URL.
+
+### S2: Claude attach
+
+- The same link for `claudecode:` sessions; the attach template is `claude --resume <id>` with `cwd` = the session directory and
+  `CLAUDE_CONFIG_DIR` only when the worker profile (ADR-035 Q7 (a)) is configured. Gated on ADR-035 §4 S3's single-writer process scan
+  (section 4a).
+- RED tests: the `cwd` is the session directory (never the URL text); `CLAUDE_CONFIG_DIR` is set only for a worker session; a wrong-harness
+  parameter is refused; a folder name with shell metacharacters does not change argv.
+
+Mutants: `cwd` taken from the URL; `CLAUDE_CONFIG_DIR` set from the URL; a `claudecode:` id routed to the OpenCode template; `sendText`
+used for the Claude command.
+
+### S3: busy / watch-only + take-over instructions
+
+- The single-writer check (section 4): idle + confirmation → attach; busy/unknown → watch-only + banner; take-over shows the operator
+  the commands (Chat `interrupt_execution` for a running run, `cirak admin release-guard … --ticket` for `unknown`) and never calls
+  them itself.
+- RED tests: a busy session never opens the native client; an `unknown` session offers only the release-guard instruction (no
+  interrupt); the extension never issues an interrupt or a release (a fake harness/client records no such call); take-over offers the
+  writer attach only after the run reads idle; a bare link never opens a writer without the confirmation.
+
+Mutants: the busy check dropped; the extension calling interrupt/release; the confirmation dropped (writer opens from a bare link); an
+unknown session offered `interrupt`.
+
+## 7. What this does not do
+
+- No new write path: the extension only reads the console and runs the attach command; interrupt and release stay behind the existing
+  tools and are run by the operator, never by the extension.
+- No change to the worker profile, the sandbox or the single-writer scan of ADR-035 (those stay the machine-side controls; this is the
+  human-side convenience).
+- No new route in the Bridge: the extension reuses `GET /api/state` (and the existing session detail) to validate the id and folder.
+
+## 8. Maintainer questions (with recommendations)
+
+1. **Q1, mechanism.** A first-party "Cirak attach" extension installed from a pinned `.vsix` (recommended), or a per-repo
+   `tasks.json` (rejected in section 3: trust + writes into repos)?
+2. **Q2, watch-only.** For a busy OpenCode session, is a read-only view acceptable (the console detail, no native client), or should S3
+   wait until OpenCode documents a read-only attach? Recommendation: console detail only; attach only when idle.
+3. **Q3, take over.** "Take over" shows the operator the existing commands — Chat `interrupt_execution` for a `running` run, the
+   operator's own `cirak admin release-guard … --ticket` for an `unknown` — and never calls them itself. Recommendation: instructions
+   only, never automatic, so ADR-020's mandatory ticket/evidence step and the console's GET-only route (ADR-031) stay intact.
+4. **Q4, the OpenCode flag.** S1 pins the exact `opencode mini --session` (or equivalent) spelling from the pinned 1.19.x `--help`.
+   Recommendation: pin the documented `mini` client. If 1.19.x has no per-session open flag, the fallback (`opencode mini` in the
+   session directory) does **not** open the given session and therefore does **not** meet D63; in that case S1 ships the link and the
+   watch-only view and reports the gap as a follow-up, and the writer attach is withheld.
+5. **Q5, scope.** Build S1 (OpenCode) first and gate S2 (Claude) on ADR-035's worker profile shipping (Q7 (a)) and on the §4 S3
+   single-writer process scan, so `CLAUDE_CONFIG_DIR` and the scan are settled before the Claude attach is written. Recommendation: yes.
+6. **Q6, a human writer is attached (section 4a).** While a writer terminal is open, how does the Bridge stop a `send_prompt` from
+   making a second writer?
+   - Claude: gate `send_prompt` on the ADR-035 §4 S3 process scan (recommended — no new write path, refuses with `SESSION_BUSY`).
+   - OpenCode: no scan exists; a durable fix is a "human attached" marker or a `SESSION_BUSY` guard — a new write path, so a maintainer
+     decision. Recommendation: ship the OpenCode attach with the residual documented, and add the marker only if the maintainer wants
+     it. Whether Chat additionally shows a warning is the same decision.
+7. **Q7, the extension artifact (S0).** A VS Code extension is TypeScript/Node, which conflicts with the repo's "no Node build chain"
+   principle (ADR-023 Consequences). Recommendation: keep the extension out of the default Go build, build it to a pinned `.vsix` with a
+   recorded content hash and provenance in a separate, opt-in path, and state the pinning in S0. If the maintainer prefers no Node in
+   the repo, S0 becomes a follow-up and this ADR keeps the link + watch-only view, with the writer attach gated on the artifact decision.
+
+## 9. Consequences and limitations of this record
+
+- The OpenCode per-session flag is **UNVERIFIED** (O3) and is settled by S1 against the pinned version's `--help`; O1/O2 are verified
+  against the *current* docs, not the pinned 1.19.x, and S1 re-checks them.
+- Nothing here changes the archive/delete single-writer rules, ADR-010 or ADR-035; the attach is a read of the console plus a native
+  client open, and its only mutation path is the operator's own interrupt/release, never the extension's.
+- The same-UID residual of section 5 is the pre-existing ADR-020 trust boundary, not a new one.
+- The extension is a new first-party artifact with its own release/pinning story (a pinned `.vsix`); its build and provenance are S0 and
+  are subject to the "no Node build chain" question (Q7).
