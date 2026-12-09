@@ -114,6 +114,7 @@ type sessionRow struct {
 	HarnessName           string // the badge text: OpenCode, Claude Code, Other
 	ID, Title, Root       string
 	PathShort             string // the shortened path of the Repository and path column (A1.4 item 1)
+	RootLabel             string // the group label (the root relative to the lifecycle root, else the short path; disambiguated)
 	LifecycleRoot         string // the ADR-022 lifecycle root label ("" when none)
 	Archived              bool
 	State                 string // the closed session state word (also the title of the chip and the JSON)
@@ -245,6 +246,9 @@ type page struct {
 	Groups      []catalogGroup
 	HealthPage  bool
 	HealthRows  []healthRow
+	// The Overview (ADR-023 A2 S4): the hero, the stacked state bar, the fleet timeline and the repositories table.
+	OverviewPage bool
+	Overview     overviewView
 }
 
 // renderPage executes the template into a buffer and never serves a partial page. The
@@ -278,7 +282,10 @@ func renderPage(w http.ResponseWriter, status int, p page) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = w.Write(buf.Bytes())
+	// The template source carries trailing newlines (the {{define}} sub-templates after </html>), which would put
+	// blank lines at the end of every page and trip git diff --check on the goldens. Trim them: every page ends
+	// exactly at </html>.
+	_, _ = w.Write(bytes.TrimRight(buf.Bytes(), " \t\r\n"))
 }
 
 // pageChromeBytes is the headroom kept for everything that is not patch text.
@@ -377,11 +384,7 @@ func (d *dash) unavailablePage(ctx context.Context, w http.ResponseWriter, p pag
 	renderPage(w, http.StatusServiceUnavailable, p)
 }
 
-// indexHandler serves the session list at / (the current landing page until the Overview of ADR-023 A2 S4 replaces it); sessionsHandler serves the
-// same list at /sessions (ADR-023 A2 S3, D50). Both group the rows by repository; they differ only in their own links and in which nav destination
-// is current (Overview for /, Sessions for /sessions).
-func (d *dash) indexHandler() http.Handler { return d.listHandler("/", "overview") }
-
+// sessionsHandler serves the grouped session list at /sessions (ADR-023 A2 S3, D50). / is the Overview of S4.
 func (d *dash) sessionsHandler() http.Handler { return d.listHandler("/sessions", "sessions") }
 
 func (d *dash) listHandler(base, active string) http.Handler {

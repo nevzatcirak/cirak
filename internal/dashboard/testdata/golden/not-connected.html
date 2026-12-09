@@ -13,8 +13,8 @@
 <header class="topbar"><div class="wrap bar">
 <span class="brand">Cirak</span>
 <details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
-<li><a href="/" aria-current="page">Overview</a></li>
-<li><a href="/sessions">Sessions</a></li>
+<li><a href="/">Overview</a></li>
+<li><a href="/sessions" aria-current="page">Sessions</a></li>
 <li><a href="/audit">Audit</a></li>
 <li><a href="/health">Health</a></li>
 </ul></nav></details>
@@ -36,8 +36,8 @@
 <label class="visually-hidden" for="f-harness">Harness</label>
 <select class="select" id="f-harness"><option value="">All harnesses</option><option value="opencode">OpenCode</option><option value="claudecode">Claude Code</option></select>
 </div>
-<a class="btn" href="/?archived=1">Show archived</a>
-<a class="btn btn--primary" href="/">Refresh</a>
+<a class="btn" href="/sessions?archived=1">Show archived</a>
+<a class="btn btn--primary" href="/sessions">Refresh</a>
 <span class="label" id="status"></span>
 </div>
 <div id="live">
@@ -53,12 +53,9 @@
 
 
 
+
 </main>
 <script src="/dashboard.js"></script>
 <script src="/dashboard-list.js"></script>
 </body>
 </html>
-
-
-
-

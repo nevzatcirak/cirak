@@ -83,7 +83,7 @@ func v2Pages(t *testing.T) map[string]string {
 	out := map[string]string{}
 	h := v2Handler(v2Src{full})
 	for name, target := range map[string]string{
-		"list": "/", "list-archived": "/?archived=1", "detail": "/session/opencode/ses_demo0001", "audit": "/audit",
+		"list": "/sessions", "list-archived": "/sessions?archived=1", "overview": "/", "detail": "/session/opencode/ses_demo0001", "audit": "/audit",
 	} {
 		code, body, _ := v2Get(t, h, target)
 		if code != http.StatusOK {
@@ -97,13 +97,13 @@ func v2Pages(t *testing.T) map[string]string {
 	for name, body := range s3Pages(t) { // slice S3a: executions, catalog, health, the audit chips and pages, the top bar
 		out[name] = body
 	}
-	_, out["empty"], _ = v2Get(t, v2Handler(&fakeSource{rows: []Session{}}), "/")
-	code, body, _ := v2Get(t, v2Handler(&fakeSource{rowsErr: context.DeadlineExceeded}), "/")
+	_, out["empty"], _ = v2Get(t, v2Handler(&fakeSource{rows: []Session{}}), "/sessions")
+	code, body, _ := v2Get(t, v2Handler(&fakeSource{rowsErr: context.DeadlineExceeded}), "/sessions")
 	if code != http.StatusServiceUnavailable {
 		t.Fatalf("unavailable list = %d", code)
 	}
 	out["unavailable"] = body
-	_, out["not-connected"], _ = v2Get(t, v2Handler(NullSource{}), "/")
+	_, out["not-connected"], _ = v2Get(t, v2Handler(NullSource{}), "/sessions")
 	return out
 }
 
@@ -281,9 +281,9 @@ func TestV2S1SessionsTableShape(t *testing.T) {
 		`<span class="chip chip--secondary" title="waiting_for_permission">Waiting for permission</span>`,
 		`<span class="chip chip--warn" title="unknown">Unknown</span>`,
 		`<span class="chip" title="idle">Idle</span>`,
-		// path shortening: the last two segments, the full value in title
-		`<span title="/srv/demo/work/payments-api/services/billing">…/services/billing</span>`,
-		`<span title="/srv/demo/work/tools/config-loader">/srv/demo/work/tools/config-loader</span>`,
+		// the group heading is the root relative to the lifecycle root (ADR-023 A2 S3 desk check), the full root in title
+		`<span title="/srv/demo/work/payments-api/services/billing">payments-api/services/billing</span>`,
+		`<span title="/srv/demo/work/tools/config-loader">tools/config-loader</span>`,
 		// relative time with the absolute time in title and datetime
 		`<time datetime="2026-11-21T17:47:12Z" title="2026-11-21 17:47:12Z">53 s ago</time>`,
 		`<time datetime="2026-11-21T17:42:05Z" title="2026-11-21 17:42:05Z">6 min ago</time>`,
@@ -301,17 +301,17 @@ func TestV2S1SessionsTableShape(t *testing.T) {
 	if strings.Contains(body, "ses_demo0009") {
 		t.Error("an archived session is listed without the filter")
 	}
-	if !strings.Contains(body, `<a class="btn" href="/?archived=1">Show archived</a>`) {
+	if !strings.Contains(body, `<a class="btn" href="/sessions?archived=1">Show archived</a>`) {
 		t.Error("no link to the archived filter")
 	}
-	if !strings.Contains(body, `<a class="btn btn--primary" href="/">Refresh</a>`) {
+	if !strings.Contains(body, `<a class="btn btn--primary" href="/sessions">Refresh</a>`) {
 		t.Error("no Refresh link (the no-JS refresh of A1.6 JS-3)")
 	}
 	arch := v2Pages(t)["list-archived"]
 	if !strings.Contains(arch, `<span class="chip chip--outline">Archived</span>`) || !strings.Contains(arch, "ses_demo0009") || !strings.Contains(arch, `href="/session/opencode/ses_demo0009?archived=1"`) {
 		t.Error("the archived session is not shown, with its chip and the filter in its link, when asked for")
 	}
-	if !strings.Contains(arch, `<a class="btn" href="/">Hide archived</a>`) || !strings.Contains(arch, `<a class="btn btn--primary" href="/?archived=1">Refresh</a>`) {
+	if !strings.Contains(arch, `<a class="btn" href="/sessions">Hide archived</a>`) || !strings.Contains(arch, `<a class="btn btn--primary" href="/sessions?archived=1">Refresh</a>`) {
 		t.Error("the archived view keeps its filter in the Refresh and toggle links")
 	}
 	// No raw machine word as a chip label, no capitals for emphasis.
@@ -368,9 +368,9 @@ func TestV2S1NoScriptRenderHasNoDeadControl(t *testing.T) {
 func TestV2S1StatesHaveHeadingSentenceAndAction(t *testing.T) {
 	pages := v2Pages(t)
 	for name, wants := range map[string][]string{
-		"empty":         {"No sessions", `href="/?archived=1"`},
+		"empty":         {"No sessions", `href="/sessions?archived=1"`},
 		"not-connected": {"No data source is connected"},
-		"unavailable":   {"Data source unavailable", `href="/"`},
+		"unavailable":   {"Data source unavailable", `href="/sessions"`},
 	} {
 		for _, w := range wants {
 			if !strings.Contains(pages[name], w) {
@@ -383,7 +383,7 @@ func TestV2S1StatesHaveHeadingSentenceAndAction(t *testing.T) {
 	}
 	// 503 keeps Retry-After.
 	rec := httptest.NewRecorder()
-	v2Handler(&fakeSource{rowsErr: context.DeadlineExceeded}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	v2Handler(&fakeSource{rowsErr: context.DeadlineExceeded}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sessions", nil))
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" {
 		t.Errorf("unavailable list = %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
 	}
@@ -400,7 +400,7 @@ func TestV2S1HostileValuesAreEscaped(t *testing.T) {
 	evil := `<script>alert(1)</script>"><img src=x onerror=alert(2)>`
 	rows := []Session{{Harness: "opencode", ID: "ses_x1", Title: evil, Root: "/tmp/" + evil + "/a/b/c/d/e/f/g/h/i/j/k",
 		LifecycleRoot: evil, State: "running", Guard: Guard{Held: true, State: evil}, CurrentExecution: evil, LastActivity: v2Now}}
-	for _, target := range []string{"/", "/?archived=1", "/?q=" + url.QueryEscape(evil) + "&state=" + url.QueryEscape(evil) + "&harness=" + url.QueryEscape(evil)} {
+	for _, target := range []string{"/sessions", "/sessions?archived=1", "/sessions?q=" + url.QueryEscape(evil) + "&state=" + url.QueryEscape(evil) + "&harness=" + url.QueryEscape(evil)} {
 		_, body, _ := v2Get(t, v2Handler(&fakeSource{rows: rows}), target)
 		for _, bad := range []string{"<script>alert", "<img src=x", `onerror=alert(2)>`} {
 			if strings.Contains(body, bad) {
@@ -412,7 +412,7 @@ func TestV2S1HostileValuesAreEscaped(t *testing.T) {
 		}
 	}
 	// The query string is never reflected by the server at all: filters are client-side state.
-	_, body, _ := v2Get(t, v2Handler(&fakeSource{rows: sampleRows()}), "/?q=needle_xyz&state=running&harness=opencode")
+	_, body, _ := v2Get(t, v2Handler(&fakeSource{rows: sampleRows()}), "/sessions?q=needle_xyz&state=running&harness=opencode")
 	if strings.Contains(body, "needle_xyz") {
 		t.Error("the server reflects the q parameter")
 	}

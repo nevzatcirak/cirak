@@ -3,6 +3,7 @@ package dashboard
 import (
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // ADR-023 A2 S3: the sessions list is grouped by repository, the session's root (the ADR-033 project name will replace it when a source holds
@@ -31,13 +32,41 @@ func sessionsCount(n int) string {
 	return strconv.Itoa(n) + " sessions"
 }
 
+// groupLabel is the heading text of one group (ADR-023 A2 S3 desk check): when the root lies under a lifecycle root
+// the heading is the root RELATIVE to that root; otherwise it is the last two path segments. Either way the heading is
+// one consistent shape — never a full absolute path beside a relative one (the A1.4 short path returned the whole path
+// when it was short enough, which made "/srv/demo/work/spikes/cache" sit beside "site/docs"). The full root stays in
+// the heading's title attribute, so no group is ambiguous, and two roots whose headings collide are disambiguated with
+// the same 6-hex suffix the short paths use.
+func groupLabel(root, lifecycleRoot string) string {
+	if lifecycleRoot != "" && root != "" {
+		if rel, ok := strings.CutPrefix(root, lifecycleRoot); ok {
+			rel = strings.TrimPrefix(rel, "/")
+			if rel != "" {
+				return rel
+			}
+		}
+	}
+	return lastTwoSegments(root)
+}
+
+// lastTwoSegments is the heading of a group outside a lifecycle root: always the last two path segments, never the full
+// absolute path (a path with two segments or fewer is the whole path).
+func lastTwoSegments(p string) string {
+	segs := strings.Split(strings.Trim(p, "/"), "/")
+	if len(segs) <= 2 {
+		return strings.Trim(p, "/")
+	}
+	return "…/" + segs[len(segs)-2] + "/" + segs[len(segs)-1]
+}
+
 func groupRows(rows []sessionRow) []sessionGroup {
 	byRoot := map[string]*sessionGroup{}
 	var order []*sessionGroup
 	for _, r := range rows {
 		g := byRoot[r.Root]
 		if g == nil {
-			g = &sessionGroup{Root: r.Root, Label: r.PathShort}
+			g = &sessionGroup{Root: r.Root, Label: r.RootLabel}
 			if r.Root == "" {
 				g.Label = unrootedLabel
 			}

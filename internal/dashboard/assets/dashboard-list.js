@@ -93,7 +93,11 @@
     var byRoot = {}, order = [];
     list.forEach(function (s) {
       var g = byRoot[s.root];
-      if (!g) { g = { root: s.root, label: s.root ? s.path_short : 'No repository path', rows: [], newest: '' }; byRoot[s.root] = g; order.push(g); }
+      if (!g) {
+        // the group label matches the server (groups.go): root_label, disambiguated like the short paths
+        var label = s.root ? (s.root_label || s.path_short) : 'No repository path';
+        g = { root: s.root, label: label, rows: [], newest: '' }; byRoot[s.root] = g; order.push(g);
+      }
       g.rows.push(s);
       if ((s.last_activity_iso || '') > g.newest) { g.newest = s.last_activity_iso; }
     });

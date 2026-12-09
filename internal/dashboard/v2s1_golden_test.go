@@ -40,6 +40,9 @@ func goldenPages(t *testing.T) map[string]string {
 	_, pages["detail-claude-code"], _ = v2Get(t, NewHandlerOptions(
 		&fakeSource{rows: []Session{claudeCode}, details: map[string]SessionDetail{"claudecode/claudecode-4e59c1bd": claudeCodeDetail}},
 		nil, Options{Now: func() time.Time { return v2Now }, CodeLink: codeLink}), "/session/claudecode/claudecode-4e59c1bd")
+	// The Overview with executions (D50, desk item 1): the hero figure, the stacked state bar with its legend and the
+	// fleet timeline across all five execution states. Kept as its own golden next to the empty-state overview.html.
+	_, pages["overview-executions"], _ = v2Get(t, v2Handler(ov4GoldenSource()), "/")
 	return pages
 }
 

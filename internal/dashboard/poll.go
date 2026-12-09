@@ -61,6 +61,7 @@ type apiSession struct {
 	StateTone   string       `json:"state_tone"`
 	GuardText   string       `json:"guard_text"`
 	PathShort   string       `json:"path_short"`
+	RootLabel   string       `json:"root_label,omitempty"`
 	LastISO     string       `json:"last_activity_iso,omitempty"`
 	Liveness    *apiLiveness `json:"liveness,omitempty"`
 }
@@ -224,7 +225,7 @@ func toAPISession(r sessionRow) apiSession {
 		g.State = r.Guard.State
 	}
 	return apiSession{Harness: r.Harness, ID: r.ID, Title: r.Title, Root: r.Root, LifecycleRoot: r.LifecycleRoot, Archived: r.Archived, State: r.State, Guard: g, Current: r.Current, LastActivity: r.LastActivity, Href: r.Href,
-		HarnessName: r.HarnessName, StateLabel: r.StateLabel, StateTone: r.StateTone, GuardText: r.GuardText, PathShort: r.PathShort, LastISO: r.LastISO,
+		HarnessName: r.HarnessName, StateLabel: r.StateLabel, StateTone: r.StateTone, GuardText: r.GuardText, PathShort: r.PathShort, RootLabel: r.RootLabel, LastISO: r.LastISO,
 		Liveness: apiLivenessFor(r.Liveness, r.UnavailableSince, r.Live)}
 }
 
@@ -242,7 +243,29 @@ func listRows(rows []Session, red *Redactor) (out []sessionRow, truncated string
 		out = append(out, row)
 	}
 	disambiguatePaths(out)
+	rootLabels(out)
 	return out, truncated
+}
+
+// rootLabels sets the group label of every row (the root relative to the lifecycle root when it lies under one, else
+// the short path of A1.4) and disambiguates two roots whose labels would be identical, with the same 6-hex suffix the
+// short paths use. groupRows and the list script both read the label, so a heading is never ambiguous.
+func rootLabels(rows []sessionRow) {
+	shared := map[string]map[string]bool{}
+	for i := range rows {
+		rows[i].RootLabel = groupLabel(rows[i].Root, rows[i].LifecycleRoot)
+		if rows[i].RootLabel != rows[i].Root {
+			if shared[rows[i].RootLabel] == nil {
+				shared[rows[i].RootLabel] = map[string]bool{}
+			}
+			shared[rows[i].RootLabel][rows[i].Root] = true
+		}
+	}
+	for i := range rows {
+		if len(shared[rows[i].RootLabel]) > 1 && rows[i].RootLabel != rows[i].Root {
+			rows[i].RootLabel += " (" + pathSuffix(rows[i].Root) + ")"
+		}
+	}
 }
 
 // disambiguatePaths gives a stable 6-hex suffix to the rows of one list whose shortened paths would render

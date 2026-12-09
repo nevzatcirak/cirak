@@ -162,7 +162,7 @@ func fetch(h http.Handler, target string) (int, string, http.Header) {
 
 func TestListRendersRowsWithBadgeLinkGuardAndState(t *testing.T) {
 	src := &fakeSource{rows: sampleRows()}
-	code, body, hdr := fetch(NewHandler(src, nil), "/")
+	code, body, hdr := fetch(NewHandler(src, nil), "/sessions")
 	if code != http.StatusOK {
 		t.Fatalf("GET / = %d", code)
 	}
@@ -183,7 +183,7 @@ func TestListRendersRowsWithBadgeLinkGuardAndState(t *testing.T) {
 
 func TestStateValuesAreNormalised(t *testing.T) {
 	rows := []Session{{Harness: "opencode", ID: "ses_x", State: "completed", Guard: Guard{Held: true, State: "<b>x</b>"}}}
-	_, body, _ := fetch(NewHandler(&fakeSource{rows: rows}, nil), "/")
+	_, body, _ := fetch(NewHandler(&fakeSource{rows: rows}, nil), "/sessions")
 	if strings.Contains(body, "<b>") {
 		t.Errorf("a guard state is rendered raw: %s", body)
 	}
@@ -196,13 +196,13 @@ func TestStateValuesAreNormalised(t *testing.T) {
 }
 
 func TestEmptyAndFailingSources(t *testing.T) {
-	code, body, _ := fetch(NewHandler(&fakeSource{rows: []Session{}}, nil), "/")
+	code, body, _ := fetch(NewHandler(&fakeSource{rows: []Session{}}, nil), "/sessions")
 	if code != http.StatusOK || !strings.Contains(body, "No sessions") || strings.Contains(body, "<table") {
 		t.Errorf("empty list = %d %s", code, body)
 	}
 	// Review #223 P3-1: a failing data source is 503 with Retry-After for the list as
 	// for the detail (one semantics); a configured-absent source is a 200 page.
-	code, body, hdr0 := fetch(NewHandler(&fakeSource{rowsErr: errors.New("boom <b>")}, nil), "/")
+	code, body, hdr0 := fetch(NewHandler(&fakeSource{rowsErr: errors.New("boom <b>")}, nil), "/sessions")
 	if code != http.StatusServiceUnavailable || !strings.Contains(body, "Data source unavailable") || strings.Contains(body, "boom") || hdr0.Get("Retry-After") == "" {
 		t.Errorf("failing list = %d %s", code, body)
 	}
@@ -212,7 +212,7 @@ func TestEmptyAndFailingSources(t *testing.T) {
 		t.Errorf("failing detail = %d retry=%q %s (review #243 P3-1: Retry-After on the detail too)", code, hdr.Get("Retry-After"), body)
 	}
 	checkSecurityHeaders(t, "503", hdr)
-	code, body, _ = fetch(NewHandler(NullSource{}, nil), "/")
+	code, body, _ = fetch(NewHandler(NullSource{}, nil), "/sessions")
 	if code != http.StatusOK || !strings.Contains(body, "No data source is connected.") {
 		t.Errorf("null source = %d %s", code, body)
 	}
@@ -243,7 +243,7 @@ func assertNoActiveContent(t *testing.T, what, body string) {
 func TestListEscapesHostileValues(t *testing.T) {
 	title, root, id := hostile()
 	rows := []Session{{Harness: "opencode", ID: id, Title: title, Root: root, State: "idle", CurrentExecution: `<b>exec</b>`}}
-	_, body, _ := fetch(NewHandler(&fakeSource{rows: rows}, nil), "/")
+	_, body, _ := fetch(NewHandler(&fakeSource{rows: rows}, nil), "/sessions")
 	assertNoActiveContent(t, "list", body)
 	if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
 		t.Errorf("title is not shown escaped:\n%s", body)
@@ -355,7 +355,7 @@ func TestRenderingCaps(t *testing.T) {
 	for i := 0; i < maxListRows+50; i++ {
 		rows = append(rows, Session{Harness: "opencode", ID: fmt.Sprintf("ses_%04d", i), State: "idle"})
 	}
-	_, body, _ := fetch(NewHandler(&fakeSource{rows: rows}, nil), "/")
+	_, body, _ := fetch(NewHandler(&fakeSource{rows: rows}, nil), "/sessions")
 	if n := strings.Count(body, "<tr data-harness="); n != maxListRows {
 		t.Errorf("rendered %d rows, want %d", n, maxListRows)
 	}
@@ -364,7 +364,7 @@ func TestRenderingCaps(t *testing.T) {
 	}
 
 	long := strings.Repeat("é", 400) // multi-byte: a byte cut would break UTF-8
-	_, body, _ = fetch(NewHandler(&fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_l", Title: long, Root: long, State: "idle"}}}, nil), "/")
+	_, body, _ = fetch(NewHandler(&fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_l", Title: long, Root: long, State: "idle"}}}, nil), "/sessions")
 	if strings.Contains(body, long) || !strings.Contains(body, strings.Repeat("é", maxTitleRunes)+"…") {
 		t.Errorf("long title not cut on a rune boundary")
 	}

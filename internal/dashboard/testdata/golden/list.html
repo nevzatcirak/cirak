@@ -13,8 +13,8 @@
 <header class="topbar"><div class="wrap bar">
 <span class="brand">Cirak</span>
 <details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
-<li><a href="/" aria-current="page">Overview</a></li>
-<li><a href="/sessions">Sessions</a></li>
+<li><a href="/">Overview</a></li>
+<li><a href="/sessions" aria-current="page">Sessions</a></li>
 <li><a href="/audit">Audit</a></li>
 <li><a href="/health">Health</a></li>
 </ul></nav></details>
@@ -36,13 +36,13 @@
 <label class="visually-hidden" for="f-harness">Harness</label>
 <select class="select" id="f-harness"><option value="">All harnesses</option><option value="opencode">OpenCode</option><option value="claudecode">Claude Code</option></select>
 </div>
-<a class="btn" href="/?archived=1">Show archived</a>
-<a class="btn btn--primary" href="/">Refresh</a>
+<a class="btn" href="/sessions?archived=1">Show archived</a>
+<a class="btn btn--primary" href="/sessions">Refresh</a>
 <span class="label" id="status">4 sessions, updated <time datetime="2026-11-21T17:48:05Z" title="2026-11-21 17:48:05Z">0 s ago</time></span>
 </div>
 <div id="live">
 <section class="group" aria-labelledby="grp-1">
-<h2 id="grp-1"><span title="/srv/demo/work/payments-api/services/billing">…/services/billing</span></h2>
+<h2 id="grp-1"><span title="/srv/demo/work/payments-api/services/billing">payments-api/services/billing</span></h2>
 <p class="label">1 session</p>
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-1">
 <table>
@@ -57,7 +57,7 @@
 </tbody></table></div>
 </section>
 <section class="group" aria-labelledby="grp-2">
-<h2 id="grp-2"><span title="/srv/demo/work/tools/config-loader">/srv/demo/work/tools/config-loader</span></h2>
+<h2 id="grp-2"><span title="/srv/demo/work/tools/config-loader">tools/config-loader</span></h2>
 <p class="label">1 session</p>
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-2">
 <table>
@@ -72,7 +72,7 @@
 </tbody></table></div>
 </section>
 <section class="group" aria-labelledby="grp-3">
-<h2 id="grp-3"><span title="/srv/demo/work/site/docs">/srv/demo/work/site/docs</span></h2>
+<h2 id="grp-3"><span title="/srv/demo/work/site/docs">site/docs</span></h2>
 <p class="label">1 session</p>
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-3">
 <table>
@@ -87,7 +87,7 @@
 </tbody></table></div>
 </section>
 <section class="group" aria-labelledby="grp-4">
-<h2 id="grp-4"><span title="/srv/demo/work/spikes/cache">/srv/demo/work/spikes/cache</span></h2>
+<h2 id="grp-4"><span title="/srv/demo/work/spikes/cache">…/spikes/cache</span></h2>
 <p class="label">1 session</p>
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="grp-4">
 <table>
@@ -112,12 +112,9 @@
 
 
 
+
 </main>
 <script src="/dashboard.js"></script>
 <script src="/dashboard-list.js"></script>
 </body>
 </html>
-
-
-
-
