@@ -1,0 +1,185 @@
+package runner
+
+// ADR-035 slice S1 (D61): create_session for claudecode. The runner draws the uuid, checks it against every project name,
+// reserves its guard, runs the fixed no-tool one-turn bootstrap child in the authorized directory and admits the new session
+// by root. It never retries: a child that may have run is an unknown outcome for the caller.
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/execution"
+)
+
+// CreateSession runs one create. The error is a definite refusal (nothing was started) unless the result says Started.
+func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams) (claudecode.CreateResult, error) {
+	var res claudecode.CreateResult
+	su := e.cfg.SingleUser
+	if su == nil {
+		return res, execution.Fail("FORBIDDEN", "claude_two_user: create_session for claudecode needs the single_user mode")
+	}
+	if len(e.cfg.AllowedVersions) == 0 {
+		return res, execution.Fail("FORBIDDEN", "no Claude Code version is pinned (harness.claude.versions)")
+	}
+	if su.Exists == nil || su.Resolve == nil {
+		return res, execution.Fail("FORBIDDEN", "the session store is not configured for create")
+	}
+	model, merr := e.effectiveModel("")
+	if merr != nil {
+		return res, merr
+	}
+	// ADR-035 2.2 items 1 and 2: a fresh crypto/rand uuid, refused when a transcript of it exists under any project name; one
+	// redraw, then uuid_collision. A check that cannot complete fails closed.
+	uuid := ""
+	for draw := 0; draw < 2; draw++ {
+		u, err := e.cfg.NewUUID()
+		if err != nil || !claudecode.ValidUUID(u) {
+			return res, execution.Fail("UPSTREAM_FAILURE", "a session id could not be drawn")
+		}
+		hit, err := su.Exists(ctx, u)
+		if err != nil {
+			return res, execution.Fail("UPSTREAM_FAILURE", "the session store could not be checked")
+		}
+		if !hit {
+			uuid = u
+			break
+		}
+		res.Redraw = true
+	}
+	if uuid == "" {
+		return res, execution.Fail("UPSTREAM_FAILURE", "uuid_collision: the drawn session ids already exist")
+	}
+	session := "claudecode:" + uuid
+	res.SessionID = session
+
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return res, execution.Fail("UPSTREAM_FAILURE", "manager closed")
+	}
+	if e.busy[session] != "" {
+		e.mu.Unlock()
+		return res, execution.Fail("UPSTREAM_FAILURE", "uuid_collision: the drawn session id is in use")
+	}
+	r := e.newCreateRun(uuid, session, model, p)
+	e.busy[session] = r.id
+	e.runs[r.id] = r
+	e.wg.Add(1)
+	e.mu.Unlock()
+
+	slot := false
+	reject := func(err error) (claudecode.CreateResult, error) {
+		e.mu.Lock()
+		if e.busy[session] == r.id {
+			delete(e.busy, session)
+		}
+		delete(e.runs, r.id)
+		if slot {
+			e.children--
+		}
+		e.mu.Unlock()
+		e.wg.Done()
+		return res, err
+	}
+	if err := e.preflightCreate(ctx, r); err != nil {
+		return reject(err)
+	}
+	e.mu.Lock()
+	if e.children >= e.cfg.MaxChildren {
+		e.mu.Unlock()
+		return reject(busyErr("child capacity reached", true))
+	}
+	e.children++
+	slot = true
+	e.mu.Unlock()
+	err := e.cfg.History.BeginTurn(uuid, r.id, claudecode.TurnStart{Prompt: claudecode.CirakBootstrapPrompt, Principal: p.Principal, KeyHashPrefix: p.KeyHash})
+	if err != nil {
+		return reject(execution.Fail("UPSTREAM_FAILURE", "history store unavailable"))
+	}
+	res.Started = true
+	go e.work(r, claudecode.CirakBootstrapPrompt)
+	select {
+	case <-r.done:
+	case <-ctx.Done():
+		res.Outcome = "unknown" // the child goes on under its own cap; the caller learns nothing more
+		return res, nil
+	}
+	v := r.verdictCopy()
+	res.Outcome = v.State
+	if !v.Decided {
+		res.Outcome = "unknown"
+	}
+	res.IdentityMismatch = v.Reason == "IDENTITY_MISMATCH" || v.Code == "IDENTITY_MISMATCH"
+	if res.Outcome != "completed" || res.IdentityMismatch {
+		return res, nil
+	}
+	// ADR-035 2.2 item 6: the new session exists only as root admission finds it: its transcript under exactly one project
+	// name that resolves to exactly the requested directory.
+	a, err := su.Resolve(ctx, uuid)
+	if err == nil && a.Dir == r.root && a.UUID == uuid {
+		res.Admitted = true
+	}
+	return res, nil
+}
+
+func (e *Executor) newCreateRun(uuid, session, model string, p claudecode.CreateParams) *run {
+	r := e.newRun(uuid, Request{Session: session, Principal: p.Principal, Model: model}, &claudecode.Admitted{ID: session, UUID: uuid, Dir: p.Dir})
+	r.adm = nil // nothing to re-check before exec: the transcript does not exist yet
+	r.create, r.runMax = true, e.cfg.CreateRunMax
+	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: p.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: []string{}, PermissionMode: "dontAsk"})
+	return r
+}
+
+// preflightCreate is the create preflight: the writer lock of the new id, the path checks and the Policy's identity check of
+// the directory, the wrapper, and the deny overlap. A failure starts no child.
+func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
+	su := e.cfg.SingleUser
+	if err := e.cfg.Locks.Ensure(r.session); err != nil {
+		return execution.Fail("FORBIDDEN", "writer ownership of the session could not be taken")
+	}
+	if err := e.cfg.RootCheck(r.root); err != nil {
+		return execution.Fail("FORBIDDEN", "the directory failed the path checks")
+	}
+	if su.RootCheck != nil {
+		ok, err := su.RootCheck(ctx, r.session, r.root)
+		if err != nil {
+			return execution.Fail("UPSTREAM_FAILURE", "the workspace check could not complete")
+		}
+		if !ok {
+			return execution.Fail("FORBIDDEN", "workspace not authorized")
+		}
+	}
+	if err := checkCommand(e.cfg); err != nil {
+		return execution.Fail("FORBIDDEN", "the wrapper failed validation")
+	}
+	entries, err := claudecode.SingleUserDenyEntries(su.Home, su.Deny)
+	if err != nil {
+		return execution.Fail("FORBIDDEN", "the deny list is invalid")
+	}
+	for _, d := range entries {
+		if claudecode.PathsOverlap(r.root, d) {
+			return execution.Fail("FORBIDDEN", "the directory overlaps a protected path")
+		}
+	}
+	return nil
+}
+
+// NewSessionUUID draws an RFC 9562 version-4 uuid in lower case from crypto/rand (ADR-035 2.2 item 1). It is never derived
+// from caller input.
+func NewSessionUUID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	u := fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	if !claudecode.ValidUUID(u) {
+		return "", errors.New("claudecode: drew an invalid uuid")
+	}
+	return strings.ToLower(u), nil
+}

@@ -60,7 +60,12 @@ type createEvidence struct {
 	posted            bool // the native POST was sent
 	replay            bool // the outcome returned is a recorded one
 	created           bool
-	sessionID         string // "opencode:ses_..." only when well formed
+	sessionID         string // "opencode:ses_..." or "claudecode:<uuid>" only when well formed
+	// ADR-035 2.3 (claudecode only): the harness, the bootstrap verdict, identity mismatch and the uuid redraw.
+	harness          string
+	bootstrapOutcome string
+	identityMismatch bool
+	uuidRedraw       bool
 }
 
 type createEvKey struct{}
@@ -102,8 +107,10 @@ func NewCreateConfig(cfg *lifecycle.Config) (*CreateConfig, error) {
 }
 
 // CreateInput is the create_session request. There is no field for a prompt, permission, agent,
-// model, parentID or workspaceID: the generated input schema rejects any other property.
+// model, parentID or workspaceID: the generated input schema rejects any other property. Harness
+// is opencode (the default) or claudecode (ADR-035 S1).
 type CreateInput struct {
+	Harness        string `json:"harness,omitempty"`
 	Root           string `json:"root"`
 	Subdirectory   string `json:"subdirectory,omitempty"`
 	Title          string `json:"title,omitempty"`
@@ -121,6 +128,9 @@ type CreateOutput struct {
 	// idempotency key (H5 live finding). Every other field is returned verbatim, so created stays
 	// true on a replay: this field is how a client tells a replay from the first answer.
 	Replay bool `json:"replay,omitempty"`
+	// Profile is the tool profile a claudecode session runs with (ADR-035 3.1): read_only in S1.
+	// Omitted for opencode.
+	Profile string `json:"profile,omitempty"`
 }
 
 // createError is an *execution.Error that also carries the evidence the audit line of slice S5
@@ -131,6 +141,9 @@ type createError struct {
 	// than the requested path: the POST may already have bootstrapped an instance (and loaded
 	// plugins) at a path the Bridge did not check (ADR-022 4.1 step 5).
 	BootstrapMayBeOutsideRoot bool
+	// IdentityMismatch is set when the claudecode bootstrap's init event named another session or
+	// directory (ADR-035 2.2 item 4).
+	IdentityMismatch bool
 }
 
 func (e *createError) Error() string { return e.E.Error() }
@@ -221,6 +234,19 @@ func (r *createRegistry) notePost(now time.Time) {
 	r.mu.Lock()
 	r.posts = append(r.posts, now)
 	r.mu.Unlock()
+}
+
+// unnotePost gives back one unit noted at t (the newest with that time): a claudecode create the adapter refused before
+// anything started (R998-FIX-1, A P3-3).
+func (r *createRegistry) unnotePost(t time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.posts) - 1; i >= 0; i-- {
+		if r.posts[i].Equal(t) {
+			r.posts = append(r.posts[:i], r.posts[i+1:]...)
+			return
+		}
+	}
 }
 
 // ---- the tool -------------------------------------------------------------------------
@@ -314,6 +340,15 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	if n := len(a.IdempotencyKey); n < 8 || n > 128 {
 		return nil, execution.Fail("INVALID_INPUT", "idempotency_key must be 8 to 128 bytes")
 	}
+	harness := a.Harness
+	switch harness {
+	case "", harnessOpenCode:
+		harness = harnessOpenCode
+	case harnessClaudeCode:
+	default:
+		return nil, execution.Fail("INVALID_INPUT", "harness must be opencode or claudecode")
+	}
+	createEv(ctx).harness = harness
 	depth, ok := subdirDepth(a.Subdirectory)
 	if !ok {
 		return nil, execution.Fail("INVALID_INPUT", "subdirectory must be a relative, clean path without .. or control characters")
@@ -335,7 +370,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 
 	sum := sha256.Sum256([]byte(a.IdempotencyKey))
 	keyHash := hex.EncodeToString(sum[:])
-	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title}, "\x00")))
+	// ADR-035 2.3: the harness is part of the request, so the same key with another harness is
+	// IDEMPOTENCY_CONFLICT (the default and an explicit opencode are the same request).
+	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness}, "\x00")))
 	rec, owner, err := c.reg.reserve(keyHash, fp)
 	if err != nil {
 		return nil, err
@@ -372,6 +409,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 			panic(p)
 		}
 	}()
+	if harness == harnessClaudeCode {
+		return c.runClaude(ctx, s, root, a, keyHash, rec)
+	}
 	out, err := c.run(ctx, s, root, a, keyHash, rec, fp)
 	return out, err
 }

@@ -1192,16 +1192,35 @@ title, state, updated_at?, created_by_bridge, archived}], next_offset?, aggregat
 idempotency key and input (H5 live finding): every other field is the recorded output verbatim, so
 `created` stays `true` on a replay. A first answer never carries it. The
 input schema has no other property: a `prompt`, `permission`, `agent`, `model`, `parentID`,
-`workspaceID` or `harness` is rejected before the handler runs (the first prompt needs the O2
-flag and slice S9, D16 Q7; only `opencode` exists until ADR-021 is wired).
+`workspaceID` is rejected before the handler runs (the first prompt needs the O2
+flag and slice S9, D16 Q7). `harness` is optional, `opencode` (the default) or `claudecode` (below).
 
 **ADR-030 section 5 worker flow.** The create stays bare: the model/agent are chosen on the
 **first `send_prompt`** of the returned session, after `get_harness_capabilities` has shown the
 allowed models/agents and each agent's permission summary. The first prompt takes the same
 authorization, allowlist and live-validation path as an existing session, and the execution view and
-history carry the effective pair; the same session can be continued with a different pair. A Claude
-Code session **cannot be created** until ADR-021 A1/D41 lands: use an existing `claudecode:` session,
-and `get_harness_capabilities` reports `session_creation: false` with the dependency reason.
+history carry the effective pair; the same session can be continued with a different pair.
+
+**ADR-035 S1: `harness: "claudecode"`** (single_user mode with root admission only; otherwise `FORBIDDEN`
+`claude_off`/`claude_two_user` and nothing starts). The path, the idempotency registry, `create_per_hour` (shared by both
+harnesses: a Claude create counts against the OpenCode ones and the reverse) and the audit line are those above;
+`max_sessions`/`max_total_sessions` count the root-admitted Claude sessions (caps per harness). The one native write is a
+fixed no-tool one-turn bootstrap child with a fresh uuid; the answer adds `profile: "read_only"` and the title is not stored.
+A definite refusal by the adapter (nothing started: the path or lock check, child capacity, the history store, a uuid
+collision) frees the key and does not cost the hourly unit. Once the bootstrap may have started, any failure, a panic
+included, is `UNKNOWN_OUTCOME` and the key never starts a second bootstrap.
+- **Synchronous, longer than the transport window.** The call waits for the bootstrap, up to `create_run_max` (120 s), but a
+  response has only `execution.MaxWait` plus a margin (30 s) after the request body to be written. A bootstrap that outlasts
+  that window loses its response while the record survives: call again with the **same** `idempotency_key` to read the
+  recorded outcome (never a new key, which would start another bootstrap).
+- **A caller that disconnects** mid-bootstrap is recorded `UNKNOWN_OUTCOME` (bootstrap outcome `unknown`) for good, even if
+  the child later completes and the session is admitted: fail-closed, never re-evaluated; find the session through the
+  catalog.
+- **Before S4 (runbook).** `session_creation` reports `true` as soon as the adapter is single_user with a create root, but
+  ADR-035 S4 has not yet settled U1 (`--session-id` writes the expected transcript), U7 (the reported `permissionMode`) or
+  `--tools ""` on the pinned CLI. If any is false, every create ends `UNKNOWN_OUTCOME` (`identity_mismatch=true` or not
+  admitted) and leaves a real session with its guard held. Until S4 passes, make the first Claude create on a new CLI pin a
+  supervised canary and stop on the first `identity_mismatch=true`; clear a held guard with `cirak admin release-guard`.
 
 - **Authority** is the lifecycle configuration plus the live directory (ADR-022 3.2), not the
   ACL: a created session is NOT in `CIRAK_ALLOWED_SESSIONS` and the existing tools do not act on
