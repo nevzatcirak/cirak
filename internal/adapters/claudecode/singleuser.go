@@ -39,6 +39,9 @@ type SingleUserRuntime struct {
 	// applies it before every start so the path does not rely on the caller having run it (defence in depth, R784-FIX-1
 	// #786 P3-1). nil (unit tests) skips it; the production wiring always sets it and refuses until the Policy is installed.
 	RootCheck func(ctx context.Context, session, dir string) (bool, error)
+	// Exists is the collision check of create_session (ADR-035 S1): whether a transcript of the uuid exists under any project
+	// name. nil refuses every create.
+	Exists func(ctx context.Context, uuid string) (bool, error)
 }
 
 const maxSingleDeny = 256

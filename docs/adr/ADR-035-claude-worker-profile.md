@@ -1,7 +1,7 @@
 # ADR-035: Claude worker profile (create and drive write-capable Claude Code sessions through Cirak)
 
-Date: 2026-12-08. Status: **PROPOSED**. This is a design document only: it writes no code and changes no default, and nothing in it is
-enabled until its slices are merged and the maintainer has answered section 9. It was written for maintainer decision **D60**
+Date: 2026-12-08. Status: **ACCEPTED (D61, 2026-12-09)**. Accepting it writes no code and changes no default: nothing in it is
+enabled until its slices are merged, and the worker profile ships only after S4 passes in full (section 9, Q2 and Q10). It was written for maintainer decision **D60**
 (2026-12-08, issue #117): "Chat must start and drive ALL worker sessions through Cirak, OpenCode and Claude Code". It replaces
 the interim of **D59**, where Claude workers A and B run interactively in `tmux` with the native `/loop`, once it ships.
 
@@ -38,6 +38,19 @@ The status stays **PROPOSED**. Maintainer questions Q6 to Q10 are new.
 - **Q7 (b):** `allowManagedPermissionRulesOnly` drops `--allowedTools` rules (E36). The consequence is stated, and U14 is
   for the inline document.
 The status stays **PROPOSED**. Q1 to Q10 stay open.
+
+**Acceptance (2026-12-09, task #994).** The maintainer answered every question of section 9 with its recommendation in
+**D61** (https://github.com/nevzatcirak/cirak/issues/117#issuecomment-7545101447):
+- Q6: option (a), a separate machine user or GitHub App, with U15 settled first;
+- Q7: option (a), a per-worker `CLAUDE_CONFIG_DIR` and login;
+- Q10: accepted, gated on a full S4.
+Only these parts changed:
+- this header and the acceptance note;
+- section 9 (answers recorded);
+- the "Settings scopes" recommendation of 3.4 (now the decision);
+- section 6 (its preconditions);
+- section 7 (slice adjustments for Q6, Q7 and Q10, and the S1 as-built scope).
+The design text is otherwise unchanged.
 
 It amends, **for one new profile only**, and only when a slice is merged:
 
@@ -432,8 +445,9 @@ Claude Code edits. `CheckArgvWorker` pins only the inline text. The options are:
 | (c) **Refuse on widening** | before each worker start, the Bridge reads the user settings file and refuses if any widening key is present | Breaks the A1 discipline (A1 2.5 item 8: the Bridge never reads contents under `~/.claude`), so it needs an amendment. It is check-then-use: the operator's interactive session can edit the file after the check. |
 | (d) `--setting-sources` without `user` | excludes the user scope | Not documented whether an empty or `project`-only value is accepted, and `project` must stay excluded (A1 2.5 item 4); U-item for S4 if chosen. |
 
-**Recommendation: (a)**, with (b) as the stricter alternative where the maintainer accepts a host-wide managed file. This is
-**Q7, open**. Until Q7 is decided and an S4 **hostile-user-settings probe** passes, the worker profile **does not ship**. The
+**Decided (D61, Q7): option (a)**, a per-worker `CLAUDE_CONFIG_DIR` with a Cirak-pinned `settings.json` and a per-worker
+subscription login (the maintainer logs each worker in once). Until S2 renders it and an S4 **hostile-user-settings probe**
+passes, the worker profile **does not ship**. The
 probe uses a user-scope file with `permissions.allow: ["Edit"]`, `sandbox.filesystem.allowWrite: ["~/"]`,
 `allowedDomains: ["example.org"]`, `excludedCommands: ["sh"]` and `allowAllUnixSockets: true`, and a worker run must still be
 denied every widened action.
@@ -627,7 +641,14 @@ Follow-ups, not designed here:
    allowlist.
 4. **A persisted idempotency record** that survives a Bridge restart (section 4).
 
-## 6. Migration (after S4 passes and Q1 to Q10 are decided)
+## 6. Migration (after S4 passes in full; Q1 to Q10 decided in D61)
+
+Preconditions, from D61:
+- **Q6 (a):** the workers' machine user (or GitHub App) and its per-worker token exist, created by the maintainer. U15 is
+  settled before this step.
+- **Q7 (a):** each worker's `CLAUDE_CONFIG_DIR` exists, with its pinned `settings.json`, and the maintainer has logged that
+  directory in once.
+- **Q10:** S4 has passed in full. Only then do workers A and B share the `cirak` uid with the Bridge and OpenCode.
 
 1. The maintainer sets `harness.claude.mode: single_user` (already the case on neva-cloud), `harness.claude.worker_roots:
    /opt/cirak/workspace/workers/a:/opt/cirak/workspace/workers/b`, `harness.claude.worker_egress`, and the lifecycle root
@@ -653,7 +674,26 @@ Each slice: RED first (the run is shown in the PR), then GREEN; gates as in the 
 (the A1 section 7 helper: it answers `--version`, prints a fixed `system/init` and `result`, and records argv, environment, cwd
 and stdin), a temp `HOME`, no network, no login, no real `~/.claude`. "Never opened" claims use the recorded-open sentinel.
 
+**Slice adjustments from D61.**
+- **S2** renders the Q7 (a) `CLAUDE_CONFIG_DIR` in the closed worker environment and uses it as the config root of 2.2 for
+  worker roots. It renders the Q3 `.gh/<w>` exception and `GH_CONFIG_DIR`/`GIT_CONFIG_GLOBAL`, and the Q9 creation record (only
+  Cirak-created sessions get the worker profile).
+- **S3** interrupts Cirak's own run when a holder appears mid-run (Q4).
+- **S4** includes the hostile-user-settings probe under a per-worker `CLAUDE_CONFIG_DIR`, the U15 check for the Q6 machine
+  user, and the full probe list. Its pass is the Q10 gate.
+- The **planner-authority last-editor check** (Q6) is a WORKER BOOTSTRAP rule written once (a) is live. It is not code here.
+
 ### S1: create for `claudecode`
+
+**As built (task #994).** S1 creates under `~/.claude` only: worker roots and their config root arrive with S2, so a session
+S1 creates gets the read-only profile (`profile: "read_only"`). The bootstrap's post-init check expects `permissionMode`
+`dontAsk`, the mode its argv sets. The reported field name is still U7 for S4.
+
+**DESIGN-QUESTION (first prompt).** 2.2 item 7 and the S1 test "with a first prompt, `send_prompt` is called with the derived
+key" rest on ADR-022 4.1 step 6. ADR-022 accepts that field only after its slice S9 (O2, an ADR-012 amendment), which is not
+accepted: `create_session` has **no `prompt` field** today, for either harness. S1 therefore keeps it out. The prompt is still
+rejected by the input schema, and a caller prompt cannot reach the bootstrap. The caller sends the first prompt with
+`send_prompt` after `created: true`. Adding the field is a maintainer decision (ADR-022 S9), not a change to this slice.
 
 RED tests:
 - `create_session {harness:"claudecode"}` in `two_user` mode gives `FORBIDDEN`/`claude_two_user`, and the fake records no exec;
@@ -793,6 +833,10 @@ denial and a positive control fails the slice. A failed S4 blocks the migration 
   argv. Not in this ADR.
 
 ## 9. Maintainer questions (with recommendations)
+
+**Decided in D61 (2026-12-09): every recommendation below is taken.** Q6 is option (a) (U15 settled first; the planner
+authority stays "authored by nevzatcirak", and the bootstrap rules gain a last-editor check once (a) is live). Q7 is option (a).
+Q10 is accepted for A and B only after S4 passes in full, with Q6 and Q7 in place. The question text is kept as written.
 
 1. **Q1, permission mode.** `dontAsk` with exactly the 3.2 approval list in `--allowedTools` (four bare names and the two
    `d`-scoped rules) and `--permission-prompts none`

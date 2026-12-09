@@ -88,7 +88,8 @@ type args struct {
 	CreatedByBridge *bool
 	HarnessName     string
 	IncludeArchived bool
-	// create_session (ADR-022 4.1).
+	// create_session (ADR-022 4.1; Harness: ADR-035 S1).
+	Harness      string
 	Subdirectory string
 	Title        string
 	// reply_permission (ADR-024 4).
@@ -477,8 +478,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if s.Create != nil {
-			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission, agent or model, makes exactly one native write per accepted request and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
-				return args{Root: a.Root, Subdirectory: a.Subdirectory, Title: a.Title, IdempotencyKey: a.IdempotencyKey}
+			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, read_only profile, no title stored) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission, agent or model, makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
+				return args{Harness: a.Harness, Root: a.Root, Subdirectory: a.Subdirectory, Title: a.Title, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
 		if s.Archive != nil {

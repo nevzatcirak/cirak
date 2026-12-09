@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"time"
 
@@ -270,8 +271,9 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 	if err != nil {
 		return failed("OBSERVATION_UNAVAILABLE", "native status unavailable", err)
 	}
-	msgs, err := x.runner.History(ctx, x.native)
+	msgs, err := readTurnHistory(ctx, x.runner, x.native, messageID)
 	if err != nil {
+		x.noteHistoryFailure(executionID, err)
 		return failed("OBSERVATION_UNAVAILABLE", "native history unavailable", err)
 	}
 	permissions, err := x.runner.Permissions(ctx)
@@ -472,6 +474,144 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 		})
 	}
 	return nil
+}
+
+// The production client pages: a signature change that made it stop satisfying HistoryPager would silently bring back the
+// unpaged read (and #993), so it is a compile error instead.
+var _ HistoryPager = (*opencode.Client)(nil)
+
+// HistoryPager is the optional Runner capability to read the native history in bounded pages, newest first. The production
+// client has it (the same read as read_session_history).
+type HistoryPager interface {
+	HistoryPage(ctx context.Context, id string, limit int, before string) ([]opencode.Message, string, error)
+}
+
+var (
+	// probeHistoryPage is the size of one page of the reconciliation read; probeHistoryMaxPages bounds how far back it walks.
+	probeHistoryPage     = 50
+	probeHistoryMaxPages = 40
+)
+
+// errHistoryDepth is a turn whose user message lies beyond the bounded window: the read is incomplete, so it is unavailable, never
+// a guess from the newest pages alone.
+var errHistoryDepth = errors.New("the turn's user message is beyond the bounded history window")
+
+// readTurnHistory reads what the reconciliation of one turn needs: the turn's own user message and every message after it.
+// A Runner that can page reads the newest pages and stops at the page that holds the user message. The unpaged read downloads the
+// whole session in one response, which a long session outgrows (the 8 MiB response cap, the 5 s probe window) while the paged read
+// of the same session keeps working (#993). A Runner that cannot page keeps the unpaged read. The result is chronological.
+func readTurnHistory(ctx context.Context, r Runner, session, userMessageID string) ([]opencode.Message, error) {
+	pager, ok := r.(HistoryPager)
+	if !ok {
+		return r.History(ctx, session)
+	}
+	var pages [][]opencode.Message
+	before := ""
+	for n := 0; ; n++ {
+		page, next, err := pager.HistoryPage(ctx, session, probeHistoryPage, before)
+		if err != nil {
+			return nil, err
+		}
+		pages = append(pages, page)
+		if next == "" || holdsUserMessage(page, session, userMessageID) {
+			break
+		}
+		if next == before || n+1 >= probeHistoryMaxPages {
+			return nil, errHistoryDepth
+		}
+		before = next
+	}
+	var out []opencode.Message
+	for i := len(pages) - 1; i >= 0; i-- {
+		out = append(out, pages[i]...)
+	}
+	return out, nil
+}
+
+// admissionHistoryPages is how many of the newest pages the admission read scans for an unfinished assistant message.
+var admissionHistoryPages = 4
+
+// readAdmissionHistory is the history read of send_prompt admission (#993, R995-FIX-1): the newest admissionHistoryPages pages,
+// chronological, for the "unfinished assistant message" check. The unpaged read of a long session fails on the 8 MiB cap, which
+// left the session unusable for every later prompt. Messages older than the window are not scanned: a native session cannot be
+// idle with an unfinished assistant message that later messages were written after, so the window holds the live state. A Runner
+// that cannot page keeps the unpaged read.
+func readAdmissionHistory(ctx context.Context, r Runner, session string) ([]opencode.Message, error) {
+	pager, ok := r.(HistoryPager)
+	if !ok {
+		return r.History(ctx, session)
+	}
+	var out []opencode.Message
+	before := ""
+	for n := 0; n < admissionHistoryPages; n++ {
+		page, next, err := pager.HistoryPage(ctx, session, probeHistoryPage, before)
+		if err != nil {
+			return nil, err
+		}
+		out = append(append([]opencode.Message(nil), page...), out...)
+		if next == "" || next == before {
+			break
+		}
+		before = next
+	}
+	return out, nil
+}
+
+func holdsUserMessage(page []opencode.Message, session, id string) bool {
+	for _, m := range page {
+		if m.Info.SessionID == session && m.Info.ID == id && m.Info.Role == "user" {
+			return true
+		}
+	}
+	return false
+}
+
+// historyFailureClass names why a history read failed, in closed words, for the one log line of a run.
+func historyFailureClass(err error) string {
+	var h *opencode.HTTPError
+	switch {
+	case errors.Is(err, opencode.ErrResponseTooLarge):
+		return "response_too_large"
+	case errors.Is(err, errHistoryDepth):
+		return "beyond_window"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.As(err, &h):
+		return "http_status_" + httpClass(h.Status)
+	case errors.Is(err, opencode.ErrTransport):
+		return "transport"
+	case errors.Is(err, opencode.ErrInvalidResponse):
+		return "invalid_response"
+	}
+	return "other"
+}
+
+func httpClass(status int) string {
+	switch {
+	case status >= 500:
+		return "5xx"
+	case status >= 400:
+		return "4xx"
+	}
+	return "other" // 1xx, 2xx (never an error) and 3xx
+}
+
+// noteHistoryFailure writes one warning per run and failure class (the classes are a closed set of a few words) (no message content, no URL): the unavailable outcome alone
+// does not say what the read hit, and a probe repeats every interval.
+func (x *run) noteHistoryFailure(executionID string, err error) {
+	class := historyFailureClass(err)
+	x.mu.Lock()
+	seen := x.historyFailuresLogged[class]
+	if x.historyFailuresLogged == nil {
+		x.historyFailuresLogged = map[string]bool{}
+	}
+	x.historyFailuresLogged[class] = true
+	x.mu.Unlock()
+	if !seen && class != "canceled" {
+		slog.Warn("native history read failed", "event", "history_read_failed", "execution_id", executionID, "class", class)
+	}
 }
 
 func terminalState(msg opencode.Message) string {

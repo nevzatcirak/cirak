@@ -7,6 +7,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
 // SingleUserConfig is everything OpenSingleUser needs (ADR-021 A1, slice S3): the caller's own claude binary, the caller's
@@ -93,7 +94,7 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 	rc.Model, rc.AllowedModels, rc.MaxTurns, rc.MaxBudgetUSD = cfg.Model, cfg.AllowedModels, cfg.MaxTurns, cfg.MaxBudgetUSD
 	rc.AllowedVersions, rc.Tools = versions, tools
 	h := &Harness{}
-	rc.SingleUser = &claudecode.SingleUserRuntime{Home: cfg.Home, UID: cfg.ServiceUID, Deny: cfg.Deny, Resolve: disc.Resolve, Tree: tree,
+	rc.SingleUser = &claudecode.SingleUserRuntime{Home: cfg.Home, UID: cfg.ServiceUID, Deny: cfg.Deny, Resolve: disc.Resolve, Exists: disc.Exists, Tree: tree,
 		RootCheck: h.CheckRoot}
 	rc.Locks, rc.History = locks, store
 	if cfg.Spawner != nil {
@@ -169,3 +170,16 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 	}
 	return out, nil
 }
+
+// CreateSession is create_session for claudecode (ADR-035 S1): only in the single-user mode with root admission, where the
+// runner draws the uuid, runs the fixed bootstrap child in dir and admits the new session by root. dir is the canonical
+// directory the lifecycle grant authorized.
+func (h *Harness) CreateSession(ctx context.Context, p claudecode.CreateParams) (claudecode.CreateResult, error) {
+	if h == nil || h.disc == nil {
+		return claudecode.CreateResult{}, execution.Fail("FORBIDDEN", "claude_two_user: create_session for claudecode needs the single_user mode")
+	}
+	return h.ex.CreateSession(ctx, p)
+}
+
+// CanCreate reports whether create_session for claudecode is configured: the single-user mode with root admission.
+func (h *Harness) CanCreate() bool { return h.RootAdmission() }
