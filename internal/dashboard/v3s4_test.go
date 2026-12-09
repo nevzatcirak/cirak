@@ -101,22 +101,31 @@ func TestV3S4NavMarksOverviewAndSessionsCurrent(t *testing.T) {
 // ---- the hero and the stacked bar -----------------------------------------------------------------------------
 
 func TestV3S4FiveCountsSumToTheExecutionsInTheWindow(t *testing.T) {
-	buckets := overviewBuckets(ov4Execs(), v2Now)
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	endAt := func(d time.Duration) *time.Time { t := ago(d); return &t }
+	// all seven execution states: submitting folds into running, interrupted and unknown fold into failed, so the five
+	// counts remain a complete partition.
+	execs := append(ov4Execs(),
+		Execution{ID: "e-submit-1", State: "submitting", Started: ago(3 * time.Hour), Updated: ago(2 * time.Hour), SessionID: "opencode:ses_ov2"},
+		Execution{ID: "e-intr-1", State: "interrupted", Started: ago(4 * time.Hour), Updated: ago(3 * time.Hour), Ended: endAt(3 * time.Hour), SessionID: "opencode:ses_ov3"},
+		Execution{ID: "e-unk-1", State: "unknown", Started: ago(12 * time.Hour), Updated: ago(11 * time.Hour), Ended: endAt(11 * time.Hour), SessionID: "opencode:ses_ov1"},
+	)
+	buckets := overviewBuckets(execs, v2Now)
 	total := 0
 	byKey := map[string]int{}
 	for _, b := range buckets {
 		total += b.Count
 		byKey[b.Key] = b.Count
 	}
-	if total != 6 {
-		t.Fatalf("the five counts sum to %d, want 6", total)
+	if total != 9 {
+		t.Fatalf("the five counts sum to %d, want 9", total)
 	}
-	if byKey["running"] != 1 || byKey["waiting"] != 1 || byKey["stalled"] != 1 || byKey["completed"] != 2 || byKey["failed"] != 1 {
+	if byKey["running"] != 2 || byKey["waiting"] != 1 || byKey["stalled"] != 1 || byKey["completed"] != 2 || byKey["failed"] != 3 {
 		t.Errorf("the buckets are %v", byKey)
 	}
 	// a partition: the sum equals the number of executions with Updated in the last 24 h
 	inWindow := 0
-	for _, e := range ov4Execs() {
+	for _, e := range execs {
 		tt := e.Updated
 		if tt.IsZero() {
 			tt = e.Started
@@ -180,6 +189,47 @@ func TestV3S4EmptyStateSaysNoExecutionsSinceTheBridgeStarted(t *testing.T) {
 	}
 	if strings.Contains(body, "hero-num") || strings.Contains(body, "ob-bar") {
 		t.Error("an empty overview still draws the figure or the bar")
+	}
+}
+
+// Executions exist, but none in the last 24 h: the hero still says "0 running now", and both the state-bar and the fleet
+// regions draw a worded empty state instead of a blank bar and an empty list (ADR §2: every region draws its states).
+func TestV3S4EmptyWindowSaysNoExecutionsInTheLast24Hours(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	endAt := func(d time.Duration) *time.Time { t := ago(d); return &t }
+	src := &fakeSource{
+		rows: ov4Sessions(),
+		execs: []Execution{{ID: "e-old-1", State: "completed", Started: ago(30 * time.Hour), Updated: ago(29 * time.Hour),
+			Ended: endAt(29 * time.Hour), SessionID: "opencode:ses_ov1"}},
+	}
+	body := ov4PageWith(t, src, "/")
+	if !strings.Contains(body, `<span class="hero-num">0</span> running now`) {
+		t.Errorf("the hero does not say 0 running now:\n%s", body)
+	}
+	if got := strings.Count(body, "No executions in the last 24 hours."); got != 2 {
+		t.Errorf("the two window regions do not both say so (%d):\n%s", got, body)
+	}
+	if strings.Contains(body, "ob-bar") || strings.Contains(body, "fleet-rows") {
+		t.Error("an empty window still draws the bar or the fleet")
+	}
+}
+
+// A terminal execution that began before the window and ended inside it is a clipped bar at the window start (ADR §3).
+func TestV3S4FleetClipsATerminalExecutionCrossingTheWindowStart(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	endAt := func(d time.Duration) *time.Time { t := ago(d); return &t }
+	execs := []Execution{
+		{ID: "e-cross-1", State: "completed", Started: ago(25 * time.Hour), Updated: ago(23 * time.Hour), Ended: endAt(23 * time.Hour), SessionID: "opencode:ses_ov1"},
+		{ID: "e-old-1", State: "completed", Started: ago(30 * time.Hour), Updated: ago(29 * time.Hour), Ended: endAt(29 * time.Hour), SessionID: "opencode:ses_ov2"},
+	}
+	rows, _ := listRows(ov4Sessions(), DefaultRedactor())
+	f := buildFleet(execs, rows, v2Now)
+	if f == nil || len(f.Lanes) != 1 || len(f.Lanes[0].Bars) != 1 {
+		t.Fatalf("fleet: %+v", f)
+	}
+	bar := f.Lanes[0].Bars[0]
+	if !bar.Clipped || bar.X != 0 {
+		t.Errorf("the crossing execution is not a clipped bar at the window start: %+v", bar)
 	}
 }
 

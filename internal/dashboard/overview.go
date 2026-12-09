@@ -12,9 +12,10 @@ import (
 
 // ADR-023 A2 slice S4: the Overview at /. Three regions (section 2), no more: the hero figure with its stacked state
 // bar, the fleet timeline of the last 24 hours, and the repositories table. Every region is server-rendered from the
-// same read-only Source as the rest of the dashboard; the JSON twin /api/state/overview carries the same data (the
-// redactor and the caps run once, so a planted secret never reaches the HTML or the JSON). No donut, no KPI tiles, no
-// new script, no new colour: every fill is an existing tone token through a class.
+// same read-only Source as the rest of the dashboard; the JSON twin /api/state/overview carries the hero, the state-bar
+// counts and the repositories (the fleet timeline is HTML-only: its per-lane bars are presentation, and the twin's
+// window_empty flag carries its empty state). The redactor and the caps run once, so a planted secret never reaches the
+// HTML or the JSON. No donut, no KPI tiles, no new script, no new colour: every fill is an existing tone token through a class.
 
 // overviewWindow is the fleet and state-bar window of the Overview (ADR-023 A2 section 2: "the last 24 hours").
 const overviewWindow = 24 * time.Hour
@@ -182,11 +183,13 @@ func buildHero(execs []Execution) overviewHero {
 
 // ---- the fleet timeline ---------------------------------------------------------------------------------------
 
-// fleetBar is one execution on a lane. Class is the closed state class; X and W are inside the 1000-unit axis.
+// fleetBar is one execution on a lane. Class is the closed state class; X and W are inside the 1000-unit axis. Clipped
+// marks a bar that began before the 24-hour window (its left edge is the window start, with a notch).
 type fleetBar struct {
-	Class string
-	X, W  int
-	Title string // the tooltip text, escaped by the template
+	Class   string
+	X, W    int
+	Clipped bool
+	Title   string // the tooltip text, escaped by the template
 }
 
 // fleetLane is one session of the fleet: its label (repository-relative name + title), the session state word (colour is
@@ -259,14 +262,17 @@ func buildFleet(execs []Execution, rows []sessionRow, now time.Time) *fleetChart
 		if t.IsZero() {
 			continue
 		}
-		// An execution overlaps the window when it began inside it, or is still running into it (non-terminal).
 		if t.After(now) {
 			continue
 		}
-		if t.Before(ws) && terminalState(normExecutionState(e.State)) {
-			continue // a terminal execution that ended before the window
+		// An execution overlaps the window when it ends at or after the window start: a non-terminal one runs to now, a
+		// terminal one uses Ended (or Updated). A terminal execution that began before the window but ended inside it is
+		// drawn as a clipped bar (its left edge is the window start, with a notch).
+		end := e.Ended
+		if end == nil && terminalState(normExecutionState(e.State)) {
+			end = &e.Updated
 		}
-		if e.Ended != nil && e.Ended.Before(ws) {
+		if end != nil && !end.IsZero() && end.Before(ws) {
 			continue
 		}
 		if bars >= fleetMaxBars {
@@ -344,7 +350,7 @@ func fleetBarFor(e Execution, ws, now time.Time, span time.Duration) fleetBar {
 	if class == "" {
 		class = stateClasses["unknown"]
 	}
-	bar := fleetBar{Class: class, X: x, W: w, Title: e.ID + ": " + stateChip(state).Label}
+	bar := fleetBar{Class: class, X: x, W: w, Clipped: clipped, Title: e.ID + ": " + stateChip(state).Label}
 	if !e.Started.IsZero() {
 		bar.Title += ", started " + fmtTime(e.Started)
 	}
@@ -442,6 +448,9 @@ type overviewView struct {
 	Fleet         *fleetChart
 	Repos         []overviewRepo
 	Caption       string // "since the Bridge started, newest 200 executions"
+	// WindowEmpty marks "executions exist, but none in the last 24 hours": the hero still shows "0 running now", and the
+	// state bar and the fleet each draw a worded empty state instead of a blank bar and an empty list.
+	WindowEmpty bool
 }
 
 // overviewHandler serves the Overview at / (ADR-023 A2 S4, D50). /sessions keeps the grouped list.
@@ -495,6 +504,7 @@ func (d *dash) buildOverview(ctx context.Context) (overviewView, error) {
 	if ov.StateBar != nil {
 		ov.StateBarTotal = ov.StateBar.Total
 	}
+	ov.WindowEmpty = !ov.Hero.Empty && ov.StateBar == nil
 	rows, _ := listRows(sessions, d.red)
 	ov.Fleet = buildFleet(execs, rows, now)
 	ov.Repos = buildRepos(rows, d.codeLink)
@@ -535,6 +545,9 @@ type apiOverview struct {
 	StateBar     []stateBucket     `json:"state_bar"`
 	Repositories []apiOverviewRepo `json:"repositories"`
 	Caption      string            `json:"caption"`
+	// WindowEmpty is "executions exist, but none in the last 24 hours" (the fleet is not in the twin: it is the HTML
+	// timeline, and this flag carries the empty state).
+	WindowEmpty bool `json:"window_empty,omitempty"`
 }
 
 func (d *dash) buildOverviewJSON(ctx context.Context) ([]byte, error) {
@@ -550,6 +563,7 @@ func (d *dash) buildOverviewJSON(ctx context.Context) ([]byte, error) {
 	m.Hero = apiOverviewHero{Running: ov.Hero.Running, Waiting: ov.Hero.Waiting, Stalled: ov.Hero.Stalled, Empty: ov.Hero.Empty}
 	m.StateBar = ov.Legend
 	m.Caption = ov.Caption
+	m.WindowEmpty = ov.WindowEmpty
 	for _, r := range ov.Repos {
 		ar := apiOverviewRepo{Name: r.Name, Sessions: []apiOverviewSession{}, LastActivity: r.LastAbs}
 		for _, s := range r.Sessions {
