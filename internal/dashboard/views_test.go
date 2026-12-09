@@ -294,12 +294,12 @@ func TestDetailShowsStateGuardCurrentExecutionAndTimeline(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeSessionShowsTheDocumentedPendingState(t *testing.T) {
+func TestClaudeCodeSessionShowsTheWorkingDiffAndNoStalePendingNote(t *testing.T) {
 	id := "4e59c1bd-4333-4a71-875d-cba9301bd4a9"
 	d := SessionDetail{Session: Session{Harness: "claudecode", ID: id, State: "idle"}}
 	h := NewHandler(&fakeSource{details: map[string]SessionDetail{"claudecode/" + id: d}}, nil)
 	code, body, _ := fetch(h, "/session/claudecode/"+id)
-	if code != http.StatusOK || !strings.Contains(body, "ADR-021 pending") || !strings.Contains(body, "No executions recorded") {
+	if code != http.StatusOK || strings.Contains(body, "ADR-021 pending") || !strings.Contains(body, "No executions recorded") || !strings.Contains(body, "turn diffs unavailable (the Claude history record has no per-message diff)") {
 		t.Errorf("claude detail = %d %s", code, body)
 	}
 }

@@ -248,7 +248,7 @@ func TestDashboardSourceMapsDeniedAndMissingToNotFound(t *testing.T) {
 }
 
 // Claude Code sessions: the documented pending state, no native call, no turns, no diffs.
-func TestDashboardSourceClaudeIsPendingAndNeverNative(t *testing.T) {
+func TestDashboardSourceClaudeIsReadOnlyAndNeverNative(t *testing.T) {
 	s, n := newDashServer(t, []string{"ses_a", dashClaude}, nil)
 	src := s.DashboardSource(nil)
 	ctx := context.Background()
@@ -260,14 +260,15 @@ func TestDashboardSourceClaudeIsPendingAndNeverNative(t *testing.T) {
 	if _, err := src.SessionDetail(ctx, "claudecode", "00000000-0000-4000-8000-000000000002"); !errors.Is(err, dashboard.ErrNotFound) {
 		t.Fatalf("unlisted claude session: %v", err)
 	}
-	if _, err := src.SessionTurns(ctx, "claudecode", uuid); !errors.Is(err, dashboard.ErrNotFound) {
-		t.Fatalf("turns: %v", err)
+	// With no Claude reader the turns are empty and the diffs are unavailable, never guessed; nothing reaches the native client.
+	if turns, err := src.SessionTurns(ctx, "claudecode", uuid); err != nil || len(turns) != 0 {
+		t.Fatalf("turns: %v %v", turns, err)
 	}
-	if _, err := src.TurnDiff(ctx, "claudecode", uuid, "msg_a"); !errors.Is(err, dashboard.ErrNotFound) {
+	if _, err := src.TurnDiff(ctx, "claudecode", uuid, "msg_a"); !errors.Is(err, dashboard.ErrUnavailable) {
 		t.Fatalf("turn diff: %v", err)
 	}
-	if _, err := src.WorkingTreeDiff(ctx, "claudecode", uuid); !errors.Is(err, dashboard.ErrNotFound) {
-		t.Fatalf("working tree: %v", err)
+	if _, err := src.WorkingTreeDiff(ctx, "claudecode", uuid); !errors.Is(err, dashboard.ErrUnavailable) {
+		t.Fatalf("working tree without a directory: %v", err)
 	}
 	if got := n.log(); len(got) != 0 {
 		t.Fatalf("a claudecode: session made native requests: %v", got)

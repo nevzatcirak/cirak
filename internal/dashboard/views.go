@@ -209,9 +209,9 @@ type page struct {
 	// model and agent of the newest execution that has them, for the header chips.
 	Chart                *tlChart
 	HeadModel, HeadAgent string
-	Pending              bool // Claude Code: history and diffs pending ADR-021
-	Diff                 *diffSection
-	BackHref             string
+
+	Diff     *diffSection
+	BackHref string
 	// The session timeline and its per-item expand page (ADR-031 slice S4).
 	Timeline     *tlView
 	TimelineItem *tlExpand
@@ -419,7 +419,6 @@ func (d *dash) listHandler(base, active string) http.Handler {
 
 // diffSection is the "Changes" part of a detail or turn page.
 type diffSection struct {
-	Pending   bool
 	Working   *diffView
 	Single    *diffView
 	Turns     []turnRow
@@ -468,7 +467,9 @@ func turnLabel(s TurnState) string {
 
 func (d *dash) detailSection(ctx context.Context, harness, id string) *diffSection {
 	if harness == harnessClaudeCode {
-		return &diffSection{Pending: true}
+		// The working tree is read with a bounded git diff; a Claude turn has no per-message diff (the history record keeps
+		// no diff), so the turn list is a note, not a list of empty rows.
+		return &diffSection{Working: d.workingView(ctx, harness, id), TurnsNote: "turn diffs unavailable (the Claude history record has no per-message diff)"}
 	}
 	sec := &diffSection{}
 	var wg sync.WaitGroup
@@ -540,7 +541,7 @@ func (d *dash) detailHandler() http.Handler {
 		row := toRow(det.Session)
 		redactRow(d.red, &row)
 		row.LastRel = relTimeISO(d.now().UTC(), row.LastISO)
-		p := page{Title: "Session " + truncRunes(det.ID, 128) + " - Cirak", Active: "sessions", Detail: &row, Pending: harness == harnessClaudeCode}
+		p := page{Title: "Session " + truncRunes(det.ID, 128) + " - Cirak", Active: "sessions", Detail: &row}
 		if !turn {
 			p.TimelineHref = timelineHref(harness, id)
 		}
@@ -566,7 +567,7 @@ func (d *dash) detailHandler() http.Handler {
 func (d *dash) turnPage(ctx context.Context, w http.ResponseWriter, p page, harness, id, messageID string) {
 	p.BackHref = sessionHref(harness, id)
 	if harness == harnessClaudeCode {
-		p.Diff = &diffSection{Pending: true}
+		p.Diff = &diffSection{TurnsNote: "turn diffs unavailable (the Claude history record has no per-message diff)"}
 		d.render(ctx, w, http.StatusOK, p)
 		return
 	}

@@ -164,7 +164,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <dt>Last activity</dt><dd data-f="last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>, {{.LastActivity}}{{else}}-{{end}}</dd>
 </dl>
 </details>
-{{if $.Pending}}<p class="label">Claude Code: history and diffs unavailable (ADR-021 pending).</p>{{end}}{{if $.CodeHref}}<p><a class="btn btn--primary nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <details class="hint"><summary>About this link</summary><p class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</p></details></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code>{{if .Note}} <details class="hint"><summary>Note</summary><p class="label">{{.Note}}</p></details>{{end}}</li>{{end}}</ul>{{end}}
+{{if $.CodeHref}}<p><a class="btn btn--primary nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <details class="hint"><summary>About this link</summary><p class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</p></details></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code>{{if .Note}} <details class="hint"><summary>Note</summary><p class="label">{{.Note}}</p></details>{{end}}</li>{{end}}</ul>{{end}}
 </div>
 </section>
 {{if not $.BackHref}}<p class="jump"><a href="#h-tl">Timeline</a>{{if $.Diff}} <a href="#h-changes">Changes</a>{{end}}</p>
@@ -196,7 +196,6 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </section>{{end}}{{end}}
 {{with .Diff}}<section class="changes card" aria-labelledby="h-changes">
 <h2 id="h-changes">{{if .Single}}Changes in this turn{{else}}Changes in the working tree{{end}}</h2>
-{{if .Pending}}<p class="label">diff unavailable (ADR-021 pending)</p>{{end}}
 {{with .Working}}{{template "diffview" .}}{{end}}
 {{with .Single}}{{template "diffview" .}}{{end}}
 {{if .TurnsNote}}<p class="label">{{.TurnsNote}}</p>{{end}}

@@ -77,12 +77,13 @@ type dashSource struct {
 	// cl is the Claude half of the MCP server (the adapter and the live Policy) for the root-admitted listing; nil without the adapter.
 	cl  *Server
 	now func() time.Time
-	// The root-admitted Claude IDs of the last discovery, kept at most claudeRootTTL so a page refresh does not repeat a names-only
-	// resolution. claudeMu guards ONLY these fields and the in-flight pointer: it is never held across the discovery (a filesystem
-	// walk that can hang), so no reader, Health included, waits on it for more than a few instructions.
+	// The root-admitted Claude sessions of the last discovery (each with its directory), kept at most claudeRootTTL so a page
+	// refresh does not repeat a names-only resolution. claudeMu guards ONLY these fields and the in-flight pointer: it is never
+	// held across the discovery (a filesystem walk that can hang), so no reader, Health included, waits on it for more than a
+	// few instructions.
 	claudeMu     sync.Mutex
 	claudeAt     time.Time
-	claudeIDs    map[string]bool
+	claudeSess   []claudecode.Session
 	claudeErr    error
 	claudeOK     bool          // a discovery has finished
 	claudeFlight *claudeFlight // the discovery in flight, nil when none
@@ -198,21 +199,143 @@ func (d *dashSource) Sessions(ctx context.Context) ([]dashboard.Session, error) 
 		row.Archived = archived
 		out = append(out, row)
 	}
-	rootIDs, _ := d.rootClaude(ctx) // a failed discovery is the Claude part unavailable (Health says why); the OpenCode rows stand
-	ids := make([]string, 0, len(d.claude)+len(rootIDs))
-	for id := range d.claude {
-		ids = append(ids, id)
-	}
-	for id := range rootIDs {
-		if !d.claude[id] {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		out = append(out, v.row("claudecode", id, "claudecode:"+id))
+	for _, sess := range d.claudeSessions(ctx) { // a failed discovery keeps the explicit rows and drops the root ones (Health says why)
+		out = append(out, d.claudeRow(v, sess))
 	}
 	return out, nil
+}
+
+// claudeSessions lists the Claude sessions the dashboard shows: the explicit ACL entries (the two-user allowlist the ACL
+// authorizes) and, in the single-user mode, the sessions admitted by root. Each is a claudecode.Session with its directory. The
+// directory and label of an explicit entry come from the adapter's own Session lookup, so a misconfigured entry without a
+// matching allowlist line is a row with no directory, never a guess. A failed root discovery returns the explicit list only.
+func (d *dashSource) claudeSessions(ctx context.Context) []claudecode.Session {
+	var out []claudecode.Session
+	seen := map[string]bool{}
+	for id := range d.claude {
+		qualified := "claudecode:" + id
+		sess := claudecode.Session{ID: qualified}
+		if d.cl != nil && d.cl.Claude != nil {
+			if s, ok := d.cl.Claude.Session(qualified); ok {
+				sess = s
+			}
+		}
+		out = append(out, sess)
+		seen[sess.ID] = true
+	}
+	roots, err := d.rootClaude(ctx)
+	if err != nil {
+		return out
+	}
+	for _, sess := range roots {
+		if !seen[sess.ID] {
+			out = append(out, sess)
+			seen[sess.ID] = true
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// claudeSessionByID returns the listed Claude session (with its directory) for an unprefixed ID, or !ok when it is not one the
+// dashboard lists.
+func (d *dashSource) claudeSessionByID(ctx context.Context, id string) (claudecode.Session, bool) {
+	for _, sess := range d.claudeSessions(ctx) {
+		if sess.UUID() == id {
+			return sess, true
+		}
+	}
+	return claudecode.Session{}, false
+}
+
+// claudeExecutions lists the executions of one Claude session from the history store and the adapter's live view, newest first
+// (the same reconciliation the timeline reader uses, reduced to the execution list).
+func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
+	if d.claudeH == nil {
+		return nil
+	}
+	res, err := d.claudeH.History(session)
+	if err != nil {
+		return nil
+	}
+	recs := append([]claudecode.Record(nil), res.Records...)
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
+	starts := map[string]claudecode.Record{}
+	ends := map[string]claudecode.Record{}
+	var order []string
+	for _, r := range recs {
+		switch r.Kind {
+		case claudecode.KindTurnStart:
+			if _, dup := starts[r.ExecutionID]; !dup {
+				starts[r.ExecutionID] = r
+				order = append(order, r.ExecutionID)
+			}
+		case claudecode.KindTurnEnd:
+			ends[r.ExecutionID] = r
+		}
+	}
+	var out []dashboard.Execution
+	for _, exec := range order {
+		st := starts[exec]
+		x := dashboard.Execution{ID: exec, SessionID: session, State: "unknown", Started: st.At, Updated: st.At}
+		if e, ok := ends[exec]; ok {
+			t := e.At
+			x.State, x.Updated, x.Ended = e.State, e.At, &t
+		}
+		if d.claudeH.Owns(exec) {
+			if live, err := d.claudeH.Get(exec); err == nil && live.SessionID == session {
+				x.State, x.Updated, x.Ended = live.State, live.Updated, copyTimePtr(live.Ended)
+				x.Liveness, x.UnavailableSince = dashLiveness(live.Liveness), copyTimePtr(live.UnavailableSince)
+				if !live.Started.IsZero() {
+					x.Started = live.Started
+				}
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// claudeTitleAndActivity reads the Claude history store (bounded, redacted at write time) for one session and returns the first
+// turn's prompt (the title) and the newest record time (the last activity). A missing reader or an unreadable store is "none".
+func (d *dashSource) claudeTitleAndActivity(session string) (title string, at time.Time) {
+	if d.claudeH == nil {
+		return "", time.Time{}
+	}
+	res, err := d.claudeH.History(session)
+	if err != nil {
+		return "", time.Time{}
+	}
+	for _, r := range res.Records {
+		if r.At.After(at) {
+			at = r.At
+		}
+		if title == "" && r.Kind == claudecode.KindTurnStart {
+			title = r.Prompt
+		}
+	}
+	return title, at
+}
+
+// claudeRow builds one Claude dashboard row: the directory, the title (the native label, else the first prompt), the live state,
+// the lifecycle root and the last activity, over the manager snapshot for the guard and the current execution.
+func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Session {
+	r := v.row("claudecode", sess.UUID(), sess.ID)
+	r.Root = sess.Root
+	r.Title = sess.Label
+	if title, at := d.claudeTitleAndActivity(sess.ID); !at.IsZero() {
+		if r.Title == "" {
+			r.Title = title
+		}
+		r.LastActivity = at
+	}
+	if d.roots != nil {
+		r.LifecycleRoot = d.roots.RootOf(sess.Root)
+	}
+	if d.cl != nil && d.cl.Claude != nil {
+		r.State = d.cl.Claude.State(sess.ID)
+	}
+	return r
 }
 
 // archivedState reads the overlay. An error means the answer is unknown: it fails the call, as
@@ -250,10 +373,11 @@ func (d *dashSource) authorizedOpenCode(ctx context.Context, harness, id string)
 func (d *dashSource) SessionDetail(ctx context.Context, harness, id string) (dashboard.SessionDetail, error) {
 	snap := d.snapshot()
 	if harness == "claudecode" {
-		if !d.claudeListed(ctx, id) {
+		sess, ok := d.claudeSessionByID(ctx, id)
+		if !ok {
 			return dashboard.SessionDetail{}, dashboard.ErrNotFound
 		}
-		return detail(snap, snap.row("claudecode", id, "claudecode:"+id), "claudecode:"+id), nil
+		return dashboard.SessionDetail{Session: d.claudeRow(snap, sess), Executions: d.claudeExecutions(sess.ID)}, nil
 	}
 	v, _, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {
@@ -356,6 +480,13 @@ func turnState(s opencode.DiffState) dashboard.TurnState {
 // SessionTurns lists the user turns of an OpenCode session, newest last, from the native
 // history (read only).
 func (d *dashSource) SessionTurns(ctx context.Context, harness, id string) ([]dashboard.Turn, error) {
+	if harness == "claudecode" {
+		sess, ok := d.claudeSessionByID(ctx, id)
+		if !ok {
+			return nil, dashboard.ErrNotFound
+		}
+		return d.claudeTurns(sess.ID), nil
+	}
 	_, c, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {
 		return nil, err
@@ -377,6 +508,31 @@ func (d *dashSource) SessionTurns(ctx context.Context, harness, id string) ([]da
 	return turns, nil
 }
 
+// claudeTurns lists the user turns of a Claude session from the history store (the turn_start records), newest last. A
+// Claude turn has no per-message diff (the store keeps no diff), so every turn is "not computed".
+func (d *dashSource) claudeTurns(session string) []dashboard.Turn {
+	if d.claudeH == nil {
+		return nil
+	}
+	res, err := d.claudeH.History(session)
+	if err != nil {
+		return nil
+	}
+	recs := append([]claudecode.Record(nil), res.Records...)
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
+	turns := []dashboard.Turn{}
+	for _, r := range recs {
+		if r.Kind != claudecode.KindTurnStart {
+			continue
+		}
+		turns = append(turns, dashboard.Turn{MessageID: r.ExecutionID, Created: r.At, State: dashboard.TurnNotComputed})
+	}
+	if len(turns) > maxDashTurns {
+		turns = turns[len(turns)-maxDashTurns:]
+	}
+	return turns
+}
+
 func diffResult(files []opencode.FileDiff) dashboard.DiffResult {
 	out := dashboard.DiffResult{Files: make([]dashboard.DiffFile, 0, len(files))}
 	for _, f := range files {
@@ -392,8 +548,15 @@ func diffResult(files []opencode.FileDiff) dashboard.DiffResult {
 	return out
 }
 
-// TurnDiff reads GET /session/:id/diff?messageID=... of one turn.
+// TurnDiff reads GET /session/:id/diff?messageID=... of one turn. A Claude turn has no per-message diff (the history record
+// keeps no diff), so it is unavailable.
 func (d *dashSource) TurnDiff(ctx context.Context, harness, id, messageID string) (dashboard.DiffResult, error) {
+	if harness == "claudecode" {
+		if !d.claudeListed(ctx, id) {
+			return dashboard.DiffResult{}, dashboard.ErrNotFound
+		}
+		return dashboard.DiffResult{}, dashboard.ErrUnavailable
+	}
 	_, c, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {
 		return dashboard.DiffResult{}, err
@@ -406,8 +569,16 @@ func (d *dashSource) TurnDiff(ctx context.Context, harness, id, messageID string
 }
 
 // WorkingTreeDiff reads the native GET /vcs/diff?mode=git of the session's approved
-// directory (D17 Q2, Q9). The Bridge runs no git.
+// directory (D17 Q2, Q9). The Bridge runs no git for OpenCode; a Claude session's
+// working tree is read with a bounded, read-only git diff in its own directory.
 func (d *dashSource) WorkingTreeDiff(ctx context.Context, harness, id string) (dashboard.DiffResult, error) {
+	if harness == "claudecode" {
+		sess, ok := d.claudeSessionByID(ctx, id)
+		if !ok {
+			return dashboard.DiffResult{}, dashboard.ErrNotFound
+		}
+		return claudeWorkingDiff(ctx, sess.Root)
+	}
 	_, c, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {
 		return dashboard.DiffResult{}, err
@@ -505,29 +676,29 @@ const claudeDiscoveryBudget = 10 * time.Second
 // claudeFlight is one root discovery in flight: every caller that needs it waits on done (or on its own context) and reads the result
 // after done is closed.
 type claudeFlight struct {
-	done    chan struct{}
-	started time.Time
-	ids     map[string]bool
-	err     error
+	done     chan struct{}
+	started  time.Time
+	sessions []claudecode.Session
+	err      error
 }
 
-// rootClaude returns the Claude session IDs (without the prefix) admitted by root, from the discovery shared with the MCP tools
-// (Server.claudeRootSessions), re-run when the last one is older than claudeRootTTL. It never returns a partial set: a failed
-// discovery returns the error and no IDs, and the failure is itself kept for the TTL.
+// rootClaude returns the Claude sessions admitted by root (each with its directory), from the discovery shared with the MCP
+// tools (Server.claudeRootSessions), re-run when the last one is older than claudeRootTTL. It never returns a partial set: a
+// failed discovery returns the error and no sessions, and the failure is itself kept for the TTL.
 //
 // The discovery is SINGLE-FLIGHT and runs in its own goroutine under a detached, bounded context, with the mutex released: a caller
 // waits on the result AND on its own context, so a hung filesystem call cannot block another request, and one client's
-// disconnect cannot cancel or poison the discovery the others share. A caller that gives up gets the context's error and no IDs
-// (fail closed); the discovery is not restarted while one is in flight, so a hang costs one goroutine, not one per request.
-func (d *dashSource) rootClaude(ctx context.Context) (map[string]bool, error) {
+// disconnect cannot cancel or poison the discovery the others share. A caller that gives up gets the context's error and no
+// sessions (fail closed); the discovery is not restarted while one is in flight, so a hang costs one goroutine, not one per request.
+func (d *dashSource) rootClaude(ctx context.Context) ([]claudecode.Session, error) {
 	if d.cl == nil || !d.cl.Policy.ClaudeRootAdmission() {
 		return nil, nil
 	}
 	d.claudeMu.Lock()
 	if d.claudeOK && d.now().Sub(d.claudeAt) < claudeRootTTL {
-		ids, err := d.claudeIDs, d.claudeErr
+		sess, err := d.claudeSess, d.claudeErr
 		d.claudeMu.Unlock()
-		return ids, err
+		return sess, err
 	}
 	f := d.claudeFlight
 	if f == nil {
@@ -538,7 +709,7 @@ func (d *dashSource) rootClaude(ctx context.Context) (map[string]bool, error) {
 	d.claudeMu.Unlock()
 	select {
 	case <-f.done:
-		return f.ids, f.err
+		return f.sessions, f.err
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -550,16 +721,12 @@ func (d *dashSource) runClaudeDiscovery(f *claudeFlight) {
 	ctx, cancel := context.WithTimeout(context.Background(), claudeDiscoveryBudget)
 	defer cancel()
 	listed, err := d.cl.claudeRootSessions(ctx)
-	ids := map[string]bool{}
-	for _, sess := range listed {
-		ids[strings.TrimPrefix(sess.ID, "claudecode:")] = true
-	}
 	if err != nil {
-		ids = nil
+		listed = nil
 	}
-	f.ids, f.err = ids, err
+	f.sessions, f.err = listed, err
 	d.claudeMu.Lock()
-	d.claudeAt, d.claudeIDs, d.claudeErr, d.claudeOK = d.now(), ids, err, true
+	d.claudeAt, d.claudeSess, d.claudeErr, d.claudeOK = d.now(), listed, err, true
 	d.claudeFlight = nil
 	d.claudeMu.Unlock()
 	close(f.done)
@@ -568,11 +735,12 @@ func (d *dashSource) runClaudeDiscovery(f *claudeFlight) {
 // claudeListed reports whether a Claude session is one the dashboard lists: an explicit acl.sessions entry or a root-admitted
 // one. Detail, timeline and expand go through it, so a page is served for exactly the sessions the list shows.
 func (d *dashSource) claudeListed(ctx context.Context, id string) bool {
-	if d.claude[id] {
-		return true
+	for _, sess := range d.claudeSessions(ctx) {
+		if sess.UUID() == id {
+			return true
+		}
 	}
-	ids, _ := d.rootClaude(ctx)
-	return ids[id]
+	return false
 }
 
 // claudeReach is the Claude row of Health: "not read" until a root discovery has run (or without root admission), then

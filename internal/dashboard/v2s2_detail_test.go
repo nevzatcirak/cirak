@@ -432,8 +432,8 @@ func TestV2S2DiffStates(t *testing.T) {
 		t.Error("an empty diff rendered a file")
 	}
 	cl := pages["detail-claude"]
-	if !strings.Contains(cl, "diff unavailable (ADR-021 pending)") || strings.Contains(cl, "<details class=\"file\"") || strings.Contains(cl, `id="report"`) {
-		t.Error("a Claude Code session must say the diff is unavailable and show no diff")
+	if strings.Contains(cl, "ADR-021 pending") || strings.Contains(cl, "<details class=\"file\"") || strings.Contains(cl, `id="report"`) || !strings.Contains(cl, "turn diffs unavailable (the Claude history record has no per-message diff)") {
+		t.Error("a Claude Code session shows the working diff and the no-per-turn-diff note, and no stale pending note")
 	}
 	turn := textOf(between(t, pages["turn"], `<section class="changes card"`, `</section>`))
 	if !strings.Contains(turn, "Changes in this turn") || strings.Contains(pages["turn"], `id="h-tl"`) {
