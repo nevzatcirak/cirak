@@ -115,3 +115,26 @@ func TestV3S3ChartFallbackClassForAStateOutsideTheClosedSet(t *testing.T) {
 	}
 	t.Fatal("the bar is missing")
 }
+
+// A Claude Code session's title (the native label or the first prompt) is hostile: a planted secret, markup and control
+// characters. The list, the detail page and the JSON twin redact the secret and escape the markup, like any other row.
+func TestClaudeRowHostileTitleIsRedactedAndEscaped(t *testing.T) {
+	evil := "fix " + plantedAnt + " <script>alert(1)</script>\x1b[31m" + plantedGhp + "\x00"
+	row := Session{Harness: "claudecode", ID: "claudecode-4e59c1bd", Title: evil, Root: "/srv/proj", State: "unknown", LastActivity: v2Now}
+	src := v2Src{&fakeSource{rows: []Session{row}, details: map[string]SessionDetail{"claudecode/claudecode-4e59c1bd": {Session: row}}}}
+	h := v2Handler(src)
+	for _, p := range []string{"/", "/sessions", "/session/claudecode/claudecode-4e59c1bd", "/api/state"} {
+		code, body, _ := v2Get(t, h, p)
+		if code != 200 {
+			t.Fatalf("GET %s = %d", p, code)
+		}
+		for _, s := range s4Planted {
+			if strings.Contains(body, s) {
+				t.Errorf("GET %s shows the planted value %q", p, s)
+			}
+		}
+		if strings.Contains(body, "<script>") || strings.Contains(body, "onerror=") {
+			t.Errorf("GET %s shows raw markup from the Claude title", p)
+		}
+	}
+}

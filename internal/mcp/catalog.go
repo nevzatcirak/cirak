@@ -19,7 +19,8 @@ import (
 // (the immutable operator ACL, through the same bounded discovery as find_sessions).
 // The lifecycle roots add the "root" label and filter; they widen nothing, and the
 // per-root existing_tools flag (O2) still grants nothing (slice S9). Claude Code
-// entries are omitted, not guessed: the ADR-021 adapter is not wired.
+// entries are omitted from this catalog, not guessed: list_catalog lists OpenCode
+// only (the ADR-021 adapter is wired for list_sessions and the dashboard).
 
 // catalogDeadline is the one total deadline of a list_catalog call (ADR-022 6.1). A
 // variable only so a test can shorten it; nothing else changes it.
@@ -118,7 +119,7 @@ type CatalogAggregates struct {
 // Catalog is the list_catalog result.
 type Catalog struct {
 	// Harnesses are the harness kinds this catalog can list. A kind that is not here (Claude
-	// Code, until ADR-021 is wired) is omitted, not guessed.
+	// Code, which list_catalog does not list) is omitted, not guessed.
 	Harnesses  []string          `json:"harnesses"`
 	Sessions   []CatalogEntry    `json:"sessions"`
 	NextOffset *int              `json:"next_offset,omitempty"`

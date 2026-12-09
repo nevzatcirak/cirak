@@ -267,8 +267,8 @@ func TestDashboardSourceClaudeIsReadOnlyAndNeverNative(t *testing.T) {
 	if _, err := src.TurnDiff(ctx, "claudecode", uuid, "msg_a"); !errors.Is(err, dashboard.ErrUnavailable) {
 		t.Fatalf("turn diff: %v", err)
 	}
-	if _, err := src.WorkingTreeDiff(ctx, "claudecode", uuid); !errors.Is(err, dashboard.ErrUnavailable) {
-		t.Fatalf("working tree without a directory: %v", err)
+	if _, err := src.WorkingTreeDiff(ctx, "claudecode", uuid); !errors.Is(err, dashboard.ErrNoGit) {
+		t.Fatalf("working tree must be unavailable because the Bridge runs no git: %v", err)
 	}
 	if got := n.log(); len(got) != 0 {
 		t.Fatalf("a claudecode: session made native requests: %v", got)

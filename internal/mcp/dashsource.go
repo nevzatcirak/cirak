@@ -21,12 +21,16 @@ import (
 // fewer (maxTurnsShown); this is the Source-side ceiling.
 const maxDashTurns = 1000
 
-// DashboardSource is the production, read-only data source of the ADR-023 dashboard for
-// OpenCode sessions (slice 5a). It reuses the MCP discovery pipeline of this Server over
-// a derived ACL, so the list equals what list_sessions shows, and reads turns and diffs
-// with the same directory-scoped read-only client calls the tools use. It makes no
-// mutating call, runs no git (ADR-023 section 1.3), and never calls the native harness
-// for a claudecode: session (sessions, detail, turns and diffs stay OpenCode-only; the timeline reads the Claude history store, see dashsource_timeline.go).
+// DashboardSource is the production, read-only data source of the ADR-023 dashboard. It
+// reuses the MCP discovery pipeline of this Server over a derived ACL, so the list equals
+// what list_sessions shows, and reads turns and diffs with the same directory-scoped
+// read-only client calls the tools use. It makes no mutating call and runs no git
+// (ADR-023 section 1.3): an OpenCode working tree is read with the native /vcs/diff, and
+// a claudecode: session's working tree is never diffed by the Bridge (its diff is
+// unavailable with that reason). The native OpenCode harness is never called for a
+// claudecode: session: its sessions, detail and executions come from the Claude adapter
+// and its read-only history store (see dashsource_timeline.go), and its turns/diffs are
+// unavailable.
 //
 // archive may be nil: the Server's catalog overlay when the lifecycle catalog is configured,
 // otherwise nothing is archived (EmptyArchiveOverlay). When the catalog is configured its
@@ -94,6 +98,9 @@ type dashSource struct {
 	// claudeH is the Claude adapter, read-only here: the timeline reads its history store and the live state of its
 	// executions; it is never used to send, interrupt or spawn (R787-FIX-1, #789 P2-2).
 	claudeH claudeReader
+	// claudeHistMu guards claudeHist, the per-session history-store cache of claudeHistory (bounded, TTL, memory only).
+	claudeHistMu sync.Mutex
+	claudeHist   map[string]claudeHistEntry
 
 	// What Health reports (ADR-023 A1.8): the Bridge's own settings, fixed at construction, and the outcome of the
 	// last session-list read, which every Sessions call records. Health makes no native call of its own.
@@ -248,13 +255,50 @@ func (d *dashSource) claudeSessionByID(ctx context.Context, id string) (claudeco
 	return claudecode.Session{}, false
 }
 
+// claudeHistEntry is one cached history-store read of a session.
+type claudeHistEntry struct {
+	res claudecode.ReadResult
+	err error
+	at  time.Time
+}
+
+// claudeHistory reads the Claude history store of one session, cached per session for claudeHistoryTTL (bounded to
+// claudeHistoryMax entries). The title and the executions of a detail page share this one read, and a list refresh reads
+// each session at most once per TTL.
+func (d *dashSource) claudeHistory(session string) (claudecode.ReadResult, error) {
+	if d.claudeH == nil {
+		return claudecode.ReadResult{}, errors.New(claudeNotEnabled)
+	}
+	d.claudeHistMu.Lock()
+	if e, ok := d.claudeHist[session]; ok && d.now().Sub(e.at) < claudeHistoryTTL {
+		d.claudeHistMu.Unlock()
+		return e.res, e.err
+	}
+	d.claudeHistMu.Unlock()
+	res, err := d.claudeH.History(session)
+	d.claudeHistMu.Lock()
+	if d.claudeHist == nil {
+		d.claudeHist = map[string]claudeHistEntry{}
+	}
+	if len(d.claudeHist) >= claudeHistoryMax {
+		var oldest string
+		var oldestAt time.Time
+		for k, e := range d.claudeHist {
+			if oldest == "" || e.at.Before(oldestAt) {
+				oldest, oldestAt = k, e.at
+			}
+		}
+		delete(d.claudeHist, oldest)
+	}
+	d.claudeHist[session] = claudeHistEntry{res: res, err: err, at: d.now()}
+	d.claudeHistMu.Unlock()
+	return res, err
+}
+
 // claudeExecutions lists the executions of one Claude session from the history store and the adapter's live view, newest first
 // (the same reconciliation the timeline reader uses, reduced to the execution list).
 func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
-	if d.claudeH == nil {
-		return nil
-	}
-	res, err := d.claudeH.History(session)
+	res, err := d.claudeHistory(session)
 	if err != nil {
 		return nil
 	}
@@ -299,10 +343,7 @@ func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
 // claudeTitleAndActivity reads the Claude history store (bounded, redacted at write time) for one session and returns the first
 // turn's prompt (the title) and the newest record time (the last activity). A missing reader or an unreadable store is "none".
 func (d *dashSource) claudeTitleAndActivity(session string) (title string, at time.Time) {
-	if d.claudeH == nil {
-		return "", time.Time{}
-	}
-	res, err := d.claudeH.History(session)
+	res, err := d.claudeHistory(session)
 	if err != nil {
 		return "", time.Time{}
 	}
@@ -569,15 +610,15 @@ func (d *dashSource) TurnDiff(ctx context.Context, harness, id, messageID string
 }
 
 // WorkingTreeDiff reads the native GET /vcs/diff?mode=git of the session's approved
-// directory (D17 Q2, Q9). The Bridge runs no git for OpenCode; a Claude session's
-// working tree is read with a bounded, read-only git diff in its own directory.
+// directory (D17 Q2, Q9). The Bridge runs no git (ADR-023 section 1.3 / F1), so a
+// Claude session's working tree is never diffed by the Bridge: it is unavailable
+// with that reason, and no git is executed over agent-writable content.
 func (d *dashSource) WorkingTreeDiff(ctx context.Context, harness, id string) (dashboard.DiffResult, error) {
 	if harness == "claudecode" {
-		sess, ok := d.claudeSessionByID(ctx, id)
-		if !ok {
+		if _, ok := d.claudeSessionByID(ctx, id); !ok {
 			return dashboard.DiffResult{}, dashboard.ErrNotFound
 		}
-		return claudeWorkingDiff(ctx, sess.Root)
+		return dashboard.DiffResult{}, dashboard.ErrNoGit
 	}
 	_, c, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {
@@ -669,6 +710,13 @@ func (d *dashSource) Health(context.Context) (dashboard.Health, error) {
 // admission was revoked (its directory moved) stays listed and served for at most this long, never beyond (the MCP tools re-check
 // on every call); it is the detail poll interval of the dashboard (CONTRACTS), the list polls less often.
 const claudeRootTTL = 2 * time.Second
+
+// claudeHistoryTTL bounds how long one session's history-store read is reused, so a list refresh or a detail page does not
+// re-read a session's store (up to 16 MiB) on every poll; the detail page's title and executions share the same read.
+const claudeHistoryTTL = 2 * time.Second
+
+// claudeHistoryMax bounds the number of cached session history reads (one entry per session, the oldest dropped when full).
+const claudeHistoryMax = 256
 
 // claudeDiscoveryBudget bounds the detached discovery (the same ten seconds as the OpenCode discovery).
 const claudeDiscoveryBudget = 10 * time.Second

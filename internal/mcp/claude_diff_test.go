@@ -2,83 +2,54 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 )
 
-func TestParseNumstat(t *testing.T) {
-	files, err := parseNumstat([]byte("3\t2\tfoo/bar.go\x00-\t-\timg.bin\x000\t5\tgone.txt\x00"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) != 2 {
-		t.Fatalf("%d files, want 2 (a binary row is skipped)", len(files))
-	}
-	if files[0].Path != "foo/bar.go" || files[0].Additions != 3 || files[0].Deletions != 2 || files[0].Status != "modified" {
-		t.Fatalf("file 0: %+v", files[0])
-	}
-	if files[1].Path != "gone.txt" || files[1].Status != "deleted" || files[1].Deletions != 5 || files[1].Additions != 0 {
-		t.Fatalf("file 1: %+v", files[1])
-	}
-}
-
-func TestParseNumstatFailsClosedOnMalformed(t *testing.T) {
-	if _, err := parseNumstat([]byte("nonsense")); err == nil {
-		t.Fatal("a malformed record must fail, never a partial list")
-	}
-}
-
-func TestParseNumstatEmpty(t *testing.T) {
-	files, err := parseNumstat([]byte(""))
-	if err != nil || files != nil {
-		t.Fatalf("%v %v", files, err)
-	}
-}
-
-// TestClaudeWorkingDiffRunsGitReadOnly runs the real git binary through claudeWorkingDiff: a tracked modification is one
-// file; a non-repository directory is unavailable, never a partial list.
-func TestClaudeWorkingDiffRunsGitReadOnly(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not installed")
-	}
+// A Claude session's working tree is never diffed by the Bridge: the Bridge runs no git (ADR-023 §1.3 / F1). A root whose
+// own .git/config carries a hostile core.fsmonitor and filter.*.clean must not run on a dashboard GET, and no git may be
+// executed at all (a fake git on PATH records any call). This is the canary of ADR-023 acceptance step 4.
+func TestClaudeWorkingTreeDiffRunsNoGit(t *testing.T) {
 	root := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "HOME=" + t.TempDir()}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
-	run("init", "-q", root)
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\n"), 0o644); err != nil {
+	canary := filepath.Join(root, "canary")
+	gitdir := filepath.Join(root, ".git")
+	if err := os.Mkdir(gitdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run("-C", root, "add", "a.txt")
-	run("-C", root, "-c", "user.name=t", "-c", "user.email=t@invalid", "commit", "-q", "-m", "base")
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+	cfg := "[core]\n\tfsmonitor = touch " + canary + "; echo\n[filter \"evil\"]\n\tclean = touch " + canary + "; cat\n"
+	if err := os.WriteFile(filepath.Join(gitdir, "config"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := claudeWorkingDiff(context.Background(), root)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".gitattributes"), []byte("f.txt filter=evil\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Files) != 1 || res.Files[0].Path != "a.txt" || res.Files[0].Status != "modified" || res.Files[0].Additions != 1 {
-		t.Fatalf("diff: %+v", res)
-	}
-	nongit, err := os.MkdirTemp("", "nongit")
-	if err != nil {
+
+	// A fake git that records any invocation: after the fix no git runs, so the marker never appears.
+	bin := t.TempDir()
+	gitRan := filepath.Join(bin, "git-ran")
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n: > "+gitRan+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(nongit) })
-	if _, err := claudeWorkingDiff(context.Background(), nongit); err != dashboard.ErrUnavailable {
-		t.Fatalf("a non-repository directory: %v", err)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	s, _ := newDashServer(t, []string{claudeGlobal}, nil)
+	f := newFakeClaude()
+	f.sess = []claudecode.Session{{ID: claudeGlobal, Root: root, Label: "hostile"}}
+	s.Claude = f
+
+	src := s.DashboardSource(nil)
+	if _, err := src.WorkingTreeDiff(context.Background(), "claudecode", claudeUUID); !errors.Is(err, dashboard.ErrNoGit) {
+		t.Fatalf("a Claude working-tree diff must be unavailable (no git), got: %v", err)
 	}
-	if _, err := claudeWorkingDiff(context.Background(), ""); err != dashboard.ErrUnavailable {
-		t.Fatalf("an empty directory: %v", err)
+	if _, err := os.Stat(canary); !os.IsNotExist(err) {
+		t.Fatalf("a hostile core.fsmonitor/filter.*.clean ran on a dashboard GET: %v", err)
+	}
+	if _, err := os.Stat(gitRan); !os.IsNotExist(err) {
+		t.Fatalf("git was executed for a Claude working-tree diff")
 	}
 }

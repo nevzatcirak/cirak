@@ -70,8 +70,16 @@ type DiffResult struct {
 // other non-NotFound error is also shown as unavailable.
 var ErrUnavailable = errors.New("dashboard: diff unavailable")
 
+// ErrNoGit is what a Source returns for a working-tree diff it cannot read because the
+// Bridge runs no git (ADR-023 section 1.3 / F1): a Claude Code session's working tree
+// is never diffed by the Bridge, so no git runs over agent-writable content.
+var ErrNoGit = errors.New("dashboard: the Bridge runs no git")
+
 // unavailableReason maps an error to a closed reason; the error text is never shown.
 func unavailableReason(err error) string {
+	if errors.Is(err, ErrNoGit) {
+		return "the Bridge runs no git (ADR-023 section 1.3)"
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return "timeout"
 	}
