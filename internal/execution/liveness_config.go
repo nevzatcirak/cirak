@@ -21,6 +21,12 @@ const (
 	MaxNoProgressS = 900
 	MinToolLongS   = 60
 	MaxToolLongS   = 3600
+
+	// DefaultMonitorMaxS, MinMonitorMaxS and MaxMonitorMaxS bound how long the background monitor keeps following a run that is
+	// still natively busy past the 5 minute window (BUG-UNKNOWN-BUSY #993): 2 hours by default, 5 minutes to 8 hours.
+	DefaultMonitorMaxS = 7200
+	MinMonitorMaxS     = 300
+	MaxMonitorMaxS     = 28800
 )
 
 // unavailableThreshold is the fixed A2.4 item 1 native-read failure window
@@ -31,6 +37,9 @@ const unavailableThreshold = 2 * time.Minute
 type LivenessConfig struct {
 	NoProgressS int
 	ToolLongS   int
+	// MonitorMaxS is the longest the monitor follows a natively busy run (seconds). A run that is not busy at the 5 minute window
+	// ends its monitor there, as before.
+	MonitorMaxS int
 }
 
 // ParseLivenessEnv reads CIRAK_LIVENESS_NO_PROGRESS_S and
@@ -41,7 +50,7 @@ type LivenessConfig struct {
 // default; a non-integer, a negative value or an out-of-range value is an error
 // naming the variable, never a silent default. There is no legacy twin.
 func ParseLivenessEnv(env func(string) string) (LivenessConfig, error) {
-	cfg := LivenessConfig{NoProgressS: DefaultNoProgressS, ToolLongS: DefaultToolLongS}
+	cfg := LivenessConfig{NoProgressS: DefaultNoProgressS, ToolLongS: DefaultToolLongS, MonitorMaxS: DefaultMonitorMaxS}
 	if v := env("CIRAK_LIVENESS_NO_PROGRESS_S"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < MinNoProgressS || n > MaxNoProgressS {
@@ -56,6 +65,13 @@ func ParseLivenessEnv(env func(string) string) (LivenessConfig, error) {
 		}
 		cfg.ToolLongS = n
 	}
+	if v := env("CIRAK_LIVENESS_MONITOR_MAX_S"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < MinMonitorMaxS || n > MaxMonitorMaxS {
+			return LivenessConfig{}, fmt.Errorf("CIRAK_LIVENESS_MONITOR_MAX_S must be an integer between %d and %d", MinMonitorMaxS, MaxMonitorMaxS)
+		}
+		cfg.MonitorMaxS = n
+	}
 	return cfg, nil
 }
 
@@ -69,6 +85,10 @@ func NewWithLiveness(r Runner, cfg LivenessConfig) *Manager {
 	}
 	if cfg.ToolLongS > 0 {
 		m.toolLongThreshold = time.Duration(cfg.ToolLongS) * time.Second
+	}
+	m.monitorMax = time.Duration(cfg.MonitorMaxS) * time.Second
+	if cfg.MonitorMaxS == 0 { // a zero config is the built-in default, like the other two
+		m.monitorMax = DefaultMonitorMaxS * time.Second
 	}
 	return m
 }

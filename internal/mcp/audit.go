@@ -98,7 +98,7 @@ type auditMarkKey struct{}
 func (s *Server) auditMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
 		call, ok := req.(*sdk.CallToolRequest)
-		if method != "tools/call" || !ok || call.Params == nil || !(mutating(call.Params.Name) || call.Params.Name == "create_session" || isArchiveTool(call.Params.Name)) {
+		if method != "tools/call" || !ok || call.Params == nil || !(mutating(call.Params.Name) || call.Params.Name == "create_session" || call.Params.Name == "onboard_repository" || isArchiveTool(call.Params.Name)) {
 			return next(ctx, method, req)
 		}
 		mark := &auditMark{}
@@ -107,6 +107,8 @@ func (s *Server) auditMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 			rejected := execution.Fail("INVALID_INPUT", "arguments rejected before the tool handler")
 			if call.Params.Name == "create_session" {
 				s.auditCreate(ctx, nil, rawAuditArgs(call.Params.Arguments), nil, rejected)
+			} else if call.Params.Name == "onboard_repository" {
+				s.auditOnboard(ctx, nil, rawAuditArgs(call.Params.Arguments), nil, rejected)
 			} else if isArchiveTool(call.Params.Name) {
 				s.auditArchive(ctx, &archiveEvidence{rootIdx: -1, tool: call.Params.Name}, rawAuditArgs(call.Params.Arguments), nil, rejected)
 			} else {
@@ -134,7 +136,7 @@ func rawAuditArgs(raw json.RawMessage) args {
 		return v
 	}
 	return args{SessionID: str("session_id"), ExecutionID: str("execution_id"), IdempotencyKey: str("idempotency_key"),
-		PermissionID: str("permission_id"), Decision: str("decision"), Supersedes: str("supersedes")}
+		PermissionID: str("permission_id"), Decision: str("decision"), Supersedes: str("supersedes"), Name: str("name")}
 }
 
 func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err error) {

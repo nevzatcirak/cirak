@@ -437,6 +437,25 @@ func (p claudeProbe) openCodeDenyPaths(ctx context.Context) ([]string, bool) {
 // claudeAccountWarning is the stat-only warning of section 4 item 5: the directories whose presence in the same
 // account the read tools could reach. Only Lstat is used; nothing is opened or read.
 func claudeAccountWarning(home string, extra ...string) string {
+	held := claudeHeldPaths(home, extra...)
+	if len(held) == 0 {
+		return ""
+	}
+	return "warning: this account holds " + strings.Join(held, ", ") + "; the Claude read tools could reach them (a dedicated account is recommended)"
+}
+
+// claudeAcknowledgedLine is the doctor.acknowledge: [shared_account] form of the same fact (ADR-032 item 8): it still names what is
+// held, so the operator's decision stays visible; "" when nothing is held.
+func claudeAcknowledgedLine(home string, extra ...string) string {
+	held := claudeHeldPaths(home, extra...)
+	if len(held) == 0 {
+		return ""
+	}
+	return "acknowledged: shared_account (this account holds " + strings.Join(held, ", ") + "; the Claude read tools could reach them)"
+}
+
+// claudeHeldPaths lists the held directories (Lstat only), home-relative where possible.
+func claudeHeldPaths(home string, extra ...string) []string {
 	var held []string
 	seen := map[string]bool{}
 	note := func(abs string) {
@@ -458,10 +477,7 @@ func claudeAccountWarning(home string, extra ...string) string {
 	for _, p := range extra { // the detected (possibly relocated) OpenCode layout
 		note(p)
 	}
-	if len(held) == 0 {
-		return ""
-	}
-	return "warning: this account holds " + strings.Join(held, ", ") + "; the Claude read tools could reach them (a dedicated account is recommended)"
+	return held
 }
 
 var _ = os.Lstat
@@ -647,6 +663,9 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	}
 	add(env("CIRAK_WRITER_LOCK_DIR"))
 	add(env("CIRAK_OVERLAY_DIR"))
+	// ADR-033 S2 (section 4): the token file of the projects service, named EXPLICITLY (the unit-secret scan below reads unit files and does not know this key).
+	// The file itself, not its directory: the directory may hold things the maintainer wants Claude to read. This protects the Claude side only.
+	add(env("CIRAK_PROJECTS_CREDENTIAL_FILE"))
 	// the OpenCode user service's own EnvironmentFile and credential sources (a provider key), read from the caller's unit files
 	// (R3-LIVE #809 R3-2): protected at every start, whatever deny_paths says
 	secrets := scanOpenCodeUnits(unitEnvFrom(home, os.Getuid(), sys)).Paths

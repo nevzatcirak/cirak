@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,13 @@ const (
 	// in-flight count of ADR-029 S3: it changes nothing and needs no ticket.
 	OpReleaseGuard = "release_guard"
 	OpStatus       = "status"
+	// OpHello is the versioned handshake of ADR-032 item 2: the request is exactly {"op":"hello"}, the answer names the protocol,
+	// the version and the operations this server serves. It is read-only and writes no audit line.
+	OpHello = "hello"
+	// Protocol is the admin protocol version this server speaks. A server that refuses hello is protocol 0.
+	Protocol = 1
+	// ListenUnknown is the bound address reported before the listener is bound.
+	ListenUnknown = "unknown"
 	// MaxRequestBytes bounds one newline-delimited JSON request.
 	MaxRequestBytes = 4096
 	// MaxConns is the number of connections served at once. A connection over
@@ -62,7 +70,38 @@ type Status struct {
 	// Unresolved lists, bounded, the executions that still count in InFlight although their child is gone (exited, process group
 	// empty) and whose verdict is unknown (R4-INFLIGHT). Absent from an older server: the reader then knows only the count.
 	Unresolved []execution.UnresolvedRun `json:"unresolved,omitempty"`
+	// Protocol, Version and Listen are added by protocol 1 (ADR-032 S2). An older server omits them, and an older client
+	// ignores them (Call decodes without DisallowUnknownFields).
+	Protocol int       `json:"protocol,omitempty"`
+	Version  string    `json:"version,omitempty"`
+	Listen   *Listener `json:"listen,omitempty"`
 }
+
+// Listener is the MCP listener the process actually bound (ADR-032 item 1): the address the kernel returned, never the
+// configured spelling; Bound is ListenUnknown before the bind. No path, certificate or token is ever part of it.
+type Listener struct {
+	Bound     string `json:"bound"`
+	TLS       bool   `json:"tls"`
+	StartedAt string `json:"started_at,omitempty"`
+}
+
+// Hello is the answer of OpHello. Protocol 0 means the server refused hello (rc.2 to rc.6): it serves at most the legacy
+// status and release_guard requests.
+type Hello struct {
+	Protocol int
+	Version  string
+	Ops      []string
+}
+
+// Report is what a client learns from Probe: the handshake and the status.
+type Report struct {
+	Protocol int
+	Version  string
+	Status   Status
+}
+
+// ops is the operation list of OpHello, in a fixed order.
+var ops = []string{OpHello, OpStatus, OpReleaseGuard}
 
 // Response is the JSON evidence returned to the operator.
 type Response struct {
@@ -75,6 +114,10 @@ type Response struct {
 	// native read in it.
 	ClaudeEvidence *claudecode.ReleaseEvidence `json:"claude_evidence,omitempty"`
 	Error          *execution.Error            `json:"error,omitempty"`
+	// Protocol, Version and Ops answer OpHello only.
+	Protocol int      `json:"protocol,omitempty"`
+	Version  string   `json:"version,omitempty"`
+	Ops      []string `json:"ops,omitempty"`
 }
 
 // Releaser is the execution manager's release operation.
@@ -117,8 +160,11 @@ type Server struct {
 	// ReadTimeout bounds reading the request (0: 5 s); HandleTimeout bounds
 	// the whole connection (0: 60 s).
 	ReadTimeout, HandleTimeout time.Duration
+	// Version is the build version reported by hello and status (set before Serve).
+	Version string
 
 	mu     sync.Mutex
+	listen *Listener // the bound MCP listener, set once it is bound (SetListen); nil reads as ListenUnknown
 	conns  int
 	ln     net.Listener
 	wg     sync.WaitGroup
@@ -293,14 +339,40 @@ func readRequest(r io.Reader) (Request, error) {
 	return req, nil
 }
 
+// SetListen records the MCP listener the process bound; status reports it from then on. The address comes from the
+// process's own listener, never from a request.
+func (s *Server) SetListen(l Listener) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listen = &l
+}
+
+func (s *Server) listener() *Listener {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listen == nil {
+		return &Listener{Bound: ListenUnknown}
+	}
+	l := *s.listen
+	return &l
+}
+
 // Handle validates and executes one decoded request. A guard release writes
-// exactly one audit line; the read-only status operation writes none.
+// exactly one audit line; the read-only hello and status operations write none.
 func (s *Server) Handle(ctx context.Context, req Request, principal string) Response {
+	if req.Op == OpHello {
+		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage {
+			// the hello request is exactly {"op":"hello"} on the server side too (#986 A P3-6): refused and audited
+			// like any malformed request
+			return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "hello takes no fields"))
+		}
+		return Response{Outcome: "ok", Protocol: Protocol, Version: s.Version, Ops: append([]string(nil), ops...)}
+	}
 	if req.Op == OpStatus {
 		if s.Status == nil {
 			return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "status is not available"}}
 		}
-		st := &Status{InFlight: s.Status.InFlight()}
+		st := &Status{InFlight: s.Status.InFlight(), Protocol: Protocol, Version: s.Version, Listen: s.listener()}
 		if u, ok := s.Status.(UnresolvedReporter); ok {
 			st.Unresolved = u.UnresolvedExited()
 		}
@@ -468,6 +540,53 @@ func (s *Server) audit(principal string, req Request, ev *execution.ReleaseEvide
 
 // Call sends one request to the admin socket and returns the decoded response.
 func Call(ctx context.Context, socket string, req Request) (Response, error) {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return Response{}, err
+	}
+	return callLine(ctx, socket, b)
+}
+
+// helloRequest is the whole hello request: no other field, so that an older server's decoder sees only the op it refuses.
+var helloRequest = []byte(`{"op":"hello"}`)
+
+// CallHello sends the handshake. An INVALID_INPUT refusal is a legacy server (protocol 0, no error); a connection error or any
+// other answer is an error (unknown). It is sent once and never retried: a legacy server writes one refused audit line per hello.
+func CallHello(ctx context.Context, socket string) (Hello, error) {
+	resp, err := callLine(ctx, socket, helloRequest)
+	if err != nil {
+		return Hello{}, err
+	}
+	switch {
+	case resp.Outcome == "ok" && resp.Protocol >= 1:
+		return Hello{Protocol: resp.Protocol, Version: resp.Version, Ops: resp.Ops}, nil
+	case resp.Outcome == "refused" && resp.Error != nil && resp.Error.Code == "INVALID_INPUT":
+		return Hello{Protocol: 0}, nil
+	}
+	return Hello{}, errors.New("admin hello: unexpected answer")
+}
+
+// Probe is the ADR-032 S2 client sequence: hello, then status only when the server lists it (protocol 1) or as the legacy
+// request (protocol 0, byte-identical to what older clients send). A refused or absent status is an error, never a zero.
+func Probe(ctx context.Context, socket string) (Report, error) {
+	h, err := CallHello(ctx, socket)
+	if err != nil {
+		return Report{}, err
+	}
+	if h.Protocol >= 1 && !slices.Contains(h.Ops, OpStatus) {
+		return Report{}, errors.New("admin status: the server does not list the status operation")
+	}
+	st, err := CallStatusDetail(ctx, socket)
+	if err != nil {
+		return Report{}, err
+	}
+	if h.Protocol == 0 {
+		st.Listen = nil // a legacy server has no listener report; a field it sent anyway is not trusted
+	}
+	return Report{Protocol: h.Protocol, Version: h.Version, Status: st}, nil
+}
+
+func callLine(ctx context.Context, socket string, b []byte) (Response, error) {
 	var resp Response
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", socket)
@@ -480,10 +599,6 @@ func Call(ctx context.Context, socket string, req Request) (Response, error) {
 		deadline = time.Now().Add(90 * time.Second)
 	}
 	_ = conn.SetDeadline(deadline)
-	b, err := json.Marshal(req)
-	if err != nil {
-		return resp, err
-	}
 	// The server may refuse a peer before reading its request and close the
 	// connection; the refusal is still readable after a failed write.
 	_, writeErr := conn.Write(append(b, '\n'))

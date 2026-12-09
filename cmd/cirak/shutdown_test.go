@@ -108,14 +108,14 @@ func mainShutdownProblems(src string) []string {
 	serveOff := -1
 	ast.Inspect(body, func(n ast.Node) bool {
 		if c, ok := n.(*ast.CallExpr); ok {
-			if r, name := sel(c); r == "srv" && (name == "ListenAndServe" || name == "ListenAndServeTLS") && serveOff < 0 {
+			if r, name := sel(c); r == "srv" && (name == "ListenAndServe" || name == "ListenAndServeTLS" || name == "Serve" || name == "ServeTLS") && serveOff < 0 {
 				serveOff = off(c)
 			}
 		}
 		return true
 	})
 	if serveOff < 0 {
-		problems = append(problems, "main does not call srv.ListenAndServe(TLS)")
+		problems = append(problems, "main does not call srv.Serve(TLS) or srv.ListenAndServe(TLS)")
 	}
 	isRecv := func(n ast.Node) bool {
 		es, ok := n.(*ast.ExprStmt)
@@ -169,7 +169,7 @@ func TestMainWaitsForTheShutdownGoroutine(t *testing.T) {
 	// The pin must see each mutation of main that breaks the property.
 	for _, m := range []struct{ name, old, new string }{
 		{"main does not wait", "\tif serveErr == http.ErrServerClosed {\n\t\t<-shutdownDone\n\t}\n", ""},
-		{"the wait is unconditional but before the serve call", "\tlog.Printf(\"Bridge listening on %s\", cfg.addr)\n", "\t<-shutdownDone\n\tlog.Printf(\"Bridge listening on %s\", cfg.addr)\n"},
+		{"the wait is unconditional but before the serve call", "\tlog.Print(line)\n", "\t<-shutdownDone\n\tlog.Print(line)\n"},
 		{"the channel is never closed (not deferred)", "\t\tdefer close(shutdownDone)\n", "\t\tclose(shutdownDone)\n"},
 		{"the goroutine no longer shuts the dashboard down", "\t\tif dash != nil {\n\t\t\t_ = dash.Shutdown(c)\n\t\t}\n", ""},
 	} {

@@ -3,7 +3,6 @@ package console
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"strings"
 )
@@ -33,33 +32,4 @@ func parseSecret(b []byte) ([]byte, error) {
 		return nil, fmt.Errorf("gate secret file: the secret must be at least %d bytes", minSecretLen)
 	}
 	return []byte(v), nil
-}
-
-// checkAncestors applies the every-ancestor rule from dir up to the root: each must be a directory owned by root or the
-// service user and not group- or other-writable, unless it is sticky and root-owned.
-func checkAncestors(dir string, serviceUID uint32, stat func(string) (fs.FileInfo, error)) error {
-	for p := dir; ; {
-		info, err := stat(p)
-		if err != nil {
-			return errors.New("gate secret file: an ancestor directory cannot be inspected")
-		}
-		if !info.IsDir() {
-			return errors.New("gate secret file: an ancestor is not a directory")
-		}
-		owner, ok := ownerUID(info)
-		if !ok {
-			return errors.New("gate secret file: an ancestor's owner cannot be determined")
-		}
-		if owner != 0 && owner != serviceUID {
-			return errors.New("gate secret file: an ancestor directory is owned by neither root nor the service user")
-		}
-		if info.Mode().Perm()&0o022 != 0 && !(info.Mode()&fs.ModeSticky != 0 && owner == 0) {
-			return errors.New("gate secret file: an ancestor directory is group- or other-writable")
-		}
-		parent := filepath.Dir(p)
-		if parent == p {
-			return nil
-		}
-		p = parent
-	}
 }

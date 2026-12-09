@@ -45,6 +45,7 @@ type dh struct {
 	smokeURL string
 	dialled  []string
 	now      time.Time
+	stdin    string // the answers a --fix prompt reads
 }
 
 func newDH(t *testing.T) *dh {
@@ -62,7 +63,7 @@ func (h *dh) deps() doctorDeps {
 	sort.Strings(environ)
 	return doctorDeps{
 		getenv: func(k string) string { return h.env[k] }, environ: environ, uid: os.Geteuid(), now: func() time.Time { return h.now },
-		stdout: &h.out, stderr: &h.err,
+		stdout: &h.out, stderr: &h.err, stdin: strings.NewReader(h.stdin),
 		showUnit: func(ctx context.Context, name string) (string, error) {
 			txt := h.show
 			if !h.noUser && h.showErr == nil && txt != "" && !strings.Contains(txt, "User=") {

@@ -28,7 +28,7 @@ func projectsEnv(t *testing.T) (map[string]string, string) {
 func fn(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 func TestOpenProjectsIsInertWithoutAnyKey(t *testing.T) {
-	w, err := openProjects(fn(nil), false)
+	w, err := openProjects(fn(nil), false, false)
 	if w != nil || err != nil {
 		t.Fatalf("unset: %v %v", w, err)
 	}
@@ -47,7 +47,7 @@ func TestOpenProjectsRegistersTheReadOnlyToolAndRefusesBadState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, projects.FileName), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w, err := openProjects(fn(env), false)
+	w, err := openProjects(fn(env), false, false)
 	if err != nil || w == nil {
 		t.Fatalf("open: %v %v", w, err)
 	}
@@ -71,7 +71,7 @@ func TestOpenProjectsRegistersTheReadOnlyToolAndRefusesBadState(t *testing.T) {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if w2, err := openProjects(fn(env), false); err == nil {
+	if w2, err := openProjects(fn(env), false, false); err == nil {
 		w2.Close()
 		t.Error("a 0755 registry directory started")
 	}
@@ -80,7 +80,7 @@ func TestOpenProjectsRegistersTheReadOnlyToolAndRefusesBadState(t *testing.T) {
 		"a partial configuration": {projects.EnvCloneRoot: "/srv/p"},
 		"an organisation as URL":  {projects.EnvRemoteAllow: "https://github.com/shyntr", projects.EnvCloneRoot: "/srv/p", projects.EnvRegistryDir: dir},
 	} {
-		if w3, err := openProjects(fn(m), false); err == nil {
+		if w3, err := openProjects(fn(m), false, false); err == nil {
 			w3.Close()
 			t.Errorf("%s started", name)
 		}
@@ -90,14 +90,14 @@ func TestOpenProjectsRegistersTheReadOnlyToolAndRefusesBadState(t *testing.T) {
 func TestConfigCheckProjectsSection(t *testing.T) {
 	var buf bytes.Buffer
 	rep := &report{out: &buf}
-	checkProjects(rep, fn(nil))
+	checkProjects(rep, fn(nil), false)
 	if rep.refused != 0 || !strings.Contains(buf.String(), "projects are off") {
 		t.Fatalf("off: %q", buf.String())
 	}
 	env, dir := projectsEnv(t)
 	buf.Reset()
 	rep = &report{out: &buf}
-	checkProjects(rep, fn(env))
+	checkProjects(rep, fn(env), false)
 	if rep.refused != 0 || !strings.Contains(buf.String(), "projects (0 registered, 1 allowlisted organisation(s), cap 50)") {
 		t.Fatalf("on: %q", buf.String())
 	}
@@ -107,7 +107,7 @@ func TestConfigCheckProjectsSection(t *testing.T) {
 	env[projects.EnvMaxProjects] = "0"
 	buf.Reset()
 	rep = &report{out: &buf}
-	checkProjects(rep, fn(env))
+	checkProjects(rep, fn(env), false)
 	if rep.refused != 1 || !strings.Contains(buf.String(), "refused") && !strings.Contains(buf.String(), "projects:") {
 		t.Fatalf("a bad cap must refuse: %q", buf.String())
 	}
@@ -117,7 +117,7 @@ func TestConfigCheckProjectsSection(t *testing.T) {
 	}
 	buf.Reset()
 	rep = &report{out: &buf}
-	checkProjects(rep, fn(env))
+	checkProjects(rep, fn(env), false)
 	if rep.refused != 1 {
 		t.Fatalf("a malformed registry must refuse: %q", buf.String())
 	}

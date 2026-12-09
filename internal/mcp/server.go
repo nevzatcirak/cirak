@@ -16,6 +16,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/repository"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
@@ -103,6 +104,10 @@ type args struct {
 	Cursor   string
 	// read_session_history (ADR-034 S3): text_only (default) or all.
 	Parts string
+	// onboard_repository (ADR-033 S2).
+	Name      string
+	Remote    string
+	Harnesses []string
 }
 
 // PermissionRelayConfig is the operator mode of ADR-024 section 5. Only reject_only exists in
@@ -208,6 +213,19 @@ func sessionView(v opencode.Session) Session {
 }
 func (s *Server) call(ctx context.Context, name string, a args) (out any, err error) {
 	var record *auditRecord
+	if name == "onboard_repository" {
+		// ADR-033 S2: one project_onboard line on every return path, by this deferred function before call returns. A panic is audited as INTERNAL
+		// and continues.
+		ev := &onboardEvidence{}
+		ctx = context.WithValue(ctx, onboardEvKey{}, ev)
+		defer func() {
+			if p := recover(); p != nil {
+				s.auditOnboard(ctx, ev, a, nil, execution.Fail("INTERNAL", "panic during onboard_repository"))
+				panic(p)
+			}
+			s.auditOnboard(ctx, ev, a, out, err)
+		}()
+	}
 	if name == "create_session" {
 		// ADR-022 4.3: one session_create line on every return path, written by this deferred
 		// function before call returns, so before the result reaches the transport. A panic
@@ -269,6 +287,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.replyPermissionCall(tctx, a)
 	case "list_projects":
 		return s.listProjects(), nil
+	case "onboard_repository":
+		return s.onboardCall(ctx, a)
 	case "list_sessions":
 		list, e := s.discover(ctx)
 		return Sessions{Sessions: nonnil(list)}, e
@@ -446,6 +466,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.Projects != nil && s.Projects.Registry != nil {
 			register[EmptyInput, ProjectsOutput](server, s, "list_projects", listProjectsDescription, func(EmptyInput) args { return args{} })
 		}
+		if s.Projects != nil && s.Projects.Onboarder != nil {
+			register[OnboardInput, OnboardOutput](server, s, "onboard_repository", onboardRepositoryDescription, func(a OnboardInput) args {
+				return args{Name: a.Name, Remote: a.Remote, Harnesses: a.Harnesses, IdempotencyKey: a.IdempotencyKey}
+			})
+		}
 		if s.Catalog != nil && s.Catalog.Roots != nil {
 			register[CatalogInput, Catalog](server, s, "list_catalog", "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are omitted until their adapter is wired.", func(a CatalogInput) args {
 				return args{Root: a.Root, State: a.State, UpdatedSince: a.UpdatedSince, CreatedByBridge: a.CreatedByBridge, HarnessName: a.HarnessName, IncludeArchived: a.IncludeArchived, Limit: a.Limit, Offset: a.Offset}
@@ -513,6 +538,14 @@ func validateArgs(name string, a args) error {
 		}
 	case "create_session":
 		allowed["key"] = true
+	case "onboard_repository":
+		allowed["key"] = true
+		if a.Name == "" || a.Remote == "" || len(a.Remote) > projects.MaxRemoteInput || len(a.Harnesses) > 2 {
+			return execution.Fail("INVALID_INPUT", "name and remote are required (remote at most 200 bytes, at most two harnesses)")
+		}
+		if e := projects.ValidName(a.Name); e != nil {
+			return execution.Fail("INVALID_INPUT", e.Error())
+		}
 	case "read_session_history":
 		allowed["session"] = true
 		if e := validHistoryArgs(a); e != nil {
@@ -549,6 +582,9 @@ func validateArgs(name string, a args) error {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "read_session_history" && a.Parts != "" {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "onboard_repository" && (a.Name != "" || a.Remote != "" || len(a.Harnesses) != 0) {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	values := map[string]string{"session": a.SessionID, "execution": a.ExecutionID, "prompt": a.Prompt, "key": a.IdempotencyKey}
