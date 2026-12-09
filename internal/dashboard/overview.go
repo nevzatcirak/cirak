@@ -372,19 +372,61 @@ type overviewRepo struct {
 	Root     string // the full root (the Name is the label, relative to the lifecycle root)
 	Anchor   string
 	Sessions []overviewRepoSession
-	LastISO  string
-	LastAbs  string
-	LastRel  string // HTML only
-	CodeHref string
+	// StateChips are the sessions counted per state ("2 idle · 1 running"), one chip per state in a canonical order;
+	// the HTML table renders these, the JSON twin renders Sessions. A repository whose sessions share one state has a
+	// single chip with that count (never one chip per session).
+	StateChips []overviewRepoState
+	LastISO    string
+	LastAbs    string
+	LastRel    string // HTML only
+	CodeHref   string
 }
 
-// overviewRepoSession is one session of a repository: a state label with its detail link.
+// overviewRepoSession is one session of a repository: a state label with its detail link (the JSON twin's sessions).
 type overviewRepoSession struct {
 	ID         string
 	Href       string
 	State      string
 	StateLabel string
 	StateClass string
+}
+
+// overviewRepoState is one per-state count of a repository's sessions ("2 idle"): the sentence-case label, the count
+// and the state chip class (the raw closed word stays in the title).
+type overviewRepoState struct {
+	Label string
+	Count int
+	Class string
+	Raw   string
+}
+
+// repoStateOrder is the canonical order of the per-state counts in the repositories table, so the chips are
+// deterministic; a state outside it sorts last by its label.
+var repoStateOrder = []string{"running", "waiting_for_permission", "idle", "submitting", "completed", "failed", "interrupted", "unknown", "archived"}
+
+// repoStateCounts folds a per-state session count into the ordered chip list of the repositories table.
+func repoStateCounts(counts map[string]int) []overviewRepoState {
+	out := make([]overviewRepoState, 0, len(counts))
+	seen := map[string]bool{}
+	for _, s := range repoStateOrder {
+		if n, ok := counts[s]; ok {
+			c := stateChip(s)
+			out = append(out, overviewRepoState{Label: c.Label, Count: n, Class: chipClass(c.Tone), Raw: s})
+			seen[s] = true
+		}
+	}
+	var rest []string
+	for s := range counts {
+		if !seen[s] {
+			rest = append(rest, s)
+		}
+	}
+	sort.Strings(rest)
+	for _, s := range rest {
+		c := stateChip(s)
+		out = append(out, overviewRepoState{Label: c.Label, Count: counts[s], Class: chipClass(c.Tone), Raw: s})
+	}
+	return out
 }
 
 // buildRepos groups the sessions by their root into repository rows, ordered by newest activity, newest first. A
@@ -409,14 +451,17 @@ func buildRepos(rows []sessionRow, codeLink func(admittedRoots []string, root st
 		grp := overviewRepo{Name: list[0].RootLabel, Root: root, Anchor: "ov-repo-" + strconv.Itoa(len(out)+1)}
 		newest := ""
 		var newestRow *sessionRow
+		counts := map[string]int{}
 		for i := range list {
 			r := &list[i]
 			grp.Sessions = append(grp.Sessions, overviewRepoSession{ID: r.ID, Href: r.Href, State: r.State,
 				StateLabel: r.StateLabel, StateClass: r.StateClass})
+			counts[r.State]++
 			if r.LastISO >= newest && r.LastISO != "" {
 				newest, newestRow = r.LastISO, r
 			}
 		}
+		grp.StateChips = repoStateCounts(counts)
 		if newestRow != nil {
 			grp.LastISO, grp.LastAbs = newestRow.LastISO, newestRow.LastActivity
 			if codeLink != nil {
@@ -446,6 +491,10 @@ type overviewView struct {
 	// FleetEmpty marks the fleet region's own empty state (no lane overlaps the 24-hour window), independent of the
 	// state bar: a stuck non-terminal execution that began before the window still fills a fleet lane.
 	FleetEmpty bool
+	// Editor marks whether the repositories table draws its "Editor" column (the "Open in VS Code" deep link): the
+	// column exists only when the console's deep link is configured (Options.CodeLink is non-nil), the same rule as the
+	// session page (ADR-031 S5). An empty column is never drawn (A1.10 item 1).
+	Editor bool
 }
 
 // overviewHandler serves the Overview at / (ADR-023 A2 S4, D50). /sessions keeps the grouped list.
@@ -504,6 +553,7 @@ func (d *dash) buildOverview(ctx context.Context) (overviewView, error) {
 	ov.Repos = buildRepos(rows, d.codeLink)
 	ov.WindowEmpty = !ov.Hero.Empty && ov.StateBar == nil
 	ov.FleetEmpty = !ov.Hero.Empty && (ov.Fleet == nil || len(ov.Fleet.Lanes) == 0)
+	ov.Editor = d.codeLink != nil
 	ov.Caption = "since the Bridge started"
 	if capped {
 		ov.Caption += ", newest 200 executions"

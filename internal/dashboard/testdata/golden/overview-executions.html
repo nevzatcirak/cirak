@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview - Cirak</title>
+<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<span class="brand">Cirak</span>
+<details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
+<li><a href="/" aria-current="page">Overview</a></li>
+<li><a href="/sessions">Sessions</a></li>
+<li><a href="/audit">Audit</a></li>
+<li><a href="/health">Health</a></li>
+</ul></nav></details>
+<span class="spacer"></span>
+<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+<span class="label">Read-only</span>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<p class="banner" id="stale" role="status" hidden></p>
+
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Overview</h1>
+<div class="toolbar"><a class="btn btn--primary" href="/">Refresh</a><span class="label" id="status">Updated <time datetime="2026-11-21T17:48:05Z" title="2026-11-21 17:48:05Z">0 s ago</time></span></div>
+<div class="card overview">
+<p class="hero"><span class="hero-num">1</span> running now<span class="hero-qual">, 1 waiting for a permission, 1 stalled</span></p>
+<div class="ob">
+<h2 class="ob-title">State of the last 24 h (executions)</h2>
+<svg class="ob-bar" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="ob-running" x="0" y="0" width="166" height="16"/><rect class="ob-waiting" x="166" y="0" width="166" height="16"/><rect class="ob-stalled" x="332" y="0" width="166" height="16"/><rect class="ob-completed" x="498" y="0" width="166" height="16"/><rect class="ob-failed" x="664" y="0" width="336" height="16"/></svg>
+<p class="ob-caption">Bars start at zero; the five counts sum to the whole.</p>
+<ul class="ob-legend" aria-label="State of the last 24 hours"><li><span class="ob-swatch ob-running"></span> <span class="ob-word">running</span> <span class="num">1</span></li>
+<li><span class="ob-swatch ob-waiting"></span> <span class="ob-word">waiting</span> <span class="num">1</span></li>
+<li><span class="ob-swatch ob-stalled"></span> <span class="ob-word">stalled</span> <span class="num">1</span></li>
+<li><span class="ob-swatch ob-completed"></span> <span class="ob-word">completed</span> <span class="num">1</span></li>
+<li><span class="ob-swatch ob-failed"></span> <span class="ob-word">failed</span> <span class="num">2</span></li>
+</ul>
+</div>
+</div><section class="card" aria-labelledby="h-fleet">
+<h2 id="h-fleet">Last 24 h by session</h2>
+<p class="label">since the Bridge started</p>
+<svg class="tl-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><pattern id="tl-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
+<figure class="fleet" role="group" aria-label="5 sessions with 6 executions over the last 24 hours, grouped by repository">
+<ol class="fleet-rows">
+<li class="fleet-lane"><span class="fleet-label"><span class="fleet-repo" title="payments-api/services/billing">payments-api/services/billing</span> <a href="/session/opencode/ses_g_run">Billing retry</a> <span class="chip chip--info" title="running">Running</span></span><svg class="fleet-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><rect class="st-running" x="917" y="4" width="83" height="12"><title>e-run-1: Running, started 2026-11-21 15:48:05Z (state as of this page)</title></rect><rect class="st-running" x="792" y="4" width="208" height="12"><title>e-stall-1: Running, started 2026-11-21 12:48:05Z (state as of this page)</title></rect></svg></li>
+<li class="fleet-lane"><span class="fleet-label"><span class="fleet-repo" title="prototypes/old">prototypes/old</span> <a href="/session/opencode/ses_g_fail">Old prototype</a> <span class="chip" title="idle">Idle</span></span><svg class="fleet-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><rect class="st-failed" x="42" y="4" width="41" height="12"><title>e-fail-1: Failed, started 2026-11-20 18:48:05Z (state as of this page)</title></rect></svg></li>
+<li class="fleet-lane"><span class="fleet-label"><span class="fleet-repo" title="site/docs">site/docs</span> <a href="/session/opencode/ses_g_unk">Docs pass</a> <span class="chip chip--warn" title="unknown">Unknown</span></span><svg class="fleet-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><rect class="st-unknown" x="500" y="4" width="42" height="12"><title>e-unk-1: Unknown, started 2026-11-21 05:48:05Z (state as of this page)</title></rect></svg></li>
+<li class="fleet-lane"><span class="fleet-label"><span class="fleet-repo" title="spikes/cache">spikes/cache</span> <a href="/session/opencode/ses_g_done">Cache spike</a> <span class="chip" title="idle">Idle</span></span><svg class="fleet-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><rect class="st-completed" x="167" y="4" width="41" height="12"><title>e-done-1: Completed, started 2026-11-20 21:48:05Z (state as of this page)</title></rect></svg></li>
+<li class="fleet-lane"><span class="fleet-label"><span class="fleet-repo" title="tools/config-loader">tools/config-loader</span> <a href="/session/opencode/ses_g_wait">Config loader</a> <span class="chip chip--secondary" title="waiting_for_permission">Waiting for permission</span></span><svg class="fleet-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/><rect class="st-waiting" x="583" y="4" width="417" height="12"><title>e-wait-1: Waiting for permission, started 2026-11-21 07:48:05Z (state as of this page)</title></rect></svg></li>
+</ol>
+<div class="tl-axis"><span class="tl-ticks"><span>24 h ago</span><span>12 h ago</span><span>now</span></span></div>
+</figure>
+
+</section><section class="card" aria-labelledby="h-repos">
+<h2 id="h-repos">Repositories</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-repos"><table class="repos">
+<caption class="visually-hidden">Repositories of the sessions this Bridge lists, with the state of each session</caption>
+<thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
+<tr><td><span title="/srv/demo/work/payments-api/services/billing">payments-api/services/billing</span></td><td><span class="chip chip--info" title="running">1 Running</span> </td><td><time datetime="2026-11-21T17:47:05Z" title="2026-11-21 17:47:05Z">1 min ago</time></td></tr>
+<tr><td><span title="/srv/demo/work/tools/config-loader">tools/config-loader</span></td><td><span class="chip chip--secondary" title="waiting_for_permission">1 Waiting for permission</span> </td><td><time datetime="2026-11-21T17:42:05Z" title="2026-11-21 17:42:05Z">6 min ago</time></td></tr>
+<tr><td><span title="/srv/demo/work/site/docs">site/docs</span></td><td><span class="chip chip--warn" title="unknown">1 Unknown</span> </td><td><time datetime="2026-11-21T15:48:05Z" title="2026-11-21 15:48:05Z">2 h ago</time></td></tr>
+<tr><td><span title="/srv/demo/work/spikes/cache">spikes/cache</span></td><td><span class="chip" title="idle">1 Idle</span> </td><td><time datetime="2026-11-20T21:48:05Z" title="2026-11-20 21:48:05Z">20 h ago</time></td></tr>
+<tr><td><span title="/srv/demo/work/prototypes/old">prototypes/old</span></td><td><span class="chip" title="idle">1 Idle</span> </td><td><time datetime="2026-11-20T19:48:05Z" title="2026-11-20 19:48:05Z">22 h ago</time></td></tr>
+</tbody></table></div>
+</section>
+</section>
+
+
+
+
+
+
+
+</main>
+<script src="/dashboard.js"></script>
+</body>
+</html>

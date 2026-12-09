@@ -105,9 +105,9 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <h2 id="h-repos">Repositories</h2>
 {{if .Repos}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-repos"><table class="repos">
 <caption class="visually-hidden">Repositories of the sessions this Bridge lists, with the state of each session</caption>
-<thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th><th scope="col">Editor</th></tr></thead>
+<thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th>{{if .Editor}}<th scope="col">Editor</th>{{end}}</tr></thead>
 <tbody>
-{{range .Repos}}<tr><td>{{if .Root}}<span title="{{.Root}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td><td>{{range .Sessions}}{{if .Href}}<a href="{{.Href}}"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></a>{{else}}<span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span>{{end}} {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td><td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td></tr>
+{{range .Repos}}<tr><td>{{if .Root}}<span title="{{.Root}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td><td>{{range .StateChips}}<span class="{{.Class}}" title="{{.Raw}}">{{.Count}} {{.Label}}</span> {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td>{{if $.Overview.Editor}}<td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table></div>{{else}}<p>No repositories listed: this Bridge lists no session you may see.</p>{{end}}
 </section>{{end}}{{end}}
 </section>{{end}}

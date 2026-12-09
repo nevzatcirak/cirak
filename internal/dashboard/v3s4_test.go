@@ -9,6 +9,8 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -42,6 +44,39 @@ func ov4Execs() []Execution {
 
 func ov4Source() *fakeSource {
 	return &fakeSource{rows: ov4Sessions(), execs: ov4Execs()}
+}
+
+// ov4GoldenRows is the Overview golden fixture: five sessions, one per repository, covering the five states the D50
+// view must pin as execution states (running, waiting_for_permission, unknown, completed, failed).
+func ov4GoldenRows() []Session {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	return []Session{
+		{Harness: "opencode", ID: "ses_g_run", Title: "Billing retry", Root: "/srv/demo/work/payments-api/services/billing", LifecycleRoot: "/srv/demo/work", State: "running", LastActivity: ago(time.Minute)},
+		{Harness: "opencode", ID: "ses_g_wait", Title: "Config loader", Root: "/srv/demo/work/tools/config-loader", LifecycleRoot: "/srv/demo/work", State: "waiting_for_permission", LastActivity: ago(6 * time.Minute)},
+		{Harness: "opencode", ID: "ses_g_unk", Title: "Docs pass", Root: "/srv/demo/work/site/docs", LifecycleRoot: "/srv/demo/work", State: "unknown", LastActivity: ago(2 * time.Hour)},
+		{Harness: "opencode", ID: "ses_g_done", Title: "Cache spike", Root: "/srv/demo/work/spikes/cache", LifecycleRoot: "/srv/demo/work", State: "idle", LastActivity: ago(20 * time.Hour)},
+		{Harness: "opencode", ID: "ses_g_fail", Title: "Old prototype", Root: "/srv/demo/work/prototypes/old", LifecycleRoot: "/srv/demo/work", State: "idle", LastActivity: ago(22 * time.Hour)},
+	}
+}
+
+// ov4GoldenExecs is the Overview golden fixture's executions: one per state the D50 view must pin, plus a stalled
+// running so the stacked bar's stalled bucket is non-empty. All are inside the last 24 hours.
+func ov4GoldenExecs() []Execution {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	endAt := func(d time.Duration) *time.Time { t := ago(d); return &t }
+	return []Execution{
+		{ID: "e-run-1", State: "running", Started: ago(2 * time.Hour), Updated: ago(time.Minute), SessionID: "opencode:ses_g_run", Current: true},
+		{ID: "e-stall-1", State: "running", Started: ago(5 * time.Hour), Updated: ago(3 * time.Minute), SessionID: "opencode:ses_g_run",
+			Liveness: &Liveness{StallReason: "NO_PROGRESS", ObservedAt: ago(3 * time.Minute)}},
+		{ID: "e-wait-1", State: "waiting_for_permission", Started: ago(10 * time.Hour), Updated: ago(9 * time.Hour), SessionID: "opencode:ses_g_wait", Current: true},
+		{ID: "e-unk-1", State: "unknown", Started: ago(12 * time.Hour), Updated: ago(11 * time.Hour), Ended: endAt(11 * time.Hour), SessionID: "opencode:ses_g_unk"},
+		{ID: "e-done-1", State: "completed", Started: ago(20 * time.Hour), Updated: ago(19 * time.Hour), Ended: endAt(19 * time.Hour), SessionID: "opencode:ses_g_done"},
+		{ID: "e-fail-1", State: "failed", Started: ago(23 * time.Hour), Updated: ago(22 * time.Hour), Ended: endAt(22 * time.Hour), SessionID: "opencode:ses_g_fail"},
+	}
+}
+
+func ov4GoldenSource() *fakeSource {
+	return &fakeSource{rows: ov4GoldenRows(), execs: ov4GoldenExecs()}
 }
 
 func ov4Page(t *testing.T, path string) string {
@@ -484,6 +519,119 @@ func TestV3S4PlantedSecretsNeverReachTheOverview(t *testing.T) {
 		}
 		if strings.Contains(js, s) {
 			t.Errorf("the Overview JSON shows the planted value %q", s)
+		}
+	}
+}
+
+// ---- desk item (4): per-repository state chips count by state --------------------------------------------------
+
+// A repository that holds several sessions in mixed states is counted per state ("2 idle · 1 running"), never one chip
+// per session. The counts use the canonical state order.
+func TestV3S4RepositoriesTableCountsSessionsPerState(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	rows := []Session{
+		{Harness: "opencode", ID: "ses_mix1", Title: "one", Root: "/srv/mix", LifecycleRoot: "/srv/mix", State: "idle", LastActivity: ago(time.Hour)},
+		{Harness: "opencode", ID: "ses_mix2", Title: "two", Root: "/srv/mix", LifecycleRoot: "/srv/mix", State: "idle", LastActivity: ago(2 * time.Hour)},
+		{Harness: "opencode", ID: "ses_mix3", Title: "three", Root: "/srv/mix", LifecycleRoot: "/srv/mix", State: "running", LastActivity: ago(3 * time.Minute)},
+	}
+	execs := []Execution{
+		{ID: "e-mix1", State: "running", Started: ago(time.Hour), Updated: ago(3 * time.Minute), SessionID: "opencode:ses_mix3", Current: true},
+	}
+	body := ov4PageWith(t, &fakeSource{rows: rows, execs: execs}, "/")
+	// one chip per state, with the count, in the canonical order (running before idle)
+	if !strings.Contains(body, `<span class="chip chip--info" title="running">1 Running</span> <span class="chip" title="idle">2 Idle</span>`) {
+		t.Errorf("the repositories table does not count the mixed states:\n%s", tailFrom(body, `class="repos"`))
+	}
+	// no per-session chip survived (a session ID never becomes a chip)
+	if strings.Contains(body, "ses_mix1") {
+		t.Errorf("a per-session chip is still drawn:\n%s", tailFrom(body, `class="repos"`))
+	}
+}
+
+// ---- desk item (2): the Editor column exists only when the deep link is configured ------------------------------
+
+func TestV3S4EditorColumnIsHiddenWithoutCodeLink(t *testing.T) {
+	body := ov4Page(t, "/")
+	if strings.Contains(body, `<th scope="col">Editor</th>`) || strings.Contains(body, "Open in VS Code") {
+		t.Errorf("the Editor column is drawn without a configured deep link:\n%s", tailFrom(body, `class="repos"`))
+	}
+}
+
+// With a configured deep link, the Editor column is drawn and a repository gets the link only when the builder admits
+// its root (the allowlist is the builder's, exactly as on the session page).
+func TestV3S4EditorColumnShowsOnlyForAnAdmittedRoot(t *testing.T) {
+	admitted := map[string]bool{"/srv/demo/work/payments-api/services/billing": true}
+	link := func(roots []string, root string) (string, bool) {
+		if admitted[root] {
+			return "https://code.example.test/?folder=" + root, true
+		}
+		return "", false
+	}
+	h := NewHandlerOptions(ov4Source(), nil, Options{Now: func() time.Time { return v2Now }, CodeLink: link})
+	code, body, _ := v2Get(t, h, "/")
+	if code != http.StatusOK {
+		t.Fatalf("GET / = %d", code)
+	}
+	if !strings.Contains(body, `<th scope="col">Editor</th>`) {
+		t.Error("the Editor column is missing with a configured deep link")
+	}
+	if !strings.Contains(body, `href="https://code.example.test/?folder=/srv/demo/work/payments-api/services/billing"`) {
+		t.Errorf("the admitted root's link is missing:\n%s", tailFrom(body, `class="repos"`))
+	}
+	if strings.Contains(body, "code.example.test/?folder=/srv/demo/work/tools/config-loader") {
+		t.Errorf("a refused root got a link:\n%s", tailFrom(body, `class="repos"`))
+	}
+}
+
+// A hostile root that the builder admits is still HTML-escaped in the href, so it cannot break out of the attribute.
+func TestV3S4EditorLinkIsEscaped(t *testing.T) {
+	root := `/srv/demo/work/a"b&c<d>e`
+	rows := []Session{{Harness: "opencode", ID: "ses_esc", Title: "Esc", Root: root, LifecycleRoot: "/srv/demo/work", State: "idle", LastActivity: v2Now.Add(-time.Hour)}}
+	link := func(roots []string, r string) (string, bool) {
+		if r == root {
+			return "https://code.example.test/?folder=" + r, true
+		}
+		return "", false
+	}
+	h := NewHandlerOptions(&fakeSource{rows: rows, execs: []Execution{}}, nil, Options{Now: func() time.Time { return v2Now }, CodeLink: link})
+	code, body, _ := v2Get(t, h, "/")
+	if code != http.StatusOK {
+		t.Fatalf("GET / = %d", code)
+	}
+	if !strings.Contains(body, "code.example.test/?folder=") {
+		t.Fatalf("the deep link is missing:\n%s", tailFrom(body, `class="repos"`))
+	}
+	if strings.Contains(body, `?folder=/srv/demo/work/a"b`) {
+		t.Errorf("the deep link was not HTML-escaped:\n%s", tailFrom(body, `class="repos"`))
+	}
+}
+
+// ---- desk item (1): the executions golden pins the D50 view -----------------------------------------------------
+
+// The overview-executions golden renders the hero figure, the stacked state bar with its legend and the fleet timeline
+// with all five execution states; a state dropped from the bar changes the golden and fails both this test and
+// TestV2S1GoldenSnapshots.
+func TestV3S4OverviewExecutionsGoldenPinsTheD50View(t *testing.T) {
+	golden, err := os.ReadFile(filepath.Join("testdata", "golden", "overview-executions.html"))
+	if err != nil {
+		t.Fatalf("no overview-executions golden (run with -update-golden): %v", err)
+	}
+	body := string(golden)
+	for _, want := range []string{
+		`<span class="hero-num">1</span> running now`, // the hero figure
+		`class="ob-bar"`, // the stacked state bar
+		`<h2 id="h-fleet">Last 24 h by session</h2>`,                          // the fleet timeline region
+		`class="fleet-rows"`,                                                  // the fleet lanes
+		`st-running`, `st-waiting`, `st-unknown`, `st-completed`, `st-failed`, // the five execution states as bar classes
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the overview-executions golden lacks %q", want)
+		}
+	}
+	legend := tailFrom(body, `class="ob-legend"`)
+	for _, word := range []string{"running", "waiting", "stalled", "completed", "failed"} {
+		if !regexp.MustCompile(`ob-word">` + word + `<`).MatchString(legend) {
+			t.Errorf("the overview-executions golden's legend lacks the state %q", word)
 		}
 	}
 }
