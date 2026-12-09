@@ -488,6 +488,50 @@ func (d *Discovery) Resolve(ctx context.Context, uuid string) (Admitted, error) 
 	return c.admit(projects, name, uuid, dirs[0])
 }
 
+// Exists reports whether a transcript of uuid exists under ANY project name (an lstat of projects/*/<uuid>.jsonl, the one
+// listing A1 allows), whatever its root: the collision check of ADR-035 2.2 item 2. A missing store is "no" (nothing was ever
+// created); a store that is not a real directory, or a call over its budget, is an error (fail closed: nothing starts).
+func (d *Discovery) Exists(ctx context.Context, uuid string) (bool, error) {
+	if !ValidUUID(uuid) {
+		return false, errors.New("claudecode: invalid session id")
+	}
+	c := d.newCall(ctx)
+	home := d.Home
+	if home == "" || !path.IsAbs(home) || path.Clean(home) != home || home == "/" {
+		return false, refuse("the home directory is not usable")
+	}
+	projects := home + "/.claude/projects"
+	for _, p := range []string{home + "/.claude", projects} {
+		info, err := c.lstat(p)
+		if errors.Is(err, ErrBudget) {
+			return false, err
+		}
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return false, nil
+			}
+			return false, refuse("the session store could not be read")
+		}
+		if info.isSymlink() || !info.isDir() {
+			return false, refuse("the session store is not a real directory")
+		}
+	}
+	all, err := c.readDir(projects)
+	if err != nil {
+		return false, c.mapName(err)
+	}
+	for _, n := range all.names {
+		_, err := c.lstat(projects + "/" + n + "/" + uuid + ".jsonl")
+		if err == nil {
+			return true, nil
+		}
+		if errors.Is(err, ErrBudget) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 // mapName turns a name-level failure into a plain refusal and leaves the budget error as it is.
 func (c *call) mapName(err error) error {
 	switch {

@@ -279,6 +279,16 @@ func (s *Server) auditCreate(ctx context.Context, ev *createEvidence, a args, ou
 	if errors.As(err, &ce) && ce.BootstrapMayBeOutsideRoot {
 		attrs = append(attrs, "bootstrap_may_be_outside_root", true)
 	}
+	if ev.harness == harnessClaudeCode {
+		// ADR-035 2.3: closed values only; never the title, a prompt or the bootstrap text.
+		attrs = append(attrs, "harness", harnessClaudeCode, "profile", profileReadOnly)
+		if ev.bootstrapOutcome != "" {
+			attrs = append(attrs, "bootstrap_outcome", outcomeWord(ev.bootstrapOutcome))
+		}
+		attrs = append(attrs, "identity_mismatch", ev.identityMismatch, "uuid_redraw", ev.uuidRedraw)
+	} else if ev.harness == harnessOpenCode {
+		attrs = append(attrs, "harness", harnessOpenCode)
+	}
 	if ev.replay && err != nil {
 		attrs = append(attrs, "replay", true)
 	}
