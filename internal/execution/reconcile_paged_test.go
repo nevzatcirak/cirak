@@ -25,7 +25,8 @@ type pagedRunner struct {
 	*fake
 	tooLarge  int
 	pageCalls atomic.Int64
-	pageErr   error
+	pageErr   error // returned by HistoryPage once armed: observeTurn arms it after Send, so admission is not affected
+	armed     atomic.Bool
 }
 
 func (p *pagedRunner) History(ctx context.Context, id string) ([]opencode.Message, error) {
@@ -40,7 +41,7 @@ func (p *pagedRunner) History(ctx context.Context, id string) ([]opencode.Messag
 
 func (p *pagedRunner) HistoryPage(_ context.Context, _ string, limit int, before string) ([]opencode.Message, string, error) {
 	p.pageCalls.Add(1)
-	if p.pageErr != nil {
+	if p.pageErr != nil && p.armed.Load() {
 		return nil, "", p.pageErr
 	}
 	p.fake.mu.Lock()
@@ -114,6 +115,7 @@ func observeTurn(t *testing.T, p *pagedRunner, turn func(f *fake, mid string)) (
 			t.Fatal(err)
 		}
 		synctest.Wait()
+		p.armed.Store(true)
 		turn(p.fake, p.fake.mid)
 		time.Sleep(3 * time.Second)
 		synctest.Wait()

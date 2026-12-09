@@ -476,6 +476,10 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 	return nil
 }
 
+// The production client pages: a signature change that made it stop satisfying HistoryPager would silently bring back the
+// unpaged read (and #993), so it is a compile error instead.
+var _ HistoryPager = (*opencode.Client)(nil)
+
 // HistoryPager is the optional Runner capability to read the native history in bounded pages, newest first. The production
 // client has it (the same read as read_session_history).
 type HistoryPager interface {
@@ -524,6 +528,35 @@ func readTurnHistory(ctx context.Context, r Runner, session, userMessageID strin
 	return out, nil
 }
 
+// admissionHistoryPages is how many of the newest pages the admission read scans for an unfinished assistant message.
+var admissionHistoryPages = 4
+
+// readAdmissionHistory is the history read of send_prompt admission (#993, R995-FIX-1): the newest admissionHistoryPages pages,
+// chronological, for the "unfinished assistant message" check. The unpaged read of a long session fails on the 8 MiB cap, which
+// left the session unusable for every later prompt. Messages older than the window are not scanned: a native session cannot be
+// idle with an unfinished assistant message that later messages were written after, so the window holds the live state. A Runner
+// that cannot page keeps the unpaged read.
+func readAdmissionHistory(ctx context.Context, r Runner, session string) ([]opencode.Message, error) {
+	pager, ok := r.(HistoryPager)
+	if !ok {
+		return r.History(ctx, session)
+	}
+	var out []opencode.Message
+	before := ""
+	for n := 0; n < admissionHistoryPages; n++ {
+		page, next, err := pager.HistoryPage(ctx, session, probeHistoryPage, before)
+		if err != nil {
+			return nil, err
+		}
+		out = append(append([]opencode.Message(nil), page...), out...)
+		if next == "" || next == before {
+			break
+		}
+		before = next
+	}
+	return out, nil
+}
+
 func holdsUserMessage(page []opencode.Message, session, id string) bool {
 	for _, m := range page {
 		if m.Info.SessionID == session && m.Info.ID == id && m.Info.Role == "user" {
@@ -562,16 +595,19 @@ func httpClass(status int) string {
 	case status >= 400:
 		return "4xx"
 	}
-	return "other"
+	return "other" // 1xx, 2xx (never an error) and 3xx
 }
 
-// noteHistoryFailure writes one warning per run and failure class (no message content, no URL): the unavailable outcome alone
+// noteHistoryFailure writes one warning per run and failure class (the classes are a closed set of a few words) (no message content, no URL): the unavailable outcome alone
 // does not say what the read hit, and a probe repeats every interval.
 func (x *run) noteHistoryFailure(executionID string, err error) {
 	class := historyFailureClass(err)
 	x.mu.Lock()
-	seen := x.historyFailureLogged == class
-	x.historyFailureLogged = class
+	seen := x.historyFailuresLogged[class]
+	if x.historyFailuresLogged == nil {
+		x.historyFailuresLogged = map[string]bool{}
+	}
+	x.historyFailuresLogged[class] = true
 	x.mu.Unlock()
 	if !seen && class != "canceled" {
 		slog.Warn("native history read failed", "event", "history_read_failed", "execution_id", executionID, "class", class)

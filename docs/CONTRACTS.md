@@ -612,8 +612,11 @@ single unpaged `GET /session/<id>/message` outgrows a long session (the 8 MiB re
 keeps working, which left a natively finished turn `unknown` (`native history unavailable`) and the session busy for ever. A turn whose user message lies
 beyond the 40 pages is `unknown` (never decided from the newest pages alone), and a failed page read is `unknown`; the guard is held in both. The rule that
 only final evidence completes a turn is unchanged (idle is not proof). The first failure of each class per execution is logged once as
-`event=history_read_failed class=<response_too_large|beyond_window|timeout|http_status_4xx|http_status_5xx|transport|invalid_response|other>`
-(no identifier, no content). The admission read and the operator release still use the unpaged read.
+`event=history_read_failed class=<response_too_large|beyond_window|timeout|http_status_4xx|http_status_5xx|http_status_other|transport|invalid_response|other>`
+(the Bridge's own `execution_id`, no native identifier, no content). Each class is logged once per execution, whatever order the failures come in.
+The admission read of `send_prompt` scans the newest 4 pages (200 messages) for an unfinished assistant message, so a session whose
+history outgrew the unpaged read stays usable; an unfinished message older than that window is not scanned. The operator release
+evidence still uses the unpaged read.
 
 The original unresolved reason/since are retained while late checks remain
 inconclusive; the error string gives a sanitized current explanation. Identity
@@ -634,7 +637,14 @@ cooldown (default 500ms). At most 4 on-demand probes run per manager; at most on
 native observation/Abort operation runs for each execution. Queue/request timeout
 may return a tool error; it neither releases the guard nor retries Prompt.
 
-The background monitor remains 300s/default 500ms. No perpetual reconciliation loop
+The background monitor window is 300s/default 500ms. **A run that is still natively working at the window keeps being followed**
+(BUG-UNKNOWN-BUSY #993): while the last probe saw the native status `busy` or `retry` (state `running`), or a pending permission
+(`waiting_for_permission`), the monitor continues, polling every 5 s instead of 500 ms, up to `liveness.monitor_max_s`
+(`CIRAK_LIVENESS_MONITOR_MAX_S`; default 7200, 300 to 28800). A turn longer than 5 minutes is therefore `running`, not `unknown`.
+A run that is not natively working at the window (unreadable, idle without terminal proof) ends its monitor there with
+`unresolved.reason = MONITOR_EXPIRED`, as before, and so does a run still working at `monitor_max_s`. `running` here means the native
+status is busy; whether progress is fresh is the separate, report-only `liveness` block. `execution.New` (the smoke tools) keeps the
+single 5 minute window. No perpetual reconciliation loop
 is created: another bounded attempt requires another read call. Cancelled client
 reads cannot cancel accepted native work; Close cancels/joins monitors/probes.
 Explicit interruption still requires the authenticated authorized tool, preserves
@@ -674,7 +684,7 @@ guard, never triggers Abort, a resubmission or a new idempotency key, and
 | `liveness.tool` | ADR-017 A2 S2: `{tool_name, running_since}` of the oldest live running tool of the newest correlated assistant. Present only for a `busy` execution or a wedged `retry` with a live running part; absent for a stale part (an `absent` status, or a later completed/error part for the same call). `tool_name` is untrusted display data, at most 64 bytes of `[A-Za-z0-9._-]` or `other`; `running_since` is the native `state.time.start` (OpenCode) or the Bridge receive time of the `tool_use` (Claude), never after `observed_at` |
 | `liveness.explanation` | `TOOL_RUNNING_LONG` only: the `tool` object has run at or after `tool_long_s` (default 600 s) on a `busy` execution or a wedged retry. It is an explanation, not a `stall_reason`: it never sets `stall_suspected`, never suppresses A1's `NO_PROGRESS`, and is suppressed with the stall reason by a pending permission |
 | `liveness.progress_source` | ADR-017 A2 S4: `native` (OpenCode) or `bridge` (Claude receive clock) |
-| `liveness.thresholds` | ADR-017 A2 S3: `{no_progress_s, tool_long_s}`, the operator configuration actually applied. `no_progress_s` is 30–900 s (default 120); `tool_long_s` is 60–3600 s (default 600) and is capped at the Claude `RUN_MAX` when that adapter is on (D32 Q12). The values come from `CIRAK_LIVENESS_NO_PROGRESS_S` / `CIRAK_LIVENESS_TOOL_LONG_S` or the ADR-027 `liveness.no_progress_s` / `liveness.tool_long_s` file keys (the same effective value under the every-key env/file rule; there is no legacy twin). An absent value uses the default and a non-integer, negative or out-of-range value is a startup error naming the variable; `config check` refuses it too. The Claude `RUN_MAX` clamp (D32 Q12) can make the echoed `tool_long_s` lower than the 60 s floor when `CIRAK_CLAUDE_RUN_MAX` is below 60 s. Not a per-execution input |
+| `liveness.thresholds` | ADR-017 A2 S3: `{no_progress_s, tool_long_s}`, the operator configuration actually applied (the monitor cap `liveness.monitor_max_s` of #993 is configuration only and is not echoed here). `no_progress_s` is 30–900 s (default 120); `tool_long_s` is 60–3600 s (default 600) and is capped at the Claude `RUN_MAX` when that adapter is on (D32 Q12). The values come from `CIRAK_LIVENESS_NO_PROGRESS_S` / `CIRAK_LIVENESS_TOOL_LONG_S` or the ADR-027 `liveness.no_progress_s` / `liveness.tool_long_s` file keys (the same effective value under the every-key env/file rule; there is no legacy twin). An absent value uses the default and a non-integer, negative or out-of-range value is a startup error naming the variable; `config check` refuses it too. The Claude `RUN_MAX` clamp (D32 Q12) can make the echoed `tool_long_s` lower than the 60 s floor when `CIRAK_CLAUDE_RUN_MAX` is below 60 s. Not a per-execution input |
 | `liveness.observed_at` | Bridge time of the probe that produced the object |
 
 ADR-017 A2 also adds `retry_attempt_since` to the execution record (not inside the

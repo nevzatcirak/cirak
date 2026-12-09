@@ -23,7 +23,7 @@ func s3Env(m map[string]string) func(string) string {
 // applied, and a non-integer or an out-of-range value is an error naming the
 // variable. The CIRAK_* names are the only names read (ADR-026 S1 merged).
 func TestS3ParseLivenessEnv(t *testing.T) {
-	defaults := LivenessConfig{NoProgressS: DefaultNoProgressS, ToolLongS: DefaultToolLongS}
+	defaults := LivenessConfig{NoProgressS: DefaultNoProgressS, ToolLongS: DefaultToolLongS, MonitorMaxS: DefaultMonitorMaxS}
 	cases := []struct {
 		name   string
 		env    map[string]string
@@ -31,9 +31,9 @@ func TestS3ParseLivenessEnv(t *testing.T) {
 		errVar string
 	}{
 		{"absent", nil, defaults, ""},
-		{"low bounds", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "30", "CIRAK_LIVENESS_TOOL_LONG_S": "60"}, LivenessConfig{30, 60}, ""},
-		{"high bounds", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "900", "CIRAK_LIVENESS_TOOL_LONG_S": "3600"}, LivenessConfig{900, 3600}, ""},
-		{"in range", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "45", "CIRAK_LIVENESS_TOOL_LONG_S": "90"}, LivenessConfig{45, 90}, ""},
+		{"low bounds", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "30", "CIRAK_LIVENESS_TOOL_LONG_S": "60"}, LivenessConfig{30, 60, DefaultMonitorMaxS}, ""},
+		{"high bounds", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "900", "CIRAK_LIVENESS_TOOL_LONG_S": "3600"}, LivenessConfig{900, 3600, DefaultMonitorMaxS}, ""},
+		{"in range", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "45", "CIRAK_LIVENESS_TOOL_LONG_S": "90"}, LivenessConfig{45, 90, DefaultMonitorMaxS}, ""},
 		{"no progress not an integer", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "soon"}, LivenessConfig{}, "CIRAK_LIVENESS_NO_PROGRESS_S"},
 		{"no progress too low", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "29"}, LivenessConfig{}, "CIRAK_LIVENESS_NO_PROGRESS_S"},
 		{"no progress too high", map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "901"}, LivenessConfig{}, "CIRAK_LIVENESS_NO_PROGRESS_S"},
@@ -42,6 +42,11 @@ func TestS3ParseLivenessEnv(t *testing.T) {
 		{"tool long not an integer", map[string]string{"CIRAK_LIVENESS_TOOL_LONG_S": "soon"}, LivenessConfig{}, "CIRAK_LIVENESS_TOOL_LONG_S"},
 		{"tool long too low", map[string]string{"CIRAK_LIVENESS_TOOL_LONG_S": "59"}, LivenessConfig{}, "CIRAK_LIVENESS_TOOL_LONG_S"},
 		{"tool long too high", map[string]string{"CIRAK_LIVENESS_TOOL_LONG_S": "3601"}, LivenessConfig{}, "CIRAK_LIVENESS_TOOL_LONG_S"},
+		{"monitor max low bound", map[string]string{"CIRAK_LIVENESS_MONITOR_MAX_S": "300"}, LivenessConfig{DefaultNoProgressS, DefaultToolLongS, 300}, ""},
+		{"monitor max high bound", map[string]string{"CIRAK_LIVENESS_MONITOR_MAX_S": "28800"}, LivenessConfig{DefaultNoProgressS, DefaultToolLongS, 28800}, ""},
+		{"monitor max not an integer", map[string]string{"CIRAK_LIVENESS_MONITOR_MAX_S": "long"}, LivenessConfig{}, "CIRAK_LIVENESS_MONITOR_MAX_S"},
+		{"monitor max too low", map[string]string{"CIRAK_LIVENESS_MONITOR_MAX_S": "299"}, LivenessConfig{}, "CIRAK_LIVENESS_MONITOR_MAX_S"},
+		{"monitor max too high", map[string]string{"CIRAK_LIVENESS_MONITOR_MAX_S": "28801"}, LivenessConfig{}, "CIRAK_LIVENESS_MONITOR_MAX_S"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -59,7 +64,7 @@ func TestS3ParseLivenessEnv(t *testing.T) {
 	}
 	// The CIRAK_* names are the real names.
 	got, err := ParseLivenessEnv(s3Env(map[string]string{"CIRAK_LIVENESS_NO_PROGRESS_S": "30", "CIRAK_LIVENESS_TOOL_LONG_S": "90"}))
-	if err != nil || got != (LivenessConfig{30, 90}) {
+	if err != nil || got != (LivenessConfig{30, 90, DefaultMonitorMaxS}) {
 		t.Fatalf("CIRAK_* not read: %+v %v", got, err)
 	}
 	// No legacy twin: the pre-rename names are ignored, never accepted.

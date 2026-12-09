@@ -138,6 +138,8 @@ var Keys = []Key{
 	// and its CIRAK_* environment name resolve to the same value under the every-key rule.
 	{Path: "liveness.no_progress_s", Env: "CIRAK_LIVENESS_NO_PROGRESS_S", Kind: Int, Guarded: true, Default: "120"},
 	{Path: "liveness.tool_long_s", Env: "CIRAK_LIVENESS_TOOL_LONG_S", Kind: Int, Guarded: true, Default: "600"},
+	// BUG-UNKNOWN-BUSY (#993): how long the background monitor keeps following a run that is still natively busy past 5 minutes.
+	{Path: "liveness.monitor_max_s", Env: "CIRAK_LIVENESS_MONITOR_MAX_S", Kind: Int, Guarded: true, Default: "7200"},
 }
 
 // Names that are read by the daemon and are not schema keys: the config location, and the
