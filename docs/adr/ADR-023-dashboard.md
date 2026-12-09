@@ -605,6 +605,14 @@ dashboard is unreachable without the local transport; no secret or diff body in
 logs; Claude Code shows the documented "ADR-021 pending" state until that ADR
 lands.
 
+> **As built (2026-12, DASH-CLAUDE-DETAIL):** Claude Code sessions are now listed
+> and detailed (path, title, state, history, code-server link) instead of the
+> "ADR-021 pending" placeholder above. Their diffs stay **unavailable**: the
+> working tree because the Bridge runs no git (section 1.3 / F1, unchanged), and
+> per-turn diffs because the Claude history record keeps no per-message diff. This
+> note records what was built; it does not change D17's "the Bridge runs no git"
+> rule.
+
 ## Consequences
 
 - Adds an operator-facing HTML surface, but only on a local transport, disabled

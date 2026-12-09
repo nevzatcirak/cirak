@@ -144,20 +144,23 @@ func TestWorkingTreeIsTheDefaultAndNeverSaysNoChangesForAnEmptyAnswer(t *testing
 	}
 }
 
-func TestClaudeCodeSessionsShowDiffUnavailableAdr021Pending(t *testing.T) {
+func TestClaudeCodeSessionsShowTheWorkingDiffAndNoPerTurnDiff(t *testing.T) {
 	src := diffSource(t)
 	id := "4e59c1bd-4333-4a71-875d-cba9301bd4a9"
 	h := NewHandler(src, nil)
 	_, body, _ := fetch(h, "/session/claudecode/"+id)
-	if !strings.Contains(body, "diff unavailable (ADR-021 pending)") {
+	if strings.Contains(body, "ADR-021 pending") {
+		t.Errorf("the stale ADR-021 pending note is gone:\n%s", body)
+	}
+	if !strings.Contains(body, "turn diffs unavailable (the Claude history record has no per-message diff)") || !strings.Contains(body, "working tree (not per turn)") {
 		t.Errorf("detail:\n%s", body)
 	}
 	code, body, _ := fetch(h, "/session/claudecode/"+id+"/turn/msg_x")
-	if code != http.StatusOK || !strings.Contains(body, "diff unavailable (ADR-021 pending)") {
+	if code != http.StatusOK || !strings.Contains(body, "turn diffs unavailable (the Claude history record has no per-message diff)") {
 		t.Errorf("turn = %d\n%s", code, body)
 	}
-	if src.workCalls != 0 || src.turnsCalls != 0 || src.turnDiffCall != 0 {
-		t.Errorf("a Claude Code session made native diff reads: %d %d %d", src.workCalls, src.turnsCalls, src.turnDiffCall)
+	if src.workCalls != 1 || src.turnsCalls != 0 || src.turnDiffCall != 0 {
+		t.Errorf("a Claude Code session reads the working tree once and no turn diff: %d %d %d", src.workCalls, src.turnsCalls, src.turnDiffCall)
 	}
 }
 

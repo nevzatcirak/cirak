@@ -17,17 +17,18 @@ import (
 
 // Rendering bounds (ADR-023 section 3).
 const (
-	maxListRows       = 200
-	maxDetailRows     = 100
-	maxTitleRunes     = 120
-	maxModelRunes     = 128 // the model and agent of an execution (the send_prompt schema caps are 128 and 64)
-	maxAgentRunes     = 64
-	maxRootRunes      = 256
-	maxBodyBytes      = 2 << 20
-	unavailableText   = "data source unavailable"
-	notFoundText      = "session not found"
-	harnessOpenCode   = "opencode"
-	harnessClaudeCode = "claudecode"
+	maxListRows        = 200
+	maxDetailRows      = 100
+	maxTitleRunes      = 120
+	maxModelRunes      = 128 // the model and agent of an execution (the send_prompt schema caps are 128 and 64)
+	maxAgentRunes      = 64
+	maxRootRunes       = 256
+	maxTranscriptRunes = 280
+	maxBodyBytes       = 2 << 20
+	unavailableText    = "data source unavailable"
+	notFoundText       = "session not found"
+	harnessOpenCode    = "opencode"
+	harnessClaudeCode  = "claudecode"
 )
 
 // idPattern is the conservative shape of a session ID in a path (it starts
@@ -206,13 +207,16 @@ type page struct {
 	// Detail view
 	Detail     *sessionRow
 	Executions []execRow
+	// ClaudeTranscript is the compact, redacted transcript of a Claude session's history (the read_session_history
+	// source), newest last, for the detail page; empty for a non-Claude session or an unreadable history.
+	ClaudeTranscript []transcriptLine
 	// Chart is the visual execution timeline of the session page (nil when no execution has a start time); HeadModel and HeadAgent are the
 	// model and agent of the newest execution that has them, for the header chips.
 	Chart                *tlChart
 	HeadModel, HeadAgent string
-	Pending              bool // Claude Code: history and diffs pending ADR-021
-	Diff                 *diffSection
-	BackHref             string
+
+	Diff     *diffSection
+	BackHref string
 	// The session timeline and its per-item expand page (ADR-031 slice S4).
 	Timeline     *tlView
 	TimelineItem *tlExpand
@@ -422,7 +426,6 @@ func (d *dash) listHandler(base, active string) http.Handler {
 
 // diffSection is the "Changes" part of a detail or turn page.
 type diffSection struct {
-	Pending   bool
 	Working   *diffView
 	Single    *diffView
 	Turns     []turnRow
@@ -471,7 +474,9 @@ func turnLabel(s TurnState) string {
 
 func (d *dash) detailSection(ctx context.Context, harness, id string) *diffSection {
 	if harness == harnessClaudeCode {
-		return &diffSection{Pending: true}
+		// The working tree is read with a bounded git diff; a Claude turn has no per-message diff (the history record keeps
+		// no diff), so the turn list is a note, not a list of empty rows.
+		return &diffSection{Working: d.workingView(ctx, harness, id), TurnsNote: "turn diffs unavailable (the Claude history record has no per-message diff)"}
 	}
 	sec := &diffSection{}
 	var wg sync.WaitGroup
@@ -543,7 +548,7 @@ func (d *dash) detailHandler() http.Handler {
 		row := toRow(det.Session)
 		redactRow(d.red, &row)
 		row.LastRel = relTimeISO(d.now().UTC(), row.LastISO)
-		p := page{Title: "Session " + truncRunes(det.ID, 128) + " - Cirak", Active: "sessions", Detail: &row, Pending: harness == harnessClaudeCode}
+		p := page{Title: "Session " + truncRunes(det.ID, 128) + " - Cirak", Active: "sessions", Detail: &row}
 		if !turn {
 			p.TimelineHref = timelineHref(harness, id)
 		}
@@ -552,6 +557,7 @@ func (d *dash) detailHandler() http.Handler {
 			return
 		}
 		p.Executions, p.Truncate = execRows(det.Executions, d.red)
+		p.ClaudeTranscript = transcriptRows(d.claudeTranscript(ctx, harness, id), d.red)
 		p.Sig = execSignature(p.Executions)
 		clockRows(p.Executions, d.now().UTC())
 		p.Chart = buildChart(p.Executions, d.now().UTC())
@@ -569,7 +575,7 @@ func (d *dash) detailHandler() http.Handler {
 func (d *dash) turnPage(ctx context.Context, w http.ResponseWriter, p page, harness, id, messageID string) {
 	p.BackHref = sessionHref(harness, id)
 	if harness == harnessClaudeCode {
-		p.Diff = &diffSection{Pending: true}
+		p.Diff = &diffSection{TurnsNote: "turn diffs unavailable (the Claude history record has no per-message diff)"}
 		d.render(ctx, w, http.StatusOK, p)
 		return
 	}
@@ -644,6 +650,47 @@ func redactRow(red *Redactor, r *sessionRow) {
 	r.Root = displayText(red, r.Root, maxRootRunes)
 	r.PathShort = shortPath(r.Root)
 	r.LifecycleRoot = displayText(red, r.LifecycleRoot, maxRootRunes)
+}
+
+// transcriptLine is one rendered line of the Claude transcript on the detail page: a role word ("user" or "assistant")
+// and the redacted, capped text with its record time (HTML only, so the relative text is fine).
+type transcriptLine struct {
+	Role  string
+	Text  string
+	At    string
+	AtISO string
+}
+
+// transcriptRows redacts and caps each line of the Claude transcript for the detail page, newest last. Each text is bounded
+// first (so the redactor never reads an unbounded input), redacted, then cut to maxTranscriptRunes; an empty text after the cut
+// is dropped.
+func transcriptRows(lines []TranscriptLine, red *Redactor) []transcriptLine {
+	out := make([]transcriptLine, 0, len(lines))
+	for _, l := range lines {
+		text := displayText(red, l.Text, maxTranscriptRunes)
+		if text == "" {
+			continue
+		}
+		out = append(out, transcriptLine{Role: l.Role, Text: text, At: fmtTime(l.At), AtISO: isoTime(l.At)})
+	}
+	return out
+}
+
+// claudeTranscript asks the Source for the compact Claude transcript, read on the HTML detail route only. A Source without
+// the optional capability (or a non-Claude session, or an unreadable history) contributes no transcript section.
+func (d *dash) claudeTranscript(ctx context.Context, harness, id string) []TranscriptLine {
+	if harness != harnessClaudeCode {
+		return nil
+	}
+	src, ok := d.src.(ClaudeTranscriptSource)
+	if !ok {
+		return nil
+	}
+	lines, err := src.ClaudeTranscript(ctx, harness, id)
+	if err != nil {
+		return nil
+	}
+	return lines
 }
 
 // headModelAgent is the model and agent of the newest execution that has either, for the header chips of the session page.

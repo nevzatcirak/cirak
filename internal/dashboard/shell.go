@@ -183,7 +183,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{with .Detail}}<section class="session cards" aria-labelledby="h-main">
 <h1 id="h-main">Session <code>{{.ID}}</code></h1>
 <p class="links"><a href="/">Back to the sessions</a>{{if $.TimelineHref}} <a href="{{$.TimelineHref}}">Timeline</a>{{end}}</p>
-<p class="head-chips"><span class="badge">{{.HarnessName}}</span> <span id="h-state"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></span>{{if $.HeadModel}} <span class="chip chip--outline">{{$.HeadModel}}</span>{{end}}{{if $.HeadAgent}} <span class="chip chip--outline">{{$.HeadAgent}}</span>{{end}} <span class="chip chip--outline" title="{{.Root}}">{{.PathShort}}</span> <span id="h-last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</span></p>
+<p class="head-chips"><span class="badge">{{.HarnessName}}</span> <span id="h-state"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></span>{{if $.HeadModel}} <span class="chip chip--outline">{{$.HeadModel}}</span>{{end}}{{if $.HeadAgent}} <span class="chip chip--outline">{{$.HeadAgent}}</span>{{end}} <span class="chip chip--outline" title="{{.Root}}">{{.PathShort}}</span>{{if $.CodeHref}} <a class="chip chip--outline nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}} <span id="h-last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</span>{{if and (eq .Harness "claudecode") (eq .State "unknown")}}{{if .Guard.Held}} <span class="label" id="h-unknown">an unreaped execution holds the guard</span>{{else}} <span class="label" id="h-unknown">state unknown</span>{{end}}{{end}}</p>
 <p class="label" id="note-redaction">{{redactionLine}}</p>
 <div class="card">
 <details class="details"><summary>Details</summary>
@@ -199,7 +199,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <dt>Last activity</dt><dd data-f="last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>, {{.LastActivity}}{{else}}-{{end}}</dd>
 </dl>
 </details>
-{{if $.Pending}}<p class="label">Claude Code: history and diffs unavailable (ADR-021 pending).</p>{{end}}{{if $.CodeHref}}<p><a class="btn btn--primary nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <details class="hint"><summary>About this link</summary><p class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</p></details></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code>{{if .Note}} <details class="hint"><summary>Note</summary><p class="label">{{.Note}}</p></details>{{end}}</li>{{end}}</ul>{{end}}
+{{if $.CodeHref}}<p><a class="btn btn--primary nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <details class="hint"><summary>About this link</summary><p class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</p></details></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code>{{if .Note}} <details class="hint"><summary>Note</summary><p class="label">{{.Note}}</p></details>{{end}}</li>{{end}}</ul>{{end}}
 </div>
 </section>
 {{if not $.BackHref}}<p class="jump"><a href="#h-tl">Timeline</a>{{if $.Diff}} <a href="#h-changes">Changes</a>{{end}}</p>
@@ -228,10 +228,15 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{end}}{{with .Perm}}<tr class="perm-row"><td colspan="5" id="perm">{{template "perm" .}}</td></tr>
 {{end}}{{end}}</tbody></table></div>{{else}}<p>No executions recorded by this Bridge process.</p>{{end}}
 {{if $.Truncate}}<p class="label">{{$.Truncate}}</p>{{end}}
-</section>{{end}}{{end}}
+</section>{{if $.ClaudeTranscript}}<section class="card" aria-labelledby="h-transcript">
+<h2 id="h-transcript">Transcript</h2>
+<p class="label">A short, redacted transcript from the Bridge's history record. Tool calls and their outputs are not listed.</p>
+<ol class="tl-items">
+{{range $.ClaudeTranscript}}<li class="tl-item tl-native"><p class="tl-head"><span class="chip chip--outline">{{.Role}}</span>{{if .AtISO}} <time datetime="{{.AtISO}}" title="{{.At}}">{{.At}}</time>{{end}}</p><pre class="msg-text">{{.Text}}</pre></li>
+{{end}}</ol>
+</section>{{end}}{{end}}{{end}}
 {{with .Diff}}<section class="changes card" aria-labelledby="h-changes">
 <h2 id="h-changes">{{if .Single}}Changes in this turn{{else}}Changes in the working tree{{end}}</h2>
-{{if .Pending}}<p class="label">diff unavailable (ADR-021 pending)</p>{{end}}
 {{with .Working}}{{template "diffview" .}}{{end}}
 {{with .Single}}{{template "diffview" .}}{{end}}
 {{if .TurnsNote}}<p class="label">{{.TurnsNote}}</p>{{end}}

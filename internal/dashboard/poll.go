@@ -215,7 +215,6 @@ type apiDetail struct {
 	Kind       string     `json:"kind"`
 	Sig        string     `json:"sig"`
 	Session    apiSession `json:"session"`
-	Pending    bool       `json:"claude_code_pending,omitempty"`
 	Truncated  string     `json:"truncated,omitempty"`
 	Executions []apiExec  `json:"executions"`
 }
@@ -414,7 +413,7 @@ func (d *dash) buildDetail(ctx context.Context, harness, id string) ([]byte, err
 	}
 	row := toRow(det.Session)
 	redactRow(d.red, &row)
-	m := apiDetail{Kind: "detail", Session: toAPISession(row), Pending: harness == harnessClaudeCode, Executions: []apiExec{}}
+	m := apiDetail{Kind: "detail", Session: toAPISession(row), Executions: []apiExec{}}
 	execs, trunc := execRows(det.Executions, d.red)
 	m.Truncated = trunc
 	for _, e := range execs {

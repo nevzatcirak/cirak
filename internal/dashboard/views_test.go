@@ -29,6 +29,10 @@ type fakeSource struct {
 	lastDeadline bool
 	override     *SessionDetail // returned whatever was asked (a misbehaving source)
 
+	// Claude transcript (the optional ClaudeTranscriptSource): key harness/id.
+	transcripts map[string][]TranscriptLine
+	transErr    error
+
 	// Diff reads (slice 3).
 	turns         []Turn
 	turnsErr      error
@@ -143,6 +147,16 @@ func (f *fakeSource) SessionDetail(ctx context.Context, harness, id string) (Ses
 		return SessionDetail{}, ErrNotFound
 	}
 	return d, nil
+}
+
+func (f *fakeSource) ClaudeTranscript(ctx context.Context, harness, id string) ([]TranscriptLine, error) {
+	if f.transErr != nil {
+		return nil, f.transErr
+	}
+	if f.transcripts == nil {
+		return nil, nil
+	}
+	return f.transcripts[harness+"/"+id], nil
 }
 
 var t0 = time.Date(2026, 11, 12, 12, 4, 11, 0, time.UTC)
@@ -294,12 +308,12 @@ func TestDetailShowsStateGuardCurrentExecutionAndTimeline(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeSessionShowsTheDocumentedPendingState(t *testing.T) {
+func TestClaudeCodeSessionShowsTheWorkingDiffAndNoStalePendingNote(t *testing.T) {
 	id := "4e59c1bd-4333-4a71-875d-cba9301bd4a9"
 	d := SessionDetail{Session: Session{Harness: "claudecode", ID: id, State: "idle"}}
 	h := NewHandler(&fakeSource{details: map[string]SessionDetail{"claudecode/" + id: d}}, nil)
 	code, body, _ := fetch(h, "/session/claudecode/"+id)
-	if code != http.StatusOK || !strings.Contains(body, "ADR-021 pending") || !strings.Contains(body, "No executions recorded") {
+	if code != http.StatusOK || strings.Contains(body, "ADR-021 pending") || !strings.Contains(body, "No executions recorded") || !strings.Contains(body, "turn diffs unavailable (the Claude history record has no per-message diff)") {
 		t.Errorf("claude detail = %d %s", code, body)
 	}
 }

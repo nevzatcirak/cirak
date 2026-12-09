@@ -24,6 +24,23 @@ func goldenPages(t *testing.T) map[string]string {
 		Attrs: []AuditAttr{{Key: "event", Value: "interrupt"}, {Key: "outcome", Value: "accepted"}, {Key: "session_id", Value: "ses_demo0001"}, {Key: "principal", Value: "operator"}, {Key: "reason", Value: "user"}}})
 	_, body, _ := v2Get(t, NewHandlerOptions(&fakeSource{}, nil, opts), "/audit")
 	pages["audit-on"] = body
+	// The Claude detail page with the console's code-server deep link configured: the code link appears in the header
+	// chips and the compact transcript from the history record is listed (desk items 1 and 2 of #1021).
+	claudeCode := Session{Harness: "claudecode", ID: "claudecode-4e59c1bd", Title: "Docs pass", Root: "/srv/demo/work/site/docs", State: "unknown", LastActivity: v2Now.Add(-time.Hour)}
+	claudeCodeDetail := SessionDetail{Session: claudeCode}
+	codeLink := func(roots []string, root string) (string, bool) {
+		if root == "/srv/demo/work/site/docs" {
+			return "https://code.example.test/?folder=/srv/demo/work/site/docs", true
+		}
+		return "", false
+	}
+	_, pages["detail-claude-code"], _ = v2Get(t, NewHandlerOptions(
+		&fakeSource{rows: []Session{claudeCode}, details: map[string]SessionDetail{"claudecode/claudecode-4e59c1bd": claudeCodeDetail},
+			transcripts: map[string][]TranscriptLine{"claudecode/claudecode-4e59c1bd": {
+				{Role: "user", Text: "Fix the flaky retry test", At: v2Now.Add(-2 * time.Hour)},
+				{Role: "assistant", Text: "I changed the retry loop to back off and added a timeout.", At: v2Now.Add(-2*time.Hour + time.Minute)},
+			}}},
+		nil, Options{Now: func() time.Time { return v2Now }, CodeLink: codeLink}), "/session/claudecode/claudecode-4e59c1bd")
 	// The Overview with executions (D50, desk item 1): the hero figure, the stacked state bar with its legend and the
 	// fleet timeline across all five execution states. Kept as its own golden next to the empty-state overview.html.
 	_, pages["overview-executions"], _ = v2Get(t, v2Handler(ov4GoldenSource()), "/")
