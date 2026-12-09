@@ -31,7 +31,7 @@
 <section class="session cards" aria-labelledby="h-main">
 <h1 id="h-main">Session <code>claudecode-4e59c1bd</code></h1>
 <p class="links"><a href="/">Back to the sessions</a> <a href="/session/claudecode/claudecode-4e59c1bd/timeline">Timeline</a></p>
-<p class="head-chips"><span class="badge">Claude Code</span> <span id="h-state"><span class="chip chip--warn" title="unknown">Unknown</span></span> <span class="chip chip--outline" title="/srv/demo/work/site/docs">/srv/demo/work/site/docs</span> <span id="h-last"><time datetime="2026-11-21T16:48:05Z" title="2026-11-21 16:48:05Z">1 h ago</time></span></p>
+<p class="head-chips"><span class="badge">Claude Code</span> <span id="h-state"><span class="chip chip--warn" title="unknown">Unknown</span></span> <span class="chip chip--outline" title="/srv/demo/work/site/docs">/srv/demo/work/site/docs</span> <span id="h-last"><time datetime="2026-11-21T16:48:05Z" title="2026-11-21 16:48:05Z">1 h ago</time></span> <span class="label" id="h-unknown">an unreaped execution holds the guard</span></p>
 <p class="label" id="note-redaction">Redaction is a convenience: a secret that matches no pattern is still shown.</p>
 <div class="card">
 <details class="details"><summary>Details</summary>
@@ -56,6 +56,13 @@
 <details class="hint"><summary>How to read this chart</summary><p class="label">Newest first. The liveness report is advisory: it never changes an execution and the Bridge takes no action. Each bar is one execution, coloured by its state as of this page; there is no state history, and the list starts when the Bridge started because it is kept in memory only.</p></details>
 <p>No executions recorded by this Bridge process.</p>
 
+</section><section class="card" aria-labelledby="h-transcript">
+<h2 id="h-transcript">Transcript</h2>
+<p class="label">A short, redacted transcript from the Bridge's history record. Tool calls and their outputs are not listed.</p>
+<ol class="tl-items">
+<li class="tl-item tl-native"><p class="tl-head"><span class="chip chip--outline">user</span> <time datetime="2026-11-21T15:48:05Z" title="2026-11-21 15:48:05Z">2026-11-21 15:48:05Z</time></p><pre class="msg-text">Fix the flaky retry test</pre></li>
+<li class="tl-item tl-native"><p class="tl-head"><span class="chip chip--outline">assistant</span> <time datetime="2026-11-21T15:49:05Z" title="2026-11-21 15:49:05Z">2026-11-21 15:49:05Z</time></p><pre class="msg-text">I changed the retry loop to back off and added a timeout.</pre></li>
+</ol>
 </section>
 <section class="changes card" aria-labelledby="h-changes">
 <h2 id="h-changes">Changes in the working tree</h2>

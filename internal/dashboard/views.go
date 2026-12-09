@@ -17,17 +17,18 @@ import (
 
 // Rendering bounds (ADR-023 section 3).
 const (
-	maxListRows       = 200
-	maxDetailRows     = 100
-	maxTitleRunes     = 120
-	maxModelRunes     = 128 // the model and agent of an execution (the send_prompt schema caps are 128 and 64)
-	maxAgentRunes     = 64
-	maxRootRunes      = 256
-	maxBodyBytes      = 2 << 20
-	unavailableText   = "data source unavailable"
-	notFoundText      = "session not found"
-	harnessOpenCode   = "opencode"
-	harnessClaudeCode = "claudecode"
+	maxListRows        = 200
+	maxDetailRows      = 100
+	maxTitleRunes      = 120
+	maxModelRunes      = 128 // the model and agent of an execution (the send_prompt schema caps are 128 and 64)
+	maxAgentRunes      = 64
+	maxRootRunes       = 256
+	maxTranscriptRunes = 280
+	maxBodyBytes       = 2 << 20
+	unavailableText    = "data source unavailable"
+	notFoundText       = "session not found"
+	harnessOpenCode    = "opencode"
+	harnessClaudeCode  = "claudecode"
 )
 
 // idPattern is the conservative shape of a session ID in a path (it starts
@@ -205,6 +206,9 @@ type page struct {
 	// Detail view
 	Detail     *sessionRow
 	Executions []execRow
+	// ClaudeTranscript is the compact, redacted transcript of a Claude session's history (the read_session_history
+	// source), newest last, for the detail page; empty for a non-Claude session or an unreadable history.
+	ClaudeTranscript []transcriptLine
 	// Chart is the visual execution timeline of the session page (nil when no execution has a start time); HeadModel and HeadAgent are the
 	// model and agent of the newest execution that has them, for the header chips.
 	Chart                *tlChart
@@ -550,6 +554,7 @@ func (d *dash) detailHandler() http.Handler {
 			return
 		}
 		p.Executions, p.Truncate = execRows(det.Executions, d.red)
+		p.ClaudeTranscript = transcriptRows(det.ClaudeTranscript, d.red)
 		p.Sig = execSignature(p.Executions)
 		clockRows(p.Executions, d.now().UTC())
 		p.Chart = buildChart(p.Executions, d.now().UTC())
@@ -642,6 +647,30 @@ func redactRow(red *Redactor, r *sessionRow) {
 	r.Root = displayText(red, r.Root, maxRootRunes)
 	r.PathShort = shortPath(r.Root)
 	r.LifecycleRoot = displayText(red, r.LifecycleRoot, maxRootRunes)
+}
+
+// transcriptLine is one rendered line of the Claude transcript on the detail page: a role word ("user" or "assistant")
+// and the redacted, capped text with its record time (HTML only, so the relative text is fine).
+type transcriptLine struct {
+	Role  string
+	Text  string
+	At    string
+	AtISO string
+}
+
+// transcriptRows redacts and caps each line of the Claude transcript for the detail page, newest last. Each text is bounded
+// first (so the redactor never reads an unbounded input), redacted, then cut to maxTranscriptRunes; an empty text after the cut
+// is dropped.
+func transcriptRows(lines []TranscriptLine, red *Redactor) []transcriptLine {
+	out := make([]transcriptLine, 0, len(lines))
+	for _, l := range lines {
+		text := displayText(red, l.Text, maxTranscriptRunes)
+		if text == "" {
+			continue
+		}
+		out = append(out, transcriptLine{Role: l.Role, Text: text, At: fmtTime(l.At), AtISO: isoTime(l.At)})
+	}
+	return out
 }
 
 // headModelAgent is the model and agent of the newest execution that has either, for the header chips of the session page.

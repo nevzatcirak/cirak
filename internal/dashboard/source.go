@@ -139,6 +139,19 @@ type Session struct {
 type SessionDetail struct {
 	Session
 	Executions []Execution
+	// ClaudeTranscript is the compact transcript of a Claude session's history (the read_session_history source),
+	// newest last: a short list of user prompts and assistant text, so the detail page lists the conversation even when
+	// this Bridge process ran nothing. nil for a non-Claude session or when the history is unreadable. HTML only; the
+	// text is raw (write-time redacted) and is redacted and capped by the page before it is rendered.
+	ClaudeTranscript []TranscriptLine
+}
+
+// TranscriptLine is one line of the Claude transcript: a role ("user" or "assistant") and the raw text of one turn
+// start prompt or assistant text block, with its record time.
+type TranscriptLine struct {
+	Role string
+	Text string
+	At   time.Time
 }
 
 // Health is what the About and health page shows (ADR-023 A1.4 item 6, A1.8): facts about the process and the

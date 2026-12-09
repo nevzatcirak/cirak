@@ -98,7 +98,7 @@ type dashSource struct {
 	// claudeH is the Claude adapter, read-only here: the timeline reads its history store and the live state of its
 	// executions; it is never used to send, interrupt or spawn (R787-FIX-1, #789 P2-2).
 	claudeH claudeReader
-	// claudeHistMu guards claudeHist, the per-session history-store cache of claudeHistory (bounded, TTL, memory only).
+	// claudeHistMu guards claudeHist, the per-session history-store cache of claudeSummary (bounded, TTL, memory only, derived values only).
 	claudeHistMu sync.Mutex
 	claudeHist   map[string]claudeHistEntry
 
@@ -255,27 +255,34 @@ func (d *dashSource) claudeSessionByID(ctx context.Context, id string) (claudeco
 	return claudecode.Session{}, false
 }
 
-// claudeHistEntry is one cached history-store read of a session.
+// claudeHistEntry is one cached history-store read of a session, reduced to the small derived values the dashboard
+// actually shows (the title, the last activity and the execution list). The full claudecode.ReadResult is NOT cached:
+// its Records can be up to MaxReadBytes (16 MiB) of prompts, assistant text and tool inputs, and claudeHistoryMax such
+// entries would keep ~4 GiB resident. The entry holds no Record, so an expired or evicted entry retains nothing beyond
+// those small values.
 type claudeHistEntry struct {
-	res claudecode.ReadResult
-	err error
-	at  time.Time
+	title  string
+	lastAt time.Time
+	execs  []dashboard.Execution
+	err    error
+	at     time.Time
 }
 
-// claudeHistory reads the Claude history store of one session, cached per session for claudeHistoryTTL (bounded to
-// claudeHistoryMax entries). The title and the executions of a detail page share this one read, and a list refresh reads
-// each session at most once per TTL.
-func (d *dashSource) claudeHistory(session string) (claudecode.ReadResult, error) {
+// claudeSummary reads the Claude history store of one session, cached per session for claudeHistoryTTL (bounded to
+// claudeHistoryMax entries), and returns only the small derived values (title, last activity, the reduced execution
+// list). The title and the executions of a detail page share this one read, and a list refresh reads each session at
+// most once per TTL. The full Record payloads are derived and dropped here, never cached.
+func (d *dashSource) claudeSummary(session string) (title string, lastAt time.Time, execs []dashboard.Execution, err error) {
 	if d.claudeH == nil {
-		return claudecode.ReadResult{}, errors.New(claudeNotEnabled)
+		return "", time.Time{}, nil, errors.New(claudeNotEnabled)
 	}
 	d.claudeHistMu.Lock()
 	if e, ok := d.claudeHist[session]; ok && d.now().Sub(e.at) < claudeHistoryTTL {
 		d.claudeHistMu.Unlock()
-		return e.res, e.err
+		return e.title, e.lastAt, e.execs, e.err
 	}
 	d.claudeHistMu.Unlock()
-	res, err := d.claudeH.History(session)
+	title, lastAt, execs, err = d.readClaudeSummary(session)
 	d.claudeHistMu.Lock()
 	if d.claudeHist == nil {
 		d.claudeHist = map[string]claudeHistEntry{}
@@ -290,24 +297,33 @@ func (d *dashSource) claudeHistory(session string) (claudecode.ReadResult, error
 		}
 		delete(d.claudeHist, oldest)
 	}
-	d.claudeHist[session] = claudeHistEntry{res: res, err: err, at: d.now()}
+	d.claudeHist[session] = claudeHistEntry{title: title, lastAt: lastAt, execs: execs, err: err, at: d.now()}
 	d.claudeHistMu.Unlock()
-	return res, err
+	return title, lastAt, execs, err
 }
 
-// claudeExecutions lists the executions of one Claude session from the history store and the adapter's live view, newest first
-// (the same reconciliation the timeline reader uses, reduced to the execution list).
-func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
-	res, err := d.claudeHistory(session)
+// readClaudeSummary is the one history-store read behind claudeSummary: it derives the small values the dashboard
+// shows and drops the full Records. The title is the first turn_start prompt, the last activity the newest record time,
+// and the execution list the turn_start/turn_end pairs reduced to ID, state and times.
+func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []dashboard.Execution, error) {
+	res, err := d.claudeH.History(session)
 	if err != nil {
-		return nil
+		return "", time.Time{}, nil, err
 	}
+	title := ""
+	lastAt := time.Time{}
 	recs := append([]claudecode.Record(nil), res.Records...)
 	sort.Slice(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
 	starts := map[string]claudecode.Record{}
 	ends := map[string]claudecode.Record{}
 	var order []string
 	for _, r := range recs {
+		if r.At.After(lastAt) {
+			lastAt = r.At
+		}
+		if title == "" && r.Kind == claudecode.KindTurnStart {
+			title = r.Prompt
+		}
 		switch r.Kind {
 		case claudecode.KindTurnStart:
 			if _, dup := starts[r.ExecutionID]; !dup {
@@ -318,7 +334,7 @@ func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
 			ends[r.ExecutionID] = r
 		}
 	}
-	var out []dashboard.Execution
+	execs := make([]dashboard.Execution, 0, len(order))
 	for _, exec := range order {
 		st := starts[exec]
 		x := dashboard.Execution{ID: exec, SessionID: session, State: "unknown", Started: st.At, Updated: st.At}
@@ -326,8 +342,22 @@ func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
 			t := e.At
 			x.State, x.Updated, x.Ended = e.State, e.At, &t
 		}
-		if d.claudeH.Owns(exec) {
-			if live, err := d.claudeH.Get(exec); err == nil && live.SessionID == session {
+		execs = append(execs, x)
+	}
+	return title, lastAt, execs, nil
+}
+
+// claudeExecutions lists the executions of one Claude session from the history store and the adapter's live view, newest first
+// (the same reconciliation the timeline reader uses, reduced to the execution list).
+func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
+	_, _, execs, err := d.claudeSummary(session)
+	if err != nil {
+		return nil
+	}
+	out := make([]dashboard.Execution, 0, len(execs))
+	for _, x := range execs {
+		if d.claudeH.Owns(x.ID) {
+			if live, err := d.claudeH.Get(x.ID); err == nil && live.SessionID == session {
 				x.State, x.Updated, x.Ended = live.State, live.Updated, copyTimePtr(live.Ended)
 				x.Liveness, x.UnavailableSince = dashLiveness(live.Liveness), copyTimePtr(live.UnavailableSince)
 				if !live.Started.IsZero() {
@@ -341,21 +371,45 @@ func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
 }
 
 // claudeTitleAndActivity reads the Claude history store (bounded, redacted at write time) for one session and returns the first
-// turn's prompt (the title) and the newest record time (the last activity). A missing reader or an unreadable store is "none".
+// turn's prompt (the title) and the newest record time (the last activity), through the derived-values cache. A missing reader or
+// an unreadable store is "none".
 func (d *dashSource) claudeTitleAndActivity(session string) (title string, at time.Time) {
-	res, err := d.claudeHistory(session)
+	title, at, _, err := d.claudeSummary(session)
 	if err != nil {
 		return "", time.Time{}
 	}
-	for _, r := range res.Records {
-		if r.At.After(at) {
-			at = r.At
-		}
-		if title == "" && r.Kind == claudecode.KindTurnStart {
-			title = r.Prompt
+	return title, at
+}
+
+// claudeTranscript builds the compact transcript of one Claude session from the history store (the read_session_history
+// source), newest last: the turn_start prompts and the assistant text blocks. The full read is NOT cached (it is made once per
+// detail page and dropped after rendering), so it does not keep Record payloads resident; the page redacts and caps each line.
+func (d *dashSource) claudeTranscript(session string) []dashboard.TranscriptLine {
+	if d.claudeH == nil {
+		return nil
+	}
+	res, err := d.claudeH.History(session)
+	if err != nil {
+		return nil
+	}
+	recs := append([]claudecode.Record(nil), res.Records...)
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
+	out := make([]dashboard.TranscriptLine, 0, len(recs))
+	for _, r := range recs {
+		switch r.Kind {
+		case claudecode.KindTurnStart:
+			out = append(out, dashboard.TranscriptLine{Role: "user", Text: r.Prompt, At: r.At})
+		case claudecode.KindAssistantBlock:
+			if r.Block == nil || r.Block.Type != "text" {
+				continue
+			}
+			out = append(out, dashboard.TranscriptLine{Role: "assistant", Text: r.Block.Text, At: r.At})
 		}
 	}
-	return title, at
+	if len(out) > maxClaudeTranscript {
+		out = out[len(out)-maxClaudeTranscript:]
+	}
+	return out
 }
 
 // claudeRow builds one Claude dashboard row: the directory, the title (the native label, else the first prompt), the live state,
@@ -418,7 +472,8 @@ func (d *dashSource) SessionDetail(ctx context.Context, harness, id string) (das
 		if !ok {
 			return dashboard.SessionDetail{}, dashboard.ErrNotFound
 		}
-		return dashboard.SessionDetail{Session: d.claudeRow(snap, sess), Executions: d.claudeExecutions(sess.ID)}, nil
+		return dashboard.SessionDetail{Session: d.claudeRow(snap, sess), Executions: d.claudeExecutions(sess.ID),
+			ClaudeTranscript: d.claudeTranscript(sess.ID)}, nil
 	}
 	v, _, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {
@@ -716,7 +771,13 @@ const claudeRootTTL = 2 * time.Second
 const claudeHistoryTTL = 2 * time.Second
 
 // claudeHistoryMax bounds the number of cached session history reads (one entry per session, the oldest dropped when full).
+// Each entry is the derived values only (title, last activity, execution list), never the full Record payloads, so the
+// cache is bounded by entry count and by its small per-entry size (CONTRACTS).
 const claudeHistoryMax = 256
+
+// maxClaudeTranscript bounds the transcript the Claude detail page lists (the newest lines), so the page stays compact
+// and the transient read never grows unbounded. The full read is NOT cached: it is made once per detail page.
+const maxClaudeTranscript = 40
 
 // claudeDiscoveryBudget bounds the detached discovery (the same ten seconds as the OpenCode discovery).
 const claudeDiscoveryBudget = 10 * time.Second

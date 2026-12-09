@@ -1649,6 +1649,12 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   rule is that of `list_catalog` (ADR-022 6.1), so a session under a lifecycle root that the ACL does
   not list is **not** shown (reading it would need the O2 flag, D16 Q7). The production Bridge wires the
   lifecycle configuration from `CIRAK_LIFECYCLE_CONFIG` (D22), so the label appears when it is set.
+- **Claude history cache (DASH-CLAUDE-DETAIL):** a Claude row's title, last activity and execution list are derived from
+  the ADR-021 history store through a per-session cache bounded to 256 entries with a 2 s TTL (the oldest dropped when
+  full), and each entry holds **only the small derived values** (the title, the last activity time, the reduced execution
+  list) — never the full `ReadResult` records, which can be up to 16 MiB of prompts, assistant text and tool inputs. The
+  detail page's compact transcript reads the store once per page and is not cached; an expired or evicted cache entry
+  retains no record payload.
 - **Archived (D17 Q7):** sessions the archive overlay reports archived are hidden by default; the query
   `archived=1` (exactly that value, on any data route) shows them with an `archived` marker. The
   overlay is the persisted overlay of ADR-025 when `CIRAK_OVERLAY_DIR` is set (D22), otherwise empty. An
