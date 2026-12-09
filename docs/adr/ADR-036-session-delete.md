@@ -5,6 +5,15 @@ enabled until its slices are merged and the maintainer has answered section 10. 
 (2026-12-09, issue #117, https://github.com/nevzatcirak/cirak/issues/117#issuecomment-7546797829). D62's words: "Cirak'a session silme de
 ekleyelim, bu şekilde sürdürülebilir değil". In English: let us add session deletion to Cirak, it is not sustainable this way.
 
+**Revision 1 (task #1019, after reviews #1010 A and #1011 C).** Status stays PROPOSED and the D62 scope is unchanged. The changes are:
+- the tree read is named (O11, section 3.1), and it is said which guard applies to each child;
+- the audit sink that can refuse is named (guard 11);
+- the archive-first clock starts no earlier than delete was enabled for the root (guard 5, new Q6);
+- the deletion is proved by a re-read, crash recovery and the overlay storage are described;
+- the cap counts sessions, and what is not removed reaches the caller;
+- `delete_min_archived_hours: 0` needs a second key, and the idle check has a time budget;
+- the caller gets a way to learn the tree size.
+
 **What D62 amends, and only that.** D62 amends the archive-only stance of ADR-022 for **conversation sessions only**. That stance is:
 - section 7.4, recommendation (a), "delete stays an operator action";
 - the "never deletes anything" wording of the archive tools.
@@ -52,6 +61,7 @@ row of the native list. The maintainer wants the dead sessions **gone**. That is
 | O8 | There is no trash and no undelete. `archived` is a separate update field | `groups/session.ts` L55 | `archived: Schema.optional(Session.ArchivedTimestamp)` | VERIFIED |
 | O9 | The current public docs describe a **different** route, `DELETE /api/session/{sessionID}` returning `204` "and its child sessions": a newer API line than 1.19.x | https://opencode.ai/docs/server/ | "Delete a session and its child sessions." ... `204` | VERIFIED; the docs' version is not pinned |
 | O10 | Whether a remote share on opencode.ai is unpublished by delete | none | none | **UNVERIFIED** (no unshare call in `remove`) |
+| O11 | `GET /session/:sessionID/children` lists the direct children. `remove` uses the same `children` helper, which selects by `parent_id` only: **no limit, no directory filter, no ordering**. The route takes only the routing query | `groups/session.ts` (path ``children: `${root}/:sessionID/children` ``, `HttpApiEndpoint.get("children", …, { query: WorkspaceRoutingQuery, success: … "List of children" })`); `session/session.ts` `Session.children` | `.where(and(eq(SessionTable.parent_id, parentID)))` … `"Retrieve all child sessions that were forked from the specified parent session."` | VERIFIED (read-only fetch 2026-12-09; line numbers approximate) |
 
 ### 2.2 Claude Code (live documentation, mentioning versions up to 2.1.339; the live install pins 2.1.333)
 
@@ -94,18 +104,49 @@ row of the native list. The maintainer wants the dead sessions **gone**. That is
   - Git data and worktrees;
   - snapshots;
   - any file outside OpenCode's database.
-- **Child tree.** Because the native delete takes the whole tree, the Bridge treats the tree as the unit:
-  - every child must pass the same guards (section 4);
-  - the confirmation names the tree size (section 5);
-  - a tree with a child outside the root, or a child that is not idle, is refused.
+- **Child tree.** Because the native delete takes the whole tree, the Bridge treats the tree as the unit. It reads the tree **the
+  way `remove` walks it** (O11):
+  - **The read.** `GET /session/<id>/children?directory=<canonical>` for the root, then the same read for every child found,
+    breadth first. `directory` is routing only (O2). The children relation itself has no directory or workspace filter and no
+    limit, so a child in another project or directory is found exactly as `remove` would find it.
+  - **Not reused:** the archive precondition's `client.List` tree (`GET /session`, default limit 100, own project only). It can miss
+    a child that `remove` deletes.
+  - **Bounds.** At most **200 nodes** and depth 16. A node seen twice (a cycle) also counts as over the bound. Every read is
+    bounded by the idle-check budget (guard 3).
+  - **Failure.** An unreadable, malformed or truncated answer, or a tree over a bound, refuses the call (`UPSTREAM_FAILURE` or
+    `FORBIDDEN tree_too_large`) and nothing is written.
+  - **Guards per node** (section 4):
+
+    | Guard | Root | Every child |
+    |---|---|---|
+    | 1 mode | yes | yes, on the child's own canonical directory from its `Session.Info` |
+    | 2 admission and ACL | yes | yes |
+    | 3 idle | yes | yes |
+    | 10 reservation | yes | yes |
+    | 5 archive-first | yes | no |
+    | 6 typed confirmation | yes | no; the children are covered by `confirm_tree_size` |
+
+    A child under no delete-mode root, or with a static-ACL entry, refuses the whole tree (`FORBIDDEN child_outside_delete_root`
+    or `static_acl_session`). Nothing is ever deleted partly.
+  - **The last read.** The tree is read again under the reservation, immediately before the `DELETE`. Any difference from the
+    confirmed tree (an added or removed id) refuses the call (`INVALID_INPUT tree_changed`).
 - **API line.** The adapter pins the 1.19.x route (O1, O2). The newer `/api/session/{id}` route with `204` (O9) is a separate adapter change,
   made when the pinned OpenCode version moves. A route that answers anything but the pinned shape is `UPSTREAM_FAILURE`, never guessed.
 - **What the Bridge keeps:**
   - its audit lines (never deleted);
   - its execution records in memory until they age out as today.
+- **What reaches the caller.** The result lists what was **not** removed: `not_removed: ["snapshots", "logs", "remote_share_unverified"]`
+  (O6, O10). The tool description and CONTRACTS say "removes the native session records and messages of the tree". They never say
+  "all associated data", although the OpenAPI text O3 does.
 - **What the Bridge drops:**
-  - the overlay entry of the session (an archived marker of a session that no longer exists). This is replaced by an overlay **tombstone**
-    with the deletion time, so the catalog never shows a stale archived row.
+  - The overlay entry of the session (an archived marker of a session that no longer exists) gives way to a **tombstone**: the id
+    and the deletion time, so the catalog never shows a stale archived row.
+  - **Order.** The tombstone is written only after the deletion is **proved** (guard 12), never on `unknown`.
+  - **Storage.** The overlay decoder is strict (`DisallowUnknownFields`, `formatVersion = 1`, `internal/overlay/overlay.go`). A new
+    record kind in `overlay.json` would need a version bump, and an older binary would then refuse the file. A rollback would then
+    fail closed on every archive call. The tombstones therefore go in a **separate file**, `deleted.json`, beside the overlay, with
+    the same lock, atomic rename, fsync and bounds. The same file holds the per-root `delete_enabled_at` of guard 5. `overlay.json`
+    stays version 1, so a rollback keeps archive working and only ignores the tombstones.
 
 ### 3.2 Claude Code (slice S2, conditional)
 
@@ -155,43 +196,85 @@ There is no bulk form, no pattern and no "delete all".
 
    Otherwise `SESSION_BUSY`. These are the archive preconditions (`archive.go:279-320`) applied to the whole tree, because the native delete
    does not abort a busy loop (O7).
+
+   **Time budget.** The tree read and the per-node status, permission and history reads run under one **10 s** budget, with the status
+   and permission lists read once per call, not once per node. A budget that runs out is `UPSTREAM_TIMEOUT`, and nothing is written.
 4. **No force path in Chat.** A session stuck `unknown` is released first by the operator's `release_guard` (ADR-020, with its evidence
    rule), and only then does guard 3 pass. There is no `force` argument. The operator release is the evidence step a prompt-injected Chat
    cannot perform (Q3).
-5. **Archived first (two-step).** The session must have been overlay-archived for at least **`delete_min_archived_hours`** (default
-   **24**, range 0 to 720; 0 disables the step). The archived time is read from the overlay. A session that is not archived is refused
-   (`FORBIDDEN`, `archive_first`) with that time in the message. This is the strongest control against injection: archive and delete are
-   separate calls at least a day apart, and a human sees the archived session in the console in between (Q1).
+5. **Archived first (two-step).** The session must have been overlay-archived, and the clock must have run for at least
+   **`delete_min_archived_hours`** (default **24**, range 1 to 720).
+   - **The clock** starts at `max(archived_at, delete_enabled_at(root))`.
+     - `delete_enabled_at` is the first time this Bridge ran with the `delete` mode on that root. It is stored in `deleted.json`
+       (section 3.1) and never moves forward.
+     - Sessions that were archived **before** delete existed (the live install's existing archives) therefore get the same window
+       and the same human look as new ones. They do not become eligible the moment S1 ships (review #1010 finding 3).
+     - The alternative, a separate `mark_for_delete` step instead of reusing `archive`, is Q6.
+   - A session that is not archived, or whose clock has not run out, is refused (`FORBIDDEN`, `archive_first`) with the eligible time
+     in the message.
+   - **0 is not a value.** Disabling the window needs `delete_min_archived_hours: 0` **and** `delete_unsafe_no_archive_wait: true`.
+     Either alone is a startup error. The window is the strongest control against injection: archive and delete are separate calls
+     at least a day apart, and a human sees the archived session in the console in between (Q1).
 6. **Typed confirmation.** The call carries both:
    - `confirm_session_id`, which must equal `session_id` byte for byte;
    - `confirm_tree_size`, which must equal the number of sessions the native tree holds right now (the session plus its children).
 
    A mismatch is `INVALID_INPUT` with no write. This guards against ID confusion and a stale catalog (the tree grew since Chat looked). It
    does **not** stop a Chat that reads the tree first (ADR-022 7.4(b)); guards 5 and 7 do that.
+
+   **Where the caller learns the size** (review #1011 C P3-1). Today no tool exposes children or a tree size. S1 adds a read-only
+   `delete_preview` object to `get_session`, present only for a session under a delete-mode root:
+   - `tree_size`, `child_ids` (at most 200);
+   - `eligible_at` (guard 5);
+   - `blocked_by`: a closed reason, or absent.
+
+   It is computed by the same tree read as the delete. It is a hint, not a grant: the delete re-reads everything.
 7. **Per-call approval.**
    - The tool carries the MCP annotation `destructiveHint: true`.
    - Its description and `docs/CONTRACTS.md` say to configure claude.ai's per-call approval for it, as for `reply_permission` (ADR-024).
    - The server cannot verify that a human approved: the result says `human_verified=false`, as ADR-024 does.
-8. **Cap.** `delete_per_hour` (default **5**, range 1 to 50), counted per Bridge over a sliding hour like `archive_per_hour`, and separate
-   from it. At the cap: `SESSION_LIMIT`, nothing written.
+8. **Cap.** `delete_per_hour` counts **sessions removed** (the tree size), not calls: default **20**, range 1 to 200. It is counted per
+   Bridge over a sliding hour like `archive_per_hour`, and separately from it. A call whose tree does not fit in what is left of the
+   hour is `SESSION_LIMIT`, and nothing is written. One call therefore never removes more than the hourly budget, which bounds the
+   damage a prompt-injected caller can do in an hour to 20 sessions by default, not 5 × 200.
 9. **Read-only.** Under `CIRAK_READ_ONLY` the tool is not registered. A call is `FORBIDDEN`.
 10. **Reservation and race.**
     - The Bridge reserves `busy[session]` (ADR-022 5.1) for the session and every child, re-checks guards 1 to 6, then writes.
     - A prompt arriving during the reservation gets `SESSION_BUSY`.
-    - A native or human writer (a terminal `opencode` run) can still race the write. This residual is the same as archive's (ADR-022 5.1),
-      and guard 5 makes it rare.
+    - A native or human writer (a terminal `opencode` run) can still race the write: a child it adds between the last tree read and
+      the `DELETE` is deleted unconfirmed. Unlike archive's residual (ADR-022 5.1), this one is **irreversible**. The last tree read
+      is therefore the last step before the write (section 3.1), and guard 5 keeps such a race rare.
 11. **Audit before the write.** One `event=session_delete phase=intent` line is written **before** the native call. Its fields:
     - `session_id`, `root_id`, `tree_size`, `archived_hours`, `key_hash`, `principal`;
     - `human_verified=false`.
 
-    If the line cannot be written, nothing is deleted. After the call, one `phase=outcome` line records `deleted`, `refused` or
-    `unknown`. No title, no message text, no path.
-12. **One write, never retried.**
-    - Exactly one `DELETE`. A timeout or lost response is `UNKNOWN_OUTCOME`, never retried.
-    - The same idempotency key returns the recorded outcome.
-    - A later `get_session` (`NOT_FOUND` means deleted) tells the caller the truth.
-    - A native `404` on the `DELETE` after the pre-read found the session is `UNKNOWN_OUTCOME`: a racing delete, or a route that moved
-      (O9). It is not success.
+    **The sink.** The lines go through the failure-reporting **attempt writer** of `internal/audit` (D15, ADR-024 4.2; the Mutation
+    Gate writer of `reply_permission`), never `slog.Info`, which cannot report a failure (`internal/mcp/audit.go`).
+    - The writer is synchronous, its error is checked, and it has a bound and the process-wide latch.
+    - S1 adds a `session_delete` field set to it: no new journal record type; the same AUDIT-01 shape and journal.
+
+    **If the intent line is not written** (a handler error, a deadline, the latch already set), no `DELETE` is sent. The answer is
+    `UPSTREAM_FAILURE` with reason `audit_unavailable` (as `execution.AuditUnavailable()`), and the latch stays set until restart.
+
+    After the call, one `phase=outcome` line records `deleted`, `refused` or `unknown` through the same writer. No title, no message
+    text, no path.
+12. **One write, never retried, and the result proved.**
+    - **One write.** Exactly one `DELETE`. A timeout or lost response is `UNKNOWN_OUTCOME`, never retried. The same idempotency key
+      returns the recorded outcome.
+    - **The response is not the proof.** `remove` logs a failing child and goes on, and the route's success type is a bare boolean
+      (O1, O4).
+      - After the `DELETE`, the Bridge reads `GET /session/<id>` for the root and every node of the confirmed tree. The outcome is
+        `deleted` only when **every** read is `NOT_FOUND`.
+      - Any node still present, or a read that fails, is `UNKNOWN_OUTCOME` with the count still present.
+      - A `false` body is `UNKNOWN_OUTCOME`.
+      - A native `404` on the `DELETE` after the pre-read found the session is `UNKNOWN_OUTCOME` (a racing delete, or a route that
+        moved, O9), never success.
+    - **A crash.** The crash signature is a `phase=intent` line with no `phase=outcome`.
+      - The idempotency record is memory only, so after a restart the same key is a new request: the guards run again.
+      - A pre-read that finds the root `NOT_FOUND` answers `NOT_FOUND` ("already deleted or never existed; see the audit"). It never
+        sends a second `DELETE` for a gone session; a repeated `DELETE` of the same id would be harmless anyway.
+      - A crash between the proof and the tombstone leaves no tombstone. The next catalog read simply does not find the native row.
+      - The **operator** reconciles an intent without an outcome from the journal. The Bridge never replays it.
 
 ## 5. The tool
 
@@ -202,12 +285,18 @@ delete_session {
   confirm_tree_size:   <integer 1..200>        (required, must equal the live tree size)
   idempotency_key:     8..128 bytes            (required)
 }
--> { session_id, deleted: true, tree_size, root, human_verified: false, replay? }
+-> { session_id, deleted: true, tree_size, root, not_removed: ["snapshots","logs","remote_share_unverified"],
+     human_verified: false, replay? }
 ```
 
 - **Not accepted:** a title, a pattern, a list, `force`, a directory or a harness override. The schema rejects any other property.
-- **Errors:** `INVALID_INPUT` (confirmation mismatch), `FORBIDDEN` (mode, ACL, archive-first, read-only, Claude), `SESSION_BUSY`,
-  `SESSION_LIMIT`, `NOT_FOUND`, `UNKNOWN_OUTCOME`, `UPSTREAM_FAILURE`.
+- **Errors:**
+  - `INVALID_INPUT`: a confirmation mismatch, `tree_changed`;
+  - `FORBIDDEN`: mode, ACL, archive-first, read-only, Claude, `tree_too_large`, `child_outside_delete_root`;
+  - `SESSION_BUSY`, `SESSION_LIMIT`, `NOT_FOUND`;
+  - `UNKNOWN_OUTCOME`;
+  - `UPSTREAM_FAILURE`, including `audit_unavailable`;
+  - `UPSTREAM_TIMEOUT`: the idle-check budget ran out.
 - **Cache and catalog.** A deleted session leaves `list_catalog`, `list_sessions` and the console on the next read: the native row is gone,
   and the tombstone hides any cached copy.
 
@@ -235,11 +324,13 @@ delete_session {
 
 | Threat | Mitigation |
 |---|---|
-| Prompt-injected Chat deletes sessions | archive-first at least 24 h (guard 5, two separate calls a day apart, visible in the console); per-call approval with `destructiveHint` (guard 7); `delete_per_hour` 5 (guard 8); one session tree per call, no bulk; audit before write. **Residual:** a Chat with no per-call approval configured, over two days, can delete up to 5 archived trees an hour. Accepted only with Q1 |
+| Prompt-injected Chat deletes sessions | archive-first at least 24 h, with the clock starting no earlier than delete was enabled for the root, so existing archives get the same window (guard 5, two separate calls a day apart, visible in the console); per-call approval with `destructiveHint` (guard 7); `delete_per_hour` 20 **sessions** (guard 8); one session tree per call, no bulk; audit before the write, through a writer that can refuse. **Residual:** a Chat with no per-call approval configured can delete up to 20 eligible sessions an hour. Accepted only with Q1 |
 | Wrong session deleted (ID confusion, a stale catalog, a reused title) | `confirm_session_id` byte-equal, `confirm_tree_size` live; the id is canonical (`opencode:ses_...`), never a title; the pre-read re-resolves the directory under the reservation |
-| A race with a new prompt | `busy[session]` reservation over the tree (guard 10); idle tree re-checked under it. Residual: a native writer outside the Bridge, as for archive |
+| A race with a new prompt | `busy[session]` reservation over the tree (guard 10); idle tree and the tree itself re-read under it, as the last step before the write. **Residual, irreversible:** a native writer outside the Bridge that adds a child after that read |
+| A child the Bridge never saw (another project, past a list limit) | the tree is read through the `children` relation `remove` itself uses (O11), with a hard bound, never through `GET /session` |
+| A crash during the delete | intent line without outcome is the signature; no replay; the deletion is proved by `NOT_FOUND` re-reads; the operator reconciles |
 | Losing transcripts the maintainer wanted | archive-first window; the overlay archive stays the default cleanup; delete is never automatic (section 7); the audit keeps who, when and which id (not the content) |
-| A child session deleted silently with its parent (O4) | tree size in the confirmation; every child must pass the guards; the outcome line records `tree_size` |
+| A child session deleted silently with its parent (O4) | tree size in the confirmation (learned from `get_session` `delete_preview`); every child must pass guards 1, 2 and 3; the outcome line records `tree_size` |
 | Deleting outside the session store | the Bridge sends only the native `DELETE` (O6); no filesystem call; Claude S2 not built (section 3.2) |
 | A stuck `unknown` session used to force a delete | no force path; operator `release_guard` first (guard 4) |
 | Native API drift (1.19.x versus `/api/session`, O9) | pinned route and response shape; anything else is `UPSTREAM_FAILURE`; a `404` after a positive pre-read is `UNKNOWN_OUTCOME` |
@@ -254,9 +345,14 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
 
 **Code:**
 - `ModeDelete`;
-- `delete_min_archived_hours` and `delete_per_hour` in the lifecycle config;
-- `opencode.Client.DeleteSession(ctx, id, directory)` (pinned route, boolean body);
-- the `delete_session` tool (guards 1 to 12), the overlay tombstone, the audit lines and CONTRACTS.
+- `delete_min_archived_hours` (with `delete_unsafe_no_archive_wait`) and `delete_per_hour` in the lifecycle config;
+- `opencode.Client.DeleteSession(ctx, id, directory)` (pinned route, boolean body) and `opencode.Client.Children(ctx, id, directory)`;
+- the bounded tree read;
+- `deleted.json` (tombstones and `delete_enabled_at`);
+- the `session_delete` field set of the `internal/audit` attempt writer;
+- the `get_session` `delete_preview`;
+- the `delete_session` tool (guards 1 to 12).
+- CONTRACTS also repeats the worker residual of section 6 (same bearer, shared OS user; review #1011 C P3-2).
 
 **RED tests:**
 - a session under a root without `delete` mode gives `FORBIDDEN` and zero `DELETE` requests;
@@ -275,7 +371,23 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
 - the 6th call in an hour gives `SESSION_LIMIT`;
 - read-only mode gives no tool, and the call is `FORBIDDEN`;
 - the audit never carries a title, a path or message text;
-- a `claudecode:` id gives `FORBIDDEN` `claude_delete_unsupported`.
+- a `claudecode:` id gives `FORBIDDEN` `claude_delete_unsupported`;
+- **tree read:**
+  - a child returned only by `/children` (not by `GET /session`, or past 100 entries) is found, counted and checked;
+  - a tree of 201 nodes, or a cycle, gives `FORBIDDEN tree_too_large`;
+  - an unreadable `/children` gives no write;
+  - a child under a root without `delete` mode refuses the whole tree;
+  - a child added between the confirmation and the last read gives `INVALID_INPUT tree_changed`;
+- **audit sink:** a failing or latched attempt writer gives `UPSTREAM_FAILURE audit_unavailable` and zero `DELETE`s;
+- **proof:**
+  - a `true` body with a child still listed gives `UNKNOWN_OUTCOME` and no tombstone;
+  - a `false` body gives `UNKNOWN_OUTCOME`;
+  - the tombstone is written only after every re-read is `NOT_FOUND`;
+- **existing archives:** a session archived before `delete_enabled_at` is refused until 24 h after it;
+- `delete_min_archived_hours: 0` without the second key is a startup error;
+- **cap:** a 15-session tree after 10 sessions this hour gives `SESSION_LIMIT`;
+- the idle-check budget running out gives `UPSTREAM_TIMEOUT`, with no write;
+- `overlay.json` stays version 1 after a delete (a rollback reads it).
 
 **Mutants:**
 - the mode check dropped;
@@ -286,7 +398,14 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
 - a retry after a timeout;
 - the audit written after the write;
 - `404` treated as success;
-- the cap not charged.
+- the cap not charged, or charged per call instead of per session;
+- the tree read through `client.List`;
+- the per-child mode check dropped;
+- the last tree read skipped;
+- `slog.Info` instead of the attempt writer;
+- the `DELETE` response trusted without the `NOT_FOUND` re-reads;
+- the tombstone written on `unknown`;
+- the clock started at `archived_at` alone.
 
 ### S2: Claude Code delete (only if Q2 is answered "build now", or once a supported per-session delete exists)
 
@@ -311,7 +430,8 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
 
 1. **Q1, the Chat path.** Offer `delete_session` to Chat with archive-first at least 24 h (`delete_min_archived_hours`), the typed
    confirmation, `delete_per_hour` 5 and claude.ai per-call approval configured by the maintainer. **Recommendation: yes, with all four.**
-   Setting `delete_min_archived_hours: 0` is allowed, but the release notes must warn that it removes the main injection control.
+   Disabling the window needs both `delete_min_archived_hours: 0` and `delete_unsafe_no_archive_wait: true`, and the release notes warn
+   that it removes the main injection control.
 2. **Q2, Claude Code.** Claude Code has no supported per-session delete. **Recommendation: do not build S2 until Claude Code documents one.**
    `claudecode:` sessions are archived (overlay) and age out under the CLI's `cleanupPeriodDays`. The alternative is to build S2 now on the
    documented per-session paths, with the UNVERIFIED items listed.
@@ -322,9 +442,17 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
    - auto-archive off by default, opt-in at 14 days;
    - never auto-delete.
 5. **Q5, defaults and the child tree.** **Recommendation:**
-   - `delete_per_hour` 5;
-   - the native child tree is deleted with its parent only when every child passes the guards and the confirmation names the tree size;
-   - a tree larger than 200 sessions is refused.
+   - `delete_per_hour` counts sessions: 20;
+   - the native child tree is deleted with its parent only when every child passes guards 1, 2 and 3 and the confirmation names the
+     tree size;
+   - a tree larger than 200 sessions, or larger than what is left of the hour, is refused.
+6. **Q6, existing archives (review #1010 finding 3).** Options:
+   - **(a)** start the clock at `max(archived_at, delete_enabled_at(root))`, with `delete_enabled_at` stored once in `deleted.json`;
+   - **(b)** a separate `mark_for_delete` step, with its own clock, instead of reusing `archive`. It is more explicit, but it is one
+     more tool, with its own audit and storage.
+
+   **Recommendation: (a).** It gives the existing archives the same window with no new tool, and keeps "archive" as the one
+   human-visible step.
 
 ## 11. Consequences and limitations of this record
 
