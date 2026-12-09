@@ -154,8 +154,10 @@ func TestCreateIdentityMismatchIsReported(t *testing.T) {
 	for name, line := range map[string]func(dir string) string{
 		"session_id": func(dir string) string { return bootstrapInit(newUUID2, dir) },
 		"cwd":        func(dir string) string { return bootstrapInit(newUUID1, dir+"/x") },
-		"tools":      func(dir string) string { return strings.Replace(bootstrapInit(newUUID1, dir), `"tools":[]`, `"tools":["Bash"]`, 1) },
-		"mode":       func(dir string) string { return strings.Replace(bootstrapInit(newUUID1, dir), "dontAsk", "default", 1) },
+		"tools": func(dir string) string {
+			return strings.Replace(bootstrapInit(newUUID1, dir), `"tools":[]`, `"tools":["Bash"]`, 1)
+		},
+		"mode": func(dir string) string { return strings.Replace(bootstrapInit(newUUID1, dir), "dontAsk", "default", 1) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newCreateHarness(t, newUUID1)

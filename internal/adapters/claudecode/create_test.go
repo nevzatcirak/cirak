@@ -61,19 +61,28 @@ func TestCheckArgvCreateRefusesEveryDeviation(t *testing.T) {
 	idx := func(flag string) int { return slices.Index(good, flag) }
 	mod := func(f func([]string) []string) []string { return f(slices.Clone(good)) }
 	for name, argv := range map[string][]string{
-		"tools not empty":       mod(func(a []string) []string { a[idx("--tools")+1] = "Read"; return a }),
-		"max-turns 2":           mod(func(a []string) []string { a[idx("--max-turns")+1] = "2"; return a }),
-		"permission default":    mod(func(a []string) []string { a[idx("--permission-mode")+1] = "default"; return a }),
-		"bypass":                mod(func(a []string) []string { a[idx("--permission-mode")+1] = "bypassPermissions"; return a }),
-		"no strict mcp":         mod(func(a []string) []string { return slices.Delete(a, idx("--strict-mcp-config"), idx("--strict-mcp-config")+1) }),
-		"setting sources all":   mod(func(a []string) []string { a[idx("--setting-sources")+1] = "user,project,local"; return a }),
-		"mcp allowed":           mod(func(a []string) []string { a[idx("--disallowedTools")+1] = "Bash"; return a }),
-		"extra positional":      append(slices.Clone(good), "hello"),
-		"extra budget":          append(slices.Clone(good), "--max-budget-usd", "1"),
-		"resume instead of id":  mod(func(a []string) []string { a[1] = "--resume"; return a }),
-		"uuid upper case":       mod(func(a []string) []string { a[2] = strings.ToUpper(a[2]); return a }),
-		"settings other deny":   mod(func(a []string) []string { s, _ := renderSingleSettings(suRoot, nil); a[idx("--settings")+1] = s; return a }),
-		"settings tampered":     mod(func(a []string) []string { a[idx("--settings")+1] = strings.Replace(a[idx("--settings")+1], "true", "false", 1); return a }),
+		"tools not empty":    mod(func(a []string) []string { a[idx("--tools")+1] = "Read"; return a }),
+		"max-turns 2":        mod(func(a []string) []string { a[idx("--max-turns")+1] = "2"; return a }),
+		"permission default": mod(func(a []string) []string { a[idx("--permission-mode")+1] = "default"; return a }),
+		"bypass":             mod(func(a []string) []string { a[idx("--permission-mode")+1] = "bypassPermissions"; return a }),
+		"no strict mcp": mod(func(a []string) []string {
+			return slices.Delete(a, idx("--strict-mcp-config"), idx("--strict-mcp-config")+1)
+		}),
+		"setting sources all":  mod(func(a []string) []string { a[idx("--setting-sources")+1] = "user,project,local"; return a }),
+		"mcp allowed":          mod(func(a []string) []string { a[idx("--disallowedTools")+1] = "Bash"; return a }),
+		"extra positional":     append(slices.Clone(good), "hello"),
+		"extra budget":         append(slices.Clone(good), "--max-budget-usd", "1"),
+		"resume instead of id": mod(func(a []string) []string { a[1] = "--resume"; return a }),
+		"uuid upper case":      mod(func(a []string) []string { a[2] = strings.ToUpper(a[2]); return a }),
+		"settings other deny": mod(func(a []string) []string {
+			s, _ := renderSingleSettings(suRoot, nil)
+			a[idx("--settings")+1] = s
+			return a
+		}),
+		"settings tampered": mod(func(a []string) []string {
+			a[idx("--settings")+1] = strings.Replace(a[idx("--settings")+1], "true", "false", 1)
+			return a
+		}),
 		"bad model":             mod(func(a []string) []string { return slices.Insert(a, 6, "--model", "x;y") }),
 		"model after the flags": mod(func(a []string) []string { return append(a, "--model", "claude-sonnet-5-5") }),
 		"empty":                 {},
