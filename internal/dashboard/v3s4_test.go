@@ -383,6 +383,92 @@ func TestV3S4LegendListsEveryState(t *testing.T) {
 	}
 }
 
+// A non-terminal execution (a stuck unknown) that began more than 24 h ago still runs to now: the fleet draws it as
+// a clipped lane, and the fleet region does not claim the window is empty. This is the #993 BUG-UNKNOWN-BUSY live
+// case — the most important thing the Overview must show. Only the state-bar region keeps its own empty state (no
+// execution was observed in the window by Updated/Started).
+func TestV3S4NonTerminalExecutionOlderThanTheWindowIsDrawnInTheFleet(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	src := &fakeSource{
+		rows: ov4Sessions(),
+		execs: []Execution{{ID: "e-unk-old", State: "unknown", Started: ago(30 * time.Hour), Updated: ago(30 * time.Hour),
+			SessionID: "opencode:ses_ov1"}},
+	}
+	body := ov4PageWith(t, src, "/")
+	if !strings.Contains(body, "fleet-rows") {
+		t.Error("the stuck non-terminal execution is not drawn in the fleet")
+	}
+	if got := strings.Count(body, "No executions in the last 24 hours."); got != 1 {
+		t.Errorf("the window-empty message appears %d times, want exactly 1 (state-bar region only):\n%s", got, body)
+	}
+}
+
+// A terminal execution with no Ended whose Updated falls outside the window must not be drawn: the Updated fallback
+// pins its end so the fleet excludes it. The mutant that removes the fallback draws it running to now.
+func TestV3S4FleetExcludesATerminalExecutionWithoutEndedOutsideTheWindow(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	execs := []Execution{
+		{ID: "e-term-old", State: "failed", Started: ago(30 * time.Hour), Updated: ago(29 * time.Hour), SessionID: "opencode:ses_ov1"},
+	}
+	rows, _ := listRows(ov4Sessions(), DefaultRedactor())
+	f := buildFleet(execs, rows, v2Now)
+	if f == nil || len(f.Lanes) != 0 {
+		t.Errorf("a terminal execution with no Ended and Updated outside the window is drawn: %+v", f)
+	}
+}
+
+// A terminal execution with no Ended that began before the window and was Updated inside it is a clipped bar whose
+// end is the Updated time, not now. The mutant that drops the Updated fallback in fleetBarFor draws it to now.
+func TestV3S4FleetClipsATerminalExecutionWithoutEndedUpdatedInsideTheWindow(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	execs := []Execution{
+		{ID: "e-term-cross", State: "failed", Started: ago(25 * time.Hour), Updated: ago(23 * time.Hour), SessionID: "opencode:ses_ov1"},
+	}
+	rows, _ := listRows(ov4Sessions(), DefaultRedactor())
+	f := buildFleet(execs, rows, v2Now)
+	if f == nil || len(f.Lanes) != 1 || len(f.Lanes[0].Bars) != 1 {
+		t.Fatalf("fleet: %+v", f)
+	}
+	bar := f.Lanes[0].Bars[0]
+	if !bar.Clipped || bar.X != 0 {
+		t.Errorf("the terminal execution without Ended is not clipped at the window start: %+v", bar)
+	}
+	if bar.W > 500 {
+		t.Errorf("the terminal execution without Ended is drawn to now (W=%d), want it to end at Updated", bar.W)
+	}
+}
+
+// The fleet figure keeps its group role (the mutant changes it to role="img"; the role must stay a group landmark).
+func TestV3S4FleetFigureHasGroupRole(t *testing.T) {
+	body := ov4Page(t, "/")
+	if !strings.Contains(body, `<figure class="fleet" role="group"`) {
+		t.Error("the fleet figure lost its group role")
+	}
+}
+
+// Two roots whose shortened headings collide are disambiguated on the Overview with the same 6-hex suffix the
+// sessions list uses (rootLabels), not left identical.
+func TestV3S4OverviewDisambiguatesCollidingRoots(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return v2Now.Add(-d) }
+	sessions := []Session{
+		{Harness: "opencode", ID: "ses_a", Title: "A", Root: "/srv/a/spikes/cache", State: "idle", LastActivity: ago(time.Hour)},
+		{Harness: "opencode", ID: "ses_b", Title: "B", Root: "/home/op/spikes/cache", State: "idle", LastActivity: ago(2 * time.Hour)},
+	}
+	execs := []Execution{
+		{ID: "e-a", State: "completed", Started: ago(2 * time.Hour), Updated: ago(time.Hour), SessionID: "opencode:ses_a"},
+		{ID: "e-b", State: "completed", Started: ago(3 * time.Hour), Updated: ago(2 * time.Hour), SessionID: "opencode:ses_b"},
+	}
+	body := ov4PageWith(t, &fakeSource{rows: sessions, execs: execs}, "/")
+	a := "…/spikes/cache (" + pathSuffix("/srv/a/spikes/cache") + ")"
+	b := "…/spikes/cache (" + pathSuffix("/home/op/spikes/cache") + ")"
+	if !strings.Contains(body, a) || !strings.Contains(body, b) {
+		t.Errorf("the Overview does not disambiguate the colliding roots (want %q and %q):\n%s", a, b, body)
+	}
+	if strings.Contains(body, "…/spikes/cache</span>") {
+		t.Errorf("an undisambiguated colliding label still appears:\n%s", body)
+	}
+}
+
 // A planted secret in a session title or root never reaches the Overview HTML or its JSON twin.
 func TestV3S4PlantedSecretsNeverReachTheOverview(t *testing.T) {
 	rows := ov4Sessions()

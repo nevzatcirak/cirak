@@ -278,7 +278,10 @@ func renderPage(w http.ResponseWriter, status int, p page) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = w.Write(buf.Bytes())
+	// The template source carries trailing newlines (the {{define}} sub-templates after </html>), which would put
+	// blank lines at the end of every page and trip git diff --check on the goldens. Trim them: every page ends
+	// exactly at </html>.
+	_, _ = w.Write(bytes.TrimRight(buf.Bytes(), " \t\r\n"))
 }
 
 // pageChromeBytes is the headroom kept for everything that is not patch text.

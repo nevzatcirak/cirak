@@ -216,6 +216,7 @@ type fleetChart struct {
 type fleetSession struct {
 	root          string
 	lifecycleRoot string
+	rootLabel     string // the disambiguated group label (rootLabels), so a lane never shows an ambiguous heading
 	title         string
 	href          string
 	state         string
@@ -236,7 +237,7 @@ func buildFleet(execs []Execution, rows []sessionRow, now time.Time) *fleetChart
 	sess := map[string]fleetSession{}
 	for _, r := range rows {
 		q := r.Harness + ":" + r.ID
-		sess[q] = fleetSession{root: r.Root, lifecycleRoot: r.LifecycleRoot, title: r.Title,
+		sess[q] = fleetSession{root: r.Root, lifecycleRoot: r.LifecycleRoot, rootLabel: r.RootLabel, title: r.Title,
 			href: r.Href, state: r.State}
 	}
 
@@ -302,7 +303,7 @@ func buildFleet(execs []Execution, rows []sessionRow, now time.Time) *fleetChart
 			break
 		}
 		f := sess[l.q]
-		lane := fleetLane{Repo: groupLabel(f.root, f.lifecycleRoot), Title: f.title, Href: f.href,
+		lane := fleetLane{Repo: f.rootLabel, Title: f.title, Href: f.href,
 			State: f.state, StateLabel: stateChip(f.state).Label, StateClass: chipClass(stateChip(f.state).Tone), Bars: l.bars}
 		if lane.Title == "" {
 			// The label is repository + title; without a title the ID stands in.
@@ -405,7 +406,7 @@ func buildRepos(rows []sessionRow, codeLink func(admittedRoots []string, root st
 	out := make([]overviewRepo, 0, len(order))
 	for _, root := range order {
 		list := byRoot[root]
-		grp := overviewRepo{Name: groupLabel(root, lifecycleOf(list)), Root: root, Anchor: "ov-repo-" + strconv.Itoa(len(out)+1)}
+		grp := overviewRepo{Name: list[0].RootLabel, Root: root, Anchor: "ov-repo-" + strconv.Itoa(len(out)+1)}
 		newest := ""
 		var newestRow *sessionRow
 		for i := range list {
@@ -429,15 +430,6 @@ func buildRepos(rows []sessionRow, codeLink func(admittedRoots []string, root st
 	return out
 }
 
-func lifecycleOf(rows []sessionRow) string {
-	for _, r := range rows {
-		if r.LifecycleRoot != "" {
-			return r.LifecycleRoot
-		}
-	}
-	return ""
-}
-
 // ---- the handler and the JSON twin ---------------------------------------------------------------------------
 
 type overviewView struct {
@@ -448,9 +440,12 @@ type overviewView struct {
 	Fleet         *fleetChart
 	Repos         []overviewRepo
 	Caption       string // "since the Bridge started, newest 200 executions"
-	// WindowEmpty marks "executions exist, but none in the last 24 hours": the hero still shows "0 running now", and the
-	// state bar and the fleet each draw a worded empty state instead of a blank bar and an empty list.
+	// WindowEmpty marks "executions exist, but none were observed in the last 24 hours" (the state bar is empty): the
+	// hero still shows "0 running now", and the state-bar region draws a worded empty state instead of a blank bar.
 	WindowEmpty bool
+	// FleetEmpty marks the fleet region's own empty state (no lane overlaps the 24-hour window), independent of the
+	// state bar: a stuck non-terminal execution that began before the window still fills a fleet lane.
+	FleetEmpty bool
 }
 
 // overviewHandler serves the Overview at / (ADR-023 A2 S4, D50). /sessions keeps the grouped list.
@@ -504,10 +499,11 @@ func (d *dash) buildOverview(ctx context.Context) (overviewView, error) {
 	if ov.StateBar != nil {
 		ov.StateBarTotal = ov.StateBar.Total
 	}
-	ov.WindowEmpty = !ov.Hero.Empty && ov.StateBar == nil
 	rows, _ := listRows(sessions, d.red)
 	ov.Fleet = buildFleet(execs, rows, now)
 	ov.Repos = buildRepos(rows, d.codeLink)
+	ov.WindowEmpty = !ov.Hero.Empty && ov.StateBar == nil
+	ov.FleetEmpty = !ov.Hero.Empty && (ov.Fleet == nil || len(ov.Fleet.Lanes) == 0)
 	ov.Caption = "since the Bridge started"
 	if capped {
 		ov.Caption += ", newest 200 executions"

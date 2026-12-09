@@ -90,7 +90,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <ul class="ob-legend" aria-label="State of the last 24 hours">{{range .Legend}}<li><span class="ob-swatch ob-{{.Key}}"></span> <span class="ob-word">{{.Label}}</span> <span class="num">{{.Count}}</span></li>
 {{end}}</ul>
 </div>{{end}}
-</div>{{if .WindowEmpty}}<section class="card" aria-labelledby="h-fleet"><h2 id="h-fleet">Last 24 h by session</h2><p class="label">No executions in the last 24 hours.</p></section>{{else if .Fleet}}<section class="card" aria-labelledby="h-fleet">
+</div>{{if .FleetEmpty}}<section class="card" aria-labelledby="h-fleet"><h2 id="h-fleet">Last 24 h by session</h2><p class="label">No executions in the last 24 hours.</p></section>{{else if .Fleet}}<section class="card" aria-labelledby="h-fleet">
 <h2 id="h-fleet">Last 24 h by session</h2>
 <p class="label">{{.Caption}}</p>
 <svg class="tl-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><pattern id="tl-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
