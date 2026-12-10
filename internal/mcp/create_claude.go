@@ -25,6 +25,7 @@ const (
 	harnessOpenCode   = "opencode"
 	harnessClaudeCode = "claudecode"
 	profileReadOnly   = "read_only"
+	profileWorker     = "worker"
 )
 
 // claudeCreator returns the configured creator, or the closed reason it is not available: claude_off (no Claude adapter) or
@@ -112,6 +113,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	}
 	ev.counted = false
 	ev.bootstrapOutcome, ev.identityMismatch = res.Outcome, res.IdentityMismatch
+	ev.profile = res.Profile
 	hint := "find it through the catalog"
 	if ev.sessionID != "" {
 		hint = "look for " + ev.sessionID + " through the catalog"
@@ -126,7 +128,11 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		c.reg.finish(keyHash, rec, nil, e)
 		return nil, e
 	}
-	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: grant.Directory, Title: "", Created: true, Profile: profileReadOnly}
+	profile := profileReadOnly
+	if res.Profile == profileWorker { // ADR-035 3.1: the adapter selected the worker profile from the directory
+		profile = profileWorker
+	}
+	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: grant.Directory, Title: "", Created: true, Profile: profile}
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil

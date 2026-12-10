@@ -17,11 +17,13 @@ type run struct {
 	e                    *Executor
 	id, session, uuid    string
 	root                 string
-	model                string               // the effective per-run model (ADR-030 S3), "" when none is configured
-	transcript           string               // single-user mode: the admitted transcript path (the --resume value)
-	adm                  *claudecode.Admitted // single-user root admission: the resolved directory, transcript and chain
-	create               bool                 // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
-	runMax               time.Duration        // the wall-clock cap of this child (RunMax, or CreateRunMax for a bootstrap)
+	model                string                // the effective per-run model (ADR-030 S3), "" when none is configured
+	transcript           string                // single-user mode: the admitted transcript path (the --resume value)
+	adm                  *claudecode.Admitted  // single-user root admission: the resolved directory, transcript and chain
+	create               bool                  // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
+	workerRoot           string                // ADR-035 S2: the worker root of a worker run or of a create under a worker root, "" otherwise
+	worker               *claudecode.WorkerRun // ADR-035 S2: the worker run computed by the preflight; nil for every read-only run
+	runMax               time.Duration         // the wall-clock cap of this child (RunMax, or CreateRunMax for a bootstrap)
 	done                 chan struct{}
 	mu                   sync.Mutex
 	view                 execution.Execution
@@ -392,29 +394,9 @@ func (e *Executor) work(r *run, prompt string) {
 	defer e.childDone()
 	defer r.stopTimers()
 
-	var argv []string
-	var err error
-	envCfg := e.cfg.Env
-	if su := e.cfg.SingleUser; su != nil && r.create {
-		// ADR-035 S1: the create-only shape, checked by its own allow-pattern (never the resume checkers).
-		argv, err = claudecode.BuildCreateArgv(claudecode.CreateArgvConfig{UUID: r.uuid, Model: r.model, Root: r.root, Home: su.Home, Deny: su.Deny})
-		if err == nil {
-			err = claudecode.CheckArgvCreate(argv, su.Home, su.Deny)
-		}
-		envCfg.SingleUser = true
-	} else if su != nil {
-		argv, err = claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
-			Root: r.root, Tools: e.cfg.Tools, SingleUser: &claudecode.SingleUser{Home: su.Home, Transcript: r.transcript, Deny: su.Deny}})
-		if err == nil {
-			err = claudecode.CheckArgvSingleUser(argv, su.Home, su.Deny)
-		}
-		envCfg.SingleUser = true
-	} else {
-		argv, err = claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
-			Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
-		if err == nil {
-			err = claudecode.CheckArgv(argv)
-		}
+	argv, envCfg, err := e.buildArgv(r)
+	if err == nil {
+		err = e.checkArgv(r, argv)
 	}
 	var env []string
 	if err == nil {
@@ -492,6 +474,59 @@ func (e *Executor) work(r *run, prompt string) {
 		x = Exit{Unknown: true}
 	}
 	r.feed(claudecode.Step{Kind: claudecode.StepExit, ExitCode: x.Code, ExitSignal: x.Signal, ExitUnknown: x.Unknown})
+}
+
+// buildArgv builds the argv and the environment configuration of the run's profile: the two-user shape, the S1 create
+// bootstrap, the ADR-035 worker shape or the single-user read-only shape.
+func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
+	envCfg := e.cfg.Env
+	su := e.cfg.SingleUser
+	switch {
+	case su == nil:
+		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+			Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
+		return argv, envCfg, err
+	case r.create:
+		// ADR-035 S1: the create-only shape, checked by its own allow-pattern (never the resume checkers). Under a worker root the
+		// bootstrap runs with that worker's CLAUDE_CONFIG_DIR, so the session is created where its worker runs look for it.
+		argv, err := claudecode.BuildCreateArgv(claudecode.CreateArgvConfig{UUID: r.uuid, Model: r.model, Root: r.root, Home: su.Home, Deny: su.Deny})
+		envCfg.SingleUser = true
+		if r.workerRoot != "" {
+			w, werr := claudecode.WorkerName(r.workerRoot)
+			if werr != nil || su.Worker == nil {
+				return nil, envCfg, errors.New("runner: the worker of the create is not configured")
+			}
+			envCfg.CreateConfigDir = su.Worker.Policy.ConfigDir(w)
+		}
+		return argv, envCfg, err
+	case r.worker != nil:
+		w := su.Worker
+		argv, err := claudecode.BuildWorkerArgv(claudecode.WorkerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: w.MaxTurns,
+			MaxBudgetUSD: w.MaxBudgetUSD, Transcript: r.transcript, Run: *r.worker})
+		envCfg.Worker = claudecode.WorkerEnvOf(*r.worker)
+		return argv, envCfg, err
+	default:
+		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+			Root: r.root, Tools: e.cfg.Tools, SingleUser: &claudecode.SingleUser{Home: su.Home, Transcript: r.transcript, Deny: su.Deny}})
+		envCfg.SingleUser = true
+		return argv, envCfg, err
+	}
+}
+
+// checkArgv applies the ONE allow-pattern of the run's profile (ADR-035 3.5): a switch, never an ||, so an argv of another
+// shape (a worker argv for a read-only run, a resume argv for a create) is refused at exec time.
+func (e *Executor) checkArgv(r *run, argv []string) error {
+	su := e.cfg.SingleUser
+	switch {
+	case su == nil:
+		return claudecode.CheckArgv(argv)
+	case r.create:
+		return claudecode.CheckArgvCreate(argv, su.Home, su.Deny)
+	case r.worker != nil:
+		return claudecode.CheckArgvWorker(argv, *r.worker)
+	default:
+		return claudecode.CheckArgvSingleUser(argv, su.Home, su.Deny)
+	}
 }
 
 // unreaped reports whether the run's child was started and is not confirmed reaped: either

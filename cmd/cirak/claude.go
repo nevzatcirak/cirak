@@ -120,7 +120,7 @@ func claudeLimits(env func(string) string) (turns int, runMax time.Duration, err
 // claudeStrayKeys refuses harness.claude.path and deny_paths outside single_user (ADR-021 A1 section 6: "not
 // used" there); a silently ignored deny list would be a false assurance. config check and the start path share it.
 func claudeStrayKeys(env func(string) string) error {
-	for _, n := range []string{"CIRAK_CLAUDE_PATH", "CIRAK_CLAUDE_DENY_PATHS"} {
+	for _, n := range append([]string{"CIRAK_CLAUDE_PATH", "CIRAK_CLAUDE_DENY_PATHS"}, claudeWorkerKeys...) {
 		if env(n) != "" {
 			return fmt.Errorf("%s is used only with harness.claude.mode single_user", n)
 		}
@@ -252,6 +252,11 @@ func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, c
 		cfg.Runner = runner.Config{RunMax: runMax}
 	}
 	cfg.Runner.NoProgressS, cfg.Runner.ToolLongS = lc.NoProgressS, lc.ToolLongS
+	wc, err := claudeWorkerConfig(env, sys, home, uid, roots, rt.Deny)
+	if err != nil {
+		return nil, fmt.Errorf("harness.claude (single_user): %w", err)
+	}
+	cfg.Worker = wc
 	h, err := claudewire.OpenSingleUser(cfg)
 	if err != nil {
 		return nil, err

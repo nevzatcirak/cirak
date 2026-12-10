@@ -45,6 +45,9 @@ var (
 // CheckArgv applies): one leading alphanumeric and at most 63 following [A-Za-z0-9._-].
 func ValidModelName(s string) bool { return modelPattern.MatchString(s) }
 
+// ValidBudget reports whether s is a --max-budget-usd value the argv accepts.
+func ValidBudget(s string) bool { return budgetPattern.MatchString(s) }
+
 const maxTurnsLimit = 1000
 
 // profileTools is the closed set of built-in tools a profile may name (§7: read-only).

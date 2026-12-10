@@ -166,6 +166,15 @@ func New(cfg Config) (*Executor, error) {
 	if err := checkCommand(cfg); err != nil {
 		return nil, err
 	}
+	if su := cfg.SingleUser; su != nil && su.Worker != nil {
+		w, err := workerDefaults(*su.Worker)
+		if err != nil {
+			return nil, err
+		}
+		cp := *su
+		cp.Worker = &w
+		cfg.SingleUser = &cp
+	}
 	if err := claudecode.CheckVersions(cfg.AllowedVersions); err != nil {
 		return nil, err
 	}
@@ -416,7 +425,20 @@ func (e *Executor) preflight(r *run) error {
 		} else {
 			tp, err = su.Transcript(s)
 		}
-		if err != nil || !claudecode.ValidTranscriptPath(tp, su.Home) || filepath.Base(tp) != s.UUID()+".jsonl" {
+		if err != nil {
+			return execution.Fail("FORBIDDEN", "the session transcript could not be admitted")
+		}
+		// ADR-035 3.1 and Q9: the profile follows from the admitted directory and the creation record, never from the call.
+		wroot, serr := e.selectProfile(s.Root, s.UUID(), tp)
+		if serr != nil {
+			return serr
+		}
+		transcriptOK := claudecode.ValidTranscriptPath(tp, su.Home)
+		if wroot != "" {
+			w, _ := claudecode.WorkerName(wroot)
+			transcriptOK = claudecode.ValidTranscriptPathIn(tp, su.Worker.Policy.ConfigDir(w))
+		}
+		if !transcriptOK || filepath.Base(tp) != s.UUID()+".jsonl" {
 			return execution.Fail("FORBIDDEN", "the session transcript could not be admitted")
 		}
 		entries, err := claudecode.SingleUserDenyEntries(su.Home, su.Deny)
@@ -429,8 +451,161 @@ func (e *Executor) preflight(r *run) error {
 			}
 		}
 		r.transcript = tp
+		if wroot != "" {
+			if err := e.workerPreflight(r, wroot, s.Root); err != nil {
+				return err
+			}
+		}
 	}
 	r.root = s.Root
+	return nil
+}
+
+// workerDefaults applies the defaults and bounds of the worker limits (ADR-035 3.1): turns 1..1000 (default 300), RunMax
+// 1m..8h (default 3h), free space default 4 GiB. A value outside its bound refuses the configuration.
+func workerDefaults(w claudecode.WorkerRuntime) (claudecode.WorkerRuntime, error) {
+	if w.MaxTurns == 0 {
+		w.MaxTurns = claudecode.WorkerMaxTurnsDefault
+	}
+	if w.RunMax == 0 {
+		w.RunMax = claudecode.WorkerRunMaxDefault
+	}
+	if w.MinFree == 0 {
+		w.MinFree = claudecode.WorkerMinFreeDefault
+	}
+	switch {
+	case w.Host == nil:
+		return w, errors.New("runner: the worker profile needs its host")
+	case w.MaxTurns < 1 || w.MaxTurns > 1000:
+		return w, errors.New("runner: limits.claude_worker_max_turns must be 1..1000")
+	case w.RunMax < claudecode.WorkerRunMaxFloor || w.RunMax > claudecode.WorkerRunMaxCeiling:
+		return w, errors.New("runner: limits.claude_worker_run_max must be 1m..8h")
+	case w.MaxBudgetUSD != "" && !claudecode.ValidBudget(w.MaxBudgetUSD):
+		return w, errors.New("runner: limits.claude_worker_max_budget_usd is not a valid amount")
+	case w.Resolve == nil || w.Exists == nil:
+		return w, errors.New("runner: the worker profile needs the per-worker session discovery")
+	}
+	if err := w.Policy.Check(); err != nil {
+		return w, err
+	}
+	return w, nil
+}
+
+// resolveWorker admits uuid in the projects tree of each worker's CLAUDE_CONFIG_DIR. found is false when no worker tree holds
+// it; a uuid admitted in two trees is refused (never a choice).
+func (e *Executor) resolveWorker(ctx context.Context, uuid string) (claudecode.Admitted, bool, error) {
+	su := e.cfg.SingleUser
+	if su == nil || su.Worker == nil {
+		return claudecode.Admitted{}, false, nil
+	}
+	var hit *claudecode.Admitted
+	for _, root := range su.Worker.Policy.Roots {
+		a, err := su.Worker.Resolve(ctx, root, uuid)
+		switch {
+		case err == nil:
+			if hit != nil {
+				return claudecode.Admitted{}, false, nil
+			}
+			a := a
+			hit = &a
+		case errors.Is(err, claudecode.ErrNotAdmitted):
+		default:
+			return claudecode.Admitted{}, false, err
+		}
+	}
+	if hit == nil {
+		return claudecode.Admitted{}, false, nil
+	}
+	return *hit, true, nil
+}
+
+// selectProfile is the profile selection of ADR-035 3.1 with Q9: the worker root of a worker run, or "" for the read-only
+// profile. A directory under a worker root outside the closed character set is refused (worker_path_charset), never run
+// read-only. Only a session whose transcript lies in the worker's own CLAUDE_CONFIG_DIR AND that the Bridge recorded at
+// create gets the worker profile. A session under a worker root in ~/.claude keeps the read-only profile; one in a worker's
+// config tree without a record is refused.
+func (e *Executor) selectProfile(dir, uuid, transcript string) (string, error) {
+	su := e.cfg.SingleUser
+	if su == nil || su.Worker == nil {
+		return "", nil
+	}
+	w := su.Worker
+	root, err := w.Policy.Select(dir)
+	if err != nil {
+		return "", execution.Fail("INVALID_INPUT", "worker_path_charset: the directory is outside the closed character set of a worker path")
+	}
+	if root == "" {
+		return "", nil
+	}
+	name, err := claudecode.WorkerName(root)
+	if err != nil {
+		return "", execution.Fail("FORBIDDEN", "the worker root is not configured")
+	}
+	if !claudecode.ValidTranscriptPathIn(transcript, w.Policy.ConfigDir(name)) {
+		return "", nil
+	}
+	if !w.Record.Has(uuid) {
+		return "", execution.Fail("NOT_FOUND", "the session is not one Cirak created under this worker root")
+	}
+	return root, nil
+}
+
+// workerListing is the names-only listing of the lifecycle root and of its credential directory, for the other-roots list.
+func workerListing(w *claudecode.WorkerRuntime) ([]string, []string, error) {
+	lc, err := w.Host.ListNames(w.Policy.Lifecycle)
+	if err != nil {
+		return nil, nil, err
+	}
+	gh, err := w.Host.ListNames(w.Policy.Lifecycle + "/" + claudecode.WorkerGHDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return lc, gh, nil
+}
+
+// workerPreflight is the worker start check of ADR-035 3.4 and 3.6: the policy (the OpenCode layout included), the run's lists,
+// the per-worker temp directory, the pinned user settings, the sandbox commands and the free space. A failure starts no child.
+// On success the run carries the worker lists, the worker limits and the worker post-init check.
+func (e *Executor) workerPreflight(r *run, root, dir string) error {
+	su := e.cfg.SingleUser
+	w := su.Worker
+	if err := w.Policy.Check(); err != nil {
+		return execution.Fail("FORBIDDEN", "the worker profile is not usable: "+err.Error())
+	}
+	lc, gh, err := workerListing(w)
+	if err != nil {
+		return execution.Fail("FORBIDDEN", "the lifecycle root could not be listed")
+	}
+	run, err := w.Policy.Run(root, dir, lc, gh)
+	if err != nil {
+		return execution.Fail("FORBIDDEN", "the worker settings could not be rendered")
+	}
+	if err := w.Host.EnsureTmp(run.TmpDir, su.UID); err != nil {
+		return execution.Fail("FORBIDDEN", "the worker temp directory failed its checks")
+	}
+	user, err := claudecode.RenderWorkerUserSettings(run)
+	if err == nil {
+		err = w.Host.PinConfig(run.ConfigDir, su.UID, user)
+	}
+	if err != nil {
+		return execution.Fail("FORBIDDEN", "the worker configuration directory failed its checks")
+	}
+	sfs := w.SandboxFS
+	if sfs == nil {
+		sfs = claudecode.OSFS{}
+	}
+	if err := claudecode.CheckSandboxTools(sfs, e.cfg.Env.Path); err != nil {
+		return execution.Fail("FORBIDDEN", "the Bash sandbox is not available")
+	}
+	free, err := w.Host.FreeBytes(dir)
+	if err != nil || free < w.MinFree {
+		return execution.Fail("SESSION_LIMIT", "disk_low: free space below limits.claude_worker_min_free")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.workerRoot, r.worker, r.runMax = root, &run, w.RunMax
+	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: dir, AllowedVersions: e.cfg.AllowedVersions,
+		Tools: claudecode.WorkerTools(), PermissionMode: "dontAsk"})
 	return nil
 }
 
@@ -671,7 +846,15 @@ func (e *Executor) admitByRoot(ctx context.Context, session, uuid string) (*clau
 		case err == nil:
 			adm = &a
 		case errors.Is(err, claudecode.ErrNotAdmitted):
-			return nil, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist and is not admitted by root")
+			// ADR-035 Q7 (a): a session the Bridge created under a worker root lives in that worker's CLAUDE_CONFIG_DIR.
+			wa, found, werr := e.resolveWorker(ctx, uuid)
+			switch {
+			case werr != nil:
+				return nil, execution.Fail("UPSTREAM_FAILURE", "the session discovery could not complete")
+			case !found:
+				return nil, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist and is not admitted by root")
+			}
+			adm = &wa
 		default:
 			return nil, execution.Fail("UPSTREAM_FAILURE", "the session discovery could not complete")
 		}

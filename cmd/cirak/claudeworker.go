@@ -1,0 +1,215 @@
+package main
+
+// ADR-035 slice S2 (D61): the worker profile configuration. harness.claude.worker_roots, worker_egress and the four
+// limits.claude_worker_* keys are validated here for `config check`, `doctor` and the start path alike, and resolved into the
+// adapter's worker configuration. Absent worker_roots means no worker profile at all (today's behaviour).
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
+)
+
+// claudeWorkerKeys are the worker keys: used only with harness.claude.mode single_user.
+var claudeWorkerKeys = []string{"CIRAK_CLAUDE_WORKER_ROOTS", "CIRAK_CLAUDE_WORKER_EGRESS", "CIRAK_CLAUDE_WORKER_MAX_TURNS",
+	"CIRAK_CLAUDE_WORKER_RUN_MAX", "CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD", "CIRAK_CLAUDE_WORKER_MIN_FREE"}
+
+// claudeStateBase is the Cirak state directory of the caller ($XDG_STATE_HOME or ~/.local/state, then cirak). It is in the
+// deny list of every Claude run (claudeDenyList).
+func claudeStateBase(sys func(string) string, home string) string {
+	state := sys("XDG_STATE_HOME")
+	if state == "" || !filepath.IsAbs(state) {
+		state = filepath.Join(home, ".local/state")
+	}
+	return filepath.Join(state, "cirak")
+}
+
+// claudeOpenCodeLayout is the recorded OpenCode layout of 3.4: the deny_paths entries with an `opencode` path component (init
+// writes the installed layout and the V2 defaults there). It is known only when both default data and config directories are
+// recorded; otherwise the worker profile is refused (ADR-035 3.4 Refusal).
+func claudeOpenCodeLayout(env func(string) string, home string) ([]string, bool) {
+	var out []string
+	for _, d := range splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator)) {
+		for _, part := range strings.Split(d, "/") {
+			if part == "opencode" {
+				out = append(out, filepath.Clean(d))
+				break
+			}
+		}
+	}
+	return out, hasPath(out, filepath.Join(home, ".config/opencode")) && hasPath(out, filepath.Join(home, ".local/share/opencode"))
+}
+
+// claudeCommandDirs are the directories of harness.claude.command, as written and as resolved (the installed version's
+// directory): part of the persistence targets P.
+func claudeCommandDirs(cmd string) []string {
+	var out []string
+	if cmd == "" || !filepath.IsAbs(cmd) {
+		return nil
+	}
+	out = append(out, filepath.Dir(filepath.Clean(cmd)))
+	if real, err := filepath.EvalSymlinks(cmd); err == nil && filepath.Dir(real) != out[0] {
+		out = append(out, filepath.Dir(real))
+	}
+	return out
+}
+
+// claudeWorkerToolchain are the harness.claude.path entries below the home (the sandbox reads the home only through allowRead):
+// a .../bin entry contributes its installation directory.
+func claudeWorkerToolchain(env func(string) string, home string) []string {
+	var out []string
+	for _, d := range splitList(env("CIRAK_CLAUDE_PATH"), string(os.PathListSeparator)) {
+		d = filepath.Clean(d)
+		if !strings.HasPrefix(d, home+"/") {
+			continue
+		}
+		if filepath.Base(d) == "bin" && filepath.Dir(d) != home {
+			d = filepath.Dir(d)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// claudeWorkerLimits parses the four worker limits of 3.1 (zero values take the runner's defaults).
+func claudeWorkerLimits(env func(string) string) (turns int, runMax time.Duration, budget string, minFree uint64, err error) {
+	if v := env("CIRAK_CLAUDE_WORKER_MAX_TURNS"); v != "" {
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 1 || n > 1000 {
+			return 0, 0, "", 0, errors.New("limits.claude_worker_max_turns must be 1..1000")
+		}
+		turns = n
+	}
+	if v := env("CIRAK_CLAUDE_WORKER_RUN_MAX"); v != "" {
+		d, e := time.ParseDuration(v)
+		if e != nil || d < claudecode.WorkerRunMaxFloor || d > claudecode.WorkerRunMaxCeiling {
+			return 0, 0, "", 0, errors.New("limits.claude_worker_run_max must be a duration between 1m and 8h")
+		}
+		runMax = d
+	}
+	if v := env("CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD"); v != "" {
+		if !claudecode.ValidBudget(v) {
+			return 0, 0, "", 0, errors.New("limits.claude_worker_max_budget_usd must be a decimal such as 5 or 2.50")
+		}
+		budget = v
+	}
+	if v := env("CIRAK_CLAUDE_WORKER_MIN_FREE"); v != "" {
+		n, e := strconv.ParseUint(v, 10, 64)
+		if e != nil || n == 0 {
+			return 0, 0, "", 0, errors.New("limits.claude_worker_min_free must be a positive number of bytes")
+		}
+		minFree = n
+	}
+	return turns, runMax, budget, minFree, nil
+}
+
+// claudeWorkerConfig resolves the worker profile from the effective configuration, or nil when worker_roots is absent. Every
+// refusal of `config check` that the start must also apply is returned as an error here: aclRoots are the canonical
+// acl.roots, deny the resolved A1 deny list.
+func claudeWorkerConfig(env, sys func(string) string, home string, uid int, aclRoots, deny []string) (*claudewire.WorkerConfig, error) {
+	if sys == nil {
+		sys = claudeGetenv
+	}
+	roots := splitList(env("CIRAK_CLAUDE_WORKER_ROOTS"), string(os.PathListSeparator))
+	if len(roots) == 0 {
+		for _, k := range claudeWorkerKeys[1:] {
+			if env(k) != "" {
+				return nil, fmt.Errorf("%s is used only together with harness.claude.worker_roots", k)
+			}
+		}
+		return nil, nil
+	}
+	if uid == 0 {
+		return nil, errors.New("harness.claude.worker_roots is not offered to root")
+	}
+	var lifecycleRoot string
+	for _, r := range roots {
+		switch {
+		case !claudecode.ValidWorkerPath(r):
+			return nil, fmt.Errorf("harness.claude.worker_roots entry %s: worker_path_charset: an absolute clean path of [A-Za-z0-9._/-] only (no space, comma or parenthesis)", r)
+		case pathReal(r) != r:
+			return nil, fmt.Errorf("harness.claude.worker_roots entry %s must be canonical (an existing directory, no symlink component)", r)
+		}
+		if _, err := claudecode.WorkerName(r); err != nil {
+			return nil, fmt.Errorf("harness.claude.worker_roots entry %s: the last component must be 1 to 8 characters [a-z0-9]", r)
+		}
+		inACL := false
+		for _, a := range aclRoots {
+			if isAncestorOrSame(a, r) || (pathReal(a) != "" && isAncestorOrSame(pathReal(a), r)) {
+				inACL = true
+			}
+		}
+		if !inACL {
+			return nil, fmt.Errorf("harness.claude.worker_roots entry %s is outside every acl.roots root", r)
+		}
+		for _, d := range deny {
+			if isAncestorOrSame(r, d) || isAncestorOrSame(d, r) {
+				return nil, fmt.Errorf("harness.claude.worker_roots entry %s overlaps a protected path (%s)", r, d)
+			}
+		}
+		if lifecycleRoot == "" {
+			lifecycleRoot = filepath.Dir(r)
+		} else if filepath.Dir(r) != lifecycleRoot {
+			return nil, errors.New("harness.claude.worker_roots must all be direct children of one lifecycle root")
+		}
+	}
+	lc, err := lifecycle.FromEnv(env, uid)
+	if err != nil || !lc.Enabled() {
+		return nil, errors.New("harness.claude.worker_roots needs lifecycle.config_file with the parent of the worker roots as a lifecycle root")
+	}
+	found := false
+	for _, r := range lc.Roots {
+		if r.Path == lifecycleRoot {
+			found = true
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("the parent of the worker roots (%s) is not a lifecycle root", lifecycleRoot)
+	}
+	egress := splitList(env("CIRAK_CLAUDE_WORKER_EGRESS"), ",")
+	opencode, known := claudeOpenCodeLayout(env, home)
+	if !known {
+		return nil, errors.New("harness.claude.worker_roots needs the recorded OpenCode layout in harness.claude.deny_paths (run `cirak init`): without it the worker deny rules would miss the provider keys")
+	}
+	turns, runMax, budget, minFree, err := claudeWorkerLimits(env)
+	if err != nil {
+		return nil, err
+	}
+	state := claudeStateBase(sys, home)
+	wc := &claudewire.WorkerConfig{Roots: roots, Lifecycle: lifecycleRoot, Egress: egress, ConfigBase: filepath.Join(state, "claude-worker"),
+		RecordDir: filepath.Join(state, "claude-worker-created"), OpenCode: opencode, CommandDirs: claudeCommandDirs(env("CIRAK_CLAUDE_COMMAND")),
+		Toolchain: claudeWorkerToolchain(env, home), MaxTurns: turns, RunMax: runMax, MaxBudgetUSD: budget, MinFree: minFree}
+	pol := claudecode.WorkerPolicy{Home: home, Deny: deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress, ConfigBase: wc.ConfigBase,
+		OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain}
+	if err := pol.Check(); err != nil {
+		return nil, fmt.Errorf("harness.claude.worker_roots: %v", err)
+	}
+	// every worker's document must fit one argv element: render it once for each root with an empty listing
+	for _, r := range roots {
+		run, err := pol.Run(r, r, nil, nil)
+		if err == nil {
+			_, err = claudecode.RenderWorkerSettings(run)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("harness.claude.worker_roots entry %s: the worker settings cannot be rendered: %v", r, err)
+		}
+	}
+	return wc, nil
+}
+
+// pathReal is EvalSymlinks, or "" when the path does not resolve.
+func pathReal(p string) string {
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return ""
+	}
+	return r
+}

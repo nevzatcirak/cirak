@@ -618,6 +618,12 @@ func claudeSingleUserProblems(env, sys func(string) string, roots []string, uid 
 		nextRoot:
 		}
 	}
+	// ADR-035 S2: the worker profile keys, with the rules the start applies
+	if herr == nil {
+		if _, err := claudeWorkerConfig(env, sys, callerHome, uid, roots, claudeDenyList(env, sys, callerHome, cfgPath)); err != nil {
+			add("%v", err)
+		}
+	}
 	return probs
 }
 
@@ -695,6 +701,9 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 	}
 	if len(probs) == 0 {
 		rep.ok("harness.claude single_user (command, pin, deny paths, roots); sessions are admitted by root (the names-only resolution of ADR-021 A1 section 3), acl.sessions is not required")
+		if wr := splitList(env("CIRAK_CLAUDE_WORKER_ROOTS"), string(os.PathListSeparator)); len(wr) > 0 {
+			rep.ok("harness.claude.worker_roots (ADR-035 worker profile, only for sessions Cirak creates there): %s", strings.Join(wr, ", "))
+		}
 		// a unit source that could not be taken is a warning, never an OK: the protection of the OpenCode secrets is incomplete
 		if sys == nil {
 			sys = claudeGetenv
