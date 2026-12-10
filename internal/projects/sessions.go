@@ -165,7 +165,7 @@ func sessionKey(name, remote string) string {
 }
 
 // SetSessions wires the session step (ADR-033 S3): sc creates the OpenCode session, claudeReady(dir) tells whether the Claude adapter would admit a session in the
-// project directory dir (<clone_root>/<name>): the adapter's own proof (root admission on, inside acl.roots, outside the deny list), never a global switch (review #1058 P2). It tells whether the Claude adapter admits sessions by root
+// project directory dir (<clone_root>/<name>): the adapter's own proof (root admission on, inside acl.roots, outside the deny list), never a global switch (review #1058 P2)
 // (nil: the process has no Claude step). Without it the service behaves exactly as in S2 and a cloned project stays "cloned".
 func (s *Service) SetSessions(sc SessionCreator, claudeReady func(dir string) bool) {
 	s.mu.Lock()

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
 
@@ -108,6 +109,47 @@ func TestConfigCheckWarnsWhenTheCloneRootIsOutsideAclRoots(t *testing.T) {
 	delete(f.env, "CIRAK_CLAUDE_COMMAND") // no Claude adapter: nothing to warn about
 	if n, out := run([]string{realDir(t)}); n != 0 {
 		t.Fatalf("warned without a Claude adapter:\n%s", out)
+	}
+}
+
+// Review #1072 P3-3: the check resolves symbolic links on both sides. A clone_root that is a link into an acl.roots root, and an acl.roots entry that is
+// a link to the directory holding the clone_root, are inside; a warning there would send the operator to fix a configuration that works.
+func TestConfigCheckResolvesSymbolicLinksOnBothSides(t *testing.T) {
+	base := realDir(t)
+	real := filepath.Join(base, "real")
+	clone := filepath.Join(real, "projects")
+	if err := os.MkdirAll(clone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(base, "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cloneLink := filepath.Join(elsewhere, "clone-link") // outside acl.roots by name, inside it by target
+	rootLink := filepath.Join(base, "root-link")        // an acl.roots entry that is a link to the real directory
+	if err := os.Symlink(clone, cloneLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, rootLink); err != nil {
+		t.Fatal(err)
+	}
+	f := newOnboardFixture(t, false)
+	f.env["CIRAK_CLAUDE_COMMAND"] = "/usr/bin/claude"
+	warns := func(cloneRoot string, roots []string) bool {
+		f.env[projects.EnvCloneRoot] = cloneRoot
+		var buf bytes.Buffer
+		rep := &report{out: &buf}
+		checkProjectsRoot(rep, fn(f.env), roots)
+		return rep.warnings != 0
+	}
+	if warns(cloneLink, []string{real}) {
+		t.Error("a clone_root that is a link into acl.roots was warned about")
+	}
+	if warns(clone, []string{rootLink}) {
+		t.Error("an acl.roots entry that is a link to the clone_root's directory was warned about")
+	}
+	if !warns(cloneLink, []string{elsewhere + "/nowhere"}) {
+		t.Error("a link that leads outside every root checked clean")
 	}
 }
 
