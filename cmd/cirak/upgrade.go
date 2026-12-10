@@ -22,6 +22,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/release"
 	"github.com/nevzatcirak/cirak/internal/version"
+	"golang.org/x/sys/unix"
 )
 
 // ADR-032 S3 (item 2b, D54 Q1): `cirak upgrade` in the binary, signed by default. The command downloads the
@@ -54,7 +55,7 @@ func parseUpgradeFlags(args []string, stderr io.Writer) (upgradeFlags, error) {
 	fs.BoolVar(&f.force, "force", false, "continue although the in-flight state is unknown")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask for confirmation")
 	fs.BoolVar(&f.insecure, "insecure-checksum-only", false, "verify by sha256 only, without the signature (printed and audited; refused under --yes)")
-	fs.StringVar(&f.fromDir, "from-dir", "", "install from a directory holding the archive, checksums.txt and the bundle (no request is made)")
+	fs.StringVar(&f.fromDir, "from-dir", "", "test and offline path: read the archive, checksums.txt and the bundle from DIR instead of the release URL (no request is made; the signature is still verified)")
 	fs.Usage = func() {
 		fmt.Fprint(stderr, "usage: cirak upgrade [--version vX.Y.Z] [--allow-downgrade] [--check] [--dry-run] [--force] [--yes] [--insecure-checksum-only] [--from-dir DIR]\n")
 		fs.PrintDefaults()
@@ -81,16 +82,6 @@ func validateTarget(v string) error {
 		return fmt.Errorf("--version must look like v0.1.0 and hold only [0-9A-Za-z.+v-], got: %s", v)
 	}
 	return nil
-}
-
-// tagFromIdentity extracts the tag from a verified certificate identity: the identity is
-// https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/vX.Y.Z.
-func tagFromIdentity(identity string) string {
-	i := strings.LastIndex(identity, "refs/tags/")
-	if i < 0 {
-		return ""
-	}
-	return identity[i+len("refs/tags/"):]
 }
 
 // semVer is a parsed v-prefixed version, comparable for the monotonic (downgrade) rule.
@@ -137,15 +128,51 @@ func compareVersions(a, b string) int {
 			return 1
 		}
 	}
-	// a prerelease is older than the same release without one.
+	// a prerelease is older than the same release without one; two prereleases follow semver precedence.
 	switch {
 	case pa.pre == "" && pb.pre != "":
 		return 1
 	case pa.pre != "" && pb.pre == "":
 		return -1
-	case pa.pre < pb.pre:
+	}
+	return comparePrerelease(pa.pre, pb.pre)
+}
+
+// comparePrerelease is semver 2.0.0 section 11: dot-separated identifiers compared left to right, numeric ones numerically and
+// below alphanumeric ones, alphanumeric ones by ASCII order, and a shorter list first when all shared ones are equal
+// (so rc.10 is newer than rc.9).
+func comparePrerelease(a, b string) int {
+	if a == b {
+		return 0
+	}
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		x, y := as[i], bs[i]
+		xn, xerr := strconv.ParseUint(x, 10, 64)
+		yn, yerr := strconv.ParseUint(y, 10, 64)
+		switch {
+		case xerr == nil && yerr == nil:
+			if xn != yn {
+				if xn < yn {
+					return -1
+				}
+				return 1
+			}
+		case xerr == nil:
+			return -1
+		case yerr == nil:
+			return 1
+		case x != y:
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	switch {
+	case len(as) < len(bs):
 		return -1
-	case pa.pre > pb.pre:
+	case len(as) > len(bs):
 		return 1
 	}
 	return 0
@@ -286,6 +313,9 @@ type upgrader struct {
 	f upgradeFlags
 	// audit is the decision log, opened before any decision is printed (nil for --check/--dry-run).
 	audit *auditLog
+	// auditErr is the first failed audit write: an upgrade whose decisions cannot be recorded stops before the service is
+	// touched (#1056 P3-12).
+	auditErr error
 }
 
 // decide prints a decision to stderr and appends it to the audit log. The audit log carries a tag and the
@@ -293,8 +323,18 @@ type upgrader struct {
 func (u *upgrader) decide(tag, decision string) {
 	fmt.Fprintln(u.d.stderr, decision)
 	if u.audit != nil {
-		_ = u.audit.line(tag, decision)
+		if err := u.audit.line(tag, decision); err != nil && u.auditErr == nil {
+			u.auditErr = err
+		}
 	}
+}
+
+// auditHealthy reports a failed audit write; checked before the service is stopped.
+func (u *upgrader) auditHealthy() error {
+	if u.auditErr != nil {
+		return fmt.Errorf("cannot write the upgrade audit log: %w", u.auditErr)
+	}
+	return nil
 }
 
 func (u *upgrader) run() error {
@@ -307,9 +347,7 @@ func (u *upgrader) run() error {
 		target = "latest"
 	}
 	if u.f.check {
-		fmt.Fprintf(u.d.stdout, "current: %s\n", cur)
-		fmt.Fprintf(u.d.stdout, "latest: %s\n", target)
-		return nil
+		return u.checkLatest(cur)
 	}
 	if u.f.dryRun {
 		u.printPlan(cur, target)
@@ -328,6 +366,13 @@ func (u *upgrader) run() error {
 	}
 	defer u.audit.close()
 
+	// The unauthenticated path has no verified tag: it needs an explicit --version, so the monotonic rule and the post-start
+	// check always have a target (#1056 P3-13).
+	if u.f.insecure && u.f.version == "" {
+		u.decide("insecure-checksum-only", "insecure-checksum-only refused without --version: the target cannot be known unsigned")
+		return u.fallback("")
+	}
+
 	// Step 1: the monotonic rule, for an explicit target before the download.
 	if u.f.version != "" && isOlder(u.f.version, cur) {
 		if !u.f.allowDowngrade {
@@ -343,11 +388,21 @@ func (u *upgrader) run() error {
 		return err
 	}
 	targetVersion := u.f.version
-	if targetVersion == "" {
-		// latest: the exact target is learned from the verified bundle identity (refs/tags/vX.Y.Z).
+	if !u.f.insecure {
+		// The verified certificate names the tag the release workflow signed. An explicit --version must be exactly that tag
+		// (an older signed set served under download/<version>/ is refused before anything is stopped, #1056 P2-4); latest
+		// learns its target from it.
+		if verifiedTag == "" {
+			u.decide("tag-mismatch", "refused: the verified identity names no release tag")
+			return u.fallback(u.f.version)
+		}
+		if u.f.version != "" && verifiedTag != u.f.version {
+			u.decide("tag-mismatch", fmt.Sprintf("refused: the release served for %s is signed as %s", u.f.version, verifiedTag))
+			return u.fallback(u.f.version)
+		}
 		targetVersion = verifiedTag
 	}
-	if u.f.version == "" && targetVersion != "" && isOlder(targetVersion, cur) {
+	if u.f.version == "" && isOlder(targetVersion, cur) {
 		if !u.f.allowDowngrade {
 			u.decide("downgrade", fmt.Sprintf("downgrade refused: %s is older than the running %s (pass --allow-downgrade to accept)", targetVersion, cur))
 			return u.fallback(targetVersion)
@@ -376,16 +431,19 @@ func (u *upgrader) run() error {
 		fmt.Fprintf(u.d.stderr, "cirak at %s is installed by a package manager; do not overwrite it. Run: %s (then cirak restart)\n", targetPath, cmd)
 		return u.fallback(targetVersion)
 	}
-	if err := checkBinaryDir(targetPath); err != nil {
-		return err
-	}
 	if !binaryWritable(targetPath) {
 		fmt.Fprintf(u.d.stderr, "cirak at %s is not writable; install the new version with: install.sh --system --version %s (never sudo)\n", targetPath, valueOrVersion(targetVersion))
 		return u.fallback(targetVersion)
 	}
+	if err := checkBinaryDir(targetPath); err != nil {
+		return err
+	}
 
 	// Step 5: in-flight (hello -> status -> unknown) and the [y/N] answer.
 	if err := u.guard(); err != nil {
+		return err
+	}
+	if err := u.auditHealthy(); err != nil {
 		return err
 	}
 
@@ -398,19 +456,54 @@ func (u *upgrader) run() error {
 		return err
 	}
 	if err := u.d.start(context.Background()); err != nil {
-		// start failed: restore the previous binary and start it again.
-		u.decide("rollback", fmt.Sprintf("rollback: restored %s", oldPath))
-		_ = restoreBinary(targetPath, oldPath)
-		_ = u.d.start(context.Background())
-		return fmt.Errorf("start: %w; the previous binary was restored", err)
+		return u.rollback(targetPath, oldPath, fmt.Errorf("start: %w", err))
 	}
 	if err := u.awaitVersion(targetVersion, cur); err != nil {
-		u.decide("rollback", fmt.Sprintf("rollback: restored %s", oldPath))
-		_ = restoreBinary(targetPath, oldPath)
-		_ = u.d.start(context.Background())
-		return err
+		return u.rollback(targetPath, oldPath, err)
 	}
 	fmt.Fprintf(u.d.stdout, "upgraded to %s (replaced %s)\n", valueOrVersion(targetVersion), cur)
+	return nil
+}
+
+// rollback stops whatever the new binary started, moves the .old backup back and starts the previous version, then records
+// what actually happened: "restored ... and restarted" only when every step succeeded, "rollback incomplete" otherwise
+// (#1056 P2-7). cause is the failure that triggered it.
+func (u *upgrader) rollback(targetPath, oldPath string, cause error) error {
+	var failed []string
+	if err := u.d.stop(context.Background()); err != nil {
+		failed = append(failed, "stop: "+err.Error())
+	}
+	if err := restoreBinary(targetPath, oldPath); err != nil {
+		failed = append(failed, "restore: "+err.Error())
+	} else if err := u.d.start(context.Background()); err != nil {
+		failed = append(failed, "start: "+err.Error())
+	}
+	if len(failed) > 0 {
+		u.decide("rollback", fmt.Sprintf("rollback incomplete (%s); the previous binary is %s: install manually", strings.Join(failed, "; "), oldPath))
+		return fmt.Errorf("%w; the rollback is incomplete", cause)
+	}
+	u.decide("rollback", fmt.Sprintf("rollback: restored %s and restarted the previous version", oldPath))
+	return fmt.Errorf("%w; the previous version was restored", cause)
+}
+
+// checkLatest is --check: the latest release's checksums.txt and bundle are fetched (or read from --from-dir) and verified,
+// and the verified tag is printed beside the current version. It writes nothing and never touches the service.
+func (u *upgrader) checkLatest(cur string) error {
+	fmt.Fprintf(u.d.stdout, "current: %s\n", cur)
+	get := u.getter("")
+	checksums, err := get(release.ChecksumsName)
+	if err != nil {
+		return fmt.Errorf("cannot get %s: %w", release.ChecksumsName, err)
+	}
+	bundle, err := get(release.BundleName)
+	if err != nil {
+		return fmt.Errorf("cannot get %s: %w", release.BundleName, err)
+	}
+	verified, err := u.verifyBundle(bundle, checksums)
+	if err != nil {
+		return fmt.Errorf("signature verification failed: %w", err)
+	}
+	fmt.Fprintf(u.d.stdout, "latest: %s\n", verified.Tag())
 	return nil
 }
 
@@ -436,25 +529,32 @@ func valueOrVersion(target string) string {
 	return target
 }
 
+// getter reads one release file of the tag ("" = latest) from --from-dir, or fetches it from the fixed release base.
+func (u *upgrader) getter(versionTag string) func(string) ([]byte, error) {
+	return func(name string) ([]byte, error) {
+		if u.f.fromDir != "" {
+			data, err := os.ReadFile(filepath.Join(u.f.fromDir, name))
+			if err != nil {
+				return nil, fmt.Errorf("--from-dir: cannot read %s: %w", name, err)
+			}
+			return data, nil
+		}
+		if u.d.fetch == nil {
+			return nil, errors.New("no release client")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		return u.d.fetch(ctx, release.DefaultBase, versionTag, name)
+	}
+}
+
 // fetchAndVerify downloads (or reads from --from-dir) the archive, checksums and bundle, then verifies the
 // bundle over checksums.txt first and the archive sha256 against its verified entry. It returns the verified
 // tag ("" for an explicit --version) and prints the positive verification line.
 func (u *upgrader) fetchAndVerify() (archive, checksums, bundle []byte, tag string, err error) {
-	base := release.DefaultBase
 	versionTag := u.f.version
 	name := archiveName(u.d.goos, u.d.goarch)
-	get := func(name string) ([]byte, error) {
-		if u.f.fromDir != "" {
-			data, rerr := os.ReadFile(filepath.Join(u.f.fromDir, name))
-			if rerr != nil {
-				return nil, fmt.Errorf("--from-dir: cannot read %s: %w", name, rerr)
-			}
-			return data, nil
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		return u.d.fetch(ctx, base, versionTag, name)
-	}
+	get := u.getter(versionTag)
 
 	archive, err = get(name)
 	if err != nil {
@@ -482,7 +582,7 @@ func (u *upgrader) fetchAndVerify() (archive, checksums, bundle []byte, tag stri
 			return nil, nil, nil, "", fmt.Errorf("signature verification failed: %w", verr)
 		}
 		fmt.Fprintln(u.d.stdout, positiveLine())
-		tag = tagFromIdentity(verified.Identity)
+		tag = verified.Tag()
 	}
 
 	// The archive is hashed only against the (verified) checksums.txt entry.
@@ -527,7 +627,8 @@ func packageManager(target, goos string) string {
 	if strings.Contains(target, "/Cellar/") || strings.HasPrefix(target, "/opt/homebrew/") || strings.HasPrefix(target, "/usr/local/opt/") || strings.HasPrefix(target, "/usr/local/Cellar/") {
 		return "brew upgrade cirak"
 	}
-	if goos == "linux" && (target == "/usr/bin/cirak" || target == "/usr/local/bin/cirak") {
+	// nfpm installs /usr/bin/cirak; /usr/local/bin is install.sh --system's target, replaced like any other (#1056 P2-6).
+	if goos == "linux" && target == "/usr/bin/cirak" {
 		return "apt upgrade cirak or dnf upgrade cirak"
 	}
 	return ""
@@ -543,14 +644,11 @@ func checkBinaryDir(target string) error {
 }
 
 // binaryWritable reports whether the binary can be replaced by this user (a non-writable system binary prints
-// the system-install command, never sudo).
+// the system-install command, never sudo). The replacement is a temp file plus rename in the binary's directory, so
+// the directory's write permission decides; opening the running binary for writing would fail with ETXTBSY on Linux
+// for every running cirak (#1056 P1-3).
 func binaryWritable(path string) bool {
-	f, err := os.OpenFile(path, os.O_WRONLY, 0)
-	if err != nil {
-		return false
-	}
-	f.Close()
-	return true
+	return unix.Access(filepath.Dir(path), unix.W_OK) == nil
 }
 
 // replaceBinary writes newBytes to a fresh O_EXCL temporary file in the target's directory and renames it over
@@ -670,7 +768,9 @@ func (u *upgrader) unknownInflight() error {
 func (u *upgrader) awaitVersion(target, cur string) error {
 	socket := u.d.adminSocket()
 	if socket == "" {
-		return nil // nothing to poll: a foreground install has no admin socket
+		// nothing to poll: a foreground install has no admin socket. Said and audited, never reported as checked.
+		u.decide("post-start", "post-start check skipped: no admin socket, the new version was not confirmed")
+		return nil
 	}
 	timeout := u.d.pollTimeout
 	if timeout == 0 {
@@ -685,16 +785,24 @@ func (u *upgrader) awaitVersion(target, cur string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		report, err := u.d.probe(ctx, socket)
 		cancel()
-		if err == nil && report.Version != "" && report.Version != cur {
-			if target == "" || target == "latest" || compareVersions(report.Version, target) == 0 {
-				return nil
-			}
+		// the target itself must answer: a version that does not parse (a dev build, a stuck process) is not it (#1057 P3-6).
+		if err == nil && report.Version != "" && report.Version != cur && sameVersion(report.Version, target) {
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the new version did not answer (the old version %s was restored)", cur)
 		}
 		sleep(500 * time.Millisecond)
 	}
+}
+
+// sameVersion is true when a answers b: equal strings, or two comparable versions of equal precedence.
+func sameVersion(a, b string) bool {
+	if a == b {
+		return true
+	}
+	pa, pb := parseSemVer(a), parseSemVer(b)
+	return pa.ok && pb.ok && compareVersions(a, b) == 0
 }
 
 // cryptoReader reads from crypto/rand.Reader (the replaceBinary default).

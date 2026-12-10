@@ -14,9 +14,13 @@ import (
 // the bound is on the member's own size, not only on a name check. A variable so a test can lower it.
 var MaxBinaryBytes int64 = 128 << 20 // 128 MiB
 
-// Extract reads a release archive (tar.gz) and returns the bytes of its single `cirak` member.
+// maxMembers bounds the number of members an archive may have (a release archive has three or four).
+const maxMembers = 64
+
+// Extract reads a release archive (tar.gz) and returns the bytes of its single `cirak` member, a regular file.
 // It refuses an absolute path, a `..` component, a symlink, a hardlink and a member over the byte
-// bound — anywhere in the archive, not only where the member is named cirak. Other regular files
+// bound, anywhere in the archive, not only where the member is named cirak; it refuses more than maxMembers
+// members, a cirak that is not a regular file and a second cirak. Other regular files and directories
 // (LICENSE, README.md) are permitted and skipped; only the cirak member is read.
 func Extract(archive []byte) (binary []byte, err error) {
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
@@ -26,7 +30,7 @@ func Extract(archive []byte) (binary []byte, err error) {
 	defer gz.Close()
 	tr := tar.NewReader(gz)
 	var out []byte
-	for {
+	for n := 0; ; n++ {
 		hdr, err := tr.Next()
 		if err == io.EOF {
 			break
@@ -34,14 +38,23 @@ func Extract(archive []byte) (binary []byte, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("release: the archive cannot be read: %w", err)
 		}
+		if n >= maxMembers {
+			return nil, fmt.Errorf("release: the archive has more than %d members", maxMembers)
+		}
 		if err := checkEntry(hdr); err != nil {
 			return nil, err
+		}
+		if hdr.Size > MaxBinaryBytes {
+			return nil, fmt.Errorf("release: the member %q is %d bytes, over the %d bound", hdr.Name, hdr.Size, MaxBinaryBytes)
 		}
 		if hdr.Name != "cirak" {
 			continue
 		}
-		if hdr.Size > MaxBinaryBytes {
-			return nil, fmt.Errorf("release: the cirak member is %d bytes, over the %d bound", hdr.Size, MaxBinaryBytes)
+		if hdr.Typeflag != tar.TypeReg || hdr.Size == 0 {
+			return nil, errors.New("release: the cirak member is not a non-empty regular file")
+		}
+		if out != nil {
+			return nil, errors.New("release: the archive has more than one cirak member")
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, MaxBinaryBytes+1))
 		if err != nil {

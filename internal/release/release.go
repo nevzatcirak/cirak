@@ -6,7 +6,11 @@
 // contacts a network.
 package release
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+	"time"
+)
 
 const (
 	// DefaultBase is the fixed release base; `cirak upgrade` fetches only this
@@ -40,4 +44,15 @@ type Verified struct {
 	Identity string // the certificate identity that matched the pin
 	Issuer   string // the issuer the certificate named
 	Digest   string // "SHA2_256"
+	// SignedAt is the tlog entry's integrated time: when the release was signed.
+	SignedAt time.Time
+}
+
+// Tag is the release tag the verified identity names (the part after refs/tags/), "" when it names none.
+func (v *Verified) Tag() string {
+	i := strings.LastIndex(v.Identity, "refs/tags/")
+	if i < 0 {
+		return ""
+	}
+	return v.Identity[i+len("refs/tags/"):]
 }

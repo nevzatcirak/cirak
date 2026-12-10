@@ -690,6 +690,25 @@ Limitations:
   version check; install without an `O_EXCL` temp+rename; drop `.old`; a downgrade accepted silently; a
   package-manager path overwritten; a printed decision not written to the audit file or the file `0644`.
 
+**As built (S3, PR #1052; fixes #1067 for reviews #1056 B and #1057 A).** The in-process verifier is
+`internal/release` without a new `go.mod` dependency: it reads the bundle cosign v3 writes (v0.3: one
+`certificate`, an ASN.1 DER signature) and the v0.1/v0.2 chain shape, and it requires a hashedrekord tlog entry
+from the embedded Rekor key (`rekor.sigstore.dev`, from the public Sigstore trusted root) whose **signed entry
+timestamp** verifies and whose body names this `checksums.txt` digest, signature and leaf. The certificate chain is
+checked **at that integrated time**, never at the local clock (a Fulcio leaf is valid for ten minutes); an entry in the
+future or outside the leaf window is refused. The real `v0.1.0-rc.6` `checksums.txt` and bundle are a test fixture.
+Not verified offline, and refused rather than guessed: an inclusion proof against a signed checkpoint, the SCT, and a
+bundle whose only time proof is an RFC 3161 timestamp or a Rekor v2 entry (no signed entry timestamp); a later
+release can add them with new embedded material. An explicit `--version` must equal the tag the verified certificate
+names (refused before any stop), and the downgrade rule applies to that verified tag; prerelease order follows semver
+(`rc.10` after `rc.9`). `--insecure-checksum-only` needs `--version` (unsigned, the tag is otherwise unknown).
+`--check` prints the verified tag of the latest release. The binary's directory decides writability (the running
+binary itself cannot be opened for writing on Linux); `/usr/local/bin` is `install.sh --system`'s target, only
+`/usr/bin/cirak` is the package path. A rollback stops the new process, restores `.old` and starts it, and
+records "rollback incomplete" unless every step succeeded; with no admin socket the post-start check is said and
+audited as skipped. A failed audit write after the open refuses before the stop. The release client refuses a
+non-https redirect. `--from-dir` stays a documented test and offline path; the signature is still verified.
+
 ### S4 — `cirak opencode setup` and `set-key` (item 4)
 
 - **Files:** a new renderer (e.g. `cmd/cirak/opencode_unit.go`), `cmd/cirak/opencode_key.go`, schema keys
