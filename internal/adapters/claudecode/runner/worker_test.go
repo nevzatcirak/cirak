@@ -429,6 +429,7 @@ func TestWorkerStartRefusals(t *testing.T) {
 		"socat missing":             {func(h *workerHarness) { h.ex.cfg.SingleUser.Worker.SandboxFS = sandboxFS{missing: "socat"} }, "FORBIDDEN"},
 		"OpenCode layout lost":      {func(h *workerHarness) { h.ex.cfg.SingleUser.Worker.Policy.OpenCode = nil }, "FORBIDDEN"},
 		"bad lifecycle name":        {func(h *workerHarness) { h.host.lifecycle = append(h.host.lifecycle, "a b") }, "FORBIDDEN"},
+		"bad credential name":       {func(h *workerHarness) { h.host.gh = append(h.host.gh, "lost+found") }, "FORBIDDEN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorkerWorld(t)
@@ -720,5 +721,35 @@ func TestWorkerCreateRefusalsLeaveNoRecordAndNoExec(t *testing.T) {
 				t.Fatal("a refused create was recorded")
 			}
 		})
+	}
+}
+
+// #1055 P3: an entry under the lifecycle root whose name cannot be rendered refuses the start (fail closed) and the refusal names
+// the entry, quoted, never a path; with the entry gone the same session starts.
+func TestWorkerStartNamesTheUnrenderableEntry(t *testing.T) {
+	for _, tc := range []struct{ entry, gh, want string }{
+		{entry: "notes (old)", want: `"notes (old)" under the lifecycle root`},
+		{entry: "lost+found", want: `"lost+found" under the lifecycle root`},
+		{gh: "x y", want: `"x y" under the credential directory .gh`},
+		{entry: "evil\x1b[2Jname", want: `"evil\x1b[2Jname"`},
+	} {
+		w := newWorkerWorld(t)
+		d := filepath.Join(w.rootB, "repo")
+		w.workerSession(t, "wb", d, workerUUID)
+		w.record(t, workerUUID)
+		h := newWorkerHarness(t, w, nil)
+		if tc.entry != "" {
+			h.host.lifecycle = append(h.host.lifecycle, tc.entry)
+		}
+		if tc.gh != "" {
+			h.host.gh = append(h.host.gh, tc.gh)
+		}
+		_, _, err := h.send(workerUUID, "p", "key-worker-00031")
+		if errCode(err) != "FORBIDDEN" || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), w.root) {
+			t.Fatalf("entry %q/%q: %v, want a FORBIDDEN naming %s and no path", tc.entry, tc.gh, err, tc.want)
+		}
+		if h.sp.count() != 0 {
+			t.Fatal("exec after a start refusal")
+		}
 	}
 }

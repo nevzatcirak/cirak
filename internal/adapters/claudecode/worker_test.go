@@ -666,3 +666,27 @@ func TestReadOnlyArgvGoldenIsUnchanged(t *testing.T) {
 		t.Fatalf("the read-only argv changed\n got %s\nwant %s", got, want)
 	}
 }
+
+func TestWorkerEntryErrorNamesTheEntryQuotedAndBounded(t *testing.T) {
+	p := wkPolicy()
+	for _, tc := range []struct {
+		lc, gh []string
+		want   string
+	}{
+		{lc: []string{"wa", "notes (old)"}, want: `the entry "notes (old)" under the lifecycle root`},
+		{lc: []string{"lost+found"}, want: `"lost+found"`},
+		{gh: []string{"a b"}, want: `"a b" under the credential directory .gh`},
+		{lc: []string{"x\ny"}, want: `"x\ny"`},
+		{lc: []string{strings.Repeat("é", 80) + " z"}, want: strings.Repeat("é", 64) + `..."`},
+	} {
+		_, err := p.Run(wkRootB, wkRootB+"/repo", tc.lc, tc.gh)
+		var we *WorkerEntryError
+		if !errors.As(err, &we) || !strings.Contains(we.Reason(), tc.want) || strings.Contains(we.Reason(), wkLifecycle+"/") {
+			t.Fatalf("%v/%v: %v, want %s", tc.lc, tc.gh, err, tc.want)
+		}
+	}
+	// renderable names and the worker's own entries never refuse
+	if _, err := p.Run(wkRootB, wkRootB+"/repo", []string{"wa", "wb", ".gh", ".DS_Store", "README.md"}, []string{"wa", "wb"}); err != nil {
+		t.Fatalf("renderable names: %v", err)
+	}
+}

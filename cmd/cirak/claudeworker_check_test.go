@@ -166,3 +166,42 @@ func manyHosts(n int) string {
 	}
 	return strings.Join(out, ",")
 }
+
+// #1055 P2: while worker_roots is set, config check (and doctor, which runs the same check) warns that the S4 probes and the
+// sandbox helper are not verified; it is a warning, never a refusal, and it is absent without worker_roots.
+func TestWorkerConfigWarnsThatS4IsNotVerified(t *testing.T) {
+	c := newWKCheck(t)
+	n, out := c.run()
+	if n != 0 || !strings.Contains(out, "the sandbox helper and the S4 probes are not verified") || !strings.Contains(out, "does not ship before S4") ||
+		!strings.Contains(out, "means no network") {
+		t.Fatalf("no S4 warning (%d refusals):\n%s", n, out)
+	}
+	delete(c.env, "CIRAK_CLAUDE_WORKER_ROOTS")
+	delete(c.env, "CIRAK_CLAUDE_WORKER_EGRESS")
+	if _, out := c.run(); strings.Contains(out, "S4 probes") {
+		t.Fatalf("the S4 warning without worker_roots:\n%s", out)
+	}
+}
+
+// #1055 P3: an entry under the lifecycle root (or its .gh) whose name cannot be rendered is named in a warning (every worker start
+// refuses until it is renamed); a renderable name gives no warning.
+func TestWorkerConfigNamesAnUnrenderableLifecycleEntry(t *testing.T) {
+	c := newWKCheck(t)
+	mkdirOK(t, filepath.Join(c.lifecycle, "README.md.d"))
+	if _, out := c.run(); strings.Contains(out, "every worker start refuses") {
+		t.Fatalf("a renderable name warned:\n%s", out)
+	}
+	mkdirOK(t, filepath.Join(c.lifecycle, "notes (old)"))
+	n, out := c.run()
+	if n != 0 || !strings.Contains(out, `every worker start refuses: the entry "notes (old)" under the lifecycle root`) || strings.Contains(out, c.lifecycle+"/notes") {
+		t.Fatalf("the lifecycle entry is not named (%d refusals):\n%s", n, out)
+	}
+	if err := os.Remove(filepath.Join(c.lifecycle, "notes (old)")); err != nil {
+		t.Fatal(err)
+	}
+	mkdirOK(t, filepath.Join(c.lifecycle, ".gh", "lost+found"))
+	n, out = c.run()
+	if n != 0 || !strings.Contains(out, `every worker start refuses: the entry "lost+found" under the credential directory .gh`) {
+		t.Fatalf("the credential entry is not named (%d refusals):\n%s", n, out)
+	}
+}
