@@ -91,6 +91,10 @@ var Keys = []Key{
 	{Path: "harness.claude.mode", Env: "CIRAK_CLAUDE_MODE", Guarded: true, Default: "two_user"},
 	{Path: "harness.claude.path", Env: "CIRAK_CLAUDE_PATH", Kind: List, List: PathList, Guarded: true, AbsPath: true},
 	{Path: "harness.claude.deny_paths", Env: "CIRAK_CLAUDE_DENY_PATHS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
+	// ADR-035 section 3.1 (D61): the worker profile. worker_roots is a path list like acl.roots; worker_egress a comma list of
+	// exact host names. Absent worker_roots means no worker profile at all.
+	{Path: "harness.claude.worker_roots", Env: "CIRAK_CLAUDE_WORKER_ROOTS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
+	{Path: "harness.claude.worker_egress", Env: "CIRAK_CLAUDE_WORKER_EGRESS", Kind: List, List: Comma, Guarded: true},
 	{Path: "acl.roots", Env: "CIRAK_ALLOWED_ROOTS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
 	{Path: "acl.sessions", Env: "CIRAK_ALLOWED_SESSIONS", Kind: List, List: Comma, Guarded: true},
 	{Path: "writer.lock_dir", Env: "CIRAK_WRITER_LOCK_DIR", Guarded: true, AbsPath: true},
@@ -134,6 +138,10 @@ var Keys = []Key{
 	{Path: "limits.claude_max_turns", Env: "CIRAK_CLAUDE_MAX_TURNS", Kind: Int, Guarded: true, Default: "20"},
 	{Path: "limits.claude_max_budget_usd", Env: "CIRAK_CLAUDE_MAX_BUDGET_USD", Guarded: true},
 	{Path: "limits.claude_run_max", Env: "CIRAK_CLAUDE_RUN_MAX", Guarded: true, Default: "15m"},
+	{Path: "limits.claude_worker_max_turns", Env: "CIRAK_CLAUDE_WORKER_MAX_TURNS", Kind: Int, Guarded: true, Default: "300"},
+	{Path: "limits.claude_worker_run_max", Env: "CIRAK_CLAUDE_WORKER_RUN_MAX", Guarded: true, Default: "3h"},
+	{Path: "limits.claude_worker_max_budget_usd", Env: "CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD", Guarded: true},
+	{Path: "limits.claude_worker_min_free", Env: "CIRAK_CLAUDE_WORKER_MIN_FREE", Kind: Int, Guarded: true, Default: "4294967296"},
 	// ADR-017 A2 S3 (D32 Q13) amends ADR-027 section 1.3 with the operator liveness thresholds, in
 	// seconds. The runtime validator (execution.ParseLivenessEnv) enforces the A2.6 bounds; the file key
 	// and its CIRAK_* environment name resolve to the same value under the every-key rule.

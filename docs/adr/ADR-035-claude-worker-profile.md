@@ -716,6 +716,16 @@ init `session_id` mismatch; omit `harness` from the fingerprint; retry after a t
 
 ### S2: worker profile, settings, argv
 
+**As built (task #1045, PR #1054; review #1055).** S2 implements the profile of section 3 behind
+`harness.claude.worker_roots`. **The profile does not ship before S4:** the S4 probes and the 3.4 item 5 check that the seccomp
+unix-socket helper is installed (its path comes from S4) are not part of S2. The start checks only that `bwrap` and `socat` are on
+the child `PATH`. Until S4 passes, `config check` and `doctor` warn "worker profile: the sandbox helper and the S4 probes are not
+verified" whenever `worker_roots` is set; no acknowledgement key exists, because this record names none. `worker_egress` has no
+default: unset is an empty `allowedDomains` (3.4 item 7; whether that means no network is an S4 U-item), and the recommended list is
+documented, not applied. The Q9 record is written as the last create preflight step, before the bootstrap child (a refused create
+leaves none). An entry directly under the lifecycle root or its `.gh` whose name cannot be rendered into the deny rules refuses
+every worker start (fail closed), and the refusal, `config check` and `doctor` name it. The keys are in `docs/CONTRACTS.md`.
+
 RED tests:
 - `worker_roots` parse and `config check` (outside `acl.roots`, overlap, `two_user`, uid 0, glob characters, egress entries
   with a scheme, wildcard or port, more than 32 entries);
