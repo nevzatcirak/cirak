@@ -1,7 +1,7 @@
 # ADR-037: Console → VS Code attach to the session's harness
 
-Date: 2026-12-09. Status: **PROPOSED**. This is a design document only. It writes no code and changes no default, and nothing in it is
-enabled until its slices are merged and the maintainer has answered section 8. It was written for maintainer decision **D63**
+Date: 2026-12-09. Status: **ACCEPTED (D66, 2026-12-10)**. This is a design document only. It writes no code and changes no default, and nothing in it is
+enabled until its slices are merged; the maintainer answered section 8 in D66 (2026-12-10, issue #117, comment 7580092611). It was written for maintainer decision **D63**
 (2026-12-09, issue #117): the console's "Open in VS Code" link should open VS Code **already attached** to that session's harness in a
 terminal, without the maintainer typing the attach command by hand. It extends ADR-031 section 5 (the code-server deep link) and ties
 into ADR-035 section 4 (the single writer) and Q4 (a holder appearing mid-run interrupts Cirak's run).
@@ -12,6 +12,12 @@ It changes no D-item. D63 is an extension of D17 Q1/Q2's code-server link, not a
 sources on 2026-12-09; nothing was run against a live Bridge, OpenCode, Claude Code or code-server. Section 2 lists each fact with its
 source, and anything not settled by a source is marked **UNVERIFIED**. Where a fix would need a new write path or an amendment of
 ADR-020/-031/-033, section 8 states it as an open maintainer question with a recommendation, instead of deciding it.
+
+**Decision (D66, 2026-12-10, task #1049).** The maintainer accepted **all seven recommendations** of section 8; the answers are written under each question. What they settle for the slices:
+- **S0** builds the first-party extension to a pinned `.vsix` in an opt-in path outside the default Go build, with a recorded content hash and provenance (Q1, Q7).
+- **S1 (OpenCode) is built first.** The documented 1.19.x client flag is pinned; where no per-session flag exists the writer attach is withheld (Q4, Q5).
+- **S2 (Claude)** waits for the ADR-035 worker profile and the S3 single-writer process scan, which also gates `send_prompt` while a human writer is attached (Q5, Q6).
+- **S3** is console-detail-only for a busy OpenCode session and instructions-only take-over, never automatic (Q2, Q3). The OpenCode human-attached residual is documented and no marker is added (Q6).
 
 ## 1. Problem
 
@@ -169,7 +175,7 @@ task template.
   `.vsix`, and is installed by code-server from that file (V1), never from the marketplace.
 - The `.vsix` is pinned by content hash and its provenance is recorded (who built it, from which commit). The repo's "no Node build
   chain" principle (ADR-023 Consequences) is the conflict here: a VS Code extension is TypeScript/Node. This is raised as a maintainer
-  question (Q7, section 8); until it is answered, S0 is the place the decision lands, and the extension stays out of the default build.
+  question (Q7, section 8); D66 Q7 answered it: the extension stays out of the default build and is built to the pinned `.vsix` in an opt-in path.
 - RED tests: the built `.vsix` is the exact artifact from the pinned commit (hash); `sendText` is not used anywhere in the attach path.
 
 ### S1: OpenCode attach
@@ -221,27 +227,40 @@ unknown session offered `interrupt`.
 
 1. **Q1, mechanism.** A first-party "Cirak attach" extension installed from a pinned `.vsix` (recommended), or a per-repo
    `tasks.json` (rejected in section 3: trust + writes into repos)?
+   **Decided (D66 Q1, 2026-12-10): the first-party "Cirak attach" extension from a pinned `.vsix`.**
+
 2. **Q2, watch-only.** For a busy OpenCode session, is a read-only view acceptable (the console detail, no native client), or should S3
    wait until OpenCode documents a read-only attach? Recommendation: console detail only; attach only when idle.
+   **Decided (D66 Q2, 2026-12-10): console detail only for a busy OpenCode session; attach when idle.**
+
 3. **Q3, take over.** "Take over" shows the operator the existing commands — Chat `interrupt_execution` for a `running` run, the
    operator's own `cirak admin release-guard … --ticket` for an `unknown` — and never calls them itself. Recommendation: instructions
    only, never automatic, so ADR-020's mandatory ticket/evidence step and the console's GET-only route (ADR-031) stay intact.
+   **Decided (D66 Q3, 2026-12-10): take-over is instructions only, never automatic.**
+
 4. **Q4, the OpenCode flag.** S1 pins the exact `opencode mini --session` (or equivalent) spelling from the pinned 1.19.x `--help`.
    Recommendation: pin the documented `mini` client. If 1.19.x has no per-session open flag, the fallback (`opencode mini` in the
    session directory) does **not** open the given session and therefore does **not** meet D63; in that case S1 ships the link and the
    watch-only view and reports the gap as a follow-up, and the writer attach is withheld.
+   **Decided (D66 Q4, 2026-12-10): pin the documented OpenCode 1.19.x client flag; without a per-session flag the writer attach is withheld.**
+
 5. **Q5, scope.** Build S1 (OpenCode) first and gate S2 (Claude) on ADR-035's worker profile shipping (Q7 (a)) and on the §4 S3
    single-writer process scan, so `CLAUDE_CONFIG_DIR` and the scan are settled before the Claude attach is written. Recommendation: yes.
+   **Decided (D66 Q5, 2026-12-10): S1 OpenCode first; S2 Claude after the ADR-035 profile and the S3 scan.**
+
 6. **Q6, a human writer is attached (section 4a).** While a writer terminal is open, how does the Bridge stop a `send_prompt` from
    making a second writer?
    - Claude: gate `send_prompt` on the ADR-035 §4 S3 process scan (recommended — no new write path, refuses with `SESSION_BUSY`).
    - OpenCode: no scan exists; a durable fix is a "human attached" marker or a `SESSION_BUSY` guard — a new write path, so a maintainer
      decision. Recommendation: ship the OpenCode attach with the residual documented, and add the marker only if the maintainer wants
      it. Whether Chat additionally shows a warning is the same decision.
+   **Decided (D66 Q6, 2026-12-10): Claude is gated on the ADR-035 §4 S3 process scan; the OpenCode residual is documented and no marker or `SESSION_BUSY` guard is added** (a marker stays a later maintainer decision).
+
 7. **Q7, the extension artifact (S0).** A VS Code extension is TypeScript/Node, which conflicts with the repo's "no Node build chain"
    principle (ADR-023 Consequences). Recommendation: keep the extension out of the default Go build, build it to a pinned `.vsix` with a
    recorded content hash and provenance in a separate, opt-in path, and state the pinning in S0. If the maintainer prefers no Node in
    the repo, S0 becomes a follow-up and this ADR keeps the link + watch-only view, with the writer attach gated on the artifact decision.
+   **Decided (D66 Q7, 2026-12-10): the TypeScript extension stays outside the default Go build**, built to a pinned `.vsix` with a recorded content hash and provenance in an opt-in path (S0 states the pinning).
 
 ## 9. Consequences and limitations of this record
 
