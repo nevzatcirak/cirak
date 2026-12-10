@@ -545,8 +545,10 @@ func TestWorkerConfigurationBoundsAtNew(t *testing.T) {
 		"no discovery":     func(wr *claudecode.WorkerRuntime) { wr.Resolve = nil },
 	} {
 		wr := &claudecode.WorkerRuntime{Policy: workerPolicyFor(w), Host: &fakeWorkerHost{},
-			Resolve: func(context.Context, string, string) (claudecode.Admitted, error) { return claudecode.Admitted{}, claudecode.ErrNotAdmitted },
-			Exists:  func(context.Context, string, string) (bool, error) { return false, nil }}
+			Resolve: func(context.Context, string, string) (claudecode.Admitted, error) {
+				return claudecode.Admitted{}, claudecode.ErrNotAdmitted
+			},
+			Exists: func(context.Context, string, string) (bool, error) { return false, nil }}
 		mod(wr)
 		if _, err := tryDynHarness(t, w.rootWorld, func(c *Config) { c.SingleUser.Worker = wr }); err == nil {
 			t.Errorf("%s: New accepted", name)
