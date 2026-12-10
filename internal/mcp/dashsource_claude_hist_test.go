@@ -208,6 +208,57 @@ func TestClaudeTranscriptCapsAtTheNewestLines(t *testing.T) {
 	}
 }
 
+// An idle Claude session whose adapter answers "unknown" (an unreaped execution holds the guard) but whose history
+// store we can read and whose turns have all ended shows Idle, not Unknown (ADR-032 S3 desk item 4): the list and the
+// Overview must not say Unknown for a session that is demonstrably idle.
+func TestClaudeIdleSessionWithAReadableTranscriptShowsIdle(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	h := &histReader{hist: map[string]claudecode.ReadResult{
+		claudeGlobal: {Records: []claudecode.Record{
+			histTurnStart(1, "e1", "hello", t0),
+			histTurnEnd(2, "e1", "completed", t0.Add(time.Second)),
+		}},
+	}, calls: map[string]int{}}
+	d, _ := histSource(t, h)
+	d.cl.Claude.(*fakeClaude).state = "unknown"
+	rows, err := d.Sessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Harness == "claudecode" {
+			if r.State != "idle" {
+				t.Errorf("an idle Claude session with a readable transcript shows %q, want idle", r.State)
+			}
+			if r.LastActivity.IsZero() {
+				t.Errorf("the readable transcript's last activity was not set")
+			}
+			return
+		}
+	}
+	t.Fatal("no Claude row in the list")
+}
+
+// A Claude session that is still running (a turn_start without a turn_end) stays Unknown even when its adapter's
+// guard state is uncertain: the history store cannot prove it idle.
+func TestClaudeRunningSessionStaysUnknown(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	h := &histReader{hist: map[string]claudecode.ReadResult{
+		claudeGlobal: {Records: []claudecode.Record{histTurnStart(1, "e1", "hello", t0)}},
+	}, calls: map[string]int{}}
+	d, _ := histSource(t, h)
+	d.cl.Claude.(*fakeClaude).state = "unknown"
+	rows, err := d.Sessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Harness == "claudecode" && r.State != "unknown" {
+			t.Errorf("a running Claude session shows %q, want unknown", r.State)
+		}
+	}
+}
+
 // The transcript lists only user prompts and assistant text blocks: tool_use blocks and tool results are dropped, as the
 // page promises (A's nit 1b).
 func TestClaudeTranscriptListsOnlyUserPromptsAndAssistantText(t *testing.T) {

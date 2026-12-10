@@ -337,15 +337,14 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .bar-add { fill: var(--ok); }
 .bar-del { fill: var(--error); }
 
-/* ADR-023 A2 slice S3: the sessions list grouped by repository (the session's root), status-first rows. */
-.group + .group { margin-top: var(--space-5); }
-.group > h2 { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
-.group > h2 + .label { margin: 0 0 var(--space-2); }
-/* A2 S3 desk check: the status column aligns across groups (one fixed layout, so every group's table uses the same
- * column widths). */
-.group table { table-layout: fixed; }
-.group th:first-child, .group td:first-child { width: 12rem; }
-.group th:last-child, .group td:last-child { width: 9.5rem; }
+/* ADR-023 A2 slice S3: the sessions list grouped by repository (the session's root), status-first rows. One table with
+ * a group header row per repository, so the State / Session / Last activity columns align across every group (the desk
+ * check: the per-group tables used their own column widths). */
+.sessions { table-layout: fixed; }
+.sessions th:first-child, .sessions td:first-child { width: 12rem; }
+.sessions th:last-child, .sessions td:last-child { width: 9.5rem; }
+.group-row th { text-align: left; font-weight: 600; overflow-wrap: anywhere; padding-top: var(--space-3); }
+.group-row th .label { font-weight: 400; margin-left: var(--space-2); }
 
 /* ADR-023 A2 slice S4: the Overview at /. The hero figure, the stacked state bar (no donut), the fleet timeline and the
  * repositories table. No new colour: every segment and swatch fills from an existing tone token through a class, and the
@@ -377,3 +376,4 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
   .fleet-lane { grid-template-columns: minmax(6rem, 11rem) minmax(0, 1fr); }
 }
 .repos td:last-child { text-align: right; white-space: nowrap; }
+.repos th:last-child { text-align: right; }
