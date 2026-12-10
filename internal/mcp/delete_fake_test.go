@@ -53,7 +53,7 @@ type delNative struct {
 	kids     map[string][]string // a children override (a cycle)
 	stale    map[string]string   // id -> directory still listed by GET /session after the delete (a cached copy)
 	deleteAs string              // "" (remove the tree, true), "false", "hang", "404", "keep:<id>"
-	reread   map[string]string   // id -> "500" or "hang": how GET /session/<id> answers once a DELETE was made (the proof re-read)
+	reread   map[string]string   // id -> "500", "403" or "hang": how GET /session/<id> answers once a DELETE was made (the proof re-read)
 	hook     func(method, path string)
 	deletes  int
 	lastDir  string
@@ -79,8 +79,12 @@ func (n *delNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		n.mu.Unlock()
 		switch how {
-		case "500":
-			w.WriteHeader(500)
+		case "500", "403":
+			code := 500
+			if how == "403" {
+				code = 403
+			}
+			w.WriteHeader(code)
 			return
 		case "hang":
 			<-r.Context().Done()

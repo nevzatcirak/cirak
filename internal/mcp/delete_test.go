@@ -703,7 +703,7 @@ func TestCatalogHidesATombstonedSession(t *testing.T) {
 	}
 }
 
-// Review #1079 F1 (ADR-036 guard 12): a re-read after the DELETE that fails (a 500, a timeout) is not proof that the node is gone. The outcome is
+// Review #1079 F1 (ADR-036 guard 12): a re-read after the DELETE that fails (a 500, a 403, a timeout) is not proof that the node is gone. The outcome is
 // UNKNOWN_OUTCOME with that node counted in still_present, no tombstone, the units kept and no second DELETE.
 func TestDeleteAFailedReReadIsNotProof(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -712,6 +712,7 @@ func TestDeleteAFailedReReadIsNotProof(t *testing.T) {
 	}{
 		"500 on the root":    {map[string]string{"ses_d1": "500"}, "1"},
 		"500 on a child":     {map[string]string{"ses_d1c": "500"}, "1"},
+		"403 on a child":     {map[string]string{"ses_d1c": "403"}, "1"}, // only NOT_FOUND is proof, never another refusal
 		"timeout on a child": {map[string]string{"ses_d1c": "hang"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
