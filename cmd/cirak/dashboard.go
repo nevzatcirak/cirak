@@ -40,7 +40,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, CodeLink: codeLinkFunc(code)})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code)})
 	if err != nil {
 		return nil, err
 	}
@@ -57,4 +57,12 @@ func codeLinkFunc(c console.CodeLink) func([]string, string) (string, bool) {
 		return nil
 	}
 	return c.Build
+}
+
+// sessionLinkFunc is the dashboard's OpenCode attach-link builder (ADR-037 S1): nil when no link is configured.
+func sessionLinkFunc(c console.CodeLink) func([]string, string, string, string) (string, bool) {
+	if !c.Enabled() {
+		return nil
+	}
+	return c.BuildSession
 }

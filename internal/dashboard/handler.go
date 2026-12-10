@@ -111,6 +111,10 @@ type Options struct {
 	// Source lists and the root of THIS session, and returns ok=false for anything it will not link. Nil means the feature is not
 	// configured: the session page then shows neither the link nor the terminal commands.
 	CodeLink func(admittedRoots []string, root string) (string, bool)
+	// SessionLink is CodeLink for one OpenCode session (ADR-037 S1): it also receives the harness and the harness-qualified ID of the listed
+	// session and returns the deep link that carries them for the "Cirak attach" extension. Nil, or ok=false (a Claude session, an unusual ID),
+	// leaves the folder-only CodeLink. It needs CodeLink to be set.
+	SessionLink func(admittedRoots []string, root, harness, id string) (string, bool)
 }
 
 func routes(src Source, opts Options) []Route {

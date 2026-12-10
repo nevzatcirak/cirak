@@ -192,6 +192,32 @@ task template.
 Mutants: the id shape check dropped; the console-list check dropped; the closed template widened to accept a free command or `sendText`;
 a URL parameter reaching argv; a literal server URL; a secret in the URL.
 
+**As built (task #1083, S1 with the S0 artifact, S3's OpenCode half).**
+- **The pinned flag differs from the template above, as O3 allowed.** At OpenCode **v1.19.6** the interactive client that opens a given session on a running server is
+  `opencode attach <url> --session <id>` (`--session`/`-s`; `attach.ts` at the tag). `opencode mini` is **not a command** at that tag (`mini` is a `--mini` flag of
+  `attach` and of the default command) and `--server` does not exist there; the docs page that names `opencode mini --server` describes a newer layout. S1 therefore pins
+  `shellArgs = [attach, <harness.opencode.url>, --session, <ses_id>]` with `cwd` = the listed session directory, and authenticates through the environment
+  (`OPENCODE_SERVER_PASSWORD`, and `OPENCODE_SERVER_USERNAME` when configured); `--password` exists but is never used. **UNVERIFIED live:** this was read
+  from the v1.19.6 source through a fetch summary, not verbatim and not by running `opencode attach --help`; the first live run on the pinned install must confirm it (a
+  wrong spelling fails closed: the client exits). `--mini` is not used.
+- **Where it lives.** `extension/cirak-attach` (TypeScript: `src/core.ts` pure rules, `src/extension.ts` the flow over injected dependencies, `src/main.ts` the binding). It is
+  outside the default Go build and holds no Go file. `build.mjs` builds the `.vsix` with Node only (no package manager, no network): types are erased with `node:module`
+  `stripTypeScriptTypes` (Node 22.13+), the closed set of module forms is rewritten to CommonJS (any other form fails the build), and the archive is written stored, with fixed
+  timestamps and sorted entries, so the same sources give the same bytes. `PINNED.json` records the `.vsix` sha256, the Node major and the hash of every source, the manifest and
+  `build.mjs`; `node build.mjs` also writes `dist/PROVENANCE.json` (builder, Node version, commit, hashes) beside the artifact. The `.vsix` itself is **not committed**; it is a build output.
+- **The link.** `console.CodeLink.BuildSession` returns `https://<code host>/?folder=<root>&harness=opencode&session=opencode%3Ases_<id>`: the admitted folder, the harness
+  and the qualified ID, in that order, and nothing else. Only OpenCode sessions qualify (a Claude session keeps the folder-only link until S2). The session page uses it through
+  `dashboard.Options.SessionLink`, from the listed row only, and falls back to the folder link when the builder refuses an ID.
+- **What the extension does.** It parses the link strictly (each of the three keys once, shapes checked, everything else ignored), reads the console list (`GET /api/state`, a
+  loopback URL from the setting `cirakAttach.consoleUrl`), requires the session to be listed with the same harness and its directory to be byte-equal to the link's folder, takes
+  the working directory from the list, and decides: idle, unheld and no execution is attachable; anything else is watch-only (the console detail page) with a banner and the
+  take-over text (Chat `interrupt_execution` for a running run, the operator's own `cirak admin release-guard ... --ticket` for an unknown session, never offered for the other). An
+  attachable session asks for the in-extension confirmation, then repeats the lookup and the directory check once, then opens the terminal through `createTerminal` with the closed
+  argv. The extension makes no request but GET `/api/state`, uses no `sendText` and no child process, and has no interrupt or release to call.
+- **Not verified, not built.** (1) How code-server hands the link's query to an extension (the extension registers a `UriHandler` and a command that accepts the pasted link;
+  the live delivery from `?folder=...&harness=...&session=...` is **UNVERIFIED** and is the first thing a live run must show). (2) How the console gate authenticates the extension's
+  loopback request to `/api/state`. (3) The OpenCode human-attached residual of section 4a stays as decided (D66 Q6): no marker, no `SESSION_BUSY` guard. (4) S2 (Claude) is not built.
+
 ### S2: Claude attach
 
 - The same link for `claudecode:` sessions; the attach template is `claude --resume <id>` with `cwd` = the session directory and
