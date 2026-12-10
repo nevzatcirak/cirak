@@ -520,6 +520,39 @@ func TestAPanicInTheSessionStepDoesNotFailTheClone(t *testing.T) {
 	}
 }
 
+// A panic anywhere in the step (here the Claude readiness check) never ends the Bridge and never turns a successful clone into clone_failed.
+func TestAPanicOutsideTheCreateCallLeavesTheCloneCloned(t *testing.T) {
+	h := newHarness(t)
+	h.svc.SetSessions(&fakeSessions{}, func() bool { panic("boom") })
+	res, err := h.onboard("shyntr", "shyntr/shyntr", "key-panic-00002", HarnessClaude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Entry.State != StateCloned || !res.Cloned {
+		t.Fatalf("a panic in the session step: %+v", res.Entry)
+	}
+}
+
+// A project whose OpenCode session exists but whose Claude root was not admitted may try the Claude step again; the OpenCode session is never created twice.
+func TestRetryOfAnotherHarnessNeverCreatesASecondOpenCodeSession(t *testing.T) {
+	h := newHarness(t)
+	fs := &fakeSessions{}
+	ready := false
+	h.svc.SetSessions(fs, func() bool { return ready })
+	res, err := h.onboard("shyntr", "shyntr/shyntr", "key-other-000001", HarnessOpenCode, HarnessClaude)
+	if err != nil || res.Entry.State != StateCloned || res.Entry.Steps[HarnessOpenCode] != StepSessionReady || res.Entry.Steps[HarnessClaude] != StepRootNotAllowed {
+		t.Fatalf("setup: %+v %v", res.Entry, err)
+	}
+	ready = true
+	res, err = h.onboard("shyntr", "shyntr/shyntr", "key-other-000002", HarnessOpenCode, HarnessClaude)
+	if err != nil || res.Entry.State != StateSessionReady || res.Entry.Steps[HarnessClaude] != StepRootReady {
+		t.Fatalf("retry: %+v %v", res.Entry, err)
+	}
+	if fs.count() != 1 || h.run.count() != 1 {
+		t.Fatalf("%d sessions, %d clones", fs.count(), h.run.count())
+	}
+}
+
 func TestFinishedNamesThePhaseAndTheSteps(t *testing.T) {
 	h, _ := sessionHarness(t, true)
 	var got []Finished

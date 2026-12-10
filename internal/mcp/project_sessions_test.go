@@ -167,7 +167,7 @@ func TestOnboardOutputAndListProjectsCarryTheClosedSteps(t *testing.T) {
 	steps := map[string]string{"opencode": projects.StepProjectConfigPresent, "claudecode": projects.StepRootReady}
 	fake := &fakeOnboarder{fn: func(in projects.OnboardInput) (projects.OnboardResult, error) {
 		return projects.OnboardResult{Entry: projects.Entry{Name: in.Name, Remote: "shyntr/shyntr", Harnesses: []string{"opencode", "claudecode"}, State: projects.StateCloned,
-			CreatedAt: "2026-12-04T10:00:00Z", Steps: map[string]string{"opencode": projects.StepProjectConfigPresent, "claudecode": projects.StepRootReady, "gemini": "x", "bad": "/etc/passwd"}}, Cloned: true}, nil
+			CreatedAt: "2026-12-04T10:00:00Z", Steps: map[string]string{"opencode": projects.StepProjectConfigPresent, "claudecode": "/etc/passwd", "gemini": "x", "bad": "y"}}, Cloned: true}, nil
 	}}
 	c, _, ctx := onboardServer(t, false, fake)
 	res, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "onboard_repository", Arguments: okArgs()})
@@ -179,11 +179,11 @@ func TestOnboardOutputAndListProjectsCarryTheClosedSteps(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Steps) != len(steps) || out.Steps["opencode"] != steps["opencode"] || out.Steps["claudecode"] != steps["claudecode"] {
+	if len(out.Steps) != 1 || out.Steps["opencode"] != steps["opencode"] {
 		t.Fatalf("steps (a free key or value must be dropped): %v", out.Steps)
 	}
 	s := &Server{Projects: &ProjectsConfig{Registry: fakeLister{entries: []projects.Entry{{Name: "a", Remote: "shyntr/a", Harnesses: []string{"opencode"}, State: projects.StateCloned,
-		CreatedAt: "2026-12-04T10:00:00Z", Steps: map[string]string{"opencode": projects.StepSessionReady, "x": "y"}}}}, Max: 5}}
+		CreatedAt: "2026-12-04T10:00:00Z", Steps: map[string]string{"opencode": projects.StepSessionReady, "claudecode": "NOT closed!", "x": "y"}}}}, Max: 5}}
 	list := s.listProjects()
 	if len(list.Projects) != 1 || len(list.Projects[0].Steps) != 1 || list.Projects[0].Steps["opencode"] != projects.StepSessionReady {
 		t.Fatalf("list_projects: %+v", list.Projects)
