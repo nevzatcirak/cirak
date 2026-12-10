@@ -702,3 +702,44 @@ func TestCatalogHidesATombstonedSession(t *testing.T) {
 		t.Fatalf("catalog: %s", b)
 	}
 }
+
+// Review #1079 F1 (ADR-036 guard 12): a re-read after the DELETE that fails (a 500, a timeout) is not proof that the node is gone. The outcome is
+// UNKNOWN_OUTCOME with that node counted in still_present, no tombstone, the units kept and no second DELETE.
+func TestDeleteAFailedReReadIsNotProof(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reread map[string]string
+		want   string // still_present; "" = at least 1
+	}{
+		"500 on the root":    {map[string]string{"ses_d1": "500"}, "1"},
+		"500 on a child":     {map[string]string{"ses_d1c": "500"}, "1"},
+		"timeout on a child": {map[string]string{"ses_d1c": "hang"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newDelEnv(t, nil)
+			e.ready("ses_d1")
+			e.nat.set(func(n *delNative) { n.reread = tc.reread })
+			if strings.Contains(name, "timeout") {
+				deleteBudget = 300 * time.Millisecond // the re-reads share one budget; the cleanup of newDelEnv restores it
+			}
+			_, err := e.del("ses_d1", 3)
+			if codeOf(err) != "UNKNOWN_OUTCOME" || e.nat.deleteCount() != 1 {
+				t.Fatalf("%v, %d deletes (want UNKNOWN_OUTCOME and exactly one DELETE)", err, e.nat.deleteCount())
+			}
+			line := e.att.lines[len(e.att.lines)-1]
+			if e.att.phases[len(e.att.phases)-1] != audit.PhaseResult || line["outcome"] != "unknown" {
+				t.Fatalf("outcome line: %v", line)
+			}
+			if got := line["still_present"]; (tc.want != "" && got != tc.want) || got == "" || got == "0" {
+				t.Fatalf("still_present = %q, want %q (a failed re-read counts as present)", got, tc.want)
+			}
+			for _, id := range []string{"ses_d1", "ses_d1c", "ses_d1g"} {
+				if e.store.Tombstoned("opencode:" + id) {
+					t.Fatalf("tombstone of %s without proof", id)
+				}
+			}
+			if e.dc.unitsUsed() != 3 {
+				t.Fatalf("units %d, want 3 kept on unknown", e.dc.unitsUsed())
+			}
+		})
+	}
+}
