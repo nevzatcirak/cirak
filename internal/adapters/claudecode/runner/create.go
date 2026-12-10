@@ -214,7 +214,7 @@ func (e *Executor) preflightWorkerCreate(r *run) error {
 	}
 	run, err := w.Policy.Run(r.workerRoot, r.root, lc, gh)
 	if err != nil {
-		return execution.Fail("FORBIDDEN", "the worker settings could not be rendered")
+		return workerRenderRefusal(err)
 	}
 	user, err := claudecode.RenderWorkerUserSettings(run)
 	if err == nil {

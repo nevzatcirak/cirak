@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -187,8 +188,7 @@ func claudeWorkerConfig(env, sys func(string) string, home string, uid int, aclR
 	wc := &claudewire.WorkerConfig{Roots: roots, Lifecycle: lifecycleRoot, Egress: egress, ConfigBase: filepath.Join(state, "claude-worker"),
 		RecordDir: filepath.Join(state, "claude-worker-created"), OpenCode: opencode, CommandDirs: claudeCommandDirs(env("CIRAK_CLAUDE_COMMAND")),
 		Toolchain: claudeWorkerToolchain(env, home), MaxTurns: turns, RunMax: runMax, MaxBudgetUSD: budget, MinFree: minFree}
-	pol := claudecode.WorkerPolicy{Home: home, Deny: deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress, ConfigBase: wc.ConfigBase,
-		OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain}
+	pol := claudeWorkerPolicy(home, deny, wc)
 	if err := pol.Check(); err != nil {
 		return nil, fmt.Errorf("harness.claude.worker_roots: %v", err)
 	}
@@ -212,4 +212,46 @@ func pathReal(p string) string {
 		return ""
 	}
 	return r
+}
+
+// claudeWorkerPolicy is the pure worker policy of a resolved worker configuration (the one the adapter builds from it).
+func claudeWorkerPolicy(home string, deny []string, wc *claudewire.WorkerConfig) claudecode.WorkerPolicy {
+	return claudecode.WorkerPolicy{Home: home, Deny: deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress, ConfigBase: wc.ConfigBase,
+		OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain}
+}
+
+// claudeWorkerS4Warning is the #1055 P2 warning of `config check` and `doctor` while harness.claude.worker_roots is set: ADR-035
+// says the worker profile does not ship before the S4 probes pass and the worker start checks the seccomp unix-socket helper (3.4
+// item 5, whose path S4 takes from the pinned version's layout). Neither exists yet, so the profile is never reported as verified.
+// There is deliberately no acknowledgement key: ADR-035 names none.
+const claudeWorkerS4Warning = "worker profile: the sandbox helper and the S4 probes are not verified (ADR-035 3.4 item 5 and S4): the worker profile " +
+	"does not ship before S4; until then harness.claude.worker_roots is for a supervised trial only, and an unset harness.claude.worker_egress " +
+	"means no network for sandboxed commands"
+
+// claudeWorkerEntryProblems lists, names only, the lifecycle root and its credential directory as a worker start does, and returns
+// the refusal of each entry whose name cannot be rendered into the deny rules (#1055 P3): every worker start refuses until it is
+// renamed, so config check and doctor name it. A listing that fails is left to the start (it refuses with its own reason).
+func claudeWorkerEntryProblems(home string, deny []string, wc *claudewire.WorkerConfig) []string {
+	if wc == nil {
+		return nil
+	}
+	host := claudewire.OSWorkerHost{}
+	lc, err := host.ListNames(wc.Lifecycle)
+	if err != nil {
+		return nil
+	}
+	gh, err := host.ListNames(filepath.Join(wc.Lifecycle, claudecode.WorkerGHDir))
+	if err != nil {
+		return nil
+	}
+	pol := claudeWorkerPolicy(home, deny, wc)
+	var out []string
+	for _, r := range wc.Roots {
+		_, err := pol.Run(r, r, lc, gh)
+		var we *claudecode.WorkerEntryError
+		if errors.As(err, &we) && !slices.Contains(out, we.Reason()) {
+			out = append(out, we.Reason())
+		}
+	}
+	return out
 }

@@ -54,6 +54,34 @@ var ErrWorkerPathCharset = errors.New("claudecode: worker_path_charset: the dire
 // other-roots list would silently miss the provider keys.
 var ErrOpenCodeLayoutUnknown = errors.New("claudecode: the worker profile needs the recorded OpenCode layout (deny_paths or opencode debug paths)")
 
+// WorkerEntryError refuses a worker run because one entry directly under the lifecycle root (or under its credential directory)
+// has a name outside [A-Za-z0-9._-], so it cannot be rendered into the deny rules (#1055 P3). It fails closed, and it names the
+// entry so the operator can find it: the entry's own name (quoted, bounded, control characters escaped), never a path.
+type WorkerEntryError struct {
+	Where string // "lifecycle root" or "credential directory .gh"
+	Name  string // the entry's name as listed
+}
+
+// maxQuotedEntry bounds the name a refusal carries.
+const maxQuotedEntry = 64
+
+// Reason is the refusal text without the package prefix: the caller-facing message of the start, config check and doctor.
+func (e *WorkerEntryError) Reason() string {
+	return fmt.Sprintf("the entry %s under the %s has a name outside [A-Za-z0-9._-] and cannot be rendered into the worker deny rules; "+
+		"rename or remove it", QuoteEntryName(e.Name), e.Where)
+}
+
+func (e *WorkerEntryError) Error() string { return "claudecode: " + e.Reason() }
+
+// QuoteEntryName renders a listed name for a message: Go-quoted (every control or non-printable character escaped) and cut at
+// maxQuotedEntry runes.
+func QuoteEntryName(n string) string {
+	if r := []rune(n); len(r) > maxQuotedEntry {
+		n = string(r[:maxQuotedEntry]) + "..."
+	}
+	return strconv.Quote(n)
+}
+
 // ValidWorkerPath reports whether p may be a worker root or a d below one: the closed character set and the settings-path rules.
 func ValidWorkerPath(p string) bool {
 	return workerPathPattern.MatchString(p) && validSettingsPath(p) && !strings.Contains(p, "//")
@@ -255,7 +283,7 @@ func (p WorkerPolicy) Run(root, d string, lifecycleEntries, ghEntries []string) 
 			continue // this worker's own root; .gh is listed per worker below, so this worker's own .gh/<w> stays out
 		}
 		if !validEntryName(n) {
-			return WorkerRun{}, errors.New("claudecode: a name under the lifecycle root cannot be rendered into the deny rules")
+			return WorkerRun{}, &WorkerEntryError{Where: "lifecycle root", Name: n}
 		}
 		other = append(other, p.Lifecycle+"/"+n)
 	}
@@ -264,7 +292,7 @@ func (p WorkerPolicy) Run(root, d string, lifecycleEntries, ghEntries []string) 
 			continue
 		}
 		if !validEntryName(n) {
-			return WorkerRun{}, errors.New("claudecode: a name under the credential directory cannot be rendered into the deny rules")
+			return WorkerRun{}, &WorkerEntryError{Where: "credential directory " + WorkerGHDir, Name: n}
 		}
 		other = append(other, p.Lifecycle+"/"+WorkerGHDir+"/"+n)
 	}

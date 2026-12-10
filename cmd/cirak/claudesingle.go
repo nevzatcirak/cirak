@@ -703,6 +703,14 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 		rep.ok("harness.claude single_user (command, pin, deny paths, roots); sessions are admitted by root (the names-only resolution of ADR-021 A1 section 3), acl.sessions is not required")
 		if wr := splitList(env("CIRAK_CLAUDE_WORKER_ROOTS"), string(os.PathListSeparator)); len(wr) > 0 {
 			rep.ok("harness.claude.worker_roots (ADR-035 worker profile, only for sessions Cirak creates there): %s", strings.Join(wr, ", "))
+			rep.warn("%s", claudeWorkerS4Warning)
+			if h, err := home(); err == nil {
+				if wc, err := claudeWorkerConfig(env, sys, h, uid, roots, claudeDenyList(env, sys, h, cfgPath)); err == nil {
+					for _, p := range claudeWorkerEntryProblems(h, claudeDenyList(env, sys, h, cfgPath), wc) {
+						rep.warn("worker profile: every worker start refuses: %s", p)
+					}
+				}
+			}
 		}
 		// a unit source that could not be taken is a warning, never an OK: the protection of the OpenCode secrets is incomplete
 		if sys == nil {

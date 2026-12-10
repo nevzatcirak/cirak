@@ -578,7 +578,7 @@ func (e *Executor) workerPreflight(r *run, root, dir string) error {
 	}
 	run, err := w.Policy.Run(root, dir, lc, gh)
 	if err != nil {
-		return execution.Fail("FORBIDDEN", "the worker settings could not be rendered")
+		return workerRenderRefusal(err)
 	}
 	if err := w.Host.EnsureTmp(run.TmpDir, su.UID); err != nil {
 		return execution.Fail("FORBIDDEN", "the worker temp directory failed its checks")
@@ -937,4 +937,15 @@ func (e *Executor) UnresolvedExited() []execution.UnresolvedRun {
 		r.mu.Unlock()
 	}
 	return out
+}
+
+// workerRenderRefusal is the FORBIDDEN of a worker run whose settings could not be rendered. An entry under the lifecycle root with
+// an unrenderable name is named (its quoted name, never a path) so the operator can fix it (#1055 P3); any other cause keeps the
+// closed message.
+func workerRenderRefusal(err error) error {
+	var we *claudecode.WorkerEntryError
+	if errors.As(err, &we) {
+		return execution.Fail("FORBIDDEN", "the worker settings could not be rendered: "+we.Reason())
+	}
+	return execution.Fail("FORBIDDEN", "the worker settings could not be rendered")
 }
