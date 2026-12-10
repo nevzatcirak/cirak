@@ -227,6 +227,9 @@ func projectSessionsEnabled(env func(string) string, w *projectsWiring) bool {
 	return ok
 }
 
+// directoryAllowed is the policy's directory check; a variable only so a test can make it fail (a check that does not complete is never "allowed").
+var directoryAllowed = (*security.Policy).DirectoryAllowed
+
 // claudeRootCheck is the Claude step's proof of ADR-033 S3 (review #1058 P2): it answers, for ONE project directory, whether Claude Code would accept a
 // session there. Claude root admission must be on (single-user mode, the adapter wired), the directory must be canonical and inside acl.roots (the policy's
 // own check, the one the runner repeats before every start), and it must overlap no entry of the Claude deny list (the runner refuses such a root). A lifecycle
@@ -238,7 +241,7 @@ func claudeRootCheck(env, sys func(string) string, claudeOn bool, policy *securi
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if ok, err := policy.DirectoryAllowed(ctx, dir); err != nil || !ok {
+		if ok, err := directoryAllowed(policy, ctx, dir); err != nil || !ok {
 			return false
 		}
 		home, err := os.UserHomeDir()

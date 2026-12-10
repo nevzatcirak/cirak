@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,5 +108,18 @@ func TestConfigCheckWarnsWhenTheCloneRootIsOutsideAclRoots(t *testing.T) {
 	delete(f.env, "CIRAK_CLAUDE_COMMAND") // no Claude adapter: nothing to warn about
 	if n, out := run([]string{realDir(t)}); n != 0 {
 		t.Fatalf("warned without a Claude adapter:\n%s", out)
+	}
+}
+
+// A directory check that does not complete (a hung mount, a timeout) is never "allowed", even when it reports ok alongside the error.
+func TestClaudeRootCheckTreatsAnIncompleteCheckAsNo(t *testing.T) {
+	w := newClaudeProofWorld(t)
+	old := directoryAllowed
+	t.Cleanup(func() { directoryAllowed = old })
+	directoryAllowed = func(*security.Policy, context.Context, string) (bool, error) {
+		return true, errors.New("check unavailable")
+	}
+	if claudeRootCheck(w.env, nil, true, w.policy, "")(w.inside) {
+		t.Fatal("a check that returned an error was read as allowed")
 	}
 }
