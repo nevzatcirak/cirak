@@ -191,11 +191,19 @@ type stateBlock struct {
 	Class, Heading, Text, LinkHref, LinkText string
 }
 
+// filterNote is the line of a filtered Sessions page: what is filtered and the one link that clears it.
+type filterNote struct {
+	Text      string
+	ClearHref string
+}
+
 type page struct {
-	Title    string
-	Active   string // the current destination of the top bar: sessions or audit
-	Truncate string
-	Rows     []sessionRow
+	// FilterNote is set on the Sessions page when the request carries a repository or state filter (rc.6 hotfix).
+	FilterNote *filterNote
+	Title      string
+	Active     string // the current destination of the top bar: sessions or audit
+	Truncate   string
+	Rows       []sessionRow
 	// Groups are the rows of the sessions list grouped by repository (ADR-023 A2 S3); the list script groups the JSON model the same way.
 	SessionGroups []sessionGroup
 	// The sessions screen (A1.4 item 1).
@@ -393,9 +401,15 @@ func (d *dash) listHandler(base, active string) http.Handler {
 		defer cancel()
 		now := d.now().UTC()
 		p := page{Title: "Sessions - Cirak", Active: active, ListPage: true, Poll: "list"}
-		p.RefreshHref, p.ToggleHref, p.ToggleText = base, base+"?archived=1", "Show archived"
-		if ArchivedShown(ctx) {
-			p.RefreshHref, p.ToggleHref, p.ToggleText = base+"?archived=1", base, "Hide archived"
+		flt := parseSessionFilter(r.URL.Query())
+		archived := ArchivedShown(ctx)
+		here := base
+		if flt.active() {
+			here = sessionsHref(flt.repo, flt.state, false)
+		}
+		p.RefreshHref, p.ToggleHref, p.ToggleText = here, sessionsHrefArchived(flt, true), "Show archived"
+		if archived {
+			p.RefreshHref, p.ToggleHref, p.ToggleText = sessionsHrefArchived(flt, true), here, "Hide archived"
 		}
 		if _, none := d.src.(NullSource); none {
 			p.State = &stateBlock{Class: "state", Heading: "No data source", Text: "No data source is connected."}
@@ -410,13 +424,27 @@ func (d *dash) listHandler(base, active string) http.Handler {
 			return
 		}
 		p.Rows, p.Truncate = listRows(rows, d.red)
-		p.CountText = sessionsCountText(len(rows))
+		total := len(p.Rows)
+		if flt.active() {
+			p.Rows, p.FilterNote = flt.apply(p.Rows, sessionsHref("", "", archived))
+			// The live poll rebuilds the list from the unfiltered JSON model, which would drop a filter the script cannot see (a repository
+			// key or the stalled state): a filtered page is a snapshot, and Refresh reloads it with its filter.
+			p.Poll = ""
+		}
+		p.CountText = sessionsCountText(len(p.Rows))
+		if flt.active() {
+			p.CountText = fmt.Sprintf("%d of %d sessions", len(p.Rows), total)
+		}
 		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), relTime(now, now)
 		for i := range p.Rows {
 			p.Rows[i].LastRel = relTimeISO(now, p.Rows[i].LastISO)
 		}
 		p.SessionGroups = groupRows(p.Rows)
-		if len(p.Rows) == 0 {
+		switch {
+		case len(p.Rows) == 0 && flt.active():
+			p.State = &stateBlock{Class: "state", Heading: "No matching sessions", Text: "No session this Bridge lists matches this filter.",
+				LinkHref: sessionsHref("", "", archived), LinkText: "Clear filter"}
+		case len(p.Rows) == 0:
 			p.State = &stateBlock{Class: "state", Heading: "No sessions", Text: "This Bridge lists no session you may see. Archived sessions are hidden unless you ask for them.",
 				LinkHref: p.ToggleHref, LinkText: p.ToggleText}
 		}

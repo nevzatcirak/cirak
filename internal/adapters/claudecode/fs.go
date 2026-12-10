@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+	"time"
 )
 
 // FileInfo is the subset of lstat the validators need.
@@ -13,6 +14,8 @@ type FileInfo struct {
 	Mode  fs.FileMode // type and permission bits (setuid/sticky as fs.Mode flags)
 	UID   uint32
 	Nlink uint64
+	// MTime is the modification time (ADR-035 S3's quiet-transcript check). The zero time means the seam gave none.
+	MTime time.Time
 }
 
 // FS is the lstat seam; production uses OSFS, tests use a fake.

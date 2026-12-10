@@ -132,6 +132,14 @@ The desk runs it after the prepared change is applied and records the exact stat
   messages is not caught (docs/deploy/DASHBOARD.md). Tool outputs and bash command text are collapsed by default.
 - Cirak does not see the text a person types in Claude Chat until it arrives as `send_prompt`; the timeline is not a full chat
   transcript.
+- **The Overview is navigable (rc.6 hotfix, D68).** The repository name, each state chip, the running figure and the state-bar legend are plain GET links to
+  `/sessions?repo=<12 hex>&state=<word>` (the repository key is the first 12 hex characters of the SHA-256 of the root; the root itself is never in a URL; the
+  state words are `idle`, `running`, `waiting` / `waiting_for_permission`, `unknown`, `stalled`) or, for completed and failed executions, to `/executions`. The gate forwards
+  `repo`, `state` and `harness` (`opencode`, `claudecode`) on `/sessions` only, each in that one valid form, and drops any other value or key without an error. A
+  filtered Sessions page says what it is filtered by, has a "Clear filter" link and does not refresh itself (the live list would drop the filter); Refresh reloads it.
+- **A plain "not found" on a page the console lists.** The gate and the dashboard share one route table, so an allowlisted page such as `/sessions` that answers 404 means the
+  Bridge's dashboard is a different build than this console (restart the Bridge after an upgrade). The gate passes the 404 through unchanged and writes one journal line
+  `console_access` with `outcome=upstream_not_found`, `reason=route_not_served` and the route template; a path the gate itself refuses is `outcome=refused`, `reason=path`.
 - The gate writes one `console_access` journal line per request, refusals included; a client that keeps sending refused
   requests produces one line each. Size or rate-limit the journal accordingly; the `rate` reason marks the lines written while
   a peer is blocked. Nothing is sampled or dropped.

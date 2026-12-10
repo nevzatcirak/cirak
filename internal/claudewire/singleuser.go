@@ -57,7 +57,8 @@ type WorkerConfig struct {
 	MaxBudgetUSD string
 	MinFree      uint64
 
-	// Test seams; nil takes the production value.
+	// Test seams; nil takes the production value. Proc is the process table of the single-writer scan (ADR-035 S3).
+	Proc      claudecode.ProcFS
 	Host      claudecode.WorkerHost
 	SandboxFS claudecode.FS
 	RecordFS  claudecode.FS
@@ -95,7 +96,9 @@ func workerRuntime(cfg SingleUserConfig, tree claudecode.TreeFS) (*claudecode.Wo
 			}
 			return false, unknown()
 		},
-		MaxTurns: wc.MaxTurns, RunMax: wc.RunMax, MaxBudgetUSD: wc.MaxBudgetUSD, MinFree: wc.MinFree, SandboxFS: wc.SandboxFS}
+		MaxTurns: wc.MaxTurns, RunMax: wc.RunMax, MaxBudgetUSD: wc.MaxBudgetUSD, MinFree: wc.MinFree, SandboxFS: wc.SandboxFS,
+		// ADR-035 S3: the single-writer scan over the real /proc (Linux only), for the Bridge's own uid and every installed Claude Code binary.
+		Holders: &claudecode.HolderScan{FS: procFS(wc), UID: cfg.ServiceUID, Families: wc.CommandDirs}}
 	return rt, discs, nil
 }
 
@@ -295,3 +298,11 @@ func (h *Harness) CreateSession(ctx context.Context, p claudecode.CreateParams) 
 
 // CanCreate reports whether create_session for claudecode is configured: the single-user mode with root admission.
 func (h *Harness) CanCreate() bool { return h.RootAdmission() }
+
+// procFS is the process table of the single-writer scan: the test seam, else the real /proc reader (which never opens environ).
+func procFS(wc *WorkerConfig) claudecode.ProcFS {
+	if wc.Proc != nil {
+		return wc.Proc
+	}
+	return OSProcFS{}
+}

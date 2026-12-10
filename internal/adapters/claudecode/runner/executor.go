@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -94,11 +95,14 @@ type Executor struct {
 	cfg      Config
 	sessions map[string]claudecode.Session
 
-	mu       sync.Mutex
-	closed   bool
-	runs     map[string]*run
-	busy     map[string]string
-	keys     map[string]string
+	mu     sync.Mutex
+	closed bool
+	runs   map[string]*run
+	busy   map[string]string
+	keys   map[string]string
+	// lastEnd is the end of the Bridge's last run on each session (memory only: a restart forgets it, and the quiet-transcript check then treats
+	// any recent write as foreign, ADR-035 section 4).
+	lastEnd  map[string]time.Time
 	fps      map[string][32]byte
 	pending  map[string]chan struct{}
 	closing  chan struct{} // closed by the first Close
@@ -185,7 +189,7 @@ func New(cfg Config) (*Executor, error) {
 		return nil, err
 	}
 	e := &Executor{cfg: cfg, sessions: map[string]claudecode.Session{}, runs: map[string]*run{}, busy: map[string]string{},
-		keys: map[string]string{}, fps: map[string][32]byte{}, pending: map[string]chan struct{}{}, closing: make(chan struct{})}
+		keys: map[string]string{}, lastEnd: map[string]time.Time{}, fps: map[string][32]byte{}, pending: map[string]chan struct{}{}, closing: make(chan struct{})}
 	for _, s := range cfg.Sessions {
 		if !cfg.Locks.Held(s.ID) {
 			return nil, errors.New("runner: the writer lock of " + s.ID + " is not held")
@@ -473,6 +477,12 @@ func workerDefaults(w claudecode.WorkerRuntime) (claudecode.WorkerRuntime, error
 	if w.MinFree == 0 {
 		w.MinFree = claudecode.WorkerMinFreeDefault
 	}
+	if w.QuietWindow <= 0 {
+		w.QuietWindow = claudecode.WorkerQuietWindowDefault
+	}
+	if w.HolderTick <= 0 {
+		w.HolderTick = claudecode.WorkerHolderTickDefault
+	}
 	switch {
 	case w.Host == nil:
 		return w, errors.New("runner: the worker profile needs its host")
@@ -601,6 +611,9 @@ func (e *Executor) workerPreflight(r *run, root, dir string) error {
 	if err != nil || free < w.MinFree {
 		return execution.Fail("SESSION_LIMIT", "disk_low: free space below limits.claude_worker_min_free")
 	}
+	if err := e.singleWriter(r, dir); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.workerRoot, r.worker, r.runMax = root, &run, w.RunMax
@@ -613,6 +626,7 @@ func (e *Executor) release(session, id string) {
 	e.mu.Lock()
 	if e.busy[session] == id {
 		delete(e.busy, session)
+		e.lastEnd[session] = e.cfg.Now()
 	}
 	e.mu.Unlock()
 }
@@ -948,4 +962,66 @@ func workerRenderRefusal(err error) error {
 		return execution.Fail("FORBIDDEN", "the worker settings could not be rendered: "+we.Reason())
 	}
 	return execution.Fail("FORBIDDEN", "the worker settings could not be rendered")
+}
+
+// ---- ADR-035 slice S3: the single writer ---------------------------------------------------------------------------------
+
+// ownPIDs are the pids of the Bridge's own children, which the process scan never counts as holders. Pid is part of Child, so a production child always names
+// itself (review #1073 P1); a fake with no pid (0) contributes nothing and the scan then counts it, which can only refuse more.
+func (e *Executor) ownPIDs() map[int]bool {
+	e.mu.Lock()
+	runs := make([]*run, 0, len(e.runs))
+	for _, r := range e.runs {
+		runs = append(runs, r)
+	}
+	e.mu.Unlock()
+	own := map[int]bool{}
+	for _, r := range runs {
+		r.mu.Lock()
+		if r.child != nil && r.child.Pid() > 0 {
+			own[r.child.Pid()] = true
+		}
+		r.mu.Unlock()
+	}
+	return own
+}
+
+// holderRefusal is the SESSION_BUSY of a start refused by the single-writer check. The reason is a closed word; the message carries the process
+// count only, never a pid, a path or a command line.
+func holderRefusal(reason, text string) *execution.Error {
+	return &execution.Error{Code: "SESSION_BUSY", Reason: reason, Retryable: true, Message: reason + ": " + text}
+}
+
+// singleWriter is the check before every worker start (ADR-035 section 4): the process scan, then the quiet transcript. Either refusal is a
+// retryable SESSION_BUSY; a scan that cannot finish refuses (fail closed); an unavailable one is FORBIDDEN (the worker profile is Linux-only).
+func (e *Executor) singleWriter(r *run, dir string) error {
+	w := e.cfg.SingleUser.Worker
+	if w.Holders == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), claudecode.DefaultScanBound+time.Second)
+	defer cancel()
+	n, err := w.Holders.Holders(ctx, dir, e.ownPIDs())
+	switch {
+	case errors.Is(err, claudecode.ErrScanUnavailable):
+		return execution.Fail("FORBIDDEN", "scan_unavailable: the single-writer process scan is not available here, so the worker profile does not run")
+	case err != nil:
+		return holderRefusal("scan_incomplete", "the process scan did not finish within its bound; retry")
+	case n > 0:
+		return holderRefusal("interactive_holder", fmt.Sprintf("an interactive claude (%d process(es)) holds this session or a directory around it; close it and retry", n))
+	}
+	fsys := w.TranscriptFS
+	if fsys == nil {
+		fsys = claudecode.OSFS{}
+	}
+	e.mu.Lock()
+	last := e.lastEnd[r.session]
+	e.mu.Unlock()
+	if terr := claudecode.TranscriptQuiet(fsys, r.transcript, last, e.cfg.Now(), w.QuietWindow); terr != nil {
+		if errors.Is(terr, claudecode.ErrTranscriptActive) {
+			return holderRefusal("transcript_active", "the transcript was written in the last "+w.QuietWindow.String()+" by something other than this Bridge; retry later")
+		}
+		return holderRefusal("transcript_active", "the transcript cannot be inspected, so it cannot be shown quiet; retry")
+	}
+	return nil
 }

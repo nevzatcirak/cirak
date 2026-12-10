@@ -1010,6 +1010,9 @@
                 "state": {
                   "type": "string"
                 },
+                "stop_reason": {
+                  "type": "string"
+                },
                 "unavailable_since": {
                   "type": [
                     "null",
@@ -1737,6 +1740,9 @@
               "type": "string"
             },
             "state": {
+              "type": "string"
+            },
+            "stop_reason": {
               "type": "string"
             },
             "unavailable_since": {
@@ -2743,6 +2749,9 @@
               "type": "string"
             },
             "state": {
+              "type": "string"
+            },
+            "stop_reason": {
               "type": "string"
             },
             "unavailable_since": {
@@ -4250,6 +4259,9 @@
             "state": {
               "type": "string"
             },
+            "stop_reason": {
+              "type": "string"
+            },
             "unavailable_since": {
               "type": [
                 "null",
@@ -4755,6 +4767,9 @@
                   "type": "string"
                 },
                 "state": {
+                  "type": "string"
+                },
+                "stop_reason": {
                   "type": "string"
                 },
                 "unavailable_since": {

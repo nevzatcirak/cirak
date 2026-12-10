@@ -377,3 +377,10 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 }
 .repos td:last-child { text-align: right; white-space: nowrap; }
 .repos th:last-child { text-align: right; }
+
+/* rc.6 hotfix (D68): the Overview's numbers and names are links. They keep their look; focus is the browser's own ring. */
+a.chip-link, a.hero-link, a.ob-link { text-decoration: none; }
+a.hero-link { color: inherit; }
+a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: baseline; }
+a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underline; }
+.filter-note { margin: 0.5rem 0; }

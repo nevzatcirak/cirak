@@ -56,6 +56,7 @@ func (c *fakeChild) WriteStdin(p []byte) (int, error) { return len(p), nil }
 func (c *fakeChild) CloseStdin() error                { return nil }
 func (c *fakeChild) Wait() runner.Exit                { return <-c.exitCh }
 func (c *fakeChild) GroupEmpty() (bool, error)        { return true, nil }
+func (c *fakeChild) Pid() int                         { return 0 }
 func (c *fakeChild) finish(x runner.Exit)             { c.once.Do(func() { _ = c.stdoutW.Close(); c.exitCh <- x }) }
 func (c *fakeChild) emit(line string)                 { _, _ = io.WriteString(c.stdoutW, line+"\n") }
 func (c *fakeChild) Signal(s runner.Signal) error {

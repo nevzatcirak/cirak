@@ -1239,6 +1239,19 @@ then reports `profile: "worker"`. The keys:
 | `limits.claude_worker_max_budget_usd` (`CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD`) | none | a decimal of up to 4 digits and 4 decimals (the read-only budget rule); worker runs only |
 | `limits.claude_worker_min_free` (`CIRAK_CLAUDE_WORKER_MIN_FREE`) | 4294967296 (4 GiB) | bytes free under the session directory; below it a worker start is `SESSION_LIMIT` `disk_low` |
 
+- **ADR-035 S3: the single writer.** Before every worker start, and every 30 s during a worker run, the Bridge scans its own uid's processes (`/proc`, Linux only, inside 2 s
+  and 32768 pids) for an interactive `claude`: a process whose `exe` lies in the directory family of `harness.claude.command` or of any installed version (not only the pin), or
+  `node` with a command-line element there, and whose working directory is the session directory, below it **or an ancestor of it** (a sibling and a string-prefix look-alike
+  are not). It reads `exe`, `cwd` and, for `node` only, `cmdline`; it **never opens `environ`**. The Bridge's own children never count; a candidate that cannot be read counts as a
+  possible holder; one that vanished mid-scan does not. A hit before the start is `SESSION_BUSY` (retryable), reason `interactive_holder`, the message naming the **process count only**;
+  a scan that cannot finish is `SESSION_BUSY` `scan_incomplete`; with no process list the start is `FORBIDDEN` `scan_unavailable` (the worker profile is Linux-only). **Quiet transcript:**
+  a transcript written after the end of the Bridge's last run on the session and within the last 120 s is `SESSION_BUSY` `transcript_active` (after a restart the Bridge has no last run, so
+  any write in the window counts and the first start may be refused once); a transcript that cannot be inspected is refused the same way. **A holder that appears during a run** makes the
+  Bridge interrupt **its own child** through the ordinary interrupt path: the execution ends `interrupted` with `stop_reason: "concurrent_writer"` (a new optional field of the execution
+  views, omitted for every other execution) and the guard is released normally; the Bridge never signals the other process; a scan that fails mid-run does not interrupt. An `unknown` end keeps
+  the guard (only the ADR-020 operator release frees it). The idempotency records of runs are kept in memory for the life of the process, so a driver's retry after the run cap plus an hour gets the
+  recorded result; after a **restart** a retry with the same key is a new run, so a driver sends only when `get_session` says `idle`. Residual: a holder started and stopped between two scans
+  is not seen.
 - A worker start also refuses (`FORBIDDEN`, nothing runs) when `/tmp/cw-<w>` is a symlink, foreign-owned or not `0700`, when
   the pinned `settings.json` cannot be written, when `bwrap` or `socat` is not on the child `PATH`, and when an entry directly
   under the lifecycle root or its `.gh` has a name outside `[A-Za-z0-9._-]`: the refusal, `config check` and `doctor` name that
@@ -1865,6 +1878,14 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   `sig` changes. The model contains no relative time, so its ETag stays stable.
 - **Status:** the native response shapes behind the diffs are read from upstream source and are
   **UNVERIFIED against a live server**; the live acceptance (R-DASH) is **NOT_EXERCISED**.
+
+- **The Overview links and the Sessions filter (rc.6 hotfix, D68).** On `/`, the repository name, each state chip, the running figure and the state-bar legend are GET links:
+  `/sessions?repo=<key>[&state=<word>]` (key: the first 12 hex characters of the SHA-256 of the session root; words: `idle`, `running`, `waiting` or `waiting_for_permission`, `unknown`,
+  `stalled`, the last meaning a running session whose current execution has a liveness stall reason) and, for completed and failed executions, `/executions`; `archived=1`
+  is carried along. `/sessions` filters its rows by those two values, says so with a "Clear filter" link and **does not poll** while filtered (the list script rebuilds the
+  unfiltered model). A value outside its closed shape is ignored, never an error. The console gate forwards `repo`, `state` and `harness` (`opencode`, `claudecode`)
+  on `/sessions` only. The overview JSON twin carries none of the links. An upstream 404 on an allowlisted exact page route is journalled by the gate as
+  `console_access` `outcome=upstream_not_found`, `reason=route_not_served` and passed through unchanged.
 
 ### Discovery bootstraps native instances (H4A-F2, 2026-11-05)
 
