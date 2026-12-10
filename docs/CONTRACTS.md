@@ -1222,6 +1222,30 @@ included, is `UNKNOWN_OUTCOME` and the key never starts a second bootstrap.
   admitted) and leaves a real session with its guard held. Until S4 passes, make the first Claude create on a new CLI pin a
   supervised canary and stop on the first `identity_mismatch=true`; clear a held guard with `cirak admin release-guard`.
 
+**ADR-035 S2: the worker profile** (single_user only; absent keys keep every session on the read-only profile, today's argv byte
+for byte). **It does not ship before ADR-035 S4:** the S4 probes and the seccomp unix-socket helper check (ADR-035 3.4 item 5) do
+not exist yet, so while `harness.claude.worker_roots` is set `config check` and `doctor` print the warning "worker profile: the
+sandbox helper and the S4 probes are not verified"; use it only for a supervised trial. A session gets the worker profile only
+when its directory is under a worker root **and** Cirak created it there through `create_session` (the Q9 record under
+`<state>/cirak/claude-worker-created`, written as the last create preflight step, before the bootstrap child); `create_session`
+then reports `profile: "worker"`. The keys:
+
+| Key (environment) | Default | Rule |
+| --- | --- | --- |
+| `harness.claude.worker_roots` (`CIRAK_CLAUDE_WORKER_ROOTS`) | absent: no worker profile | path list; each an existing canonical directory of `[A-Za-z0-9._/-]` whose last component is 1 to 8 `[a-z0-9]`, inside an `acl.roots` root, not overlapping a protected path, all direct children of one configured lifecycle root; refused for uid 0, in `two_user` mode and while the OpenCode layout in `harness.claude.deny_paths` is unknown |
+| `harness.claude.worker_egress` (`CIRAK_CLAUDE_WORKER_EGRESS`) | **unset: no network for sandboxed commands** (an empty `allowedDomains`; ADR-035 3.4 item 7, an S4 U-item) | comma list of at most 32 host names, no scheme, wildcard, port or path; only together with `worker_roots`. ADR-035 recommends `github.com,api.github.com,codeload.github.com,proxy.golang.org,sum.golang.org`; it is not applied by default |
+| `limits.claude_worker_max_turns` (`CIRAK_CLAUDE_WORKER_MAX_TURNS`) | 300 | 1 to 1000; worker runs only |
+| `limits.claude_worker_run_max` (`CIRAK_CLAUDE_WORKER_RUN_MAX`) | 3h | 1m to 8h; worker runs only |
+| `limits.claude_worker_max_budget_usd` (`CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD`) | none | a decimal of up to 4 digits and 4 decimals (the read-only budget rule); worker runs only |
+| `limits.claude_worker_min_free` (`CIRAK_CLAUDE_WORKER_MIN_FREE`) | 4294967296 (4 GiB) | bytes free under the session directory; below it a worker start is `SESSION_LIMIT` `disk_low` |
+
+- A worker start also refuses (`FORBIDDEN`, nothing runs) when `/tmp/cw-<w>` is a symlink, foreign-owned or not `0700`, when
+  the pinned `settings.json` cannot be written, when `bwrap` or `socat` is not on the child `PATH`, and when an entry directly
+  under the lifecycle root or its `.gh` has a name outside `[A-Za-z0-9._-]`: the refusal, `config check` and `doctor` name that
+  entry (quoted, never a path); rename or remove it.
+- A directory under a worker root outside `^/[A-Za-z0-9._/-]+$` is `INVALID_INPUT` `worker_path_charset`, never a fall back to
+  the read-only profile.
+
 - **Authority** is the lifecycle configuration plus the live directory (ADR-022 3.2), not the
   ACL: a created session is NOT in `CIRAK_ALLOWED_SESSIONS` and the existing tools do not act on
   it (ADR-022 3.2 O1/O2/O3 is undecided; until S9 the operator adds the ID to the ACL).

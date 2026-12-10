@@ -587,7 +587,7 @@ func (d *dash) buildOverview(ctx context.Context) (overviewView, error) {
 	ov := overviewView{}
 	archived := ArchivedShown(ctx)
 	ov.Hero = buildHero(execs)
-	if !ov.Hero.Empty {
+	if !ov.Hero.Empty && ov.Hero.Running > 0 { // a figure of zero has no running session to open
 		ov.Hero.Href = sessionsHref("", "running", archived)
 	}
 	ov.Legend = overviewBuckets(execs, now)

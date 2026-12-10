@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
@@ -29,11 +31,72 @@ type SingleUserConfig struct {
 	MaxBudgetUSD  string
 	ServiceUID    uint32
 
+	// Worker is the ADR-035 worker profile (harness.claude.worker_roots); nil keeps every session read-only.
+	Worker *WorkerConfig
+
 	// Test seams; zero values take the production defaults.
 	FS      claudecode.FS
 	Tree    claudecode.TreeFS
 	Spawner runner.Spawner
 	Runner  runner.Config
+}
+
+// WorkerConfig is the resolved worker profile configuration (ADR-035 3.1, 3.4, 3.6).
+type WorkerConfig struct {
+	Roots       []string // harness.claude.worker_roots, canonical
+	Lifecycle   string   // the lifecycle root that holds every worker root as a direct child
+	Egress      []string // harness.claude.worker_egress
+	ConfigBase  string   // the parent of every worker's CLAUDE_CONFIG_DIR (Q7 a)
+	RecordDir   string   // the creation record directory (Q9)
+	OpenCode    []string // the recorded OpenCode layout
+	CommandDirs []string // the directories of the claude command and its installed versions
+	Toolchain   []string
+
+	MaxTurns     int
+	RunMax       time.Duration
+	MaxBudgetUSD string
+	MinFree      uint64
+
+	// Test seams; nil takes the production value.
+	Host      claudecode.WorkerHost
+	SandboxFS claudecode.FS
+	RecordFS  claudecode.FS
+}
+
+// workerRuntime builds the runner's worker configuration and one discovery per worker root over that worker's
+// CLAUDE_CONFIG_DIR.
+func workerRuntime(cfg SingleUserConfig, tree claudecode.TreeFS) (*claudecode.WorkerRuntime, map[string]*claudecode.Discovery, error) {
+	wc := cfg.Worker
+	pol := claudecode.WorkerPolicy{Home: cfg.Home, Deny: cfg.Deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress,
+		ConfigBase: wc.ConfigBase, OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain}
+	if err := pol.Check(); err != nil {
+		return nil, nil, fmt.Errorf("claude: worker profile: %w", err)
+	}
+	discs := map[string]*claudecode.Discovery{}
+	for _, r := range wc.Roots {
+		w, _ := claudecode.WorkerName(r)
+		discs[r] = &claudecode.Discovery{FS: tree, Home: cfg.Home, Roots: []string{r}, ConfigRoot: pol.ConfigDir(w)}
+	}
+	unknown := func() error { return &claudecode.Refusal{Reason: "not a worker root"} }
+	host := wc.Host
+	if host == nil {
+		host = OSWorkerHost{}
+	}
+	rt := &claudecode.WorkerRuntime{Policy: pol, Host: host, Record: claudecode.WorkerRecord{Dir: wc.RecordDir, UID: cfg.ServiceUID, FS: wc.RecordFS},
+		Resolve: func(ctx context.Context, root, uuid string) (claudecode.Admitted, error) {
+			if d := discs[root]; d != nil {
+				return d.Resolve(ctx, uuid)
+			}
+			return claudecode.Admitted{}, unknown()
+		},
+		Exists: func(ctx context.Context, root, uuid string) (bool, error) {
+			if d := discs[root]; d != nil {
+				return d.Exists(ctx, uuid)
+			}
+			return false, unknown()
+		},
+		MaxTurns: wc.MaxTurns, RunMax: wc.RunMax, MaxBudgetUSD: wc.MaxBudgetUSD, MinFree: wc.MinFree, SandboxFS: wc.SandboxFS}
+	return rt, discs, nil
 }
 
 // OpenSingleUser builds the adapter in the single-user mode. On any error nothing stays open.
@@ -96,6 +159,16 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 	h := &Harness{}
 	rc.SingleUser = &claudecode.SingleUserRuntime{Home: cfg.Home, UID: cfg.ServiceUID, Deny: cfg.Deny, Resolve: disc.Resolve, Exists: disc.Exists, Tree: tree,
 		RootCheck: h.CheckRoot}
+	if cfg.Worker != nil {
+		wrt, discs, err := workerRuntime(cfg, tree)
+		if err != nil {
+			locks.Close()
+			_ = store.Close()
+			return nil, err
+		}
+		rc.SingleUser.Worker = wrt
+		h.workers, h.record = discs, wrt.Record
+	}
 	rc.Locks, rc.History = locks, store
 	if cfg.Spawner != nil {
 		rc.Spawner = cfg.Spawner
@@ -149,10 +222,37 @@ func (h *Harness) AdmitByRoot(ctx context.Context, id string) (claudecode.Sessio
 		return claudecode.Session{}, claudecode.ErrNotAdmitted
 	}
 	a, err := h.disc.Resolve(ctx, uuid)
+	if errors.Is(err, claudecode.ErrNotAdmitted) && len(h.workers) > 0 {
+		a, err = h.admitWorker(ctx, uuid)
+	}
 	if err != nil {
 		return claudecode.Session{}, err
 	}
 	return claudecode.Session{ID: a.ID, Root: a.Dir, Admitted: &a}, nil
+}
+
+// admitWorker admits a session the Bridge created under a worker root (ADR-035 Q7 a, Q9): its transcript lies in exactly
+// one worker's CLAUDE_CONFIG_DIR, and the creation record holds its uuid. Anything else is not admitted.
+func (h *Harness) admitWorker(ctx context.Context, uuid string) (claudecode.Admitted, error) {
+	var hit *claudecode.Admitted
+	for _, d := range h.workers {
+		a, err := d.Resolve(ctx, uuid)
+		switch {
+		case err == nil:
+			if hit != nil {
+				return claudecode.Admitted{}, &claudecode.Refusal{Reason: "the session id is present under more than one worker"}
+			}
+			a := a
+			hit = &a
+		case errors.Is(err, claudecode.ErrNotAdmitted):
+		default:
+			return claudecode.Admitted{}, err
+		}
+	}
+	if hit == nil || !h.record.Has(uuid) {
+		return claudecode.Admitted{}, &claudecode.Refusal{Reason: "no transcript carries this session id"}
+	}
+	return *hit, nil
 }
 
 // ListByRoot lists the sessions the names-only resolution admits (one budget for the whole call).
@@ -168,6 +268,18 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 	for _, a := range list {
 		out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir})
 	}
+	for _, d := range h.workers {
+		wl, err := d.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range wl {
+			if h.record.Has(a.UUID) { // Q9: only the sessions the Bridge created under a worker root
+				out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
 

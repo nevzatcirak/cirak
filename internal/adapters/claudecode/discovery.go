@@ -80,11 +80,14 @@ func (l DiscoveryLimits) withDefaults() DiscoveryLimits {
 
 // Discovery resolves the names under <Home>/.claude/projects to admitted sessions. It keeps no state between calls.
 type Discovery struct {
-	FS     TreeFS
-	Home   string   // the caller's real HOME, absolute and clean
-	Roots  []string // the canonical allowed roots (acl.roots)
-	Now    func() time.Time
-	Limits DiscoveryLimits
+	FS    TreeFS
+	Home  string   // the caller's real HOME, absolute and clean
+	Roots []string // the canonical allowed roots (acl.roots)
+	// ConfigRoot is the Claude configuration directory whose projects tree is read: empty means <Home>/.claude. A worker
+	// root's discovery reads that worker's CLAUDE_CONFIG_DIR (ADR-035 2.2 "Config root", Q7 a).
+	ConfigRoot string
+	Now        func() time.Time
+	Limits     DiscoveryLimits
 }
 
 // Errors of the resolution.
@@ -302,13 +305,29 @@ func (d *Discovery) underRoot(dir string) bool {
 	return false
 }
 
-// store checks the layout of item 6: ~/.claude and ~/.claude/projects are real directories (never symlinks).
-func (c *call) store() (string, error) {
-	home := c.d.Home
+// configRoot is the configuration directory of this discovery: ConfigRoot, or <Home>/.claude.
+func (d *Discovery) configRoot() (string, error) {
+	home := d.Home
 	if home == "" || !path.IsAbs(home) || path.Clean(home) != home || home == "/" {
 		return "", refuse("the home directory is not usable")
 	}
-	for _, p := range []string{home + "/.claude", home + "/.claude/projects"} {
+	if d.ConfigRoot == "" {
+		return home + "/.claude", nil
+	}
+	if !validSettingsPath(d.ConfigRoot) {
+		return "", refuse("the configuration directory is not usable")
+	}
+	return d.ConfigRoot, nil
+}
+
+// store checks the layout of item 6: ~/.claude (or the configuration directory) and its projects directory are real
+// directories (never symlinks).
+func (c *call) store() (string, error) {
+	root, err := c.d.configRoot()
+	if err != nil {
+		return "", err
+	}
+	for _, p := range []string{root, root + "/projects"} {
 		info, err := c.lstat(p)
 		if err != nil {
 			if errors.Is(err, ErrBudget) {
@@ -320,7 +339,7 @@ func (c *call) store() (string, error) {
 			return "", refuse("the session store is not a real directory")
 		}
 	}
-	return home + "/.claude/projects", nil
+	return root + "/projects", nil
 }
 
 // resolveName is item 3: the real directories d with encode(d) == name, by walking names from "/" (lstat only, no symlink
@@ -496,12 +515,12 @@ func (d *Discovery) Exists(ctx context.Context, uuid string) (bool, error) {
 		return false, errors.New("claudecode: invalid session id")
 	}
 	c := d.newCall(ctx)
-	home := d.Home
-	if home == "" || !path.IsAbs(home) || path.Clean(home) != home || home == "/" {
-		return false, refuse("the home directory is not usable")
+	root, err := d.configRoot()
+	if err != nil {
+		return false, err
 	}
-	projects := home + "/.claude/projects"
-	for _, p := range []string{home + "/.claude", projects} {
+	projects := root + "/projects"
+	for _, p := range []string{root, projects} {
 		info, err := c.lstat(p)
 		if errors.Is(err, ErrBudget) {
 			return false, err

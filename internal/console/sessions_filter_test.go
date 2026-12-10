@@ -118,3 +118,29 @@ type roundTrip404 struct{}
 func (roundTrip404) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("404 page not found\n")), Request: r}, nil
 }
+
+// Review #1065 P3-4: only a 404 on an allowlisted page is a route problem. An upstream 403, 500 or 502 on the same page is not, and writes no
+// upstream_not_found line (that word would send the operator looking for a version mismatch that is not there).
+func TestGateJournalsNothingForAnUpstreamErrorOtherThanNotFound(t *testing.T) {
+	for _, code := range []int{400, 403, 429, 500, 502, 503} {
+		var got []Access
+		g, _, _ := newGate(t, func(o *Options) {
+			o.Transport = roundTripStatus(code)
+			o.Journal = func(a Access) { got = append(got, a) }
+		})
+		if w := serve(g, req("GET", "/sessions")); w.Code != code {
+			t.Fatalf("upstream %d: the response was changed to %d", code, w.Code)
+		}
+		for _, a := range got {
+			if a.Outcome == "upstream_not_found" {
+				t.Errorf("upstream %d was journalled as upstream_not_found: %+v", code, a)
+			}
+		}
+	}
+}
+
+type roundTripStatus int
+
+func (c roundTripStatus) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: int(c), Header: http.Header{}, Body: io.NopCloser(strings.NewReader("x")), Request: r}, nil
+}

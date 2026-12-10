@@ -2,6 +2,9 @@ package dashboard
 
 import (
 	"net/url"
+	"os"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -201,5 +204,68 @@ func TestTheClearFilterLinkLeadsToTheUnfilteredList(t *testing.T) {
 	_, body, _ = fetch(h, "/sessions?repo="+RepoKey("/srv/none"))
 	if !strings.Contains(body, `href="/sessions">Clear filter</a>`) {
 		t.Errorf("the empty-result state has no clear link:\n%s", body)
+	}
+}
+
+// Review #1065 P2-1 (rc.6 hotfix): the list script rewrites the address bar after it loads (JS-4). On a page the SERVER filtered it must keep
+// the server's values: the repository key and any state word the server accepts, including the ones the state select has no option for
+// (`stalled`, the short `waiting`). Without that, reload, share or copy of a filtered page lost its filter.
+func TestTheListScriptKeepsTheServerFilterInTheAddressBar(t *testing.T) {
+	rows := []map[string]any{
+		sessionTR("opencode", "running", "Fix flaky retry test ses_demo0001 /srv/work/payments-api/services/billing"),
+		sessionTR("opencode", "idle", "Spike cache ses_demo0003 /srv/work/spikes/cache"),
+	}
+	key := RepoKey("/srv/work/spikes/cache")
+	for name, tc := range map[string]struct{ search, want string }{
+		"repository":              {"?repo=" + key, "/sessions?repo=" + key},
+		"stalled has no option":   {"?state=stalled", "/sessions?state=stalled"},
+		"waiting has no option":   {"?state=waiting", "/sessions?state=waiting"},
+		"archived repo and state": {"?archived=1&repo=" + key + "&state=idle", "/sessions?archived=1&repo=" + key + "&state=idle"},
+		"a state the select has":  {"?state=running", "/sessions?state=running"},
+	} {
+		res := runJS(t, map[string]any{"dom": listDOM(rows...), "pathname": "/sessions", "search": tc.search,
+			"steps": []any{map[string]any{"read": []string{"f-state"}}}})
+		if len(res.Log.ReplaceState) == 0 {
+			t.Errorf("%s: the script never wrote the address bar", name)
+			continue
+		}
+		for _, got := range res.Log.ReplaceState {
+			if got != tc.want {
+				t.Errorf("%s: replaceState %q, want %q (the server filter was dropped)", name, got, tc.want)
+			}
+		}
+	}
+	// a value that is not a server filter value is not kept (the address bar never echoes arbitrary text)
+	res := runJS(t, map[string]any{"dom": listDOM(rows...), "pathname": "/sessions", "search": "?repo=../etc&state=bogus",
+		"steps": []any{map[string]any{"read": []string{"f-state"}}}})
+	for _, got := range res.Log.ReplaceState {
+		if got != "/sessions" {
+			t.Errorf("a malformed server filter was echoed: %q", got)
+		}
+	}
+}
+
+// The word list of the list script is the server's: a new state word in one place and not the other would drop that filter from the address bar.
+func TestTheListScriptKnowsTheSameStateWordsAsTheServer(t *testing.T) {
+	b, err := os.ReadFile("assets/dashboard.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`var serverStates = \[([^\]]*)\]`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("dashboard.js has no serverStates list")
+	}
+	var js []string
+	for _, w := range regexp.MustCompile(`'([a-z_]+)'`).FindAllSubmatch(m[1], -1) {
+		js = append(js, string(w[1]))
+	}
+	var go_ []string
+	for w := range stateFilterWords {
+		go_ = append(go_, w)
+	}
+	sort.Strings(js)
+	sort.Strings(go_)
+	if strings.Join(js, ",") != strings.Join(go_, ",") {
+		t.Fatalf("the script's state words %v differ from the server's %v", js, go_)
 	}
 }
