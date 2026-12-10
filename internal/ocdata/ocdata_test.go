@@ -234,6 +234,8 @@ func (r *recFS) ReadHeader(p string) ([]byte, error) {
 func TestInspectTouchesOnlyTheDirectoryTheThreeNamesAndTheHeader(t *testing.T) {
 	d := dataDir(t, 0o700)
 	put(t, filepath.Join(d, "opencode.db"), 0o600, header(4096, 100, 1, 1, 1), 4096*100)
+	put(t, filepath.Join(d, "opencode.db-wal"), 0o600, header(4096, 100, 90, 1, 1), 4096*100)
+	put(t, filepath.Join(d, "opencode.db-shm"), 0o600, header(4096, 100, 90, 1, 1), 4096*100)
 	put(t, filepath.Join(d, "auth.json"), 0o600, []byte(`{"key":"secret"}`), 0)
 	put(t, filepath.Join(d, "other.db"), 0o600, header(4096, 100, 1, 1, 1), 4096*100)
 	r := &recFS{}
