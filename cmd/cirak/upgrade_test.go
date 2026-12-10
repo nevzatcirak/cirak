@@ -11,10 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/asn1"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -28,6 +25,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/release"
+	"github.com/nevzatcirak/cirak/internal/release/releasetest"
 )
 
 // ADR-032 S3 RED tests: the upgrade command with a local --from-dir fixture, a fake running binary, a fake
@@ -126,7 +124,7 @@ func (h *upHarness) deps() upgradeDeps {
 		},
 		sleep: func(time.Duration) { h.sleepCalls++ },
 		verify: func(bundle, checksums []byte) (*release.Verified, error) {
-			return release.Verify(bundle, checksums, release.VerifyOptions{Roots: h.roots})
+			return release.Verify(bundle, checksums, release.VerifyOptions{Roots: h.roots, RekorKeys: upRekorKeys()})
 		},
 		rand: rand.Reader,
 	}
@@ -186,6 +184,19 @@ func newTestUpCA(t *testing.T) *testUpCA {
 	return &testUpCA{key: key, cert: cert, certDER: der}
 }
 
+// upLog is the test transparency log of the upgrade tests' bundles.
+var upLog = func() *releasetest.Log {
+	l, err := releasetest.NewLog()
+	if err != nil {
+		panic(err)
+	}
+	return l
+}()
+
+func upRekorKeys() map[string]release.RekorKey {
+	return map[string]release.RekorKey{string(upLog.ID()): {Key: upLog.PublicKey(), Start: time.Unix(1, 0)}}
+}
+
 func rootsForUp(ca *testUpCA) *x509.CertPool {
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.certDER}))
@@ -202,46 +213,22 @@ func signUpBundle(t *testing.T, message []byte, ca *testUpCA, identity string) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuerExt, _ := asn1.Marshal(testIssuer)
 	now := time.Now()
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(2),
-		Subject:      pkix.Name{CommonName: "cirak release"},
-		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(24 * time.Hour),
-		URIs:         []*url.URL{u},
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
-		ExtraExtensions: []pkix.Extension{
-			{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 1}, Value: issuerExt},
-		},
+		SerialNumber:    big.NewInt(2),
+		Subject:         pkix.Name{CommonName: "cirak release"},
+		NotBefore:       now.Add(-time.Hour),
+		NotAfter:        now.Add(24 * time.Hour),
+		URIs:            []*url.URL{u},
+		KeyUsage:        x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		ExtraExtensions: releasetest.IssuerExtensions(testIssuer),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256(message)
-	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := (key.Curve.Params().BitSize + 7) / 8
-	sig := make([]byte, 2*n)
-	r.FillBytes(sig[:n])
-	s.FillBytes(sig[n:])
-	b := map[string]any{
-		"mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.2",
-		"verificationMaterial": map[string]any{
-			"x509CertificateChain": map[string]any{
-				"certificates": []map[string]string{{"rawBytes": base64.StdEncoding.EncodeToString(der)}},
-			},
-		},
-		"messageSignature": map[string]any{
-			"messageDigest": map[string]any{"algorithm": "SHA2_256", "digest": base64.StdEncoding.EncodeToString(digest[:])},
-			"signature":     base64.StdEncoding.EncodeToString(sig),
-		},
-	}
-	out, err := json.Marshal(b)
+	out, err := upLog.Bundle(message, key, der, nil, releasetest.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,11 +541,12 @@ func (h *upHarness) pollTimeoutForTest() {}
 
 func TestUpgradeCheckPrintsCurrentAndLatestOnly(t *testing.T) {
 	h := newUpHarness(t)
-	code := h.run("--check")
+	h.buildRelease("v0.3.0", true)
+	code := h.run("--check", "--from-dir", h.relDir)
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, h.all())
 	}
-	mustContainUp(t, h.out.String(), "current: v0.2.0", "latest: latest")
+	mustContainUp(t, h.out.String(), "current: v0.2.0", "latest: v0.3.0")
 	if h.startCalls != 0 {
 		t.Errorf("--check acted on the service")
 	}
@@ -603,6 +591,11 @@ func TestUpgradeRefusesANonWritableSystemBinary(t *testing.T) {
 	if err := os.WriteFile(sys, []byte("sys"), 0o444); err != nil {
 		t.Fatal(err)
 	}
+	// the directory decides: rename needs it writable (#1056 P1-3).
+	if err := os.Chmod(filepath.Dir(sys), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(sys), 0o755) })
 	h.exe = sys
 	code := h.run("--from-dir", h.relDir, "--version", "v0.3.0")
 	if code == 0 {
