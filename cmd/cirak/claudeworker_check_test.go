@@ -103,9 +103,13 @@ func TestWorkerConfigRefusals(t *testing.T) {
 			}
 			c.env["CIRAK_CLAUDE_WORKER_ROOTS"] = alias
 		}, "must be canonical"},
-		"missing root":     {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_ROOTS"] = filepath.Join(c.lifecycle, "zz") }, "must be canonical"},
-		"name over 8":      {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_ROOTS"] = mkdirOK(t, filepath.Join(c.lifecycle, "abcdefghi")) }, "1 to 8 characters"},
-		"two parents":      {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_ROOTS"] += ":" + mkdirOK(t, filepath.Join(c.rootA, "n")) }, "direct children of one lifecycle root"},
+		"missing root": {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_ROOTS"] = filepath.Join(c.lifecycle, "zz") }, "must be canonical"},
+		"name over 8": {func(t *testing.T, c *wkCheck) {
+			c.env["CIRAK_CLAUDE_WORKER_ROOTS"] = mkdirOK(t, filepath.Join(c.lifecycle, "abcdefghi"))
+		}, "1 to 8 characters"},
+		"two parents": {func(t *testing.T, c *wkCheck) {
+			c.env["CIRAK_CLAUDE_WORKER_ROOTS"] += ":" + mkdirOK(t, filepath.Join(c.rootA, "n"))
+		}, "direct children of one lifecycle root"},
 		"not a lifecycle":  {func(t *testing.T, c *wkCheck) { c.writeLifecycle(t, c.rootA) }, "is not a lifecycle root"},
 		"no lifecycle":     {func(t *testing.T, c *wkCheck) { delete(c.env, "CIRAK_LIFECYCLE_CONFIG") }, "needs lifecycle.config_file"},
 		"egress scheme":    {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_EGRESS"] = "https://github.com" }, "worker_egress"},
@@ -117,7 +121,7 @@ func TestWorkerConfigRefusals(t *testing.T) {
 		"turns 1001":       {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_MAX_TURNS"] = "1001" }, "claude_worker_max_turns"},
 		"bad budget":       {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD"] = "lots" }, "claude_worker_max_budget_usd"},
 		"bad min free":     {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_MIN_FREE"] = "0" }, "claude_worker_min_free"},
-		"OpenCode unknown": {func(t *testing.T, c *wkCheck) { delete(c.env, "CIRAK_CLAUDE_DENY_PATHS") }, "OpenCode layout"},
+		"OpenCode unknown": {func(t *testing.T, c *wkCheck) { delete(c.env, "CIRAK_CLAUDE_DENY_PATHS") }, "run `cirak init`"},
 		"egress alone": {func(t *testing.T, c *wkCheck) {
 			delete(c.env, "CIRAK_CLAUDE_WORKER_ROOTS")
 		}, "only together with harness.claude.worker_roots"},

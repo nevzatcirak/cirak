@@ -547,8 +547,10 @@ func TestWorkerTmpCheckRefusesSymlinkOwnerAndMode(t *testing.T) {
 		info FileInfo
 		ok   bool
 	}{
-		"private dir":     {FileInfo{Mode: fs.ModeDir | 0o700, UID: 1000}, true},
-		"symlink":         {FileInfo{Mode: fs.ModeSymlink | 0o777, UID: 1000}, false},
+		"private dir": {FileInfo{Mode: fs.ModeDir | 0o700, UID: 1000}, true},
+		"symlink":     {FileInfo{Mode: fs.ModeSymlink | 0o777, UID: 1000}, false},
+		// the symlink check alone: a link reported with the directory bit and a private mode is still refused
+		"private symlink": {FileInfo{Mode: fs.ModeSymlink | fs.ModeDir | 0o700, UID: 1000}, false},
 		"foreign owner":   {FileInfo{Mode: fs.ModeDir | 0o700, UID: 1001}, false},
 		"root owner":      {FileInfo{Mode: fs.ModeDir | 0o700, UID: 0}, false},
 		"mode 0755":       {FileInfo{Mode: fs.ModeDir | 0o755, UID: 1000}, false},
@@ -596,7 +598,7 @@ func TestWorkerRecordIgnoresForgedEntries(t *testing.T) {
 	f := base()
 	f[dir+"/not-a-uuid"] = good
 	f[dir+"/"+strings.ToUpper(wkUUID)] = good
-	if rec(f).Has("not-a-uuid") || rec(f).Has(strings.ToUpper(wkUUID)) || rec(f).Has("../" + wkUUID) {
+	if rec(f).Has("not-a-uuid") || rec(f).Has(strings.ToUpper(wkUUID)) || rec(f).Has("../"+wkUUID) {
 		t.Error("a forged record name counts")
 	}
 }
