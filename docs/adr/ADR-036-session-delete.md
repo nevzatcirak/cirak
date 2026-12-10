@@ -1,7 +1,7 @@
 # ADR-036: Session delete (permanently remove conversation sessions through Cirak)
 
-Date: 2026-12-09. Status: **PROPOSED**. This is a design document only. It writes no code and changes no default, and nothing in it is
-enabled until its slices are merged and the maintainer has answered section 10. It was written for maintainer decision **D62**
+Date: 2026-12-09. Status: **ACCEPTED (D65, 2026-12-10)**. This is a design document only. It writes no code and changes no default, and nothing in it is
+enabled until its slices are merged; the maintainer answered section 10 in D65 (2026-12-10, issue #117, comment 7580092611). It was written for maintainer decision **D62**
 (2026-12-09, issue #117, https://github.com/nevzatcirak/cirak/issues/117#issuecomment-7546797829). D62's words: "Cirak'a session silme de
 ekleyelim, bu şekilde sürdürülebilir değil". In English: let us add session deletion to Cirak, it is not sustainable this way.
 
@@ -37,6 +37,13 @@ slice of this ADR ships, cleanup uses `archive_session` (ADR-025), which is enab
 **Evidence base.** Facts about Cirak cite `main` at `6e8fb8c`. Facts about the harnesses are static reading of public sources on 2026-12-09;
 nothing was run against a live OpenCode, Claude Code or Bridge. Section 2 lists each fact with its source, and anything not settled by a source
 is marked **UNVERIFIED**.
+
+**Decision (D65, 2026-12-10, task #1049).** The maintainer accepted **all six recommendations** of section 10. The answers are written under each question
+there. What they change in the slices:
+- **S1 (OpenCode delete) is the slice to build**, with Chat `delete_session`, archive-first at least 24 hours, the typed confirmation, the per-hour cap and claude.ai per-call approval.
+- **S2 (Claude Code delete) is not built** until Claude Code documents a per-session delete; `claudecode:` sessions are archived and age out under `cleanupPeriodDays` (Q2).
+- **S3 has no console delete button and no auto-delete** (Q4); auto-archive stays opt-in. The clock of existing archives is `max(archived_at, delete_enabled_at(root))` (Q6 (a)).
+- **Section 7 carries one amendment from ADR-038 Q2 (D67):** a provider-created workspace's storage may be removed by its own retention timer after a verified export.
 
 ## 1. Problem
 
@@ -399,6 +406,10 @@ delete_session {
 - **Deletion is always an explicit `delete_session` call.** Auto-archive only starts the 24-hour clock of guard 5. No timer deletes anything.
 - **Claude Code** keeps its own `cleanupPeriodDays` (C5). The operator chooses it; the Bridge does not change the user's settings.
 
+**Amendment (D67, ADR-038 Q2, 2026-12-10).** "No timer deletes anything" holds for native sessions. For a **provider-created workspace** (ADR-038, never host mode) the
+workspace's storage may be removed by its retention timer after export: only after a verified export receipt, with exports never deleted, default off (30 days when on),
+and an auto-archive of a dormant workspace is likewise opt-in (`dormant_after_days` off unless the operator sets it, 14 recommended). Native per-session delete stays an explicit `delete_session` call.
+
 ## 8. Threat model
 
 | Threat | Mitigation |
@@ -499,7 +510,7 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
 - the outcome-line error returned instead of the result;
 - the cap unit not given back on a pre-write refusal.
 
-### S2: Claude Code delete (only if Q2 is answered "build now", or once a supported per-session delete exists)
+### S2: Claude Code delete (NOT BUILT: D65 Q2 answered "no S2" until a supported per-session delete exists)
 
 - **Would remove, per documented paths (C1, C7):**
   - the transcript;
@@ -516,7 +527,7 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
 ### S3: Retention and the console
 
 - `auto_archive_idle_days` (section 7), with fake-clock tests: archive happens; delete never does.
-- A console delete action only if Q4 is answered yes, as its own ADR amendment.
+- No console delete action (D65 Q4 answered no); it would need its own ADR amendment.
 
 ## 10. Maintainer questions (with recommendations)
 
@@ -524,20 +535,26 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
    confirmation, `delete_per_hour` 5 and claude.ai per-call approval configured by the maintainer. **Recommendation: yes, with all four.**
    Disabling the window needs both `delete_min_archived_hours: 0` and `delete_unsafe_no_archive_wait: true`, and the release notes warn
    that it removes the main injection control.
+   **Decided (D65, 2026-12-10): yes, with all four** (archive-first at least 24 h through `delete_min_archived_hours`, the typed confirmation, the per-hour cap, claude.ai per-call approval).
+   D65 words the cap as "`delete_per_hour` 5 (Q5 later default 20 counts sessions — the ADR's Q5 numbers stand as written)". The record carries two figures (Q1's wording says 5, Q5 and guard 8 say 20 sessions an hour); D65's own note says Q5's numbers stand, so S1 implements **20 sessions an hour** unless the maintainer says otherwise.
 2. **Q2, Claude Code.** Claude Code has no supported per-session delete. **Recommendation: do not build S2 until Claude Code documents one.**
    `claudecode:` sessions are archived (overlay) and age out under the CLI's `cleanupPeriodDays`. The alternative is to build S2 now on the
    documented per-session paths, with the UNVERIFIED items listed.
+   **Decided (D65, 2026-12-10): no S2** until Claude Code documents a per-session delete (archive plus `cleanupPeriodDays` meanwhile).
 3. **Q3, sessions stuck `unknown`.** **Recommendation: no force path in Chat.** The operator runs `release_guard` (ADR-020) first, then the
    normal delete.
+   **Decided (D65, 2026-12-10): no force path in Chat**; the operator runs `release_guard` first.
 4. **Q4, console and retention.** **Recommendation:**
    - no console delete button;
    - auto-archive off by default, opt-in at 14 days;
    - never auto-delete.
+   **Decided (D65, 2026-12-10): as recommended**: no console delete button, auto-archive off by default and opt-in at 14 days, never auto-delete.
 5. **Q5, defaults and the child tree.** **Recommendation:**
    - `delete_per_hour` counts sessions: 20;
    - the native child tree is deleted with its parent only when every child passes guards 1, 2 and 3 and the confirmation names the
      tree size;
    - a tree larger than 200 sessions, or larger than what is left of the hour, is refused.
+   **Decided (D65, 2026-12-10): as written** (the child-tree rules and the numbers of this question stand).
 6. **Q6, existing archives (review #1010 finding 3).** Options:
    - **(a)** start the clock at `max(archived_at, delete_enabled_at(root))`, with `delete_enabled_at` stored once in `deleted.json`;
    - **(b)** a separate `mark_for_delete` step, with its own clock, instead of reusing `archive`. It is more explicit, but it is one
@@ -545,6 +562,7 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
 
    **Recommendation: (a).** It gives the existing archives the same window with no new tool, and keeps "archive" as the one
    human-visible step.
+   **Decided (D65, 2026-12-10): (a)**: the clock is `max(archived_at, delete_enabled_at(root))`, `delete_enabled_at` stored once in `deleted.json`.
 
 ## 11. Consequences and limitations of this record
 
