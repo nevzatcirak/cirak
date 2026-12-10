@@ -281,7 +281,11 @@ func (s *Server) auditCreate(ctx context.Context, ev *createEvidence, a args, ou
 	}
 	if ev.harness == harnessClaudeCode {
 		// ADR-035 2.3: closed values only; never the title, a prompt or the bootstrap text.
-		attrs = append(attrs, "harness", harnessClaudeCode, "profile", profileReadOnly)
+		profile := profileReadOnly
+		if ev.profile == profileWorker {
+			profile = profileWorker
+		}
+		attrs = append(attrs, "harness", harnessClaudeCode, "profile", profile)
 		if ev.bootstrapOutcome != "" {
 			attrs = append(attrs, "bootstrap_outcome", outcomeWord(ev.bootstrapOutcome))
 		}

@@ -140,13 +140,27 @@ func NewGate(o Options) (*Gate, error) {
 		// "Connection: X-Cirak-Operator" would delete the gate's own header (ADR-031 section 2).
 		Rewrite:        rewriteRequest,
 		Transport:      rt,
-		ModifyResponse: func(r *http.Response) error { setSecurityHeaders(r.Header); return nil },
+		ModifyResponse: g.upstreamResponse,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			setSecurityHeaders(w.Header())
 			http.Error(w, "bad gateway", http.StatusBadGateway)
 		},
 	}
 	return g, nil
+}
+
+// upstreamResponse sets the security headers and, for one case, records what the browser alone cannot tell: the dashboard answered 404
+// for an exact page route this gate allowlists. The gate and the dashboard share one route table, so that answer means the Bridge's
+// dashboard is a different build than this console (the rc.6 report: "/sessions not found"), not a refused path. The response itself
+// is passed through unchanged; the journal line carries the route template and the closed reason route_not_served, never the query.
+func (g *Gate) upstreamResponse(r *http.Response) error {
+	setSecurityHeaders(r.Header)
+	if r.StatusCode == http.StatusNotFound && r.Request != nil {
+		if t, ok := r.Request.Context().Value(targetKey{}).(target); ok && exactSet[t.path] {
+			g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "upstream_not_found", Reason: "route_not_served"})
+		}
+	}
+	return nil
 }
 
 func socketTransport(socket string) http.RoundTripper {
@@ -503,7 +517,7 @@ func matchTarget(r *http.Request) (target, bool) {
 		return target{}, false
 	}
 	if exactSet[p] {
-		return target{path: p, query: cleanQuery(q, queryPolicy{page: pageRoutes[p]}), template: p}, true
+		return target{path: p, query: cleanQuery(q, queryPolicy{page: pageRoutes[p], sessions: p == "/sessions"}), template: p}, true
 	}
 	for _, pr := range prefixList {
 		if rest, ok := strings.CutPrefix(p, pr.prefix); ok {
@@ -518,10 +532,10 @@ func matchTarget(r *http.Request) (target, bool) {
 
 // queryPolicy says which of the optional query values a route reads: page (the audit routes) and the timeline's before and
 // limit (the timeline page and its JSON twin; the expand route reads neither).
-type queryPolicy struct{ page, timeline bool }
+type queryPolicy struct{ page, timeline, sessions bool }
 
 // cleanQuery keeps only the query values the dashboard reads, each in its one valid form: archived=1, on the audit routes
-// page=<digits>, and on the timeline routes before=<URL-safe base64, at most 4 KiB> and limit=<1 to 3 digits, not zero>.
+// page=<digits>, on /sessions repo=<12 hex> (RepoKey), state=<a filter word> and harness=<opencode|claudecode> (rc.6 hotfix, D68), and on the timeline routes before=<URL-safe base64, at most 4 KiB> and limit=<1 to 3 digits, not zero>.
 // The first occurrence of a key decides (as url.Values.Get does); every other pair is dropped, never forwarded and never
 // an error.
 func cleanQuery(q string, pol queryPolicy) string {
@@ -545,10 +559,22 @@ func cleanQuery(q string, pol queryPolicy) string {
 			out = append(out, "before="+v)
 		case k == "limit" && pol.timeline && validLimit(v):
 			out = append(out, "limit="+v)
+		case k == "repo" && pol.sessions && dashboard.ValidRepoKey(v):
+			out = append(out, "repo="+v)
+		case k == "state" && pol.sessions && validStateFilter(v):
+			out = append(out, "state="+v)
+		case k == "harness" && pol.sessions && (v == "opencode" || v == "claudecode"):
+			out = append(out, "harness="+v)
 		}
 	}
 	sort.Strings(out)
 	return strings.Join(out, "&")
+}
+
+// validStateFilter is a state word of the Sessions page filter (the dashboard's own closed set, so the two never drift).
+func validStateFilter(v string) bool {
+	_, ok := dashboard.CanonicalStateFilter(v)
+	return ok
 }
 
 // maxCursorBytes mirrors dashboard.TimelineMaxCursorBytes.

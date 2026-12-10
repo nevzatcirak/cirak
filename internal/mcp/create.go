@@ -65,6 +65,7 @@ type createEvidence struct {
 	harness          string
 	bootstrapOutcome string
 	identityMismatch bool
+	profile          string // the profile the adapter selected (ADR-035 3.1); "" before the adapter answered
 	uuidRedraw       bool
 }
 
@@ -128,7 +129,7 @@ type CreateOutput struct {
 	// idempotency key (H5 live finding). Every other field is returned verbatim, so created stays
 	// true on a replay: this field is how a client tells a replay from the first answer.
 	Replay bool `json:"replay,omitempty"`
-	// Profile is the tool profile a claudecode session runs with (ADR-035 3.1): read_only in S1.
+	// Profile is the tool profile a claudecode session runs with (ADR-035 3.1): worker under a worker root, otherwise read_only.
 	// Omitted for opencode.
 	Profile string `json:"profile,omitempty"`
 }

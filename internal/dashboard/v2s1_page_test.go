@@ -271,7 +271,7 @@ func TestV2S1ShellHasOnlyExistingDestinations(t *testing.T) {
 func TestV2S1SessionsTableShape(t *testing.T) {
 	body := v2Pages(t)["list"]
 	for _, want := range []string{
-		`<h1 id="h-main">Sessions</h1>`, `<caption class="visually-hidden">Sessions of this repository</caption>`,
+		`<h1 id="h-main">Sessions</h1>`, `<caption class="visually-hidden">Sessions grouped by repository</caption>`,
 		// ADR-023 A2 S3: status-first rows in groups by repository; the harness, path, lifecycle root, guard and current execution are no columns
 		`<th scope="col">State</th>`, `<th scope="col">Session</th>`, `<th scope="col">Last activity</th>`,
 		// harness badge with the harness name (D17 Q8)

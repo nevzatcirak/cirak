@@ -42,6 +42,8 @@ type SingleUserRuntime struct {
 	// Exists is the collision check of create_session (ADR-035 S1): whether a transcript of the uuid exists under any project
 	// name. nil refuses every create.
 	Exists func(ctx context.Context, uuid string) (bool, error)
+	// Worker is the ADR-035 worker profile (slice S2); nil keeps every run read-only.
+	Worker *WorkerRuntime
 }
 
 const maxSingleDeny = 256
@@ -68,10 +70,17 @@ var transcriptDirPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}$`)
 // directory name of the encoded charset (never "." or ".."), a lower-case UUID and the .jsonl suffix. It is the only
 // resume value the single-user argv may carry (ADR-021 A1 section 3.3 item 8; #708 P3-3).
 func ValidTranscriptPath(p, home string) bool {
-	if !validSettingsPath(home) || strings.ContainsRune(p, 0) || path.Clean(p) != p {
+	return validSettingsPath(home) && ValidTranscriptPathIn(p, home+"/.claude")
+}
+
+// ValidTranscriptPathIn accepts exactly <configRoot>/projects/<N>/<uuid>.jsonl, the same rules as ValidTranscriptPath under a
+// Claude configuration directory: ~/.claude for every read-only run, the worker's CLAUDE_CONFIG_DIR for a worker run
+// (ADR-035 2.2 "Config root", Q7 a).
+func ValidTranscriptPathIn(p, configRoot string) bool {
+	if !validSettingsPath(configRoot) || strings.ContainsRune(p, 0) || path.Clean(p) != p {
 		return false
 	}
-	prefix := home + "/.claude/projects/"
+	prefix := configRoot + "/projects/"
 	if !strings.HasPrefix(p, prefix) {
 		return false
 	}

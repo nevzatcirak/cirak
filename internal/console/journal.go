@@ -5,7 +5,7 @@ import "log/slog"
 // Access is one console_access journal record (ADR-031 sections 3 and 6). The fields are the
 // only content the journal may carry: the operator is the allowlisted login (empty for every
 // refusal), the route is the matched template (never the raw URL or query), the outcome is
-// allowed/refused, the reason is one of the fixed refusal classes, and session_id is present
+// allowed, refused, or (rc.6 hotfix) upstream_not_found, the reason is one of the fixed classes (route_not_served for the last), and session_id is present
 // only for an allowed session route. No header, query, body or prompt byte is ever a field.
 type Access struct {
 	Operator  string `json:"operator"`
