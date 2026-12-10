@@ -3,6 +3,7 @@ package claudecode
 import (
 	"io/fs"
 	"syscall"
+	"time"
 )
 
 // OSFS is the production FS.
@@ -14,7 +15,7 @@ func (OSFS) Lstat(p string) (FileInfo, error) {
 	if err := syscall.Lstat(p, &st); err != nil {
 		return FileInfo{}, &fs.PathError{Op: "lstat", Path: p, Err: err}
 	}
-	return FileInfo{Mode: modeFromStat(st.Mode), UID: st.Uid, Nlink: uint64(st.Nlink)}, nil
+	return FileInfo{Mode: modeFromStat(st.Mode), UID: st.Uid, Nlink: uint64(st.Nlink), MTime: time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec))}, nil
 }
 
 func modeFromStat(m uint32) fs.FileMode {

@@ -117,6 +117,9 @@ type Execution struct {
 	PermissionDenials []PermissionDenial `json:"permission_denials,omitempty"`
 	CostUSDReported   float64            `json:"cost_usd_reported,omitempty"`
 	Exit              *ExitInfo          `json:"exit,omitempty"`
+	// StopReason names why the Bridge itself ended the run, when it did (ADR-035 S3: concurrent_writer, an interactive claude appeared on the
+	// session during the run). Claude Code harness only; omitted otherwise.
+	StopReason string `json:"stop_reason,omitempty"`
 }
 
 // PermissionDenial is one entry of a Claude result's permission_denials, reduced to the

@@ -48,6 +48,9 @@ type Child interface {
 	// (members left, a permission error, any failure) is false with a non-nil error or
 	// false, so release fails closed.
 	GroupEmpty() (bool, error)
+	// Pid is the child's process id (0 when it has none, as a fake may). The single-writer scan (ADR-035 S3) excludes the Bridge's own
+	// children by pid, so it is part of the contract: a child that could not name itself would be counted as an interactive holder.
+	Pid() int
 }
 
 // Spawner starts children. ExecSpawner is the production one (spawn_linux.go);

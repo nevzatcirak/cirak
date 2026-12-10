@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -110,4 +111,21 @@ func TestInterruptReachesTheWholeGroup(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("the group member never reported an interrupt")
+}
+
+// Review #1073 P1 (ADR-035 S3): the production child names its own process id. The single-writer scan excludes the Bridge's own children by pid; a child
+// that could not name itself was counted as an interactive holder, and every worker run was interrupted at the first 30 s tick.
+func TestExecChildNamesItsOwnPid(t *testing.T) {
+	c := startScript(t, ExecSpawner{}, writeScript(t, "echo $$\n"))
+	p, ok := c.(interface{ Pid() int })
+	if !ok {
+		t.Fatal("the production child has no Pid method: the single-writer scan cannot exclude it")
+	}
+	out, _ := io.ReadAll(c.Stdout())
+	if x := c.Wait(); x.Unknown || x.Code != 0 {
+		t.Fatalf("exit = %+v", x)
+	}
+	if got := strings.TrimSpace(string(out)); got != fmt.Sprint(p.Pid()) || p.Pid() <= 1 {
+		t.Fatalf("Pid() = %d, the wrapper's own $$ = %q", p.Pid(), got)
+	}
 }
