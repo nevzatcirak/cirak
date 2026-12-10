@@ -22,6 +22,9 @@ type ProjectsConfig struct {
 	// Onboarder enables onboard_repository (ADR-033 S2). Nil leaves the tool unregistered: a deployment that only lists projects, and every read-only
 	// ingress, is unchanged.
 	Onboarder OnboardRunner
+	// Instructions enables the ADR-033 S4 instructions words and the first-execution preamble. Nil leaves get_session, get_repository and send_prompt
+	// unchanged.
+	Instructions InstructionsRegistry
 }
 
 // ProjectView is one listed project: the registry entry only. It carries no path, no URL and no credential reference.

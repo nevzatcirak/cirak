@@ -123,10 +123,10 @@ func TestThePreambleGoesOnlyWithTheFirstExecutionOfATrustedProjectSession(t *tes
 	if posts != 2 {
 		t.Fatalf("%d POSTs, want 2", posts)
 	}
-	// the audit line records the explicit choice (preamble: true) once, and never the file content
+	// the audit records the explicit choice (preamble: true) on the one new execution (its replay names the same execution), never the file content
 	n := 0
 	for _, l := range allLogLines(t, buf) {
-		if l["tool"] == "send_prompt" && l["preamble"] == true {
+		if l["tool"] == "send_prompt" && l["preamble"] == true && l["outcome"] == "new" {
 			n++
 		}
 	}
@@ -258,5 +258,61 @@ func TestTheClaudePreambleGoesOnlyWithTheFirstExecution(t *testing.T) {
 	}
 	if in := out.(Session).Instructions; in == nil || in.AgentsMD != projects.InstructionAbsent || in.ClaudeMD != projects.InstructionAbsent {
 		t.Fatalf("Claude get_session instructions = %+v", in)
+	}
+}
+
+// trustLater reports every project trusted while recording the flag in the real registry: a project marked trusted after a session already ran.
+type trustLater struct{ *projects.Registry }
+
+func (t trustLater) ProjectAt(dir, harness string) (string, bool, bool) {
+	n, _, ok := t.Registry.ProjectAt(dir, harness)
+	return n, true, ok
+}
+
+func TestAProjectTrustedLaterSendsNoPreambleToASessionThatAlreadyRan(t *testing.T) {
+	v := newInstrEnv(t, false)
+	if _, err := v.send(t, "first task", "instr-key-0005"); err != nil {
+		t.Fatal(err)
+	}
+	v.e.s.Projects.Instructions = trustLater{v.reg}
+	if _, err := v.send(t, "second task", "instr-key-0006"); err != nil {
+		t.Fatal(err)
+	}
+	if got := promptOf(t, v.flow.firstBody(t, 1)); got != "second task" {
+		t.Fatalf("a session that already ran got the preamble: %q", got)
+	}
+}
+
+// A prompt that the preamble would push over the 32 KiB bound is refused before any native write, and the next prompt is still the first execution.
+func TestAnOversizeFirstPromptIsRefusedAndTheClaimGivenBack(t *testing.T) {
+	v := newInstrEnv(t, true)
+	room := 32768 - len(projects.PreambleSeparator+projects.Preamble(projects.HarnessOpenCode))
+	if _, err := v.e.s.call(v.ctx, "send_prompt", args{SessionID: "opencode:ses_new1", Prompt: strings.Repeat("a", room+1), IdempotencyKey: "instr-key-0007"}); codeOf(err) != "INVALID_INPUT" {
+		t.Fatalf("an oversize first prompt: %v", err)
+	}
+	if _, err := v.send(t, strings.Repeat("b", room), "instr-key-0008"); err != nil {
+		t.Fatal(err)
+	}
+	if got := promptOf(t, v.flow.firstBody(t, 0)); len(got) != 32768 || !strings.HasSuffix(got, projects.Preamble(projects.HarnessOpenCode)) {
+		t.Fatalf("the first sent prompt (%d bytes) lost the preamble", len(got))
+	}
+}
+
+// A first prompt whose outcome is not known (UNKNOWN_OUTCOME) keeps the claim: the next prompt never carries a second preamble, because the first one may
+// have run. A closed execution manager answers UNKNOWN_OUTCOME synchronously.
+func TestAnUncertainFirstPromptKeepsTheClaim(t *testing.T) {
+	v := newInstrEnv(t, true)
+	v.e.s.Runs.Close()
+	_, err := v.e.s.call(v.ctx, "send_prompt", args{SessionID: "opencode:ses_new1", Prompt: "first task", IdempotencyKey: "instr-key-0009"})
+	if codeOf(err) != "UNKNOWN_OUTCOME" {
+		t.Fatalf("the uncertain prompt: %v", err)
+	}
+	v.e.s.Runs = execution.NewWithTiming(v.e.s.Client, 3*time.Second, 5*time.Millisecond)
+	t.Cleanup(v.e.s.Runs.Close)
+	if _, err := v.send(t, "second task", "instr-key-0010"); err != nil {
+		t.Fatal(err)
+	}
+	if got := promptOf(t, v.flow.firstBody(t, 0)); got != "second task" {
+		t.Fatalf("a prompt after an uncertain first one got the preamble: %q", got)
 	}
 }

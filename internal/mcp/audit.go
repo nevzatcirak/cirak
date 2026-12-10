@@ -35,6 +35,8 @@ type auditRecord struct {
 	// admitted is the rule that admitted the request (ADR-029 A1): set once the session gate and the workspace
 	// check passed, empty for a request that was refused before that.
 	admitted admission
+	// preamble is true when send_prompt appended the ADR-033 S4 instruction preamble (the explicit, per-project choice is audited).
+	preamble bool
 }
 
 var auditExecutionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -205,6 +207,9 @@ func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err
 		}
 		if r.agent != "" {
 			attrs = append(attrs, "agent", r.agent)
+		}
+		if r.preamble {
+			attrs = append(attrs, "preamble", true)
 		}
 	}
 	if by := r.admitted.get(); by != "" {

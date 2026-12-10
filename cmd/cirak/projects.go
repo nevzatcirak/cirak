@@ -123,7 +123,9 @@ func (w *projectsWiring) apply(s *mcp.Server, sessions bool, claudeRootReady fun
 	if w == nil {
 		return
 	}
-	s.Projects = &mcp.ProjectsConfig{Registry: w.reg, Max: w.cfg.MaxProjects}
+	// Instructions (ADR-033 S4): the words on get_session / get_repository, and the first-execution preamble of a trust_instructions project; only the
+	// registry's writer process records the flag, so a process that is not the writer never sends the preamble.
+	s.Projects = &mcp.ProjectsConfig{Registry: w.reg, Max: w.cfg.MaxProjects, Instructions: w.reg}
 	if w.onboard != nil {
 		s.Projects.Onboarder = w.onboard // only a non-nil service: a nil *Service in the interface would register a tool that panics
 		w.onboard.OnFinish(s.AuditOnboardResult)

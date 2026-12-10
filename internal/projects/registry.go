@@ -68,6 +68,10 @@ type Registry struct {
 	root     *os.Root
 	entries  map[string]Entry
 	warnings []string
+	// first holds the ADR-033 S4 first-execution flags (instructions.go), in their own file so the registry file keeps its shape; firstOK is false
+	// when that file could not be loaded, and then no flag is recorded and no preamble is sent.
+	first   map[string]string
+	firstOK bool
 }
 
 // Open opens the registry directory and loads the file. An absent file is the empty registry; an unreadable, unsafe or malformed file is an error (the
@@ -101,6 +105,7 @@ func Open(cfg *Config, enabled map[string]bool, writer bool) (*Registry, error) 
 		root.Close()
 		return nil, err
 	}
+	r.loadFirst()
 	return r, nil
 }
 
@@ -319,6 +324,11 @@ func (r *Registry) write(entries map[string]Entry) error {
 	if buf.Len() > fileBound {
 		return errors.New("the registry would exceed its size bound")
 	}
+	return r.writeAtomic(FileName, buf.Bytes())
+}
+
+// writeAtomic replaces one file of the registry directory: a temp file created with O_EXCL (0600), synced, renamed over name, the directory synced.
+func (r *Registry) writeAtomic(name string, data []byte) error {
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return err
@@ -329,7 +339,7 @@ func (r *Registry) write(entries map[string]Entry) error {
 		return fmt.Errorf("registry temp file: %w", err)
 	}
 	cleanup := func() { f.Close(); _ = r.root.Remove(tmp) }
-	if _, err := f.Write(buf.Bytes()); err != nil {
+	if _, err := f.Write(data); err != nil {
 		cleanup()
 		return fmt.Errorf("registry write: %w", err)
 	}
@@ -341,7 +351,7 @@ func (r *Registry) write(entries map[string]Entry) error {
 		_ = r.root.Remove(tmp)
 		return fmt.Errorf("registry close: %w", err)
 	}
-	if err := r.root.Rename(tmp, FileName); err != nil {
+	if err := r.root.Rename(tmp, name); err != nil {
 		_ = r.root.Remove(tmp)
 		return fmt.Errorf("registry rename: %w", err)
 	}

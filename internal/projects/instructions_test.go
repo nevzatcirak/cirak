@@ -29,6 +29,14 @@ func TestInstructionFilesIsABoundedLstat(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"a symbolic link to a regular file inside the project": func(p string) {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(p), "notes.txt"), []byte(injection), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("notes.txt", p); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"a directory": func(p string) {
 			if err := os.Mkdir(p, 0o755); err != nil {
 				t.Fatal(err)
@@ -212,5 +220,18 @@ func TestAnUnusableFlagStoreSendsNoPreamble(t *testing.T) {
 	ro := open(t, &cfg2, false)
 	if ok, _ := ro.ClaimFirst("opencode:ses_new", "key-first-0001"); ok {
 		t.Fatal("a non-writer process sent the preamble")
+	}
+}
+
+// The onboarding registers every project with trust_instructions false: the tool input has no field for it.
+func TestOnboardRegistersTheProjectUntrusted(t *testing.T) {
+	h := newHarness(t)
+	res, err := h.onboard("shyntr", "github.com/shyntr/shyntr.git", "key-onboard-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := h.reg.Get("shyntr")
+	if !ok || e.TrustInstructions || res.Entry.TrustInstructions {
+		t.Fatalf("the onboarded entry is trusted: %+v %+v", e, res.Entry)
 	}
 }

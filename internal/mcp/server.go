@@ -17,7 +17,6 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/projects"
-	"github.com/nevzatcirak/cirak/internal/repository"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
 )
@@ -316,6 +315,7 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		if name == "get_session" {
 			out := s.describe(ctx, v, c)
 			out.DeletePreview = s.deletePreview(ctx, v)
+			out.Instructions = s.instructionsAt(v.Directory, projects.HarnessOpenCode)
 			return out, nil
 		}
 		if name == "read_session_history" {
@@ -356,7 +356,9 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 				return s.validateOpenCodeSelection(vctx, c, model, agent)
 			}
 		}
-		x, replay, e := s.Runs.SendPrompt(ctx, c, execution.PromptSpec{Session: id, Prompt: a.Prompt, Key: a.IdempotencyKey, Model: model, Agent: agent, Validate: validate})
+		prompt, release := s.firstPrompt(v.Directory, projects.HarnessOpenCode, a.SessionID, a.Prompt, a.IdempotencyKey, record)
+		x, replay, e := s.Runs.SendPrompt(ctx, c, execution.PromptSpec{Session: id, Prompt: prompt, Key: a.IdempotencyKey, Model: model, Agent: agent, Validate: validate})
+		release(e)
 		record.replay = replay
 		return x, e
 	case "wait_execution":
@@ -470,7 +472,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return args{SessionID: a.SessionID, Limit: a.Limit, Before: a.Before, Parts: a.Parts}
 		})
 		register[EmptyInput, Repositories](server, s, "list_repositories", "List repositories visible through authorized existing sessions (maximum 1000 ACL entries)", func(EmptyInput) args { return args{} })
-		register[RepositoryInput, repository.Repository](server, s, "get_repository", "Inspect a visible repository identity; identity never grants access", func(a RepositoryInput) args { return args{RepositoryID: a.RepositoryID} })
+		register[RepositoryInput, RepositoryView](server, s, "get_repository", "Inspect a visible repository identity; identity never grants access", func(a RepositoryInput) args { return args{RepositoryID: a.RepositoryID} })
 		register[FindInput, FoundSessions](server, s, "find_sessions", "Find authorized sessions by repository, workspace or parent; sorted by session ID; limit 1–200, offset 0–1000", func(a FindInput) args {
 			return args{RepositoryID: a.RepositoryID, WorkspaceID: a.WorkspaceID, ParentSessionID: a.ParentSessionID, Limit: a.Limit, Offset: a.Offset}
 		})

@@ -545,6 +545,7 @@ from older journal queries are not directly comparable.
 | idem | 12 lowercase hex | prompt only: first 12 hex characters of sha256(idempotency_key); never the raw key |
 | model | exact `provider/model` or Claude alias/full name | prompt only: the effective model (OpenCode or Claude), after the allowlist/default; never a provider key |
 | agent | exact agent name | prompt only: the effective OpenCode visible primary agent, after the allowlist/default |
+| preamble | `true` | prompt only, ADR-033 S4: present when the constant instruction preamble was appended (the first execution of a session of a `trust_instructions` project; a replay of that execution carries it too); omitted otherwise. `prompt_bytes` stays the length of the operator's prompt |
 | admitted_by | `acl`, `root` | ADR-029 A1: the rule that admitted the request (`acl`: the session is in the operator list; `root`: no list, admitted by its live directory under a root). Present once the session gate and the workspace check passed (so also on a later rejection such as `SESSION_BUSY`); absent for a request refused before that. Never a path. |
 | principal | configured remote principal, or `local` | `local` for loopback-token mode, which has no named principal |
 
@@ -1180,6 +1181,32 @@ warns. The registry file stays version 1 with an optional `steps` object: **an o
 `error_code` and the closed `reason` when rejected, `project` (a value of the name shape), `remote` (an `org/repo` shape taken from the registry entry), `state`, `key_hash` (the first 16 hex
 characters of the key's SHA-256; never the key), `principal`. No URL, query, header, path, git output or free text is ever logged. It is not an AUDIT-01 prompt or interrupt mutation.
 Every started clone writes one more line when it ends: `event=project_onboard_result`, `outcome` (`cloned`, `failed`), `error_code` and `reason` when failed, `project`, `remote`, `state`, `key_hash`, `principal`. **S3** adds `phase` (`clone`, or `sessions` for a session step that ran alone) and the closed words `opencode_step` and `claudecode_step`.
+
+### ADR-033 S4: instruction files (`AGENTS.md`, `CLAUDE.md`; no new tool)
+
+Cirak **never reads** an instruction file: they are untrusted repository content. S4 adds three things, all keyed on a **registered project's root**, `<projects.clone_root>/<name>`
+(exactly that directory; a subdirectory, the clone root itself or another spelling matches nothing):
+
+- **`instructions: {agents_md, claude_md}`** on `get_session` (OpenCode: the session directory; Claude Code: the session root; the project must use that harness) and on `get_repository`
+  (the repository whose common directory is `<project root>/.git`). Each word is closed: `absent`, `file` (a regular file of at most 256 KiB) or `unsafe` (a symlink, a directory, any
+  other non-regular file, a file over 256 KiB, or a project root that is not a real directory or cannot be read; never `absent` on an error). The words come from an `Lstat` of the two
+  names through an `os.Root` opened on the project root; the content is never opened. The block is omitted for every other session or repository, and when the server has no projects
+  registry. `get_repository`'s schema gains this one optional field (additive); `list_repositories` is unchanged.
+- **The preamble** on the **first execution** of a session in a project root whose registry entry has `trust_instructions: true` (**default false**: `onboard_repository` always registers
+  `false` and its schema refuses the flag; only the registry file sets it, written by the operator while the Bridge is stopped). One of two constant strings (ADR-033 section 7, byte for
+  byte; OpenCode: the `AGENTS.md` text, Claude Code: the `CLAUDE.md`-then-`AGENTS.md` text) is appended to the operator's prompt after the fixed separator `"\n\n---\n"`. It is a
+  compile-time constant: no title, name, path or file content is ever part of it. Nothing else changes: the Claude profile keeps its `claudeMdExcludes`, and Cirak configures no OpenCode
+  `instructions`.
+- **The first-execution flag.** Every `send_prompt` to a project-root session records, before the send, the SHA-256 of the **first** idempotency key the session was sent (also for an
+  untrusted project, so a project marked trusted later never gets the preamble on a session that already ran). The preamble goes with that key only: a replay of the same key carries the
+  identical prompt (the idempotency fingerprint matches), every other key never does. A definite refusal before any native write (`INVALID_INPUT`, `SESSION_BUSY`, `IDEMPOTENCY_CONFLICT`,
+  `MODEL_NOT_ALLOWED`, `AGENT_NOT_ALLOWED`, `FORBIDDEN`, `NOT_FOUND`) gives the claim back; any other error (an unknown outcome, a timeout, an upstream failure) keeps it, so a prompt that may
+  have run is never followed by a second preamble. The flags live in `instructions.json` in the registry directory (0600, single link, owned by the service user, atomic write, at most 4096
+  sessions; the key is never stored), so the registry file keeps its version-1 shape. A missing file is empty; an unsafe or malformed one is a startup warning and **no preamble is sent**
+  (the safe direction; the registry stays usable). Only the registry's writer process (the one that runs `onboard_repository`) records flags, so a process that is not the writer never
+  sends the preamble. A prompt whose operator text plus the preamble exceeds the 32 KiB prompt bound is refused `INVALID_INPUT` and the claim is given back.
+- **Limits:** a session that already had executions before S4 has no recorded flag, so its next prompt counts as the first. The console Projects page (S6) does not exist yet; it will show
+  the same two words. The `true` default for a deployment with a separate OpenCode user (ADR-033 section 7) is not implemented: the default is `false` everywhere.
 
 ### ADR-022 S3: `list_catalog` (read-only; registered only when configured)
 

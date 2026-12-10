@@ -509,6 +509,25 @@
                   "harness_instance_id": {
                     "type": "string"
                   },
+                  "instructions": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agents_md": {
+                        "type": "string"
+                      },
+                      "claude_md": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "agents_md",
+                      "claude_md"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "native_id": {
                     "type": "string"
                   },
@@ -2160,6 +2179,25 @@
             "display_name": {
               "type": "string"
             },
+            "instructions": {
+              "additionalProperties": false,
+              "properties": {
+                "agents_md": {
+                  "type": "string"
+                },
+                "claude_md": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "agents_md",
+                "claude_md"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "repository_id": {
               "type": "string"
             }
@@ -2285,6 +2323,25 @@
             },
             "harness_instance_id": {
               "type": "string"
+            },
+            "instructions": {
+              "additionalProperties": false,
+              "properties": {
+                "agents_md": {
+                  "type": "string"
+                },
+                "claude_md": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "agents_md",
+                "claude_md"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
             },
             "native_id": {
               "type": "string"
@@ -3313,6 +3370,25 @@
                   },
                   "harness_instance_id": {
                     "type": "string"
+                  },
+                  "instructions": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agents_md": {
+                        "type": "string"
+                      },
+                      "claude_md": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "agents_md",
+                      "claude_md"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
                   },
                   "native_id": {
                     "type": "string"
