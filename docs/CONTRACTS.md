@@ -1436,6 +1436,10 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   removes the native session records and messages of the session **and of its whole child tree**. It never removes the working
   directory, repository files, Git data, worktrees, snapshots or any file outside OpenCode's database; it never deletes a project, an
   audit line or the overlay journal. It is irreversible: there is no trash and no undelete.
+- **Disk space.** The native delete removes rows inside OpenCode's SQLite database (`opencode.db`); SQLite keeps the freed pages
+  in the file for reuse, so the file does not shrink and the disk space is not returned at once. Returning it is an operator
+  window with OpenCode stopped: `sqlite3 opencode.db 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;'` (with a backup first). The Bridge
+  never runs it, never opens the database and reports no freed bytes.
 - **Registered when** `Server.Delete != nil` and not read-only: built by `cmd/cirak` only when a lifecycle root has the `delete` mode,
   `CIRAK_OVERLAY_DIR` is set and this process holds the overlay write lock. Under `CIRAK_READ_ONLY` the tool is absent and a call is
   `FORBIDDEN`. A `claudecode:` id is `FORBIDDEN` `claude_delete_unsupported` (D65 Q2: no Claude delete until Claude Code documents one).

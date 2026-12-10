@@ -522,6 +522,10 @@ live Bridge). Choices the record left open, written down here:
   does not report it.
 - `delete_preview` is declared in the session output schema shared by `get_session`, `list_sessions` and `find_sessions`; only
   `get_session` sets it.
+- Disk space: the native delete frees pages inside `opencode.db`; the file shrinks only after an operator window with OpenCode
+  stopped (`PRAGMA wal_checkpoint(TRUNCATE); VACUUM;`), which the Bridge never runs. A freed-bytes report and a `doctor` warning on
+  the database's size or freelist need a database read the Bridge does not have: follow-up slices for the maintainer (review #1079
+  F3, F4), not S1.
 - Every refusal before the intent line writes one `phase=refused` line, after the guard that refused (so a refusal before any native
   read makes no native read).
 - The two live shapes of PR #1005 (comment 7556060585) get no path of their own: this record resolves them through guards 1 and 3, so a
