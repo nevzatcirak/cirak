@@ -130,6 +130,9 @@ func Clean(f Fields) Fields {
 // attrs checks every key and value for phase and builds the attributes of the line in their
 // fixed order.
 func (f Fields) attrs(phase string) ([]any, error) {
+	if f["tool"] == deleteTool {
+		return f.deleteAttrs(phase)
+	}
 	if _, ok := phaseRequired[phase]; !ok {
 		return nil, fmt.Errorf("%w: unknown phase", ErrInvalid)
 	}
@@ -272,7 +275,7 @@ func (w *Writer) Write(ctx context.Context, f Fields) error {
 	return w.WritePhase(ctx, PhaseAttempt, f)
 }
 
-// WritePhase writes one permission_reply line of the given phase and returns nil only if the
+// WritePhase writes one permission_reply (or, for tool=delete_session, one session_delete) line of the given phase and returns nil only if the
 // journal handler accepted it. It returns ErrInvalid (nothing written, latch untouched) for bad
 // fields, and an error wrapping ErrUnavailable if the writer was already latched (nothing
 // written), the context was already done (nothing written, latch untouched: a caller that went
@@ -307,7 +310,11 @@ func (w *Writer) WritePhase(ctx context.Context, phase string, f Fields) error {
 		w.unavailable.Store(true)
 		return fmt.Errorf("%w: the journal branch does not accept info records", ErrUnavailable)
 	}
-	r := slog.NewRecord(w.now(), slog.LevelInfo, messages[phase], 0)
+	msg := messages[phase]
+	if f["tool"] == deleteTool {
+		msg = deleteMessages[phase]
+	}
+	r := slog.NewRecord(w.now(), slog.LevelInfo, msg, 0)
 	r.Add(attrs...)
 	return w.handle(ctx, h, r)
 }

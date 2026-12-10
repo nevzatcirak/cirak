@@ -427,8 +427,11 @@ func TestInputRefusals(t *testing.T) {
 			wantRefusal(t, err, CodeInvalidInput, "", causeNotCanonical)
 		}
 	}
-	_, err := authz(a, filepath.Join(root, "p"), "delete")
+	_, err := authz(a, filepath.Join(root, "p"), "purge")
 	wantRefusal(t, err, CodeInvalidInput, "", causeMode)
+	// ADR-036 S1: delete is a known mode, refused where the root does not grant it.
+	_, err = authz(a, filepath.Join(root, "p"), ModeDelete)
+	wantRefusal(t, err, CodeForbidden, "", causeMode)
 	_, err = authz(a, filepath.Join(root, "missing"), ModeCreate)
 	wantRefusal(t, err, CodeNotFound, "", causeNotDir)
 	_, err = authz(a, filepath.Join(root, "file"), ModeCreate)

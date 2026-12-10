@@ -510,6 +510,28 @@ Each slice: RED first (the run shown in the PR), then GREEN; fake OpenCode serve
 - the outcome-line error returned instead of the result;
 - the cap unit not given back on a pre-write refusal.
 
+**As built (S1, task #1069).** S1 is implemented as written above, against a fake OpenCode 1.19.x server only (no live OpenCode, no
+live Bridge). Choices the record left open, written down here:
+- `root_id` in the audit lines is the index of the root in the lifecycle configuration; `key_hash` is the first 8 bytes of the
+  idempotency key's SHA-256, in hex.
+- The tree is read through the root's own directory routing (`directory` is routing only, O2), for every child.
+- `deleted.json` keeps at most 512 tombstones, the oldest dropped first: a tombstone only hides a stale copy of a session whose native
+  row is already gone. Its file bound is 256 KiB.
+- The delete mode without `CIRAK_OVERLAY_DIR` is a startup error (delete is archive-first). A `delete_enabled_at` that cannot be
+  recorded at startup leaves every delete refused and the startup summary says so; `cirak config check` does not open the overlay and
+  does not report it.
+- `delete_preview` is declared in the session output schema shared by `get_session`, `list_sessions` and `find_sessions`; only
+  `get_session` sets it.
+- Disk space: the native delete frees pages inside `opencode.db`; the file shrinks only after an operator window with OpenCode
+  stopped (`PRAGMA wal_checkpoint(TRUNCATE); VACUUM;`), which the Bridge never runs. A freed-bytes report and a `doctor` warning on
+  the database's size or freelist need a database read the Bridge does not have: follow-up slices for the maintainer (review #1079
+  F3, F4), not S1.
+- Every refusal before the intent line writes one `phase=refused` line, after the guard that refused (so a refusal before any native
+  read makes no native read).
+- The two live shapes of PR #1005 (comment 7556060585) get no path of their own: this record resolves them through guards 1 and 3, so a
+  non-Git directory is `FORBIDDEN non_git` and an unfinished native message is `SESSION_BUSY`, as for archive. Cleaning them up through
+  Chat would need a maintainer decision (an open question in the S1 report).
+
 ### S2: Claude Code delete (NOT BUILT: D65 Q2 answered "no S2" until a supported per-session delete exists)
 
 - **Would remove, per documented paths (C1, C7):**

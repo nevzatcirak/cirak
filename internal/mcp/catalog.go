@@ -224,6 +224,10 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 		if f.hasSince && (!hasUpdated || updated.Before(f.since)) {
 			continue // a session with no usable update time cannot satisfy the filter
 		}
+		// ADR-036 S1: a session whose native deletion was proved is never listed from a stale copy (a label, never an authority).
+		if t, ok := overlay.(interface{ Tombstoned(string) bool }); ok && t.Tombstoned(v.SessionID) {
+			continue
+		}
 		archived, e := overlay.Archived(ctx, v.SessionID)
 		if e != nil {
 			if timedOut(e) {

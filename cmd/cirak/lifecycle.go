@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
@@ -49,8 +51,12 @@ type lifecycleWiring struct {
 	catalog *mcp.CatalogConfig
 	create  *mcp.CreateConfig  // nil on a read-only ingress
 	archive *mcp.ArchiveConfig // nil without an overlay, on a read-only ingress, or without the write lock
-	store   *overlay.Store     // nil without CIRAK_OVERLAY_DIR
-	roots   int
+	// remove is delete_session (ADR-036 S1): nil unless a root grants the delete mode and this process holds the overlay write lock.
+	remove *mcp.DeleteConfig
+	// deleteRefused is set when delete_enabled_at could not be recorded at startup: delete stays refused (the summary says so).
+	deleteRefused bool
+	store         *overlay.Store // nil without CIRAK_OVERLAY_DIR
+	roots         int
 
 	readOnly bool
 	// The archive poller of a process that is not the lock holder (nil when none runs).
@@ -78,6 +84,10 @@ func lifecycleConfig(env func(string) string, uid int) (*lifecycle.Config, strin
 	}
 	if !cfg.Enabled() {
 		return nil, "", fmt.Errorf("%s names no root: configure at least one root or unset the variable", lifecycle.EnvConfig)
+	}
+	if cfg.DeleteEnabled() && dir == "" {
+		// ADR-036 guard 5: delete is archive-first, and the archive and deleted.json live in the overlay directory.
+		return nil, "", fmt.Errorf("%s grants the delete mode but %s is not set: delete needs the archive overlay", lifecycle.EnvConfig, envOverlayDir)
 	}
 	return cfg, dir, nil
 }
@@ -127,6 +137,21 @@ func openLifecycle(env func(string) string, uid int, readOnly bool) (*lifecycleW
 			return fail(fmt.Errorf("archive tools: %w", err))
 		}
 		w.archive = archive
+		if cfg.DeleteEnabled() {
+			remove, err := mcp.NewDeleteConfig(cfg, w.store, audit.Default())
+			if err != nil {
+				return fail(fmt.Errorf("delete_session: %w", err))
+			}
+			// delete_enabled_at is recorded once per delete root (ADR-036 guard 5, D65 Q6 (a)). A failure starts the Bridge with
+			// delete refused for those roots (delete_state_unavailable), never with an old clock.
+			ctx, cancel := context.WithTimeout(context.Background(), overlay.WriteBound)
+			if err := remove.Enable(ctx); err != nil {
+				slog.Warn("delete_session: delete_enabled_at could not be recorded; delete stays refused for the roots without one", "error", err.Error())
+				w.deleteRefused = true
+			}
+			cancel()
+			w.remove = remove
+		}
 	}
 	return w, nil
 }
@@ -158,6 +183,7 @@ func (w *lifecycleWiring) apply(s *mcp.Server, runs *execution.Manager) {
 	s.Catalog = w.catalog
 	s.Create = w.create
 	s.Archive = w.archive
+	s.Delete = w.remove
 	switch {
 	case w.archive != nil:
 		w.archive.Install(runs) // the lock holder: send_prompt refuses an archived session
@@ -205,6 +231,9 @@ func (w *lifecycleWiring) tools() []string {
 	if w.archive != nil {
 		out = append(out, "archive_session", "unarchive_session", "close_session")
 	}
+	if w.remove != nil {
+		out = append(out, "delete_session")
+	}
 	return out
 }
 
@@ -217,6 +246,9 @@ func (w *lifecycleWiring) summary(readOnly bool) string {
 	s := fmt.Sprintf("lifecycle: registered %s (roots=%d, overlay=%t)", strings.Join(w.tools(), ","), w.roots, w.store != nil)
 	if readOnly {
 		s += "; read-only ingress: no mutating lifecycle tool"
+	}
+	if w.deleteRefused {
+		s += "; delete_session refuses every call until delete_enabled_at is recorded (deleted.json unusable)"
 	}
 	return s
 }

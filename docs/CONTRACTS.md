@@ -1435,6 +1435,94 @@ is twelve since ADR-034 S1 added `wait_execution` to the original eleven; `reply
 | config, read-only ingress (with or without overlay) | 14 (`list_catalog` only) | 13 |
 Operator view: `docs/deploy/SESSION_LIFECYCLE_RUNBOOK.md`.
 
+A root with the `delete` mode adds `delete_session` (ADR-036 S1, below) to the "config and overlay" row: one more tool for the overlay
+write-lock holder, none on a read-only ingress. The delete mode without `CIRAK_OVERLAY_DIR` refuses to start (delete is archive-first).
+
+### ADR-036 S1: `delete_session` (OpenCode only; against a fake native; registered only when configured)
+
+`delete_session {session_id, confirm_session_id, confirm_tree_size, idempotency_key}` ->
+`{session_id, deleted: true, tree_size, root, not_removed: ["snapshots","logs","remote_share_unverified"], human_verified: false, replay?}`.
+The schema rejects every other property (no title, pattern, list, `force`, directory or harness override); `confirm_tree_size` is 1 to 200.
+
+- **What it removes.** Exactly one native write, `DELETE /session/<id>?directory=<the admitted session's canonical directory>` on the
+  pinned OpenCode 1.19.x route (a bare JSON boolean body; anything else, the newer `204` route included, is not the pinned shape). It
+  removes the native session records and messages of the session **and of its whole child tree**. It never removes the working
+  directory, repository files, Git data, worktrees, snapshots or any file outside OpenCode's database; it never deletes a project, an
+  audit line or the overlay journal. It is irreversible: there is no trash and no undelete.
+- **Disk space.** The native delete removes rows inside OpenCode's SQLite database (`opencode.db`); SQLite keeps the freed pages
+  in the file for reuse, so the file does not shrink and the disk space is not returned at once. Returning it is an operator
+  window with OpenCode stopped: `sqlite3 opencode.db 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;'` (with a backup first). The Bridge
+  never runs it, never opens the database and reports no freed bytes.
+- **Registered when** `Server.Delete != nil` and not read-only: built by `cmd/cirak` only when a lifecycle root has the `delete` mode,
+  `CIRAK_OVERLAY_DIR` is set and this process holds the overlay write lock. Under `CIRAK_READ_ONLY` the tool is absent and a call is
+  `FORBIDDEN`. A `claudecode:` id is `FORBIDDEN` `claude_delete_unsupported` (D65 Q2: no Claude delete until Claude Code documents one).
+- **Configuration** (lifecycle file): `"delete"` in a root's `modes` (separate from `archive`); `delete_per_hour` (default 20, 1 to 200,
+  counts **sessions removed**, not calls); `delete_min_archived_hours` (default 24, 1 to 720). `0` needs
+  `delete_unsafe_no_archive_wait: true` as well, and either alone is a startup error: the window is the main control against a
+  prompt-injected caller.
+- **Guards, in order, all fail-closed; nothing is written on any refusal:**
+  1. the attempt writer is not latched (`UPSTREAM_FAILURE` `audit_unavailable`, before any native read);
+  2. `deleted.json` is usable (`UPSTREAM_FAILURE` `delete_state_unavailable`, before any native read);
+  3. the session is not on the operator's static ACL (`FORBIDDEN` `static_acl_session`, even under a delete root);
+  4. the root's own `GET /session/<id>` (`NOT_FOUND` wins over an empty children answer) and `Authorize(dir, delete)`: the ADR-022
+     3.2 path, symlink, Git top level and identity rules (`FORBIDDEN`, for example `non_git`);
+  5. **archive-first:** the session is overlay-archived and `max(archived_at, delete_enabled_at(root)) + delete_min_archived_hours`
+     has passed (`FORBIDDEN` `archive_first`, with the eligible time). `delete_enabled_at` is recorded once per root in `deleted.json`
+     at the first start with the delete mode and never moves forward, so sessions archived before delete existed get the same window.
+     A root without a recorded time refuses (`delete_state_unavailable`), never "long ago";
+  6. the tree, read through `GET /session/<id>/children` breadth first (the relation the native delete walks: no limit, no directory
+     filter; never `GET /session`), at most 200 sessions and depth 16, a node seen twice counted as over (`FORBIDDEN`
+     `tree_too_large`); an unreadable answer is `UPSTREAM_FAILURE`. Every child passes rules 3 and 4 on its own canonical directory
+     and the caller's ACL scope, or the whole tree is refused (`FORBIDDEN` `child_outside_delete_root` or `static_acl_session`);
+  7. **typed confirmation:** `confirm_session_id` equals `session_id` byte for byte and `confirm_tree_size` equals the live tree size
+     (`INVALID_INPUT`);
+  8. **idle tree:** every node native idle or absent, no pending permission, no unfinished assistant message, no Bridge execution
+     (`running`, `submitting`, `unknown`) or reservation holding it (`SESSION_BUSY`). There is no force path: an `unknown` guard is
+     released by the operator's `release_guard` first. These reads share one 10 s budget (`UPSTREAM_TIMEOUT`);
+  9. the lifecycle reservation of every node (a concurrent prompt gets `SESSION_BUSY`);
+  10. **cap:** the tree size is charged against `delete_per_hour` over a sliding hour (`SESSION_LIMIT`; a tree larger than what is left
+      of the hour, or than the cap, never fits). Units are kept on `deleted` and `UNKNOWN_OUTCOME` and given back on every refusal
+      before the write;
+  11. the re-check under the reservation: rules 4, 5 and 8 again, then **the last tree read is the last step before the write**; any
+      added or removed id is `INVALID_INPUT` `tree_changed`;
+  12. the intent line (below); if it is not written, `UPSTREAM_FAILURE` `audit_unavailable` and no `DELETE`.
+- **One write, never retried, the outcome proved.** A timeout or lost response is `UNKNOWN_OUTCOME`, never retried. After the
+  `DELETE` the Bridge reads `GET /session/<id>` for every node of the confirmed tree: `deleted` only when every read is `NOT_FOUND`. A
+  node still present, a failed read, a `false` body or a native `404` on the `DELETE` (after the pre-read found it) is `UNKNOWN_OUTCOME`.
+  The same `idempotency_key` returns the recorded outcome (`replay: true`, no native call); a key reused for another request is
+  `INVALID_INPUT`. The record is memory only: after a restart the same key runs every guard again, and a root already gone answers
+  `NOT_FOUND`.
+- **Tombstones.** After a proved deletion every node gets a tombstone (id and time) in `deleted.json`, beside `overlay.json` under the
+  same lock, atomic rename and fsync; `list_catalog` never lists a tombstoned session from a stale copy. `overlay.json` stays version 1,
+  so a rollback keeps the archive tools and only ignores `deleted.json`. A tombstone that cannot be written still returns `deleted` (the
+  native row is gone) and is logged. An unreadable, corrupt, oversize or unwritable `deleted.json` refuses every `delete_session` and
+  makes `delete_preview` `unavailable`; the archive tools are unaffected.
+- **Audit (guard 11).** `event=session_delete tool=delete_session` lines go through the failure-reporting attempt writer of
+  `internal/audit` (never `slog.Info`): `phase=attempt` ("session delete attempt") before the `DELETE` with `session_id`, `root_id`
+  (the root's index), `tree_size`, `archived_hours`, `key_hash` (first 8 bytes of the key's SHA-256) and `principal`;
+  `phase=result` ("session delete result") with `outcome=deleted` or `outcome=unknown error_code=UNKNOWN_OUTCOME still_present=N`;
+  `phase=refused` ("session delete refused") with `error_code` and `reason` for a refusal before any intent line. Every line carries
+  `human_verified=false` and never a title, a path or message text. A result line that cannot be written after the `DELETE` still
+  returns the result. **The latch is process-wide:** a failed or timed-out delete line also refuses `reply_permission` until restart,
+  and a failed permission-reply line refuses `delete_session` the same way (one journal, one latch). The crash signature is a
+  `phase=attempt` line with no `phase=result`; the operator reconciles it from the journal, the Bridge never replays it.
+- **Per-call approval.** The tool carries `destructiveHint: true`. Configure claude.ai per-call approval for `delete_session`, as for
+  `reply_permission`; the server cannot verify that a human approved (`human_verified=false`). **Residual:** a Chat client with no
+  per-call approval can delete up to `delete_per_hour` eligible sessions an hour.
+- **Workers never call it** (ADR-036 section 6). This is procedural: a worker holding the same bearer token, on the shared OS user
+  (ADR-035 Q10), is indistinguishable from Chat to the Bridge; guards 5 to 8 bind every caller.
+- **`get_session` `delete_preview`** (read-only, only for a session under a delete-mode root; a hint, never a grant):
+  `{state: "ok", tree_size, child_ids?, other_children?, eligible_at?, blocked_by?}`. `child_ids` lists only children this caller
+  could authorize (root admission, inside its ACL scope, the delete mode on their directory); every other child is only counted in
+  `other_children` with `blocked_by: "tree_not_deletable"`, never with an id, a directory, a title or a per-child reason. `tree_size` is
+  the total, for the confirmation. `blocked_by` is one of `static_acl_session`, `tree_not_deletable`, `archive_first`, `session_busy`.
+  Its own budget is 50 sessions, depth 8 and 2 s, with the status and permission lists read once; over a bound it is
+  `{state: "too_large_or_slow", tree_size_at_least: N}` with no ids, and a failed read is `{state: "unavailable"}`. `get_session` never
+  fails because of the preview. The field is declared in the shared session output schema; only `get_session` sets it.
+- **The two live shapes of PR #1005** are refused as ADR-036 resolves them: a session whose directory is not a Git top level is
+  `FORBIDDEN` (`non_git`, rule 4), and one whose native history has an unfinished assistant message is `SESSION_BUSY` (rule 8), with
+  or without a live execution, exactly as `archive_session` refuses them.
+
 ### ADR-024 S3: `reply_permission` (reject only, against a fake native; registered only when configured)
 
 `reply_permission {execution_id, permission_id, decision, supersedes?}` ->

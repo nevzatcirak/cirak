@@ -138,7 +138,7 @@ func NewAuthorizer(cfg *Config) (*Authorizer, error) {
 // wrapping security.ErrCheckUnavailable when the filesystem checks did not
 // complete in time (the outcome is unknown and is never an authorization).
 func (a *Authorizer) Authorize(ctx context.Context, directory, mode string) (*Grant, error) {
-	if a == nil || (mode != ModeCreate && mode != ModeArchive) {
+	if a == nil || (mode != ModeCreate && mode != ModeArchive && mode != ModeDelete) {
 		return nil, refusal(CodeInvalidInput, "", causeMode)
 	}
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
