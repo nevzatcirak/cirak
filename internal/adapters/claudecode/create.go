@@ -108,4 +108,5 @@ type CreateResult struct {
 	Outcome          string // the bootstrap verdict state: completed, failed, interrupted, unknown ("" when not started)
 	IdentityMismatch bool   // the init event named another session or directory
 	Admitted         bool   // the root admission admitted the new session in the requested directory
+	Profile          string // "worker" when the directory is under a worker root (ADR-035 3.1), otherwise "read_only"
 }

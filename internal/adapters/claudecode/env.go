@@ -17,6 +17,27 @@ type EnvConfig struct {
 	// SingleUser adds the two fixed disable variables of ADR-021 A1 section 2.5 item 5 (auto memory and file
 	// checkpointing off) to the child environment, and nothing else.
 	SingleUser bool
+	// Worker adds, for a worker run only (ADR-035 3.4 item 6), the closed list of Bridge-derived entries: the Go caches in d,
+	// the short per-worker temp directory, the per-worker GitHub configuration (Q3) and the per-worker CLAUDE_CONFIG_DIR
+	// (Q7 a). It implies SingleUser. Nil is every other run, unchanged.
+	Worker *WorkerEnv
+	// CreateConfigDir is the CLAUDE_CONFIG_DIR of a create bootstrap under a worker root (ADR-035 2.2 "Config root": the
+	// session is created where its later worker runs look for it). Empty for every other child.
+	CreateConfigDir string
+}
+
+// WorkerEnv is the worker part of the child environment. Every value is derived by the Bridge from the selected worker
+// root, never from the caller.
+type WorkerEnv struct {
+	Dir       string // d: GOCACHE=<d>/.cache/go-build, GOMODCACHE=<d>/.cache/go-mod
+	TmpDir    string // TMPDIR and GOTMPDIR: /tmp/cw-<w>, at most 16 bytes
+	GHDir     string // GH_CONFIG_DIR; GIT_CONFIG_GLOBAL is <GHDir>/gitconfig
+	ConfigDir string // CLAUDE_CONFIG_DIR
+}
+
+// WorkerEnvOf is the worker environment of a run.
+func WorkerEnvOf(r WorkerRun) *WorkerEnv {
+	return &WorkerEnv{Dir: r.Dir, TmpDir: r.TmpDir, GHDir: r.GHDir, ConfigDir: r.ConfigDir}
 }
 
 const defaultChildPath = "/usr/local/bin:/usr/bin:/bin"
@@ -55,8 +76,32 @@ func ScrubEnv(parent []string, c EnvConfig) ([]string, error) {
 		"DISABLE_AUTOUPDATER=1",
 		"DISABLE_UPDATES=1",
 	}
-	if c.SingleUser {
+	if c.SingleUser || c.Worker != nil {
 		out = append(out, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1")
+	}
+	if c.CreateConfigDir != "" {
+		if c.Worker != nil || !validSettingsPath(c.CreateConfigDir) || strings.ContainsAny(c.CreateConfigDir, "=:") {
+			return nil, errors.New("claudecode: invalid create config directory")
+		}
+		out = append(out, "CLAUDE_CONFIG_DIR="+c.CreateConfigDir)
+	}
+	if w := c.Worker; w != nil {
+		for _, p := range []string{w.Dir, w.TmpDir, w.GHDir, w.ConfigDir} {
+			if !validSettingsPath(p) || strings.ContainsAny(p, "=:") {
+				return nil, errors.New("claudecode: invalid worker environment path")
+			}
+		}
+		if len(w.TmpDir) > maxWorkerTmpLen || !strings.HasPrefix(w.TmpDir, workerTmpPrefix) {
+			return nil, errors.New("claudecode: the worker TMPDIR must be /tmp/cw-<w>, at most 16 bytes")
+		}
+		out = append(out,
+			"GOCACHE="+w.Dir+"/.cache/go-build",
+			"GOMODCACHE="+w.Dir+"/.cache/go-mod",
+			"TMPDIR="+w.TmpDir,
+			"GOTMPDIR="+w.TmpDir,
+			"GH_CONFIG_DIR="+w.GHDir,
+			"GIT_CONFIG_GLOBAL="+w.GHDir+"/gitconfig",
+			"CLAUDE_CONFIG_DIR="+w.ConfigDir)
 	}
 	return out, nil
 }

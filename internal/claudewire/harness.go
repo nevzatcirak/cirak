@@ -50,6 +50,10 @@ type Harness struct {
 	store *claudecode.Store
 	locks *runner.Locks
 	disc  *claudecode.Discovery // single-user root admission (slice S3); nil in the two-user mode
+	// workers are the ADR-035 per-worker discoveries (one per worker root, over its CLAUDE_CONFIG_DIR), record the Q9 creation
+	// record; both are empty without worker_roots.
+	workers map[string]*claudecode.Discovery
+	record  claudecode.WorkerRecord
 
 	rootCheck atomic.Value // RootCheckFunc, installed by main once the Policy exists
 }

@@ -32,6 +32,27 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 	if merr != nil {
 		return res, merr
 	}
+	// ADR-035 3.1: the profile follows from the directory. Under a worker root the session is created in that worker's
+	// CLAUDE_CONFIG_DIR (Q7 a) and recorded (Q9); a directory outside the closed character set is refused.
+	wroot := ""
+	res.Profile = "read_only"
+	if su.Worker != nil {
+		root, err := su.Worker.Policy.Select(p.Dir)
+		if err != nil {
+			return res, execution.Fail("INVALID_INPUT", "worker_path_charset: the directory is outside the closed character set of a worker path")
+		}
+		wroot = root
+		if wroot != "" {
+			res.Profile = "worker"
+		}
+	}
+	exists := func(ctx context.Context, u string) (bool, error) {
+		hit, err := su.Exists(ctx, u)
+		if err != nil || hit || wroot == "" {
+			return hit, err
+		}
+		return su.Worker.Exists(ctx, wroot, u)
+	}
 	// ADR-035 2.2 items 1 and 2: a fresh crypto/rand uuid, refused when a transcript of it exists under any project name; one
 	// redraw, then uuid_collision. A check that cannot complete fails closed.
 	uuid := ""
@@ -40,7 +61,7 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 		if err != nil || !claudecode.ValidUUID(u) {
 			return res, execution.Fail("UPSTREAM_FAILURE", "a session id could not be drawn")
 		}
-		hit, err := su.Exists(ctx, u)
+		hit, err := exists(ctx, u)
 		if err != nil {
 			return res, execution.Fail("UPSTREAM_FAILURE", "the session store could not be checked")
 		}
@@ -66,6 +87,7 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 		return res, execution.Fail("UPSTREAM_FAILURE", "uuid_collision: the drawn session id is in use")
 	}
 	r := e.newCreateRun(uuid, session, model, p)
+	r.workerRoot = wroot
 	e.busy[session] = r.id
 	e.runs[r.id] = r
 	e.wg.Add(1)
@@ -119,7 +141,13 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 	}
 	// ADR-035 2.2 item 6: the new session exists only as root admission finds it: its transcript under exactly one project
 	// name that resolves to exactly the requested directory.
-	a, err := su.Resolve(ctx, uuid)
+	resolve := su.Resolve
+	if wroot != "" {
+		resolve = func(ctx context.Context, u string) (claudecode.Admitted, error) {
+			return su.Worker.Resolve(ctx, wroot, u)
+		}
+	}
+	a, err := resolve(ctx, uuid)
 	if err == nil && a.Dir == r.root && a.UUID == uuid {
 		res.Admitted = true
 	}
@@ -164,6 +192,39 @@ func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
 		if claudecode.PathsOverlap(r.root, d) {
 			return execution.Fail("FORBIDDEN", "the directory overlaps a protected path")
 		}
+	}
+	if r.workerRoot != "" {
+		return e.preflightWorkerCreate(r)
+	}
+	return nil
+}
+
+// preflightWorkerCreate prepares a create under a worker root: the policy, the pinned settings.json of the worker's
+// CLAUDE_CONFIG_DIR (the bootstrap reads the user scope too), and, last, the creation record of Q9, so a refused create leaves
+// no record and a bootstrap child never runs unrecorded.
+func (e *Executor) preflightWorkerCreate(r *run) error {
+	su := e.cfg.SingleUser
+	w := su.Worker
+	if err := w.Policy.Check(); err != nil {
+		return execution.Fail("FORBIDDEN", "the worker profile is not usable: "+err.Error())
+	}
+	lc, gh, err := workerListing(w)
+	if err != nil {
+		return execution.Fail("FORBIDDEN", "the lifecycle root could not be listed")
+	}
+	run, err := w.Policy.Run(r.workerRoot, r.root, lc, gh)
+	if err != nil {
+		return workerRenderRefusal(err)
+	}
+	user, err := claudecode.RenderWorkerUserSettings(run)
+	if err == nil {
+		err = w.Host.PinConfig(run.ConfigDir, su.UID, user)
+	}
+	if err != nil {
+		return execution.Fail("FORBIDDEN", "the worker configuration directory failed its checks")
+	}
+	if err := w.Host.Record(w.Record, r.uuid); err != nil {
+		return execution.Fail("UPSTREAM_FAILURE", "the creation record could not be written")
 	}
 	return nil
 }
