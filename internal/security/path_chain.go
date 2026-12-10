@@ -352,6 +352,52 @@ func FixGoW(path string, uid int) (before, after fs.FileMode, err error) {
 	return before, unixMode(uint32(st.Mode)), nil
 }
 
+// FixPrivate removes every group and other permission bit from one directory (dir) or one regular file owned by uid, and nothing else (the owner's
+// bits and the special bits stay). Like FixGoW it walks to the parent without following a link, opens the leaf with O_NOFOLLOW (a symbolic link, a
+// file where a directory was named and the other way round are refused) and changes the descriptor it checked with fchmod, so a leaf swapped for a
+// link between the check and the change is never followed. It returns the permission bits before and after (task #1090: the OpenCode data directory
+// and its database files).
+func FixPrivate(path string, uid int, dir bool) (before, after fs.FileMode, err error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return 0, 0, fmt.Errorf("%s: refused (the path must be absolute and clean)", path)
+	}
+	var fd int
+	if dir {
+		fd, err = openNoFollow(path)
+	} else {
+		var parent int
+		if parent, err = openNoFollow(filepath.Dir(path)); err == nil {
+			fd, err = unix.Openat(parent, filepath.Base(path), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+			unix.Close(parent)
+		}
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("%s: refused (not the expected kind, a symbolic link in the path, or inaccessible)", path)
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return 0, 0, fmt.Errorf("%s: cannot be inspected", path)
+	}
+	if kind := st.Mode & unix.S_IFMT; (dir && kind != unix.S_IFDIR) || (!dir && kind != unix.S_IFREG) {
+		return 0, 0, fmt.Errorf("%s: refused (not the expected kind)", path)
+	}
+	if st.Uid != uint32(uid) {
+		return 0, 0, fmt.Errorf("%s: not yours (owned by uid %d); ask its owner", path, st.Uid)
+	}
+	before = fs.FileMode(st.Mode & 0o777)
+	if fixHook != nil {
+		fixHook()
+	}
+	if err := unix.Fchmod(fd, uint32(st.Mode)&0o7777&^0o077); err != nil {
+		return before, before, fmt.Errorf("%s: chmod failed: %v", path, err)
+	}
+	if err := unix.Fstat(fd, &st); err != nil {
+		return before, before, fmt.Errorf("%s: cannot be re-inspected", path)
+	}
+	return before, fs.FileMode(st.Mode & 0o777), nil
+}
+
 // openNoFollow opens an absolute directory path one component at a time with openat(O_NOFOLLOW|O_DIRECTORY) from the root, so no component,
 // ancestor or leaf, can be a symbolic link (R950-FIX-1, A F4 / C P3-3).
 func openNoFollow(path string) (int, error) {

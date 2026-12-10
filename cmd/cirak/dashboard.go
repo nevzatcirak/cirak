@@ -3,9 +3,12 @@ package main
 import (
 	"log"
 	"os"
+	"sync"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/ocdata"
 )
 
 // openDashboard starts the ADR-023 read-only dashboard when
@@ -40,7 +43,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code)})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now)})
 	if err != nil {
 		return nil, err
 	}
@@ -65,4 +68,28 @@ func sessionLinkFunc(c console.CodeLink) func([]string, string, string, string) 
 		return nil
 	}
 	return c.BuildSession
+}
+
+// dataNoticeFunc is the console Health page's OpenCode data row (task #1090): the doctor's check (ocdata.Inspect) for the Bridge's own user, reduced to one
+// closed line, and cached for a minute so a page refresh does not touch the file system each time.
+func dataNoticeFunc(env func(string) string, home func() (string, error), uid int, fsys ocdata.FS, now func() time.Time) func() []dashboard.DataNotice {
+	var mu sync.Mutex
+	var at time.Time
+	var cached []dashboard.DataNotice
+	return func() []dashboard.DataNotice {
+		mu.Lock()
+		defer mu.Unlock()
+		if cached != nil && now().Sub(at) < time.Minute {
+			return cached
+		}
+		dir, err := ocdata.Dir(env, home)
+		if err != nil {
+			cached = []dashboard.DataNotice{{Label: "OpenCode data", Level: ocdata.Unverified, Text: "the OpenCode data directory is unknown; run `cirak doctor`"}}
+		} else {
+			level, text := ocdata.Summarize(ocdata.Inspect(dir, uid, fsys))
+			cached = []dashboard.DataNotice{{Label: "OpenCode data", Level: level, Text: text}}
+		}
+		at = now()
+		return cached
+	}
 }

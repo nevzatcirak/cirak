@@ -114,7 +114,9 @@ type Options struct {
 	// SessionLink is CodeLink for one OpenCode session (ADR-037 S1): it also receives the harness and the harness-qualified ID of the listed
 	// session and returns the deep link that carries them for the "Cirak attach" extension. Nil, or ok=false (a Claude session, an unusual ID),
 	// leaves the folder-only CodeLink. It needs CodeLink to be set.
-	SessionLink func(admittedRoots []string, root, harness, id string) (string, bool)
+	SessionLink func(admittedRoots []string, root, harness, id string) (string, bool) // DataNotice returns the rows of the host checks shown on the Health page (the OpenCode data check, task #1090); nil shows none. It is called when
+	// the page's model is rebuilt (every few seconds at most), so it must be cheap or cache.
+	DataNotice func() []DataNotice
 }
 
 func routes(src Source, opts Options) []Route {

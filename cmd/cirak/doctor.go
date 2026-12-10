@@ -21,6 +21,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
+	"github.com/nevzatcirak/cirak/internal/ocdata"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
@@ -41,7 +42,8 @@ shell; --env-file reads one environment file the same way. --smoke makes one bou
 against the ALREADY RUNNING local service: no prompt, no mutation. --fix is the one mutation: for each offending
 directory of a private path that you own it asks chmod go-w <path>? [y/N] (--yes applies all, --dry-run changes
 nothing), removes only group/other write, never follows a symlink, never touches another owner's directory, and
-re-checks. --no-ack prints acknowledged warnings (doctor.acknowledge) raw.
+re-checks; the same prompt, --yes and --dry-run apply to the OpenCode data directory and its database files when others can
+read them (chmod go-rwx, only what you own). --no-ack prints acknowledged warnings (doctor.acknowledge) raw.
 `
 
 // doctorDeps is every side effect of the doctor, injected: tests use temp files, loopback servers and fakes.
@@ -67,6 +69,8 @@ type doctorDeps struct {
 	stdin          io.Reader                                                      // the answers of the --fix prompts (ADR-032 S1)
 	noAck          bool                                                           // --no-ack: print acknowledged warnings raw (ADR-032 S1)
 	adminReport    func(ctx context.Context, socket string) (admin.Report, error) // ADR-032 S2: hello + status of the running process (nil: not asked)
+	ocData         ocdata.FS                                                      // task #1090: the file system of the OpenCode data check (nil: the check is off)
+	ocHome         func() (string, error)                                         // the service user's home for that check (nil: the source's home)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -94,7 +98,7 @@ func runDoctor(args []string, d doctorDeps) int {
 	fs.StringVar(&opts.fromUnit, "from-unit", "", "read the environment of this systemd unit instead of the shell")
 	fs.StringVar(&opts.envFile, "env-file", "", "read this environment file instead of the shell")
 	fs.BoolVar(&opts.smoke, "smoke", false, "one initialize + tools/list call against the running local service")
-	fs.BoolVar(&opts.fix, "fix", false, "offer chmod go-w for each offending private-path component you own (y/N)")
+	fs.BoolVar(&opts.fix, "fix", false, "offer chmod go-w for each offending private-path component you own, and chmod go-rwx for the OpenCode data directory and database files you own (y/N)")
 	fs.BoolVar(&opts.yes, "yes", false, "with --fix: apply every offered fix without a prompt")
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "with --fix: list the fixes and change nothing")
 	fs.BoolVar(&opts.noAck, "no-ack", false, "print acknowledged warnings (doctor.acknowledge) raw, with the acknowledgement state")
@@ -129,7 +133,14 @@ func runDoctor(args []string, d doctorDeps) int {
 	}
 	rep := &report{out: d.stdout}
 	doctor(rep, opts, d)
-	if opts.fix && fixChain(rep.chain, opts, d) > 0 {
+	fixed := 0
+	if opts.fix {
+		if len(rep.chain) > 0 || len(rep.data) == 0 {
+			fixed += fixChain(rep.chain, opts, d)
+		}
+		fixed += fixOpenCodeData(rep.data, opts, d)
+	}
+	if fixed > 0 {
 		fmt.Fprintln(d.stdout, "re-check after the fix:")
 		rep = &report{out: d.stdout}
 		doctor(rep, opts, d)
@@ -232,6 +243,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
 	checkClaudeSingleUserHost(rep, env, d)
+	checkOpenCodeData(rep, getenv, src.home, d)
 	checkEnvironmentNames(rep, environ, o.fromUnit != "" || o.envFile != "")
 	if o.smoke {
 		checkSmoke(rep, ld, env, cfg, d, ctx)
@@ -709,7 +721,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 	return doctorDeps{
 		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
-		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe,
+		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe, ocData: ocdata.OS{},
 	}
 }
 
@@ -793,4 +805,73 @@ func doctorIdentity(d doctorDeps, o doctorOptions) string {
 		line += "; " + rootWarning
 	}
 	return line
+}
+
+// checkOpenCodeData is the OpenCode data check of task #1090: the service user's OpenCode data directory is private (0700, its database files 0600),
+// its database is under 2 GiB and under 25 % free pages. It reads the modes and the first 100 bytes of opencode.db, never a row or another file.
+func checkOpenCodeData(rep *report, env func(string) string, srcHome func() (string, error), d doctorDeps) {
+	if d.ocData == nil {
+		return
+	}
+	home := srcHome
+	if d.ocHome != nil {
+		home = d.ocHome
+	}
+	dir, err := ocdata.Dir(env, home)
+	if err != nil {
+		rep.unverified("opencode data: %v", err)
+		return
+	}
+	for _, f := range ocdata.Inspect(dir, d.serviceUID(), d.ocData) {
+		switch f.Level {
+		case ocdata.Refuse:
+			rep.refuse("%s", f.Msg)
+		case ocdata.Warn:
+			rep.warn("%s", f.Msg)
+		case ocdata.Unverified:
+			rep.unverified("%s", f.Msg)
+		default:
+			rep.ok("%s", f.Msg)
+		}
+		if f.Fix != nil {
+			rep.data = append(rep.data, *f.Fix)
+		}
+	}
+}
+
+// fixOpenCodeData is `doctor --fix` for the OpenCode data findings: the same y/N prompt, --yes and --dry-run as fixChain, and the change is
+// security.FixPrivate (group and other bits removed through the checked descriptor, never through a link, only for a path of the service user).
+func fixOpenCodeData(fixes []ocdata.Fix, o doctorOptions, d doctorDeps) int {
+	if len(fixes) == 0 {
+		return 0
+	}
+	in := d.stdin
+	if in == nil {
+		in = os.Stdin
+	}
+	answers := bufio.NewReader(in)
+	fixed := 0
+	for _, f := range fixes {
+		switch {
+		case o.dryRun:
+			fmt.Fprintf(d.stdout, "would chmod go-rwx %s (mode %04o)\n", f.Path, f.Mode)
+			continue
+		case !o.yes:
+			fmt.Fprintf(d.stdout, "chmod go-rwx %s? [y/N] ", f.Path)
+			line, _ := answers.ReadString('\n')
+			fmt.Fprintln(d.stdout)
+			if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+				fmt.Fprintf(d.stdout, "skipped: %s (still offending)\n", f.Path)
+				continue
+			}
+		}
+		before, after, err := security.FixPrivate(f.Path, d.serviceUID(), f.Dir)
+		if err != nil {
+			fmt.Fprintf(d.stdout, "not fixed: %v\n", err)
+			continue
+		}
+		fixed++
+		fmt.Fprintf(d.stdout, "fixed: %s %04o -> %04o\n", f.Path, before, after)
+	}
+	return fixed
 }
