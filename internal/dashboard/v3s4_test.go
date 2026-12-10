@@ -539,7 +539,7 @@ func TestV3S4RepositoriesTableCountsSessionsPerState(t *testing.T) {
 	}
 	body := ov4PageWith(t, &fakeSource{rows: rows, execs: execs}, "/")
 	// one chip per state, with the count, in the canonical order (running before idle)
-	if !strings.Contains(body, `<span class="chip chip--info" title="running">1 Running</span> <span class="chip" title="idle">2 Idle</span>`) {
+	if !strings.Contains(body, `>1 Running</a> <a class="chip chip-link" href="/sessions?repo=`+RepoKey("/srv/mix")+`&amp;state=idle" title="idle">2 Idle</a>`) {
 		t.Errorf("the repositories table does not count the mixed states:\n%s", tailFrom(body, `class="repos"`))
 	}
 	// no per-session chip survived (a session ID never becomes a chip)

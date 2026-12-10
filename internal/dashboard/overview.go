@@ -66,6 +66,9 @@ type stateBucket struct {
 	Label string `json:"label"`
 	Tone  string `json:"tone"`
 	Count int    `json:"count"`
+	// Href is the HTML link of the legend item (the Sessions page for a session state, the Executions page for an outcome); "" draws
+	// no link. It is not part of the JSON twin.
+	Href string `json:"-"`
 }
 
 // overviewBuckets counts the executions of the last 24 hours into the five buckets. An execution counts when its
@@ -91,6 +94,32 @@ func overviewBuckets(execs []Execution, now time.Time) []stateBucket {
 		out = append(out, stateBucket{Key: k, Label: info.Label, Tone: info.Tone, Count: counts[k]})
 	}
 	return out
+}
+
+// legendHref is the link of one legend item: running, waiting and stalled executions belong to sessions that the Sessions page can
+// filter by state (a stalled execution is a running session); completed and failed are outcomes, so they lead to the Executions page.
+func legendHref(key string, archived bool) string {
+	switch key {
+	case "running", "stalled":
+		return sessionsHref("", "running", archived)
+	case "waiting":
+		return sessionsHref("", "waiting_for_permission", archived)
+	case "completed", "failed":
+		if archived {
+			return "/executions?archived=1"
+		}
+		return "/executions"
+	}
+	return ""
+}
+
+// linkLegend gives every legend item with executions its link; an item with a zero count has nothing to open.
+func linkLegend(buckets []stateBucket, archived bool) {
+	for i := range buckets {
+		if buckets[i].Count > 0 {
+			buckets[i].Href = legendHref(buckets[i].Key, archived)
+		}
+	}
 }
 
 // stateBar is the stacked horizontal bar: the five segments, each a share of the whole (viewBox 0 0 1000 16), zero-based,
@@ -141,6 +170,8 @@ type overviewHero struct {
 	Qualifier string
 	// Empty marks "no executions since the Bridge started": the figure cannot be computed.
 	Empty bool
+	// Href is the link of the figure: the running sessions on the Sessions page.
+	Href string
 }
 
 // qualifier is the worded qualifier beside the figure ("1 waiting for a permission, 1 stalled"); "" when neither applies.
@@ -369,6 +400,7 @@ func fleetBarFor(e Execution, ws, now time.Time, span time.Duration) fleetBar {
 // configured for its root.
 type overviewRepo struct {
 	Name     string
+	Href     string // the Sessions page filtered to this repository (RepoKey of the root)
 	Root     string // the full root (the Name is the label, relative to the lifecycle root)
 	Anchor   string
 	Sessions []overviewRepoSession
@@ -398,6 +430,7 @@ type overviewRepoState struct {
 	Count int
 	Class string
 	Raw   string
+	Href  string // the Sessions page filtered to this repository and state ("" when the state has no filter word)
 }
 
 // repoStateOrder is the canonical order of the per-state counts in the repositories table, so the chips are
@@ -405,13 +438,13 @@ type overviewRepoState struct {
 var repoStateOrder = []string{"running", "waiting_for_permission", "idle", "submitting", "completed", "failed", "interrupted", "unknown", "archived"}
 
 // repoStateCounts folds a per-state session count into the ordered chip list of the repositories table.
-func repoStateCounts(counts map[string]int) []overviewRepoState {
+func repoStateCounts(counts map[string]int, repoKey string, archived bool) []overviewRepoState {
 	out := make([]overviewRepoState, 0, len(counts))
 	seen := map[string]bool{}
 	for _, s := range repoStateOrder {
 		if n, ok := counts[s]; ok {
 			c := stateChip(s)
-			out = append(out, overviewRepoState{Label: c.Label, Count: n, Class: chipClass(c.Tone), Raw: s})
+			out = append(out, overviewRepoState{Label: c.Label, Count: n, Class: chipClass(c.Tone), Raw: s, Href: stateHref(repoKey, s, archived)})
 			seen[s] = true
 		}
 	}
@@ -424,15 +457,24 @@ func repoStateCounts(counts map[string]int) []overviewRepoState {
 	sort.Strings(rest)
 	for _, s := range rest {
 		c := stateChip(s)
-		out = append(out, overviewRepoState{Label: c.Label, Count: counts[s], Class: chipClass(c.Tone), Raw: s})
+		out = append(out, overviewRepoState{Label: c.Label, Count: counts[s], Class: chipClass(c.Tone), Raw: s, Href: stateHref(repoKey, s, archived)})
 	}
 	return out
+}
+
+// stateHref is the Sessions link of one repository and one state word, or "" when the word is not a state filter (only the four
+// session states are; a chip of any other word is drawn without a link rather than with one that would show everything).
+func stateHref(repoKey, state string, archived bool) string {
+	if _, ok := CanonicalStateFilter(state); !ok {
+		return ""
+	}
+	return sessionsHref(repoKey, state, archived)
 }
 
 // buildRepos groups the sessions by their root into repository rows, ordered by newest activity, newest first. A
 // session with no root forms the "No repository path" group. The repository name is the same consistent label the
 // sessions list uses (the root relative to the lifecycle root).
-func buildRepos(rows []sessionRow, codeLink func(admittedRoots []string, root string) (string, bool)) []overviewRepo {
+func buildRepos(rows []sessionRow, codeLink func(admittedRoots []string, root string) (string, bool), archived bool) []overviewRepo {
 	byRoot := map[string][]sessionRow{}
 	var order []string
 	for _, r := range rows {
@@ -448,7 +490,8 @@ func buildRepos(rows []sessionRow, codeLink func(admittedRoots []string, root st
 	out := make([]overviewRepo, 0, len(order))
 	for _, root := range order {
 		list := byRoot[root]
-		grp := overviewRepo{Name: list[0].RootLabel, Root: root, Anchor: "ov-repo-" + strconv.Itoa(len(out)+1)}
+		key := RepoKey(root)
+		grp := overviewRepo{Name: list[0].RootLabel, Root: root, Anchor: "ov-repo-" + strconv.Itoa(len(out)+1), Href: sessionsHref(key, "", archived)}
 		newest := ""
 		var newestRow *sessionRow
 		counts := map[string]int{}
@@ -461,7 +504,7 @@ func buildRepos(rows []sessionRow, codeLink func(admittedRoots []string, root st
 				newest, newestRow = r.LastISO, r
 			}
 		}
-		grp.StateChips = repoStateCounts(counts)
+		grp.StateChips = repoStateCounts(counts, key, archived)
 		if newestRow != nil {
 			grp.LastISO, grp.LastAbs = newestRow.LastISO, newestRow.LastActivity
 			if codeLink != nil {
@@ -542,15 +585,20 @@ func (d *dash) buildOverview(ctx context.Context) (overviewView, error) {
 	}
 	now := d.now().UTC()
 	ov := overviewView{}
+	archived := ArchivedShown(ctx)
 	ov.Hero = buildHero(execs)
+	if !ov.Hero.Empty {
+		ov.Hero.Href = sessionsHref("", "running", archived)
+	}
 	ov.Legend = overviewBuckets(execs, now)
+	linkLegend(ov.Legend, archived)
 	ov.StateBar = buildStateBar(ov.Legend)
 	if ov.StateBar != nil {
 		ov.StateBarTotal = ov.StateBar.Total
 	}
 	rows, _ := listRows(sessions, d.red)
 	ov.Fleet = buildFleet(execs, rows, now)
-	ov.Repos = buildRepos(rows, d.codeLink)
+	ov.Repos = buildRepos(rows, d.codeLink, archived)
 	ov.WindowEmpty = !ov.Hero.Empty && ov.StateBar == nil
 	ov.FleetEmpty = !ov.Hero.Empty && (ov.Fleet == nil || len(ov.Fleet.Lanes) == 0)
 	ov.Editor = d.codeLink != nil
