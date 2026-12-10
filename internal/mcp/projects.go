@@ -32,6 +32,8 @@ type ProjectView struct {
 	TrustInstructions bool     `json:"trust_instructions"`
 	State             string   `json:"state"`
 	CreatedAt         string   `json:"created_at"`
+	// Steps is the state of each harness after the clone (ADR-033 S3), closed words only; absent before the first step.
+	Steps map[string]string `json:"steps,omitempty"`
 }
 
 // ProjectsOutput is the list_projects result.
@@ -53,7 +55,7 @@ func (s *Server) listProjects() ProjectsOutput {
 	out.Limit = s.Projects.Max
 	for _, e := range s.Projects.Registry.List() {
 		out.Projects = append(out.Projects, ProjectView{Name: e.Name, Remote: e.Remote, Harnesses: append([]string{}, e.Harnesses...),
-			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt})
+			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt, Steps: closedSteps(e.Steps)})
 	}
 	out.Count = len(out.Projects)
 	return out

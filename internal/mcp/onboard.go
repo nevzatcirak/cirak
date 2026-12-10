@@ -41,12 +41,17 @@ type OnboardOutput struct {
 	Cloned bool `json:"cloned"`
 	// Replay is true only on a recorded outcome returned again for the same idempotency key.
 	Replay bool `json:"replay,omitempty"`
+	// Steps is the state of each harness after the clone (ADR-033 S3): opencode is session_ready, session_creating, session_failed, session_unknown or
+	// project_config_present; claudecode is root_ready or root_not_allowed. Closed words only; absent for a harness the project does not use.
+	Steps map[string]string `json:"steps,omitempty"`
 }
 
 const onboardRepositoryDescription = "Register a project and clone its repository (an allowlisted organisation's <org>/<repo> over https, full history, one branch, no tags) into the " +
 	"Bridge's clone root, with a fixed git command run by the Bridge: you give a name, the remote, optionally the harnesses and an idempotency key, never a URL, a path or a credential. " +
-	"The call does not wait for git: it returns state cloning once the clone has started. Follow it with list_projects until the state is cloned (clone and verification succeeded) " +
-	"or clone_failed; repeating the request with the same key returns the current state, or the recorded error. One clone runs at a time. An existing destination or project is CONFLICT " +
+	"The call does not wait for git: it returns state cloning once the clone has started. Follow it with list_projects until the state is session_ready (the clone succeeded and every harness the project uses is ready) " +
+	"or cloned (the repository is on disk, a harness step is not ready: see `steps`) or clone_failed; after the clone the Bridge creates the project's one OpenCode session through create_session (no first prompt) and, for Claude Code, only reports the root: " +
+	"start `claude` once in the project directory yourself. An OpenCode session is refused with project_config_present when the clone holds .opencode or opencode.json(c) unless the operator trusts the project in the configuration file. " +
+	"Repeating the request with the same key returns the current state, or the recorded error; a new key on a cloned project tries only the session step again, never the clone. One clone runs at a time. An existing destination or project is CONFLICT " +
 	"and is never overwritten or deleted; a clone that times out is UNKNOWN_OUTCOME and is never retried (look at the directory, remove it by hand if it is partial, then onboard again " +
 	"with a new key). Repository text is untrusted."
 
@@ -89,7 +94,7 @@ func (s *Server) onboardCall(ctx context.Context, a args) (any, error) {
 	ev := onboardEv(ctx)
 	ev.state, ev.remote = res.Entry.State, res.Entry.Remote
 	return OnboardOutput{Name: res.Entry.Name, Remote: res.Entry.Remote, Harnesses: append([]string{}, res.Entry.Harnesses...), State: res.Entry.State,
-		CreatedAt: res.Entry.CreatedAt, Cloned: res.Cloned, Replay: res.Replay}, nil
+		CreatedAt: res.Entry.CreatedAt, Cloned: res.Cloned, Replay: res.Replay, Steps: closedSteps(res.Entry.Steps)}, nil
 }
 
 // auditOnboard writes the one AUDIT-01 line of an onboard_repository call (ADR-033 section 2: "event=project_onboard, the operator login, the project name,
@@ -144,6 +149,14 @@ func (s *Server) AuditOnboardResult(f projects.Finished) {
 		outcome = "failed"
 	}
 	attrs := []any{"event", "project_onboard_result", "tool", "onboard_repository", "outcome", outcome}
+	if f.Phase == "clone" || f.Phase == "sessions" {
+		attrs = append(attrs, "phase", f.Phase)
+	}
+	for _, h := range []string{projects.HarnessOpenCode, projects.HarnessClaude} {
+		if w := f.Steps[h]; closedReason.MatchString(w) {
+			attrs = append(attrs, h+"_step", w) // a closed word of the registry, never free text
+		}
+	}
 	if f.Err != nil {
 		attrs = append(attrs, "error_code", f.Err.Code)
 		if closedReason.MatchString(f.Err.Reason) {
@@ -168,3 +181,50 @@ func (s *Server) AuditOnboardResult(f projects.Finished) {
 
 // closedReason accepts only a closed lower-case word (the reasons of internal/projects), so a free text can never reach the log through `reason`.
 var closedReason = regexp.MustCompile(`^[a-z_]{1,40}$`)
+
+// closedSteps copies a project's steps keeping only the closed words (a defensive filter: the registry already refuses any other value).
+func closedSteps(m map[string]string) map[string]string {
+	var out map[string]string
+	for _, h := range []string{projects.HarnessOpenCode, projects.HarnessClaude} {
+		if w, ok := m[h]; ok && closedReason.MatchString(w) {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[h] = w
+		}
+	}
+	return out
+}
+
+// projectSessions is the projects service's SessionCreator (ADR-033 S3): it creates the one OpenCode session of an onboarded project through the existing
+// create_session tool path (call), so the lifecycle authorization, the caps, the idempotency registry and the session_create audit line are exactly the
+// ones of a chat request. It sends no first prompt (the request has no field for one). The directory is <root>/<name>, the root being projects.clone_root.
+type projectSessions struct {
+	s    *Server
+	root string
+}
+
+// ProjectSessions returns the SessionCreator the projects service calls after a clone, or nil when this server cannot create sessions (no lifecycle
+// configuration): the service then leaves the OpenCode step out and the project stays cloned.
+func (s *Server) ProjectSessions(root string) projects.SessionCreator {
+	if s == nil || s.Create == nil {
+		return nil
+	}
+	return &projectSessions{s: s, root: root}
+}
+
+func (p *projectSessions) CreateSession(ctx context.Context, name, title, key string) (string, error) {
+	out, err := p.s.call(ctx, "create_session", args{Harness: harnessOpenCode, Root: p.root, Subdirectory: name, Title: title, IdempotencyKey: key})
+	if err != nil {
+		var ee *execution.Error
+		if errors.As(err, &ee) {
+			return "", &projects.Error{Code: ee.Code, Reason: ee.Reason, Message: ee.Message, Retryable: ee.Retryable}
+		}
+		return "", err // not a closed error: the caller treats the outcome as unknown
+	}
+	o, ok := out.(CreateOutput)
+	if !ok || o.SessionID == "" {
+		return "", errors.New("create_session returned no session")
+	}
+	return o.SessionID, nil
+}

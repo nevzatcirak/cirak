@@ -115,8 +115,8 @@ func newHarness(t *testing.T) *harness {
 }
 
 // onboard starts a request and, when it started a clone, waits for the end and returns the recorded outcome.
-func (h *harness) onboard(name, remote, key string) (OnboardResult, error) {
-	res, err := h.svc.Onboard(context.Background(), OnboardInput{Name: name, Remote: remote, IdempotencyKey: key})
+func (h *harness) onboard(name, remote, key string, harnesses ...string) (OnboardResult, error) {
+	res, err := h.svc.Onboard(context.Background(), OnboardInput{Name: name, Remote: remote, Harnesses: harnesses, IdempotencyKey: key})
 	if err != nil || res.Replay {
 		return res, err
 	}

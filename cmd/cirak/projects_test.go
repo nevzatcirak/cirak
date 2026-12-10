@@ -33,7 +33,7 @@ func TestOpenProjectsIsInertWithoutAnyKey(t *testing.T) {
 		t.Fatalf("unset: %v %v", w, err)
 	}
 	var s mcp.Server
-	w.apply(&s) // nil wiring: nothing changes
+	w.apply(&s, false, nil) // nil wiring: nothing changes
 	if s.Projects != nil || w.summary() != "projects are off" {
 		t.Fatalf("a nil wiring registered something: %+v %q", s.Projects, w.summary())
 	}
@@ -53,7 +53,7 @@ func TestOpenProjectsRegistersTheReadOnlyToolAndRefusesBadState(t *testing.T) {
 	}
 	defer w.Close()
 	var s mcp.Server
-	w.apply(&s)
+	w.apply(&s, false, nil)
 	if s.Projects == nil || s.Projects.Registry == nil || s.Projects.Max != projects.DefaultMaxProjects || len(s.Projects.Registry.List()) != 1 {
 		t.Fatalf("server: %+v", s.Projects)
 	}
