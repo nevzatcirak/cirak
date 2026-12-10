@@ -402,3 +402,17 @@ func TestVerifyBindsEachPartOfTheTlogEntry(t *testing.T) {
 		t.Errorf("an entry before its key's start: %v", err)
 	}
 }
+
+// #1075 N4: the members' declared sizes together are bounded, not only each member.
+func TestExtractBoundsTheTotalOfAllMembers(t *testing.T) {
+	old := MaxTotalBytes
+	MaxTotalBytes = 20
+	defer func() { MaxTotalBytes = old }()
+	big := []tarEntry{{name: "README.md", mode: 0o644, body: strings.Repeat("r", 12)}, {name: "LICENSE", mode: 0o644, body: strings.Repeat("l", 12)}, {name: "cirak", mode: 0o755, body: "bin"}}
+	if _, err := Extract(tarArchive(t, big)); err == nil || !strings.Contains(err.Error(), "total") {
+		t.Fatalf("members over the total bound were read: %v", err)
+	}
+	if _, err := Extract(tarArchive(t, []tarEntry{{name: "README.md", mode: 0o644, body: strings.Repeat("r", 12)}, {name: "cirak", mode: 0o755, body: "bin"}})); err != nil {
+		t.Fatalf("an archive inside the total bound: %v", err)
+	}
+}
