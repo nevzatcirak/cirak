@@ -57,11 +57,16 @@ func IssuerExtensions(issuer string) []pkix.Extension {
 	}
 }
 
-// Options vary one bundle: the tlog time (zero: now), no tlog entry, the legacy v0.2 chain shape.
+// Options vary one bundle: the tlog time (zero: now), no tlog entry, the legacy v0.2 chain shape, and (to test each binding
+// alone) an entry whose kindVersion, or whose body digest, signature or certificate, differs from the bundle's.
 type Options struct {
 	IntegratedTime time.Time
 	NoTlog         bool
 	LegacyChain    bool
+	EntryKind      string // kindVersion.kind ("" = hashedrekord)
+	BodyDigest     []byte // the body's hash value (nil = sha256 of the message)
+	BodySignature  []byte // the body's signature (nil = the bundle's)
+	BodyCertDER    []byte // the body's certificate (nil = the leaf)
 }
 
 // Bundle signs message with key and returns the bundle JSON: the leaf (and, in the legacy shape, the extra chain) and, unless
@@ -87,7 +92,21 @@ func (l *Log) Bundle(message []byte, key *ecdsa.PrivateKey, leafDER []byte, chai
 		if at.IsZero() {
 			at = time.Now()
 		}
-		entry, err := l.entry(digest[:], sig, leafDER, at.Unix())
+		bd, bs, bc := digest[:], sig, leafDER
+		if o.BodyDigest != nil {
+			bd = o.BodyDigest
+		}
+		if o.BodySignature != nil {
+			bs = o.BodySignature
+		}
+		if o.BodyCertDER != nil {
+			bc = o.BodyCertDER
+		}
+		kind := o.EntryKind
+		if kind == "" {
+			kind = "hashedrekord"
+		}
+		entry, err := l.entry(bd, bs, bc, kind, at.Unix())
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +126,7 @@ func (l *Log) Bundle(message []byte, key *ecdsa.PrivateKey, leafDER []byte, chai
 	})
 }
 
-func (l *Log) entry(digest, sig, leafDER []byte, at int64) (map[string]any, error) {
+func (l *Log) entry(digest, sig, leafDER []byte, kind string, at int64) (map[string]any, error) {
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
 	body, err := json.Marshal(map[string]any{
 		"apiVersion": "0.0.1", "kind": "hashedrekord",
@@ -137,7 +156,7 @@ func (l *Log) entry(digest, sig, leafDER []byte, at int64) (map[string]any, erro
 	}
 	return map[string]any{
 		"logIndex": strconv.Itoa(index), "logId": map[string]string{"keyId": base64.StdEncoding.EncodeToString(l.id)},
-		"kindVersion":    map[string]string{"kind": "hashedrekord", "version": "0.0.1"},
+		"kindVersion":    map[string]string{"kind": kind, "version": "0.0.1"},
 		"integratedTime": strconv.FormatInt(at, 10), "inclusionPromise": map[string]string{"signedEntryTimestamp": base64.StdEncoding.EncodeToString(set)},
 		"canonicalizedBody": bodyB64,
 	}, nil

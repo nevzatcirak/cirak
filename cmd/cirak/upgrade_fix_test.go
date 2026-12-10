@@ -236,6 +236,13 @@ func TestUpgradeCheckPrintsTheVerifiedLatest(t *testing.T) {
 	if _, err := os.Stat(h.auditPath()); err == nil {
 		t.Fatal("--check wrote the audit log")
 	}
+	// a bundle that does not verify (signed by a CA the verifier does not trust) prints no latest.
+	h.ca = newTestUpCA(t)
+	h.buildRelease("v0.3.0", true)
+	h.out.Reset()
+	if code := h.run("--check", "--from-dir", h.relDir); code == 0 || strings.Contains(h.out.String(), "latest: v") {
+		t.Fatalf("an unverified latest was printed:\n%s", h.all())
+	}
 	if err := os.Remove(filepath.Join(h.relDir, "checksums.txt.sigstore.json")); err != nil {
 		t.Fatal(err)
 	}

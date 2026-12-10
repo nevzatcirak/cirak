@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -364,5 +365,40 @@ func TestVerifyChecksTheChainAtTheTlogTime(t *testing.T) {
 	}
 	if _, err := Verify(foreign, msg, opt); err == nil {
 		t.Error("an entry of an untrusted log verified")
+	}
+}
+
+// Each tlog check alone (mutants of #1067): a validly signed entry whose body names another digest, another signature or
+// another certificate, or whose kind is not hashedrekord, is refused; so is an entry later than the local clock, and one
+// integrated before its log key was trusted.
+func TestVerifyBindsEachPartOfTheTlogEntry(t *testing.T) {
+	ca := newTestCA(t)
+	key, leafDER, _ := ca.leaf(t, goodIdentity, goodIssuer)
+	_, otherLeaf, _ := ca.leaf(t, goodIdentity, goodIssuer)
+	msg := []byte("checksums\n")
+	opt := VerifyOptions{Roots: rootsFor(ca), RekorKeys: testRekorKeys()}
+	other := sha256.Sum256([]byte("other\n"))
+	otherSig, err := ecdsa.SignASN1(rand.Reader, key, other[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, o := range map[string]releasetest.Options{
+		"another digest":      {BodyDigest: other[:]},
+		"another signature":   {BodySignature: otherSig},
+		"another certificate": {BodyCertDER: otherLeaf},
+		"another kind":        {EntryKind: "dsse"},
+	} {
+		if _, err := Verify(signBundleWith(t, msg, key, [][]byte{leafDER}, o), msg, opt); err == nil {
+			t.Errorf("%s: verified", name)
+		}
+	}
+	// the leaf is valid for the next two hours: an entry one hour ahead is inside it, but later than the clock.
+	futureKey, futureLeaf, _ := ca.leafWith(t, goodIdentity, goodIssuer, func(c *x509.Certificate) { c.NotAfter = time.Now().Add(2 * time.Hour) })
+	if _, err := Verify(signBundleWith(t, msg, futureKey, [][]byte{futureLeaf}, releasetest.Options{IntegratedTime: time.Now().Add(time.Hour)}), msg, opt); err == nil || !strings.Contains(err.Error(), "future") {
+		t.Errorf("an entry an hour ahead of the clock: %v", err)
+	}
+	late := map[string]RekorKey{string(testLog.ID()): {Key: testLog.PublicKey(), Start: time.Now().Add(time.Minute)}}
+	if _, err := Verify(signBundle(t, msg, key, [][]byte{leafDER}), msg, VerifyOptions{Roots: rootsFor(ca), RekorKeys: late}); err == nil || !strings.Contains(err.Error(), "predates") {
+		t.Errorf("an entry before its key's start: %v", err)
 	}
 }
