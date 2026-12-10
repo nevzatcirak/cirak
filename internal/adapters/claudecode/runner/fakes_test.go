@@ -76,7 +76,7 @@ type fakeChild struct {
 	pid        int    // the fake process id (ADR-035 S3: the Bridge's own children are recorded by pid)
 }
 
-// Pid is the optional pid the single-writer scan uses to exclude the Bridge's own child.
+// Pid is the pid the single-writer scan uses to exclude the Bridge's own child (0: none).
 func (c *fakeChild) Pid() int { return c.pid }
 
 func (c *fakeChild) sessionFor() string { return c.sessionID }

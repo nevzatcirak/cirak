@@ -966,8 +966,8 @@ func workerRenderRefusal(err error) error {
 
 // ---- ADR-035 slice S3: the single writer ---------------------------------------------------------------------------------
 
-// ownPIDs are the pids of the Bridge's own children, which the process scan never counts as holders. A child the spawner cannot name (no Pid
-// method) contributes nothing: the scan then counts it, which can only refuse more.
+// ownPIDs are the pids of the Bridge's own children, which the process scan never counts as holders. Pid is part of Child, so a production child always names
+// itself (review #1073 P1); a fake with no pid (0) contributes nothing and the scan then counts it, which can only refuse more.
 func (e *Executor) ownPIDs() map[int]bool {
 	e.mu.Lock()
 	runs := make([]*run, 0, len(e.runs))
@@ -978,8 +978,8 @@ func (e *Executor) ownPIDs() map[int]bool {
 	own := map[int]bool{}
 	for _, r := range runs {
 		r.mu.Lock()
-		if p, ok := r.child.(interface{ Pid() int }); ok && p.Pid() > 0 {
-			own[p.Pid()] = true
+		if r.child != nil && r.child.Pid() > 0 {
+			own[r.child.Pid()] = true
 		}
 		r.mu.Unlock()
 	}

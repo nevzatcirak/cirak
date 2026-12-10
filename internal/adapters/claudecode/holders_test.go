@@ -105,6 +105,18 @@ func TestHolderScanMatchesEveryInstalledVersionNotOnlyThePin(t *testing.T) {
 	}
 }
 
+// Review #1073 P3-3: the kernel spells a replaced binary "<path> (deleted)". For a family binary the directory test already matches it; for the node
+// launcher the suffix would hide the name, so a claude run by a node that an update replaced underneath it was invisible to the scan.
+func TestHolderScanSeesANodeLauncherWhoseBinaryWasReplaced(t *testing.T) {
+	f := newFakeProc(map[int]fakeProcess{
+		1: {uid: 1000, exe: "/usr/bin/node (deleted)", cwd: holderDir, cmdline: []string{"node", "/home/u/.local/lib/claude/cli.js"}},
+		2: {uid: 1000, exe: "/usr/bin/node (deleted)", cwd: holderDir, cmdline: []string{"node", "/srv/app/server.js"}}, // another program
+	})
+	if n, err := scanOf(f).Holders(context.Background(), holderDir, nil); err != nil || n != 1 {
+		t.Fatalf("holders=%d err=%v, want the replaced node running the claude entry point", n, err)
+	}
+}
+
 func TestHolderScanMatchesTheNodeLauncherByItsEntryPoint(t *testing.T) {
 	f := newFakeProc(map[int]fakeProcess{
 		1: {uid: 1000, exe: "/usr/bin/node", cwd: holderDir, cmdline: []string{"node", "/home/u/.local/lib/claude/cli.js", "--resume"}},

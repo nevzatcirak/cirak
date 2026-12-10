@@ -67,6 +67,14 @@ func (s2 ExecSpawner) Start(s Spec) (Child, error) {
 	return &execChild{cmd: cmd, stdin: stdin, stdout: stdout, stderr: ring}, nil
 }
 
+// Pid is the wrapper process's id (also its process group id: the child starts with Setpgid).
+func (c *execChild) Pid() int {
+	if c.cmd.Process == nil {
+		return 0
+	}
+	return c.cmd.Process.Pid
+}
+
 func (c *execChild) Stdout() io.Reader { return c.stdout }
 
 func (c *execChild) WriteStdin(p []byte) (int, error) { return c.stdin.Write(p) }
