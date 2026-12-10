@@ -152,7 +152,7 @@ func workerPolicyFor(w *workerWorld) claudecode.WorkerPolicy {
 		OpenCode: []string{w.home + "/.config/opencode", w.home + "/.local/share/opencode"}, CommandDirs: []string{"/usr/local/libexec"}}
 }
 
-func newWorkerHarness(t *testing.T, w *workerWorld, mod func(*claudecode.WorkerRuntime)) *workerHarness {
+func newWorkerHarness(t *testing.T, w *workerWorld, mod func(*claudecode.WorkerRuntime), cfgMods ...func(*Config)) *workerHarness {
 	t.Helper()
 	h := &workerHarness{ww: w, host: &fakeWorkerHost{lifecycle: []string{"wa", "wb", "oc", claudecode.WorkerGHDir}, gh: []string{"wa", "wb"}, free: 8 << 30}}
 	h.policy = workerPolicyFor(w)
@@ -173,7 +173,12 @@ func newWorkerHarness(t *testing.T, w *workerWorld, mod func(*claudecode.WorkerR
 	if mod != nil {
 		mod(wr)
 	}
-	h.dynHarness = newDynHarnessWith(t, w.rootWorld, func(c *Config) { c.SingleUser.Worker = wr })
+	h.dynHarness = newDynHarnessWith(t, w.rootWorld, func(c *Config) {
+		c.SingleUser.Worker = wr
+		for _, m := range cfgMods {
+			m(c)
+		}
+	})
 	h.ex.cfg.SingleUser.Exists = h.disc.Exists
 	return h
 }

@@ -237,3 +237,35 @@ func TestHarnessAdmitsOnlyRecordedWorkerSessions(t *testing.T) {
 		t.Fatalf("listing %v %v", list, err)
 	}
 }
+
+// ADR-035 slice S3: the production worker runtime always carries the single-writer scan: the Bridge's uid, every installed Claude Code directory
+// family, and the real /proc reader unless a test supplies its own table.
+func TestWorkerRuntimeCarriesTheSingleWriterScan(t *testing.T) {
+	base := realTemp(t)
+	root := filepath.Join(base, "srv", "wb")
+	wc := &WorkerConfig{Roots: []string{root}, Lifecycle: filepath.Dir(root), ConfigBase: filepath.Join(base, "state", "claude-worker"),
+		RecordDir: filepath.Join(base, "state", "created"), OpenCode: []string{filepath.Join(base, ".config", "opencode")},
+		CommandDirs: []string{filepath.Join(base, ".local", "share", "claude", "versions")}}
+	cfg := SingleUserConfig{Home: filepath.Join(base, "home"), ServiceUID: 4321, Worker: wc}
+	rt, _, err := workerRuntime(cfg, claudecode.OSTree{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := rt.Holders
+	if h == nil || h.UID != 4321 || len(h.Families) != 1 || h.Families[0] != wc.CommandDirs[0] {
+		t.Fatalf("the worker runtime has no single-writer scan for this uid and these binaries: %+v", h)
+	}
+	if _, ok := h.FS.(claudecode.OSProcFS); !ok {
+		t.Fatalf("the production scan does not read the real process table: %T", h.FS)
+	}
+	wc.Proc = fakeProcTable{}
+	rt, _, err = workerRuntime(cfg, claudecode.OSTree{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rt.Holders.FS.(fakeProcTable); !ok {
+		t.Fatalf("the test seam was not used: %T", rt.Holders.FS)
+	}
+}
+
+type fakeProcTable struct{ claudecode.ProcFS }

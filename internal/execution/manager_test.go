@@ -2,8 +2,10 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -542,4 +544,16 @@ func TestRejectedPreflightCanBeRetriedWithoutLeakingKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, m, x.ID, "running")
+}
+
+// ADR-035 S3: stop_reason is the Bridge's own reason for ending a run; it is omitted when empty, so every OpenCode response stays byte-identical.
+func TestStopReasonIsOmittedWhenEmpty(t *testing.T) {
+	b, err := json.Marshal(Execution{ID: "e"})
+	if err != nil || strings.Contains(string(b), "stop_reason") {
+		t.Fatalf("an empty stop_reason is serialized: %s %v", b, err)
+	}
+	b, err = json.Marshal(Execution{ID: "e", StopReason: "concurrent_writer"})
+	if err != nil || !strings.Contains(string(b), `"stop_reason":"concurrent_writer"`) {
+		t.Fatalf("stop_reason missing: %s %v", b, err)
+	}
 }
