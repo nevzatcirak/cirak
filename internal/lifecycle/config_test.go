@@ -237,7 +237,7 @@ func TestRootModesAndLimits(t *testing.T) {
 	}{
 		{"no modes key", map[string]any{"path": dir}, ReasonModes},
 		{"empty modes", map[string]any{"path": dir, "modes": []string{}}, ReasonModes},
-		{"unknown mode", map[string]any{"path": dir, "modes": []string{"delete"}}, ReasonModes},
+		{"unknown mode", map[string]any{"path": dir, "modes": []string{"purge"}}, ReasonModes}, // "delete" is a mode since ADR-036 S1
 		{"mixed unknown", map[string]any{"path": dir, "modes": []string{"create", "Create"}}, ReasonModes},
 		{"duplicate mode", map[string]any{"path": dir, "modes": []string{"create", "create"}}, ReasonModes},
 		{"max_sessions zero", map[string]any{"path": dir, "modes": []string{"create"}, "max_sessions": 0}, ReasonLimit},

@@ -95,6 +95,10 @@ type Session struct {
 	// PendingPermissionCount is set only by get_session, only while state is
 	// waiting_for_permission (ADR-024 S1). A count, never request details.
 	PendingPermissionCount *int `json:"pending_permission_count,omitempty"`
+
+	// DeletePreview is set only by get_session, only for a session under a delete-mode root (ADR-036 S1 guard 6): a hint, never a
+	// grant. Children the caller could not authorize are only counted.
+	DeletePreview *DeletePreview `json:"delete_preview,omitempty"`
 }
 type Sessions struct {
 	Sessions []Session `json:"sessions"`
@@ -133,7 +137,7 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 	input := schema[I]()
 	for key, p := range input.Properties {
 		switch key {
-		case "session_id":
+		case "session_id", "confirm_session_id":
 			// ADR-021 §9: an anyOf of the two harness patterns. The Claude pattern is the
 			// lowercase 8-4-4-4-12 UUID. Accepting the shape is not serving it: a
 			// claudecode: ID is refused at execution until the adapter is wired.
@@ -203,6 +207,9 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 		case "agent":
 			p.Pattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
 			p.MaxLength = intp(64)
+		case "confirm_tree_size":
+			// ADR-036 guard 6: the live tree size, 1 to 200.
+			p.Minimum, p.Maximum = floatp(1), floatp(deleteMaxNodes)
 		case "permission_id":
 			// ADR-024 section 4: native IDs start with per; closed pattern, no free text.
 			p.Pattern = `^per[A-Za-z0-9_-]{1,125}$`
@@ -245,6 +252,8 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 // client that honours per-call approval asks a human first; the server cannot see whether it did.
 var toolAnnotations = map[string]*sdk.ToolAnnotations{
 	"reply_permission": {ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)},
+	// ADR-036 guard 7: an irreversible native delete. Configure claude.ai per-call approval for it; the server cannot verify it.
+	"delete_session": {ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)},
 }
 
 func boolp(b bool) *bool        { return &b }

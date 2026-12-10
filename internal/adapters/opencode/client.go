@@ -413,3 +413,46 @@ func (c *Client) Message(ctx context.Context, id, messageID string) (Message, er
 	e := c.do(ctx, "GET", "/session/"+id+"/message/"+messageID, nil, &m)
 	return m, e
 }
+
+// DeleteSession is the one native write of ADR-036 S1: DELETE /session/:id on the pinned 1.19.x route (O1, O2), routed to the
+// client's directory (WithDirectory: the admitted session's canonical directory, never caller text). The body must be a bare JSON
+// boolean; anything else, including the newer route's empty 204 (O9), is ErrInvalidResponse and never guessed. A 4xx/5xx is an
+// *HTTPError. It is never retried here or by any caller (guard 12).
+func (c *Client) DeleteSession(ctx context.Context, id string) (bool, error) {
+	if !ValidID(id, "ses") {
+		return false, errors.New("invalid native session ID")
+	}
+	if !filepath.IsAbs(c.directory) {
+		return false, errors.New("a session delete needs the session's directory")
+	}
+	var raw json.RawMessage
+	if err := c.do(ctx, "DELETE", "/session/"+id, nil, &raw); err != nil {
+		if errors.Is(err, ErrInvalidResponse) {
+			return false, ErrInvalidResponse
+		}
+		return false, err
+	}
+	switch strings.TrimSpace(string(raw)) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, ErrInvalidResponse
+}
+
+// Children is GET /session/:id/children (O11): the direct children by parent_id, the relation the native remove walks, with no
+// limit and no directory filter. directory is routing only.
+func (c *Client) Children(ctx context.Context, id string) ([]Session, error) {
+	if !ValidID(id, "ses") {
+		return nil, errors.New("invalid native session ID")
+	}
+	var out []Session
+	if err := c.do(ctx, "GET", "/session/"+id+"/children", nil, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, ErrInvalidResponse
+	}
+	return out, nil
+}

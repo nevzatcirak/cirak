@@ -286,6 +286,140 @@
     }
   },
   {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Permanently delete one OpenCode session tree natively (irreversible): it removes the native session records and messages of the session and of its whole child tree, and never the working directory, repository files, Git data, worktrees or snapshots (not_removed lists what stays). Refused unless: the session is under a lifecycle root with the delete mode and is not on the operator's static ACL; it was archived with archive_session at least delete_min_archived_hours (default 24) before, counted from no earlier than delete was enabled for the root; confirm_session_id equals session_id and confirm_tree_size equals the live tree size (read get_session delete_preview); every session of the tree is idle with no pending permission, no unfinished message and no Bridge execution (a stuck unknown one is released by the operator first; there is no force). Capped by delete_per_hour in sessions removed. Makes exactly one native DELETE after an audit record and never retries it: an unproved outcome is UNKNOWN_OUTCOME, and the same idempotency_key returns the recorded outcome. Claude Code sessions are refused. Configure per-call approval for this tool: the server cannot verify a human approved (human_verified=false). Unavailable under BRIDGE_READ_ONLY.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm_session_id": {
+          "anyOf": [
+            {
+              "pattern": "^opencode:ses[A-Za-z0-9_-]+$"
+            },
+            {
+              "pattern": "^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          ],
+          "maxLength": 265,
+          "type": "string"
+        },
+        "confirm_tree_size": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "idempotency_key": {
+          "maxLength": 128,
+          "minLength": 8,
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "pattern": "^opencode:ses[A-Za-z0-9_-]+$"
+            },
+            {
+              "pattern": "^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          ],
+          "maxLength": 265,
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "confirm_session_id",
+        "confirm_tree_size",
+        "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "name": "delete_session",
+    "outputSchema": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "deleted": {
+              "type": "boolean"
+            },
+            "human_verified": {
+              "type": "boolean"
+            },
+            "not_removed": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "replay": {
+              "type": "boolean"
+            },
+            "root": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "tree_size": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "session_id",
+            "deleted",
+            "tree_size",
+            "root",
+            "not_removed",
+            "human_verified"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "type": "integer"
+            },
+            "attempt_id": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "execution_id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
     "description": "Find authorized sessions by repository, workspace or parent; sorted by session ID; limit 1–200, offset 0–1000",
     "inputSchema": {
       "additionalProperties": false,
@@ -324,6 +458,45 @@
               "items": {
                 "additionalProperties": false,
                 "properties": {
+                  "delete_preview": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "blocked_by": {
+                        "type": "string"
+                      },
+                      "child_ids": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      },
+                      "eligible_at": {
+                        "type": "string"
+                      },
+                      "other_children": {
+                        "type": "integer"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "tree_size": {
+                        "type": "integer"
+                      },
+                      "tree_size_at_least": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "directory": {
                     "type": "string"
                   },
@@ -2056,6 +2229,45 @@
         {
           "additionalProperties": false,
           "properties": {
+            "delete_preview": {
+              "additionalProperties": false,
+              "properties": {
+                "blocked_by": {
+                  "type": "string"
+                },
+                "child_ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "eligible_at": {
+                  "type": "string"
+                },
+                "other_children": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "tree_size": {
+                  "type": "integer"
+                },
+                "tree_size_at_least": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "directory": {
               "type": "string"
             },
@@ -3036,6 +3248,45 @@
               "items": {
                 "additionalProperties": false,
                 "properties": {
+                  "delete_preview": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "blocked_by": {
+                        "type": "string"
+                      },
+                      "child_ids": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      },
+                      "eligible_at": {
+                        "type": "string"
+                      },
+                      "other_children": {
+                        "type": "integer"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "tree_size": {
+                        "type": "integer"
+                      },
+                      "tree_size_at_least": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "directory": {
                     "type": "string"
                   },

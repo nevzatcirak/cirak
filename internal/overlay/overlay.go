@@ -147,6 +147,9 @@ type Store struct {
 	lastStatCheck time.Time
 	reader        bool
 
+	// tombSet is the tombstone set of the last deleted.json read or write (ADR-036 S1), for Tombstoned (no I/O).
+	tombSet atomic.Pointer[map[string]time.Time]
+
 	// Hook is a fault-injection and delay seam, called at each step of a write with the step name
 	// ("open_tmp", "write", "fsync_file", "rename", "fsync_dir", "before_publish", "after_publish").
 	// A non-nil error fails that step; a hook may also block. Nil in production; set before use.

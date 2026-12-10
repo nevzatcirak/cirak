@@ -39,8 +39,8 @@ func (l *delLog) events() []string {
 
 type delSess struct {
 	dir, parent, title string
-	busy, unfinished  bool
-	unlisted          bool // never returned by GET /session (past the list limit, another project)
+	busy, unfinished   bool
+	unlisted           bool // never returned by GET /session (past the list limit, another project)
 }
 
 type delNative struct {
@@ -51,7 +51,7 @@ type delNative struct {
 	perm     []string
 	fail     map[string]bool
 	kids     map[string][]string // a children override (a cycle)
-	stale    map[string]bool     // still listed by GET /session after the delete (a cached copy)
+	stale    map[string]string   // id -> directory still listed by GET /session after the delete (a cached copy)
 	deleteAs string              // "" (remove the tree, true), "false", "hang", "404", "keep:<id>"
 	hook     func(method, path string)
 	deletes  int
@@ -99,9 +99,9 @@ func (n *delNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				out = append(out, opencode.Session{ID: id, Directory: s.dir, ParentID: s.parent, Title: s.title})
 			}
 		}
-		for id := range n.stale {
+		for id, dir := range n.stale {
 			if n.sess[id] == nil {
-				out = append(out, opencode.Session{ID: id, Directory: "/gone"})
+				out = append(out, opencode.Session{ID: id, Directory: dir})
 			}
 		}
 		_ = json.NewEncoder(w).Encode(out)
@@ -196,8 +196,12 @@ func (n *delNative) sortedIDs() []string {
 }
 
 func (n *delNative) set(f func(n *delNative)) { n.mu.Lock(); f(n); n.mu.Unlock() }
-func (n *delNative) deleteCount() int       { n.mu.Lock(); defer n.mu.Unlock(); return n.deletes }
-func (n *delNative) exists(id string) bool  { n.mu.Lock(); defer n.mu.Unlock(); return n.sess[id] != nil }
+func (n *delNative) deleteCount() int         { n.mu.Lock(); defer n.mu.Unlock(); return n.deletes }
+func (n *delNative) exists(id string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.sess[id] != nil
+}
 
 // delAttempts is the attempt writer of the tests: it accepts exactly what the real writer accepts
 // (audit.CheckForTesting), records the order against the native requests, and can fail or latch.
@@ -257,8 +261,12 @@ type delEnv struct {
 	keyCount int
 }
 
-func (e *delEnv) now() time.Time      { e.clockMu.Lock(); defer e.clockMu.Unlock(); return e.clock }
-func (e *delEnv) advance(d time.Duration) { e.clockMu.Lock(); e.clock = e.clock.Add(d); e.clockMu.Unlock() }
+func (e *delEnv) now() time.Time { e.clockMu.Lock(); defer e.clockMu.Unlock(); return e.clock }
+func (e *delEnv) advance(d time.Duration) {
+	e.clockMu.Lock()
+	e.clock = e.clock.Add(d)
+	e.clockMu.Unlock()
+}
 
 func newDelEnv(t *testing.T, mod func(*lifecycle.Config)) *delEnv {
 	t.Helper()
@@ -274,7 +282,7 @@ func newDelEnv(t *testing.T, mod func(*lifecycle.Config)) *delEnv {
 	e.root, e.noDel, e.nonGit = canon(t.TempDir()), canon(t.TempDir()), canon(t.TempDir())
 	gitAt(t, e.root)
 	gitAt(t, e.noDel)
-	e.nat = &delNative{t: t, log: e.log, fail: map[string]bool{}, kids: map[string][]string{}, stale: map[string]bool{}, sess: map[string]*delSess{
+	e.nat = &delNative{t: t, log: e.log, fail: map[string]bool{}, kids: map[string][]string{}, stale: map[string]string{}, sess: map[string]*delSess{
 		"ses_d1": {dir: e.root, title: "secret title one"}, "ses_d1c": {dir: e.root, parent: "ses_d1"}, "ses_d1g": {dir: e.root, parent: "ses_d1c"},
 		"ses_d2": {dir: e.root, title: "two"}, "ses_d3": {dir: e.root}, "ses_d4": {dir: e.root}, "ses_d5": {dir: e.root}, "ses_d6": {dir: e.root},
 		"ses_nodel": {dir: e.noDel}, "ses_nongit": {dir: e.nonGit},
@@ -320,7 +328,12 @@ func newDelEnv(t *testing.T, mod func(*lifecycle.Config)) *delEnv {
 		t.Fatal(err)
 	}
 	e.s = &Server{Client: client, Runs: runs, Policy: e.policy, Delete: dc, Catalog: &CatalogConfig{Roots: roots, Overlay: store}}
-	t.Cleanup(func() { deleteHook = nil; deleteBudget = 10 * time.Second; previewBudget = 2 * time.Second; deleteWriteBound = 30 * time.Second })
+	t.Cleanup(func() {
+		deleteHook = nil
+		deleteBudget = 10 * time.Second
+		previewBudget = 2 * time.Second
+		deleteWriteBound = 30 * time.Second
+	})
 	return e
 }
 

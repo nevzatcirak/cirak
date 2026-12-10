@@ -57,7 +57,7 @@ func TestDeleteHappyPathMakesExactlyOneDeleteAfterTheIntentLine(t *testing.T) {
 		t.Fatalf("DELETE directory %q, want %q", got, e.root)
 	}
 	// The catalog no longer lists the session, even from a stale native list (the tombstone hides it).
-	e.nat.set(func(n *delNative) { n.stale["ses_d1"] = true })
+	e.nat.set(func(n *delNative) { n.stale["ses_d1"] = e.root })
 	v, err := e.s.call(context.Background(), "list_catalog", args{IncludeArchived: true})
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestDeleteHappyPathMakesExactlyOneDeleteAfterTheIntentLine(t *testing.T) {
 	}
 	// overlay.json stays version 1 (a rollback reads it).
 	data, err := os.ReadFile(filepath.Join(e.ovDir, overlay.FileName))
-	if err != nil || !strings.Contains(string(data), `"version":1`) {
+	if err != nil || !strings.Contains(string(data), `{"v":1,`) {
 		t.Fatalf("overlay.json: %s %v", data, err)
 	}
 	if e.dc.unitsUsed() != 3 {
@@ -278,19 +278,19 @@ func TestDeleteNotProvedIsUnknown(t *testing.T) {
 func TestDeleteCapCountsSessionsNotCalls(t *testing.T) {
 	t.Run("sixth call in an hour", func(t *testing.T) {
 		e := newDelEnv(t, func(c *lifecycle.Config) { c.DeletePerHour = 5 })
-		ids := []string{"ses_d2", "ses_d3", "ses_d4", "ses_d5", "ses_d6", "ses_nongit"}
-		e.ready("ses_d2", "ses_d3", "ses_d4", "ses_d5", "ses_d6")
-		for _, id := range ids[:5] {
+		e.nat.set(func(n *delNative) { n.sess["ses_x"] = &delSess{dir: e.root} })
+		e.ready("ses_d2", "ses_d3", "ses_d4", "ses_d5", "ses_d6", "ses_x")
+		for _, id := range []string{"ses_d2", "ses_d3", "ses_d4", "ses_d5", "ses_d6"} {
 			if _, err := e.del(id, 1); err != nil {
 				t.Fatalf("%s: %v", id, err)
 			}
 		}
-		gitAt(t, e.nonGit)
-		e.archiveAt("ses_nongit")
-		e.nat.set(func(n *delNative) { n.sess["ses_x"] = &delSess{dir: e.root} })
-		e.archiveAt("ses_x")
-		e.advance(25 * time.Hour)
-		// 25 h later the window is empty again: the cap is a sliding hour.
+		_, err := e.del("ses_x", 1)
+		if codeOf(err) != "SESSION_LIMIT" || e.nat.deleteCount() != 5 || e.dc.unitsUsed() != 5 {
+			t.Fatalf("sixth: %v, %d deletes, %d units", err, e.nat.deleteCount(), e.dc.unitsUsed())
+		}
+		// The cap is a sliding hour.
+		e.advance(time.Hour)
 		if _, err := e.del("ses_x", 1); err != nil {
 			t.Fatalf("after the hour: %v", err)
 		}

@@ -64,7 +64,7 @@ func TestTombstonesPersistAndLeaveOverlayJSONAtVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, err := os.ReadFile(filepath.Join(dir, FileName))
-	if err != nil || !bytes.Equal(before, after) || !bytes.Contains(after, []byte(`"version":1`)) {
+	if err != nil || !bytes.Equal(before, after) || !bytes.Contains(after, []byte(`"v":1,`)) {
 		t.Fatalf("overlay.json changed by a tombstone: %s -> %s (%v)", before, after, err)
 	}
 	if !s.Tombstoned(sid(1)) || !s.Tombstoned(sid(2)) || s.Tombstoned(sid(3)) {

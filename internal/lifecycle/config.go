@@ -30,6 +30,9 @@ const (
 	// ModeOnboard (ADR-033 section 6, slice S2): the projects service may run ONE git clone directly under the root, and nothing else. It authorizes no
 	// session directory (the Authorizer refuses it) and no other mutation.
 	ModeOnboard = "onboard"
+	// ModeDelete (ADR-036 S1, D65): a session whose canonical directory passes Authorize(dir, ModeDelete) may be permanently deleted
+	// natively by delete_session, behind every guard of ADR-036 section 4. It is separate from archive: archive never implies delete.
+	ModeDelete = "delete"
 )
 
 // Defaults (ADR-022 section 8, accepted as proposed by D16 Q3).
@@ -38,6 +41,11 @@ const (
 	DefaultArchivePerHour  = 10
 	DefaultMaxSessions     = 20
 	DefaultMaxTotalSession = 50
+	// ADR-036 guards 5 and 8 (D65 Q1, Q5): the archive-first window and the hourly cap in SESSIONS removed.
+	DefaultDeletePerHour          = 20
+	MaxDeletePerHour              = 200
+	DefaultDeleteMinArchivedHours = 24
+	MaxDeleteMinArchivedHours     = 720
 )
 
 // maxConfigBytes bounds the file read; a lifecycle config is a handful of roots.
@@ -121,6 +129,24 @@ type Config struct {
 	CreatePerHour    int
 	ArchivePerHour   int
 	MaxTotalSessions int
+	// DeletePerHour counts sessions removed (the tree size), not calls (ADR-036 guard 8).
+	DeletePerHour int
+	// DeleteMinArchivedHours is the archive-first window (guard 5). 0 only together with DeleteUnsafeNoArchiveWait.
+	DeleteMinArchivedHours    int
+	DeleteUnsafeNoArchiveWait bool
+}
+
+// DeleteEnabled reports whether any root grants the delete mode.
+func (c *Config) DeleteEnabled() bool {
+	if c == nil {
+		return false
+	}
+	for _, r := range c.Roots {
+		if r.Allows(ModeDelete) {
+			return true
+		}
+	}
+	return false
 }
 
 // Enabled reports whether any lifecycle root is configured. A nil or empty
@@ -225,6 +251,10 @@ type rawConfig struct {
 	CreatePerHour    *int      `json:"create_per_hour"`
 	ArchivePerHour   *int      `json:"archive_per_hour"`
 	MaxTotalSessions *int      `json:"max_total_sessions"`
+	// ADR-036 S1.
+	DeletePerHour             *int  `json:"delete_per_hour"`
+	DeleteMinArchivedHours    *int  `json:"delete_min_archived_hours"`
+	DeleteUnsafeNoArchiveWait *bool `json:"delete_unsafe_no_archive_wait"`
 }
 
 type rawRoot struct {
@@ -255,6 +285,9 @@ func (v validator) parse(data []byte) (*Config, error) {
 		CreatePerHour:    DefaultCreatePerHour,
 		ArchivePerHour:   DefaultArchivePerHour,
 		MaxTotalSessions: DefaultMaxTotalSession,
+		DeletePerHour:    DefaultDeletePerHour,
+
+		DeleteMinArchivedHours: DefaultDeleteMinArchivedHours,
 	}
 	for _, c := range []struct {
 		name string
@@ -273,6 +306,9 @@ func (v validator) parse(data []byte) (*Config, error) {
 		}
 		*c.out = *c.in
 	}
+	if err := parseDeleteKeys(raw, cfg); err != nil {
+		return nil, err
+	}
 	if len(raw.Roots) > maxRoots {
 		return nil, refuse(ReasonTooManyRoots, "", fmt.Sprintf("at most %d roots", maxRoots))
 	}
@@ -287,6 +323,33 @@ func (v validator) parse(data []byte) (*Config, error) {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// parseDeleteKeys applies ADR-036 guards 5 and 8: delete_per_hour 1 to 200, delete_min_archived_hours 1 to 720, and 0 only with
+// delete_unsafe_no_archive_wait true. Either of the pair alone is a startup error: the window is the strongest control against injection.
+func parseDeleteKeys(raw rawConfig, cfg *Config) error {
+	if raw.DeletePerHour != nil {
+		if *raw.DeletePerHour < 1 || *raw.DeletePerHour > MaxDeletePerHour {
+			return refuse(ReasonLimit, "", fmt.Sprintf("delete_per_hour must be 1 to %d", MaxDeletePerHour))
+		}
+		cfg.DeletePerHour = *raw.DeletePerHour
+	}
+	unsafe := raw.DeleteUnsafeNoArchiveWait != nil && *raw.DeleteUnsafeNoArchiveWait
+	if raw.DeleteMinArchivedHours != nil {
+		h := *raw.DeleteMinArchivedHours
+		switch {
+		case h == 0 && !unsafe:
+			return refuse(ReasonLimit, "", "delete_min_archived_hours 0 needs delete_unsafe_no_archive_wait: true")
+		case h < 0 || h > MaxDeleteMinArchivedHours:
+			return refuse(ReasonLimit, "", fmt.Sprintf("delete_min_archived_hours must be 1 to %d", MaxDeleteMinArchivedHours))
+		}
+		cfg.DeleteMinArchivedHours = h
+	}
+	if unsafe && cfg.DeleteMinArchivedHours != 0 {
+		return refuse(ReasonLimit, "", "delete_unsafe_no_archive_wait is only valid with delete_min_archived_hours: 0")
+	}
+	cfg.DeleteUnsafeNoArchiveWait = unsafe
+	return nil
 }
 
 func (v validator) root(r rawRoot) (Root, error) {
@@ -352,11 +415,11 @@ func (v validator) checkRootPath(path string) error {
 
 func checkModes(path string, modes []string) ([]string, error) {
 	if len(modes) == 0 {
-		return nil, refuse(ReasonModes, path, "a root needs at least one mode (create, archive, onboard)")
+		return nil, refuse(ReasonModes, path, "a root needs at least one mode (create, archive, onboard, delete)")
 	}
 	seen := map[string]bool{}
 	for _, m := range modes {
-		if m != ModeCreate && m != ModeArchive && m != ModeOnboard {
+		if m != ModeCreate && m != ModeArchive && m != ModeOnboard && m != ModeDelete {
 			return nil, refuse(ReasonModes, path, "unknown mode")
 		}
 		if seen[m] {
@@ -390,7 +453,8 @@ func contains(parent, child string) bool {
 }
 
 var (
-	topKeys  = map[string]string{"roots": "roots", "create_per_hour": "scalar", "archive_per_hour": "scalar", "max_total_sessions": "scalar"}
+	topKeys = map[string]string{"roots": "roots", "create_per_hour": "scalar", "archive_per_hour": "scalar", "max_total_sessions": "scalar",
+		"delete_per_hour": "scalar", "delete_min_archived_hours": "scalar", "delete_unsafe_no_archive_wait": "scalar"}
 	rootKeys = map[string]string{"path": "scalar", "modes": "scalar", "max_sessions": "scalar", "max_depth": "scalar", "existing_tools": "scalar"}
 )
 

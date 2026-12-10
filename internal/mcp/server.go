@@ -53,6 +53,9 @@ type Server struct {
 	// Archive enables archive_session, unarchive_session and close_session (ADR-022 S6, ADR-025).
 	// Nil leaves all three unregistered (CIRAK_OVERLAY_DIR unset, ADR-025 Q5).
 	Archive *ArchiveConfig
+	// Delete enables delete_session and the get_session delete_preview (ADR-036 S1). Nil leaves both absent; under ReadOnly the tool
+	// is not registered and a call is FORBIDDEN.
+	Delete *DeleteConfig
 	// PermissionRelay enables the reply_permission tool (ADR-024 S3). Nil (the default, and the
 	// only production value until S5) leaves it unregistered and refused if called directly.
 	PermissionRelay *PermissionRelayConfig
@@ -92,6 +95,9 @@ type args struct {
 	Harness      string
 	Subdirectory string
 	Title        string
+	// delete_session (ADR-036 S1).
+	ConfirmSessionID string
+	ConfirmTreeSize  int
 	// reply_permission (ADR-024 4).
 	PermissionID string
 	Decision     string
@@ -281,6 +287,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.createCall(ctx, a)
 	case "archive_session", "unarchive_session", "close_session":
 		return s.archiveCall(ctx, name, a)
+	case "delete_session":
+		return s.deleteCall(ctx, a)
 	case "reply_permission":
 		// The manager records what it wrote on this trace; the deferred audit completes the call.
 		tctx, trace := execution.WithReplyTrace(ctx)
@@ -306,7 +314,9 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 			return nil, e
 		}
 		if name == "get_session" {
-			return s.describe(ctx, v, c), nil
+			out := s.describe(ctx, v, c)
+			out.DeletePreview = s.deletePreview(ctx, v)
+			return out, nil
 		}
 		if name == "read_session_history" {
 			// ADR-034 S3: always a bounded page (default 5); the former unpaginated full-list path is gone.
@@ -487,6 +497,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			register[SessionInput, ArchiveOutput](server, s, "unarchive_session", "Restore the visibility of an overlay-archived session (it restores nothing else). Same preconditions, cap and audit as archive_session. Unavailable under BRIDGE_READ_ONLY.", func(a SessionInput) args { return args{SessionID: a.SessionID} })
 			register[SessionInput, ArchiveOutput](server, s, "close_session", "Interrupt the Bridge execution that holds the session's guard, wait until it settled, then archive the session in the overlay. A failed or uncertain interrupt leaves the session un-archived. Same cap and audit as archive_session. Unavailable under BRIDGE_READ_ONLY.", func(a SessionInput) args { return args{SessionID: a.SessionID} })
 		}
+		if s.Delete != nil && !s.ReadOnly {
+			register[DeleteInput, DeleteOutput](server, s, "delete_session", deleteSessionDescription, func(a DeleteInput) args {
+				return args{SessionID: a.SessionID, ConfirmSessionID: a.ConfirmSessionID, ConfirmTreeSize: a.ConfirmTreeSize, IdempotencyKey: a.IdempotencyKey}
+			})
+		}
 		if s.PermissionRelay.enabled() {
 			register[ReplyPermissionInput, execution.ReplyResult](server, s, "reply_permission", "Answer one pending native permission request of an explicit waiting execution with reject. The decision is made by the Chat model, or by a human only if claude.ai's per-call approval is configured for this tool: the server cannot verify which (decided_by=chat_client, human_verified=false). reject only in this mode (allow_once is refused, never always); sends no message; makes one native write after an audit record and never retries it: an unknown outcome is UNKNOWN_OUTCOME with an attempt_id, and one explicit superseding reject may quote it in supersedes. Configure per-call approval for this tool. Unavailable under BRIDGE_READ_ONLY.", func(a ReplyPermissionInput) args {
 				return args{ExecutionID: a.ExecutionID, PermissionID: a.PermissionID, Decision: a.Decision, Supersedes: a.Supersedes}
@@ -554,6 +569,12 @@ func validateArgs(name string, a args) error {
 		}
 	case "get_session", "get_harness_capabilities", "archive_session", "unarchive_session", "close_session":
 		allowed["session"] = true
+	case "delete_session":
+		allowed["session"] = true
+		allowed["key"] = true
+		if strings.TrimSpace(a.ConfirmSessionID) == "" || a.ConfirmTreeSize < 1 || a.ConfirmTreeSize > deleteMaxNodes {
+			return execution.Fail("INVALID_INPUT", "confirm_session_id and confirm_tree_size (1 to 200) are required")
+		}
 	case "send_prompt":
 		allowed["session"] = true
 		allowed["prompt"] = true
@@ -578,6 +599,9 @@ func validateArgs(name string, a args) error {
 		}
 	default:
 		return execution.Fail("INVALID_INPUT", "unknown tool")
+	}
+	if name != "delete_session" && (a.ConfirmSessionID != "" || a.ConfirmTreeSize != 0) {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "reply_permission" && (a.PermissionID != "" || a.Decision != "" || a.Supersedes != "") {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
