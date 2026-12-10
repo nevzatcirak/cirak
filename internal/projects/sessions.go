@@ -164,15 +164,16 @@ func sessionKey(name, remote string) string {
 	return "onboard-" + hex.EncodeToString(sum[:])[:32]
 }
 
-// SetSessions wires the session step (ADR-033 S3): sc creates the OpenCode session, claudeReady tells whether the Claude adapter admits sessions by root
+// SetSessions wires the session step (ADR-033 S3): sc creates the OpenCode session, claudeReady(dir) tells whether the Claude adapter would admit a session in the
+// project directory dir (<clone_root>/<name>): the adapter's own proof (root admission on, inside acl.roots, outside the deny list), never a global switch (review #1058 P2). It tells whether the Claude adapter admits sessions by root
 // (nil: the process has no Claude step). Without it the service behaves exactly as in S2 and a cloned project stays "cloned".
-func (s *Service) SetSessions(sc SessionCreator, claudeReady func() bool) {
+func (s *Service) SetSessions(sc SessionCreator, claudeReady func(dir string) bool) {
 	s.mu.Lock()
 	s.sessions, s.claudeReady = sc, claudeReady
 	s.mu.Unlock()
 }
 
-func (s *Service) sessionWiring() (SessionCreator, func() bool) {
+func (s *Service) sessionWiring() (SessionCreator, func(dir string) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sessions, s.claudeReady
@@ -227,7 +228,7 @@ func (s *Service) runSessions(ctx context.Context, name string) (rerr *Error) {
 		case h == HarnessClaude && claudeReady != nil:
 			if cur := e.Steps[h]; cur == "" || cur == StepRootNotAllowed {
 				step := StepRootNotAllowed
-				if claudeReady() {
+				if claudeReady(filepath.Join(s.cfg.CloneRoot, name)) {
 					step = StepRootReady
 				}
 				if !record(h, step) {

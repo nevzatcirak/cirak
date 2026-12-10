@@ -55,7 +55,7 @@ func sessionHarness(t *testing.T, claudeReady bool) (*harness, *fakeSessions) {
 	t.Helper()
 	h := newHarness(t)
 	fs := &fakeSessions{}
-	h.svc.SetSessions(fs, func() bool { return claudeReady })
+	h.svc.SetSessions(fs, func(string) bool { return claudeReady })
 	return h, fs
 }
 
@@ -343,7 +343,7 @@ func TestRetryAfterTheGuardRunsNoCloneAndCreatesOneSession(t *testing.T) {
 	cfg2 := *h.cfg
 	cfg2.TrustProjectConfig = []string{"shyntr"}
 	svc2 := NewService(&cfg2, h.reg, h.cloner, bothHarnesses)
-	svc2.SetSessions(fs, func() bool { return false })
+	svc2.SetSessions(fs, func(string) bool { return false })
 	res, err := waitFor(svc2, OnboardInput{Name: "shyntr", Remote: "shyntr/shyntr", IdempotencyKey: "key-retry-0002"})
 	if err != nil {
 		t.Fatal(err)
@@ -523,7 +523,7 @@ func TestAPanicInTheSessionStepDoesNotFailTheClone(t *testing.T) {
 // A panic anywhere in the step (here the Claude readiness check) never ends the Bridge and never turns a successful clone into clone_failed.
 func TestAPanicOutsideTheCreateCallLeavesTheCloneCloned(t *testing.T) {
 	h := newHarness(t)
-	h.svc.SetSessions(&fakeSessions{}, func() bool { panic("boom") })
+	h.svc.SetSessions(&fakeSessions{}, func(string) bool { panic("boom") })
 	res, err := h.onboard("shyntr", "shyntr/shyntr", "key-panic-00002", HarnessClaude)
 	if err != nil {
 		t.Fatal(err)
@@ -538,7 +538,7 @@ func TestRetryOfAnotherHarnessNeverCreatesASecondOpenCodeSession(t *testing.T) {
 	h := newHarness(t)
 	fs := &fakeSessions{}
 	ready := false
-	h.svc.SetSessions(fs, func() bool { return ready })
+	h.svc.SetSessions(fs, func(string) bool { return ready })
 	res, err := h.onboard("shyntr", "shyntr/shyntr", "key-other-000001", HarnessOpenCode, HarnessClaude)
 	if err != nil || res.Entry.State != StateCloned || res.Entry.Steps[HarnessOpenCode] != StepSessionReady || res.Entry.Steps[HarnessClaude] != StepRootNotAllowed {
 		t.Fatalf("setup: %+v %v", res.Entry, err)
@@ -659,3 +659,47 @@ func TestTrustProjectConfigConfiguration(t *testing.T) {
 }
 
 var _ = fmt.Sprintf
+
+// Review #1058 P2: the Claude step is not reported from a global switch. The Claude adapter is asked about THE PROJECT'S DIRECTORY
+// (<clone_root>/<name>), so a root Claude would refuse is never reported root_ready or session_ready.
+func TestClaudeReadyIsAskedAboutTheProjectDirectory(t *testing.T) {
+	h := newHarness(t)
+	var asked []string
+	h.svc.SetSessions(&fakeSessions{}, func(dir string) bool { asked = append(asked, dir); return strings.HasSuffix(dir, "/ok") })
+	res, err := h.onboard("shyntr", "shyntr/shyntr", "key-dir-0000001", HarnessClaude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0] != filepath.Join(h.root, "shyntr") {
+		t.Fatalf("the adapter was asked about %v, want the project directory", asked)
+	}
+	if res.Entry.Steps[HarnessClaude] != StepRootNotAllowed || res.Entry.State != StateCloned {
+		t.Fatalf("a root the adapter refuses was reported ready: %+v", res.Entry)
+	}
+	res, err = h.onboard("ok", "shyntr/ok", "key-dir-0000002", HarnessClaude)
+	if err != nil || res.Entry.Steps[HarnessClaude] != StepRootReady || res.Entry.State != StateSessionReady {
+		t.Fatalf("the accepted directory: %+v %v", res.Entry, err)
+	}
+}
+
+// Review #1058 P3-4: a dangling relative .opencode link (its target is missing INSIDE the clone) is configuration present. The existing link case points
+// outside the clone, which os.Root refuses with another error, so it could not tell Lstat from Stat.
+func TestADanglingRelativeOpenCodeLinkIsProjectConfiguration(t *testing.T) {
+	h, fs := sessionHarness(t, false)
+	h.run.fn = func(ctx context.Context, spec RunSpec) (RunResult, error) {
+		if _, err := goodClone(t)(ctx, spec); err != nil {
+			return RunResult{}, err
+		}
+		return RunResult{}, os.Symlink("missing-target", filepath.Join(destOf(spec), ".opencode"))
+	}
+	res, err := h.onboard("shyntr", "shyntr/shyntr", "key-dangle-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fs.count() != 0 || res.Entry.Steps[HarnessOpenCode] != StepProjectConfigPresent {
+		t.Fatalf("a dangling .opencode link was not configuration: %+v (%d calls)", res.Entry, fs.count())
+	}
+	if got, err := ProjectConfigPresent(h.root, "shyntr"); err != nil || !got {
+		t.Fatalf("ProjectConfigPresent: %v %v", got, err)
+	}
+}

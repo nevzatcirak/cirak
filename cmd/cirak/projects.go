@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/security"
 )
 
 // ADR-033 S1 and S2 (D55) production wiring: the project registry, the read-only list_projects tool and, when the process can write and the clone root is a
@@ -114,7 +119,7 @@ func openProjects(env func(string) string, claudeEnabled, readOnly bool) (*proje
 // apply registers list_projects (and onboard_repository when onboarding is enabled) on the server. A nil wiring changes nothing. sessions is true when the
 // clone root can create sessions (sessionRoot), claudeRootReady tells whether the Claude adapter admits sessions by root (nil: no Claude step); together they
 // turn on the session step after a clone (ADR-033 S3).
-func (w *projectsWiring) apply(s *mcp.Server, sessions bool, claudeRootReady func() bool) {
+func (w *projectsWiring) apply(s *mcp.Server, sessions bool, claudeRootReady func(dir string) bool) {
 	if w == nil {
 		return
 	}
@@ -220,4 +225,57 @@ func projectSessionsEnabled(env func(string) string, w *projectsWiring) bool {
 	}
 	ok, _ := sessionRoot(env, os.Geteuid(), w.cfg.CloneRoot)
 	return ok
+}
+
+// claudeRootCheck is the Claude step's proof of ADR-033 S3 (review #1058 P2): it answers, for ONE project directory, whether Claude Code would accept a
+// session there. Claude root admission must be on (single-user mode, the adapter wired), the directory must be canonical and inside acl.roots (the policy's
+// own check, the one the runner repeats before every start), and it must overlap no entry of the Claude deny list (the runner refuses such a root). A lifecycle
+// root grants nothing to the existing tools, so being the clone root proves none of it. Every doubt is "no": the step then reports root_not_allowed.
+func claudeRootCheck(env, sys func(string) string, claudeOn bool, policy *security.Policy, cfgPath string) func(dir string) bool {
+	return func(dir string) bool {
+		if !claudeOn || policy == nil || !policy.ClaudeRootAdmission() || !filepath.IsAbs(dir) {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if ok, err := policy.DirectoryAllowed(ctx, dir); err != nil || !ok {
+			return false
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		entries, err := claudecode.SingleUserDenyEntries(home, claudeDenyList(env, sys, home, cfgPath))
+		if err != nil {
+			return false
+		}
+		for _, e := range entries {
+			if claudecode.PathsOverlap(dir, e) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// checkProjectsRoot warns, in `config check`, when the Claude adapter is configured and projects.clone_root lies outside every acl.roots root: Claude Code never
+// admits a session there, so a claudecode project would report root_not_allowed (review #1058 P2).
+func checkProjectsRoot(rep *report, env func(string) string, roots []string) {
+	cfg, err := projects.FromEnv(env)
+	if err != nil || cfg == nil || env("CIRAK_CLAUDE_COMMAND") == "" {
+		return
+	}
+	cloneReal := cfg.CloneRoot
+	if r, rerr := filepath.EvalSymlinks(cfg.CloneRoot); rerr == nil {
+		cloneReal = r
+	}
+	for _, a := range roots {
+		if isAncestorOrSame(a, cfg.CloneRoot) || isAncestorOrSame(a, cloneReal) {
+			return
+		}
+		if r, rerr := filepath.EvalSymlinks(a); rerr == nil && (isAncestorOrSame(r, cfg.CloneRoot) || isAncestorOrSame(r, cloneReal)) {
+			return
+		}
+	}
+	rep.warn("projects: %s is outside every acl.roots root: Claude Code never admits a session there, so a project that uses claudecode reports root_not_allowed (a lifecycle root grants nothing to the existing tools)", projects.EnvCloneRoot)
 }

@@ -1162,9 +1162,11 @@ harness the project does not use, or any other word, makes the entry load with a
 - **The project-configuration guard:** if the clone holds `.opencode` (a directory, file or link), `opencode.json` or `opencode.jsonc` at its top (Lstat, never followed, through an `os.Root`),
   or cannot be inspected, **no session is created** (`project_config_present`), because opening such a directory in OpenCode runs its plugins (ADR-022 F-2), unless the project is named in
   `projects.trust_project_config`. That key is **file-only** (no tool and no console field can set it) and lists project **names** (the name shape, no duplicate), so a trusted name never
-  matches another project. `opencode.jsonc` is OpenCode's second spelling of `opencode.json` and is checked as well (stricter than the ADR's text, in the safe direction).
-- **`claudecode`:** nothing is started. The clone root is an allowed Claude root, so the step only reports `root_ready` (the Claude adapter admits sessions by root) or
-  `root_not_allowed`; **the first Claude session comes from the maintainer's own `claude` run in that directory, once per project** (D55 Q4). No Cirak code starts a Claude session for a project.
+  matches another project **of that name**: the trust is bound to the name only, so a name listed here and onboarded later from another allowlisted remote is trusted too (list only the names
+  of projects you have onboarded and looked at). `opencode.jsonc` is OpenCode's second spelling of `opencode.json` and is checked as well (stricter than the ADR's text, in the safe direction).
+- **`claudecode`:** nothing is started. The step reports `root_ready` only when the Claude adapter would accept a session in `<clone_root>/<name>`: Claude root admission is on,
+  the directory is canonical and inside `acl.roots` (a lifecycle root grants nothing to the existing tools, so `clone_root` must ALSO be inside `acl.roots`; `config check` warns when it is
+  not) and it overlaps no entry of the Claude deny list; otherwise `root_not_allowed`; **the first Claude session comes from the maintainer's own `claude` run in that directory, once per project** (D55 Q4). No Cirak code starts a Claude session for a project.
 
 **The project state:** `session_ready` when every harness the project uses is ready (`session_ready` or `root_ready`), else it stays `cloned`. A session-step problem is never turned into a
 failed clone. **Trying again:** a new key on a project in state `cloned` whose steps allow it (nothing recorded, `session_failed`, `project_config_present` after the operator lifted the guard

@@ -76,7 +76,7 @@ type Service struct {
 	onFinish func(Finished)
 	// ADR-033 S3 (SetSessions): nil means the service behaves as in S2.
 	sessions    SessionCreator
-	claudeReady func() bool
+	claudeReady func(dir string) bool
 }
 
 // NewService builds the service. enabled names the harnesses the process runs (as Open's).
