@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"io"
 	"sync"
@@ -424,6 +425,7 @@ func (e *Executor) work(r *run, prompt string) {
 		return
 	}
 	r.attach(child)
+	r.watchHolders()
 
 	n, werr := child.WriteStdin([]byte(prompt))
 	_ = child.CloseStdin()
@@ -541,4 +543,57 @@ func (r *run) unreaped() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.child != nil && !r.exited
+}
+
+// ---- ADR-035 slice S3: a holder that appears mid-run -------------------------------------------------------------------
+
+// watchHolders starts the 30 s scan of a worker run (ADR-035 section 4). A holder that appears while Cirak's own run goes makes the Bridge
+// interrupt its OWN child through the existing interrupt path: the run ends interrupted with stop_reason concurrent_writer and the guard is
+// released normally (Q4). It never signals the other process. A scan that fails mid-run does not interrupt (nothing was proved) and the next
+// tick tries again.
+func (r *run) watchHolders() {
+	w := r.e.cfg.SingleUser
+	if w == nil || w.Worker == nil || w.Worker.Holders == nil || r.worker == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.scheduleHolderTick()
+}
+
+// scheduleHolderTick arms the next scan. Caller holds mu.
+func (r *run) scheduleHolderTick() {
+	if r.decided || r.exited || r.shut {
+		return
+	}
+	r.timers = append(r.timers, time.AfterFunc(r.e.cfg.SingleUser.Worker.HolderTick, r.holderTick))
+}
+
+func (r *run) holderTick() {
+	w := r.e.cfg.SingleUser.Worker
+	r.mu.Lock()
+	if r.decided || r.exited || r.shut {
+		r.mu.Unlock()
+		return
+	}
+	dir := r.root
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), claudecode.DefaultScanBound+time.Second)
+	n, err := w.Holders.Holders(ctx, dir, r.e.ownPIDs())
+	cancel()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.decided || r.exited || r.shut {
+		return
+	}
+	if err == nil && n > 0 {
+		if r.m.Verdict().Decided {
+			return
+		}
+		r.view.StopReason = "concurrent_writer"
+		r.after(r.m.Feed(claudecode.Step{Kind: claudecode.StepUserInterrupt}))
+		r.interrupt()
+		return
+	}
+	r.scheduleHolderTick()
 }

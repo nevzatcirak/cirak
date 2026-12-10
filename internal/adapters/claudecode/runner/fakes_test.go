@@ -73,7 +73,11 @@ type fakeChild struct {
 	groupBusy  bool   // a member of the process group is still alive
 	groupErr   error  // the group check fails
 	sessionID  string // set by a test whose reaction writes a result line
+	pid        int    // the fake process id (ADR-035 S3: the Bridge's own children are recorded by pid)
 }
+
+// Pid is the pid the single-writer scan uses to exclude the Bridge's own child (0: none).
+func (c *fakeChild) Pid() int { return c.pid }
 
 func (c *fakeChild) sessionFor() string { return c.sessionID }
 
@@ -179,6 +183,9 @@ func (s *fakeSpawner) Start(spec Spec) (Child, error) {
 		return nil, fail
 	}
 	c := newFakeChild(nil)
+	s.mu.Lock()
+	c.pid = 9000 + len(s.specs)
+	s.mu.Unlock()
 	if s.tweak != nil {
 		s.tweak(c)
 	}

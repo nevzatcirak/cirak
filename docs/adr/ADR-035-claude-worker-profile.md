@@ -774,6 +774,13 @@ worker runs.
 
 ### S3: single writer
 
+**As built (task #1068, stacked on PR #1054).** `claudecode.HolderScan` over a `ProcFS` (no `environ` method; `OSProcFS` is the `/proc` reader, tested with a recorded-open sentinel),
+`CwdRelated`, `TranscriptQuiet`; the runner checks both before every worker start (`SESSION_BUSY` `interactive_holder` / `transcript_active` / `scan_incomplete`, `FORBIDDEN`
+`scan_unavailable`) and re-scans every `HolderTick` (30 s) during a worker run, interrupting its own child with `stop_reason: concurrent_writer` (a new optional field of
+`execution.Execution`). The directory family is `WorkerPolicy.CommandDirs`. A candidate that vanished mid-scan (`ENOENT`) is not a holder and any other read error is: that is the one reading of
+"a read error counts" chosen here. A scan that fails mid-run does not interrupt (nothing was proved). The Bridge's own children are the pids of its recorded runs (a spawner without a `Pid`
+method contributes none, which only refuses more). The idempotency record needs no new retention: the executor keeps every record for the life of the process.
+
 RED tests (fake `/proc` tree behind an interface, with recorded opens):
 - a process with `exe` = the pinned binary and `cwd` = `d/sub` gives `SESSION_BUSY`/`interactive_holder`, with no exec;
 - the same with `exe` = **another installed version** (a mismatched version beside the pin) is a holder;

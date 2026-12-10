@@ -22,6 +22,13 @@ type WorkerRuntime struct {
 	MinFree      uint64
 	// SandboxFS is the lstat seam of the sandbox command check (nil is OSFS).
 	SandboxFS FS
+	// Holders is the ADR-035 S3 single-writer scan (nil: the check is off, only for a unit test that is not about it). The production wiring
+	// always sets it. QuietWindow (default 120 s) is the quiet-transcript window and HolderTick (default 30 s) the mid-run scan interval.
+	Holders *HolderScan
+	// TranscriptFS is the lstat seam of the quiet-transcript check (nil is OSFS).
+	TranscriptFS FS
+	QuietWindow  time.Duration
+	HolderTick   time.Duration
 }
 
 // Worker limit bounds of 3.1.
@@ -31,4 +38,7 @@ const (
 	WorkerRunMaxCeiling   = 8 * time.Hour
 	WorkerRunMaxFloor     = time.Minute
 	WorkerMinFreeDefault  = uint64(4) << 30
+	// ADR-035 section 4: the quiet-transcript window and the scan interval of a worker run.
+	WorkerQuietWindowDefault = 120 * time.Second
+	WorkerHolderTickDefault  = 30 * time.Second
 )
