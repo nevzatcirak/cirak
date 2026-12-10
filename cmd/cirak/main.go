@@ -59,6 +59,11 @@ func main() {
 			os.Exit(runService(os.Args[1], os.Args[2:], productionServiceDeps(envOnly)))
 		}
 	}
+	// ADR-032 S3: the signed-by-default upgrade command (D54 Q1), the same effective configuration as the
+	// service commands.
+	if len(os.Args) > 1 && os.Args[1] == "upgrade" {
+		os.Exit(runUpgrade(os.Args[2:], productionUpgradeDeps(envOnly)))
+	}
 	// ADR-029 S4: connect prints the connector values and, with --tunnel cloudflared (experimental), runs the
 	// quick tunnel helper in the foreground until it is interrupted.
 	if len(os.Args) > 1 && os.Args[1] == "connect" {
