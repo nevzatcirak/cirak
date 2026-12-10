@@ -50,6 +50,9 @@ type onboardRecord struct {
 type Finished struct {
 	Name, Remote, State, KeyHash string
 	Err                          *Error
+	// Phase is "clone" for a clone that ran and "sessions" for a session step that ran alone (ADR-033 S3); Steps is the project's step words at the end.
+	Phase string
+	Steps map[string]string
 }
 
 // Service is the onboarding service of one writer process.
@@ -71,6 +74,9 @@ type Service struct {
 	posts    []time.Time
 	closed   bool
 	onFinish func(Finished)
+	// ADR-033 S3 (SetSessions): nil means the service behaves as in S2.
+	sessions    SessionCreator
+	claudeReady func() bool
 }
 
 // NewService builds the service. enabled names the harnesses the process runs (as Open's).
@@ -176,32 +182,40 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 	slot = true
 	// the project rules: a name that exists is reused only when it is the same remote and nothing was cloned (or the last clone failed)
 	prev := StateRegistered
+	sessionsOnly := false
 	existing, exists := s.reg.Get(in.Name)
 	if exists {
 		if existing.Remote != rem.String() {
 			return refuse(fail("CONFLICT", "project_exists", "a project with this name exists for another remote"))
 		}
-		if existing.State != StateRegistered && existing.State != StateCloneFailed {
-			return refuse(fail("CONFLICT", "project_state", "the project is "+existing.State+" and is never cloned again by the Bridge; if a clone was lost, look at its directory first"))
+		switch {
+		case existing.State == StateRegistered || existing.State == StateCloneFailed:
+		case existing.State == StateCloned && s.retryable(existing):
+			// ADR-033 S3: the repository is already on disk; only the session step is tried again (no clone, no clone cap)
+			sessionsOnly = true
+		default:
+			return refuse(fail("CONFLICT", "project_state", "the project is "+existing.State+" and is never cloned again by the Bridge, and it has no session step left to try; if a clone or a session was lost, look at it first"))
 		}
 		prev = existing.State
 	} else if s.reg.Len() >= s.cfg.MaxProjects {
 		return refuse(&Error{Code: "SESSION_LIMIT", Reason: "max_projects", Message: "projects.max_projects reached"})
 	}
-	if perr := s.cl.Preflight(in.Name); perr != nil {
-		return refuse(perr)
-	}
-	postAt, reserved = s.reservePost()
-	if !reserved {
-		return refuse(&Error{Code: "SESSION_LIMIT", Reason: "onboard_per_hour", Message: "projects.onboard_per_hour reached; retry after the window", Retryable: true})
-	}
-	if !exists {
-		if _, aerr := s.reg.Add(in.Name, in.Remote, hs, false); aerr != nil {
-			return refuse(invalid(aerr.Error()))
+	if !sessionsOnly {
+		if perr := s.cl.Preflight(in.Name); perr != nil {
+			return refuse(perr)
 		}
-	}
-	if serr := s.reg.SetState(in.Name, prev, StateCloning); serr != nil {
-		return refuse(&Error{Code: "UPSTREAM_FAILURE", Reason: "registry_write", Message: "the project registry could not be written; nothing was cloned", Retryable: true})
+		postAt, reserved = s.reservePost()
+		if !reserved {
+			return refuse(&Error{Code: "SESSION_LIMIT", Reason: "onboard_per_hour", Message: "projects.onboard_per_hour reached; retry after the window", Retryable: true})
+		}
+		if !exists {
+			if _, aerr := s.reg.Add(in.Name, in.Remote, hs, false); aerr != nil {
+				return refuse(invalid(aerr.Error()))
+			}
+		}
+		if serr := s.reg.SetState(in.Name, prev, StateCloning); serr != nil {
+			return refuse(&Error{Code: "UPSTREAM_FAILURE", Reason: "registry_write", Message: "the project registry could not be written; nothing was cloned", Retryable: true})
+		}
 	}
 	entry, _ := s.reg.Get(in.Name)
 	handedOff = true
@@ -213,15 +227,38 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 		defer func() { <-s.sem }()
 		defer cancel()
 		defer unhook()
+		if sessionsOnly {
+			s.sessionsOnly(cctx, keyHash, rec, in.Name)
+			return
+		}
 		s.clone(cctx, keyHash, rec, in.Name, rem, prev, postAt)
 	}()
-	return OnboardResult{Entry: entry}, nil
+	return OnboardResult{Entry: entry, Cloned: sessionsOnly}, nil
+}
+
+// sessionsOnly runs the session step of an already cloned project (ADR-033 S3) and records the outcome like a clone's.
+func (s *Service) sessionsOnly(ctx context.Context, keyHash string, rec *onboardRecord, name string) {
+	var out *OnboardResult
+	var serr *Error
+	defer func() {
+		s.mu.Lock()
+		observe := s.onFinish
+		s.mu.Unlock()
+		if observe != nil {
+			entry, _ := s.reg.Get(name)
+			observe(Finished{Name: name, Remote: entry.Remote, State: entry.State, KeyHash: keyHash, Err: serr, Phase: "sessions", Steps: entry.Steps})
+		}
+		s.finish(keyHash, rec, out, nil) // the recorded outcome is the project as it stands; a step problem is in the audit line
+	}()
+	serr = s.runSessions(ctx, name)
+	entry, _ := s.reg.Get(name)
+	out = &OnboardResult{Entry: entry, Cloned: true}
 }
 
 // clone runs git for an admitted request and records the outcome.
 func (s *Service) clone(ctx context.Context, keyHash string, rec *onboardRecord, name string, rem Remote, prev string, postAt time.Time) {
 	var out *OnboardResult
-	var cerr *Error
+	var cerr, serr *Error // serr: a session-step problem (ADR-033 S3), reported in the audit line, never the clone's outcome
 	defer func() {
 		if p := recover(); p != nil { // there is no request to unwind into: an escaped panic would end the Bridge
 			out, cerr = nil, fail("UNKNOWN_OUTCOME", "internal", "the Bridge failed during the clone; look at the project's directory; it is not retried")
@@ -232,7 +269,11 @@ func (s *Service) clone(ctx context.Context, keyHash string, rec *onboardRecord,
 		s.mu.Unlock()
 		if observe != nil {
 			entry, _ := s.reg.Get(name)
-			observe(Finished{Name: name, Remote: entry.Remote, State: entry.State, KeyHash: keyHash, Err: cerr})
+			reported := cerr
+			if reported == nil {
+				reported = serr
+			}
+			observe(Finished{Name: name, Remote: entry.Remote, State: entry.State, KeyHash: keyHash, Err: reported, Phase: "clone", Steps: entry.Steps})
 		}
 		if cerr != nil && cerr.Reason == "git_unavailable" {
 			s.abandon(keyHash, rec, cerr) // nothing ran: the key is free again
@@ -247,6 +288,7 @@ func (s *Service) clone(ctx context.Context, keyHash string, rec *onboardRecord,
 			cerr = fail("UNKNOWN_OUTCOME", "registry_write", "the repository was cloned but the registry could not be updated; the project stays in state cloning; it is not retried")
 			return
 		}
+		serr = s.runSessions(ctx, name) // ADR-033 S3: the clone itself succeeded; a session-step problem is reported, never turned into a failed clone
 		entry, _ := s.reg.Get(name)
 		out = &OnboardResult{Entry: entry, Cloned: true}
 	case cerr.Reason == "git_unavailable":

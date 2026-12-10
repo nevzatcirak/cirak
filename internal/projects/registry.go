@@ -46,6 +46,8 @@ type Entry struct {
 	TrustInstructions bool     `json:"trust_instructions"`
 	State             string   `json:"state"`
 	CreatedAt         string   `json:"created_at"`
+	// Steps is the state of each harness after the clone (ADR-033 section 6): closed words only.
+	Steps map[string]string `json:"steps,omitempty"`
 }
 
 type fileBody struct {
@@ -206,7 +208,7 @@ func (r *Registry) check(e Entry) error {
 	if _, err := time.Parse(timeForm, e.CreatedAt); err != nil {
 		return errors.New("created_at is not an RFC 3339 UTC time")
 	}
-	return nil
+	return checkSteps(e.Harnesses, e.Steps)
 }
 
 // Warnings returns what load ignored.
@@ -223,6 +225,7 @@ func (r *Registry) List() []Entry {
 	out := make([]Entry, 0, len(r.entries))
 	for _, e := range r.entries {
 		e.Harnesses = append([]string(nil), e.Harnesses...)
+		e.Steps = copySteps(e.Steps)
 		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -236,6 +239,7 @@ func (r *Registry) Get(name string) (Entry, bool) {
 	e, ok := r.entries[name]
 	if ok {
 		e.Harnesses = append([]string(nil), e.Harnesses...)
+		e.Steps = copySteps(e.Steps)
 	}
 	return e, ok
 }
@@ -244,35 +248,8 @@ func (r *Registry) Get(name string) (Entry, bool) {
 func (r *Registry) Writable() bool { return r.writer }
 
 // SetState moves one project from state `from` to state `to` (compare-and-set: a project that is not in `from` is refused) and writes the file
-// atomically; on any failure nothing changes in memory or on disk. It is the only write the onboarding path makes besides Add (ADR-033 S2).
-func (r *Registry) SetState(name, from, to string) error {
-	if !r.writer {
-		return errors.New("projects registry is read-only in this process")
-	}
-	if !states[from] || !states[to] {
-		return fmt.Errorf("%q to %q is not a transition between project states", from, to)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	e, ok := r.entries[name]
-	if !ok {
-		return errors.New("no project with this name")
-	}
-	if e.State != from {
-		return fmt.Errorf("the project is %q, not %q", e.State, from)
-	}
-	e.State = to
-	next := make(map[string]Entry, len(r.entries))
-	for k, v := range r.entries {
-		next[k] = v
-	}
-	next[name] = e
-	if err := r.write(next); err != nil {
-		return err
-	}
-	r.entries = next
-	return nil
-}
+// atomically; on any failure nothing changes in memory or on disk. The project's steps are kept. It is the write the clone makes besides Add (ADR-033 S2).
+func (r *Registry) SetState(name, from, to string) error { return r.Update(name, from, to, nil) }
 
 // Len is the number of registered projects.
 func (r *Registry) Len() int {

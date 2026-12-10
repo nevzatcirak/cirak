@@ -129,6 +129,7 @@ var Keys = []Key{
 	{Path: "projects.credential_helper", Env: "CIRAK_PROJECTS_CREDENTIAL_HELPER", Guarded: true, AbsPath: true},
 	{Path: "projects.clone_max_bytes", Env: "CIRAK_PROJECTS_CLONE_MAX_BYTES", Kind: Int, Guarded: true, Default: "2147483648"},
 	{Path: "projects.clone_timeout_s", Env: "CIRAK_PROJECTS_CLONE_TIMEOUT_S", Kind: Int, Guarded: true, Default: "600"},
+	{Path: "projects.trust_project_config", Env: "CIRAK_PROJECTS_TRUST_PROJECT_CONFIG", Kind: List, List: Comma, Guarded: true},
 	{Path: "limits.token_max_lifetime", Env: "CIRAK_TOKEN_MAX_LIFETIME", Guarded: true, Default: "24h"},
 	{Path: "limits.claude_max_turns", Env: "CIRAK_CLAUDE_MAX_TURNS", Kind: Int, Guarded: true, Default: "20"},
 	{Path: "limits.claude_max_budget_usd", Env: "CIRAK_CLAUDE_MAX_BUDGET_USD", Guarded: true},

@@ -1080,7 +1080,7 @@ no child"; weaker than OpenCode's `idle`).
 
 ### ADR-033 S1: `list_projects` (read-only; registered only when configured)
 
-`list_projects {}` (no input; the schema is the empty closed object) -> `{projects: [{name, remote, harnesses, trust_instructions, state, created_at}], count, limit}`, sorted by
+`list_projects {}` (no input; the schema is the empty closed object) -> `{projects: [{name, remote, harnesses, trust_instructions, state, created_at, steps?}], count, limit}` (`steps` is the ADR-033 S3 per-harness step, below), sorted by
 `name`, where `remote` is `<org>/<repo>`, `harnesses` a subset of `opencode` and `claudecode`, `state` one of `registered`, `cloning`, `cloned`, `clone_failed`, `session_ready`,
 `paused` and `limit` is `projects.max_projects`. It is **read-only and additive**: it clones nothing, opens no network connection, reads no credential and lists no session; it
 never shows a path, a URL, the organisation allowlist or the credential file. It is registered only when the projects keys below are set, so a deployment without them lists the
@@ -1095,14 +1095,14 @@ is **built** as `https://github.com/<org>/<repo>.git`, never taken from the inpu
 
 ### ADR-033 S2: `onboard_repository` (a mutation of the Bridge's own registry and disk; registered only when enabled)
 
-`onboard_repository {name, remote, harnesses?, idempotency_key}` -> `{name, remote, harnesses, state, created_at, cloned, replay?}`. The input is **closed**: there is no field for a
+`onboard_repository {name, remote, harnesses?, idempotency_key}` -> `{name, remote, harnesses, state, created_at, cloned, replay?, steps?}`. The input is **closed**: there is no field for a
 URL, a path, a token, a credential, a branch or the trust flag (the schema rejects any other property; a test tries `token`, `credential`, `url`, `path`, `trust_instructions`). It is
 registered only when the process **can write** (not `CIRAK_READ_ONLY`; a read-only call is `FORBIDDEN` with no service call) **and** `projects.clone_root` is a lifecycle root with the
 mode `onboard` (ADR-022 amendment); otherwise a deployment keeps only `list_projects`. `doctor --smoke` then expects it.
 
 **What a call does, in order** (every refusal before the state is written changes nothing and frees the idempotency key): validate the input with the S1 validators (`INVALID_INPUT`);
 the idempotency lookup (see below; the same key with another input is `IDEMPOTENCY_CONFLICT`); one clone at a time (a request while another clone runs is **refused**, not queued:
-`SESSION_LIMIT`, reason `clone_in_progress`, retryable); the project rules (a name that exists is reused only for the same remote and only in state `registered` or `clone_failed`, else
+`SESSION_LIMIT`, reason `clone_in_progress`, retryable); the project rules (a name that exists is reused only for the same remote and only in state `registered` or `clone_failed` (and, since S3, in state `cloned` for the session step alone), else
 `CONFLICT`; `projects.max_projects` is `SESSION_LIMIT`); the clone root is Lstat-ed again and the destination `<clone_root>/<name>` must **not exist** (an existing path, a symbolic link
 included, is `CONFLICT` with reason `destination_exists`; nothing reuses, overwrites or deletes it); the hourly cap, checked and counted in one step (`SESSION_LIMIT`, retryable); then the
 project is registered, its state is written as `cloning` **before** git runs, git is started and **the call returns** with `state: "cloning"`, `cloned: false`. It never waits for git.
@@ -1149,10 +1149,35 @@ The message of `clone_failed`, a timeout and `destination_exists` names the exac
 `CONFLICT` (`project_state`), with any key, and no start-up step changes it. The manual operator step: **stop the Bridge**; look at `<clone_root>/<name>` and remove it by hand; edit
 `<registry_dir>/projects.json` and set that entry's `state` to `clone_failed` (keep the file owned by the service user, mode `0600`, a single link); start the Bridge; onboard again with a new key.
 
+### ADR-033 S3: sessions after the clone (no new tool; the step runs inside `onboard_repository`)
+
+After a successful clone the projects service does, **per harness the project uses**, and records each outcome in the registry entry's `steps` (closed words only; a step for a
+harness the project does not use, or any other word, makes the entry load with a warning and be ignored):
+
+- **`opencode`:** the project's **one** session, created through the **existing `create_session` path** for `<projects.clone_root>/<name>` (the same lifecycle authorization, caps,
+  idempotency registry and `session_create` audit line as a chat request; the title is the project name; **no first prompt**, the request has no field for one). The session key is
+  derived from the project (name and remote), never from the request key, so every request for the project asks the create path the same question. Steps: `session_ready`;
+  `session_creating` (written **before** the call, so a crash or a lost answer leaves a trace and the Bridge never creates a second session by itself); `session_failed` (a definite
+  refusal such as a cap or a missing mode: nothing was created); `session_unknown` (`UNKNOWN_OUTCOME` or any answer that is not a closed error); `project_config_present`.
+- **The project-configuration guard:** if the clone holds `.opencode` (a directory, file or link), `opencode.json` or `opencode.jsonc` at its top (Lstat, never followed, through an `os.Root`),
+  or cannot be inspected, **no session is created** (`project_config_present`), because opening such a directory in OpenCode runs its plugins (ADR-022 F-2), unless the project is named in
+  `projects.trust_project_config`. That key is **file-only** (no tool and no console field can set it) and lists project **names** (the name shape, no duplicate), so a trusted name never
+  matches another project. `opencode.jsonc` is OpenCode's second spelling of `opencode.json` and is checked as well (stricter than the ADR's text, in the safe direction).
+- **`claudecode`:** nothing is started. The clone root is an allowed Claude root, so the step only reports `root_ready` (the Claude adapter admits sessions by root) or
+  `root_not_allowed`; **the first Claude session comes from the maintainer's own `claude` run in that directory, once per project** (D55 Q4). No Cirak code starts a Claude session for a project.
+
+**The project state:** `session_ready` when every harness the project uses is ready (`session_ready` or `root_ready`), else it stays `cloned`. A session-step problem is never turned into a
+failed clone. **Trying again:** a new key on a project in state `cloned` whose steps allow it (nothing recorded, `session_failed`, `project_config_present` after the operator lifted the guard
+and restarted, or `root_not_allowed`) runs **only the session step** (no clone, no clone cap, no destination check) and returns with `cloned: true`; a recorded session, `session_creating` and
+`session_unknown` are never tried again by the Bridge (`CONFLICT`, `project_state`): look at the project's sessions first. The session step needs `projects.clone_root` to be a lifecycle root with
+the modes `onboard` **and `create`** and `max_depth` at least 1, and a process that registers `create_session`; otherwise the OpenCode step is left out, the project stays `cloned` and `config check`
+warns. The registry file stays version 1 with an optional `steps` object: **an older binary refuses a registry that carries it** (the file is unknown to it), so keep a copy before a rollback.
+**Live acceptance** (the session appears in `list_sessions` and the catalog) needs R4-DISC (#863) and a live Bridge; this slice is tested with a fake native server only.
+
 **Audit** (AUDIT-01, one `project_onboard` line per call on every return path, also for a call the schema rejected): `event=project_onboard`, `tool`, `outcome` (`started`, `replay`, `rejected`), `accepted`,
 `error_code` and the closed `reason` when rejected, `project` (a value of the name shape), `remote` (an `org/repo` shape taken from the registry entry), `state`, `key_hash` (the first 16 hex
 characters of the key's SHA-256; never the key), `principal`. No URL, query, header, path, git output or free text is ever logged. It is not an AUDIT-01 prompt or interrupt mutation.
-Every started clone writes one more line when it ends: `event=project_onboard_result`, `outcome` (`cloned`, `failed`), `error_code` and `reason` when failed, `project`, `remote`, `state`, `key_hash`, `principal`.
+Every started clone writes one more line when it ends: `event=project_onboard_result`, `outcome` (`cloned`, `failed`), `error_code` and `reason` when failed, `project`, `remote`, `state`, `key_hash`, `principal`. **S3** adds `phase` (`clone`, or `sessions` for a session step that ran alone) and the closed words `opencode_step` and `claudecode_step`.
 
 ### ADR-022 S3: `list_catalog` (read-only; registered only when configured)
 
@@ -1609,6 +1634,7 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_PROJECTS_CREDENTIAL_HELPER` (`projects.credential_helper`) | ADR-033 S2: absolute path of the credential helper git runs for `https://github.com/<org>` (the helper protocol: the token never enters argv, the environment, the URL or `.git/config`). git runs the value **through the shell**, so the path is confined at config load to `[A-Za-z0-9/._-]` (a space or any metacharacter refuses to start); the file must be a regular, executable file owned by the service user, not group- or other-writable. It needs `projects.credential_file`, and an onboard lifecycle root. Unset: an anonymous clone (public repositories). |
 | `CIRAK_PROJECTS_CLONE_MAX_BYTES` (`projects.clone_max_bytes`) | ADR-033 S2: 1 MiB to 100 GiB (default 2 GiB); the destination is measured while git runs and the clone is aborted past it. |
 | `CIRAK_PROJECTS_CLONE_TIMEOUT_S` (`projects.clone_timeout_s`) | ADR-033 S2: 10 to 3600 seconds (default 600); a clone that passes it is stopped and is `UNKNOWN_OUTCOME`, never retried. |
+| `CIRAK_PROJECTS_TRUST_PROJECT_CONFIG` (`projects.trust_project_config`) | ADR-033 S3: comma-separated project **names** (the name shape, no duplicate, no empty element) whose OpenCode project configuration (`.opencode`, `opencode.json(c)`) the operator trusts, so the session after the clone is created in spite of it (default: none). File-only; no tool or console field can change it. |
 
 - **Routes:** `/` (Overview, ADR-023 A2 S4) and `/sessions` (the session list, grouped), `/session/<harness>/<id>` (detail, executions, diffs),
   `/session/<harness>/<id>/turn/<message>` (one turn's diff), `/session/<harness>/<id>/timeline` with its JSON twin

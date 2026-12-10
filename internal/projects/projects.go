@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,8 @@ const (
 	EnvCredentialHelper = "CIRAK_PROJECTS_CREDENTIAL_HELPER"
 	EnvCloneMaxBytes    = "CIRAK_PROJECTS_CLONE_MAX_BYTES"
 	EnvCloneTimeoutS    = "CIRAK_PROJECTS_CLONE_TIMEOUT_S"
+	// ADR-033 S3: the projects whose OpenCode project configuration the operator trusts.
+	EnvTrustProjectConfig = "CIRAK_PROJECTS_TRUST_PROJECT_CONFIG"
 )
 
 // The harness names a project may use.
@@ -164,6 +167,13 @@ type Config struct {
 	// MaxProjects and OnboardPerHour are the caps.
 	MaxProjects    int
 	OnboardPerHour int
+	// TrustProjectConfig names the projects whose OpenCode project configuration the operator trusts (ADR-033 section 6).
+	TrustProjectConfig []string
+}
+
+// Trusts reports whether the operator marked the project trust_project_config in the configuration file.
+func (c *Config) Trusts(name string) bool {
+	return name != "" && slices.Contains(c.TrustProjectConfig, name)
 }
 
 // FromEnv validates the projects configuration from the environment strings the file keys resolve to. It returns a nil Config when no projects key is
@@ -171,7 +181,7 @@ type Config struct {
 // root and the registry directory are all required together.
 func FromEnv(env func(string) string) (*Config, error) {
 	names := []string{EnvRemoteAllow, EnvCloneRoot, EnvDefaultHarnesses, EnvCredentialFile, EnvRegistryDir, EnvMaxProjects, EnvOnboardPerHour,
-		EnvCredentialHelper, EnvCloneMaxBytes, EnvCloneTimeoutS}
+		EnvCredentialHelper, EnvCloneMaxBytes, EnvCloneTimeoutS, EnvTrustProjectConfig}
 	set := false
 	for _, n := range names {
 		if env(n) != "" {
@@ -239,6 +249,9 @@ func FromEnv(env func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", EnvCloneTimeoutS, err)
 	}
 	c.CloneTimeout = time.Duration(secs) * time.Second
+	if c.TrustProjectConfig, err = parseTrust(env(EnvTrustProjectConfig)); err != nil {
+		return nil, fmt.Errorf("%s: %w", EnvTrustProjectConfig, err)
+	}
 	if h := env(EnvCredentialHelper); h != "" {
 		if err := ValidHelperPath(h); err != nil {
 			return nil, fmt.Errorf("%s: %w", EnvCredentialHelper, err)
@@ -283,6 +296,32 @@ func parseOrgs(v string) ([]string, error) {
 	}
 	if len(out) > MaxAllowOrgs {
 		return nil, fmt.Errorf("at most %d organisations", MaxAllowOrgs)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// parseTrust reads projects.trust_project_config: a comma-separated list of project NAMES (the one name shape, so a path or a pattern can never match), no
+// duplicate, no empty element, at most projects.max_projects' ceiling. The list is file-only: no tool and no console field can change it (ADR-033 section 6).
+func parseTrust(v string) ([]string, error) {
+	if v == "" {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, n := range strings.Split(v, ",") {
+		n = strings.TrimSpace(n)
+		if err := ValidName(n); err != nil {
+			return nil, fmt.Errorf("%q: %w", n, err)
+		}
+		if seen[n] {
+			return nil, fmt.Errorf("%q is listed twice", n)
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	if len(out) > MaxMaxProjects {
+		return nil, fmt.Errorf("at most %d project names", MaxMaxProjects)
 	}
 	sort.Strings(out)
 	return out, nil

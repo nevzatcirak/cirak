@@ -44,6 +44,29 @@ func onboardingEnabled(env func(string) string, uid int, cfg *projects.Config, r
 	return cfg != nil && !readOnly && onboardRoot(env, uid, cfg.CloneRoot)
 }
 
+// sessionRoot reports whether the lifecycle configuration lets the projects service create the OpenCode session of an onboarded project (ADR-033 S3): the
+// clone root must also have the mode create and a max_depth of at least 1, because the session is created through the ordinary create_session path for
+// <clone_root>/<name>. why is a closed phrase for `config check`.
+func sessionRoot(env func(string) string, uid int, cloneRoot string) (ok bool, why string) {
+	cfg, _, err := lifecycleConfig(env, uid)
+	if err != nil || cfg == nil {
+		return false, "there is no lifecycle configuration"
+	}
+	for _, r := range cfg.Roots {
+		if r.Path != cloneRoot {
+			continue
+		}
+		switch {
+		case !r.Allows(lifecycle.ModeCreate):
+			return false, "the clone root has no create mode"
+		case r.MaxDepth < 1:
+			return false, "the clone root has max_depth 0 (a project directory is one level down)"
+		}
+		return true, ""
+	}
+	return false, "the clone root is not a lifecycle root"
+}
+
 // enabledHarnesses is the set of harnesses this process runs: OpenCode always, Claude Code only when its adapter is wired.
 func enabledHarnesses(claudeEnabled bool) map[string]bool {
 	return map[string]bool{projects.HarnessOpenCode: true, projects.HarnessClaude: claudeEnabled}
@@ -88,8 +111,10 @@ func openProjects(env func(string) string, claudeEnabled, readOnly bool) (*proje
 	return w, nil
 }
 
-// apply registers list_projects (and onboard_repository when onboarding is enabled) on the server. A nil wiring changes nothing.
-func (w *projectsWiring) apply(s *mcp.Server) {
+// apply registers list_projects (and onboard_repository when onboarding is enabled) on the server. A nil wiring changes nothing. sessions is true when the
+// clone root can create sessions (sessionRoot), claudeRootReady tells whether the Claude adapter admits sessions by root (nil: no Claude step); together they
+// turn on the session step after a clone (ADR-033 S3).
+func (w *projectsWiring) apply(s *mcp.Server, sessions bool, claudeRootReady func() bool) {
 	if w == nil {
 		return
 	}
@@ -97,6 +122,11 @@ func (w *projectsWiring) apply(s *mcp.Server) {
 	if w.onboard != nil {
 		s.Projects.Onboarder = w.onboard // only a non-nil service: a nil *Service in the interface would register a tool that panics
 		w.onboard.OnFinish(s.AuditOnboardResult)
+		var sc projects.SessionCreator // a nil interface, never a typed nil
+		if sessions {
+			sc = s.ProjectSessions(w.cfg.CloneRoot)
+		}
+		w.onboard.SetSessions(sc, claudeRootReady)
 	}
 }
 
@@ -162,6 +192,9 @@ func checkProjects(rep *report, env func(string) string, readOnly bool) {
 	rep.ok("projects (%d registered, %d allowlisted organisation(s), cap %d)", reg.Len(), len(cfg.RemoteAllow), cfg.MaxProjects)
 	switch {
 	case onboard:
+		if ok, why := sessionRoot(env, uid, cfg.CloneRoot); !ok {
+			rep.warn("projects: OpenCode sessions of onboarded projects are not created (%s): a project stays cloned until %s is a lifecycle root with the modes onboard and create and max_depth 1", why, projects.EnvCloneRoot)
+		}
 		rep.ok("projects onboarding: onboard_repository registered (the clone root is a lifecycle root with mode onboard; clone timeout %s, size bound %d bytes, %d clone(s) an hour)",
 			cfg.CloneTimeout, cfg.CloneMaxBytes, cfg.OnboardPerHour)
 		if cfg.CredentialFile != "" && cfg.CredentialHelper == "" {
@@ -178,4 +211,13 @@ func checkProjects(rep *report, env func(string) string, readOnly bool) {
 	default:
 		rep.ok("projects onboarding is off: the clone root is not a lifecycle root with mode onboard (list_projects only)")
 	}
+}
+
+// projectSessionsEnabled reports whether the session step after a clone can run in this process: onboarding is on and the clone root can create sessions.
+func projectSessionsEnabled(env func(string) string, w *projectsWiring) bool {
+	if w == nil || w.onboard == nil {
+		return false
+	}
+	ok, _ := sessionRoot(env, os.Geteuid(), w.cfg.CloneRoot)
+	return ok
 }

@@ -209,7 +209,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pw.Close()
-	pw.apply(mcpServer)
+	pw.apply(mcpServer, projectSessionsEnabled(env, pw), func() bool { return claude != nil && policy.ClaudeRootAdmission() })
 	log.Print(pw.summary())
 	if pw != nil {
 		for _, w := range pw.reg.Warnings() {
