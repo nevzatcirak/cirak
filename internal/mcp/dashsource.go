@@ -387,17 +387,6 @@ func (d *dashSource) claudeExecutions(session string) []dashboard.Execution {
 	return out
 }
 
-// claudeTitleAndActivity reads the Claude history store (bounded, redacted at write time) for one session and returns the first
-// turn's prompt (the title) and the newest record time (the last activity), through the derived-values cache. A missing reader or
-// an unreadable store is "none".
-func (d *dashSource) claudeTitleAndActivity(session string) (title string, at time.Time) {
-	title, at, _, err := d.claudeSummary(session)
-	if err != nil {
-		return "", time.Time{}
-	}
-	return title, at
-}
-
 // ClaudeTranscript builds the compact transcript of one Claude session from the history store (the read_session_history
 // source), newest last: the turn_start prompts and the assistant text blocks, with the tool_use/tool output blocks dropped.
 // It is the dashboard's optional ClaudeTranscriptSource: the HTML detail route reads it once per page load, and the detail
@@ -442,7 +431,8 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 	r := v.row("claudecode", sess.UUID(), sess.ID)
 	r.Root = sess.Root
 	r.Title = sess.Label
-	if title, at := d.claudeTitleAndActivity(sess.ID); !at.IsZero() {
+	title, at, execs, sumErr := d.claudeSummary(sess.ID)
+	if !at.IsZero() {
 		if r.Title == "" {
 			r.Title = title
 		}
@@ -454,7 +444,23 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 	if d.cl != nil && d.cl.Claude != nil {
 		r.State = d.cl.Claude.State(sess.ID)
 	}
+	// An idle Claude session with a readable transcript shows Idle, not Unknown (ADR-032 S3 desk item 4): "unknown" is the
+	// adapter's answer while an unreaped execution holds the guard; when the history store answers and no execution is
+	// running (every turn has ended), the session is idle.
+	if r.State == "unknown" && sumErr == nil && !hasNonTerminalExec(execs) {
+		r.State = "idle"
+	}
 	return r
+}
+
+// hasNonTerminalExec reports whether any execution of the history store has not ended (turn_start without a turn_end).
+func hasNonTerminalExec(execs []dashboard.Execution) bool {
+	for _, e := range execs {
+		if nonTerminal(e.State) {
+			return true
+		}
+	}
+	return false
 }
 
 // archivedState reads the overlay. An error means the answer is unknown: it fails the call, as

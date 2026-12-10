@@ -57,22 +57,19 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </div>
 <div id="live">
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
-{{else}}{{range .SessionGroups}}<section class="group" aria-labelledby="{{.Anchor}}">
-<h2 id="{{.Anchor}}">{{if .Root}}<span title="{{.Root}}">{{.Label}}</span>{{else}}{{.Label}}{{end}}</h2>
-<p class="label">{{.CountTxt}}</p>
-<div class="table-wrap" tabindex="0" role="region" aria-labelledby="{{.Anchor}}">
-<table>
-<caption class="visually-hidden">Sessions of this repository</caption>
+{{else}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
+<table class="sessions">
+<caption class="visually-hidden">Sessions grouped by repository</caption>
 <thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
 <tbody>
-{{range .Rows}}<tr data-harness="{{.Harness}}" data-state="{{.State}}">
+{{range .SessionGroups}}{{$g := .}}<tr class="group-row" data-group="{{$g.Anchor}}"><th colspan="3" scope="colgroup" id="{{$g.Anchor}}">{{if $g.Root}}<span title="{{$g.Root}}">{{$g.Label}}</span>{{else}}{{$g.Label}}{{end}} <span class="label">{{$g.CountTxt}}</span></th></tr>
+{{range .Rows}}<tr data-harness="{{.Harness}}" data-state="{{.State}}" data-group="{{$g.Anchor}}">
 <td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
 <td><span class="badge">{{.HarnessName}}</span> {{if .Title}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}<br><code>{{.ID}}</code>{{else}}{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}{{end}}{{if .LifecycleRoot}}<br><span class="label">Lifecycle root <code>{{.LifecycleRoot}}</code></span>{{end}}{{if .Guard.Held}}<br><span class="label">Guard: {{.GuardText}}</span>{{end}}{{if .Current}}<br><span class="label">Current execution <code>{{.Current}}</code></span>{{if .Live.Badges}} <span class="live">{{template "live" .Live}}</span>{{end}}{{end}}</td>
 <td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</td>
 </tr>
-{{end}}</tbody></table></div>
-</section>
-{{end}}{{if .Truncate}}<p class="label">{{.Truncate}}</p>{{end}}{{end}}
+{{end}}{{end}}</tbody></table></div>
+{{if .Truncate}}<p class="label">{{.Truncate}}</p>{{end}}{{end}}
 </div>
 </div>
 </section>{{end}}
@@ -82,7 +79,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{else}}{{with .Overview}}<div class="card overview">
 {{if .Hero.Empty}}<p>No executions since the Bridge started.</p>
-{{else}}<p class="hero"><span class="hero-num">{{.Hero.Running}}</span> running now{{if .Hero.Qualifier}}<span class="hero-qual">, {{.Hero.Qualifier}}</span>{{end}}</p>
+{{else}}<p class="hero"><span class="hero-num">{{.Hero.Running}}</span> <span class="hero-text">running now{{if .Hero.Qualifier}}, <span class="hero-qual">{{.Hero.Qualifier}}</span>{{end}}</span></p>
 {{end}}{{if .WindowEmpty}}<p class="label">No executions in the last 24 hours.</p>{{else if .StateBar}}<div class="ob">
 <h2 class="ob-title">State of the last 24 h (executions)</h2>
 <svg class="ob-bar" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .StateBar.Segments}}<rect class="{{.Class}}" x="{{.X}}" y="0" width="{{.W}}" height="16"/>{{end}}</svg>
