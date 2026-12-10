@@ -53,9 +53,9 @@ func TestClaudeRootCheckAdmitsOnlyADirectoryClaudeWouldAccept(t *testing.T) {
 		t.Fatal("a directory inside acl.roots and outside the deny list was refused")
 	}
 	for name, dir := range map[string]string{
-		"outside every acl.roots":    w.outside,
-		"inside the deny list": w.denied,
-		"a relative path":      "relative/dir",
+		"outside every acl.roots": w.outside,
+		"inside the deny list":    w.denied,
+		"a relative path":         "relative/dir",
 	} {
 		if check(dir) {
 			t.Errorf("%s: %s reported ready", name, dir)
