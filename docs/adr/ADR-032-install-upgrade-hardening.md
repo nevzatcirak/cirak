@@ -706,7 +706,12 @@ names (refused before any stop), and the downgrade rule applies to that verified
 binary itself cannot be opened for writing on Linux); `/usr/local/bin` is `install.sh --system`'s target, only
 `/usr/bin/cirak` is the package path. A rollback stops the new process, restores `.old` and starts it, and
 records "rollback incomplete" unless every step succeeded; with no admin socket the post-start check is said and
-audited as skipped. A failed audit write after the open refuses before the stop. The release client refuses a
+audited as skipped, and the final line says "not confirmed: no admin socket". A replacement that fails after the stop (a
+full disk, a symbolic link at `.old`) starts the untouched previous binary again and audits `replace-failed`, saying
+whether that start worked. The downgrade rule binds the default `latest` path to the verified tag too (an older,
+validly signed release served as latest is refused before the stop), and a verified tag that is not `vX.Y.Z[-pre]` is
+refused. The archive's members are bounded each (128 MiB) and together (192 MiB). A failed audit write after the open
+refuses before the stop. The release client refuses a
 non-https redirect. `--from-dir` stays a documented test and offline path; the signature is still verified.
 
 ### S4 — `cirak opencode setup` and `set-key` (item 4)

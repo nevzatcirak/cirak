@@ -14,6 +14,10 @@ import (
 // the bound is on the member's own size, not only on a name check. A variable so a test can lower it.
 var MaxBinaryBytes int64 = 128 << 20 // 128 MiB
 
+// MaxTotalBytes bounds the declared sizes of all members together (#1075 N4): the per-member bound times maxMembers would
+// otherwise let one archive make the client decompress about 8 GiB. A variable so a test can lower it.
+var MaxTotalBytes int64 = 192 << 20 // 192 MiB
+
 // maxMembers bounds the number of members an archive may have (a release archive has three or four).
 const maxMembers = 64
 
@@ -30,6 +34,7 @@ func Extract(archive []byte) (binary []byte, err error) {
 	defer gz.Close()
 	tr := tar.NewReader(gz)
 	var out []byte
+	var total int64
 	for n := 0; ; n++ {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -46,6 +51,10 @@ func Extract(archive []byte) (binary []byte, err error) {
 		}
 		if hdr.Size > MaxBinaryBytes {
 			return nil, fmt.Errorf("release: the member %q is %d bytes, over the %d bound", hdr.Name, hdr.Size, MaxBinaryBytes)
+		}
+		total += hdr.Size
+		if total > MaxTotalBytes {
+			return nil, fmt.Errorf("release: the members total more than %d bytes", MaxTotalBytes)
 		}
 		if hdr.Name != "cirak" {
 			continue

@@ -235,6 +235,8 @@ type upgradeDeps struct {
 	pollTimeout time.Duration
 	sleep       func(time.Duration)
 	rand        io.Reader
+	// replace writes the new binary over the target and keeps the .old backup (nil: replaceBinary); a test injects a failure.
+	replace func(target string, newBytes []byte, rand io.Reader) (oldPath string, err error)
 }
 
 // auditLog is the 0600 append-only upgrade decision log (ADR-032 item 2 step 8).
@@ -396,6 +398,11 @@ func (u *upgrader) run() error {
 			u.decide("tag-mismatch", "refused: the verified identity names no release tag")
 			return u.fallback(u.f.version)
 		}
+		if !parseSemVer(verifiedTag).ok {
+			// a tag that is no vX.Y.Z[-pre] compares equal to anything, which would silence the downgrade rule (#1075 N3)
+			u.decide("tag-mismatch", fmt.Sprintf("refused: the verified tag %s is not a release version", verifiedTag))
+			return u.fallback(u.f.version)
+		}
 		if u.f.version != "" && verifiedTag != u.f.version {
 			u.decide("tag-mismatch", fmt.Sprintf("refused: the release served for %s is signed as %s", u.f.version, verifiedTag))
 			return u.fallback(u.f.version)
@@ -451,18 +458,38 @@ func (u *upgrader) run() error {
 	if err := u.d.stop(context.Background()); err != nil {
 		return fmt.Errorf("stop: %w", err)
 	}
-	oldPath, err := replaceBinary(targetPath, binary, u.d.rand)
+	replace := u.d.replace
+	if replace == nil {
+		replace = replaceBinary
+	}
+	oldPath, err := replace(targetPath, binary, u.d.rand)
 	if err != nil {
-		return err
+		return u.restartAfterFailedReplace(cur, err)
 	}
 	if err := u.d.start(context.Background()); err != nil {
 		return u.rollback(targetPath, oldPath, fmt.Errorf("start: %w", err))
 	}
-	if err := u.awaitVersion(targetVersion, cur); err != nil {
+	confirmed, err := u.awaitVersion(targetVersion, cur)
+	if err != nil {
 		return u.rollback(targetPath, oldPath, err)
+	}
+	if !confirmed {
+		fmt.Fprintf(u.d.stdout, "upgraded to %s (replaced %s; not confirmed: no admin socket)\n", valueOrVersion(targetVersion), cur)
+		return nil
 	}
 	fmt.Fprintf(u.d.stdout, "upgraded to %s (replaced %s)\n", valueOrVersion(targetVersion), cur)
 	return nil
+}
+
+// restartAfterFailedReplace runs when the replacement failed after the stop (#1075 N1). replaceBinary renames over the
+// target last, so the binary on disk is still the previous version: start it again, and audit and say whether that worked.
+func (u *upgrader) restartAfterFailedReplace(cur string, cause error) error {
+	if err := u.d.start(context.Background()); err != nil {
+		u.decide("replace-failed", fmt.Sprintf("replacement failed (%v); restart failed (%v): the service is stopped, the binary is still %s: run cirak start", cause, err, cur))
+		return fmt.Errorf("%w; the service is stopped", cause)
+	}
+	u.decide("replace-failed", fmt.Sprintf("replacement failed (%v); the previous version %s was started again", cause, cur))
+	return cause
 }
 
 // rollback stops whatever the new binary started, moves the .old backup back and starts the previous version, then records
@@ -765,12 +792,13 @@ func (u *upgrader) unknownInflight() error {
 }
 
 // awaitVersion polls the admin socket until the new version answers (bounded by pollTimeout).
-func (u *upgrader) awaitVersion(target, cur string) error {
+// awaitVersion waits for the target to answer on the admin socket. confirmed is false when there is no socket to ask.
+func (u *upgrader) awaitVersion(target, cur string) (confirmed bool, err error) {
 	socket := u.d.adminSocket()
 	if socket == "" {
 		// nothing to poll: a foreground install has no admin socket. Said and audited, never reported as checked.
 		u.decide("post-start", "post-start check skipped: no admin socket, the new version was not confirmed")
-		return nil
+		return false, nil
 	}
 	timeout := u.d.pollTimeout
 	if timeout == 0 {
@@ -787,10 +815,10 @@ func (u *upgrader) awaitVersion(target, cur string) error {
 		cancel()
 		// the target itself must answer: a version that does not parse (a dev build, a stuck process) is not it (#1057 P3-6).
 		if err == nil && report.Version != "" && report.Version != cur && sameVersion(report.Version, target) {
-			return nil
+			return true, nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the new version did not answer (the old version %s was restored)", cur)
+			return false, fmt.Errorf("the new version did not answer (the old version %s was restored)", cur)
 		}
 		sleep(500 * time.Millisecond)
 	}
