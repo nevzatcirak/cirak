@@ -29,16 +29,16 @@
 <h1 id="h-main">Overview</h1>
 <div class="toolbar"><a class="btn btn--primary" href="/">Refresh</a><span class="label" id="status">Updated <time datetime="2026-11-21T17:48:05Z" title="2026-11-21 17:48:05Z">0 s ago</time></span></div>
 <div class="card overview">
-<p class="hero"><span class="hero-num">1</span> <span class="hero-text">running now, <span class="hero-qual">1 waiting for a permission, 1 stalled</span></span></p>
+<p class="hero"><a class="hero-link" href="/sessions?state=running" aria-label="1 running now: show the sessions"><span class="hero-num">1</span></a> <span class="hero-text">running now, <span class="hero-qual">1 waiting for a permission, 1 stalled</span></span></p>
 <div class="ob">
 <h2 class="ob-title">State of the last 24 h (executions)</h2>
 <svg class="ob-bar" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="ob-running" x="0" y="0" width="166" height="16"/><rect class="ob-waiting" x="166" y="0" width="166" height="16"/><rect class="ob-stalled" x="332" y="0" width="166" height="16"/><rect class="ob-completed" x="498" y="0" width="166" height="16"/><rect class="ob-failed" x="664" y="0" width="336" height="16"/></svg>
 <p class="ob-caption">Bars start at zero; the five counts sum to the whole.</p>
-<ul class="ob-legend" aria-label="State of the last 24 hours"><li><span class="ob-swatch ob-running"></span> <span class="ob-word">running</span> <span class="num">1</span></li>
-<li><span class="ob-swatch ob-waiting"></span> <span class="ob-word">waiting</span> <span class="num">1</span></li>
-<li><span class="ob-swatch ob-stalled"></span> <span class="ob-word">stalled</span> <span class="num">1</span></li>
-<li><span class="ob-swatch ob-completed"></span> <span class="ob-word">completed</span> <span class="num">1</span></li>
-<li><span class="ob-swatch ob-failed"></span> <span class="ob-word">failed</span> <span class="num">2</span></li>
+<ul class="ob-legend" aria-label="State of the last 24 hours"><li><a class="ob-link" href="/sessions?state=running"><span class="ob-swatch ob-running"></span> <span class="ob-word">running</span> <span class="num">1</span></a></li>
+<li><a class="ob-link" href="/sessions?state=waiting_for_permission"><span class="ob-swatch ob-waiting"></span> <span class="ob-word">waiting</span> <span class="num">1</span></a></li>
+<li><a class="ob-link" href="/sessions?state=running"><span class="ob-swatch ob-stalled"></span> <span class="ob-word">stalled</span> <span class="num">1</span></a></li>
+<li><a class="ob-link" href="/executions"><span class="ob-swatch ob-completed"></span> <span class="ob-word">completed</span> <span class="num">1</span></a></li>
+<li><a class="ob-link" href="/executions"><span class="ob-swatch ob-failed"></span> <span class="ob-word">failed</span> <span class="num">2</span></a></li>
 </ul>
 </div>
 </div><section class="card" aria-labelledby="h-fleet">
@@ -62,11 +62,11 @@
 <caption class="visually-hidden">Repositories of the sessions this Bridge lists, with the state of each session</caption>
 <thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th></tr></thead>
 <tbody>
-<tr><td><span title="/srv/demo/work/payments-api/services/billing">payments-api/services/billing</span></td><td><span class="chip chip--info" title="running">1 Running</span> </td><td><time datetime="2026-11-21T17:47:05Z" title="2026-11-21 17:47:05Z">1 min ago</time></td></tr>
-<tr><td><span title="/srv/demo/work/tools/config-loader">tools/config-loader</span></td><td><span class="chip chip--secondary" title="waiting_for_permission">1 Waiting for permission</span> </td><td><time datetime="2026-11-21T17:42:05Z" title="2026-11-21 17:42:05Z">6 min ago</time></td></tr>
-<tr><td><span title="/srv/demo/work/site/docs">site/docs</span></td><td><span class="chip chip--warn" title="unknown">1 Unknown</span> </td><td><time datetime="2026-11-21T15:48:05Z" title="2026-11-21 15:48:05Z">2 h ago</time></td></tr>
-<tr><td><span title="/srv/demo/work/spikes/cache">spikes/cache</span></td><td><span class="chip" title="idle">1 Idle</span> </td><td><time datetime="2026-11-20T21:48:05Z" title="2026-11-20 21:48:05Z">20 h ago</time></td></tr>
-<tr><td><span title="/srv/demo/work/prototypes/old">prototypes/old</span></td><td><span class="chip" title="idle">1 Idle</span> </td><td><time datetime="2026-11-20T19:48:05Z" title="2026-11-20 19:48:05Z">22 h ago</time></td></tr>
+<tr><td><a href="/sessions?repo=b8ca8fca1a44" title="/srv/demo/work/payments-api/services/billing">payments-api/services/billing</a></td><td><a class="chip chip--info chip-link" href="/sessions?repo=b8ca8fca1a44&amp;state=running" title="running">1 Running</a> </td><td><time datetime="2026-11-21T17:47:05Z" title="2026-11-21 17:47:05Z">1 min ago</time></td></tr>
+<tr><td><a href="/sessions?repo=862f482bf94d" title="/srv/demo/work/tools/config-loader">tools/config-loader</a></td><td><a class="chip chip--secondary chip-link" href="/sessions?repo=862f482bf94d&amp;state=waiting_for_permission" title="waiting_for_permission">1 Waiting for permission</a> </td><td><time datetime="2026-11-21T17:42:05Z" title="2026-11-21 17:42:05Z">6 min ago</time></td></tr>
+<tr><td><a href="/sessions?repo=8827720a42e8" title="/srv/demo/work/site/docs">site/docs</a></td><td><a class="chip chip--warn chip-link" href="/sessions?repo=8827720a42e8&amp;state=unknown" title="unknown">1 Unknown</a> </td><td><time datetime="2026-11-21T15:48:05Z" title="2026-11-21 15:48:05Z">2 h ago</time></td></tr>
+<tr><td><a href="/sessions?repo=3515873d2da0" title="/srv/demo/work/spikes/cache">spikes/cache</a></td><td><a class="chip chip-link" href="/sessions?repo=3515873d2da0&amp;state=idle" title="idle">1 Idle</a> </td><td><time datetime="2026-11-20T21:48:05Z" title="2026-11-20 21:48:05Z">20 h ago</time></td></tr>
+<tr><td><a href="/sessions?repo=37965243f05d" title="/srv/demo/work/prototypes/old">prototypes/old</a></td><td><a class="chip chip-link" href="/sessions?repo=37965243f05d&amp;state=idle" title="idle">1 Idle</a> </td><td><time datetime="2026-11-20T19:48:05Z" title="2026-11-20 19:48:05Z">22 h ago</time></td></tr>
 </tbody></table></div>
 </section>
 </section>

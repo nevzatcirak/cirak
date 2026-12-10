@@ -55,7 +55,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <a class="btn btn--primary" href="{{.RefreshHref}}">Refresh</a>
 <span class="label" id="status">{{if .CountText}}{{.CountText}}, updated <time datetime="{{.StatusISO}}" title="{{.StatusAbs}}">{{.StatusRel}}</time>{{end}}</span>
 </div>
-<div id="live">
+{{with .FilterNote}}<p class="filter-note" id="filter-note">Filtered: {{.Text}}. <a class="btn" href="{{.ClearHref}}">Clear filter</a></p>
+{{end}}<div id="live">
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{else}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
 <table class="sessions">
@@ -79,12 +80,12 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{else}}{{with .Overview}}<div class="card overview">
 {{if .Hero.Empty}}<p>No executions since the Bridge started.</p>
-{{else}}<p class="hero"><span class="hero-num">{{.Hero.Running}}</span> <span class="hero-text">running now{{if .Hero.Qualifier}}, <span class="hero-qual">{{.Hero.Qualifier}}</span>{{end}}</span></p>
+{{else}}<p class="hero">{{if .Hero.Href}}<a class="hero-link" href="{{.Hero.Href}}" aria-label="{{.Hero.Running}} running now: show the sessions"><span class="hero-num">{{.Hero.Running}}</span></a>{{else}}<span class="hero-num">{{.Hero.Running}}</span>{{end}} <span class="hero-text">running now{{if .Hero.Qualifier}}, <span class="hero-qual">{{.Hero.Qualifier}}</span>{{end}}</span></p>
 {{end}}{{if .WindowEmpty}}<p class="label">No executions in the last 24 hours.</p>{{else if .StateBar}}<div class="ob">
 <h2 class="ob-title">State of the last 24 h (executions)</h2>
 <svg class="ob-bar" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .StateBar.Segments}}<rect class="{{.Class}}" x="{{.X}}" y="0" width="{{.W}}" height="16"/>{{end}}</svg>
 <p class="ob-caption">Bars start at zero; the five counts sum to the whole.</p>
-<ul class="ob-legend" aria-label="State of the last 24 hours">{{range .Legend}}<li><span class="ob-swatch ob-{{.Key}}"></span> <span class="ob-word">{{.Label}}</span> <span class="num">{{.Count}}</span></li>
+<ul class="ob-legend" aria-label="State of the last 24 hours">{{range .Legend}}<li>{{if .Href}}<a class="ob-link" href="{{.Href}}"><span class="ob-swatch ob-{{.Key}}"></span> <span class="ob-word">{{.Label}}</span> <span class="num">{{.Count}}</span></a>{{else}}<span class="ob-swatch ob-{{.Key}}"></span> <span class="ob-word">{{.Label}}</span> <span class="num">{{.Count}}</span>{{end}}</li>
 {{end}}</ul>
 </div>{{end}}
 </div>{{if .FleetEmpty}}<section class="card" aria-labelledby="h-fleet"><h2 id="h-fleet">Last 24 h by session</h2><p class="label">No executions in the last 24 hours.</p></section>{{else if .Fleet}}<section class="card" aria-labelledby="h-fleet">
@@ -104,7 +105,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <caption class="visually-hidden">Repositories of the sessions this Bridge lists, with the state of each session</caption>
 <thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th>{{if .Editor}}<th scope="col">Editor</th>{{end}}</tr></thead>
 <tbody>
-{{range .Repos}}<tr><td>{{if .Root}}<span title="{{.Root}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td><td>{{range .StateChips}}<span class="{{.Class}}" title="{{.Raw}}">{{.Count}} {{.Label}}</span> {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td>{{if $.Overview.Editor}}<td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>{{end}}</tr>
+{{range .Repos}}<tr><td>{{if .Href}}<a href="{{.Href}}"{{if .Root}} title="{{.Root}}"{{end}}>{{.Name}}</a>{{else if .Root}}<span title="{{.Root}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td><td>{{range .StateChips}}{{if .Href}}<a class="{{.Class}} chip-link" href="{{.Href}}" title="{{.Raw}}">{{.Count}} {{.Label}}</a>{{else}}<span class="{{.Class}}" title="{{.Raw}}">{{.Count}} {{.Label}}</span>{{end}} {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td>{{if $.Overview.Editor}}<td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table></div>{{else}}<p>No repositories listed: this Bridge lists no session you may see.</p>{{end}}
 </section>{{end}}{{end}}
 </section>{{end}}
