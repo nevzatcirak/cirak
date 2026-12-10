@@ -73,10 +73,18 @@
     if (l.text) { node.appendChild(el('span', l.text, 'label')); }
   }
 
+  // The values of a page the SERVER filtered (rc.6 hotfix, D68): a repository key and a state word. The state select has no option for the words
+  // `stalled` and `waiting`, and none for the key, so the address bar keeps what the server accepted; a value outside these shapes is never echoed.
+  // serverStates is the server's own list (stateFilterWords in filter.go; a test keeps the two equal).
+  var serverStates = ['idle', 'running', 'waiting', 'waiting_for_permission', 'unknown', 'stalled'];
+  var serverRepo = /^[0-9a-f]{12}$/.test(query.repo || '') ? query.repo : '';
+  var serverState = serverStates.indexOf(query.state || '') >= 0 ? query.state : '';
   function writeUrl(q, state, harness) {
     var parts = [];
     if (archived) { parts.push('archived=1'); }
+    if (serverRepo) { parts.push('repo=' + serverRepo); }
     if (q) { parts.push('q=' + encodeURIComponent(q)); }
+    if (!state) { state = serverState; }
     if (state) { parts.push('state=' + encodeURIComponent(state)); }
     if (harness) { parts.push('harness=' + encodeURIComponent(harness)); }
     if (window.history && typeof window.history.replaceState === 'function') {

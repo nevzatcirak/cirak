@@ -209,8 +209,9 @@ func TestV3S4HeroFigureAndQualifier(t *testing.T) {
 		t.Errorf("qualifier = %q", h.Qualifier)
 	}
 	body := ov4Page(t, "/")
-	if !strings.Contains(body, `<span class="hero-num">1</span> <span class="hero-text">running now`) {
-		t.Error("the hero figure is wrong")
+	// the combined shape of #1060 (the comma inside hero-text) and the rc.6 hotfix (the figure is the link to the running sessions)
+	if !strings.Contains(body, `<a class="hero-link" href="/sessions?state=running" aria-label="1 running now: show the sessions"><span class="hero-num">1</span></a> <span class="hero-text">running now`) {
+		t.Errorf("the hero figure is wrong:\n%s", body)
 	}
 	if !strings.Contains(body, `running now, <span class="hero-qual">1 waiting for a permission, 1 stalled</span>`) {
 		t.Error("the qualifier is missing or the hero comma is not joined")
@@ -240,6 +241,10 @@ func TestV3S4EmptyWindowSaysNoExecutionsInTheLast24Hours(t *testing.T) {
 	body := ov4PageWith(t, src, "/")
 	if !strings.Contains(body, `<span class="hero-num">0</span> <span class="hero-text">running now`) {
 		t.Errorf("the hero does not say 0 running now:\n%s", body)
+	}
+	// review #1065 P3-2: a figure of zero has no running session to open, so it is not a link
+	if strings.Contains(body, `class="hero-link"`) {
+		t.Errorf("the zero hero is a link:\n%s", body)
 	}
 	if got := strings.Count(body, "No executions in the last 24 hours."); got != 2 {
 		t.Errorf("the two window regions do not both say so (%d):\n%s", got, body)
@@ -539,7 +544,7 @@ func TestV3S4RepositoriesTableCountsSessionsPerState(t *testing.T) {
 	}
 	body := ov4PageWith(t, &fakeSource{rows: rows, execs: execs}, "/")
 	// one chip per state, with the count, in the canonical order (running before idle)
-	if !strings.Contains(body, `<span class="chip chip--info" title="running">1 Running</span> <span class="chip" title="idle">2 Idle</span>`) {
+	if !strings.Contains(body, `>1 Running</a> <a class="chip chip-link" href="/sessions?repo=`+RepoKey("/srv/mix")+`&amp;state=idle" title="idle">2 Idle</a>`) {
 		t.Errorf("the repositories table does not count the mixed states:\n%s", tailFrom(body, `class="repos"`))
 	}
 	// no per-session chip survived (a session ID never becomes a chip)
@@ -630,7 +635,7 @@ func TestV3S4OverviewExecutionsGoldenPinsTheD50View(t *testing.T) {
 	}
 	body := string(golden)
 	for _, want := range []string{
-		`<span class="hero-num">1</span> <span class="hero-text">running now`, // the hero figure
+		`<span class="hero-num">1</span></a> <span class="hero-text">running now`, // the hero figure (a link to the running sessions)
 		`class="ob-bar"`, // the stacked state bar
 		`<h2 id="h-fleet">Last 24 h by session</h2>`,                          // the fleet timeline region
 		`class="fleet-rows"`,                                                  // the fleet lanes

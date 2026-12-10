@@ -1778,6 +1778,14 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 - **Status:** the native response shapes behind the diffs are read from upstream source and are
   **UNVERIFIED against a live server**; the live acceptance (R-DASH) is **NOT_EXERCISED**.
 
+- **The Overview links and the Sessions filter (rc.6 hotfix, D68).** On `/`, the repository name, each state chip, the running figure and the state-bar legend are GET links:
+  `/sessions?repo=<key>[&state=<word>]` (key: the first 12 hex characters of the SHA-256 of the session root; words: `idle`, `running`, `waiting` or `waiting_for_permission`, `unknown`,
+  `stalled`, the last meaning a running session whose current execution has a liveness stall reason) and, for completed and failed executions, `/executions`; `archived=1`
+  is carried along. `/sessions` filters its rows by those two values, says so with a "Clear filter" link and **does not poll** while filtered (the list script rebuilds the
+  unfiltered model). A value outside its closed shape is ignored, never an error. The console gate forwards `repo`, `state` and `harness` (`opencode`, `claudecode`)
+  on `/sessions` only. The overview JSON twin carries none of the links. An upstream 404 on an allowlisted exact page route is journalled by the gate as
+  `console_access` `outcome=upstream_not_found`, `reason=route_not_served` and passed through unchanged.
+
 ### Discovery bootstraps native instances (H4A-F2, 2026-11-05)
 
 Read-only discovery and inspection tools (`list_sessions`, `find_sessions`,
