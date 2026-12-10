@@ -64,6 +64,12 @@ func (d *dash) sessionExtras(ctx context.Context, harness, id string, p *page) {
 	}
 	if href, ok := d.codeLink(roots, self.Root); ok {
 		p.CodeHref = href
+		// ADR-037 S1: an OpenCode session's link also carries its harness and qualified ID, from the listed row only.
+		if d.sessionLink != nil && harness == harnessOpenCode {
+			if sh, sok := d.sessionLink(roots, self.Root, harness, harness+":"+id); sok {
+				p.CodeHref = sh
+			}
+		}
 	}
 	p.Terminal = terminalLines(harness, id)
 }

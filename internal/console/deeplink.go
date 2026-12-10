@@ -109,6 +109,36 @@ func (c CodeLink) Build(admittedRoots []string, root string) (string, bool) {
 	return "https://" + c.host + "/?folder=" + encodeFolder(root), true
 }
 
+// openCodeSessionID is the harness-qualified ID of an OpenCode session as the console renders it (ADR-022: `opencode:ses_<alphanumeric>`), bounded.
+func openCodeSessionID(id string) bool {
+	const prefix = "opencode:ses_"
+	if len(id) <= len(prefix) || len(id) > len(prefix)+128 || id[:len(prefix)] != prefix {
+		return false
+	}
+	for i := len(prefix); i < len(id); i++ {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// BuildSession is Build plus the two parameters of ADR-037 S1: `harness` and `session`. Only an OpenCode session qualifies (the Claude attach is
+// slice S2): the harness must be exactly "opencode" and the ID exactly `opencode:ses_<alphanumeric>`. The link carries the admitted folder, the
+// harness and the session ID, in that order, and nothing else: no secret, no command, no server URL. The extension validates all three against the
+// console list before it opens anything.
+func (c CodeLink) BuildSession(admittedRoots []string, root, harness, id string) (string, bool) {
+	if harness != "opencode" || !openCodeSessionID(id) {
+		return "", false
+	}
+	base, ok := c.Build(admittedRoots, root)
+	if !ok {
+		return "", false
+	}
+	return base + "&harness=" + harness + "&session=" + encodeFolder(id), true
+}
+
 func cleanRoot(p string) bool {
 	if p == "" || p[0] != '/' || !utf8.ValidString(p) || path.Clean(p) != p {
 		return false

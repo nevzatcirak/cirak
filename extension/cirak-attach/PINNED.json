@@ -1,0 +1,12 @@
+{
+  "vsix": "cirak-attach-0.1.0.vsix",
+  "sha256": "e703f01dd06ff4ce6ae21435baf57f2abc73bf12dd0ac20af6383fa1cd60f354",
+  "nodeMajor": 24,
+  "sources": {
+    "src/core.ts": "211cc8b3a5bef0cabc1b4518d5716bf67f43960c628918081da006a27ba4020b",
+    "src/extension.ts": "3b2c2325b66f5608537259b8e8b8139c70731720f4f06498585662f72542dc81",
+    "src/main.ts": "8985871eeb8a4477a9a3794d3002bb172dfa792ff42d36a0897e98a7501acd99",
+    "package.json": "7ebd1ebba3501c93bccf92f2f7fc2930fff4645ffbcb6a625c2d1a7faf679a76",
+    "build.mjs": "7f9030f5a7343fd479ad3f5069f1ea69ac2f044664443f6bd8d99105a2a99617"
+  }
+}
