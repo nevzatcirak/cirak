@@ -25,6 +25,7 @@ var commandHelp = []commandInfo{
 	{"doctor", "", "diagnose a setup: the single troubleshooting entry point (--smoke runs one real call)"},
 	{"connect", "[--tunnel cloudflared]", "print the connector values for Claude Chat; --tunnel starts an EXPERIMENTAL Cloudflare quick tunnel (a third party sees the traffic)"},
 	{"token", "rotate", "write a fresh token to a new file and point the config at it"},
+	{"upgrade", "", "download and verify the signed release (cosign bundle over checksums.txt) and replace the running binary; --insecure-checksum-only for sha256 only"},
 	{"uninstall", "", "remove the user service file Cirak wrote (--purge: also its own config, token and state)"},
 	{"config", "check | import", "check the configuration a start would use; import a unit's environment"},
 	{"admin", "release-guard", "operator-only release of a session guard over the admin socket"},

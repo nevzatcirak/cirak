@@ -210,14 +210,17 @@ if command -v cosign >/dev/null 2>&1; then
 			--certificate-identity-regexp "$identity_re" \
 			--certificate-oidc-issuer "$oidc_issuer" \
 			"$dl/$checksums" >/dev/null 2>&1 || die "cosign verification failed for $checksums"
+		echo "verified: sha256 ok; cosign bundle ok (identity $identity_re, issuer $oidc_issuer)"
 	elif [ "$verify" = require ]; then
 		die "CIRAK_VERIFY=require: the release has no cosign bundle ($bundle)"
 	else
+		echo "verified: sha256 ok"
 		echo "install.sh: note: no cosign bundle for this release; verified by sha256 only" >&2
 	fi
 elif [ "$verify" = require ]; then
 	die 'CIRAK_VERIFY=require: cosign is not on the PATH'
 else
+	echo "verified: sha256 ok"
 	echo "install.sh: note: cosign is not on the PATH; verified by sha256 only (set CIRAK_VERIFY=require to refuse this)" >&2
 fi
 
