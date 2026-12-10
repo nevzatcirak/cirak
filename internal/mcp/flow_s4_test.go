@@ -26,6 +26,7 @@ type s4Flow struct {
 	messages []opencode.Message
 	bodies   []map[string]any
 	posts    int
+	title    string // the session title the native read returns; "" is the fixture title
 }
 
 func (f *s4Flow) ServeHTTP(w http.ResponseWriter, r *http.Request) bool {
@@ -33,7 +34,11 @@ func (f *s4Flow) ServeHTTP(w http.ResponseWriter, r *http.Request) bool {
 	defer f.mu.Unlock()
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/session/ses_new1":
-		_ = json.NewEncoder(w).Encode(opencode.Session{ID: "ses_new1", Directory: f.root, Title: "created fixture"})
+		title := "created fixture"
+		if f.title != "" {
+			title = f.title
+		}
+		_ = json.NewEncoder(w).Encode(opencode.Session{ID: "ses_new1", Directory: f.root, Title: title})
 	case r.URL.Path == "/doc":
 		_, _ = w.Write([]byte(`{"paths":{"/session":{"post":{}},"/session/{sessionID}/children":{"get":{}}}}`))
 	case r.URL.Path == "/config/providers":
