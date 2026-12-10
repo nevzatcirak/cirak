@@ -14,13 +14,22 @@
     var live = byId('live');
     var q = fq.value.slice(0, 64), state = fstate.value, harness = fharness.value;
     if (live) {
-      // every group's rows are filtered, and a group none of whose rows is shown is hidden with them (ADR-023 A2 S3)
-      live.querySelectorAll('tbody').forEach(function (body) { D.filterRows(body.children, q.toLowerCase(), state, harness); });
-      live.querySelectorAll('section').forEach(function (sec) {
-        var shown = false;
-        sec.querySelectorAll('tr').forEach(function (r) { if (r.getAttribute('data-state') && !r.hidden) { shown = true; } });
-        sec.hidden = !shown;
-      });
+      // one table: the session rows are filtered, and a group header row whose rows are all hidden is hidden with them (ADR-023 A2 S3)
+      var tbody = live.querySelector('tbody');
+      if (tbody) {
+        var sessionRows = [], groupRows = [];
+        tbody.querySelectorAll('tr').forEach(function (r) {
+          if (r.getAttribute('data-state')) { sessionRows.push(r); }
+          else if (r.getAttribute('data-group')) { groupRows.push(r); }
+        });
+        D.filterRows(sessionRows, q.toLowerCase(), state, harness);
+        groupRows.forEach(function (gr) {
+          var group = gr.getAttribute('data-group');
+          var shown = false;
+          sessionRows.forEach(function (r) { if (r.getAttribute('data-group') === group && !r.hidden) { shown = true; } });
+          gr.hidden = !shown;
+        });
+      }
     }
     D.writeUrl(q, state, harness);
   }
@@ -107,21 +116,27 @@
     });
     return order;
   }
-  function groupSection(g, i) {
+  function groupHeaderRow(g, i) {
     var id = 'grp-' + (i + 1);
-    var sec = el('section', null, 'group');
-    sec.setAttribute('aria-labelledby', id);
-    var h = el('h2');
-    h.setAttribute('id', id);
-    if (g.root) { var sp = el('span', g.label); sp.setAttribute('title', g.root); h.appendChild(sp); } else { h.textContent = g.label; }
-    sec.appendChild(h);
-    sec.appendChild(el('p', g.rows.length === 1 ? '1 session' : g.rows.length + ' sessions', 'label'));
+    var gr = el('tr', null, 'group-row');
+    gr.setAttribute('data-group', id);
+    var th = el('th');
+    th.setAttribute('colspan', '3');
+    th.setAttribute('scope', 'colgroup');
+    th.setAttribute('id', id);
+    if (g.root) { var sp = el('span', g.label); sp.setAttribute('title', g.root); th.appendChild(sp); } else { th.appendChild(doc.createTextNode(g.label)); }
+    th.appendChild(doc.createTextNode(' '));
+    th.appendChild(el('span', g.rows.length === 1 ? '1 session' : g.rows.length + ' sessions', 'label'));
+    gr.appendChild(th);
+    return gr;
+  }
+  function sessionTable(list) {
     var wrap = el('div', null, 'table-wrap');
     wrap.setAttribute('tabindex', '0');
     wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-labelledby', id);
-    var table = el('table');
-    table.appendChild(el('caption', 'Sessions of this repository', 'visually-hidden'));
+    wrap.setAttribute('aria-labelledby', 'h-main');
+    var table = el('table', null, 'sessions');
+    table.appendChild(el('caption', 'Sessions grouped by repository', 'visually-hidden'));
     var head = el('tr');
     ['State', 'Session', 'Last activity'].forEach(function (t) {
       var th = el('th', t);
@@ -130,11 +145,17 @@
     });
     table.appendChild(el('thead')).appendChild(head);
     var body = el('tbody');
-    g.rows.forEach(function (s) { body.appendChild(sessionRow(s)); });
+    groupSessions(list).forEach(function (g, i) {
+      body.appendChild(groupHeaderRow(g, i));
+      g.rows.forEach(function (s) {
+        var r = sessionRow(s);
+        r.setAttribute('data-group', 'grp-' + (i + 1));
+        body.appendChild(r);
+      });
+    });
     table.appendChild(body);
     wrap.appendChild(table);
-    sec.appendChild(wrap);
-    return sec;
+    return wrap;
   }
   function stateBlock(heading, text, href, linkText) {
     var d = el('div', null, 'state');
@@ -152,7 +173,7 @@
         archived ? base : base + '?archived=1', archived ? 'Hide archived' : 'Show archived'));
       return;
     }
-    groupSessions(m.sessions).forEach(function (g, i) { live.appendChild(groupSection(g, i)); });
+    live.appendChild(sessionTable(m.sessions));
     if (m.truncated) { live.appendChild(el('p', m.truncated, 'label')); }
     if (fq && fstate && fharness) { applySessionFilter(); }
   }

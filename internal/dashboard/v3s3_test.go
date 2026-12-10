@@ -46,19 +46,31 @@ type v3Group struct {
 }
 
 var (
-	v3GroupRe = regexp.MustCompile(`(?s)<section class="group"[^>]*>(.*?)</section>`)
-	v3HeadRe  = regexp.MustCompile(`(?s)<h2 id="grp-[0-9]+"[^>]*>(.*?)</h2>\s*<p class="label">(.*?)</p>`)
-	v3RowRe   = regexp.MustCompile(`(?s)<tr data-harness.*?</tr>`)
+	v3GroupThRe = regexp.MustCompile(`(?s)<tr class="group-row"[^>]*><th[^>]*>(.*?)</th></tr>`)
+	v3CountRe   = regexp.MustCompile(`<span class="label">([^<]*)</span>`)
+	v3RowRe     = regexp.MustCompile(`(?s)<tr data-harness.*?</tr>`)
 )
 
+// v3Groups parses the one-table sessions list: each group is a group-header row followed by its session rows (the
+// rows until the next group header). The heading is the group label (with its title attribute when rooted, the
+// "No repository path" text otherwise) and the count is the trailing label span.
 func v3Groups(body string) []v3Group {
 	var out []v3Group
-	for _, m := range v3GroupRe.FindAllStringSubmatch(body, -1) {
-		var g v3Group
-		if h := v3HeadRe.FindStringSubmatch(m[1]); h != nil {
-			g.Heading, g.Count = h[1], h[2]
+	idxs := v3GroupThRe.FindAllStringSubmatchIndex(body, -1)
+	for i, idx := range idxs {
+		th := body[idx[2]:idx[3]]
+		end := len(body)
+		if i+1 < len(idxs) {
+			end = idxs[i+1][0]
+		} else if j := strings.Index(body[idx[1]:], "</tbody>"); j >= 0 {
+			end = idx[1] + j
 		}
-		for _, r := range v3RowRe.FindAllString(m[1], -1) {
+		var g v3Group
+		if m := v3CountRe.FindStringSubmatch(th); m != nil {
+			g.Count = m[1]
+		}
+		g.Heading = strings.TrimSpace(v3CountRe.ReplaceAllString(th, ""))
+		for _, r := range v3RowRe.FindAllString(body[idx[1]:end], -1) {
 			g.Rows = append(g.Rows, r)
 		}
 		out = append(out, g)
@@ -284,9 +296,9 @@ func TestV3S3ListCapNoteAndGroupCountsSum(t *testing.T) {
 
 func TestV3S3FilterAttributesStayOnTheRows(t *testing.T) {
 	body := v3ListPage(t, "/sessions", v3Sessions())
-	n := len(regexp.MustCompile(`<tr data-harness="[a-z]+" data-state="[a-z_]+">`).FindAllString(body, -1))
+	n := len(regexp.MustCompile(`<tr data-harness="[a-z]+" data-state="[a-z_]+" data-group="grp-[0-9]+">`).FindAllString(body, -1))
 	if n != 6 {
-		t.Errorf("%d rows carry data-harness and data-state, want 6", n)
+		t.Errorf("%d rows carry data-harness, data-state and data-group, want 6", n)
 	}
 	for _, id := range []string{`id="f-q"`, `id="f-state"`, `id="f-harness"`} {
 		if !strings.Contains(body, id) {
@@ -359,7 +371,7 @@ func TestV3S3ScriptHidesAGroupWithNoMatchingRow(t *testing.T) {
 	res := runJS(t, map[string]any{"dom": listDOM(), "now": v2Now.Add(-5 * time.Second).Format(time.RFC3339), "search": "?q=b+one", "pathname": "/sessions",
 		"responses": []any{map[string]any{"status": 200, "body": body, "headers": map[string]string{"ETag": etag}}},
 		"steps":     []any{map[string]any{"advance": 5000}}})
-	sections := regexp.MustCompile(`<section class="group"[^>]*>`).FindAllString(res.Live, -1)
+	sections := regexp.MustCompile(`<tr class="group-row"[^>]*>`).FindAllString(res.Live, -1)
 	if len(sections) != 3 {
 		t.Fatalf("%d groups rendered, want 3:\n%s", len(sections), res.Live)
 	}
