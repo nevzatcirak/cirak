@@ -255,7 +255,7 @@ func TestWorkerRuntimeCarriesTheSingleWriterScan(t *testing.T) {
 	if h == nil || h.UID != 4321 || len(h.Families) != 1 || h.Families[0] != wc.CommandDirs[0] {
 		t.Fatalf("the worker runtime has no single-writer scan for this uid and these binaries: %+v", h)
 	}
-	if _, ok := h.FS.(claudecode.OSProcFS); !ok {
+	if _, ok := h.FS.(OSProcFS); !ok {
 		t.Fatalf("the production scan does not read the real process table: %T", h.FS)
 	}
 	wc.Proc = fakeProcTable{}

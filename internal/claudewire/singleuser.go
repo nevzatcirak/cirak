@@ -304,5 +304,5 @@ func procFS(wc *WorkerConfig) claudecode.ProcFS {
 	if wc.Proc != nil {
 		return wc.Proc
 	}
-	return claudecode.OSProcFS{}
+	return OSProcFS{}
 }
