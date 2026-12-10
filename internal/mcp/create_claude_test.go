@@ -63,6 +63,20 @@ func newClaudeCreateEnv(t *testing.T, mod func(*lifecycle.Config)) (*createEnv, 
 	return e, f
 }
 
+// ADR-035 S2: the output and the audit carry the profile the adapter selected from the directory; any other value is read_only.
+func TestClaudeCreateReportsTheWorkerProfile(t *testing.T) {
+	for adapter, want := range map[string]string{"worker": "worker", "read_only": "read_only", "": "read_only", "bypass": "read_only"} {
+		e, f := newClaudeCreateEnv(t, nil)
+		f.res.Profile = adapter
+		sub := e.mkdirs(e.rootB, "w1")
+		gitAt(t, sub)
+		out := e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", IdempotencyKey: "key-cc-wk0001"})
+		if out.Profile != want {
+			t.Errorf("adapter profile %q: output %q, want %q", adapter, out.Profile, want)
+		}
+	}
+}
+
 func TestClaudeCreateTwoUserIsForbiddenWithNoExec(t *testing.T) {
 	e, f := newClaudeCreateEnv(t, nil)
 	f.can = false
@@ -261,6 +275,12 @@ func TestClaudeCreateAuditFields(t *testing.T) {
 	_, _ = e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-cc-000018"})
 	l = oneLine(t, buf, &seen)
 	wantKV(t, l, map[string]any{"harness": "claudecode", "identity_mismatch": true, "bootstrap_outcome": "unknown", "error_code": "UNKNOWN_OUTCOME"})
+	// ADR-035 S2: a create under a worker root is audited with profile=worker
+	f.res = okCreate()
+	f.res.Profile = "worker"
+	e.mustCreate(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-cc-wk0019"})
+	l = oneLine(t, buf, &seen)
+	wantKV(t, l, map[string]any{"harness": "claudecode", "profile": "worker", "outcome": "created"})
 	if strings.Contains(buf.String(), "secret title") || strings.Contains(buf.String(), claudecode.CirakBootstrapPrompt) {
 		t.Fatal("the audit logged the title or the bootstrap text")
 	}
