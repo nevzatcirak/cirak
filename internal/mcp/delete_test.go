@@ -686,3 +686,19 @@ func TestDeleteInputIsClosed(t *testing.T) {
 		t.Errorf("confirm_session_id accepted on get_session: %v", err)
 	}
 }
+
+// A tombstone hides a session from list_catalog even when a stale native answer still serves it (ADR-036 section 5).
+func TestCatalogHidesATombstonedSession(t *testing.T) {
+	e := newDelEnv(t, nil)
+	if err := e.store.Tombstone(context.Background(), []string{"opencode:ses_d2"}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.s.call(context.Background(), "list_catalog", args{IncludeArchived: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(v)
+	if strings.Contains(string(b), `"opencode:ses_d2"`) || !strings.Contains(string(b), `"opencode:ses_d3"`) {
+		t.Fatalf("catalog: %s", b)
+	}
+}
