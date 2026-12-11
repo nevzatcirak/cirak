@@ -29,7 +29,7 @@ var commandHelp = []commandInfo{
 	{"uninstall", "", "remove the user service file Cirak wrote (--purge: also its own config, token and state)"},
 	{"config", "check | import", "check the configuration a start would use; import a unit's environment"},
 	{"admin", "release-guard", "operator-only release of a session guard over the admin socket"},
-	{"console", "serve", "run the ADR-031 remote console gate (TLS, shared secret, identity pair) in front of the dashboard socket"},
+	{"console", "serve | install-extension --vsix FILE", "serve: run the ADR-031 remote console gate (TLS, shared secret, identity pair) in front of the dashboard socket; install-extension: install the pinned Cirak attach extension into code-server"},
 	{"version", "", "print the version"},
 	{"serve", "", "run Cirak in the foreground (the default when no command is given)"},
 	{"help", "", "print this list"},
