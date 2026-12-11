@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -134,5 +135,37 @@ func TestStatusNamesWhoRunsOpenCode(t *testing.T) {
 	h2.cfg.OpenCodeURL = "http://127.0.0.1:4096"
 	if runService("status", nil, h2.deps()); strings.Contains(h2.out.String(), "opencode user:") {
 		t.Fatalf("a status without the table reader printed the line:\n%s", h2.out.String())
+	}
+}
+
+func TestProdProcNetReadsOnlyTheTwoTCPTables(t *testing.T) {
+	for _, name := range []string{"", "tcp4", "udp", "../tcp", "tcp/../../etc/passwd", "/etc/passwd", "TCP", "tcp6 "} {
+		if b, err := prodProcNet(name); err == nil || b != nil {
+			t.Errorf("prodProcNet(%q) = %d bytes, %v; want a refusal", name, len(b), err)
+		}
+	}
+	if _, err := os.Stat("/proc/net/tcp"); err != nil {
+		t.Skip("no /proc/net/tcp on this host")
+	}
+	b, err := prodProcNet("tcp")
+	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(b)), "sl") {
+		t.Fatalf("the real tcp table: %v, %q", err, string(b[:min(len(b), 40)]))
+	}
+}
+
+// The check only reads: its source names no process, no write, no removal, and opens nothing but the two tables.
+func TestOpenCodeUserSourceOnlyReadsTheTwoTables(t *testing.T) {
+	src, err := os.ReadFile("opencodeuser.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(src)
+	for _, bad := range []string{"os/exec", "exec.", "os.Create", "os.WriteFile", "os.Remove", "os.Rename", "os.Chmod", "os.OpenFile", "net.Dial", "net.Listen", "http.", "syscall.", "ioutil"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("opencodeuser.go uses %q", bad)
+		}
+	}
+	if n := strings.Count(s, "os.Open("); n != 1 || !strings.Contains(s, `os.Open("/proc/net/" + name)`) {
+		t.Errorf("opencodeuser.go has %d os.Open calls, want the one of /proc/net/<name>", n)
 	}
 }
