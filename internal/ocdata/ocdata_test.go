@@ -2,10 +2,12 @@ package ocdata
 
 import (
 	"encoding/binary"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -298,5 +300,51 @@ func TestSummarizeIsOneClosedLinePerWorstLevel(t *testing.T) {
 		if strings.Contains(text, "/") && !strings.Contains(text, "cirak doctor") {
 			t.Errorf("a path leaked into %q", text)
 		}
+	}
+}
+
+// Review #1094 F2: ReadHeader checks the descriptor it opened, like FixPrivate: a regular file that is the same file the Lstat saw.
+func TestReadHeaderRefusesAFileSwappedAfterTheLstatAndANonRegularFile(t *testing.T) {
+	d := dataDir(t, 0o700)
+	p := filepath.Join(d, "opencode.db")
+	put(t, p, 0o600, header(4096, 10, 1, 1, 1), 4096*10)
+	if b, err := (OS{}).ReadHeader(p); err != nil || len(b) != 100 {
+		t.Fatalf("the plain read: %d bytes, %v", len(b), err)
+	}
+	other := filepath.Join(d, "other")
+	put(t, other, 0o600, []byte(strings.Repeat("o", 300)), 0)
+	headerHook = func() {
+		_ = os.Remove(p)
+		_ = os.Rename(other, p) // another file of the same user takes the name between the Lstat and the open
+	}
+	defer func() { headerHook = nil }()
+	if b, err := (OS{}).ReadHeader(p); err == nil {
+		t.Fatalf("a file swapped after the Lstat was read: %q", b[:10])
+	}
+	headerHook = nil
+	fifo := filepath.Join(d, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (OS{}).ReadHeader(fifo); err == nil {
+		t.Fatal("a FIFO was read as a database header")
+	}
+}
+
+type errFS struct{ OS }
+
+func (errFS) Lstat(string) (fs.FileInfo, error) { return nil, errors.New("boom: not a path error") }
+
+// Review #1094 F4: an error that is not a *PathError is still said, never "<nil>".
+func TestAnUnwrappedErrorIsPrintedNotNil(t *testing.T) {
+	fx := Inspect("/srv/x/opencode", os.Getuid(), errFS{})
+	if len(fx) != 1 || fx[0].Level != Unverified || !strings.Contains(fx[0].Msg, "boom") || strings.Contains(fx[0].Msg, "<nil>") {
+		t.Fatalf("%+v", fx)
+	}
+	if got := cause(errors.New("plain")); got.Error() != "plain" {
+		t.Fatalf("cause = %v", got)
+	}
+	if got := cause(&fs.PathError{Op: "open", Path: "/x", Err: syscall.EACCES}); got != syscall.EACCES {
+		t.Fatalf("cause of a path error = %v", got)
 	}
 }

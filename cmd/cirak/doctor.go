@@ -135,10 +135,16 @@ func runDoctor(args []string, d doctorDeps) int {
 	doctor(rep, opts, d)
 	fixed := 0
 	if opts.fix {
-		if len(rep.chain) > 0 || len(rep.data) == 0 {
-			fixed += fixChain(rep.chain, opts, d)
+		// ONE reader over stdin serves every prompt of the run: two readers on the same pipe let the first buffer the answers of the second.
+		in := d.stdin
+		if in == nil {
+			in = os.Stdin
 		}
-		fixed += fixOpenCodeData(rep.data, opts, d)
+		answers := bufio.NewReader(in)
+		if len(rep.chain) > 0 || len(rep.data) == 0 {
+			fixed += fixChain(rep.chain, opts, d, answers)
+		}
+		fixed += fixOpenCodeData(rep.data, opts, d, answers)
 	}
 	if fixed > 0 {
 		fmt.Fprintln(d.stdout, "re-check after the fix:")
@@ -160,12 +166,7 @@ func runDoctor(args []string, d doctorDeps) int {
 // once per path, in the order found (root first), and returns how many it changed. A component that is not the caller's is named
 // and never modified; a symlink or a non-directory is never fixed. The change is security.FixGoW: O_NOFOLLOW|O_DIRECTORY plus
 // fchmod on that descriptor.
-func fixChain(issues []security.ChainIssue, o doctorOptions, d doctorDeps) int {
-	in := d.stdin
-	if in == nil {
-		in = os.Stdin
-	}
-	answers := bufio.NewReader(in)
+func fixChain(issues []security.ChainIssue, o doctorOptions, d doctorDeps, answers *bufio.Reader) int {
 	seen := map[string]bool{}
 	fixed, offered := 0, 0
 	for _, i := range issues {
@@ -841,15 +842,10 @@ func checkOpenCodeData(rep *report, env func(string) string, srcHome func() (str
 
 // fixOpenCodeData is `doctor --fix` for the OpenCode data findings: the same y/N prompt, --yes and --dry-run as fixChain, and the change is
 // security.FixPrivate (group and other bits removed through the checked descriptor, never through a link, only for a path of the service user).
-func fixOpenCodeData(fixes []ocdata.Fix, o doctorOptions, d doctorDeps) int {
+func fixOpenCodeData(fixes []ocdata.Fix, o doctorOptions, d doctorDeps, answers *bufio.Reader) int {
 	if len(fixes) == 0 {
 		return 0
 	}
-	in := d.stdin
-	if in == nil {
-		in = os.Stdin
-	}
-	answers := bufio.NewReader(in)
 	fixed := 0
 	for _, f := range fixes {
 		switch {

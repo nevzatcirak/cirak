@@ -211,3 +211,31 @@ type countFS struct {
 }
 
 func (c *countFS) Lstat(p string) (fs.FileInfo, error) { *c.n++; return c.FS.Lstat(p) }
+
+// Review #1094 F1: one stdin feeds every prompt of a `doctor --fix` run. Two readers on the same pipe would let the first buffer the answers of the second
+// (printf 'y\ny\ny\ny\n' | cirak doctor --fix), and the OpenCode data prompts would see end of input and skip.
+func TestDoctorFixSharesOneStdinBetweenTheChainAndTheOpenCodeData(t *testing.T) {
+	h := newDH(t)
+	local, state, _ := chainedLockDir(t, h)
+	var dir, db string
+	h.ocHome, dir, db = ocHome(t, 0o755, 0o644, 10, 0)
+	h.stdin = "y\ny\ny\ny\n" // two chain components, then the data directory and the database
+	if code := h.run("--config", h.f.cfg, "--fix"); code != 0 {
+		t.Fatalf("exit %d: not every prompt got its answer\n%s", code, h.all())
+	}
+	if permOf(t, local) != 0o755 || permOf(t, state) != 0o755 {
+		t.Fatalf("the chain fixes were not applied: %04o %04o", permOf(t, local), permOf(t, state))
+	}
+	if ocPermOf(t, dir) != 0o700 || ocPermOf(t, db) != 0o600 {
+		t.Fatalf("the OpenCode data fixes lost their answers: dir %04o db %04o\n%s", ocPermOf(t, dir), ocPermOf(t, db), h.out.String())
+	}
+	// a 'no' for the first chain component and 'y' for the rest still reaches the data prompts, in order
+	h2 := newDH(t)
+	local2, state2, _ := chainedLockDir(t, h2)
+	h2.ocHome, dir, db = ocHome(t, 0o755, 0o644, 10, 0)
+	h2.stdin = "n\ny\nn\ny\n"
+	h2.run("--config", h2.f.cfg, "--fix")
+	if permOf(t, local2) != 0o775 || permOf(t, state2) != 0o755 || ocPermOf(t, dir) != 0o755 || ocPermOf(t, db) != 0o600 {
+		t.Fatalf("the answers were not read in order: local %04o state %04o dir %04o db %04o", permOf(t, local2), permOf(t, state2), ocPermOf(t, dir), ocPermOf(t, db))
+	}
+}

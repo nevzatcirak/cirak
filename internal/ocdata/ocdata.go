@@ -68,13 +68,35 @@ type OS struct{}
 // Lstat implements FS.
 func (OS) Lstat(p string) (fs.FileInfo, error) { return os.Lstat(p) }
 
+// headerHook is a test seam between the Lstat and the open of ReadHeader. Nil in production.
+var headerHook func()
+
+// cause is the underlying error of a *PathError (the part worth printing), or the error itself.
+func cause(err error) error {
+	if u := errors.Unwrap(err); u != nil {
+		return u
+	}
+	return err
+}
+
 // ReadHeader opens the file read-only without following a link and reads at most 100 bytes.
 func (OS) ReadHeader(p string) ([]byte, error) {
+	li, err := os.Lstat(p)
+	if err != nil {
+		return nil, err
+	}
+	if headerHook != nil {
+		headerHook()
+	}
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	// the descriptor, not the name, is what is checked: a regular file, and the very file the Lstat described (a name swapped in between, a FIFO or a device is refused)
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() || !os.SameFile(st, li) {
+		return nil, errors.New("the file is not the regular file that was inspected")
+	}
 	buf := make([]byte, headerLen)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -118,7 +140,7 @@ func Inspect(dir string, uid int, fsys FS) []Finding {
 		add(OK, "opencode data: %s does not exist (a remote OpenCode server, or none started yet): nothing to check", dir)
 		return out
 	case err != nil:
-		add(Unverified, "opencode data: %s cannot be inspected: %v", dir, errors.Unwrap(err))
+		add(Unverified, "opencode data: %s cannot be inspected: %v", dir, cause(err))
 		return out
 	case di.Mode()&fs.ModeSymlink != 0 || !di.IsDir():
 		add(Unverified, "opencode data: %s is a symbolic link or not a directory; it is not followed and not checked", dir)
@@ -133,7 +155,7 @@ func Inspect(dir string, uid int, fsys FS) []Finding {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			add(Unverified, "opencode data: %s cannot be inspected: %v", p, errors.Unwrap(err))
+			add(Unverified, "opencode data: %s cannot be inspected: %v", p, cause(err))
 			continue
 		case fi.Mode()&fs.ModeSymlink != 0 || !fi.Mode().IsRegular():
 			add(Unverified, "opencode data: %s is a symbolic link or not a regular file; it is not followed and not checked", p)
@@ -177,7 +199,7 @@ func inspectDB(out *[]Finding, path string, fi fs.FileInfo, fsys FS) {
 	}
 	hdr, err := fsys.ReadHeader(path)
 	if err != nil {
-		*out = append(*out, Finding{Level: Unverified, Msg: fmt.Sprintf("opencode data: the freelist of %s was not read (%v)", path, errors.Unwrap(err))})
+		*out = append(*out, Finding{Level: Unverified, Msg: fmt.Sprintf("opencode data: the freelist of %s was not read (%v)", path, cause(err))})
 		return
 	}
 	pages, free, ok := parseHeader(hdr, size)
