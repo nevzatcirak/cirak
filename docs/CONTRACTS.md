@@ -1320,6 +1320,28 @@ then reports `profile: "worker"`. The keys:
 | `limits.claude_worker_max_budget_usd` (`CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD`) | none | a decimal of up to 4 digits and 4 decimals (the read-only budget rule); worker runs only |
 | `limits.claude_worker_min_free` (`CIRAK_CLAUDE_WORKER_MIN_FREE`) | 4294967296 (4 GiB) | bytes free under the session directory; below it a worker start is `SESSION_LIMIT` `disk_low` |
 
+- **ADR-035 S4 prerequisites in `cirak doctor` (#1100).** While `worker_roots` is set in `single_user`, `doctor` resolves the worker configuration as the start does and
+  refuses, each with its remediation:
+  - `bwrap` or `socat` missing from the worker child's PATH, or not a safe executable;
+  - each worker's `CLAUDE_CONFIG_DIR` (`<state>/cirak/claude-worker/<w>`) and its parent not a real 0700 directory of the service user;
+  - `<lifecycle>/.gh` and `<lifecycle>/.gh/<w>` not a real 0700 directory of the service user;
+  - an entry in `<lifecycle>/.gh/<w>` that is not a 0600 regular file of the service user (or a 0700 directory);
+  - a credential name (`.gh`, `hosts.yml`, `.git-credentials`, `.netrc`, `token`, `.config`, `.ssh`, `.aws`) directly in a worker root (a deliberately short list: `.env`, `.npmrc`, `.pypirc` are legitimate project files);
+  - a worker gitconfig without `user.name` and `user.email`;
+  - a worker identity equal to the service user's own global git identity (Q6 a).
+
+  Whether the sandbox is **active** is always `UNVERIFIED` (only S4 probes d and e show it). With `--from-unit` the identity
+  comparison is `UNVERIFIED` too. No credential is opened: entries are Lstat'ed, and only the two credential directories are listed by
+  name (opened with `O_DIRECTORY|O_NOFOLLOW`, so never a file or a link). The maintainer steps are in `docs/runbooks/ADR-035-S4-live-check.md`.
+
+  **As built, this is a further fixed command `doctor` runs** (besides `systemctl show` of `--from-unit` and the pinned `claude --version` /
+  `claude auth status` probe of ADR-021 A1 S1): `git config --no-includes --file <lifecycle>/.gh/<w>/gitconfig --get user.name|user.email`,
+  and for the comparison `git config --no-includes --global --get user.name|user.email`. git is found on the caller's PATH and run with a
+  closed environment (`HOME` of the service user, `GIT_CONFIG_NOSYSTEM=1`, `PATH=/usr/local/bin:/usr/bin:/bin`, `LANG=C`, nothing
+  inherited), no stdin, stderr discarded, a 5 s deadline, and an answer over 1 KiB or a non-zero exit is treated as unset. No other key
+  is ever asked, and the values are compared, never printed. Whether the doctor may run read-only commands beyond `systemctl show`
+  (ADR-027) is an open maintainer question (#1107); merge waits for it.
+
 - **ADR-035 S3: the single writer.** Before every worker start, and every 30 s during a worker run, the Bridge scans its own uid's processes (`/proc`, Linux only, inside 2 s
   and 32768 pids) for an interactive `claude`: a process whose `exe` lies in the directory family of `harness.claude.command` or of any installed version (not only the pin), or
   `node` with a command-line element there, and whose working directory is the session directory, below it **or an ancestor of it** (a sibling and a string-prefix look-alike

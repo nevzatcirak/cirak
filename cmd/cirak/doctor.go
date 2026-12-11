@@ -71,6 +71,7 @@ type doctorDeps struct {
 	adminReport    func(ctx context.Context, socket string) (admin.Report, error) // ADR-032 S2: hello + status of the running process (nil: not asked)
 	ocData         ocdata.FS                                                      // task #1090: the file system of the OpenCode data check (nil: the check is off)
 	ocHome         func() (string, error)                                         // the service user's home for that check (nil: the source's home)
+	gitConfigGet   func(file, key string) string                                  // #1100: the worker identity reader, user.name/user.email only (nil: git)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -244,6 +245,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
 	checkClaudeSingleUserHost(rep, env, d)
+	checkClaudeWorkerPrereqHost(rep, env, getenv, d, aclRootsQuiet(env, d), src.home, ld.path)
 	checkOpenCodeData(rep, getenv, src.home, d)
 	checkEnvironmentNames(rep, environ, o.fromUnit != "" || o.envFile != "")
 	if o.smoke {
@@ -870,4 +872,10 @@ func fixOpenCodeData(fixes []ocdata.Fix, o doctorOptions, d doctorDeps, answers 
 		fmt.Fprintf(d.stdout, "fixed: %s %04o -> %04o\n", f.Path, before, after)
 	}
 	return fixed
+}
+
+// aclRootsQuiet is acl.roots as the configuration check resolves them, without printing its lines a second time.
+func aclRootsQuiet(env func(string) string, d doctorDeps) []string {
+	roots, _ := checkACL(&report{out: io.Discard}, env, d.serviceUID(), d.unit)
+	return roots
 }

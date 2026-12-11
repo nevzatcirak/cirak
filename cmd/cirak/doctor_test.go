@@ -634,37 +634,40 @@ func TestDoctorTouchesNothingAndRunsOnlySystemctlShow(t *testing.T) {
 	if after := listTree(t, h.f.dir); strings.Join(before, "\n") != strings.Join(after, "\n") {
 		t.Fatalf("the tree changed:\n%v\n%v", before, after)
 	}
-	f, err := parser.ParseFile(token.NewFileSet(), "doctor.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	forbidden := map[string]bool{"net.Listen": true, "os.Create": true, "os.WriteFile": true, "os.Mkdir": true, "os.MkdirAll": true, "os.Remove": true,
 		"os.RemoveAll": true, "os.Rename": true, "os.Chmod": true, "os.Chown": true, "os.OpenFile": true, "os.Setenv": true, "http.ListenAndServe": true}
 	var execs []string
-	for _, d := range f.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok {
-			continue
+	// #1107 F2: the ADR-035 prerequisite check (claudeworker_prereq.go) is doctor code too; its git reader is the one other allowed process
+	for _, file := range []string{"doctor.go", "claudeworker_prereq.go"} {
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		ast.Inspect(fd, func(n ast.Node) bool {
-			sel, ok := n.(*ast.SelectorExpr)
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
 			if !ok {
+				continue
+			}
+			ast.Inspect(fd, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				if id, ok := sel.X.(*ast.Ident); ok {
+					name := id.Name + "." + sel.Sel.Name
+					if forbidden[name] {
+						t.Errorf("%s uses %s in %s", file, name, fd.Name.Name)
+					}
+					if id.Name == "exec" {
+						execs = append(execs, fd.Name.Name+":"+sel.Sel.Name)
+					}
+				}
 				return true
-			}
-			if id, ok := sel.X.(*ast.Ident); ok {
-				name := id.Name + "." + sel.Sel.Name
-				if forbidden[name] {
-					t.Errorf("doctor.go uses %s in %s", name, fd.Name.Name)
-				}
-				if id.Name == "exec" {
-					execs = append(execs, fd.Name.Name+":"+sel.Sel.Name)
-				}
-			}
-			return true
-		})
+			})
+		}
 	}
-	if len(execs) != 1 || execs[0] != "prodShowUnit:CommandContext" {
-		t.Errorf("the doctor runs %v; only systemctl show in prodShowUnit is allowed", execs)
+	if strings.Join(execs, ",") != "prodShowUnit:CommandContext,prodGitConfigGet:LookPath,prodGitConfigGet:CommandContext" {
+		t.Errorf("the doctor runs %v; only systemctl show in prodShowUnit and the identity git in prodGitConfigGet are allowed", execs)
 	}
 	src := readF(t, "doctor.go")
 	if !strings.Contains(src, `"systemctl", "show", "-p", "Environment", "-p", "EnvironmentFiles", "-p", "UnsetEnvironment"`) {
