@@ -4,9 +4,11 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/claudewire"
@@ -22,7 +24,16 @@ type prereqFix struct {
 	wc                   *claudewire.WorkerConfig
 	git                  map[string]string // "<file>|<key>" -> value; file "" is the global identity
 	gitCalls             []string
+	uid                  int
+	foreign              string // a path whose Lstat reports another owner (the file-owner check, without root)
 }
+
+type foreignInfo struct {
+	os.FileInfo
+	st syscall.Stat_t
+}
+
+func (f foreignInfo) Sys() any { return &f.st }
 
 func newPrereqFix(t *testing.T) *prereqFix {
 	t.Helper()
@@ -30,7 +41,7 @@ func newPrereqFix(t *testing.T) *prereqFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &prereqFix{t: t, base: base, lifecycle: filepath.Join(base, "workers"), bin: filepath.Join(base, "bin"), git: map[string]string{}}
+	p := &prereqFix{t: t, base: base, lifecycle: filepath.Join(base, "workers"), bin: filepath.Join(base, "bin"), git: map[string]string{}, uid: os.Geteuid()}
 	cfgBase := filepath.Join(base, "state", "cirak", "claude-worker")
 	p.wc = &claudewire.WorkerConfig{Roots: []string{filepath.Join(p.lifecycle, "a"), filepath.Join(p.lifecycle, "b")}, Lifecycle: p.lifecycle, ConfigBase: cfgBase}
 	for _, d := range []string{p.wc.Roots[0], p.wc.Roots[1]} {
@@ -81,11 +92,20 @@ func (p *prereqFix) file(f string, mode os.FileMode) {
 func (p *prereqFix) run(compareGlobal bool) (rep *report, out string) {
 	var buf bytes.Buffer
 	rep = &report{out: &buf}
-	deps := workerPrereq{lstat: os.Lstat, gitGet: func(file, key string) string {
+	lstat := func(path string) (os.FileInfo, error) {
+		fi, err := os.Lstat(path)
+		if err == nil && path == p.foreign {
+			st := *fi.Sys().(*syscall.Stat_t)
+			st.Uid++
+			return foreignInfo{fi, st}, nil
+		}
+		return fi, err
+	}
+	deps := workerPrereq{lstat: lstat, gitGet: func(file, key string) string {
 		p.gitCalls = append(p.gitCalls, file+"|"+key)
 		return p.git[file+"|"+key]
 	}}
-	checkWorkerPrerequisites(rep, p.wc, "/nonexistent:"+p.bin, os.Geteuid(), deps, compareGlobal)
+	checkWorkerPrerequisites(rep, p.wc, "/nonexistent:"+p.bin, p.uid, deps, compareGlobal)
 	return rep, buf.String()
 }
 
@@ -139,16 +159,16 @@ func TestWorkerPrereqSandboxCommands(t *testing.T) {
 
 func TestWorkerPrereqConfigDirs(t *testing.T) {
 	cases := map[string]func(p *prereqFix) string{
-		"missing": func(p *prereqFix) string {
+		"mode 0750": func(p *prereqFix) string {
+			d := filepath.Join(p.wc.ConfigBase, "b")
+			p.mkdir(d, 0o750)
+			return d
+		},
+		"does not exist": func(p *prereqFix) string {
 			d := filepath.Join(p.wc.ConfigBase, "b")
 			if err := os.Remove(d); err != nil {
 				p.t.Fatal(err)
 			}
-			return d
-		},
-		"group readable": func(p *prereqFix) string {
-			d := filepath.Join(p.wc.ConfigBase, "b")
-			p.mkdir(d, 0o750)
 			return d
 		},
 		"a symbolic link": func(p *prereqFix) string {
@@ -166,7 +186,10 @@ func TestWorkerPrereqConfigDirs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newPrereqFix(t)
 			d := mk(p)
-			p.mustRefuse("CLAUDE_CONFIG_DIR of worker b", "install -d -m 0700 "+d, "CLAUDE_CONFIG_DIR="+d+" claude")
+			out := p.mustRefuse("CLAUDE_CONFIG_DIR of worker b", "install -d -m 0700 "+d, "CLAUDE_CONFIG_DIR="+d+" claude")
+			if !strings.Contains(out, name) {
+				t.Fatalf("the reason %q is not named:\n%s", name, out)
+			}
 		})
 	}
 	// the parent too: another local user must not list the workers' configuration directories
@@ -189,14 +212,16 @@ func TestWorkerPrereqCredentialDirectories(t *testing.T) {
 		}
 		p.mustRefuse("credential directory of worker a", "install -d -m 0700 "+gh(p, "a"))
 	})
-	t.Run("a token file readable by others", func(t *testing.T) {
-		p := newPrereqFix(t)
-		p.file(gh(p, "b/token"), 0o644)
-		out := p.mustRefuse(`"token"`, "chmod 0600 "+gh(p, "b/token"))
-		if strings.Contains(out, "decoy") {
-			t.Fatal("the token file's content reached the output")
-		}
-	})
+	for _, mode := range []os.FileMode{0o644, 0o640, 0o400} {
+		t.Run(fmt.Sprintf("a token file of mode %04o", mode), func(t *testing.T) {
+			p := newPrereqFix(t)
+			p.file(gh(p, "b/token"), mode)
+			out := p.mustRefuse(`"token"`, "chmod 0600 "+gh(p, "b/token"))
+			if strings.Contains(out, "decoy") {
+				t.Fatal("the token file's content reached the output")
+			}
+		})
+	}
 	t.Run("a symbolic link in the credential directory", func(t *testing.T) {
 		p := newPrereqFix(t)
 		if err := os.Symlink("/etc/passwd", gh(p, "b/hosts2.yml")); err != nil {
@@ -229,6 +254,11 @@ func TestWorkerPrereqMachineUserIdentity(t *testing.T) {
 		p := newPrereqFix(t)
 		delete(p.git, gc(p, "b")+"|user.email")
 		p.mustRefuse("identity of worker b", "user.email")
+	})
+	t.Run("no user.name", func(t *testing.T) {
+		p := newPrereqFix(t)
+		delete(p.git, gc(p, "a")+"|user.name")
+		p.mustRefuse("identity of worker a", "has no user.name")
 	})
 	t.Run("the maintainer's email", func(t *testing.T) {
 		p := newPrereqFix(t)
@@ -278,9 +308,11 @@ func TestWorkerPrereqMachineUserIdentity(t *testing.T) {
 func TestWorkerPrereqOffWithoutWorkerRoots(t *testing.T) {
 	var buf bytes.Buffer
 	rep := &report{out: &buf}
-	checkWorkerPrerequisites(rep, nil, "/usr/bin", os.Geteuid(), workerPrereq{lstat: os.Lstat, gitGet: func(string, string) string { return "" }}, true)
-	if buf.Len() != 0 || rep.refused != 0 {
-		t.Fatalf("without worker roots the check printed:\n%s", buf.String())
+	for _, wc := range []*claudewire.WorkerConfig{nil, {ConfigBase: "/nonexistent"}} {
+		checkWorkerPrerequisites(rep, wc, "/nonexistent", os.Geteuid(), workerPrereq{lstat: os.Lstat, gitGet: func(string, string) string { return "" }}, true)
+		if buf.Len() != 0 || rep.refused != 0 {
+			t.Fatalf("without worker roots the check printed:\n%s", buf.String())
+		}
 	}
 }
 
@@ -311,10 +343,17 @@ func TestDoctorWorkerPrereqHookResolvesTheWorkerConfig(t *testing.T) {
 		}
 		return ""
 	}
+	var globalAsked bool
+	var unit *unitContext
 	run := func() (int, string) {
 		var buf bytes.Buffer
 		rep := &report{out: &buf}
-		d := doctorDeps{uid: c.uid, gitConfigGet: func(string, string) string { return "" }}
+		d := doctorDeps{uid: c.uid, unit: unit, gitConfigGet: func(file, _ string) string {
+			if file == "" {
+				globalAsked = true
+			}
+			return ""
+		}}
 		checkClaudeWorkerPrereqHost(rep, func(k string) string { return c.env[k] }, c.sys, d, c.roots, func() (string, error) { return c.f.home, nil }, c.cfg)
 		return rep.refused, buf.String()
 	}
@@ -323,9 +362,32 @@ func TestDoctorWorkerPrereqHookResolvesTheWorkerConfig(t *testing.T) {
 	if n == 0 || !strings.Contains(out, "CLAUDE_CONFIG_DIR of worker a") || !strings.Contains(out, want) {
 		t.Fatalf("the hook did not check the resolved configuration directory %s (%d):\n%s", want, n, out)
 	}
+	// a --from-unit check never compares with the caller's own git identity: the caller is not the service user
+	unit = &unitContext{name: "cirak", uid: uint32(c.uid)}
+	globalAsked = false
+	if _, out := run(); globalAsked || !strings.Contains(out, "CLAUDE_CONFIG_DIR of worker a") {
+		t.Fatalf("with a unit the caller's identity was read (%v):\n%s", globalAsked, out)
+	}
+	unit = nil
 	delete(c.env, "CIRAK_CLAUDE_WORKER_ROOTS")
 	delete(c.env, "CIRAK_CLAUDE_WORKER_EGRESS")
 	if n, out := run(); n != 0 || out != "" {
 		t.Fatalf("without worker_roots (%d):\n%s", n, out)
 	}
+}
+
+// Every private directory and credential file must belong to the service user: a tree of another uid is refused.
+func TestWorkerPrereqOwnerIsTheServiceUser(t *testing.T) {
+	p := newPrereqFix(t)
+	p.uid = os.Geteuid() + 1
+	out := p.mustRefuse(fmt.Sprintf("is not owned by the service user (uid %d)", p.uid), "CLAUDE_CONFIG_DIR of worker a", "credential directory of worker b")
+	if strings.Contains(out, "worker profile: the CLAUDE_CONFIG_DIR of worker a is a private directory") {
+		t.Fatalf("a directory of another uid passed:\n%s", out)
+	}
+}
+
+func TestWorkerPrereqCredentialFileOfAnotherOwner(t *testing.T) {
+	p := newPrereqFix(t)
+	p.foreign = filepath.Join(p.lifecycle, ".gh", "b", "hosts.yml")
+	p.mustRefuse(`the entry "hosts.yml" is not owned by the service user`)
 }
