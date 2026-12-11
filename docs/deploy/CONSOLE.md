@@ -95,6 +95,24 @@ it any request that reaches the private port with a valid Host gets a shell, and
 instance and the forward-auth. code-server's documentation says never to expose it to the internet without authentication and
 encryption, and it rate-limits password attempts.
 
+## Restarting after an upgrade, and the attach extension (rc.7 live findings)
+
+**The console gate is its own user unit** (for example `cirak-console.service`, `cirak console serve`). Replacing the binary does not restart it: after rc.7 was
+installed, `cirak restart` restarted the Bridge and the gate kept running the old binary, so the console changes were not live. `cirak restart` and `cirak upgrade`
+now restart every cirak user unit (`cirak.service`, `cirak-<name>.service`) whose process runs the replaced binary, and name one that cannot be restarted with the
+`systemctl --user restart <unit>` to run by hand; `cirak status` and `cirak doctor` print `stale: <unit> runs a replaced binary` for each. The unit list and each unit's
+process are read through `systemctl --user` and `/proc/<pid>/exe` only; a unit of another user, or a binary run from another path, is not touched.
+
+**The attach extension reaches code-server only by an operator step.** Build the pinned artifact (`node build.mjs` in `extension/cirak-attach`, Node 22.13 or later; it prints
+the sha256 that is pinned in the binary), then run, as the user that runs code-server: `cirak console install-extension --vsix extension/cirak-attach/dist/cirak-attach-0.1.0.vsix`.
+It refuses a file whose sha256 is not the pinned one, runs `code-server --install-extension <file>` with a fixed argument list (no shell) and checks that code-server now lists
+`cirak.cirak-attach@0.1.0`. `cirak doctor` warns `attach extension missing` or `outdated` when `console.code_url` is configured.
+
+**Workspace trust.** code-server opens a folder in Restricted Mode until it is trusted, and the extension is inactive there (it runs a terminal; its manifest declares untrusted
+workspaces unsupported). Trust the lifecycle roots only, from code-server's "Manage Workspace Trust" on a lifecycle root or its parent; never set
+`security.workspace.trust.enabled` to `false`. Cirak does not write code-server's settings or its trust store. **UNVERIFIED:** how code-server hands the deep link's query to the
+extension (a `UriHandler` and a "paste the link" command are registered) needs a live code-server.
+
 ## Terminal commands
 
 The session page also shows commands as text to copy; no button runs anything. A line is built only from a session ID that

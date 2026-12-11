@@ -20,10 +20,12 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
 	"github.com/nevzatcirak/cirak/internal/ocdata"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/version"
 )
 
 // `cirak doctor` (ADR-027 section 3): read-only diagnostics, safe to paste. It runs everything `config check`
@@ -71,6 +73,8 @@ type doctorDeps struct {
 	adminReport    func(ctx context.Context, socket string) (admin.Report, error) // ADR-032 S2: hello + status of the running process (nil: not asked)
 	ocData         ocdata.FS                                                      // task #1090: the file system of the OpenCode data check (nil: the check is off)
 	ocHome         func() (string, error)                                         // the service user's home for that check (nil: the source's home)
+	codeExt        func(ctx context.Context) (string, error)                      // task #1099: `code-server --list-extensions --show-versions` of the invoking user (nil: not asked)
+	units          func(ctx context.Context) ([]cirakUnitState, error)            // task #1099: the cirak user units and whether each runs a replaced binary (nil: not asked)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -245,6 +249,8 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	checkACLHost(rep, env)
 	checkClaudeSingleUserHost(rep, env, d)
 	checkOpenCodeData(rep, getenv, src.home, d)
+	checkCirakUnits(rep, ctx, d)
+	checkAttachExtension(rep, getenv, ctx, d)
 	checkEnvironmentNames(rep, environ, o.fromUnit != "" || o.envFile != "")
 	if o.smoke {
 		checkSmoke(rep, ld, env, cfg, d, ctx)
@@ -722,7 +728,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 	return doctorDeps{
 		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
-		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe, ocData: ocdata.OS{},
+		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe, ocData: ocdata.OS{}, units: prodCirakUnits, codeExt: prodCodeExtensions,
 	}
 }
 
@@ -870,4 +876,83 @@ func fixOpenCodeData(fixes []ocdata.Fix, o doctorOptions, d doctorDeps, answers 
 		fmt.Fprintf(d.stdout, "fixed: %s %04o -> %04o\n", f.Path, before, after)
 	}
 	return fixed
+}
+
+// prodCirakUnits lists the invoking user's cirak user units (systemd user scope only; elsewhere there is nothing to look at).
+func prodCirakUnits(ctx context.Context) ([]cirakUnitState, error) {
+	s := &service{d: productionServiceDeps(os.Getenv)}
+	if s.kind(ctx) != serviceSystemdUser {
+		return nil, nil
+	}
+	return s.cirakUnits(ctx)
+}
+
+// checkCirakUnits is the doctor line of task #1099: a cirak user unit that runs a replaced binary is a warning with the way out (the console gate kept the old
+// binary after an upgrade in rc.7). A check made as another account (--from-unit) cannot see that user's units and says nothing.
+func checkCirakUnits(rep *report, ctx context.Context, d doctorDeps) {
+	if d.units == nil || d.unit != nil {
+		return
+	}
+	units, err := d.units(ctx)
+	if err != nil || len(units) == 0 {
+		return
+	}
+	active, stale := 0, 0
+	for _, u := range units {
+		if u.Active {
+			active++
+		}
+		if u.Stale {
+			stale++
+			rep.warn("stale: %s runs a replaced binary (the installed one is %s): run `cirak restart`", u.Name, version.Version())
+		}
+	}
+	if stale == 0 && active > 0 {
+		rep.ok("cirak user units: %d active, all run the installed binary", active)
+	}
+}
+
+// prodCodeExtensions runs `code-server --list-extensions --show-versions` (a fixed argv, a short bound) for the invoking user.
+func prodCodeExtensions(ctx context.Context) (string, error) {
+	bin, err := exec.LookPath("code-server")
+	if err != nil {
+		return "", errors.New("code-server was not found on PATH")
+	}
+	c, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(c, bin, "--list-extensions", "--show-versions").Output()
+	if err != nil {
+		return "", errors.New("code-server could not list its extensions")
+	}
+	return string(out), nil
+}
+
+// checkAttachExtension is the doctor line of task #1099 item 3: with the code-server deep link configured, the "Cirak attach" extension (ADR-037) must be installed
+// at the pinned version, or the link opens a folder and attaches nothing.
+func checkAttachExtension(rep *report, env func(string) string, ctx context.Context, d doctorDeps) {
+	if d.codeExt == nil || d.unit != nil {
+		return
+	}
+	if link, err := console.CodeLinkFromEnv(env); err != nil || !link.Enabled() {
+		return
+	}
+	out, err := d.codeExt(ctx)
+	if err != nil {
+		rep.unverified("attach extension not checked: %v", err)
+		return
+	}
+	installed := ""
+	for _, line := range strings.Split(out, "\n") {
+		if id, v, ok := strings.Cut(strings.TrimSpace(line), "@"); ok && id == console.AttachExtensionID {
+			installed = v
+		}
+	}
+	switch {
+	case installed == "":
+		rep.warn("attach extension missing: code-server has no %s, so the Open in VS Code link of an OpenCode session attaches nothing; run `cirak console install-extension --vsix <the pinned .vsix>`", console.AttachExtensionID)
+	case installed != console.AttachExtensionVersion:
+		rep.warn("attach extension outdated (%s, pinned %s): run `cirak console install-extension --vsix <the pinned .vsix>`", installed, console.AttachExtensionVersion)
+	default:
+		rep.ok("attach extension %s is installed in code-server (%s)", console.AttachExtensionVersion, console.AttachExtensionID)
+	}
 }

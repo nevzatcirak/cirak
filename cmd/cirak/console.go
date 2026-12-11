@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/console"
 )
@@ -15,7 +20,7 @@ import (
 // keys through the same effective configuration as the daemon (flag, environment, file), refuses to start on any gap
 // (invariant 3), and never prints a secret: the gate secret is only ever a file reference.
 
-const consoleUsage = "usage: cirak console serve [--config path]\n\nRuns the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
+const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension --vsix FILE [--code-server PATH]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
 
 // consoleServer is the part of console.Server the command needs (a fake in the tests).
 type consoleServer interface {
@@ -31,6 +36,9 @@ type consoleDeps struct {
 	home           func() (string, error)
 	open           func(console.Config, uint32) (consoleServer, error)
 	stdout, stderr io.Writer
+	// task #1099: install-extension runs code-server with a fixed argv (never a shell); runCmd and lookPath are injected, nil means the real ones
+	runCmd   func(ctx context.Context, name string, args ...string) ([]byte, error)
+	lookPath func(name string) (string, error)
 }
 
 func productionConsoleDeps(ctx context.Context, env func(string) string, stdout, stderr io.Writer) consoleDeps {
@@ -39,6 +47,9 @@ func productionConsoleDeps(ctx context.Context, env func(string) string, stdout,
 }
 
 func runConsole(args []string, d consoleDeps) int {
+	if len(args) > 0 && args[0] == "install-extension" {
+		return runInstallExtension(args[1:], d)
+	}
 	if len(args) == 0 || args[0] != "serve" {
 		fmt.Fprint(d.stderr, consoleUsage)
 		return 2
@@ -88,4 +99,89 @@ func runConsole(args []string, d consoleDeps) int {
 		return 1
 	}
 	return 0
+}
+
+// maxVsixBytes bounds the artifact read for the hash.
+const maxVsixBytes = 8 << 20
+
+const trustNote = `workspace trust: code-server opens a folder in Restricted Mode until you trust it, and the attach extension is inactive there (it runs a terminal). Trust the
+lifecycle roots only: in code-server use "Manage Workspace Trust" on a lifecycle root (or its parent). Never disable workspace trust globally
+(security.workspace.trust.enabled=false); cirak does not change code-server's settings.`
+
+func (d consoleDeps) run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if d.runCmd != nil {
+		return d.runCmd(ctx, name, args...)
+	}
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+// runInstallExtension is `cirak console install-extension`: it checks the .vsix against the pinned sha256 (the file must be a regular file, not a link),
+// runs `code-server --install-extension <file>` with a fixed argv, and then asks code-server for its extension list to confirm the pinned id and version.
+func runInstallExtension(args []string, d consoleDeps) int {
+	fs := flag.NewFlagSet("console install-extension", flag.ContinueOnError)
+	fs.SetOutput(d.stderr)
+	fs.Usage = func() { fmt.Fprint(d.stderr, consoleUsage) }
+	vsix := fs.String("vsix", "", "path of the pinned cirak-attach .vsix (built by extension/cirak-attach/build.mjs)")
+	cs := fs.String("code-server", "", "absolute path of code-server (default: found on PATH)")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *vsix == "" {
+		fmt.Fprint(d.stderr, consoleUsage)
+		return 2
+	}
+	path, err := filepath.Abs(*vsix)
+	if err != nil {
+		fmt.Fprintf(d.stderr, "cirak console: %v\n", err)
+		return 2
+	}
+	li, err := os.Lstat(path)
+	if err != nil || !li.Mode().IsRegular() || li.Size() > maxVsixBytes {
+		fmt.Fprintf(d.stderr, "cirak console: %s is not a regular file of at most %d bytes (a link is refused)\n", path, maxVsixBytes)
+		return 1
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || int64(len(data)) != li.Size() {
+		fmt.Fprintf(d.stderr, "cirak console: %s cannot be read\n", path)
+		return 1
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != console.AttachExtensionSHA256 {
+		fmt.Fprintf(d.stderr, "cirak console: %s is not the pinned artifact (sha256 %s, pinned %s); build it with `node build.mjs` in extension/cirak-attach\n", path, got, console.AttachExtensionSHA256)
+		return 1
+	}
+	bin := *cs
+	if bin == "" {
+		look := d.lookPath
+		if look == nil {
+			look = exec.LookPath
+		}
+		if bin, err = look("code-server"); err != nil {
+			fmt.Fprintln(d.stderr, "cirak console: code-server was not found on PATH; pass --code-server with its absolute path")
+			return 1
+		}
+	}
+	if !filepath.IsAbs(bin) {
+		fmt.Fprintln(d.stderr, "cirak console: --code-server must be an absolute path")
+		return 2
+	}
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, err := d.run(ctx, bin, "--install-extension", path); err != nil {
+		fmt.Fprintf(d.stderr, "cirak console: code-server could not install the extension (%v)\n", err)
+		return 1
+	}
+	list, err := d.run(ctx, bin, "--list-extensions", "--show-versions")
+	if err != nil || !strings.Contains("\n"+string(list), "\n"+console.AttachExtensionID+"@"+console.AttachExtensionVersion+"\n") {
+		fmt.Fprintf(d.stderr, "cirak console: code-server does not list %s@%s after the install%s\n", console.AttachExtensionID, console.AttachExtensionVersion, map[bool]string{true: " (" + errString(err) + ")"}[err != nil])
+		return 1
+	}
+	fmt.Fprintf(d.stdout, "installed %s@%s into code-server (pinned sha256 %s)\n%s\n", console.AttachExtensionID, console.AttachExtensionVersion, console.AttachExtensionSHA256, trustNote)
+	return 0
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

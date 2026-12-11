@@ -83,6 +83,8 @@ type serviceHarness struct {
 	stdin string
 	isTTY bool
 	env   map[string]string
+	// procExe is /proc/<pid>/exe of the fake units (task #1099)
+	procExe map[int]string
 }
 
 func newServiceHarness(t *testing.T) *serviceHarness {
@@ -126,6 +128,12 @@ func (h *serviceHarness) deps() serviceDeps {
 			return h.execErr
 		},
 		load: func(serveFlags) (serviceConfig, error) { return h.cfg, h.loadErr },
+		procExe: func(pid int) (string, error) {
+			if e, ok := h.procExe[pid]; ok {
+				return e, nil
+			}
+			return "", os.ErrNotExist
+		},
 		probe: func(context.Context, string) (int, error) {
 			h.probeCall++
 			return h.probeN, h.probeErr

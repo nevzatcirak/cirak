@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // #1075 N1: a replacement that fails after the stop starts the untouched old binary again, audits replace-failed and says
@@ -106,4 +107,42 @@ func TestUpgradeWithoutAnAdminSocketSaysNotConfirmed(t *testing.T) {
 		t.Fatalf("exit %d:\n%s", code, h.all())
 	}
 	mustContainUp(t, h.out.String(), "upgraded to v0.3.0 (replaced v0.2.0; not confirmed: no admin socket)")
+}
+
+// Task #1099 item 1: after a successful upgrade the other cirak user units that ran the replaced binary (the console gate) are restarted too, and one that
+// cannot be restarted is named with the upgrade's exit code non-zero (the upgrade itself is done and stays).
+func TestUpgradeRestartsTheStaleUnitsAfterASuccessfulUpgrade(t *testing.T) {
+	h := newUpHarness(t)
+	h.buildRelease("v0.3.0", true)
+	d := h.deps()
+	called := 0
+	d.restartUnits = func(context.Context) ([]string, error) { called++; return []string{"cirak-console.service"}, nil }
+	if code := runUpgrade([]string{"--from-dir", h.relDir, "--version", "v0.3.0"}, d); code != 0 {
+		t.Fatalf("exit %d\n%s", code, h.all())
+	}
+	if called != 1 || !strings.Contains(h.all(), "upgraded to v0.3.0") {
+		t.Fatalf("restartUnits called %d times\n%s", called, h.all())
+	}
+	// a failed unit restart is named; the upgrade stays done
+	h2 := newUpHarness(t)
+	h2.buildRelease("v0.3.0", true)
+	d2 := h2.deps()
+	d2.restartUnits = func(context.Context) ([]string, error) {
+		return nil, errors.New("cirak-console.service runs a replaced binary and could not be restarted: run `systemctl --user restart cirak-console.service`")
+	}
+	code := runUpgrade([]string{"--from-dir", h2.relDir, "--version", "v0.3.0"}, d2)
+	if code == 0 || !strings.Contains(h2.all(), "upgraded to v0.3.0") || !strings.Contains(h2.all(), "systemctl --user restart cirak-console.service") {
+		t.Fatalf("exit %d\n%s", code, h2.all())
+	}
+	// a refused or rolled-back upgrade restarts nothing
+	h3 := newUpHarness(t)
+	h3.buildRelease("v0.3.0", true)
+	h3.newVer = "v0.2.0"
+	d3 := h3.deps()
+	d3.pollTimeout = time.Millisecond
+	n := 0
+	d3.restartUnits = func(context.Context) ([]string, error) { n++; return nil, nil }
+	if code := runUpgrade([]string{"--from-dir", h3.relDir, "--version", "v0.3.0"}, d3); code == 0 || n != 0 {
+		t.Fatalf("a rolled-back upgrade: exit %d, units restarted %d times", code, n)
+	}
 }

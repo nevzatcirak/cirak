@@ -399,6 +399,17 @@ code has no exec call): the reload and start commands are printed, quoted, for t
 - Not done by this release: a real systemd or launchd host was not exercised (UNVERIFIED), the unit's
   `ExecStart` is fixed at `/usr/bin/cirak`, and the service is never started by init.
 
+### Restarting every cirak user unit, and the attach extension (task #1099, rc.7)
+
+- `cirak restart` (systemd user scope) restarts, after the Bridge, every cirak user unit named `cirak.service` or `cirak-<name>.service` whose main process runs the installed binary
+  path **as a deleted file** (what `/proc/<pid>/exe` shows for a replaced executable); it prints `restarted <unit> (it ran the replaced binary)` and, when `systemctl --user restart`
+  fails, exits non-zero naming the unit and the command to run by hand. `cirak upgrade` does the same after a confirmed upgrade (the upgrade stays; a unit that cannot be
+  restarted makes the exit non-zero). `cirak status` prints `stale: <unit> runs a replaced binary` or `unit <unit>: current`; `cirak doctor` warns `stale: ...` (exit 1) and says
+  when all active units run the installed binary. Only the user scope is looked at; launchd and system units are not.
+- `cirak console install-extension --vsix FILE [--code-server PATH]` installs the pinned attach extension into code-server (see `docs/deploy/CONSOLE.md`): the file must be a regular
+  file (no link) of at most 8 MiB whose sha256 equals the one compiled in (`console.AttachExtensionSHA256`, kept equal to `extension/cirak-attach/PINNED.json` by a test); code-server is
+  run with a fixed argument list and must then list `cirak.cirak-attach@<version>`. `cirak doctor` reports a missing or outdated extension when `console.code_url` is configured.
+
 ### `cirak doctor` (ADR-027 S3)
 
 `cirak doctor [--config path] [--listen addr] [--read-only] [--token-file path] [--from-unit name | --env-file path]
