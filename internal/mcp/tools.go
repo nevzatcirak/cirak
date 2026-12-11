@@ -82,6 +82,10 @@ type Session struct {
 	// session reads submitting/running (the existing conservative value, no new state).
 	GuardReason string `json:"guard_reason,omitempty"`
 
+	// Instructions is the ADR-033 S4 block (absent/file/unsafe for AGENTS.md and CLAUDE.md), set by get_session only, only for a session whose directory
+	// is exactly a registered project's root.
+	Instructions *Instructions `json:"instructions,omitempty"`
+
 	// NativeStateInferredFromAbsence is true when native_state "idle" was inferred
 	// because the session is absent from a successful native status read of its
 	// own directory. Omitted otherwise, including for an explicit native "idle".

@@ -22,6 +22,9 @@ type ProjectsConfig struct {
 	// Onboarder enables onboard_repository (ADR-033 S2). Nil leaves the tool unregistered: a deployment that only lists projects, and every read-only
 	// ingress, is unchanged.
 	Onboarder OnboardRunner
+	// Instructions enables the ADR-033 S4 instructions words and the first-execution preamble. Nil leaves get_session, get_repository and send_prompt
+	// unchanged.
+	Instructions InstructionsRegistry
 }
 
 // ProjectView is one listed project: the registry entry only. It carries no path, no URL and no credential reference.
@@ -32,6 +35,8 @@ type ProjectView struct {
 	TrustInstructions bool     `json:"trust_instructions"`
 	State             string   `json:"state"`
 	CreatedAt         string   `json:"created_at"`
+	// Steps is the state of each harness after the clone (ADR-033 S3), closed words only; absent before the first step.
+	Steps map[string]string `json:"steps,omitempty"`
 }
 
 // ProjectsOutput is the list_projects result.
@@ -53,7 +58,7 @@ func (s *Server) listProjects() ProjectsOutput {
 	out.Limit = s.Projects.Max
 	for _, e := range s.Projects.Registry.List() {
 		out.Projects = append(out.Projects, ProjectView{Name: e.Name, Remote: e.Remote, Harnesses: append([]string{}, e.Harnesses...),
-			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt})
+			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt, Steps: closedSteps(e.Steps)})
 	}
 	out.Count = len(out.Projects)
 	return out

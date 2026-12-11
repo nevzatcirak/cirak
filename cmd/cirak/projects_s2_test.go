@@ -63,7 +63,7 @@ func newOnboardFixture(t *testing.T, withCredential bool) *onboardFixture {
 func serverWith(t *testing.T, w *projectsWiring, readOnly bool) *mcp.Server {
 	t.Helper()
 	s := &mcp.Server{ReadOnly: readOnly}
-	w.apply(s)
+	w.apply(s, false, nil)
 	return s
 }
 

@@ -619,7 +619,7 @@ func (s *Server) discoveryCall(ctx context.Context, name string, a args) (any, e
 		if name == "get_repository" {
 			for _, r := range repos {
 				if r.ID == a.RepositoryID {
-					return r, nil
+					return s.repositoryView(r), nil
 				}
 			}
 			return nil, execution.Fail("NOT_FOUND", "repository not visible")

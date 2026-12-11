@@ -46,6 +46,8 @@ type Entry struct {
 	TrustInstructions bool     `json:"trust_instructions"`
 	State             string   `json:"state"`
 	CreatedAt         string   `json:"created_at"`
+	// Steps is the state of each harness after the clone (ADR-033 section 6): closed words only.
+	Steps map[string]string `json:"steps,omitempty"`
 }
 
 type fileBody struct {
@@ -66,6 +68,11 @@ type Registry struct {
 	root     *os.Root
 	entries  map[string]Entry
 	warnings []string
+	// first holds the ADR-033 S4 first-execution flags (instructions.go), in their own file so the registry file keeps its shape; firstOK is false
+	// when that file could not be loaded, and then no flag is recorded and no preamble is sent.
+	first       map[string]string
+	firstOK     bool
+	boundLogged bool
 }
 
 // Open opens the registry directory and loads the file. An absent file is the empty registry; an unreadable, unsafe or malformed file is an error (the
@@ -99,6 +106,7 @@ func Open(cfg *Config, enabled map[string]bool, writer bool) (*Registry, error) 
 		root.Close()
 		return nil, err
 	}
+	r.loadFirst()
 	return r, nil
 }
 
@@ -206,7 +214,7 @@ func (r *Registry) check(e Entry) error {
 	if _, err := time.Parse(timeForm, e.CreatedAt); err != nil {
 		return errors.New("created_at is not an RFC 3339 UTC time")
 	}
-	return nil
+	return checkSteps(e.Harnesses, e.Steps)
 }
 
 // Warnings returns what load ignored.
@@ -223,6 +231,7 @@ func (r *Registry) List() []Entry {
 	out := make([]Entry, 0, len(r.entries))
 	for _, e := range r.entries {
 		e.Harnesses = append([]string(nil), e.Harnesses...)
+		e.Steps = copySteps(e.Steps)
 		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -236,6 +245,7 @@ func (r *Registry) Get(name string) (Entry, bool) {
 	e, ok := r.entries[name]
 	if ok {
 		e.Harnesses = append([]string(nil), e.Harnesses...)
+		e.Steps = copySteps(e.Steps)
 	}
 	return e, ok
 }
@@ -244,35 +254,8 @@ func (r *Registry) Get(name string) (Entry, bool) {
 func (r *Registry) Writable() bool { return r.writer }
 
 // SetState moves one project from state `from` to state `to` (compare-and-set: a project that is not in `from` is refused) and writes the file
-// atomically; on any failure nothing changes in memory or on disk. It is the only write the onboarding path makes besides Add (ADR-033 S2).
-func (r *Registry) SetState(name, from, to string) error {
-	if !r.writer {
-		return errors.New("projects registry is read-only in this process")
-	}
-	if !states[from] || !states[to] {
-		return fmt.Errorf("%q to %q is not a transition between project states", from, to)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	e, ok := r.entries[name]
-	if !ok {
-		return errors.New("no project with this name")
-	}
-	if e.State != from {
-		return fmt.Errorf("the project is %q, not %q", e.State, from)
-	}
-	e.State = to
-	next := make(map[string]Entry, len(r.entries))
-	for k, v := range r.entries {
-		next[k] = v
-	}
-	next[name] = e
-	if err := r.write(next); err != nil {
-		return err
-	}
-	r.entries = next
-	return nil
-}
+// atomically; on any failure nothing changes in memory or on disk. The project's steps are kept. It is the write the clone makes besides Add (ADR-033 S2).
+func (r *Registry) SetState(name, from, to string) error { return r.Update(name, from, to, nil) }
 
 // Len is the number of registered projects.
 func (r *Registry) Len() int {
@@ -342,6 +325,11 @@ func (r *Registry) write(entries map[string]Entry) error {
 	if buf.Len() > fileBound {
 		return errors.New("the registry would exceed its size bound")
 	}
+	return r.writeAtomic(FileName, buf.Bytes())
+}
+
+// writeAtomic replaces one file of the registry directory: a temp file created with O_EXCL (0600), synced, renamed over name, the directory synced.
+func (r *Registry) writeAtomic(name string, data []byte) error {
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return err
@@ -352,7 +340,7 @@ func (r *Registry) write(entries map[string]Entry) error {
 		return fmt.Errorf("registry temp file: %w", err)
 	}
 	cleanup := func() { f.Close(); _ = r.root.Remove(tmp) }
-	if _, err := f.Write(buf.Bytes()); err != nil {
+	if _, err := f.Write(data); err != nil {
 		cleanup()
 		return fmt.Errorf("registry write: %w", err)
 	}
@@ -364,7 +352,7 @@ func (r *Registry) write(entries map[string]Entry) error {
 		_ = r.root.Remove(tmp)
 		return fmt.Errorf("registry close: %w", err)
 	}
-	if err := r.root.Rename(tmp, FileName); err != nil {
+	if err := r.root.Rename(tmp, name); err != nil {
 		_ = r.root.Remove(tmp)
 		return fmt.Errorf("registry rename: %w", err)
 	}

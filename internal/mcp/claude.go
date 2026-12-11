@@ -12,6 +12,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // ClaudeHarness is what the MCP layer needs from the ADR-021 Claude Code adapter. A nil
@@ -179,7 +180,9 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	}
 	switch name {
 	case "get_session":
-		return s.claudeView(sess), nil
+		out := s.claudeView(sess)
+		out.Instructions = s.instructionsAt(sess.Root, projects.HarnessClaude)
+		return out, nil
 	case "read_session_history":
 		return s.claudeHistory(id, a, "")
 	}
@@ -203,7 +206,12 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 		return nil, e
 	}
 	// the chain resolved by this call's admission travels with the call: the runner does not resolve a second time
-	x, replay, e := s.Claude.Send(claudecode.WithAdmitted(ctx, sess.Admitted), id, a.Prompt, a.IdempotencyKey, s.auditPrincipal(), model)
+	prompt, release, e := s.firstPrompt(sess.Root, projects.HarnessClaude, a.SessionID, a.Prompt, a.IdempotencyKey, record)
+	if e != nil {
+		return nil, e
+	}
+	x, replay, e := s.Claude.Send(claudecode.WithAdmitted(ctx, sess.Admitted), id, prompt, a.IdempotencyKey, s.auditPrincipal(), model)
+	release(e)
 	if record != nil {
 		record.replay = replay
 	}
