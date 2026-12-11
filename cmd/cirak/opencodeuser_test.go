@@ -59,6 +59,10 @@ func TestOpenCodeUserFinding(t *testing.T) {
 		{"nothing listens", "http://127.0.0.1:4096", "", "no listening socket", "ok"},
 		{"two listeners, one of them the Bridge's (a reused port)", "http://127.0.0.1:4096", tcpLine(0, lo4, "0A", 1002) + tcpLine(1, lo4, "0A", bridge), "runs as the Bridge's own user", "warn"},
 		{"a non-loopback server is not checked from here", "http://203.0.113.5:4096", tcpLine(0, any4, "0A", bridge), "not a loopback address", "ok"},
+		{"https without a port is 443", "https://127.0.0.1", tcpLine(0, "0100007F:01BB", "0A", bridge), "runs as the Bridge's own user", "warn"},
+		{"https without a port is not 80", "https://127.0.0.1", tcpLine(0, "0100007F:0050", "0A", bridge), "no listening socket", "ok"},
+		{"http without a port is 80", "http://127.0.0.1", tcpLine(0, "0100007F:0050", "0A", bridge), "runs as the Bridge's own user", "warn"},
+		{"another port of the same address is not the server (the port is compared)", "http://127.0.0.1:4096", tcpLine(0, "0100007F:1001", "0A", bridge), "no listening socket", "ok"},
 		{"no port means the default 80 of the scheme, not 4096", "http://127.0.0.1", tcpLine(0, lo4, "0A", bridge), "no listening socket", "ok"},
 	}
 	for _, tc := range cases {
@@ -167,5 +171,17 @@ func TestOpenCodeUserSourceOnlyReadsTheTwoTables(t *testing.T) {
 	}
 	if n := strings.Count(s, "os.Open("); n != 1 || !strings.Contains(s, `os.Open("/proc/net/" + name)`) {
 		t.Errorf("opencodeuser.go has %d os.Open calls, want the one of /proc/net/<name>", n)
+	}
+}
+
+func TestStatusUsesTheConfiguredOpenCodeURL(t *testing.T) {
+	h := newServiceHarness(t)
+	h.cfg.OpenCodeURL = "http://127.0.0.1:5000" // not the default port
+	h.procNet = netFor(tcpLine(0, "0100007F:1388", "0A", uint32(h.uid))+tcpLine(1, lo4, "0A", uint32(h.uid)+1), "")
+	if code := runService("status", nil, h.deps()); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(h.out.String(), "opencode user: the OpenCode server at http://127.0.0.1:5000 runs as the Bridge's own user") {
+		t.Fatalf("status did not use the configured URL:\n%s", h.out.String())
 	}
 }
