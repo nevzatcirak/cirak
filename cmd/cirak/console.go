@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -20,7 +21,7 @@ import (
 // keys through the same effective configuration as the daemon (flag, environment, file), refuses to start on any gap
 // (invariant 3), and never prints a secret: the gate secret is only ever a file reference.
 
-const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension --vsix FILE [--code-server PATH]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
+const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension (--vsix FILE | --check) [--code-server PATH]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
 
 // consoleServer is the part of console.Server the command needs (a fake in the tests).
 type consoleServer interface {
@@ -122,10 +123,14 @@ func runInstallExtension(args []string, d consoleDeps) int {
 	fs.SetOutput(d.stderr)
 	fs.Usage = func() { fmt.Fprint(d.stderr, consoleUsage) }
 	vsix := fs.String("vsix", "", "path of the pinned cirak-attach .vsix (built by extension/cirak-attach/build.mjs)")
+	check := fs.Bool("check", false, "only report whether the attach extension is installed at the pinned version (no install, no --vsix)")
 	cs := fs.String("code-server", "", "absolute path of code-server (default: found on PATH)")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *vsix == "" {
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || (*check && *vsix != "") || (!*check && *vsix == "") {
 		fmt.Fprint(d.stderr, consoleUsage)
 		return 2
+	}
+	if *check {
+		return checkAttachExtension(*cs, d)
 	}
 	path, err := filepath.Abs(*vsix)
 	if err != nil {
@@ -147,20 +152,13 @@ func runInstallExtension(args []string, d consoleDeps) int {
 		fmt.Fprintf(d.stderr, "cirak console: %s is not the pinned artifact (sha256 %s, pinned %s); build it with `node build.mjs` in extension/cirak-attach\n", path, got, console.AttachExtensionSHA256)
 		return 1
 	}
-	bin := *cs
-	if bin == "" {
-		look := d.lookPath
-		if look == nil {
-			look = exec.LookPath
+	bin, err := codeServerBinary(*cs, d)
+	if err != nil {
+		fmt.Fprintf(d.stderr, "cirak console: %v\n", err)
+		if *cs != "" {
+			return 2
 		}
-		if bin, err = look("code-server"); err != nil {
-			fmt.Fprintln(d.stderr, "cirak console: code-server was not found on PATH; pass --code-server with its absolute path")
-			return 1
-		}
-	}
-	if !filepath.IsAbs(bin) {
-		fmt.Fprintln(d.stderr, "cirak console: --code-server must be an absolute path")
-		return 2
+		return 1
 	}
 	ctx := d.ctx
 	if ctx == nil {
@@ -184,4 +182,58 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// codeServerBinary is --code-server or code-server on PATH.
+func codeServerBinary(flagValue string, d consoleDeps) (string, error) {
+	if flagValue != "" {
+		if !filepath.IsAbs(flagValue) {
+			return "", errors.New("--code-server must be an absolute path")
+		}
+		return flagValue, nil
+	}
+	look := d.lookPath
+	if look == nil {
+		look = exec.LookPath
+	}
+	bin, err := look("code-server")
+	if err != nil {
+		return "", errors.New("code-server was not found on PATH; pass --code-server with its absolute path")
+	}
+	return bin, nil
+}
+
+// checkAttachExtension is `install-extension --check`: it asks code-server for its extensions and says whether the pinned attach extension is installed. It is a
+// separate command because `cirak doctor` runs exactly one command (ADR-027 S3). Exit 0 current, 1 missing, outdated or not checkable.
+func checkAttachExtension(codeServer string, d consoleDeps) int {
+	bin, err := codeServerBinary(codeServer, d)
+	if err != nil {
+		fmt.Fprintf(d.stderr, "cirak console: attach extension cannot be checked: %v\n", err)
+		return 1
+	}
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	out, err := d.run(ctx, bin, "--list-extensions", "--show-versions")
+	if err != nil {
+		fmt.Fprintf(d.stderr, "cirak console: attach extension cannot be checked: code-server could not list its extensions (%v)\n", err)
+		return 1
+	}
+	installed := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		if id, v, ok := strings.Cut(strings.TrimSpace(line), "@"); ok && id == console.AttachExtensionID {
+			installed = v
+		}
+	}
+	switch {
+	case installed == "":
+		fmt.Fprintf(d.stdout, "attach extension missing: code-server has no %s, so the Open in VS Code link of an OpenCode session attaches nothing; run `cirak console install-extension --vsix <the pinned .vsix>`\n", console.AttachExtensionID)
+		return 1
+	case installed != console.AttachExtensionVersion:
+		fmt.Fprintf(d.stdout, "attach extension outdated (%s, pinned %s): run `cirak console install-extension --vsix <the pinned .vsix>`\n", installed, console.AttachExtensionVersion)
+		return 1
+	}
+	fmt.Fprintf(d.stdout, "attach extension %s is installed in code-server (%s)\n", console.AttachExtensionVersion, console.AttachExtensionID)
+	return 0
 }

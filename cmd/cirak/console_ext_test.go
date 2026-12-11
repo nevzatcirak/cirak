@@ -130,42 +130,42 @@ func TestInstallExtensionSaysWhenCodeServerFailsOrDoesNotShowTheExtension(t *tes
 	}
 }
 
-// Doctor (task #1099 item 3): with the code-server link configured, a missing or outdated attach extension is a warning that names the install command; a
-// current one is ok; a doctor without the code link, or without the check wired, says nothing.
-func TestDoctorReportsTheAttachExtension(t *testing.T) {
-	list := func(s string, err error) func(context.Context) (string, error) {
-		return func(context.Context) (string, error) { return s, err }
-	}
+// `install-extension --check` (task #1099 item 3): a read-only check, in place of a doctor line (the doctor runs exactly one command, ADR-027 S3): a missing or
+// outdated attach extension is exit 1 and names the install command; a current one is exit 0; nothing is installed and no .vsix is needed.
+func TestInstallExtensionCheckReportsTheAttachExtension(t *testing.T) {
 	cases := map[string]struct {
 		out  string
 		err  error
 		code int
 		want string
 	}{
-		"missing":   {"ms-python.python@1.0.0\n", nil, 1, "attach extension missing"},
-		"outdated":  {"cirak.cirak-attach@0.0.9\n", nil, 1, "attach extension outdated (0.0.9, pinned " + console.AttachExtensionVersion + ")"},
-		"current":   {"cirak.cirak-attach@" + console.AttachExtensionVersion + "\n", nil, 0, "attach extension " + console.AttachExtensionVersion + " is installed"},
-		"not found": {"", errors.New("code-server was not found on PATH"), 1, "attach extension not checked"},
+		"missing":       {"ms-python.python@1.0.0\n", nil, 1, "attach extension missing"},
+		"outdated":      {"cirak.cirak-attach@0.0.9\n", nil, 1, "attach extension outdated (0.0.9, pinned " + console.AttachExtensionVersion + ")"},
+		"current":       {"cirak.cirak-attach@" + console.AttachExtensionVersion + "\n", nil, 0, "attach extension " + console.AttachExtensionVersion + " is installed"},
+		"listing fails": {"", errors.New("exit status 1"), 1, "cannot be checked"},
 	}
 	for name, tc := range cases {
-		h := newDH(t)
-		h.env["CIRAK_CONSOLE_CODE_URL"] = "https://code.example.test"
-		h.env["CIRAK_CONSOLE_CODE_HOSTS"] = "code.example.test"
-		h.codeExt = list(tc.out, tc.err)
-		code := h.run("--config", h.f.cfg)
-		if !strings.Contains(h.out.String(), tc.want) {
-			t.Errorf("%s: no %q in\n%s", name, tc.want, h.out.String())
+		r := &extRun{out: map[string]string{"/usr/local/bin/code-server --list-extensions --show-versions": tc.out}, errs: map[string]error{"/usr/local/bin/code-server --list-extensions --show-versions": tc.err}}
+		d, out, errb := extDeps(r)
+		code := runConsole([]string{"install-extension", "--check"}, d)
+		all := out.String() + errb.String()
+		if code != tc.code || !strings.Contains(all, tc.want) {
+			t.Errorf("%s: exit %d, want %d with %q\n%s", name, code, tc.code, tc.want, all)
 		}
-		if name == "missing" || name == "outdated" {
-			if !strings.Contains(h.out.String(), "cirak console install-extension --vsix") {
-				t.Errorf("%s: the install command is not named\n%s", name, h.out.String())
+		if (name == "missing" || name == "outdated") && !strings.Contains(all, "cirak console install-extension --vsix") {
+			t.Errorf("%s: the install command is not named\n%s", name, all)
+		}
+		for _, c := range r.calls {
+			for _, a := range c {
+				if a == "--install-extension" {
+					t.Errorf("%s: --check installed something: %v", name, c)
+				}
 			}
 		}
-		_ = code
 	}
-	h := newDH(t)
-	h.codeExt = list("", nil) // no code link configured: not asked
-	if h.run("--config", h.f.cfg); strings.Contains(h.out.String(), "attach extension") {
-		t.Fatalf("an extension line without a code link:\n%s", h.out.String())
+	// --check takes no --vsix, and a --vsix together with --check is refused
+	d, _, _ := extDeps(&extRun{})
+	if code := runConsole([]string{"install-extension", "--check", "--vsix", "x.vsix"}, d); code == 0 {
+		t.Fatal("--check with --vsix was accepted")
 	}
 }

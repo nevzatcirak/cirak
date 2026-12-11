@@ -101,22 +101,3 @@ func TestOnlyCirakUnitsRunningTheInstalledBinaryPathCanBeStale(t *testing.T) {
 		t.Fatalf("%v", names)
 	}
 }
-
-// Task #1099 item 1: `cirak doctor` warns about a stale unit with the way out, and says nothing when no unit looks at (nil) or all are current.
-func TestDoctorWarnsAboutAStaleCirakUnit(t *testing.T) {
-	h := newDH(t)
-	h.stale = []cirakUnitState{{Name: "cirak.service", Active: true}, {Name: "cirak-console.service", Active: true, Stale: true}}
-	code := h.run("--config", h.f.cfg)
-	if code != 1 || !strings.Contains(h.out.String(), "stale: cirak-console.service runs a replaced binary") || !strings.Contains(h.out.String(), "cirak restart") {
-		t.Fatalf("exit %d\n%s", code, h.all())
-	}
-	h2 := newDH(t)
-	h2.stale = []cirakUnitState{{Name: "cirak.service", Active: true}, {Name: "cirak-console.service", Active: true}}
-	if code := h2.run("--config", h2.f.cfg); code != 0 || !strings.Contains(h2.out.String(), "cirak user units: 2 active, all run the installed binary") {
-		t.Fatalf("exit %d\n%s", code, h2.all())
-	}
-	h3 := newDH(t)
-	if h3.run("--config", h3.f.cfg); strings.Contains(h3.out.String(), "cirak user units") {
-		t.Fatalf("a doctor without the unit check printed it:\n%s", h3.out.String())
-	}
-}
