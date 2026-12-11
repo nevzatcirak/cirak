@@ -28,6 +28,9 @@ test('parseLink refuses a forged Claude link', () => {
     'the opencode harness with a claude id': q('/srv/work/site', 'opencode', SES),
     'the claudecode harness with an opencode id': q('/srv/work/site', 'claudecode', 'opencode:ses_0123456789abcdef'),
     'an upper-case uuid': q('/srv/work/site', 'claudecode', 'claudecode:' + UUID.toUpperCase()),
+    'upper case in the first group only': q('/srv/work/site', 'claudecode', 'claudecode:0B7D6C1E' + UUID.slice(8)),
+    'upper case in the last group only': q('/srv/work/site', 'claudecode', 'claudecode:' + UUID.slice(0, 24) + UUID.slice(24).toUpperCase()),
+    'upper case in a middle group only': q('/srv/work/site', 'claudecode', 'claudecode:' + UUID.slice(0, 14) + '4F5A'.toLowerCase().toUpperCase() + UUID.slice(18)),
     'a missing prefix': q('/srv/work/site', 'claudecode', UUID),
     'a newline': q('/srv/work/site', 'claudecode', SES + '\n'),
     'a space': q('/srv/work/site', 'claudecode', SES + ' '),
@@ -88,6 +91,9 @@ test('buildClaudeAttach refuses a bad binary, id, directory or config directory'
   assert.equal(buildClaudeAttach({ ...cfg, claudeBinary: '/' }, UUID, '/srv/w').ok, false, 'the root as binary');
   assert.equal(buildClaudeAttach(cfg, '--resume', '/srv/w').ok, false, 'an option as id');
   assert.equal(buildClaudeAttach(cfg, UUID.toUpperCase(), '/srv/w').ok, false, 'an upper-case id');
+  assert.equal(buildClaudeAttach(cfg, '0B' + UUID.slice(2), '/srv/w').ok, false, 'upper case in the first group only');
+  assert.equal(buildClaudeAttach(cfg, UUID.slice(0, 35) + 'F', '/srv/w').ok, false, 'upper case in the last group only');
+  assert.equal(buildClaudeAttach(cfg, UUID + '\n', '/srv/w').ok, false, 'a trailing newline');
   assert.equal(buildClaudeAttach(cfg, UUID + ';id', '/srv/w').ok, false, 'a metacharacter id');
   assert.equal(buildClaudeAttach(cfg, UUID, 'srv/w').ok, false, 'a relative directory');
   assert.equal(buildClaudeAttach(cfg, UUID, '/srv/../w').ok, false, 'a dot-dot directory');

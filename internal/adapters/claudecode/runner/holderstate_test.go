@@ -74,3 +74,29 @@ func TestHolderStateIsUnknownWhenNoScanIsConfigured(t *testing.T) {
 		t.Errorf("no single-user mode: %q, want unknown", got)
 	}
 }
+
+// The Bridge's own child is in the process table, in the same directory, and is never a holder: a console page that polls while Cirak runs a prompt must not
+// read its own child as "another claude" (the busy state already covers the run).
+func TestHolderStateNeverCountsTheBridgesOwnChild(t *testing.T) {
+	w := newWorkerWorld(t)
+	proc := newProcTable()
+	clk := &clockBox{t: time.Now()}
+	h := newS3Harness(t, w, proc, clk, time.Hour)
+	h.setMtime(t, time.Hour)
+	x, _, err := h.send(workerUUID, "work", "key-hs-own-child-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := h.sp.child(t, h.d)
+	child.emit(workerInit(workerUUID, h.d))
+	proc.set(child.pid, holderAt(h.d))
+	if got := h.workerHarness.ex.HolderState(context.Background(), h.d); got != "none" {
+		t.Fatalf("the Bridge's own child: %q, want none", got)
+	}
+	proc.set(7777, holderAt(h.d))
+	if got := h.workerHarness.ex.HolderState(context.Background(), h.d); got != "found" {
+		t.Fatalf("an interactive claude next to the Bridge's own child: %q, want found", got)
+	}
+	child.finish(Exit{Code: 0})
+	h.wait(x.ID)
+}
