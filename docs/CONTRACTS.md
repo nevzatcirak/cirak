@@ -410,6 +410,12 @@ code has no exec call): the reload and start commands are printed, quoted, for t
   file (no link, opened once with no-follow and read from that descriptor) of at most 8 MiB whose sha256 equals the one compiled in (`console.AttachExtensionSHA256`, kept equal to `extension/cirak-attach/PINNED.json` by a test); code-server is
   run with a fixed argument list on a **private copy of the verified bytes** (a new 0600 file in a fresh 0700 temporary directory, removed afterwards, also after a failure; the path that was checked is never handed to code-server, so a swap after the hash cannot change what is installed) and must then list `cirak.cirak-attach@<version>`. Every command it runs, `--check` included, has a 60 s deadline. `cirak console install-extension --check` (no `--vsix`, nothing installed) reports a missing or outdated
   extension (exit 1) or a current one (exit 0).
+- `cirak console install-extension --from-release TAG [--code-server PATH]` (rc.8) takes the pinned package from the signed release instead of a local build. Exactly one of `--vsix`, `--from-release` and `--check`. `TAG` is an explicit
+  `v...` tag (`latest` is refused). The order, with nothing run before the last step: the tag is validated and code-server is found; `checksums.txt` and `checksums.txt.sigstore.json` are fetched from the fixed https release base (the client of `cirak upgrade`: https only,
+  no non-https redirect); the bundle is **verified over exactly those `checksums.txt` bytes** with the embedded trust root (the identity pinned to this repository's `release.yml` at a `v*` tag) and the tag it names must equal `TAG`; only then `cirak-attach-0.1.0.vsix` is fetched
+  (non-empty, at most 8 MiB) and its sha256 must equal its `checksums.txt` entry **and** `console.AttachExtensionSHA256`; then the same private-copy install as `--vsix`. A release without a bundle, with a signature of another tag, without the package, with a
+  mismatching or unpinned package is refused and no command is run. There is no insecure mode. The release carries the package because `.goreleaser.yaml` builds it before the run (`node extension/cirak-attach/build.mjs`, then `--check` against `PINNED.json`) and lists it as a
+  checksum and release extra file; the release workflow sets up the Node major of `PINNED.json`, runs `scripts/release/check-vsix.sh` on the produced `checksums.txt` and rebuilds the package on the independent runner. The live behaviour of a real release is UNVERIFIED.
 
 ### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)
 

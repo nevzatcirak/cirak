@@ -17,13 +17,14 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/console"
+	"github.com/nevzatcirak/cirak/internal/release"
 )
 
 // ADR-031 S1: `cirak console serve` runs the console gate, a separate process of the same binary. It reads the console.*
 // keys through the same effective configuration as the daemon (flag, environment, file), refuses to start on any gap
 // (invariant 3), and never prints a secret: the gate secret is only ever a file reference.
 
-const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension (--vsix FILE | --check) [--code-server PATH]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
+const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension (--vsix FILE | --from-release TAG | --check) [--code-server PATH]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
 
 // consoleServer is the part of console.Server the command needs (a fake in the tests).
 type consoleServer interface {
@@ -42,11 +43,18 @@ type consoleDeps struct {
 	// task #1099: install-extension runs code-server with a fixed argv (never a shell); runCmd and lookPath are injected, nil means the real ones
 	runCmd   func(ctx context.Context, name string, args ...string) ([]byte, error)
 	lookPath func(name string) (string, error)
+	// rc.8: --from-release downloads through the verified path of `cirak upgrade`: fetch is the https client of the fixed release base (nil: not wired, the flag is
+	// refused) and verify checks the Sigstore bundle over checksums.txt (nil: the embedded trust root).
+	fetch  func(ctx context.Context, base, tag, name string) ([]byte, error)
+	verify func(bundle, checksums []byte) (*release.Verified, error)
 }
 
 func productionConsoleDeps(ctx context.Context, env func(string) string, stdout, stderr io.Writer) consoleDeps {
 	return consoleDeps{ctx: ctx, env: env, uid: uint32(os.Geteuid()), home: processHome, stdout: stdout, stderr: stderr,
-		open: func(c console.Config, uid uint32) (consoleServer, error) { return console.Open(c, uid) }}
+		open:  func(c console.Config, uid uint32) (consoleServer, error) { return console.Open(c, uid) },
+		fetch: httpsFetch, verify: func(bundle, checksums []byte) (*release.Verified, error) {
+			return release.Verify(bundle, checksums, release.VerifyOptions{})
+		}}
 }
 
 func runConsole(args []string, d consoleDeps) int {
@@ -128,14 +136,30 @@ func runInstallExtension(args []string, d consoleDeps) int {
 	fs.SetOutput(d.stderr)
 	fs.Usage = func() { fmt.Fprint(d.stderr, consoleUsage) }
 	vsix := fs.String("vsix", "", "path of the pinned cirak-attach .vsix (built by extension/cirak-attach/build.mjs)")
+	fromRelease := fs.String("from-release", "", "install the pinned .vsix of this release tag (v...), downloaded and verified like `cirak upgrade`")
 	check := fs.Bool("check", false, "only report whether the attach extension is installed at the pinned version (no install, no --vsix)")
 	cs := fs.String("code-server", "", "absolute path of code-server (default: found on PATH)")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || (*check && *vsix != "") || (!*check && *vsix == "") {
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprint(d.stderr, consoleUsage)
+		return 2
+	}
+	fromReleaseSet := false // --from-release "" is a refusal of its own, not "not given"
+	fs.Visit(func(f *flag.Flag) { fromReleaseSet = fromReleaseSet || f.Name == "from-release" })
+	modes := 0
+	for _, on := range []bool{*check, *vsix != "", fromReleaseSet} {
+		if on {
+			modes++
+		}
+	}
+	if modes != 1 {
 		fmt.Fprint(d.stderr, consoleUsage)
 		return 2
 	}
 	if *check {
 		return checkAttachExtension(*cs, d)
+	}
+	if fromReleaseSet {
+		return installFromRelease(*fromRelease, *cs, d)
 	}
 	path, err := filepath.Abs(*vsix)
 	if err != nil {
@@ -163,6 +187,12 @@ func runInstallExtension(args []string, d consoleDeps) int {
 		}
 		return 1
 	}
+	return installVerified(data, bin, d)
+}
+
+// installVerified is the install of bytes that have passed every check (the pinned sha256, and for --from-release the signature and the checksums entry): the bytes
+// are staged as a private copy, code-server is given that copy with a fixed argv, and the pinned version must then be listed.
+func installVerified(data []byte, bin string, d consoleDeps) int {
 	ctx, cancel := commandContext(d)
 	defer cancel()
 	// code-server is given a private copy of the bytes that were hashed, never the path that was checked: the file at that path can change between the hash and
@@ -184,6 +214,87 @@ func runInstallExtension(args []string, d consoleDeps) int {
 	}
 	fmt.Fprintf(d.stdout, "installed %s@%s into code-server (pinned sha256 %s)\n%s\n", console.AttachExtensionID, console.AttachExtensionVersion, console.AttachExtensionSHA256, trustNote)
 	return 0
+}
+
+// attachAssetName is the release asset of the pinned attach package: the name build.mjs writes and PINNED.json records.
+func attachAssetName() string { return "cirak-attach-" + console.AttachExtensionVersion + ".vsix" }
+
+// installFromRelease is `install-extension --from-release TAG` (rc.8): the pinned attach package of a release, with no Node build on the host. The order is the
+// one of `cirak upgrade`: the tag is validated and code-server is found before any request; checksums.txt and its Sigstore bundle are fetched and the bundle is
+// verified over exactly those bytes (the identity pinned to release.yml at a v* tag, which must be TAG); only then is the package fetched, and its sha256 must equal
+// its entry in the verified checksums.txt AND the value compiled into this binary. There is no mode that skips the signature.
+func installFromRelease(tag, codeServer string, d consoleDeps) int {
+	if err := validateTarget(tag); err != nil { // "latest" is not a tag either: the pattern wants v and a digit
+		fmt.Fprintf(d.stderr, "cirak console: --from-release wants an explicit release tag such as v0.2.0 (%v)\n", err)
+		return 2
+	}
+	if d.fetch == nil {
+		fmt.Fprintln(d.stderr, "cirak console: --from-release has no release client in this process")
+		return 1
+	}
+	bin, err := codeServerBinary(codeServer, d)
+	if err != nil {
+		fmt.Fprintf(d.stderr, "cirak console: %v\n", err)
+		if codeServer != "" {
+			return 2
+		}
+		return 1
+	}
+	get := func(name string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(d.ctx, 60*time.Second)
+		defer cancel()
+		return d.fetch(ctx, release.DefaultBase, tag, name)
+	}
+	fail := func(format string, a ...any) int {
+		fmt.Fprintf(d.stderr, "cirak console: "+format+"\n", a...)
+		return 1
+	}
+	checksums, err := get(release.ChecksumsName)
+	if err != nil {
+		return fail("cannot get %s of %s: %v", release.ChecksumsName, tag, err)
+	}
+	bundle, err := get(release.BundleName)
+	if err != nil {
+		return fail("the release %s has no signature bundle (%s); refusing to install an unsigned package: %v", tag, release.BundleName, err)
+	}
+	verify := d.verify
+	if verify == nil {
+		verify = func(b, c []byte) (*release.Verified, error) { return release.Verify(b, c, release.VerifyOptions{}) }
+	}
+	verified, err := verify(bundle, checksums)
+	if err != nil {
+		return fail("signature verification failed: %v", err)
+	}
+	switch signed := verified.Tag(); {
+	case signed == "":
+		return fail("the signature names no release tag, so it is not a release of this repository")
+	case signed != tag:
+		return fail("the signature names %s, not the requested %s", signed, tag)
+	}
+	name := attachAssetName()
+	data, err := get(name)
+	if err != nil {
+		return fail("cannot get %s of %s: %v", name, tag, err)
+	}
+	switch {
+	case len(data) == 0:
+		return fail("%s is empty", name)
+	case len(data) > maxVsixBytes:
+		return fail("%s is over the bound of at most %d bytes", name, maxVsixBytes)
+	}
+	want := checksumsEntry(checksums, name)
+	if want == "" {
+		return fail("%s does not list %s", release.ChecksumsName, name)
+	}
+	got := sha256Hex(data)
+	if got != want {
+		return fail("checksum mismatch for %s (checksums.txt says %s, the file is %s)", name, want, got)
+	}
+	if got != console.AttachExtensionSHA256 {
+		return fail("%s is signed and listed by %s but is not the pinned artifact of this binary (sha256 %s, pinned %s); use the cirak of that release", name, tag, got, console.AttachExtensionSHA256)
+	}
+	fmt.Fprintf(d.stdout, "verified: the Sigstore signature of %s names release.yml at %s; %s has sha256 %s, equal to its entry and to the pinned value\n", release.ChecksumsName, tag, name, got)
+	return installVerified(data, bin, d)
 }
 
 func errString(err error) string {

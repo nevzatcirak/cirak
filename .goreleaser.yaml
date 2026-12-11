@@ -9,6 +9,15 @@ version: 2
 
 project_name: cirak
 
+# rc.8 (follow-up to #1102): the pinned "Cirak attach" extension ships with the release, so an operator needs no Node build chain on the host. The package is built
+# by extension/cirak-attach/build.mjs (Node only, no package manager, no network) and then compared with PINNED.json: a build whose bytes are not the pinned ones
+# stops the run before anything is created. It is a release asset and a checksums.txt entry, so the cosign bundle of checksums.txt covers it. The release workflows
+# set up the Node major that PINNED.json records.
+before:
+  hooks:
+    - node extension/cirak-attach/build.mjs
+    - node extension/cirak-attach/build.mjs --check
+
 builds:
   - id: cirak
     main: ./cmd/cirak
@@ -105,6 +114,7 @@ checksum:
   algorithm: sha256
   extra_files:
     - glob: ./install.sh
+    - glob: ./extension/cirak-attach/dist/cirak-attach-0.1.0.vsix
 
 sboms:
   - id: archive
@@ -163,6 +173,7 @@ release:
   prerelease: auto
   extra_files:
     - glob: ./install.sh
+    - glob: ./extension/cirak-attach/dist/cirak-attach-0.1.0.vsix
   header: |
     ## Cirak {{ .Tag }}
 
@@ -188,5 +199,15 @@ release:
     # 3. the build provenance of an archive (needs the GitHub CLI)
     gh attestation verify cirak_linux_amd64.tar.gz -R nevzatcirak/cirak
     ```
+
+    ## The attach extension (code-server)
+
+    `cirak-attach-0.1.0.vsix` is the pinned "Cirak attach" extension. It is listed in `checksums.txt`, so the signature above covers it, and its sha256 is the one compiled into the `cirak` binary of this release. Install it with the binary of the same release, which downloads and verifies it like `cirak upgrade` (the signature of `checksums.txt` at this tag, the sha256 entry, and the pinned value) and then runs `code-server --install-extension` on a private copy:
+
+    ```sh
+    cirak console install-extension --from-release {{ .Tag }}
+    ```
+
+    Whether it then attaches in a live code-server is not verified by the release (see `docs/deploy/CONSOLE.md`). Building it yourself with Node (`node build.mjs` in `extension/cirak-attach`) and `--vsix FILE` still works and gives the same bytes.
 
     `install.sh` performs steps 1 and 2 itself (step 2 when `cosign` is on the PATH). An independent rebuild with the plain recipe (no GoReleaser, another runner image) checks the sha256 of every binary before this draft is published.
