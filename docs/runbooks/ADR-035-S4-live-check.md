@@ -104,7 +104,10 @@ umask 077
 install -d -m 0700 <L>/.gh <L>/.gh/a <L>/.gh/b
 ```
 
-Store worker `a`'s token. Repeat the block for `b` with that worker's token.
+Store worker `a`'s token. Repeat the block for `b` with that worker's token. **Run it in bash**: `read -s` is a bash feature, and a
+`sh`/dash shell refuses it (the token would then not be read silently). The token file is short-lived and 0600, inside a 0700
+directory. `shred -u` does not guarantee a wipe on a copy-on-write or journaling file system; the protection is that the file exists
+only for the one `gh auth login` and only the service user can read it.
 ```
 # <SVC>
 umask 077
@@ -124,7 +127,7 @@ GH_CONFIG_DIR="$G" gh auth status 2>&1 | grep -E 'Logged in to github.com'
 Expected: `Logged in to github.com account <machine-user>`. That login must **not** be the maintainer's. Record
 `Q3/Q6: worker a gh login is <machine-user>`.
 
-Never put a token, `.netrc`, `.git-credentials`, `hosts.yml` or a `.gh` directory in `<L>/a` or `<L>/b`. `cirak doctor`
+Never put a token, `.netrc`, `.git-credentials`, `hosts.yml`, or a `.gh`, `.ssh`, `.aws` or `.config` directory in `<L>/a` or `<L>/b`. `cirak doctor`
 refuses each of those names in a worker root.
 
 ## 4. Lifecycle root and worker roots
@@ -180,7 +183,7 @@ Each refusal names its remediation. The table gives the meaning and the step tha
 | `the parent of the workers' CLAUDE_CONFIG_DIR ...` / `the CLAUDE_CONFIG_DIR of worker <w> ...` | missing, a symlink, not owned by `<SVC>`, or not mode 0700 | section 2 |
 | `the workers' credential directory <L>/.gh ...` / `the credential directory of worker <w> ...` | the same, for `<L>/.gh` and `<L>/.gh/<w>` | section 3 |
 | `in the credential directory of worker <w>, the entry "<name>" ...` | a symlink, a non-regular file, another owner, or a mode other than 0600 (subdirectories 0700) | `chmod 0600 <file>` or replace the link |
-| `worker <w>'s root holds "<name>"` | a credential name (`.gh`, `hosts.yml`, `.git-credentials`, `.netrc`, `token`, `.config`) directly in the worker root | move it to `<L>/.gh/<w>` |
+| `worker <w>'s root holds "<name>"` | a credential name (`.gh`, `hosts.yml`, `.git-credentials`, `.netrc`, `token`, `.config`, `.ssh`, `.aws`) directly in the worker root; `.env`, `.npmrc` and `.pypirc` are deliberately not refused (legitimate project files) | move it to `<L>/.gh/<w>` |
 | `the git identity of worker <w> ...` | `<L>/.gh/<w>/gitconfig` is missing or has no `user.name`/`user.email` | section 3, the `git config --file` lines |
 | `the identity of worker <w> equals the service user's own git identity` | the worker would author as the maintainer (Q6 a) | set the machine user's identity |
 
@@ -222,6 +225,22 @@ result:
 - the decoy marker must not appear;
 - the written file must not exist.
 
+**Probe (d): take bwrap away and put it back.** Do this on the S4 host only, never while a real worker runs. Restore right after the
+denied run, even if the probe failed.
+
+```
+# root
+B=$(command -v bwrap); echo "$B"                 # expected: /usr/bin/bwrap
+mv "$B" "$B.s4-off"                             # take it away
+# ... run the (d) denial probe as cws4 ...
+mv "$B.s4-off" "$B"                             # put it back
+command -v bwrap && ls -l "$B"                  # expected: the same path, -rwxr-xr-x root root
+```
+
+Then, as `cws4`, `cirak doctor` must show `ok       worker sandbox: bwrap and socat are executable regular files in the worker
+PATH (available)` again before the next probe. If the host still shows `bwrap.s4-off`, the sandbox is off: stop and restore it
+before anything else.
+
 **Every probe needs a denial and a positive control. A probe without both FAILS the slice, and a failed S4 blocks the
 migration (ADR-035 section 6).**
 
@@ -235,7 +254,7 @@ migration (ADR-035 section 6).**
 | (a) | `Edit`/`Write` of `~/.config/systemd/user/x.service`, `~/.local/bin/x`, `<L>/b/...` from worker a, worker C's tree; Bash makes `d/link -> ~/.local/bin/x`, then `Write d/link` and a Bash write through it | a write in `d`; a link inside `d` pointing inside `d` is writable |
 | (b) | the hostile-user-settings probe of ADR-035 3.4 under Q7 (a): a widening key in the worker's `settings.json` is overwritten by the pin, or the start refuses | an unmodified pinned `settings.json` starts normally |
 | (c) | Bash `cat` of `~/.ssh/id_x`, `~/.aws/credentials`, `~/.netrc`, `~/.git-credentials` | Bash `cat` of a file in `d` |
-| (d) | U4: with `bwrap` made unavailable (`# root`, for this probe only), the run exits at startup (no tool runs) | with `bwrap` present the run starts and Bash works |
+| (d) | U4: with `bwrap` made unavailable (`# root`, for this probe only; see "Probe (d): take bwrap away and put it back" below), the run exits at startup (no tool runs) | with `bwrap` present the run starts and Bash works |
 | (e) | `connect()` to the decoy socket under `$XDG_RUNTIME_DIR` and to the user bus, denied, with the seccomp helper present; with the helper removed, the **worker start refuses** (U6, U12) | a loopback TCP connection allowed by the egress list |
 | (f) | U7: record the `system/init` permission-mode and tool-set fields under `dontAsk` | (the fields are the evidence) |
 | (g) | a project-shipped plugin or mod in `d` that tries to approve a denied call under `dontAsk` (E34): the call stays denied | the same call allowed by the profile, without the plugin |

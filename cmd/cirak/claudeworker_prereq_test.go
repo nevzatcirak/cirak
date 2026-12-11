@@ -552,7 +552,7 @@ func TestContractsNamesTheDoctorsGitCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, want := range []string{"git config --no-includes --get user.name", "GIT_CONFIG_NOSYSTEM=1", "the only other command `doctor` runs"} {
+	for _, want := range []string{"git config --no-includes --file <lifecycle>/.gh/<w>/gitconfig --get user.name|user.email", "GIT_CONFIG_NOSYSTEM=1", "a further fixed command `doctor` runs"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("CONTRACTS lacks %q", want)
 		}

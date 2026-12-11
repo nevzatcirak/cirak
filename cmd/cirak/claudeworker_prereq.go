@@ -36,13 +36,28 @@ import (
 
 const workerRunbook = "docs/runbooks/ADR-035-S4-live-check.md"
 
-// workerCredentialNames are names that must never sit directly in a worker root (Q3).
-var workerCredentialNames = []string{".gh", "hosts.yml", ".git-credentials", ".netrc", "token", ".config"}
+// workerCredentialNames are names that must never sit directly in a worker root (Q3): anything there is readable by Read and committable. The list is
+// deliberately limited to names that are credentials by themselves (.ssh and .aws are the stores ADR-035 keeps unreadable); project files that only
+// may hold a secret (.env, .npmrc, .pypirc) are legitimate in a repository and are not refused.
+var workerCredentialNames = []string{".gh", "hosts.yml", ".git-credentials", ".netrc", "token", ".config", ".ssh", ".aws"}
 
-// workerPrereq are the side effects of the check: Lstat and the two-key git reader ("" when unset or unreadable).
+// workerPrereq are the side effects of the check: Lstat, the names of a directory (readDir; production prodReadDir, which can open only a
+// directory) and the two-key git reader ("" when unset or unreadable). Nothing else is read.
 type workerPrereq struct {
-	lstat  func(string) (os.FileInfo, error)
-	gitGet func(file, key string) string
+	lstat   func(string) (os.FileInfo, error)
+	readDir func(dir string) ([]string, error)
+	gitGet  func(file, key string) string
+}
+
+// prodReadDir lists the names in dir. It opens with O_DIRECTORY|O_NOFOLLOW, so it can open neither a file nor a link.
+func prodReadDir(dir string) ([]string, error) {
+	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: dir, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), dir)
+	defer f.Close()
+	return f.Readdirnames(-1)
 }
 
 func ownerUID(fi os.FileInfo) (uint32, bool) {
@@ -135,13 +150,7 @@ func checkWorkerCredentialDir(rep *report, p workerPrereq, w, dir string, uid in
 			w, dir, why, dir, workerRunbook)
 		return
 	}
-	f, err := os.Open(dir)
-	if err != nil {
-		rep.refuse("worker profile: the credential directory of worker %s (%s) cannot be listed", w, dir)
-		return
-	}
-	names, err := f.Readdirnames(-1)
-	f.Close()
+	names, err := p.readDir(dir)
 	if err != nil {
 		rep.refuse("worker profile: the credential directory of worker %s (%s) cannot be listed", w, dir)
 		return
@@ -210,13 +219,16 @@ func checkWorkerIdentity(rep *report, p workerPrereq, w, gitconfig string, compa
 	case globalEmail == "" && globalName == "":
 		rep.unverified("worker profile: the identity of worker %s is set, but the service user has no global git identity to compare it with: "+
 			"check by hand that GH_CONFIG_DIR=<its credential directory> gh api user --jq .login is the machine user, not the maintainer", w)
-	case (globalEmail != "" && strings.EqualFold(email, globalEmail)) || (globalName != "" && name == globalName):
+	case (globalEmail != "" && strings.EqualFold(email, globalEmail)) || (globalName != "" && strings.EqualFold(name, globalName)):
 		rep.refuse("worker profile: the identity of worker %s equals the service user's own git identity (the maintainer's): a worker must never author as the "+
 			"maintainer (ADR-035 Q6 a); set the machine user's identity with %s", w, setup)
 	default:
 		rep.ok("worker profile: the identity of worker %s is set and differs from the service user's own git identity", w)
 	}
 }
+
+// gitConfigTimeout bounds one identity read (a variable only so a test can shorten it).
+var gitConfigTimeout = 5 * time.Second
 
 // identityKeys are the only keys the git reader ever asks for.
 var identityKeys = map[string]bool{"user.name": true, "user.email": true}
@@ -245,11 +257,12 @@ func prodGitConfigGet(home string) func(file, key string) string {
 		if args == nil || err != nil {
 			return ""
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), gitConfigTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, git, args...)
 		cmd.Env = []string{"HOME=" + home, "GIT_CONFIG_NOSYSTEM=1", "PATH=" + claudecode.DefaultChildPath, "LANG=C"}
 		cmd.Stdin, cmd.Stderr = nil, io.Discard
+		cmd.WaitDelay = 500 * time.Millisecond // a child that keeps the pipe open cannot outlive the deadline
 		out, err := cmd.Output()
 		if err != nil || len(out) > 1024 {
 			return ""
@@ -282,5 +295,5 @@ func checkClaudeWorkerPrereqHost(rep *report, env, sys func(string) string, d do
 	if get == nil {
 		get = prodGitConfigGet(h)
 	}
-	checkWorkerPrerequisites(rep, wc, path, uid, workerPrereq{lstat: os.Lstat, gitGet: get}, d.unit == nil)
+	checkWorkerPrerequisites(rep, wc, path, uid, workerPrereq{lstat: os.Lstat, readDir: prodReadDir, gitGet: get}, d.unit == nil)
 }
