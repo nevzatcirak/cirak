@@ -62,10 +62,11 @@ func TestDetailSectionsHaveThePageRhythm(t *testing.T) {
 	if start < 0 {
 		t.Fatal("no #1110 block in dashboard.css")
 	}
-	block := css[start:]
-	if end := strings.Index(block[3:], "/*"); end >= 0 {
-		block = block[:end+3]
+	end := strings.Index(css, "/* end #1110 */")
+	if end < start {
+		t.Fatal("the #1110 block has no end marker")
 	}
+	block := css[start:end]
 	if m := regexp.MustCompile(`\d+(px|rem|em)\b`).FindString(block); m != "" {
 		t.Errorf("a literal length %q in the #1110 block:\n%s", m, block)
 	}
