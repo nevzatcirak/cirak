@@ -507,10 +507,12 @@ func buildRepos(rows []sessionRow, codeLink func(admittedRoots []string, root st
 		grp.StateChips = repoStateCounts(counts, key, archived)
 		if newestRow != nil {
 			grp.LastISO, grp.LastAbs = newestRow.LastISO, newestRow.LastActivity
-			if codeLink != nil {
-				if href, ok := codeLink(admitted, newestRow.Root); ok {
-					grp.CodeHref = href
-				}
+		}
+		// The link belongs to the repository, not to a session with a recorded activity: every row of the group has this root (a Claude session run in a
+		// terminal has no recorded activity, and its repository still opens in VS Code, task #1099).
+		if codeLink != nil {
+			if href, ok := codeLink(admitted, root); ok {
+				grp.CodeHref = href
 			}
 		}
 		out = append(out, grp)

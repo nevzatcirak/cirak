@@ -123,7 +123,7 @@ func TestS5NothingFromTheRequestReachesTheLink(t *testing.T) {
 func TestS5TerminalCommandsComeOnlyFromAStrictID(t *testing.T) {
 	var calls s5Calls
 	_, oc := s5Page(t, s5Source(), calls.link, "/session/opencode/"+s5OC)
-	if !strings.Contains(oc, "<code>opencode attach http://127.0.0.1:4196</code>") || !strings.Contains(oc, "UNVERIFIED") {
+	if !strings.Contains(oc, "<code>opencode attach &lt;harness.opencode.url&gt; --session "+s5OC+"</code>") || !strings.Contains(oc, "UNVERIFIED") {
 		t.Errorf("the OpenCode line or its UNVERIFIED label is missing")
 	}
 	if strings.Contains(oc, "claude --resume") {
@@ -151,7 +151,7 @@ func TestS5TerminalCommandsComeOnlyFromAStrictID(t *testing.T) {
 		}
 	}
 	// a title or a path never reaches a command line
-	if strings.Contains(oc, "rm -rf") && strings.Contains(oc, "<code>opencode attach http://127.0.0.1:4196 x") {
+	if strings.Contains(oc, "rm -rf") && strings.Contains(oc, "<code>opencode attach &lt;harness.opencode.url&gt; --session x") {
 		t.Errorf("a title reached a command line")
 	}
 	for _, m := range regexp.MustCompile(`<li><code>([^<]*)</code>`).FindAllStringSubmatch(oc+cl, -1) {
