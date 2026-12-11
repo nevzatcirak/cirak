@@ -174,6 +174,11 @@ type Health struct {
 	Reach []Reachability
 }
 
+// DataNotice is one row of a host check on the Health page (Options.DataNotice; it is not part of Health, whose fields a test pins): a label, a level (ok, warn, refuse or unverified) and a closed one-line text with no path.
+type DataNotice struct {
+	Label, Level, Text string
+}
+
 // Feature is one on/off setting of the Bridge: lifecycle, permission relay, Claude Code.
 type Feature struct {
 	Name string

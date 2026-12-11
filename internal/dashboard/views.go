@@ -350,6 +350,8 @@ type dash struct {
 	hc     healthCache
 	// codeLink builds the deep link of a session's root (Options.CodeLink); nil when the feature is not configured.
 	codeLink func(admittedRoots []string, root string) (string, bool)
+	// dataNotice is Options.DataNotice (task #1090).
+	dataNotice func() []DataNotice
 	// sessionLink is Options.SessionLink (ADR-037 S1).
 	sessionLink func(admittedRoots []string, root, harness, id string) (string, bool)
 }
@@ -364,7 +366,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then

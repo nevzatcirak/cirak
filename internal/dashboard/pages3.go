@@ -397,6 +397,10 @@ type healthRow struct {
 
 var onOff = map[bool]chip{true: {Label: "On", Tone: "ok", Raw: "on"}, false: {Label: "Off", Tone: "neutral", Raw: "off"}}
 
+// noticeTones and noticeLabels map the level of a DataNotice to the chip tone and word; an unknown level is neutral.
+var noticeTones = map[string]string{"ok": "ok", "warn": "warn", "refuse": "error"}
+var noticeLabels = map[string]string{"ok": "OK", "warn": "Warning", "refuse": "Refused", "unverified": "Unverified"}
+
 var reachChips = map[string]chip{
 	"reachable":   {Label: "Reachable", Tone: "ok", Raw: "reachable"},
 	"unreachable": {Label: "Unreachable", Tone: "error", Raw: "unreachable"},
@@ -408,7 +412,7 @@ var harnessNames = map[string]string{"opencode": "OpenCode", "claudecode": "Clau
 // buildHealthRows turns the Source's Health, the instance label and the audit feed into the rows of the page. A field
 // the Source does not know is left out, never defaulted (A1.8): the build row is the one exception, which says
 // "unknown" because the ADR says so.
-func buildHealthRows(h Health, label string, audit AuditSource) []healthRow {
+func buildHealthRows(h Health, label string, audit AuditSource, notices ...DataNotice) []healthRow {
 	var rows []healthRow
 	text := func(l, v string) { rows = append(rows, healthRow{Label: l, Parts: []part{textPart(v)}}) }
 	if label != "" {
@@ -445,12 +449,25 @@ func buildHealthRows(h Health, label string, audit AuditSource) []healthRow {
 		}
 		rows = append(rows, healthRow{Label: name + " reachability", Parts: parts})
 	}
+	for _, n := range notices {
+		tone := noticeTones[n.Level]
+		rows = append(rows, healthRow{Label: truncRunes(n.Label, 40), Parts: []part{
+			chipPart(chip{Label: noticeLabels[n.Level], Tone: tone, Raw: n.Level}), textPart(" " + truncRunes(n.Text, 200))}})
+	}
 	if audit == nil {
 		rows = append(rows, healthRow{Label: "Audit feed", Parts: []part{chipPart(onOff[false])}})
 	} else {
 		rows = append(rows, healthRow{Label: "Audit feed", Parts: []part{chipPart(onOff[true]), textPart(fmt.Sprintf(", %d of %d entries", len(audit.Entries()), AuditRingSize))}})
 	}
 	return rows
+}
+
+// notices are the host-check rows of Options.DataNotice (none when it is not set).
+func (d *dash) notices() []DataNotice {
+	if d.dataNotice == nil {
+		return nil
+	}
+	return d.dataNotice()
 }
 
 func (d *dash) healthHandler() http.Handler {
@@ -471,7 +488,7 @@ func (d *dash) healthHandler() http.Handler {
 			return
 		}
 		now := d.now().UTC()
-		p.HealthRows = buildHealthRows(h, d.label, d.audit)
+		p.HealthRows = buildHealthRows(h, d.label, d.audit, d.notices()...)
 		for i := range p.HealthRows {
 			for j := range p.HealthRows[i].Parts {
 				stampPart(&p.HealthRows[i].Parts[j], now)
@@ -498,7 +515,7 @@ func (d *dash) buildHealth(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	m.Connected = true
-	m.Rows = buildHealthRows(h, d.label, d.audit)
+	m.Rows = buildHealthRows(h, d.label, d.audit, d.notices()...)
 	return json.Marshal(m)
 }
 

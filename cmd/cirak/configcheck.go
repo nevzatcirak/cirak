@@ -19,6 +19,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/ocdata"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
 )
@@ -48,6 +49,8 @@ type report struct {
 	warnings int
 	// chain collects the private path chain issues of every warning and refusal (ADR-032 S1), for `doctor --fix`.
 	chain []security.ChainIssue
+	// data collects the OpenCode data findings `doctor --fix` can fix (task #1090).
+	data []ocdata.Fix
 }
 
 // collect keeps the chain issues carried by an error argument of a warning or a refusal.

@@ -411,6 +411,17 @@ sockets (private directory, `srw-------`, a stale-socket note) and whether anyth
 (stat only, its content is never read); and the names of the environment variables in effect.
 - Exit `0` all checks pass, `1` warnings or unverified items, `2` a check failed. It starts no listener, writes
   nothing, restarts nothing, and prints no token, password, key, certificate content or free-text provider error.
+- **The OpenCode data check (task #1090).** For the service user's OpenCode data directory (`$XDG_DATA_HOME/opencode` when that is an absolute path, else
+  `<home>/.local/share/opencode`, the home being the unit's account for `--from-unit`), `cirak doctor` reports: the directory, `opencode.db`, `opencode.db-wal`
+  and `opencode.db-shm` with **any group or other permission bit** as `REFUSED` (OpenCode stores every session and message there; the file modes the live install had
+  were `0755` and `0644`); `opencode.db` **larger than 2 GiB** as a warning; and **more than 25 % free pages** as a warning, both with the remedy (archive dead sessions,
+  delete them after the archive window, then the VACUUM window of "Disk space" under `delete_session`). The page and free-page counts come from the first 100 bytes of
+  `opencode.db` (the SQLite header), read-only, no library: a WAL not yet checkpointed is not counted, and a header that is not SQLite, or impossible, is `UNVERIFIED`, never
+  guessed. Nothing else in the directory is opened (no `auth.json`, no row); a symbolic link is named and never followed. A missing directory is only a note (a remote
+  OpenCode server). **`doctor --fix`** offers `chmod go-rwx <path>? [y/N]` for each such path **owned by the service user** (`--yes`, `--dry-run` as for the private-path fix): the
+  group and other bits are removed through the checked descriptor (never through a link), the owner's bits stay (`0755` becomes `0700`, `0644` becomes `0600`), and a path of
+  another owner is named and left. The console Health page shows one closed line for it ("OpenCode data": OK, Warning, Refused or Unverified, with no path or size), cached
+  for a minute, for the Bridge's own user.
 - **`--from-unit name`** reads what the unit would run with: `systemctl show -p Environment -p EnvironmentFiles -p
   UnsetEnvironment -p User -p Group -p ActiveState -p MainPID -p LoadCredential -p LoadCredentialEncrypted -p
   SetCredential -p SetCredentialEncrypted` (the one command it runs), then the files it names, merged with systemd's

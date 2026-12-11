@@ -46,6 +46,7 @@ type dh struct {
 	dialled  []string
 	now      time.Time
 	stdin    string // the answers a --fix prompt reads
+	ocHome   string // task #1090: when set, doctor inspects <ocHome>/.local/share/opencode (unset: the OpenCode data check is off, so no test reads the real home)
 }
 
 func newDH(t *testing.T) *dh {
@@ -101,6 +102,8 @@ func (h *dh) deps() doctorDeps {
 			h.smokeURL, h.smokeTok = endpoint, token
 			return h.smokeRes, h.smokeErr
 		},
+		ocData: h.ocFS(),
+		ocHome: h.ocHomeFn(),
 	}
 }
 
