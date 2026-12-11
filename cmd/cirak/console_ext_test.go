@@ -41,6 +41,15 @@ func writeVsix(t *testing.T, content string) (path, sum string) {
 	return path, hex.EncodeToString(h[:])
 }
 
+func writeVsixAt(t *testing.T, path, content string) (string, string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256([]byte(content))
+	return path, hex.EncodeToString(h[:])
+}
+
 func extDeps(r *extRun) (consoleDeps, *bytes.Buffer, *bytes.Buffer) {
 	var out, errb bytes.Buffer
 	d := consoleDeps{ctx: context.Background(), env: func(string) string { return "" }, stdout: &out, stderr: &errb, runCmd: r.run,
@@ -87,7 +96,9 @@ func TestInstallExtensionRefusesAnythingButThePinnedArtifact(t *testing.T) {
 		t.Fatalf("a wrong artifact: exit %d, %d commands run\n%s", code, len(r.calls), errb)
 	}
 	// a symbolic link, a missing file, a directory and a relative --code-server are refused with nothing run
-	p2, sum := writeVsix(t, "x")
+	p2, _ := writeVsix(t, "x")
+	// the file's size equals the length of the link's target path, so the size comparison alone cannot be what refuses the link
+	_, sum := writeVsixAt(t, p2, strings.Repeat("x", len(p2)))
 	withPin(t, sum)
 	link := filepath.Join(t.TempDir(), "link.vsix")
 	if err := os.Symlink(p2, link); err != nil {
