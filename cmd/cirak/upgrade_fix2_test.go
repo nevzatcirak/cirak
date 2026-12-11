@@ -116,12 +116,32 @@ func TestUpgradeRestartsTheStaleUnitsAfterASuccessfulUpgrade(t *testing.T) {
 	h.buildRelease("v0.3.0", true)
 	d := h.deps()
 	called := 0
-	d.restartUnits = func(context.Context) ([]string, error) { called++; return []string{"cirak-console.service"}, nil }
+	var noDeadline bool
+	d.restartUnits = func(ctx context.Context) ([]string, error) {
+		called++
+		if _, ok := ctx.Deadline(); !ok {
+			noDeadline = true
+		}
+		return []string{"cirak-console.service"}, nil
+	}
 	if code := runUpgrade([]string{"--from-dir", h.relDir, "--version", "v0.3.0"}, d); code != 0 {
 		t.Fatalf("exit %d\n%s", code, h.all())
 	}
 	if called != 1 || !strings.Contains(h.all(), "upgraded to v0.3.0") {
 		t.Fatalf("restartUnits called %d times\n%s", called, h.all())
+	}
+	if noDeadline {
+		t.Fatal("the unit restart after an upgrade has no deadline (a stuck user bus would hang the end of the upgrade)")
+	}
+	// the path with no admin socket ("not confirmed") restarts the units too, as CONTRACTS now says
+	h4 := newUpHarness(t)
+	h4.buildRelease("v0.3.0", true)
+	d4 := h4.deps()
+	d4.adminSocket = func() string { return "" }
+	n4 := 0
+	d4.restartUnits = func(context.Context) ([]string, error) { n4++; return nil, nil }
+	if code := runUpgrade([]string{"--from-dir", h4.relDir, "--version", "v0.3.0", "--force"}, d4); code != 0 || n4 != 1 || !strings.Contains(h4.all(), "not confirmed: no admin socket") {
+		t.Fatalf("no admin socket: exit %d, units restarted %d times\n%s", code, n4, h4.all())
 	}
 	// a failed unit restart is named; the upgrade stays done
 	h2 := newUpHarness(t)

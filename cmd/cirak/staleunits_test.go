@@ -101,3 +101,59 @@ func TestOnlyCirakUnitsRunningTheInstalledBinaryPathCanBeStale(t *testing.T) {
 		t.Fatalf("%v", names)
 	}
 }
+
+// Review #1105 P3-4: "current" is said only for a unit whose process was read and runs the installed binary; an active unit whose pid or exe cannot be read, or
+// that runs another binary, is "active (binary not checked)".
+func TestStatusDoesNotCallAnUnreadableUnitCurrent(t *testing.T) {
+	for name, setup := range map[string]func(h *serviceHarness){
+		"the exe cannot be read": func(h *serviceHarness) { delete(h.procExe, 4242) },
+		"another binary":         func(h *serviceHarness) { h.procExe[4242] = "/opt/other/cirak" },
+		"the pid is not a number": func(h *serviceHarness) {
+			h.runner.output["systemctl --user show -p MainPID --value cirak-console.service"] = "n/a\n"
+		},
+	} {
+		h := newServiceHarness(t)
+		h.twoUnits(h.exe)
+		setup(h)
+		if code := runService("status", nil, h.deps()); code != 0 {
+			t.Fatalf("%s: exit %d", name, code)
+		}
+		out := h.out.String()
+		if strings.Contains(out, "unit cirak-console.service: current") || !strings.Contains(out, "unit cirak-console.service: active (binary not checked)") {
+			t.Errorf("%s: %s", name, out)
+		}
+		if !strings.Contains(out, "unit cirak.service: current") {
+			t.Errorf("%s: the readable unit is no longer current: %s", name, out)
+		}
+	}
+}
+
+// Review #1105 P3-5: a failing unit listing does not fail the restart, but it is said.
+func TestRestartSaysWhenItCouldNotListTheUnits(t *testing.T) {
+	h := newServiceHarness(t)
+	h.twoUnits(h.exe + " (deleted)")
+	h.runner.errs[listUnitsKey] = errors.New("exit status 1")
+	if code := runService("restart", []string{"--force"}, h.deps()); code != 0 {
+		t.Fatalf("exit %d\n%s", code, h.all())
+	}
+	if !strings.Contains(h.errb.String(), "could not list the cirak user units") || !strings.Contains(h.errb.String(), "cirak status") {
+		t.Fatalf("the failed listing is not said:\n%s", h.errb.String())
+	}
+}
+
+// Review #1105 P3-6 (a): MainPID 0 (a stopped unit) is never looked up in /proc.
+func TestAUnitWithMainPIDZeroIsNotStale(t *testing.T) {
+	h := newServiceHarness(t)
+	h.twoUnits(h.exe)
+	h.runner.output["systemctl --user show -p MainPID --value cirak-console.service"] = "0\n"
+	h.procExe[0] = h.exe + " (deleted)"
+	units, err := (&service{d: h.deps(), cfg: h.cfg}).cirakUnits(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range units {
+		if u.Name == "cirak-console.service" && (u.Stale || u.Checked) {
+			t.Fatalf("a unit with MainPID 0 was looked up: %+v", u)
+		}
+	}
+}

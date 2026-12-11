@@ -403,12 +403,12 @@ code has no exec call): the reload and start commands are printed, quoted, for t
 
 - `cirak restart` (systemd user scope) restarts, after the Bridge, every cirak user unit named `cirak.service` or `cirak-<name>.service` whose main process runs the installed binary
   path **as a deleted file** (what `/proc/<pid>/exe` shows for a replaced executable); it prints `restarted <unit> (it ran the replaced binary)` and, when `systemctl --user restart`
-  fails, exits non-zero naming the unit and the command to run by hand. `cirak upgrade` does the same after a confirmed upgrade (the upgrade stays; a unit that cannot be
-  restarted makes the exit non-zero). `cirak status` prints `stale: <unit> runs a replaced binary` or `unit <unit>: current`. `cirak doctor` is unchanged: it runs exactly one command (ADR-027 S3) and does not list units.
+  fails, exits non-zero naming the unit and the command to run by hand. `cirak upgrade` does the same once the new binary is installed and started and the post-start check has passed or was skipped for want of an admin socket (the
+  `not confirmed: no admin socket` path restarts the units too); the upgrade stays, a unit that cannot be restarted makes the exit non-zero, and the unit restart is bounded by a 60 s deadline. `cirak status` prints `stale: <unit> runs a replaced binary`, `unit <unit>: current` (its process was read and runs the installed binary) or `unit <unit>: active (binary not checked)` (the pid or `/proc/<pid>/exe` could not be read, or it runs another binary). A failing unit listing does not fail `cirak restart`; it prints `could not list the cirak user units (...); check with cirak status`. `cirak doctor` is unchanged: it runs exactly one command (ADR-027 S3) and does not list units.
   Only the user scope is looked at; launchd and system units are not.
 - `cirak console install-extension --vsix FILE [--code-server PATH]` installs the pinned attach extension into code-server (see `docs/deploy/CONSOLE.md`): the file must be a regular
-  file (no link) of at most 8 MiB whose sha256 equals the one compiled in (`console.AttachExtensionSHA256`, kept equal to `extension/cirak-attach/PINNED.json` by a test); code-server is
-  run with a fixed argument list and must then list `cirak.cirak-attach@<version>`. `cirak console install-extension --check` (no `--vsix`, nothing installed) reports a missing or outdated
+  file (no link, opened once with no-follow and read from that descriptor) of at most 8 MiB whose sha256 equals the one compiled in (`console.AttachExtensionSHA256`, kept equal to `extension/cirak-attach/PINNED.json` by a test); code-server is
+  run with a fixed argument list on a **private copy of the verified bytes** (a new 0600 file in a fresh 0700 temporary directory, removed afterwards, also after a failure; the path that was checked is never handed to code-server, so a swap after the hash cannot change what is installed) and must then list `cirak.cirak-attach@<version>`. Every command it runs, `--check` included, has a 60 s deadline. `cirak console install-extension --check` (no `--vsix`, nothing installed) reports a missing or outdated
   extension (exit 1) or a current one (exit 0).
 
 ### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)

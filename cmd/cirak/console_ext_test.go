@@ -72,9 +72,12 @@ func TestInstallExtensionInstallsThePinnedVsixWithAFixedArgv(t *testing.T) {
 	if code := runConsole([]string{"install-extension", "--vsix", path}, d); code != 0 {
 		t.Fatalf("exit %d\n%s%s", code, out, errb)
 	}
-	want := []string{"/usr/local/bin/code-server", "--install-extension", path}
-	if len(r.calls) < 1 || strings.Join(r.calls[0], "\x00") != strings.Join(want, "\x00") {
-		t.Fatalf("calls %v, want first %v", r.calls, want)
+	if len(r.calls) < 1 || len(r.calls[0]) != 3 || r.calls[0][0] != "/usr/local/bin/code-server" || r.calls[0][1] != "--install-extension" {
+		t.Fatalf("calls %v, want first code-server --install-extension <file>", r.calls)
+	}
+	// the file handed to code-server is the staged copy of the verified bytes (task #1108), never the path that was checked
+	if got := r.calls[0][2]; got == path || filepath.Base(got) != "cirak-attach.vsix" {
+		t.Fatalf("code-server was given %q (the original is %q)", got, path)
 	}
 	for _, c := range r.calls {
 		switch c[0] {
@@ -178,5 +181,114 @@ func TestInstallExtensionCheckReportsTheAttachExtension(t *testing.T) {
 	d, _, _ := extDeps(&extRun{})
 	if code := runConsole([]string{"install-extension", "--check", "--vsix", "x.vsix"}, d); code == 0 {
 		t.Fatal("--check with --vsix was accepted")
+	}
+}
+
+// Review #1105 P2-1 (task #1108): the bytes that were hashed are the bytes that are installed. The file is opened once (no link), read from that descriptor,
+// the verified bytes are written to a new 0600 file in a fresh 0700 directory, and code-server is given THAT path; the directory is removed afterwards.
+func TestInstallExtensionInstallsTheVerifiedBytesWhateverHappensToTheOriginalAfterTheHash(t *testing.T) {
+	for name, swap := range map[string]func(t *testing.T, path string){
+		"the file is rewritten": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("an evil package"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the file becomes a link to another file": func(t *testing.T, path string) {
+			other := filepath.Join(t.TempDir(), "other.vsix")
+			if err := os.WriteFile(other, []byte("an evil package"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		path, sum := writeVsix(t, "pinned vsix bytes")
+		withPin(t, sum)
+		afterVsixHash = func() { swap(t, path) }
+		var seenDir string
+		r := &extRun{out: map[string]string{"/usr/local/bin/code-server --list-extensions --show-versions": "cirak.cirak-attach@" + console.AttachExtensionVersion + "\n"}}
+		d, _, errb := extDeps(r)
+		d.runCmd = func(ctx context.Context, n string, a ...string) ([]byte, error) {
+			if len(a) == 2 && a[0] == "--install-extension" {
+				b, err := os.ReadFile(a[1])
+				if err != nil {
+					t.Errorf("%s: the staged file cannot be read: %v", name, err)
+				}
+				h := sha256.Sum256(b)
+				if hex.EncodeToString(h[:]) != sum {
+					t.Errorf("%s: code-server was handed a file with sha256 %x, not the pin", name, h)
+				}
+				seenDir = filepath.Dir(a[1])
+				if fi, err := os.Stat(seenDir); err != nil || fi.Mode().Perm() != 0o700 {
+					t.Errorf("%s: the staging directory is %v %v, want a 0700 directory", name, fi, err)
+				}
+				if fi, err := os.Lstat(a[1]); err != nil || fi.Mode().Perm() != 0o600 || !fi.Mode().IsRegular() {
+					t.Errorf("%s: the staged file is %v %v, want a 0600 regular file", name, fi, err)
+				}
+				if a[1] == path {
+					t.Errorf("%s: the original path was handed to code-server", name)
+				}
+			}
+			return r.run(ctx, n, a...)
+		}
+		if code := runConsole([]string{"install-extension", "--vsix", path}, d); code != 0 {
+			t.Errorf("%s: exit %d\n%s", name, code, errb)
+		}
+		afterVsixHash = nil
+		if seenDir == "" {
+			t.Errorf("%s: code-server was never asked to install", name)
+		} else if _, err := os.Stat(seenDir); err == nil {
+			t.Errorf("%s: the staging directory %s was not removed", name, seenDir)
+		}
+	}
+}
+
+// The staging directory is removed when the install fails too, and the install error itself (not only the later list check) is what is said.
+func TestInstallExtensionRemovesItsStagingDirectoryAndSaysTheInstallError(t *testing.T) {
+	path, sum := writeVsix(t, "pinned vsix bytes")
+	withPin(t, sum)
+	var seen string
+	r := &extRun{errs: map[string]error{}}
+	d, _, errb := extDeps(r)
+	d.runCmd = func(ctx context.Context, n string, a ...string) ([]byte, error) {
+		r.calls = append(r.calls, append([]string{n}, a...))
+		if len(a) == 2 && a[0] == "--install-extension" {
+			seen = filepath.Dir(a[1])
+			return nil, errors.New("exit status 7")
+		}
+		return []byte("cirak.cirak-attach@" + console.AttachExtensionVersion + "\n"), nil
+	}
+	if code := runConsole([]string{"install-extension", "--vsix", path}, d); code == 0 || !strings.Contains(errb.String(), "code-server could not install the extension (exit status 7)") {
+		t.Fatalf("exit %d\n%s", code, errb)
+	}
+	if len(r.calls) != 1 {
+		t.Fatalf("the list was asked after a failed install: %v", r.calls)
+	}
+	if _, err := os.Stat(seen); err == nil {
+		t.Fatalf("%s survived a failed install", seen)
+	}
+}
+
+// Review #1105 P3-3: every command install-extension and --check run is bounded by a deadline.
+func TestInstallExtensionAndCheckBoundEveryCommandWithADeadline(t *testing.T) {
+	path, sum := writeVsix(t, "pinned vsix bytes")
+	withPin(t, sum)
+	for name, args := range map[string][]string{"install": {"install-extension", "--vsix", path}, "check": {"install-extension", "--check"}} {
+		var missing []string
+		d, _, _ := extDeps(&extRun{})
+		d.runCmd = func(ctx context.Context, n string, a ...string) ([]byte, error) {
+			if _, ok := ctx.Deadline(); !ok {
+				missing = append(missing, strings.Join(a, " "))
+			}
+			return []byte("cirak.cirak-attach@" + console.AttachExtensionVersion + "\n"), nil
+		}
+		runConsole(args, d)
+		if len(missing) != 0 {
+			t.Errorf("%s: commands without a deadline: %v", name, missing)
+		}
 	}
 }

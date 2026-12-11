@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/console"
 )
@@ -102,6 +104,9 @@ func runConsole(args []string, d consoleDeps) int {
 	return 0
 }
 
+// afterVsixHash is a test seam between the hash and the install. Nil in production.
+var afterVsixHash func()
+
 // maxVsixBytes bounds the artifact read for the hash.
 const maxVsixBytes = 8 << 20
 
@@ -137,20 +142,18 @@ func runInstallExtension(args []string, d consoleDeps) int {
 		fmt.Fprintf(d.stderr, "cirak console: %v\n", err)
 		return 2
 	}
-	li, err := os.Lstat(path)
-	if err != nil || !li.Mode().IsRegular() || li.Size() > maxVsixBytes {
-		fmt.Fprintf(d.stderr, "cirak console: %s is not a regular file of at most %d bytes (a link is refused)\n", path, maxVsixBytes)
-		return 1
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || int64(len(data)) != li.Size() {
-		fmt.Fprintf(d.stderr, "cirak console: %s cannot be read\n", path)
+	data, err := readVsix(path)
+	if err != nil {
+		fmt.Fprintf(d.stderr, "cirak console: %s is not a regular file of at most %d bytes that can be read (a link is refused)\n", path, maxVsixBytes)
 		return 1
 	}
 	sum := sha256.Sum256(data)
 	if got := hex.EncodeToString(sum[:]); got != console.AttachExtensionSHA256 {
 		fmt.Fprintf(d.stderr, "cirak console: %s is not the pinned artifact (sha256 %s, pinned %s); build it with `node build.mjs` in extension/cirak-attach\n", path, got, console.AttachExtensionSHA256)
 		return 1
+	}
+	if afterVsixHash != nil {
+		afterVsixHash()
 	}
 	bin, err := codeServerBinary(*cs, d)
 	if err != nil {
@@ -160,11 +163,17 @@ func runInstallExtension(args []string, d consoleDeps) int {
 		}
 		return 1
 	}
-	ctx := d.ctx
-	if ctx == nil {
-		ctx = context.Background()
+	ctx, cancel := commandContext(d)
+	defer cancel()
+	// code-server is given a private copy of the bytes that were hashed, never the path that was checked: the file at that path can change between the hash and
+	// the install (review #1105 P2-1)
+	staged, cleanup, err := stageVsix(data)
+	if err != nil {
+		fmt.Fprintf(d.stderr, "cirak console: the verified package could not be staged for code-server (%v)\n", err)
+		return 1
 	}
-	if _, err := d.run(ctx, bin, "--install-extension", path); err != nil {
+	defer cleanup()
+	if _, err := d.run(ctx, bin, "--install-extension", staged); err != nil {
 		fmt.Fprintf(d.stderr, "cirak console: code-server could not install the extension (%v)\n", err)
 		return 1
 	}
@@ -211,10 +220,8 @@ func checkAttachExtension(codeServer string, d consoleDeps) int {
 		fmt.Fprintf(d.stderr, "cirak console: attach extension cannot be checked: %v\n", err)
 		return 1
 	}
-	ctx := d.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx, cancel := commandContext(d)
+	defer cancel()
 	out, err := d.run(ctx, bin, "--list-extensions", "--show-versions")
 	if err != nil {
 		fmt.Fprintf(d.stderr, "cirak console: attach extension cannot be checked: code-server could not list its extensions (%v)\n", err)
@@ -236,4 +243,66 @@ func checkAttachExtension(codeServer string, d consoleDeps) int {
 	}
 	fmt.Fprintf(d.stdout, "attach extension %s is installed in code-server (%s)\n", console.AttachExtensionVersion, console.AttachExtensionID)
 	return 0
+}
+
+// commandTimeout bounds every command install-extension and --check run (a stuck code-server must not hang the terminal).
+const commandTimeout = 60 * time.Second
+
+func commandContext(d consoleDeps) (context.Context, context.CancelFunc) {
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(ctx, commandTimeout)
+}
+
+// readVsix opens the file once without following a link, checks the descriptor (a regular file within the bound) and reads from that descriptor: the bytes
+// returned are the bytes of the file that was checked.
+func readVsix(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxVsixBytes {
+		return nil, errors.New("not a regular file within the bound")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxVsixBytes+1))
+	if err != nil || int64(len(data)) > maxVsixBytes || int64(len(data)) != st.Size() {
+		return nil, errors.New("the file changed while it was read")
+	}
+	return data, nil
+}
+
+// stageVsix writes the verified bytes to a new 0600 file in a fresh 0700 directory (created exclusively, no link followed) and returns its path and a function
+// that removes the directory.
+func stageVsix(data []byte) (path string, cleanup func(), err error) {
+	dir, err := os.MkdirTemp("", "cirak-ext-")
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanup = func() { _ = os.RemoveAll(dir) }
+	if err := os.Chmod(dir, 0o700); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	path = filepath.Join(dir, "cirak-attach.vsix")
+	fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		cleanup()
+		return "", func() {}, err
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	return path, cleanup, nil
 }

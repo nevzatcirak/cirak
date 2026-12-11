@@ -21,9 +21,10 @@ var cirakUnitPattern = regexp.MustCompile(`^cirak(-[a-z0-9][a-z0-9-]{0,40})?\.se
 
 // cirakUnitState is one cirak user unit and what it runs.
 type cirakUnitState struct {
-	Name   string
-	Active bool
-	Stale  bool
+	Name    string
+	Active  bool
+	Stale   bool
+	Checked bool // the main process was read and runs the installed binary or its replaced copy; false: not known
 }
 
 // procExeLink is the real /proc/<pid>/exe target.
@@ -64,8 +65,13 @@ func (s *service) cirakUnits(ctx context.Context) ([]cirakUnitState, error) {
 		if u.Active {
 			if pidOut, perr := s.d.runner.Output(ctx, "systemctl", "--user", "show", "-p", "MainPID", "--value", u.Name); perr == nil {
 				if pid, aerr := strconv.Atoi(strings.TrimSpace(string(pidOut))); aerr == nil && pid > 1 {
-					if exe, rerr := s.d.procExe(pid); rerr == nil && exe == installed+" (deleted)" {
-						u.Stale = true
+					if exe, rerr := s.d.procExe(pid); rerr == nil {
+						switch exe {
+						case installed + " (deleted)":
+							u.Stale, u.Checked = true, true
+						case installed:
+							u.Checked = true
+						}
 					}
 				}
 			}
@@ -83,7 +89,9 @@ func (s *service) restartStaleUnits(ctx context.Context, k serviceKind) ([]strin
 	}
 	units, err := s.cirakUnits(ctx)
 	if err != nil {
-		return nil, nil // the unit list is a convenience: the Bridge itself was restarted
+		// the unit list is a convenience, so the restart is not failed (the Bridge itself was restarted), but the operator is told
+		fmt.Fprintf(s.d.stderr, "could not list the cirak user units (%v); check with cirak status\n", err)
+		return nil, nil
 	}
 	var done []string
 	for _, u := range units {
@@ -112,8 +120,10 @@ func (s *service) unitLines(ctx context.Context) {
 		switch {
 		case u.Stale:
 			fmt.Fprintf(s.d.stdout, "stale: %s runs a replaced binary (installed: %s): run `cirak restart`\n", u.Name, version.Version())
-		case u.Active:
+		case u.Active && u.Checked:
 			fmt.Fprintf(s.d.stdout, "unit %s: current\n", u.Name)
+		case u.Active:
+			fmt.Fprintf(s.d.stdout, "unit %s: active (binary not checked)\n", u.Name)
 		}
 	}
 }

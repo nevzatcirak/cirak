@@ -105,7 +105,7 @@ process are read through `systemctl --user` and `/proc/<pid>/exe` only; a unit o
 
 **The attach extension reaches code-server only by an operator step** (whether it then attaches in a live code-server is UNVERIFIED, see below). Build the pinned artifact (`node build.mjs` in `extension/cirak-attach`, Node 22.13 or later; it prints
 the sha256 that is pinned in the binary), then run, as the user that runs code-server: `cirak console install-extension --vsix extension/cirak-attach/dist/cirak-attach-0.1.0.vsix`.
-It refuses a file whose sha256 is not the pinned one, runs `code-server --install-extension <file>` with a fixed argument list (no shell) and checks that code-server now lists
+It refuses a file whose sha256 is not the pinned one, runs `code-server --install-extension <copy>` with a fixed argument list (no shell), on a private temporary copy of the bytes it verified (never on the path you gave) and checks that code-server now lists
 `cirak.cirak-attach@0.1.0`. `cirak console install-extension --check` (read-only: `code-server --list-extensions --show-versions`) reports `attach extension missing` or `outdated` and exits 1; it is a separate command because the doctor runs one command only.
 
 **Workspace trust.** code-server opens a folder in Restricted Mode until it is trusted, and the extension is inactive there (it runs a terminal; its manifest declares untrusted

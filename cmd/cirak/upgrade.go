@@ -241,6 +241,9 @@ type upgradeDeps struct {
 	restartUnits func(ctx context.Context) ([]string, error)
 }
 
+// restartUnitsTimeout bounds the restart of the other units at the end of an upgrade: a stuck user bus must not hang it.
+const restartUnitsTimeout = 60 * time.Second
+
 // auditLog is the 0600 append-only upgrade decision log (ADR-032 item 2 step 8).
 type auditLog struct {
 	path string
@@ -482,7 +485,10 @@ func (u *upgrader) run() error {
 	}
 	// the other user units that ran the replaced binary keep running it until they are restarted; the upgrade itself is done and stays
 	if u.d.restartUnits != nil {
-		if _, err := u.d.restartUnits(context.Background()); err != nil {
+		rctx, cancel := context.WithTimeout(context.Background(), restartUnitsTimeout)
+		_, err := u.d.restartUnits(rctx)
+		cancel()
+		if err != nil {
 			u.decide("units-restart", "a cirak user unit could not be restarted: "+err.Error())
 			return err
 		}
