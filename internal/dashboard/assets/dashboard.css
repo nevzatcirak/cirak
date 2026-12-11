@@ -311,6 +311,13 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .details > summary { cursor: pointer; padding: var(--space-1) 0; }
 .jump { display: flex; gap: var(--space-3); margin: 0 0 var(--space-2); }
 .session-grid { display: grid; gap: var(--space-3); }
+/* #1110: the session page keeps the rhythm of the Overview and Sessions cards: the identity section, the jump links and the Timeline/Changes
+ * grid are separated by the cards' gap, and the terminal commands are a card of their own with a spaced list. Tokens only. */
+.session + .jump, .session-grid { margin-block-start: var(--space-3); }
+.term { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.term li { min-width: 0; overflow-wrap: anywhere; }
+.terminal .label { margin: 0 0 var(--space-2); }
+/* end #1110 */
 @media (min-width: 72rem) {
   .session-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   .jump { display: none; }

@@ -197,8 +197,9 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <dt>Last activity</dt><dd data-f="last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>, {{.LastActivity}}{{else}}-{{end}}</dd>
 </dl>
 </details>
-{{if $.CodeHref}}<p><a class="btn btn--primary nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <details class="hint"><summary>About this link</summary><p class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</p></details></p>{{end}}{{if $.Terminal}}<h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code>{{if .Note}} <details class="hint"><summary>Note</summary><p class="label">{{.Note}}</p></details>{{end}}</li>{{end}}</ul>{{end}}
-</div>
+{{if $.CodeHref}}<p><a class="btn btn--primary nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open the project folder in VS Code</a> <details class="hint"><summary>About this link</summary><p class="label">A convenience, not a confinement: code-server can open any folder the cirak user can read.</p></details></p>{{end}}
+</div>{{if $.Terminal}}
+<section class="card terminal" aria-labelledby="h-term"><h2 id="h-term">Terminal commands</h2><p class="label">Copy and run them yourself; nothing on this page executes anything.</p><ul class="term">{{range $.Terminal}}<li><code>{{.Line}}</code>{{if .Note}} <details class="hint"><summary>Note</summary><p class="label">{{.Note}}</p></details>{{end}}</li>{{end}}</ul></section>{{end}}
 </section>
 {{if not $.BackHref}}<p class="jump"><a href="#h-tl">Timeline</a>{{if $.Diff}} <a href="#h-changes">Changes</a>{{end}}</p>
 <div class="session-grid"><section class="card" aria-labelledby="h-tl">

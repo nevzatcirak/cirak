@@ -41,6 +41,16 @@ func goldenPages(t *testing.T) map[string]string {
 				{Role: "assistant", Text: "I changed the retry loop to back off and added a timeout.", At: v2Now.Add(-2*time.Hour + time.Minute)},
 			}}},
 		nil, Options{Now: func() time.Time { return v2Now }, CodeLink: codeLink}), "/session/claudecode/claudecode-4e59c1bd")
+	// #1110: the full OpenCode session page (code link, terminal commands, timeline, working tree, turns), the page whose section spacing
+	// the maintainer asked for; it is also the page the before/after screenshots of the PR show.
+	ocLink := func(roots []string, root string) (string, bool) {
+		if root == s2Session().Root {
+			return "https://code.example.test/?folder=" + root, true
+		}
+		return "", false
+	}
+	_, pages["detail-opencode-full"], _ = v2Get(t, NewHandlerOptions(s2Source(nil, nil), nil, Options{Now: func() time.Time { return v2Now }, CodeLink: ocLink}),
+		"/session/opencode/ses_demo0001")
 	// The Overview with executions (D50, desk item 1): the hero figure, the stacked state bar with its legend and the
 	// fleet timeline across all five execution states. Kept as its own golden next to the empty-state overview.html.
 	_, pages["overview-executions"], _ = v2Get(t, v2Handler(ov4GoldenSource()), "/")
