@@ -399,6 +399,18 @@ code has no exec call): the reload and start commands are printed, quoted, for t
 - Not done by this release: a real systemd or launchd host was not exercised (UNVERIFIED), the unit's
   `ExecStart` is fixed at `/usr/bin/cirak`, and the service is never started by init.
 
+### Restarting every cirak user unit, and the attach extension (task #1099, rc.7)
+
+- `cirak restart` (systemd user scope) restarts, after the Bridge, every cirak user unit named `cirak.service` or `cirak-<name>.service` whose main process runs the installed binary
+  path **as a deleted file** (what `/proc/<pid>/exe` shows for a replaced executable); it prints `restarted <unit> (it ran the replaced binary)` and, when `systemctl --user restart`
+  fails, exits non-zero naming the unit and the command to run by hand. `cirak upgrade` does the same once the new binary is installed and started and the post-start check has passed or was skipped for want of an admin socket (the
+  `not confirmed: no admin socket` path restarts the units too); the upgrade stays, a unit that cannot be restarted makes the exit non-zero, and the unit restart is bounded by a 60 s deadline. `cirak status` prints `stale: <unit> runs a replaced binary`, `unit <unit>: current` (its process was read and runs the installed binary) or `unit <unit>: active (binary not checked)` (the pid or `/proc/<pid>/exe` could not be read, or it runs another binary). A failing unit listing does not fail `cirak restart`; it prints `could not list the cirak user units (...); check with cirak status`. `cirak doctor` is unchanged: it runs exactly one command (ADR-027 S3) and does not list units.
+  Only the user scope is looked at; launchd and system units are not.
+- `cirak console install-extension --vsix FILE [--code-server PATH]` installs the pinned attach extension into code-server (see `docs/deploy/CONSOLE.md`): the file must be a regular
+  file (no link, opened once with no-follow and read from that descriptor) of at most 8 MiB whose sha256 equals the one compiled in (`console.AttachExtensionSHA256`, kept equal to `extension/cirak-attach/PINNED.json` by a test); code-server is
+  run with a fixed argument list on a **private copy of the verified bytes** (a new 0600 file in a fresh 0700 temporary directory, removed afterwards, also after a failure; the path that was checked is never handed to code-server, so a swap after the hash cannot change what is installed) and must then list `cirak.cirak-attach@<version>`. Every command it runs, `--check` included, has a 60 s deadline. `cirak console install-extension --check` (no `--vsix`, nothing installed) reports a missing or outdated
+  extension (exit 1) or a current one (exit 0).
+
 ### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)
 
 - A Claude Code session started in a terminal has no record in the Bridge's own history store (that store holds the turns this Bridge ran). Its row and detail page used to show last
@@ -1319,6 +1331,28 @@ then reports `profile: "worker"`. The keys:
 | `limits.claude_worker_run_max` (`CIRAK_CLAUDE_WORKER_RUN_MAX`) | 3h | 1m to 8h; worker runs only |
 | `limits.claude_worker_max_budget_usd` (`CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD`) | none | a decimal of up to 4 digits and 4 decimals (the read-only budget rule); worker runs only |
 | `limits.claude_worker_min_free` (`CIRAK_CLAUDE_WORKER_MIN_FREE`) | 4294967296 (4 GiB) | bytes free under the session directory; below it a worker start is `SESSION_LIMIT` `disk_low` |
+
+- **ADR-035 S4 prerequisites in `cirak doctor` (#1100).** While `worker_roots` is set in `single_user`, `doctor` resolves the worker configuration as the start does and
+  refuses, each with its remediation:
+  - `bwrap` or `socat` missing from the worker child's PATH, or not a safe executable;
+  - each worker's `CLAUDE_CONFIG_DIR` (`<state>/cirak/claude-worker/<w>`) and its parent not a real 0700 directory of the service user;
+  - `<lifecycle>/.gh` and `<lifecycle>/.gh/<w>` not a real 0700 directory of the service user;
+  - an entry in `<lifecycle>/.gh/<w>` that is not a 0600 regular file of the service user (or a 0700 directory);
+  - a credential name (`.gh`, `hosts.yml`, `.git-credentials`, `.netrc`, `token`, `.config`, `.ssh`, `.aws`) directly in a worker root (a deliberately short list: `.env`, `.npmrc`, `.pypirc` are legitimate project files);
+  - a worker gitconfig without `user.name` and `user.email`;
+  - a worker identity equal to the service user's own global git identity (Q6 a).
+
+  Whether the sandbox is **active** is always `UNVERIFIED` (only S4 probes d and e show it). With `--from-unit` the identity
+  comparison is `UNVERIFIED` too. No credential is opened: entries are Lstat'ed, and only the two credential directories are listed by
+  name (opened with `O_DIRECTORY|O_NOFOLLOW`, so never a file or a link). The maintainer steps are in `docs/runbooks/ADR-035-S4-live-check.md`.
+
+  **As built, this is a further fixed command `doctor` runs** (besides `systemctl show` of `--from-unit` and the pinned `claude --version` /
+  `claude auth status` probe of ADR-021 A1 S1): `git config --no-includes --file <lifecycle>/.gh/<w>/gitconfig --get user.name|user.email`,
+  and for the comparison `git config --no-includes --global --get user.name|user.email`. git is found on the caller's PATH and run with a
+  closed environment (`HOME` of the service user, `GIT_CONFIG_NOSYSTEM=1`, `PATH=/usr/local/bin:/usr/bin:/bin`, `LANG=C`, nothing
+  inherited), no stdin, stderr discarded, a 5 s deadline, and an answer over 1 KiB or a non-zero exit is treated as unset. No other key
+  is ever asked, and the values are compared, never printed. Whether the doctor may run read-only commands beyond `systemctl show`
+  (ADR-027) is an open maintainer question (#1107); merge waits for it.
 
 - **ADR-035 S3: the single writer.** Before every worker start, and every 30 s during a worker run, the Bridge scans its own uid's processes (`/proc`, Linux only, inside 2 s
   and 32768 pids) for an interactive `claude`: a process whose `exe` lies in the directory family of `harness.claude.command` or of any installed version (not only the pin), or

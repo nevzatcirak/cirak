@@ -93,6 +93,8 @@ type serviceDeps struct {
 	dial        func(addr string) error // one TCP dial of the configured listen address, for status (R2-9); nil: not asked
 	// report is the ADR-032 S2 admin probe (hello, then status): the listener the running process bound. nil: not asked
 	report func(ctx context.Context, socket string) (admin.Report, error)
+	// procExe is the target of /proc/<pid>/exe (task #1099: which binary a unit's process runs); nil: not asked
+	procExe func(pid int) (string, error)
 }
 
 // rootWarning is the one line every per-user command prints when it runs as root (D40): root is a user like any
@@ -316,7 +318,12 @@ func (s *service) restart(ctx context.Context, force bool) error {
 			return err
 		}
 	}
-	return s.startScope(ctx, true)
+	if err := s.startScope(ctx, true); err != nil {
+		return err
+	}
+	// the other cirak user units (the console gate) keep running the old binary until they are restarted too (task #1099)
+	_, err := s.restartStaleUnits(ctx, k)
+	return err
 }
 
 func (s *service) startSystemd(ctx context.Context, k serviceKind) error {
@@ -665,6 +672,7 @@ func (s *service) status(ctx context.Context) error {
 			fmt.Fprintf(s.d.stdout, "unresolved (child exited): %d of the in-flight executions\n%s\n", len(validUnresolved(st.Unresolved)), h)
 		}
 	}
+	s.unitLines(ctx)
 	fmt.Fprintln(s.d.stdout, "doctor: run `cirak doctor` for the full check")
 	return nil
 }
@@ -831,7 +839,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		goos: runtime.GOOS, uid: os.Geteuid(), getenv: getenv, home: os.UserHomeDir,
 		executable: os.Executable, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		isTTY: stdinIsTerminalPortable(), runner: execServiceRunner{}, exec: serviceExec,
-		probe: admin.CallStatus, probeDetail: admin.CallStatusDetail, report: admin.Probe, userName: currentUserName(), dial: func(addr string) error { return dialRetry(addr, 3*time.Second, 250*time.Millisecond) },
+		probe: admin.CallStatus, probeDetail: admin.CallStatusDetail, report: admin.Probe, procExe: procExeLink, userName: currentUserName(), dial: func(addr string) error { return dialRetry(addr, 3*time.Second, 250*time.Millisecond) },
 	}
 	d.load = func(f serveFlags) (serviceConfig, error) {
 		l, err := loadEffective(f, d.getenv, uint32(d.uid), d.home)

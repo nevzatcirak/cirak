@@ -237,7 +237,12 @@ type upgradeDeps struct {
 	rand        io.Reader
 	// replace writes the new binary over the target and keeps the .old backup (nil: replaceBinary); a test injects a failure.
 	replace func(target string, newBytes []byte, rand io.Reader) (oldPath string, err error)
+	// restartUnits restarts the other cirak user units that run the replaced binary (the console gate, task #1099); nil: none are looked at
+	restartUnits func(ctx context.Context) ([]string, error)
 }
+
+// restartUnitsTimeout bounds the restart of the other units at the end of an upgrade: a stuck user bus must not hang it.
+const restartUnitsTimeout = 60 * time.Second
 
 // auditLog is the 0600 append-only upgrade decision log (ADR-032 item 2 step 8).
 type auditLog struct {
@@ -475,9 +480,19 @@ func (u *upgrader) run() error {
 	}
 	if !confirmed {
 		fmt.Fprintf(u.d.stdout, "upgraded to %s (replaced %s; not confirmed: no admin socket)\n", valueOrVersion(targetVersion), cur)
-		return nil
+	} else {
+		fmt.Fprintf(u.d.stdout, "upgraded to %s (replaced %s)\n", valueOrVersion(targetVersion), cur)
 	}
-	fmt.Fprintf(u.d.stdout, "upgraded to %s (replaced %s)\n", valueOrVersion(targetVersion), cur)
+	// the other user units that ran the replaced binary keep running it until they are restarted; the upgrade itself is done and stays
+	if u.d.restartUnits != nil {
+		rctx, cancel := context.WithTimeout(context.Background(), restartUnitsTimeout)
+		_, err := u.d.restartUnits(rctx)
+		cancel()
+		if err != nil {
+			u.decide("units-restart", "a cirak user unit could not be restarted: "+err.Error())
+			return err
+		}
+	}
 	return nil
 }
 
@@ -899,6 +914,13 @@ func productionUpgradeDeps(getenv func(string) string) upgradeDeps {
 			return err
 		}
 		return s.start(ctx)
+	}
+	d.restartUnits = func(ctx context.Context) ([]string, error) {
+		s, err := load()
+		if err != nil {
+			return nil, nil // no service configuration: no unit to look at
+		}
+		return s.restartStaleUnits(ctx, s.kind(ctx))
 	}
 	return d
 }

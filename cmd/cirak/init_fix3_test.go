@@ -197,7 +197,7 @@ func TestInstallServiceStagedFlowSaysStagedNotPlaced(t *testing.T) {
 func TestServiceAndDoctorCodeHaveNoOwnershipModeOrProcessCalls(t *testing.T) {
 	bannedSel := map[string]bool{"os.StartProcess": true, "syscall.Exec": true, "syscall.ForkExec": true, "syscall.StartProcess": true,
 		"os.Chown": true, "os.Lchown": true, "os.Chmod": true, "unix.Exec": true}
-	for _, file := range []string{"initservice.go", "unit.go", "doctor.go", "configimport.go", "initremote.go", "unitenv.go"} {
+	for _, file := range []string{"initservice.go", "unit.go", "doctor.go", "configimport.go", "initremote.go", "unitenv.go", "claudeworker_prereq.go"} {
 		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -205,7 +205,7 @@ func TestServiceAndDoctorCodeHaveNoOwnershipModeOrProcessCalls(t *testing.T) {
 		// only the doctor's one `systemctl show` may import os/exec: the import (S4) and the remote wizard never
 		// run a command
 		for _, imp := range f.Imports {
-			if imp.Path.Value == `"os/exec"` && file != "doctor.go" {
+			if imp.Path.Value == `"os/exec"` && file != "doctor.go" && file != "claudeworker_prereq.go" {
 				t.Errorf("%s imports os/exec", file)
 			}
 		}
@@ -228,8 +228,9 @@ func TestServiceAndDoctorCodeHaveNoOwnershipModeOrProcessCalls(t *testing.T) {
 					strings.HasPrefix(name, "Chmod") || strings.HasPrefix(name, "Fchmod") || strings.HasPrefix(name, "Lchmod"):
 					t.Errorf("%s: %s uses %s (the service code never changes an owner or a mode)", file, fd.Name.Name, name)
 				case name == "Command" || name == "CommandContext":
-					if file != "doctor.go" || fd.Name.Name != "prodShowUnit" || name != "CommandContext" {
-						t.Errorf("%s: %s starts a process with %s; only doctor's prodShowUnit may (systemctl show)", file, fd.Name.Name, name)
+					ok := (file == "doctor.go" && fd.Name.Name == "prodShowUnit") || (file == "claudeworker_prereq.go" && fd.Name.Name == "prodGitConfigGet")
+					if !ok || name != "CommandContext" {
+						t.Errorf("%s: %s starts a process with %s; only doctor's prodShowUnit (systemctl show) and prodGitConfigGet (the identity git) may", file, fd.Name.Name, name)
 					}
 				}
 				return true
