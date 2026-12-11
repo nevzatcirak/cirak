@@ -326,8 +326,17 @@ func TestReadHeaderRefusesAFileSwappedAfterTheLstatAndANonRegularFile(t *testing
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (OS{}).ReadHeader(fifo); err == nil {
-		t.Fatal("a FIFO was read as a database header")
+	// a FIFO that already holds 100 bytes (opened read-write so nothing blocks): they must not be read as a header
+	w, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.Write(header(4096, 10, 1, 1, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := (OS{}).ReadHeader(fifo); err == nil {
+		t.Fatalf("a FIFO was read as a database header: %d bytes", len(b))
 	}
 }
 
