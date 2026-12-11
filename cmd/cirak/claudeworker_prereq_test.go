@@ -5,11 +5,15 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 )
@@ -25,7 +29,8 @@ type prereqFix struct {
 	git                  map[string]string // "<file>|<key>" -> value; file "" is the global identity
 	gitCalls             []string
 	uid                  int
-	foreign              string // a path whose Lstat reports another owner (the file-owner check, without root)
+	foreign              string   // a path whose Lstat reports another owner (the file-owner check, without root)
+	listed               []string // #1107 F1: every directory the check listed (the recorded-open sentinel)
 }
 
 type foreignInfo struct {
@@ -101,7 +106,10 @@ func (p *prereqFix) run(compareGlobal bool) (rep *report, out string) {
 		}
 		return fi, err
 	}
-	deps := workerPrereq{lstat: lstat, gitGet: func(file, key string) string {
+	deps := workerPrereq{lstat: lstat, readDir: func(dir string) ([]string, error) {
+		p.listed = append(p.listed, dir)
+		return prodReadDir(dir)
+	}, gitGet: func(file, key string) string {
 		p.gitCalls = append(p.gitCalls, file+"|"+key)
 		return p.git[file+"|"+key]
 	}}
@@ -230,7 +238,7 @@ func TestWorkerPrereqCredentialDirectories(t *testing.T) {
 		p.mustRefuse(`"hosts2.yml"`, "symbolic link")
 	})
 	// Q3: a credential file inside d is readable by built-in Read and committable by `git add -A`
-	for _, name := range []string{"hosts.yml", ".git-credentials", ".netrc", ".gh", "token"} {
+	for _, name := range []string{"hosts.yml", ".git-credentials", ".netrc", ".gh", "token", ".config", ".ssh", ".aws"} {
 		t.Run("a credential name inside the worker root: "+name, func(t *testing.T) {
 			p := newPrereqFix(t)
 			p.file(filepath.Join(p.wc.Roots[1], name), 0o600)
@@ -268,9 +276,9 @@ func TestWorkerPrereqMachineUserIdentity(t *testing.T) {
 			t.Fatalf("an email address was printed:\n%s", out)
 		}
 	})
-	t.Run("the maintainer's name", func(t *testing.T) {
+	t.Run("the maintainer's name in another case", func(t *testing.T) {
 		p := newPrereqFix(t)
-		p.git[gc(p, "a")+"|user.name"] = "Maintainer"
+		p.git[gc(p, "a")+"|user.name"] = "maintainer"
 		p.mustRefuse("identity of worker a", "the service user's own git identity")
 	})
 	t.Run("no global identity to compare with", func(t *testing.T) {
@@ -390,4 +398,163 @@ func TestWorkerPrereqCredentialFileOfAnotherOwner(t *testing.T) {
 	p := newPrereqFix(t)
 	p.foreign = filepath.Join(p.lifecycle, ".gh", "b", "hosts.yml")
 	p.mustRefuse(`the entry "hosts.yml" is not owned by the service user`)
+}
+
+// #1107 F1 (review #1103 finding 1): "no credential is ever opened" is pinned by a recorded-open sentinel. The only directory reads go through the
+// readDir seam and name directories only (the two credential directories); every other access is an Lstat. The production readDir opens with
+// O_DIRECTORY, so it cannot open a file either.
+func TestWorkerPrereqListsOnlyDirectoriesAndOpensNoFile(t *testing.T) {
+	p := newPrereqFix(t)
+	if rep, out := p.run(true); rep.refused != 0 {
+		t.Fatalf("baseline refused:\n%s", out)
+	}
+	want := []string{filepath.Join(p.lifecycle, ".gh", "a"), filepath.Join(p.lifecycle, ".gh", "b")}
+	if strings.Join(p.listed, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("listed %v, want exactly %v", p.listed, want)
+	}
+	if _, err := prodReadDir(filepath.Join(p.lifecycle, ".gh", "a", "hosts.yml")); err == nil {
+		t.Fatal("the production readDir opened a regular file")
+	}
+	link := filepath.Join(p.base, "link-to-gh")
+	if err := os.Symlink(filepath.Join(p.lifecycle, ".gh", "a"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prodReadDir(link); err == nil {
+		t.Fatal("the production readDir followed a symbolic link")
+	}
+}
+
+// The source of the prerequisite check opens nothing itself: no os.Open/OpenFile/ReadFile/ReadDir, no io/ioutil reads; the one open is
+// prodReadDir's O_DIRECTORY syscall.Open, and the one process is prodGitConfigGet's git (review #1103 findings 1 and 2).
+func TestWorkerPrereqSourceOpensNoFileAndRunsOnlyGit(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "claudeworker_prereq.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	banned := map[string]bool{"os.Open": true, "os.OpenFile": true, "os.ReadFile": true, "os.ReadDir": true, "os.Create": true, "os.WriteFile": true,
+		"ioutil.ReadFile": true, "ioutil.ReadDir": true, "os.StartProcess": true, "syscall.Exec": true, "syscall.ForkExec": true}
+	var opens, execs []string
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		ast.Inspect(fd, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			name := id.Name + "." + sel.Sel.Name
+			switch {
+			case banned[name]:
+				t.Errorf("claudeworker_prereq.go: %s uses %s", fd.Name.Name, name)
+			case name == "syscall.Open":
+				opens = append(opens, fd.Name.Name)
+			case id.Name == "exec":
+				execs = append(execs, fd.Name.Name+":"+sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	if strings.Join(opens, ",") != "prodReadDir" {
+		t.Errorf("syscall.Open in %v; only prodReadDir may open (a directory)", opens)
+	}
+	if strings.Join(execs, ",") != "prodGitConfigGet:LookPath,prodGitConfigGet:CommandContext" {
+		t.Errorf("process calls %v; only prodGitConfigGet may run git", execs)
+	}
+	if src := readF(t, "claudeworker_prereq.go"); !strings.Contains(src, "syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC") {
+		t.Error("prodReadDir does not open with O_DIRECTORY|O_NOFOLLOW")
+	}
+}
+
+// #1107 F5 (review #1103 finding 5): the production git reader runs a fake git found on PATH with exactly the fixed argv and the closed
+// environment (HOME of the service user, GIT_CONFIG_NOSYSTEM=1, the fixed child PATH, LANG=C, nothing inherited), returns the trimmed value only
+// on exit 0, drops an answer over 1 KiB and gives up at the deadline.
+func TestProdGitConfigGetRunsAFixedGitInAClosedEnvironment(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(t.TempDir(), "rec")
+	script := "#!/bin/sh\n" +
+		"{ for a in \"$@\"; do printf 'arg=%s\\n' \"$a\"; done; env | sort; } > " + rec + "\n" +
+		"for k; do :; done\n" +
+		"case \"$k\" in\n" +
+		"  user.name) printf '  Worker Name  \\n' ;;\n" +
+		"  user.email) head -c 2048 /dev/zero | tr '\\0' x ;;\n" +
+		"esac\n" +
+		"[ -e " + rec + ".fail ] && exit 1\n" +
+		"[ -e " + rec + ".slow ] && sleep 3\n" +
+		"exit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("CIRAK_LEAK_MARKER", "leaked")
+	home := filepath.Join(t.TempDir(), "home")
+	get := prodGitConfigGet(home)
+	if v := get("/srv/w/.gh/a/gitconfig", "user.name"); v != "Worker Name" {
+		t.Fatalf("user.name = %q", v)
+	}
+	b, err := os.ReadFile(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{"arg=config\narg=--no-includes\narg=--file\narg=/srv/w/.gh/a/gitconfig\narg=--get\narg=user.name\n",
+		"HOME=" + home + "\n", "GIT_CONFIG_NOSYSTEM=1\n", "LANG=C\n", "PATH=/usr/local/bin:/usr/bin:/bin\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the fake git did not see %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "leaked") {
+		t.Errorf("the parent environment reached git:\n%s", got)
+	}
+	if v := get("/srv/w/.gh/a/gitconfig", "user.email"); v != "" {
+		t.Errorf("an answer over 1 KiB was used (%d bytes)", len(v))
+	}
+	if v := get("/srv/w/.gh/a/gitconfig", "credential.helper"); v != "" {
+		t.Errorf("a non-identity key was asked: %q", v)
+	}
+	if err := os.WriteFile(rec+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := get("/srv/w/.gh/a/gitconfig", "user.name"); v != "" {
+		t.Errorf("a failing git still gave %q", v)
+	}
+	if err := os.Remove(rec + ".fail"); err != nil {
+		t.Fatal(err)
+	}
+	if gitConfigTimeout != 5*time.Second {
+		t.Errorf("the git deadline is %v, want 5s", gitConfigTimeout)
+	}
+	old := gitConfigTimeout
+	gitConfigTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { gitConfigTimeout = old })
+	if err := os.WriteFile(rec+".slow", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	v := get("/srv/w/.gh/a/gitconfig", "user.name")
+	if el := time.Since(start); v != "" || el > 2500*time.Millisecond {
+		t.Errorf("a slow git gave %q after %v (deadline 300ms)", v, el)
+	}
+}
+
+// #1107 F2 (review #1103 finding 2): the contract states the doctor's second, fixed command as built.
+func TestContractsNamesTheDoctorsGitCommand(t *testing.T) {
+	b, err := os.ReadFile("../../docs/CONTRACTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{"git config --no-includes --get user.name", "GIT_CONFIG_NOSYSTEM=1", "the only other command `doctor` runs"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("CONTRACTS lacks %q", want)
+		}
+	}
 }
