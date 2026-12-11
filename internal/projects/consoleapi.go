@@ -244,32 +244,63 @@ func auditKeyHash(key string) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-func (h *consoleHandler) register(w http.ResponseWriter, a ConsoleAudit, raw []byte) {
+// RegisterRequest is the body of POST /projects: the only fields a console request may carry (no URL, path, credential or trust flag).
+type RegisterRequest struct {
+	Name           string   `json:"name"`
+	Remote         string   `json:"remote"`
+	Harnesses      []string `json:"harnesses,omitempty"`
+	IdempotencyKey string   `json:"idempotency_key"`
+}
+
+// DecodeRegister is the one strict decoding of a register body, shared by the gate and the handler: one JSON object, no unknown field, no duplicate key, no
+// data after it, a valid idempotency key and a valid project name. The returned request holds what was readable even when reason is not empty (the audit
+// line takes a name and a key hash only when they are valid); reason is "" or a closed word: body, harnesses, idempotency_key, name. The remote and the
+// harnesses are checked against the allowlist and the enabled set by the Bridge, which alone knows them.
+func DecodeRegister(raw []byte) (RegisterRequest, string) {
+	var req RegisterRequest
 	obj, err := strictObject(raw, "name", "remote", "harnesses", "idempotency_key")
 	if err != nil {
-		h.refuse(w, a, cerr("INVALID_INPUT", "body"))
-		return
+		return req, "body"
 	}
-	name, _ := str(obj, "name")
-	remote, _ := str(obj, "remote")
-	key, _ := str(obj, "idempotency_key")
-	var harnesses []string
-	if v, ok := obj["harnesses"]; ok && json.Unmarshal(v, &harnesses) != nil {
-		h.refuse(w, a, cerr("INVALID_INPUT", "harnesses"))
-		return
+	req.Name, _ = str(obj, "name")
+	req.Remote, _ = str(obj, "remote")
+	req.IdempotencyKey, _ = str(obj, "idempotency_key")
+	if v, ok := obj["harnesses"]; ok && json.Unmarshal(v, &req.Harnesses) != nil {
+		return req, "harnesses"
 	}
+	if ValidKey(req.IdempotencyKey) != nil {
+		return req, "idempotency_key"
+	}
+	if ValidName(req.Name) != nil {
+		return req, "name"
+	}
+	return req, ""
+}
+
+// DecodeOnboard is the strict decoding of an onboard body: one object with the idempotency key and nothing else.
+func DecodeOnboard(raw []byte) (key, reason string) {
+	obj, err := strictObject(raw, "idempotency_key")
+	if err != nil {
+		return "", "body"
+	}
+	key, _ = str(obj, "idempotency_key")
+	if ValidKey(key) != nil {
+		return key, "idempotency_key"
+	}
+	return key, ""
+}
+
+func (h *consoleHandler) register(w http.ResponseWriter, a ConsoleAudit, raw []byte) {
+	req, reason := DecodeRegister(raw)
+	name, remote, key, harnesses := req.Name, req.Remote, req.IdempotencyKey, req.Harnesses
 	if ValidKey(key) == nil {
 		a.KeyHash = auditKeyHash(key)
 	}
 	if ValidName(name) == nil {
 		a.Project = name
 	}
-	if err := ValidKey(key); err != nil {
-		h.refuse(w, a, cerr("INVALID_INPUT", "idempotency_key"))
-		return
-	}
-	if err := ValidName(name); err != nil {
-		h.refuse(w, a, cerr("INVALID_INPUT", "name"))
+	if reason != "" {
+		h.refuse(w, a, cerr("INVALID_INPUT", reason))
 		return
 	}
 	rem, err := ParseRemote(remote, h.reg.cfg.RemoteAllow)
@@ -334,14 +365,9 @@ func (h *consoleHandler) register(w http.ResponseWriter, a ConsoleAudit, raw []b
 }
 
 func (h *consoleHandler) onboard(w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
-	obj, err := strictObject(raw, "idempotency_key")
-	if err != nil {
-		h.refuse(w, a, cerr("INVALID_INPUT", "body"))
-		return
-	}
-	key, _ := str(obj, "idempotency_key")
-	if err := ValidKey(key); err != nil {
-		h.refuse(w, a, cerr("INVALID_INPUT", "idempotency_key"))
+	key, reason := DecodeOnboard(raw)
+	if reason != "" {
+		h.refuse(w, a, cerr("INVALID_INPUT", reason))
 		return
 	}
 	a.KeyHash = auditKeyHash(key)
