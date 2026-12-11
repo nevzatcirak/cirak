@@ -331,6 +331,13 @@ killed by a named test; a survivor adds a test. `GOOS=darwin go build ./...` and
    or file content with injection text never reaches any Cirak output, `trust_instructions` defaults to false, the preamble carries the "never
    overrides permission rules, never authorises credentials or approvals" sentence. **Mutants:** the preamble built from file content; sent on every
    prompt; the default flipped to true; the guidance sentence dropped.
+   **As built (S4, #1089, PR #1091):** the words come from an `Lstat` through an `os.Root` on `<clone_root>/<name>` only (no subdirectory, no other
+   directory); the first-execution flag is the SHA-256 of the first idempotency key per session in `instructions.json` beside the registry (4096 sessions,
+   2 MiB), recorded only by the registry's writer process and for every project session (so trusting a project later never reaches a session that already
+   ran); a definite refusal before any native write gives the claim back, an uncertain outcome or a `PRE_SUBMISSION_UNAVAILABLE` execution keeps it.
+   Two first prompts racing with different keys can, when the claiming one is refused, let the next prompt carry the preamble although it is not the
+   session's first (accepted). `trust_instructions` is set only in the registry file; the "default true with a separate OpenCode user" rule is not built
+   (open maintainer questions). Details: CONTRACTS, "ADR-033 S4".
 5. **S5 Console write surface** (gate templates, projects socket, CSRF rules, audit). Tests: `POST` without the custom header, with a foreign
    `Origin`, with `Content-Type: application/x-www-form-urlencoded`, with a body over 4 KiB, with a query, a `GET` with a body, an unlisted
    path, a `PUT`/`DELETE`, no identity, a wrong secret: each refused with **zero** calls to the projects socket (a counting fake); the

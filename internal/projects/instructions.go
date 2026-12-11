@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -117,8 +118,15 @@ func (r *Registry) ProjectAt(dir, harness string) (name string, trusted, ok bool
 // InstructionsFileName is the first-execution flag file in the registry directory.
 const InstructionsFileName = "instructions.json"
 
-// maxFirst bounds the recorded sessions; when it is reached no new flag is recorded and no preamble is sent (the safe direction).
-const maxFirst = 4096
+// maxFirst bounds the recorded sessions; when it is reached no new flag is recorded and no preamble is sent (the safe direction). firstFileBound is the
+// flag file's own size bound: 4096 entries of a 256-byte session ID and a 64-hex hash fit (about 1.4 MB).
+const (
+	maxFirst       = 4096
+	firstFileBound = 2 << 20
+)
+
+// boundWarning names the bound, at load (a doctor and a startup line) and once per process when a claim first meets it.
+var boundWarning = fmt.Sprintf("%s holds the %d-session bound: no new session gets the instruction preamble (remove the file with the Bridge stopped to start over; sessions that ran then count as new)", InstructionsFileName, maxFirst)
 
 type firstBody struct {
 	V     int               `json:"v"`
@@ -137,7 +145,7 @@ func (r *Registry) loadFirst() {
 		r.firstOK = true
 		return
 	}
-	if err != nil || !li.Mode().IsRegular() || li.Mode().Perm() != 0o600 || !ownedByUs(li) || nlink(li) != 1 || li.Size() > fileBound {
+	if err != nil || !li.Mode().IsRegular() || li.Mode().Perm() != 0o600 || !ownedByUs(li) || nlink(li) != 1 || li.Size() > firstFileBound {
 		fail("not a private regular file of the service user within the size bound")
 		return
 	}
@@ -151,8 +159,8 @@ func (r *Registry) loadFirst() {
 		fail("replaced while opening")
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(f, fileBound+1))
-	if err != nil || len(data) > fileBound {
+	data, err := io.ReadAll(io.LimitReader(f, firstFileBound+1))
+	if err != nil || len(data) > firstFileBound {
 		fail("unreadable or over the size bound")
 		return
 	}
@@ -177,6 +185,10 @@ func (r *Registry) loadFirst() {
 		r.first = body.First
 	}
 	r.firstOK = true
+	if len(r.first) >= maxFirst {
+		r.boundLogged = true
+		r.warnings = append(r.warnings, boundWarning)
+	}
 }
 
 func keyHash(key string) string {
@@ -201,6 +213,10 @@ func (r *Registry) ClaimFirst(session, key string) (ok, fresh bool) {
 		return cur == h, false
 	}
 	if len(r.first) >= maxFirst {
+		if !r.boundLogged {
+			r.boundLogged = true
+			log.Printf("projects: %s", boundWarning)
+		}
 		return false, false
 	}
 	next := make(map[string]string, len(r.first)+1)
@@ -242,7 +258,7 @@ func (r *Registry) writeFirst(m map[string]string) error {
 	if err != nil {
 		return err
 	}
-	if len(data) > fileBound {
+	if len(data) > firstFileBound {
 		return errors.New("the flag file would exceed its size bound")
 	}
 	return r.writeAtomic(InstructionsFileName, data)

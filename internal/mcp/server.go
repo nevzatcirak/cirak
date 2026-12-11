@@ -356,7 +356,10 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 				return s.validateOpenCodeSelection(vctx, c, model, agent)
 			}
 		}
-		prompt, release := s.firstPrompt(v.Directory, projects.HarnessOpenCode, a.SessionID, a.Prompt, a.IdempotencyKey, record)
+		prompt, release, e := s.firstPrompt(v.Directory, projects.HarnessOpenCode, a.SessionID, a.Prompt, a.IdempotencyKey, record)
+		if e != nil {
+			return nil, e
+		}
 		x, replay, e := s.Runs.SendPrompt(ctx, c, execution.PromptSpec{Session: id, Prompt: prompt, Key: a.IdempotencyKey, Model: model, Agent: agent, Validate: validate})
 		release(e)
 		record.replay = replay

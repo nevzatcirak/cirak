@@ -70,8 +70,9 @@ type Registry struct {
 	warnings []string
 	// first holds the ADR-033 S4 first-execution flags (instructions.go), in their own file so the registry file keeps its shape; firstOK is false
 	// when that file could not be loaded, and then no flag is recorded and no preamble is sent.
-	first   map[string]string
-	firstOK bool
+	first       map[string]string
+	firstOK     bool
+	boundLogged bool
 }
 
 // Open opens the registry directory and loads the file. An absent file is the empty registry; an unreadable, unsafe or malformed file is an error (the

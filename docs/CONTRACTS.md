@@ -1200,11 +1200,16 @@ Cirak **never reads** an instruction file: they are untrusted repository content
 - **The first-execution flag.** Every `send_prompt` to a project-root session records, before the send, the SHA-256 of the **first** idempotency key the session was sent (also for an
   untrusted project, so a project marked trusted later never gets the preamble on a session that already ran). The preamble goes with that key only: a replay of the same key carries the
   identical prompt (the idempotency fingerprint matches), every other key never does. A definite refusal before any native write (`INVALID_INPUT`, `SESSION_BUSY`, `IDEMPOTENCY_CONFLICT`,
-  `MODEL_NOT_ALLOWED`, `AGENT_NOT_ALLOWED`, `FORBIDDEN`, `NOT_FOUND`) gives the claim back; any other error (an unknown outcome, a timeout, an upstream failure) keeps it, so a prompt that may
-  have run is never followed by a second preamble. The flags live in `instructions.json` in the registry directory (0600, single link, owned by the service user, atomic write, at most 4096
-  sessions; the key is never stored), so the registry file keeps its version-1 shape. A missing file is empty; an unsafe or malformed one is a startup warning and **no preamble is sent**
+  `MODEL_NOT_ALLOWED`, `AGENT_NOT_ALLOWED`, `FORBIDDEN`, `NOT_FOUND`, `SESSION_LIMIT` such as the Claude worker's `disk_low`, and `MODEL_UNAVAILABLE` / `AGENT_UNAVAILABLE` from the live
+  selection read, which runs before admission) gives the claim back; any other error (an unknown outcome, a timeout, an upstream failure) keeps it, so a prompt that may
+  have run is never followed by a second preamble. A `PRE_SUBMISSION_UNAVAILABLE` execution (`native Prompt was not invoked`) also keeps it: that outcome is decided on the execution after
+  `send_prompt` has returned, and the flag holds only a key hash, so a later prompt cannot prove the first one never reached the harness; the session then gets no preamble (the safe
+  direction). Two first prompts racing with different keys: if the claiming one is then refused (and gives the claim back) while the other ran without the preamble, the next prompt
+  carries it although it is not the session's first; this needs a refusal racing a second call and is accepted. The flags live in `instructions.json` in the registry directory (0600, single link, owned by the service user, atomic write, at most 4096
+  sessions and 2 MiB; the key is never stored; a file at the 4096 bound is a startup and `cirak doctor` warning, and the first claim that meets it at run time logs it once), so the registry file keeps its version-1 shape. A missing file is empty; an unsafe or malformed one is a startup warning and **no preamble is sent**
   (the safe direction; the registry stays usable). Only the registry's writer process (the one that runs `onboard_repository`) records flags, so a process that is not the writer never
-  sends the preamble. A prompt whose operator text plus the preamble exceeds the 32 KiB prompt bound is refused `INVALID_INPUT` and the claim is given back.
+  sends the preamble. A prompt whose operator text plus the preamble exceeds the 32 KiB prompt bound is refused `INVALID_INPUT` before any native call, with a message that names the preamble and
+  how many bytes to remove, and the claim is given back.
 - **Limits:** a session that already had executions before S4 has no recorded flag, so its next prompt counts as the first. The console Projects page (S6) does not exist yet; it will show
   the same two words. The `true` default for a deployment with a separate OpenCode user (ADR-033 section 7) is not implemented: the default is `false` everywhere.
 

@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"fmt"
 	"path/filepath"
 
+	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/repository"
 )
@@ -63,15 +65,15 @@ func (s *Server) repositoryView(r repository.Repository) RepositoryView {
 // firstPrompt returns the prompt to send: the operator's prompt, with the constant preamble appended when this is the first execution (by idempotency
 // key) of a session in a registered project's root and the project is trusted. Every prompt of a project session records the first-execution flag, so a
 // project trusted later never gets the preamble on a session that already ran. release gives a fresh claim back after a definite refusal.
-func (s *Server) firstPrompt(dir, harness, session, prompt, key string, record *auditRecord) (string, func(error)) {
+func (s *Server) firstPrompt(dir, harness, session, prompt, key string, record *auditRecord) (string, func(error), error) {
 	none := func(error) {}
 	reg := s.instructionsRegistry()
 	if reg == nil {
-		return prompt, none
+		return prompt, none, nil
 	}
 	_, trusted, ok := reg.ProjectAt(dir, harness)
 	if !ok {
-		return prompt, none
+		return prompt, none, nil
 	}
 	first, fresh := reg.ClaimFirst(session, key)
 	release := none
@@ -83,20 +85,33 @@ func (s *Server) firstPrompt(dir, harness, session, prompt, key string, record *
 		}
 	}
 	if !first || !trusted {
-		return prompt, release
+		return prompt, release, nil
+	}
+	out := projects.WithPreamble(prompt, harness)
+	if len(out) > maxPrompt && len(prompt) <= maxPrompt {
+		err := execution.Fail("INVALID_INPUT", fmt.Sprintf("the prompt plus the project's instruction preamble (%d bytes) exceeds %d bytes; shorten the prompt by %d bytes", len(out)-len(prompt), maxPrompt, len(out)-maxPrompt))
+		release(err)
+		return "", release, err
 	}
 	if record != nil {
 		record.preamble = true
 	}
-	return projects.WithPreamble(prompt, harness), release
+	return out, release, nil
 }
 
-// definiteRefusal is an error after which nothing reached the harness: only the closed refusals checked before any native write. Every other error
-// (an unknown outcome, a timeout, an upstream failure) keeps the claim, so a prompt that may have run is never followed by a second preamble.
+// definiteRefusal is an error after which nothing reached the harness: only the closed refusals decided before any native write (the input and
+// session checks, the selection allowlist and its live read (MODEL_UNAVAILABLE, AGENT_UNAVAILABLE come from the validation that runs before admission),
+// and the Claude worker's caps such as disk_low (SESSION_LIMIT, before the spawn)). Every other error (an unknown outcome, a timeout, an upstream failure)
+// keeps the claim, so a prompt that may have run is never followed by a second preamble. A PRE_SUBMISSION_UNAVAILABLE execution is decided after
+// send_prompt returned, on the execution itself, so it keeps the claim too (CONTRACTS, ADR-033 S4).
 func definiteRefusal(err error) bool {
 	switch envelope(err).Code {
-	case "INVALID_INPUT", "SESSION_BUSY", "IDEMPOTENCY_CONFLICT", "MODEL_NOT_ALLOWED", "AGENT_NOT_ALLOWED", "FORBIDDEN", "NOT_FOUND":
+	case "INVALID_INPUT", "SESSION_BUSY", "IDEMPOTENCY_CONFLICT", "MODEL_NOT_ALLOWED", "AGENT_NOT_ALLOWED", "FORBIDDEN", "NOT_FOUND",
+		"SESSION_LIMIT", "MODEL_UNAVAILABLE", "AGENT_UNAVAILABLE":
 		return true
 	}
 	return false
 }
+
+// maxPrompt is the send_prompt prompt bound (execution.Manager and the Claude adapter refuse a longer prompt).
+const maxPrompt = 32768

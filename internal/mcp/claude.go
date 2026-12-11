@@ -206,7 +206,10 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 		return nil, e
 	}
 	// the chain resolved by this call's admission travels with the call: the runner does not resolve a second time
-	prompt, release := s.firstPrompt(sess.Root, projects.HarnessClaude, a.SessionID, a.Prompt, a.IdempotencyKey, record)
+	prompt, release, e := s.firstPrompt(sess.Root, projects.HarnessClaude, a.SessionID, a.Prompt, a.IdempotencyKey, record)
+	if e != nil {
+		return nil, e
+	}
 	x, replay, e := s.Claude.Send(claudecode.WithAdmitted(ctx, sess.Admitted), id, prompt, a.IdempotencyKey, s.auditPrincipal(), model)
 	release(e)
 	if record != nil {
