@@ -21,10 +21,10 @@ type termLine struct {
 }
 
 const (
-	// openCodeAttachLine is the ADR-031 section 5 line. The port is the maintainer's deployment, and the `attach` form was NOT
-	// checked against the pinned OpenCode version or a running instance: the page says so.
-	openCodeAttachLine = "opencode attach http://127.0.0.1:4196"
-	openCodeAttachNote = "UNVERIFIED: the attach subcommand and its argument form were not checked against the deployed OpenCode version, and the port is the maintainer's; check `opencode attach --help` first."
+	// openCodeAttachNote is the note of the OpenCode terminal hint. The per-session form is the client of the pinned OpenCode 1.19.x (`attach <url> --session
+	// <id>`, ADR-037 S1: read from the v1.19.6 source, not run): it still says UNVERIFIED because no live install was asked. The URL is the operator's
+	// harness.opencode.url (a loopback address), never a literal of this page.
+	openCodeAttachNote = "UNVERIFIED: this form was read from the OpenCode v1.19.6 source (the per-session flag --session), not run against your install; replace <harness.opencode.url> with your harness.opencode.url, and check `opencode attach --help` first."
 	claudeResumeNote   = "Do not resume a session in a terminal while Cirak is running a prompt in it: Cirak does not prevent it (ADR-021 D14 Q1, a residual risk the operator accepts)."
 )
 
@@ -34,7 +34,7 @@ func terminalLines(harness, id string) []termLine {
 	case harness == harnessClaudeCode && strictClaudeID.MatchString(id):
 		return []termLine{{Line: "claude --resume " + id, Note: claudeResumeNote}}
 	case harness == harnessOpenCode && strictOpenCodeID.MatchString(id):
-		return []termLine{{Line: openCodeAttachLine, Note: openCodeAttachNote}}
+		return []termLine{{Line: "opencode attach <harness.opencode.url> --session " + id, Note: openCodeAttachNote}}
 	}
 	return nil
 }
