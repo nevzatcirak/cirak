@@ -1,6 +1,6 @@
 # Cirak attach (ADR-037)
 
-A first-party code-server extension. It opens an OpenCode session of the Cirak console in a terminal (`opencode attach <url> --session <id>`) when the session is idle and you confirm.
+A first-party code-server extension. It opens an OpenCode session of the Cirak console in a terminal (`opencode attach <url> --session <id>`), or a Claude Code session (`claude --resume <uuid>`), when the session is idle, no other writer holds it and you confirm. For Claude the Bridge's single-writer process scan must say `none` (ADR-035 section 4 S3); otherwise you get the console detail view and instructions, never a second writer.
 
 Settings (all required for an attach; there are no defaults for URLs or paths):
 
@@ -10,6 +10,8 @@ Settings (all required for an attach; there are no defaults for URLs or paths):
 | `cirakAttach.opencodeBinary` | Absolute path of the `opencode` client. |
 | `cirakAttach.opencodeUrl` | `harness.opencode.url`, a loopback URL. |
 | `cirakAttach.opencodeUsername` | `harness.opencode.username`, only if it is not `opencode`. |
+| `cirakAttach.claudeBinary` | Absolute path of the `claude` client (Claude sessions only). |
+| `cirakAttach.claudeConfigDir` | `CLAUDE_CONFIG_DIR` of the Claude worker profile (absolute); empty means the variable is not set. Never taken from the link. |
 | `cirakAttach.opencodePasswordFile` | `harness.opencode.password_file` (absolute, `0600`, yours): passed through the environment, never in argv or a log. |
 
 Build and check (Node 22.13 or later, no package manager, no network):
