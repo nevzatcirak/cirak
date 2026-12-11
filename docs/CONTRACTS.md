@@ -399,6 +399,17 @@ code has no exec call): the reload and start commands are printed, quoted, for t
 - Not done by this release: a real systemd or launchd host was not exercised (UNVERIFIED), the unit's
   `ExecStart` is fixed at `/usr/bin/cirak`, and the service is never started by init.
 
+### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)
+
+- A Claude Code session started in a terminal has no record in the Bridge's own history store (that store holds the turns this Bridge ran). Its row and detail page used to show last
+  activity `-`, and its repository on the Overview, whose link was tied to a session with a recorded activity, lost its "Open in VS Code" link. The row's last activity is now the
+  **later of** the Bridge's last record and the transcript's **modification time**, which the names-only resolution already carries from an `lstat` (the transcript is never opened,
+  ADR-021 A1 section 3.3); the repository link no longer depends on any session having an activity. The title stays the label or the id, and the executions and the transcript stay
+  empty for such a session: reading a transcript's content is a decision of ADR-021 A1 and is not changed here (the detail page says so in one line).
+- The Claude detail page's working-tree line says why it differs from OpenCode's (`a Claude Code session has no native diff, while an OpenCode session's diff comes from OpenCode itself;
+  run git diff in the project folder`): the Bridge runs no git (ADR-023 section 1.3). The OpenCode terminal hint is `opencode attach <harness.opencode.url> --session <id>`, UNVERIFIED
+  (read from the OpenCode v1.19.6 source, ADR-037 S1).
+
 ### `cirak doctor` (ADR-027 S3)
 
 `cirak doctor [--config path] [--listen addr] [--read-only] [--token-file path] [--from-unit name | --env-file path]

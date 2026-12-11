@@ -55,7 +55,7 @@
 <div class="session-grid"><section class="card" aria-labelledby="h-tl">
 <h2 id="h-tl">Execution timeline</h2>
 <details class="hint"><summary>How to read this chart</summary><p class="label">Newest first. The liveness report is advisory: it never changes an execution and the Bridge takes no action. Each bar is one execution, coloured by its state as of this page; there is no state history, and the list starts when the Bridge started because it is kept in memory only.</p></details>
-<p>No executions recorded by this Bridge process.</p>
+<p>No executions recorded by this Bridge process. A Claude Code session that was run in a terminal has none: the Bridge reads only the modification time of its transcript (the last activity), never its content (ADR-021 A1 section 3.3).</p>
 
 </section><section class="card" aria-labelledby="h-transcript">
 <h2 id="h-transcript">Transcript</h2>
