@@ -111,3 +111,23 @@ func TestLoopbackListenIsAllowedLikeTheBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// ADR-033 S5: console.projects_socket is optional (unset: the gate is read-only), absolute and clean, and never the dashboard socket.
+func TestProjectsSocketKeyIsOptionalAbsoluteAndNeverTheDashboardSocket(t *testing.T) {
+	c, err := load(goodEnv())
+	if err != nil || c.ProjectsSocket != "" {
+		t.Fatalf("unset: %+v %v", c, err)
+	}
+	e := goodEnv()
+	e["CIRAK_CONSOLE_PROJECTS_SOCKET"] = "/run/user/1000/cirak/projects.sock"
+	if c, err := load(e); err != nil || c.ProjectsSocket != "/run/user/1000/cirak/projects.sock" {
+		t.Fatalf("set: %+v %v", c, err)
+	}
+	for name, v := range map[string]string{"relative": "projects.sock", "unclean": "/run/x/../projects.sock", "the dashboard socket": "/run/user/1000/cirak/dashboard.sock", "trailing slash": "/run/x/"} {
+		e := goodEnv()
+		e["CIRAK_CONSOLE_PROJECTS_SOCKET"] = v
+		if _, err := load(e); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

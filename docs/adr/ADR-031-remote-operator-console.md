@@ -34,7 +34,7 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
 ## 0. Summary of the recommendations
 
 1. **Exposure.** The dashboard keeps its `0700` Unix socket and gains **no** non-loopback listener. A small separate
-   gate, `cirak console serve`, listens on the private address with TLS, accepts only GET/HEAD for a closed path set,
+   gate, `cirak console serve`, listens on the private address with TLS, accepts only GET/HEAD for a closed path set (plus, since the ADR-033 S5 amendment below, exactly two POST templates),
    is started only with TLS, requires **three per-request checks** (Host and Origin, a shared-secret header, a non-empty
    allowlisted identity pair) and reverse-proxies to the socket (section 2).
 2. **Identity.** The identity is read only after the gate passed; the allowlist is Cirak's own config, independent of
@@ -81,7 +81,7 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
 - Listens on `console.listen` (an RFC1918/ULA address, same address policy as `CIRAK_LISTEN`: no wildcard, no public,
   no name) with TLS (`console.tls_cert`, `console.tls_key`); it refuses to start without both. The Traefik backend
   transport verifies the certificate (`serversTransport`), as for the Bridge.
-- Methods: `GET` and `HEAD` only (anything else is `405`). **No request may carry a body**: the gate refuses with `400`,
+- Methods: `GET` and `HEAD` only (anything else is `405`; **amended by ADR-033 S5: `POST` on exactly two templates when `console.projects_socket` is set, see the amendment at the end of section 6**). **No request may carry a body**: the gate refuses with `400`,
   before any upstream call, when `r.ContentLength != 0` on every protocol, **or** `r.Body != http.NoBody` on HTTP/1
   only (a Go HTTP/2 server supplies a synthetic body even for END_STREAM), **or** a `Transfer-Encoding` or an `Expect`
   header is present. The test is on the request object, not only on headers, because an h2 `GET` with DATA frames and
@@ -434,15 +434,23 @@ rare page that both shrinks and resumes, inside the existing budget of five.
 
 ## 6. Invariants (a slice that breaks one is refused)
 
-1. The dashboard keeps no non-loopback listener and no new route that mutates; the `Source` interface stays read-only.
+1. The dashboard keeps no non-loopback listener and no new route that mutates; the `Source` interface stays read-only. **(Amended by ADR-033 S5: the gate is no longer "GET/HEAD only": it also proxies exactly two `POST` templates, and only to the Bridge's dedicated projects socket; the dashboard still gains no route that mutates.)**
 2. Without the secret header **or** without an allowlisted identity pair, the gate answers `403` and makes **no**
    upstream call (a test counts upstream calls).
 3. The gate's own listener refuses to start without TLS, a host list, a secret file and an identity allowlist of exactly one entry.
 4. No secret value (gate secret, token, password) appears in argv, environment, config files in the repository, logs,
    audit lines, pages or test output; the secret file is read once at start and compared in constant time.
 5. No path is built from a request: the deep link and every native `directory` value come from the admitted session.
-6. The gate's journal lines carry the operator, the route template, the outcome and (allowed requests only) a session id; **never** content, query values or headers.
+6. The gate's journal lines carry the operator, the route template, the outcome and (allowed requests only) a session id; **never** content, query values or headers. **(Amended by ADR-033 S5: the two write templates, `/projects` and `/projects/{name}/onboard`, are journalled as route templates with the same fields; the write audit lines `project_register` and `project_onboard` add only the validated project name and a closed error code.)**
 7. No Lokman code; D28 applies (token values only); no change to the two-user Claude mode or the MCP tool contract.
+
+**Amendment (ADR-033 S5, #1118; applies from the day S5 merges).** ADR-031 invariant 1 and the gate's "GET/HEAD only" rule read: **GET/HEAD, plus the two `POST` templates
+`/projects` and `/projects/{name}/onboard`, and nothing else.** The gate proxies them **only** to the projects socket (`console.projects_socket`, a second `0700` Unix socket
+that the Bridge serves and that exposes only the projects service); the dashboard socket stays read-only and the admin socket is never reached. A write surface exists only when
+that key is set. On a `POST` the gate applies, after the Host, secret and identity checks of this ADR and in this order: the `Origin` is **required** and exactly
+`https://<console host>`; the custom header `X-Cirak-Console-Action: 1` exactly once; `Sec-Fetch-Site: same-origin` when the browser sends it; no query string; `Content-Type:
+application/json` exactly; a body of at most 4 KiB; a body decoded strictly (no unknown or duplicate field). Every refusal makes **zero** calls to either socket. The upstream request
+is built from the matched template and the validated fields; no client header and no other client byte reaches the socket. The invariants 2 to 5 and 7 are unchanged.
 
 ## 7. Deployment split
 

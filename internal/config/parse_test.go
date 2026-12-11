@@ -20,7 +20,7 @@ func TestParseAcceptsTheDocumentedShape(t *testing.T) {
 	  "lifecycle": {"config_file": "/etc/cirak/lifecycle.json"}, "overlay": {"dir": "/var/lib/cirak/overlay"},
 	  "permission": {"relay": "off", "incarnation": "off"},
 	  "dashboard": {"socket": "/run/cirak-dashboard/dash.sock", "addr": "", "redact_extra": []},
-	  "console": {"listen": "10.0.0.2:9443", "tls_cert": "/etc/cirak/console.crt", "tls_key": "/etc/cirak/console.key", "socket": "/run/cirak-dashboard/dash.sock", "hosts": ["console.example.test"], "gate_secret_file": "/etc/cirak/console-gate.secret", "code_url": "https://code.example.test/", "code_hosts": ["code.example.test"], "allowed_identities": "[{\"user\":\"maintainer\",\"email\":\"maintainer@example.test\"}]"},
+	  "console": {"listen": "10.0.0.2:9443", "tls_cert": "/etc/cirak/console.crt", "tls_key": "/etc/cirak/console.key", "socket": "/run/cirak-dashboard/dash.sock", "projects_socket": "/run/cirak-projects/projects.sock", "hosts": ["console.example.test"], "gate_secret_file": "/etc/cirak/console-gate.secret", "code_url": "https://code.example.test/", "code_hosts": ["code.example.test"], "allowed_identities": "[{\"user\":\"maintainer\",\"email\":\"maintainer@example.test\"}]"},
 	  "projects": {"remote_allow": ["shyntr"], "clone_root": "/srv/cirak/projects", "registry_dir": "/var/lib/cirak/projects", "default_harnesses": ["opencode"], "credential_file": "/etc/cirak/github-token", "max_projects": 50, "onboard_per_hour": 10, "credential_helper": "/opt/cirak/bin/git-credential-helper", "clone_max_bytes": 2147483648, "clone_timeout_s": 600, "trust_project_config": []},
 	  "limits": {"token_max_lifetime": "168h", "claude_max_turns": 20, "claude_max_budget_usd": "", "claude_run_max": "15m", "claude_worker_max_turns": 300, "claude_worker_run_max": "3h", "claude_worker_max_budget_usd": "", "claude_worker_min_free": 4294967296},
 	  "liveness": {"no_progress_s": 120, "tool_long_s": 600, "monitor_max_s": 7200},
@@ -120,8 +120,8 @@ func TestEveryKeyIsInTheSchemaOnceWithADistinctEnvName(t *testing.T) {
 			t.Errorf("Lookup(%s)", k.Path)
 		}
 	}
-	if len(Keys) != 72 {
-		t.Errorf("ADR-027 section 1.3, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys, the seven ADR-031 S1 console keys, the two S5 deep-link keys, the seven ADR-033 S1 and three S2 projects keys, the ADR-032 S1 doctor.acknowledge key, the #993 liveness.monitor_max_s key and the six ADR-035 S2 worker keys and the ADR-033 S3 projects.trust_project_config key have 72 keys, the schema has %d", len(Keys))
+	if len(Keys) != 73 {
+		t.Errorf("ADR-027 section 1.3, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys, the seven ADR-031 S1 console keys, the two S5 deep-link keys, the seven ADR-033 S1 and three S2 projects keys, the ADR-032 S1 doctor.acknowledge key, the #993 liveness.monitor_max_s key and the six ADR-035 S2 worker keys and the ADR-033 S3 projects.trust_project_config key and the ADR-033 S5 console.projects_socket key have 73 keys, the schema has %d", len(Keys))
 	}
 	// Exactly one key is display-only (section 1.2).
 	var open []string
