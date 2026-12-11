@@ -105,8 +105,8 @@ title or a path, and is omitted otherwise.
   **Do not resume a session in a terminal while Cirak is running a prompt in it:** Cirak does not prevent it (ADR-021 D14 Q1
   accepts the residual risk and tells operators not to resume concurrently). The behaviour of two writers in one session is
   not verified.
-- OpenCode: `opencode attach http://127.0.0.1:4196`. This form is UNVERIFIED: the `attach` subcommand and its argument form were
-  not checked against the pinned OpenCode version or a running instance, and the port is the maintainer's deployment's. Run
+- OpenCode: `opencode attach <harness.opencode.url> --session <id>` (the page shows your session's id). This form is UNVERIFIED: the per-session flag `--session` was read from
+  the OpenCode v1.19.6 source (ADR-037 S1), not run against your install; replace `<harness.opencode.url>` with your `harness.opencode.url` (a loopback address) and run
   `opencode attach --help` before relying on it.
 
 ## Acceptance checklist

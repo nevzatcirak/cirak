@@ -78,7 +78,7 @@ var ErrNoGit = errors.New("dashboard: the Bridge runs no git")
 // unavailableReason maps an error to a closed reason; the error text is never shown.
 func unavailableReason(err error) string {
 	if errors.Is(err, ErrNoGit) {
-		return "the Bridge runs no git (ADR-023 section 1.3)"
+		return "the Bridge runs no git (ADR-023 section 1.3): a Claude Code session has no native diff, while an OpenCode session's diff comes from OpenCode itself; run `git diff` in the project folder"
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return "timeout"

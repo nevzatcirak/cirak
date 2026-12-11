@@ -438,6 +438,11 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 		}
 		r.LastActivity = at
 	}
+	// A session the Bridge never ran (one started in a terminal) has no record in its own history store. The names-only resolution already carries the
+	// transcript's modification time (an lstat; the transcript is never opened): the later of the two signals is the row's last activity (task #1099).
+	if sess.Admitted != nil && sess.Admitted.MTime.After(r.LastActivity) {
+		r.LastActivity = sess.Admitted.MTime
+	}
 	if d.roots != nil {
 		r.LifecycleRoot = d.roots.RootOf(sess.Root)
 	}

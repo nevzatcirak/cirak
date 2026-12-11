@@ -224,7 +224,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </tr>
 {{with .Report}}<tr class="detail"><td colspan="5"><div id="report">{{template "report" .}}</div></td></tr>
 {{end}}{{with .Perm}}<tr class="perm-row"><td colspan="5" id="perm">{{template "perm" .}}</td></tr>
-{{end}}{{end}}</tbody></table></div>{{else}}<p>No executions recorded by this Bridge process.</p>{{end}}
+{{end}}{{end}}</tbody></table></div>{{else}}<p>No executions recorded by this Bridge process.{{if eq .Harness "claudecode"}} A Claude Code session that was run in a terminal has none: the Bridge reads only the modification time of its transcript (the last activity), never its content (ADR-021 A1 section 3.3).{{end}}</p>{{end}}
 {{if $.Truncate}}<p class="label">{{$.Truncate}}</p>{{end}}
 </section>{{if $.ClaudeTranscript}}<section class="card" aria-labelledby="h-transcript">
 <h2 id="h-transcript">Transcript</h2>
