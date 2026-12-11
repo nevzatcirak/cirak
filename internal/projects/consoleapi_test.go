@@ -309,3 +309,21 @@ func TestConsoleHandlerServesExactlyTwoTemplates(t *testing.T) {
 		t.Fatalf("templates: %v", got)
 	}
 }
+
+// Only the two templates answer a POST: every other path, whatever it looks like, is 404 and changes nothing.
+func TestConsoleHandlerAnswersOnlyTwoPaths(t *testing.T) {
+	ch := newConsoleHarness(t, true)
+	if _, err := ch.reg.Add("shyntr", "shyntr/shyntr", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/projects/pause", "/projects/shyntr/pause", "/projects/shyntr/delete", "/projects/shyntr/update", "/projects/shyntr/status", "/projects/shyntr", "/projects/shyntr/onboard/",
+		"/project", "/projects/", "/api/projects", "/mcp", "/", "/projects/shyntr/trust", "/projects/shyntr/onboard.json"} {
+		w, out := ch.do(creq{target: p, body: onbBody})
+		if w.Code != 404 || out["error_code"] != "NOT_FOUND" {
+			t.Errorf("POST %s: %d %v", p, w.Code, out)
+		}
+	}
+	if len(ch.reg.List()) != 1 || len(ch.onb.calls) != 0 {
+		t.Error("a path outside the two templates changed something")
+	}
+}

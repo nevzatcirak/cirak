@@ -186,8 +186,9 @@ func TestWriteSurfaceRefusalsNeverTouchEitherSocket(t *testing.T) {
 		if b := w.Body.String(); strings.Contains(b, "shyntr") || strings.Contains(b, testSecret) {
 			t.Errorf("%s: the refusal echoes a request value: %q", tc.name, b)
 		}
-		if len(rig.audit) > 1 {
-			t.Errorf("%s: %d project audit lines", tc.name, len(rig.audit))
+		// every refused POST and every refused write method is audited (ADR-033 section 2: every outcome); a GET or HEAD is the read surface's
+		if want := tc.r.Method != "GET" && tc.r.Method != "HEAD"; want && len(rig.audit) != 1 || !want && len(rig.audit) != 0 {
+			t.Errorf("%s: %d project audit lines (a refused %s)", tc.name, len(rig.audit), tc.r.Method)
 		}
 		for _, a := range rig.audit {
 			if a.Outcome != "refused" || a.Reason != tc.reason || (a.Operator != "") != tc.op {
@@ -329,8 +330,8 @@ func TestOnlyTwoPostTemplatesExist(t *testing.T) {
 	for _, p := range paths {
 		rig := newWriteGate(t, true)
 		body := regJSON
-		if strings.HasSuffix(p, "/onboard") {
-			body = onbJSON
+		if strings.HasSuffix(p, "/onboard") || strings.HasSuffix(p, "/pause") || strings.HasSuffix(p, "/delete") {
+			body = onbJSON // a valid onboard body: a third template would accept it
 		}
 		serve(rig.g, wreq(p, body))
 		if rig.dash.count() != 0 {
