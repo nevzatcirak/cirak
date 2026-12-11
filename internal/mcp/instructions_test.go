@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -314,5 +315,124 @@ func TestAnUncertainFirstPromptKeepsTheClaim(t *testing.T) {
 	}
 	if got := promptOf(t, v.flow.firstBody(t, 0)); got != "second task" {
 		t.Fatalf("a prompt after an uncertain first one got the preamble: %q", got)
+	}
+}
+
+// R1091-FIX-1 F1: with the feature on, a session whose directory is outside every registered project, or in a subdirectory of a project root, carries no
+// instructions block and gets no preamble.
+func TestASessionOutsideAProjectRootGetsNoInstructionsAndNoPreamble(t *testing.T) {
+	for name, where := range map[string]func(v *instrEnv) string{
+		"outside every project": func(v *instrEnv) string { return v.e.rootA },
+		"a subdirectory of a project root": func(v *instrEnv) string {
+			sub := filepath.Join(v.dir, "sub")
+			if err := os.Mkdir(sub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return sub
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newInstrEnv(t, true)
+			dir := where(v)
+			if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(fileInjection), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			pol, err := security.New([]string{v.e.rootA, v.e.rootB}, []string{"ses_new1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.e.s.Policy = pol
+			v.flow.mu.Lock()
+			v.flow.root = dir
+			v.flow.mu.Unlock()
+			out, err := v.e.s.call(v.ctx, "get_session", args{SessionID: "opencode:ses_new1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess := out.(Session)
+			if sess.Directory != dir || sess.Instructions != nil {
+				t.Fatalf("get_session for %s: directory %q instructions %+v", dir, sess.Directory, sess.Instructions)
+			}
+			if name == "outside every project" {
+				if sess.Repository == nil {
+					t.Fatal("no repository")
+				}
+				rout, err := v.e.s.call(v.ctx, "get_repository", args{RepositoryID: sess.Repository.ID})
+				if err != nil || rout.(RepositoryView).Instructions != nil {
+					t.Fatalf("get_repository outside every project: %+v %v", rout, err)
+				}
+			}
+			if _, err := v.send(t, "first task", "instr-key-0011"); err != nil {
+				t.Fatal(err)
+			}
+			if got := promptOf(t, v.flow.firstBody(t, 0)); got != "first task" {
+				t.Fatalf("a session outside a project root got the preamble: %q", got)
+			}
+		})
+	}
+}
+
+// R1091-FIX-1 F3: every refusal that provably precedes the native write gives the claim back; the outcomes that may have delivered keep it.
+func TestDefiniteRefusalCodes(t *testing.T) {
+	for _, c := range []string{"INVALID_INPUT", "SESSION_BUSY", "IDEMPOTENCY_CONFLICT", "MODEL_NOT_ALLOWED", "AGENT_NOT_ALLOWED", "FORBIDDEN", "NOT_FOUND",
+		"SESSION_LIMIT", "MODEL_UNAVAILABLE", "AGENT_UNAVAILABLE"} {
+		if !definiteRefusal(execution.Fail(c, "x")) {
+			t.Errorf("%s keeps the claim", c)
+		}
+	}
+	for _, c := range []string{"UNKNOWN_OUTCOME", "UPSTREAM_TIMEOUT", "UPSTREAM_FAILURE", "INTERNAL", "PRE_SUBMISSION_UNAVAILABLE"} {
+		if definiteRefusal(execution.Fail(c, "x")) {
+			t.Errorf("%s gives the claim back", c)
+		}
+	}
+}
+
+// R1091-FIX-1 F3, end to end: a first prompt refused MODEL_UNAVAILABLE by the live selection read (before any native write) leaves the preamble for the
+// next prompt.
+func TestAFirstPromptRefusedByTheLiveSelectionKeepsThePreamble(t *testing.T) {
+	v := newInstrEnv(t, true)
+	v.e.s.Routing = &RoutingConfig{AllowedModels: []string{"p/a", "p/b"}, AllowedAgents: []string{"build", "plan"}, DefaultModel: "p/a", DefaultAgent: "build"}
+	v.e.s.Selection = NewSelectionCache(time.Minute)
+	broken := true
+	v.e.setFlowHook(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/config/providers" && broken {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return true
+		}
+		return v.flow.ServeHTTP(w, r)
+	})
+	_, err := v.e.s.call(v.ctx, "send_prompt", args{SessionID: "opencode:ses_new1", Prompt: "first task", IdempotencyKey: "instr-key-0012", Model: "p/a", Agent: "build"})
+	if codeOf(err) != "MODEL_UNAVAILABLE" {
+		t.Fatalf("the refused prompt: %v", err)
+	}
+	broken = false
+	out, err := v.e.s.call(v.ctx, "send_prompt", args{SessionID: "opencode:ses_new1", Prompt: "next task", IdempotencyKey: "instr-key-0013", Model: "p/a", Agent: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, _ := out.(execution.Execution)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if got, err := v.e.s.Runs.Get(v.ctx, x.ID); err == nil && got.State != "running" && got.State != "submitting" {
+			break
+		}
+	}
+	if got := promptOf(t, v.flow.firstBody(t, 0)); !strings.HasSuffix(got, projects.Preamble(projects.HarnessOpenCode)) {
+		t.Fatalf("the first delivered prompt lost the preamble: %q", got)
+	}
+}
+
+// R1091-FIX-1 F6: the 32 KiB refusal says that the preamble pushed the prompt over.
+func TestTheOversizeRefusalNamesThePreamble(t *testing.T) {
+	v := newInstrEnv(t, true)
+	room := 32768 - len(projects.PreambleSeparator+projects.Preamble(projects.HarnessOpenCode))
+	_, err := v.e.s.call(v.ctx, "send_prompt", args{SessionID: "opencode:ses_new1", Prompt: strings.Repeat("a", room+1), IdempotencyKey: "instr-key-0014"})
+	if codeOf(err) != "INVALID_INPUT" || !strings.Contains(envelope(err).Message, "preamble") {
+		t.Fatalf("the oversize refusal: %v", err)
+	}
+	v.flow.mu.Lock()
+	posts := v.flow.posts
+	v.flow.mu.Unlock()
+	if posts != 0 {
+		t.Fatalf("%d POSTs", posts)
 	}
 }

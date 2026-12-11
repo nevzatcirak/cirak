@@ -1,6 +1,8 @@
 package projects
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -233,5 +235,56 @@ func TestOnboardRegistersTheProjectUntrusted(t *testing.T) {
 	e, ok := h.reg.Get("shyntr")
 	if !ok || e.TrustInstructions || res.Entry.TrustInstructions {
 		t.Fatalf("the onboarded entry is trusted: %+v %+v", e, res.Entry)
+	}
+}
+
+// R1091-FIX-1 F2: a process that is not the registry's writer never records a flag and never sends the preamble, even with a usable (absent) flag file.
+func TestANonWriterNeverClaimsAndWritesNoFlagFile(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.CloneRoot = t.TempDir()
+	w := open(t, cfg, true)
+	if _, err := w.Add("shyntr", "shyntr/shyntr", []string{HarnessOpenCode}, true); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	ro, err := Open(cfg, bothHarnesses, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if ok, fresh := ro.ClaimFirst("opencode:ses_abc", "key-first-0001"); ok || fresh {
+		t.Fatalf("a non-writer claimed: %v %v", ok, fresh)
+	}
+	if _, err := os.Lstat(filepath.Join(cfg.RegistryDir, InstructionsFileName)); !os.IsNotExist(err) {
+		t.Fatalf("a non-writer wrote the flag file: %v", err)
+	}
+	ro.ReleaseFirst("opencode:ses_abc", "key-first-0001")
+	if _, err := os.Lstat(filepath.Join(cfg.RegistryDir, InstructionsFileName)); !os.IsNotExist(err) {
+		t.Fatalf("a non-writer's release wrote the flag file: %v", err)
+	}
+}
+
+// R1091-FIX-1 F5: a flag file at the 4096-session bound is named at load (a doctor line and a startup line), so "no new session gets the preamble" is
+// visible.
+func TestAFlagFileAtTheBoundIsAWarning(t *testing.T) {
+	r, cfg, _ := instrReg(t, true)
+	r.Close()
+	m := make(map[string]string, maxFirst)
+	for i := range maxFirst {
+		m[fmt.Sprintf("opencode:ses_%06d", i)] = strings.Repeat("a", 64)
+	}
+	b, err := json.Marshal(firstBody{V: 1, First: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.RegistryDir, InstructionsFileName), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again := open(t, cfg, true)
+	if !strings.Contains(strings.Join(again.Warnings(), "\n"), "4096") {
+		t.Fatalf("no warning names the bound: %v", again.Warnings())
+	}
+	if ok, _ := again.ClaimFirst("opencode:ses_new", "key-first-0001"); ok {
+		t.Fatal("a session past the bound was claimed")
 	}
 }
