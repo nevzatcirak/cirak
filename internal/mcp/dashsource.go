@@ -514,6 +514,13 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 	if r.State == "unknown" && sumErr == nil && !hasNonTerminalExec(execs) {
 		r.State = "idle"
 	}
+	// D70: an idle session whose native transcript ends with an unanswered question is waiting for input. The same bounded, cached read as the MCP tools; a run of this Bridge or
+	// an unknown outcome is already a stronger statement, so only "idle" is refined, and a read that fails leaves the row as it was.
+	if r.State == "idle" && d.cl != nil && d.cl.Claude != nil {
+		if tl, ok := d.cl.claudeNative(context.Background(), sess); ok && tl.Waiting != nil {
+			r.State, r.WaitingQuestion, r.WaitingSince = waitingForInputWord, tl.Waiting.Question, tl.Waiting.At
+		}
+	}
 	return r
 }
 

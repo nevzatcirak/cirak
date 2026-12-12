@@ -1052,8 +1052,8 @@ no child"; weaker than OpenCode's `idle`).
   `user` for a turn start, `assistant` for an assistant block, `tool` for a tool result and `system` for the
   rest, with one part: the record's API projection) plus the additive `source: "bridge_record"`,
   `history_complete`, `first_recorded_at`, `history_truncated`; `limit` returns the newest N (default 5,
-  `parts` as for OpenCode, ADR-034 S3), a `before` cursor is refused `INVALID_INPUT`; the 8 MiB response bound is unchanged. History exists only for turns the
-  Bridge ran (ADR-021 §5). `get_execution_result` returns the same views as for OpenCode (default `summary`; the own turn's messages with `view=full`).
+  `parts` as for OpenCode, ADR-034 S3), a `before` cursor is refused `INVALID_INPUT`; the 8 MiB response bound is unchanged. The Bridge's own record exists only for turns the
+  Bridge ran (ADR-021 §5); for a session it did not run, D70 reads the native transcript instead (below). `get_execution_result` returns the same views as for OpenCode (default `summary`; the own turn's messages with `view=full`).
 - **`get_harness_capabilities` (ADR-012) block for Claude.** `harness: "claudecode"`,
   `version` (the version last seen in `init`), `capabilities` (the init tool list, verbatim,
   informational) and Bridge facts, each "declared by the Bridge", not probed from the CLI:
@@ -1247,6 +1247,31 @@ Cirak **never reads** an instruction file: they are untrusted repository content
 - **Limits:** a session that already had executions before S4 has no recorded flag, so its next prompt counts as the first. The console Projects page (S6) does not exist yet; it will show
   the same two words. The `true` default for a deployment with a separate OpenCode user (ADR-033 section 7) is not implemented: the default is `false` everywhere.
 
+### D70: the native transcript of a Claude session (task #1124): history for sessions the Bridge did not run, and `waiting_for_input`
+
+Both answers read the tail of **one admitted transcript**, read-only. Only a session admitted by root (single-user mode) carries one; an explicit-list session never does, and an adapter without the reader (`claudewire.Harness.NativeTail`)
+has neither answer. The rules of the reader, in `claudecode.ReadTail` and ADR-021 A1 section 3.3 (amended): the admitted chain is re-checked before the open; one open, `O_NOFOLLOW|O_NONBLOCK`; the checks are on the descriptor (regular file,
+the service user's, one link; a link, FIFO, device, directory or another owner is `ErrTailRefused`, never blocked on); the last 256 KiB only; a line over 64 KiB, a line that is not JSON and a sidechain (subagent) line are skipped, never an error of the read;
+at most 400 records; each text has its control characters (C0, DEL and C1) replaced by spaces, is redacted with the history store's rules and then capped at 8 KiB; a tool use carries its name only, except the question; nothing is executed or logged. A failed read is "no native answer", never an error to the caller.
+
+- **`read_session_history`**: when the Bridge's own record of the session is **empty** and the session has an admitted transcript, the answer is built from the tail with `source: "native_transcript"`, `history_complete: false`,
+  `history_truncated` (true when the file or the record cap held more), `first_recorded_at` (the first kept record's time) and messages `nat_<n>` (role `user`, `assistant` or `tool`; one part each: `text`; `tool_use` with `name`, `id` and, for the question, its `text`;
+  `tool_result` with `tool_use_id` and, only with `parts=all`, its `text`). `limit` returns the newest N (default 5). When the Bridge has records of its own, they win and the answer stays `bridge_record`; `before` is still refused for a Claude session.
+- **`waiting_for_input`** is an additive session state for a Claude Code session. A session reads `waiting_for_input` only when the adapter says `idle` **and** the newest record of the main conversation in its transcript is an `AskUserQuestion` tool use
+  (an unanswered question): a tool result for it, a typed prompt or any later assistant work means it was answered or dismissed. `running` and `unknown` are never refined (the transcript is not even read). It is **not** `waiting_for_permission`: that state is one
+  `reply_permission` can answer; this question is not one Cirak can or does answer. `get_session`, `find_sessions` and `list_sessions` then carry `waiting_input: {question, asked_at, age_seconds, source: "native_transcript"}` (the question redacted, at most 2 KiB, at most 4 questions
+  with at most 6 option labels each; `age_seconds` is the age at the call). The `state` filter of `list_catalog` accepts the word. A permission prompt that is not a question is **not detected**: the transcript does not mark it.
+- **Bounds and cost:** a read is **one open and at most 256 KiB**, read in 32 KiB chunks; its context (3 s from the MCP layer) is checked **between 32 KiB chunks**, so a slow read stops within one more chunk; the reader **cannot interrupt a read the kernel has blocked** (a hung network or FUSE file system),
+  so on such a file system the real bound is the window, not the clock. One read per transcript and modification time is reused for 3 s (the list, the detail and the tools share it); a changed modification time reads again at once. The cache holds at most 128 transcripts and is emptied when full: with
+  more than 128 transcripts in one list, **every list call reads them again** (at most 256 KiB each). A cost, not a correctness problem.
+- **The console**: the state chip reads "Waiting for input" (the secondary tone, reserved for states that await a human), the Sessions filter has the word (`?state=waiting_for_input`, which the gate forwards like the other state words), and the detail page shows a read-only card with the
+  question (escaped, redacted again, at most 1500 characters) and when it was asked. The JSON twins carry `waiting_input: {question, asked_at}` and never an age (it would change the ETag every second). The page has no form and no button: Cirak never answers the question.
+- **Limits:** only the `AskUserQuestion` question is detected; the tail window can end before an older question, which is then not seen; a transcript that is rewritten in place under one modification time is read from the cache for up to 3 s; the text is redacted by shape, not by meaning (ADR-021 section 5).
+- **Line shape: UNVERIFIED against a live transcript.** The reader assumes `type` (`user` or `assistant`), `isSidechain`, `timestamp`, `message.content` (a string or blocks), `tool_use {id, name, input}`, `tool_result {tool_use_id, content}` and, for the question, the `questions[]` array of the input with `question`, `header` and `options[].label`.
+  This comes from **fixtures**, not from a live Claude Code transcript (reading one is outside the rules this work runs under). A different live shape **fails silently**: no `waiting_for_input`, the lines counted as skipped (`Tail.Skipped`), the history empty or partial. It never produces a wrong answer from a line it cannot read.
+- **Residuals (same user; recorded, not controls).** (a) There is an intermediate component window between the chain re-check and the open: only the last component is `O_NOFOLLOW`, so an agent of the same user can swap a directory for a link in that window and point the reader at another single-link regular file of its own; what is read is
+  still only `user` or `assistant` JSONL lines, redacted and capped, and the same agent can write the same content into its own transcript, so no new capability. (b) The same agent can append a fake `AskUserQuestion` line to its own transcript and make the console show a fake read-only "Waiting for input" card (escaped, redacted again, capped at 1500 characters, with no form or button).
+
 ### ADR-033 S5: the console write surface (two POST templates; the projects socket)
 
 Off unless `console.projects_socket` (`CIRAK_CONSOLE_PROJECTS_SOCKET`) is set, in the gate **and** in the Bridge. It must be an absolute clean path, and neither `console.socket` nor the admin or dashboard
@@ -1285,7 +1310,7 @@ title, state, updated_at?, created_by_bridge, archived}], next_offset?, aggregat
 
 - Lists exactly the sessions the immutable ACL authorizes (same bounded discovery as
   `find_sessions`); it never lists a session outside the ACL and the lifecycle roots grant
-  nothing here. Filters are exact matches; `state` is `idle|running|waiting_for_permission|
+  nothing here. Filters are exact matches; `state` is `idle|running|waiting_for_permission|waiting_for_input|
   unknown` (`archived` is refused); `updated_since` is RFC 3339 and a session with no native
   update time never matches. Limit default 50, 1-200; offset 0-1000; session-ID order; a
   fresh view, not a snapshot; one total deadline of 10 s.

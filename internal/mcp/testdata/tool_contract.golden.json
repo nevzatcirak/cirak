@@ -586,6 +586,32 @@
                   "title": {
                     "type": "string"
                   },
+                  "waiting_input": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "age_seconds": {
+                        "type": "integer"
+                      },
+                      "asked_at": {
+                        "type": "string"
+                      },
+                      "question": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "question",
+                      "age_seconds",
+                      "source"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "workspace": {
                     "additionalProperties": false,
                     "properties": {
@@ -2401,6 +2427,32 @@
             "title": {
               "type": "string"
             },
+            "waiting_input": {
+              "additionalProperties": false,
+              "properties": {
+                "age_seconds": {
+                  "type": "integer"
+                },
+                "asked_at": {
+                  "type": "string"
+                },
+                "question": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question",
+                "age_seconds",
+                "source"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "workspace": {
               "additionalProperties": false,
               "properties": {
@@ -2925,6 +2977,7 @@
             "idle",
             "running",
             "waiting_for_permission",
+            "waiting_for_input",
             "unknown"
           ],
           "type": "string"
@@ -3447,6 +3500,32 @@
                   },
                   "title": {
                     "type": "string"
+                  },
+                  "waiting_input": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "age_seconds": {
+                        "type": "integer"
+                      },
+                      "asked_at": {
+                        "type": "string"
+                      },
+                      "question": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "question",
+                      "age_seconds",
+                      "source"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
                   },
                   "workspace": {
                     "additionalProperties": false,

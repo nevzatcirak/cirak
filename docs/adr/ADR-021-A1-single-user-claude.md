@@ -366,6 +366,17 @@ root**, subdirectories included (`cd /srv/app/sub && claude` with root `/srv/app
 6. **Real files only.** `~/.claude`, `~/.claude/projects` and `projects/N` must be real directories and `<uuid>.jsonl` a
    regular file by `lstat` (none a symlink; a symlinked `~/.claude` itself is refused, `HOME` being caller-controlled); the file
    is never opened by the Bridge, only `lstat`ed. Symlinks inside the allowed root are never followed during item 3.
+   **Amended by D70 (task #1124; the maintainer decision of that number is the planner's task text, not recorded in this repository): the transcript is still never opened by the discovery, the admission or the Claude child's start, but the Bridge may now
+   read the TAIL of ONE already admitted transcript, read-only, for two answers: `read_session_history` of a session the Bridge did not run, and a question the session is waiting on
+   (`waiting_for_input`).** That reader (`claudecode.ReadTail`, opened through `claudewire`) keeps every rule of this item and adds its own, because the file is hostile text written by an
+   agent: it is the file the admission named, the admitted chain is re-checked first (a changed component, device or inode refuses), it is opened once with `O_NOFOLLOW|O_NONBLOCK`, and
+   the checks are on the descriptor (a regular file, owned by the service user, one link; a FIFO, a device, a link or another owner is refused without blocking); only the last 256 KiB are
+   read, a line over 64 KiB or one that does not parse is skipped, at most 400 records are kept, each text is redacted (the history store's rule list) and capped at 8 KiB, a tool use other than
+   the question carries its name only (never its input), and nothing in it is executed, interpreted or logged. The recorded-open sentinel of section 6 still guards the discovery and the
+   admission; the reader has its own, which proves it opens exactly the admitted file once. A session that is not admitted by root (an explicit-list session) is not read this way.
+   **Line shape (UNVERIFIED against a live transcript).** The reader assumes `type` (`user`/`assistant`), `isSidechain`, `message.content` (a string or blocks), `tool_use`/`tool_result` ids and the `questions[]` array of the `AskUserQuestion` input. They come from fixtures, not from a live Claude Code transcript;
+   a different live shape fails silently (no `waiting_for_input`, lines counted as skipped), never with a wrong answer. **Residuals (same user, recorded, not controls):** (a) the intermediate component window between the chain re-check and the open (only the last component is `O_NOFOLLOW`): an agent of the same user can swap a directory for
+   a link there and point the reader at another regular single-link file of its own, which yields only redacted, capped `user`/`assistant` lines it could write into its own transcript anyway; (b) the same agent can append a fake `AskUserQuestion` line and make the console show a fake read-only "Waiting for input" card (escaped, redacted again, capped, no form).
 7. **Working directory.** The child runs with `cwd` = the resolved project directory `d` (not the whole allowed root), so
    `blockReadsOutsideWorkingDirectories` is as narrow as the session, `claudeMdExcludes` and the deny-list overlap check
    (section 2.5 item 7) use `d`, and the post-init check compares `init.cwd` with `d`.
