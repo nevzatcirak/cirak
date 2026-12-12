@@ -1,0 +1,168 @@
+// Package workspace is ADR-038 slice W0: the Provider interface (section 4.1) and the host provider (section 4.2), which is today's
+// behaviour behind the interface. A workspace is the unit of compute and storage one or more sessions run in; for the host provider the
+// workspace is simply the lifecycle root's directory and nothing is created, started, stopped or removed.
+//
+// W0 is a refactor with no behaviour change: nothing imports this package yet (W1 wires it and adds the configuration keys), there is no
+// Docker or Kubernetes code, and the only provider that can be selected is "host", which is also the default.
+package workspace
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+)
+
+// DefaultKind is the provider used when none is configured (ADR-038 section 3, row 1; section 4.2).
+const DefaultKind = "host"
+
+// Status of a workspace (section 4.1). A host workspace is always running: the shared OpenCode server is not the Bridge's to stop.
+type Status string
+
+const (
+	StatusCreating Status = "creating"
+	StatusRunning  Status = "running"
+	StatusStopped  Status = "stopped"
+	StatusDormant  Status = "dormant"
+	StatusDeleted  Status = "deleted"
+	StatusFailed   Status = "failed"
+	StatusUnknown  Status = "unknown"
+)
+
+// ID is "ws_" and 26 base32 characters (a-z, 2-7), random, chosen by the Bridge.
+type ID string
+
+// ValidID reports whether s has the shape of an ID.
+func ValidID(s string) bool {
+	if len(s) != 3+idChars || !strings.HasPrefix(s, "ws_") {
+		return false
+	}
+	for _, c := range s[3:] {
+		if !(c >= 'a' && c <= 'z' || c >= '2' && c <= '7') {
+			return false
+		}
+	}
+	return true
+}
+
+const (
+	idBytes = 16
+	idChars = 26 // 16 bytes in base32 without padding
+)
+
+var idEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+// NewID makes an ID from 16 bytes read from r (crypto/rand in production). A short read is an error: never a weak ID.
+func NewID(r io.Reader) (ID, error) {
+	var b [idBytes]byte
+	if _, err := io.ReadFull(r, b[:]); err != nil {
+		return "", &Error{Code: CodeUpstream, Reason: ReasonUnavailable}
+	}
+	return ID("ws_" + strings.ToLower(idEncoding.EncodeToString(b[:]))), nil
+}
+
+// RandomID is NewID over crypto/rand.
+func RandomID() (ID, error) { return NewID(rand.Reader) }
+
+// Spec is what a workspace is created from.
+type Spec struct {
+	ID       ID     // chosen by the Bridge
+	Root     string // the lifecycle root path the sessions live under (a host path): absolute and clean
+	Template string // a name from workspace.templates_file; empty for a host root (a root without a template stays host mode)
+	Worker   string // optional: the ADR-035 worker the secrets belong to
+}
+
+// Workspace is a created workspace.
+type Workspace struct {
+	ID       ID
+	Root     string
+	Template string
+	Worker   string
+	Kind     string
+	Status   Status
+}
+
+// Endpoint is where a workspace's OpenCode server is reached: the URL and a REFERENCE to its credential (a name or a file path),
+// never the secret itself.
+type Endpoint struct {
+	URL        string
+	Credential string
+}
+
+// String is the endpoint's text form: the URL and the credential reference.
+func (e Endpoint) String() string { return e.URL + " (credential: " + e.Credential + ")" }
+
+// Receipt is what Archive returns for one workspace; Delete accepts only a receipt that Archive returned for the same ID.
+type Receipt struct {
+	ID       ID
+	Kind     string
+	Exported bool // the artifacts were exported and verified (section 6.3); the host provider exports nothing in W0
+}
+
+// ArtifactSink receives the artifacts of an Archive (section 6.3). The host provider does not call it in W0.
+type ArtifactSink interface {
+	Put(ctx context.Context, id ID, name string, data io.Reader) (digest string, err error)
+}
+
+// Provider is ADR-038 section 4.1.
+type Provider interface {
+	Kind() string // "host", "docker" or "kubernetes"
+
+	// Create makes the workspace for a lifecycle root and a template. Idempotent by ID: a second call with the same ID and spec
+	// returns the existing workspace; with a different spec it refuses. It never starts a harness.
+	Create(ctx context.Context, spec Spec) (Workspace, error)
+	Start(ctx context.Context, id ID) error
+	Stop(ctx context.Context, id ID) error // compute stops; storage stays
+
+	// Archive exports the workspace's artifacts into sink, verifies the export, then removes compute and leaves storage.
+	Archive(ctx context.Context, id ID, sink ArtifactSink) (Receipt, error)
+	// Delete accepts only a receipt Archive returned for this ID; storage is removed; never a host-mode directory.
+	Delete(ctx context.Context, id ID, r Receipt) error
+
+	Status(ctx context.Context, id ID) (Status, error)
+	List(ctx context.Context) ([]Workspace, error) // only workspaces this Bridge labelled
+
+	// Harness access.
+	OpenCode(ctx context.Context, id ID) (Endpoint, error)
+	ClaudeSpawner(id ID) (runner.Spawner, error)
+}
+
+// Error codes and closed reasons (section 4.1: a provider error never carries a daemon's or a check's own text).
+const (
+	CodeForbidden = "FORBIDDEN"
+	CodeInvalid   = "INVALID_INPUT"
+	CodeUpstream  = "UPSTREAM_FAILURE"
+
+	ReasonHostWorkspace   = "host_workspace"     // Delete of a host workspace: refused always
+	ReasonNotBuilt        = "provider_not_built" // docker and kubernetes are named by the ADR and not built yet
+	ReasonInvalidSpec     = "invalid_spec"
+	ReasonRootNotAdmitted = "root_not_admitted"
+	ReasonSpecConflict    = "spec_conflict"
+	ReasonUnavailable     = "workspace_unavailable"
+	ReasonQuota           = "workspace_quota"
+	ReasonUnknown         = "workspace_unknown"
+)
+
+// Error is a provider error: a code and a closed reason.
+type Error struct {
+	Code   string
+	Reason string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("workspace: %s %s", e.Code, e.Reason) }
+
+// New selects the provider named kind: "" is the default, "host". "docker" and "kubernetes" are not built (ADR-038 W2 and later);
+// any other word is not a kind. host configures the host provider.
+func New(kind string, host HostConfig) (Provider, error) {
+	switch kind {
+	case "", DefaultKind:
+		return newHostProvider(host), nil
+	case "docker", "kubernetes":
+		return nil, &Error{Code: CodeForbidden, Reason: ReasonNotBuilt}
+	}
+	return nil, &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
+}
