@@ -229,6 +229,24 @@ a URL parameter reaching argv; a literal server URL; a secret in the URL.
 Mutants: `cwd` taken from the URL; `CLAUDE_CONFIG_DIR` set from the URL; a `claudecode:` id routed to the OpenCode template; `sendText`
 used for the Claude command.
 
+**As built (task #1121, S2).**
+- **The link.** `console.CodeLink.BuildSession` also builds `https://<code host>/?folder=<root>&harness=claudecode&session=claudecode%3A<uuid>` for the harness `claudecode` and the canonical
+  `claudecode:<lower-case uuid>` (`claudecode.ParseSessionID`, nothing else: no upper case, space, newline or suffix); an OpenCode id with the Claude harness, or the reverse, never builds. The session
+  page uses it for a Claude session through the same `dashboard.Options.SessionLink`, from the listed row only, and falls back to the folder link when the builder refuses.
+- **The single-writer word (section 4a).** The Bridge exposes its ADR-035 section 4 S3 process scan, read-only, as one closed word on the **session detail JSON** of a Claude session
+  (`GET /api/state/session/claudecode/<uuid>`, a route the gate already allows): `human_holder` is `none` (the scan completed and found no interactive `claude` of the service user in the
+  session directory, below it or in a directory around it), `found`, or `unknown` (no worker profile, no scan, no process list, over the scan's bound, a cancelled request). It is the optional
+  `dashboard.ClaudeHolderSource` capability (not a `Source` method: the method-set proof is unchanged), implemented by the Claude harness through `Executor.HolderState`, and kept for 3 s per session so the
+  detail poll does not repeat a process scan. It is absent for an OpenCode session and for a Bridge without the capability, and the list never carries it. It starts nothing, takes no guard and reads no environ.
+- **What the extension does for Claude.** The same flow as for OpenCode (the strict link, the console list, the directory from the list, the confirmation, the re-check), plus: for a session that reads idle, unheld and
+  with no execution it reads the detail word, and attaches only on `none`. `found` is watch-only with the instruction to close the other claude by hand; `unknown`, an absent or odd word, another session's detail or an
+  unreadable console is watch-only too (**fail closed: a host without the worker profile gets no writer attach to a Claude session**). A busy session is watch-only whatever the scan says and the scan is not asked.
+  Both checks are repeated once before the terminal opens. The terminal is `createTerminal({ shellPath: <cirakAttach.claudeBinary>, shellArgs: ['--resume', <uuid>], cwd: <the listed directory>, env })`;
+  `env` holds `CLAUDE_CONFIG_DIR` only when `cirakAttach.claudeConfigDir` is set (never from the link or the list) and is empty otherwise. The watch-only view is the console detail page of the session
+  (`/session/claudecode/<uuid>`, the transcript the console already shows). The manifest still declares untrusted workspaces unsupported and virtual workspaces unsupported.
+- **Not verified, not built.** (1) Everything live: that `claude --resume <uuid>` from the listed directory with `CLAUDE_CONFIG_DIR` resumes the session in code-server's terminal, and how code-server hands the link's query to the extension (as for S1). (2) The scan sees
+  processes of the service user only and reads exe, cwd and, for the Node launcher, cmdline: a `claude` of another user, in another PID namespace, or started after the check is not seen; the repeat before the terminal opens narrows the window and does not close it (the residual of section 4). (3) **Which worker's `CLAUDE_CONFIG_DIR`**: the extension has one setting, so a host with several workers needs the right directory for the session's worker, which the extension cannot derive (DESIGN-QUESTION in the PR). (4) Without the worker profile there is no scan and therefore no writer attach to a Claude session (Q5: S2 follows the profile and the scan).
+
 ### S3: busy / watch-only + take-over instructions
 
 - The single-writer check (section 4): idle + confirmation → attach; busy/unknown → watch-only + banner; take-over shows the operator

@@ -1,4 +1,4 @@
-// ADR-037 slice S1: the pure core of the "Cirak attach" extension. No VS Code import, no I/O of its own (the glue injects every read), so every
+// ADR-037 slices S1 and S2: the pure core of the "Cirak attach" extension. No VS Code import, no I/O of its own (the glue injects every read), so every
 // rule below is a plain function a test can call. The extension never trusts the link: it parses it strictly, finds the session in the console's
 // own list, takes the working directory from that list (never from the link), builds the attach argv as a closed array and carries the
 // password through the environment only.
@@ -12,6 +12,9 @@ export interface Link {
 export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 const SESSION_RE = /^opencode:ses_[A-Za-z0-9]{1,128}$/;
+// S2: the canonical Claude Code session id, the form claudecode.ParseSessionID accepts (lower-case, 8-4-4-4-12, nothing else).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CLAUDE_SESSION_RE = /^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_QUERY = 2048;
 
 function fail<T>(reason: string): Parsed<T> {
@@ -56,8 +59,13 @@ export function parseLink(query: string): Parsed<Link> {
   const { folder, harness, session } = got;
   if (folder === undefined || harness === undefined || session === undefined) return fail('the link needs folder, harness and session');
   if (!cleanFolder(folder)) return fail('the folder is not an absolute clean path');
-  if (harness !== 'opencode') return fail('only OpenCode sessions can be attached (harness=opencode)');
-  if (!SESSION_RE.test(session)) return fail('the session id is not an OpenCode session id');
+  if (harness === 'opencode') {
+    if (!SESSION_RE.test(session)) return fail('the session id is not an OpenCode session id');
+  } else if (harness === 'claudecode') {
+    if (!CLAUDE_SESSION_RE.test(session)) return fail('the session id is not a Claude Code session id (claudecode:<lower-case uuid>)');
+  } else {
+    return fail('only OpenCode and Claude Code sessions can be attached (harness=opencode or harness=claudecode)');
+  }
   return { ok: true, value: { folder, harness, session } };
 }
 
@@ -72,7 +80,7 @@ export interface ListedSession {
 
 export interface Found {
   session: ListedSession;
-  nativeId: string; // ses_... (the part after opencode:)
+  nativeId: string; // the part after the harness prefix: ses_... for OpenCode, the uuid for Claude Code
   cwd: string; // the session's own directory, from the console list
 }
 
@@ -243,5 +251,71 @@ export function readPasswordFile(fs: FileApi, path: string): Parsed<string> {
 
 // detailPath is the console page of the session, for the watch-only view (the console detail, no native client).
 export function detailPath(link: Link): string {
-  return '/session/opencode/' + link.session.slice('opencode:'.length);
+  return '/session/' + link.harness + '/' + link.session.slice(link.harness.length + 1);
+}
+
+// ---- ADR-037 S2: Claude Code ---------------------------------------------------------------------------------------------------------------
+
+export type Holder = 'none' | 'found' | 'unknown';
+
+// holderOf reads the single-writer scan word of the Bridge (ADR-035 section 4 S3) from the session detail JSON (GET /api/state/session/claudecode/<uuid>):
+// "none" only when this very session's detail says so, in one of the three words. Anything else (an absent word from a Bridge without the scan, another
+// word, another session, another harness, junk) is "unknown", and unknown withholds the writer attach.
+export function holderOf(detail: unknown, uuid: string): Holder {
+  if (typeof detail !== 'object' || detail === null) return 'unknown';
+  const d = detail as { kind?: unknown; session?: unknown; human_holder?: unknown };
+  if (d.kind !== 'detail' || typeof d.session !== 'object' || d.session === null) return 'unknown';
+  const s = d.session as { harness?: unknown; id?: unknown };
+  if (s.harness !== 'claudecode' || s.id !== uuid) return 'unknown';
+  return d.human_holder === 'none' || d.human_holder === 'found' ? d.human_holder : 'unknown';
+}
+
+// decideClaude is the single-writer check for a Claude session (ADR-037 section 4, section 4a, Q6): the checks of decide (an idle session that holds no Bridge
+// guard and has no execution) AND the scan word "none". A holder or an unknown scan is watch-only with a banner and instructions for the operator; the
+// extension never ends a process and never releases a guard.
+export function decideClaude(s: ListedSession, holder: Holder): Decision {
+  const base = decide(s);
+  if (base.kind === 'watch') return base;
+  if (holder === 'none') return base;
+  if (holder === 'found') {
+    return {
+      kind: 'watch',
+      banner: 'Another claude process of your user holds this session (a terminal, tmux or another editor). A writer attach is withheld: two writers on one transcript lose messages.',
+      takeover: ['To take over, close the other claude (exit it in its own terminal) and open this link again.', 'The extension never ends, kills or interrupts another process.'],
+    };
+  }
+  return {
+    kind: 'watch',
+    banner: 'Cirak could not tell whether another claude holds this session: the single-writer process scan is off, unavailable or did not finish. A writer attach is withheld.',
+    takeover: [
+      'The scan exists only with the Claude worker profile (ADR-035); without it a writer attach to a Claude session is not offered.',
+      'If you have confirmed that no other claude has this session open, resume it yourself in a terminal. The extension will not do it without the scan.',
+    ],
+  };
+}
+
+export interface ClaudeAttachConfig {
+  claudeBinary: string; // absolute path of the claude client
+  claudeConfigDir: string; // CLAUDE_CONFIG_DIR of the worker profile (ADR-035 Q7 a), "" when none is configured
+}
+
+export function validateClaudeConfig(c: ClaudeAttachConfig): Parsed<true> {
+  const bin = c.claudeBinary ?? '';
+  if (typeof bin !== 'string' || !bin.startsWith('/') || !cleanFolder(bin) || bin === '/') return fail('cirakAttach.claudeBinary must be the absolute path of the claude client');
+  const dir = c.claudeConfigDir ?? '';
+  if (dir !== '' && (typeof dir !== 'string' || !cleanFolder(dir) || dir === '/')) return fail('cirakAttach.claudeConfigDir must be an absolute clean path (or empty)');
+  return { ok: true, value: true };
+}
+
+// buildClaudeAttach is the closed template of the Claude attach (ADR-037 S2, C1 and C3): `claude --resume <uuid>` with cwd = the listed session directory.
+// The argv is a closed array (the uuid has passed UUID_RE, never an option), the directory comes from the console list, and CLAUDE_CONFIG_DIR is set only
+// when a worker profile is configured in the settings: never from the link, never from the session list. No secret is involved.
+export function buildClaudeAttach(cfg: ClaudeAttachConfig, uuid: string, cwd: string): Parsed<Command> {
+  const v = validateClaudeConfig(cfg);
+  if (!v.ok) return v;
+  if (!UUID_RE.test(uuid)) return fail('the session id is not a Claude Code session uuid');
+  if (!cleanFolder(cwd)) return fail('the session directory is not an absolute clean path');
+  const env: Record<string, string> = {};
+  if ((cfg.claudeConfigDir ?? '') !== '') env.CLAUDE_CONFIG_DIR = cfg.claudeConfigDir;
+  return { ok: true, value: { shellPath: cfg.claudeBinary, shellArgs: ['--resume', uuid], cwd, env } };
 }

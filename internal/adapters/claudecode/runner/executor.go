@@ -986,6 +986,28 @@ func (e *Executor) ownPIDs() map[int]bool {
 	return own
 }
 
+// HolderState is the single-writer process scan of a Bridge start, asked read-only by the console (ADR-037 S2, gated on ADR-035 section 4 S3) before it
+// lets a human open a writer terminal: "found" when an interactive claude of the service user holds dir, a directory below it or one around it; "none" when
+// the scan completed and found no such process; "unknown" whenever the scan cannot say none (no worker profile, no scan configured, no process list, over its
+// bound, a cancelled request). It starts nothing, takes no guard and reads no environ (the scan's ProcFS has no such method). The Bridge's own children never
+// count. The transcript-quiet rule of a start is not part of it: that one protects Cirak's run, this one a human attach.
+func (e *Executor) HolderState(ctx context.Context, dir string) string {
+	su := e.cfg.SingleUser
+	if su == nil || su.Worker == nil || su.Worker.Holders == nil || dir == "" {
+		return "unknown"
+	}
+	ctx, cancel := context.WithTimeout(ctx, claudecode.DefaultScanBound+time.Second)
+	defer cancel()
+	n, err := su.Worker.Holders.Holders(ctx, dir, e.ownPIDs())
+	switch {
+	case err != nil:
+		return "unknown"
+	case n > 0:
+		return "found"
+	}
+	return "none"
+}
+
 // holderRefusal is the SESSION_BUSY of a start refused by the single-writer check. The reason is a closed word; the message carries the process
 // count only, never a pid, a path or a command line.
 func holderRefusal(reason, text string) *execution.Error {
