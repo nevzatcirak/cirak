@@ -518,3 +518,48 @@ func TestReadTailStopsWhenItsContextEnds(t *testing.T) {
 		t.Fatalf("a live context: %v %d records", err, len(tl.Records))
 	}
 }
+
+// D71 DQ-A (review #1130 N1): waiting_for_input fails closed. A line after the question that the reader cannot read (malformed JSON, a conversation line or block
+// in a shape it does not know, a line over the line bound) may be the answer, so the question is not reported as waiting; WaitingWithheld says why. A well-formed
+// line of another type (a summary, a system note) or a subagent's line carries no answer and changes nothing; an unreadable line BEFORE the question changes nothing.
+func TestAWaitingQuestionFailsClosedWhenALineAfterItCannotBeRead(t *testing.T) {
+	q := "Which database should I use?"
+	ask := askQuestion("2026-12-12T09:30:00Z", "toolu_q1", q)
+	cases := []struct {
+		name     string
+		lines    []string
+		waiting  bool
+		withheld bool
+	}{
+		{"nothing after the question", []string{ask}, true, false},
+		{"malformed JSON after the question", []string{ask, `{"type":"user","message":`}, false, true},
+		{"#1130 N1: the answer in a shape the reader skips", []string{ask, `{"type":"user","timestamp":"2026-12-12T09:31:00Z","message":{"role":"user","content":{"answer":"Alpha"}}}`}, false, true},
+		{"a conversation line whose message cannot be read", []string{ask, `{"type":"user","timestamp":"2026-12-12T09:31:00Z","message":"Alpha"}`}, false, true},
+		{"a tool result block in a shape the reader drops", []string{ask, `{"type":"user","timestamp":"2026-12-12T09:31:00Z","message":{"role":"user","content":[{"type":"tool_result","content":"Alpha"}]}}`}, false, true},
+		{"a block that is not an object", []string{ask, `{"type":"user","timestamp":"2026-12-12T09:31:00Z","message":{"role":"user","content":["Alpha"]}}`}, false, true},
+		{"a line over the line bound", []string{ask, `{"type":"user","message":{"role":"user","content":"` + strings.Repeat("a", MaxTailLineBytes) + `"}}`}, false, true},
+		{"a block of a type the reader does not read", []string{ask, `{"type":"user","timestamp":"2026-12-12T09:31:00Z","message":{"role":"user","content":[{"type":"answer","value":"Alpha"}]}}`}, false, true},
+		{"a dropped block BEFORE the question in its own line changes nothing", []string{strings.Replace(ask, `"content":[{"type":"text"`, `"content":[{"type":"mystery"},{"type":"text"`, 1)}, true, false},
+		{"a dropped block AFTER the question in its own line withholds it", []string{strings.Replace(ask, `"multiSelect":false}]}}]}}`, `"multiSelect":false}]}},{"type":"mystery"}]}}`, 1)}, false, true},
+		{"the assistant's thinking next to the question changes nothing", []string{strings.Replace(ask, `"content":[{"type":"text"`, `"content":[{"type":"thinking","thinking":"hmm"},{"type":"text"`, 1)}, true, false},
+		{"a line of the assistant's thinking only, after the question, carries no answer", []string{ask, `{"type":"assistant","timestamp":"2026-12-12T09:31:00Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"waiting"}]}}`}, true, false},
+		{"a well-formed line of another type carries no answer", []string{ask, `{"type":"summary","summary":"a title","leafUuid":"x"}`}, true, false},
+		{"a subagent's line carries no answer", []string{ask, strings.Replace(userText("2026-12-12T09:31:00Z", "Alpha"), `{"type":"user"`, `{"isSidechain":true,"type":"user"`, 1)}, true, false},
+		{"an unreadable line before the question changes nothing", []string{`{"type":"user","message":`, ask}, true, false},
+		{"an answered question stays answered whatever follows", []string{ask, toolResult("2026-12-12T09:31:00Z", "toolu_q1", "Alpha"), `{"broken`}, false, false},
+	}
+	for _, tc := range cases {
+		r := newTailRig(t)
+		r.write(jl(tc.lines...))
+		tl, err := r.read(TailOptions{})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := tl.Waiting != nil; got != tc.waiting {
+			t.Errorf("%s: waiting %v, want %v", tc.name, got, tc.waiting)
+		}
+		if tl.WaitingWithheld != tc.withheld {
+			t.Errorf("%s: withheld %v, want %v", tc.name, tl.WaitingWithheld, tc.withheld)
+		}
+	}
+}

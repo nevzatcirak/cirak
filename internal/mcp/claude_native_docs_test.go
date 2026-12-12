@@ -91,12 +91,16 @@ func TestTheNativeTranscriptDocsStateTheUnverifiedShapeTheRealBoundTheCostAndThe
 			}
 		}
 	}
-	// Review #1130 N1: a different shape can fail the other way too (an answered question read as waiting); the docs say so and never claim "no wrong answer"
+	// Review #1130 N1 and D71 DQ-A: an unreadable line after the question withholds waiting_for_input (fail closed); the docs say so, name the false positive
+	// that remains, and never claim "no wrong answer" nor the old "an answered question reads waiting_for_input" for a skipped line
 	for name, text := range both {
-		for _, want := range []string{"false positive", "newest record it understands", "answered question reads `waiting_for_input`"} {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s lacks %q (a skipped answer line leaves the question as the newest record it understands)", name, want)
+		for _, want := range []string{"D71", "fails closed", "`Tail.WaitingWithheld`", "the false positive that remains", "subagent's line", "`thinking`"} {
+			if !strings.Contains(strings.ToLower(text), strings.ToLower(want)) {
+				t.Errorf("%s lacks %q (D71: an unreadable line after the question withholds the waiting state)", name, want)
 			}
+		}
+		if strings.Contains(text, "an answered question reads `waiting_for_input`") {
+			t.Errorf("%s still says a skipped answer line makes an answered question read waiting_for_input (D71 withholds it)", name)
 		}
 		for _, bad := range []string{"never produces a wrong answer", "never with a wrong answer"} {
 			if strings.Contains(text, bad) {
