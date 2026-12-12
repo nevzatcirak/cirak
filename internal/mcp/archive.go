@@ -254,7 +254,7 @@ func (s *Server) archiveCall(ctx context.Context, name string, a args) (any, err
 	if e := s.archivePreconditions(ctx, id, v, client); e != nil {
 		return nil, e
 	}
-	principal := s.auditPrincipal()
+	principal := s.principalFor(ctx)
 	out := ArchiveOutput{SessionID: ev.sessionID, Interrupt: ev.interrupt}
 	if name == "unarchive_session" {
 		removed, err := c.store.Unarchive(ctx, ev.sessionID)

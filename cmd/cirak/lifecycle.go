@@ -62,8 +62,10 @@ type lifecycleWiring struct {
 	// The archive poller of a process that is not the lock holder (nil when none runs).
 	stop chan struct{}
 	done chan struct{}
-	// The auto-archive timer (ADR-036 S3; nil when none runs).
+	// The auto-archive timer (ADR-036 S3): autoDays from the configuration (0: off); autoStop/autoDone are nil when no timer runs.
+	autoDays int
 	autoStop chan struct{}
+	autoDone chan struct{}
 
 	closeOnce sync.Once
 }
@@ -90,6 +92,10 @@ func lifecycleConfig(env func(string) string, uid int) (*lifecycle.Config, strin
 	if cfg.DeleteEnabled() && dir == "" {
 		// ADR-036 guard 5: delete is archive-first, and the archive and deleted.json live in the overlay directory.
 		return nil, "", fmt.Errorf("%s grants the delete mode but %s is not set: delete needs the archive overlay", lifecycle.EnvConfig, envOverlayDir)
+	}
+	if cfg.AutoArchiveEnabled() && dir == "" {
+		// ADR-036 S3: auto-archive is archive_session, whose label lives in the overlay directory.
+		return nil, "", fmt.Errorf("%s sets auto_archive_idle_days but %s is not set: auto-archive needs the archive overlay", lifecycle.EnvConfig, envOverlayDir)
 	}
 	return cfg, dir, nil
 }
@@ -139,6 +145,7 @@ func openLifecycle(env func(string) string, uid int, readOnly bool) (*lifecycleW
 			return fail(fmt.Errorf("archive tools: %w", err))
 		}
 		w.archive = archive
+		w.autoDays = cfg.AutoArchiveIdleDays
 		if cfg.DeleteEnabled() {
 			remove, err := mcp.NewDeleteConfig(cfg, w.store, audit.Default())
 			if err != nil {
@@ -166,6 +173,10 @@ func (w *lifecycleWiring) Close() {
 		return
 	}
 	w.closeOnce.Do(func() {
+		if w.autoStop != nil {
+			close(w.autoStop)
+			<-w.autoDone // a pass in flight sees its context cancelled and returns before the overlay closes
+		}
 		if w.stop != nil {
 			close(w.stop)
 			<-w.done // done stays set, closed, so a caller can see the poller has stopped
@@ -189,6 +200,7 @@ func (w *lifecycleWiring) apply(s *mcp.Server, runs *execution.Manager) {
 	switch {
 	case w.archive != nil:
 		w.archive.Install(runs) // the lock holder: send_prompt refuses an archived session
+		w.startAutoArchive(s)
 	case w.store != nil && !w.readOnly:
 		// A writer that lost the overlay lock still refuses prompts to an archived session (D18 Q1).
 		// Same lookup as Install, kept fresh by the poller.
@@ -198,12 +210,44 @@ func (w *lifecycleWiring) apply(s *mcp.Server, runs *execution.Manager) {
 	}
 }
 
-// The auto-archive timer (ADR-036 S3). Not built yet.
+// The auto-archive timer (ADR-036 S3, section 7; D65 Q4). It runs only in the process that holds the overlay's write role
+// (the one with the archive tools), never on a read-only ingress, and only with auto_archive_idle_days set. One pass at a
+// time: the first a minute after the start, then every hour (the cap archive_per_hour is hourly). A pass is
+// mcp.Server.AutoArchiveIdle: archive_session's own path, never a removal. Variables only so a test can count and speed it.
 var (
 	autoArchiveEvery = time.Hour
 	autoArchiveFirst = time.Minute
 	autoArchivePass  = func(s *mcp.Server, ctx context.Context, now time.Time) { s.AutoArchiveIdle(ctx, now) }
 )
+
+// startAutoArchive starts the timer; Close stops it and waits for a pass in flight to return.
+func (w *lifecycleWiring) startAutoArchive(s *mcp.Server) {
+	if w.autoStop != nil || w.autoDays <= 0 || w.archive == nil || w.readOnly {
+		return
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	w.autoStop, w.autoDone = stop, done
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-stop
+		cancel()
+	}()
+	go func() {
+		defer close(done)
+		defer cancel()
+		t := time.NewTimer(autoArchiveFirst)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				autoArchivePass(s, ctx, time.Now())
+				t.Reset(autoArchiveEvery)
+			}
+		}
+	}()
+}
 
 // startPoller refreshes the snapshot of a process that does not hold the overlay lock.
 func (w *lifecycleWiring) startPoller() {
@@ -255,6 +299,9 @@ func (w *lifecycleWiring) summary(readOnly bool) string {
 	s := fmt.Sprintf("lifecycle: registered %s (roots=%d, overlay=%t)", strings.Join(w.tools(), ","), w.roots, w.store != nil)
 	if readOnly {
 		s += "; read-only ingress: no mutating lifecycle tool"
+	}
+	if w.autoDays > 0 && w.archive != nil && !readOnly {
+		s += fmt.Sprintf("; auto-archive of idle sessions on (auto_archive_idle_days=%d, archive only)", w.autoDays)
 	}
 	if w.deleteRefused {
 		s += "; delete_session refuses every call until delete_enabled_at is recorded (deleted.json unusable)"

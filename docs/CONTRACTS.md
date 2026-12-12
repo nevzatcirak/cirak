@@ -1691,6 +1691,20 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   `FORBIDDEN` (`non_git`, rule 4), and one whose native history has an unfinished assistant message is `SESSION_BUSY` (rule 8), with
   or without a live execution, exactly as `archive_session` refuses them.
 
+### ADR-036 S3: idle auto-archive (off unless configured; never removes anything)
+
+- **Configuration** (lifecycle file): `auto_archive_idle_days`, absent = off; 1 to 365. `0`, a non-integer, the key with no `archive`-mode
+  root, or the key without `CIRAK_OVERLAY_DIR` is a startup error (and a `cirak config check` error). No auto-delete key exists.
+- **Runs** in the process that holds the overlay write lock, never on a read-only ingress: a pass a minute after the start, then hourly.
+- **A pass** archives every **top-level** session of an `archive`-mode root, admitted by the static ACL, whose native `time.updated` is at
+  least that many days old and that is not archived yet, the most idle first, each through `archive_session`'s own path: authorization
+  (`non_git` refused), reservation, preconditions (busy, pending permission, unfinished native message, running child: `SESSION_BUSY`),
+  `archive_per_hour` (shared with the manual tools; the pass stops at `SESSION_LIMIT`), re-check, one overlay write. A session with no
+  usable native time is never idle; a root whose list cannot be read completely is skipped for that pass.
+- **Audit:** the `session_archive` line of a manual archive, plus `trigger: auto_archive_idle`, principal `bridge:auto_archive`; one
+  `auto-archive pass` count line per pass that found candidates.
+- **Never removes** (D65 Q4): no native write; removal stays an explicit `delete_session` call. No console action.
+
 ### ADR-024 S3: `reply_permission` (reject only, against a fake native; registered only when configured)
 
 `reply_permission {execution_id, permission_id, decision, supersedes?}` ->
