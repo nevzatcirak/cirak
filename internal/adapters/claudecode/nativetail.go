@@ -96,7 +96,9 @@ type Tail struct {
 	Truncated     bool
 	Skipped       int
 	OversizeLines int
-	MTime         time.Time
+	// WaitingWithheld is true when the last record is an unanswered question but a line after it could not be read (D71 DQ-A): no Waiting is reported.
+	WaitingWithheld bool
+	MTime           time.Time
 }
 
 type tailLine struct {
