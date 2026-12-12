@@ -124,6 +124,10 @@ func TestARootsTemplateNeedsANonHostProviderAndAKnownTemplate(t *testing.T) {
 	if err := CheckRootTemplates(host, nil, []RootTemplate{{Path: "/srv/a", Template: "go-worker"}}); err == nil {
 		t.Error("a template under the host provider accepted")
 	}
+	// the host reason stands on its own: with the template present in a loaded file the root is still refused, and for that reason
+	if err := CheckRootTemplates(host, ts, []RootTemplate{{Path: "/srv/a", Template: "go-worker"}}); err == nil || !strings.Contains(err.Error(), "non-host") {
+		t.Errorf("a loaded template under the host provider: %v", err)
+	}
 	if err := CheckRootTemplates(dock, ts, []RootTemplate{{Path: "/srv/a", Template: "go-worker"}, {Path: "/srv/b"}}); err != nil {
 		t.Errorf("docker: %v", err)
 	}
