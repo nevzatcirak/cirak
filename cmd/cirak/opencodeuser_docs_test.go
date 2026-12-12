@@ -132,7 +132,7 @@ func rootLevelStatements(line string) []string {
 	var out []string
 	for _, st := range regexp.MustCompile(`\|\||&&|;|\|`).Split(line, -1) {
 		st = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(st), "{("))
-		if st == "" || strings.HasPrefix(st, "runuser -u cirak-oc ") || strings.HasPrefix(st, "runuser -u cirak ") || strings.HasPrefix(st, "runuser -u USER ") {
+		if st == "" {
 			continue
 		}
 		out = append(out, st)
@@ -140,27 +140,68 @@ func rootLevelStatements(line string) []string {
 	return out
 }
 
-// guardViolates is the guard's decision for one candidate (a line, or an inline code span): does a statement of it make ROOT act inside the OpenCode user's home?
-func guardViolates(cand string) bool {
-	for _, st := range rootLevelStatements(cand) {
-		if rootVerbOnHome.MatchString(st) || rootRedirectIntoHome.MatchString(st) {
+// guardViolates is the guard's decision for one candidate: does a statement of it make ROOT act inside the OpenCode user's home? isCode says the candidate is
+// code (a fenced block line, or an inline span with a space in it), where ANY use of a path inside the home is refused whatever the verb (review #1156 N4: the verb
+// list was open: `echo ... | xargs rm`, `chattr +i`, `dd of=`, `mount --bind`); in prose only the verb rule applies (a sentence may name the home). In both, a REDIRECT whose target is
+// inside the home (or `~`, or `$HOME`) is refused, **also in a statement that starts with `runuser -u cirak-oc|cirak`**: the user's command is the user's, but root's shell opens
+// the redirect (review #1156 N2: `runuser -u cirak-oc -- true > /var/lib/cirak-oc/x`; a `<` input is opened by root too).
+var homeInside = regexp.MustCompile(`(/var/lib/cirak-oc/|~cirak-oc/)`)
+var homeDirChange = regexp.MustCompile(`(^|[\s{(])(cd|pushd)\s+(/var/lib/cirak-oc|~cirak-oc)(\s|$)`)
+var placeholder = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9_-]*>`)
+var redirectOp = regexp.MustCompile(`(?:&>>?|[0-9]*>>?|<)\s*(\S+)`)
+
+func redirectIntoHome(st string) bool {
+	st = placeholder.ReplaceAllString(st, "PLACEHOLDER")
+	for _, m := range redirectOp.FindAllStringSubmatch(st, -1) {
+		tgt := m[1]
+		if homeInside.MatchString(tgt) || strings.HasPrefix(tgt, "~cirak-oc") || strings.HasPrefix(tgt, "~") && m[0][0] != '<' || strings.HasPrefix(tgt, "$HOME") {
 			return true
 		}
 	}
 	return false
 }
 
+func guardViolates(cand string, isCode bool) bool {
+	for _, st := range rootLevelStatements(cand) {
+		if redirectIntoHome(st) || rootRedirectIntoHome.MatchString(st) {
+			return true
+		}
+		if exemptStatement(st) {
+			continue
+		}
+		if rootVerbOnHome.MatchString(st) || homeDirChange.MatchString(st) || isCode && homeInside.MatchString(st) {
+			return true
+		}
+	}
+	return false
+}
+
+func exemptStatement(st string) bool {
+	return strings.HasPrefix(st, "runuser -u cirak-oc ") || strings.HasPrefix(st, "runuser -u cirak ") || strings.HasPrefix(st, "runuser -u USER ")
+}
+
 func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
 	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	inFence := false
 	for n, line := range strings.Split(rb, "\n") {
-		// the prose has inline code: look at each `...` span as a statement too
-		var spans []string
-		for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(line, -1) {
-			spans = append(spans, m[1])
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			inFence = !inFence
+			continue
 		}
-		for _, cand := range append([]string{line}, spans...) {
-			if guardViolates(cand) {
-				t.Errorf("line %d: root acts on a path inside /var/lib/cirak-oc (it would follow a link planted by cirak-oc): %q", n+1, strings.TrimSpace(cand))
+		type cand struct {
+			text   string
+			isCode bool
+		}
+		cands := []cand{{line, inFence}}
+		if !inFence {
+			// the prose has inline code: each `...` span with a space in it is a statement too (a span without one only names a path)
+			for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(line, -1) {
+				cands = append(cands, cand{m[1], strings.Contains(m[1], " ")})
+			}
+		}
+		for _, c := range cands {
+			if guardViolates(c.text, c.isCode) {
+				t.Errorf("line %d: root acts on a path inside /var/lib/cirak-oc (it would follow a link planted by cirak-oc): %q", n+1, strings.TrimSpace(c.text))
 			}
 		}
 	}
@@ -195,8 +236,8 @@ func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
 		"mount --bind /var/lib/cirak-oc/data /mnt",
 		"ln -s /etc/shadow ~cirak-oc/.config/cirak-oc/x",
 	} {
-		if !guardViolates(bad) {
-			t.Errorf("the guard does not catch %q", bad)
+		if !guardViolates(bad, true) {
+			t.Errorf("the guard does not catch %q (as code)", bad)
 		}
 	}
 	for _, ok := range []string{
@@ -210,8 +251,11 @@ func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
 		"runuser -u cirak-oc -- sh -c ': > <state>/.h1-probe' > /tmp/out",
 		"runuser -u cirak -- test -r <root>/.h1-probe",
 	} {
-		if guardViolates(ok) {
-			t.Errorf("the guard refuses a safe form %q", ok)
+		if guardViolates(ok, true) {
+			t.Errorf("the guard refuses a safe form %q (as code)", ok)
+		}
+		if guardViolates(ok, false) {
+			t.Errorf("the guard refuses a safe form %q (as prose)", ok)
 		}
 	}
 }

@@ -73,6 +73,8 @@ sub-command name, read it from `opencode auth --help`), so the secret is entered
 
 ## 5. The server's unit (UNVERIFIED)
 
+**Run section 7 first** (review #1156 N3): the group and the shared roots come before the server starts, and the unit's `UMask=0007` and the group the server runs with depend on them. Section 7 is later in this document only because it is about the roots, not the server.
+
 A user unit of `cirak-oc`, `~/.config/systemd/user/opencode.service`. Loopback bind, a private environment file, the same port as before:
 
 ```ini
@@ -122,12 +124,14 @@ WantedBy=default.target
 The new user must write only inside `<roots>`, and the Bridge's user must keep reading what the agent writes. **Decided (D71): a dedicated group `cirak-ocws`, with the setgid bit on the shared roots; no ACLs.**
 Per root, as `# root`, **before the server first starts**:
 
-* create the group and add both users: `groupadd cirak-ocws`, `usermod -aG cirak-ocws cirak-oc` and `usermod -aG cirak-ocws cirak`. A process gets its groups when it starts: restart the Bridge (`cirak restart`) and the new user's server after this, or `cirak` does not have the group yet;
+* create the group and add both users: `groupadd cirak-ocws`, `usermod -aG cirak-ocws cirak-oc` and `usermod -aG cirak-ocws cirak`;
+* **make both processes take the group (review #1156 N1).** A process gets its groups when it starts, and the Bridge and the OpenCode server are children of a `systemd --user` manager that is **already running** (the Bridge's own, and the one `loginctl enable-linger` started for `cirak-oc` in section 3). A manager keeps the group list it started with and cannot change it, so `cirak restart` or `systemctl --user restart opencode` does **not** bring the new group. Restart the two managers, as `# root`: `systemctl restart user@$(id -u cirak-oc).service` and `systemctl restart user@$(id -u cirak).service` (for `cirak-oc`, `loginctl disable-linger cirak-oc` and then `loginctl enable-linger cirak-oc` does the same). This stops **every** unit of that user: the Bridge, its console unit and any other user unit of `cirak`, and the OpenCode server of `cirak-oc`; an execution in flight is lost, so do it when nothing you care about is running. Units that are enabled start again with their manager; start the others by hand;
+* **check it took.** Find each main PID with `systemctl --user --machine=<user>@.host show -p MainPID --value <unit>` (`cirak.service` for `cirak`, `opencode.service` for `cirak-oc`), then `grep Groups /proc/<MainPID>/status`: the line must contain the numeric id of `cirak-ocws` (the third field of `getent group cirak-ocws`). It prints group ids only; no secret is involved. The order is `usermod`, then the manager restarts, then the check, then probe (d);
 * give the root to the group: `chgrp -R -P cirak-ocws <root>` and `chmod -R g+rwX <root>` (`chmod -R` skips links by itself);
 * set the setgid bit on every **directory** (so a new file or directory keeps the group): `find <root> -type d -exec chmod g+s {} +` (the default `find` never follows a link; `chmod -R g+s` would also put the bit on files, which is wrong);
 * the parents of a root: `cirak-oc` needs execute (search) only. Where a parent is not world-searchable: `chgrp cirak-ocws <parent>` and `chmod g+x <parent>` for a parent only you use, or `chmod o+x <parent>` if you accept that. No ACL entry is used anywhere.
 
-What goes wrong: the group also reaches anything else it owns; a member of the group is trusted with every root; the group is read when a process starts; a file made with a stricter mask than `0007` is not readable by the group (see the unit's `UMask`, DESIGN-QUESTION 6); a root created later needs the commands again.
+What goes wrong: the group also reaches anything else it owns; a member of the group is trusted with every root; the group is read when the user's manager starts; a file made with a stricter mask than `0007` is not readable by the group (see the unit's `UMask`, DESIGN-QUESTION 6); a root created later needs the commands again.
 **Never:** a world-writable mode anywhere, a group membership or an extra group on `<state>`, access to `gh_dir`, `claude/`, the token files, the registry, the artifact directory or the templates file.
 
 **Root and the roots themselves.** A root is a tree the new user can write in, so a recursive command run by root over it meets links that user may have planted. Run the commands above **before the server first starts**, with `-P` (never follow a link; `chmod -R` skips links by itself) and on a root you own; to change a root the new user has already written to, change the root directory itself (not recursively) and inspect the tree first. UNVERIFIED on the host's coreutils.
@@ -186,4 +190,4 @@ The maintainer accepted every recommendation. The runbook follows them; none is 
 ## UNVERIFIED, in one list
 
 The `useradd` and `loginctl` behaviour on the host's distribution; that `systemd --user` runs for a `nologin` lingering account; `systemctl --user --machine=...@.host`; the variable names and flags of `opencode serve`
-and `opencode auth login`; that OpenCode honours `UMask=0007` for its files, and that the Bridge's user then reads a file the server wrote in a shared root; that a process picks up a group added with `usermod -aG` only when it restarts; setgid behaviour on the workspace file system; the doctor line against a real `/proc/net/tcp` (it was exercised only with fake tables).
+and `opencode auth login`; that OpenCode honours `UMask=0007` for its files, and that the Bridge's user then reads a file the server wrote in a shared root; that a process picks up a group added with `usermod -aG` only when that user's `systemd --user` manager restarts, and that `systemctl restart user@<uid>.service` is the way to do it; setgid behaviour on the workspace file system; the doctor line against a real `/proc/net/tcp` (it was exercised only with fake tables).
