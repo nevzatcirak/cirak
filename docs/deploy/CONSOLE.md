@@ -128,6 +128,10 @@ title or a path, and is omitted otherwise.
   the OpenCode v1.19.6 source (ADR-037 S1), not run against your install; replace `<harness.opencode.url>` with your `harness.opencode.url` (a loopback address) and run
   `opencode attach --help` before relying on it.
 
+For a Claude Code session the link also carries `harness=claudecode&session=claudecode%3A<uuid>` (ADR-037 S2); the attach extension then runs `claude --resume <uuid>` in the session's listed directory only when no other
+claude holds it: the Bridge's single-writer process scan (ADR-035 section 4 S3, worker profile) must answer `none`. Without the worker profile the scan does not exist and the extension offers the console detail view only. Set
+`cirakAttach.claudeBinary` (absolute) and, for a worker profile, `cirakAttach.claudeConfigDir`. Whether it works in a live code-server is UNVERIFIED.
+
 ## Acceptance checklist
 
 The desk runs it after the prepared change is applied and records the exact status per case; never guess.
