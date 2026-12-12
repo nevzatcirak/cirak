@@ -1,19 +1,23 @@
-// ADR-037 slice S1: the VS Code glue of the "Cirak attach" extension. Everything it does goes through the injected Deps, so a test drives it with a
+// ADR-037 slices S1 and S2: the VS Code glue of the "Cirak attach" extension. Everything it does goes through the injected Deps, so a test drives it with a
 // fake and records every call. The rules (what may be attached, what the argv is) live in core.ts.
 //
 // What this file never does: it never runs a shell (no sendText, no child process), never calls an interrupt or a release (the console is read with
 // GET only), and never opens a writer terminal without the in-extension confirmation.
 
 import {
+  buildClaudeAttach,
   buildOpenCodeAttach,
   decide,
+  decideClaude,
   detailPath,
   findSession,
+  holderOf,
   normalizeLoopbackUrl,
   parseLink,
   readPasswordFile,
+  validateClaudeConfig,
 } from './core.ts';
-import type { AttachConfig, FileApi, Link } from './core.ts';
+import type { AttachConfig, Decision, FileApi, Holder, Link, ListedSession } from './core.ts';
 
 export interface Settings {
   consoleUrl: string; // the console, loopback only (the same server the console forwards for code-server)
@@ -21,6 +25,8 @@ export interface Settings {
   opencodeUrl: string; // harness.opencode.url
   opencodeUsername: string;
   opencodePasswordFile: string; // harness.opencode.password_file
+  claudeBinary: string; // S2: the claude client, absolute
+  claudeConfigDir: string; // S2: CLAUDE_CONFIG_DIR of the worker profile, "" when none
 }
 
 export interface TerminalOptions {
@@ -59,6 +65,8 @@ export async function handleLink(deps: Deps, query: string): Promise<void> {
   const first = await lookup(deps, stateUrl, link);
   if (!first.ok) return deps.error('Cirak attach: ' + first.reason + ' (no attach and no view was opened)');
 
+  if (link.harness === 'claudecode') return handleClaude(deps, link, settings, consoleBase.value, first.value);
+
   const decision = decide(first.value.session);
   if (decision.kind === 'watch') {
     const open = await deps.inform(decision.banner + '\n' + decision.takeover.join('\n'), 'Open the session detail');
@@ -90,6 +98,55 @@ export async function handleLink(deps: Deps, query: string): Promise<void> {
   const cmd = buildOpenCodeAttach(cfg, again.value.nativeId, again.value.cwd, password);
   if (!cmd.ok) return deps.error('Cirak attach: ' + cmd.reason + ' (nothing was opened)');
   const t = deps.createTerminal({ name: 'OpenCode ' + again.value.nativeId, ...cmd.value });
+  t.show();
+}
+
+// holderLookup reads the Bridge's single-writer scan word of one Claude session: GET of that session's detail, nothing else. A console that cannot be read
+// or answers anything but the three words is "unknown".
+async function holderLookup(deps: Deps, consoleBase: string, uuid: string): Promise<Holder> {
+  try {
+    return holderOf(await deps.fetchJson(consoleBase + '/api/state/session/claudecode/' + uuid), uuid);
+  } catch {
+    return 'unknown';
+  }
+}
+
+// decideFor is decideClaude over a fresh scan word, asked only for a session that reads idle and unheld (a busy one is watch-only whatever the scan says, so
+// the scan is not run for it).
+async function decideFor(deps: Deps, consoleBase: string, s: ListedSession, uuid: string): Promise<Decision> {
+  if (decide(s).kind === 'watch') return decide(s);
+  return decideClaude(s, await holderLookup(deps, consoleBase, uuid));
+}
+
+// handleClaude is the Claude Code half of the flow (ADR-037 S2): the same list lookup and confirmation as OpenCode, the extra single-writer check of
+// section 4a (no other claude may hold the session), and the closed argv `claude --resume <uuid>`.
+async function handleClaude(deps: Deps, link: Link, settings: Settings, consoleBase: string, first: { session: ListedSession; nativeId: string; cwd: string }): Promise<void> {
+  const stateUrl = consoleBase + '/api/state';
+  const cfg = { claudeBinary: settings.claudeBinary ?? '', claudeConfigDir: settings.claudeConfigDir ?? '' };
+  const decision = await decideFor(deps, consoleBase, first.session, first.nativeId);
+  if (decision.kind === 'watch') {
+    const open = await deps.inform(decision.banner + '\n' + decision.takeover.join('\n'), 'Open the session detail');
+    if (open) deps.openExternal(consoleBase + detailPath(link));
+    return;
+  }
+  const valid = validateClaudeConfig(cfg);
+  if (!valid.ok) return deps.error('Cirak attach: ' + valid.reason + ' (nothing was opened)');
+
+  const sure = await deps.confirm('Attach to claudecode session ' + first.nativeId + ' as a writer? No other claude may use it at the same time, and Cirak must not run a prompt in it.');
+  if (!sure) return;
+
+  // Both checks are re-run once before the terminal opens, and the directory is re-checked against the list.
+  const again = await lookup(deps, stateUrl, link);
+  if (!again.ok) return deps.error('Cirak attach: ' + again.reason + ' (no attach and no view was opened)');
+  if (again.value.cwd !== first.cwd) return deps.error('Cirak attach: the session directory changed in the console list (nothing was opened)');
+  const second = await decideFor(deps, consoleBase, again.value.session, again.value.nativeId);
+  if (second.kind === 'watch') {
+    await deps.inform(second.banner + '\n' + second.takeover.join('\n'), 'Open the session detail');
+    return;
+  }
+  const cmd = buildClaudeAttach(cfg, again.value.nativeId, again.value.cwd);
+  if (!cmd.ok) return deps.error('Cirak attach: ' + cmd.reason + ' (nothing was opened)');
+  const t = deps.createTerminal({ name: 'Claude ' + again.value.nativeId, ...cmd.value });
   t.show();
 }
 
@@ -130,6 +187,8 @@ export function bind(vscode: VSCode, files: FileApi, fetchJson: (url: string) =>
       opencodeUrl: cfg().get('opencodeUrl', ''),
       opencodeUsername: cfg().get('opencodeUsername', ''),
       opencodePasswordFile: cfg().get('opencodePasswordFile', ''),
+      claudeBinary: cfg().get('claudeBinary', ''),
+      claudeConfigDir: cfg().get('claudeConfigDir', ''),
     }),
     fetchJson,
     files,

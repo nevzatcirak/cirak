@@ -1,7 +1,7 @@
 {
   "name": "cirak-attach",
   "displayName": "Cirak attach",
-  "description": "Open a Cirak-managed OpenCode session in a terminal from the console's Open in VS Code link (ADR-037).",
+  "description": "Open a Cirak-managed OpenCode or Claude Code session in a terminal from the console's Open in VS Code link (ADR-037).",
   "version": "0.1.0",
   "publisher": "cirak",
   "license": "UNLICENSED",
@@ -11,7 +11,7 @@
   "activationEvents": ["onUri", "onCommand:cirakAttach.attach"],
   "extensionKind": ["workspace"],
   "capabilities": {
-    "untrustedWorkspaces": { "supported": false, "description": "The attach terminal runs the OpenCode client; open only trusted folders." },
+    "untrustedWorkspaces": { "supported": false, "description": "The attach terminal runs the OpenCode or the Claude Code client; open only trusted folders." },
     "virtualWorkspaces": false
   },
   "contributes": {
@@ -23,7 +23,9 @@
         "cirakAttach.opencodeBinary": { "type": "string", "default": "", "markdownDescription": "Absolute path of the `opencode` client." },
         "cirakAttach.opencodeUrl": { "type": "string", "default": "", "markdownDescription": "The OpenCode server (`harness.opencode.url`), a loopback URL. No default." },
         "cirakAttach.opencodeUsername": { "type": "string", "default": "", "markdownDescription": "`harness.opencode.username` when it is not `opencode`." },
-        "cirakAttach.opencodePasswordFile": { "type": "string", "default": "", "markdownDescription": "`harness.opencode.password_file`: read here, passed to the client through the environment, never in argv or a log." }
+        "cirakAttach.opencodePasswordFile": { "type": "string", "default": "", "markdownDescription": "`harness.opencode.password_file`: read here, passed to the client through the environment, never in argv or a log." },
+        "cirakAttach.claudeBinary": { "type": "string", "default": "", "markdownDescription": "Absolute path of the `claude` client (the pinned Claude Code). No default." },
+        "cirakAttach.claudeConfigDir": { "type": "string", "default": "", "markdownDescription": "`CLAUDE_CONFIG_DIR` of the Claude worker profile (ADR-035 Q7 a), an absolute path. Empty: the variable is not set. Never taken from the link." }
       }
     }
   }
