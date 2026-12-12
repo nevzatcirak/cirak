@@ -178,6 +178,10 @@ func main() {
 	defer runs.Close()
 	// ADR-022/ADR-025 lifecycle surface (D22): enabled by default, inert until CIRAK_LIFECYCLE_CONFIG
 	// (and, for archive, CIRAK_OVERLAY_DIR) is set; an invalid value refuses to start.
+	// ADR-038 W1: the workspace settings (host by default) are checked before any listener opens; a provider that is not built is refused.
+	if _, err := workspaceStartup(env, os.Geteuid()); err != nil {
+		log.Fatal(err)
+	}
 	lc, err := openLifecycle(env, os.Geteuid(), cfg.readOnly)
 	if err != nil {
 		log.Fatal(err)

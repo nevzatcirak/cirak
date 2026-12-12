@@ -226,6 +226,19 @@ provider is selected when `workspace.provider` is absent.
   section 6.3 defines no such switch yet. (2) `ArtifactSink` (one `Put` method), `Receipt` and `Endpoint` are sketches, as section 4.1 says; W1 to W5 may reshape them.
   (3) Whether a host provider should remember workspaces across a restart is W1's `workspaces.json`; W0's table is in memory.
 
+**As built (W1, task #1142).** Still the host provider only; no Docker client code (W2), and no provider is constructed or consulted yet.
+- **Keys.** The five `config` rows of section 6.6 are in the schema (78 keys): `workspace.provider`, `workspace.templates_file`, `workspace.state_dir`, `workspace.artifact_dir`, `workspace.docker.host`.
+  `workspace.SettingsFromEnv` validates them (`cmd/cirak` runs it at startup and in `cirak config check`, through one function). A complete `docker` configuration is **refused as not built (W2)**, after its keys,
+  its templates file and its roots' templates were checked; `kubernetes` is refused until K1. The rootless-socket ownership check of section 7.1 is W2's (it needs the daemon's socket).
+- **Templates file** (section 5): `workspace.LoadTemplates`, strict as CONTRACTS lists; the image must be `name@sha256:<64 hex>`; resources are required with the upper bounds of the ADR and a lower bound of 1;
+  the egress default is ADR-035 Q8's list; secrets are the two keys with the one value `worker` (a path is refused).
+- **`workspaces.json`** (section 6.4): `overlay.Store.WorkspaceRecords/PutWorkspace/RemoveWorkspace` in `internal/overlay`, opened on `workspace.state_dir`, so it has the overlay's lock and write discipline (a state
+  directory gets an `overlay.lock`, and an `overlay.json` only if something archives there). `workspace.Registry` fails closed over it: a host root (no template) never reads it.
+- **Lifecycle file:** a root's `template` (name shape only; the cross-check is in `cmd/cirak`) and the seven keys of section 6.6, parsed and bounded, read by nothing yet.
+- **Left open (DESIGN-QUESTIONs of task #1142).** (1) The lower bounds of the resources are 1 (the ADR names only upper bounds) and `cpus` is a whole number. (2) `delete_after_days` is accepted without
+  `dormant_after_days` (the ADR does not say they depend on each other; with no dormancy nothing is ever deleted). (3) The state store is not opened by the Bridge yet: the first provider that creates a workspace (W2) opens it.
+  (4) `workspace.artifact_dir` is validated as a path and nothing else until W5's export. (5) The templates file is loaded at startup even with the host provider (an invalid file refuses to start); the ADR says "required unless host".
+
 ### 4.3 How the adapters run inside a workspace
 
 **OpenCode: one server per workspace** (Q4).

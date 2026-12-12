@@ -250,7 +250,7 @@ func TestLoadTemplatesAppliesTheStrictFileRules(t *testing.T) {
 	if _, err := LoadTemplates(link, uid); err == nil {
 		t.Error("a symbolic link was read")
 	}
-	if _, err := LoadTemplates(filepath.Join(dir, "..", filepath.Base(dir), "t.json"), uid); err == nil {
+	if _, err := LoadTemplates(dir+"/../"+filepath.Base(dir)+"/t.json", uid); err == nil {
 		t.Error("an unclean path was read")
 	}
 	if _, err := LoadTemplates("t.json", uid); err == nil {
