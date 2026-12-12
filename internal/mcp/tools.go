@@ -78,6 +78,8 @@ type Session struct {
 	Directory         string                 `json:"directory"`
 	Title             string                 `json:"title"`
 	State             string                 `json:"state"`
+	// WaitingInput accompanies state waiting_for_input (D70, Claude Code sessions only).
+	WaitingInput *WaitingInput `json:"waiting_input,omitempty"`
 	// GuardReason is "archive" only while a lifecycle reservation (ADR-022 5.1) is held: the
 	// session reads submitting/running (the existing conservative value, no new state).
 	GuardReason string `json:"guard_reason,omitempty"`
@@ -116,6 +118,16 @@ type History struct {
 	FirstRecordedAt  *time.Time `json:"first_recorded_at,omitempty"`
 	HistoryTruncated *bool      `json:"history_truncated,omitempty"`
 }
+
+// WaitingInput is the D70 block of a Claude session that is waiting for an answer: the question its native transcript ends with (redacted, capped), when it was asked and
+// how long ago. Cirak never answers it. It is present only with state waiting_for_input.
+type WaitingInput struct {
+	Question   string `json:"question"`
+	AskedAt    string `json:"asked_at,omitempty"`
+	AgeSeconds int64  `json:"age_seconds"`
+	Source     string `json:"source"`
+}
+
 type Result struct {
 	Execution execution.Execution `json:"execution"`
 	Messages  []opencode.Message  `json:"messages"`
@@ -150,7 +162,7 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 		case "root":
 			p.MaxLength = intp(maxCatalogRootBytes)
 		case "state":
-			p.Enum = []any{"idle", "running", "waiting_for_permission", "unknown"}
+			p.Enum = stateFilterEnum()
 		case "updated_since":
 			p.MaxLength = intp(40)
 		case "harness_name":

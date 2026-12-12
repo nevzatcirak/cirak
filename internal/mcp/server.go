@@ -47,6 +47,10 @@ type Server struct {
 	// Claude is the ADR-021 Claude Code adapter. Nil (the default) leaves every claudecode:
 	// session ID refused as "not enabled" and every OpenCode response untouched.
 	Claude ClaudeHarness
+	// D70: the cache of native transcript tails (claude_native.go) and the clock of the age of a question (nil: time.Now).
+	nativeMu    sync.Mutex
+	nativeCache map[nativeKey]nativeEntry
+	nativeNow   func() time.Time
 	// Create enables the create_session tool (ADR-022 S4). Nil leaves it unregistered.
 	Create *CreateConfig
 	// Archive enables archive_session, unarchive_session and close_session (ADR-022 S6, ADR-025).

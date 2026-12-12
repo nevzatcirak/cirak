@@ -1,0 +1,358 @@
+package claudecode
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// D70 (task #1124): the tail of a session's NATIVE transcript is read, read-only and bounded, for a session the Bridge did not run (its own history store is
+// empty) and to find a question the session asks and nobody answered. The file is hostile text written by an agent: one admitted file, opened once without
+// following a link, regular, owned by the service user, a single link; only its last window is read; lines are bounded; nothing in it is trusted, executed or echoed
+// unredacted; a malformed line is skipped, never an error of the whole read. The recorded-open sentinel below proves nothing else is opened.
+
+var now0 = time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+
+func jl(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+
+func userText(at, text string) string {
+	return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":%q}}`, at, text)
+}
+func assistantText(at, text string) string {
+	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","content":[{"type":"text","text":%q}]}}`, at, text)
+}
+func askQuestion(at, id, q string) string {
+	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","content":[{"type":"text","text":"I need a choice."},{"type":"tool_use","id":%q,"name":"AskUserQuestion","input":{"questions":[{"question":%q,"header":"Pick","options":[{"label":"Alpha","description":"first"},{"label":"Beta","description":"second"}],"multiSelect":false}]}}]}}`, at, id, q)
+}
+func toolResult(at, id, text string) string {
+	return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":%q}]}}`, at, id, text)
+}
+func bashUse(at, id string) string {
+	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","content":[{"type":"tool_use","id":%q,"name":"Bash","input":{"command":"echo sk-ant-api03-SECRETSECRET"}}]}}`, at, id)
+}
+
+type tailRig struct {
+	t    *testing.T
+	dir  string
+	path string
+}
+
+func newTailRig(t *testing.T) *tailRig {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tailRig{t: t, dir: d, path: filepath.Join(d, "0b7d6c1e-4f5a-4b8c-9d2e-1a2b3c4d5e6f.jsonl")}
+}
+
+func (r *tailRig) write(body string) {
+	r.t.Helper()
+	if err := os.WriteFile(r.path, []byte(body), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *tailRig) read(o TailOptions) (Tail, error) {
+	r.t.Helper()
+	if o.Now.IsZero() {
+		o.Now = now0
+	}
+	return ReadTail(osForTest{}, r.path, uint32(os.Geteuid()), o)
+}
+
+func TestReadTailReturnsTheConversationInOrderRedactedAndCapped(t *testing.T) {
+	r := newTailRig(t)
+	r.write(jl(
+		userText("2026-12-12T09:00:00Z", "please fix the bug"),
+		assistantText("2026-12-12T09:00:05Z", "Looking. token is sk-ant-api03-ABCDEFGH1234 and ok"),
+		bashUse("2026-12-12T09:00:06Z", "toolu_1"),
+		toolResult("2026-12-12T09:00:07Z", "toolu_1", "Authorization: Bearer abcdefghijkl\ndone"),
+		assistantText("2026-12-12T09:00:09Z", "Fixed."),
+	))
+	tl, err := r.read(TailOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, rec := range tl.Records {
+		kinds = append(kinds, rec.Role+"/"+rec.Kind)
+	}
+	if got := strings.Join(kinds, ","); got != "user/text,assistant/text,assistant/tool_use,tool/tool_result,assistant/text" {
+		t.Fatalf("records: %s", got)
+	}
+	all := ""
+	for _, rec := range tl.Records {
+		all += rec.Text + "\n"
+	}
+	for _, leak := range []string{"sk-ant-api03", "ABCDEFGH1234", "abcdefghijkl", "SECRETSECRET"} {
+		if strings.Contains(all, leak) {
+			t.Errorf("%q reached the records: %q", leak, all)
+		}
+	}
+	if !strings.Contains(all, "[REDACTED]") || !strings.Contains(all, "please fix the bug") || !strings.Contains(all, "Fixed.") {
+		t.Errorf("the redacted conversation is wrong:\n%s", all)
+	}
+	// a tool use other than the question carries its name only, never its input
+	for _, rec := range tl.Records {
+		if rec.Kind == "tool_use" && (rec.Tool != "Bash" || strings.Contains(rec.Text, "echo")) {
+			t.Errorf("a tool input reached the records: %+v", rec)
+		}
+	}
+	if tl.Records[0].At.IsZero() || !tl.Records[0].At.Equal(time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("the record time: %v", tl.Records[0].At)
+	}
+	if tl.Truncated || tl.Waiting != nil {
+		t.Errorf("a short answered conversation: truncated %v waiting %+v", tl.Truncated, tl.Waiting)
+	}
+}
+
+func TestReadTailFindsOnlyAnUnansweredQuestionThatIsTheLastThing(t *testing.T) {
+	q := "Which database should I use?"
+	cases := []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"unanswered, last", []string{userText("2026-12-12T09:00:00Z", "go"), askQuestion("2026-12-12T09:30:00Z", "toolu_q1", q)}, true},
+		{"answered by its tool result", []string{askQuestion("2026-12-12T09:30:00Z", "toolu_q1", q), toolResult("2026-12-12T09:31:00Z", "toolu_q1", "Alpha")}, false},
+		{"superseded by a typed prompt", []string{askQuestion("2026-12-12T09:30:00Z", "toolu_q1", q), userText("2026-12-12T09:40:00Z", "never mind, do X")}, false},
+		{"superseded by more assistant work", []string{askQuestion("2026-12-12T09:30:00Z", "toolu_q1", q), assistantText("2026-12-12T09:31:00Z", "continuing anyway")}, false},
+		{"the result of another tool does not answer it", []string{askQuestion("2026-12-12T09:30:00Z", "toolu_q1", q), toolResult("2026-12-12T09:31:00Z", "toolu_other", "x")}, false},
+		{"an older answered question and a newer unanswered one", []string{askQuestion("2026-12-12T09:00:00Z", "toolu_q0", "old?"), toolResult("2026-12-12T09:01:00Z", "toolu_q0", "A"), askQuestion("2026-12-12T09:30:00Z", "toolu_q1", q)}, true},
+		{"a running tool is not a question", []string{bashUse("2026-12-12T09:30:00Z", "toolu_b1")}, false},
+		{"no question at all", []string{userText("2026-12-12T09:00:00Z", "hi"), assistantText("2026-12-12T09:00:02Z", "hello")}, false},
+		{"a sidechain question is not the session's", []string{strings.Replace(askQuestion("2026-12-12T09:30:00Z", "toolu_q1", q), `{"type":"assistant"`, `{"isSidechain":true,"type":"assistant"`, 1)}, false},
+	}
+	for _, tc := range cases {
+		r := newTailRig(t)
+		r.write(jl(tc.lines...))
+		tl, err := r.read(TailOptions{})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := tl.Waiting != nil; got != tc.want {
+			t.Errorf("%s: waiting %v, want %v (%+v)", tc.name, got, tc.want, tl.Waiting)
+			continue
+		}
+		if tc.want {
+			w := tl.Waiting
+			if !strings.Contains(w.Question, q) || !strings.Contains(w.Question, "Alpha") || w.ToolUseID != "toolu_q1" || !w.At.Equal(time.Date(2026, 12, 12, 9, 30, 0, 0, time.UTC)) {
+				t.Errorf("%s: waiting %+v", tc.name, w)
+			}
+			if age := w.Age(now0); age != 30*time.Minute {
+				t.Errorf("%s: age %v, want 30m", tc.name, age)
+			}
+		}
+	}
+}
+
+func TestTheQuestionIsRedactedAndCapped(t *testing.T) {
+	r := newTailRig(t)
+	long := strings.Repeat("why? ", 2000)
+	r.write(jl(askQuestion("2026-12-12T09:30:00Z", "toolu_q1", "key sk-ant-api03-ABCDEFGH1234 "+long)))
+	tl, err := r.read(TailOptions{})
+	if err != nil || tl.Waiting == nil {
+		t.Fatalf("%v %+v", err, tl.Waiting)
+	}
+	if strings.Contains(tl.Waiting.Question, "sk-ant") || len(tl.Waiting.Question) > MaxQuestionBytes+64 || !strings.Contains(tl.Waiting.Question, "[REDACTED]") {
+		t.Errorf("the question: %d bytes %q", len(tl.Waiting.Question), tl.Waiting.Question[:80])
+	}
+}
+
+func TestReadTailSurvivesHostileContent(t *testing.T) {
+	huge := strings.Repeat("x", MaxTailLineBytes+10)
+	deep := strings.Repeat("[", 100000)
+	r := newTailRig(t)
+	r.write("not json at all\n" +
+		"\x00\x01\x02 binary\n" +
+		`{"type":"user","message":{"role":"user","content":12345}}` + "\n" +
+		`{"type":"user","message":{"role":"user","content":[null,1,"x",{"type":"text","text":42},{"type":"tool_result","tool_use_id":7,"content":{"a":1}}]}}` + "\n" +
+		`{"type":"assistant","message":"nope"}` + "\n" +
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":["x"],"id":{}}]}}` + "\n" +
+		`{"type":"user","timestamp":"yesterday-ish","message":{"role":"user","content":"kept"}}` + "\n" +
+		huge + "\n" + deep + "\n" +
+		`{"type":"assistant","timestamp":"2026-12-12T09:59:00Z","message":{"role":"assistant","content":[{"type":"text","text":"still here"}]}}` + "\r\n" +
+		`{"type":"assistant","timestamp":"2026-12-12T10:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"no final newline"}]}}`)
+	tl, err := r.read(TailOptions{})
+	if err != nil {
+		t.Fatalf("a hostile file made the read fail: %v", err)
+	}
+	joined := ""
+	for _, rec := range tl.Records {
+		joined += rec.Text + "|"
+	}
+	for _, want := range []string{"kept", "still here", "no final newline"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("%q was lost: %q", want, joined)
+		}
+	}
+	if tl.Skipped == 0 || tl.OversizeLines != 2 {
+		t.Errorf("skipped %d, oversize %d", tl.Skipped, tl.OversizeLines)
+	}
+	for _, rec := range tl.Records {
+		if len(rec.Text) > MaxTailTextBytes+64 {
+			t.Errorf("a record of %d bytes", len(rec.Text))
+		}
+	}
+	if tl.Waiting != nil {
+		t.Errorf("a question from nowhere: %+v", tl.Waiting)
+	}
+}
+
+func TestReadTailReadsOnlyTheLastWindowAndSaysSo(t *testing.T) {
+	r := newTailRig(t)
+	var b strings.Builder
+	for i := 0; i < 5000; i++ {
+		b.WriteString(userText("2026-12-12T08:00:00Z", fmt.Sprintf("old message %05d %s", i, strings.Repeat("p", 40))) + "\n")
+	}
+	b.WriteString(askQuestion("2026-12-12T09:30:00Z", "toolu_q1", "last question?") + "\n")
+	r.write(b.String())
+	rf := &recordingTail{TailFS: osForTest{}}
+	tl, err := ReadTail(rf, r.path, uint32(os.Geteuid()), TailOptions{Now: now0, MaxBytes: 16 << 10, MaxRecords: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tl.Truncated {
+		t.Error("an earlier part of the file was not read, and the result does not say so")
+	}
+	if rf.bytes > 16<<10 {
+		t.Errorf("%d bytes were read, the window is 16 KiB", rf.bytes)
+	}
+	if len(tl.Records) > 50 {
+		t.Errorf("%d records, at most 50", len(tl.Records))
+	}
+	if tl.Waiting == nil || tl.Waiting.ToolUseID != "toolu_q1" {
+		t.Errorf("the question at the end of a big file: %+v", tl.Waiting)
+	}
+	// the first line of the window is a fragment: it never becomes a record
+	for _, rec := range tl.Records {
+		if strings.HasPrefix(rec.Text, "pppp") || rec.Text == "" {
+			t.Errorf("a fragment became a record: %q", rec.Text)
+		}
+	}
+}
+
+// recordingTail counts every open and every byte read: the recorded-open sentinel of ADR-021 A1 section 6.
+type recordingTail struct {
+	TailFS
+	opened []string
+	bytes  int
+}
+
+func (r *recordingTail) OpenTail(p string) (TailFile, error) {
+	r.opened = append(r.opened, p)
+	f, err := r.TailFS.OpenTail(p)
+	if err != nil {
+		return nil, err
+	}
+	return &countingFile{TailFile: f, r: r}, nil
+}
+
+type countingFile struct {
+	TailFile
+	r *recordingTail
+}
+
+func (c *countingFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.TailFile.ReadAt(p, off)
+	c.r.bytes += n
+	return n, err
+}
+
+func TestReadTailOpensExactlyTheAdmittedFileOnce(t *testing.T) {
+	r := newTailRig(t)
+	r.write(jl(userText("2026-12-12T09:00:00Z", "hi")))
+	rf := &recordingTail{TailFS: osForTest{}}
+	if _, err := ReadTail(rf, r.path, uint32(os.Geteuid()), TailOptions{Now: now0}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rf.opened) != 1 || rf.opened[0] != r.path {
+		t.Fatalf("opened %v, want exactly %s once", rf.opened, r.path)
+	}
+}
+
+// fakeTail serves canned descriptor facts over a real file's bytes, so the refusal rules of ReadTail itself are tested without a real hostile file system.
+type fakeTail struct {
+	info   TailInfo
+	data   []byte
+	opened int
+}
+
+func (f *fakeTail) OpenTail(string) (TailFile, error) { f.opened++; return &fakeFile{f: f}, nil }
+
+type fakeFile struct{ f *fakeTail }
+
+func (x *fakeFile) Stat() (TailInfo, error) { return x.f.info, nil }
+func (x *fakeFile) ReadAt(p []byte, off int64) (int, error) {
+	if off >= int64(len(x.f.data)) {
+		return 0, errors.New("EOF")
+	}
+	return copy(p, x.f.data[off:]), nil
+}
+func (x *fakeFile) Close() error { return nil }
+
+func TestReadTailRefusesADescriptorThatIsNotOursAndSingleLinkAndRegular(t *testing.T) {
+	data := []byte(jl(userText("2026-12-12T09:00:00Z", "hi")))
+	good := TailInfo{Size: int64(len(data)), Mode: 0o600, UID: 1000, Nlink: 1}
+	if _, err := ReadTail(&fakeTail{info: good, data: data}, "/x", 1000, TailOptions{Now: now0}); err != nil {
+		t.Fatalf("the good descriptor: %v", err)
+	}
+	for name, mod := range map[string]func(*TailInfo){
+		"another owner":    func(i *TailInfo) { i.UID = 1001 },
+		"root's file":      func(i *TailInfo) { i.UID = 0 },
+		"two links":        func(i *TailInfo) { i.Nlink = 2 },
+		"no link":          func(i *TailInfo) { i.Nlink = 0 },
+		"a directory":      func(i *TailInfo) { i.Mode |= fs.ModeDir },
+		"a symbolic link":  func(i *TailInfo) { i.Mode |= fs.ModeSymlink },
+		"a named pipe":     func(i *TailInfo) { i.Mode |= fs.ModeNamedPipe },
+		"a device":         func(i *TailInfo) { i.Mode |= fs.ModeDevice },
+		"a socket":         func(i *TailInfo) { i.Mode |= fs.ModeSocket },
+		"an irregular one": func(i *TailInfo) { i.Mode |= fs.ModeIrregular },
+		"a negative size":  func(i *TailInfo) { i.Size = -1 },
+	} {
+		info := good
+		mod(&info)
+		if _, err := ReadTail(&fakeTail{info: info, data: data}, "/x", 1000, TailOptions{Now: now0}); !errors.Is(err, ErrTailRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestReadTailOnAnEmptyFileHasNothingToSay(t *testing.T) {
+	r := newTailRig(t)
+	r.write("")
+	tl, err := r.read(TailOptions{})
+	if err != nil || len(tl.Records) != 0 || tl.Waiting != nil || tl.Truncated {
+		t.Fatalf("%v %+v", err, tl)
+	}
+}
+
+// osForTest is a plain-file TailFS for the reader's own tests (the production OSTail is in claudewire, because this package makes no OS call): it opens with os and reads on
+// the descriptor.
+type osForTest struct{}
+
+func (osForTest) OpenTail(p string) (TailFile, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	return &osTestFile{f: f}, nil
+}
+
+type osTestFile struct{ f *os.File }
+
+func (o *osTestFile) Stat() (TailInfo, error) {
+	st, err := o.f.Stat()
+	if err != nil {
+		return TailInfo{}, err
+	}
+	return TailInfo{Size: st.Size(), Mode: st.Mode(), UID: uint32(os.Geteuid()), Nlink: 1, MTime: st.ModTime()}, nil
+}
+func (o *osTestFile) ReadAt(p []byte, off int64) (int, error) { return o.f.ReadAt(p, off) }
+func (o *osTestFile) Close() error                            { return o.f.Close() }
