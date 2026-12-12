@@ -64,9 +64,9 @@ func TestOpenCodeSeparateUserRunbookIsHonestAndSafe(t *testing.T) {
 			t.Errorf("the runbook contains %q", bad)
 		}
 	}
-	// the one place that reads the password file does not print it: its output goes into the file
-	if !regexp.MustCompile(`cat "\$BRIDGE_PASSWORD_FILE"; \} > `).MatchString(rb) {
-		t.Error("the password copy does not redirect the file's content into the private file")
+	// the Bridge's password file is read AS the Bridge's user and piped into a command run AS the new user: nothing prints it, root writes nothing, and the new file is born owned by its user
+	if !regexp.MustCompile(`runuser -u cirak -- cat "\$BRIDGE_PASSWORD_FILE"; \} \| runuser -u cirak-oc -- sh -c 'umask 077;[^']*cat > ~/\.config/cirak-oc/opencode\.env'`).MatchString(rb) {
+		t.Error("the password copy is not read as the Bridge's user and written by the new user")
 	}
 	// each probe row has a denial AND a control: five rows a to e with three cells
 	rows := regexp.MustCompile(`(?m)^\| ([a-e]) \| .+ \| .+ \|$`).FindAllString(rb, -1)
@@ -172,7 +172,7 @@ func TestRunbookCitationsAndTheParserLimitsAreStated(t *testing.T) {
 	if strings.Contains(rb, "`docs/deploy/CREDENTIAL_FILES.md` and `docs/QUICKSTART.md` use for the client") || !strings.Contains(rb, "`docs/QUICKSTART.md` (the client's `OPENCODE_SERVER_USERNAME` and `OPENCODE_SERVER_PASSWORD_FILE`)") {
 		t.Error("the runbook still says CREDENTIAL_FILES.md names OPENCODE_SERVER_USERNAME")
 	}
-	for _, want := range []string{"only `127.0.0.1` (and the wildcard)", "no IPv4-mapped listener", "little-endian", "fail open", "check was not made"} {
+	for _, want := range []string{"only `127.0.0.1` (and the wildcard `0.0.0.0`)", "no IPv4-mapped listener", "little-endian", "fails open", "check was not made"} {
 		if !strings.Contains(rb, want) {
 			t.Errorf("section 10 does not state the parser limit %q", want)
 		}
@@ -181,6 +181,12 @@ func TestRunbookCitationsAndTheParserLimitsAreStated(t *testing.T) {
 	row := regexp.MustCompile(`(?m)^\| d \| (.+) \| (.+) \|$`).FindStringSubmatch(rb)
 	if row == nil || !strings.Contains(row[1], "Permission denied") || strings.Contains(row[1], "succeeds") || !strings.Contains(row[2], "succeeds") {
 		t.Errorf("probe d: denial %q, control %q", row[1:], "")
+	}
+	// root over the shared roots: no link followed, and said why
+	for _, want := range []string{"`chgrp -R -P cirak-ocws <root>`", "`setfacl -R -P -m u:cirak-oc:rwX <root>`", "**Root and the roots themselves.**", "before the server first starts"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("section 7 lacks %q", want)
+		}
 	}
 	// the open questions: the doctor's exit status is DQ 5, with the options and no decision
 	for _, want := range []string{"DESIGN-QUESTION 1 to 5", "5. **Exit status of `cirak doctor`", "(a) keep it", "(b) a `doctor.acknowledge` token", "(c) `ok`/UNVERIFIED until H1 is merged"} {
