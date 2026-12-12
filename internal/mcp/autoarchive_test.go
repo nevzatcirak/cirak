@@ -208,6 +208,27 @@ func TestAutoArchiveIsCountedAgainstArchivePerHour(t *testing.T) {
 	}
 }
 
+// At the cap the pass ends: the next candidates are not even tried (no refused audit line, no native read for them).
+func TestAutoArchiveStopsAtTheCapWithoutTryingTheRest(t *testing.T) {
+	e := autoEnv(t, 14, func(c *lifecycle.Config) { c.ArchivePerHour = 1 })
+	e.idleFor("ses_arch1", 20*day)
+	e.idleFor("ses_arch2", 40*day)
+	e.idleFor("ses_arch3", 30*day)
+	res := e.s.AutoArchiveIdle(context.Background(), e.clock)
+	if res.Considered != 3 || res.Archived != 1 || res.Refused != 1 || !res.Stopped || !e.archived("ses_arch2") {
+		t.Fatalf("pass: %+v", res)
+	}
+	lines := archLines(t, e.logs, "session_archive")
+	if len(lines) != 2 || lines[1]["error_code"] != "SESSION_LIMIT" {
+		t.Fatalf("the pass went on after the cap: %v", lines)
+	}
+	for _, l := range lines {
+		if l["session_id"] == "opencode:ses_arch1" {
+			t.Fatalf("the least idle session was tried after the cap: %v", l)
+		}
+	}
+}
+
 // D65 Q4: never auto-delete. A counting fake sees zero DELETE requests (and zero native writes of any kind) over many
 // passes, long after every archive-first window would have run out.
 func TestAutoArchiveNeverDeletes(t *testing.T) {
