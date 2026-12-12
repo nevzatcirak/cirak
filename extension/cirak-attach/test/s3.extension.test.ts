@@ -20,8 +20,10 @@ const detail = (word: string) => ({ kind: 'detail', session: { harness: 'claudec
 const running = { state: 'running', current_execution: 'exec-1' };
 
 // rig: lists are served one per list fetch (the last repeats), details one per detail fetch, and every call is recorded.
-function rig(lists: unknown[], details: unknown[], opts: { choice?: 'detail' | 'wait' | undefined; confirm?: boolean; failListAt?: number } = {}) {
+function rig(lists: unknown[], details: unknown[], opts: { choice?: 'detail' | 'wait' | undefined; confirm?: boolean; failListAt?: number; cancelAfter?: number; cancelInSleep?: number } = {}) {
+  let cancelledInSleep = false;
   const calls: string[] = [];
+  const progress: { title: string; reports: string[] }[] = [];
   const fetched: string[] = [];
   const sleeps: number[] = [];
   const terminals: unknown[] = [];
@@ -46,17 +48,28 @@ function rig(lists: unknown[], details: unknown[], opts: { choice?: 'detail' | '
       labelsSeen.push(labels);
       return opts.choice === 'detail' ? labels[0] : opts.choice === 'wait' ? labels[1] : undefined;
     },
+    // D71 DQ-C: the wait runs under a progress indicator the operator can cancel; cancelAfter cancels once that many progress messages were shown.
+    progress: async (title, task) => {
+      const p = { title, reports: [] as string[] };
+      progress.push(p);
+      calls.push('progress:' + title);
+      return task(
+        (m) => void p.reports.push(m),
+        () => cancelledInSleep || (opts.cancelAfter !== undefined && p.reports.length >= opts.cancelAfter),
+      );
+    },
     // Review #1135 (the unbounded-wait mutant hung the suite): a wait that goes past 120 pauses (twice the ADR's 60, written out here and not taken from the
     // module, so a mutated constant cannot move this guard) fails the test at once instead of never ending.
     sleep: async (ms) => {
       sleeps.push(ms);
+      if (opts.cancelInSleep !== undefined && sleeps.length === opts.cancelInSleep) cancelledInSleep = true; // the operator presses Cancel during this pause
       if (sleeps.length > 120) throw new Error('the wait is not bounded: ' + sleeps.length + ' pauses');
     },
     error: (m) => void calls.push('error:' + m),
     openExternal: (u) => void calls.push('open:' + u),
     createTerminal: (o) => (terminals.push(o), { show: () => void calls.push('show') }),
   };
-  return { deps, calls, fetched, sleeps, terminals, labelsSeen };
+  return { deps, calls, fetched, sleeps, terminals, labelsSeen, progress };
 }
 
 test('the poll interval and its bound are fixed: 5 s, 60 polls (5 minutes), never an unbounded loop', () => {
@@ -125,10 +138,12 @@ test('Claude: waiting also needs the scan word none; a holder keeps the wait goi
   assert.equal(r.terminals.length, 1);
   assert.ok(r.fetched.every((u) => u === STATE || u === DETAIL), r.fetched.join());
   assert.deepEqual((r.terminals[0] as { shellArgs: string[] }).shellArgs, ['--resume', UUID]);
+  // D71 DQ-B: an unknown scan cannot resolve by waiting, so no wait is offered for it (only the detail view), and it never becomes an attach
   const u = rig([list(clRow())], [detail('unknown')], { choice: 'wait' });
   await handleLink(u.deps, CL_QUERY);
   assert.equal(u.terminals.length, 0);
-  assert.equal(u.sleeps.length, MAX_POLLS, 'an unknown scan was treated as a reason to stop waiting');
+  assert.deepEqual(u.labelsSeen, [['Open the session detail']]);
+  assert.equal(u.sleeps.length, 0, 'a wait ran for a decision that can never resolve');
 });
 
 test('a session that waits for an answer is busy: its own take-over text, never an attach, never a release or an interrupt', async () => {
@@ -157,5 +172,80 @@ test('an unknown OpenCode session offers only the release-guard text, never an i
 
 test('the extension reaches the console through GET reads only: its dependencies have no write-capable member', () => {
   const r = rig([list(ocRow())], [detail('none')]);
-  assert.deepEqual(Object.keys(r.deps).sort(), ['choose', 'confirm', 'createTerminal', 'error', 'fetchJson', 'files', 'openExternal', 'settings', 'sleep']);
+  assert.deepEqual(Object.keys(r.deps).sort(), ['choose', 'confirm', 'createTerminal', 'error', 'fetchJson', 'files', 'openExternal', 'progress', 'settings', 'sleep']);
+});
+
+// D71 DQ-B: a decision that can never resolve by waiting (state unknown: only the operator's release-guard changes it; scan unknown: the scan is off or unavailable)
+// offers only the detail view. A decision that can resolve (running, a permission or a question waiting, another claude holding it) still offers both.
+test('DQ-B: an unknown state or an unknown scan offers only the detail view; a busy or held session still offers the wait', async () => {
+  const unknownState = rig([list(ocRow({ state: 'unknown', guard: { held: true } }))], [detail('none')], { choice: 'wait' });
+  await handleLink(unknownState.deps, OC_QUERY);
+  assert.deepEqual(unknownState.labelsSeen, [['Open the session detail']]);
+  assert.equal(unknownState.sleeps.length, 0);
+  assert.equal(unknownState.terminals.length, 0);
+  const unknownScan = rig([list(clRow())], [detail('unknown')], { choice: 'detail' });
+  await handleLink(unknownScan.deps, CL_QUERY);
+  assert.deepEqual(unknownScan.labelsSeen, [['Open the session detail']]);
+  assert.ok(unknownScan.calls.some((c) => c.startsWith('open:')), 'the detail view was not opened');
+  for (const [query, rows, dets] of [
+    [OC_QUERY, [list(ocRow(running))], [detail('none')]],
+    [OC_QUERY, [list(ocRow({ state: 'waiting_for_permission', current_execution: 'exec-1' }))], [detail('none')]],
+    [CL_QUERY, [list(clRow({ state: 'waiting_for_input' }))], [detail('none')]],
+    [CL_QUERY, [list(clRow())], [detail('found')]],
+  ] as const) {
+    const r = rig([...rows], [...dets], { choice: undefined });
+    await handleLink(r.deps, query);
+    assert.deepEqual(r.labelsSeen, [['Open the session detail', 'Tell me when it is idle']], query + ' ' + JSON.stringify(rows));
+  }
+});
+
+test('DQ-B: a wait that reaches a decision that can never resolve ends there, with nothing opened', async () => {
+  const oc = rig([list(ocRow(running)), list(ocRow({ state: 'unknown', guard: { held: true } }))], [detail('none')], { choice: 'wait' });
+  await handleLink(oc.deps, OC_QUERY);
+  assert.equal(oc.sleeps.length, 1, 'the wait went on after the state became unknown');
+  assert.equal(oc.terminals.length, 0);
+  assert.ok(!oc.calls.some((c) => c.startsWith('confirm:')));
+  assert.match(oc.calls.find((c) => c.startsWith('error:')) ?? '', /cannot become attachable by waiting/);
+  const cl = rig([list(clRow(running)), list(clRow())], [detail('unknown')], { choice: 'wait' });
+  await handleLink(cl.deps, CL_QUERY);
+  assert.equal(cl.sleeps.length, 1, 'the wait went on after the scan became unknown');
+  assert.equal(cl.terminals.length, 0);
+});
+
+// D71 DQ-C: the wait shows its progress and can be cancelled. A cancelled wait makes no further request, opens nothing, asks nothing and shows no error.
+test('DQ-C: the wait runs under a cancellable progress indicator that counts the checks', async () => {
+  const r = rig([list(ocRow(running)), list(ocRow(running)), list(ocRow())], [detail('none')], { choice: 'wait' });
+  await handleLink(r.deps, OC_QUERY);
+  assert.equal(r.progress.length, 1, 'no progress indicator for the wait');
+  assert.match(r.progress[0].title, new RegExp(NATIVE));
+  assert.deepEqual(
+    r.progress[0].reports.map((m) => m.split(':')[0]),
+    ['check 1 of ' + MAX_POLLS, 'check 2 of ' + MAX_POLLS],
+    'one progress message per check: ' + r.progress[0].reports.join(' | '),
+  );
+  assert.match(r.progress[0].reports[0], /about 5 minutes left/);
+  assert.equal(r.terminals.length, 1);
+  const quiet = rig([list(ocRow(running))], [detail('none')], { choice: 'detail' });
+  await handleLink(quiet.deps, OC_QUERY);
+  assert.equal(quiet.progress.length, 0, 'a progress indicator without a wait');
+});
+
+test('DQ-C: cancelling the wait stops it at once: no further request, nothing opened or asked, no error', async () => {
+  const r = rig([list(ocRow(running))], [detail('none')], { choice: 'wait', cancelAfter: 2 });
+  await handleLink(r.deps, OC_QUERY);
+  const listReads = r.fetched.filter((u) => u === STATE).length;
+  assert.equal(listReads, 3, 'the first read and two checks, then nothing: ' + listReads);
+  assert.ok(r.sleeps.length <= 2, 'it slept after the cancel: ' + r.sleeps.length);
+  assert.equal(r.terminals.length, 0);
+  assert.ok(!r.calls.some((c) => c.startsWith('confirm:') || c.startsWith('error:') || c.startsWith('open:')), r.calls.join('\n'));
+  // a Cancel pressed DURING a pause: the read that pause was waiting for is not made
+  const during = rig([list(ocRow(running))], [detail('none')], { choice: 'wait', cancelInSleep: 2 });
+  await handleLink(during.deps, OC_QUERY);
+  assert.equal(during.fetched.filter((u) => u === STATE).length, 2, 'a read was made after the Cancel: ' + during.fetched.length);
+  assert.equal(during.sleeps.length, 2);
+  assert.ok(!during.calls.some((c) => c.startsWith('error:') || c.startsWith('confirm:')), during.calls.join('\n'));
+  const before = rig([list(ocRow(running))], [detail('none')], { choice: 'wait', cancelAfter: 0 });
+  await handleLink(before.deps, OC_QUERY);
+  assert.equal(before.sleeps.length, 0, 'a wait cancelled before its first pause still paused');
+  assert.equal(before.fetched.length, 1);
 });
