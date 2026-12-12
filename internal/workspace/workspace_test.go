@@ -403,3 +403,25 @@ func TestNothingImportsTheWorkspacePackageYet(t *testing.T) {
 		t.Fatalf("imported by %v", hits)
 	}
 }
+
+// The shape of the root is the provider's own check, not the injected one's: a root that is relative or not clean is refused even when the
+// check would admit it (a check that accepts everything must not make "/srv/../etc" a workspace).
+func TestHostRefusesAnUncleanRootWhateverTheCheckSays(t *testing.T) {
+	cfg := hostCfg()
+	called := 0
+	cfg.CheckRoot = func(context.Context, string) error { called++; return nil }
+	p, err := New("host", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{"srv/work", "/srv/work/../etc", "/srv//work", "/srv/work/", "/srv/./work", ".", ""} {
+		_, err := p.Create(context.Background(), Spec{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Root: root})
+		wantError(t, err, CodeInvalid, ReasonInvalidSpec)
+	}
+	if called != 0 {
+		t.Fatalf("the check ran %d times for a root that was refused on its shape", called)
+	}
+	if _, err := p.Create(context.Background(), Spec{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Root: "/srv/work"}); err != nil {
+		t.Fatalf("a clean root: %v", err)
+	}
+}
