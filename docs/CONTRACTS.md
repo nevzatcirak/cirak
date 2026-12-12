@@ -451,6 +451,7 @@ sockets (private directory, `srw-------`, a stale-socket note) and whether anyth
   `the OpenCode server at <url> runs as the Bridge's own user (uid N): ...`, naming `docs/deploy/OPENCODE-SEPARATE-USER.md`. Every other answer is an `ok` line that says what was or was not seen: another uid
   (`runs as uid M, not the Bridge's own user`), no listening socket seen from this host, a URL that is not loopback, an unusable URL or port, a table that cannot be read (an IPv6 table that is missing is only ignored). It is
   the doctor's network namespace and uid column only: it proves nothing about file access (the runbook's probes do). A garbled row is skipped, never guessed. The check is off when the table reader is not wired (tests).
+  **Exit status (maintainer decision D71, DQ5 option a):** while the server runs as the Bridge's own uid `cirak doctor` ends `result: warnings (exit 1)` **until the server runs as another user**; another uid, or a server the doctor cannot see, is exit 0, and no `doctor.acknowledge` token silences it (a test pins all three).
 - **`--from-unit name`** reads what the unit would run with: `systemctl show -p Environment -p EnvironmentFiles -p
   UnsetEnvironment -p User -p Group -p ActiveState -p MainPID -p LoadCredential -p LoadCredentialEncrypted -p
   SetCredential -p SetCredentialEncrypted` (the one command it runs), then the files it names, merged with systemd's
