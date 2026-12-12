@@ -140,6 +140,16 @@ func rootLevelStatements(line string) []string {
 	return out
 }
 
+// guardViolates is the guard's decision for one candidate (a line, or an inline code span): does a statement of it make ROOT act inside the OpenCode user's home?
+func guardViolates(cand string) bool {
+	for _, st := range rootLevelStatements(cand) {
+		if rootVerbOnHome.MatchString(st) || rootRedirectIntoHome.MatchString(st) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
 	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
 	for n, line := range strings.Split(rb, "\n") {
@@ -149,10 +159,8 @@ func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
 			spans = append(spans, m[1])
 		}
 		for _, cand := range append([]string{line}, spans...) {
-			for _, st := range rootLevelStatements(cand) {
-				if rootVerbOnHome.MatchString(st) || rootRedirectIntoHome.MatchString(st) {
-					t.Errorf("line %d: root acts on a path inside /var/lib/cirak-oc (it would follow a link planted by cirak-oc): %q", n+1, strings.TrimSpace(cand))
-				}
+			if guardViolates(cand) {
+				t.Errorf("line %d: root acts on a path inside /var/lib/cirak-oc (it would follow a link planted by cirak-oc): %q", n+1, strings.TrimSpace(cand))
 			}
 		}
 	}
@@ -172,12 +180,22 @@ func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
 		"chown cirak-oc ~cirak-oc/.config/cirak-oc/opencode.env",
 		"setfacl -m u:cirak-oc:rw /var/lib/cirak-oc/.config/cirak-oc/opencode.env",
 		"runuser -u root -- chown cirak-oc /var/lib/cirak-oc/.config/x",
+		// review #1156 N2: the user's command is the user's, but the REDIRECT of a statement that starts with runuser is opened by root's shell
+		"runuser -u cirak-oc -- true > /var/lib/cirak-oc/.config/x",
+		"runuser -u cirak-oc -- sh -c 'id' > /var/lib/cirak-oc/.config/x",
+		"runuser -u cirak -- cat \"$F\" >> /var/lib/cirak-oc/.config/cirak-oc/opencode.env",
+		"runuser -u cirak-oc -- id &> /var/lib/cirak-oc/.config/x",
+		"runuser -u cirak-oc -- id 2> /var/lib/cirak-oc/.config/x",
+		"runuser -u cirak-oc -- sh -c 'id' > \"/var/lib/cirak-oc/.config/x\"",
+		"runuser -u cirak-oc -- cat < /var/lib/cirak-oc/.config/cirak-oc/opencode.env", // root opens the input: a link there leaks any file root can read
+		// review #1156 N4: the verb list is open, so any use of a path inside the home by root is refused whatever the verb
+		"echo /var/lib/cirak-oc/x | xargs rm",
+		"chattr +i /var/lib/cirak-oc/x",
+		"dd if=/dev/zero of=/var/lib/cirak-oc/.config/x",
+		"mount --bind /var/lib/cirak-oc/data /mnt",
+		"ln -s /etc/shadow ~cirak-oc/.config/cirak-oc/x",
 	} {
-		hit := false
-		for _, st := range rootLevelStatements(bad) {
-			hit = hit || rootVerbOnHome.MatchString(st) || rootRedirectIntoHome.MatchString(st)
-		}
-		if !hit {
+		if !guardViolates(bad) {
 			t.Errorf("the guard does not catch %q", bad)
 		}
 	}
@@ -186,11 +204,14 @@ func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
 		"{ printf x; runuser -u cirak -- cat \"$F\"; } | runuser -u cirak-oc -- sh -c 'umask 077; cat > ~/.config/cirak-oc/opencode.env'",
 		"chmod 0700 /var/lib/cirak-oc",
 		"useradd --system --create-home --home-dir /var/lib/cirak-oc cirak-oc",
+		// the safe forms the new rules must keep: a redirect target outside the home, the user's own arguments and payloads
+		"runuser -u cirak-oc -- sh -c 'umask 022; mkdir -p ~/.config/systemd/user; cat > ~/.config/systemd/user/opencode.service' < opencode.service",
+		"runuser -u cirak-oc -- stat -c '%a %n' ~/.local/share/opencode/opencode.db",
+		"runuser -u cirak-oc -- sh -c ': > <state>/.h1-probe' > /tmp/out",
+		"runuser -u cirak -- test -r <root>/.h1-probe",
 	} {
-		for _, st := range rootLevelStatements(ok) {
-			if rootVerbOnHome.MatchString(st) || rootRedirectIntoHome.MatchString(st) {
-				t.Errorf("the guard refuses a safe form %q (statement %q)", ok, st)
-			}
+		if guardViolates(ok) {
+			t.Errorf("the guard refuses a safe form %q", ok)
 		}
 	}
 }
@@ -255,5 +276,33 @@ func TestADR038H1AsBuiltRecordsTheDecisions(t *testing.T) {
 		if !strings.Contains(note, want) {
 			t.Errorf("the H1 note lacks %q", want)
 		}
+	}
+}
+
+// Review #1156 N1 and N3: a group added with usermod -aG is not seen by a process whose parent is a running `systemd --user` manager (the manager cannot change its own
+// groups and its children inherit them), so the runbook restarts both user managers, says what that stops, checks the group the process really has, and orders it:
+// usermod, manager restarts, check, probe (d). Section 5 sends the operator to section 7 first.
+func TestRunbookRestartsTheUserManagersAfterTheGroupChange(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	for _, want := range []string{
+		"`systemctl restart user@$(id -u cirak-oc).service`", "`systemctl restart user@$(id -u cirak).service`",
+		"This stops **every** unit of that user", "`grep Groups /proc/<MainPID>/status`", "group ids only",
+		"usermod`, then the manager restarts, then the check, then probe (d)",
+		"only when that user's `systemd --user` manager restarts",
+		"**Run section 7 first**",
+	} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"restart the Bridge (`cirak restart`) and the new user's server after this", "picks up a group added with `usermod -aG` only when it restarts"} {
+		if strings.Contains(rb, bad) {
+			t.Errorf("the runbook still says %q: a service restart does not renew the groups of its user manager", bad)
+		}
+	}
+	// the order in the text: the usermod line comes before the manager restarts, which come before the group check and probe (d)
+	i, j, k := strings.Index(rb, "`usermod -aG cirak-ocws cirak`"), strings.Index(rb, "`systemctl restart user@$(id -u cirak-oc).service`"), strings.Index(rb, "`grep Groups /proc/<MainPID>/status`")
+	if !(i >= 0 && j > i && k > j) {
+		t.Errorf("order: usermod at %d, the manager restarts at %d, the group check at %d", i, j, k)
 	}
 }
