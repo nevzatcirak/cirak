@@ -46,7 +46,12 @@ function rig(lists: unknown[], details: unknown[], opts: { choice?: 'detail' | '
       labelsSeen.push(labels);
       return opts.choice === 'detail' ? labels[0] : opts.choice === 'wait' ? labels[1] : undefined;
     },
-    sleep: async (ms) => void sleeps.push(ms),
+    // Review #1135 (the unbounded-wait mutant hung the suite): a wait that goes past 120 pauses (twice the ADR's 60, written out here and not taken from the
+    // module, so a mutated constant cannot move this guard) fails the test at once instead of never ending.
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      if (sleeps.length > 120) throw new Error('the wait is not bounded: ' + sleeps.length + ' pauses');
+    },
     error: (m) => void calls.push('error:' + m),
     openExternal: (u) => void calls.push('open:' + u),
     createTerminal: (o) => (terminals.push(o), { show: () => void calls.push('show') }),
