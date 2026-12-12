@@ -133,6 +133,10 @@ type Session struct {
 	// UnavailableSince is the current execution's A2 S3 native-read failure window, a copy.
 	UnavailableSince *time.Time
 	LastActivity     time.Time
+	// WaitingQuestion and WaitingSince are the question a Claude session waits on and when it was asked (D70, task #1124), only with state waiting_for_input: the text is
+	// from a transcript, already redacted and capped by the source and redacted and capped again here. Read-only: Cirak never answers it.
+	WaitingQuestion string
+	WaitingSince    time.Time
 }
 
 // SessionDetail is one session with its executions, newest first.

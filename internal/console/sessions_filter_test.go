@@ -18,6 +18,7 @@ func TestGateForwardsTheSessionsFilterInOneSortedForm(t *testing.T) {
 		{"/sessions?repo=" + keyA, "repo=" + keyA},
 		{"/sessions?state=running", "state=running"},
 		{"/sessions?state=waiting", "state=waiting"},
+		{"/sessions?state=waiting_for_input&repo=" + keyA, "repo=" + keyA + "&state=waiting_for_input"}, // D70: a Claude session that waits for an answer
 		{"/sessions?state=waiting_for_permission&repo=" + keyA, "repo=" + keyA + "&state=waiting_for_permission"},
 		{"/sessions?state=stalled&archived=1&repo=" + keyA, "archived=1&repo=" + keyA + "&state=stalled"},
 		{"/sessions?harness=claudecode&state=idle", "harness=claudecode&state=idle"},

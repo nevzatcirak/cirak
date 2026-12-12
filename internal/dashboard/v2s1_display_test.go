@@ -107,7 +107,7 @@ func TestV2S1ShortPathCollisionGetsStableSuffix(t *testing.T) {
 
 func TestV2S1StateLabelMapIsTotalAndSentenceCase(t *testing.T) {
 	want := map[string][2]string{ // raw -> label, tone
-		"completed": {"Completed", "ok"}, "running": {"Running", "info"}, "waiting_for_permission": {"Waiting for permission", "secondary"},
+		"completed": {"Completed", "ok"}, "running": {"Running", "info"}, "waiting_for_permission": {"Waiting for permission", "secondary"}, "waiting_for_input": {"Waiting for input", "secondary"},
 		"idle": {"Idle", "neutral"}, "failed": {"Failed", "error"}, "interrupted": {"Interrupted", "warn"}, "unknown": {"Unknown", "warn"},
 		"archived": {"Archived", "outline"}, "submitting": {"Submitting", "info"},
 	}
@@ -134,9 +134,9 @@ func TestV2S1StateLabelMapIsTotalAndSentenceCase(t *testing.T) {
 			t.Errorf("label %q of %q is not sentence case", l, raw)
 		}
 	}
-	// Reserved colour: only the pending state carries the secondary tone.
+	// Reserved colour: only the states that await a human carry the secondary tone (a pending permission, and since D70 a question nobody has answered).
 	for raw := range want {
-		if (stateChip(raw).Tone == "secondary") != (raw == "waiting_for_permission") {
+		if (stateChip(raw).Tone == "secondary") != (raw == "waiting_for_permission" || raw == "waiting_for_input") {
 			t.Errorf("tone secondary for %q", raw)
 		}
 	}
