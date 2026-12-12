@@ -35,7 +35,8 @@ function fake(lists: unknown[], details: unknown[], opts: { confirm?: boolean; o
     },
     files: { stat: () => ({ isFile: true, size: 1, mode: 0o100600, uid: 5 }), read: () => 'x', uid: () => 5 },
     confirm: async (m) => (calls.push('confirm:' + m), opts.confirm ?? true),
-    inform: async (m) => (calls.push('inform:' + m), opts.open ?? false),
+    choose: async (m, labels) => (calls.push('inform:' + m), opts.open ? labels[0] : undefined),
+    sleep: async () => {},
     error: (m) => void calls.push('error:' + m),
     openExternal: (u) => void calls.push('open:' + u),
     createTerminal: (o) => (terminals.push(o), { show: () => void calls.push('show') }),
@@ -132,7 +133,7 @@ test('the extension only reads: every request is a GET of the console list or of
   const f = fake([list(), list()], [detail('none'), detail('none')]);
   await handleLink(f.deps, QUERY);
   assert.ok(f.fetched.every((u) => u === STATE || u === DETAIL), f.fetched.join());
-  assert.deepEqual(Object.keys(f.deps).sort(), ['confirm', 'createTerminal', 'error', 'fetchJson', 'files', 'inform', 'openExternal', 'settings']);
+  assert.deepEqual(Object.keys(f.deps).sort(), ['choose', 'confirm', 'createTerminal', 'error', 'fetchJson', 'files', 'openExternal', 'settings', 'sleep']);
 });
 
 test('the manifest keeps untrusted workspaces unsupported and declares the two Claude settings', () => {

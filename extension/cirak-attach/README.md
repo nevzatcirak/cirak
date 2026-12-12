@@ -22,3 +22,5 @@ Build and check (Node 22.13 or later, no package manager, no network):
     node --test test/         # the extension's own tests
 
 Install from the file, never from the marketplace: `code-server --install-extension dist/cirak-attach-0.1.0.vsix`. The `.vsix` is a build output and is not committed.
+
+A busy session is watch-only. The banner offers the console detail page or "Tell me when it is idle": the extension then polls the console (GET only, every 5 s, at most 5 minutes) and offers the writer attach, with the usual confirmation and re-check, only when the session reads idle. It never interrupts a run, releases a guard or answers a question: the take-over text lists the commands you run yourself.

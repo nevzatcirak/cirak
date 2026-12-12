@@ -132,6 +132,9 @@ For a Claude Code session the link also carries `harness=claudecode&session=clau
 claude holds it: the Bridge's single-writer process scan (ADR-035 section 4 S3, worker profile) must answer `none`. Without the worker profile the scan does not exist and the extension offers the console detail view only. Set
 `cirakAttach.claudeBinary` (absolute) and, for a worker profile, `cirakAttach.claudeConfigDir`. Whether it works in a live code-server is UNVERIFIED.
 
+A busy session (a running prompt, a held guard, a pending permission, an unknown outcome, a question waiting for an answer, or a holder of a Claude session) is **watch-only**: the extension shows why and the take-over text (the commands you run yourself; it never interrupts, releases or answers anything) and offers the console detail page or "Tell me when it is idle". The second
+polls the console with GET only, every 5 s for at most 5 minutes, and offers the writer attach (with the usual confirmation) only when the session reads idle. How the banner and the wait behave in a live code-server is UNVERIFIED.
+
 ## Acceptance checklist
 
 The desk runs it after the prepared change is applied and records the exact status per case; never guess.
