@@ -62,6 +62,8 @@ type lifecycleWiring struct {
 	// The archive poller of a process that is not the lock holder (nil when none runs).
 	stop chan struct{}
 	done chan struct{}
+	// The auto-archive timer (ADR-036 S3; nil when none runs).
+	autoStop chan struct{}
 
 	closeOnce sync.Once
 }
@@ -195,6 +197,13 @@ func (w *lifecycleWiring) apply(s *mcp.Server, runs *execution.Manager) {
 		w.startPoller()
 	}
 }
+
+// The auto-archive timer (ADR-036 S3). Not built yet.
+var (
+	autoArchiveEvery = time.Hour
+	autoArchiveFirst = time.Minute
+	autoArchivePass  = func(s *mcp.Server, ctx context.Context, now time.Time) { s.AutoArchiveIdle(ctx, now) }
+)
 
 // startPoller refreshes the snapshot of a process that does not hold the overlay lock.
 func (w *lifecycleWiring) startPoller() {

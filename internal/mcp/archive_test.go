@@ -33,6 +33,16 @@ type archSession struct {
 	busy        bool
 	unfinished  bool
 	msgs        []opencode.Message
+	updated     time.Time // ADR-036 S3: the native time.updated (zero: the session carries none)
+}
+
+// nativeView is the session as the fake native returns it, with time.updated when the session has one.
+func (s *archSession) nativeView(id string) opencode.Session {
+	v := opencode.Session{ID: id, Directory: s.dir, ParentID: s.parent}
+	if !s.updated.IsZero() {
+		v.Time = json.RawMessage(fmt.Sprintf(`{"created":%d,"updated":%d}`, s.updated.UnixMilli(), s.updated.UnixMilli()))
+	}
+	return v
 }
 
 type archNative struct {
@@ -77,7 +87,7 @@ func (n *archNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/session":
 		out := []opencode.Session{}
 		for id, s := range n.sess {
-			out = append(out, opencode.Session{ID: id, Directory: s.dir, ParentID: s.parent})
+			out = append(out, s.nativeView(id))
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/message"):
@@ -100,7 +110,7 @@ func (n *archNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(404)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(opencode.Session{ID: id, Directory: s.dir, ParentID: s.parent})
+		_ = json.NewEncoder(w).Encode(s.nativeView(id))
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/prompt_async"):
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/session/"), "/prompt_async")
 		var in struct {

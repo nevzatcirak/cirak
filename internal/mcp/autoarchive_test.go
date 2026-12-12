@@ -1,0 +1,306 @@
+package mcp
+
+import (
+	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
+)
+
+// ADR-036 S3 (section 7 and section 9 S3, D65 Q4): auto-archive of idle sessions. Fake clock, FAKE native, nothing live.
+// The pass archives through archive_session's own path (authorization, preconditions, archive_per_hour, the audit line);
+// it never deletes, and it never touches a session that is busy, waiting on a permission or mid-message.
+
+const day = 24 * time.Hour
+
+// autoEnv is the archive environment with auto-archive at `days` and every session's time.updated set to `idle` before
+// the fake clock (sessions not named in `updated` keep no time).
+func autoEnv(t *testing.T, days int, mod func(*lifecycle.Config)) *archEnv {
+	t.Helper()
+	return newArchEnv(t, func(c *lifecycle.Config) {
+		c.AutoArchiveIdleDays = days
+		if mod != nil {
+			mod(c)
+		}
+	})
+}
+
+func (e *archEnv) idleFor(id string, d time.Duration) {
+	e.nat.set(id, func(s *archSession) { s.updated = e.clock.Add(-d) })
+}
+
+func (e *archEnv) deletes() int {
+	e.nat.mu.Lock()
+	defer e.nat.mu.Unlock()
+	n := 0
+	for _, r := range e.nat.reqs {
+		if r.method == http.MethodDelete {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAutoArchiveIsOffUnlessConfigured(t *testing.T) {
+	e := autoEnv(t, 0, nil)
+	for _, id := range []string{"ses_arch1", "ses_arch2", "ses_arch3"} {
+		e.idleFor(id, 400*day)
+	}
+	res := e.s.AutoArchiveIdle(context.Background(), e.clock)
+	if res.Archived != 0 || res.Considered != 0 {
+		t.Fatalf("auto-archive ran while off: %+v", res)
+	}
+	e.nat.mu.Lock()
+	n := len(e.nat.reqs)
+	e.nat.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("an off auto-archive made %d native requests", n)
+	}
+	if lines := archLines(t, e.logs, "session_archive"); len(lines) != 0 {
+		t.Fatalf("audit lines while off: %v", lines)
+	}
+}
+
+// The threshold: archived once idle for the configured days, never before; a session without a native time is never
+// taken as idle (fail-closed).
+func TestAutoArchiveThreshold(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		idle time.Duration // < 0: no native time at all
+		want bool
+	}{
+		{"well past", 30 * day, true},
+		{"just past", 14*day + time.Minute, true},
+		{"exactly at", 14 * day, true},
+		{"just before", 14*day - time.Minute, false},
+		{"a day before", 13 * day, false},
+		{"fresh", time.Minute, false},
+		{"in the future", -time.Hour, false},
+		{"no native time", -1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := autoEnv(t, 14, nil)
+			switch {
+			case c.idle == -1:
+			case c.idle < 0:
+				e.nat.set("ses_arch1", func(s *archSession) { s.updated = e.clock.Add(-c.idle) })
+			default:
+				e.idleFor("ses_arch1", c.idle)
+			}
+			_ = e.s.AutoArchiveIdle(context.Background(), e.clock)
+			if got := e.archived("ses_arch1"); got != c.want {
+				t.Fatalf("archived %v, want %v", got, c.want)
+			}
+			if e.deletes() != 0 || len(e.nat.writes()) != 0 {
+				t.Fatalf("native writes: %v", e.nat.writes())
+			}
+		})
+	}
+}
+
+// The clock moves: a session idle 10 days is left alone, and archived by the pass after it crosses 14.
+func TestAutoArchiveFollowsTheClock(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	e.idleFor("ses_arch1", 10*day)
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 0 || e.archived("ses_arch1") {
+		t.Fatalf("archived at 10 days: %+v", res)
+	}
+	e.clock = e.clock.Add(4*day + time.Second)
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 1 || !e.archived("ses_arch1") {
+		t.Fatalf("not archived after crossing 14 days: %+v", res)
+	}
+	// a second pass finds nothing to do and writes no audit line for the archived session
+	before := len(archLines(t, e.logs, "session_archive"))
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock.Add(time.Hour)); res.Archived != 0 || res.Considered != 0 {
+		t.Fatalf("an archived session was considered again: %+v", res)
+	}
+	if after := len(archLines(t, e.logs, "session_archive")); after != before {
+		t.Fatalf("a no-op pass wrote %d audit lines", after-before)
+	}
+}
+
+// Busy, waiting on a permission, mid-message or with a running child: never archived, however idle the native time reads.
+func TestAutoArchiveNeverTakesABusyOrWaitingSession(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(e *archEnv)
+	}{
+		{"busy", func(e *archEnv) { e.nat.set("ses_arch1", func(s *archSession) { s.busy = true }) }},
+		{"waiting on a permission", func(e *archEnv) { e.nat.mu.Lock(); e.nat.perm = []string{"ses_arch1"}; e.nat.mu.Unlock() }},
+		{"unfinished native message", func(e *archEnv) { e.nat.set("ses_arch1", func(s *archSession) { s.unfinished = true }) }},
+		{"running child", func(e *archEnv) { e.nat.set("ses_grand", func(s *archSession) { s.busy = true }) }},
+		{"status unreadable", func(e *archEnv) { e.nat.mu.Lock(); e.nat.fail["/session/status"] = true; e.nat.mu.Unlock() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := autoEnv(t, 14, nil)
+			e.idleFor("ses_arch1", 90*day)
+			c.set(e)
+			res := e.s.AutoArchiveIdle(context.Background(), e.clock)
+			if e.archived("ses_arch1") || res.Archived != 0 || res.Refused != 1 {
+				t.Fatalf("archived or not refused: %+v", res)
+			}
+			lines := archLines(t, e.logs, "session_archive")
+			if len(lines) != 1 || lines[0]["outcome"] != "rejected" || lines[0]["accepted"] != false {
+				t.Fatalf("audit: %v", lines)
+			}
+			if e.s.Runs.LifecycleGuard("ses_arch1") {
+				t.Fatal("the reservation was not released")
+			}
+			if len(e.nat.writes()) != 0 {
+				t.Fatalf("native writes: %v", e.nat.writes())
+			}
+		})
+	}
+}
+
+// Only top-level sessions under an archive-mode root that the static ACL admits are candidates; a child is never taken
+// on its own (it is archived with nobody: its parent's archive hides the tree in the catalog).
+func TestAutoArchiveCandidates(t *testing.T) {
+	e := autoEnv(t, 14, func(c *lifecycle.Config) { c.ArchivePerHour = 50 })
+	for _, id := range []string{"ses_arch1", "ses_child", "ses_grand", "ses_nomode"} {
+		e.idleFor(id, 60*day)
+	}
+	res := e.s.AutoArchiveIdle(context.Background(), e.clock)
+	if !e.archived("ses_arch1") || res.Archived != 1 {
+		t.Fatalf("the idle top-level session was not archived: %+v", res)
+	}
+	for _, id := range []string{"ses_child", "ses_grand", "ses_nomode"} {
+		if e.archived(id) {
+			t.Errorf("%s archived", id)
+		}
+	}
+	for _, l := range archLines(t, e.logs, "session_archive") {
+		if l["session_id"] != "opencode:ses_arch1" {
+			t.Errorf("a non-candidate reached the archive path: %v", l)
+		}
+	}
+}
+
+// archive_per_hour is one budget for the manual tools and the timer: the pass stops at the cap, the oldest first.
+func TestAutoArchiveIsCountedAgainstArchivePerHour(t *testing.T) {
+	e := autoEnv(t, 14, func(c *lifecycle.Config) { c.ArchivePerHour = 2 })
+	e.idleFor("ses_arch1", 20*day)
+	e.idleFor("ses_arch2", 40*day)
+	e.idleFor("ses_arch3", 30*day)
+	res := e.s.AutoArchiveIdle(context.Background(), e.clock)
+	if res.Archived != 2 || !res.Stopped || !e.archived("ses_arch2") || !e.archived("ses_arch3") || e.archived("ses_arch1") {
+		t.Fatalf("cap or order: %+v arch1=%v arch2=%v arch3=%v", res, e.archived("ses_arch1"), e.archived("ses_arch2"), e.archived("ses_arch3"))
+	}
+	// the hour is shared: with the budget spent, a manual archive is refused too
+	if _, err := e.archive("ses_arch1"); codeOf(err) != "SESSION_LIMIT" {
+		t.Fatalf("manual archive after the timer spent the hour: %v", err)
+	}
+	// and a manual archive spends the timer's budget: an hour later, one manual call leaves one for the timer
+	e.clock = e.clock.Add(time.Hour + time.Second)
+	if _, err := e.call("unarchive_session", "opencode:ses_arch2"); err != nil {
+		t.Fatal(err)
+	}
+	e.idleFor("ses_arch2", 50*day)
+	res = e.s.AutoArchiveIdle(context.Background(), e.clock)
+	if res.Archived != 1 || !res.Stopped {
+		t.Fatalf("shared budget: %+v", res)
+	}
+}
+
+// D65 Q4: never auto-delete. A counting fake sees zero DELETE requests (and zero native writes of any kind) over many
+// passes, long after every archive-first window would have run out.
+func TestAutoArchiveNeverDeletes(t *testing.T) {
+	e := autoEnv(t, 1, func(c *lifecycle.Config) { c.ArchivePerHour = 50 })
+	for _, id := range []string{"ses_arch1", "ses_arch2", "ses_arch3"} {
+		e.idleFor(id, 3*day)
+	}
+	for i := 0; i < 48; i++ {
+		_ = e.s.AutoArchiveIdle(context.Background(), e.clock)
+		e.clock = e.clock.Add(24 * time.Hour)
+	}
+	if n := e.deletes(); n != 0 {
+		t.Fatalf("%d DELETE requests", n)
+	}
+	if w := e.nat.writes(); len(w) != 0 {
+		t.Fatalf("native writes: %v", w)
+	}
+	for _, id := range []string{"ses_arch1", "ses_arch2", "ses_arch3"} {
+		if !e.archived(id) {
+			t.Errorf("%s not archived", id)
+		}
+	}
+	if lines := archLines(t, e.logs, "session_delete"); len(lines) != 0 {
+		t.Fatalf("delete audit lines: %v", lines)
+	}
+}
+
+// The source of the timer names no delete path: no delete tool, no DeleteConfig, no native delete call.
+func TestAutoArchiveSourceHasNoDeletePath(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "autoarchive.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.Ident:
+			if strings.Contains(strings.ToLower(x.Name), "delete") {
+				t.Errorf("%s: identifier %s", fset.Position(x.Pos()), x.Name)
+			}
+		case *ast.BasicLit:
+			if strings.Contains(strings.ToLower(x.Value), "delete") {
+				t.Errorf("%s: literal %s", fset.Position(x.Pos()), x.Value)
+			}
+		}
+		return true
+	})
+}
+
+// Audited like a manual archive: the same session_archive line (event, tool, outcome, root_id, the counters), plus the
+// trigger, and the principal is the Bridge's timer, never the remote caller.
+func TestAutoArchiveIsAuditedLikeAManualArchive(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	e.idleFor("ses_arch1", 20*day)
+	_ = e.s.AutoArchiveIdle(context.Background(), e.clock)
+	lines := archLines(t, e.logs, "session_archive")
+	if len(lines) != 1 {
+		t.Fatalf("audit lines: %v", lines)
+	}
+	l := lines[0]
+	for k, want := range map[string]any{"tool": "archive_session", "outcome": "archived", "accepted": true, "session_id": "opencode:ses_arch1",
+		"root_id": float64(0), "trigger": "auto_archive_idle", "principal": "bridge:auto_archive", "archived_in_window": float64(1)} {
+		if l[k] != want {
+			t.Errorf("%s = %v, want %v", k, l[k], want)
+		}
+	}
+	for _, k := range []string{"overlay_generation", "overlay_entries"} {
+		if _, ok := l[k]; !ok {
+			t.Errorf("no %s", k)
+		}
+	}
+	// a manual archive carries no trigger
+	e.idleFor("ses_arch2", time.Minute)
+	if _, err := e.archive("ses_arch2"); err != nil {
+		t.Fatal(err)
+	}
+	lines = archLines(t, e.logs, "session_archive")
+	if _, ok := lines[len(lines)-1]["trigger"]; ok {
+		t.Fatalf("a manual archive carries a trigger: %v", lines[len(lines)-1])
+	}
+}
+
+// A read-only Bridge, or one without the archive tools, runs no pass.
+func TestAutoArchiveRefusesOnAReadOnlyBridge(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	e.idleFor("ses_arch1", 30*day)
+	e.s.ReadOnly = true
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 0 || res.Considered != 0 || e.archived("ses_arch1") {
+		t.Fatalf("read-only: %+v", res)
+	}
+	e.s.ReadOnly = false
+	e.s.Archive = nil
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 0 {
+		t.Fatalf("no archive tools: %+v", res)
+	}
+}

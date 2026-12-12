@@ -134,7 +134,15 @@ type Config struct {
 	// DeleteMinArchivedHours is the archive-first window (guard 5). 0 only together with DeleteUnsafeNoArchiveWait.
 	DeleteMinArchivedHours    int
 	DeleteUnsafeNoArchiveWait bool
+	// AutoArchiveIdleDays is ADR-036 S3 (section 7, D65 Q4): 0 is off (the default).
+	AutoArchiveIdleDays int
 }
+
+// MaxAutoArchiveIdleDays bounds auto_archive_idle_days.
+const MaxAutoArchiveIdleDays = 365
+
+// AutoArchiveEnabled reports whether the idle auto-archive timer is configured.
+func (c *Config) AutoArchiveEnabled() bool { return false }
 
 // DeleteEnabled reports whether any root grants the delete mode.
 func (c *Config) DeleteEnabled() bool {
