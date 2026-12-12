@@ -210,6 +210,22 @@ Every method takes the caller's context and is bounded by a per-call deadline, l
 S-W0 is a refactor with **no behaviour change**: the existing tests and goldens pass unchanged, and a test pins that the host
 provider is selected when `workspace.provider` is absent.
 
+**As built (W0, task #1138).** Package `internal/workspace`; fakes only, no Docker, no daemon, nothing live.
+- **Not wired.** No other package imports it (a test pins that), so no behaviour and no golden can change; W1 wires it. **No configuration key is added**:
+  the key `workspace.provider` arrives with W1's config keys (adding it to the strict schema now would change `config check` output). `workspace.New(kind, HostConfig)`
+  takes the word: `""` and `host` select the host provider (`DefaultKind` is `host`); `docker` and `kubernetes` are refused (`FORBIDDEN provider_not_built`); any
+  other word is `INVALID_INPUT`.
+- **The host provider is today behind the interface.** `Create` checks the spec (an ID of `ws_` and 26 base32 characters, an absolute clean root, **no template**, an optional
+  worker) and asks the injected `CheckRoot` (the wiring supplies ADR-022 admission and existence; **no check means refuse**); it is idempotent by ID (same spec returns the
+  workspace, another spec is `FORBIDDEN spec_conflict`) and its table is bounded (4096, `UPSTREAM_FAILURE workspace_quota`). `Start` and `Stop` validate only the ID shape and do
+  nothing (the shared OpenCode server is not the Bridge's to stop). `Archive` exports and removes nothing and returns a receipt with `Exported: false`. **`Delete` always
+  refuses: `FORBIDDEN host_workspace`**, whatever the receipt and even for an unknown ID; the directory is untouched. `OpenCode` returns the URL and a credential **reference**
+  (never the secret); `ClaudeSpawner` returns the configured spawner, else today's `runner.ExecSpawner`. Both only for a workspace this provider created.
+- **Errors** are `workspace.Error{Code, Reason}` with closed reasons and never a check's or a daemon's text; mapping them into the tool envelope is W1's wiring.
+- **Left open (DESIGN-QUESTIONs of task #1138).** (1) `Archive` on a host root exports nothing: section 4.2 says it exports "when the maintainer enables the export for host roots", and
+  section 6.3 defines no such switch yet. (2) `ArtifactSink` (one `Put` method), `Receipt` and `Endpoint` are sketches, as section 4.1 says; W1 to W5 may reshape them.
+  (3) Whether a host provider should remember workspaces across a restart is W1's `workspaces.json`; W0's table is in memory.
+
 ### 4.3 How the adapters run inside a workspace
 
 **OpenCode: one server per workspace** (Q4).
