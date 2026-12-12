@@ -1700,10 +1700,16 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   least that many days old and that is not archived yet, the most idle first, each through `archive_session`'s own path: authorization
   (`non_git` refused), reservation, preconditions (busy, pending permission, unfinished native message, running child: `SESSION_BUSY`),
   `archive_per_hour` (shared with the manual tools; the pass stops at `SESSION_LIMIT`), re-check, one overlay write. A session with no
-  usable native time is never idle; a root whose list cannot be read completely is skipped for that pass.
+  usable native time is never idle; a root whose list cannot be read completely (an error, or over the 1000-session window) is
+  skipped for that pass.
+- **An operator's `unarchive_session` sticks** (review #1136 P2, planner decision of task #1137): before the overlay changes it records
+  the session's native `time.updated` in `unarchived.json` (beside `overlay.json`, same write discipline, at most 1024 records); the pass
+  skips the session until its native time moves past that value. A failed record write refuses the unarchive (the session stays
+  archived); an unreadable record stops the pass.
 - **Audit:** the `session_archive` line of a manual archive, plus `trigger: auto_archive_idle`, principal `bridge:auto_archive`; one
   `auto-archive pass` count line per pass that found candidates.
-- **Never removes** (D65 Q4): no native write; removal stays an explicit `delete_session` call. No console action.
+- **Never removes** (D65 Q4): no native write (proved by a counting fake; the AST check of `autoarchive.go` is a tripwire, not a
+  proof); removal stays an explicit `delete_session` call. No console action.
 
 ### ADR-024 S3: `reply_permission` (reject only, against a fake native; registered only when configured)
 

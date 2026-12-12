@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -205,7 +206,8 @@ func TestAutoArchiveIsCountedAgainstArchivePerHour(t *testing.T) {
 	if _, err := e.call("unarchive_session", "opencode:ses_arch2"); err != nil {
 		t.Fatal(err)
 	}
-	e.idleFor("ses_arch2", 50*day)
+	// arch2 was used again after the unarchive (its native time moved past the recorded one) and is idle again
+	e.idleFor("ses_arch2", 15*day)
 	res = e.s.AutoArchiveIdle(context.Background(), e.clock)
 	if res.Archived != 1 || !res.Stopped {
 		t.Fatalf("shared budget: %+v", res)
@@ -260,7 +262,8 @@ func TestAutoArchiveNeverDeletes(t *testing.T) {
 	}
 }
 
-// The source of the timer names no delete path: no delete tool, no DeleteConfig, no native delete call.
+// A TRIPWIRE, not a proof (review #1136 P3-2): this file names no delete path. A removal hidden in a helper elsewhere would pass
+// it; TestAutoArchiveNeverDeletes (the counting fake) is the behavioural proof.
 func TestAutoArchiveSourceHasNoDeletePath(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "autoarchive.go", nil, 0)
@@ -365,26 +368,32 @@ func TestAutoArchiveRespectsAnOperatorsUnarchive(t *testing.T) {
 // The record is written BEFORE the overlay changes: a record that cannot be written refuses the unarchive and leaves the session
 // archived (never an unarchive that the next pass silently undoes).
 func TestUnarchiveRecordFailureRefusesTheUnarchive(t *testing.T) {
-	e := autoEnv(t, 14, nil)
-	if _, err := e.archive("ses_arch1"); err != nil {
-		t.Fatal(err)
-	}
-	opens := 0
-	e.store.Hook = func(step string) error {
-		if step == "open_tmp" {
-			opens++
-			if opens == 2 {
-				return errors.New("disk full")
+	// write 1 is the record, write 2 the overlay: whichever fails, the call is refused and the session stays archived. With the
+	// record written second, a failure of write 2 would leave an unarchived session without a record.
+	for _, failAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("write %d fails", failAt), func(t *testing.T) {
+			e := autoEnv(t, 14, nil)
+			if _, err := e.archive("ses_arch1"); err != nil {
+				t.Fatal(err)
 			}
-		}
-		return nil
-	}
-	if _, err := e.call("unarchive_session", "opencode:ses_arch1"); err == nil {
-		t.Fatal("an unarchive whose write failed succeeded")
-	}
-	e.store.Hook = nil
-	if !e.archived("ses_arch1") {
-		t.Fatal("the overlay was unarchived although a write of the unarchive failed")
+			opens := 0
+			e.store.Hook = func(step string) error {
+				if step == "open_tmp" {
+					opens++
+					if opens == failAt {
+						return errors.New("disk full")
+					}
+				}
+				return nil
+			}
+			if _, err := e.call("unarchive_session", "opencode:ses_arch1"); err == nil {
+				t.Fatal("an unarchive whose write failed succeeded")
+			}
+			e.store.Hook = nil
+			if !e.archived("ses_arch1") {
+				t.Fatal("the overlay was unarchived although a write of the unarchive failed")
+			}
+		})
 	}
 }
 

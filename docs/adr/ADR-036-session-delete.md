@@ -560,16 +560,26 @@ lifecycle key is `auto_archive_idle_days` at the top level of the lifecycle file
   time: a minute after the start, then hourly. The startup summary names the setting.
 - **What a pass does.** One scoped native read per `archive`-mode root; a candidate is a **top-level** session listed under that root,
   admitted by the static ACL, whose native `time.updated` is at least the threshold old (a session without a usable time is never
-  idle) and that is not archived yet. Candidates are archived the most idle first, each through `archive_session`'s own call path:
+  idle), that is not archived yet and that no operator unarchived since its last native update. Candidates are archived the most idle first, each through `archive_session`'s own call path:
   the lifecycle authorization (a non-Git directory is `FORBIDDEN non_git`), the reservation, the preconditions (busy, a pending permission,
   an unfinished native message or a running child is `SESSION_BUSY`; an unreadable state refuses), `archive_per_hour` (one hourly budget
   with the manual tools; `SESSION_LIMIT` ends the pass), the pre-write re-check and the one overlay write. A root whose list cannot be read
-  completely is skipped for that pass.
+  completely (an error, or a list over the 1000-session window) is skipped for that pass.
 - **Audit.** Each call writes the same `session_archive` line as a manual archive, plus `trigger: auto_archive_idle`, with the principal
   `bridge:auto_archive` (also the overlay entry's principal). A pass that found candidates writes one `auto-archive pass` summary line
   (counts only).
-- **Never removes.** No native write of any kind (a counting fake sees zero `DELETE` over 48 simulated days), and an AST test pins that
-  the timer's source names no removal path. The archive only starts guard 5's clock; removal stays an explicit `delete_session` call.
+- **An operator's unarchive sticks (review #1136 P2; a planner decision of task #1137, reversible: maintainer question DQ6).**
+  `unarchive_session` of an archived session first records, in `unarchived.json` beside `overlay.json` (same lock, private temporary
+  file, fsync, rename; at most 1024 records, the oldest dropped first), the session's native `time.updated` at that moment (or the
+  Bridge's clock when the native has none). A pass skips that session while its native `time.updated` is not after the recorded value:
+  once the session is used again and then idle for the threshold, it is archived again. A record that cannot be written refuses the
+  unarchive with the session still archived; a record that cannot be read stops the pass (nothing archived). The record is a label that
+  can only make the pass archive less; `overlay.json` keeps format version 1. A record dropped by the bound lets the pass archive that
+  session again.
+- **Never removes.** No native write of any kind: the proof is behavioural (a counting fake sees zero `DELETE` and zero native writes
+  over 48 simulated days). An AST test on `autoarchive.go` is a **tripwire** against an obvious edit (it refuses any identifier or literal
+  containing "delete" in that one file), not a proof: a removal hidden in a helper of another file would pass it and be caught by the
+  counting fake (review #1136 P3-2). The archive only starts guard 5's clock; removal stays an explicit `delete_session` call.
 - **Not built:** no console action (D65 Q4); no per-root setting; a child session is never a candidate on its own (DESIGN-QUESTION of
   task #1132).
 

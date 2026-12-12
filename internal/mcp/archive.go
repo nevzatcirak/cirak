@@ -40,6 +40,9 @@ type ArchiveStore interface {
 	ArchiveOverlay
 	Archive(ctx context.Context, id, principal string) (overlay.Entry, bool, error)
 	Unarchive(ctx context.Context, id string) (bool, error)
+	// ADR-036 S3 (review #1136 P2): the record of operators' unarchives, which the idle auto-archive pass honours.
+	RecordUnarchive(ctx context.Context, id string, nativeUpdated time.Time) error
+	UnarchiveRecords() (map[string]time.Time, error)
 	ArchivedKnown(id string) bool
 	Generation() uint64
 	Entries() int
@@ -257,6 +260,18 @@ func (s *Server) archiveCall(ctx context.Context, name string, a args) (any, err
 	principal := s.principalFor(ctx)
 	out := ArchiveOutput{SessionID: ev.sessionID, Interrupt: ev.interrupt}
 	if name == "unarchive_session" {
+		// ADR-036 S3 (review #1136 P2): the operator's decision is recorded BEFORE the overlay changes, with the session's native
+		// time.updated, so the idle auto-archive pass leaves the session alone until that time moves. A record that cannot be
+		// written refuses the call with the session still archived. A session that is not archived needs no record.
+		if c.store.ArchivedKnown(ev.sessionID) {
+			native, ok := v.UpdatedAt()
+			if !ok {
+				native = c.now() // no native time: the pass never takes such a session as idle anyway
+			}
+			if err := c.store.RecordUnarchive(ctx, ev.sessionID, native); err != nil {
+				return nil, overlayError(err)
+			}
+		}
 		removed, err := c.store.Unarchive(ctx, ev.sessionID)
 		if err != nil {
 			return nil, overlayError(err)

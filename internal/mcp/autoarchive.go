@@ -24,7 +24,8 @@ import (
 // bridge:auto_archive.
 //
 // The pass makes no native write and has no path to one: archive is an overlay label. Removal stays an explicit call of
-// the Chat tool and only that (section 7: "No timer deletes anything"); an AST test pins that this file names no such path.
+// the Chat tool and only that (section 7: "No timer deletes anything"); the proof is the counting fake of the
+// tests (zero native writes); an AST check of this file is only a tripwire against an obvious edit.
 // A session without a usable native time is never taken as idle.
 
 const (
@@ -69,7 +70,13 @@ func (s *Server) AutoArchiveIdle(ctx context.Context, now time.Time) AutoArchive
 	if c == nil || s.ReadOnly || s.Runs == nil || s.Client == nil || s.Policy == nil || !c.cfg.AutoArchiveEnabled() {
 		return res
 	}
-	cands := s.autoArchiveCandidates(ctx, c, now)
+	// An operator's unarchive is honoured (review #1136 P2): a record that cannot be read stops the pass, since it could undo one.
+	unarchived, err := c.store.UnarchiveRecords()
+	if err != nil {
+		slog.Warn("auto-archive: the record of operators' unarchives cannot be read; nothing is archived this pass")
+		return res
+	}
+	cands := s.autoArchiveCandidates(ctx, c, now, unarchived)
 	res.Considered = len(cands)
 	actx := context.WithValue(ctx, autoArchiveKey{}, true)
 	for _, x := range cands {
@@ -96,7 +103,9 @@ func (s *Server) AutoArchiveIdle(ctx context.Context, now time.Time) AutoArchive
 
 // autoArchiveCandidates lists the idle, not yet archived, top-level sessions of the archive-mode roots, the most idle first.
 // A root whose list cannot be read completely is skipped for this pass (never guessed).
-func (s *Server) autoArchiveCandidates(ctx context.Context, c *ArchiveConfig, now time.Time) []autoCandidate {
+//
+// A session an operator unarchived is skipped while its native time.updated is not after the time recorded at that unarchive.
+func (s *Server) autoArchiveCandidates(ctx context.Context, c *ArchiveConfig, now time.Time, unarchived map[string]time.Time) []autoCandidate {
 	threshold := time.Duration(c.cfg.AutoArchiveIdleDays) * 24 * time.Hour
 	seen := map[string]bool{}
 	var out []autoCandidate
@@ -125,6 +134,9 @@ func (s *Server) autoArchiveCandidates(ctx context.Context, c *ArchiveConfig, no
 			}
 			if !s.Policy.Admits(v.ID) || c.store.ArchivedKnown("opencode:"+v.ID) {
 				continue
+			}
+			if rec, ok := unarchived["opencode:"+v.ID]; ok && !up.After(rec) {
+				continue // the operator unarchived it and it has not been used since
 			}
 			seen[v.ID] = true
 			out = append(out, autoCandidate{id: v.ID, updated: up})
