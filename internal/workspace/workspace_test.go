@@ -377,6 +377,9 @@ func TestNoDockerCodeInTheWorkspacePackage(t *testing.T) {
 			}
 		}
 		src, _ := os.ReadFile(f)
+		if f == "settings.go" {
+			continue // W1: the one file that validates the workspace.docker.host setting names the socket words; it dials nothing (no net or syscall import above)
+		}
 		for _, w := range []string{"/var/run/docker", "docker.sock", "unix://"} {
 			if strings.Contains(string(src), w) {
 				t.Errorf("%s names %q", f, w)
@@ -385,8 +388,9 @@ func TestNoDockerCodeInTheWorkspacePackage(t *testing.T) {
 	}
 }
 
-// W0 is a refactor: nothing else in the module imports the package yet (W1 wires it), so no existing behaviour and no golden can change.
-func TestNothingImportsTheWorkspacePackageYet(t *testing.T) {
+// W0 is a refactor, and W1 only validates settings: the one importer is cmd/cirak/workspace.go (the startup and `config check` validation). Nothing
+// constructs a provider or consults one yet, so no existing behaviour and no golden can change; the first slice that does (W2) changes this test.
+func TestOnlyTheStartupValidationImportsTheWorkspacePackage(t *testing.T) {
 	root := filepath.Join("..", "..")
 	var hits []string
 	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
@@ -399,8 +403,14 @@ func TestNothingImportsTheWorkspacePackageYet(t *testing.T) {
 		}
 		return nil
 	})
-	if len(hits) != 0 {
+	if len(hits) != 1 || filepath.ToSlash(hits[0]) != "../../cmd/cirak/workspace.go" {
 		t.Fatalf("imported by %v", hits)
+	}
+	b, _ := os.ReadFile(hits[0])
+	for _, w := range []string{"workspace.New(", ".Create(", "NewRegistry("} {
+		if strings.Contains(string(b), w) {
+			t.Errorf("the startup validation uses %s: a provider is being built before W2", w)
+		}
 	}
 }
 

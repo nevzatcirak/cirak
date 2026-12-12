@@ -1711,6 +1711,24 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
 - **Never removes** (D65 Q4): no native write (proved by a counting fake; the AST check of `autoarchive.go` is a tripwire, not a
   proof); removal stays an explicit `delete_session` call. No console action.
 
+### ADR-038 W1: workspace templates, `workspaces.json` and configuration keys (host provider only; nothing runs a workspace yet)
+
+- **Keys** (config file; absent means the host provider and changes nothing): `workspace.provider` (`host`, the default; `docker`; `kubernetes` is refused until K1 exists),
+  `workspace.templates_file`, `workspace.state_dir`, `workspace.artifact_dir` (absolute clean paths), `workspace.docker.host` (`unix://` and an absolute clean socket path, never
+  `/var/run/docker.sock` or `/run/docker.sock`, and only with `docker`). `docker` needs the other four. A key that is set is checked whatever the provider. **The Docker provider
+  does not exist yet (W2): a complete `docker` configuration is refused at startup and by `cirak config check`** (after its keys, templates file and roots are checked).
+- **Templates file** (section 5): strict JSON (the config file's rules: at most 1 MiB, mode 0600, the process user, no symlink; no unknown, duplicate or miscased key, no null).
+  `image` is `name@sha256:<64 lower-case hex>` (a tag, or a tag next to a digest, is refused); `harnesses` a non-empty set of `claudecode` and `opencode`; `cpus`, `memory_mib`, `pids`,
+  `disk_gib` required whole numbers from 1 to 8, 32768, 4096 and 200; `egress` exact host names (default: ADR-035 Q8's list; `[]` is none); `secrets` only `gh_dir` and
+  `claude_config_dir`, each only the word `worker`. At most 32 templates.
+- **A lifecycle root's `template`** names a template and is refused with the host provider or an unknown name; a root without one stays host mode. The lifecycle file also
+  accepts `idle_stop_minutes` (10 to 1440, 60), `dormant_after_days` (1 to 365, off), `delete_after_days` (7 to 365, off), `max_workspaces` (1 to 64, 8),
+  `workspace_create_per_hour` and `workspace_start_per_hour` (1 to 100, 5 and 20), `artifact_max_bytes` (1 MiB to 50 GiB, 2 GiB): parsed and bounded, read by nothing yet (W5, W6).
+- **`workspaces.json`** (section 6.4) in `workspace.state_dir`: a separate strict file, version 1, mode 0600, the overlay's lock, a private temporary file, fsync, rename and directory
+  fsync; at most 256 records and 256 KiB (a put past the count is a refusal, never a drop). An invalid file is an error, never an empty state: the workspace operations that depend on
+  it refuse (`UPSTREAM_FAILURE workspace_unavailable`), a host root never reads it. An older binary ignores the file.
+- Live behaviour: none exists yet (UNVERIFIED by definition); fakes and temporary directories only.
+
 ### ADR-024 S3: `reply_permission` (reject only, against a fake native; registered only when configured)
 
 `reply_permission {execution_id, permission_id, decision, supersedes?}` ->

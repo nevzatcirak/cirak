@@ -28,3 +28,40 @@ func TestADR038AsBuiltW0NamesWhatIsBuiltAndWhatIsOpen(t *testing.T) {
 		}
 	}
 }
+
+// ADR-038 W1: the as-built note and the contract section state what is built, what is refused and what is open.
+func TestADR038AsBuiltW1AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-038-workspace-providers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "**As built (W1, task #1142).**")
+	if i < 0 {
+		t.Fatal("ADR-038 lacks the W1 as-built note")
+	}
+	note := s[i:]
+	if j := strings.Index(note, "\n### "); j >= 0 {
+		note = note[:j]
+	}
+	for _, want := range []string{"no Docker client code", "78 keys", "**refused as not built (W2)**", "`kubernetes` is refused until K1", "`name@sha256:<64 hex>`", "ADR-035 Q8's list", "never reads it", "DESIGN-QUESTIONs", "lower bound of 1", "`delete_after_days` is accepted without"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the W1 note lacks %q", want)
+		}
+	}
+	c, err := os.ReadFile("../../docs/CONTRACTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := strings.Index(string(c), "### ADR-038 W1: workspace templates")
+	if k < 0 {
+		t.Fatal("CONTRACTS lacks the W1 section")
+	}
+	sec := string(c)[k:]
+	sec = sec[:strings.Index(sec[3:], "\n### ")+3]
+	for _, want := range []string{"is refused at startup and by `cirak config check`", "or `/run/docker.sock`, and only with `docker`", "a tag, or a tag next to a digest, is refused", "never a drop", "An invalid file is an error, never an empty state", "An older binary ignores the file", "read by nothing yet", "UNVERIFIED"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("the CONTRACTS section lacks %q", want)
+		}
+	}
+}

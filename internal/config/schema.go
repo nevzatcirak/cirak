@@ -101,6 +101,12 @@ var Keys = []Key{
 	{Path: "writer.admin_socket", Env: "CIRAK_ADMIN_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "lifecycle.config_file", Env: "CIRAK_LIFECYCLE_CONFIG", Guarded: true, AbsPath: true},
 	{Path: "overlay.dir", Env: "CIRAK_OVERLAY_DIR", Guarded: true, AbsPath: true},
+	// ADR-038 W1 (section 6.6): the workspace provider. Absent means the host provider; docker needs the four others.
+	{Path: "workspace.provider", Env: "CIRAK_WORKSPACE_PROVIDER", Guarded: true, Default: "host"},
+	{Path: "workspace.templates_file", Env: "CIRAK_WORKSPACE_TEMPLATES_FILE", Guarded: true, AbsPath: true},
+	{Path: "workspace.state_dir", Env: "CIRAK_WORKSPACE_STATE_DIR", Guarded: true, AbsPath: true},
+	{Path: "workspace.artifact_dir", Env: "CIRAK_WORKSPACE_ARTIFACT_DIR", Guarded: true, AbsPath: true},
+	{Path: "workspace.docker.host", Env: "CIRAK_WORKSPACE_DOCKER_HOST", Guarded: true},
 	{Path: "permission.relay", Env: "CIRAK_PERMISSION_RELAY", Guarded: true, Default: "reject_only"},
 	{Path: "permission.incarnation", Env: "CIRAK_PERMISSION_INCARNATION", Guarded: true, Default: "off"},
 	{Path: "dashboard.socket", Env: "CIRAK_DASHBOARD_SOCKET", Guarded: true, AbsPath: true},
