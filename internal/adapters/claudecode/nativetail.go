@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -32,6 +33,7 @@ const (
 	MaxTailRecords   = 400       // the newest records kept
 	MaxTailTextBytes = 8 << 10   // one record's text, after the redaction
 	MaxQuestionBytes = 2 << 10   // the question text, after the redaction
+	tailChunk        = 32 << 10  // one read of the window; the context is checked between chunks
 )
 
 // ErrTailRefused is returned for a file that is not a regular, single-link file of the service user (a link, a directory, a FIFO, a device, another owner).
@@ -118,13 +120,17 @@ type tailBlock struct {
 	Content   json.RawMessage `json:"content"`
 }
 
-// ReadTail reads the tail of the transcript at path (see the file comment). uid is the service user's uid.
-func ReadTail(fsys TailFS, path string, uid uint32, o TailOptions) (Tail, error) {
+// ReadTail reads the tail of the transcript at path (see the file comment). uid is the service user's uid. The read ends with ctx: the context is checked before the open and before
+// every chunk of at most 32 KiB, so a slow read stops within one more chunk; a read the kernel has BLOCKED (a hung network or FUSE file system) cannot be interrupted from here.
+func ReadTail(ctx context.Context, fsys TailFS, path string, uid uint32, o TailOptions) (Tail, error) {
 	if o.MaxBytes <= 0 {
 		o.MaxBytes = MaxTailBytes
 	}
 	if o.MaxRecords <= 0 {
 		o.MaxRecords = MaxTailRecords
+	}
+	if err := ctx.Err(); err != nil {
+		return Tail{}, err
 	}
 	f, err := fsys.OpenTail(path)
 	if err != nil {
@@ -147,7 +153,14 @@ func ReadTail(fsys TailFS, path string, uid uint32, o TailOptions) (Tail, error)
 	buf := make([]byte, window)
 	n := 0
 	for n < len(buf) {
-		m, rerr := f.ReadAt(buf[n:], off+int64(n))
+		if err := ctx.Err(); err != nil {
+			return Tail{}, err
+		}
+		end := n + tailChunk
+		if end > len(buf) {
+			end = len(buf)
+		}
+		m, rerr := f.ReadAt(buf[n:end], off+int64(n))
 		n += m
 		if rerr != nil {
 			if !errors.Is(rerr, io.EOF) {
@@ -329,7 +342,8 @@ func questionText(raw json.RawMessage) string {
 func tailText(s string, max int) string {
 	s = strings.ToValidUTF8(s, "�")
 	s = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' || r >= 0x20 && r != 0x7f {
+		// the C0 controls (but newline and tab), DEL and the C1 controls (U+0080 to U+009F: U+009B is a CSI to some terminals) never leave this reader
+		if r == '\n' || r == '\t' || r >= 0x20 && r < 0x7f || r > 0x9f {
 			return r
 		}
 		return ' '

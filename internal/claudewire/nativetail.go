@@ -29,5 +29,5 @@ func (h *Harness) NativeTail(ctx context.Context, adm claudecode.Admitted, now t
 	if fsys == nil {
 		fsys = OSTail{}
 	}
-	return claudecode.ReadTail(fsys, adm.Transcript, h.uid, claudecode.TailOptions{Now: now})
+	return claudecode.ReadTail(ctx, fsys, adm.Transcript, h.uid, claudecode.TailOptions{Now: now})
 }

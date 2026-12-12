@@ -23,7 +23,9 @@ func TestOSTailRefusesWhatIsNotOurRegularSingleLinkFile(t *testing.T) {
 	good := `{"type":"user","timestamp":"2026-12-12T09:00:00Z","message":{"role":"user","content":"hi"}}` + "\n"
 	opts := claudecode.TailOptions{Now: time.Now()}
 	uid := uint32(os.Geteuid())
-	read := func() (claudecode.Tail, error) { return claudecode.ReadTail(context.Background(), OSTail{}, p, uid, opts) }
+	read := func() (claudecode.Tail, error) {
+		return claudecode.ReadTail(context.Background(), OSTail{}, p, uid, opts)
+	}
 
 	if err := os.WriteFile(p, []byte(good), 0o600); err != nil {
 		t.Fatal(err)

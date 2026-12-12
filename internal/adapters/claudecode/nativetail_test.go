@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -399,8 +400,9 @@ func TestTheQuestionKeepsAtMostFourQuestionsAndSixOptionsEach(t *testing.T) {
 func TestControlCharactersNeverReachTheRecordsOrTheQuestion(t *testing.T) {
 	hostile := "a\x1b[31mred\x1b[0m b\x00nul c\x7fdel d\u009b2J e\u0085nel f\x07bell g\x08bs h\r\nok\tend"
 	r := newTailRig(t)
-	line1 := fmt.Sprintf(`{"type":"user","timestamp":"2026-12-12T09:00:00Z","message":{"role":"user","content":%q}}`, hostile)
-	line2 := fmt.Sprintf(`{"type":"assistant","timestamp":"2026-12-12T09:30:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q","name":"AskUserQuestion","input":{"questions":[{"question":%q,"header":%q,"options":[{"label":%q}]}]}}]}}`, hostile, hostile, hostile)
+	js := func(v string) string { b, _ := json.Marshal(v); return string(b) } // a JSON string with every control character escaped the JSON way (%q is Go's, not JSON's)
+	line1 := `{"type":"user","timestamp":"2026-12-12T09:00:00Z","message":{"role":"user","content":` + js(hostile) + `}}`
+	line2 := `{"type":"assistant","timestamp":"2026-12-12T09:30:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q","name":"AskUserQuestion","input":{"questions":[{"question":` + js(hostile) + `,"header":` + js(hostile) + `,"options":[{"label":` + js(hostile) + `}]}]}}]}}`
 	r.write(line1 + "\n" + line2 + "\n")
 	tl, err := r.read(TailOptions{})
 	if err != nil || tl.Waiting == nil || len(tl.Records) != 2 {
