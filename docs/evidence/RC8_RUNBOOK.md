@@ -1,6 +1,6 @@
 # rc.8: upgrade from rc.7 and live check (operator runbook)
 
-Status: READY, not executed. Worker B (task #1143), from `main` at `530ecda`. Every command below is cited as `file:line` on that
+Status: READY, not executed. Worker B (task #1143; review fixes #1148), from `main` at `530ecda`, re-checked at `5ef9f68`. Every command below is cited as `file:line` on that
 commit. **Every expected output of a live step is UNVERIFIED**: it is read from the source and the tests, not seen on a host. Each check
 ends with a verdict line for you to fill in: `PASS`, `FAIL` (with what you saw) or `NOT RUN`.
 
@@ -56,7 +56,7 @@ The service still runs the rc.7 binary (the kernel shows it as a deleted file). 
 cirak status
 ```
 
-**Expected (UNVERIFIED)**, one line per cirak user unit (`cmd/cirak/staleunits.go:110-129`, called from `cmd/cirak/service.go:675`):
+**Expected (UNVERIFIED)**, one line per cirak user unit (`cmd/cirak/staleunits.go:110-130`, called from `cmd/cirak/service.go:675`):
 ```
 stale: cirak.service runs a replaced binary (installed: v0.1.0-rc.8): run `cirak restart`
 stale: cirak-console.service runs a replaced binary (installed: v0.1.0-rc.8): run `cirak restart`
@@ -123,9 +123,11 @@ node build.mjs
 - `node build.mjs` writes `dist/cirak-attach-0.1.0.vsix` and `dist/PROVENANCE.json` and prints the sha256
   (`extension/cirak-attach/build.mjs:144-155`).
 
-**Expected:** `ok 9b8dd33af9bffd9a1d9eea83e37d4f9d9b02ce759fd02c62a757287db6a211b7`, then that sha256 again. This is the pin of
-`internal/console/extension_pin.go:6-11` (`cirak.cirak-attach`, `0.1.0`). Worker B ran `node build.mjs --check` on `530ecda` with Node
-v24.22.1 and got this line (no install, no code-server). On your host it is UNVERIFIED.
+**Expected (UNVERIFIED):** `ok <sha256>`, where `<sha256>` is the `sha256` of `PINNED.json` **at the `v0.1.0-rc.8` tag** (that is the
+comparison `--check` makes), then that sha256 again from the plain build. Compare it yourself with
+`grep sha256 PINNED.json` in the same checkout, and with `AttachExtensionSHA256` in `internal/console/extension_pin.go` of the
+same tag (`cirak.cirak-attach`, `0.1.0`): all three must be the same 64 hex characters. A different value, or `--check` exiting 1,
+means STOP. Do not compare with a hash written in this document.
 
 Verdict: `____`
 
@@ -143,7 +145,7 @@ cirak console install-extension --check
 
 **Expected (UNVERIFIED):**
 ```
-installed cirak.cirak-attach@0.1.0 into code-server (pinned sha256 9b8dd33a...11b7)
+installed cirak.cirak-attach@0.1.0 into code-server (pinned sha256 <the full 64-hex pin of step 2.1>)
 workspace trust: code-server opens a folder in Restricted Mode until you trust it, ...
 attach extension 0.1.0 is installed in code-server (cirak.cirak-attach)
 ```
@@ -173,7 +175,7 @@ Set them in code-server's user settings (`extension/cirak-attach/README.md:5-15`
 ## 3. Live check list
 
 The "Open in VS Code" link of a session's page carries `&harness=<h>&session=<id>` (`internal/console/deeplink.go:138-149`) and appears
-in the detail header when `console.code_url` is set (`internal/dashboard/shell.go:184`; keys `internal/config/schema.go:120-122`).
+in the detail header when `console.code_url` is set (`internal/dashboard/shell.go:184`; keys `internal/config/schema.go:126-128`).
 
 ### L1. OpenCode attach, idle session: writer
 
@@ -181,7 +183,7 @@ in the detail header when `console.code_url` is set (`internal/dashboard/shell.g
 2. Click "Open in VS Code" on its page.
 
 **Expected (UNVERIFIED):** a confirmation `Attach to opencode session <id> as a writer? Cirak and you must not write to it at the same
-time.` (`extension/cirak-attach/src/extension.ts:122-126`). Only on the explicit choice, and after one more check, a terminal opens with
+time.` (`extension/cirak-attach/src/extension.ts:123-127`). Only on the explicit choice, and after one more check, a terminal opens with
 `opencode attach <harness.opencode.url> --session <id>` (`extension/cirak-attach/src/core.ts:217-229`; the attach decision is `extension/cirak-attach/src/core.ts:123`). The session reads `idle`, holds no
 Bridge guard and has no execution.
 
@@ -220,7 +222,7 @@ while Cirak is running a prompt in it: Cirak does not prevent it (ADR-021 D14 Q1
 **Expected (UNVERIFIED):**
 - **With** the Claude worker profile's single-writer scan saying `none`: the confirmation `Attach to claudecode session <uuid> as a
   writer? ...` (`extension/cirak-attach/src/extension.ts:125`), then `claude --resume <uuid>` in the session's directory
-  (`extension/cirak-attach/src/core.ts:320`).
+  (`extension/cirak-attach/src/core.ts:320-323`).
 - **With** another claude holding it: `Another claude process of your user holds this session ...`, take-over text "close the other
   claude ..." (`extension/cirak-attach/src/core.ts:290-295`).
 - **Without** the scan (no worker profile): `Cirak could not tell whether another claude holds this session ...`, and no attach
@@ -260,7 +262,9 @@ Verdict: `____`
 cirak doctor; echo "exit=$?"
 ```
 
-**Not in rc.8 unless PR #1116 is merged before the tag.** On `main` at `530ecda` there is no `opencode user:` line. With #1116 (ADR-038 Q6
+**Not in rc.8 while PR #1116 is held.** #1116 waits on maintainer question **DQ5** (from its re-review #1128); it is not a routine
+merge before the tag. On `main` (`530ecda`, and still at `5ef9f68`) there is no `opencode user:` line. Only if you decide DQ5 and #1116
+is merged before the tag does rc.8 carry it. With #1116 (ADR-038 Q6
 (c), slice H1), while the OpenCode server still runs as the Bridge's own user (every install today), the doctor prints:
 ```
 opencode user: the OpenCode server at <url> runs as the Bridge's own user (uid <n>): an injected OpenCode session could read the Bridge's state; ADR-038 Q6 (c) moves it to a separate OS user, see <runbook>
@@ -280,9 +284,15 @@ Verdict: `____`
    ```sh
    journalctl --user -u cirak.service --since -10min | grep 'lifecycle:'
    ```
-   **Expected (UNVERIFIED):** a `lifecycle: registered ...` line **without** `auto-archive of idle sessions on`
-   (`cmd/cirak/main.go:210`, `cmd/cirak/lifecycle.go:295-310`). The key is absent = off (`internal/lifecycle/config.go:343-351`).
-   Do not set it for this check.
+   **Expected (UNVERIFIED):** one of two start lines, both without `auto-archive of idle sessions on`
+   (`cmd/cirak/main.go:214`, `cmd/cirak/lifecycle.go:295-310`):
+   - with a lifecycle configuration: `lifecycle: registered ... (roots=<n>, overlay=<true|false>)`;
+   - without one: `lifecycle: not configured, no lifecycle tools registered (roots=0)` (`cmd/cirak/lifecycle.go:297-298`). That also
+     means auto-archive is off.
+
+   The key absent = off (`internal/lifecycle/config.go:416-424`). Do not set it for this check. The line is written once, at the start:
+   `--since -10min` finds it only if the last restart (step 1.3) was less than 10 minutes ago. Otherwise widen the window to the time of
+   that restart (for example `--since "<time of step 1.3>"`).
 2. Unarchive sticking. This is only observable with auto-archive on, and that is a decision for you (DQ6 of #1137). Skip it unless you
    enable it on a test root:
    - archive a test session (`archive_session`), then `unarchive_session` it;
@@ -301,9 +311,23 @@ Reinstall rc.7 the same way, then restart:
 ```sh
 CIRAK_VERIFY=require sh install.sh --version v0.1.0-rc.7
 cirak restart
+systemctl --user list-units --type=service --all --no-legend 'cirak-console.service' | grep -q . && systemctl --user restart cirak-console.service
+cirak version
+cirak status
 ```
 
-(`install.sh:4-5`, `cmd/cirak/service.go:304-326`.) Then remove the extension in code-server if you want to. Nothing else was changed.
+- The rc.7 `cirak restart` restarts **only** `cirak.service`. Its `restart` ends at `return s.startScope(ctx, true)`
+  (`git show v0.1.0-rc.7:cmd/cirak/service.go`, lines 304-320, the return at line 319). It has no `restartStaleUnits`: `cmd/cirak/staleunits.go` (task #1099)
+  is not in `v0.1.0-rc.7`. So `cirak-console.service` would keep running the replaced rc.8 binary. The third line restarts it, and
+  only when that unit exists.
+- **Confirm:** `cirak version` prints `v0.1.0-rc.7`. rc.7's `cirak status` has no `stale:` lines, so it cannot show a stale console unit.
+  `systemctl --user status cirak-console.service` should show it started after the rollback.
+- Then remove the extension in code-server if you want to (rc.7 does not use it).
+- Not rolled back by this:
+  - the code-server workspace trust you granted in 2.3;
+  - archives made under rc.8, which stay in the overlay;
+  - an `unarchived.json` that rc.8 wrote, which stays in the overlay directory unread. rc.7 has no auto-archive (ADR-036 S3 is not in
+    `v0.1.0-rc.7`: no `internal/mcp/autoarchive.go` there) and does not know the file, so it changes nothing under rc.7.
 
 ## Known text mismatch (for review, not an operator step)
 
@@ -313,4 +337,6 @@ The extension's watch-only text for a session in state `unknown` says
 The actual usage is `cirak admin release-guard --session opencode:ses_<id>|claudecode:<uuid> --execution <execution_id> --ticket <ticket>`
 (`cmd/cirak/admin.go:62`).
 
-Follow the admin usage, not the banner.
+Follow the admin usage, not the banner. The banner's shorter shape fails closed: a positional `<session>` or a missing `--session` or
+`--execution` is a usage error with exit 2, and nothing is released (`cmd/cirak/admin.go:89-91`). The banner text lives in the pinned
+`.vsix`. Changing it is a separate task (review #1147 finding 4), not part of rc.8.
