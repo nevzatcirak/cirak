@@ -227,6 +227,10 @@ func TestReadTailReadsOnlyTheLastWindowAndSaysSo(t *testing.T) {
 	if len(tl.Records) > 50 {
 		t.Errorf("%d records, at most 50", len(tl.Records))
 	}
+	// the cut fell inside a line: that fragment is dropped, not read as a line that failed to parse
+	if tl.Skipped != 0 {
+		t.Errorf("%d lines skipped: the fragment at the start of the window was parsed", tl.Skipped)
+	}
 	if tl.Waiting == nil || tl.Waiting.ToolUseID != "toolu_q1" {
 		t.Errorf("the question at the end of a big file: %+v", tl.Waiting)
 	}
