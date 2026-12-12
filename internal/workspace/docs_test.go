@@ -65,3 +65,29 @@ func TestADR038AsBuiltW1AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 		}
 	}
 }
+
+// Task #1149 (P3 roll-up of #1139): the ADR records the contract points the reviews left open, in plain words.
+func TestADR038RecordsWhatTheReviewOfW0LeftOpen(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-038-workspace-providers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "**Review roll-up (task #1149).**")
+	if i < 0 {
+		t.Fatal("ADR-038 lacks the roll-up note")
+	}
+	note := s[i:]
+	if j := strings.Index(note, "\n### "); j >= 0 {
+		note = note[:j]
+	}
+	for _, want := range []string{
+		"#1140 P3-3", "an unknown ID", "`Start` and `Stop`", "reads `unknown` from `Status`", "must refuse an unknown ID",
+		"#1140 P3-4", "the caller's context", "per-call deadline", "the wiring's",
+		"#1140 P3-1", "a reference and nothing else", "no check of its form",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the roll-up note lacks %q", want)
+		}
+	}
+}

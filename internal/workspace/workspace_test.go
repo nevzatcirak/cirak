@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -433,5 +434,29 @@ func TestHostRefusesAnUncleanRootWhateverTheCheckSays(t *testing.T) {
 	}
 	if _, err := p.Create(context.Background(), Spec{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Root: "/srv/work"}); err != nil {
 		t.Fatalf("a clean root: %v", err)
+	}
+}
+
+// Review #1140 P3-1: the endpoint carries a REFERENCE to a credential. No field of the workspace types is named for a secret itself, so a later change that
+// adds one (a Password, a Token, a Secret) is a visible decision and fails here until this test is changed with it.
+func TestNoFieldOfTheWorkspaceTypesHoldsASecretByName(t *testing.T) {
+	for _, v := range []any{HostConfig{}, Endpoint{}, Spec{}, Workspace{}, Record{}, Receipt{}, Settings{}, Template{}} {
+		rt := reflect.TypeOf(v)
+		for i := 0; i < rt.NumField(); i++ {
+			if rt.Name() == "Template" && rt.Field(i).Name == "Secrets" {
+				continue // the references of section 5 (gh_dir and claude_config_dir, each only the word "worker"): a name, never a value (the templates tests pin it)
+			}
+			n := strings.ToLower(rt.Field(i).Name)
+			for _, bad := range []string{"password", "passwd", "secret", "token", "apikey", "privatekey"} {
+				if strings.Contains(n, bad) {
+					t.Errorf("%s.%s is named for a secret", rt.Name(), rt.Field(i).Name)
+				}
+			}
+		}
+	}
+	// the one credential field is a reference, and says so
+	f, ok := reflect.TypeOf(HostConfig{}).FieldByName("OpenCodeCredential")
+	if !ok || f.Type.Kind() != reflect.String {
+		t.Fatal("HostConfig.OpenCodeCredential is gone or is not a string reference")
 	}
 }
