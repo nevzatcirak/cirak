@@ -253,3 +253,32 @@ func TestStatusIsSilentWhenTheOpenCodeUserCouldNotBeChecked(t *testing.T) {
 		t.Errorf("another user's server is not named:\n%s", h.out.String())
 	}
 }
+
+// D71 DQ5 (option a): the warning keeps exit 1 until the server runs as another user. Pinned from every side: the status line, the exit code, a token that does not silence it,
+// and the cases that must NOT warn (another uid, nothing seen), so exit 1 means "known to run as the Bridge's uid" and nothing weaker.
+func TestDoctorKeepsExitOneWhileOpenCodeRunsAsTheBridgesUser(t *testing.T) {
+	h := newDH(t)
+	h.env["OPENCODE_URL"] = "http://127.0.0.1:4096"
+	h.procNet = netFor(tcpLine(0, lo4, "0A", uint32(h.deps().uid)), "")
+	code := h.run("--config", h.f.cfg)
+	if code != 1 || !strings.Contains(h.out.String(), "result: warnings (exit 1)") {
+		t.Fatalf("exit %d, want 1 and the warnings result line:\n%s", code, h.all())
+	}
+	// the one acknowledge token that exists (shared_account) does not silence this warning: there is no way to acknowledge it (option b was not chosen)
+	h2 := newDH(t)
+	h2.env["OPENCODE_URL"] = "http://127.0.0.1:4096"
+	h2.env["CIRAK_DOCTOR_ACKNOWLEDGE"] = "shared_account"
+	h2.procNet = netFor(tcpLine(0, lo4, "0A", uint32(h2.deps().uid)), "")
+	if code := h2.run("--config", h2.f.cfg); code != 1 {
+		t.Fatalf("an acknowledge token changed the exit status to %d\n%s", code, h2.all())
+	}
+	// a server of another uid, and a server nobody can see, are not warnings: exit 0 and no warnings result line
+	for name, tables := range map[string]string{"another uid": tcpLine(0, lo4, "0A", uint32(h.deps().uid)+1), "nothing seen": ""} {
+		h3 := newDH(t)
+		h3.env["OPENCODE_URL"] = "http://127.0.0.1:4096"
+		h3.procNet = netFor(tables, "")
+		if code := h3.run("--config", h3.f.cfg); code != 0 || strings.Contains(h3.out.String(), "result: warnings") {
+			t.Fatalf("%s: exit %d\n%s", name, code, h3.all())
+		}
+	}
+}

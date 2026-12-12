@@ -8,8 +8,8 @@ import (
 )
 
 // ADR-038 Q6 (c): the operator runbook for the separate OpenCode user is documentation of steps nobody has run, so what a test can pin is its honesty and its safety rules:
-// every live section says UNVERIFIED, the choices ADR-038 leaves open are DESIGN-QUESTIONs and not decisions, the secrets never meet a command line, the new user is
-// never in cirak-wsx, and CONTRACTS names the check as built.
+// every live section says UNVERIFIED, the five choices ADR-038 left open are written as the maintainer's decisions (D71, 2026-12-12) and no question is left, the secrets never
+// meet a command line, the new user is never in cirak-wsx, and CONTRACTS names the check as built.
 
 func docText(t *testing.T, rel string) string {
 	t.Helper()
@@ -45,17 +45,35 @@ func TestOpenCodeSeparateUserRunbookIsHonestAndSafe(t *testing.T) {
 		"never `0.0.0.0`",
 		"**Do not copy the old user's `auth.json`**",
 		"A probe that lacks its control fails the slice",
-		"## DESIGN-QUESTIONs (maintainer)",
+		"## Decisions (maintainer answer D71, 2026-12-12)",
 	} {
 		if !strings.Contains(rb, want) {
 			t.Errorf("the runbook lacks %q", want)
 		}
 	}
-	// the four open choices are questions, each numbered
-	dq := rb[strings.Index(rb, "## DESIGN-QUESTIONs (maintainer)"):]
-	for _, n := range []string{"1. **How is the workspace root shared", "2. **The new user's name", "3. **The OpenCode data check", "4. **Existing OpenCode sessions"} {
+	// D71: the five choices are decided; the runbook says what was decided and keeps no question
+	for _, bad := range []string{"DESIGN-QUESTION 1", "DESIGN-QUESTION 2", "DESIGN-QUESTION 3", "DESIGN-QUESTION 4", "DESIGN-QUESTION 5"} {
+		if strings.Contains(rb, bad) {
+			t.Errorf("the runbook still holds %q: D71 answered the five", bad)
+		}
+	}
+	if !strings.Contains(rb, "## Open point arising from the decisions (DESIGN-QUESTION 6)") || !strings.Contains(rb, "`UMask=0007`") || strings.Contains(rb, "UMask=0077\n") {
+		t.Error("the one open point (the unit's umask under a shared group) is missing or the unit still sets 0077")
+	}
+	di := strings.Index(rb, "## Decisions (maintainer answer D71, 2026-12-12)")
+	if di < 0 {
+		t.Fatal("the runbook has no decisions section")
+	}
+	dq := rb[di:]
+	for _, n := range []string{
+		"1. **The workspace root is shared by a group.** A dedicated group `cirak-ocws`, with the setgid bit on the shared workspace root; no ACLs.",
+		"2. **The user is `cirak-oc`, run by a lingering systemd user unit.** Nothing is written under `/etc` by Cirak.",
+		"3. **The doctor does not read the new user's OpenCode data.** The runbook's `stat` step (section 4) is the check.",
+		"4. **No migration.** The new user starts clean; the old OpenCode database stays where it is, as the backup.",
+		"5. **`cirak doctor` keeps the warning, with exit 1, until H1 is set up** (option (a))",
+	} {
 		if !strings.Contains(dq, n) {
-			t.Errorf("DESIGN-QUESTIONs lack %q", n)
+			t.Errorf("the decisions lack %q", n)
 		}
 	}
 	// the safety rules: no shell trace, no world-writable grant, no secret printed or on a command line
@@ -85,7 +103,8 @@ func TestContractsNamesTheOpenCodeUserCheck(t *testing.T) {
 	if j := strings.Index(para[10:], "\n- **"); j >= 0 {
 		para = para[:j+10]
 	}
-	for _, want := range []string{"/proc/net/tcp", "/proc/net/tcp6", "A warning, never a refusal", "docs/deploy/OPENCODE-SEPARATE-USER.md", "uid", "2 MiB", "nothing executed", "proves nothing about file access"} {
+	for _, want := range []string{"/proc/net/tcp", "/proc/net/tcp6", "A warning, never a refusal", "docs/deploy/OPENCODE-SEPARATE-USER.md", "uid", "2 MiB", "nothing executed", "proves nothing about file access",
+		"`result: warnings (exit 1)`", "until the server runs as another user", "D71"} {
 		if !strings.Contains(para, want) {
 			t.Errorf("the CONTRACTS paragraph lacks %q", want)
 		}
@@ -100,15 +119,20 @@ func TestContractsNamesTheOpenCodeUserCheck(t *testing.T) {
 // root only orchestrates. The guard reads every line, strips the quoted strings (what a `sh -c '...'` of the user does is the user's), splits the rest into statements, and
 // refuses a root-level statement that names a path INSIDE the home with a writing, permission, ownership or reading verb, or a redirect into it.
 
-var rootVerbOnHome = regexp.MustCompile(`(^|[\s{(])(chown|chmod|install|mkdir|ln|cp|mv|rm|rmdir|tee|touch|truncate|dd|sed|cat|ls|stat|head|tail|less|more|find|tar|rsync|shred)\s[^\n]*/var/lib/cirak-oc/`)
-var rootRedirectIntoHome = regexp.MustCompile(`>>?\s*("|')?(/var/lib/cirak-oc/|~|\$HOME)`)
+// Review #1128 N1: the guard had blind spots (five of six probes passed). It now (1) strips a quoted payload ONLY after `runuser -u cirak-oc -- sh -c` or `runuser -u cirak -- sh -c`
+// (what such a shell does is the user's); a root's own `sh -c '...'` is read, quotes and all; (2) skips a statement only when it starts with `runuser -u cirak-oc ` or `runuser -u cirak `
+// (`runuser -u root` is root); (3) knows chgrp, setfacl, getfacl, cd and the `~cirak-oc` spelling of the home.
+var rootVerbOnHome = regexp.MustCompile(`(^|[\s{(])(chown|chgrp|chmod|install|mkdir|ln|cp|mv|rm|rmdir|tee|touch|truncate|dd|sed|cat|ls|stat|head|tail|less|more|find|tar|rsync|shred|setfacl|getfacl|cd|pushd)\s[^\n]*(/var/lib/cirak-oc/|~cirak-oc)`)
+var rootRedirectIntoHome = regexp.MustCompile(`>>?\s*("|')?(/var/lib/cirak-oc/|~cirak-oc|~|\$HOME)`)
+var userShellPayload = regexp.MustCompile(`runuser -u (cirak-oc|cirak) -- sh -c '[^']*'`)
 
 func rootLevelStatements(line string) []string {
-	line = regexp.MustCompile(`'[^']*'`).ReplaceAllString(line, "''")
+	line = userShellPayload.ReplaceAllString(line, "runuser -u USER -- sh -c ''")
+	line = strings.NewReplacer("'", " ", `"`, " ").Replace(line) // a root's own quoted text is still root's: keep its words, drop the quote characters
 	var out []string
 	for _, st := range regexp.MustCompile(`\|\||&&|;|\|`).Split(line, -1) {
 		st = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(st), "{("))
-		if st == "" || strings.HasPrefix(st, "runuser -u ") {
+		if st == "" || strings.HasPrefix(st, "runuser -u cirak-oc ") || strings.HasPrefix(st, "runuser -u cirak ") || strings.HasPrefix(st, "runuser -u USER ") {
 			continue
 		}
 		out = append(out, st)
@@ -141,6 +165,13 @@ func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
 		"chmod 0700 /var/lib/cirak-oc/.local /var/lib/cirak-oc/.config",
 		"cat /var/lib/cirak-oc/.config/cirak-oc/opencode.env",
 		"stat -c '%a' /var/lib/cirak-oc/.local/share/opencode",
+		// review #1128 N1: the five forms that passed the first guard
+		"sh -c 'umask 077; cat \"$F\" > /var/lib/cirak-oc/.config/cirak-oc/opencode.env'",
+		"cd /var/lib/cirak-oc/.config/cirak-oc && cat \"$F\" > opencode.env",
+		"chgrp cirak-oc /var/lib/cirak-oc/.config/cirak-oc/opencode.env",
+		"chown cirak-oc ~cirak-oc/.config/cirak-oc/opencode.env",
+		"setfacl -m u:cirak-oc:rw /var/lib/cirak-oc/.config/cirak-oc/opencode.env",
+		"runuser -u root -- chown cirak-oc /var/lib/cirak-oc/.config/x",
 	} {
 		hit := false
 		for _, st := range rootLevelStatements(bad) {
@@ -183,15 +214,46 @@ func TestRunbookCitationsAndTheParserLimitsAreStated(t *testing.T) {
 		t.Errorf("probe d: denial %q, control %q", row[1:], "")
 	}
 	// root over the shared roots: no link followed, and said why
-	for _, want := range []string{"`chgrp -R -P cirak-ocws <root>`", "`setfacl -R -P -m u:cirak-oc:rwX <root>`", "**Root and the roots themselves.**", "before the server first starts"} {
+	for _, want := range []string{"`chgrp -R -P cirak-ocws <root>`", "`find <root> -type d -exec chmod g+s {} +`", "**Root and the roots themselves.**", "before the server first starts"} {
 		if !strings.Contains(rb, want) {
 			t.Errorf("section 7 lacks %q", want)
 		}
 	}
-	// the open questions: the doctor's exit status is DQ 5, with the options and no decision
-	for _, want := range []string{"DESIGN-QUESTION 1 to 5", "5. **Exit status of `cirak doctor`", "(a) keep it", "(b) a `doctor.acknowledge` token", "(c) `ok`/UNVERIFIED until H1 is merged"} {
+	// D71 DQ1: no ACLs anywhere (review #1128 N2, the rollback's setfacl without -P, goes with them)
+	for _, bad := range []string{"setfacl", "getfacl", "Option A", "Option G"} {
+		if strings.Contains(rb, bad) {
+			t.Errorf("the runbook still has %q: the shared root is a group, with no ACLs (D71 DQ1)", bad)
+		}
+	}
+	// D71 DQ5 (a): the exit status stays 1 until the server runs as another user; the other two options are gone
+	for _, want := range []string{"`result: warnings (exit 1)`", "until the server runs as another user"} {
 		if !strings.Contains(rb, want) {
-			t.Errorf("the runbook lacks %q", want)
+			t.Errorf("the runbook lacks %q (D71 DQ5 a)", want)
+		}
+	}
+	for _, bad := range []string{"(b) a `doctor.acknowledge` token", "(c) `ok`/UNVERIFIED until H1 is merged"} {
+		if strings.Contains(rb, bad) {
+			t.Errorf("the runbook still offers %q", bad)
+		}
+	}
+}
+
+// ADR-038 section 12: H1 as built records what was built, what was not, the five decisions of D71 and the one open point.
+func TestADR038H1AsBuiltRecordsTheDecisions(t *testing.T) {
+	a := docText(t, "docs/adr/ADR-038-workspace-providers.md")
+	i := strings.Index(a, "**As built (H1, tasks #1116 and #1153).**")
+	if i < 0 {
+		t.Fatal("ADR-038 lacks the H1 as-built note")
+	}
+	note := a[i:]
+	if j := strings.Index(note, "\n## "); j >= 0 {
+		note = note[:j]
+	}
+	for _, want := range []string{"A **warning and a runbook, nothing more.**", "UNVERIFIED on a live host", "**Not built:**", "D71, 2026-12-12",
+		"**(1)**", "`cirak-ocws`", "**no ACLs**", "**(2)**", "`cirak-oc`", "nothing under `/etc`", "**(3)**", "**does not read**", "**(4)**", "**no migration**", "**(5)**", "**keeps the warning with exit 1 until H1 is set up**",
+		"`result: warnings (exit 1)`", "no acknowledge token", "DESIGN-QUESTION 6", "`0007`", "`0077`"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the H1 note lacks %q", want)
 		}
 	}
 }
