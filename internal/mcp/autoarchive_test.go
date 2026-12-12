@@ -439,3 +439,22 @@ func TestAutoArchiveDoesNotConsiderASessionOutsideTheACL(t *testing.T) {
 		t.Fatalf("a non-admitted session was a candidate: %+v", res)
 	}
 }
+
+// Review #1141 N1: the unarchive records the session's NATIVE time.updated, never the Bridge's clock. With a native clock an hour ahead of the Bridge's,
+// the recorded time lies in the Bridge's future; a session nobody touched since is skipped for as long as it stays unused, however long that is. A
+// record of the Bridge's clock instead would be older than the session's own time, and the first pass past the threshold would archive it again.
+func TestUnarchiveRecordsTheNativeTimeNotTheBridgeClock(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	e.nat.set("ses_arch1", func(s *archSession) { s.updated = e.clock.Add(time.Hour) })
+	if _, err := e.archive("ses_arch1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.call("unarchive_session", "opencode:ses_arch1"); err != nil || e.archived("ses_arch1") {
+		t.Fatalf("unarchive: %v", err)
+	}
+	// nobody used it: fifteen days later it is idle for fourteen days and twenty-three hours by its own time, past the threshold
+	e.clock = e.clock.Add(15 * day)
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 0 || res.Considered != 0 || e.archived("ses_arch1") {
+		t.Fatalf("an unarchived session nobody used was archived again: %+v", res)
+	}
+}
