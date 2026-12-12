@@ -210,6 +210,45 @@ Every method takes the caller's context and is bounded by a per-call deadline, l
 S-W0 is a refactor with **no behaviour change**: the existing tests and goldens pass unchanged, and a test pins that the host
 provider is selected when `workspace.provider` is absent.
 
+**As built (W0, task #1138).** Package `internal/workspace`; fakes only, no Docker, no daemon, nothing live.
+- **Not wired.** No other package imports it (a test pins that), so no behaviour and no golden can change; W1 wires it. **No configuration key is added**:
+  the key `workspace.provider` arrives with W1's config keys (adding it to the strict schema now would change `config check` output). `workspace.New(kind, HostConfig)`
+  takes the word: `""` and `host` select the host provider (`DefaultKind` is `host`); `docker` and `kubernetes` are refused (`FORBIDDEN provider_not_built`); any
+  other word is `INVALID_INPUT`.
+- **The host provider is today behind the interface.** `Create` checks the spec (an ID of `ws_` and 26 base32 characters, an absolute clean root, **no template**, an optional
+  worker) and asks the injected `CheckRoot` (the wiring supplies ADR-022 admission and existence; **no check means refuse**); it is idempotent by ID (same spec returns the
+  workspace, another spec is `FORBIDDEN spec_conflict`) and its table is bounded (4096, `UPSTREAM_FAILURE workspace_quota`). `Start` and `Stop` validate only the ID shape and do
+  nothing (the shared OpenCode server is not the Bridge's to stop). `Archive` exports and removes nothing and returns a receipt with `Exported: false`. **`Delete` always
+  refuses: `FORBIDDEN host_workspace`**, whatever the receipt and even for an unknown ID; the directory is untouched. `OpenCode` returns the URL and a credential **reference**
+  (never the secret); `ClaudeSpawner` returns the configured spawner, else today's `runner.ExecSpawner`. Both only for a workspace this provider created.
+- **Errors** are `workspace.Error{Code, Reason}` with closed reasons and never a check's or a daemon's text; mapping them into the tool envelope is W1's wiring.
+- **Left open (DESIGN-QUESTIONs of task #1138).** (1) `Archive` on a host root exports nothing: section 4.2 says it exports "when the maintainer enables the export for host roots", and
+  section 6.3 defines no such switch yet. (2) `ArtifactSink` (one `Put` method), `Receipt` and `Endpoint` are sketches, as section 4.1 says; W1 to W5 may reshape them.
+  (3) Whether a host provider should remember workspaces across a restart is W1's `workspaces.json`; W0's table is in memory.
+
+**As built (W1, task #1142).** Still the host provider only; no Docker client code (W2), and no provider is constructed or consulted yet.
+- **Keys.** The five `config` rows of section 6.6 are in the schema (78 keys): `workspace.provider`, `workspace.templates_file`, `workspace.state_dir`, `workspace.artifact_dir`, `workspace.docker.host`.
+  `workspace.SettingsFromEnv` validates them (`cmd/cirak` runs it at startup and in `cirak config check`, through one function). A complete `docker` configuration is **refused as not built (W2)**, after its keys,
+  its templates file and its roots' templates were checked; `kubernetes` is refused until K1. The rootless-socket ownership check of section 7.1 is W2's (it needs the daemon's socket).
+- **Templates file** (section 5): `workspace.LoadTemplates`, strict as CONTRACTS lists; the image must be `name@sha256:<64 hex>`; resources are required with the upper bounds of the ADR and a lower bound of 1;
+  the egress default is ADR-035 Q8's list; secrets are the two keys with the one value `worker` (a path is refused).
+- **`workspaces.json`** (section 6.4): `overlay.Store.WorkspaceRecords/PutWorkspace/RemoveWorkspace` in `internal/overlay`, opened on `workspace.state_dir`, so it has the overlay's lock and write discipline (a state
+  directory gets an `overlay.lock`, and an `overlay.json` only if something archives there). `workspace.Registry` fails closed over it: a host root (no template) never reads it.
+- **Lifecycle file:** a root's `template` (name shape only; the cross-check is in `cmd/cirak`) and the seven keys of section 6.6, parsed and bounded, read by nothing yet.
+- **Left open (DESIGN-QUESTIONs of task #1142).** (1) The lower bounds of the resources are 1 (the ADR names only upper bounds) and `cpus` is a whole number. (2) `delete_after_days` is accepted without
+  `dormant_after_days` (the ADR does not say they depend on each other; with no dormancy nothing is ever deleted). (3) The state store is not opened by the Bridge yet: the first provider that creates a workspace (W2) opens it.
+  (4) `workspace.artifact_dir` is validated as a path and nothing else until W5's export. (5) The templates file is loaded at startup even with the host provider (an invalid file refuses to start); the ADR says "required unless host".
+
+**Review roll-up (task #1149).** Contract points the reviews of W0 and W1 left open, recorded here as they are today (none is decided by this note):
+- **An unknown ID on the host provider** (#1140 P3-3). `Start` and `Stop` check only the shape of the ID and do nothing, and `Status` of a never-created ID reads `unknown` from `Status`; `Archive`, `OpenCode` and
+  `ClaudeSpawner` refuse it (`FORBIDDEN workspace_unknown`). That is harmless for no-ops. A provider that acts (W2) must refuse an unknown ID: an open point of its contract.
+- **No deadline inside the provider** (#1140 P3-4). Every call uses the caller's context and passes it to the injected `CheckRoot`; the per-call deadline of section 4.1 is the wiring's to set.
+- **The credential is a reference** (#1140 P3-1). `HostConfig.OpenCodeCredential` and `Endpoint.Credential` hold a reference and nothing else, with no check of its form (an absolute file path or a narrow name is the
+  open choice); a test refuses any field of these types that is named for a secret itself.
+- **State directory and overlay directory** (#1146 P3-2). `workspace.state_dir` and `CIRAK_OVERLAY_DIR` are not checked to differ, and both take `overlay.lock`: W2 refuses or allows the same directory explicitly.
+- **Key matching of the overlay state files** (#1146 P3-1). `workspaces.json`, `deleted.json` and `unarchived.json` are read with `encoding/json`, which matches keys case-insensitively: a miscased key is accepted, and
+  a record that holds both `id` and `ID` is accepted and the last one wins (the exact duplicate check does not see it). The templates file is stricter (it refuses both). A fix for the three files is a behaviour change and is a maintainer question.
+
 ### 4.3 How the adapters run inside a workspace
 
 **OpenCode: one server per workspace** (Q4).

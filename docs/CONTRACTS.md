@@ -1058,8 +1058,8 @@ no child"; weaker than OpenCode's `idle`).
   `user` for a turn start, `assistant` for an assistant block, `tool` for a tool result and `system` for the
   rest, with one part: the record's API projection) plus the additive `source: "bridge_record"`,
   `history_complete`, `first_recorded_at`, `history_truncated`; `limit` returns the newest N (default 5,
-  `parts` as for OpenCode, ADR-034 S3), a `before` cursor is refused `INVALID_INPUT`; the 8 MiB response bound is unchanged. History exists only for turns the
-  Bridge ran (ADR-021 §5). `get_execution_result` returns the same views as for OpenCode (default `summary`; the own turn's messages with `view=full`).
+  `parts` as for OpenCode, ADR-034 S3), a `before` cursor is refused `INVALID_INPUT`; the 8 MiB response bound is unchanged. The Bridge's own record exists only for turns the
+  Bridge ran (ADR-021 §5); for a session it did not run, D70 reads the native transcript instead (below). `get_execution_result` returns the same views as for OpenCode (default `summary`; the own turn's messages with `view=full`).
 - **`get_harness_capabilities` (ADR-012) block for Claude.** `harness: "claudecode"`,
   `version` (the version last seen in `init`), `capabilities` (the init tool list, verbatim,
   informational) and Bridge facts, each "declared by the Bridge", not probed from the CLI:
@@ -1253,6 +1253,59 @@ Cirak **never reads** an instruction file: they are untrusted repository content
 - **Limits:** a session that already had executions before S4 has no recorded flag, so its next prompt counts as the first. The console Projects page (S6) does not exist yet; it will show
   the same two words. The `true` default for a deployment with a separate OpenCode user (ADR-033 section 7) is not implemented: the default is `false` everywhere.
 
+### D70: the native transcript of a Claude session (task #1124): history for sessions the Bridge did not run, and `waiting_for_input`
+
+Both answers read the tail of **one admitted transcript**, read-only. Only a session admitted by root (single-user mode) carries one; an explicit-list session never does, and an adapter without the reader (`claudewire.Harness.NativeTail`)
+has neither answer. The rules of the reader, in `claudecode.ReadTail` and ADR-021 A1 section 3.3 (amended): the admitted chain is re-checked before the open; one open, `O_NOFOLLOW|O_NONBLOCK`; the checks are on the descriptor (regular file,
+the service user's, one link; a link, FIFO, device, directory or another owner is `ErrTailRefused`, never blocked on); the last 256 KiB only; a line over 64 KiB, a line that is not JSON and a sidechain (subagent) line are skipped, never an error of the read;
+at most 400 records; each text has its control characters (C0, DEL and C1) replaced by spaces, is redacted with the history store's rules and then capped at 8 KiB; a tool use carries its name only, except the question; nothing is executed or logged. A failed read is "no native answer", never an error to the caller.
+
+- **`read_session_history`**: when the Bridge's own record of the session is **empty** and the session has an admitted transcript, the answer is built from the tail with `source: "native_transcript"`, `history_complete: false`,
+  `history_truncated` (true when the file or the record cap held more), `first_recorded_at` (the first kept record's time) and messages `nat_<n>` (role `user`, `assistant` or `tool`; one part each: `text`; `tool_use` with `name`, `id` and, for the question, its `text`;
+  `tool_result` with `tool_use_id` and, only with `parts=all`, its `text`). `limit` returns the newest N (default 5). When the Bridge has records of its own, they win and the answer stays `bridge_record`; `before` is still refused for a Claude session.
+- **`waiting_for_input`** is an additive session state for a Claude Code session. A session reads `waiting_for_input` only when the adapter says `idle` **and** the newest record of the main conversation in its transcript is an `AskUserQuestion` tool use
+  (an unanswered question): a tool result for it, a typed prompt or any later assistant work means it was answered or dismissed. `running` and `unknown` are never refined (the transcript is not even read). It is **not** `waiting_for_permission`: that state is one
+  `reply_permission` can answer; this question is not one Cirak can or does answer. `get_session`, `find_sessions` and `list_sessions` then carry `waiting_input: {question, asked_at, age_seconds, source: "native_transcript"}` (the question redacted, at most 2 KiB, at most 4 questions
+  with at most 6 option labels each; `age_seconds` is the age at the call). The `state` filter of `list_catalog` accepts the word. A permission prompt that is not a question is **not detected**: the transcript does not mark it.
+- **Bounds and cost:** a read is **one open and at most 256 KiB**, read in 32 KiB chunks; its context (3 s from the MCP layer) is checked **between 32 KiB chunks**, so a slow read stops within one more chunk; the reader **cannot interrupt a read the kernel has blocked** (a hung network or FUSE file system),
+  so on such a file system the real bound is the window, not the clock. One read per transcript and modification time is reused for 3 s (the list, the detail and the tools share it); a changed modification time reads again at once. The cache holds at most 128 transcripts and is emptied when full: with
+  more than 128 transcripts in one list, **every list call reads them again** (at most 256 KiB each). A cost, not a correctness problem.
+- **The console**: the state chip reads "Waiting for input" (the secondary tone, reserved for states that await a human), the Sessions filter has the word (`?state=waiting_for_input`, which the gate forwards like the other state words), and the detail page shows a read-only card with the
+  question (escaped, redacted again, at most 1500 characters) and when it was asked. The JSON twins carry `waiting_input: {question, asked_at}` and never an age (it would change the ETag every second). The page has no form and no button: Cirak never answers the question.
+- **Limits:** only the `AskUserQuestion` question is detected; the tail window can end before an older question, which is then not seen; a transcript that is rewritten in place under one modification time is read from the cache for up to 3 s; the text is redacted by shape, not by meaning (ADR-021 section 5).
+- **Line shape: UNVERIFIED against a live transcript.** The reader assumes `type` (`user` or `assistant`), `isSidechain`, `timestamp`, `message.content` (a string or blocks), `tool_use {id, name, input}`, `tool_result {tool_use_id, content}` and, for the question, the `questions[]` array of the input with `question`, `header` and `options[].label`.
+  This comes from **fixtures**, not from a live Claude Code transcript (reading one is outside the rules this work runs under). A different live shape **fails silently**: no `waiting_for_input`, the lines counted as skipped (`Tail.Skipped`), the history empty or partial. **It can also fail the other way, as a false positive:** if the line that answered a question is in a shape the reader skips, the question stays the newest record it understands and an answered question reads `waiting_for_input`. The state and the card are read-only (nothing is answered or sent), and the extension shows that session watch-only until it is resumed by hand. Whether the reader should refuse `waiting_for_input` when a line after the question was skipped (the fail-closed direction) is a maintainer question (review #1130 N1).
+- **Residuals (same user; recorded, not controls).** (a) There is an intermediate component window between the chain re-check and the open: only the last component is `O_NOFOLLOW`, so an agent of the same user can swap a directory for a link in that window and point the reader at another single-link regular file of its own; what is read is
+  still only `user` or `assistant` JSONL lines, redacted and capped, and the same agent can write the same content into its own transcript, so no new capability. (b) The same agent can append a fake `AskUserQuestion` line to its own transcript and make the console show a fake read-only "Waiting for input" card (escaped, redacted again, capped at 1500 characters, with no form or button).
+
+### ADR-033 S5: the console write surface (two POST templates; the projects socket)
+
+Off unless `console.projects_socket` (`CIRAK_CONSOLE_PROJECTS_SOCKET`) is set, in the gate **and** in the Bridge. It must be an absolute clean path, and neither `console.socket` nor the admin or dashboard
+socket. In the Bridge it is a start refusal when the projects keys are not set; in a read-only process, or one that is not the registry's writer, the key is ignored (no socket, one log line). **The
+Bridge's socket:** the directory `0700` and owned by the service user, the socket `0600`, the same checks as the admin socket; it serves **only** `POST /projects` and `POST /projects/{name}/onboard`.
+
+- **The gate** (after the failure budget; a path the dashboard serves for `GET` answers `405`, any other unknown path `404`, a method other than `GET`, `HEAD` and `POST` `405` with `Allow: GET, HEAD, POST`;
+  without a projects socket a `POST` is `405` as before): Host, then the `Origin` **required** and exactly `https://<host>` (`403`), the shared secret, the identity pair; then `X-Cirak-Console-Action` exactly
+  once with the value `1` and `Sec-Fetch-Site` absent or exactly `same-origin` (`403`, reason `csrf`); no `?` in the target (`400`, `query`); `Content-Type` exactly `application/json` (`415`,
+  `content_type`); a body of at most 4 KiB, by `Content-Length` or by a bounded read (`413`, `body`); a body that `projects.DecodeRegister` / `DecodeOnboard` accept (`400`, `json`: one object, no unknown or duplicate
+  field, a valid name and an idempotency key of 8 to 128 bytes). Host, origin, secret, identity and csrf refusals count against the failure budget; the others do not. **Every refusal makes zero calls to either socket**
+  and echoes nothing.
+- **The upstream request** is built, not forwarded: `POST http://projects.invalid/projects` or `.../projects/<name>/onboard` with exactly `Content-Type: application/json` and `X-Cirak-Operator: <login>`, and the
+  body re-encoded from the validated fields (`{"name","remote","harnesses","idempotency_key"}` or `{"idempotency_key"}`). No client header, cookie, `Authorization`, forwarded-for or other byte reaches it. The answer
+  (at most 64 KiB, else `502`) is relayed with its status and a JSON body and the gate's security headers; the socket's other headers are dropped. An unreachable socket is `502 bad gateway`.
+- **The register body** has no URL, path, credential, trust or state field: `trust_instructions` is always `false` for a console-registered project (the operator sets it in the registry file). The remote is
+  `<org>/<repo>` checked against `projects.remote_allow` by the Bridge. A registered name is never changed or removed by the console (no delete, no pause: the console adds). Register is idempotent by key
+  (a replay of the same body returns `replay: true`; the same key with another body is `IDEMPOTENCY_CONFLICT`; the records are in memory, bounded to 1024, and a restart forgets them, like the onboarding service's). Onboard is
+  idempotent through the onboarding service (a replay returns the recorded outcome).
+- **Errors** are `{"error_code", "reason"}` from the closed set `INVALID_INPUT`, `FORBIDDEN`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CONFLICT`, `IDEMPOTENCY_CONFLICT`, `SESSION_LIMIT`, `UPSTREAM_FAILURE`,
+  `UNKNOWN_OUTCOME`, `INTERNAL` with a lower-case reason word; a service message is never carried.
+- **Audit:** one `event=project_register` or `project_onboard` line per request from the gate (`source=console_gate`: the operator login (empty until the identity pair matched), the route template, the validated project name,
+  the outcome `refused`, `accepted` or `upstream_error`, and the closed reason or the socket's closed error code) and one from the Bridge (`source=console_socket`: the same fields plus the validated `org/repo` and the first 16
+  hex digits of the key's SHA-256; outcome `registered`, `started`, `replay` or `refused`). A request that matched no template is `project_console`. Never a query, a header or a body value beyond the validated name and `org/repo`.
+- **The dashboard** is unchanged: its `Source` method set is the same and still proves that the dashboard cannot mutate; the dashboard socket is never dialled for a `POST`.
+- **Residual (ADR-033 section 10, recorded, not a control):** a process of the same user (an agent with a shell) can connect to the `0600` projects socket directly and call the two templates without the gate. The
+  handler's own validation (the allowlist, the caps `projects.max_projects` and `projects.onboard_per_hour`, no delete, the audit) is the bound. **Not built:** the Projects page and its script (S6), a pause action.
+
 ### ADR-022 S3: `list_catalog` (read-only; registered only when configured)
 
 `list_catalog {root?, state?, updated_since?, created_by_bridge?, harness_name?,
@@ -1263,7 +1316,7 @@ title, state, updated_at?, created_by_bridge, archived}], next_offset?, aggregat
 
 - Lists exactly the sessions the immutable ACL authorizes (same bounded discovery as
   `find_sessions`); it never lists a session outside the ACL and the lifecycle roots grant
-  nothing here. Filters are exact matches; `state` is `idle|running|waiting_for_permission|
+  nothing here. Filters are exact matches; `state` is `idle|running|waiting_for_permission|waiting_for_input|
   unknown` (`archived` is refused); `updated_since` is RFC 3339 and a session with no native
   update time never matches. Limit default 50, 1-200; offset 0-1000; session-ID order; a
   fresh view, not a snapshot; one total deadline of 10 s.
@@ -1644,6 +1697,44 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   `FORBIDDEN` (`non_git`, rule 4), and one whose native history has an unfinished assistant message is `SESSION_BUSY` (rule 8), with
   or without a live execution, exactly as `archive_session` refuses them.
 
+### ADR-036 S3: idle auto-archive (off unless configured; never removes anything)
+
+- **Configuration** (lifecycle file): `auto_archive_idle_days`, absent = off; 1 to 365. `0`, a non-integer, the key with no `archive`-mode
+  root, or the key without `CIRAK_OVERLAY_DIR` is a startup error (and a `cirak config check` error). No auto-delete key exists.
+- **Runs** in the process that holds the overlay write lock, never on a read-only ingress: a pass a minute after the start, then hourly.
+- **A pass** archives every **top-level** session of an `archive`-mode root, admitted by the static ACL, whose native `time.updated` is at
+  least that many days old and that is not archived yet, the most idle first, each through `archive_session`'s own path: authorization
+  (`non_git` refused), reservation, preconditions (busy, pending permission, unfinished native message, running child: `SESSION_BUSY`),
+  `archive_per_hour` (shared with the manual tools; the pass stops at `SESSION_LIMIT`), re-check, one overlay write. A session with no
+  usable native time is never idle; a root whose list cannot be read completely (an error, or over the 1000-session window) is
+  skipped for that pass.
+- **An operator's `unarchive_session` sticks** (review #1136 P2, planner decision of task #1137): before the overlay changes it records
+  the session's native `time.updated` in `unarchived.json` (beside `overlay.json`, same write discipline, at most 1024 records); the pass
+  skips the session until its native time moves past that value. A failed record write refuses the unarchive (the session stays
+  archived); an unreadable record stops the pass.
+- **Audit:** the `session_archive` line of a manual archive, plus `trigger: auto_archive_idle`, principal `bridge:auto_archive`; one
+  `auto-archive pass` count line per pass that found candidates.
+- **Never removes** (D65 Q4): no native write (proved by a counting fake; the AST check of `autoarchive.go` is a tripwire, not a
+  proof); removal stays an explicit `delete_session` call. No console action.
+
+### ADR-038 W1: workspace templates, `workspaces.json` and configuration keys (host provider only; nothing runs a workspace yet)
+
+- **Keys** (config file; absent means the host provider and changes nothing): `workspace.provider` (`host`, the default; `docker`; `kubernetes` is refused until K1 exists),
+  `workspace.templates_file`, `workspace.state_dir`, `workspace.artifact_dir` (absolute clean paths), `workspace.docker.host` (`unix://` and an absolute clean socket path, never
+  `/var/run/docker.sock` or `/run/docker.sock`, and only with `docker`). `docker` needs the other four. A key that is set is checked whatever the provider. **The Docker provider
+  does not exist yet (W2): a complete `docker` configuration is refused at startup and by `cirak config check`** (after its keys, templates file and roots are checked).
+- **Templates file** (section 5): strict JSON (the config file's rules: at most 1 MiB, mode 0600, the process user, no symlink; no unknown, duplicate or miscased key, no null).
+  `image` is `name@sha256:<64 lower-case hex>` (a tag, or a tag next to a digest, is refused); `harnesses` a non-empty set of `claudecode` and `opencode`; `cpus`, `memory_mib`, `pids`,
+  `disk_gib` required whole numbers from 1 to 8, 32768, 4096 and 200; `egress` exact host names (default: ADR-035 Q8's list; `[]` is none); `secrets` only `gh_dir` and
+  `claude_config_dir`, each only the word `worker`. At most 32 templates.
+- **A lifecycle root's `template`** names a template and is refused with the host provider or an unknown name; a root without one stays host mode. The lifecycle file also
+  accepts `idle_stop_minutes` (10 to 1440, 60), `dormant_after_days` (1 to 365, off), `delete_after_days` (7 to 365, off), `max_workspaces` (1 to 64, 8),
+  `workspace_create_per_hour` and `workspace_start_per_hour` (1 to 100, 5 and 20), `artifact_max_bytes` (1 MiB to 50 GiB, 2 GiB): parsed and bounded, read by nothing yet (W5, W6).
+- **`workspaces.json`** (section 6.4) in `workspace.state_dir`: a separate strict file, version 1, mode 0600, the overlay's lock, a private temporary file, fsync, rename and directory
+  fsync; at most 256 records and 256 KiB (a put past the count is a refusal, never a drop; known limit: it reads its keys case-insensitively, as `deleted.json` does, see ADR-038 "Review roll-up"). An invalid file is an error, never an empty state: the workspace operations that depend on
+  it refuse (`UPSTREAM_FAILURE workspace_unavailable`), a host root never reads it. An older binary ignores the file.
+- Live behaviour: none exists yet (UNVERIFIED by definition); fakes and temporary directories only.
+
 ### ADR-024 S3: `reply_permission` (reject only, against a fake native; registered only when configured)
 
 `reply_permission {execution_id, permission_id, decision, supersedes?}` ->
@@ -1846,6 +1937,7 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_CONSOLE_CODE_HOSTS` (`console.code_hosts`) | ADR-031 S5: comma-separated lower-case DNS names; the host of `console.code_url` must be byte-equal to one. The deep link is built only from a listed session's admitted root, percent-encoded; the session page then also shows the terminal commands as text. |
 | ADR-037 S1 (the OpenCode session link) | With the deep link configured, the session page of an **OpenCode** session links `https://<code host>/?folder=<root>&harness=opencode&session=opencode%3Ases_<id>`: the admitted folder, the harness and the qualified ID, built from the listed row only, and nothing else (no secret, path or command). (ADR-037 S2: a Claude session's link is built the same way, see the next row.) The first-party "Cirak attach" extension (`extension/cirak-attach`, built to a pinned `.vsix` outside the default Go build, hash in `PINNED.json`) reads the console list over GET, attaches only an idle, unheld session after an in-extension confirmation (`opencode attach <url> --session <id>`, closed argv, password through the environment only) and shows the console detail with take-over instructions for a busy one; it never interrupts or releases. See ADR-037 "As built". |
 | ADR-037 S2 (the Claude Code session link and the single-writer word) | The session page of a **Claude Code** session links `https://<code host>/?folder=<root>&harness=claudecode&session=claudecode%3A<uuid>` (the canonical lower-case uuid only; the harness and the id shape must agree), from the listed row only. The session detail JSON of a Claude session (`GET /api/state/session/claudecode/<uuid>`) carries `human_holder`: `none`, `found` or `unknown` (any other word reads `unknown`), the answer of the ADR-035 section 4 S3 process scan of the session's own directory (read-only, kept 3 s per session); it is omitted for an OpenCode session, for a Bridge without the scan capability, and from the list. `none` only after a completed scan that found no interactive claude of the service user in the directory, below it or around it; a Bridge without the worker profile answers `unknown`. The extension attaches (`claude --resume <uuid>`, closed argv, cwd = the listed directory, `CLAUDE_CONFIG_DIR` only from its own setting) only for an idle, unheld session with `none`, after the confirmation and a repeat of both checks; otherwise it opens the console detail with take-over instructions (close the other claude by hand) and never ends a process. Live behaviour is UNVERIFIED. |
+| ADR-037 S3 (busy sessions: watch-only, a bounded wait, take-over text) | The attach extension never opens a writer terminal for a busy session (a running or submitting execution, a held guard, a pending permission, an unknown outcome, a `waiting_for_input` question, and for Claude a holder or an unknown scan word). It shows the take-over text (`interrupt_execution` for a running run, `reply_permission` or `interrupt_execution` for a pending permission, **only** `cirak admin release-guard ... --ticket` for an unknown session, an answer in the asking claude's own terminal for `waiting_for_input`) and offers two choices: the console detail page, or **a wait**: GET reads of `/api/state` (and a Claude session's detail) every 5 s, at most 60 times. Only when the decision becomes attach does it ask for the writer confirmation and re-check once more before the terminal opens; a console that cannot be read, a changed directory or the bound ends the wait with nothing opened. No dependency of the extension can interrupt, release or answer. Live behaviour is UNVERIFIED. |
 | `CIRAK_DOCTOR_ACKNOWLEDGE` (`doctor.acknowledge`) | ADR-032 S1 (D54 Q5): comma-separated closed tokens; the first slice knows only `shared_account`. `doctor` then prints `acknowledged: shared_account (this account holds <paths>; the Claude read tools could reach them)` instead of counting that warning; every other warning and every refusal still count, and `doctor --no-ack` prints the raw warning with the acknowledgement state. An unknown token is a `config check`/`doctor` refusal. Not a security control. |
 | `CIRAK_PROJECTS_REMOTE_ALLOW` (`projects.remote_allow`) | ADR-033 S1: comma-separated lower-case GitHub **organisation** names (at most 32), never a URL; the organisation of every remote must be in it. Setting any `projects.*` key requires this, `projects.clone_root` and `projects.registry_dir` together (a partial set is a startup and `config check` refusal). |
 | `CIRAK_PROJECTS_CLONE_ROOT` (`projects.clone_root`) | ADR-033 S1: absolute, clean directory the clones live under (`<clone_root>/<name>`). **S2:** it must also be a lifecycle root with the mode `onboard` (`CIRAK_LIFECYCLE_CONFIG`) for `onboard_repository` to be registered; it is Lstat-ed and owner-checked at start (a real directory owned by the service user, not group- or other-writable, no symlink and no group- or other-writable component above it). |

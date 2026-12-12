@@ -31,6 +31,7 @@ are file references only, never a value in the file, the environment or argv.
 | `console.listen` | `CIRAK_CONSOLE_LISTEN` | the gate's private address and port (loopback or an explicit private IP literal; no wildcard, public address or name) |
 | `console.tls_cert`, `console.tls_key` | `CIRAK_CONSOLE_TLS_CERT`, `CIRAK_CONSOLE_TLS_KEY` | the gate's certificate and key; it refuses to start without both |
 | `console.socket` | `CIRAK_CONSOLE_SOCKET` | the dashboard's Unix socket the gate proxies to |
+| `console.projects_socket` | `CIRAK_CONSOLE_PROJECTS_SOCKET` | optional (ADR-033 S5): the Bridge's dedicated projects socket (`0700` directory, `0600` socket). Set in the gate **and** in the Bridge it turns on the two `POST` templates `/projects` and `/projects/{name}/onboard`; unset, the gate stays read-only. Never the same path as `console.socket` |
 | `console.hosts` | `CIRAK_CONSOLE_HOSTS` | the Host names the gate answers to (lower-case DNS names; none by default) |
 | `console.gate_secret_file` | `CIRAK_CONSOLE_GATE_SECRET_FILE` | a `0600` file of at least 32 random bytes, owned by the service user, read once at start; the proxy sends its content in `X-Cirak-Console-Gate` |
 | `console.allowed_identities` | `CIRAK_CONSOLE_ALLOWED_IDENTITIES` | a JSON array with exactly one `{"user", "email"}` entry: the GitHub login and the verified email, both must match `X-Auth-Request-User` and `X-Auth-Request-Email` |
@@ -130,6 +131,9 @@ title or a path, and is omitted otherwise.
 For a Claude Code session the link also carries `harness=claudecode&session=claudecode%3A<uuid>` (ADR-037 S2); the attach extension then runs `claude --resume <uuid>` in the session's listed directory only when no other
 claude holds it: the Bridge's single-writer process scan (ADR-035 section 4 S3, worker profile) must answer `none`. Without the worker profile the scan does not exist and the extension offers the console detail view only. Set
 `cirakAttach.claudeBinary` (absolute) and, for a worker profile, `cirakAttach.claudeConfigDir`. Whether it works in a live code-server is UNVERIFIED.
+
+A busy session (a running prompt, a held guard, a pending permission, an unknown outcome, a question waiting for an answer, or a holder of a Claude session) is **watch-only**: the extension shows why and the take-over text (the commands you run yourself; it never interrupts, releases or answers anything) and offers the console detail page or "Tell me when it is idle". The second
+polls the console with GET only, every 5 s for at most 5 minutes, and offers the writer attach (with the usual confirmation) only when the session reads idle. How the banner and the wait behave in a live code-server is UNVERIFIED.
 
 ## Acceptance checklist
 

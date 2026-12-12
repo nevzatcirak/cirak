@@ -17,7 +17,7 @@ import {
   readPasswordFile,
   validateClaudeConfig,
 } from './core.ts';
-import type { AttachConfig, Decision, FileApi, Holder, Link, ListedSession } from './core.ts';
+import type { AttachConfig, Decision, FileApi, Found, Holder, Link, ListedSession } from './core.ts';
 
 export interface Settings {
   consoleUrl: string; // the console, loopback only (the same server the console forwards for code-server)
@@ -44,14 +44,54 @@ export interface Deps {
   files: FileApi;
   // confirm shows the in-extension confirmation and resolves true only on the explicit "attach as writer" choice.
   confirm(message: string): Promise<boolean>;
-  // inform shows a banner with the take-over instructions; it may offer to open the console detail and resolves true when the operator chose that.
-  inform(message: string, openDetailLabel: string): Promise<boolean>;
+  // choose shows a banner with the take-over instructions and the labels the operator may pick (ADR-037 S3: open the console detail, or be told when the session is idle);
+  // it resolves the picked label, or undefined when the banner was dismissed.
+  choose(message: string, labels: string[]): Promise<string | undefined>;
+  // sleep is the pause between two polls of a wait.
+  sleep(ms: number): Promise<void>;
   error(message: string): void;
   openExternal(url: string): void;
   createTerminal(options: TerminalOptions): { show(): void };
 }
 
-// handleLink is the whole flow for one deep link query.
+// ADR-037 S3: how the extension waits for a busy session. Only GET reads of the console, one every POLL_MS, at most MAX_POLLS of them (5 minutes); nothing is interrupted, released or answered.
+export const POLL_MS = 5000;
+export const MAX_POLLS = 60;
+const LABEL_DETAIL = 'Open the session detail';
+const LABEL_WAIT = 'Tell me when it is idle';
+
+interface Assessment {
+  found: Found;
+  decision: Decision;
+}
+type Assessed = { ok: true; value: Assessment } | { ok: false; reason: string };
+
+// assess is the single-writer check of one moment: the console list (and, for a Claude session that reads idle, the scan word of its detail), decided by core.ts.
+async function assess(deps: Deps, consoleBase: string, link: Link): Promise<Assessed> {
+  const got = await lookup(deps, consoleBase + '/api/state', link);
+  if (!got.ok) return got;
+  const decision = link.harness === 'claudecode' ? await decideFor(deps, consoleBase, got.value.session, got.value.nativeId) : decide(got.value.session);
+  return { ok: true, value: { found: got.value, decision } };
+}
+
+// waitUntilIdle polls the console, GET only, until the session decides "attach", the console cannot be read, or the bound is reached. It never offers anything itself:
+// the caller shows the writer confirmation, and re-checks once more before the terminal opens.
+async function waitUntilIdle(deps: Deps, consoleBase: string, link: Link): Promise<Assessed> {
+  for (let i = 0; i < MAX_POLLS; i++) {
+    await deps.sleep(POLL_MS);
+    const a = await assess(deps, consoleBase, link);
+    if (!a.ok) return { ok: false, reason: a.reason + ' (the wait ended)' };
+    if (a.value.decision.kind === 'attach') return a;
+  }
+  return { ok: false, reason: 'the session is still busy after ' + (MAX_POLLS * POLL_MS) / 60000 + ' minutes' };
+}
+
+function watchText(d: Decision & { kind: 'watch' }): string {
+  return d.banner + '\n' + d.takeover.join('\n');
+}
+
+// handleLink is the whole flow for one deep link query: the strict link, the console list, the decision; a busy session is watch-only (the console detail, or a bounded wait);
+// an idle one needs the in-extension confirmation and a re-check before the terminal opens.
 export async function handleLink(deps: Deps, query: string): Promise<void> {
   const parsed = parseLink(query);
   if (!parsed.ok) return deps.error('Cirak attach refused the link: ' + parsed.reason);
@@ -59,46 +99,59 @@ export async function handleLink(deps: Deps, query: string): Promise<void> {
   const settings = deps.settings();
   const consoleBase = normalizeLoopbackUrl(settings.consoleUrl);
   if (!consoleBase.ok) return deps.error('Cirak attach: cirakAttach.consoleUrl: ' + consoleBase.reason + ' (nothing was opened)');
-  const stateUrl = consoleBase.value + '/api/state';
+  const base = consoleBase.value;
+  const claude = link.harness === 'claudecode';
 
   // The console list: the one source of truth (fail closed when it cannot be read).
-  const first = await lookup(deps, stateUrl, link);
+  let first = await assess(deps, base, link);
   if (!first.ok) return deps.error('Cirak attach: ' + first.reason + ' (no attach and no view was opened)');
-
-  if (link.harness === 'claudecode') return handleClaude(deps, link, settings, consoleBase.value, first.value);
-
-  const decision = decide(first.value.session);
-  if (decision.kind === 'watch') {
-    const open = await deps.inform(decision.banner + '\n' + decision.takeover.join('\n'), 'Open the session detail');
-    if (open) deps.openExternal(consoleBase.value + detailPath(link));
-    return;
+  if (first.value.decision.kind === 'watch') {
+    const choice = await deps.choose(watchText(first.value.decision), [LABEL_DETAIL, LABEL_WAIT]);
+    if (choice === LABEL_DETAIL) deps.openExternal(base + detailPath(link));
+    if (choice !== LABEL_WAIT) return;
+    const idle = await waitUntilIdle(deps, base, link);
+    if (!idle.ok) return deps.error('Cirak attach: ' + idle.reason + ' (nothing was opened)');
+    first = idle; // the writer attach is offered again only now, and through the same confirmation and re-check as for an idle session
   }
 
-  // Idle: a bare link never opens a writer by itself; the operator confirms first.
-  const sure = await deps.confirm('Attach to opencode session ' + link.session + ' as a writer? Cirak and you must not write to it at the same time.');
+  const cfg = { claudeBinary: settings.claudeBinary ?? '', claudeConfigDir: settings.claudeConfigDir ?? '' };
+  if (claude) {
+    const valid = validateClaudeConfig(cfg);
+    if (!valid.ok) return deps.error('Cirak attach: ' + valid.reason + ' (nothing was opened)');
+  }
+  // A bare link never opens a writer by itself; the operator confirms first.
+  const sure = await deps.confirm(
+    claude
+      ? 'Attach to claudecode session ' + first.value.found.nativeId + ' as a writer? No other claude may use it at the same time, and Cirak must not run a prompt in it.'
+      : 'Attach to opencode session ' + link.session + ' as a writer? Cirak and you must not write to it at the same time.',
+  );
   if (!sure) return;
 
   // The check is re-run once before the terminal opens, and the directory is re-checked against the list.
-  const again = await lookup(deps, stateUrl, link);
+  const again = await assess(deps, base, link);
   if (!again.ok) return deps.error('Cirak attach: ' + again.reason + ' (no attach and no view was opened)');
-  if (again.value.cwd !== first.value.cwd) return deps.error('Cirak attach: the session directory changed in the console list (nothing was opened)');
-  if (decide(again.value.session).kind !== 'attach') {
-    const d = decide(again.value.session);
-    if (d.kind === 'watch') await deps.inform(d.banner + '\n' + d.takeover.join('\n'), 'Open the session detail');
+  if (again.value.found.cwd !== first.value.found.cwd) return deps.error('Cirak attach: the session directory changed in the console list (nothing was opened)');
+  if (again.value.decision.kind === 'watch') {
+    if ((await deps.choose(watchText(again.value.decision), [LABEL_DETAIL])) === LABEL_DETAIL) deps.openExternal(base + detailPath(link));
     return;
   }
 
-  const cfg: AttachConfig = { opencodeBinary: settings.opencodeBinary, opencodeUrl: settings.opencodeUrl, username: settings.opencodeUsername };
+  if (claude) {
+    const cmd = buildClaudeAttach(cfg, again.value.found.nativeId, again.value.found.cwd);
+    if (!cmd.ok) return deps.error('Cirak attach: ' + cmd.reason + ' (nothing was opened)');
+    deps.createTerminal({ name: 'Claude ' + again.value.found.nativeId, ...cmd.value }).show();
+    return;
+  }
+  const ocfg: AttachConfig = { opencodeBinary: settings.opencodeBinary, opencodeUrl: settings.opencodeUrl, username: settings.opencodeUsername };
   let password = '';
   if (settings.opencodePasswordFile !== '') {
     const pw = readPasswordFile(deps.files, settings.opencodePasswordFile);
     if (!pw.ok) return deps.error('Cirak attach: ' + pw.reason + ' (nothing was opened)');
     password = pw.value;
   }
-  const cmd = buildOpenCodeAttach(cfg, again.value.nativeId, again.value.cwd, password);
+  const cmd = buildOpenCodeAttach(ocfg, again.value.found.nativeId, again.value.found.cwd, password);
   if (!cmd.ok) return deps.error('Cirak attach: ' + cmd.reason + ' (nothing was opened)');
-  const t = deps.createTerminal({ name: 'OpenCode ' + again.value.nativeId, ...cmd.value });
-  t.show();
+  deps.createTerminal({ name: 'OpenCode ' + again.value.found.nativeId, ...cmd.value }).show();
 }
 
 // holderLookup reads the Bridge's single-writer scan word of one Claude session: GET of that session's detail, nothing else. A console that cannot be read
@@ -116,38 +169,6 @@ async function holderLookup(deps: Deps, consoleBase: string, uuid: string): Prom
 async function decideFor(deps: Deps, consoleBase: string, s: ListedSession, uuid: string): Promise<Decision> {
   if (decide(s).kind === 'watch') return decide(s);
   return decideClaude(s, await holderLookup(deps, consoleBase, uuid));
-}
-
-// handleClaude is the Claude Code half of the flow (ADR-037 S2): the same list lookup and confirmation as OpenCode, the extra single-writer check of
-// section 4a (no other claude may hold the session), and the closed argv `claude --resume <uuid>`.
-async function handleClaude(deps: Deps, link: Link, settings: Settings, consoleBase: string, first: { session: ListedSession; nativeId: string; cwd: string }): Promise<void> {
-  const stateUrl = consoleBase + '/api/state';
-  const cfg = { claudeBinary: settings.claudeBinary ?? '', claudeConfigDir: settings.claudeConfigDir ?? '' };
-  const decision = await decideFor(deps, consoleBase, first.session, first.nativeId);
-  if (decision.kind === 'watch') {
-    const open = await deps.inform(decision.banner + '\n' + decision.takeover.join('\n'), 'Open the session detail');
-    if (open) deps.openExternal(consoleBase + detailPath(link));
-    return;
-  }
-  const valid = validateClaudeConfig(cfg);
-  if (!valid.ok) return deps.error('Cirak attach: ' + valid.reason + ' (nothing was opened)');
-
-  const sure = await deps.confirm('Attach to claudecode session ' + first.nativeId + ' as a writer? No other claude may use it at the same time, and Cirak must not run a prompt in it.');
-  if (!sure) return;
-
-  // Both checks are re-run once before the terminal opens, and the directory is re-checked against the list.
-  const again = await lookup(deps, stateUrl, link);
-  if (!again.ok) return deps.error('Cirak attach: ' + again.reason + ' (no attach and no view was opened)');
-  if (again.value.cwd !== first.cwd) return deps.error('Cirak attach: the session directory changed in the console list (nothing was opened)');
-  const second = await decideFor(deps, consoleBase, again.value.session, again.value.nativeId);
-  if (second.kind === 'watch') {
-    await deps.inform(second.banner + '\n' + second.takeover.join('\n'), 'Open the session detail');
-    return;
-  }
-  const cmd = buildClaudeAttach(cfg, again.value.nativeId, again.value.cwd);
-  if (!cmd.ok) return deps.error('Cirak attach: ' + cmd.reason + ' (nothing was opened)');
-  const t = deps.createTerminal({ name: 'Claude ' + again.value.nativeId, ...cmd.value });
-  t.show();
 }
 
 async function lookup(deps: Deps, stateUrl: string, link: Link) {
@@ -193,7 +214,8 @@ export function bind(vscode: VSCode, files: FileApi, fetchJson: (url: string) =>
     fetchJson,
     files,
     confirm: async (m) => (await vscode.window.showWarningMessage(m, { modal: true }, 'Attach as writer')) === 'Attach as writer',
-    inform: async (m, label) => (await vscode.window.showInformationMessage(m, label)) === label,
+    choose: (m, labels) => vscode.window.showInformationMessage(m, ...labels),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     error: (m) => void vscode.window.showErrorMessage(m),
     openExternal: (u) => void vscode.env.openExternal(vscode.Uri.parse(u)),
     createTerminal: (o) => vscode.window.createTerminal(o),

@@ -56,6 +56,11 @@ type Harness struct {
 	record  claudecode.WorkerRecord
 
 	rootCheck atomic.Value // RootCheckFunc, installed by main once the Policy exists
+
+	// D70: the native transcript tail (nativetail.go). uid is the service user's; tail and tree are test seams (nil: the production OSTail and OSTree).
+	uid  uint32
+	tail claudecode.TailFS
+	tree claudecode.TreeFS
 }
 
 // ClaudeSessionIDs filters the claudecode: entries out of an ACL list. The OpenCode writer
@@ -150,7 +155,7 @@ func Open(cfg Config) (*Harness, error) {
 		_ = store.Close()
 		return nil, fmt.Errorf("claude: %w", err)
 	}
-	return &Harness{ex: ex, store: store, locks: locks}, nil
+	return &Harness{ex: ex, store: store, locks: locks, uid: cfg.ServiceUID}, nil
 }
 
 func orDefault(s, d string) string {

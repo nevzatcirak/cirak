@@ -141,6 +141,16 @@ export function decide(s: ListedSession): Decision {
           'The extension never answers a permission or interrupts a run itself.',
         ],
       };
+    case 'waiting_for_input':
+      // D70 (#1124): a Claude session whose transcript ends with a question nobody has answered. Not an attach: the claude that asked it still holds the session.
+      return {
+        kind: 'watch',
+        banner: 'This session is waiting for an answer: it asked a question and nobody has answered it (the console detail page shows it). A writer attach is withheld.',
+        takeover: [
+          'Answer the question in the terminal where that claude runs (or close that claude), then open this link again.',
+          'The extension never answers a question, never ends a process and never releases a guard; Cirak never answers it either.',
+        ],
+      };
     case 'idle':
       return {
         kind: 'watch',
