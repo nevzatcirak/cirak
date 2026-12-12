@@ -49,6 +49,8 @@ export interface Deps {
   choose(message: string, labels: string[]): Promise<string | undefined>;
   // sleep is the pause between two polls of a wait.
   sleep(ms: number): Promise<void>;
+  // progress (D71 DQ-C) runs a wait under a progress indicator the operator can cancel: report shows a message, cancelled() turns true once the operator cancels.
+  progress<T>(title: string, task: (report: (message: string) => void, cancelled: () => boolean) => Promise<T>): Promise<T>;
   error(message: string): void;
   openExternal(url: string): void;
   createTerminal(options: TerminalOptions): { show(): void };
@@ -64,7 +66,7 @@ interface Assessment {
   found: Found;
   decision: Decision;
 }
-type Assessed = { ok: true; value: Assessment } | { ok: false; reason: string };
+type Assessed = { ok: true; value: Assessment } | { ok: false; reason: string; cancelled?: boolean };
 
 // assess is the single-writer check of one moment: the console list (and, for a Claude session that reads idle, the scan word of its detail), decided by core.ts.
 async function assess(deps: Deps, consoleBase: string, link: Link): Promise<Assessed> {
@@ -74,16 +76,27 @@ async function assess(deps: Deps, consoleBase: string, link: Link): Promise<Asse
   return { ok: true, value: { found: got.value, decision } };
 }
 
-// waitUntilIdle polls the console, GET only, until the session decides "attach", the console cannot be read, or the bound is reached. It never offers anything itself:
-// the caller shows the writer confirmation, and re-checks once more before the terminal opens.
+// waitUntilIdle polls the console, GET only, until the session decides "attach", the console cannot be read, the decision can no longer resolve by waiting
+// (D71 DQ-B), the operator cancels (D71 DQ-C) or the bound is reached. It never offers anything itself: the caller shows the writer confirmation, and re-checks
+// once more before the terminal opens. A cancel is seen before each pause and after it, so no request is made once the operator has cancelled (at most one
+// pause of POLL_MS passes before the wait notices).
 async function waitUntilIdle(deps: Deps, consoleBase: string, link: Link): Promise<Assessed> {
-  for (let i = 0; i < MAX_POLLS; i++) {
-    await deps.sleep(POLL_MS);
-    const a = await assess(deps, consoleBase, link);
-    if (!a.ok) return { ok: false, reason: a.reason + ' (the wait ended)' };
-    if (a.value.decision.kind === 'attach') return a;
-  }
-  return { ok: false, reason: 'the session is still busy after ' + (MAX_POLLS * POLL_MS) / 60000 + ' minutes' };
+  return deps.progress('Cirak attach: waiting for ' + link.harness + ' session ' + link.session + ' to be idle', async (report, cancelled) => {
+    const stopped: Assessed = { ok: false, reason: 'the wait was cancelled', cancelled: true };
+    for (let i = 0; i < MAX_POLLS; i++) {
+      if (cancelled()) return stopped;
+      await deps.sleep(POLL_MS);
+      if (cancelled()) return stopped;
+      const left = Math.ceil(((MAX_POLLS - i) * POLL_MS) / 60000);
+      report('check ' + (i + 1) + ' of ' + MAX_POLLS + ': about ' + left + (left === 1 ? ' minute' : ' minutes') + ' left; Cancel stops the wait and opens nothing');
+      const a = await assess(deps, consoleBase, link);
+      if (!a.ok) return { ok: false, reason: a.reason + ' (the wait ended)' };
+      const d = a.value.decision;
+      if (d.kind === 'attach') return a;
+      if (!d.wait) return { ok: false, reason: 'the session cannot become attachable by waiting: ' + d.banner + ' (the wait ended)' };
+    }
+    return { ok: false, reason: 'the session is still busy after ' + (MAX_POLLS * POLL_MS) / 60000 + ' minutes' };
+  });
 }
 
 function watchText(d: Decision & { kind: 'watch' }): string {
@@ -106,11 +119,16 @@ export async function handleLink(deps: Deps, query: string): Promise<void> {
   let first = await assess(deps, base, link);
   if (!first.ok) return deps.error('Cirak attach: ' + first.reason + ' (no attach and no view was opened)');
   if (first.value.decision.kind === 'watch') {
-    const choice = await deps.choose(watchText(first.value.decision), [LABEL_DETAIL, LABEL_WAIT]);
+    // D71 DQ-B: the wait is offered only when waiting can make the session attachable.
+    const d = first.value.decision;
+    const choice = await deps.choose(watchText(d), d.wait ? [LABEL_DETAIL, LABEL_WAIT] : [LABEL_DETAIL]);
     if (choice === LABEL_DETAIL) deps.openExternal(base + detailPath(link));
-    if (choice !== LABEL_WAIT) return;
+    if (choice !== LABEL_WAIT || !d.wait) return;
     const idle = await waitUntilIdle(deps, base, link);
-    if (!idle.ok) return deps.error('Cirak attach: ' + idle.reason + ' (nothing was opened)');
+    if (!idle.ok) {
+      if (idle.cancelled) return; // the operator cancelled: nothing to report
+      return deps.error('Cirak attach: ' + idle.reason + ' (nothing was opened)');
+    }
     first = idle; // the writer attach is offered again only now, and through the same confirmation and re-check as for an idle session
   }
 
@@ -192,7 +210,12 @@ interface VSCode {
     showErrorMessage(message: string): Promise<unknown>;
     showInputBox(options: { prompt: string }): Promise<string | undefined>;
     createTerminal(options: TerminalOptions): { show(): void };
+    withProgress<T>(
+      options: { location: number; title: string; cancellable: boolean },
+      task: (progress: { report(value: { message: string }): void }, token: { isCancellationRequested: boolean }) => Promise<T>,
+    ): Promise<T>;
   };
+  ProgressLocation: { Notification: number };
   workspace: { getConfiguration(section: string): { get<T>(key: string, fallback: T): T } };
   env: { openExternal(uri: unknown): Promise<boolean> };
   commands: { registerCommand(id: string, fn: () => void): { dispose(): void } };
@@ -216,6 +239,13 @@ export function bind(vscode: VSCode, files: FileApi, fetchJson: (url: string) =>
     confirm: async (m) => (await vscode.window.showWarningMessage(m, { modal: true }, 'Attach as writer')) === 'Attach as writer',
     choose: (m, labels) => vscode.window.showInformationMessage(m, ...labels),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    progress: (title, task) =>
+      vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (p, token) =>
+        task(
+          (message) => p.report({ message }),
+          () => token.isCancellationRequested,
+        ),
+      ),
     error: (m) => void vscode.window.showErrorMessage(m),
     openExternal: (u) => void vscode.env.openExternal(vscode.Uri.parse(u)),
     createTerminal: (o) => vscode.window.createTerminal(o),
