@@ -423,6 +423,30 @@ func TestControlCharactersNeverReachTheRecordsOrTheQuestion(t *testing.T) {
 	}
 }
 
+// Review #1130 N2: the boundaries of the control-character filter are exact. U+001F, DEL, U+0080 and U+009F become a space; U+0020, U+007E and
+// U+00A0 (a no-break space, not a control) stay. A filter that is one off at either end of the C1 range or at DEL is caught here.
+func TestControlCharacterBoundariesAreExact(t *testing.T) {
+	for _, c := range []struct {
+		r    rune
+		keep bool
+	}{
+		{0x1f, false}, {0x20, true}, {0x7e, true}, {0x7f, false}, {0x80, false}, {0x9b, false}, {0x9f, false}, {0xa0, true}, {0xa1, true},
+	} {
+		got := tailText("a"+string(c.r)+"b", 100)
+		if want := "a" + string(c.r) + "b"; c.keep && got != want {
+			t.Errorf("%U was changed: %q", c.r, got)
+		}
+		if !c.keep && got != "a b" {
+			t.Errorf("%U was kept: %q", c.r, got)
+		}
+	}
+	for _, c := range []rune{'\n', '\t'} {
+		if got := tailText("a"+string(c)+"b", 100); got != "a"+string(c)+"b" {
+			t.Errorf("%q was changed: %q", c, got)
+		}
+	}
+}
+
 // slowTail serves the data a few bytes per ReadAt and lets a hook run after each, so the read loop is long enough to be cancelled.
 type slowTail struct {
 	data   []byte
