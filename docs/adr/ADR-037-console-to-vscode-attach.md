@@ -259,6 +259,16 @@ used for the Claude command.
 Mutants: the busy check dropped; the extension calling interrupt/release; the confirmation dropped (writer opens from a bare link); an
 unknown session offered `interrupt`.
 
+**As built (task #1131, S3; most of its RED tests were already met by S1 and S2).**
+- **Already there, kept and re-pinned.** A busy session (an execution running or submitting, a held guard, a pending permission, an unknown outcome) never opens the native client: the extension shows the banner and the take-over text, and offers the console detail page (a read-only view, no native client). The text is the operator's, never an action:
+  `interrupt_execution` from Chat for a running run; `reply_permission` or `interrupt_execution` for a pending permission; **only** `cirak admin release-guard <session> --ticket <ticket>` for an unknown session (no interrupt is offered for it). For a Claude session the single-writer scan of S2 is part of the same check (a holder or an unknown scan is busy). No dependency of the extension can interrupt, release or answer anything (a test pins the set of its dependencies and that every request is a GET).
+- **Added by S3: waiting, and the writer offered again only after idle.** The banner of a busy session offers two choices, "Open the session detail" and "Tell me when it is idle". The second polls the console, **GET only**, once every 5 s and at most 60 times (5 minutes), with the same decision as the first look (for a Claude session the list and, when it reads idle, the scan word).
+  It stops, with nothing opened, when the console cannot be read, when the bound is reached (an unknown scan or a holder that never goes away is a reason to keep waiting, never to attach) or when the directory in the list changes. **Only when the decision becomes "attach" does it offer the writer**, through the same in-extension confirmation and the same re-check
+  (the whole decision and the directory, once more) as an idle session: a bare link, or a poll that saw idle, never opens a writer by itself.
+- **`waiting_for_input` (D70 / #1125).** A Claude session whose transcript ends with an unanswered `AskUserQuestion` reads `waiting_for_input`. The ADR's busy definition (a Bridge execution, a held guard, an unknown outcome, a holder) **does not cover it** (nothing of Cirak's holds the session; the claude that asked it does), so this is a DESIGN-QUESTION; the extension treats it as busy, the conservative reading: a watch-only banner that says a question is waiting, that the console detail shows it,
+  and that it is answered in the terminal where that claude runs (or that claude closed), never by the extension or by Cirak. It offers neither `release-guard` nor `interrupt_execution` for it.
+- **Not verified, not built.** (1) Everything live: how code-server shows the banner (a notification that can be dismissed without ending the wait), and that the modal confirmation appears when the wait ends while the operator is looking elsewhere. (2) There is no way to cancel a wait other than closing the window; it ends by itself after 5 minutes. (3) The OpenCode human-attached residual of section 4a is unchanged (D66 Q6).
+
 ## 7. What this does not do
 
 - No new write path: the extension only reads the console and runs the attach command; interrupt and release stay behind the existing
