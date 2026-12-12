@@ -28,25 +28,27 @@ import (
 // `cirak doctor` (ADR-027 S3): temp directories, loopback servers and fakes only.
 
 type dh struct {
-	t        *testing.T
-	f        *fixture
-	env      map[string]string
-	out, err bytes.Buffer
-	show     string
-	noUser   bool // a test of a unit that really has no User=
-	showErr  error
-	files    map[string]string // fake environment files; "" content with a nil entry means "does not exist"
-	denied   map[string]bool
-	oc       openCodeLive
-	listen   bool
-	smokeRes []string
-	smokeErr error
-	smokeTok string
-	smokeURL string
-	dialled  []string
-	now      time.Time
-	stdin    string // the answers a --fix prompt reads
-	ocHome   string // task #1090: when set, doctor inspects <ocHome>/.local/share/opencode (unset: the OpenCode data check is off, so no test reads the real home)
+	t         *testing.T
+	f         *fixture
+	env       map[string]string
+	out, err  bytes.Buffer
+	show      string
+	noUser    bool // a test of a unit that really has no User=
+	showErr   error
+	files     map[string]string // fake environment files; "" content with a nil entry means "does not exist"
+	denied    map[string]bool
+	oc        openCodeLive
+	listen    bool
+	smokeRes  []string
+	smokeErr  error
+	smokeTok  string
+	smokeURL  string
+	dialled   []string
+	now       time.Time
+	stdin     string                       // the answers a --fix prompt reads
+	callerUID int                          // the uid of the process that runs the doctor (0: this process's own); a test sets another to tell the caller from the unit's account
+	procNet   func(string) ([]byte, error) // ADR-038 Q6 (c): the fake /proc/net tables (nil: the OpenCode user check is off)
+	ocHome    string                       // task #1090: when set, doctor inspects <ocHome>/.local/share/opencode (unset: the OpenCode data check is off, so no test reads the real home)
 }
 
 func newDH(t *testing.T) *dh {
@@ -56,6 +58,13 @@ func newDH(t *testing.T) *dh {
 	return &dh{t: t, f: f, env: map[string]string{}, oc: openCodeLive{OK: true}, listen: true, now: time.Now(), files: map[string]string{}, denied: map[string]bool{}}
 }
 
+func (h *dh) callerUID0() int {
+	if h.callerUID != 0 {
+		return h.callerUID
+	}
+	return os.Geteuid()
+}
+
 func (h *dh) deps() doctorDeps {
 	var environ []string
 	for k, v := range h.env {
@@ -63,7 +72,7 @@ func (h *dh) deps() doctorDeps {
 	}
 	sort.Strings(environ)
 	return doctorDeps{
-		getenv: func(k string) string { return h.env[k] }, environ: environ, uid: os.Geteuid(), now: func() time.Time { return h.now },
+		getenv: func(k string) string { return h.env[k] }, environ: environ, uid: h.callerUID0(), now: func() time.Time { return h.now },
 		stdout: &h.out, stderr: &h.err, stdin: strings.NewReader(h.stdin),
 		showUnit: func(ctx context.Context, name string) (string, error) {
 			txt := h.show
@@ -102,8 +111,9 @@ func (h *dh) deps() doctorDeps {
 			h.smokeURL, h.smokeTok = endpoint, token
 			return h.smokeRes, h.smokeErr
 		},
-		ocData: h.ocFS(),
-		ocHome: h.ocHomeFn(),
+		procNet: h.procNet,
+		ocData:  h.ocFS(),
+		ocHome:  h.ocHomeFn(),
 	}
 }
 
