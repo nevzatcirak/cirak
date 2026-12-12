@@ -114,7 +114,9 @@ export function findSession(state: unknown, link: Link): Parsed<Found> {
 
 export type Decision =
   | { kind: 'attach' }
-  | { kind: 'watch'; banner: string; takeover: string[] };
+  // wait (D71 DQ-B): whether waiting can make the session attachable. False for the two decisions that can never resolve by themselves: a state the
+  // extension reads as unknown (only the operator's release-guard changes it) and an unknown single-writer scan (the scan is off or unavailable).
+  | { kind: 'watch'; banner: string; takeover: string[]; wait: boolean };
 
 // decide is the single-writer check (ADR-037 section 4, Q2, Q3). Only a session that reads idle, holds no Bridge guard and has no current
 // execution may be attached. Anything else is watch-only with a banner and the take-over instructions: the instructions are text for the operator,
@@ -126,6 +128,7 @@ export function decide(s: ListedSession): Decision {
     case 'running':
       return {
         kind: 'watch',
+        wait: true,
         banner: 'This session is busy: Cirak is running a prompt in it' + run + '. A writer attach is withheld.',
         takeover: [
           'To take over, interrupt the run from Chat with the interrupt_execution tool' + run + ', then open this link again.',
@@ -135,6 +138,7 @@ export function decide(s: ListedSession): Decision {
     case 'waiting_for_permission':
       return {
         kind: 'watch',
+        wait: true,
         banner: 'This session is busy: a permission request is waiting' + run + '. A writer attach is withheld.',
         takeover: [
           'Answer or reject the permission from Chat (reply_permission), or interrupt the run (interrupt_execution)' + run + ', then open this link again.',
@@ -145,6 +149,7 @@ export function decide(s: ListedSession): Decision {
       // D70 (#1124): a Claude session whose transcript ends with a question nobody has answered. Not an attach: the claude that asked it still holds the session.
       return {
         kind: 'watch',
+        wait: true,
         banner: 'This session is waiting for an answer: it asked a question and nobody has answered it (the console detail page shows it). A writer attach is withheld.',
         takeover: [
           'Answer the question in the terminal where that claude runs (or close that claude), then open this link again.',
@@ -154,12 +159,14 @@ export function decide(s: ListedSession): Decision {
     case 'idle':
       return {
         kind: 'watch',
+        wait: true,
         banner: 'This session reads idle, but a Bridge guard or execution still holds it' + run + '. A writer attach is withheld.',
         takeover: ['Wait until the run ends, then open this link again.'],
       };
     default:
       return {
         kind: 'watch',
+        wait: false, // D71 DQ-B: nothing but the operator's release-guard ends this
         banner: 'This session\'s state is unknown (an earlier run did not end cleanly)' + run + '. A writer attach is withheld.',
         takeover: [
           'Only you can release it: run `cirak admin release-guard <session> --ticket <ticket>` yourself, with the evidence step of ADR-020.',
@@ -290,12 +297,14 @@ export function decideClaude(s: ListedSession, holder: Holder): Decision {
   if (holder === 'found') {
     return {
       kind: 'watch',
+      wait: true, // the other claude may exit
       banner: 'Another claude process of your user holds this session (a terminal, tmux or another editor). A writer attach is withheld: two writers on one transcript lose messages.',
       takeover: ['To take over, close the other claude (exit it in its own terminal) and open this link again.', 'The extension never ends, kills or interrupts another process.'],
     };
   }
   return {
     kind: 'watch',
+    wait: false, // D71 DQ-B: an off or unavailable scan does not come back by waiting
     banner: 'Cirak could not tell whether another claude holds this session: the single-writer process scan is off, unavailable or did not finish. A writer attach is withheld.',
     takeover: [
       'The scan exists only with the Claude worker profile (ADR-035); without it a writer attach to a Claude session is not offered.',

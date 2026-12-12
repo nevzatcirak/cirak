@@ -20,7 +20,8 @@ const detail = (word: string) => ({ kind: 'detail', session: { harness: 'claudec
 const running = { state: 'running', current_execution: 'exec-1' };
 
 // rig: lists are served one per list fetch (the last repeats), details one per detail fetch, and every call is recorded.
-function rig(lists: unknown[], details: unknown[], opts: { choice?: 'detail' | 'wait' | undefined; confirm?: boolean; failListAt?: number; cancelAfter?: number } = {}) {
+function rig(lists: unknown[], details: unknown[], opts: { choice?: 'detail' | 'wait' | undefined; confirm?: boolean; failListAt?: number; cancelAfter?: number; cancelInSleep?: number } = {}) {
+  let cancelledInSleep = false;
   const calls: string[] = [];
   const progress: { title: string; reports: string[] }[] = [];
   const fetched: string[] = [];
@@ -54,13 +55,14 @@ function rig(lists: unknown[], details: unknown[], opts: { choice?: 'detail' | '
       calls.push('progress:' + title);
       return task(
         (m) => void p.reports.push(m),
-        () => opts.cancelAfter !== undefined && p.reports.length >= opts.cancelAfter,
+        () => cancelledInSleep || (opts.cancelAfter !== undefined && p.reports.length >= opts.cancelAfter),
       );
     },
     // Review #1135 (the unbounded-wait mutant hung the suite): a wait that goes past 120 pauses (twice the ADR's 60, written out here and not taken from the
     // module, so a mutated constant cannot move this guard) fails the test at once instead of never ending.
     sleep: async (ms) => {
       sleeps.push(ms);
+      if (opts.cancelInSleep !== undefined && sleeps.length === opts.cancelInSleep) cancelledInSleep = true; // the operator presses Cancel during this pause
       if (sleeps.length > 120) throw new Error('the wait is not bounded: ' + sleeps.length + ' pauses');
     },
     error: (m) => void calls.push('error:' + m),
@@ -236,6 +238,12 @@ test('DQ-C: cancelling the wait stops it at once: no further request, nothing op
   assert.ok(r.sleeps.length <= 2, 'it slept after the cancel: ' + r.sleeps.length);
   assert.equal(r.terminals.length, 0);
   assert.ok(!r.calls.some((c) => c.startsWith('confirm:') || c.startsWith('error:') || c.startsWith('open:')), r.calls.join('\n'));
+  // a Cancel pressed DURING a pause: the read that pause was waiting for is not made
+  const during = rig([list(ocRow(running))], [detail('none')], { choice: 'wait', cancelInSleep: 2 });
+  await handleLink(during.deps, OC_QUERY);
+  assert.equal(during.fetched.filter((u) => u === STATE).length, 2, 'a read was made after the Cancel: ' + during.fetched.length);
+  assert.equal(during.sleeps.length, 2);
+  assert.ok(!during.calls.some((c) => c.startsWith('error:') || c.startsWith('confirm:')), during.calls.join('\n'));
   const before = rig([list(ocRow(running))], [detail('none')], { choice: 'wait', cancelAfter: 0 });
   await handleLink(before.deps, OC_QUERY);
   assert.equal(before.sleeps.length, 0, 'a wait cancelled before its first pause still paused');

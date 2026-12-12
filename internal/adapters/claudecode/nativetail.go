@@ -184,22 +184,36 @@ func ReadTail(ctx context.Context, fsys TailFS, path string, uid uint32, o TailO
 			tl.OversizeLines++
 		}
 	}
+	// D71 DQ-A: where the newest record came from, and the newest line that could not be read. A line the reader cannot read may be the answer to a question,
+	// so a question followed by one is never reported as waiting (fail closed). A well-formed line of another type is not "unreadable": it carries no answer.
 	var recs []TailRecord
-	for _, line := range bytes.Split(buf, []byte{'\n'}) {
+	lastRecLine, lastUnreadable, lastRecPartial := -1, -1, false
+	for i, line := range bytes.Split(buf, []byte{'\n'}) {
 		line = bytes.TrimRight(line, "\r")
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 		if len(line) > MaxTailLineBytes {
 			tl.OversizeLines++
+			lastUnreadable = i
 			continue
 		}
-		got, ok := parseTailLine(line)
-		if !ok {
+		got, st := parseTailLine(line)
+		switch st {
+		case lineUnreadable:
+			tl.Skipped++
+			lastUnreadable = i
+			continue
+		case lineOtherType:
 			tl.Skipped++
 			continue
+		case linePartial:
+			lastUnreadable = i // a block of this line was dropped: it may have been the answer
 		}
-		recs = append(recs, got...)
+		if len(got) > 0 {
+			recs = append(recs, got...)
+			lastRecLine, lastRecPartial = i, st == linePartial
+		}
 	}
 	if len(recs) > o.MaxRecords {
 		recs = recs[len(recs)-o.MaxRecords:]
@@ -208,27 +222,41 @@ func ReadTail(ctx context.Context, fsys TailFS, path string, uid uint32, o TailO
 	tl.Records = recs
 	if n := len(recs); n > 0 {
 		if last := recs[n-1]; last.Kind == "tool_use" && last.Tool == "AskUserQuestion" && last.ToolUseID != "" {
-			tl.Waiting = &Waiting{Question: last.Text, ToolUseID: last.ToolUseID, At: last.At}
+			if lastUnreadable > lastRecLine || lastRecPartial {
+				tl.WaitingWithheld = true
+			} else {
+				tl.Waiting = &Waiting{Question: last.Text, ToolUseID: last.ToolUseID, At: last.At}
+			}
 		}
 	}
 	return tl, nil
 }
 
-// parseTailLine returns the records of one JSONL line; ok is false when the line is not a conversation line it can read (malformed, another type, a sidechain).
-func parseTailLine(line []byte) ([]TailRecord, bool) {
+// lineStatus is what parseTailLine made of one line (D71 DQ-A tells an unreadable line from a well-formed line of another type).
+type lineStatus int
+
+const (
+	lineRead       lineStatus = iota // a conversation line, read whole (a subagent's line too: read, and not the session's)
+	linePartial                      // a conversation line with at least one block it dropped
+	lineOtherType                    // a well-formed line of another type (a summary, a system note): it carries no conversation
+	lineUnreadable                   // malformed, or a conversation line whose message is in a shape the reader does not know
+)
+
+// parseTailLine returns the records of one JSONL line and what it made of the line.
+func parseTailLine(line []byte) ([]TailRecord, lineStatus) {
 	var l tailLine
 	if err := json.Unmarshal(line, &l); err != nil {
-		return nil, false
+		return nil, lineUnreadable
 	}
 	if l.Type != "user" && l.Type != "assistant" {
-		return nil, false
+		return nil, lineOtherType
 	}
 	if l.Sidechain {
-		return nil, true // a subagent's own conversation: not the session's, and not an error
+		return nil, lineRead // a subagent's own conversation: not the session's, and not an error
 	}
 	var m tailMessage
 	if err := json.Unmarshal(l.Message, &m); err != nil {
-		return nil, false
+		return nil, lineUnreadable
 	}
 	var at time.Time
 	if t, err := time.Parse(time.RFC3339Nano, l.Timestamp); err == nil {
@@ -238,25 +266,31 @@ func parseTailLine(line []byte) ([]TailRecord, bool) {
 	if len(m.Content) > 0 && m.Content[0] == '"' {
 		var s string
 		if json.Unmarshal(m.Content, &s) != nil {
-			return nil, false
+			return nil, lineUnreadable
 		}
-		return []TailRecord{{Role: role, Kind: "text", Text: tailText(s, MaxTailTextBytes), At: at}}, true
+		return []TailRecord{{Role: role, Kind: "text", Text: tailText(s, MaxTailTextBytes), At: at}}, lineRead
 	}
 	var blocks []json.RawMessage
 	if json.Unmarshal(m.Content, &blocks) != nil {
-		return nil, false
+		return nil, lineUnreadable
 	}
+	// D71 DQ-A: dropped is true when a block was dropped AFTER the last record this line produced (or the line produced none): only such a block can be an
+	// answer to a question that is the newest record. A block dropped before the record that follows it is not.
 	var out []TailRecord
+	dropped := false
 	for _, raw := range blocks {
 		var b tailBlock
 		if json.Unmarshal(raw, &b) != nil {
+			dropped = true
 			continue
 		}
+		n := len(out)
 		switch b.Type {
 		case "text":
 			out = append(out, TailRecord{Role: role, Kind: "text", Text: tailText(b.Text, MaxTailTextBytes), At: at})
 		case "tool_use":
 			if b.ID == "" || b.Name == "" || len(b.ID) > 256 || len(b.Name) > 128 {
+				dropped = true
 				continue
 			}
 			r := TailRecord{Role: "assistant", Kind: "tool_use", Tool: tailText(b.Name, 128), ToolUseID: tailText(b.ID, 256), At: at}
@@ -266,12 +300,23 @@ func parseTailLine(line []byte) ([]TailRecord, bool) {
 			out = append(out, r)
 		case "tool_result":
 			if b.ToolUseID == "" || len(b.ToolUseID) > 256 {
+				dropped = true
 				continue
 			}
 			out = append(out, TailRecord{Role: "tool", Kind: "tool_result", ToolUseID: tailText(b.ToolUseID, 256), Text: tailText(resultText(b.Content), MaxTailTextBytes), At: at})
+		case "thinking", "redacted_thinking":
+			// the assistant's own reasoning: read, never shown and never an answer
+		default:
+			dropped = true // a block of a type the reader does not read (D71 DQ-A: after a question it may be the answer)
+		}
+		if len(out) > n {
+			dropped = false // a record follows the dropped block: the block is not after the newest record
 		}
 	}
-	return out, true
+	if dropped {
+		return out, linePartial
+	}
+	return out, lineRead
 }
 
 // resultText is a tool result's content as text: a string, or the text blocks of an array. Anything else is empty.
