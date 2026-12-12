@@ -91,6 +91,19 @@ func TestTheNativeTranscriptDocsStateTheUnverifiedShapeTheRealBoundTheCostAndThe
 			}
 		}
 	}
+	// Review #1130 N1: a different shape can fail the other way too (an answered question read as waiting); the docs say so and never claim "no wrong answer"
+	for name, text := range both {
+		for _, want := range []string{"false positive", "newest record it understands", "answered question reads `waiting_for_input`"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks %q (a skipped answer line leaves the question as the newest record it understands)", name, want)
+			}
+		}
+		for _, bad := range []string{"never produces a wrong answer", "never with a wrong answer"} {
+			if strings.Contains(text, bad) {
+				t.Errorf("%s still claims %q", name, bad)
+			}
+		}
+	}
 	// P3-2: the bound that is real
 	if strings.Contains(sec, "a read is bounded to 3 s") || strings.Contains(sec, "bounded to 3 s and one open") {
 		t.Error("CONTRACTS still claims a 3 s bound the reader cannot enforce")
