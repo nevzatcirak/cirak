@@ -53,6 +53,7 @@ type archNative struct {
 	perm []string          // session IDs with a pending permission
 	fail map[string]bool   // path -> answer 500
 	hook func(path string) // called with the lock released, on every request
+	pad  int               // ADR-036 S3: extra sessions elsewhere padded into every list answer (a list over the window)
 }
 
 func (n *archNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +89,9 @@ func (n *archNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out := []opencode.Session{}
 		for id, s := range n.sess {
 			out = append(out, s.nativeView(id))
+		}
+		for i := 0; i < n.pad; i++ {
+			out = append(out, opencode.Session{ID: fmt.Sprintf("ses_pad%022d", i), Directory: "/elsewhere"})
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/message"):

@@ -2,15 +2,19 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/overlay"
 )
 
 // ADR-036 S3 (section 7 and section 9 S3, D65 Q4): auto-archive of idle sessions. Fake clock, FAKE native, nothing live.
@@ -323,5 +327,106 @@ func TestAutoArchiveRefusesOnAReadOnlyBridge(t *testing.T) {
 	e.s.Archive = nil
 	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 0 {
 		t.Fatalf("no archive tools: %+v", res)
+	}
+}
+
+// Review #1136 P2 (planner decision of task #1137): an operator's unarchive sticks. The unarchive records the session's native
+// time.updated; the pass skips the session until that time moves past it, and then archives it again only after a new idle period.
+func TestAutoArchiveRespectsAnOperatorsUnarchive(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	e.idleFor("ses_arch1", 20*day)
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 1 || !e.archived("ses_arch1") {
+		t.Fatalf("first pass: %+v", res)
+	}
+	e.clock = e.clock.Add(time.Hour + time.Second)
+	if _, err := e.call("unarchive_session", "opencode:ses_arch1"); err != nil || e.archived("ses_arch1") {
+		t.Fatalf("unarchive: %v", err)
+	}
+	// the next passes, still idle by the native time: the operator's decision stands
+	for i := 0; i < 3; i++ {
+		e.clock = e.clock.Add(time.Hour)
+		if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 0 || res.Considered != 0 || e.archived("ses_arch1") {
+			t.Fatalf("pass %d re-archived an unarchived session: %+v", i, res)
+		}
+	}
+	// the session is used again: its native time moves past the recorded one; it is not idle yet
+	e.idleFor("ses_arch1", time.Minute)
+	e.clock = e.clock.Add(time.Hour)
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 0 || e.archived("ses_arch1") {
+		t.Fatalf("archived a session in use: %+v", res)
+	}
+	// a new idle period of the threshold: archived again
+	e.clock = e.clock.Add(14*day + time.Hour)
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 1 || !e.archived("ses_arch1") {
+		t.Fatalf("not archived after a new idle period: %+v", res)
+	}
+}
+
+// The record is written BEFORE the overlay changes: a record that cannot be written refuses the unarchive and leaves the session
+// archived (never an unarchive that the next pass silently undoes).
+func TestUnarchiveRecordFailureRefusesTheUnarchive(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	if _, err := e.archive("ses_arch1"); err != nil {
+		t.Fatal(err)
+	}
+	opens := 0
+	e.store.Hook = func(step string) error {
+		if step == "open_tmp" {
+			opens++
+			if opens == 2 {
+				return errors.New("disk full")
+			}
+		}
+		return nil
+	}
+	if _, err := e.call("unarchive_session", "opencode:ses_arch1"); err == nil {
+		t.Fatal("an unarchive whose write failed succeeded")
+	}
+	e.store.Hook = nil
+	if !e.archived("ses_arch1") {
+		t.Fatal("the overlay was unarchived although a write of the unarchive failed")
+	}
+}
+
+// An unreadable unarchive record stops the pass (it could undo an operator's decision): nothing is archived.
+func TestAutoArchiveStopsWhenTheUnarchiveRecordIsUnreadable(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	e.idleFor("ses_arch1", 30*day)
+	if err := os.WriteFile(filepath.Join(e.dir, overlay.UnarchivedFileName), []byte(`{"version":9}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 0 || res.Considered != 0 || e.archived("ses_arch1") {
+		t.Fatalf("archived with an unreadable record: %+v", res)
+	}
+}
+
+// Review #1136 P3-3: a root whose list is over the window is skipped for the pass (never a truncated candidate set).
+func TestAutoArchiveSkipsARootWhoseListIsIncomplete(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	e.idleFor("ses_arch1", 30*day)
+	e.nat.mu.Lock()
+	e.nat.pad = createCountWindow + 1 - len(e.nat.sess)
+	e.nat.mu.Unlock()
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Considered != 0 || res.Archived != 0 || e.archived("ses_arch1") {
+		t.Fatalf("a list one over the window was used: %+v", res)
+	}
+	// control: a complete list (below archive_session's own tree window, which refuses at the window itself) is used
+	e.nat.mu.Lock()
+	e.nat.pad -= 2
+	e.nat.mu.Unlock()
+	if res := e.s.AutoArchiveIdle(context.Background(), e.clock); res.Archived != 1 {
+		t.Fatalf("a complete list was not used: %+v", res)
+	}
+}
+
+// Review #1136 P3-4: a session the static ACL does not admit is not even a candidate (no refused call every hour).
+func TestAutoArchiveDoesNotConsiderASessionOutsideTheACL(t *testing.T) {
+	e := autoEnv(t, 14, nil)
+	e.nat.mu.Lock()
+	e.nat.sess["ses_notacl"] = &archSession{dir: e.root, updated: e.clock.Add(-30 * day)}
+	e.nat.mu.Unlock()
+	res := e.s.AutoArchiveIdle(context.Background(), e.clock)
+	if res.Considered != 0 || res.Refused != 0 || e.archived("ses_notacl") {
+		t.Fatalf("a non-admitted session was a candidate: %+v", res)
 	}
 }
