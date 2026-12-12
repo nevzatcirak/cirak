@@ -1,0 +1,136 @@
+package workspace
+
+import (
+	"strings"
+	"testing"
+)
+
+// ADR-038 section 6.6 (W1): the configuration keys of the config file. Absent means the host provider and nothing else.
+
+func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+const (
+	envProvider  = "CIRAK_WORKSPACE_PROVIDER"
+	envTemplates = "CIRAK_WORKSPACE_TEMPLATES_FILE"
+	envState     = "CIRAK_WORKSPACE_STATE_DIR"
+	envArtifacts = "CIRAK_WORKSPACE_ARTIFACT_DIR"
+	envDocker    = "CIRAK_WORKSPACE_DOCKER_HOST"
+)
+
+func dockerEnv() map[string]string {
+	return map[string]string{envProvider: "docker", envTemplates: "/etc/cirak/templates.json", envState: "/var/lib/cirak/ws", envArtifacts: "/var/lib/cirak/artifacts", envDocker: "unix:///run/user/1005/docker.sock"}
+}
+
+func TestNothingSetMeansTheHostProvider(t *testing.T) {
+	s, err := SettingsFromEnv(envOf(nil))
+	if err != nil || s.Provider != "host" || s.TemplatesFile != "" || s.StateDir != "" || s.ArtifactDir != "" || s.DockerHost != "" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	s, err = SettingsFromEnv(envOf(map[string]string{envProvider: "host"}))
+	if err != nil || s.Provider != "host" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if s.Provider != DefaultKind {
+		t.Fatal("the default kind and the default setting differ")
+	}
+}
+
+func TestTheDockerSettingsNeedTheirFourKeys(t *testing.T) {
+	s, err := SettingsFromEnv(envOf(dockerEnv()))
+	if err != nil || s.Provider != "docker" || s.DockerHost != "unix:///run/user/1005/docker.sock" || s.StateDir != "/var/lib/cirak/ws" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	for _, k := range []string{envTemplates, envState, envArtifacts, envDocker} {
+		m := dockerEnv()
+		delete(m, k)
+		if _, err := SettingsFromEnv(envOf(m)); err == nil {
+			t.Errorf("docker without %s accepted", k)
+		}
+		m[k] = ""
+		if _, err := SettingsFromEnv(envOf(m)); err == nil {
+			t.Errorf("docker with an empty %s accepted", k)
+		}
+	}
+}
+
+func TestProviderWordsAreClosed(t *testing.T) {
+	for _, bad := range []string{"Host", "HOST", "swarm", "nomad", " host", "host ", "docker\n", "kubernetes", "k8s", "none"} {
+		if _, err := SettingsFromEnv(envOf(map[string]string{envProvider: bad})); err == nil {
+			t.Errorf("provider %q accepted", bad)
+		}
+	}
+	// kubernetes is refused until K1 exists, with its own words
+	_, err := SettingsFromEnv(envOf(map[string]string{envProvider: "kubernetes"}))
+	if err == nil || !strings.Contains(err.Error(), "K1") {
+		t.Errorf("kubernetes: %v", err)
+	}
+}
+
+func TestPathsAreAbsoluteAndClean(t *testing.T) {
+	for _, k := range []string{envTemplates, envState, envArtifacts} {
+		for _, bad := range []string{"rel/x", "/a/../b", "/a//b", "/a/b/", "/a/./b", "/a\x00b", "~/x"} {
+			m := dockerEnv()
+			m[k] = bad
+			if _, err := SettingsFromEnv(envOf(m)); err == nil {
+				t.Errorf("%s = %q accepted", k, bad)
+			}
+		}
+		// a key that is set is checked even with the host provider
+		if _, err := SettingsFromEnv(envOf(map[string]string{k: "rel"})); err == nil {
+			t.Errorf("%s = rel accepted with the host provider", k)
+		}
+		if s, err := SettingsFromEnv(envOf(map[string]string{k: "/srv/x"})); err != nil || s.Provider != "host" {
+			t.Errorf("%s set with the host provider: %+v %v", k, s, err)
+		}
+	}
+}
+
+// workspace.docker.host: a unix:// path of the rootless daemon's socket; the rootful socket is refused by name, a TCP or any other scheme never.
+func TestDockerHostIsAUnixSocketThatIsNotTheRootfulOne(t *testing.T) {
+	for _, bad := range []string{
+		"unix:///var/run/docker.sock", "unix:///run/docker.sock", "unix:///var/run/../run/docker.sock", "tcp://127.0.0.1:2375", "tcp://localhost:2376", "http://x", "ssh://u@h", "npipe:////./pipe/docker",
+		"/run/user/1005/docker.sock", "unix://", "unix://run/user/1005/docker.sock", "unix:///run/user/1005/", "unix:///a b", "unix:///a\nb", "unix:///a//b", "UNIX:///run/user/1/docker.sock", "unix:/run/user/1/docker.sock", "fd://",
+	} {
+		m := dockerEnv()
+		m[envDocker] = bad
+		if _, err := SettingsFromEnv(envOf(m)); err == nil {
+			t.Errorf("docker host %q accepted", bad)
+		}
+	}
+	for _, ok := range []string{"unix:///run/user/1005/docker.sock", "unix:///home/cirak-ws/.docker/run/docker.sock"} {
+		m := dockerEnv()
+		m[envDocker] = ok
+		if _, err := SettingsFromEnv(envOf(m)); err != nil {
+			t.Errorf("docker host %q refused: %v", ok, err)
+		}
+	}
+	// only with the docker provider
+	if _, err := SettingsFromEnv(envOf(map[string]string{envDocker: "unix:///run/user/1005/docker.sock"})); err == nil {
+		t.Error("workspace.docker.host with the host provider accepted")
+	}
+}
+
+// A lifecycle root's `template` names a template of the file, and only with a non-host provider (ADR-038 6.6).
+func TestARootsTemplateNeedsANonHostProviderAndAKnownTemplate(t *testing.T) {
+	ts, err := ParseTemplates([]byte(tpl(goodTpl)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := Settings{Provider: "host"}
+	dock := Settings{Provider: "docker"}
+	if err := CheckRootTemplates(host, nil, []RootTemplate{{Path: "/srv/a"}, {Path: "/srv/b"}}); err != nil {
+		t.Fatalf("roots without a template under the host provider: %v", err)
+	}
+	if err := CheckRootTemplates(host, nil, []RootTemplate{{Path: "/srv/a", Template: "go-worker"}}); err == nil {
+		t.Error("a template under the host provider accepted")
+	}
+	if err := CheckRootTemplates(dock, ts, []RootTemplate{{Path: "/srv/a", Template: "go-worker"}, {Path: "/srv/b"}}); err != nil {
+		t.Errorf("docker: %v", err)
+	}
+	if err := CheckRootTemplates(dock, ts, []RootTemplate{{Path: "/srv/a", Template: "nope"}}); err == nil {
+		t.Error("an unknown template accepted")
+	}
+	if err := CheckRootTemplates(dock, nil, []RootTemplate{{Path: "/srv/a", Template: "go-worker"}}); err == nil {
+		t.Error("a template without a templates file accepted")
+	}
+}
