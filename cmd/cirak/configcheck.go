@@ -241,6 +241,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkWriter(rep, env, sessions, cfg.readOnly, uid)
 	checkClaude(rep, env, getenv, roots, sessions, cfg.readOnly, uid, home, ld.path)
 	checkLifecycle(rep, env, uid)
+	checkWorkspace(rep, env, uid)
 	checkProjects(rep, env, cfg.readOnly)
 	checkProjectsRoot(rep, env, roots)
 	checkDashboard(rep, env, uid)

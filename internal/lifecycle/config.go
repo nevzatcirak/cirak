@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -111,6 +112,9 @@ type Root struct {
 	// parsed and recorded only: it grants nothing until the ADR-012 amendment
 	// (slice S9) is accepted and implemented.
 	ExistingTools bool
+	// Template is ADR-038 section 6.6's `template`: the name of a workspace template of workspace.templates_file. Empty is a host root. Only the
+	// name's shape is checked here; that the provider is not host and that the template exists is the cross-check of internal/workspace.
+	Template string
 }
 
 // Allows reports whether the root grants mode.
@@ -137,6 +141,14 @@ type Config struct {
 	// AutoArchiveIdleDays is ADR-036 S3 (section 7, D65 Q4): the Bridge archives (never deletes) a top-level session
 	// idle this many days, through archive_session's own path. 0 is off, the default; the key is opt-in.
 	AutoArchiveIdleDays int
+	// ADR-038 section 6.6 (W1): the workspace lifecycle keys, parsed and bounded here; W5 and W6 consume them.
+	IdleStopMinutes        int   // 10 to 1440, default 60
+	DormantAfterDays       int   // 1 to 365; 0 is off (the default)
+	DeleteAfterDays        int   // 7 to 365; 0 is off (the default)
+	MaxWorkspaces          int   // 1 to 64, default 8 (running plus stopped)
+	WorkspaceCreatePerHour int   // 1 to 100, default 5
+	WorkspaceStartPerHour  int   // 1 to 100, default 20
+	ArtifactMaxBytes       int64 // 1 MiB to 50 GiB, default 2 GiB
 }
 
 // MaxAutoArchiveIdleDays bounds auto_archive_idle_days (one year; ADR-036 section 7 names no bound, DESIGN-QUESTION
@@ -267,6 +279,14 @@ type rawConfig struct {
 	DeleteUnsafeNoArchiveWait *bool `json:"delete_unsafe_no_archive_wait"`
 	// ADR-036 S3.
 	AutoArchiveIdleDays *int `json:"auto_archive_idle_days"`
+	// ADR-038 W1.
+	IdleStopMinutes        *int   `json:"idle_stop_minutes"`
+	DormantAfterDays       *int   `json:"dormant_after_days"`
+	DeleteAfterDays        *int   `json:"delete_after_days"`
+	MaxWorkspaces          *int   `json:"max_workspaces"`
+	WorkspaceCreatePerHour *int   `json:"workspace_create_per_hour"`
+	WorkspaceStartPerHour  *int   `json:"workspace_start_per_hour"`
+	ArtifactMaxBytes       *int64 `json:"artifact_max_bytes"`
 }
 
 type rawRoot struct {
@@ -275,6 +295,7 @@ type rawRoot struct {
 	MaxSessions   *int     `json:"max_sessions"`
 	MaxDepth      *int     `json:"max_depth"`
 	ExistingTools bool     `json:"existing_tools"`
+	Template      *string  `json:"template"`
 }
 
 func (v validator) parse(data []byte) (*Config, error) {
@@ -337,8 +358,60 @@ func (v validator) parse(data []byte) (*Config, error) {
 	if err := parseAutoArchive(raw, cfg); err != nil {
 		return nil, err
 	}
+	if err := parseWorkspaceKeys(raw, cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
+
+// The ADR-038 section 6.6 bounds of the workspace lifecycle keys.
+const (
+	DefaultIdleStopMinutes        = 60
+	DefaultMaxWorkspaces          = 8
+	DefaultWorkspaceCreatePerHour = 5
+	DefaultWorkspaceStartPerHour  = 20
+	DefaultArtifactMaxBytes       = int64(2) << 30
+)
+
+// parseWorkspaceKeys is ADR-038 W1: absent keeps the default (and dormant and delete stay off); a present key is a whole number in its range, never
+// a clamp. No key is required, and no key is read here by anything: W5 and W6 consume them.
+func parseWorkspaceKeys(raw rawConfig, cfg *Config) error {
+	cfg.IdleStopMinutes = DefaultIdleStopMinutes
+	cfg.MaxWorkspaces = DefaultMaxWorkspaces
+	cfg.WorkspaceCreatePerHour = DefaultWorkspaceCreatePerHour
+	cfg.WorkspaceStartPerHour = DefaultWorkspaceStartPerHour
+	cfg.ArtifactMaxBytes = DefaultArtifactMaxBytes
+	for _, c := range []struct {
+		name     string
+		in       *int
+		out      *int
+		min, max int
+	}{
+		{"idle_stop_minutes", raw.IdleStopMinutes, &cfg.IdleStopMinutes, 10, 1440},
+		{"dormant_after_days", raw.DormantAfterDays, &cfg.DormantAfterDays, 1, 365},
+		{"delete_after_days", raw.DeleteAfterDays, &cfg.DeleteAfterDays, 7, 365},
+		{"max_workspaces", raw.MaxWorkspaces, &cfg.MaxWorkspaces, 1, 64},
+		{"workspace_create_per_hour", raw.WorkspaceCreatePerHour, &cfg.WorkspaceCreatePerHour, 1, 100},
+		{"workspace_start_per_hour", raw.WorkspaceStartPerHour, &cfg.WorkspaceStartPerHour, 1, 100},
+	} {
+		if c.in == nil {
+			continue
+		}
+		if *c.in < c.min || *c.in > c.max {
+			return refuse(ReasonLimit, "", fmt.Sprintf("%s must be %d to %d (omit the key for its default)", c.name, c.min, c.max))
+		}
+		*c.out = *c.in
+	}
+	if raw.ArtifactMaxBytes != nil {
+		if *raw.ArtifactMaxBytes < 1<<20 || *raw.ArtifactMaxBytes > int64(50)<<30 {
+			return refuse(ReasonLimit, "", "artifact_max_bytes must be 1 MiB to 50 GiB (omit the key for its default)")
+		}
+		cfg.ArtifactMaxBytes = *raw.ArtifactMaxBytes
+	}
+	return nil
+}
+
+var templateNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // parseAutoArchive is ADR-036 S3 (section 7, D65 Q4): auto_archive_idle_days, absent = off, otherwise 1 to
 // MaxAutoArchiveIdleDays and only with a root that grants the archive mode (the timer archives through archive_session's
@@ -414,6 +487,12 @@ func (v validator) root(r rawRoot) (Root, error) {
 			return Root{}, refuse(ReasonLimit, path, "max_depth must not be negative")
 		}
 		out.MaxDepth = *r.MaxDepth
+	}
+	if r.Template != nil {
+		if !templateNamePattern.MatchString(*r.Template) {
+			return Root{}, refuse(ReasonLimit, path, "template must be the name of a workspace template ([a-z][a-z0-9_-]{0,31})")
+		}
+		out.Template = *r.Template
 	}
 	return out, nil
 }
@@ -492,8 +571,10 @@ func contains(parent, child string) bool {
 
 var (
 	topKeys = map[string]string{"roots": "roots", "create_per_hour": "scalar", "archive_per_hour": "scalar", "max_total_sessions": "scalar",
-		"delete_per_hour": "scalar", "delete_min_archived_hours": "scalar", "delete_unsafe_no_archive_wait": "scalar", "auto_archive_idle_days": "scalar"}
-	rootKeys = map[string]string{"path": "scalar", "modes": "scalar", "max_sessions": "scalar", "max_depth": "scalar", "existing_tools": "scalar"}
+		"delete_per_hour": "scalar", "delete_min_archived_hours": "scalar", "delete_unsafe_no_archive_wait": "scalar", "auto_archive_idle_days": "scalar",
+		"idle_stop_minutes": "scalar", "dormant_after_days": "scalar", "delete_after_days": "scalar", "max_workspaces": "scalar", "workspace_create_per_hour": "scalar",
+		"workspace_start_per_hour": "scalar", "artifact_max_bytes": "scalar"}
+	rootKeys = map[string]string{"path": "scalar", "modes": "scalar", "max_sessions": "scalar", "max_depth": "scalar", "existing_tools": "scalar", "template": "scalar"}
 )
 
 // checkStrictKeys walks the JSON tokens and refuses a duplicate key (exact), a

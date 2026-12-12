@@ -18,6 +18,7 @@ func TestParseAcceptsTheDocumentedShape(t *testing.T) {
 	  "acl": {"roots": ["/opt/harness-bridge-test/workspace"], "sessions": ["ses_example", "claudecode:` + goodUUID + `"]},
 	  "writer": {"lock_dir": "/var/lib/cirak/writer-locks", "admin_socket": "/run/cirak-admin/admin.sock"},
 	  "lifecycle": {"config_file": "/etc/cirak/lifecycle.json"}, "overlay": {"dir": "/var/lib/cirak/overlay"},
+	  "workspace": {"provider": "host", "templates_file": "", "state_dir": "", "artifact_dir": "", "docker": {"host": ""}},
 	  "permission": {"relay": "off", "incarnation": "off"},
 	  "dashboard": {"socket": "/run/cirak-dashboard/dash.sock", "addr": "", "redact_extra": []},
 	  "console": {"listen": "10.0.0.2:9443", "tls_cert": "/etc/cirak/console.crt", "tls_key": "/etc/cirak/console.key", "socket": "/run/cirak-dashboard/dash.sock", "projects_socket": "/run/cirak-projects/projects.sock", "hosts": ["console.example.test"], "gate_secret_file": "/etc/cirak/console-gate.secret", "code_url": "https://code.example.test/", "code_hosts": ["code.example.test"], "allowed_identities": "[{\"user\":\"maintainer\",\"email\":\"maintainer@example.test\"}]"},
@@ -120,8 +121,8 @@ func TestEveryKeyIsInTheSchemaOnceWithADistinctEnvName(t *testing.T) {
 			t.Errorf("Lookup(%s)", k.Path)
 		}
 	}
-	if len(Keys) != 73 {
-		t.Errorf("ADR-027 section 1.3, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys, the seven ADR-031 S1 console keys, the two S5 deep-link keys, the seven ADR-033 S1 and three S2 projects keys, the ADR-032 S1 doctor.acknowledge key, the #993 liveness.monitor_max_s key and the six ADR-035 S2 worker keys and the ADR-033 S3 projects.trust_project_config key and the ADR-033 S5 console.projects_socket key have 73 keys, the schema has %d", len(Keys))
+	if len(Keys) != 78 {
+		t.Errorf("ADR-027 section 1.3, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys, the seven ADR-031 S1 console keys, the two S5 deep-link keys, the seven ADR-033 S1 and three S2 projects keys, the ADR-032 S1 doctor.acknowledge key, the #993 liveness.monitor_max_s key and the six ADR-035 S2 worker keys and the ADR-033 S3 projects.trust_project_config key and the ADR-033 S5 console.projects_socket key and the five ADR-038 W1 workspace keys have 78 keys, the schema has %d", len(Keys))
 	}
 	// Exactly one key is display-only (section 1.2).
 	var open []string
