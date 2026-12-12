@@ -185,3 +185,71 @@ func TestStatusUsesTheConfiguredOpenCodeURL(t *testing.T) {
 		t.Fatalf("status did not use the configured URL:\n%s", h.out.String())
 	}
 }
+
+// Review #1117 P3-1: under --from-unit the doctor compares the OpenCode listener with the UNIT's account, not with the process that runs the doctor (often root or the
+// operator). Comparing with the caller reads "not the Bridge's own user" for a server that runs as the unit's own user: a false assurance.
+func TestDoctorFromUnitComparesTheUnitsUidNotTheCallers(t *testing.T) {
+	unitUID := uint32(os.Geteuid()) // the account the unit runs as (the fixture's), which owns the fixture files
+	caller := os.Geteuid() + 1      // the process that runs the doctor is another user (root, or the operator)
+	show := func(h *dh) string {
+		return "Environment=CIRAK_CONFIG=" + h.f.cfg + " OPENCODE_URL=http://127.0.0.1:4096\n"
+	}
+	// the server listens as the unit's account: the Bridge's own user, whoever runs the doctor
+	h := newDH(t)
+	h.callerUID = caller
+	h.show = show(h)
+	h.procNet = netFor(tcpLine(0, lo4, "0A", unitUID), "")
+	h.run("--from-unit", "cirak")
+	if out := h.out.String(); !strings.Contains(out, "warning  opencode user: the OpenCode server at http://127.0.0.1:4096 runs as the Bridge's own user (uid "+fmt.Sprint(unitUID)+")") {
+		t.Fatalf("a server of the unit's account was not recognised:\n%s", out)
+	}
+	// the server listens as the caller, and the unit runs as another account: a different user than the Bridge's
+	h2 := newDH(t)
+	h2.callerUID = caller
+	h2.show = show(h2)
+	h2.procNet = netFor(tcpLine(0, lo4, "0A", uint32(caller)), "")
+	h2.run("--from-unit", "cirak")
+	if out := h2.out.String(); !strings.Contains(out, "ok       opencode user: the OpenCode server at http://127.0.0.1:4096 runs as uid "+fmt.Sprint(caller)+", not the Bridge's own user") || strings.Contains(out, "warning  opencode user") {
+		t.Fatalf("the caller's own server was taken for the unit's:\n%s", out)
+	}
+}
+
+// Review #1117 P3-2: `cirak status` prints the line only for a warning and for the positive "another user" answer; every "could not check" answer stays silent there (the
+// doctor says them).
+func TestStatusIsSilentWhenTheOpenCodeUserCouldNotBeChecked(t *testing.T) {
+	cases := map[string]struct {
+		url string
+		tcp string
+		rd  func(string) ([]byte, error)
+	}{
+		"nothing listens":              {"http://127.0.0.1:4096", "", nil},
+		"another port listens":         {"http://127.0.0.1:4096", tcpLine(0, "0100007F:1001", "0A", 1000), nil},
+		"a non-loopback URL":           {"http://203.0.113.5:4096", tcpLine(0, any4, "0A", 1000), nil},
+		"an unusable URL":              {"not a url", tcpLine(0, lo4, "0A", 1000), nil},
+		"an unusable port":             {"http://127.0.0.1:99999", tcpLine(0, lo4, "0A", 1000), nil},
+		"an unreadable table":          {"http://127.0.0.1:4096", "", func(string) ([]byte, error) { return nil, errors.New("no /proc/net here") }},
+		"an oversize table":            {"http://127.0.0.1:4096", "", func(string) ([]byte, error) { return []byte(strings.Repeat("x", 3<<20)), nil }},
+		"a connection, not a listener": {"http://127.0.0.1:4096", tcpLine(0, lo4, "01", 1000), nil},
+	}
+	for name, tc := range cases {
+		h := newServiceHarness(t)
+		h.cfg.OpenCodeURL = tc.url
+		h.procNet = netFor(tc.tcp, "")
+		if tc.rd != nil {
+			h.procNet = tc.rd
+		}
+		if code := runService("status", nil, h.deps()); code != 0 {
+			t.Fatalf("%s: exit %d", name, code)
+		}
+		if strings.Contains(h.out.String(), "opencode user:") {
+			t.Errorf("%s: status printed a line it could not stand behind:\n%s", name, h.out.String())
+		}
+	}
+	// the two answers it does print
+	h := newServiceHarness(t)
+	h.cfg.OpenCodeURL = "http://127.0.0.1:4096"
+	h.procNet = netFor(tcpLine(0, lo4, "0A", uint32(h.uid)+1), "")
+	if runService("status", nil, h.deps()); !strings.Contains(h.out.String(), "opencode user: the OpenCode server at http://127.0.0.1:4096 runs as uid") || !strings.Contains(h.out.String(), "not the Bridge's own user") {
+		t.Errorf("another user's server is not named:\n%s", h.out.String())
+	}
+}

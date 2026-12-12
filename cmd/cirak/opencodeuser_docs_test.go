@@ -91,3 +91,101 @@ func TestContractsNamesTheOpenCodeUserCheck(t *testing.T) {
 		}
 	}
 }
+
+// ---- review #1117: the runbook never lets root act inside the OpenCode user's own directories --------------------------------------------------------------------------
+//
+// /var/lib/cirak-oc belongs to cirak-oc, whose code (an injected OpenCode session, H1's whole threat model) can plant a symbolic link at any path inside it. A command that
+// ROOT runs on such a path (a redirect, chown, chmod, install, mkdir, rm, a read) follows the link: root would write a password to /etc/..., hand the target to cirak-oc, or
+// delete a file elsewhere. The runbook therefore runs every such step AS the user (`runuser -u cirak-oc -- ...`, or `runuser -u cirak -- ...` to read the Bridge's own file), and
+// root only orchestrates. The guard reads every line, strips the quoted strings (what a `sh -c '...'` of the user does is the user's), splits the rest into statements, and
+// refuses a root-level statement that names a path INSIDE the home with a writing, permission, ownership or reading verb, or a redirect into it.
+
+var rootVerbOnHome = regexp.MustCompile(`(^|[\s{(])(chown|chmod|install|mkdir|ln|cp|mv|rm|rmdir|tee|touch|truncate|dd|sed|cat|ls|stat|head|tail|less|more|find|tar|rsync|shred)\s[^\n]*/var/lib/cirak-oc/`)
+var rootRedirectIntoHome = regexp.MustCompile(`>>?\s*("|')?(/var/lib/cirak-oc/|~|\$HOME)`)
+
+func rootLevelStatements(line string) []string {
+	line = regexp.MustCompile(`'[^']*'`).ReplaceAllString(line, "''")
+	var out []string
+	for _, st := range regexp.MustCompile(`\|\||&&|;|\|`).Split(line, -1) {
+		st = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(st), "{("))
+		if st == "" || strings.HasPrefix(st, "runuser -u ") {
+			continue
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func TestRunbookNeverLetsRootActInsideTheOpenCodeUsersHome(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	for n, line := range strings.Split(rb, "\n") {
+		// the prose has inline code: look at each `...` span as a statement too
+		var spans []string
+		for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(line, -1) {
+			spans = append(spans, m[1])
+		}
+		for _, cand := range append([]string{line}, spans...) {
+			for _, st := range rootLevelStatements(cand) {
+				if rootVerbOnHome.MatchString(st) || rootRedirectIntoHome.MatchString(st) {
+					t.Errorf("line %d: root acts on a path inside /var/lib/cirak-oc (it would follow a link planted by cirak-oc): %q", n+1, strings.TrimSpace(cand))
+				}
+			}
+		}
+	}
+	// the guard is not vacuous: the two forms the first draft had are caught
+	for _, bad := range []string{
+		"chown cirak-oc:cirak-oc /var/lib/cirak-oc/.config/cirak-oc/opencode.env",
+		"( umask 077; { printf x; cat \"$F\"; } > /var/lib/cirak-oc/.config/cirak-oc/opencode.env )",
+		"install -d -m 0700 -o cirak-oc /var/lib/cirak-oc/.config/cirak-oc",
+		"rm /var/lib/cirak-oc/.config/cirak-oc/opencode.env",
+		"chmod 0700 /var/lib/cirak-oc/.local /var/lib/cirak-oc/.config",
+		"cat /var/lib/cirak-oc/.config/cirak-oc/opencode.env",
+		"stat -c '%a' /var/lib/cirak-oc/.local/share/opencode",
+	} {
+		hit := false
+		for _, st := range rootLevelStatements(bad) {
+			hit = hit || rootVerbOnHome.MatchString(st) || rootRedirectIntoHome.MatchString(st)
+		}
+		if !hit {
+			t.Errorf("the guard does not catch %q", bad)
+		}
+	}
+	for _, ok := range []string{
+		"runuser -u cirak-oc -- chmod 0700 ~/.local",
+		"{ printf x; runuser -u cirak -- cat \"$F\"; } | runuser -u cirak-oc -- sh -c 'umask 077; cat > ~/.config/cirak-oc/opencode.env'",
+		"chmod 0700 /var/lib/cirak-oc",
+		"useradd --system --create-home --home-dir /var/lib/cirak-oc cirak-oc",
+	} {
+		for _, st := range rootLevelStatements(ok) {
+			if rootVerbOnHome.MatchString(st) || rootRedirectIntoHome.MatchString(st) {
+				t.Errorf("the guard refuses a safe form %q (statement %q)", ok, st)
+			}
+		}
+	}
+}
+
+func TestRunbookCitationsAndTheParserLimitsAreStated(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	if strings.Contains(rb, "ADR-033 section 7") || !strings.Contains(rb, "ADR-033 item 2 (the \"same OS user\" residual)") {
+		t.Error("the runbook cites ADR-033 section 7 (instruction files) for the same-user residual; it is ADR-033 item 2")
+	}
+	if strings.Contains(rb, "`docs/deploy/CREDENTIAL_FILES.md` and `docs/QUICKSTART.md` use for the client") || !strings.Contains(rb, "`docs/QUICKSTART.md` (the client's `OPENCODE_SERVER_USERNAME` and `OPENCODE_SERVER_PASSWORD_FILE`)") {
+		t.Error("the runbook still says CREDENTIAL_FILES.md names OPENCODE_SERVER_USERNAME")
+	}
+	for _, want := range []string{"only `127.0.0.1` (and the wildcard)", "no IPv4-mapped listener", "little-endian", "fail open", "check was not made"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("section 10 does not state the parser limit %q", want)
+		}
+	}
+	// the probe table: row d's first cell is the DENIAL, its second the positive CONTROL
+	row := regexp.MustCompile(`(?m)^\| d \| (.+) \| (.+) \|$`).FindStringSubmatch(rb)
+	if row == nil || !strings.Contains(row[1], "Permission denied") || strings.Contains(row[1], "succeeds") || !strings.Contains(row[2], "succeeds") {
+		t.Errorf("probe d: denial %q, control %q", row[1:], "")
+	}
+	// the open questions: the doctor's exit status is DQ 5, with the options and no decision
+	for _, want := range []string{"DESIGN-QUESTION 1 to 5", "5. **Exit status of `cirak doctor`", "(a) keep it", "(b) a `doctor.acknowledge` token", "(c) `ok`/UNVERIFIED until H1 is merged"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks %q", want)
+		}
+	}
+}
