@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -63,7 +64,7 @@ func (r *tailRig) read(o TailOptions) (Tail, error) {
 	if o.Now.IsZero() {
 		o.Now = now0
 	}
-	return ReadTail(osForTest{}, r.path, uint32(os.Geteuid()), o)
+	return ReadTail(context.Background(), osForTest{}, r.path, uint32(os.Geteuid()), o)
 }
 
 func TestReadTailReturnsTheConversationInOrderRedactedAndCapped(t *testing.T) {
@@ -214,7 +215,7 @@ func TestReadTailReadsOnlyTheLastWindowAndSaysSo(t *testing.T) {
 	b.WriteString(askQuestion("2026-12-12T09:30:00Z", "toolu_q1", "last question?") + "\n")
 	r.write(b.String())
 	rf := &recordingTail{TailFS: osForTest{}}
-	tl, err := ReadTail(rf, r.path, uint32(os.Geteuid()), TailOptions{Now: now0, MaxBytes: 16 << 10, MaxRecords: 50})
+	tl, err := ReadTail(context.Background(), rf, r.path, uint32(os.Geteuid()), TailOptions{Now: now0, MaxBytes: 16 << 10, MaxRecords: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +274,7 @@ func TestReadTailOpensExactlyTheAdmittedFileOnce(t *testing.T) {
 	r := newTailRig(t)
 	r.write(jl(userText("2026-12-12T09:00:00Z", "hi")))
 	rf := &recordingTail{TailFS: osForTest{}}
-	if _, err := ReadTail(rf, r.path, uint32(os.Geteuid()), TailOptions{Now: now0}); err != nil {
+	if _, err := ReadTail(context.Background(), rf, r.path, uint32(os.Geteuid()), TailOptions{Now: now0}); err != nil {
 		t.Fatal(err)
 	}
 	if len(rf.opened) != 1 || rf.opened[0] != r.path {
@@ -304,7 +305,7 @@ func (x *fakeFile) Close() error { return nil }
 func TestReadTailRefusesADescriptorThatIsNotOursAndSingleLinkAndRegular(t *testing.T) {
 	data := []byte(jl(userText("2026-12-12T09:00:00Z", "hi")))
 	good := TailInfo{Size: int64(len(data)), Mode: 0o600, UID: 1000, Nlink: 1}
-	if _, err := ReadTail(&fakeTail{info: good, data: data}, "/x", 1000, TailOptions{Now: now0}); err != nil {
+	if _, err := ReadTail(context.Background(), &fakeTail{info: good, data: data}, "/x", 1000, TailOptions{Now: now0}); err != nil {
 		t.Fatalf("the good descriptor: %v", err)
 	}
 	for name, mod := range map[string]func(*TailInfo){
@@ -322,7 +323,7 @@ func TestReadTailRefusesADescriptorThatIsNotOursAndSingleLinkAndRegular(t *testi
 	} {
 		info := good
 		mod(&info)
-		if _, err := ReadTail(&fakeTail{info: info, data: data}, "/x", 1000, TailOptions{Now: now0}); !errors.Is(err, ErrTailRefused) {
+		if _, err := ReadTail(context.Background(), &fakeTail{info: info, data: data}, "/x", 1000, TailOptions{Now: now0}); !errors.Is(err, ErrTailRefused) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -360,3 +361,125 @@ func (o *osTestFile) Stat() (TailInfo, error) {
 }
 func (o *osTestFile) ReadAt(p []byte, off int64) (int, error) { return o.f.ReadAt(p, off) }
 func (o *osTestFile) Close() error                            { return o.f.Close() }
+
+// ---- review #1127 (P3-2, P3-3) ----------------------------------------------------------------------------------------------------------------------------------------
+
+// The question limit: at most 4 questions, each with at most 6 option labels; anything more is not in the text (the 2 KiB cap alone would let 40 short ones through).
+func TestTheQuestionKeepsAtMostFourQuestionsAndSixOptionsEach(t *testing.T) {
+	var qs, opts []string
+	for i := 0; i < 40; i++ {
+		qs = append(qs, fmt.Sprintf(`{"question":"Q%02d?","options":[%s]}`, i, `{"label":"o1"},{"label":"o2"},{"label":"o3"},{"label":"o4"},{"label":"o5"},{"label":"o6"},{"label":"o7"},{"label":"o8"}`))
+	}
+	_ = opts
+	line := `{"type":"assistant","timestamp":"2026-12-12T09:30:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q","name":"AskUserQuestion","input":{"questions":[` + strings.Join(qs, ",") + `]}}]}}` + "\n"
+	r := newTailRig(t)
+	r.write(line)
+	tl, err := r.read(TailOptions{})
+	if err != nil || tl.Waiting == nil {
+		t.Fatalf("%v %+v", err, tl.Waiting)
+	}
+	q := tl.Waiting.Question
+	for _, want := range []string{"Q00?", "Q01?", "Q02?", "Q03?"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("the question lacks %s: %q", want, q)
+		}
+	}
+	for _, unwanted := range []string{"Q04?", "Q05?", "Q39?"} {
+		if strings.Contains(q, unwanted) {
+			t.Errorf("more than 4 questions reached the text (%s): %q", unwanted, q)
+		}
+	}
+	if strings.Contains(q, "o7") || strings.Contains(q, "o8") || !strings.Contains(q, "o6") {
+		t.Errorf("the option limit is not 6: %q", q)
+	}
+}
+
+// Control characters of a transcript never reach an MCP client or a terminal: ESC (an ANSI sequence), NUL, DEL, the C0 controls, and the C1 controls (U+009B is a CSI to some
+// terminals). Newline and tab stay.
+func TestControlCharactersNeverReachTheRecordsOrTheQuestion(t *testing.T) {
+	hostile := "a\x1b[31mred\x1b[0m b\x00nul c\x7fdel d\u009b2J e\u0085nel f\x07bell g\x08bs h\r\nok\tend"
+	r := newTailRig(t)
+	line1 := fmt.Sprintf(`{"type":"user","timestamp":"2026-12-12T09:00:00Z","message":{"role":"user","content":%q}}`, hostile)
+	line2 := fmt.Sprintf(`{"type":"assistant","timestamp":"2026-12-12T09:30:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q","name":"AskUserQuestion","input":{"questions":[{"question":%q,"header":%q,"options":[{"label":%q}]}]}}]}}`, hostile, hostile, hostile)
+	r.write(line1 + "\n" + line2 + "\n")
+	tl, err := r.read(TailOptions{})
+	if err != nil || tl.Waiting == nil || len(tl.Records) != 2 {
+		t.Fatalf("%v %+v", err, tl)
+	}
+	for name, text := range map[string]string{"a text record": tl.Records[0].Text, "the question": tl.Waiting.Question} {
+		for i, c := range text {
+			if c == '\n' || c == '\t' {
+				continue
+			}
+			if c < 0x20 || c == 0x7f || c >= 0x80 && c <= 0x9f {
+				t.Errorf("%s: control character %U at byte %d: %q", name, c, i, text)
+			}
+		}
+		if !strings.Contains(text, "red") || !strings.Contains(text, "ok") {
+			t.Errorf("%s lost its text: %q", name, text)
+		}
+	}
+}
+
+// slowTail serves the data a few bytes per ReadAt and lets a hook run after each, so the read loop is long enough to be cancelled.
+type slowTail struct {
+	data  []byte
+	chunk int
+	calls int
+	after func(call int)
+}
+
+func (s *slowTail) OpenTail(string) (TailFile, error) { return &slowFile{s: s}, nil }
+
+type slowFile struct{ s *slowTail }
+
+func (f *slowFile) Stat() (TailInfo, error) {
+	return TailInfo{Size: int64(len(f.s.data)), Mode: 0o600, UID: 1000, Nlink: 1}, nil
+}
+func (f *slowFile) ReadAt(p []byte, off int64) (int, error) {
+	f.s.calls++
+	if f.s.after != nil {
+		defer f.s.after(f.s.calls)
+	}
+	if off >= int64(len(f.s.data)) {
+		return 0, errors.New("EOF")
+	}
+	n := copy(p[:min(len(p), f.s.chunk)], f.s.data[off:])
+	return n, nil
+}
+func (f *slowFile) Close() error { return nil }
+
+// P3-2: the read stops when its context ends (between reads: a read the kernel has blocked cannot be interrupted from here, and the documentation says so).
+func TestReadTailStopsWhenItsContextEnds(t *testing.T) {
+	data := []byte(strings.Repeat(userText("2026-12-12T09:00:00Z", "line of text")+"\n", 4000))
+	// already cancelled: nothing is opened, nothing is read
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := &slowTail{data: data, chunk: 1024}
+	if _, err := ReadTail(ctx, s, "/x", 1000, TailOptions{Now: now0}); !errors.Is(err, context.Canceled) || s.calls != 0 {
+		t.Fatalf("a cancelled context: %v after %d reads", err, s.calls)
+	}
+	// cancelled in the middle: the loop ends within one more read
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	s2 := &slowTail{data: data, chunk: 1024, after: func(call int) {
+		if call == 3 {
+			cancel2()
+		}
+	}}
+	_, err := ReadTail(ctx2, s2, "/x", 1000, TailOptions{Now: now0})
+	if !errors.Is(err, context.Canceled) || s2.calls > 4 {
+		t.Fatalf("cancelled after the third read: %v after %d reads (the window is %d bytes)", err, s2.calls, MaxTailBytes)
+	}
+	// an expired deadline is the same
+	ctx3, cancel3 := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel3()
+	if _, err := ReadTail(ctx3, &slowTail{data: data, chunk: 1024}, "/x", 1000, TailOptions{Now: now0}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("an expired deadline: %v", err)
+	}
+	// a live context reads the whole window
+	s4 := &slowTail{data: data, chunk: 1024}
+	tl, err := ReadTail(context.Background(), s4, "/x", 1000, TailOptions{Now: now0})
+	if err != nil || len(tl.Records) == 0 {
+		t.Fatalf("a live context: %v %d records", err, len(tl.Records))
+	}
+}
