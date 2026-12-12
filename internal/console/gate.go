@@ -75,6 +75,14 @@ type Options struct {
 	// Journal, when set, receives one console_access record per request (S2). Nil uses the
 	// process slog logger.
 	Journal func(Access)
+	// ProjectsSocketPath is the Bridge's projects socket (console.projects_socket, ADR-033 S5). Setting it, or ProjectsTransport, turns the write surface on:
+	// the two POST templates of write.go. Unset, a POST is refused as it always was.
+	ProjectsSocketPath string
+	// ProjectsTransport is the round tripper of the write surface (a test seam). Nil with a ProjectsSocketPath means that Unix socket. It is never the
+	// dashboard's transport.
+	ProjectsTransport http.RoundTripper
+	// ProjectAudit receives one record per write-surface request (event project_register or project_onboard). Nil uses the process slog logger.
+	ProjectAudit func(ProjectAudit)
 }
 
 // Gate is the http.Handler of the console gate.
@@ -86,6 +94,9 @@ type Gate struct {
 	budget     *budget
 	observe    func(string)
 	journal    func(Access)
+	// writeRT is the projects socket's round tripper; nil means the write surface is off (ADR-033 S5).
+	writeRT      http.RoundTripper
+	projectAudit func(ProjectAudit)
 }
 
 var (
@@ -134,6 +145,21 @@ func NewGate(o Options) (*Gate, error) {
 		now = time.Now
 	}
 	g.budget = newBudget(now)
+	switch {
+	case o.ProjectsTransport != nil:
+		g.writeRT = o.ProjectsTransport
+	case o.ProjectsSocketPath != "":
+		if !strings.HasPrefix(o.ProjectsSocketPath, "/") {
+			return nil, errors.New("console.projects_socket must be an absolute path")
+		}
+		g.writeRT = socketTransport(o.ProjectsSocketPath)
+	}
+	if g.writeRT != nil {
+		g.projectAudit = o.ProjectAudit
+		if g.projectAudit == nil {
+			g.projectAudit = slogProjectAudit
+		}
+	}
 	g.proxy = &httputil.ReverseProxy{
 		// Rewrite, not the deprecated Director hook. Go removes hop-by-hop headers (and every header a Connection header names) from the
 		// outbound request BEFORE Rewrite runs but AFTER Director returns, so under Director a client
@@ -229,6 +255,14 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, target{})
 		return
 	}
+	if g.writeRT != nil && r.Method == http.MethodPost {
+		g.servePost(w, r, peer)
+		return
+	}
+	if g.writeRT != nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		g.serveOtherMethod(w, r, peer)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		g.refuse(w, peer, http.StatusMethodNotAllowed, "method", false, target{})
@@ -269,11 +303,13 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 var refusalText = map[int]string{
-	http.StatusForbidden:        "forbidden\n",
-	http.StatusMethodNotAllowed: "method not allowed\n",
-	http.StatusBadRequest:       "bad request\n",
-	http.StatusNotFound:         "not found\n",
-	http.StatusTooManyRequests:  "too many refusals\n",
+	http.StatusForbidden:             "forbidden\n",
+	http.StatusMethodNotAllowed:      "method not allowed\n",
+	http.StatusBadRequest:            "bad request\n",
+	http.StatusNotFound:              "not found\n",
+	http.StatusRequestEntityTooLarge: "payload too large\n",
+	http.StatusUnsupportedMediaType:  "unsupported media type\n",
+	http.StatusTooManyRequests:       "too many refusals\n",
 }
 
 // refuse answers with a fixed body that echoes nothing. Only authentication-class refusals (host, origin, secret,

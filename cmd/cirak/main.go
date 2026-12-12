@@ -251,6 +251,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// ADR-033 S5: the dedicated projects socket for the console's two POST templates; inert unless console.projects_socket is set.
+	psock, err := openProjectsSocket(env, pw, cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer psock.Close()
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpServer)
 	srv := newMCPHTTPServer(cfg.addr, mux)

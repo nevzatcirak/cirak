@@ -1247,6 +1247,34 @@ Cirak **never reads** an instruction file: they are untrusted repository content
 - **Limits:** a session that already had executions before S4 has no recorded flag, so its next prompt counts as the first. The console Projects page (S6) does not exist yet; it will show
   the same two words. The `true` default for a deployment with a separate OpenCode user (ADR-033 section 7) is not implemented: the default is `false` everywhere.
 
+### ADR-033 S5: the console write surface (two POST templates; the projects socket)
+
+Off unless `console.projects_socket` (`CIRAK_CONSOLE_PROJECTS_SOCKET`) is set, in the gate **and** in the Bridge. It must be an absolute clean path, and neither `console.socket` nor the admin or dashboard
+socket. In the Bridge it is a start refusal when the projects keys are not set; in a read-only process, or one that is not the registry's writer, the key is ignored (no socket, one log line). **The
+Bridge's socket:** the directory `0700` and owned by the service user, the socket `0600`, the same checks as the admin socket; it serves **only** `POST /projects` and `POST /projects/{name}/onboard`.
+
+- **The gate** (after the failure budget; a path the dashboard serves for `GET` answers `405`, any other unknown path `404`, a method other than `GET`, `HEAD` and `POST` `405` with `Allow: GET, HEAD, POST`;
+  without a projects socket a `POST` is `405` as before): Host, then the `Origin` **required** and exactly `https://<host>` (`403`), the shared secret, the identity pair; then `X-Cirak-Console-Action` exactly
+  once with the value `1` and `Sec-Fetch-Site` absent or exactly `same-origin` (`403`, reason `csrf`); no `?` in the target (`400`, `query`); `Content-Type` exactly `application/json` (`415`,
+  `content_type`); a body of at most 4 KiB, by `Content-Length` or by a bounded read (`413`, `body`); a body that `projects.DecodeRegister` / `DecodeOnboard` accept (`400`, `json`: one object, no unknown or duplicate
+  field, a valid name and an idempotency key of 8 to 128 bytes). Host, origin, secret, identity and csrf refusals count against the failure budget; the others do not. **Every refusal makes zero calls to either socket**
+  and echoes nothing.
+- **The upstream request** is built, not forwarded: `POST http://projects.invalid/projects` or `.../projects/<name>/onboard` with exactly `Content-Type: application/json` and `X-Cirak-Operator: <login>`, and the
+  body re-encoded from the validated fields (`{"name","remote","harnesses","idempotency_key"}` or `{"idempotency_key"}`). No client header, cookie, `Authorization`, forwarded-for or other byte reaches it. The answer
+  (at most 64 KiB, else `502`) is relayed with its status and a JSON body and the gate's security headers; the socket's other headers are dropped. An unreachable socket is `502 bad gateway`.
+- **The register body** has no URL, path, credential, trust or state field: `trust_instructions` is always `false` for a console-registered project (the operator sets it in the registry file). The remote is
+  `<org>/<repo>` checked against `projects.remote_allow` by the Bridge. A registered name is never changed or removed by the console (no delete, no pause: the console adds). Register is idempotent by key
+  (a replay of the same body returns `replay: true`; the same key with another body is `IDEMPOTENCY_CONFLICT`; the records are in memory, bounded to 1024, and a restart forgets them, like the onboarding service's). Onboard is
+  idempotent through the onboarding service (a replay returns the recorded outcome).
+- **Errors** are `{"error_code", "reason"}` from the closed set `INVALID_INPUT`, `FORBIDDEN`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CONFLICT`, `IDEMPOTENCY_CONFLICT`, `SESSION_LIMIT`, `UPSTREAM_FAILURE`,
+  `UNKNOWN_OUTCOME`, `INTERNAL` with a lower-case reason word; a service message is never carried.
+- **Audit:** one `event=project_register` or `project_onboard` line per request from the gate (`source=console_gate`: the operator login (empty until the identity pair matched), the route template, the validated project name,
+  the outcome `refused`, `accepted` or `upstream_error`, and the closed reason or the socket's closed error code) and one from the Bridge (`source=console_socket`: the same fields plus the validated `org/repo` and the first 16
+  hex digits of the key's SHA-256; outcome `registered`, `started`, `replay` or `refused`). A request that matched no template is `project_console`. Never a query, a header or a body value beyond the validated name and `org/repo`.
+- **The dashboard** is unchanged: its `Source` method set is the same and still proves that the dashboard cannot mutate; the dashboard socket is never dialled for a `POST`.
+- **Residual (ADR-033 section 10, recorded, not a control):** a process of the same user (an agent with a shell) can connect to the `0600` projects socket directly and call the two templates without the gate. The
+  handler's own validation (the allowlist, the caps `projects.max_projects` and `projects.onboard_per_hour`, no delete, the audit) is the bound. **Not built:** the Projects page and its script (S6), a pause action.
+
 ### ADR-022 S3: `list_catalog` (read-only; registered only when configured)
 
 `list_catalog {root?, state?, updated_since?, created_by_bridge?, harness_name?,
