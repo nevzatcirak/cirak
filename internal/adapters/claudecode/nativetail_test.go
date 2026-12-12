@@ -425,13 +425,15 @@ func TestControlCharactersNeverReachTheRecordsOrTheQuestion(t *testing.T) {
 
 // slowTail serves the data a few bytes per ReadAt and lets a hook run after each, so the read loop is long enough to be cancelled.
 type slowTail struct {
-	data  []byte
-	chunk int
-	calls int
-	after func(call int)
+	data   []byte
+	chunk  int
+	calls  int
+	opened int
+	maxReq int // the largest read a caller asked for
+	after  func(call int)
 }
 
-func (s *slowTail) OpenTail(string) (TailFile, error) { return &slowFile{s: s}, nil }
+func (s *slowTail) OpenTail(string) (TailFile, error) { s.opened++; return &slowFile{s: s}, nil }
 
 type slowFile struct{ s *slowTail }
 
@@ -440,6 +442,9 @@ func (f *slowFile) Stat() (TailInfo, error) {
 }
 func (f *slowFile) ReadAt(p []byte, off int64) (int, error) {
 	f.s.calls++
+	if len(p) > f.s.maxReq {
+		f.s.maxReq = len(p)
+	}
 	if f.s.after != nil {
 		defer f.s.after(f.s.calls)
 	}
@@ -458,8 +463,8 @@ func TestReadTailStopsWhenItsContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := &slowTail{data: data, chunk: 1024}
-	if _, err := ReadTail(ctx, s, "/x", 1000, TailOptions{Now: now0}); !errors.Is(err, context.Canceled) || s.calls != 0 {
-		t.Fatalf("a cancelled context: %v after %d reads", err, s.calls)
+	if _, err := ReadTail(ctx, s, "/x", 1000, TailOptions{Now: now0}); !errors.Is(err, context.Canceled) || s.calls != 0 || s.opened != 0 {
+		t.Fatalf("a cancelled context: %v after %d reads and %d opens", err, s.calls, s.opened)
 	}
 	// cancelled in the middle: the loop ends within one more read
 	ctx2, cancel2 := context.WithCancel(context.Background())
@@ -471,6 +476,10 @@ func TestReadTailStopsWhenItsContextEnds(t *testing.T) {
 	_, err := ReadTail(ctx2, s2, "/x", 1000, TailOptions{Now: now0})
 	if !errors.Is(err, context.Canceled) || s2.calls > 4 {
 		t.Fatalf("cancelled after the third read: %v after %d reads (the window is %d bytes)", err, s2.calls, MaxTailBytes)
+	}
+	// no single read is bigger than a chunk: the context can only be checked between reads
+	if s2.maxReq > 32<<10 {
+		t.Errorf("a read of %d bytes was asked for in one call: the context cannot be checked inside it", s2.maxReq)
 	}
 	// an expired deadline is the same
 	ctx3, cancel3 := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
