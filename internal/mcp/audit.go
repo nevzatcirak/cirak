@@ -217,7 +217,7 @@ func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err
 		// live directory). Never a path.
 		attrs = append(attrs, "admitted_by", by)
 	}
-	attrs = append(attrs, "principal", s.auditPrincipal())
+	attrs = append(attrs, "principal", s.principalFor(ctx))
 	message := "prompt submission"
 	switch {
 	case r.readOnly:
@@ -364,6 +364,9 @@ func (s *Server) auditArchive(ctx context.Context, ev *archiveEvidence, a args, 
 	if ev.tool == "close_session" && ev.interrupt != "" {
 		attrs = append(attrs, "interrupt", ev.interrupt)
 	}
-	attrs = append(attrs, "principal", s.auditPrincipal())
+	if isAutoArchive(ctx) {
+		attrs = append(attrs, "trigger", autoArchiveTrigger)
+	}
+	attrs = append(attrs, "principal", s.principalFor(ctx))
 	slog.Info("session lifecycle", attrs...)
 }

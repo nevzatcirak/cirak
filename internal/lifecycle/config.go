@@ -134,7 +134,17 @@ type Config struct {
 	// DeleteMinArchivedHours is the archive-first window (guard 5). 0 only together with DeleteUnsafeNoArchiveWait.
 	DeleteMinArchivedHours    int
 	DeleteUnsafeNoArchiveWait bool
+	// AutoArchiveIdleDays is ADR-036 S3 (section 7, D65 Q4): the Bridge archives (never deletes) a top-level session
+	// idle this many days, through archive_session's own path. 0 is off, the default; the key is opt-in.
+	AutoArchiveIdleDays int
 }
+
+// MaxAutoArchiveIdleDays bounds auto_archive_idle_days (one year; ADR-036 section 7 names no bound, DESIGN-QUESTION
+// of task #1132).
+const MaxAutoArchiveIdleDays = 365
+
+// AutoArchiveEnabled reports whether the idle auto-archive timer is configured.
+func (c *Config) AutoArchiveEnabled() bool { return c != nil && c.AutoArchiveIdleDays > 0 }
 
 // DeleteEnabled reports whether any root grants the delete mode.
 func (c *Config) DeleteEnabled() bool {
@@ -255,6 +265,8 @@ type rawConfig struct {
 	DeletePerHour             *int  `json:"delete_per_hour"`
 	DeleteMinArchivedHours    *int  `json:"delete_min_archived_hours"`
 	DeleteUnsafeNoArchiveWait *bool `json:"delete_unsafe_no_archive_wait"`
+	// ADR-036 S3.
+	AutoArchiveIdleDays *int `json:"auto_archive_idle_days"`
 }
 
 type rawRoot struct {
@@ -322,7 +334,33 @@ func (v validator) parse(data []byte) (*Config, error) {
 	if err := checkOverlap(cfg.Roots); err != nil {
 		return nil, err
 	}
+	if err := parseAutoArchive(raw, cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+// parseAutoArchive is ADR-036 S3 (section 7, D65 Q4): auto_archive_idle_days, absent = off, otherwise 1 to
+// MaxAutoArchiveIdleDays and only with a root that grants the archive mode (the timer archives through archive_session's
+// own authorization; with no such root it could archive nothing, so the setting is an error, not a silent no-op).
+// There is no auto-delete key (strict keys refuse one).
+func parseAutoArchive(raw rawConfig, cfg *Config) error {
+	if raw.AutoArchiveIdleDays == nil {
+		return nil
+	}
+	d := *raw.AutoArchiveIdleDays
+	if d < 1 || d > MaxAutoArchiveIdleDays {
+		return refuse(ReasonLimit, "", fmt.Sprintf("auto_archive_idle_days must be 1 to %d (omit the key to keep auto-archive off)", MaxAutoArchiveIdleDays))
+	}
+	archive := false
+	for _, r := range cfg.Roots {
+		archive = archive || r.Allows(ModeArchive)
+	}
+	if !archive {
+		return refuse(ReasonLimit, "", "auto_archive_idle_days needs a root with the archive mode")
+	}
+	cfg.AutoArchiveIdleDays = d
+	return nil
 }
 
 // parseDeleteKeys applies ADR-036 guards 5 and 8: delete_per_hour 1 to 200, delete_min_archived_hours 1 to 720, and 0 only with
@@ -454,7 +492,7 @@ func contains(parent, child string) bool {
 
 var (
 	topKeys = map[string]string{"roots": "roots", "create_per_hour": "scalar", "archive_per_hour": "scalar", "max_total_sessions": "scalar",
-		"delete_per_hour": "scalar", "delete_min_archived_hours": "scalar", "delete_unsafe_no_archive_wait": "scalar"}
+		"delete_per_hour": "scalar", "delete_min_archived_hours": "scalar", "delete_unsafe_no_archive_wait": "scalar", "auto_archive_idle_days": "scalar"}
 	rootKeys = map[string]string{"path": "scalar", "modes": "scalar", "max_sessions": "scalar", "max_depth": "scalar", "existing_tools": "scalar"}
 )
 
