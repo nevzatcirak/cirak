@@ -92,6 +92,9 @@ type dashSource struct {
 	claudeErr    error
 	claudeOK     bool          // a discovery has finished
 	claudeFlight *claudeFlight // the discovery in flight, nil when none
+	// holders are the single-writer scan answers of ClaudeHolder, per session, kept at most claudeHolderTTL (ADR-037 S2).
+	holderMu sync.Mutex
+	holders  map[string]holderEntry
 	// ADR-031 S3: the read-only audit ring (set by the handler through UseAudit) and the process generation token that
 	// ties a timeline cursor to this Bridge process (the ring, the execution records and their positions are memory only).
 	audit dashboard.AuditSource
@@ -243,6 +246,62 @@ func (d *dashSource) claudeSessions(ctx context.Context) []claudecode.Session {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// claudeHolderTTL keeps one single-writer scan answer per Claude session, so that the detail poll (one build a second per open page) does not repeat a
+// process scan; the extension reads the field once before it opens a writer terminal and again just before, so a few seconds is the most it can be stale.
+const claudeHolderTTL = 3 * time.Second
+
+// claudeHolderScan is the optional scan of the Claude adapter (the production Harness has it; ADR-035 section 4 S3): "none", "found" or "unknown".
+type claudeHolderScan interface {
+	HolderState(ctx context.Context, dir string) string
+}
+
+type holderEntry struct {
+	word string
+	at   time.Time
+}
+
+// ClaudeHolder is dashboard.ClaudeHolderSource (ADR-037 S2): the adapter's single-writer scan for a LISTED Claude session's own directory, or "unknown" for
+// whatever it cannot check (another harness, an unlisted or malformed id, an adapter without the scan, an answer that is not one of the three words). It
+// never answers "none" without a completed scan, starts nothing and takes no guard.
+func (d *dashSource) ClaudeHolder(ctx context.Context, harness, id string) string {
+	if harness != "claudecode" || d.cl == nil || d.cl.Claude == nil {
+		return "unknown"
+	}
+	scan, ok := d.cl.Claude.(claudeHolderScan)
+	if !ok {
+		return "unknown"
+	}
+	if _, err := claudecode.ParseSessionID("claudecode:" + id); err != nil {
+		return "unknown"
+	}
+	d.holderMu.Lock()
+	if e, ok := d.holders[id]; ok && d.now().Sub(e.at) < claudeHolderTTL {
+		d.holderMu.Unlock()
+		return e.word
+	}
+	d.holderMu.Unlock()
+	sess, ok := d.claudeSessionByID(ctx, id)
+	if !ok || sess.Root == "" {
+		return "unknown"
+	}
+	word := scan.HolderState(ctx, sess.Root)
+	switch word {
+	case "none", "found":
+	default:
+		word = "unknown"
+	}
+	d.holderMu.Lock()
+	if d.holders == nil {
+		d.holders = map[string]holderEntry{}
+	}
+	if len(d.holders) >= 256 {
+		d.holders = map[string]holderEntry{} // bounded: a Bridge lists far fewer sessions than this
+	}
+	d.holders[id] = holderEntry{word: word, at: d.now()}
+	d.holderMu.Unlock()
+	return word
 }
 
 // claudeSessionByID returns the listed Claude session (with its directory) for an unprefixed ID, or !ok when it is not one the

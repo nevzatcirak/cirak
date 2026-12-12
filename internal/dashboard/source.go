@@ -163,6 +163,15 @@ type ClaudeTranscriptSource interface {
 	ClaudeTranscript(ctx context.Context, harness, id string) ([]TranscriptLine, error)
 }
 
+// ClaudeHolderSource is an optional capability of a Source (ADR-037 S2, gated on ADR-035 section 4 S3): the answer of the Bridge's single-writer process scan for
+// one Claude session, as one closed word: "none" (the scan completed and found no interactive claude holding the session), "found", or "unknown" (the scan cannot
+// say none). The session detail JSON carries it as human_holder, for the "Cirak attach" extension, which opens a writer terminal only on "none". It is a
+// read: it starts nothing, takes no guard and reads no environ. It is separate from Source, so the Source method set (the proof that the dashboard cannot
+// mutate) is unchanged. Any other word is read as "unknown".
+type ClaudeHolderSource interface {
+	ClaudeHolder(ctx context.Context, harness, id string) string
+}
+
 // Health is what the About and health page shows (ADR-023 A1.4 item 6, A1.8): facts about the process and the
 // outcome of the last session-list read. It has no secret: the connector token's EXPIRY is a timestamp, the token
 // itself, the Host and the origin never reach it. A field that is not known is left out, never defaulted.

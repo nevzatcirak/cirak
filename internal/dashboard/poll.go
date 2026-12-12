@@ -224,6 +224,9 @@ type apiDetail struct {
 	Session    apiSession `json:"session"`
 	Truncated  string     `json:"truncated,omitempty"`
 	Executions []apiExec  `json:"executions"`
+	// HumanHolder is the single-writer scan word of a Claude session (ClaudeHolderSource): none, found or unknown. Absent for an OpenCode session and for a
+	// source without the capability.
+	HumanHolder string `json:"human_holder,omitempty"`
 }
 
 func toAPISession(r sessionRow) apiSession {
@@ -436,7 +439,19 @@ func (d *dash) buildDetail(ctx context.Context, harness, id string) ([]byte, err
 			Report: e.Report, Permission: e.Perm, Liveness: apiLivenessFor(e.Liveness, e.UnavailableSince, e.Live)})
 	}
 	m.Sig = execSignature(execs)
+	if src, ok := d.src.(ClaudeHolderSource); ok && harness == harnessClaudeCode {
+		m.HumanHolder = holderWord(src.ClaudeHolder(ctx, harness, id))
+	}
 	return json.Marshal(m)
+}
+
+// holderWord keeps the three words of the scan and reads anything else as unknown, so a source can never put its own text in the JSON.
+func holderWord(w string) string {
+	switch w {
+	case "none", "found":
+		return w
+	}
+	return "unknown"
 }
 
 type apiAudit struct {
