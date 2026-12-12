@@ -239,12 +239,15 @@ provider is selected when `workspace.provider` is absent.
   `dormant_after_days` (the ADR does not say they depend on each other; with no dormancy nothing is ever deleted). (3) The state store is not opened by the Bridge yet: the first provider that creates a workspace (W2) opens it.
   (4) `workspace.artifact_dir` is validated as a path and nothing else until W5's export. (5) The templates file is loaded at startup even with the host provider (an invalid file refuses to start); the ADR says "required unless host".
 
-**Review roll-up (task #1149).** Contract points the review of W0 left open, recorded here as they are today (none is decided by this note):
+**Review roll-up (task #1149).** Contract points the reviews of W0 and W1 left open, recorded here as they are today (none is decided by this note):
 - **An unknown ID on the host provider** (#1140 P3-3). `Start` and `Stop` check only the shape of the ID and do nothing, and `Status` of a never-created ID reads `unknown` from `Status`; `Archive`, `OpenCode` and
   `ClaudeSpawner` refuse it (`FORBIDDEN workspace_unknown`). That is harmless for no-ops. A provider that acts (W2) must refuse an unknown ID: an open point of its contract.
 - **No deadline inside the provider** (#1140 P3-4). Every call uses the caller's context and passes it to the injected `CheckRoot`; the per-call deadline of section 4.1 is the wiring's to set.
 - **The credential is a reference** (#1140 P3-1). `HostConfig.OpenCodeCredential` and `Endpoint.Credential` hold a reference and nothing else, with no check of its form (an absolute file path or a narrow name is the
   open choice); a test refuses any field of these types that is named for a secret itself.
+- **State directory and overlay directory** (#1146 P3-2). `workspace.state_dir` and `CIRAK_OVERLAY_DIR` are not checked to differ, and both take `overlay.lock`: W2 refuses or allows the same directory explicitly.
+- **Key matching of the overlay state files** (#1146 P3-1). `workspaces.json`, `deleted.json` and `unarchived.json` are read with `encoding/json`, which matches keys case-insensitively: a miscased key is accepted, and
+  a record that holds both `id` and `ID` is accepted and the last one wins (the exact duplicate check does not see it). The templates file is stricter (it refuses both). A fix for the three files is a behaviour change and is a maintainer question.
 
 ### 4.3 How the adapters run inside a workspace
 

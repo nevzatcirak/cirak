@@ -1725,7 +1725,7 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   accepts `idle_stop_minutes` (10 to 1440, 60), `dormant_after_days` (1 to 365, off), `delete_after_days` (7 to 365, off), `max_workspaces` (1 to 64, 8),
   `workspace_create_per_hour` and `workspace_start_per_hour` (1 to 100, 5 and 20), `artifact_max_bytes` (1 MiB to 50 GiB, 2 GiB): parsed and bounded, read by nothing yet (W5, W6).
 - **`workspaces.json`** (section 6.4) in `workspace.state_dir`: a separate strict file, version 1, mode 0600, the overlay's lock, a private temporary file, fsync, rename and directory
-  fsync; at most 256 records and 256 KiB (a put past the count is a refusal, never a drop). An invalid file is an error, never an empty state: the workspace operations that depend on
+  fsync; at most 256 records and 256 KiB (a put past the count is a refusal, never a drop; known limit: it reads its keys case-insensitively, as `deleted.json` does, see ADR-038 "Review roll-up"). An invalid file is an error, never an empty state: the workspace operations that depend on
   it refuse (`UPSTREAM_FAILURE workspace_unavailable`), a host root never reads it. An older binary ignores the file.
 - Live behaviour: none exists yet (UNVERIFIED by definition); fakes and temporary directories only.
 
