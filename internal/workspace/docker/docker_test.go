@@ -729,9 +729,9 @@ func TestWhatLaterSlicesBuildIsRefused(t *testing.T) {
 	wantErr(t, r.p.Delete(ctx, wsA, workspace.Receipt{ID: wsA}), workspace.CodeForbidden, workspace.ReasonNotBuilt)
 	_, err := r.p.OpenCode(ctx, wsA)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
-	// W4 builds the spawner; without a run cap (workspace.docker's claude_run_max) it is refused, never uncapped
+	// W4 builds the spawner: for a workspace the registry does not know it is refused (TestTheSpawnerIsRefusedWithoutARunCap: and without a run cap)
 	_, err = r.p.ClaudeSpawner(wsA)
-	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
+	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonUnknown)
 	wantErr(t, mustErr(r.p.Archive(ctx, wsA, nil)), workspace.CodeForbidden, workspace.ReasonNotBuilt)
 	if r.p.Kind() != "docker" {
 		t.Fatal(r.p.Kind())
@@ -890,7 +890,7 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		{"POST", "/networks/prune"}, {"POST", "/images/prune"}, {"POST", "/containers/prune"}, {"POST", "/build/prune"}, {"POST", "/volumes/prune"}, {"POST", "/system/prune"},
 		{"DELETE", "/networks/cirak-ws-" + string(wsA)}, {"DELETE", "/containers/cirak-ws-" + string(wsA)}, {"DELETE", "/images/x"}, {"DELETE", "/info"},
 		{"POST", "/containers/cirak-ws-" + string(wsA) + "/kill"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/update"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/restart"},
-		{"POST", "/containers/cirak-ws-" + string(wsA) + "/exec"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/rename"}, {"PUT", "/containers/cirak-ws-" + string(wsA) + "/archive"},
+		{"POST", "/containers/other-name/exec"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/rename"}, {"PUT", "/containers/cirak-ws-" + string(wsA) + "/archive"},
 		{"POST", "/images/create"}, {"POST", "/build"}, {"POST", "/exec/abc/start"}, {"GET", "/volumes"}, {"POST", "/networks/cirak-ws-" + string(wsA) + "/connect"},
 		{"GET", "/info/../containers/json"}, {"GET", "/images/../../info/json"}, {"GET", "/images/x%2e%2e/json"}, {"POST", "/containers/create/../x/start"}, {"GET", "/containers/json?all=1"}, {"GET", "/info#x"},
 		{"get", "/info"}, {"Get", "/info"}, {"POST", "/info"}, {"GET", "/networks/create"}, {"GET", "/networks/other-name"}, {"POST", "/containers/other/start"},

@@ -1,0 +1,362 @@
+package docker
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
+)
+
+// ADR-038 W4: the Claude spawner of a Docker workspace. Start maps the runner's Spec onto one exec in the workspace's own container: the command is the in-image wrapper
+// (U4 (a), wsrun) around the in-image `claude` with the Spec's argv unchanged, the environment is the Spec's, closed (CLAUDE_CONFIG_DIR becomes the bind target of U3), and
+// the working directory is the Spec's, mapped into /work. The worker profile starts only after the sandbox probe says the ADR-035 sandbox is active in the container (U6).
+// The child's stop requests and stdin travel as wsrun frames; the release of the run's guard waits for the wrapper's marker of an empty process group.
+
+const (
+	containerWork   = "/work"
+	containerClaude = "/home/ws/.claude"
+	maxMuxFrame     = 1 << 20
+	maxMarker       = 256
+)
+
+// ClaudeSpawner returns the spawner of a known workspace. It is refused without a run cap: a run in a container is never uncapped.
+func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	if _, err := p.known(ctx, id); err != nil {
+		return nil, err
+	}
+	if p.cfg.ClaudeRunMax <= 0 {
+		return nil, notBuilt()
+	}
+	secs := int((p.cfg.ClaudeRunMax + time.Second - 1) / time.Second)
+	if secs > wsrun.MaxDeadline {
+		return nil, notBuilt()
+	}
+	dir := filepath.Join(p.cfg.StateDir, string(id))
+	return &spawner{eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs}, nil
+}
+
+type spawner struct {
+	eng          *Engine
+	id           workspace.ID
+	work, claude string // host paths of the workspace's bind sources
+	deadline     int
+}
+
+var errUnmappable = errors.New("docker: the spec cannot run in the workspace")
+
+// mapSpec is the whole mapping of a Spec: anything it cannot map exactly is refused before an exec exists.
+func (s *spawner) mapSpec(sp runner.Spec) (ExecBody, error) {
+	if !filepath.IsAbs(sp.Path) {
+		return ExecBody{}, errUnmappable
+	}
+	wd, ok := under(s.work, sp.Dir)
+	if !ok {
+		return ExecBody{}, errUnmappable
+	}
+	env := make([]string, 0, len(sp.Env))
+	seen := map[string]bool{}
+	for _, kv := range sp.Env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" || seen[k] || strings.ContainsAny(kv, "\x00\n\r") {
+			return ExecBody{}, errUnmappable
+		}
+		seen[k] = true
+		if k == "CLAUDE_CONFIG_DIR" {
+			if v != s.claude {
+				return ExecBody{}, errUnmappable
+			}
+			v = containerClaude
+		}
+		env = append(env, k+"="+v)
+	}
+	cmd := append([]string{DefaultWrapper, "run", "--deadline-seconds", strconv.Itoa(s.deadline), "--", DefaultClaude}, sp.Argv...)
+	return ExecBody{AttachStdin: true, AttachStdout: true, AttachStderr: true, Env: env, WorkingDir: wd, Cmd: cmd}, nil
+}
+
+// under maps a host path inside the work directory to its container path; anything else (outside, not clean, relative) is refused.
+func under(work, p string) (string, bool) {
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+		return "", false
+	}
+	if p == work {
+		return containerWork, true
+	}
+	if !strings.HasPrefix(p, work+"/") {
+		return "", false
+	}
+	return containerWork + p[len(work):], true
+}
+
+// singleUser reports whether the argv says the single-user profile's permission mode (`--permission-mode default`), exactly once and no other mode. Everything else (the
+// worker profile and its create run in dontAsk) is probed for the sandbox first.
+func singleUser(argv []string) bool {
+	n := 0
+	for i, a := range argv {
+		if a == "--permission-mode" {
+			if i+1 >= len(argv) || argv[i+1] != "default" {
+				return false
+			}
+			n++
+		}
+	}
+	return n == 1
+}
+
+func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
+	body, err := s.mapSpec(sp)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	if !singleUser(sp.Argv) {
+		if err := s.probe(ctx); err != nil {
+			return nil, err
+		}
+	}
+	id, err := s.eng.CreateExec(ctx, ContainerName(s.id), body)
+	if err != nil {
+		return nil, fail(err)
+	}
+	conn, br, err := s.eng.StartExec(ctx, id)
+	if err != nil {
+		return nil, fail(err)
+	}
+	c := newChild(s.eng, id, conn, br)
+	if i, err := s.eng.InspectExec(ctx, id); err == nil {
+		c.pid = i.Pid
+	}
+	return c, nil
+}
+
+var errSandbox = &workspace.Error{Code: workspace.CodeForbidden, Reason: "workspace_sandbox"}
+
+// probe runs the wrapper's sandbox probe in the container (U6): the worker profile starts only when it printed exactly its line and exited 0.
+func (s *spawner) probe(ctx context.Context) error {
+	id, err := s.eng.CreateExec(ctx, ContainerName(s.id), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: containerWork, Cmd: []string{DefaultWrapper, "probe-sandbox"}})
+	if err != nil {
+		return fail(err)
+	}
+	conn, br, err := s.eng.StartExec(ctx, id)
+	if err != nil {
+		return fail(err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(callTimeout))
+	var out strings.Builder
+	err = demux(br, func(stream byte, p []byte) error {
+		if stream == 1 {
+			if out.Len()+len(p) > 4096 {
+				return errSandbox
+			}
+			out.Write(p)
+		}
+		return nil
+	})
+	_ = conn.Close()
+	if err != nil {
+		return errSandbox
+	}
+	i, err := s.eng.InspectExec(ctx, id)
+	if err != nil || i.Running || i.ExitCode != 0 || out.String() != wsrun.SandboxActive+"\n" {
+		return errSandbox
+	}
+	return nil
+}
+
+// demux reads the daemon's multiplexed stream (8-byte headers: the stream, three zero bytes, the big-endian length) to its end.
+func demux(r io.Reader, f func(stream byte, p []byte) error) error {
+	var h [8]byte
+	for {
+		if _, err := io.ReadFull(r, h[:]); err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+		n := binary.BigEndian.Uint32(h[4:])
+		if h[0] > 2 || h[1]|h[2]|h[3] != 0 || n > maxMuxFrame {
+			return errors.New("docker: the stream is not understood")
+		}
+		p := make([]byte, n)
+		if _, err := io.ReadFull(r, p); err != nil {
+			return err
+		}
+		if err := f(h[0], p); err != nil {
+			return err
+		}
+	}
+}
+
+// execChild is a runner.Child whose process lives in the container. It is reaped (Wait known, GroupEmpty true) only on proof: the wrapper's marker reports an empty group,
+// it is the last thing on the stream, and the daemon says the instance no longer runs with the marker's exit code.
+type execChild struct {
+	eng  *Engine
+	id   string
+	conn net.Conn
+	out  *io.PipeReader
+	pid  int
+
+	wmu       sync.Mutex // the frames to the wrapper
+	stdinDone bool
+
+	streamDone chan struct{}
+	marker     []byte
+	seps       int
+	trailing   bool // bytes after the marker's newline
+	streamErr  error
+
+	mu     sync.Mutex
+	reaped bool
+	waited bool
+	exit   runner.Exit
+}
+
+func newChild(eng *Engine, id string, conn net.Conn, br *bufio.Reader) *execChild {
+	pr, pw := io.Pipe()
+	c := &execChild{eng: eng, id: id, conn: conn, out: pr, streamDone: make(chan struct{})}
+	go func() {
+		err := demux(br, func(stream byte, p []byte) error {
+			switch stream {
+			case 1:
+				_, err := pw.Write(p)
+				if err != nil {
+					return nil // the reader went away: keep draining for the marker
+				}
+			case 2:
+				c.stderr(p)
+			}
+			return nil
+		})
+		c.streamErr = err
+		_ = pw.Close()
+		close(c.streamDone)
+	}()
+	return c
+}
+
+// stderr keeps only what follows the first record separator (the wrapper strips every separator from the child's own stderr, so that is the marker), bounded.
+func (c *execChild) stderr(p []byte) {
+	for _, b := range p {
+		switch {
+		case b == wsrun.Sep:
+			c.seps++
+			if c.seps == 1 {
+				c.marker = append(c.marker, b)
+			}
+		case c.seps == 0:
+		case c.trailing || len(c.marker) > 0 && c.marker[len(c.marker)-1] == '\n':
+			c.trailing = true
+		case len(c.marker) < maxMarker:
+			c.marker = append(c.marker, b)
+		default:
+			c.trailing = true
+		}
+	}
+}
+
+func (c *execChild) Stdout() io.Reader { return c.out }
+func (c *execChild) Pid() int          { return c.pid }
+
+func (c *execChild) frame(typ byte, p []byte) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	_, err := c.conn.Write(wsrun.AppendFrame(nil, typ, p))
+	return err
+}
+
+func (c *execChild) WriteStdin(p []byte) (int, error) {
+	c.wmu.Lock()
+	done := c.stdinDone
+	c.wmu.Unlock()
+	if done {
+		return 0, errors.New("docker: the child's stdin is closed")
+	}
+	n := 0
+	for len(p) > 0 {
+		k := min(len(p), wsrun.MaxFrame)
+		if err := c.frame(wsrun.FrameData, p[:k]); err != nil {
+			return n, err
+		}
+		n += k
+		p = p[k:]
+	}
+	return n, nil
+}
+
+func (c *execChild) CloseStdin() error {
+	c.wmu.Lock()
+	if c.stdinDone {
+		c.wmu.Unlock()
+		return nil
+	}
+	c.stdinDone = true
+	c.wmu.Unlock()
+	return c.frame(wsrun.FrameEOF, nil)
+}
+
+// Signal asks the wrapper for SIGINT or SIGTERM to the child's group; nothing else exists. After a proven reap it refuses.
+func (c *execChild) Signal(sig runner.Signal) error {
+	c.mu.Lock()
+	reaped := c.reaped
+	c.mu.Unlock()
+	if reaped {
+		return errors.New("docker: the child was already reaped")
+	}
+	switch sig {
+	case runner.SigInt:
+		return c.frame(wsrun.FrameInt, nil)
+	case runner.SigTerm:
+		return c.frame(wsrun.FrameTerm, nil)
+	}
+	return errors.New("docker: only SIGINT and SIGTERM are ever sent")
+}
+
+// Wait waits for the stream to end and then asks the daemon. Anything short of the full proof is Exit{Unknown: true}: the run's guard stays held.
+func (c *execChild) Wait() runner.Exit {
+	<-c.streamDone
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.waited {
+		return c.exit
+	}
+	c.waited = true
+	_ = c.conn.Close()
+	c.exit = runner.Exit{Unknown: true}
+	res, ok := wsrun.ParseMarker(string(c.marker))
+	if c.streamErr != nil || c.seps != 1 || c.trailing || !ok || !strings.HasSuffix(string(c.marker), "\n") || !res.GroupEmpty {
+		return c.exit
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	i, err := c.eng.InspectExec(ctx, c.id)
+	if err != nil || i.Running || i.ExitCode != res.Code {
+		return c.exit
+	}
+	x := runner.Exit{Code: res.Code}
+	if res.Signal != 0 {
+		x.Signal = syscall.Signal(res.Signal).String()
+	}
+	c.exit, c.reaped = x, true
+	return x
+}
+
+// GroupEmpty is true only after Wait proved the reap: the wrapper saw the group empty and the daemon saw the instance end.
+func (c *execChild) GroupEmpty() (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reaped, nil
+}

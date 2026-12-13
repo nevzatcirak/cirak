@@ -72,16 +72,16 @@ type out struct {
 func (o *out) Write(p []byte) (int, error) { o.mu.Lock(); defer o.mu.Unlock(); return o.b.Write(p) }
 func (o *out) String() string              { o.mu.Lock(); defer o.mu.Unlock(); return o.b.String() }
 
-type run struct {
+type wrun struct {
 	in             *io.PipeWriter
 	stdout, stderr *out
 	code           chan int
 }
 
-func start(t *testing.T, mode string, deadline string, o Options) *run {
+func start(t *testing.T, mode string, deadline string, o Options) *wrun {
 	t.Helper()
 	pr, pw := io.Pipe()
-	r := &run{in: pw, stdout: &out{}, stderr: &out{}, code: make(chan int, 1)}
+	r := &wrun{in: pw, stdout: &out{}, stderr: &out{}, code: make(chan int, 1)}
 	o.Env = append([]string{"WSRUN_HELPER=" + mode}, o.Env...)
 	o.Stdin, o.Stdout, o.Stderr = pr, r.stdout, r.stderr
 	if o.Grace == 0 {
@@ -95,7 +95,7 @@ func start(t *testing.T, mode string, deadline string, o Options) *run {
 	return r
 }
 
-func (r *run) send(t *testing.T, typ byte, p []byte) {
+func (r *wrun) send(t *testing.T, typ byte, p []byte) {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { _, err := r.in.Write(AppendFrame(nil, typ, p)); done <- err }()
@@ -109,7 +109,7 @@ func (r *run) send(t *testing.T, typ byte, p []byte) {
 	}
 }
 
-func (r *run) wait(t *testing.T, bound time.Duration) (int, Result) {
+func (r *wrun) wait(t *testing.T, bound time.Duration) (int, Result) {
 	t.Helper()
 	select {
 	case c := <-r.code:

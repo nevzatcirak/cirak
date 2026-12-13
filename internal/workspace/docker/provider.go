@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -425,4 +424,3 @@ func (p *Provider) Delete(context.Context, workspace.ID, workspace.Receipt) erro
 func (p *Provider) OpenCode(context.Context, workspace.ID) (workspace.Endpoint, error) {
 	return workspace.Endpoint{}, notBuilt()
 }
-func (p *Provider) ClaudeSpawner(workspace.ID) (runner.Spawner, error) { return nil, notBuilt() }

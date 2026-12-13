@@ -355,8 +355,7 @@ func TestTheWorkerProfileRefusesToStartWhenTheSandboxIsNotActive(t *testing.T) {
 	if _, err := r.spawner(t).Start(worker); err == nil {
 		t.Fatal("the worker profile started without an active sandbox")
 	}
-	b := r.execBodies()
-	if len(b) != 4 || !reflect.DeepEqual(strs(b[0]["Cmd"]), []string{DefaultWrapper, "probe-sandbox"}) {
+	if b := r.execBodies(); len(b) != 1 || !reflect.DeepEqual(strs(b[0]["Cmd"]), []string{DefaultWrapper, "probe-sandbox"}) {
 		t.Fatalf("execs %v", b)
 	}
 	// an argv that does not say "--permission-mode default" (the single-user profile) is probed too: absent, twice, or another mode
@@ -366,6 +365,14 @@ func TestTheWorkerProfileRefusesToStartWhenTheSandboxIsNotActive(t *testing.T) {
 		if _, err := r.spawner(t).Start(da); err == nil {
 			t.Fatalf("%q started without an active sandbox", argv)
 		}
+	}
+	for _, b := range r.execBodies() {
+		if strs(b["Cmd"])[1] != "probe-sandbox" {
+			t.Fatalf("a run was started without an active sandbox: %v", b)
+		}
+	}
+	if n := len(r.execBodies()); n != 4 {
+		t.Fatalf("probes %d, want 4", n)
 	}
 	// with an active sandbox the worker starts: the probe, then the run
 	ok := newExecRig(t, nil)
@@ -449,4 +456,11 @@ func TestTheAllowlistHasExactlyTheThreeExecCalls(t *testing.T) {
 			t.Errorf("%s %s allowed", bad[0], bad[1])
 		}
 	}
+}
+
+// A spawner without a run cap is refused: a run in a container is never uncapped.
+func TestTheSpawnerIsRefusedWithoutARunCap(t *testing.T) {
+	r := newExecRig(t, func(c *Config) { c.ClaudeRunMax = 0 })
+	_, err := r.p.ClaudeSpawner(wsA)
+	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
 }

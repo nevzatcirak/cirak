@@ -51,5 +51,19 @@ func PinDirs(fs FS, stateDir string, id workspace.ID, group string, bridgeUID, b
 			return refuseOwnership()
 		}
 	}
+	// W4: the pinned settings.json that the container gets read-only (7.3): the Bridge's, the dedicated group's, 0640, a regular file
+	p := filepath.Join(root, "claude", "settings.json")
+	i, err := fs.Lstat(p)
+	if err != nil {
+		if fs.CreateFile(p, 0o600) != nil || fs.Chown(p, -1, int(gid)) != nil || fs.Chmod(p, 0o640) != nil {
+			return refuseOwnership()
+		}
+		if i, err = fs.Lstat(p); err != nil {
+			return refuseOwnership()
+		}
+	}
+	if !i.Mode.IsRegular() || i.Mode.Perm() != 0o640 || i.GID != gid || i.UID != bridgeUID {
+		return refuseOwnership()
+	}
 	return nil
 }

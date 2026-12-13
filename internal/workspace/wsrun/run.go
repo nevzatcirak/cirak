@@ -1,11 +1,15 @@
 package wsrun
 
 import (
+	"fmt"
 	"io"
+	"path/filepath"
+	"strconv"
+	"sync"
 	"time"
 )
 
-// Options is the wrapper's world: in the container it is the process's own (Main); tests and the fake daemon give their own.
+// Options is the wrapper's world: in the container it is the process's own (cmd/cirak-ws-run); tests and the fake daemon give their own.
 type Options struct {
 	Env    []string // the child's environment, exactly
 	Dir    string   // the child's working directory
@@ -16,12 +20,82 @@ type Options struct {
 	Grace time.Duration
 	// GroupWait bounds how long the wrapper waits for the child's process group to empty after the child exited. Zero means 5 s.
 	GroupWait time.Duration
+	// Subreaper makes the wrapper the reaper of the child's orphaned descendants (PR_SET_CHILD_SUBREAPER), so a descendant that outlives its parent is reaped by the
+	// wrapper, not left a zombie that keeps the group busy. Only the real wrapper process sets it: it changes the whole process.
+	Subreaper bool
 	// Bwrap, Socat and ProbeCmd are the sandbox probe's tools (ADR-038 U6): bubblewrap, socat and the command run inside the probe sandbox.
 	Bwrap, Socat string
 	ProbeCmd     []string
 }
 
-// Run is the wrapper. argv is `run --deadline-seconds N -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code.
+// MaxDeadline bounds the run cap the wrapper accepts (seconds).
+const MaxDeadline = 7 * 24 * 3600
+
+// Run is the wrapper. argv is `run --deadline-seconds N -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code: the child's (128+n for a signal),
+// 125 for a command line it refuses (nothing started).
 func Run(argv []string, o Options) int {
-	return 125 // W4 RED stub
+	if len(argv) == 1 && argv[0] == "probe-sandbox" {
+		return probe(o)
+	}
+	if len(argv) < 5 || argv[0] != "run" || argv[1] != "--deadline-seconds" || argv[3] != "--" || !filepath.IsAbs(argv[4]) {
+		return refuse(o)
+	}
+	n, err := strconv.Atoi(argv[2])
+	if err != nil || n < 1 || n > MaxDeadline {
+		return refuse(o)
+	}
+	if o.Grace <= 0 {
+		o.Grace = 10 * time.Second
+	}
+	if o.GroupWait <= 0 {
+		o.GroupWait = 5 * time.Second
+	}
+	return run(time.Duration(n)*time.Second, argv[4], argv[5:], o)
+}
+
+func refuse(o Options) int {
+	if o.Stderr != nil {
+		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: refused command line\n")
+	}
+	return 125
+}
+
+// sepFilter passes the child's stderr on without any record separator, and nothing at all once the marker was written (so the marker stays the last line).
+type sepFilter struct {
+	mu     sync.Mutex
+	w      io.Writer
+	sealed bool
+}
+
+func (f *sepFilter) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sealed {
+		return len(p), nil
+	}
+	b := make([]byte, 0, len(p))
+	for _, c := range p {
+		if c != Sep {
+			b = append(b, c)
+		}
+	}
+	if _, err := f.w.Write(b); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// seal writes the marker as the last thing on the stream.
+func (f *sepFilter) seal(r Result) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.sealed {
+		f.sealed = true
+		_, _ = io.WriteString(f.w, Marker(r))
+	}
+}
+
+// formatExit is what the wrapper reports on its own failure to start the child.
+func formatExit(err error) string {
+	return fmt.Sprintf("cirak-ws-run: the child did not start: %v\n", err)
 }

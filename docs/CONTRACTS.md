@@ -1744,6 +1744,13 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
 - **Startup and `cirak config check`** for `workspace.provider docker` (after the keys, templates and roots): the socket check; `workspace.state_dir` must not equal, contain or lie inside `CIRAK_OVERLAY_DIR`; and a non-host provider is **refused while the OpenCode server runs as the Bridge's own uid** (the H1 check; a server that cannot be seen is not refused). A configuration that passes is still refused: the Bridge does not use a Docker provider yet (W3, W4). The host provider reads none of this.
 - Disk (7.6): xfs with project quotas is the bound, else a soft watermark of max(10 GiB, 2 x `disk_gib`) free at `Create` and `Start`; stopping a workspace that outgrows `disk_gib` is W5's and is not built.
 
+### ADR-038 W4: the Claude spawner of a Docker workspace (a fake daemon only; the Bridge does not use it yet)
+
+- **`ClaudeSpawner(id)`** of the Docker provider runs the runner's `Spec` through one exec in the workspace's own container, wrapped by `cirak-ws-run` (`cmd/cirak-ws-run`, ADR-038 U4 (a)): the Spec's environment exactly (only `CLAUDE_CONFIG_DIR` is mapped, to `/home/ws/.claude`), its `Dir` mapped into `/work` (refused outside `<state_dir>/<id>/work`), its argv unchanged after the in-image `claude`, and the run cap enforced in the container. A workspace the registry does not know is `FORBIDDEN workspace_unknown`; a provider without a run cap answers `provider_not_built`.
+- **Stop and reap (U4).** Interrupt and terminate reach the child's whole process group through the wrapper (never a kill); the exit is known, and the group empty, only on the wrapper's marker of an empty group and the daemon's "not running" with the same exit code; otherwise the exit is unknown and the guard stays held.
+- **Sandbox (U6).** Anything but the single-user profile (`--permission-mode default`) starts only after the in-container probe reports an active sandbox; otherwise `FORBIDDEN workspace_sandbox` and nothing runs.
+- **The container** gains one mount: `<state_dir>/<id>/claude/settings.json` read-only over `/home/ws/.claude/settings.json` (made by `PinDirs`, 0640, the Bridge's, group `cirak-wsx`). The engine's allowlist gains exactly exec create, start and inspect.
+
 ### ADR-024 S3: `reply_permission` (reject only, against a fake native; registered only when configured)
 
 `reply_permission {execution_id, permission_id, decision, supersedes?}` ->

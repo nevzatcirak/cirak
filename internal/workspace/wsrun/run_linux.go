@@ -1,0 +1,243 @@
+//go:build linux
+
+package wsrun
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// group is the child's process group: the child is its leader (Setpgid), so its pid is the group id. Signals go to the whole group, and only SIGINT and SIGTERM exist here.
+type group struct {
+	mu   sync.Mutex
+	pgid int
+}
+
+func (g *group) signal(sig syscall.Signal) {
+	if sig != syscall.SIGINT && sig != syscall.SIGTERM {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_ = syscall.Kill(-g.pgid, sig)
+}
+
+// empty reports whether no process of the group exists: kill(-pgid, 0) answers ESRCH only then (EPERM or success mean members exist).
+func (g *group) empty() bool {
+	return syscall.Kill(-g.pgid, 0) == syscall.ESRCH
+}
+
+func run(deadline time.Duration, path string, args []string, o Options) int {
+	if o.Subreaper {
+		// PR_SET_CHILD_SUBREAPER = 36: an orphaned descendant is re-parented to the wrapper, which reaps it below
+		if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, 36, 1, 0); e != 0 {
+			_, _ = io.WriteString(o.Stderr, "cirak-ws-run: cannot become the subreaper\n")
+			return 125
+		}
+	}
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		return startFailed(o, err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		return startFailed(o, err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		return startFailed(o, err)
+	}
+	proc, err := os.StartProcess(path, append([]string{path}, args...), &os.ProcAttr{
+		Dir: o.Dir, Env: o.Env, Files: []*os.File{inR, outW, errW}, Sys: &syscall.SysProcAttr{Setpgid: true},
+	})
+	_ = inR.Close()
+	_ = outW.Close()
+	_ = errW.Close()
+	if err != nil {
+		_ = inW.Close()
+		_ = outR.Close()
+		_ = errR.Close()
+		return startFailed(o, err)
+	}
+	g := &group{pgid: proc.Pid}
+	ferr := &sepFilter{w: o.Stderr}
+
+	var copies sync.WaitGroup
+	copies.Add(2)
+	go func() { defer copies.Done(); _, _ = io.Copy(o.Stdout, outR) }()
+	go func() { defer copies.Done(); _, _ = io.Copy(ferr, errR) }()
+
+	// the child's stdin: data frames are queued to a writer of their own, so a child that does not read never delays a stop request
+	stdin := make(chan []byte, 256)
+	go func() {
+		for p := range stdin {
+			if _, err := inW.Write(p); err != nil {
+				break
+			}
+		}
+		_ = inW.Close()
+		for range stdin {
+		}
+	}()
+
+	exited := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() { // the wrapper's own stop (deadline, lost Bridge): SIGINT, then SIGTERM after the grace while anything of the group is left
+		stopOnce.Do(func() {
+			go func() {
+				g.signal(syscall.SIGINT)
+				select {
+				case <-exited:
+				case <-time.After(o.Grace):
+				}
+				if !g.empty() {
+					g.signal(syscall.SIGTERM)
+				}
+			}()
+		})
+	}
+
+	go func() { // the Bridge's frames
+		closed := false
+		closeIn := func() {
+			if !closed {
+				closed = true
+				close(stdin)
+			}
+		}
+		for {
+			typ, p, err := ReadFrame(o.Stdin)
+			if err != nil {
+				closeIn()
+				select {
+				case <-exited:
+				default:
+					stop() // a lost Bridge (or garbage): nothing runs on unsupervised
+				}
+				return
+			}
+			switch typ {
+			case FrameData:
+				if !closed && len(p) > 0 {
+					stdin <- p
+				}
+			case FrameEOF:
+				closeIn()
+			case FrameInt:
+				g.signal(syscall.SIGINT)
+			case FrameTerm:
+				g.signal(syscall.SIGTERM)
+			}
+		}
+	}()
+
+	timer := time.AfterFunc(deadline, stop)
+	defer timer.Stop()
+
+	status, ok := reap(g, proc.Pid, exited, o.GroupWait)
+	res := Result{GroupEmpty: ok && g.empty()}
+	switch {
+	case !ok:
+		res.Code = 125 // the child's status was not read: nothing is proved
+	case status.Signaled():
+		res.Signal = int(status.Signal())
+		res.Code = 128 + res.Signal
+	default:
+		res.Code = status.ExitStatus()
+	}
+	if res.GroupEmpty {
+		copies.Wait() // every writer of the pipes is gone: the copies end at EOF
+	} else {
+		waitBounded(&copies, 200*time.Millisecond)
+	}
+	_ = outR.Close()
+	_ = errR.Close()
+	ferr.seal(res)
+	return res.Code
+}
+
+// reap waits for the child (the group leader) and reaps every other member of its group that is the wrapper's child (an orphan, with the subreaper), then waits up to
+// bound for the group to empty. It returns the child's own status.
+func reap(g *group, pid int, exited chan struct{}, bound time.Duration) (syscall.WaitStatus, bool) {
+	var status syscall.WaitStatus
+	ok := false
+	for {
+		var ws syscall.WaitStatus
+		wpid, err := syscall.Wait4(-g.pgid, &ws, 0, nil)
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			return status, false // the leader was not reaped by this loop: nothing is known
+		}
+		if wpid == pid {
+			status, ok = ws, true
+			close(exited)
+			break
+		}
+	}
+	end := time.Now().Add(bound)
+	for !g.empty() && time.Now().Before(end) {
+		var ws syscall.WaitStatus
+		if wpid, err := syscall.Wait4(-g.pgid, &ws, syscall.WNOHANG, nil); err == nil && wpid > 0 {
+			continue
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return status, ok
+}
+
+func waitBounded(wg *sync.WaitGroup, d time.Duration) {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(d):
+	}
+}
+
+func startFailed(o Options, err error) int {
+	_, _ = io.WriteString(o.Stderr, strings.ReplaceAll(formatExit(err), "\x1e", ""))
+	return 127
+}
+
+// probe is ADR-038 U6: bubblewrap must be able to build its namespaces inside the container (the ADR-035 sandbox of the worker profile) and socat must be there. It
+// prints SandboxActive only then. The full S4 suite in the container is W7's (live).
+func probe(o Options) int {
+	fail := func(why string) int {
+		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: sandbox not active: "+why+"\n")
+		return 1
+	}
+	if o.Bwrap == "" || o.Socat == "" || len(o.ProbeCmd) == 0 {
+		return fail("no probe tools")
+	}
+	for _, p := range []string{o.Bwrap, o.Socat} {
+		i, err := os.Stat(p)
+		if err != nil || !i.Mode().IsRegular() || i.Mode().Perm()&0o111 == 0 {
+			return fail("a tool is missing")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	args := append([]string{"--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--"}, o.ProbeCmd...)
+	cmd := exec.CommandContext(ctx, o.Bwrap, args...)
+	cmd.Env = o.Env
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return fail("bubblewrap failed")
+		}
+		return fail("bubblewrap did not run")
+	}
+	_, _ = io.WriteString(o.Stdout, SandboxActive+"\n")
+	return 0
+}
