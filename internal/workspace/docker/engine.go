@@ -41,9 +41,10 @@ func (e *Engine) Refused() int64 { return e.refused.Load() }
 
 var (
 	reImage     = regexp.MustCompile(`^/images/[a-z0-9][a-z0-9._:/@-]*/json$`)
-	reContainer = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/(start|stop|json)$`)
-	reNetwork   = regexp.MustCompile(`^/networks/cirak-ws-ws_[a-z2-7]{26}$`)
-	reExecNew   = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/exec$`)
+	reContainer = regexp.MustCompile(`^/containers/cirak-(ws|px)-ws_[a-z2-7]{26}/(start|stop|json)$`)
+	reNetwork   = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
+	reConnect   = regexp.MustCompile(`^/networks/cirak-eg-ws_[a-z2-7]{26}/connect$`)
+	reExecNew   = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/exec$`) // the workspace's own harness container only, never its proxy (cirak-px-)
 	reExecStart = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
 	reExecJSON  = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
 	reExecID    = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -51,8 +52,9 @@ var (
 
 // allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, `GET /images/{ref}/json`, `POST /networks/create`,
 // `POST /containers/create`, `POST /containers/{name}/start`, `POST /containers/{name}/stop`, `GET /containers/json`, `GET /containers/{name}/json` and
-// `GET /networks/{name}`, where {name} is a workspace's own name, and the three exec calls of W4: `POST /containers/{name}/exec`, `POST /exec/{id}/start` and
-// `GET /exec/{id}/json`, where {id} is the daemon's 64 hex digits. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
+// `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-` or its egress network's `cirak-eg-`),
+// and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
+// the daemon's 64 hex digits. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
 // everything else (a DELETE, a prune, a kill, an update, an exec, a pull, a volume, a build) is refused before a request exists.
 func allowed(method, path string) bool {
 	if strings.Contains(path, "..") || strings.Contains(path, "//") {
@@ -66,9 +68,20 @@ func allowed(method, path string) bool {
 	case "GET":
 		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && reContainer.MatchString(path) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
 	case "POST":
-		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reExecNew.MatchString(path) || reExecStart.MatchString(path)
+		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reExecStart.MatchString(path)
 	}
 	return false
+}
+
+// connectBodyOK is true only for {"Container":"cirak-px-<id>"} on /networks/cirak-eg-<id>/connect: one key, spelled exactly, one string, the proxy of the same workspace.
+func connectBodyOK(path string, raw []byte) bool {
+	id := strings.TrimSuffix(strings.TrimPrefix(path, "/networks/cirak-eg-"), "/connect")
+	var m map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &m) != nil || len(m) != 1 {
+		return false
+	}
+	c, ok := m["Container"].(string)
+	return ok && c == "cirak-px-"+id
 }
 
 var errNotAllowed = errors.New("the call is not one the provider may make")
@@ -106,12 +119,24 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 		return errNotAllowed
 	}
 	var body io.Reader
+	var raw []byte
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
 		}
+		raw = b
+		// a create body with a port binding of any kind (loopback included) is never sent, whoever built it (7.4)
+		if method == http.MethodPost && path == "/containers/create" && CheckNoPorts(b) != nil {
+			e.refused.Add(1)
+			return errNotAllowed
+		}
 		body = bytes.NewReader(b)
+	}
+	// the connect call's body is bound too (review #1169 F2): the container is exactly the proxy of the network's own workspace
+	if method == http.MethodPost && reConnect.MatchString(path) && !connectBodyOK(path, raw) {
+		e.refused.Add(1)
+		return errNotAllowed
 	}
 	u := "http://docker/" + APIVersion + path
 	if len(q) > 0 {
@@ -175,8 +200,13 @@ func (e *Engine) InspectImage(ctx context.Context, ref string) (imageInfo, error
 	return i, e.call(ctx, http.MethodGet, "/images/"+ref+"/json", nil, nil, &i)
 }
 
-func (e *Engine) CreateNetwork(ctx context.Context, name string, labels map[string]string) error {
-	return e.call(ctx, http.MethodPost, "/networks/create", nil, map[string]any{"Name": name, "Driver": "bridge", "Internal": true, "CheckDuplicate": true, "Labels": labels}, nil)
+func (e *Engine) CreateNetwork(ctx context.Context, name string, labels map[string]string, internal bool) error {
+	return e.call(ctx, http.MethodPost, "/networks/create", nil, map[string]any{"Name": name, "Driver": "bridge", "Internal": internal, "CheckDuplicate": true, "Labels": labels}, nil)
+}
+
+// ConnectNetwork joins a container to a network (only a proxy joins its own workspace's egress network, which the allowlist enforces).
+func (e *Engine) ConnectNetwork(ctx context.Context, network, container string) error {
+	return e.call(ctx, http.MethodPost, "/networks/"+network+"/connect", nil, map[string]string{"Container": container}, nil)
 }
 
 func (e *Engine) CreateContainer(ctx context.Context, name string, body ContainerBody) error {

@@ -152,6 +152,8 @@ const (
 	ReasonDaemonNotRootless = "daemon_not_rootless" // the daemon does not report a rootless engine
 	ReasonImage             = "workspace_image"     // the image is missing (the Bridge never pulls) or would run as root
 	ReasonOwnership         = "workspace_ownership" // the directories of a workspace are not as 7.1 pins them
+	ReasonSessionUnknown    = "session_unknown"     // no running workspace listed this session (4.3)
+	ReasonSessionAmbiguous  = "session_ambiguous"   // two workspaces listed the same session ID: routed to neither
 )
 
 // Error is a provider error: a code and a closed reason.
