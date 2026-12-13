@@ -38,9 +38,9 @@ type Manager struct {
 	locks  map[workspace.ID]*sync.Mutex
 	starts []time.Time // the autostarts of the last hour (workspace_start_per_hour)
 
-	pending map[workspace.ID]ExportResult // the one verified, unconsumed export of a workspace whose dormant attempt failed after it (review #1179 F2)
-	stuck   map[workspace.ID]bool         // an export that did not verify: no automatic dormant attempt again in this process
-	bad     map[workspace.ID]bool         // a health check failed and nothing since has passed: the next prompt is checked first (review #1179 F1)
+	pending map[workspace.ID]pendingExport // the one verified, unconsumed export of a workspace whose dormant attempt failed after it (review #1179 F2), bound to the stopped period it was made in (review #1182 G1)
+	stuck   map[workspace.ID]time.Time     // an export that did not verify, and the record's UpdatedAt of that period: no automatic dormant attempt again in it
+	bad     map[workspace.ID]bool          // a health check failed and nothing since has passed: the next prompt is checked first (review #1179 F1)
 }
 
 // New makes a Manager.
@@ -54,7 +54,7 @@ func New(d Deps) *Manager {
 	if d.HealthEvery <= 0 {
 		d.HealthEvery = time.Second
 	}
-	return &Manager{d: d, locks: map[workspace.ID]*sync.Mutex{}, pending: map[workspace.ID]ExportResult{}, stuck: map[workspace.ID]bool{}, bad: map[workspace.ID]bool{}}
+	return &Manager{d: d, locks: map[workspace.ID]*sync.Mutex{}, pending: map[workspace.ID]pendingExport{}, stuck: map[workspace.ID]time.Time{}, bad: map[workspace.ID]bool{}}
 }
 
 func (m *Manager) lock(id workspace.ID) func() {
@@ -67,6 +67,21 @@ func (m *Manager) lock(id workspace.ID) func() {
 	m.mu.Unlock()
 	l.Lock()
 	return l.Unlock
+}
+
+// pendingExport is a verified export and the record's UpdatedAt of the stopped period it was made in. A start changes the record (and the manager forgets it at once): an export made
+// before the workspace ran again does not contain what it did, so it is never the receipt of a later dormant.
+type pendingExport struct {
+	res ExportResult
+	at  time.Time
+}
+
+// forget drops the pending and the stuck export of a workspace (a start ends the stopped period they belong to).
+func (m *Manager) forget(id workspace.ID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.pending, id)
+	delete(m.stuck, id)
 }
 
 func unavailable() error {
@@ -192,7 +207,11 @@ func (m *Manager) dormant(ctx context.Context, id workspace.ID) {
 		return
 	}
 	m.mu.Lock()
-	stuck := m.stuck[id]
+	at, stuck := m.stuck[id]
+	if stuck && !at.Equal(r.UpdatedAt) {
+		delete(m.stuck, id) // the record moved since: another stopped period
+		stuck = false
+	}
 	m.mu.Unlock()
 	if stuck {
 		return // an export that did not verify is not made again every Tick (review #1179 F2); the line of that attempt stands
@@ -200,7 +219,12 @@ func (m *Manager) dormant(ctx context.Context, id workspace.ID) {
 	_, _ = m.transition(ctx, id, "dormant", "dormant_after_days", func() (string, int, int64) {
 		// one pending export per workspace: a verified export that a later step failed to use is re-verified and reused, never made again; one that no longer verifies is never trusted
 		m.mu.Lock()
-		res, havePending := m.pending[id]
+		p, havePending := m.pending[id]
+		res := p.res
+		if havePending && !p.at.Equal(r.UpdatedAt) {
+			delete(m.pending, id) // made before the workspace ran again: never reused (review #1182 G1)
+			havePending = false
+		}
 		m.mu.Unlock()
 		if havePending {
 			if _, err := Verify(res.Dir, res.Manifest); err != nil {
@@ -221,12 +245,12 @@ func (m *Manager) dormant(ctx context.Context, id workspace.ID) {
 			}
 			if _, err := Verify(res.Dir, res.Manifest); err != nil {
 				m.mu.Lock()
-				m.stuck[id] = true
+				m.stuck[id] = r.UpdatedAt
 				m.mu.Unlock()
 				return "export_unverified", 0, 0 // the export stays where it is; nothing is archived on an export that does not verify
 			}
 			m.mu.Lock()
-			m.pending[id] = res
+			m.pending[id] = pendingExport{res: res, at: r.UpdatedAt}
 			m.mu.Unlock()
 		}
 		if _, err := m.d.Sessions.ArchiveAll(ctx, id); err != nil {
@@ -275,7 +299,14 @@ func (m *Manager) setBad(id workspace.ID, v bool) {
 // healthFailed is what a failed health check leaves behind (review #1179 F1): section 6.1 says a failed workspace's compute is down, so the workspace is stopped first; then the
 // record says failed; and the workspace stays marked as not proven healthy for as long as the compute may be up or the record could not be written. The closed reason says what
 // is true: health_failed_compute_up (the stop failed too) before record_failed (the record could not be written) before health_failed.
-func (m *Manager) healthFailed(ctx context.Context, id workspace.ID, noHealthCheck bool) (string, int, int64) {
+func (m *Manager) healthFailed(ctx context.Context, id workspace.ID, noHealthCheck, recheck bool) (string, int, int64) {
+	if recheck {
+		// a workspace that was already running when it was checked may be in use: nothing is stopped under a human or an execution (6.1), and nothing is sent (review #1182 G2)
+		if b, _ := m.busy(ctx, id); b {
+			m.setBad(id, true)
+			return "health_failed_busy", 0, 0
+		}
+	}
 	stopErr := m.d.Controls.Stop(ctx, id)
 	var putErr error
 	if r, err := m.d.Records.Get(ctx, id); err != nil {
@@ -301,8 +332,9 @@ func (m *Manager) startHealthy(ctx context.Context, id workspace.ID) (string, in
 	if err := m.d.Controls.Start(ctx, id); err != nil {
 		return "start_failed", 0, 0
 	}
+	m.forget(id) // the workspace runs again: what was exported before is not what it will have
 	if !m.waitHealthy(ctx, id) {
-		return m.healthFailed(ctx, id, m.d.Health == nil)
+		return m.healthFailed(ctx, id, m.d.Health == nil, false)
 	}
 	m.setBad(id, false)
 	return "", 0, 0
@@ -336,8 +368,9 @@ func (m *Manager) Prompt(ctx context.Context, id workspace.ID, send func(context
 		m.mu.Unlock()
 		if r.Status != workspace.StatusRunning || bad {
 			ok, err := m.transition(ctx, id, "start", "health_recheck", func() (string, int, int64) {
+				m.forget(id) // it is running
 				if !m.waitHealthy(ctx, id) {
-					return m.healthFailed(ctx, id, m.d.Health == nil)
+					return m.healthFailed(ctx, id, m.d.Health == nil, true)
 				}
 				r.Status, r.UpdatedAt = workspace.StatusRunning, m.d.Now()
 				if err := m.d.Records.Put(ctx, r); err != nil {

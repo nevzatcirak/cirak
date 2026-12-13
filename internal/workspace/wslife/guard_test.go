@@ -1,13 +1,183 @@
 package wslife
 
 import (
+	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
 
-// scanSources reads the sources of the package and returns every use of a call that removes, truncates, renames or rewrites a file that is not the one allowed place (STUB).
-func scanSources(files map[string]string) []string { return nil }
+// scanSources reads the sources of the package, type-checked with the standard library only, and returns every use of an `os` or `syscall` name that removes, truncates, renames,
+// links or rewrites a file, except the two the export needs and which are bound to their place: in `Export` (export.go), the deferred closure's `os.RemoveAll(part)` and one
+// `os.Rename(part, final)`, where `part` and `final` are the variables `Export` defines itself (not another variable of the same name). Every use counts, a method value
+// (`rm := os.RemoveAll`) as well as a call; `os.O_TRUNC`, `syscall.O_TRUNC` and `(*os.File).Truncate` are uses; an import of `os` or `syscall` under another name, or dotted, is one.
+// A scan that could not resolve `os` at all is a failure, not a pass (review #1182 G3).
+func scanSources(files map[string]string) []string {
+	var names []string
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var fl []*ast.File
+	var out []string
+	for _, n := range names {
+		f, err := parser.ParseFile(scanFset, n, files[n], 0)
+		if err != nil {
+			return []string{n + ": " + err.Error()}
+		}
+		fl = append(fl, f)
+	}
+	info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+	conf := types.Config{Importer: scanImporter, Error: func(error) {}}
+	_, _ = conf.Check("wslife", scanFset, fl, info)
+
+	forbidden := map[string]map[string]bool{
+		"os":      set("Remove", "RemoveAll", "Truncate", "Rename", "WriteFile", "Create", "Chtimes", "Symlink", "Link", "Chown", "Lchown", "O_TRUNC"),
+		"syscall": set("Unlink", "Unlinkat", "Rmdir", "Rename", "Renameat", "Truncate", "Ftruncate", "O_TRUNC", "Symlink", "Link", "Chown", "Lchown"),
+	}
+	pkgOf := func(x ast.Expr) string {
+		id, ok := x.(*ast.Ident)
+		if !ok {
+			return ""
+		}
+		if pn, ok := info.Uses[id].(*types.PkgName); ok {
+			return pn.Imported().Path()
+		}
+		return ""
+	}
+
+	// the two allowed places, found in Export by what they are, not by a name
+	allowed := map[token.Pos]bool{}
+	for i, n := range names {
+		if n != "export.go" {
+			continue
+		}
+		for _, d := range fl[i].Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Name.Name != "Export" || fd.Recv != nil || fd.Body == nil {
+				continue
+			}
+			var part, final types.Object
+			for _, st := range fd.Body.List {
+				if as, ok := st.(*ast.AssignStmt); ok && as.Tok == token.DEFINE {
+					for _, l := range as.Lhs {
+						if id, ok := l.(*ast.Ident); ok {
+							switch id.Name {
+							case "part":
+								part = info.Defs[id]
+							case "final":
+								final = info.Defs[id]
+							}
+						}
+					}
+				}
+			}
+			uses := func(e ast.Expr, o types.Object) bool {
+				id, ok := e.(*ast.Ident)
+				return ok && o != nil && info.Uses[id] == o
+			}
+			removed, renamed := false, false
+			for _, st := range fd.Body.List {
+				if df, ok := st.(*ast.DeferStmt); ok {
+					if lit, ok := df.Call.Fun.(*ast.FuncLit); ok {
+						ast.Inspect(lit.Body, func(x ast.Node) bool {
+							c, ok := x.(*ast.CallExpr)
+							if !ok || len(c.Args) != 1 || removed {
+								return true
+							}
+							if se, ok := c.Fun.(*ast.SelectorExpr); ok && pkgOf(se.X) == "os" && se.Sel.Name == "RemoveAll" && uses(c.Args[0], part) {
+								allowed[se.Pos()], removed = true, true
+							}
+							return true
+						})
+					}
+					continue
+				}
+				ast.Inspect(st, func(x ast.Node) bool {
+					if _, ok := x.(*ast.FuncLit); ok {
+						return false // a rename inside a closure is not the one
+					}
+					c, ok := x.(*ast.CallExpr)
+					if !ok || len(c.Args) != 2 || renamed {
+						return true
+					}
+					if se, ok := c.Fun.(*ast.SelectorExpr); ok && pkgOf(se.X) == "os" && se.Sel.Name == "Rename" && uses(c.Args[0], part) && uses(c.Args[1], final) {
+						allowed[se.Pos()], renamed = true, true
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	resolved := 0
+	for i, f := range fl {
+		for _, im := range f.Imports {
+			p := strings.Trim(im.Path.Value, `"`)
+			if (p == "os" || p == "syscall") && im.Name != nil {
+				out = append(out, fmt.Sprintf("%s: %s is imported under another name", names[i], p))
+			}
+		}
+		ast.Inspect(f, func(x ast.Node) bool {
+			se, ok := x.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if p := pkgOf(se.X); p != "" {
+				if p == "os" {
+					resolved++
+				}
+				if forbidden[p][se.Sel.Name] && !allowed[se.Pos()] {
+					out = append(out, fmt.Sprintf("%s: %s.%s at %s", names[i], p, se.Sel.Name, scanFset.Position(se.Pos())))
+				}
+				return true
+			}
+			if sel, ok := info.Selections[se]; ok {
+				if fn, ok := sel.Obj().(*types.Func); ok && fn.Name() == "Truncate" {
+					if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil && strings.HasSuffix(sig.Recv().Type().String(), "os.File") {
+						out = append(out, fmt.Sprintf("%s: (*os.File).Truncate at %s", names[i], scanFset.Position(se.Pos())))
+					}
+				}
+			}
+			return true
+		})
+	}
+	if resolved == 0 {
+		out = append(out, "the type information of os could not be resolved: the scan proves nothing")
+	}
+	return out
+}
+
+func set(n ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, x := range n {
+		m[x] = true
+	}
+	return m
+}
+
+var scanFset = token.NewFileSet()
+
+// scanImporter resolves the standard library from source and gives every other import an empty package (the scan needs os and syscall, not the module's own packages).
+var scanImporter = importerFunc{std: importer.ForCompiler(scanFset, "source", nil)}
+
+type importerFunc struct{ std types.Importer }
+
+func (i importerFunc) Import(path string) (*types.Package, error) {
+	if strings.Contains(strings.Split(path, "/")[0], ".") {
+		p := types.NewPackage(path, filepath.Base(path))
+		p.MarkComplete()
+		return p, nil
+	}
+	return i.std.Import(path)
+}
 
 func packageSources(t *testing.T) map[string]string {
 	t.Helper()
