@@ -16,14 +16,18 @@ import (
 // Deps is what a Manager needs. A missing source of evidence is never read as "nothing is happening": without Evidence or Humans no workspace is stopped, and without a Health
 // check no workspace is started.
 type Deps struct {
-	Config      Config
-	Controls    Controls
-	Records     Records
-	Evidence    Evidence
-	Humans      Humans
-	Sessions    Sessions
-	Source      Source
-	Audit       Audit
+	Config   Config
+	Controls Controls
+	Records  Records
+	Evidence Evidence
+	Humans   Humans
+	Sessions Sessions
+	Source   Source
+	Audit    Audit
+	// Deleter turns delete on (W6): nil, the default, means nothing is ever deleted. It is the provider's Delete.
+	Deleter Deleter
+	// Kind is the provider's kind ("host" or "docker"); a host workspace is never deleted.
+	Kind        string
 	ArtifactDir string
 	Health      func(ctx context.Context, id workspace.ID) error // nil refuses every start: no prompt is ever sent to a workspace nobody checked
 	HealthWait  time.Duration                                    // 60 s when zero (section 6.2)

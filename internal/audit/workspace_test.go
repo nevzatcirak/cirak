@@ -27,6 +27,11 @@ func TestWorkspaceTransitionLinesHaveTheirOwnEventAndMessages(t *testing.T) {
 	if err := w.WritePhase(context.Background(), PhaseResult, res); err != nil {
 		t.Fatal(err)
 	}
+	del := goodWS()
+	del["transition"], del["outcome"], del["reason"] = "delete", "done", "delete_manual"
+	if err := w.WritePhase(context.Background(), PhaseResult, del); err != nil {
+		t.Fatalf("a delete transition line: %v", err)
+	}
 	fail := goodWS()
 	fail["transition"], fail["outcome"], fail["reason"] = "dormant", "failed", "export_over_bound"
 	if err := w.WritePhase(context.Background(), PhaseResult, fail); err != nil {
@@ -39,6 +44,7 @@ func TestWorkspaceTransitionLinesHaveTheirOwnEventAndMessages(t *testing.T) {
 	}
 	want := "INFO workspace transition attempt event=workspace_transition tool=workspace_transition phase=attempt transition=stop reason=idle_stop workspace_id=" + wsID + "\n" +
 		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=stop outcome=done reason=idle_stop workspace_id=" + wsID + " files=3 bytes=12345\n" +
+		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=delete outcome=done reason=delete_manual workspace_id=" + wsID + "\n" +
 		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=dormant outcome=failed reason=export_over_bound workspace_id=" + wsID + "\n" +
 		"INFO workspace transition refused event=workspace_transition tool=workspace_transition phase=refused transition=start outcome=refused reason=start_cap workspace_id=" + wsID + "\n"
 	if buf.String() != want {

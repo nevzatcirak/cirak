@@ -221,6 +221,15 @@ func (e *Engine) StopContainer(ctx context.Context, name string) error {
 	return e.call(ctx, http.MethodPost, "/containers/"+name+"/stop", url.Values{"t": {"10"}}, nil, nil)
 }
 
+// DeleteContainer and DeleteNetwork are W6's only removals (STUB: the allowlist refuses them until the slice is built).
+func (e *Engine) DeleteContainer(ctx context.Context, name string) error {
+	return e.call(ctx, http.MethodDelete, "/containers/"+name, nil, nil, nil)
+}
+
+func (e *Engine) DeleteNetwork(ctx context.Context, name string) error {
+	return e.call(ctx, http.MethodDelete, "/networks/"+name, nil, nil, nil)
+}
+
 type networkInfo struct {
 	Internal bool              `json:"Internal"`
 	Labels   map[string]string `json:"Labels"`

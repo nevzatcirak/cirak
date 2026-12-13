@@ -44,6 +44,8 @@ type Config struct {
 	ClaudeReapWitness func(ctx context.Context, id workspace.ID) (bool, error)
 	// OpenCode is slice W3's; nil keeps the provider as W2 built it.
 	OpenCode *OpenCodeConfig
+	// Delete is slice W6's switch: nil (the default) means no workspace is ever deleted. It is set only when the operator turned delete on.
+	Delete *DeleteConfig
 }
 
 // DefaultWrapper and DefaultClaude are the image's fixed paths of the wrapper (ADR-038 U4 (a), cmd/cirak-ws-run) and of the Claude Code CLI (W4).

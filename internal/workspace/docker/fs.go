@@ -19,6 +19,7 @@ type FS interface {
 	CreateFile(path string, perm os.FileMode) error // a new empty regular file: never an existing one, never through a link
 	Chown(path string, uid, gid int) error          // -1 leaves the user or the group as it is
 	Chmod(path string, mode os.FileMode) error
+	RemoveAll(path string) error // W6: removes a tree without following links; the provider calls it only for `<state_dir>/<id>` after its own checks
 	LookupGroup(name string) (gid uint32, err error)
 	FreeBytes(path string) (uint64, error)
 	Backing(path string) (fstype string, options []string, err error) // the file system holding path and its mount options

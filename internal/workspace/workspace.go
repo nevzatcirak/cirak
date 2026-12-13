@@ -103,6 +103,8 @@ type Receipt struct {
 	ID       ID
 	Kind     string
 	Exported bool // the artifacts were exported and verified (section 6.3); the host provider exports nothing in W0
+	// Ref names the export the receipt stands for (W6): `<timestamp>:<manifest SHA-256>`, the record's own Receipt. Delete re-verifies that export; a receipt without it is no receipt.
+	Ref string
 }
 
 // ArtifactSink receives the artifacts of an Archive (section 6.3). The host provider does not call it in W0.
@@ -154,6 +156,15 @@ const (
 	ReasonOwnership         = "workspace_ownership" // the directories of a workspace are not as 7.1 pins them
 	ReasonSessionUnknown    = "session_unknown"     // no running workspace listed this session (4.3)
 	ReasonSessionAmbiguous  = "session_ambiguous"   // two workspaces listed the same session ID: routed to neither
+	// W6 (delete, section 6.2): every refusal is one of these
+	ReasonDeleteOff           = "workspace_delete_off"            // the operator has not turned delete on (the default)
+	ReasonReceipt             = "workspace_receipt"               // no receipt, or one that is not this workspace's dormant export
+	ReasonNotDormant          = "workspace_not_dormant"           // only a dormant workspace whose compute is down is deleted
+	ReasonExportUnverified    = "workspace_export_unverified"     // the export does not re-verify (hashes, sizes, modes, owner)
+	ReasonStashes             = "workspace_has_stashes"           // the export says stashes: never deleted automatically, reported
+	ReasonStorage             = "workspace_storage"               // the workspace directory could not be removed
+	ReasonSessionsNotArchived = "workspace_sessions_not_archived" // a session of the workspace is not archived (6.2)
+	ReasonBusy                = "workspace_busy"                  // an execution, a guard, an attached human or unreadable evidence holds the workspace (6.1)
 )
 
 // Error is a provider error: a code and a closed reason.

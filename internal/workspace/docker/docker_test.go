@@ -29,14 +29,16 @@ const (
 // ---- a fake file system ---------------------------------------------------------------------------------------------------------------------------------------
 
 type fakeFS struct {
-	files   map[string]FileInfo
-	groups  map[string]uint32
-	free    uint64
-	fstype  string
-	options []string
-	chowns  []string
-	chmods  []string
-	mkdirs  []string
+	files     map[string]FileInfo
+	groups    map[string]uint32
+	free      uint64
+	fstype    string
+	options   []string
+	chowns    []string
+	chmods    []string
+	mkdirs    []string
+	removed   []string // RemoveAll calls (W6)
+	removeErr error
 }
 
 func newFakeFS() *fakeFS {
@@ -90,6 +92,15 @@ func (f *fakeFS) Chown(p string, uid, gid int) error {
 	}
 	f.files[p] = i
 	return nil
+}
+func (f *fakeFS) RemoveAll(p string) error {
+	f.removed = append(f.removed, p)
+	for k := range f.files {
+		if k == p || strings.HasPrefix(k, p+"/") {
+			delete(f.files, k)
+		}
+	}
+	return f.removeErr
 }
 func (f *fakeFS) Chmod(p string, m os.FileMode) error {
 	f.chmods = append(f.chmods, p)
@@ -726,7 +737,7 @@ func TestWhatLaterSlicesBuildIsRefused(t *testing.T) {
 	if _, err := r.p.Archive(ctx, wsA, nil); err == nil {
 		t.Error("archive")
 	}
-	wantErr(t, r.p.Delete(ctx, wsA, workspace.Receipt{ID: wsA}), workspace.CodeForbidden, workspace.ReasonNotBuilt)
+	wantErr(t, r.p.Delete(ctx, wsA, workspace.Receipt{ID: wsA}), workspace.CodeForbidden, workspace.ReasonDeleteOff) // W6: delete is built and off unless the operator turned it on
 	_, err := r.p.OpenCode(ctx, wsA)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
 	// W4 builds the spawner: for a workspace the registry does not know it is refused (TestTheSpawnerIsRefusedWithoutARunCap: and without a run cap)
@@ -811,7 +822,14 @@ func TestTheDockerPackageHasNoDeletePullExecOrSDK(t *testing.T) {
 		if f == "engine.go" && (strings.Count(s, `"/exec/"`) != 2 || strings.Count(s, `"/exec"`) != 1 || strings.Contains(s, "/resize")) {
 			t.Errorf("engine.go names exec calls other than its three")
 		}
-		for _, bad := range []string{"MethodDelete", `"DELETE"`, "/images/create", "/volumes", "/containers/prune", "/kill", "github.com/docker", "github.com/moby", "os/exec", "/var/run/docker.sock\", "} {
+		// W6: removal exists in engine.go alone, as exactly its two calls (a workspace's container, a workspace's network), never forced and never with a volume
+		if f != "engine.go" && (strings.Contains(s, "MethodDelete") || strings.Contains(s, `"DELETE"`)) {
+			t.Errorf("%s names a DELETE", f)
+		}
+		if f == "engine.go" && (strings.Count(s, "http.MethodDelete") != 2 || strings.Contains(s, "force") || strings.Contains(s, "v=1") || strings.Contains(s, `"v"`)) {
+			t.Errorf("engine.go names DELETE calls other than its two, or a force or a volume")
+		}
+		for _, bad := range []string{"/images/create", "/volumes", "/containers/prune", "/kill", "github.com/docker", "github.com/moby", "os/exec", "/var/run/docker.sock\", "} {
 			if strings.Contains(s, bad) && !(f == "socket.go" && strings.HasPrefix(bad, "/var/run")) {
 				t.Errorf("%s names %q", f, bad)
 			}
@@ -880,6 +898,8 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		{"POST", "/networks/create"}, {"POST", "/containers/create"},
 		{"POST", "/containers/cirak-ws-" + string(wsA) + "/start"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/stop"},
 		{"GET", "/containers/json"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "/json"}, {"GET", "/networks/cirak-ws-" + string(wsA)},
+		// W6: the two removals, a workspace's own container (harness or proxy) and network (workspace or egress), nothing else
+		{"DELETE", "/containers/cirak-ws-" + string(wsA)}, {"DELETE", "/containers/cirak-px-" + string(wsA)}, {"DELETE", "/networks/cirak-ws-" + string(wsA)}, {"DELETE", "/networks/cirak-eg-" + string(wsA)},
 	}
 	for _, c := range ok {
 		if !allowed(c.m, c.p) {
@@ -888,7 +908,7 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 	}
 	bad := []struct{ m, p string }{
 		{"POST", "/networks/prune"}, {"POST", "/images/prune"}, {"POST", "/containers/prune"}, {"POST", "/build/prune"}, {"POST", "/volumes/prune"}, {"POST", "/system/prune"},
-		{"DELETE", "/networks/cirak-ws-" + string(wsA)}, {"DELETE", "/containers/cirak-ws-" + string(wsA)}, {"DELETE", "/images/x"}, {"DELETE", "/info"},
+		{"DELETE", "/networks/cirak-px-" + string(wsA)}, {"DELETE", "/containers/cirak-eg-" + string(wsA)}, {"DELETE", "/networks/cirak-ws-" + string(wsA) + "/"}, {"DELETE", "/containers/cirak-ws-" + string(wsA) + "/json"}, {"DELETE", "/containers/x"}, {"DELETE", "/networks/x"}, {"DELETE", "/images/x"}, {"DELETE", "/volumes/x"}, {"delete", "/containers/cirak-ws-" + string(wsA)}, {"DELETE", "/info"},
 		{"POST", "/containers/cirak-ws-" + string(wsA) + "/kill"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/update"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/restart"},
 		{"POST", "/containers/other-name/exec"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/rename"}, {"PUT", "/containers/cirak-ws-" + string(wsA) + "/archive"},
 		{"POST", "/images/create"}, {"POST", "/build"}, {"POST", "/exec/abc/start"}, {"GET", "/volumes"}, {"POST", "/networks/cirak-ws-" + string(wsA) + "/connect"},

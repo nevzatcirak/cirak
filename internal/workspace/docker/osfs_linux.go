@@ -39,6 +39,7 @@ func (osFS) CreateFile(p string, perm os.FileMode) error {
 }
 func (osFS) Chown(p string, uid, gid int) error  { return os.Lchown(p, uid, gid) }
 func (osFS) Chmod(p string, m os.FileMode) error { return os.Chmod(p, m) }
+func (osFS) RemoveAll(p string) error            { return os.RemoveAll(p) }
 func (osFS) LookupGroup(n string) (uint32, error) {
 	g, err := user.LookupGroup(n)
 	if err != nil {

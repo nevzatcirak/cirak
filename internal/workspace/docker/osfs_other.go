@@ -19,6 +19,7 @@ func (osFS) Mkdir(string, os.FileMode) error          { return errNotLinux }
 func (osFS) CreateFile(string, os.FileMode) error     { return errNotLinux }
 func (osFS) Chown(string, int, int) error             { return errNotLinux }
 func (osFS) Chmod(string, os.FileMode) error          { return errNotLinux }
+func (osFS) RemoveAll(string) error                   { return errNotLinux }
 func (osFS) LookupGroup(string) (uint32, error)       { return 0, errNotLinux }
 func (osFS) FreeBytes(string) (uint64, error)         { return 0, errNotLinux }
 func (osFS) Backing(string) (string, []string, error) { return "", nil, errNotLinux }
