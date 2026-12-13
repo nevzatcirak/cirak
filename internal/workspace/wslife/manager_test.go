@@ -824,6 +824,13 @@ func TestARecordThatCannotBeWrittenNeverLetsTheNextPromptSkipTheHealthCheck(t *t
 		sent := 0
 		send := func(context.Context) error { sent++; return nil }
 		_ = w.m.Prompt(context.Background(), wsA, send)
+		wantLine := "result start failed record_failed"
+		if w.stopErr != nil {
+			wantLine = "result start failed health_failed_compute_up"
+		}
+		if got := w.audit[len(w.audit)-1]; got != wantLine {
+			t.Fatalf("%s: the outcome line is %q, want %q", name, got, wantLine)
+		}
 		before := w.has("health")
 		if before == 0 || sent != 0 {
 			t.Fatalf("%s: first prompt: health %d sent %d", name, before, sent)

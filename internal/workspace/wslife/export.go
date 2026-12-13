@@ -74,7 +74,9 @@ func owner(i os.FileInfo, uid uint32) bool {
 	return ok && st.Uid == uid
 }
 
-func privateDir(p string, make bool) error {
+func privateDir(p string, make bool) error { return privateDirAs(p, make, bridgeUID()) }
+
+func privateDirAs(p string, make bool, uid uint32) error {
 	i, err := os.Lstat(p)
 	if err != nil {
 		if !make || !os.IsNotExist(err) {
@@ -85,7 +87,7 @@ func privateDir(p string, make bool) error {
 		}
 		return os.Chmod(p, 0o700)
 	}
-	if i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm() != 0o700 || !owner(i, bridgeUID()) {
+	if i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm() != 0o700 || !owner(i, uid) {
 		return errExport
 	}
 	return nil
@@ -94,12 +96,18 @@ func privateDir(p string, make bool) error {
 // checkArtifactDir is the owner rule of 6.3 ("owned by the Bridge user"), as W2's CheckSocket applies it to the daemon's socket (review #1179 F4): the artifact directory is a real
 // directory of the Bridge's uid that neither the group nor others can write, and **every ancestor up to /** is a real directory of root or of the Bridge that others cannot
 // replace entries in (not writable by the group or others, or sticky: a directory like /tmp keeps entries of another user from being renamed or removed).
-func checkArtifactDir(dir string) error {
-	uid := bridgeUID()
+func checkArtifactDir(dir string) error { return checkArtifactDirAs(dir, bridgeUID()) }
+
+func checkArtifactDirAs(dir string, uid uint32) error {
 	i, err := os.Lstat(dir)
 	if err != nil || i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm()&0o022 != 0 || !owner(i, uid) {
 		return errExport
 	}
+	return checkAncestorsAs(dir, uid)
+}
+
+// checkAncestorsAs is the ancestors half of checkArtifactDir.
+func checkAncestorsAs(dir string, uid uint32) error {
 	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
 		a, err := os.Lstat(p)
 		if err != nil || a.Mode()&os.ModeSymlink != 0 || !a.IsDir() || !(owner(a, 0) || owner(a, uid)) || a.Mode().Perm()&0o022 != 0 && a.Mode()&os.ModeSticky == 0 {
@@ -246,12 +254,16 @@ func Export(ctx context.Context, dir string, id workspace.ID, src Source, maxByt
 // Verify re-reads an export: the manifest's hash must be the receipt, every listed file must be a regular file of the listed size and SHA-256, and the directory must hold the manifest
 // and those files and nothing else. It returns what the manifest says is not kept.
 func Verify(dir string, receipt string) (NotKept, error) {
+	return verifyAs(dir, receipt, bridgeUID(), bridgeUID())
+}
+
+// verifyAs is Verify with the owner of the export directory and the owner of its files given apart (so each check can be tested alone).
+func verifyAs(dir string, receipt string, dirUID, uid uint32) (NotKept, error) {
 	bad := errors.New("wslife: the export does not verify")
 	if !receiptHex.MatchString(receipt) {
 		return NotKept{}, bad
 	}
-	uid := bridgeUID()
-	if i, err := os.Lstat(dir); err != nil || i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm() != 0o700 || !owner(i, uid) {
+	if i, err := os.Lstat(dir); err != nil || i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm() != 0o700 || !owner(i, dirUID) {
 		return NotKept{}, bad // the export directory is the Bridge's and 0700, as it was made
 	}
 	mp := filepath.Join(dir, "manifest.json")

@@ -426,3 +426,62 @@ func TestVerifyChecksTheModesAndTheOwnerToo(t *testing.T) {
 		t.Error("an export of another owner verified")
 	}
 }
+
+// Each owner check alone (review #1179 F4): the ones that the others would otherwise hide.
+func TestEachOwnerCheckRefusesOnItsOwn(t *testing.T) {
+	me := uint32(os.Geteuid())
+	other := me + 1
+	root := tmp(t)
+	anc := filepath.Join(root, "anc")
+	art := filepath.Join(anc, "art")
+	if err := os.MkdirAll(art, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// the artifact directory's own owner
+	if err := checkArtifactDirAs(art, me); err != nil {
+		t.Fatalf("the ordinary chain: %v", err)
+	}
+	if err := checkArtifactDirAs(art, other); err == nil {
+		t.Error("an artifact directory of another owner (and ancestors of another owner) was accepted")
+	}
+	// an ancestor of another owner with a directory that is the Bridge's: the Bridge here is the owner of art but anc is "another's" when the Bridge is somebody else; build it the other way round:
+	// with the Bridge = me, art is mine and anc is mine; with the Bridge = other, only the ancestors rule can refuse a chain whose directory itself is accepted, so test the ancestors alone
+	if err := checkAncestorsAs(art, me); err != nil {
+		t.Fatalf("the ancestors of a sound chain: %v", err)
+	}
+	if err := checkAncestorsAs(art, other); err == nil {
+		t.Error("an ancestor owned by neither root nor the Bridge was accepted")
+	}
+	// the workspace directory's owner
+	id := filepath.Join(art, string(wsA))
+	if err := os.Mkdir(id, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := privateDirAs(id, false, me); err != nil {
+		t.Fatalf("the workspace directory: %v", err)
+	}
+	if err := privateDirAs(id, false, other); err == nil {
+		t.Error("a workspace directory of another owner was accepted")
+	}
+	// Verify: the directory's owner and the manifest's owner, each alone
+	res, err := Export(context.Background(), tmp(t), wsA, src(), 1<<20, t0) // no file: only the manifest is checked
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyAs(res.Dir, res.Manifest, me, me); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if _, err := verifyAs(res.Dir, res.Manifest, other, me); err == nil {
+		t.Error("an export directory of another owner verified")
+	}
+	if _, err := verifyAs(res.Dir, res.Manifest, me, other); err == nil {
+		t.Error("a manifest of another owner verified")
+	}
+	res2, err := Export(context.Background(), tmp(t), wsA, src("a.diff", "AAAA"), 1<<20, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyAs(res2.Dir, res2.Manifest, me, other); err == nil {
+		t.Error("files of another owner verified")
+	}
+}
