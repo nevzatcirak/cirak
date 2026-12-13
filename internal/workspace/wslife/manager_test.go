@@ -35,6 +35,7 @@ type world struct {
 	health   []error          // consumed in order, then nil
 	healthN  int
 	startErr error
+	startDelay time.Duration // a slow start, so unserialised prompts would overlap
 	stopErr  error
 	src      *fakeSource
 	override Source // replaces src when set
@@ -49,6 +50,7 @@ type ctl struct{ w *world }
 
 func (c ctl) Start(_ context.Context, id workspace.ID) error {
 	c.w.note("start")
+	time.Sleep(c.w.startDelay)
 	if c.w.startErr != nil {
 		return c.w.startErr
 	}
@@ -489,6 +491,7 @@ func TestTheStartsPerHourAreCappedAndTheWindowSlides(t *testing.T) {
 func TestTwoPromptsToOneStoppedWorkspaceStartItOnce(t *testing.T) {
 	w := newWorld(t, Config{})
 	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.startDelay = 40 * time.Millisecond
 	var wg sync.WaitGroup
 	var sent int32
 	var mu sync.Mutex
