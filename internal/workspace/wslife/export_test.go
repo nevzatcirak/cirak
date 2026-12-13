@@ -330,3 +330,99 @@ func TestASourceFailureOrACancellationLeavesNothingAndTheUmaskDoesNotWeakenTheMo
 		t.Fatalf("the file is %v under umask 0", i.Mode().Perm())
 	}
 }
+
+// ---- review #1179 F4: the owner of the destination ------------------------------------------------------------------------------------------------------------
+
+func asUID(t *testing.T, uid uint32) {
+	t.Helper()
+	old := bridgeUID
+	bridgeUID = func() uint32 { return uid }
+	t.Cleanup(func() { bridgeUID = old })
+}
+
+func TestTheArtifactDirectoryItsAncestorsAndTheWorkspaceDirectoryMustBeTheBridgesOrRoots(t *testing.T) {
+	dir := tmp(t)
+	// the Bridge is another user than the one that made these directories: refused at the artifact directory
+	asUID(t, uint32(os.Geteuid())+1)
+	if _, err := Export(context.Background(), dir, wsA, src("a", "x"), 1<<20, t0); err == nil {
+		t.Fatal("an artifact directory of another owner was accepted")
+	}
+	if es, _ := os.ReadDir(dir); len(es) != 0 {
+		t.Fatalf("left %v", es)
+	}
+	asUID(t, uint32(os.Geteuid()))
+	// an ancestor that another user owns (the Bridge is root's friend only): the ancestors up to / are checked too; /tmp is root's and sticky, which is fine
+	if _, err := Export(context.Background(), dir, wsA, src("a", "x"), 1<<20, t0); err != nil {
+		t.Fatalf("the ordinary case: %v", err)
+	}
+	// an ancestor that is group-writable and not sticky
+	root := tmp(t)
+	loose := filepath.Join(root, "loose")
+	if err := os.Mkdir(loose, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	art := filepath.Join(loose, "art")
+	if err := os.Mkdir(art, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(loose, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Export(context.Background(), art, wsA, src("a", "x"), 1<<20, t0); err == nil {
+		t.Error("an artifact directory below a group-writable ancestor was accepted")
+	}
+	_ = os.Chmod(loose, 0o755)
+	if _, err := Export(context.Background(), art, wsA, src("a", "x"), 1<<20, t0); err != nil {
+		t.Errorf("a sound ancestor chain: %v", err)
+	}
+	// an ancestor that is a link
+	lk := filepath.Join(root, "lk")
+	if err := os.Symlink(loose, lk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Export(context.Background(), filepath.Join(lk, "art"), wsA, src("a", "y"), 1<<20, t0.Add(time.Hour)); err == nil {
+		t.Error("an artifact directory below a link was accepted")
+	}
+	// the workspace directory of another owner
+	d2 := tmp(t)
+	if err := os.Mkdir(filepath.Join(d2, string(wsA)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	asUID(t, uint32(os.Geteuid())+1)
+	if _, err := Export(context.Background(), d2, wsA, src("a", "x"), 1<<20, t0); err == nil {
+		t.Error("a workspace directory of another owner was accepted")
+	}
+}
+
+func TestVerifyChecksTheModesAndTheOwnerToo(t *testing.T) {
+	mk := func(t *testing.T) ExportResult {
+		res, err := Export(context.Background(), tmp(t), wsA, src("a.diff", "AAAA"), 1<<20, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for name, mod := range map[string]func(*testing.T, ExportResult){
+		"a file readable by the group":           func(t *testing.T, r ExportResult) { _ = os.Chmod(filepath.Join(r.Dir, "a.diff"), 0o640) },
+		"a file readable by everyone":            func(t *testing.T, r ExportResult) { _ = os.Chmod(filepath.Join(r.Dir, "a.diff"), 0o644) },
+		"an executable file":                     func(t *testing.T, r ExportResult) { _ = os.Chmod(filepath.Join(r.Dir, "a.diff"), 0o700) },
+		"the manifest readable by everyone":      func(t *testing.T, r ExportResult) { _ = os.Chmod(filepath.Join(r.Dir, "manifest.json"), 0o644) },
+		"the export directory open to the group": func(t *testing.T, r ExportResult) { _ = os.Chmod(r.Dir, 0o750) },
+		"the export directory open to everyone":  func(t *testing.T, r ExportResult) { _ = os.Chmod(r.Dir, 0o755) },
+	} {
+		r := mk(t)
+		mod(t, r)
+		if _, err := Verify(r.Dir, r.Manifest); err == nil {
+			t.Errorf("%s: the export verified", name)
+		}
+	}
+	// the owner: the same export under another Bridge uid does not verify
+	r := mk(t)
+	if _, err := Verify(r.Dir, r.Manifest); err != nil {
+		t.Fatal(err)
+	}
+	asUID(t, uint32(os.Geteuid())+1)
+	if _, err := Verify(r.Dir, r.Manifest); err == nil {
+		t.Error("an export of another owner verified")
+	}
+}

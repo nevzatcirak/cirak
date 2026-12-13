@@ -23,7 +23,9 @@ func TestADR038AsBuiltW5AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 	}
 	for _, want := range []string{"`internal/workspace/wslife`", "fakes only", "not used by the Bridge yet", "`idle_stop_minutes`", "an `unknown` execution", "a held guard", "attached human", "`Provider.Attached`",
 		"unreliable", "`workspace_start_per_hour`", "60 s", "no prompt is sent", "`workspace_dormant`", "`manifest.json`", "`not_kept`", "SHA-256", "receipt", "`artifact_max_bytes`", "never deletes", "stashes",
-		"`workspace_transition`", "one intent line", "fail closed", "compute is not removed", "UNVERIFIED", "DESIGN-QUESTIONs", "`.partial`"} {
+		"`workspace_transition`", "one intent line", "fail closed", "compute is not removed", "UNVERIFIED", "DESIGN-QUESTIONs", "`.partial`",
+		// review #1179 (task #1181)
+		"`health_failed_compute_up`", "`became_busy`", "one pending export", "must go through `Manager.Prompt`", "own-exec set is per `Provider`", "more than 64", "only a refused start writes a `refused` line", "owned by the Bridge"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the W5 note lacks %q", want)
 		}
@@ -40,7 +42,7 @@ func TestADR038AsBuiltW5AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 	if e := strings.Index(sec[3:], "\n### "); e >= 0 {
 		sec = sec[:e+3]
 	}
-	for _, want := range []string{"fakes only", "idle stop", "an `unknown` execution", "attached human", "autostart", "`workspace_dormant`", "`manifest.json`", "`not_kept`", "never deletes", "`workspace_transition`", "UNVERIFIED"} {
+	for _, want := range []string{"fakes only", "idle stop", "an `unknown` execution", "attached human", "autostart", "`workspace_dormant`", "`manifest.json`", "`not_kept`", "never deletes", "`workspace_transition`", "UNVERIFIED", "must go through `Manager.Prompt`", "one pending export"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the CONTRACTS W5 section lacks %q", want)
 		}

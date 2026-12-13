@@ -28,6 +28,9 @@ const (
 	stampLayout     = "20060102T150405Z"
 )
 
+// bridgeUID is the uid that must own the artifact directory, its workspace directory and every export (the Bridge's own); tests replace it.
+var bridgeUID = func() uint32 { return uint32(os.Geteuid()) }
+
 var (
 	itemName    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	receiptHex  = regexp.MustCompile(`^[0-9a-f]{64}$`)
