@@ -825,7 +825,9 @@ func TestADR038AsBuiltW2AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 	}
 	for _, want := range []string{"fake daemon", "no Docker SDK", "`v1.41`", "never deletes", "no `DELETE`", "`CheckSocket`", "`name=rootless`", "never the Bridge's primary group", "2770", "`DiskBound`",
 		"watermark", "H1", "refused while the OpenCode server runs as the Bridge's own uid", "state_dir", "inside the other", "not used by the Bridge yet", "orphan", "UNVERIFIED",
-		"DESIGN-QUESTIONs", "`no-new-privileges`", "`SecretPath`", "`cirak.bridge`", "`disk_quota`", "Archive", "`provider_not_built`"} {
+		"DESIGN-QUESTIONs", "`no-new-privileges`", "`SecretPath`", "`cirak.bridge`", "`disk_quota`", "Archive", "`provider_not_built`",
+		// review #1162 (task #1163)
+		"allowlist", "`SO_PEERCRED`", "every new connection", "any ancestor", "`SecretInside`", "by its (sanitized) name", "links of the existing part"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the W2 note lacks %q", want)
 		}
@@ -842,7 +844,8 @@ func TestADR038AsBuiltW2AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 	if e := strings.Index(sec[3:], "\n### "); e >= 0 {
 		sec = sec[:e+3]
 	}
-	for _, want := range []string{"fake daemon", "never deletes", "a root-owned socket", "the Bridge's own uid", "exactly the flags of section 7.3", "`List` matches only", "orphan", "UNVERIFIED"} {
+	for _, want := range []string{"fake daemon", "never deletes", "a root-owned socket", "the Bridge's own uid", "exactly the flags of section 7.3", "`List` matches only", "orphan", "UNVERIFIED",
+		"allowlist", "every new connection", "any ancestor", "inside `<state_dir>/<id>/`", "by its name"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the CONTRACTS W2 section lacks %q", want)
 		}

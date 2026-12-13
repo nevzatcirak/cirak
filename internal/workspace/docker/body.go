@@ -39,12 +39,19 @@ type mount struct {
 	ReadOnly bool   `json:"ReadOnly,omitempty"`
 }
 
+// SecretInside reports whether a secret file's host path is a clean absolute path strictly inside the workspace's own directory `<state_dir>/<id>/` (review #1162 F3).
+func SecretInside(stateDir string, id workspace.ID, secret string) bool {
+	dir := filepath.Join(stateDir, string(id)) + "/"
+	return filepath.IsAbs(secret) && filepath.Clean(secret) == secret && len(secret) > len(dir) && secret[:len(dir)] == dir
+}
+
 // ContainerName and NetworkName are the names of a workspace's container and of its internal network.
 func ContainerName(id workspace.ID) string { return "cirak-ws-" + string(id) }
 func NetworkName(id workspace.ID) string   { return "cirak-ws-" + string(id) }
 
 // BuildBody makes the body of 7.3 from the template's limits. user is the image's own numeric user (never root: the provider checked it); secret is the host path of the
-// workspace's `opencode.password` (W3 makes it) and is mounted read-only when it is not empty. Every bind source is inside `<state_dir>/<id>/`.
+// workspace's `opencode.password` (W3 makes it) and is mounted read-only when it is not empty; the provider refuses a secret that is not SecretInside, so every bind source
+// is inside `<state_dir>/<id>/`.
 func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, secret string) ContainerBody {
 	dir := filepath.Join(stateDir, string(id))
 	m := []mount{

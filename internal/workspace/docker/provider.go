@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,7 +31,7 @@ type Config struct {
 	SecretPath func(id workspace.ID) (string, bool)
 	FS         FS
 	Now        func() time.Time
-	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. STUB.
+	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
 	Peer func(net.Conn) (uint32, error)
 }
 
@@ -54,13 +55,26 @@ func New(cfg Config) (*Provider, error) {
 		cfg.FS == nil || cfg.MaxWorkspaces < 1 || cfg.BridgeUID == 0 {
 		return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 	}
-	if err := CheckSocket(cfg.FS, cfg.Socket, cfg.BridgeUID); err != nil {
+	owner, err := checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
+	if err != nil {
 		return nil, err
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Provider{cfg: cfg, eng: NewEngine(cfg.Socket)}, nil
+	peer := cfg.Peer
+	if peer == nil {
+		peer = OSPeerUID
+	}
+	// every connection: the other end is the socket's owner, never root, never the Bridge (a rootful daemon behind the path would be root)
+	check := func(c net.Conn) error {
+		uid, err := peer(c)
+		if err != nil || uid == 0 || uid == cfg.BridgeUID || uid != owner {
+			return refuseSocket()
+		}
+		return nil
+	}
+	return &Provider{cfg: cfg, eng: NewEngine(cfg.Socket, check)}, nil
 }
 
 func (p *Provider) Kind() string { return "docker" }
@@ -145,6 +159,15 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		return workspace.Workspace{}, err
 	}
 	invalid := &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
+	secret := ""
+	if p.cfg.SecretPath != nil && workspace.ValidID(string(spec.ID)) {
+		if s, ok := p.cfg.SecretPath(spec.ID); ok {
+			if !SecretInside(p.cfg.StateDir, spec.ID, s) {
+				return workspace.Workspace{}, refuseOwnership() // review #1162 F3: the secret is mounted only from the workspace's own directory
+			}
+			secret = s
+		}
+	}
 	if !workspace.ValidID(string(spec.ID)) || spec.Template == "" || spec.Root == "" || spec.Root[0] != '/' {
 		return workspace.Workspace{}, invalid
 	}
@@ -194,19 +217,24 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err := p.cfg.Registry.Put(ctx, rec); err != nil {
 		return workspace.Workspace{}, fail(err)
 	}
-	secret := ""
-	if p.cfg.SecretPath != nil {
-		if s, ok := p.cfg.SecretPath(spec.ID); ok {
-			secret = s
-		}
-	}
 	labels := map[string]string{"cirak.workspace": string(spec.ID), "cirak.bridge": p.cfg.BridgeID}
 	failed := func(err error) (workspace.Workspace, error) {
 		_, _ = p.put(ctx, rec, workspace.StatusFailed) // the record says so; nothing is deleted, the leftovers are reported by List
 		return workspace.Workspace{}, fail(err)
 	}
-	if err := p.eng.CreateNetwork(ctx, NetworkName(spec.ID), labels); err != nil && status(err) != http.StatusConflict {
-		return failed(err)
+	if err := p.eng.CreateNetwork(ctx, NetworkName(spec.ID), labels); err != nil {
+		if status(err) != http.StatusConflict {
+			return failed(err)
+		}
+		// a network with this name exists (a leftover): used only when it is internal and this Bridge's own for this workspace (review #1162 F4); otherwise refused, nothing deleted
+		n, ierr := p.eng.InspectNetwork(ctx, NetworkName(spec.ID))
+		if ierr != nil {
+			return failed(ierr)
+		}
+		if !n.Internal || n.Labels["cirak.bridge"] != p.cfg.BridgeID || n.Labels["cirak.workspace"] != string(spec.ID) {
+			_, _ = p.put(ctx, rec, workspace.StatusFailed)
+			return workspace.Workspace{}, refuseOwnership()
+		}
 	}
 	if err := p.eng.CreateContainer(ctx, ContainerName(spec.ID), BuildBody(tpl, spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret)); err != nil {
 		if status(err) == http.StatusNotFound {
@@ -326,9 +354,13 @@ func (p *Provider) List(ctx context.Context) ([]workspace.Workspace, error) {
 		return nil, fail(err)
 	}
 	live := map[workspace.ID]string{}
+	var nameless []workspace.Workspace
 	for _, c := range cs {
 		if id := workspace.ID(c.Labels["cirak.workspace"]); workspace.ValidID(string(id)) {
 			live[id] = c.State
+		} else {
+			// this Bridge's label, an unusable workspace label (review #1162 F5): reported by its name, never skipped
+			nameless = append(nameless, workspace.Workspace{ID: workspace.ID(safeName(c.Names)), Kind: "docker", Status: workspace.StatusUnknown, Orphaned: true})
 		}
 	}
 	var out []workspace.Workspace
@@ -351,8 +383,30 @@ func (p *Provider) List(ctx context.Context) ([]workspace.Workspace, error) {
 			out = append(out, workspace.Workspace{ID: id, Kind: "docker", Status: workspace.StatusUnknown, Orphaned: true})
 		}
 	}
+	out = append(out, nameless...)
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// safeName is a container's name for a report: the first name without its slash, every character outside [A-Za-z0-9_.-] replaced, at most 128 characters.
+func safeName(names []string) string {
+	n := "container"
+	if len(names) > 0 {
+		n = strings.TrimPrefix(names[0], "/")
+	}
+	b := []byte(n)
+	if len(b) > 128 {
+		b = b[:128]
+	}
+	for i, c := range b {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') {
+			b[i] = '_'
+		}
+	}
+	if len(b) == 0 {
+		return "container"
+	}
+	return string(b)
 }
 
 // What a later slice builds is refused, never half-done.

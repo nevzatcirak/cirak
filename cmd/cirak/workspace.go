@@ -69,9 +69,28 @@ func workspaceStartupWith(env func(string) string, uid int, d workspaceDeps) (wo
 	return workspace.Settings{}, errors.New("workspace.provider " + s.Provider + ": the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet: OpenCode per workspace is W3 and Claude W4")
 }
 
-// nestedOrSame reports whether a and b are the same path or one is inside the other (on path-component boundaries).
+// resolveExisting resolves the links of the longest existing prefix of p and keeps the rest as written (review #1162 F6): a directory that does not exist yet is compared by where it
+// would be, and two spellings of one directory are one directory.
+func resolveExisting(p string) string {
+	p = filepath.Clean(p)
+	var rest []string
+	for q := p; ; q = filepath.Dir(q) {
+		if r, err := filepath.EvalSymlinks(q); err == nil {
+			for i := len(rest) - 1; i >= 0; i-- {
+				r = filepath.Join(r, rest[i])
+			}
+			return filepath.Clean(r)
+		}
+		if q == filepath.Dir(q) {
+			return p
+		}
+		rest = append(rest, filepath.Base(q))
+	}
+}
+
+// nestedOrSame reports whether a and b are the same path or one is inside the other (on path-component boundaries), after their links are resolved.
 func nestedOrSame(a, b string) bool {
-	a, b = filepath.Clean(a), filepath.Clean(b)
+	a, b = resolveExisting(a), resolveExisting(b)
 	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/") || strings.HasPrefix(b, strings.TrimSuffix(a, "/")+"/")
 }
 

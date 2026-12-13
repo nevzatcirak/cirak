@@ -10,8 +10,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
 // APIVersion is the Engine API version the provider speaks (Docker 20.10 and later answer it). It is a pinned constant: UNVERIFIED against the live daemon (W7).
@@ -32,18 +36,52 @@ type Engine struct {
 // Refused counts the calls the allowlist refused before sending (a provider that never asks for a forbidden one leaves it at 0).
 func (e *Engine) Refused() int64 { return e.refused.Load() }
 
-// allowed is the allowlist of section 7: STUB (no behaviour yet).
-func allowed(method, path string) bool { return true }
+var (
+	reImage     = regexp.MustCompile(`^/images/[a-z0-9][a-z0-9._:/@-]*/json$`)
+	reContainer = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/(start|stop|json)$`)
+	reNetwork   = regexp.MustCompile(`^/networks/cirak-ws-ws_[a-z2-7]{26}$`)
+)
 
-// NewEngine dials only the given socket, whatever the URL says.
-func NewEngine(socket string) *Engine {
+// allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, `GET /images/{ref}/json`, `POST /networks/create`,
+// `POST /containers/create`, `POST /containers/{name}/start`, `POST /containers/{name}/stop`, `GET /containers/json`, `GET /containers/{name}/json` and
+// `GET /networks/{name}`, where {name} is a workspace's own name. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
+// everything else (a DELETE, a prune, a kill, an update, an exec, a pull, a volume, a build) is refused before a request exists.
+func allowed(method, path string) bool {
+	if strings.Contains(path, "..") || strings.Contains(path, "//") {
+		return false
+	}
+	switch method + " " + path {
+	case "GET /info", "POST /networks/create", "POST /containers/create", "GET /containers/json":
+		return true
+	}
+	switch method {
+	case "GET":
+		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && reContainer.MatchString(path) || reNetwork.MatchString(path)
+	case "POST":
+		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json")
+	}
+	return false
+}
+
+var errNotAllowed = errors.New("the call is not one the provider may make")
+
+// NewEngine dials only the given socket, whatever the URL says, and runs check on **every new connection** before a byte is sent (review #1162 F2): a connection that does
+// not pass is closed. Keep-alives are off, so every request is a new connection and is checked.
+func NewEngine(socket string, check func(net.Conn) error) *Engine {
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
+			c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
+			if err != nil {
+				return nil, err
+			}
+			if err := check(c); err != nil {
+				_ = c.Close()
+				return nil, err
+			}
+			return c, nil
 		},
 		ResponseHeaderTimeout: callTimeout,
-		MaxIdleConns:          2,
-		IdleConnTimeout:       30 * time.Second,
+		DisableKeepAlives:     true,
 	}
 	return &Engine{c: &http.Client{Transport: tr, Timeout: callTimeout + 10*time.Second}}
 }
@@ -54,6 +92,10 @@ func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %
 
 // call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
 func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
+	if !allowed(method, path) {
+		e.refused.Add(1)
+		return errNotAllowed
+	}
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -75,6 +117,10 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 	}
 	resp, err := e.c.Do(req)
 	if err != nil {
+		var we *workspace.Error
+		if errors.As(err, &we) {
+			return we // a connection whose peer is not the socket's owner (a closed reason of its own)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -136,6 +182,16 @@ func (e *Engine) StopContainer(ctx context.Context, name string) error {
 	return e.call(ctx, http.MethodPost, "/containers/"+name+"/stop", url.Values{"t": {"10"}}, nil, nil)
 }
 
+type networkInfo struct {
+	Internal bool              `json:"Internal"`
+	Labels   map[string]string `json:"Labels"`
+}
+
+func (e *Engine) InspectNetwork(ctx context.Context, name string) (networkInfo, error) {
+	var n networkInfo
+	return n, e.call(ctx, http.MethodGet, "/networks/"+name, nil, nil, &n)
+}
+
 type containerInfo struct {
 	State struct {
 		Status string `json:"Status"`
@@ -148,6 +204,7 @@ func (e *Engine) InspectContainer(ctx context.Context, name string) (containerIn
 }
 
 type listed struct {
+	Names  []string          `json:"Names"`
 	Labels map[string]string `json:"Labels"`
 	State  string            `json:"State"`
 }

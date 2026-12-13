@@ -168,6 +168,9 @@ func goodSocketFS(sock string, uid uint32) cmdFS {
 	return cmdFS{files: map[string]docker.FileInfo{
 		sock:             {Mode: os.ModeSocket | 0o660, UID: uid, GID: 2000},
 		"/run/user/1005": {Mode: os.ModeDir | 0o700, UID: uid, GID: uid},
+		"/run/user":      {Mode: os.ModeDir | 0o755},
+		"/run":           {Mode: os.ModeDir | 0o755},
+		"/":              {Mode: os.ModeDir | 0o755},
 	}}
 }
 
