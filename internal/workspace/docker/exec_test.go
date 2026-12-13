@@ -184,6 +184,7 @@ func TestTheSpawnerRefusesWhatItCannotMapAndExecsNothing(t *testing.T) {
 		"a Dir outside the work directory":          func(s *runner.Spec) { s.Dir = filepath.Join(r.dir, string(wsA), "claude") },
 		"a Dir that climbs out":                     func(s *runner.Spec) { s.Dir = filepath.Join(r.dir, string(wsA), "work") + "/../claude" },
 		"a Dir of another root":                     func(s *runner.Spec) { s.Dir = "/srv/work/proj" },
+		"a sibling of the work directory":           func(s *runner.Spec) { s.Dir = filepath.Join(r.dir, string(wsA), "work2", "sub") },
 		"two CLAUDE_CONFIG_DIR":                     func(s *runner.Spec) { s.Env = append(s.Env, "CLAUDE_CONFIG_DIR=/elsewhere") },
 		"an environment entry without its equals":   func(s *runner.Spec) { s.Env = append(s.Env, "NOEQUALS") },
 		"a relative path":                           func(s *runner.Spec) { s.Path = "claude" },
