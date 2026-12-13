@@ -454,6 +454,8 @@ func TestTheAllowlistHasExactlyTheThreeExecCalls(t *testing.T) {
 		{"POST", "/exec/" + id + "/resize"}, {"GET", "/exec/" + id + "/start"}, {"POST", "/exec/" + id + "/json"}, {"POST", "/containers/other/exec"},
 		{"POST", "/exec/" + strings.ToUpper(id) + "/start"}, {"POST", "/exec/" + id[:63] + "/start"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "/exec"},
 		{"POST", "/exec/" + id + "/start/../kill"},
+		// W3 added the proxy (cirak-px-) to start, stop and inspect: exec never reaches it
+		{"POST", "/containers/cirak-px-" + string(wsA) + "/exec"}, {"POST", "/containers/cirak-eg-" + string(wsA) + "/exec"},
 	} {
 		if allowed(bad[0], bad[1]) {
 			t.Errorf("%s %s allowed", bad[0], bad[1])
