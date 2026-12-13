@@ -387,3 +387,24 @@ func TestADR038AsBuiltW6AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 		}
 	}
 }
+
+// A record whose own receipt is not a plain timestamp (a hand-edited workspaces.json) is no receipt: the path of the export is never built from it.
+func TestARecordWhoseReceiptWalksOutOfItsDirectoryIsNoReceipt(t *testing.T) {
+	for name, stamp := range map[string]string{
+		"a path that lands on the real export": "../" + string(wsA) + "/" + "20261213T100000Z",
+		"a dot segment":                        "..",
+		"a slash":                              "a/b",
+		"empty":                                "",
+	} {
+		d := newDelRig(t, true, 0)
+		r := d.st.recs[wsA]
+		r.Receipt = stamp + ":" + d.exp.Manifest
+		d.st.recs[wsA] = r
+		rc := d.rcpt
+		rc.Ref = r.Receipt
+		wantErr(t, d.p.Delete(context.Background(), wsA, rc), workspace.CodeForbidden, workspace.ReasonReceipt)
+		if n := d.deletes(); len(n) != 0 || len(d.fs.removed) != 0 {
+			t.Errorf("%s: deletes %v removed %v", name, n, d.fs.removed)
+		}
+	}
+}
