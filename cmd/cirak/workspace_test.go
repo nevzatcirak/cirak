@@ -240,3 +240,44 @@ func TestHostStartupDoesNotTouchTheDockerChecks(t *testing.T) {
 		t.Fatal("the host provider read a /proc table")
 	}
 }
+
+// Review #1162 F6: two spellings of one directory are one directory. The comparison resolves the links of the path that exists (and keeps the rest), so a state directory that
+// is a link to the overlay directory, or lies below such a link, is refused.
+func TestDockerStartupResolvesLinksBeforeComparingTheStateAndOverlayDirectories(t *testing.T) {
+	uid := os.Geteuid()
+	base := realDir(t)
+	ov := filepath.Join(base, "overlay")
+	if err := os.Mkdir(ov, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(ov, link); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(base, "other")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	otherLink := filepath.Join(base, "otherlink")
+	if err := os.Symlink(other, otherLink); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ state, overlay string }{
+		"the state directory is a link to the overlay":         {link, ov},
+		"the state directory lies below a link to the overlay": {filepath.Join(link, "ws"), ov},
+		"the overlay is a link to the state directory":         {ov, link},
+		"the overlay lies below a link to the state directory": {ov, filepath.Join(link, "x")},
+		"both are links to the same directory":                 {link, filepath.Join(base, "link")},
+	} {
+		env, sock := dockerStartupEnv(t, c.state, c.overlay)
+		_, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")})
+		if err == nil || !strings.Contains(err.Error(), "workspace.state_dir") || !strings.Contains(err.Error(), "overlay") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// two directories that only look alike through links are two directories
+	env, sock := dockerStartupEnv(t, otherLink, ov)
+	if _, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err == nil || strings.Contains(err.Error(), "overlay directory") {
+		t.Errorf("a link to a different directory: %v", err)
+	}
+}

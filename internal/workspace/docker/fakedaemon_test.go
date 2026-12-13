@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +42,7 @@ type fakeDaemon struct {
 	imageUser  string
 	noImage    bool
 	failAll    bool
+	failOn     string // "METHOD /path-suffix": answer 500 to that request
 	backingFS  string
 	srv        *http.Server
 }
@@ -60,7 +62,32 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 	d.srv = &http.Server{Handler: http.HandlerFunc(d.serve)}
 	go func() { _ = d.srv.Serve(ln) }()
 	t.Cleanup(func() { _ = d.srv.Shutdown(context.Background()) })
+	// F1 (review #1162): at the end of EVERY test, every request the fake saw is one of the allowlisted calls of section 7, written out here and not taken from the
+	// provider, and no delete and no prune was ever sent.
+	t.Cleanup(func() {
+		for _, r := range d.requests() {
+			key := r.Method + " " + strings.TrimPrefix(r.Path, "/"+APIVersion)
+			ok := false
+			for _, re := range testAllowed {
+				ok = ok || re.MatchString(key)
+			}
+			if !ok || r.Method == "DELETE" || strings.Contains(r.Path, "prune") {
+				t.Errorf("the daemon was sent a call that is not on the allowlist: %s", key)
+			}
+		}
+	})
 	return d
+}
+
+var testAllowed = []*regexp.Regexp{
+	regexp.MustCompile(`^GET /info$`),
+	regexp.MustCompile(`^GET /images/[a-z0-9][a-z0-9._:/@-]*/json$`),
+	regexp.MustCompile(`^POST /networks/create$`),
+	regexp.MustCompile(`^POST /containers/create$`),
+	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/(start|stop)$`),
+	regexp.MustCompile(`^GET /containers/json$`),
+	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/json$`),
+	regexp.MustCompile(`^GET /networks/cirak-ws-ws_[a-z2-7]{26}$`),
 }
 
 func (d *fakeDaemon) requests() []req {
@@ -90,6 +117,10 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.reqs = append(d.reqs, req{r.Method, r.URL.Path, r.URL.RawQuery, body})
 	d.mu.Unlock()
+	if d.failOn != "" && r.Method+" "+strings.TrimPrefix(r.URL.Path, "/"+APIVersion) == d.failOn {
+		writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET: forced failure"})
+		return
+	}
 	if d.failAll {
 		writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET: boom at /var/lib/docker/overlay2/xyz"})
 		return
@@ -120,6 +151,13 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		d.networks[name] = b
 		writeJSON(w, 201, map[string]string{"Id": "net-" + name})
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
+		n, ok := d.networks[strings.TrimPrefix(p, "/networks/")]
+		if !ok {
+			writeJSON(w, 404, map[string]string{"message": "no such network"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"Name": n["Name"], "Internal": n["Internal"], "Labels": n["Labels"]})
 	case r.Method == http.MethodPost && p == "/containers/create":
 		name := r.URL.Query().Get("name")
 		if _, dup := d.containers[name]; dup {
@@ -188,6 +226,21 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, 405, map[string]string{"message": "not supported by the fake: " + r.Method + " " + url.PathEscape(p)})
 	}
+}
+
+// plantNetwork puts a network of that name into the daemon (a leftover, or a foreign one).
+func (d *fakeDaemon) plantNetwork(name string, internal bool, labels map[string]string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.networks[name] = map[string]any{"Name": name, "Internal": internal, "Labels": labelsAny(labels)}
+}
+
+func labelsAny(l map[string]string) map[string]any {
+	out := map[string]any{}
+	for k, v := range l {
+		out[k] = v
+	}
+	return out
 }
 
 // plant puts a container the provider did not create (an orphan) into the daemon.

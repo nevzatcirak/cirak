@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -39,10 +40,25 @@ type fakeFS struct {
 }
 
 func newFakeFS() *fakeFS {
-	return &fakeFS{
-		files:  map[string]FileInfo{state: {Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}, "/run/user/1005": {Mode: os.ModeDir | 0o700, UID: 1005, GID: 1005}, "/run/user/1005/docker.sock": {Mode: os.ModeSocket | 0o660, UID: 1005, GID: 2000}},
+	f := &fakeFS{
+		files:  map[string]FileInfo{state: {Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}},
 		groups: map[string]uint32{"cirak-wsx": 2000},
 		free:   200 << 30, fstype: "xfs", options: []string{"rw", "prjquota"},
+	}
+	f.socket("/run/user/1005/docker.sock", 1005)
+	return f
+}
+
+// socket puts a socket of that owner in the tree: its directory is the owner's (0700) and every ancestor is root's (0755), as on a host.
+func (f *fakeFS) socket(path string, owner uint32) {
+	f.files[path] = FileInfo{Mode: os.ModeSocket | 0o660, UID: owner, GID: 2000}
+	dir := filepath.Dir(path)
+	f.files[dir] = FileInfo{Mode: os.ModeDir | 0o700, UID: owner, GID: owner}
+	for d := filepath.Dir(dir); ; d = filepath.Dir(d) {
+		f.files[d] = FileInfo{Mode: os.ModeDir | 0o755, UID: 0, GID: 0}
+		if d == "/" {
+			break
+		}
 	}
 }
 func (f *fakeFS) Lstat(p string) (FileInfo, error) {
@@ -363,18 +379,18 @@ func (m *memState) Remove(_ context.Context, id workspace.ID) error {
 }
 
 type rig struct {
-	d  *fakeDaemon
-	fs *fakeFS
-	st *memState
-	p  *Provider
+	d           *fakeDaemon
+	fs          *fakeFS
+	st          *memState
+	p           *Provider
+	refusedWant int64
 }
 
 func newRig(t *testing.T, mod func(*Config)) *rig {
 	t.Helper()
 	d := newFakeDaemon(t)
 	f := newFakeFS()
-	f.files[filepath.Dir(d.Socket)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1005, GID: 1005}
-	f.files[d.Socket] = FileInfo{Mode: os.ModeSocket | 0o660, UID: 1005, GID: 2000}
+	f.socket(d.Socket, 1005)
 	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{"go-worker":{"image":"` + image + `","harnesses":["opencode"],"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -388,7 +404,7 @@ func newRig(t *testing.T, mod func(*Config)) *rig {
 			}
 			return errors.New("no")
 		},
-		MaxWorkspaces: 8, FS: f,
+		MaxWorkspaces: 8, FS: f, Peer: func(net.Conn) (uint32, error) { return 1005, nil },
 	}
 	if mod != nil {
 		mod(&cfg)
@@ -397,7 +413,14 @@ func newRig(t *testing.T, mod func(*Config)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &rig{d, f, st, p}
+	r := &rig{d: d, fs: f, st: st, p: p}
+	// F1: a provider never even ASKS for a call that is not allowed, so the engine refused none (a test that provokes refusals says how many)
+	t.Cleanup(func() {
+		if got := p.RefusedCalls(); got != r.refusedWant {
+			t.Errorf("the allowlist refused %d calls, want %d: the provider asked for a call it must not make", got, r.refusedWant)
+		}
+	})
+	return r
 }
 
 var spec = workspace.Spec{ID: wsA, Root: "/srv/work/proj", Template: "go-worker"}
@@ -732,13 +755,13 @@ func TestEveryCallStopsOnAnEndedContext(t *testing.T) {
 func TestNewValidatesItsConfigurationAndTheSocketAtStart(t *testing.T) {
 	d := newFakeDaemon(t)
 	f := newFakeFS()
-	f.files[filepath.Dir(d.Socket)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1005, GID: 1005}
+	f.socket(d.Socket, 1005)
 	f.files[d.Socket] = FileInfo{Mode: os.ModeSocket | 0o660, UID: 0, GID: 0} // root-owned: refused at construction
 	ts, _ := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{}}`))
 	base := Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, Group: "cirak-wsx", BridgeUID: 1000, BridgeGID: 1000, Templates: ts, Registry: workspace.NewRegistry(&memState{}), MaxWorkspaces: 8, FS: f}
 	_, err := New(base)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonDaemonSocket)
-	f.files[d.Socket] = FileInfo{Mode: os.ModeSocket | 0o660, UID: 1005, GID: 2000}
+	f.socket(d.Socket, 1005)
 	if _, err := New(base); err != nil {
 		t.Fatalf("a good configuration: %v", err)
 	}
@@ -823,5 +846,265 @@ func TestADR038AsBuiltW2AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 		if !strings.Contains(sec, want) {
 			t.Errorf("the CONTRACTS W2 section lacks %q", want)
 		}
+	}
+}
+
+// ================================================================================================================================================================
+// Review #1162 (the security review of W2): F1 to F5.
+// ================================================================================================================================================================
+
+// ---- F1: the engine sends only what section 7 needs ------------------------------------------------------------------------------------------------------------
+
+func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
+	ok := []struct{ m, p string }{
+		{"GET", "/info"}, {"GET", "/images/registry.example/cirak-ws-go@sha256:" + strings.Repeat("a", 64) + "/json"}, {"GET", "/images/localhost:5000/a/b@sha256:" + strings.Repeat("0", 64) + "/json"},
+		{"POST", "/networks/create"}, {"POST", "/containers/create"},
+		{"POST", "/containers/cirak-ws-" + string(wsA) + "/start"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/stop"},
+		{"GET", "/containers/json"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "/json"}, {"GET", "/networks/cirak-ws-" + string(wsA)},
+	}
+	for _, c := range ok {
+		if !allowed(c.m, c.p) {
+			t.Errorf("%s %s is a call of section 7 and was refused", c.m, c.p)
+		}
+	}
+	bad := []struct{ m, p string }{
+		{"POST", "/networks/prune"}, {"POST", "/images/prune"}, {"POST", "/containers/prune"}, {"POST", "/build/prune"}, {"POST", "/volumes/prune"}, {"POST", "/system/prune"},
+		{"DELETE", "/networks/cirak-ws-" + string(wsA)}, {"DELETE", "/containers/cirak-ws-" + string(wsA)}, {"DELETE", "/images/x"}, {"DELETE", "/info"},
+		{"POST", "/containers/cirak-ws-" + string(wsA) + "/kill"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/update"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/restart"},
+		{"POST", "/containers/cirak-ws-" + string(wsA) + "/exec"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/rename"}, {"PUT", "/containers/cirak-ws-" + string(wsA) + "/archive"},
+		{"POST", "/images/create"}, {"POST", "/build"}, {"POST", "/exec/abc/start"}, {"GET", "/volumes"}, {"POST", "/networks/cirak-ws-" + string(wsA) + "/connect"},
+		{"GET", "/info/../containers/json"}, {"GET", "/images/../../info/json"}, {"GET", "/images/x%2e%2e/json"}, {"POST", "/containers/create/../x/start"}, {"GET", "/containers/json?all=1"}, {"GET", "/info#x"},
+		{"get", "/info"}, {"Get", "/info"}, {"POST", "/info"}, {"GET", "/networks/create"}, {"GET", "/networks/other-name"}, {"POST", "/containers/other/start"},
+		{"POST", "/containers/cirak-ws-ws_x/start"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/start/"}, {"POST", "/containers/cirak-ws-WS_ABCDEFGHIJKLMNOPQRSTUVWXYZ/start"},
+		{"GET", ""}, {"", "/info"}, {"GET", "info"}, {"GET", "/images//json"}, {"GET", "/images/ /json"},
+	}
+	for _, c := range bad {
+		if allowed(c.m, c.p) {
+			t.Errorf("%s %s is not a call of section 7 and was allowed", c.m, c.p)
+		}
+	}
+}
+
+// Calls made through the engine that are not allowlisted never leave: nothing reaches the daemon, and each is counted (a provider that asks for one fails its own test at the end).
+func TestACallOffTheAllowlistIsRefusedBeforeAnythingIsSent(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	n := int64(0)
+	for _, c := range []struct{ m, p string }{
+		{"POST", "/networks/pr" + "une"}, {"DEL" + "ETE", "/networks/cirak-ws-" + string(wsA)}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/kill"}, {"PUT", "/containers/x/archive"}, {"GET", "/volumes"},
+	} {
+		n++
+		if err := r.p.eng.call(ctx, c.m, c.p, nil, nil, nil); err == nil {
+			t.Errorf("%s %s was sent", c.m, c.p)
+		}
+	}
+	if len(r.d.requests()) != 0 {
+		t.Fatalf("a refused call reached the daemon: %v", r.d.requests())
+	}
+	if got := r.p.RefusedCalls(); got != n {
+		t.Fatalf("refused %d, want %d", got, n)
+	}
+	r.refusedWant = n
+}
+
+// The error paths of Create: a failure at each step leaves a `failed` record, deletes nothing and prunes nothing (the leftover network and container are reported by List).
+func TestCreateFailingAtEachStepDeletesAndPrunesNothing(t *testing.T) {
+	for _, step := range []string{"POST /containers/create", "POST /networks/create", "GET /images/" + image + "/json"} {
+		r := newRig(t, nil)
+		r.d.failOn = step
+		_, err := r.p.Create(context.Background(), spec)
+		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
+		if strings.Contains(err.Error(), "DAEMONSECRET") {
+			t.Errorf("%s: the daemon's text leaked", step)
+		}
+		if r.d.count("DELETE", "") != 0 || r.d.count("POST", "prune") != 0 || r.d.count("POST", "/kill") != 0 {
+			t.Errorf("%s: a delete, a prune or a kill was sent: %v", step, r.d.requests())
+		}
+	}
+	// after the record exists, the failure is written down
+	r := newRig(t, nil)
+	r.d.failOn = "POST /containers/create"
+	_, _ = r.p.Create(context.Background(), spec)
+	if rec := r.st.recs[wsA]; rec.Status != workspace.StatusFailed {
+		t.Fatalf("record %+v", rec)
+	}
+}
+
+// ---- F2: the socket is the same socket at every connection --------------------------------------------------------------------------------------------------------
+
+func TestEveryNewConnectionHasThePeerOfTheSocketsOwner(t *testing.T) {
+	ctx := context.Background()
+	for name, peer := range map[string]func(net.Conn) (uint32, error){
+		"root (a rootful daemon behind the path)": func(net.Conn) (uint32, error) { return 0, nil },
+		"the Bridge's own uid":                    func(net.Conn) (uint32, error) { return 1000, nil },
+		"another user than the socket's owner":    func(net.Conn) (uint32, error) { return 1006, nil },
+		"a peer that cannot be read":              func(net.Conn) (uint32, error) { return 0, errors.New("no creds") },
+	} {
+		r := newRig(t, func(c *Config) { c.Peer = peer })
+		_, err := r.p.Create(ctx, spec)
+		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonDaemonSocket)
+		if len(r.d.requests()) != 0 {
+			t.Errorf("%s: a request was sent over a connection whose peer is wrong", name)
+		}
+		if len(r.st.recs) != 0 || len(r.fs.mkdirs) != 0 {
+			t.Errorf("%s: a record or a directory was made", name)
+		}
+	}
+	// the check is made at EVERY new connection, not once: the daemon behind the path changes after the first request
+	n := 0
+	r := newRig(t, func(c *Config) {
+		c.Peer = func(net.Conn) (uint32, error) {
+			n++
+			if n > 1 {
+				return 0, nil // the socket now leads to a rootful daemon
+			}
+			return 1005, nil
+		}
+	})
+	if _, err := r.p.Create(ctx, spec); err == nil {
+		t.Fatal("a create went through a connection that changed owner")
+	}
+	if n < 2 {
+		t.Fatalf("the peer was read %d time(s): it must be read at every new connection", n)
+	}
+}
+
+func TestTheSocketsAncestorsAreTheOwnersOrRootsAndNobodyElseCanWriteThem(t *testing.T) {
+	const sock = "/run/user/1005/docker.sock"
+	for name, mod := range map[string]func(*fakeFS){
+		"a group-writable parent of another group":   func(f *fakeFS) { f.files["/run/user/1005"] = FileInfo{Mode: os.ModeDir | 0o770, UID: 1005, GID: 3000} },
+		"a parent owned by a third user":             func(f *fakeFS) { f.files["/run/user/1005"] = FileInfo{Mode: os.ModeDir | 0o700, UID: 4242, GID: 4242} },
+		"a root-owned 0775 parent":                   func(f *fakeFS) { f.files["/run/user/1005"] = FileInfo{Mode: os.ModeDir | 0o775, UID: 0, GID: 0} },
+		"a world-writable grandparent":               func(f *fakeFS) { f.files["/run/user"] = FileInfo{Mode: os.ModeDir | 0o757, UID: 0, GID: 0} },
+		"a group-writable grandparent":               func(f *fakeFS) { f.files["/run/user"] = FileInfo{Mode: os.ModeDir | 0o775, UID: 0, GID: 3000} },
+		"a grandparent that is a link":               func(f *fakeFS) { f.files["/run/user"] = FileInfo{Mode: os.ModeSymlink | 0o777, UID: 0, GID: 0} },
+		"a grandparent owned by a third user":        func(f *fakeFS) { f.files["/run"] = FileInfo{Mode: os.ModeDir | 0o755, UID: 4242, GID: 4242} },
+		"a grandparent owned by the Bridge":          func(f *fakeFS) { f.files["/run"] = FileInfo{Mode: os.ModeDir | 0o755, UID: 1000, GID: 1000} },
+		"a sticky world-writable ancestor like /tmp": func(f *fakeFS) { f.files["/run"] = FileInfo{Mode: os.ModeDir | os.ModeSticky | 0o777, UID: 0, GID: 0} },
+		"an ancestor that cannot be read":            func(f *fakeFS) { delete(f.files, "/run") },
+	} {
+		f := newFakeFS()
+		mod(f)
+		wantErr(t, CheckSocket(f, sock, 1000), workspace.CodeForbidden, workspace.ReasonDaemonSocket)
+		_ = name
+	}
+	// what is fine: a root-owned parent that nobody else can write, and the owner's own chain
+	f := newFakeFS()
+	f.files["/run/user/1005"] = FileInfo{Mode: os.ModeDir | 0o755, UID: 0, GID: 0}
+	if err := CheckSocket(f, sock, 1000); err != nil {
+		t.Fatalf("a root-owned 0755 parent: %v", err)
+	}
+	g := newFakeFS()
+	g.socket("/home/cirak-ws/.docker/run/docker.sock", 1005)
+	g.files["/home/cirak-ws"] = FileInfo{Mode: os.ModeDir | 0o750, UID: 1005, GID: 1005}
+	if err := CheckSocket(g, "/home/cirak-ws/.docker/run/docker.sock", 1000); err != nil {
+		t.Fatalf("the owner's own chain: %v", err)
+	}
+}
+
+// ---- F3: the secret is inside the workspace's own directory ------------------------------------------------------------------------------------------------------
+
+func TestASecretMountSourceMustBeInsideTheWorkspaceDirectory(t *testing.T) {
+	ctx := context.Background()
+	inside := state + "/" + string(wsA) + "/opencode.password"
+	for name, src := range map[string]string{
+		"another file":                   "/etc/shadow",
+		"another workspace's directory":  state + "/" + string(wsB) + "/opencode.password",
+		"a dot-dot out of the directory": state + "/" + string(wsA) + "/../" + string(wsB) + "/opencode.password",
+		"the state directory itself":     state,
+		"the workspace directory itself": state + "/" + string(wsA),
+		"a relative path":                "opencode.password",
+		"the Docker socket":              "/var/run/docker.sock",
+		"an unclean path inside":         state + "/" + string(wsA) + "//opencode.password",
+	} {
+		r := newRig(t, func(c *Config) { c.SecretPath = func(workspace.ID) (string, bool) { return src, true } })
+		_, err := r.p.Create(ctx, spec)
+		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
+		if r.d.count("POST", "/containers/create") != 0 || r.d.count("POST", "/networks/create") != 0 {
+			t.Errorf("%s: a container or network was made", name)
+		}
+	}
+	r := newRig(t, func(c *Config) { c.SecretPath = func(workspace.ID) (string, bool) { return inside, true } })
+	if _, err := r.p.Create(ctx, spec); err != nil {
+		t.Fatalf("a secret inside the directory: %v", err)
+	}
+	mounts := r.d.containers["cirak-ws-"+string(wsA)].Body["HostConfig"].(map[string]any)["Mounts"].([]any)
+	if len(mounts) != 3 {
+		t.Fatalf("mounts %d", len(mounts))
+	}
+}
+
+// ---- F4: a network that already has the name is ours, and internal ------------------------------------------------------------------------------------------------
+
+func TestAnExistingNetworkIsUsedOnlyWhenItIsInternalAndThisBridgesOwn(t *testing.T) {
+	ctx := context.Background()
+	name := "cirak-ws-" + string(wsA)
+	ours := map[string]string{"cirak.workspace": string(wsA), "cirak.bridge": bridg}
+	r := newRig(t, nil)
+	r.d.plantNetwork(name, true, ours)
+	if _, err := r.p.Create(ctx, spec); err != nil {
+		t.Fatalf("a leftover network of ours: %v", err)
+	}
+	if r.d.count("GET", "/networks/") != 1 {
+		t.Fatalf("the existing network was not inspected: %v", r.d.requests())
+	}
+	for what, c := range map[string]struct {
+		internal bool
+		labels   map[string]string
+	}{
+		"not internal":             {false, ours},
+		"another Bridge's":         {true, map[string]string{"cirak.workspace": string(wsA), "cirak.bridge": "another-bridge"}},
+		"another workspace's":      {true, map[string]string{"cirak.workspace": string(wsB), "cirak.bridge": bridg}},
+		"without labels":           {true, nil},
+		"not internal and foreign": {false, nil},
+	} {
+		x := newRig(t, nil)
+		x.d.plantNetwork(name, c.internal, c.labels)
+		_, err := x.p.Create(ctx, spec)
+		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
+		if x.d.count("POST", "/containers/create") != 0 || x.d.count("DELETE", "") != 0 {
+			t.Errorf("%s: a container was made or something was deleted", what)
+		}
+	}
+}
+
+// ---- F5: a container of this Bridge with an unusable workspace label is still reported ---------------------------------------------------------------------------
+
+func TestAContainerWithThisBridgesLabelAndABadWorkspaceLabelIsAnOrphanByName(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, nil)
+	if _, err := r.p.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	r.d.plant("weird-label", "ws_x", bridg, "running")
+	r.d.plant("no-workspace-label", "", bridg, "exited")
+	r.d.plant("bad name \n with controls", "", bridg, "running")
+	got, err := r.p.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[workspace.ID]workspace.Workspace{}
+	for _, w := range got {
+		byID[w.ID] = w
+	}
+	for _, n := range []workspace.ID{"weird-label", "no-workspace-label"} {
+		w, ok := byID[n]
+		if !ok || !w.Orphaned || w.Status != workspace.StatusUnknown || w.Kind != "docker" {
+			t.Errorf("%s: %+v (%v)", n, w, ok)
+		}
+	}
+	// a name with control characters is shown with them replaced, never raw
+	for id := range byID {
+		for _, c := range string(id) {
+			if c < 0x20 || c == 0x7f {
+				t.Errorf("an orphan's name carries a control character: %q", id)
+			}
+		}
+	}
+	if len(got) != 4 {
+		t.Fatalf("list %+v", got)
+	}
+	if r.d.count("DELETE", "") != 0 || r.d.count("POST", "/stop") != 0 {
+		t.Fatal("an orphan was touched")
 	}
 }

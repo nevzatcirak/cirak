@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,7 +24,16 @@ const (
 
 // Engine is a minimal client of the Docker Engine API over the daemon's Unix socket (stdlib HTTP, no SDK). It has no method that deletes, pulls, execs or kills: the
 // provider cannot ask for them.
-type Engine struct{ c *http.Client }
+type Engine struct {
+	c       *http.Client
+	refused atomic.Int64
+}
+
+// Refused counts the calls the allowlist refused before sending (a provider that never asks for a forbidden one leaves it at 0).
+func (e *Engine) Refused() int64 { return e.refused.Load() }
+
+// allowed is the allowlist of section 7: STUB (no behaviour yet).
+func allowed(method, path string) bool { return true }
 
 // NewEngine dials only the given socket, whatever the URL says.
 func NewEngine(socket string) *Engine {

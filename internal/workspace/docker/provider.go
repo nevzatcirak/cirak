@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"regexp"
 	"sort"
@@ -29,6 +30,8 @@ type Config struct {
 	SecretPath func(id workspace.ID) (string, bool)
 	FS         FS
 	Now        func() time.Time
+	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. STUB.
+	Peer func(net.Conn) (uint32, error)
 }
 
 var (
@@ -61,6 +64,9 @@ func New(cfg Config) (*Provider, error) {
 }
 
 func (p *Provider) Kind() string { return "docker" }
+
+// RefusedCalls is how many Engine calls the allowlist refused: the provider asks for none that is forbidden, so it stays 0.
+func (p *Provider) RefusedCalls() int64 { return p.eng.Refused() }
 
 func unavailable() error {
 	return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonUnavailable}
