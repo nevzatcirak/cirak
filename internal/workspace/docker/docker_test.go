@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -826,7 +827,7 @@ func TestTheDockerPackageHasNoDeletePullExecOrSDK(t *testing.T) {
 		if f != "engine.go" && (strings.Contains(s, "MethodDelete") || strings.Contains(s, `"DELETE"`)) {
 			t.Errorf("%s names a DELETE", f)
 		}
-		if f == "engine.go" && (strings.Count(s, "http.MethodDelete") != 2 || strings.Contains(s, "force") || strings.Contains(s, "v=1") || strings.Contains(s, `"v"`)) {
+		if f == "engine.go" && (strings.Count(s, "http.MethodDelete") != 2 || regexp.MustCompile(`force=|\bforce\b|v=1|"v"`).MatchString(strings.ReplaceAll(s, "enforces", ""))) {
 			t.Errorf("engine.go names DELETE calls other than its two, or a force or a volume")
 		}
 		for _, bad := range []string{"/images/create", "/volumes", "/containers/prune", "/kill", "github.com/docker", "github.com/moby", "os/exec", "/var/run/docker.sock\", "} {
@@ -934,7 +935,7 @@ func TestACallOffTheAllowlistIsRefusedBeforeAnythingIsSent(t *testing.T) {
 	ctx := context.Background()
 	n := int64(0)
 	for _, c := range []struct{ m, p string }{
-		{"POST", "/networks/pr" + "une"}, {"DEL" + "ETE", "/networks/cirak-ws-" + string(wsA)}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/kill"}, {"PUT", "/containers/x/archive"}, {"GET", "/volumes"},
+		{"POST", "/networks/pr" + "une"}, {"DEL" + "ETE", "/images/x"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/kill"}, {"PUT", "/containers/x/archive"}, {"GET", "/volumes"},
 	} {
 		n++
 		if err := r.p.eng.call(ctx, c.m, c.p, nil, nil, nil); err == nil {

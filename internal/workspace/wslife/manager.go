@@ -160,6 +160,7 @@ func (m *Manager) Tick(ctx context.Context) error {
 			m.dormant(ctx, r.ID)
 		}
 	}
+	m.sweepDeletes(ctx)
 	return nil
 }
 
@@ -456,6 +457,31 @@ type Candidate struct {
 
 var stampRe = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z$`)
 
+// exportReason is why a dormant workspace's record is not a basis for a delete, or "" when it is: a receipt, an export that re-verifies now, no stashes, every session archived.
+func (m *Manager) exportReason(ctx context.Context, r workspace.Record) string {
+	stamp, sha, found := strings.Cut(r.Receipt, ":")
+	if !found || !stampRe.MatchString(stamp) || !receiptHex.MatchString(sha) {
+		return "no_receipt"
+	}
+	nk, err := Verify(filepath.Join(m.d.ArtifactDir, string(r.ID), stamp), sha)
+	switch {
+	case err != nil:
+		return "export_unverified"
+	case nk.Stashes > 0:
+		return "stashes"
+	case m.d.Sessions == nil:
+		return "sessions_unknown"
+	}
+	n, err := m.d.Sessions.NotArchived(ctx, r.ID)
+	switch {
+	case err != nil:
+		return "sessions_unknown"
+	case n > 0:
+		return "sessions_not_archived"
+	}
+	return ""
+}
+
 // Candidates reports the dormant workspaces older than delete_after_days (nothing when the key is off). One is eligible only with a receipt, an export that re-verifies now, no
 // stash, and every session archived (section 6.2, 6.3). It deletes nothing and writes no line: it is a report.
 func (m *Manager) Candidates(ctx context.Context) ([]Candidate, error) {
@@ -473,30 +499,7 @@ func (m *Manager) Candidates(ctx context.Context) ([]Candidate, error) {
 		if r.Status != workspace.StatusDormant || m.d.Now().Sub(r.UpdatedAt) < time.Duration(days)*24*time.Hour {
 			continue
 		}
-		c := Candidate{ID: r.ID}
-		stamp, sha, found := strings.Cut(r.Receipt, ":")
-		switch {
-		case !found || !stampRe.MatchString(stamp) || !receiptHex.MatchString(sha):
-			c.Reason = "no_receipt"
-		default:
-			nk, err := Verify(filepath.Join(m.d.ArtifactDir, string(r.ID), stamp), sha)
-			switch {
-			case err != nil:
-				c.Reason = "export_unverified"
-			case nk.Stashes > 0:
-				c.Reason = "stashes"
-			case m.d.Sessions == nil:
-				c.Reason = "sessions_unknown"
-			default:
-				n, err := m.d.Sessions.NotArchived(ctx, r.ID)
-				switch {
-				case err != nil:
-					c.Reason = "sessions_unknown"
-				case n > 0:
-					c.Reason = "sessions_not_archived"
-				}
-			}
-		}
+		c := Candidate{ID: r.ID, Reason: m.exportReason(ctx, r)}
 		c.Eligible = c.Reason == ""
 		out = append(out, c)
 	}

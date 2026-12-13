@@ -56,7 +56,7 @@ func TestWorkspaceTransitionFieldsAreClosed(t *testing.T) {
 	var bad []Fields
 	for k, v := range map[string]string{
 		"title": "x", "directory": "/srv/p", "prompt": "p", "path": "/etc/passwd", "session_id": "opencode:ses_a",
-		"transition": "delete", "workspace_id": "ws_x", "reason": "has space", "files": "-1", "bytes": "1.5", "outcome": "deleted",
+		"transition": "remove", "workspace_id": "ws_x", "reason": "has space", "files": "-1", "bytes": "1.5", "outcome": "deleted",
 	} {
 		f := goodWS()
 		f[k] = v

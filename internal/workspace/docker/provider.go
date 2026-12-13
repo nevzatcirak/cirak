@@ -78,6 +78,13 @@ func New(cfg Config) (*Provider, error) {
 		cfg.FS == nil || cfg.MaxWorkspaces < 1 || cfg.BridgeUID == 0 {
 		return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 	}
+	if cfg.Delete != nil {
+		d := *cfg.Delete // a copy: the caller's value is never changed
+		if err := checkDeleteConfig(cfg.StateDir, &d); err != nil {
+			return nil, err
+		}
+		cfg.Delete = &d
+	}
 	if cfg.OpenCode != nil {
 		oc := *cfg.OpenCode // a copy: the caller's value is never changed
 		if !proxyImagePattern.MatchString(oc.ProxyImage) {
@@ -230,7 +237,13 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 			return workspaceOf(r), nil
 		}
 	}
-	if len(recs) >= p.cfg.MaxWorkspaces {
+	live := 0
+	for _, r := range recs {
+		if r.Status != workspace.StatusDeleted {
+			live++ // a deleted workspace is a tombstone: it takes no slot
+		}
+	}
+	if live >= p.cfg.MaxWorkspaces {
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
 	}
 	if err := p.verify(ctx); err != nil {
@@ -532,7 +545,6 @@ func safeName(names []string) string {
 func (p *Provider) Archive(context.Context, workspace.ID, workspace.ArtifactSink) (workspace.Receipt, error) {
 	return workspace.Receipt{}, notBuilt()
 }
-func (p *Provider) Delete(context.Context, workspace.ID, workspace.Receipt) error { return notBuilt() }
 
 // OpenCode is the endpoint of a **running** workspace's OpenCode: the forwarder's Unix socket and a reference to the password file, never the password. The daemon is asked
 // (a record that says running is not enough); a stopped, created or unknown-state workspace has no endpoint, and without an Upstream (7.4's mechanism, not built) there is none.
