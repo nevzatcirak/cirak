@@ -218,7 +218,8 @@ func demux(r io.Reader, f func(stream byte, p []byte) error) error {
 // execChild is a runner.Child whose process lives in the container. It is reaped (Wait known, GroupEmpty true) only on proof: the wrapper's marker reports an empty group
 // and is the last thing on the stream, the daemon says the instance no longer runs and the wrapper exited 0 (its normal end, after its own reap), AND the witness, which
 // looks from outside the container, sees nothing of the run left. The marker alone is advisory: a same-uid child can write the wrapper's stderr and kill the wrapper
-// (review #1171 F1). Without a witness nothing is ever proven.
+// (review #1171 F1), and one that may ptrace its parent can force the wrapper's exit 0 as well (review #1174 N1): only the witness is independent, the other
+// conditions are necessary and never a substitute for it. Without a witness nothing is ever proven.
 type execChild struct {
 	eng     *Engine
 	id      string
