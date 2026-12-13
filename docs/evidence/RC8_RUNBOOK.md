@@ -172,6 +172,12 @@ Set them in code-server's user settings (`extension/cirak-attach/README.md:5-15`
 `cirakAttach.claudeBinary` and `cirakAttach.claudeConfigDir`. There are no defaults for URLs or paths. The password file is a path
 (`0600`, yours), never the password.
 
+`cirak console install-extension --print-settings` (task #1185) prints these keys from the effective configuration as JSON for code-server's
+settings.json (no secret: the password stays a file path) and names, on stderr, each key it cannot print. On a host whose dashboard is a Unix
+socket it cannot print `cirakAttach.consoleUrl` and exits 1: ADR-037 DESIGN-QUESTION 2. **rc.8 finding (2026-12-13):** the link opens the
+folder but no attach terminal, because code-server delivers no page query to an extension (ADR-037 DESIGN-QUESTION 1); L1 to L4 below stay
+UNVERIFIED until both questions are decided.
+
 ## 3. Live check list
 
 The "Open in VS Code" link of a session's page carries `&harness=<h>&session=<id>` (`internal/console/deeplink.go:138-149`) and appears
