@@ -557,6 +557,10 @@ func TestCreateWithACorruptStateFileRefusesBeforeTheDaemonIsTouched(t *testing.T
 	if r.d.count("POST", "/containers/create") != 0 || r.d.count("POST", "/networks/create") != 0 {
 		t.Fatal("a container or network was made without a readable state file")
 	}
+	// before the daemon is touched, and before the host is: no request at all, and no directory made
+	if len(r.d.requests()) != 0 || len(r.fs.mkdirs) != 0 {
+		t.Fatalf("a corrupt state file did not stop the create at once: %d requests, %d directories", len(r.d.requests()), len(r.fs.mkdirs))
+	}
 }
 
 func TestCreateStopsAtTheWorkspaceCapAndAtTheDiskWatermark(t *testing.T) {
