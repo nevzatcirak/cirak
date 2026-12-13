@@ -1,0 +1,166 @@
+//go:build linux
+
+package docker
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const maxForwardConns = 64
+
+type forwarder struct {
+	path   string
+	ln     net.Listener
+	peer   func(net.Conn) (uint32, error)
+	uid    uint32
+	dial   func(context.Context) (net.Conn, error)
+	ctx    context.Context
+	cancel context.CancelFunc
+	sem    chan struct{}
+	wg     sync.WaitGroup
+	once   sync.Once
+	mu     sync.Mutex
+	live   map[net.Conn]struct{}
+}
+
+func (f *forwarder) Path() string { return f.path }
+
+// ListenForwarder listens on `<dir>/opencode.sock` (7.4). The directory must be a clean absolute path, not a link, 0700 and the Bridge's own (it is the workspace's private
+// directory); a path at the socket that is not a socket is never replaced; the socket is made 0600; and every connection must come from the Bridge's own uid (SO_PEERCRED),
+// else it is closed before anything is dialled. At most 64 connections are served at once.
+func ListenForwarder(dir string, bridgeUID uint32, peer func(net.Conn) (uint32, error), dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
+	bad := errors.New("the forwarder cannot be opened")
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || peer == nil || dial == nil || bridgeUID == 0 {
+		return nil, bad
+	}
+	di, err := os.Lstat(dir)
+	if err != nil || di.Mode()&os.ModeSymlink != 0 || !di.IsDir() || di.Mode().Perm() != 0o700 {
+		return nil, bad
+	}
+	if st, ok := di.Sys().(*syscall.Stat_t); !ok || st.Uid != bridgeUID {
+		return nil, bad
+	}
+	path := filepath.Join(dir, "opencode.sock")
+	if li, err := os.Lstat(path); err == nil {
+		if li.Mode()&os.ModeSocket == 0 {
+			return nil, bad
+		}
+		if os.Remove(path) != nil {
+			return nil, bad
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, bad
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, bad
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(path)
+		return nil, bad
+	}
+	if i, err := os.Lstat(path); err != nil || i.Mode()&os.ModeSocket == 0 || i.Mode().Perm() != 0o600 {
+		_ = ln.Close()
+		_ = os.Remove(path)
+		return nil, bad
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &forwarder{path: path, ln: ln, peer: peer, uid: bridgeUID, dial: dial, ctx: ctx, cancel: cancel, sem: make(chan struct{}, maxForwardConns), live: map[net.Conn]struct{}{}}
+	f.wg.Add(1)
+	go f.accept()
+	return f, nil
+}
+
+func (f *forwarder) accept() {
+	defer f.wg.Done()
+	for {
+		c, err := f.ln.Accept()
+		if err != nil {
+			return
+		}
+		select {
+		case f.sem <- struct{}{}:
+		default:
+			_ = c.Close()
+			continue
+		}
+		f.wg.Add(1)
+		go func() {
+			defer f.wg.Done()
+			defer func() { <-f.sem }()
+			f.serve(c)
+		}()
+	}
+}
+
+func (f *forwarder) track(c net.Conn) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctx.Err() != nil {
+		return false
+	}
+	f.live[c] = struct{}{}
+	return true
+}
+
+func (f *forwarder) untrack(c net.Conn) {
+	f.mu.Lock()
+	delete(f.live, c)
+	f.mu.Unlock()
+	_ = c.Close()
+}
+
+func (f *forwarder) serve(c net.Conn) {
+	if !f.track(c) {
+		_ = c.Close()
+		return
+	}
+	defer f.untrack(c)
+	if uid, err := f.peer(c); err != nil || uid != f.uid {
+		return
+	}
+	dctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	u, err := f.dial(dctx)
+	cancel()
+	if err != nil || u == nil {
+		return
+	}
+	if !f.track(u) {
+		_ = u.Close()
+		return
+	}
+	defer f.untrack(u)
+	done := make(chan struct{}, 2)
+	cp := func(dst, src net.Conn) {
+		_, _ = io.Copy(dst, src)
+		done <- struct{}{}
+	}
+	go cp(u, c)
+	go cp(c, u)
+	<-done // one side ended: both are closed by the deferred untrack calls, which ends the other copy
+}
+
+// Close stops listening, removes the socket, ends every live connection and waits for them. Closing twice is fine.
+func (f *forwarder) Close() error {
+	f.once.Do(func() {
+		f.cancel()
+		_ = f.ln.Close()
+		_ = os.Remove(f.path)
+		f.mu.Lock()
+		for c := range f.live {
+			_ = c.Close()
+		}
+		f.mu.Unlock()
+		f.wg.Wait()
+	})
+	return nil
+}

@@ -2,21 +2,33 @@ package docker
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// ADR-038 slice W3 (sections 4.3, 7.4 and 12): OpenCode per workspace. STUBS: no behaviour yet.
+// ADR-038 slice W3 (sections 4.3, 7.4 and 12), the Docker side: the password of a workspace, the egress proxy, the refusal of any port binding and the Unix-socket forwarder that
+// is the only way from the Bridge into a workspace's OpenCode. Fake daemon only: the way the forwarder reaches the container (Upstream) is not built, and live is W7.
 
 // OpenCodePort is the port `opencode serve` listens on inside the workspace network: never published, never bound on the host.
 const OpenCodePort = 4096
 
 // ProxyPort is the port of the egress proxy inside the workspace network.
 const ProxyPort = 3128
+
+const (
+	proxyConfTarget = "/etc/cirak-proxy/allow.conf"
+	secretTarget    = "/run/secrets/opencode"
+)
 
 // Forwarder is the only path from the Bridge into a workspace's OpenCode (7.4): a Unix socket in the workspace's private directory.
 type Forwarder interface {
@@ -26,26 +38,112 @@ type Forwarder interface {
 
 // OpenCodeConfig turns W3 on for the templates that name the `opencode` harness. nil leaves the provider as W2 built it.
 type OpenCodeConfig struct {
-	Rand       io.Reader
+	// Rand is the source of the passwords; nil is the system's.
+	Rand io.Reader
+	// ProxyImage is the egress proxy's image, pinned by digest (DESIGN-QUESTION: the ADR puts it in the templates file as `egress_proxy_image`; here it is the wiring's).
 	ProxyImage string
-	WriteNew   func(path string, data []byte, perm os.FileMode) error
-	Upstream   func(ctx context.Context, id workspace.ID) (net.Conn, error)
-	Listen     func(dir string, dial func(context.Context) (net.Conn, error)) (Forwarder, error)
+	// WriteNew writes a file that must not exist yet, never through a link, with the given mode (OSWriteNew in production).
+	WriteNew func(path string, data []byte, perm os.FileMode) error
+	// Upstream opens a connection to the workspace's OpenCode port inside its network. It is the mechanism of 7.4 that is **not built** (DESIGN-QUESTION 1): without it
+	// OpenCode answers provider_not_built and no forwarder is opened.
+	Upstream func(ctx context.Context, id workspace.ID) (net.Conn, error)
+	// Listen opens the forwarder in a workspace's directory; nil is ListenForwarder as the Bridge's uid.
+	Listen func(dir string, dial func(context.Context) (net.Conn, error)) (Forwarder, error)
 }
 
-func ProxyName(id workspace.ID) string { return "" }
+var proxyImagePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
 
-// ProxyConfig is the proxy's allow list: one exact host name per line.
-func ProxyConfig(domains []string) []byte      { return nil }
-func EgressNetworkName(id workspace.ID) string { return "" }
+func ProxyName(id workspace.ID) string         { return "cirak-px-" + string(id) }
+func EgressNetworkName(id workspace.ID) string { return "cirak-eg-" + string(id) }
 
-// NewPassword is a fresh password: 32 random bytes as 64 hex characters.
-func NewPassword(r io.Reader) (string, error) { return "", nil }
+// NewPassword is a fresh password: 32 random bytes as 64 hex characters. A source that gives fewer bytes, or none, makes none.
+func NewPassword(r io.Reader) (string, error) {
+	if r == nil {
+		return "", errors.New("no source of randomness")
+	}
+	b := make([]byte, 32)
+	if _, err := io.ReadFull(r, b); err != nil {
+		return "", errors.New("the source of randomness failed")
+	}
+	return hex.EncodeToString(b), nil
+}
 
-// CheckNoPorts refuses a create body that carries any port binding, exposed port or publish flag.
-func CheckNoPorts(raw []byte) error { return nil }
+// ProxyConfig is the proxy's allow list: one exact host name per line, nothing else.
+func ProxyConfig(domains []string) []byte {
+	var b strings.Builder
+	for _, d := range domains {
+		b.WriteString(d)
+		b.WriteByte('\n')
+	}
+	return []byte(b.String())
+}
 
-// ListenForwarder listens on `<dir>/opencode.sock`.
-func ListenForwarder(dir string, bridgeUID uint32, peer func(net.Conn) (uint32, error), dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
-	return nil, errors.New("stub")
+// CheckNoPorts refuses a create body that carries any port binding, exposed port or publish flag, at any depth and in any letter case (the daemon's JSON decoding is case
+// insensitive), loopback included, whether the value is empty or not: a published port, even on 127.0.0.1, is reachable by every local uid (7.4). A body that cannot be read is refused.
+func CheckNoPorts(raw []byte) error {
+	var v any
+	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil {
+		return errNotAllowed
+	}
+	if hasPortKey(v, 0) {
+		return errNotAllowed
+	}
+	return nil
+}
+
+func hasPortKey(v any, depth int) bool {
+	if depth > 32 {
+		return true // a body this deep is not one the provider builds
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			switch strings.ToLower(k) {
+			case "portbindings", "exposedports", "publishallports", "hostport", "hostip":
+				return true
+			}
+			if hasPortKey(e, depth+1) {
+				return true
+			}
+		}
+	case []any:
+		for _, e := range x {
+			if hasPortKey(e, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// openCodeBody adds to the harness container what W3 gives it: the proxy as its only way out and the command that serves OpenCode on the workspace network. The command's
+// exact flags and how `opencode serve` reads the password from /run/secrets/opencode are UNVERIFIED (U2, W7): the password is never an argument or an environment variable.
+func openCodeBody(b ContainerBody, id workspace.ID) ContainerBody {
+	p := "http://" + ProxyName(id) + ":3128"
+	b.Env = []string{"HTTPS_PROXY=" + p, "https_proxy=" + p}
+	b.Cmd = []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"}
+	return b
+}
+
+// BuildProxyBody is the egress proxy's create body: 7.3's hardening (every capability dropped, a read-only root file system, limits, no restart, no port, no device, no socket,
+// its own non-root user), on the workspace's internal network (the egress network is joined after the create), with the allow list as its only mount, read-only.
+func BuildProxyBody(id workspace.ID, bridgeID, stateDir, image, user string) ContainerBody {
+	return ContainerBody{
+		Image:  image,
+		User:   user,
+		Labels: map[string]string{"cirak.workspace": string(id), "cirak.bridge": bridgeID, "cirak.role": "egress-proxy"},
+		HostConfig: hostConfig{
+			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "size=64m"},
+			PidsLimit: 128, Memory: 256 << 20, NanoCpus: 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"},
+			Mounts: []mount{{Type: "bind", Source: filepath.Join(stateDir, string(id), "proxy.conf"), Target: proxyConfTarget, ReadOnly: true}},
+		},
+	}
+}
+
+func newPassword(oc *OpenCodeConfig) (string, error) {
+	r := oc.Rand
+	if r == nil {
+		r = rand.Reader
+	}
+	return NewPassword(r)
 }
