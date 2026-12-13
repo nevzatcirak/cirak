@@ -1,0 +1,23 @@
+// Package docker is ADR-038 slice W2: the Docker provider over the Engine API (create, start, stop, list, status), the rootless socket check, the ownership pin of the
+// workspace directories and the disk quota or watermark. It speaks stdlib HTTP over the daemon's Unix socket (no Docker SDK), it is tested against a fake daemon only,
+// and it never deletes anything: removal is W6, with a receipt, and an orphan is reported and left alone.
+package docker
+
+import "os"
+
+// FileInfo is what the checks need of a path: its type and permission bits (os.ModeSocket, os.ModeSymlink, os.ModeDir, os.ModeSetgid) and its owner. Lstat never follows a link.
+type FileInfo struct {
+	Mode     os.FileMode
+	UID, GID uint32
+}
+
+// FS is every file system fact and change of this package, behind an interface so the checks run against a fake (the production one is osfs_linux.go).
+type FS interface {
+	Lstat(path string) (FileInfo, error)
+	Mkdir(path string, perm os.FileMode) error
+	Chown(path string, uid, gid int) error // -1 leaves the user or the group as it is
+	Chmod(path string, mode os.FileMode) error
+	LookupGroup(name string) (gid uint32, err error)
+	FreeBytes(path string) (uint64, error)
+	Backing(path string) (fstype string, options []string, err error) // the file system holding path and its mount options
+}

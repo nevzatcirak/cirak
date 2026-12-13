@@ -1,0 +1,217 @@
+package docker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// APIVersion is the Engine API version the provider speaks (Docker 20.10 and later answer it). It is a pinned constant: UNVERIFIED against the live daemon (W7).
+const APIVersion = "v1.41"
+
+const (
+	maxEngineBody = 1 << 20
+	callTimeout   = 60 * time.Second
+)
+
+// Engine is a minimal client of the Docker Engine API over the daemon's Unix socket (stdlib HTTP, no SDK). It has no method that deletes, pulls, execs or kills: the
+// provider cannot ask for them.
+type Engine struct {
+	c       *http.Client
+	refused atomic.Int64
+}
+
+// Refused counts the calls the allowlist refused before sending (a provider that never asks for a forbidden one leaves it at 0).
+func (e *Engine) Refused() int64 { return e.refused.Load() }
+
+var (
+	reImage     = regexp.MustCompile(`^/images/[a-z0-9][a-z0-9._:/@-]*/json$`)
+	reContainer = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/(start|stop|json)$`)
+	reNetwork   = regexp.MustCompile(`^/networks/cirak-ws-ws_[a-z2-7]{26}$`)
+)
+
+// allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, `GET /images/{ref}/json`, `POST /networks/create`,
+// `POST /containers/create`, `POST /containers/{name}/start`, `POST /containers/{name}/stop`, `GET /containers/json`, `GET /containers/{name}/json` and
+// `GET /networks/{name}`, where {name} is a workspace's own name. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
+// everything else (a DELETE, a prune, a kill, an update, an exec, a pull, a volume, a build) is refused before a request exists.
+func allowed(method, path string) bool {
+	if strings.Contains(path, "..") || strings.Contains(path, "//") {
+		return false
+	}
+	switch method + " " + path {
+	case "GET /info", "POST /networks/create", "POST /containers/create", "GET /containers/json":
+		return true
+	}
+	switch method {
+	case "GET":
+		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && reContainer.MatchString(path) || reNetwork.MatchString(path)
+	case "POST":
+		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json")
+	}
+	return false
+}
+
+var errNotAllowed = errors.New("the call is not one the provider may make")
+
+// NewEngine dials only the given socket, whatever the URL says, and runs check on **every new connection** before a byte is sent (review #1162 F2): a connection that does
+// not pass is closed. Keep-alives are off, so every request is a new connection and is checked.
+func NewEngine(socket string, check func(net.Conn) error) *Engine {
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
+			if err != nil {
+				return nil, err
+			}
+			if err := check(c); err != nil {
+				_ = c.Close()
+				return nil, err
+			}
+			return c, nil
+		},
+		ResponseHeaderTimeout: callTimeout,
+		DisableKeepAlives:     true,
+	}
+	return &Engine{c: &http.Client{Transport: tr, Timeout: callTimeout + 10*time.Second}}
+}
+
+type engineError struct{ Status int }
+
+func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %d", e.Status) }
+
+// call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
+func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
+	if !allowed(method, path) {
+		e.refused.Add(1)
+		return errNotAllowed
+	}
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	u := "http://docker/" + APIVersion + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
+	if err != nil {
+		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := e.c.Do(req)
+	if err != nil {
+		var we *workspace.Error
+		if errors.As(err, &we) {
+			return we // a connection whose peer is not the socket's owner (a closed reason of its own)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("the daemon cannot be reached")
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineBody+1))
+	if err != nil || len(data) > maxEngineBody {
+		return errors.New("the daemon's answer cannot be read")
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
+		return &engineError{Status: resp.StatusCode}
+	}
+	if resp.StatusCode == http.StatusNotModified {
+		return &engineError{Status: resp.StatusCode}
+	}
+	if out != nil && len(data) > 0 {
+		if err := json.Unmarshal(data, out); err != nil {
+			return errors.New("the daemon's answer is not understood")
+		}
+	}
+	return nil
+}
+
+type info struct {
+	SecurityOptions []string `json:"SecurityOptions"`
+}
+
+func (e *Engine) Info(ctx context.Context) (info, error) {
+	var i info
+	return i, e.call(ctx, http.MethodGet, "/info", nil, nil, &i)
+}
+
+type imageInfo struct {
+	Config struct {
+		User string `json:"User"`
+	} `json:"Config"`
+}
+
+// InspectImage reads an image the daemon already has. There is no pull: the Bridge never pulls (7.3).
+func (e *Engine) InspectImage(ctx context.Context, ref string) (imageInfo, error) {
+	var i imageInfo
+	return i, e.call(ctx, http.MethodGet, "/images/"+ref+"/json", nil, nil, &i)
+}
+
+func (e *Engine) CreateNetwork(ctx context.Context, name string, labels map[string]string) error {
+	return e.call(ctx, http.MethodPost, "/networks/create", nil, map[string]any{"Name": name, "Driver": "bridge", "Internal": true, "CheckDuplicate": true, "Labels": labels}, nil)
+}
+
+func (e *Engine) CreateContainer(ctx context.Context, name string, body ContainerBody) error {
+	return e.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, nil)
+}
+
+func (e *Engine) StartContainer(ctx context.Context, name string) error {
+	return e.call(ctx, http.MethodPost, "/containers/"+name+"/start", nil, nil, nil)
+}
+
+func (e *Engine) StopContainer(ctx context.Context, name string) error {
+	return e.call(ctx, http.MethodPost, "/containers/"+name+"/stop", url.Values{"t": {"10"}}, nil, nil)
+}
+
+type networkInfo struct {
+	Internal bool              `json:"Internal"`
+	Labels   map[string]string `json:"Labels"`
+}
+
+func (e *Engine) InspectNetwork(ctx context.Context, name string) (networkInfo, error) {
+	var n networkInfo
+	return n, e.call(ctx, http.MethodGet, "/networks/"+name, nil, nil, &n)
+}
+
+type containerInfo struct {
+	State struct {
+		Status string `json:"Status"`
+	} `json:"State"`
+}
+
+func (e *Engine) InspectContainer(ctx context.Context, name string) (containerInfo, error) {
+	var c containerInfo
+	return c, e.call(ctx, http.MethodGet, "/containers/"+name+"/json", nil, nil, &c)
+}
+
+type listed struct {
+	Names  []string          `json:"Names"`
+	Labels map[string]string `json:"Labels"`
+	State  string            `json:"State"`
+}
+
+// ListByLabel lists every container (running or not) that has the label key=value.
+func (e *Engine) ListByLabel(ctx context.Context, key, value string) ([]listed, error) {
+	f, _ := json.Marshal(map[string][]string{"label": {key + "=" + value}})
+	var out []listed
+	return out, e.call(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"1"}, "filters": {string(f)}}, nil, &out)
+}

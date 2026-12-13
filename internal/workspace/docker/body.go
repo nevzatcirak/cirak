@@ -1,0 +1,73 @@
+package docker
+
+import (
+	"path/filepath"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// ContainerBody is the create body of ADR-038 7.3, and nothing else: the struct has no field for a port, a device, a capability to add, a privileged flag, a network mode other
+// than the workspace's own, a PID or user namespace, an extra security option or a bind list, so a body cannot carry them. The default seccomp profile stays on (no SecurityOpt);
+// `no-new-privileges` is added once U5 is settled.
+type ContainerBody struct {
+	Image      string            `json:"Image"`
+	User       string            `json:"User"`
+	Labels     map[string]string `json:"Labels"`
+	HostConfig hostConfig        `json:"HostConfig"`
+}
+
+type hostConfig struct {
+	NetworkMode    string            `json:"NetworkMode"`
+	CapDrop        []string          `json:"CapDrop"`
+	ReadonlyRootfs bool              `json:"ReadonlyRootfs"`
+	Tmpfs          map[string]string `json:"Tmpfs"`
+	PidsLimit      int               `json:"PidsLimit"`
+	Memory         int64             `json:"Memory"`
+	NanoCpus       int64             `json:"NanoCpus"`
+	RestartPolicy  restartPolicy     `json:"RestartPolicy"`
+	Mounts         []mount           `json:"Mounts"`
+}
+
+type restartPolicy struct {
+	Name string `json:"Name"`
+}
+
+type mount struct {
+	Type     string `json:"Type"`
+	Source   string `json:"Source"`
+	Target   string `json:"Target"`
+	ReadOnly bool   `json:"ReadOnly,omitempty"`
+}
+
+// SecretInside reports whether a secret file's host path is a clean absolute path strictly inside the workspace's own directory `<state_dir>/<id>/` (review #1162 F3).
+func SecretInside(stateDir string, id workspace.ID, secret string) bool {
+	dir := filepath.Join(stateDir, string(id)) + "/"
+	return filepath.IsAbs(secret) && filepath.Clean(secret) == secret && len(secret) > len(dir) && secret[:len(dir)] == dir
+}
+
+// ContainerName and NetworkName are the names of a workspace's container and of its internal network.
+func ContainerName(id workspace.ID) string { return "cirak-ws-" + string(id) }
+func NetworkName(id workspace.ID) string   { return "cirak-ws-" + string(id) }
+
+// BuildBody makes the body of 7.3 from the template's limits. user is the image's own numeric user (never root: the provider checked it); secret is the host path of the
+// workspace's `opencode.password` (W3 makes it) and is mounted read-only when it is not empty; the provider refuses a secret that is not SecretInside, so every bind source
+// is inside `<state_dir>/<id>/`.
+func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, secret string) ContainerBody {
+	dir := filepath.Join(stateDir, string(id))
+	m := []mount{
+		{Type: "bind", Source: filepath.Join(dir, "work"), Target: "/work"},
+		{Type: "bind", Source: filepath.Join(dir, "claude"), Target: "/home/ws/.claude"},
+	}
+	if secret != "" {
+		m = append(m, mount{Type: "bind", Source: secret, Target: "/run/secrets/opencode", ReadOnly: true})
+	}
+	return ContainerBody{
+		Image:  t.Image,
+		User:   user,
+		Labels: map[string]string{"cirak.workspace": string(id), "cirak.bridge": bridgeID},
+		HostConfig: hostConfig{
+			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "size=1g"},
+			PidsLimit: t.PIDs, Memory: int64(t.MemoryMiB) << 20, NanoCpus: int64(t.CPUs) * 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"}, Mounts: m,
+		},
+	}
+}
