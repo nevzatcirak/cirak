@@ -130,7 +130,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		so, se := muxWriter{&mu, conn, 1}, muxWriter{&mu, conn, 2}
 		var code int
 		if script != nil {
-			code = script(so, se)
+			code = script(so, se, conn)
 		} else {
 			cmd := strs(e.Body["Cmd"])
 			if len(cmd) == 0 || cmd[0] != DefaultWrapper {

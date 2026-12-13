@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/signal"
@@ -74,6 +75,7 @@ func newExecRig(t *testing.T, mod func(*Config)) *execRig {
 	r := newRig(t, func(c *Config) {
 		c.StateDir = dir
 		c.ClaudeRunMax = 60 * time.Second
+		c.ClaudeReapWitness = func(context.Context, workspace.ID) (bool, error) { return true, nil } // a witness that sees nothing left (W4 fix #1173)
 		if mod != nil {
 			mod(c)
 		}
@@ -306,22 +308,22 @@ func TestTheRunCapStopsTheChildAndProvesItReaped(t *testing.T) {
 func TestNoProofOfReapMeansUnknownAndANonEmptyGroup(t *testing.T) {
 	for name, set := range map[string]func(*fakeDaemon){
 		"no marker": func(d *fakeDaemon) {
-			d.execScript = func(so, se io.Writer) int { _, _ = so.Write([]byte("partial\n")); return 0 }
+			d.execScript = func(so, se, _ io.Writer) int { _, _ = so.Write([]byte("partial\n")); return 0 }
 		},
 		"a marker the child could have written (no separator)": func(d *fakeDaemon) {
-			d.execScript = func(so, se io.Writer) int {
+			d.execScript = func(so, se, _ io.Writer) int {
 				_, _ = se.Write([]byte("cirak-ws-run reaped exit=0 signal=0 group=empty\n"))
 				return 0
 			}
 		},
 		"a busy group": func(d *fakeDaemon) {
-			d.execScript = func(so, se io.Writer) int {
+			d.execScript = func(so, se, _ io.Writer) int {
 				_, _ = se.Write([]byte(wsrun.Marker(wsrun.Result{Code: 0, GroupEmpty: false})))
 				return 0
 			}
 		},
 		"the exec still runs": func(d *fakeDaemon) {
-			d.execScript = func(so, se io.Writer) int {
+			d.execScript = func(so, se, _ io.Writer) int {
 				_, _ = se.Write([]byte(wsrun.Marker(wsrun.Result{Code: 0, GroupEmpty: true})))
 				return 0
 			}
@@ -463,4 +465,112 @@ func TestTheSpawnerIsRefusedWithoutARunCap(t *testing.T) {
 	r := newExecRig(t, func(c *Config) { c.ClaudeRunMax = 0 })
 	_, err := r.p.ClaudeSpawner(wsA)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
+}
+
+// ---- review #1171 (task #1173) --------------------------------------------------------------------------------------------------------------------------------------
+
+func runScript(t *testing.T, witness func(context.Context, workspace.ID) (bool, error), script func(so, se, raw io.Writer) int) (runner.Exit, bool) {
+	t.Helper()
+	r := newExecRig(t, func(c *Config) { c.ClaudeReapWitness = witness })
+	r.d.execScript = script
+	c, err := r.spawner(t).Start(r.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.CloseStdin()
+	x := waitExit(t, c, 20*time.Second)
+	empty, _ := c.GroupEmpty()
+	return x, empty
+}
+
+func sees(empty bool) func(context.Context, workspace.ID) (bool, error) {
+	return func(context.Context, workspace.ID) (bool, error) { return empty, nil }
+}
+
+// F1 (P2): A's forge. A same-uid child writes the marker to the wrapper's own stderr (/proc/<wrapper>/fd/2) and kills the wrapper with SIGKILL: the daemon then says
+// "not running, 137" and the stream holds exactly one well-formed marker. Nothing is released: the wrapper did not end normally, and without a witness outside the
+// container nothing ever is.
+func TestAForgedMarkerAfterTheWrapperWasKilledReleasesNothing(t *testing.T) {
+	forge := func(so, se, _ io.Writer) int {
+		_, _ = se.Write([]byte("\x1ecirak-ws-run reaped exit=137 signal=9 group=empty\n"))
+		return 137
+	}
+	for name, w := range map[string]func(context.Context, workspace.ID) (bool, error){"no witness": nil, "a witness that sees nothing": sees(true)} {
+		x, empty := runScript(t, w, forge)
+		if !x.Unknown || empty {
+			t.Errorf("%s: exit %+v, group empty %v: a forged marker released the guard", name, x, empty)
+		}
+	}
+}
+
+// F1: the marker is the wrapper's word, written in a place the child can write too: without an independent witness (the daemon, never the container) the guard stays
+// held even after a perfect run.
+func TestWithoutAWitnessTheGuardIsNeverReleased(t *testing.T) {
+	r := newExecRig(t, func(c *Config) { c.ClaudeReapWitness = nil })
+	c, err := r.spawner(t).Start(r.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = c.WriteStdin([]byte("hi"))
+	_ = c.CloseStdin()
+	x := waitExit(t, c, 20*time.Second)
+	if empty, _ := c.GroupEmpty(); !x.Unknown || empty {
+		t.Fatalf("exit %+v, group empty %v without a witness", x, empty)
+	}
+	// a witness that sees something left, or fails, releases nothing either
+	for name, w := range map[string]func(context.Context, workspace.ID) (bool, error){
+		"busy":   sees(false),
+		"failed": func(context.Context, workspace.ID) (bool, error) { return true, errors.New("no answer") },
+	} {
+		x, empty := runScript(t, w, func(so, se, _ io.Writer) int {
+			_, _ = se.Write([]byte(wsrun.Marker(wsrun.Result{GroupEmpty: true})))
+			return 0
+		})
+		if !x.Unknown || empty {
+			t.Errorf("a %s witness: exit %+v, group empty %v", name, x, empty)
+		}
+	}
+}
+
+// F5: every condition of the proof, each alone (the witness sees nothing left, the rest is right).
+func TestEveryConditionOfTheProofIsNeeded(t *testing.T) {
+	good := wsrun.Marker(wsrun.Result{Code: 0, GroupEmpty: true})
+	for name, script := range map[string]func(so, se, raw io.Writer) int{
+		"the wrapper did not exit 0":   func(so, se, _ io.Writer) int { _, _ = se.Write([]byte(good)); return 3 },
+		"a marker without its newline": func(so, se, _ io.Writer) int { _, _ = se.Write([]byte(strings.TrimSuffix(good, "\n"))); return 0 },
+		"bytes after the marker":       func(so, se, _ io.Writer) int { _, _ = se.Write([]byte(good + "x")); return 0 },
+		"a second marker":              func(so, se, _ io.Writer) int { _, _ = se.Write([]byte(good + good)); return 0 },
+		"a lone separator after it":    func(so, se, _ io.Writer) int { _, _ = se.Write([]byte(good + "\x1e")); return 0 },
+		"a stream that breaks": func(so, se, raw io.Writer) int {
+			_, _ = se.Write([]byte(good))
+			_, _ = raw.Write([]byte{9, 0, 0, 0, 0, 0, 0, 1, 'z'})
+			return 0
+		},
+	} {
+		x, empty := runScript(t, sees(true), script)
+		if !x.Unknown || empty {
+			t.Errorf("%s: exit %+v, group empty %v", name, x, empty)
+		}
+	}
+	// and the positive control: all of it holds
+	if x, empty := runScript(t, sees(true), func(so, se, _ io.Writer) int { _, _ = se.Write([]byte(good)); return 0 }); x.Unknown || !empty {
+		t.Fatalf("the full proof: exit %+v, group empty %v", x, empty)
+	}
+}
+
+// F7: the spawner asserts the rootless daemon (/info) before its first exec, like every other call.
+func TestTheSpawnerAssertsTheRootlessDaemonFirst(t *testing.T) {
+	r := newExecRig(t, nil)
+	r.d.mu.Lock()
+	r.d.rootless = false
+	r.d.mu.Unlock()
+	p2, err := New(r.p.cfg) // a fresh provider: it has not asked the daemon yet
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p2.ClaudeSpawner(wsA)
+	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonDaemonNotRootless)
+	if n := len(r.execBodies()); n != 0 {
+		t.Fatalf("%d execs", n)
+	}
 }

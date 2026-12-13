@@ -34,6 +34,8 @@ type Config struct {
 	Peer func(net.Conn) (uint32, error)
 	// ClaudeRunMax is the run cap of a Claude run in a workspace (W4): the wrapper in the container stops the child at it, without the Bridge. Zero refuses the spawner.
 	ClaudeRunMax time.Duration
+	// ClaudeReapWitness (review #1171 F1, task #1173): RED stub, not used yet.
+	ClaudeReapWitness func(ctx context.Context, id workspace.ID) (bool, error)
 }
 
 // DefaultWrapper and DefaultClaude are the image's fixed paths of the wrapper (ADR-038 U4 (a), cmd/cirak-ws-run) and of the Claude Code CLI (W4).

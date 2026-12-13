@@ -53,6 +53,16 @@ func helper(mode string) int {
 		c.Env = []string{"WSRUN_HELPER=" + child}
 		_ = c.Start()
 		return 0
+	case "setsid-hold": // a descendant in a session of its own (outside the group) that holds the child's stdout and stderr, then the child exits at once
+		c := exec.Command(os.Args[0])
+		c.Env = []string{"WSRUN_HELPER=sleep4"}
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		_ = c.Start()
+		return 0
+	case "sleep4":
+		time.Sleep(4 * time.Second)
+		return 0
 	case "quick":
 		time.Sleep(300 * time.Millisecond)
 		return 0
@@ -155,7 +165,7 @@ func TestAnInterruptFrameStopsTheChildAndTheMarkerProvesTheReap(t *testing.T) {
 	r.send(t, FrameEOF, nil)
 	r.send(t, FrameInt, nil)
 	code, res := r.wait(t, 10*time.Second)
-	if res.Signal != int(syscall.SIGINT) || res.Code != 128+int(syscall.SIGINT) || !res.GroupEmpty || code != res.Code {
+	if res.Signal != int(syscall.SIGINT) || res.Code != 128+int(syscall.SIGINT) || !res.GroupEmpty || code != 0 {
 		t.Fatalf("code %d, result %+v", code, res)
 	}
 }
@@ -231,7 +241,7 @@ func TestTheChildCannotForgeTheMarker(t *testing.T) {
 	r := start(t, "forge", "60", Options{})
 	r.send(t, FrameEOF, nil)
 	code, res := r.wait(t, 10*time.Second)
-	if code != 3 || res.Code != 3 {
+	if code != 0 || res.Code != 3 {
 		t.Fatalf("the forged marker was believed: code %d, %+v", code, res)
 	}
 	if !strings.Contains(r.stderr.String(), "beforecirak-ws-run reaped exit=0") {
@@ -285,5 +295,31 @@ func TestTheWrapperNeverKills(t *testing.T) {
 		if strings.Contains(string(b), "SIGKILL") || strings.Contains(string(b), "Process.Kill") {
 			t.Fatalf("%s names a kill", f)
 		}
+	}
+}
+
+// Review #1171 F1 (task #1173): the wrapper exits 0 when, and only when, it reaped the child and wrote its marker; the child's own code is in the marker. Any other end of the
+// wrapper (a signal, a SIGKILL by a same-uid child) is a code other than 0, which the Bridge reads as "not proven".
+func TestTheWrapperExitsZeroOnlyAfterItsOwnReap(t *testing.T) {
+	r := start(t, "false", "60", Options{})
+	r.send(t, FrameEOF, nil)
+	code, res := r.wait(t, 10*time.Second)
+	if code != 0 || res.Code != 1 || !res.GroupEmpty {
+		t.Fatalf("code %d, %+v", code, res)
+	}
+}
+
+// Review #1171 F3: a descendant outside the group (setsid) that keeps the child's pipes open cannot hang the wrapper: the copies are waited for a bounded time, and the
+// marker then says "busy" (nothing is proven).
+func TestADescendantOutsideTheGroupHoldingAPipeCannotHangTheWrapper(t *testing.T) {
+	r := start(t, "setsid-hold", "60", Options{GroupWait: 500 * time.Millisecond})
+	r.send(t, FrameEOF, nil)
+	began := time.Now()
+	_, res := r.wait(t, 3*time.Second)
+	if res.GroupEmpty {
+		t.Fatalf("a held pipe was reported as a proven reap: %+v", res)
+	}
+	if d := time.Since(began); d > 2500*time.Millisecond {
+		t.Fatalf("the wrapper waited %v", d)
 	}
 }

@@ -50,7 +50,7 @@ type fakeDaemon struct {
 	execs       map[string]*fakeExec
 	claudeMode  string
 	probeMode   string
-	execScript  func(stdout, stderr io.Writer) int
+	execScript  func(stdout, stderr, raw io.Writer) int
 	execRunning bool
 }
 
