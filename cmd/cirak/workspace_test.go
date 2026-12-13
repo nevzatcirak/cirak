@@ -80,8 +80,8 @@ func TestWorkspaceStartupRefusesARootTemplateUnderTheHostProvider(t *testing.T) 
 	}
 }
 
-// docker: the keys, the templates file and the roots are checked first; then the provider is refused because it is not built (W2).
-func TestWorkspaceStartupRefusesDockerBecauseItIsNotBuilt(t *testing.T) {
+// docker: the keys, the templates file and the roots are checked first; what is left (W2 built the provider) is that the Bridge does not use it yet (W3, W4).
+func TestWorkspaceStartupRefusesDockerBecauseTheBridgeDoesNotUseItYet(t *testing.T) {
 	work := realDir(t)
 	dockerKeys := map[string]string{
 		"CIRAK_WORKSPACE_PROVIDER":     "docker",
@@ -89,12 +89,13 @@ func TestWorkspaceStartupRefusesDockerBecauseItIsNotBuilt(t *testing.T) {
 		"CIRAK_WORKSPACE_ARTIFACT_DIR": filepath.Join(work, "art"),
 		"CIRAK_WORKSPACE_DOCKER_HOST":  "unix:///run/user/1005/docker.sock",
 	}
-	_, err := workspaceStartup(wsEnv(t, wsTplFile, "go-worker", dockerKeys), os.Geteuid())
-	if err == nil || !strings.Contains(err.Error(), "not built") || !strings.Contains(err.Error(), "W2") {
+	deps := workspaceDeps{fs: goodSocketFS("/run/user/1005/docker.sock", 1005), procNet: netFor("", "")}
+	_, err := workspaceStartupWith(wsEnv(t, wsTplFile, "go-worker", dockerKeys), os.Geteuid(), deps)
+	if err == nil || !strings.Contains(err.Error(), "does not use it yet") || !strings.Contains(err.Error(), "W3") {
 		t.Fatalf("a complete docker configuration: %v", err)
 	}
 	// an unknown template on a root is reported as that, before the provider is
-	_, err = workspaceStartup(wsEnv(t, wsTplFile, "nope", dockerKeys), os.Geteuid())
+	_, err = workspaceStartupWith(wsEnv(t, wsTplFile, "nope", dockerKeys), os.Geteuid(), deps)
 	if err == nil || !strings.Contains(err.Error(), "not in the templates file") {
 		t.Fatalf("an unknown template: %v", err)
 	}

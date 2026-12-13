@@ -780,3 +780,44 @@ func TestTheProviderIsAProvider(t *testing.T) {
 	var _ workspace.Provider = (*Provider)(nil)
 	_ = time.Second
 }
+
+// The ADR and CONTRACTS say what W2 built, what it did not, what the startup checks refuse and the questions it leaves open.
+func TestADR038AsBuiltW2AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T) {
+	a, err := os.ReadFile("../../../docs/adr/ADR-038-workspace-providers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(a)
+	i := strings.Index(s, "**As built (W2, task #1160).**")
+	if i < 0 {
+		t.Fatal("ADR-038 lacks the W2 as-built note")
+	}
+	note := s[i:]
+	if j := strings.Index(note, "\n## "); j >= 0 {
+		note = note[:j]
+	}
+	for _, want := range []string{"fake daemon", "no Docker SDK", "`v1.41`", "never deletes", "no `DELETE`", "`CheckSocket`", "`name=rootless`", "never the Bridge's primary group", "2770", "`DiskBound`",
+		"watermark", "H1", "refused while the OpenCode server runs as the Bridge's own uid", "state_dir", "inside the other", "not used by the Bridge yet", "orphan", "UNVERIFIED",
+		"DESIGN-QUESTIONs", "`no-new-privileges`", "`SecretPath`", "`cirak.bridge`", "`disk_quota`", "Archive", "`provider_not_built`"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the W2 note lacks %q", want)
+		}
+	}
+	c, err := os.ReadFile("../../../docs/CONTRACTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := strings.Index(string(c), "### ADR-038 W2: the Docker provider")
+	if k < 0 {
+		t.Fatal("CONTRACTS lacks the W2 section")
+	}
+	sec := string(c)[k:]
+	if e := strings.Index(sec[3:], "\n### "); e >= 0 {
+		sec = sec[:e+3]
+	}
+	for _, want := range []string{"fake daemon", "never deletes", "a root-owned socket", "the Bridge's own uid", "exactly the flags of section 7.3", "`List` matches only", "orphan", "UNVERIFIED"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("the CONTRACTS W2 section lacks %q", want)
+		}
+	}
+}

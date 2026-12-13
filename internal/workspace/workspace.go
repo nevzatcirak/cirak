@@ -84,6 +84,8 @@ type Workspace struct {
 	Worker   string
 	Kind     string
 	Status   Status
+	// Orphaned is true for a container that carries this Bridge's labels but is unknown to workspaces.json (ADR-038 7.3): reported, never deleted.
+	Orphaned bool
 }
 
 // Endpoint is where a workspace's OpenCode server is reached: the URL and a REFERENCE to its credential (a name or a file path),
@@ -145,6 +147,11 @@ const (
 	ReasonUnavailable     = "workspace_unavailable"
 	ReasonQuota           = "workspace_quota"
 	ReasonUnknown         = "workspace_unknown"
+	// ADR-038 W2 (section 7): the Docker provider's closed reasons. The daemon's own text is never one of them.
+	ReasonDaemonSocket      = "daemon_socket"       // the socket is the rootful one, root's, the Bridge's own, a link, reachable by others (7.1)
+	ReasonDaemonNotRootless = "daemon_not_rootless" // the daemon does not report a rootless engine
+	ReasonImage             = "workspace_image"     // the image is missing (the Bridge never pulls) or would run as root
+	ReasonOwnership         = "workspace_ownership" // the directories of a workspace are not as 7.1 pins them
 )
 
 // Error is a provider error: a code and a closed reason.

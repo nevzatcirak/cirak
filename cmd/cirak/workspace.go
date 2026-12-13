@@ -3,14 +3,32 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
-// ADR-038 W1: the workspace settings are validated before any listener opens, and by `cirak config check`, by this one function. The host provider is the
-// default and changes nothing; the Docker provider does not exist until W2, so a complete docker configuration is refused after its keys, its templates
-// file and its roots' templates were checked (the refusal is the only reason it is not accepted).
+// workspaceDeps is what the docker checks read: the file system (the daemon's socket) and the kernel's TCP tables (who runs the OpenCode server). The host provider reads
+// neither.
+type workspaceDeps struct {
+	fs      docker.FS
+	procNet func(string) ([]byte, error)
+}
+
+func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }
+
+// ADR-038 W1 and W2: the workspace settings are validated before any listener opens, and by `cirak config check`, by this one function. The host provider is the
+// default and changes nothing. A complete docker configuration is checked in this order: the keys, the templates file, the roots' templates, the daemon's socket (7.1:
+// not root's, not the Bridge's own, not reachable by others), the state directory against the overlay directory (review #1146 P3-2: they must be two directories, neither
+// inside the other) and the H1 check (a non-host provider is refused while the OpenCode server runs as the Bridge's own uid). What is left is that the Bridge does not
+// use a Docker provider yet: OpenCode per workspace is W3 and Claude W4.
 func workspaceStartup(env func(string) string, uid int) (workspace.Settings, error) {
+	return workspaceStartupWith(env, uid, prodWorkspaceDeps())
+}
+
+func workspaceStartupWith(env func(string) string, uid int, d workspaceDeps) (workspace.Settings, error) {
 	s, err := workspace.SettingsFromEnv(env)
 	if err != nil {
 		return workspace.Settings{}, err
@@ -32,10 +50,29 @@ func workspaceStartup(env func(string) string, uid int) (workspace.Settings, err
 			return workspace.Settings{}, err
 		}
 	}
-	if s.Provider != workspace.DefaultKind {
-		return workspace.Settings{}, errors.New("workspace.provider " + s.Provider + " is not built in this release (ADR-038 W2): only host is available")
+	if s.Provider == workspace.DefaultKind {
+		return s, nil
 	}
-	return s, nil
+	if err := docker.CheckSocket(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid)); err != nil {
+		return workspace.Settings{}, fmt.Errorf("workspace.docker.host: %w", err)
+	}
+	if ov := env(envOverlayDir); ov != "" && nestedOrSame(s.StateDir, ov) {
+		return workspace.Settings{}, errors.New("workspace.state_dir must be a directory of its own: it is the overlay directory (" + envOverlayDir + "), or one of them is inside the other, and both take overlay.lock")
+	}
+	base := env("OPENCODE_URL")
+	if base == "" {
+		base = defaultOpenCode
+	}
+	if level, msg := openCodeUserFinding(base, uid, d.procNet); level == "warn" {
+		return workspace.Settings{}, errors.New("workspace.provider " + s.Provider + " is refused while the OpenCode server runs as the Bridge's own user (ADR-038 H1, docs/deploy/OPENCODE-SEPARATE-USER.md): " + msg)
+	}
+	return workspace.Settings{}, errors.New("workspace.provider " + s.Provider + ": the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet: OpenCode per workspace is W3 and Claude W4")
+}
+
+// nestedOrSame reports whether a and b are the same path or one is inside the other (on path-component boundaries).
+func nestedOrSame(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/") || strings.HasPrefix(b, strings.TrimSuffix(a, "/")+"/")
 }
 
 func checkWorkspace(rep *report, env func(string) string, uid int) {
