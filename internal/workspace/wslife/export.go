@@ -262,11 +262,12 @@ func Export(ctx context.Context, dir string, id workspace.ID, src Source, maxByt
 // Verify re-reads an export: the manifest's hash must be the receipt, every listed file must be a regular file of the listed size and SHA-256, and the directory must hold the manifest
 // and those files and nothing else. It returns what the manifest says is not kept.
 func Verify(dir string, receipt string) (NotKept, error) {
-	return verifyAs(dir, receipt, bridgeUID(), bridgeUID())
+	u := bridgeUID()
+	return verifyAs(dir, receipt, u, u, u)
 }
 
 // verifyAs is Verify with the owner of the export directory and the owner of its files given apart (so each check can be tested alone).
-func verifyAs(dir string, receipt string, dirUID, uid uint32) (NotKept, error) {
+func verifyAs(dir string, receipt string, dirUID, manifestUID, uid uint32) (NotKept, error) {
 	bad := errors.New("wslife: the export does not verify")
 	if !receiptHex.MatchString(receipt) {
 		return NotKept{}, bad
@@ -275,7 +276,7 @@ func verifyAs(dir string, receipt string, dirUID, uid uint32) (NotKept, error) {
 		return NotKept{}, bad // the export directory is the Bridge's and 0700, as it was made
 	}
 	mp := filepath.Join(dir, "manifest.json")
-	if i, err := os.Lstat(mp); err != nil || !i.Mode().IsRegular() || i.Mode().Perm() != 0o600 || !owner(i, uid) || i.Size() > maxManifestSize || i.Size() == 0 {
+	if i, err := os.Lstat(mp); err != nil || !i.Mode().IsRegular() || i.Mode().Perm() != 0o600 || !owner(i, manifestUID) || i.Size() > maxManifestSize || i.Size() == 0 {
 		return NotKept{}, bad
 	}
 	raw, err := os.ReadFile(mp)

@@ -441,6 +441,12 @@ func TestEachOwnerCheckRefusesOnItsOwn(t *testing.T) {
 	if err := checkArtifactDirAs(art, me); err != nil {
 		t.Fatalf("the ordinary chain: %v", err)
 	}
+	if err := checkDirItselfAs(art, other); err == nil {
+		t.Error("an artifact directory of another owner was accepted")
+	}
+	if err := checkDirItselfAs(art, me); err != nil {
+		t.Fatalf("the directory itself: %v", err)
+	}
 	if err := checkArtifactDirAs(art, other); err == nil {
 		t.Error("an artifact directory of another owner (and ancestors of another owner) was accepted")
 	}
@@ -468,20 +474,20 @@ func TestEachOwnerCheckRefusesOnItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyAs(res.Dir, res.Manifest, me, me); err != nil {
+	if _, err := verifyAs(res.Dir, res.Manifest, me, me, me); err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if _, err := verifyAs(res.Dir, res.Manifest, other, me); err == nil {
+	if _, err := verifyAs(res.Dir, res.Manifest, other, me, me); err == nil {
 		t.Error("an export directory of another owner verified")
 	}
-	if _, err := verifyAs(res.Dir, res.Manifest, me, other); err == nil {
+	if _, err := verifyAs(res.Dir, res.Manifest, me, other, me); err == nil {
 		t.Error("a manifest of another owner verified")
 	}
 	res2, err := Export(context.Background(), tmp(t), wsA, src("a.diff", "AAAA"), 1<<20, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyAs(res2.Dir, res2.Manifest, me, other); err == nil {
+	if _, err := verifyAs(res2.Dir, res2.Manifest, me, me, other); err == nil {
 		t.Error("files of another owner verified")
 	}
 }
