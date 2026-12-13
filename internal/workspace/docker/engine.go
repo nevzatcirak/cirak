@@ -235,6 +235,7 @@ type containerInfo struct {
 	State struct {
 		Status string `json:"Status"`
 	} `json:"State"`
+	ExecIDs json.RawMessage `json:"ExecIDs"` // absent when the daemon cannot list them; null when there are none
 }
 
 func (e *Engine) InspectContainer(ctx context.Context, name string) (containerInfo, error) {

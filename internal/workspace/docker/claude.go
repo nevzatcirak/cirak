@@ -49,10 +49,11 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 		return nil, notBuilt()
 	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
-	return &spawner{eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness}, nil
+	return &spawner{p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness}, nil
 }
 
 type spawner struct {
+	p            *Provider // the runner's own exec ids are recorded here (W5: any other running exec is an attached human)
 	eng          *Engine
 	id           workspace.ID
 	work, claude string // host paths of the workspace's bind sources
@@ -136,11 +137,14 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	if err != nil {
 		return nil, fail(err)
 	}
+	s.p.ownAdd(id)
 	conn, br, err := s.eng.StartExec(ctx, id)
 	if err != nil {
+		s.p.ownDrop(id)
 		return nil, fail(err)
 	}
 	c := newChild(s.eng, id, conn, br)
+	c.release = func() { s.p.ownDrop(id) }
 	if s.witness != nil {
 		ws, w := s.id, s.witness
 		c.witness = func(ctx context.Context) (bool, error) { return w(ctx, ws) }
@@ -159,6 +163,8 @@ func (s *spawner) probe(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
+	s.p.ownAdd(id)
+	defer s.p.ownDrop(id)
 	conn, br, err := s.eng.StartExec(ctx, id)
 	if err != nil {
 		return fail(err)
@@ -221,6 +227,7 @@ type execChild struct {
 	out     *io.PipeReader
 	pid     int
 	witness func(context.Context) (bool, error)
+	release func() // forgets the exec id when the stream ended (W5)
 
 	wmu       sync.Mutex // the frames to the wrapper
 	stdinDone bool
@@ -340,6 +347,9 @@ func (c *execChild) Signal(sig runner.Signal) error {
 // Wait waits for the stream to end and then asks the daemon. Anything short of the full proof is Exit{Unknown: true}: the run's guard stays held.
 func (c *execChild) Wait() runner.Exit {
 	<-c.streamDone
+	if c.release != nil {
+		c.release()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.waited {

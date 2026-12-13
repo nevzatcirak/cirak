@@ -32,21 +32,23 @@ type fakeContainer struct {
 }
 
 type fakeDaemon struct {
-	t          *testing.T
-	Socket     string
-	mu         sync.Mutex
-	reqs       []req
-	containers map[string]*fakeContainer
-	networks   map[string]map[string]any
-	connected  map[string][]string // network name -> the containers connected to it after creation
-	rootless   bool
-	imageUser  string
-	noImage    bool
-	failAll    bool
-	failOn     string // "METHOD /path-suffix": answer 500 to that request
-	onStop     func() // called when a workspace container's stop arrives, before the container changes state
-	backingFS  string
-	srv        *http.Server
+	t             *testing.T
+	Socket        string
+	mu            sync.Mutex
+	reqs          []req
+	containers    map[string]*fakeContainer
+	networks      map[string]map[string]any
+	connected     map[string][]string // network name -> the containers connected to it after creation
+	rootless      bool
+	imageUser     string
+	noImage       bool
+	failAll       bool
+	failOn        string // "METHOD /path-suffix": answer 500 to that request
+	failExecStart bool   // the start of every exec answers 500
+	noExecIDs     bool   // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
+	onStop        func() // called when a workspace container's stop arrives, before the container changes state
+	backingFS     string
+	srv           *http.Server
 	// W4: exec. execs are the exec instances; claudeMode and probeMode are the helper's behaviour for the claude child and for bubblewrap; execScript, when set,
 	// replaces the wrapper (a stream that ends without the wrapper's marker, a busy group); execRunning makes inspect say the instance still runs.
 	execs       map[string]*fakeExec
@@ -261,7 +263,21 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]string{"message": "no such container"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels}, "State": map[string]any{"Status": c.State}})
+		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels}, "State": map[string]any{"Status": c.State}}
+		if !d.noExecIDs {
+			var ids []string
+			for id, e := range d.execs {
+				if e == nil || e.Container == c.Name { // a nil entry is an id the container lists and the exec inspect does not know
+					ids = append(ids, id)
+				}
+			}
+			if len(ids) == 0 {
+				out["ExecIDs"] = nil // the daemon says null for none
+			} else {
+				out["ExecIDs"] = ids
+			}
+		}
+		writeJSON(w, 200, out)
 	default:
 		writeJSON(w, 405, map[string]string{"message": "not supported by the fake: " + r.Method + " " + url.PathEscape(p)})
 	}
