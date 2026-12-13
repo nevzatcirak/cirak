@@ -38,6 +38,7 @@ type fakeDaemon struct {
 	reqs       []req
 	containers map[string]*fakeContainer
 	networks   map[string]map[string]any
+	connected  map[string][]string // network name -> the containers connected to it after creation
 	rootless   bool
 	imageUser  string
 	noImage    bool
@@ -54,7 +55,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	d := &fakeDaemon{t: t, Socket: filepath.Join(dir, "d.sock"), containers: map[string]*fakeContainer{}, networks: map[string]map[string]any{}, rootless: true, imageUser: "10001", backingFS: "xfs"}
+	d := &fakeDaemon{t: t, Socket: filepath.Join(dir, "d.sock"), containers: map[string]*fakeContainer{}, networks: map[string]map[string]any{}, connected: map[string][]string{}, rootless: true, imageUser: "10001", backingFS: "xfs"}
 	ln, err := net.Listen("unix", d.Socket)
 	if err != nil {
 		t.Fatal(err)
@@ -84,10 +85,11 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /images/[a-z0-9][a-z0-9._:/@-]*/json$`),
 	regexp.MustCompile(`^POST /networks/create$`),
 	regexp.MustCompile(`^POST /containers/create$`),
-	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/(start|stop)$`),
+	regexp.MustCompile(`^POST /containers/cirak-(ws|px)-ws_[a-z2-7]{26}/(start|stop)$`),
 	regexp.MustCompile(`^GET /containers/json$`),
-	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/json$`),
-	regexp.MustCompile(`^GET /networks/cirak-ws-ws_[a-z2-7]{26}$`),
+	regexp.MustCompile(`^GET /containers/cirak-(ws|px)-ws_[a-z2-7]{26}/json$`),
+	regexp.MustCompile(`^GET /networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`),
+	regexp.MustCompile(`^POST /networks/cirak-eg-ws_[a-z2-7]{26}/connect$`),
 }
 
 func (d *fakeDaemon) requests() []req {
@@ -151,6 +153,17 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		d.networks[name] = b
 		writeJSON(w, 201, map[string]string{"Id": "net-" + name})
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/networks/") && strings.HasSuffix(p, "/connect"):
+		n := strings.TrimSuffix(strings.TrimPrefix(p, "/networks/"), "/connect")
+		var b map[string]any
+		_ = json.Unmarshal(body, &b)
+		c, _ := b["Container"].(string)
+		if _, ok := d.networks[n]; !ok || d.containers[c] == nil {
+			writeJSON(w, 404, map[string]string{"message": "no such network or container"})
+			return
+		}
+		d.connected[n] = append(d.connected[n], c)
+		w.WriteHeader(200)
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
 		n, ok := d.networks[strings.TrimPrefix(p, "/networks/")]
 		if !ok {
@@ -256,4 +269,11 @@ func (d *fakeDaemon) setState(name, state string) {
 	if c := d.containers[name]; c != nil {
 		c.State = state
 	}
+}
+
+// plantProxy puts an egress proxy container the provider did not create (an orphan of the proxy kind).
+func (d *fakeDaemon) plantProxy(name, workspace, bridge, state string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.containers[name] = &fakeContainer{Name: name, Labels: map[string]string{"cirak.workspace": workspace, "cirak.bridge": bridge, "cirak.role": "egress-proxy"}, State: state}
 }

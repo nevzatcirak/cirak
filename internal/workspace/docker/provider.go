@@ -33,6 +33,8 @@ type Config struct {
 	Now        func() time.Time
 	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
 	Peer func(net.Conn) (uint32, error)
+	// OpenCode is slice W3's; nil keeps the provider as W2 built it.
+	OpenCode *OpenCodeConfig
 }
 
 var (
