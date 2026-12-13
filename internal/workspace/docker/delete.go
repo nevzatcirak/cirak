@@ -2,6 +2,8 @@ package docker
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,11 +92,17 @@ func (p *Provider) Delete(ctx context.Context, id workspace.ID, r workspace.Rece
 	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
 	haveDir := false
-	if i, err := p.cfg.FS.Lstat(dir); err == nil {
+	switch i, err := p.cfg.FS.Lstat(dir); {
+	case err == nil:
 		if i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.UID != p.cfg.BridgeUID {
 			return refuseOwnership() // checked before anything is removed
 		}
 		haveDir = true
+	case errors.Is(err, fs.ErrNotExist):
+		// already gone (an earlier attempt removed it): nothing to remove
+	default:
+		// a permission or I/O error, a path that is not a directory: the directory's owner is not known, so nothing is deleted and nothing is recorded (review #1190 P2-1)
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 	}
 	for _, n := range names {
 		if err := p.eng.DeleteContainer(ctx, n); err != nil && status(err) != http.StatusNotFound {

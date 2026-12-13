@@ -88,6 +88,15 @@ func (m *Manager) forget(id workspace.ID) {
 	delete(m.stuck, id)
 }
 
+// forgetDeleted drops everything the manager remembers of a workspace that was deleted (a start's forget leaves the not-proven-healthy mark alone: only a passed check clears it).
+func (m *Manager) forgetDeleted(id workspace.ID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.pending, id)
+	delete(m.stuck, id)
+	delete(m.bad, id)
+}
+
 func unavailable() error {
 	return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonUnavailable}
 }

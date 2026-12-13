@@ -75,10 +75,12 @@ func (m *Manager) deleteOne(ctx context.Context, id workspace.ID, reason string,
 		}
 		return "", 0, 0
 	})
+	if ok {
+		m.forgetDeleted(id) // the workspace is gone, whether or not its outcome line could be written (review #1190 P3-2)
+	}
 	if err != nil || !ok {
 		return unavailable()
 	}
-	m.forget(id)
 	return nil
 }
 
