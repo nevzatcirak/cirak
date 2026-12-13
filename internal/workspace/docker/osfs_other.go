@@ -16,6 +16,7 @@ var errNotLinux = errors.New("the Docker provider needs Linux")
 
 func (osFS) Lstat(string) (FileInfo, error)           { return FileInfo{}, errNotLinux }
 func (osFS) Mkdir(string, os.FileMode) error          { return errNotLinux }
+func (osFS) CreateFile(string, os.FileMode) error     { return errNotLinux }
 func (osFS) Chown(string, int, int) error             { return errNotLinux }
 func (osFS) Chmod(string, os.FileMode) error          { return errNotLinux }
 func (osFS) LookupGroup(string) (uint32, error)       { return 0, errNotLinux }

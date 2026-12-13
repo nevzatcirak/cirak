@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -26,10 +28,11 @@ const (
 	callTimeout   = 60 * time.Second
 )
 
-// Engine is a minimal client of the Docker Engine API over the daemon's Unix socket (stdlib HTTP, no SDK). It has no method that deletes, pulls, execs or kills: the
-// provider cannot ask for them.
+// Engine is a minimal client of the Docker Engine API over the daemon's Unix socket (stdlib HTTP, no SDK). It has no method that deletes, pulls or kills: the provider
+// cannot ask for them. Its one exec (W4) runs in a workspace's own container, and an exec instance can only be created, started and inspected (never resized or killed).
 type Engine struct {
 	c       *http.Client
+	dial    func(ctx context.Context) (net.Conn, error)
 	refused atomic.Int64
 }
 
@@ -41,11 +44,17 @@ var (
 	reContainer = regexp.MustCompile(`^/containers/cirak-(ws|px)-ws_[a-z2-7]{26}/(start|stop|json)$`)
 	reNetwork   = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
 	reConnect   = regexp.MustCompile(`^/networks/cirak-eg-ws_[a-z2-7]{26}/connect$`)
+	reExecNew   = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/exec$`) // the workspace's own harness container only, never its proxy (cirak-px-)
+	reExecStart = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
+	reExecJSON  = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
+	reExecID    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, `GET /images/{ref}/json`, `POST /networks/create`,
 // `POST /containers/create`, `POST /containers/{name}/start`, `POST /containers/{name}/stop`, `GET /containers/json`, `GET /containers/{name}/json` and
-// `GET /networks/{name}` and (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-` or its egress network's `cirak-eg-`). The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
+// `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-` or its egress network's `cirak-eg-`),
+// and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
+// the daemon's 64 hex digits. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
 // everything else (a DELETE, a prune, a kill, an update, an exec, a pull, a volume, a build) is refused before a request exists.
 func allowed(method, path string) bool {
 	if strings.Contains(path, "..") || strings.Contains(path, "//") {
@@ -57,9 +66,9 @@ func allowed(method, path string) bool {
 	}
 	switch method {
 	case "GET":
-		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && reContainer.MatchString(path) || reNetwork.MatchString(path)
+		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && reContainer.MatchString(path) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
 	case "POST":
-		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path)
+		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reExecStart.MatchString(path)
 	}
 	return false
 }
@@ -80,22 +89,23 @@ var errNotAllowed = errors.New("the call is not one the provider may make")
 // NewEngine dials only the given socket, whatever the URL says, and runs check on **every new connection** before a byte is sent (review #1162 F2): a connection that does
 // not pass is closed. Keep-alives are off, so every request is a new connection and is checked.
 func NewEngine(socket string, check func(net.Conn) error) *Engine {
+	dial := func(ctx context.Context) (net.Conn, error) {
+		c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
+		if err != nil {
+			return nil, err
+		}
+		if err := check(c); err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+		return c, nil
+	}
 	tr := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", socket)
-			if err != nil {
-				return nil, err
-			}
-			if err := check(c); err != nil {
-				_ = c.Close()
-				return nil, err
-			}
-			return c, nil
-		},
+		DialContext:           func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
 		ResponseHeaderTimeout: callTimeout,
 		DisableKeepAlives:     true,
 	}
-	return &Engine{c: &http.Client{Transport: tr, Timeout: callTimeout + 10*time.Second}}
+	return &Engine{c: &http.Client{Transport: tr, Timeout: callTimeout + 10*time.Second}, dial: dial}
 }
 
 type engineError struct{ Status int }
@@ -243,4 +253,80 @@ func (e *Engine) ListByLabel(ctx context.Context, key, value string) ([]listed, 
 	f, _ := json.Marshal(map[string][]string{"label": {key + "=" + value}})
 	var out []listed
 	return out, e.call(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"1"}, "filters": {string(f)}}, nil, &out)
+}
+
+// ExecBody is the whole body of an exec create (W4): the closed environment and working directory of the Spec, the wrapper's command line, the three streams attached and
+// no terminal. It has no field for a user, a privilege or a detach key: the exec runs as the container's own user.
+type ExecBody struct {
+	AttachStdin  bool     `json:"AttachStdin"`
+	AttachStdout bool     `json:"AttachStdout"`
+	AttachStderr bool     `json:"AttachStderr"`
+	Tty          bool     `json:"Tty"`
+	Env          []string `json:"Env"`
+	WorkingDir   string   `json:"WorkingDir"`
+	Cmd          []string `json:"Cmd"`
+}
+
+// CreateExec makes an exec instance in the workspace's own container and returns its id (64 hex digits, or an error).
+func (e *Engine) CreateExec(ctx context.Context, container string, body ExecBody) (string, error) {
+	var out struct {
+		ID string `json:"Id"`
+	}
+	if err := e.call(ctx, http.MethodPost, "/containers/"+container+"/exec", nil, body, &out); err != nil {
+		return "", err
+	}
+	if !reExecID.MatchString(out.ID) {
+		return "", errors.New("the daemon's exec id is not understood")
+	}
+	return out.ID, nil
+}
+
+type execInfo struct {
+	Running  bool `json:"Running"`
+	ExitCode int  `json:"ExitCode"`
+	Pid      int  `json:"Pid"`
+}
+
+// InspectExec reads an exec instance's state.
+func (e *Engine) InspectExec(ctx context.Context, id string) (execInfo, error) {
+	var i execInfo
+	return i, e.call(ctx, http.MethodGet, "/exec/"+id+"/json", nil, nil, &i)
+}
+
+// StartExec starts an exec instance attached: the connection is upgraded (101) and becomes the raw stream, the exec's stdin one way and its multiplexed stdout and stderr
+// the other. It is a connection of its own, made by the same dial and peer check as every call, with no deadline: the run cap is the wrapper's, in the container.
+func (e *Engine) StartExec(ctx context.Context, id string) (net.Conn, *bufio.Reader, error) {
+	path := "/exec/" + id + "/start"
+	if !allowed(http.MethodPost, path) {
+		e.refused.Add(1)
+		return nil, nil, errNotAllowed
+	}
+	conn, err := e.dial(ctx)
+	if err != nil {
+		var we *workspace.Error
+		if errors.As(err, &we) {
+			return nil, nil, we
+		}
+		return nil, nil, errors.New("the daemon cannot be reached")
+	}
+	body := `{"Detach":false,"Tty":false}`
+	req := "POST /" + APIVersion + path + " HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n" +
+		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
+	_ = conn.SetDeadline(time.Now().Add(callTimeout))
+	if _, err := io.WriteString(conn, req); err != nil {
+		_ = conn.Close()
+		return nil, nil, errors.New("the daemon cannot be reached")
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, errors.New("the daemon's answer cannot be read")
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		_ = conn.Close()
+		return nil, nil, &engineError{Status: resp.StatusCode}
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return conn, br, nil
 }

@@ -136,6 +136,7 @@ func (f cmdFS) Lstat(p string) (docker.FileInfo, error) {
 	return docker.FileInfo{}, os.ErrNotExist
 }
 func (cmdFS) Mkdir(string, os.FileMode) error          { return errors.New("not used") }
+func (cmdFS) CreateFile(string, os.FileMode) error     { return errors.New("not used") }
 func (cmdFS) Chown(string, int, int) error             { return errors.New("not used") }
 func (cmdFS) Chmod(string, os.FileMode) error          { return errors.New("not used") }
 func (cmdFS) LookupGroup(string) (uint32, error)       { return 0, errors.New("not used") }

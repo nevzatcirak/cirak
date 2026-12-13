@@ -59,6 +59,8 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 	m := []mount{
 		{Type: "bind", Source: filepath.Join(dir, "work"), Target: "/work"},
 		{Type: "bind", Source: filepath.Join(dir, "claude"), Target: "/home/ws/.claude"},
+		// W4: the pinned settings.json over the config directory's own, read-only: the CLI in the container cannot change its own settings
+		{Type: "bind", Source: filepath.Join(dir, "claude", "settings.json"), Target: "/home/ws/.claude/settings.json", ReadOnly: true},
 	}
 	if secret != "" {
 		m = append(m, mount{Type: "bind", Source: secret, Target: "/run/secrets/opencode", ReadOnly: true})

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
-	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -36,9 +35,22 @@ type Config struct {
 	Now        func() time.Time
 	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
 	Peer func(net.Conn) (uint32, error)
+	// ClaudeRunMax is the run cap of a Claude run in a workspace (W4): the wrapper in the container stops the child at it, without the Bridge. Zero refuses the spawner.
+	ClaudeRunMax time.Duration
+	// ClaudeReapWitness answers, after a Claude run's wrapper ended, whether no process of the run is left in the workspace, as seen from OUTSIDE the container (the
+	// daemon, never the container itself: review #1171 F1). The wrapper's marker is written where a same-uid child can write too, so it is advisory: the run's guard is
+	// released only when the marker, the wrapper's normal exit and this witness all agree. nil (the mechanism is a maintainer decision, task #1173 DESIGN-QUESTION) means
+	// no run is ever proven reaped: its execution ends unknown and the guard stays held.
+	ClaudeReapWitness func(ctx context.Context, id workspace.ID) (bool, error)
 	// OpenCode is slice W3's; nil keeps the provider as W2 built it.
 	OpenCode *OpenCodeConfig
 }
+
+// DefaultWrapper and DefaultClaude are the image's fixed paths of the wrapper (ADR-038 U4 (a), cmd/cirak-ws-run) and of the Claude Code CLI (W4).
+const (
+	DefaultWrapper = "/usr/local/bin/cirak-ws-run"
+	DefaultClaude  = "/usr/local/bin/claude"
+)
 
 var (
 	bridgeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -627,4 +639,3 @@ func (p *Provider) closeForwarder(id workspace.ID) {
 		_ = f.Close()
 	}
 }
-func (p *Provider) ClaudeSpawner(workspace.ID) (runner.Spawner, error) { return nil, notBuilt() }

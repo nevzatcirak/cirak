@@ -75,6 +75,13 @@ func (f *fakeFS) Mkdir(p string, perm os.FileMode) error {
 	f.files[p] = FileInfo{Mode: os.ModeDir | perm, UID: 1000, GID: 1000}
 	return nil
 }
+func (f *fakeFS) CreateFile(p string, perm os.FileMode) error {
+	if _, ok := f.files[p]; ok {
+		return os.ErrExist
+	}
+	f.files[p] = FileInfo{Mode: perm, UID: 1000, GID: 1000}
+	return nil
+}
 func (f *fakeFS) Chown(p string, uid, gid int) error {
 	f.chowns = append(f.chowns, p)
 	i := f.files[p]
@@ -190,6 +197,7 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 			"Mounts": []any{
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/work", "Target": "/work"},
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/claude", "Target": "/home/ws/.claude"},
+				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/claude/settings.json", "Target": "/home/ws/.claude/settings.json", "ReadOnly": true},
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/opencode.password", "Target": "/run/secrets/opencode", "ReadOnly": true},
 			},
 		},
@@ -197,9 +205,9 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 	if g, w := mustJSON(got), mustJSON(want); g != w {
 		t.Fatalf("body\n got %s\nwant %s", g, w)
 	}
-	// without a secret file (W3 makes it) there is no secret mount: two mounts, nothing else changes
+	// without a secret file (W3 makes it) there is no secret mount: three mounts, nothing else changes
 	no := bodyJSON(t, "")
-	if m := no["HostConfig"].(map[string]any)["Mounts"].([]any); len(m) != 2 {
+	if m := no["HostConfig"].(map[string]any)["Mounts"].([]any); len(m) != 3 {
 		t.Fatalf("mounts without a secret: %d", len(m))
 	}
 }
@@ -721,8 +729,9 @@ func TestWhatLaterSlicesBuildIsRefused(t *testing.T) {
 	wantErr(t, r.p.Delete(ctx, wsA, workspace.Receipt{ID: wsA}), workspace.CodeForbidden, workspace.ReasonNotBuilt)
 	_, err := r.p.OpenCode(ctx, wsA)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
+	// W4 builds the spawner: for a workspace the registry does not know it is refused (TestTheSpawnerIsRefusedWithoutARunCap: and without a run cap)
 	_, err = r.p.ClaudeSpawner(wsA)
-	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
+	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonUnknown)
 	wantErr(t, mustErr(r.p.Archive(ctx, wsA, nil)), workspace.CodeForbidden, workspace.ReasonNotBuilt)
 	if r.p.Kind() != "docker" {
 		t.Fatal(r.p.Kind())
@@ -795,7 +804,14 @@ func TestTheDockerPackageHasNoDeletePullExecOrSDK(t *testing.T) {
 		}
 		b, _ := os.ReadFile(f)
 		s := string(b)
-		for _, bad := range []string{"MethodDelete", `"DELETE"`, "/images/create", "/exec", "/volumes", "/containers/prune", "/kill", "github.com/docker", "github.com/moby", "os/exec", "/var/run/docker.sock\", "} {
+		// W4 (ADR-038 U4): exec exists in engine.go alone, as exactly its three calls (create, start, inspect); nothing resizes or kills one
+		if f != "engine.go" && strings.Contains(s, "/exec") {
+			t.Errorf("%s names an exec call", f)
+		}
+		if f == "engine.go" && (strings.Count(s, `"/exec/"`) != 2 || strings.Count(s, `"/exec"`) != 1 || strings.Contains(s, "/resize")) {
+			t.Errorf("engine.go names exec calls other than its three")
+		}
+		for _, bad := range []string{"MethodDelete", `"DELETE"`, "/images/create", "/volumes", "/containers/prune", "/kill", "github.com/docker", "github.com/moby", "os/exec", "/var/run/docker.sock\", "} {
 			if strings.Contains(s, bad) && !(f == "socket.go" && strings.HasPrefix(bad, "/var/run")) {
 				t.Errorf("%s names %q", f, bad)
 			}
@@ -874,7 +890,7 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		{"POST", "/networks/prune"}, {"POST", "/images/prune"}, {"POST", "/containers/prune"}, {"POST", "/build/prune"}, {"POST", "/volumes/prune"}, {"POST", "/system/prune"},
 		{"DELETE", "/networks/cirak-ws-" + string(wsA)}, {"DELETE", "/containers/cirak-ws-" + string(wsA)}, {"DELETE", "/images/x"}, {"DELETE", "/info"},
 		{"POST", "/containers/cirak-ws-" + string(wsA) + "/kill"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/update"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/restart"},
-		{"POST", "/containers/cirak-ws-" + string(wsA) + "/exec"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/rename"}, {"PUT", "/containers/cirak-ws-" + string(wsA) + "/archive"},
+		{"POST", "/containers/other-name/exec"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/rename"}, {"PUT", "/containers/cirak-ws-" + string(wsA) + "/archive"},
 		{"POST", "/images/create"}, {"POST", "/build"}, {"POST", "/exec/abc/start"}, {"GET", "/volumes"}, {"POST", "/networks/cirak-ws-" + string(wsA) + "/connect"},
 		{"GET", "/info/../containers/json"}, {"GET", "/images/../../info/json"}, {"GET", "/images/x%2e%2e/json"}, {"POST", "/containers/create/../x/start"}, {"GET", "/containers/json?all=1"}, {"GET", "/info#x"},
 		{"get", "/info"}, {"Get", "/info"}, {"POST", "/info"}, {"GET", "/networks/create"}, {"GET", "/networks/other-name"}, {"POST", "/containers/other/start"},
@@ -1037,7 +1053,7 @@ func TestASecretMountSourceMustBeInsideTheWorkspaceDirectory(t *testing.T) {
 		t.Fatalf("a secret inside the directory: %v", err)
 	}
 	mounts := r.d.containers["cirak-ws-"+string(wsA)].Body["HostConfig"].(map[string]any)["Mounts"].([]any)
-	if len(mounts) != 3 {
+	if len(mounts) != 4 {
 		t.Fatalf("mounts %d", len(mounts))
 	}
 }
