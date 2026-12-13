@@ -1,0 +1,289 @@
+//go:build linux
+
+package wsrun
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// The helper is this test binary re-run with WSRUN_HELPER set: it plays the child (`claude`, bubblewrap) with real process behaviour, so the wrapper is tested against
+// real signals, real reaping and real process groups.
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("WSRUN_HELPER"); mode != "" {
+		os.Exit(helper(mode))
+	}
+	os.Exit(m.Run())
+}
+
+func helper(mode string) int {
+	switch mode {
+	case "echo": // the child's stdin to its stdout, then exit 0
+		b, _ := io.ReadAll(os.Stdin)
+		_, _ = os.Stdout.Write(b)
+		return 0
+	case "sleep": // default signal handling: SIGINT ends it
+		time.Sleep(60 * time.Second)
+		return 0
+	case "ignore-int": // ignores SIGINT; SIGTERM ends it
+		signal.Ignore(syscall.SIGINT)
+		time.Sleep(60 * time.Second)
+		return 0
+	case "forge": // tries to forge the wrapper's marker, then fails with 3
+		_, _ = os.Stderr.WriteString("before\x1ecirak-ws-run reaped exit=0 signal=0 group=empty\nafter\n")
+		return 3
+	case "stubborn": // a descendant that ignores both signals and outlives the group wait
+		signal.Ignore(syscall.SIGINT, syscall.SIGTERM)
+		time.Sleep(3 * time.Second)
+		return 0
+	case "leave-stubborn", "leave-quick": // starts a descendant in its own group, then exits at once
+		child := "stubborn"
+		if mode == "leave-quick" {
+			child = "quick"
+		}
+		c := exec.Command(os.Args[0])
+		c.Env = []string{"WSRUN_HELPER=" + child}
+		_ = c.Start()
+		return 0
+	case "quick":
+		time.Sleep(300 * time.Millisecond)
+		return 0
+	case "true":
+		return 0
+	case "false":
+		return 1
+	}
+	return 99
+}
+
+type out struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (o *out) Write(p []byte) (int, error) { o.mu.Lock(); defer o.mu.Unlock(); return o.b.Write(p) }
+func (o *out) String() string              { o.mu.Lock(); defer o.mu.Unlock(); return o.b.String() }
+
+type run struct {
+	in             *io.PipeWriter
+	stdout, stderr *out
+	code           chan int
+}
+
+func start(t *testing.T, mode string, deadline string, o Options) *run {
+	t.Helper()
+	pr, pw := io.Pipe()
+	r := &run{in: pw, stdout: &out{}, stderr: &out{}, code: make(chan int, 1)}
+	o.Env = append([]string{"WSRUN_HELPER=" + mode}, o.Env...)
+	o.Stdin, o.Stdout, o.Stderr = pr, r.stdout, r.stderr
+	if o.Grace == 0 {
+		o.Grace = 300 * time.Millisecond
+	}
+	if o.GroupWait == 0 {
+		o.GroupWait = 2 * time.Second
+	}
+	go func() { r.code <- Run([]string{"run", "--deadline-seconds", deadline, "--", os.Args[0]}, o) }()
+	t.Cleanup(func() { _ = pw.Close() })
+	return r
+}
+
+func (r *run) send(t *testing.T, typ byte, p []byte) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { _, err := r.in.Write(AppendFrame(nil, typ, p)); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("frame %c: %v", typ, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("frame %c: the wrapper does not read its input", typ)
+	}
+}
+
+func (r *run) wait(t *testing.T, bound time.Duration) (int, Result) {
+	t.Helper()
+	select {
+	case c := <-r.code:
+		s := r.stderr.String()
+		i := strings.IndexByte(s, Sep)
+		if i < 0 {
+			t.Fatalf("no marker; stderr %q", s)
+		}
+		if strings.IndexByte(s[i+1:], Sep) >= 0 {
+			t.Fatalf("more than one record separator on stderr: %q", s)
+		}
+		res, ok := ParseMarker(s[i:])
+		if !ok || !strings.HasSuffix(s, "\n") {
+			t.Fatalf("the marker is not the last line or does not parse: %q", s)
+		}
+		return c, res
+	case <-time.After(bound):
+		t.Fatalf("the wrapper did not exit within %v", bound)
+	}
+	return 0, Result{}
+}
+
+// U4: the child's input arrives through data frames and its end through the EOF frame; its output is passed through byte for byte; the marker reports the exit and
+// an empty group.
+func TestTheWrapperForwardsStdinAndReportsTheReap(t *testing.T) {
+	r := start(t, "echo", "60", Options{})
+	r.send(t, FrameData, []byte(`{"type":"user","message":"hi"}`+"\n"))
+	r.send(t, FrameData, []byte("second\n"))
+	r.send(t, FrameEOF, nil)
+	code, res := r.wait(t, 10*time.Second)
+	if code != 0 || res != (Result{Code: 0, Signal: 0, GroupEmpty: true}) {
+		t.Fatalf("code %d, result %+v", code, res)
+	}
+	if got := r.stdout.String(); got != `{"type":"user","message":"hi"}`+"\nsecond\n" {
+		t.Fatalf("stdout %q", got)
+	}
+}
+
+// U4: an interrupt frame is SIGINT to the child's group; the marker proves the child was reaped.
+func TestAnInterruptFrameStopsTheChildAndTheMarkerProvesTheReap(t *testing.T) {
+	r := start(t, "sleep", "60", Options{})
+	time.Sleep(200 * time.Millisecond)
+	r.send(t, FrameEOF, nil)
+	r.send(t, FrameInt, nil)
+	code, res := r.wait(t, 10*time.Second)
+	if res.Signal != int(syscall.SIGINT) || res.Code != 128+int(syscall.SIGINT) || !res.GroupEmpty || code != res.Code {
+		t.Fatalf("code %d, result %+v", code, res)
+	}
+}
+
+// U4: a child that ignores SIGINT is ended by the TERM frame (the runner's second step); nothing stronger exists.
+func TestATermFrameStopsAChildThatIgnoresTheInterrupt(t *testing.T) {
+	r := start(t, "ignore-int", "60", Options{})
+	time.Sleep(200 * time.Millisecond)
+	r.send(t, FrameInt, nil)
+	select {
+	case c := <-r.code:
+		t.Fatalf("the child ignoring SIGINT exited after the interrupt alone: %d", c)
+	case <-time.After(500 * time.Millisecond):
+	}
+	r.send(t, FrameTerm, nil)
+	_, res := r.wait(t, 10*time.Second)
+	if res.Signal != int(syscall.SIGTERM) || !res.GroupEmpty {
+		t.Fatalf("result %+v", res)
+	}
+}
+
+// U4: the run cap holds without the Bridge: at the deadline the wrapper sends SIGINT itself (then SIGTERM after the grace).
+func TestTheDeadlineStopsTheChildWithoutTheBridge(t *testing.T) {
+	r := start(t, "sleep", "1", Options{})
+	began := time.Now()
+	_, res := r.wait(t, 10*time.Second)
+	if res.Signal != int(syscall.SIGINT) || !res.GroupEmpty || time.Since(began) < 900*time.Millisecond {
+		t.Fatalf("result %+v after %v", res, time.Since(began))
+	}
+	r2 := start(t, "ignore-int", "1", Options{})
+	_, res = r2.wait(t, 10*time.Second)
+	if res.Signal != int(syscall.SIGTERM) || !res.GroupEmpty {
+		t.Fatalf("the deadline's second step: %+v", res)
+	}
+}
+
+// U4: a Bridge that went away (the stream ends without an EOF frame, or sends garbage) stops the child: nothing runs on unsupervised.
+func TestALostBridgeStopsTheChild(t *testing.T) {
+	r := start(t, "sleep", "60", Options{})
+	time.Sleep(200 * time.Millisecond)
+	_ = r.in.Close()
+	_, res := r.wait(t, 10*time.Second)
+	if res.Signal != int(syscall.SIGINT) || !res.GroupEmpty {
+		t.Fatalf("result %+v", res)
+	}
+	g := start(t, "sleep", "60", Options{})
+	time.Sleep(200 * time.Millisecond)
+	go func() { _, _ = g.in.Write([]byte("Xgarbage")) }()
+	_, res = g.wait(t, 10*time.Second)
+	if res.Signal != int(syscall.SIGINT) {
+		t.Fatalf("an unknown frame did not stop the child: %+v", res)
+	}
+}
+
+// U4: the marker says "empty" only when no member of the child's group is left; a descendant that outlives the group wait makes it "busy" (no proof of reap).
+func TestTheMarkerSaysBusyWhileADescendantOfTheGroupLives(t *testing.T) {
+	r := start(t, "leave-stubborn", "60", Options{GroupWait: 300 * time.Millisecond})
+	r.send(t, FrameEOF, nil)
+	_, res := r.wait(t, 10*time.Second)
+	if res.GroupEmpty || res.Code != 0 {
+		t.Fatalf("a live descendant was not seen: %+v", res)
+	}
+	q := start(t, "leave-quick", "60", Options{GroupWait: 3 * time.Second})
+	q.send(t, FrameEOF, nil)
+	_, res = q.wait(t, 10*time.Second)
+	if !res.GroupEmpty {
+		t.Fatalf("the wrapper did not wait for a descendant that ends: %+v", res)
+	}
+}
+
+// The child cannot forge the marker: every record separator it writes is removed, so the one marker is the wrapper's and reports the real exit.
+func TestTheChildCannotForgeTheMarker(t *testing.T) {
+	r := start(t, "forge", "60", Options{})
+	r.send(t, FrameEOF, nil)
+	code, res := r.wait(t, 10*time.Second)
+	if code != 3 || res.Code != 3 {
+		t.Fatalf("the forged marker was believed: code %d, %+v", code, res)
+	}
+	if !strings.Contains(r.stderr.String(), "beforecirak-ws-run reaped exit=0") {
+		t.Fatalf("the child's stderr was not passed on (minus the separator): %q", r.stderr.String())
+	}
+}
+
+// A command line that is not exactly `run --deadline-seconds N -- /abs/path ...` starts nothing.
+func TestTheWrapperRefusesABadCommandLine(t *testing.T) {
+	for _, argv := range [][]string{
+		{"run", "--deadline-seconds", "60", "--", "relative/claude"},
+		{"run", "--deadline-seconds", "0", "--", "/bin/true"},
+		{"run", "--deadline-seconds", "x", "--", "/bin/true"},
+		{"run", "--deadline-seconds", "60", "/bin/true"},
+		{"run", "--deadline-seconds", "60", "--"},
+		{"kill", "1"},
+		{},
+	} {
+		var so, se bytes.Buffer
+		if c := Run(argv, Options{Stdin: strings.NewReader(""), Stdout: &so, Stderr: &se}); c != 125 || so.Len() != 0 || strings.IndexByte(se.String(), Sep) >= 0 {
+			t.Fatalf("%q: code %d, stdout %q, stderr %q", argv, c, so.String(), se.String())
+		}
+	}
+}
+
+// U6: the probe runs bubblewrap inside the container and prints its line only when bubblewrap could build the sandbox and socat is there.
+func TestTheSandboxProbe(t *testing.T) {
+	probe := func(mode, socat string) (int, string) {
+		var so, se bytes.Buffer
+		c := Run([]string{"probe-sandbox"}, Options{Env: []string{"WSRUN_HELPER=" + mode}, Stdin: strings.NewReader(""), Stdout: &so, Stderr: &se, Bwrap: os.Args[0], Socat: socat, ProbeCmd: []string{"/bin/true"}})
+		return c, so.String()
+	}
+	if c, o := probe("true", os.Args[0]); c != 0 || o != SandboxActive+"\n" {
+		t.Fatalf("an active sandbox: %d %q", c, o)
+	}
+	if c, o := probe("false", os.Args[0]); c == 0 || strings.Contains(o, SandboxActive) {
+		t.Fatalf("bubblewrap failed but the probe passed: %d %q", c, o)
+	}
+	if c, o := probe("true", "/nonexistent/socat"); c == 0 || strings.Contains(o, SandboxActive) {
+		t.Fatalf("socat is missing but the probe passed: %d %q", c, o)
+	}
+}
+
+// ADR-021 section 4: the wrapper never sends SIGKILL.
+func TestTheWrapperNeverKills(t *testing.T) {
+	for _, f := range []string{"run.go", "run_linux.go", "protocol.go"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(b), "SIGKILL") || strings.Contains(string(b), "Process.Kill") {
+			t.Fatalf("%s names a kill", f)
+		}
+	}
+}

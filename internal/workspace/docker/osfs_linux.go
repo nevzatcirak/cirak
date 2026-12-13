@@ -29,9 +29,10 @@ func (osFS) Lstat(p string) (FileInfo, error) {
 	}
 	return FileInfo{Mode: i.Mode(), UID: st.Uid, GID: st.Gid}, nil
 }
-func (osFS) Mkdir(p string, perm os.FileMode) error { return os.Mkdir(p, perm) }
-func (osFS) Chown(p string, uid, gid int) error     { return os.Lchown(p, uid, gid) }
-func (osFS) Chmod(p string, m os.FileMode) error    { return os.Chmod(p, m) }
+func (osFS) Mkdir(p string, perm os.FileMode) error      { return os.Mkdir(p, perm) }
+func (osFS) CreateFile(p string, perm os.FileMode) error { return errors.New("W4 RED stub") }
+func (osFS) Chown(p string, uid, gid int) error          { return os.Lchown(p, uid, gid) }
+func (osFS) Chmod(p string, m os.FileMode) error         { return os.Chmod(p, m) }
 func (osFS) LookupGroup(n string) (uint32, error) {
 	g, err := user.LookupGroup(n)
 	if err != nil {

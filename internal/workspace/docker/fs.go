@@ -15,7 +15,8 @@ type FileInfo struct {
 type FS interface {
 	Lstat(path string) (FileInfo, error)
 	Mkdir(path string, perm os.FileMode) error
-	Chown(path string, uid, gid int) error // -1 leaves the user or the group as it is
+	CreateFile(path string, perm os.FileMode) error // a new empty regular file: never an existing one, never through a link
+	Chown(path string, uid, gid int) error          // -1 leaves the user or the group as it is
 	Chmod(path string, mode os.FileMode) error
 	LookupGroup(name string) (gid uint32, err error)
 	FreeBytes(path string) (uint64, error)

@@ -33,7 +33,15 @@ type Config struct {
 	Now        func() time.Time
 	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
 	Peer func(net.Conn) (uint32, error)
+	// ClaudeRunMax is the run cap of a Claude run in a workspace (W4): the wrapper in the container stops the child at it, without the Bridge. Zero refuses the spawner.
+	ClaudeRunMax time.Duration
 }
+
+// DefaultWrapper and DefaultClaude are the image's fixed paths of the wrapper (ADR-038 U4 (a), cmd/cirak-ws-run) and of the Claude Code CLI (W4).
+const (
+	DefaultWrapper = "/usr/local/bin/cirak-ws-run"
+	DefaultClaude  = "/usr/local/bin/claude"
+)
 
 var (
 	bridgeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)

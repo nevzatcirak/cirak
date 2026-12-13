@@ -45,6 +45,21 @@ type fakeDaemon struct {
 	failOn     string // "METHOD /path-suffix": answer 500 to that request
 	backingFS  string
 	srv        *http.Server
+	// W4: exec. execs are the exec instances; claudeMode and probeMode are the helper's behaviour for the claude child and for bubblewrap; execScript, when set,
+	// replaces the wrapper (a stream that ends without the wrapper's marker, a busy group); execRunning makes inspect say the instance still runs.
+	execs       map[string]*fakeExec
+	claudeMode  string
+	probeMode   string
+	execScript  func(stdout, stderr io.Writer) int
+	execRunning bool
+}
+
+type fakeExec struct {
+	Container string
+	Body      map[string]any
+	Running   bool
+	Exit      int
+	Started   bool
 }
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
@@ -54,7 +69,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	d := &fakeDaemon{t: t, Socket: filepath.Join(dir, "d.sock"), containers: map[string]*fakeContainer{}, networks: map[string]map[string]any{}, rootless: true, imageUser: "10001", backingFS: "xfs"}
+	d := &fakeDaemon{t: t, Socket: filepath.Join(dir, "d.sock"), containers: map[string]*fakeContainer{}, networks: map[string]map[string]any{}, execs: map[string]*fakeExec{}, claudeMode: "claude", probeMode: "true", rootless: true, imageUser: "10001", backingFS: "xfs"}
 	ln, err := net.Listen("unix", d.Socket)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +103,10 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /containers/json$`),
 	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/json$`),
 	regexp.MustCompile(`^GET /networks/cirak-ws-ws_[a-z2-7]{26}$`),
+	// W4: exec in the workspace's own container, its start and its inspect; never resize, never another container
+	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/exec$`),
+	regexp.MustCompile(`^POST /exec/[0-9a-f]{64}/start$`),
+	regexp.MustCompile(`^GET /exec/[0-9a-f]{64}/json$`),
 }
 
 func (d *fakeDaemon) requests() []req {
@@ -126,6 +145,9 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := strings.TrimPrefix(r.URL.Path, "/"+APIVersion)
+	if d.serveExec(w, r, p, body) {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch {
