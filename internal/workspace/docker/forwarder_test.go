@@ -286,3 +286,60 @@ func TestTheForwarderHoldsAtMostSixtyFourConnectionsAtOnce(t *testing.T) {
 		t.Fatal("the 65th connection was served")
 	}
 }
+
+// F3 (P3): closing an old forwarder never removes a newer forwarder's socket: a second ListenForwarder in the same directory replaces the socket file, and the first one's Close
+// (which Go's listener would answer with an unlink of the path) must leave the new one alone.
+func TestClosingAnOldForwarderLeavesTheNewOnesSocket(t *testing.T) {
+	dir := privDir(t)
+	var dials atomic.Int32
+	a, err := ListenForwarder(dir, me(), OSPeerUID, echoDial(&dials))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ListenForwarder(dir, me(), OSPeerUID, echoDial(&dials))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "opencode.sock")); err != nil {
+		t.Fatalf("the old forwarder's Close removed the new one's socket: %v", err)
+	}
+	c, err := net.Dial("unix", b.Path())
+	if err != nil {
+		t.Fatalf("the new forwarder cannot be reached: %v", err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = c.Write([]byte("x"))
+	buf := make([]byte, 16)
+	if n, err := c.Read(buf); err != nil || string(buf[:n]) != "echo:x" {
+		t.Fatalf("answer %q %v", buf[:n], err)
+	}
+	// closing the new one removes its socket
+	_ = b.Close()
+	if _, err := os.Lstat(filepath.Join(dir, "opencode.sock")); !os.IsNotExist(err) {
+		t.Fatalf("the socket stayed after the owner's Close: %v", err)
+	}
+}
+
+// F6: the real file system reports the link count.
+func TestTheRealFileSystemReportsTheLinkCount(t *testing.T) {
+	dir := privDir(t)
+	f := filepath.Join(dir, "a")
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	i, err := OSFS().Lstat(f)
+	if err != nil || i.Nlink != 1 {
+		t.Fatalf("one link: %+v %v", i, err)
+	}
+	if err := os.Link(f, filepath.Join(dir, "b")); err != nil {
+		t.Fatal(err)
+	}
+	if i, err = OSFS().Lstat(f); err != nil || i.Nlink != 2 {
+		t.Fatalf("two links: %+v %v", i, err)
+	}
+}

@@ -44,6 +44,7 @@ type fakeDaemon struct {
 	noImage    bool
 	failAll    bool
 	failOn     string // "METHOD /path-suffix": answer 500 to that request
+	onStop     func() // called when a workspace container's stop arrives, before the container changes state
 	backingFS  string
 	srv        *http.Server
 }
@@ -119,6 +120,9 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.reqs = append(d.reqs, req{r.Method, r.URL.Path, r.URL.RawQuery, body})
 	d.mu.Unlock()
+	if h := d.onStop; h != nil && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/"+APIVersion+"/containers/cirak-ws-") && strings.HasSuffix(r.URL.Path, "/stop") {
+		h()
+	}
 	if d.failOn != "" && r.Method+" "+strings.TrimPrefix(r.URL.Path, "/"+APIVersion) == d.failOn {
 		writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET: forced failure"})
 		return

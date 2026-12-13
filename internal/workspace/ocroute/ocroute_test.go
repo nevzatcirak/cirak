@@ -3,7 +3,9 @@ package ocroute
 import (
 	"context"
 	"errors"
+	"os"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -377,5 +379,26 @@ func TestOrphansAndSourceFailuresAreNeverRouted(t *testing.T) {
 	d2, err := e2.r.Discover(context.Background())
 	if err != nil || len(d2.Unavailable) != 1 || d2.Unavailable[0] != wsA || len(d2.Sessions) != 1 {
 		t.Fatalf("%+v %v", d2, err)
+	}
+}
+
+// F5 (P3): the package comment no longer says it is a stub, and Discover's comment does not claim the host: it walks Source.List and nothing else.
+func TestTheSourceCommentsAreTrue(t *testing.T) {
+	b, err := os.ReadFile("ocroute.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, "STUB") || strings.Contains(s, "no behaviour yet") {
+		t.Error("ocroute.go still calls itself a stub")
+	}
+	i := strings.Index(s, "// Discover is")
+	if i < 0 {
+		t.Fatal("no Discover comment")
+	}
+	c := s[i:]
+	c = c[:strings.Index(c, "\nfunc ")]
+	if strings.Contains(c, "host's") {
+		t.Errorf("Discover's comment still claims the host's sessions: %q", c)
 	}
 }

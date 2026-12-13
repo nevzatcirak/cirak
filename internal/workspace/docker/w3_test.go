@@ -57,21 +57,24 @@ func (o *ocFS) WriteNew(path string, b []byte, perm os.FileMode) error {
 	}
 	o.data[path] = append([]byte(nil), b...)
 	o.writes = append(o.writes, path)
-	o.f.files[path] = FileInfo{Mode: perm, UID: 1000, GID: 1000}
+	o.f.files[path] = FileInfo{Mode: perm, UID: 1000, GID: 1000, Nlink: 1}
 	return nil
 }
 
 type fakeFwd struct {
+	mu     sync.Mutex
 	path   string
 	closed bool
 }
 
-func (f *fakeFwd) Path() string { return f.path }
-func (f *fakeFwd) Close() error { f.closed = true; return nil }
+func (f *fakeFwd) Path() string   { return f.path }
+func (f *fakeFwd) Close() error   { f.mu.Lock(); f.closed = true; f.mu.Unlock(); return nil }
+func (f *fakeFwd) isClosed() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.closed }
 
 type ocRig struct {
 	*rig
 	o       *ocFS
+	mu      sync.Mutex
 	fwds    []*fakeFwd
 	dials   int
 	listens int
@@ -92,6 +95,8 @@ func newOCRig(t *testing.T, mod func(*Config, *OpenCodeConfig)) *ocRig {
 				return a, nil
 			},
 			Listen: func(dir string, _ func(context.Context) (net.Conn, error)) (Forwarder, error) {
+				or.mu.Lock()
+				defer or.mu.Unlock()
 				or.listens++
 				f := &fakeFwd{path: dir + "/opencode.sock"}
 				or.fwds = append(or.fwds, f)
@@ -220,7 +225,7 @@ func TestAPasswordFileThatIsNotTheBridgesPrivateRegularFileRefusesTheCreate(t *t
 	// a private regular file of the Bridge's is kept as it is
 	r := newOCRig(t, nil)
 	r.fs.files[r.wsDir(wsA)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}
-	r.fs.files[file] = FileInfo{Mode: 0o600, UID: 1000, GID: 1000}
+	r.fs.files[file] = FileInfo{Mode: 0o600, UID: 1000, GID: 1000, Nlink: 1}
 	if _, err := r.p.Create(context.Background(), spec); err != nil || len(r.o.writes) != 1 {
 		t.Fatalf("an existing private file: %v, writes %v (only the proxy configuration is new)", err, r.o.writes)
 	}
@@ -488,7 +493,7 @@ func TestStartStartsTheProxyBeforeTheHarnessAndStopStopsTheHarnessFirst(t *testi
 	if got := order(r, "POST", "/start"); len(got) != 2 || got[0] != "cirak-px-"+string(wsA) || got[1] != "cirak-ws-"+string(wsA) {
 		t.Fatalf("start order %v", got)
 	}
-	if r.listens != 1 || len(r.fwds) != 1 || r.fwds[0].path != r.wsDir(wsA)+"/opencode.sock" || r.fwds[0].closed {
+	if r.listens != 1 || len(r.fwds) != 1 || r.fwds[0].path != r.wsDir(wsA)+"/opencode.sock" || r.fwds[0].isClosed() {
 		t.Fatalf("the forwarder: listens %d %+v", r.listens, r.fwds)
 	}
 	if err := r.p.Stop(ctx, wsA); err != nil {
@@ -497,7 +502,7 @@ func TestStartStartsTheProxyBeforeTheHarnessAndStopStopsTheHarnessFirst(t *testi
 	if got := order(r, "POST", "/stop"); len(got) != 2 || got[0] != "cirak-ws-"+string(wsA) || got[1] != "cirak-px-"+string(wsA) {
 		t.Fatalf("stop order %v", got)
 	}
-	if !r.fwds[0].closed {
+	if !r.fwds[0].isClosed() {
 		t.Fatal("the forwarder stayed open after Stop")
 	}
 	// start twice does not listen twice; a second start after a stop listens again
@@ -695,6 +700,151 @@ func TestADR038AsBuiltW3AndTheContractNameTheMechanismAndWhatIsOpen(t *testing.T
 	for _, want := range []string{"fake daemon", "`opencode.password`", "0600", "the forwarder", "any port binding", "one proxy per workspace", "never from a tool argument", "`session_unknown`", "`session_ambiguous`", "UNVERIFIED"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the CONTRACTS W3 section lacks %q", want)
+		}
+	}
+}
+
+// ---- review #1169 (task #1170) ---------------------------------------------------------------------------------------------------------------------------------
+
+// F1 (P2): the daemon's JSON decoding matches a key with Unicode simple folding (U+017F "long s" matches s, U+212A "Kelvin sign" matches k), not only ASCII case. The check must
+// refuse what the daemon would read as a port key: it refuses every object key that is not ASCII, at any depth, and keeps the ASCII case-insensitive rule.
+func TestCheckNoPortsRefusesWhatTheDaemonFoldsIntoAPortKey(t *testing.T) {
+	// the premise, with the decoder the daemon uses: these bodies DO decode into the port fields
+	var probe struct {
+		ExposedPorts    map[string]struct{}
+		PublishAllPorts bool
+		HostConfig      struct{ PublishAllPorts bool }
+	}
+	if err := json.Unmarshal([]byte(`{"Expo\u017fedPorts":{"4096/tcp":{}},"HostConfig":{"Publi\u017fhAllPorts":true}}`), &probe); err != nil || len(probe.ExposedPorts) != 1 || !probe.HostConfig.PublishAllPorts {
+		t.Fatalf("the premise does not hold with this Go version: %+v %v", probe, err)
+	}
+	bad := []string{
+		"{\"Expo\u017fedPorts\":{\"4096/tcp\":{}}}", // the long s as an escape
+		"{\"HostConfig\":{\"Publi\u017fhAllPorts\":true}}",
+		"{\"Expo\u017fedPorts\":{\"4096/tcp\":{}}}",
+		`{"ExpoſedPorts":{"4096/tcp":{}}}`, // B's probes, raw UTF-8
+		`{"HostConfig":{"PubliſhAllPorts":true}}`,
+		`{"HostConfig":{"PortBindings":{"4096/tcp":[{"HostIp":"127.0.0.1","HostPort":"1"}]},"Image":"x"},"Labels":{"\u212a":"v"}}`, // the Kelvin sign as a key, anywhere
+		`{"Image":"x","Labels":{"Kelvin\u212a":"v"}}`,
+		`{"Image":"x","HostConfig":{"Tmpfs":{"/t\u00e9mp":"size=1g"}}}`,  // any non-ASCII key is refused, not only the ones that fold
+		"{\"Image\":\"x\",\"\xff\":1}",                                   // a key that is not UTF-8 reads as U+FFFD
+		`{"HostConfig":{"Mounts":[{"Type":"bind","Sourc\u00e9":"/a"}]}}`, // nested in an array
+		`{"A":{"B":{"C":{"D\u212a":1}}}}`,
+		`{"hostIP":"x"}`, `{"HOSTPORT":"1"}`, // the ASCII rule stays
+	}
+	for _, b := range bad {
+		if err := CheckNoPorts([]byte(b)); err == nil {
+			t.Errorf("accepted: %s", b)
+		}
+	}
+	// ASCII bodies of the provider's kind are still fine
+	for _, b := range []string{`{"Image":"x","Labels":{"cirak.workspace":"w","cirak.role":"egress-proxy"},"HostConfig":{"Tmpfs":{"/tmp":"size=1g"},"Mounts":[{"Type":"bind","Source":"/a","Target":"/b","ReadOnly":true}]}}`} {
+		if err := CheckNoPorts([]byte(b)); err != nil {
+			t.Errorf("refused %s: %v", b, err)
+		}
+	}
+	// and the engine applies it to a body whoever built it
+	r := newRig(t, nil)
+	n := int64(0)
+	for _, body := range []map[string]any{
+		{"Image": image, "ExpoſedPorts": map[string]any{"4096/tcp": map[string]any{}}},
+		{"Image": image, "HostConfig": map[string]any{"PubliſhAllPorts": true}},
+		{"Image": image, "Labels": map[string]any{"\u212a": "v"}},
+	} {
+		n++
+		if err := r.p.eng.call(context.Background(), "POST", "/containers/create", map[string][]string{"name": {"cirak-ws-" + string(wsA)}}, body, nil); err == nil {
+			t.Fatalf("a folded port key was sent: %v", body)
+		}
+	}
+	if len(r.d.requests()) != 0 || r.p.RefusedCalls() != n {
+		t.Fatalf("requests %v refused %d want %d", r.d.requests(), r.p.RefusedCalls(), n)
+	}
+	r.refusedWant = n
+}
+
+// F2 (P3): the connect call's body is bound too: the container is exactly the proxy of the same workspace as the network.
+func TestTheConnectBodyMustNameTheSameWorkspacesProxyAndNothingElse(t *testing.T) {
+	r := newOCRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec); err != nil { // the real flow connects its own proxy to its own egress network
+		t.Fatal(err)
+	}
+	if got := r.d.connected["cirak-eg-"+string(wsA)]; len(got) != 1 || got[0] != "cirak-px-"+string(wsA) {
+		t.Fatalf("connected %v", got)
+	}
+	before := len(r.d.requests())
+	path := "/networks/cirak-eg-" + string(wsA) + "/connect"
+	n := int64(0)
+	for name, body := range map[string]any{
+		"the harness container":            map[string]string{"Container": "cirak-ws-" + string(wsA)},
+		"another workspace's proxy":        map[string]string{"Container": "cirak-px-" + string(wsB)},
+		"another workspace's harness":      map[string]string{"Container": "cirak-ws-" + string(wsB)},
+		"an empty container":               map[string]string{"Container": ""},
+		"a lower-case key":                 map[string]string{"container": "cirak-px-" + string(wsA)},
+		"a second key":                     map[string]any{"Container": "cirak-px-" + string(wsA), "EndpointConfig": map[string]any{"Aliases": []string{"x"}}},
+		"no body":                          nil,
+		"a container that is not a string": map[string]any{"Container": 7},
+		"a name with a suffix":             map[string]string{"Container": "cirak-px-" + string(wsA) + "x"},
+	} {
+		n++
+		sent := len(r.d.requests())
+		err := r.p.eng.call(ctx, "POST", path, nil, body, nil)
+		if err == nil || len(r.d.requests()) != sent {
+			t.Errorf("%s: the connect was sent (%v)", name, err)
+		}
+	}
+	if len(r.d.requests()) != before || r.p.RefusedCalls() != n {
+		t.Fatalf("a refused connect reached the daemon (%d -> %d requests) or was not counted (%d, want %d)", before, len(r.d.requests()), r.p.RefusedCalls(), n)
+	}
+	r.refusedWant = n
+	// the right one is sent
+	if err := r.p.eng.ConnectNetwork(ctx, "cirak-eg-"+string(wsA), "cirak-px-"+string(wsA)); err != nil && !strings.Contains(err.Error(), "404") {
+		t.Fatalf("the proper connect: %v", err)
+	}
+}
+
+// F3 (P3): Stop closes the forwarder, and one that an OpenCode call opened while the container was still running does not outlive the stop.
+func TestAForwarderOpenedWhileStopIsStoppingDoesNotOutliveTheStop(t *testing.T) {
+	r := newOCRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	// Stop closes the first forwarder, then stops the harness: an OpenCode call that lands in between still sees a running container and opens another forwarder
+	r.d.onStop = func() {
+		if _, err := r.p.OpenCode(ctx, wsA); err != nil {
+			t.Errorf("the interleaved OpenCode: %v", err)
+		}
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.listens != 2 || len(r.fwds) != 2 {
+		t.Fatalf("the interleaving did not happen: listens %d", r.listens)
+	}
+	for i, f := range r.fwds {
+		if !f.isClosed() {
+			t.Errorf("forwarder %d is still open after Stop: a stopped workspace has an open way in", i)
+		}
+	}
+}
+
+// F6 (P3): an existing password file must have exactly one link; a hard link to it from anywhere else is another name for the secret.
+func TestAnExistingPasswordFileWithAnotherHardLinkRefusesTheCreate(t *testing.T) {
+	file := state + "/" + string(wsA) + "/opencode.password"
+	for name, n := range map[string]uint32{"two links": 2, "many links": 7, "the count unknown": 0} {
+		r := newOCRig(t, nil)
+		r.fs.files[r.wsDir(wsA)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}
+		r.fs.files[file] = FileInfo{Mode: 0o600, UID: 1000, GID: 1000, Nlink: n}
+		_, err := r.p.Create(context.Background(), spec)
+		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
+		if r.d.count("POST", "/containers/create") != 0 {
+			t.Errorf("%s: a container was made", name)
 		}
 	}
 }
