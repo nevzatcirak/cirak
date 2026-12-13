@@ -34,7 +34,10 @@ type Config struct {
 	Peer func(net.Conn) (uint32, error)
 	// ClaudeRunMax is the run cap of a Claude run in a workspace (W4): the wrapper in the container stops the child at it, without the Bridge. Zero refuses the spawner.
 	ClaudeRunMax time.Duration
-	// ClaudeReapWitness (review #1171 F1, task #1173): RED stub, not used yet.
+	// ClaudeReapWitness answers, after a Claude run's wrapper ended, whether no process of the run is left in the workspace, as seen from OUTSIDE the container (the
+	// daemon, never the container itself: review #1171 F1). The wrapper's marker is written where a same-uid child can write too, so it is advisory: the run's guard is
+	// released only when the marker, the wrapper's normal exit and this witness all agree. nil (the mechanism is a maintainer decision, task #1173 DESIGN-QUESTION) means
+	// no run is ever proven reaped: its execution ends unknown and the guard stays held.
 	ClaudeReapWitness func(ctx context.Context, id workspace.ID) (bool, error)
 }
 

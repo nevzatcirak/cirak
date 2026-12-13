@@ -2,13 +2,14 @@
 //
 // The Engine API's exec has no call that signals or kills an exec instance, and the exec'd process lives in the rootless daemon's namespaces, where the Bridge cannot
 // signal it. So the wrapper owns the child: it starts it in its own process group, forwards the Bridge's stop requests (SIGINT, SIGTERM, never a kill: ADR-021 section
-// 4), enforces the run deadline itself, reaps every member of the child's group, and only then writes its reap marker and exits. The marker is the proof the runner's
-// release needs: without it nothing is confirmed and the guard stays held.
+// 4), enforces the run deadline itself, reaps every member of the child's group, and only then writes its reap marker and exits 0. The marker is necessary for the
+// runner's release, never sufficient: a same-uid child can write the wrapper's own stderr and kill the wrapper, so the Bridge also needs the wrapper's normal exit and a
+// witness from outside the container (review #1171 F1).
 //
 // The Bridge-to-wrapper direction (the exec's stdin) is framed, so a stop request can never be confused with the child's input and can still be sent after the child's
 // stdin was closed: one type byte, a 4-byte big-endian length, the payload. The wrapper-to-Bridge direction is the exec's two streams: stdout is the child's stdout,
-// byte for byte; stderr is the child's stderr with every record separator (0x1e) removed, followed by the wrapper's one marker line, which starts with 0x1e and so cannot
-// be forged by the child.
+// byte for byte; stderr is the child's stderr with every record separator (0x1e) removed, followed by the wrapper's one marker line, which starts with 0x1e: the child
+// cannot put a marker through its own stderr (it can through the wrapper's, see above).
 package wsrun
 
 import (

@@ -41,12 +41,15 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 	if p.cfg.ClaudeRunMax <= 0 {
 		return nil, notBuilt()
 	}
+	if err := p.verify(ctx); err != nil { // the rootless daemon is asserted before the first exec, as before every other call (review #1171 F7)
+		return nil, err
+	}
 	secs := int((p.cfg.ClaudeRunMax + time.Second - 1) / time.Second)
 	if secs > wsrun.MaxDeadline {
 		return nil, notBuilt()
 	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
-	return &spawner{eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs}, nil
+	return &spawner{eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness}, nil
 }
 
 type spawner struct {
@@ -54,6 +57,7 @@ type spawner struct {
 	id           workspace.ID
 	work, claude string // host paths of the workspace's bind sources
 	deadline     int
+	witness      func(context.Context, workspace.ID) (bool, error)
 }
 
 var errUnmappable = errors.New("docker: the spec cannot run in the workspace")
@@ -137,6 +141,10 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 		return nil, fail(err)
 	}
 	c := newChild(s.eng, id, conn, br)
+	if s.witness != nil {
+		ws, w := s.id, s.witness
+		c.witness = func(ctx context.Context) (bool, error) { return w(ctx, ws) }
+	}
 	if i, err := s.eng.InspectExec(ctx, id); err == nil {
 		c.pid = i.Pid
 	}
@@ -201,14 +209,17 @@ func demux(r io.Reader, f func(stream byte, p []byte) error) error {
 	}
 }
 
-// execChild is a runner.Child whose process lives in the container. It is reaped (Wait known, GroupEmpty true) only on proof: the wrapper's marker reports an empty group,
-// it is the last thing on the stream, and the daemon says the instance no longer runs with the marker's exit code.
+// execChild is a runner.Child whose process lives in the container. It is reaped (Wait known, GroupEmpty true) only on proof: the wrapper's marker reports an empty group
+// and is the last thing on the stream, the daemon says the instance no longer runs and the wrapper exited 0 (its normal end, after its own reap), AND the witness, which
+// looks from outside the container, sees nothing of the run left. The marker alone is advisory: a same-uid child can write the wrapper's stderr and kill the wrapper
+// (review #1171 F1). Without a witness nothing is ever proven.
 type execChild struct {
-	eng  *Engine
-	id   string
-	conn net.Conn
-	out  *io.PipeReader
-	pid  int
+	eng     *Engine
+	id      string
+	conn    net.Conn
+	out     *io.PipeReader
+	pid     int
+	witness func(context.Context) (bool, error)
 
 	wmu       sync.Mutex // the frames to the wrapper
 	stdinDone bool
@@ -343,7 +354,13 @@ func (c *execChild) Wait() runner.Exit {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	i, err := c.eng.InspectExec(ctx, c.id)
-	if err != nil || i.Running || i.ExitCode != res.Code {
+	if err != nil || i.Running || i.ExitCode != 0 {
+		return c.exit // the wrapper did not end normally (a signal, a kill): its marker proves nothing
+	}
+	if c.witness == nil {
+		return c.exit
+	}
+	if empty, err := c.witness(ctx); err != nil || !empty {
 		return c.exit
 	}
 	x := runner.Exit{Code: res.Code}
@@ -354,7 +371,7 @@ func (c *execChild) Wait() runner.Exit {
 	return x
 }
 
-// GroupEmpty is true only after Wait proved the reap: the wrapper saw the group empty and the daemon saw the instance end.
+// GroupEmpty is true only after Wait proved the reap: the marker, the wrapper's normal exit and the witness outside the container all agree.
 func (c *execChild) GroupEmpty() (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

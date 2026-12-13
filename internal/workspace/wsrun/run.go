@@ -31,8 +31,9 @@ type Options struct {
 // MaxDeadline bounds the run cap the wrapper accepts (seconds).
 const MaxDeadline = 7 * 24 * 3600
 
-// Run is the wrapper. argv is `run --deadline-seconds N -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code: the child's (128+n for a signal),
-// 125 for a command line it refuses (nothing started).
+// Run is the wrapper. argv is `run --deadline-seconds N -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code: 0 when it reaped the child and
+// wrote its marker (the child's own code, 128+n for a signal, is in the marker), 125 for a command line it refuses (nothing started) or a child whose status it could not
+// read, 127 for a child that did not start.
 func Run(argv []string, o Options) int {
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)

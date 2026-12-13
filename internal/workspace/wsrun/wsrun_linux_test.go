@@ -236,7 +236,7 @@ func TestTheMarkerSaysBusyWhileADescendantOfTheGroupLives(t *testing.T) {
 	}
 }
 
-// The child cannot forge the marker: every record separator it writes is removed, so the one marker is the wrapper's and reports the real exit.
+// The child cannot put a marker through its OWN stderr: every record separator it writes there is removed (the wrapper's stderr is another matter, review #1171 F1).
 func TestTheChildCannotForgeTheMarker(t *testing.T) {
 	r := start(t, "forge", "60", Options{})
 	r.send(t, FrameEOF, nil)

@@ -152,15 +152,24 @@ func run(deadline time.Duration, path string, args []string, o Options) int {
 	default:
 		res.Code = status.ExitStatus()
 	}
+	// the copies end at EOF once every writer of the pipes is gone; a descendant outside the group (setsid) can still hold one, so the wait is bounded and a pipe that is
+	// still held means nothing is proven (review #1171 F3)
+	bound := 200 * time.Millisecond
 	if res.GroupEmpty {
-		copies.Wait() // every writer of the pipes is gone: the copies end at EOF
-	} else {
-		waitBounded(&copies, 200*time.Millisecond)
+		bound = o.GroupWait
+	}
+	if !waitBounded(&copies, bound) {
+		res.GroupEmpty = false
 	}
 	_ = outR.Close()
 	_ = errR.Close()
 	ferr.seal(res)
-	return res.Code
+	if !ok {
+		return 125
+	}
+	// 0 says "the wrapper reaped the child and wrote its marker"; the child's own code is in the marker. Any other end of the wrapper (a signal, a kill by a same-uid
+	// process) is not 0, and the Bridge reads it as not proven (review #1171 F1).
+	return 0
 }
 
 // reap waits for the child (the group leader) and reaps every other member of its group that is the wrapper's child (an orphan, with the subreaper), then waits up to
@@ -194,12 +203,14 @@ func reap(g *group, pid int, exited chan struct{}, bound time.Duration) (syscall
 	return status, ok
 }
 
-func waitBounded(wg *sync.WaitGroup, d time.Duration) {
+func waitBounded(wg *sync.WaitGroup, d time.Duration) bool {
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
+		return true
 	case <-time.After(d):
+		return false
 	}
 }
 
@@ -209,7 +220,8 @@ func startFailed(o Options, err error) int {
 }
 
 // probe is ADR-038 U6: bubblewrap must be able to build its namespaces inside the container (the ADR-035 sandbox of the worker profile) and socat must be there. It
-// prints SandboxActive only then. The full S4 suite in the container is W7's (live).
+// prints SandboxActive only then. The full S4 suite in the container is W7's (live). The probe is not a run: a bubblewrap that hangs past 30 s gets SIGTERM and, 5 s later,
+// is ended by os/exec's WaitDelay with a kill (review #1171 F8). The run's child is never killed.
 func probe(o Options) int {
 	fail := func(why string) int {
 		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: sandbox not active: "+why+"\n")
