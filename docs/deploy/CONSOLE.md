@@ -114,6 +114,11 @@ workspaces unsupported). Trust the lifecycle roots only, from code-server's "Man
 `security.workspace.trust.enabled` to `false`. Cirak does not write code-server's settings or its trust store. **UNVERIFIED:** how code-server hands the deep link's query to the
 extension (a `UriHandler` and a "paste the link" command are registered) needs a live code-server.
 
+**Settings and the rc.8 finding (task #1185).** `cirak console install-extension --print-settings [--config path]` prints the extension's settings.json keys from the effective
+configuration (no secret; the OpenCode password stays a file path; a key it cannot print is a note on stderr and the exit is 1). The rc.8 run showed that code-server 4.146.0
+hands no page query to an extension, so the link opens the folder and nothing else (ADR-037 DESIGN-QUESTION 1), and that a host whose dashboard is a Unix socket has no loopback
+`cirakAttach.consoleUrl` (DESIGN-QUESTION 2). Both are the maintainer's to decide; the attach itself stays UNVERIFIED in a live code-server.
+
 ## Terminal commands
 
 The session page also shows commands as text to copy; no button runs anything. A line is built only from a session ID that
