@@ -116,6 +116,11 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 			writeJSON(w, 404, map[string]string{"message": "no such exec"})
 			return true
 		}
+		if d.failExecStart {
+			d.mu.Unlock()
+			writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET"})
+			return true
+		}
 		e.Started, e.Running = true, true
 		script, claudeMode, probeMode := d.execScript, d.claudeMode, d.probeMode
 		d.mu.Unlock()

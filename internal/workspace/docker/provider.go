@@ -60,12 +60,14 @@ var (
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg  Config
-	eng  *Engine
-	mu   sync.Mutex
-	ok   bool // the daemon was seen to be rootless
-	fmu  sync.Mutex
-	fwds map[workspace.ID]Forwarder // the open forwarders (W3)
+	cfg   Config
+	eng   *Engine
+	mu    sync.Mutex
+	ok    bool // the daemon was seen to be rootless
+	ownMu sync.Mutex
+	own   map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
+	fmu   sync.Mutex
+	fwds  map[workspace.ID]Forwarder // the open forwarders (W3)
 }
 
 // New validates the configuration and the socket (7.1) and contacts nothing: the daemon is first asked at the first call.
