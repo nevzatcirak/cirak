@@ -880,6 +880,10 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		{"get", "/info"}, {"Get", "/info"}, {"POST", "/info"}, {"GET", "/networks/create"}, {"GET", "/networks/other-name"}, {"POST", "/containers/other/start"},
 		{"POST", "/containers/cirak-ws-ws_x/start"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/start/"}, {"POST", "/containers/cirak-ws-WS_ABCDEFGHIJKLMNOPQRSTUVWXYZ/start"},
 		{"GET", ""}, {"", "/info"}, {"GET", "info"}, {"GET", "/images//json"}, {"GET", "/images/ /json"},
+		// a dot segment inside what the image pattern would take, and the right path with the wrong method
+		{"GET", "/images/a/../../info/json"}, {"GET", "/images/registry.example/../cirak-ws-go@sha256:" + strings.Repeat("a", 64) + "/json"},
+		{"POST", "/containers/cirak-ws-" + string(wsA) + "/json"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "/start"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "/stop"},
+		{"POST", "/images/registry.example/x@sha256:" + strings.Repeat("a", 64) + "/json"}, {"POST", "/networks/cirak-ws-" + string(wsA)}, {"POST", "/containers/json"}, {"POST", "/info"},
 	}
 	for _, c := range bad {
 		if allowed(c.m, c.p) {
@@ -938,10 +942,11 @@ func TestCreateFailingAtEachStepDeletesAndPrunesNothing(t *testing.T) {
 func TestEveryNewConnectionHasThePeerOfTheSocketsOwner(t *testing.T) {
 	ctx := context.Background()
 	for name, peer := range map[string]func(net.Conn) (uint32, error){
-		"root (a rootful daemon behind the path)": func(net.Conn) (uint32, error) { return 0, nil },
-		"the Bridge's own uid":                    func(net.Conn) (uint32, error) { return 1000, nil },
-		"another user than the socket's owner":    func(net.Conn) (uint32, error) { return 1006, nil },
-		"a peer that cannot be read":              func(net.Conn) (uint32, error) { return 0, errors.New("no creds") },
+		"root (a rootful daemon behind the path)":      func(net.Conn) (uint32, error) { return 0, nil },
+		"the Bridge's own uid":                         func(net.Conn) (uint32, error) { return 1000, nil },
+		"another user than the socket's owner":         func(net.Conn) (uint32, error) { return 1006, nil },
+		"a peer that cannot be read":                   func(net.Conn) (uint32, error) { return 0, errors.New("no creds") },
+		"a read error that comes with the owner's uid": func(net.Conn) (uint32, error) { return 1005, errors.New("half-read credentials") },
 	} {
 		r := newRig(t, func(c *Config) { c.Peer = peer })
 		_, err := r.p.Create(ctx, spec)
