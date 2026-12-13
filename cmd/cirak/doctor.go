@@ -72,6 +72,7 @@ type doctorDeps struct {
 	ocData         ocdata.FS                                                      // task #1090: the file system of the OpenCode data check (nil: the check is off)
 	ocHome         func() (string, error)                                         // the service user's home for that check (nil: the source's home)
 	gitConfigGet   func(file, key string) string                                  // #1100: the worker identity reader, user.name/user.email only (nil: git)
+	procNet        func(name string) ([]byte, error)                              // ADR-038 Q6 (c): /proc/net/tcp and tcp6, read-only (nil: the OpenCode user check is off)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -241,6 +242,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	checkOpenCodeLive(rep, ld, env, d, ctx)
+	checkOpenCodeUser(rep, env, d)
 	checkSockets(rep, env, cfg, d)
 	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
@@ -722,7 +724,8 @@ func productionDoctor(args []string, getenv func(string) string, environ []strin
 
 func productionDoctorDeps(getenv func(string) string, environ []string, stdout, stderr io.Writer) doctorDeps {
 	return doctorDeps{
-		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
+		procNet: prodProcNet,
+		getenv:  getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
 		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe, ocData: ocdata.OS{},
 	}

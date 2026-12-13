@@ -49,6 +49,7 @@ type serviceConfig struct {
 	// H6 explicit environment): the commands then keep working as before instead of saying "no config".
 	EnvConfigured bool
 	Roots         []string
+	OpenCodeURL   string // harness.opencode.url as resolved ("": the default); the OpenCode user line of status (ADR-038 Q6 c)
 	// ADR-021 A1 S1 (init --update-claude-pin): the effective single-user Claude settings, and which of the keys
 	// come from a flag or the environment (editing the file would then change nothing).
 	ClaudeMode, ClaudeCommand, ClaudeVersions, ClaudeHome string
@@ -95,6 +96,8 @@ type serviceDeps struct {
 	report func(ctx context.Context, socket string) (admin.Report, error)
 	// procExe is the target of /proc/<pid>/exe (task #1099: which binary a unit's process runs); nil: not asked
 	procExe func(pid int) (string, error)
+	// procNet reads /proc/net/tcp and tcp6 for the OpenCode user line of status (ADR-038 Q6 c); nil: not asked
+	procNet func(name string) ([]byte, error)
 }
 
 // rootWarning is the one line every per-user command prints when it runs as root (D40): root is a user like any
@@ -673,6 +676,7 @@ func (s *service) status(ctx context.Context) error {
 		}
 	}
 	s.unitLines(ctx)
+	s.openCodeUserLine()
 	fmt.Fprintln(s.d.stdout, "doctor: run `cirak doctor` for the full check")
 	return nil
 }
@@ -839,7 +843,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 		goos: runtime.GOOS, uid: os.Geteuid(), getenv: getenv, home: os.UserHomeDir,
 		executable: os.Executable, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		isTTY: stdinIsTerminalPortable(), runner: execServiceRunner{}, exec: serviceExec,
-		probe: admin.CallStatus, probeDetail: admin.CallStatusDetail, report: admin.Probe, procExe: procExeLink, userName: currentUserName(), dial: func(addr string) error { return dialRetry(addr, 3*time.Second, 250*time.Millisecond) },
+		probe: admin.CallStatus, probeDetail: admin.CallStatusDetail, report: admin.Probe, procExe: procExeLink, procNet: prodProcNet, userName: currentUserName(), dial: func(addr string) error { return dialRetry(addr, 3*time.Second, 250*time.Millisecond) },
 	}
 	d.load = func(f serveFlags) (serviceConfig, error) {
 		l, err := loadEffective(f, d.getenv, uint32(d.uid), d.home)
@@ -864,6 +868,7 @@ func productionServiceDeps(getenv func(string) string) serviceDeps {
 				cfg.TokenElsewhere = append(cfg.TokenElsewhere, k)
 			}
 		}
+		cfg.OpenCodeURL = g("OPENCODE_URL")
 		cfg.ClaudeMode, cfg.ClaudeCommand, cfg.ClaudeVersions, cfg.ClaudeHome = g("CIRAK_CLAUDE_MODE"), g("CIRAK_CLAUDE_COMMAND"), g("CIRAK_CLAUDE_VERSIONS"), g("CIRAK_CLAUDE_HOME")
 		cfg.ClaudePath = splitList(g("CIRAK_CLAUDE_PATH"), string(os.PathListSeparator))
 		for _, k := range []string{"harness.claude.mode", "harness.claude.command", "harness.claude.versions"} {

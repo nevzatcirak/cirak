@@ -445,6 +445,13 @@ sockets (private directory, `srw-------`, a stale-socket note) and whether anyth
   group and other bits are removed through the checked descriptor (never through a link), the owner's bits stay (`0755` becomes `0700`, `0644` becomes `0600`), and a path of
   another owner is named and left. The console Health page shows one closed line for it ("OpenCode data": OK, Warning, Refused or Unverified, with no path or size), cached
   for a minute, for the Bridge's own user.
+- **The OpenCode user check (ADR-038 Q6 (c), slice H1).** `cirak doctor` prints one `opencode user:` line and `cirak status` prints it when it is a warning or a positive answer. It reads
+  **`/proc/net/tcp` and `/proc/net/tcp6`** (read-only, each bounded to 2 MiB, no other file, nothing executed, no network) for a **listening** socket on the port of `harness.opencode.url` (the default port of the scheme when
+  none is written) whose address is the URL's loopback address or a wildcard, and compares the owning **uid** with the Bridge's own (`--from-unit`: the unit's account). **A warning, never a refusal:**
+  `the OpenCode server at <url> runs as the Bridge's own user (uid N): ...`, naming `docs/deploy/OPENCODE-SEPARATE-USER.md`. Every other answer is an `ok` line that says what was or was not seen: another uid
+  (`runs as uid M, not the Bridge's own user`), no listening socket seen from this host, a URL that is not loopback, an unusable URL or port, a table that cannot be read (an IPv6 table that is missing is only ignored). It is
+  the doctor's network namespace and uid column only: it proves nothing about file access (the runbook's probes do). A garbled row is skipped, never guessed. The check is off when the table reader is not wired (tests).
+  **Exit status (maintainer decision D71, DQ5 option a):** while the server runs as the Bridge's own uid `cirak doctor` ends `result: warnings (exit 1)` **until the server runs as another user**; another uid, or a server the doctor cannot see, is exit 0, and no `doctor.acknowledge` token silences it (a test pins all three).
 - **`--from-unit name`** reads what the unit would run with: `systemctl show -p Environment -p EnvironmentFiles -p
   UnsetEnvironment -p User -p Group -p ActiveState -p MainPID -p LoadCredential -p LoadCredentialEncrypted -p
   SetCredential -p SetCredentialEncrypted` (the one command it runs), then the files it names, merged with systemd's
