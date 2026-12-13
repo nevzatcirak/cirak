@@ -525,7 +525,7 @@ func TestAWorkspaceStoppedLongEnoughIsExportedVerifiedArchivedAndThenDormant(t *
 	if _, err := Verify(filepath.Join(w.dir, string(wsA), stamp), sha); err != nil {
 		t.Fatalf("the recorded export does not verify: %v", err)
 	}
-	if i, e, a := indexOf(w.log, "export"), indexOf(w.log, "archive"), indexOf(w.log, "audit result dormant"); i < 0 || a < i || e < a {
+	if x, ar, res := indexOf(w.log, "export"), indexOf(w.log, "archive"), indexOf(w.log, "audit result dormant"); x < 0 || ar < x || res < ar {
 		t.Fatalf("order: %v (export, then archive of the sessions, then the line)", w.log)
 	}
 	if w.sessions != 0 {

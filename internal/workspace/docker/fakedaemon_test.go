@@ -267,7 +267,7 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		if !d.noExecIDs {
 			var ids []string
 			for id, e := range d.execs {
-				if e != nil && e.Container == c.Name {
+				if e == nil || e.Container == c.Name { // a nil entry is an id the container lists and the exec inspect does not know
 					ids = append(ids, id)
 				}
 			}

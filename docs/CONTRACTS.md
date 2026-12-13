@@ -1760,6 +1760,13 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
 - **Sandbox (U6).** Anything but the single-user profile (`--permission-mode default`) starts only after the in-container probe reports an active sandbox; otherwise `FORBIDDEN workspace_sandbox` and nothing runs.
 - **The container** gains one mount: `<state_dir>/<id>/claude/settings.json` read-only over `/home/ws/.claude/settings.json` (made by `PinDirs`, 0640, the Bridge's, group `cirak-wsx`). The engine's allowlist gains exactly exec create, start and inspect.
 
+
+### ADR-038 W5: the workspace lifecycle (fakes only; the Bridge does not use it yet)
+- `internal/workspace/wslife` drives a provider: **idle stop** after `idle_stop_minutes` when nothing holds the workspace (no execution `running`, `submitting` or `waiting_for_permission` (an `unknown` execution counts as busy too), no held guard, no **attached human**, readable evidence), **autostart** on a prompt to a stopped workspace (capped by `workspace_start_per_hour`, healthy within 60 s before the prompt is sent, otherwise `UPSTREAM workspace_unavailable` and no prompt), **dormant** after `dormant_after_days` through a verified export, and **wake** by hand. A prompt to a dormant workspace is `FORBIDDEN` with the reason `workspace_dormant`.
+- An **attached human** is an exec instance the runner did not start (`Provider.Attached`, container inspect); a daemon that cannot list them is unreliable and nothing is stopped.
+- **Export:** `<artifact_dir>/<id>/<UTC timestamp>/`, 0700, with `manifest.json` (every file's size and SHA-256 and a `not_kept` list: ignored files, stashes with their count, the reflog, local git configuration and hooks, caches and build outputs); the receipt is the manifest's SHA-256; bounded by `artifact_max_bytes` (over the bound: the workspace stays stopped); it re-verifies before the sessions are archived. A workspace with stashes is never a delete candidate; it is reported.
+- **Audit:** one intent line (fail closed) and one outcome line per transition, through the attempt writer's `workspace_transition` tool, with closed reasons only.
+- The lifecycle **never deletes**: the dormant container stays stopped (removal is W6); `Candidates` only reports. The evidence, session and health sources and the export's real source are interfaces without a production adapter; the live behaviour of the daemon's exec listing is UNVERIFIED (W7).
 ### ADR-024 S3: `reply_permission` (reject only, against a fake native; registered only when configured)
 
 `reply_permission {execution_id, permission_id, decision, supersedes?}` ->
