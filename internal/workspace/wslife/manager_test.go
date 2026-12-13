@@ -18,30 +18,30 @@ import (
 // and no delete.
 
 type world struct {
-	t        *testing.T
-	mu       sync.Mutex
-	log      []string
-	recs     map[workspace.ID]workspace.Record
-	status   map[workspace.ID]workspace.Status // the daemon's word
-	act      map[workspace.ID]Activity
-	actErr   error
-	humans   map[workspace.ID]int
-	reliable bool
-	humErr   error
-	sessions int // not archived
-	archived int
-	audit    []string
-	auditErr map[string]error // "phase transition" -> error
-	health   []error          // consumed in order, then nil
-	healthN  int
-	startErr error
+	t          *testing.T
+	mu         sync.Mutex
+	log        []string
+	recs       map[workspace.ID]workspace.Record
+	status     map[workspace.ID]workspace.Status // the daemon's word
+	act        map[workspace.ID]Activity
+	actErr     error
+	humans     map[workspace.ID]int
+	reliable   bool
+	humErr     error
+	sessions   int // not archived
+	archived   int
+	audit      []string
+	auditErr   map[string]error // "phase transition" -> error
+	health     []error          // consumed in order, then nil
+	healthN    int
+	startErr   error
 	startDelay time.Duration // a slow start, so unserialised prompts would overlap
-	stopErr  error
-	src      *fakeSource
-	override Source // replaces src when set
-	now      time.Time
-	dir      string
-	m        *Manager
+	stopErr    error
+	src        *fakeSource
+	override   Source // replaces src when set
+	now        time.Time
+	dir        string
+	m          *Manager
 }
 
 func (w *world) note(s string) { w.mu.Lock(); w.log = append(w.log, s); w.mu.Unlock() }
