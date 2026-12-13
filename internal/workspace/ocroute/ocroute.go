@@ -1,5 +1,5 @@
 // Package ocroute is ADR-038 slice W3's adapter side (section 4.3): one OpenCode client per workspace endpoint, and the routing of a session to the workspace that owns it.
-// STUB: no behaviour yet.
+// The router asks a provider (Source) for the workspaces it knows and for each one's endpoint, and builds nothing of its own: the host server is a workspace of the host provider.
 package ocroute
 
 import (
@@ -136,7 +136,8 @@ type result struct {
 	bad      bool
 }
 
-// Discover is the union of the host's and every running workspace's sessions, under a deadline per endpoint and caps. A stopped workspace is listed from the last snapshot
+// Discover is the union of the sessions of every workspace the Source lists (it walks Source.List and adds no server of its own, so sessions of a host workspace
+// are in it only when the Source lists one), under a deadline per endpoint and caps. A stopped workspace is listed from the last snapshot
 // with state "stopped" and its client is not called; a workspace that cannot be read is "unavailable" (its last snapshot, if any, is kept) and the others are still listed.
 func (r *Router) Discover(ctx context.Context) (Discovery, error) {
 	all, err := r.src.List(ctx)

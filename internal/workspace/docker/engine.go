@@ -64,6 +64,17 @@ func allowed(method, path string) bool {
 	return false
 }
 
+// connectBodyOK is true only for {"Container":"cirak-px-<id>"} on /networks/cirak-eg-<id>/connect: one key, spelled exactly, one string, the proxy of the same workspace.
+func connectBodyOK(path string, raw []byte) bool {
+	id := strings.TrimSuffix(strings.TrimPrefix(path, "/networks/cirak-eg-"), "/connect")
+	var m map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &m) != nil || len(m) != 1 {
+		return false
+	}
+	c, ok := m["Container"].(string)
+	return ok && c == "cirak-px-"+id
+}
+
 var errNotAllowed = errors.New("the call is not one the provider may make")
 
 // NewEngine dials only the given socket, whatever the URL says, and runs check on **every new connection** before a byte is sent (review #1162 F2): a connection that does
@@ -98,17 +109,24 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 		return errNotAllowed
 	}
 	var body io.Reader
+	var raw []byte
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
 		}
+		raw = b
 		// a create body with a port binding of any kind (loopback included) is never sent, whoever built it (7.4)
 		if method == http.MethodPost && path == "/containers/create" && CheckNoPorts(b) != nil {
 			e.refused.Add(1)
 			return errNotAllowed
 		}
 		body = bytes.NewReader(b)
+	}
+	// the connect call's body is bound too (review #1169 F2): the container is exactly the proxy of the network's own workspace
+	if method == http.MethodPost && reConnect.MatchString(path) && !connectBodyOK(path, raw) {
+		e.refused.Add(1)
+		return errNotAllowed
 	}
 	u := "http://docker/" + APIVersion + path
 	if len(q) > 0 {

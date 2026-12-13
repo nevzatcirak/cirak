@@ -384,6 +384,7 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 		if err := p.eng.StopContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
 			return fail(err)
 		}
+		p.closeForwarder(id) // an OpenCode call that landed while the container still ran may have opened another: a stopped workspace has no way in (review #1169 F3)
 	}
 	_, err = p.put(ctx, r, workspace.StatusStopped)
 	return fail(err)
@@ -572,7 +573,7 @@ func (p *Provider) prepareOpenCodeFiles(id workspace.ID, t workspace.Template) (
 	dir := filepath.Join(p.cfg.StateDir, string(id))
 	pwFile, conf := filepath.Join(dir, "opencode.password"), filepath.Join(dir, "proxy.conf")
 	if i, err := p.cfg.FS.Lstat(pwFile); err == nil {
-		if i.Mode&os.ModeType != 0 || i.Mode.Perm() != 0o600 || i.UID != p.cfg.BridgeUID {
+		if i.Mode&os.ModeType != 0 || i.Mode.Perm() != 0o600 || i.UID != p.cfg.BridgeUID || i.Nlink != 1 { // exactly one name: a hard link elsewhere is another way to the secret
 			return "", refuseOwnership()
 		}
 	} else {
@@ -617,12 +618,12 @@ func (p *Provider) ensureForwarder(id workspace.ID) error {
 	return nil
 }
 
+// closeForwarder closes a workspace's forwarder under the same lock that opens one, so a close never overlaps a listen (review #1169 F3).
 func (p *Provider) closeForwarder(id workspace.ID) {
 	p.fmu.Lock()
-	f := p.fwds[id]
-	delete(p.fwds, id)
-	p.fmu.Unlock()
-	if f != nil {
+	defer p.fmu.Unlock()
+	if f := p.fwds[id]; f != nil {
+		delete(p.fwds, id)
 		_ = f.Close()
 	}
 }

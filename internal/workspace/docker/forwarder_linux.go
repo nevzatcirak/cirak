@@ -29,6 +29,7 @@ type forwarder struct {
 	once   sync.Once
 	mu     sync.Mutex
 	live   map[net.Conn]struct{}
+	sock   os.FileInfo // the socket file this forwarder made: Close removes the path only while it is still this file
 }
 
 func (f *forwarder) Path() string { return f.path }
@@ -68,13 +69,18 @@ func ListenForwarder(dir string, bridgeUID uint32, peer func(net.Conn) (uint32, 
 		_ = os.Remove(path)
 		return nil, bad
 	}
-	if i, err := os.Lstat(path); err != nil || i.Mode()&os.ModeSocket == 0 || i.Mode().Perm() != 0o600 {
+	i, err := os.Lstat(path)
+	if err != nil || i.Mode()&os.ModeSocket == 0 || i.Mode().Perm() != 0o600 {
 		_ = ln.Close()
 		_ = os.Remove(path)
 		return nil, bad
 	}
+	// the listener must not unlink the path itself: by the time it is closed the path may be a newer forwarder's socket (review #1169 F3)
+	if ul, ok := ln.(*net.UnixListener); ok {
+		ul.SetUnlinkOnClose(false)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &forwarder{path: path, ln: ln, peer: peer, uid: bridgeUID, dial: dial, ctx: ctx, cancel: cancel, sem: make(chan struct{}, maxForwardConns), live: map[net.Conn]struct{}{}}
+	f := &forwarder{path: path, ln: ln, peer: peer, uid: bridgeUID, dial: dial, ctx: ctx, cancel: cancel, sem: make(chan struct{}, maxForwardConns), live: map[net.Conn]struct{}{}, sock: i}
 	f.wg.Add(1)
 	go f.accept()
 	return f, nil
@@ -153,8 +159,11 @@ func (f *forwarder) serve(c net.Conn) {
 func (f *forwarder) Close() error {
 	f.once.Do(func() {
 		f.cancel()
+		// remove the path only while it is still our socket (checked before the listener is closed: an open socket keeps its inode, so the number cannot have been reused)
+		if cur, err := os.Lstat(f.path); err == nil && os.SameFile(f.sock, cur) {
+			_ = os.Remove(f.path)
+		}
 		_ = f.ln.Close()
-		_ = os.Remove(f.path)
 		f.mu.Lock()
 		for c := range f.live {
 			_ = c.Close()

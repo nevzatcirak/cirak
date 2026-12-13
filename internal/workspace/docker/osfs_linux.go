@@ -27,7 +27,7 @@ func (osFS) Lstat(p string) (FileInfo, error) {
 	if !ok {
 		return FileInfo{}, errors.New("no owner")
 	}
-	return FileInfo{Mode: i.Mode(), UID: st.Uid, GID: st.Gid}, nil
+	return FileInfo{Mode: i.Mode(), UID: st.Uid, GID: st.Gid, Nlink: uint32(st.Nlink)}, nil
 }
 func (osFS) Mkdir(p string, perm os.FileMode) error { return os.Mkdir(p, perm) }
 func (osFS) Chown(p string, uid, gid int) error     { return os.Lchown(p, uid, gid) }

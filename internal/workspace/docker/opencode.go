@@ -78,8 +78,10 @@ func ProxyConfig(domains []string) []byte {
 	return []byte(b.String())
 }
 
-// CheckNoPorts refuses a create body that carries any port binding, exposed port or publish flag, at any depth and in any letter case (the daemon's JSON decoding is case
-// insensitive), loopback included, whether the value is empty or not: a published port, even on 127.0.0.1, is reachable by every local uid (7.4). A body that cannot be read is refused.
+// CheckNoPorts refuses a create body that carries any port binding, exposed port or publish flag, at any depth, loopback included, whether the value is empty or not: a
+// published port, even on 127.0.0.1, is reachable by every local uid (7.4). The daemon decodes keys with Go's encoding/json, which matches them with Unicode simple folding
+// (U+017F matches s, U+212A matches k) and not only ASCII case (review #1169 F1). The check therefore refuses **every object key that is not ASCII**, at any depth (the
+// provider builds none, and the rule does not depend on the decoder's fold table), and compares the ASCII keys case-insensitively. A body that cannot be read is refused.
 func CheckNoPorts(raw []byte) error {
 	var v any
 	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil {
@@ -98,6 +100,11 @@ func hasPortKey(v any, depth int) bool {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, e := range x {
+			for _, c := range k {
+				if c >= 0x80 {
+					return true // a key the decoder could fold into a port key (a key that is not UTF-8 reads as U+FFFD and is refused here too)
+				}
+			}
 			switch strings.ToLower(k) {
 			case "portbindings", "exposedports", "publishallports", "hostport", "hostip":
 				return true

@@ -680,7 +680,7 @@ func TestADR038AsBuiltW3AndTheContractNameTheMechanismAndWhatIsOpen(t *testing.T
 	}
 	for _, want := range []string{"fake daemon", "`opencode.password`", "0600", "`/run/secrets/opencode`", "never in an argument, a label, an environment variable or a log", "`ListenForwarder`", "`SO_PEERCRED`",
 		"`CheckNoPorts`", "loopback", "one proxy per workspace", "`cirak-px-`", "`cirak-eg-`", "`HTTPS_PROXY`", "`ocroute`", "never from a tool argument", "client per endpoint", "`session_ambiguous`",
-		"last snapshot", "never called natively", "UNVERIFIED", "DESIGN-QUESTIONs", "`Upstream`", "`egress_proxy_image`", "not used by the Bridge yet", "`POST /networks/{name}/connect`"} {
+		"last snapshot", "never called natively", "UNVERIFIED", "DESIGN-QUESTIONs", "`Upstream`", "`egress_proxy_image`", "not used by the Bridge yet", "`POST /networks/{name}/connect`", "every object key that is not ASCII", "the connect body is bound too", "`Nlink`", "First claim wins", "owner: the maintainer", "the proxy image's non-root user"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the W3 note lacks %q", want)
 		}
@@ -697,7 +697,7 @@ func TestADR038AsBuiltW3AndTheContractNameTheMechanismAndWhatIsOpen(t *testing.T
 	if e := strings.Index(sec[3:], "\n### "); e >= 0 {
 		sec = sec[:e+3]
 	}
-	for _, want := range []string{"fake daemon", "`opencode.password`", "0600", "the forwarder", "any port binding", "one proxy per workspace", "never from a tool argument", "`session_unknown`", "`session_ambiguous`", "UNVERIFIED"} {
+	for _, want := range []string{"fake daemon", "`opencode.password`", "0600", "the forwarder", "any port binding", "one proxy per workspace", "never from a tool argument", "`session_unknown`", "`session_ambiguous`", "UNVERIFIED", "non-ASCII object key"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the CONTRACTS W3 section lacks %q", want)
 		}
