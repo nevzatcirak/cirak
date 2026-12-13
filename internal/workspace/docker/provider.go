@@ -5,12 +5,15 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -33,6 +36,8 @@ type Config struct {
 	Now        func() time.Time
 	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
 	Peer func(net.Conn) (uint32, error)
+	// OpenCode is slice W3's; nil keeps the provider as W2 built it.
+	OpenCode *OpenCodeConfig
 }
 
 var (
@@ -43,10 +48,12 @@ var (
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg Config
-	eng *Engine
-	mu  sync.Mutex
-	ok  bool // the daemon was seen to be rootless
+	cfg  Config
+	eng  *Engine
+	mu   sync.Mutex
+	ok   bool // the daemon was seen to be rootless
+	fmu  sync.Mutex
+	fwds map[workspace.ID]Forwarder // the open forwarders (W3)
 }
 
 // New validates the configuration and the socket (7.1) and contacts nothing: the daemon is first asked at the first call.
@@ -54,6 +61,22 @@ func New(cfg Config) (*Provider, error) {
 	if !bridgeIDPattern.MatchString(cfg.BridgeID) || !groupPattern.MatchString(cfg.Group) || cfg.StateDir == "" || cfg.StateDir[0] != '/' || cfg.Registry == nil || cfg.Templates == nil ||
 		cfg.FS == nil || cfg.MaxWorkspaces < 1 || cfg.BridgeUID == 0 {
 		return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
+	}
+	if cfg.OpenCode != nil {
+		oc := *cfg.OpenCode // a copy: the caller's value is never changed
+		if !proxyImagePattern.MatchString(oc.ProxyImage) {
+			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
+		}
+		if oc.WriteNew == nil {
+			oc.WriteNew = OSWriteNew
+		}
+		if oc.Listen == nil {
+			uid := cfg.BridgeUID
+			oc.Listen = func(dir string, dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
+				return ListenForwarder(dir, uid, OSPeerUID, dial)
+			}
+		}
+		cfg.OpenCode = &oc
 	}
 	owner, err := checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
 	if err != nil {
@@ -74,7 +97,7 @@ func New(cfg Config) (*Provider, error) {
 		}
 		return nil
 	}
-	return &Provider{cfg: cfg, eng: NewEngine(cfg.Socket, check)}, nil
+	return &Provider{cfg: cfg, eng: NewEngine(cfg.Socket, check), fwds: map[workspace.ID]Forwarder{}}, nil
 }
 
 func (p *Provider) Kind() string { return "docker" }
@@ -175,6 +198,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if !ok {
 		return workspace.Workspace{}, invalid
 	}
+	useOC := p.cfg.OpenCode != nil && hasHarness(tpl, "opencode")
 	if p.cfg.CheckRoot == nil || p.cfg.CheckRoot(ctx, spec.Root) != nil {
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonRootNotAdmitted}
 	}
@@ -212,6 +236,13 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, spec.ID, p.cfg.Group, p.cfg.BridgeUID, p.cfg.BridgeGID); err != nil {
 		return workspace.Workspace{}, err
 	}
+	if useOC {
+		s, err := p.prepareOpenCodeFiles(spec.ID, tpl)
+		if err != nil {
+			return workspace.Workspace{}, err
+		}
+		secret = s
+	}
 	now := p.cfg.Now()
 	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now}
 	if err := p.cfg.Registry.Put(ctx, rec); err != nil {
@@ -222,21 +253,63 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		_, _ = p.put(ctx, rec, workspace.StatusFailed) // the record says so; nothing is deleted, the leftovers are reported by List
 		return workspace.Workspace{}, fail(err)
 	}
-	if err := p.eng.CreateNetwork(ctx, NetworkName(spec.ID), labels); err != nil {
-		if status(err) != http.StatusConflict {
+	var pxUser string
+	if useOC {
+		pi, err := p.eng.InspectImage(ctx, p.cfg.OpenCode.ProxyImage)
+		if err != nil {
+			if status(err) == http.StatusNotFound {
+				err = &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
+			}
 			return failed(err)
 		}
-		// a network with this name exists (a leftover): used only when it is internal and this Bridge's own for this workspace (review #1162 F4); otherwise refused, nothing deleted
-		n, ierr := p.eng.InspectNetwork(ctx, NetworkName(spec.ID))
-		if ierr != nil {
-			return failed(ierr)
-		}
-		if !n.Internal || n.Labels["cirak.bridge"] != p.cfg.BridgeID || n.Labels["cirak.workspace"] != string(spec.ID) {
+		if !imageUser.MatchString(pi.Config.User) {
 			_, _ = p.put(ctx, rec, workspace.StatusFailed)
-			return workspace.Workspace{}, refuseOwnership()
+			return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
 		}
+		pxUser = pi.Config.User
 	}
-	if err := p.eng.CreateContainer(ctx, ContainerName(spec.ID), BuildBody(tpl, spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret)); err != nil {
+	// a network with this name may exist (a leftover): used only when it is this Bridge's own for this workspace and of the kind this slice makes (internal for the workspace,
+	// not internal for the proxy's egress); otherwise refused, nothing deleted (review #1162 F4)
+	makeNet := func(name string, internal bool) (workspace.Workspace, error, bool) {
+		err := p.eng.CreateNetwork(ctx, name, labels, internal)
+		if err == nil {
+			return workspace.Workspace{}, nil, true
+		}
+		if status(err) != http.StatusConflict {
+			w, e := failed(err)
+			return w, e, false
+		}
+		n, ierr := p.eng.InspectNetwork(ctx, name)
+		if ierr != nil {
+			w, e := failed(ierr)
+			return w, e, false
+		}
+		if n.Internal != internal || n.Labels["cirak.bridge"] != p.cfg.BridgeID || n.Labels["cirak.workspace"] != string(spec.ID) {
+			_, _ = p.put(ctx, rec, workspace.StatusFailed)
+			return workspace.Workspace{}, refuseOwnership(), false
+		}
+		return workspace.Workspace{}, nil, true
+	}
+	if w, err, ok := makeNet(NetworkName(spec.ID), true); !ok {
+		return w, err
+	}
+	body := BuildBody(tpl, spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret)
+	if useOC {
+		if w, err, ok := makeNet(EgressNetworkName(spec.ID), false); !ok {
+			return w, err
+		}
+		if err := p.eng.CreateContainer(ctx, ProxyName(spec.ID), BuildProxyBody(spec.ID, p.cfg.BridgeID, p.cfg.StateDir, p.cfg.OpenCode.ProxyImage, pxUser)); err != nil {
+			if status(err) == http.StatusNotFound {
+				err = &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
+			}
+			return failed(err)
+		}
+		if err := p.eng.ConnectNetwork(ctx, EgressNetworkName(spec.ID), ProxyName(spec.ID)); err != nil {
+			return failed(err)
+		}
+		body = openCodeBody(body, spec.ID)
+	}
+	if err := p.eng.CreateContainer(ctx, ContainerName(spec.ID), body); err != nil {
 		if status(err) == http.StatusNotFound {
 			err = &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
 		}
@@ -274,8 +347,19 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template)); err != nil {
 		return err
 	}
+	oc := p.openCodeFor(r.Template)
+	if oc {
+		if err := p.eng.StartContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
+			return fail(err) // the proxy first: the harness has no other way out
+		}
+	}
 	if err := p.eng.StartContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
 		return fail(err)
+	}
+	if oc {
+		if err := p.ensureForwarder(id); err != nil {
+			return err
+		}
 	}
 	_, err = p.put(ctx, r, workspace.StatusRunning)
 	return fail(err)
@@ -289,8 +373,18 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 	if err := p.verify(ctx); err != nil {
 		return err
 	}
+	oc := p.openCodeFor(r.Template)
+	if oc {
+		p.closeForwarder(id) // the way in closes before the harness stops
+	}
 	if err := p.eng.StopContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
 		return fail(err)
+	}
+	if oc {
+		if err := p.eng.StopContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
+			return fail(err)
+		}
+		p.closeForwarder(id) // an OpenCode call that landed while the container still ran may have opened another: a stopped workspace has no way in (review #1169 F3)
 	}
 	_, err = p.put(ctx, r, workspace.StatusStopped)
 	return fail(err)
@@ -355,8 +449,17 @@ func (p *Provider) List(ctx context.Context) ([]workspace.Workspace, error) {
 	}
 	live := map[workspace.ID]string{}
 	var nameless []workspace.Workspace
+	known := map[workspace.ID]bool{}
+	for _, r := range recs {
+		known[r.ID] = true
+	}
 	for _, c := range cs {
-		if id := workspace.ID(c.Labels["cirak.workspace"]); workspace.ValidID(string(id)) {
+		if id := workspace.ID(c.Labels["cirak.workspace"]); workspace.ValidID(string(id)) && c.Labels["cirak.role"] == "egress-proxy" {
+			// an egress proxy is not a workspace: it belongs to its workspace's record, and one without a record is an orphan reported by its name
+			if !known[id] {
+				nameless = append(nameless, workspace.Workspace{ID: workspace.ID(safeName(c.Names)), Kind: "docker", Status: workspace.StatusUnknown, Orphaned: true})
+			}
+		} else if workspace.ValidID(string(id)) {
 			live[id] = c.State
 		} else {
 			// this Bridge's label, an unusable workspace label (review #1162 F5): reported by its name, never skipped
@@ -414,7 +517,114 @@ func (p *Provider) Archive(context.Context, workspace.ID, workspace.ArtifactSink
 	return workspace.Receipt{}, notBuilt()
 }
 func (p *Provider) Delete(context.Context, workspace.ID, workspace.Receipt) error { return notBuilt() }
-func (p *Provider) OpenCode(context.Context, workspace.ID) (workspace.Endpoint, error) {
-	return workspace.Endpoint{}, notBuilt()
+
+// OpenCode is the endpoint of a **running** workspace's OpenCode: the forwarder's Unix socket and a reference to the password file, never the password. The daemon is asked
+// (a record that says running is not enough); a stopped, created or unknown-state workspace has no endpoint, and without an Upstream (7.4's mechanism, not built) there is none.
+func (p *Provider) OpenCode(ctx context.Context, id workspace.ID) (workspace.Endpoint, error) {
+	if p.cfg.OpenCode == nil {
+		return workspace.Endpoint{}, notBuilt()
+	}
+	r, err := p.known(ctx, id)
+	if err != nil {
+		return workspace.Endpoint{}, err
+	}
+	if !p.openCodeFor(r.Template) || p.cfg.OpenCode.Upstream == nil {
+		return workspace.Endpoint{}, notBuilt()
+	}
+	if err := p.verify(ctx); err != nil {
+		return workspace.Endpoint{}, err
+	}
+	c, err := p.eng.InspectContainer(ctx, ContainerName(id))
+	if err != nil {
+		return workspace.Endpoint{}, fail(err)
+	}
+	if stateOf(c.State.Status) != workspace.StatusRunning {
+		return workspace.Endpoint{}, unavailable()
+	}
+	if err := p.ensureForwarder(id); err != nil {
+		return workspace.Endpoint{}, err
+	}
+	dir := filepath.Join(p.cfg.StateDir, string(id))
+	return workspace.Endpoint{URL: "unix://" + filepath.Join(dir, "opencode.sock"), Credential: filepath.Join(dir, "opencode.password")}, nil
+}
+
+func hasHarness(t workspace.Template, h string) bool {
+	for _, x := range t.Harnesses {
+		if x == h {
+			return true
+		}
+	}
+	return false
+}
+
+// openCodeFor says whether a workspace of this template has W3's parts (the proxy, the password, the forwarder).
+func (p *Provider) openCodeFor(template string) bool {
+	if p.cfg.OpenCode == nil {
+		return false
+	}
+	t, ok := p.cfg.Templates.Lookup(template)
+	return ok && hasHarness(t, "opencode")
+}
+
+// prepareOpenCodeFiles makes the files W3 puts in the workspace's private directory: the password (made once, 0600, the Bridge's; one that exists must be exactly that kind of
+// file and is kept) and the proxy's allow list (0600, must not exist yet). It returns the password file's path for the secret mount.
+func (p *Provider) prepareOpenCodeFiles(id workspace.ID, t workspace.Template) (string, error) {
+	oc := p.cfg.OpenCode
+	dir := filepath.Join(p.cfg.StateDir, string(id))
+	pwFile, conf := filepath.Join(dir, "opencode.password"), filepath.Join(dir, "proxy.conf")
+	if i, err := p.cfg.FS.Lstat(pwFile); err == nil {
+		if i.Mode&os.ModeType != 0 || i.Mode.Perm() != 0o600 || i.UID != p.cfg.BridgeUID || i.Nlink != 1 { // exactly one name: a hard link elsewhere is another way to the secret
+			return "", refuseOwnership()
+		}
+	} else {
+		pw, err := newPassword(oc)
+		if err != nil {
+			return "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonUnavailable}
+		}
+		if oc.WriteNew(pwFile, []byte(pw), 0o600) != nil {
+			return "", refuseOwnership()
+		}
+	}
+	for _, d := range t.Egress {
+		if !claudecode.ValidEgressHost(d) {
+			return "", &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
+		}
+	}
+	if _, err := p.cfg.FS.Lstat(conf); err == nil {
+		return "", refuseOwnership()
+	}
+	if oc.WriteNew(conf, ProxyConfig(t.Egress), 0o600) != nil {
+		return "", refuseOwnership()
+	}
+	return pwFile, nil
+}
+
+// ensureForwarder opens the workspace's forwarder once (a second call keeps the open one).
+func (p *Provider) ensureForwarder(id workspace.ID) error {
+	oc := p.cfg.OpenCode
+	if oc == nil || oc.Upstream == nil {
+		return nil
+	}
+	p.fmu.Lock()
+	defer p.fmu.Unlock()
+	if _, ok := p.fwds[id]; ok {
+		return nil
+	}
+	f, err := oc.Listen(filepath.Join(p.cfg.StateDir, string(id)), func(ctx context.Context) (net.Conn, error) { return oc.Upstream(ctx, id) })
+	if err != nil || f == nil {
+		return unavailable()
+	}
+	p.fwds[id] = f
+	return nil
+}
+
+// closeForwarder closes a workspace's forwarder under the same lock that opens one, so a close never overlaps a listen (review #1169 F3).
+func (p *Provider) closeForwarder(id workspace.ID) {
+	p.fmu.Lock()
+	defer p.fmu.Unlock()
+	if f := p.fwds[id]; f != nil {
+		delete(p.fwds, id)
+		_ = f.Close()
+	}
 }
 func (p *Provider) ClaudeSpawner(workspace.ID) (runner.Spawner, error) { return nil, notBuilt() }

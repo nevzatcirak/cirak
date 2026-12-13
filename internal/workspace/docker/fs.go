@@ -9,6 +9,7 @@ import "os"
 type FileInfo struct {
 	Mode     os.FileMode
 	UID, GID uint32
+	Nlink    uint32 // the number of hard links (0 when the file system does not say)
 }
 
 // FS is every file system fact and change of this package, behind an interface so the checks run against a fake (the production one is osfs_linux.go).

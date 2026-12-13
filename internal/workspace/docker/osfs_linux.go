@@ -27,7 +27,7 @@ func (osFS) Lstat(p string) (FileInfo, error) {
 	if !ok {
 		return FileInfo{}, errors.New("no owner")
 	}
-	return FileInfo{Mode: i.Mode(), UID: st.Uid, GID: st.Gid}, nil
+	return FileInfo{Mode: i.Mode(), UID: st.Uid, GID: st.Gid, Nlink: uint32(st.Nlink)}, nil
 }
 func (osFS) Mkdir(p string, perm os.FileMode) error { return os.Mkdir(p, perm) }
 func (osFS) Chown(p string, uid, gid int) error     { return os.Lchown(p, uid, gid) }
@@ -79,4 +79,26 @@ func (osFS) Backing(p string) (string, []string, error) {
 	}
 	_ = filepath.Clean
 	return fst, opts, nil
+}
+
+// OSWriteNew writes a file that must not exist yet: O_EXCL (never an existing file), O_NOFOLLOW (never through a link), the given mode whatever the umask is, synced.
+func OSWriteNew(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, perm)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(perm)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
