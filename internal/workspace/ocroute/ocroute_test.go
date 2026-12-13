@@ -354,7 +354,7 @@ func TestADiscoveryEndpointThatHangsOrFailsDoesNotStopTheOthersAndTheDiscoveryIs
 
 func TestOrphansAndSourceFailuresAreNeverRouted(t *testing.T) {
 	e := newEnv(t, Options{})
-	e.src.ws = append(e.src.ws, workspace.Workspace{ID: wsC, Kind: "docker", Status: workspace.StatusUnknown, Orphaned: true})
+	e.src.ws = append(e.src.ws, workspace.Workspace{ID: wsC, Kind: "docker", Status: workspace.StatusRunning, Orphaned: true}) // even one that looks running
 	d, err := e.r.Discover(context.Background())
 	if err != nil {
 		t.Fatal(err)

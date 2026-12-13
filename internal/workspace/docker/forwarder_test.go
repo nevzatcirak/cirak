@@ -244,8 +244,8 @@ func TestACloseEndsTheLiveConnectionsAndAFailedUpstreamClosesTheClient(t *testin
 	}
 	defer c2.Close()
 	_ = c2.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := c2.Read(make([]byte, 8)); err == nil {
-		t.Fatal("the client of a failed upstream was left open")
+	if _, err := c2.Read(make([]byte, 8)); err != io.EOF {
+		t.Fatalf("the client of a failed upstream must be closed at once (EOF), got %v", err)
 	}
 }
 
