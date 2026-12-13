@@ -1246,3 +1246,19 @@ func TestAFailedRecheckNeverStopsTheComputeUnderAHumanOrAnExecution(t *testing.T
 		}
 	}
 }
+
+// G2: the busy check is for a workspace that was already running. One the manager has just started is stopped when it is not healthy, whatever the evidence says (6.1).
+func TestAFreshStartThatIsNotHealthyIsStoppedWhateverTheEvidenceSays(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.act[wsA] = Activity{Unknown: 1}
+	w.humans[wsA] = 1
+	neverHealthy(w)
+	_ = w.m.Prompt(context.Background(), wsA, func(context.Context) error { t.Error("sent"); return nil })
+	if w.has("stop") != 1 || w.status[wsA] != workspace.StatusStopped || w.status_(wsA) != workspace.StatusFailed {
+		t.Fatalf("stops %d daemon %s record %s", w.has("stop"), w.status[wsA], w.status_(wsA))
+	}
+	if got := w.audit[len(w.audit)-1]; got != "result start failed health_failed" {
+		t.Fatalf("outcome line %q", got)
+	}
+}

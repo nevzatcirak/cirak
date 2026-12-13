@@ -215,6 +215,9 @@ func TestTheDeleteGuardFindsEveryFormOfARemoval(t *testing.T) {
 		"B6: os.RemoveAll of another `part` in Export": func(f map[string]string) {
 			f["export.go"] = strings.Replace(f["export.go"], tail, "	if part := filepath.Join(idDir, \"..\", \"x\"); len(files) > 999 {\n		_ = os.RemoveAll(part)\n	}\n"+tail, 1)
 		},
+		"a shadowing `part` inside the deferred closure": func(f map[string]string) {
+			f["export.go"] = strings.Replace(f["export.go"], "		if !ok {\n			_ = os.RemoveAll(part)", "		if part := filepath.Join(idDir, \"..\", \"x\"); !ok {\n			_ = os.RemoveAll(part)", 1)
+		},
 		"os.RemoveAll(part) outside the deferred closure": func(f map[string]string) {
 			f["export.go"] = strings.Replace(f["export.go"], tail, "	_ = os.RemoveAll(part)\n"+tail, 1)
 		},
@@ -237,8 +240,11 @@ func TestTheDeleteGuardFindsEveryFormOfARemoval(t *testing.T) {
 		"os.WriteFile": func(f map[string]string) {
 			f["export.go"] = strings.Replace(f["export.go"], tail, "	_ = os.WriteFile(\"x\", nil, 0o600)\n"+tail, 1)
 		},
-		"an aliased os import": func(f map[string]string) {
+		"an aliased os import used for a removal": func(f map[string]string) {
 			f["manager.go"] = strings.Replace(f["manager.go"], "import (", "import (\n	xos \"os\"", 1) + "\nfunc zq() { _ = xos.RemoveAll(\"x\") }\n"
+		},
+		"an aliased os import used for nothing yet": func(f map[string]string) {
+			f["manager.go"] = strings.Replace(f["manager.go"], "import (", "import (\n	xos \"os\"", 1) + "\nfunc zq() int { return xos.Getpid() }\n"
 		},
 		"syscall.Unlinkat": func(f map[string]string) {
 			f["export.go"] = strings.Replace(f["export.go"], tail, "	_ = syscall.Unlinkat(0, \"x\")\n"+tail, 1)
@@ -259,5 +265,12 @@ func TestTheDeleteGuardFindsEveryFormOfARemoval(t *testing.T) {
 		if v := scanSources(f); len(v) == 0 {
 			t.Errorf("%s: the guard found nothing", name)
 		}
+	}
+}
+
+// A scan that cannot see `os` proves nothing and says so.
+func TestAScanThatCannotResolveOsIsAFailure(t *testing.T) {
+	if v := scanSources(map[string]string{"export.go": "package wslife\n", "a.go": "package wslife\n"}); len(v) == 0 {
+		t.Fatal("sources with no os at all passed the guard")
 	}
 }
