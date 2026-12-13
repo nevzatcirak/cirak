@@ -290,3 +290,46 @@ func TestNoWorkerOrAssistantPackageReachesTheDeleteStack(t *testing.T) {
 		return nil
 	})
 }
+
+// P3-2: a delete that went through but whose outcome line cannot be written is reported, and the manager's own state is consistent with the deleted workspace.
+func TestADeleteWhoseOutcomeLineCannotBeWrittenStillForgetsTheWorkspace(t *testing.T) {
+	w := newWorld(t, Config{})
+	dormantWithExport(t, w, 0)
+	d := withDeleter(w)
+	w.m.mu.Lock()
+	w.m.pending[wsA] = pendingExport{at: w.now}
+	w.m.stuck[wsA] = w.now
+	w.m.bad[wsA] = true
+	w.m.mu.Unlock()
+	w.auditErr["result"] = errors.New("journal latched after the intent line")
+	err := w.m.Delete(context.Background(), wsA)
+	if err == nil {
+		t.Fatal("an audit failure was swallowed")
+	}
+	if len(d.calls) != 1 || w.status_(wsA) != workspace.StatusDeleted {
+		t.Fatalf("the delete did not happen: calls %d status %s", len(d.calls), w.status_(wsA))
+	}
+	w.m.mu.Lock()
+	_, p := w.m.pending[wsA]
+	_, s := w.m.stuck[wsA]
+	_, b := w.m.bad[wsA]
+	w.m.mu.Unlock()
+	if p || s || b {
+		t.Fatalf("the manager still remembers a deleted workspace: pending %v stuck %v bad %v", p, s, b)
+	}
+	// a delete that FAILED does not forget (the workspace is still there)
+	w2 := newWorld(t, Config{})
+	dormantWithExport(t, w2, 0)
+	d2 := withDeleter(w2)
+	d2.err = errors.New("daemon refused")
+	w2.m.mu.Lock()
+	w2.m.bad[wsA] = true
+	w2.m.mu.Unlock()
+	_ = w2.m.Delete(context.Background(), wsA)
+	w2.m.mu.Lock()
+	_, b2 := w2.m.bad[wsA]
+	w2.m.mu.Unlock()
+	if !b2 {
+		t.Fatal("a failed delete made the manager forget a workspace that is still there")
+	}
+}

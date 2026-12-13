@@ -40,6 +40,7 @@ type fakeFS struct {
 	mkdirs    []string
 	removed   []string // RemoveAll calls (W6)
 	removeErr error
+	lstatErr  map[string]error // a path whose Lstat fails with this error (W6: an error that is not "does not exist")
 }
 
 func newFakeFS() *fakeFS {
@@ -65,6 +66,9 @@ func (f *fakeFS) socket(path string, owner uint32) {
 	}
 }
 func (f *fakeFS) Lstat(p string) (FileInfo, error) {
+	if e, ok := f.lstatErr[p]; ok {
+		return FileInfo{}, e
+	}
 	if i, ok := f.files[p]; ok {
 		return i, nil
 	}

@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -407,4 +408,74 @@ func TestARecordWhoseReceiptWalksOutOfItsDirectoryIsNoReceipt(t *testing.T) {
 			t.Errorf("%s: deletes %v removed %v", name, n, d.fs.removed)
 		}
 	}
+}
+
+// ---- review #1190 (task #1191) ---------------------------------------------------------------------------------------------------------------------------------
+
+// P2-1, B's probe P1: only "does not exist" means there is no storage directory. Any other error of the Lstat (a permission, an I/O error, a path that is not a directory) is
+// a directory whose owner is not known: nothing is deleted, nothing is recorded.
+func TestAnLstatErrorThatIsNotDoesNotExistRefusesBeforeAnyDelete(t *testing.T) {
+	for name, e := range map[string]error{
+		"a permission error": &os.PathError{Op: "lstat", Path: "/x", Err: os.ErrPermission},
+		"an I/O error":       &os.PathError{Op: "lstat", Path: "/x", Err: errors.New("input/output error")},
+		"not a directory":    &os.PathError{Op: "lstat", Path: "/x", Err: errors.New("not a directory")},
+		"a plain error":      errors.New("boom /secret/path"),
+	} {
+		d := newDelRig(t, true, 0)
+		d.fs.lstatErr = map[string]error{state + "/" + string(wsA): e}
+		before := len(d.d.requests())
+		err := d.p.Delete(context.Background(), wsA, d.rcpt)
+		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonStorage)
+		if strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: the cause leaked: %v", name, err)
+		}
+		if n := d.deletes(); len(n) != 0 || len(d.fs.removed) != 0 {
+			t.Errorf("%s: deletes %v removed %v", name, n, d.fs.removed)
+		}
+		for _, q := range d.d.requests()[before:] {
+			if q.Method == "DELETE" {
+				t.Errorf("%s: a DELETE was sent", name)
+			}
+		}
+		if d.st.recs[wsA].Status != workspace.StatusDormant {
+			t.Errorf("%s: the record is %s: a delete that could not look at the storage is not a delete", name, d.st.recs[wsA].Status)
+		}
+	}
+}
+
+func TestAStorageDirectoryThatIsAlreadyGoneIsNotAnError(t *testing.T) {
+	d := newDelRig(t, true, 0)
+	for k := range d.fs.files { // a first attempt removed it
+		if k == state+"/"+string(wsA) || strings.HasPrefix(k, state+"/"+string(wsA)+"/") {
+			delete(d.fs.files, k)
+		}
+	}
+	if err := d.p.Delete(context.Background(), wsA, d.rcpt); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.fs.removed) != 0 || d.st.recs[wsA].Status != workspace.StatusDeleted {
+		t.Fatalf("removed %v record %s", d.fs.removed, d.st.recs[wsA].Status)
+	}
+}
+
+// P3-1: the engine itself refuses a DELETE that carries a query (a force flag, a volume), whoever built it: nothing is sent and the call is counted.
+func TestTheEngineRefusesADeleteWithAQueryBeforeItIsSent(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	n := int64(0)
+	for _, q := range []url.Values{{"force": {"1"}}, {"v": {"1"}}, {"link": {"true"}}, {"x": {""}}} {
+		for _, p := range []string{"/containers/cirak-ws-" + string(wsA), "/networks/cirak-ws-" + string(wsA)} {
+			n++
+			if err := r.p.eng.call(ctx, "DELETE", p, q, nil, nil); err == nil {
+				t.Fatalf("DELETE %s?%s was sent", p, q.Encode())
+			}
+		}
+	}
+	if len(r.d.requests()) != 0 {
+		t.Fatalf("a refused DELETE reached the daemon: %v", r.d.requests())
+	}
+	if got := r.p.RefusedCalls(); got != n {
+		t.Fatalf("refused %d, want %d", got, n)
+	}
+	r.refusedWant = n
 }
