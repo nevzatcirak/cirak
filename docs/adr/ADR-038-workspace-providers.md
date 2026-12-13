@@ -276,6 +276,9 @@ provider is selected when `workspace.provider` is absent.
 - **Key matching of the overlay state files** (#1146 P3-1). `workspaces.json`, `deleted.json` and `unarchived.json` are read with `encoding/json`, which matches keys case-insensitively: a miscased key is accepted, and
   a record that holds both `id` and `ID` is accepted and the last one wins (the exact duplicate check does not see it). The templates file is stricter (it refuses both). A fix for the three files is a behaviour change and is a maintainer question.
 
+**Review roll-up 2 (task #1176).** What the reviews of W2 (#1161: #1162, #1164), W3 (#1167: #1169, #1172) and W4 (#1168: #1171, #1174) left open, each as fixed, dropped (with the reason) or an open DESIGN-QUESTION for the maintainer. Nothing here changes a behaviour, a contract or a security boundary; those are questions, not fixes.
+- **W2 (#1161).** #1162 F1 to F6: fixed in the PR (`a4e26cf`, re-reviewed in #1164). **#1164 G1 (P3) → DESIGN-QUESTION:** `SecretInside` accepts a path under the container-writable `work/` and `claude/` directories, where a planted link could make the daemon bind another file. For a template with OpenCode, W3 mounts only `<state_dir>/<id>/opencode.password` (made by the Bridge, `Nlink` 1), so it is closed there; for a template without OpenCode the W2 `SecretPath` hook still takes any path `SecretInside` accepts. Narrowing it (only `<id>/opencode.password`, never through a link) tightens a security boundary and is the maintainer's call. **#1164 G2 (P3) → DESIGN-QUESTION:** a nameless orphan is reported with its container name as `ID`, which can look like a valid workspace ID (two entries with one ID in `List`); a distinct prefix or a separate name field changes the `Workspace` contract.
+
 ### 4.3 How the adapters run inside a workspace
 
 **OpenCode: one server per workspace** (Q4).
