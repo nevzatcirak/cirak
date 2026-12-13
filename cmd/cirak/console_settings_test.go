@@ -133,6 +133,10 @@ func TestPrintSettingsNeverPrintsASecretOrAURLWithUserinfo(t *testing.T) {
 			if _, ok := got["cirakAttach.opencodeUrl"]; ok && name == "userinfo in the URL" {
 				t.Fatalf("a URL with userinfo is never printed: %v", got)
 			}
+			why := map[string]string{"an inline password": "set inline", "userinfo in the URL": "not a plain loopback URL", "a credential, unresolved": "systemd credential"}[name]
+			if !strings.Contains(errb.String(), why) {
+				t.Fatalf("the note must give the reason %q: %q", why, errb)
+			}
 		})
 	}
 }
