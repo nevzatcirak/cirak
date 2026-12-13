@@ -99,11 +99,19 @@ func privateDirAs(p string, make bool, uid uint32) error {
 func checkArtifactDir(dir string) error { return checkArtifactDirAs(dir, bridgeUID()) }
 
 func checkArtifactDirAs(dir string, uid uint32) error {
+	if err := checkDirItselfAs(dir, uid); err != nil {
+		return err
+	}
+	return checkAncestorsAs(dir, uid)
+}
+
+// checkDirItselfAs is the directory half of checkArtifactDir.
+func checkDirItselfAs(dir string, uid uint32) error {
 	i, err := os.Lstat(dir)
 	if err != nil || i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm()&0o022 != 0 || !owner(i, uid) {
 		return errExport
 	}
-	return checkAncestorsAs(dir, uid)
+	return nil
 }
 
 // checkAncestorsAs is the ancestors half of checkArtifactDir.
