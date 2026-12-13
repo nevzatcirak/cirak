@@ -68,6 +68,12 @@ type manifest struct {
 	NotKept       []notKeptEntry `json:"not_kept"`
 }
 
+// owner reports whether the file's owner is uid (a file system that does not say is not trusted).
+func owner(i os.FileInfo, uid uint32) bool {
+	st, ok := i.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == uid
+}
+
 func privateDir(p string, make bool) error {
 	i, err := os.Lstat(p)
 	if err != nil {
@@ -79,10 +85,30 @@ func privateDir(p string, make bool) error {
 		}
 		return os.Chmod(p, 0o700)
 	}
-	if i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm() != 0o700 {
+	if i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm() != 0o700 || !owner(i, bridgeUID()) {
 		return errExport
 	}
 	return nil
+}
+
+// checkArtifactDir is the owner rule of 6.3 ("owned by the Bridge user"), as W2's CheckSocket applies it to the daemon's socket (review #1179 F4): the artifact directory is a real
+// directory of the Bridge's uid that neither the group nor others can write, and **every ancestor up to /** is a real directory of root or of the Bridge that others cannot
+// replace entries in (not writable by the group or others, or sticky: a directory like /tmp keeps entries of another user from being renamed or removed).
+func checkArtifactDir(dir string) error {
+	uid := bridgeUID()
+	i, err := os.Lstat(dir)
+	if err != nil || i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm()&0o022 != 0 || !owner(i, uid) {
+		return errExport
+	}
+	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
+		a, err := os.Lstat(p)
+		if err != nil || a.Mode()&os.ModeSymlink != 0 || !a.IsDir() || !(owner(a, 0) || owner(a, uid)) || a.Mode().Perm()&0o022 != 0 && a.Mode()&os.ModeSticky == 0 {
+			return errExport
+		}
+		if p == "/" || p == "." {
+			return nil
+		}
+	}
 }
 
 // Export writes an export of the workspace under dir/<id>/<UTC timestamp>/. dir must be a real directory that neither the group nor others can write. maxBytes bounds the items and
@@ -94,7 +120,7 @@ func Export(ctx context.Context, dir string, id workspace.ID, src Source, maxByt
 	if err := ctx.Err(); err != nil {
 		return ExportResult{}, err
 	}
-	if i, err := os.Lstat(dir); err != nil || i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm()&0o022 != 0 {
+	if err := checkArtifactDir(dir); err != nil {
 		return ExportResult{}, errExport
 	}
 	idDir := filepath.Join(dir, string(id))
@@ -224,11 +250,12 @@ func Verify(dir string, receipt string) (NotKept, error) {
 	if !receiptHex.MatchString(receipt) {
 		return NotKept{}, bad
 	}
-	if i, err := os.Lstat(dir); err != nil || i.Mode()&os.ModeSymlink != 0 || !i.IsDir() {
-		return NotKept{}, bad
+	uid := bridgeUID()
+	if i, err := os.Lstat(dir); err != nil || i.Mode()&os.ModeSymlink != 0 || !i.IsDir() || i.Mode().Perm() != 0o700 || !owner(i, uid) {
+		return NotKept{}, bad // the export directory is the Bridge's and 0700, as it was made
 	}
 	mp := filepath.Join(dir, "manifest.json")
-	if i, err := os.Lstat(mp); err != nil || !i.Mode().IsRegular() || i.Size() > maxManifestSize || i.Size() == 0 {
+	if i, err := os.Lstat(mp); err != nil || !i.Mode().IsRegular() || i.Mode().Perm() != 0o600 || !owner(i, uid) || i.Size() > maxManifestSize || i.Size() == 0 {
 		return NotKept{}, bad
 	}
 	raw, err := os.ReadFile(mp)
@@ -252,7 +279,7 @@ func Verify(dir string, receipt string) (NotKept, error) {
 		want[f.Name] = true
 		p := filepath.Join(dir, f.Name)
 		i, err := os.Lstat(p)
-		if err != nil || !i.Mode().IsRegular() || i.Size() != f.Size {
+		if err != nil || !i.Mode().IsRegular() || i.Mode().Perm() != 0o600 || !owner(i, uid) || i.Size() != f.Size {
 			return NotKept{}, bad
 		}
 		fh, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)

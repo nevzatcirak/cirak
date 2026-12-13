@@ -37,6 +37,10 @@ type Manager struct {
 	mu     sync.Mutex
 	locks  map[workspace.ID]*sync.Mutex
 	starts []time.Time // the autostarts of the last hour (workspace_start_per_hour)
+
+	pending map[workspace.ID]ExportResult // the one verified, unconsumed export of a workspace whose dormant attempt failed after it (review #1179 F2)
+	stuck   map[workspace.ID]bool         // an export that did not verify: no automatic dormant attempt again in this process
+	bad     map[workspace.ID]bool         // a health check failed and nothing since has passed: the next prompt is checked first (review #1179 F1)
 }
 
 // New makes a Manager.
@@ -50,7 +54,7 @@ func New(d Deps) *Manager {
 	if d.HealthEvery <= 0 {
 		d.HealthEvery = time.Second
 	}
-	return &Manager{d: d, locks: map[workspace.ID]*sync.Mutex{}}
+	return &Manager{d: d, locks: map[workspace.ID]*sync.Mutex{}, pending: map[workspace.ID]ExportResult{}, stuck: map[workspace.ID]bool{}, bad: map[workspace.ID]bool{}}
 }
 
 func (m *Manager) lock(id workspace.ID) func() {
@@ -161,6 +165,9 @@ func (m *Manager) idle(ctx context.Context, id workspace.ID) {
 		return
 	}
 	_, _ = m.transition(ctx, id, "stop", "idle_stop", func() (string, int, int64) {
+		if b, _ := m.busy(ctx, id); b {
+			return "became_busy", 0, 0 // the evidence is read again after the intent line, just before the stop (review #1179 F5)
+		}
 		if err := m.d.Controls.Stop(ctx, id); err != nil {
 			return "stop_failed", 0, 0
 		}
@@ -184,16 +191,43 @@ func (m *Manager) dormant(ctx context.Context, id workspace.ID) {
 	if b, _ := m.busy(ctx, id); b {
 		return
 	}
+	m.mu.Lock()
+	stuck := m.stuck[id]
+	m.mu.Unlock()
+	if stuck {
+		return // an export that did not verify is not made again every Tick (review #1179 F2); the line of that attempt stands
+	}
 	_, _ = m.transition(ctx, id, "dormant", "dormant_after_days", func() (string, int, int64) {
-		res, err := Export(ctx, m.d.ArtifactDir, id, m.d.Source, m.d.Config.ArtifactMaxBytes, m.d.Now())
-		switch {
-		case errors.Is(err, ErrOverBound):
-			return "export_over_bound", 0, 0 // the workspace stays stopped, never dormant
-		case err != nil:
-			return "export_failed", 0, 0
+		// one pending export per workspace: a verified export that a later step failed to use is re-verified and reused, never made again; one that no longer verifies is never trusted
+		m.mu.Lock()
+		res, havePending := m.pending[id]
+		m.mu.Unlock()
+		if havePending {
+			if _, err := Verify(res.Dir, res.Manifest); err != nil {
+				havePending = false
+				m.mu.Lock()
+				delete(m.pending, id)
+				m.mu.Unlock()
+			}
 		}
-		if _, err := Verify(res.Dir, res.Manifest); err != nil {
-			return "export_unverified", 0, 0 // the export stays where it is; nothing is archived on a export that does not verify
+		if !havePending {
+			var err error
+			res, err = Export(ctx, m.d.ArtifactDir, id, m.d.Source, m.d.Config.ArtifactMaxBytes, m.d.Now())
+			switch {
+			case errors.Is(err, ErrOverBound):
+				return "export_over_bound", 0, 0 // the workspace stays stopped, never dormant
+			case err != nil:
+				return "export_failed", 0, 0
+			}
+			if _, err := Verify(res.Dir, res.Manifest); err != nil {
+				m.mu.Lock()
+				m.stuck[id] = true
+				m.mu.Unlock()
+				return "export_unverified", 0, 0 // the export stays where it is; nothing is archived on an export that does not verify
+			}
+			m.mu.Lock()
+			m.pending[id] = res
+			m.mu.Unlock()
 		}
 		if _, err := m.d.Sessions.ArchiveAll(ctx, id); err != nil {
 			return "archive_failed", 0, 0
@@ -202,41 +236,82 @@ func (m *Manager) dormant(ctx context.Context, id workspace.ID) {
 		if err := m.d.Records.Put(ctx, r); err != nil {
 			return "record_failed", 0, 0
 		}
+		m.mu.Lock()
+		delete(m.pending, id)
+		m.mu.Unlock()
 		return "", res.Files, res.Bytes
 	})
 }
 
-// healthy starts the workspace and waits for it to report healthy for at most HealthWait; a workspace that does not is recorded failed.
-func (m *Manager) startHealthy(ctx context.Context, id workspace.ID) (string, int, int64) {
-	if err := m.d.Controls.Start(ctx, id); err != nil {
-		return "start_failed", 0, 0
-	}
-	fail := func(reason string) (string, int, int64) {
-		if r, err := m.d.Records.Get(ctx, id); err == nil {
-			r.Status, r.UpdatedAt = workspace.StatusFailed, m.d.Now()
-			_ = m.d.Records.Put(ctx, r)
-		}
-		return reason, 0, 0
-	}
+// waitHealthy polls the health check for at most HealthWait. A nil check never passes: no prompt is ever sent to a workspace nobody checked.
+func (m *Manager) waitHealthy(ctx context.Context, id workspace.ID) bool {
 	if m.d.Health == nil {
-		return fail("no_health_check")
+		return false
 	}
 	hctx, cancel := context.WithTimeout(ctx, m.d.HealthWait)
 	defer cancel()
 	for {
 		if err := m.d.Health(hctx, id); err == nil {
-			return "", 0, 0
+			return true
 		}
 		select {
 		case <-hctx.Done():
-			return fail("health_failed")
+			return false
 		case <-time.After(m.d.HealthEvery):
 		}
 	}
 }
 
+func (m *Manager) setBad(id workspace.ID, v bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v {
+		m.bad[id] = true
+	} else {
+		delete(m.bad, id)
+	}
+}
+
+// healthFailed is what a failed health check leaves behind (review #1179 F1): section 6.1 says a failed workspace's compute is down, so the workspace is stopped first; then the
+// record says failed; and the workspace stays marked as not proven healthy for as long as the compute may be up or the record could not be written. The closed reason says what
+// is true: health_failed_compute_up (the stop failed too) before record_failed (the record could not be written) before health_failed.
+func (m *Manager) healthFailed(ctx context.Context, id workspace.ID, noHealthCheck bool) (string, int, int64) {
+	stopErr := m.d.Controls.Stop(ctx, id)
+	var putErr error
+	if r, err := m.d.Records.Get(ctx, id); err != nil {
+		putErr = err
+	} else {
+		r.Status, r.UpdatedAt = workspace.StatusFailed, m.d.Now()
+		putErr = m.d.Records.Put(ctx, r)
+	}
+	m.setBad(id, true)
+	switch {
+	case stopErr != nil:
+		return "health_failed_compute_up", 0, 0
+	case putErr != nil:
+		return "record_failed", 0, 0
+	case noHealthCheck:
+		return "no_health_check", 0, 0
+	}
+	return "health_failed", 0, 0
+}
+
+// startHealthy starts the workspace and waits for it to report healthy for at most HealthWait; a workspace that does not is stopped and recorded failed.
+func (m *Manager) startHealthy(ctx context.Context, id workspace.ID) (string, int, int64) {
+	if err := m.d.Controls.Start(ctx, id); err != nil {
+		return "start_failed", 0, 0
+	}
+	if !m.waitHealthy(ctx, id) {
+		return m.healthFailed(ctx, id, m.d.Health == nil)
+	}
+	m.setBad(id, false)
+	return "", 0, 0
+}
+
 // Prompt makes sure the workspace is running and healthy, then calls send. A stopped workspace is started (counted against workspace_start_per_hour) and must report healthy
 // within HealthWait before send is called; otherwise the answer is UPSTREAM workspace_unavailable and no prompt is sent. A dormant workspace is FORBIDDEN workspace_dormant.
+// A workspace the daemon says is running while its record says otherwise, or after a failed health check whose consequences could not all be written, is checked first: no path
+// reaches send without a health check that passed in this process or a record that says running (review #1179 F1).
 func (m *Manager) Prompt(ctx context.Context, id workspace.ID, send func(context.Context) error) error {
 	defer m.lock(id)()
 	r, err := m.d.Records.Get(ctx, id)
@@ -256,6 +331,25 @@ func (m *Manager) Prompt(ctx context.Context, id workspace.ID, send func(context
 	}
 	switch st {
 	case workspace.StatusRunning:
+		m.mu.Lock()
+		bad := m.bad[id]
+		m.mu.Unlock()
+		if r.Status != workspace.StatusRunning || bad {
+			ok, err := m.transition(ctx, id, "start", "health_recheck", func() (string, int, int64) {
+				if !m.waitHealthy(ctx, id) {
+					return m.healthFailed(ctx, id, m.d.Health == nil)
+				}
+				r.Status, r.UpdatedAt = workspace.StatusRunning, m.d.Now()
+				if err := m.d.Records.Put(ctx, r); err != nil {
+					return "record_failed", 0, 0
+				}
+				m.setBad(id, false)
+				return "", 0, 0
+			})
+			if err != nil || !ok {
+				return unavailable()
+			}
+		}
 	case workspace.StatusStopped:
 		if !m.allowStart() {
 			_ = m.line(ctx, PhaseRefused, Line{Transition: "start", Outcome: "refused", Reason: "start_cap", Workspace: id})
