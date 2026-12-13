@@ -36,7 +36,7 @@ func TestRollUp2RecordsEveryOpenFindingOfW2W3W4(t *testing.T) {
 			"#1172 A3", "equivalent mutant")
 	})
 	t.Run("1168 W4", func(t *testing.T) {
-		need(t, a, "ADR-038", "#1174 N1", "**only the witness is independent**", "a same-uid child that may `ptrace` its parent",
+		need(t, a, "ADR-038", "#1174 N1", "Of the conditions, **only the witness is independent**", "a same-uid child that may `ptrace` its parent",
 			"#1174 N2", "dropped: already pinned", "#1174 N3", "`Wait` holds the child's lock while it asks the witness",
 			"#1174 N4", "W4 DESIGN-QUESTION 9 (task #1166/#1173)", "#1174 N5", "the exit code on release is the marker's text")
 		need(t, c, "CONTRACTS", "only the witness is independent")
