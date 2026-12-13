@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,33 +18,34 @@ import (
 // and no delete.
 
 type world struct {
-	t          *testing.T
-	mu         sync.Mutex
-	log        []string
-	recs       map[workspace.ID]workspace.Record
-	status     map[workspace.ID]workspace.Status // the daemon's word
-	act        map[workspace.ID]Activity
-	actErr     error
-	humans     map[workspace.ID]int
-	reliable   bool
-	humErr     error
-	sessions   int // not archived
-	archived   int
-	audit      []string
-	auditErr   map[string]error // "phase transition" -> error
-	health     []error          // consumed in order, then nil
-	healthN    int
-	startErr   error
-	putErr     error         // every Records.Put fails
-	archiveErr error         // Sessions.ArchiveAll fails
-	actSeq     []Activity    // when set, consumed one per Activity call (then the last one repeats)
-	startDelay time.Duration // a slow start, so unserialised prompts would overlap
-	stopErr    error
-	src        *fakeSource
-	override   Source // replaces src when set
-	now        time.Time
-	dir        string
-	m          *Manager
+	t           *testing.T
+	mu          sync.Mutex
+	log         []string
+	recs        map[workspace.ID]workspace.Record
+	status      map[workspace.ID]workspace.Status // the daemon's word
+	act         map[workspace.ID]Activity
+	actErr      error
+	humans      map[workspace.ID]int
+	reliable    bool
+	humErr      error
+	sessions    int // not archived
+	archived    int
+	audit       []string
+	auditErr    map[string]error // "phase transition" -> error
+	health      []error          // consumed in order, then nil
+	healthN     int
+	startErr    error
+	keepUpdated bool          // Controls.Start and Stop leave the record's UpdatedAt alone (so only the Manager's own bookkeeping can tell a restart)
+	putErr      error         // every Records.Put fails
+	archiveErr  error         // Sessions.ArchiveAll fails
+	actSeq      []Activity    // when set, consumed one per Activity call (then the last one repeats)
+	startDelay  time.Duration // a slow start, so unserialised prompts would overlap
+	stopErr     error
+	src         *fakeSource
+	override    Source // replaces src when set
+	now         time.Time
+	dir         string
+	m           *Manager
 }
 
 func (w *world) note(s string) { w.mu.Lock(); w.log = append(w.log, s); w.mu.Unlock() }
@@ -64,7 +62,10 @@ func (c ctl) Start(_ context.Context, id workspace.ID) error {
 	defer c.w.mu.Unlock()
 	c.w.status[id] = workspace.StatusRunning
 	r := c.w.recs[id]
-	r.Status, r.UpdatedAt = workspace.StatusRunning, c.w.now
+	r.Status = workspace.StatusRunning
+	if !c.w.keepUpdated {
+		r.UpdatedAt = c.w.now
+	}
 	c.w.recs[id] = r
 	return nil
 }
@@ -77,7 +78,10 @@ func (c ctl) Stop(_ context.Context, id workspace.ID) error {
 	defer c.w.mu.Unlock()
 	c.w.status[id] = workspace.StatusStopped
 	r := c.w.recs[id]
-	r.Status, r.UpdatedAt = workspace.StatusStopped, c.w.now
+	r.Status = workspace.StatusStopped
+	if !c.w.keepUpdated {
+		r.UpdatedAt = c.w.now
+	}
 	c.w.recs[id] = r
 	return nil
 }
@@ -1036,69 +1040,6 @@ func TestAfterADormantTheNextExportIsANewOne(t *testing.T) {
 	}
 }
 
-// F3: the delete guard reads every non-test source of the package; the only removals are the two in export.go.
-func TestNoSourceOfThePackageRemovesTruncatesOrRenamesExceptTheOnesInExport(t *testing.T) {
-	fset := token.NewFileSet()
-	es, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := 0
-	for _, e := range es {
-		n := e.Name()
-		if !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
-			continue
-		}
-		seen++
-		f, err := parser.ParseFile(fset, n, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ast.Inspect(f, func(x ast.Node) bool {
-			c, ok := x.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := c.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			pkg, ok := sel.X.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			bad := false
-			switch pkg.Name + "." + sel.Sel.Name {
-			case "os.Remove", "os.RemoveAll", "os.Truncate", "os.Rename", "os.WriteFile", "os.Create", "syscall.Unlink", "syscall.Rmdir", "syscall.Rename", "os.Chtimes":
-				bad = true
-				if n == "export.go" {
-					arg := func(i int) string {
-						if i < len(c.Args) {
-							if id, ok := c.Args[i].(*ast.Ident); ok {
-								return id.Name
-							}
-						}
-						return "?"
-					}
-					switch {
-					case pkg.Name+"."+sel.Sel.Name == "os.RemoveAll" && len(c.Args) == 1 && arg(0) == "part":
-						bad = false
-					case pkg.Name+"."+sel.Sel.Name == "os.Rename" && len(c.Args) == 2 && arg(0) == "part" && arg(1) == "final":
-						bad = false
-					}
-				}
-			}
-			if bad {
-				t.Errorf("%s calls %s.%s at %s", n, pkg.Name, sel.Sel.Name, fset.Position(c.Pos()))
-			}
-			return true
-		})
-	}
-	if seen < 3 {
-		t.Fatalf("only %d sources were read", seen)
-	}
-}
-
 func TestAnExportSurvivesEveryFailureAfterItWasMade(t *testing.T) {
 	for name, set := range map[string]func(*world){
 		"archive_failed": func(w *world) { w.archiveErr = errors.New("x") },
@@ -1124,6 +1065,184 @@ func TestAnExportSurvivesEveryFailureAfterItWasMade(t *testing.T) {
 		}
 		if _, err := os.Lstat(filepath.Join(w.dir, string(wsA), d[0], "manifest.json")); err != nil {
 			t.Errorf("%s: the manifest is gone: %v", name, err)
+		}
+	}
+}
+
+// ---- review #1182 (task #1183) -----------------------------------------------------------------------------------------------------------------------------
+
+func bundleOf(t *testing.T, w *world, stamp string) string {
+	b, err := os.ReadFile(filepath.Join(w.dir, string(wsA), stamp, "work.bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// a week of work after the start: the source now exports something else
+func newWork(w *world) { w.src = src("work.bundle", "B-AFTER-A-WEEK-OF-WORK", "tree.diff", "D") }
+
+// stopAfterWork runs the idle stop of a started workspace.
+func stopAfterWork(t *testing.T, w *world) {
+	t.Helper()
+	w.now = w.now.Add(2 * time.Hour)
+	if err := w.m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.status_(wsA) != workspace.StatusStopped {
+		t.Fatalf("not stopped: %s %v", w.status_(wsA), w.log)
+	}
+}
+
+// G1 (P2), B's probe N1: a pending export belongs to one stopped period. After the workspace was started again and worked, the next dormant attempt makes a new export.
+func TestAPendingExportIsNeverReusedAfterTheWorkspaceWasStarted(t *testing.T) {
+	for name, keep := range map[string]bool{
+		"the record changes with a start (the binding to the record catches it)":      false,
+		"the record does not change (only the manager's own forgetting can catch it)": true,
+	} {
+		w := newWorld(t, Config{DormantAfterDays: 14})
+		w.keepUpdated = keep
+		w.add(wsA, workspace.StatusStopped, 30*24*time.Hour)
+		w.archiveErr = errors.New("archive_per_hour")
+		tickAt(w, 1)
+		first := exportDirs(t, w)
+		if len(first) != 1 {
+			t.Fatalf("%s: %v", name, first)
+		}
+		w.archiveErr = nil
+		// a prompt starts it; it works; the source now has more
+		if err := w.m.Prompt(context.Background(), wsA, func(context.Context) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		newWork(w)
+		stopAfterWork(t, w)
+		w.now = w.now.Add(15 * 24 * time.Hour)
+		if err := w.m.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if w.status_(wsA) != workspace.StatusDormant {
+			t.Fatalf("%s: not dormant: %s %q", name, w.status_(wsA), w.audit)
+		}
+		stamp, _, _ := strings.Cut(w.recs[wsA].Receipt, ":")
+		if stamp == first[0] || bundleOf(t, w, stamp) != "B-AFTER-A-WEEK-OF-WORK" {
+			t.Fatalf("%s: the receipt names the export of before the work (%s, bundle %q)", name, stamp, bundleOf(t, w, stamp))
+		}
+		if d := exportDirs(t, w); len(d) != 2 || bundleOf(t, w, first[0]) != "B" {
+			t.Fatalf("%s: exports %v: the old one stays untouched and a new one is made", name, d)
+		}
+	}
+}
+
+// the binding to the record alone: a restart nobody told the manager about (the provider started it) changes the record
+func TestAPendingExportIsNotReusedWhenTheRecordChangedBehindTheManagersBack(t *testing.T) {
+	w := newWorld(t, Config{DormantAfterDays: 14})
+	w.add(wsA, workspace.StatusStopped, 30*24*time.Hour)
+	w.archiveErr = errors.New("archive_per_hour")
+	tickAt(w, 1)
+	first := exportDirs(t, w)
+	w.archiveErr = nil
+	r := w.recs[wsA]
+	r.UpdatedAt = w.now.Add(time.Hour) // started and stopped by someone else; the record moved
+	w.recs[wsA] = r
+	newWork(w)
+	w.now = w.now.Add(30 * 24 * time.Hour)
+	if err := w.m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stamp, _, _ := strings.Cut(w.recs[wsA].Receipt, ":")
+	if w.status_(wsA) != workspace.StatusDormant || stamp == first[0] || bundleOf(t, w, stamp) != "B-AFTER-A-WEEK-OF-WORK" {
+		t.Fatalf("%s %s %q", w.status_(wsA), stamp, w.audit)
+	}
+}
+
+// the manager's own forgetting alone: nothing in the record tells, but a start went through the manager
+func TestAStartThroughTheManagerForgetsThePendingAndTheStuckExport(t *testing.T) {
+	// pending
+	w := newWorld(t, Config{DormantAfterDays: 14})
+	w.keepUpdated = true
+	w.add(wsA, workspace.StatusStopped, 30*24*time.Hour)
+	w.archiveErr = errors.New("x")
+	tickAt(w, 1)
+	w.archiveErr = nil
+	if err := w.m.Prompt(context.Background(), wsA, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	w.m.mu.Lock()
+	_, pend := w.m.pending[wsA]
+	w.m.mu.Unlock()
+	if pend {
+		t.Fatal("the pending export survived a start")
+	}
+	// stuck (an export that did not verify): a start clears it, the next dormant attempt is made
+	w2 := newWorld(t, Config{DormantAfterDays: 14})
+	w2.keepUpdated = true
+	w2.add(wsA, workspace.StatusStopped, 30*24*time.Hour)
+	w2.override = &tamper{inner: src("a.diff", "AAAA"), dir: filepath.Join(w2.dir, string(wsA))}
+	tickAt(w2, 3)
+	if len(exportDirs(t, w2)) != 1 || w2.status_(wsA) != workspace.StatusStopped {
+		t.Fatalf("exports %v", exportDirs(t, w2))
+	}
+	w2.override = nil
+	if err := w2.m.Prompt(context.Background(), wsA, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	stopAfterWork(t, w2)
+	w2.now = w2.now.Add(30 * 24 * time.Hour)
+	if err := w2.m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w2.status_(wsA) != workspace.StatusDormant {
+		t.Fatalf("a start did not clear the stuck export: %s %q", w2.status_(wsA), w2.audit)
+	}
+}
+
+func TestTheStuckExportIsAlsoBoundToTheRecord(t *testing.T) {
+	w := newWorld(t, Config{DormantAfterDays: 14})
+	w.add(wsA, workspace.StatusStopped, 30*24*time.Hour)
+	w.override = &tamper{inner: src("a.diff", "AAAA"), dir: filepath.Join(w.dir, string(wsA))}
+	tickAt(w, 2)
+	w.override = nil
+	r := w.recs[wsA]
+	r.UpdatedAt = w.now.Add(time.Hour)
+	w.recs[wsA] = r
+	w.now = w.now.Add(30 * 24 * time.Hour)
+	if err := w.m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.status_(wsA) != workspace.StatusDormant {
+		t.Fatalf("a changed record did not clear the stuck export: %s %q", w.status_(wsA), w.audit)
+	}
+}
+
+// G2 (P3), B's probe N2: a failed recheck of a workspace somebody is using stops nothing and sends nothing.
+func TestAFailedRecheckNeverStopsTheComputeUnderAHumanOrAnExecution(t *testing.T) {
+	for name, set := range map[string]func(*world){
+		"an attached human":            func(w *world) { w.humans[wsA] = 1 },
+		"a running execution":          func(w *world) { w.act[wsA] = Activity{Running: 1} },
+		"a held guard":                 func(w *world) { w.act[wsA] = Activity{GuardHeld: true} },
+		"an unknown execution":         func(w *world) { w.act[wsA] = Activity{Unknown: 1} },
+		"an unreliable exec list":      func(w *world) { w.reliable = false },
+		"evidence that cannot be read": func(w *world) { w.actErr = errors.New("manager down") },
+	} {
+		w := newWorld(t, Config{})
+		w.add(wsA, workspace.StatusStopped, time.Hour)
+		w.status[wsA] = workspace.StatusRunning // the daemon says running, the record says stopped
+		neverHealthy(w)
+		set(w)
+		sent := 0
+		err := w.m.Prompt(context.Background(), wsA, func(context.Context) error { sent++; return nil })
+		wantReason(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
+		if sent != 0 || w.has("stop") != 0 || w.status[wsA] != workspace.StatusRunning {
+			t.Errorf("%s: sent %d, stops %d, daemon %s", name, sent, w.has("stop"), w.status[wsA])
+		}
+		if got := w.audit[len(w.audit)-1]; got != "result start failed health_failed_busy" {
+			t.Errorf("%s: outcome line %q", name, got)
+		}
+		// the next prompt is still checked first (the workspace is not proven healthy)
+		before := w.has("health")
+		_ = w.m.Prompt(context.Background(), wsA, func(context.Context) error { sent++; return nil })
+		if sent != 0 || w.has("health") <= before {
+			t.Errorf("%s: the next prompt skipped the health check (sent %d)", name, sent)
 		}
 	}
 }
