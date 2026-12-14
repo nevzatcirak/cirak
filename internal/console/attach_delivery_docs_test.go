@@ -28,6 +28,16 @@ func TestADR037AsBuiltDeliveryNoteRecordsTheSpikeAndTheTwoDesignQuestions(t *tes
 			t.Errorf("the #1185 note lacks %q", want)
 		}
 	}
+	// review #1189 F5 (task #1194): the options themselves are pinned by what they say, not by their letters (a text with "(a)" in it satisfied the old check)
+	for _, want := range []string{
+		"**`payload` `openFile` with a URI of the extension's own scheme**", "**A one-shot pending-attach file written by the console**", "**The folder only**", "**The command only**",
+		"a new `cirakAttach.consoleSocket`", "let the dashboard serve a loopback address beside its socket", "let the extension authenticate to the gate",
+		"DESIGN-QUESTION 3", "DESIGN-QUESTION 4", "`BrowserURLOpener`", "`urlProtocol`", "`http://127.0.0.1:99999`", "`$CREDENTIALS_DIRECTORY`", "Neither is changed here",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the #1185 note lacks %q", want)
+		}
+	}
 	for _, opt := range []string{"(a)", "(b)", "(c)", "(d)"} {
 		if !strings.Contains(note, opt) {
 			t.Errorf("the #1185 note lacks option %s", opt)

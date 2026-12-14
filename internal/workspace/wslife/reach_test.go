@@ -11,7 +11,7 @@ import (
 )
 
 // The guard of review #1190 P2-2: the packages that serve the assistant and the workers must not depend, **directly or through any other package**, on the workspace stack.
-// It asks the go tool for the whole import graph (`go list -deps`, with and without the `live` build tag) and looks for the four packages of the stack; a shim package that
+// It asks the go tool for the whole import graph (`go list -deps`, for linux and darwin, with and without the `live` build tag) and looks for the four packages of the stack; a shim package that
 // imports the stack and is imported from a guarded package is found. `overlay` adds virtual source files (go's -overlay), which is how the test shows the guard has teeth
 // without changing the tree.
 
@@ -57,28 +57,35 @@ func transitiveViolations(t *testing.T, overlay map[string]string) []string {
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, tags := range []string{"", "live"} {
-		args := []string{"list", "-deps", "-f", "{{.ImportPath}}"}
-		if tags != "" {
-			args = append(args, "-tags", tags)
-		}
-		args = append(args, overlayArgs...)
-		args = append(args, guardedPatterns...)
-		cmd := exec.Command(goTool(), args...)
-		cmd.Dir = root
-		b, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("go list failed (tags %q): %v\n%s", tags, err, b)
-		}
-		lines := strings.Fields(string(b))
-		if len(lines) < 100 {
-			t.Fatalf("go list returned %d packages: the guard is blind", len(lines))
-		}
-		for _, l := range lines {
-			for _, bad := range deleteStack {
-				if strings.HasSuffix(l, "/"+bad) && !seen[l+"|"+tags] {
-					seen[l+"|"+tags] = true
-					out = append(out, "a guarded package depends on "+l+" (tags "+tags+")")
+	// every combination of the two operating systems Cirak is built for and the `live` tag (review #1192 P3-1: the host's GOOS alone left a darwin-only file unread)
+	for _, goos := range []string{"linux", "darwin"} {
+		for _, tags := range []string{"", "live"} {
+			args := []string{"list", "-deps", "-f", "{{.ImportPath}}"}
+			label := "none"
+			if tags != "" {
+				args = append(args, "-tags", tags)
+				label = tags
+			}
+			args = append(args, overlayArgs...)
+			args = append(args, guardedPatterns...)
+			cmd := exec.Command(goTool(), args...)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
+			b, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("go list failed (goos %s, tags %s): %v\n%s", goos, label, err, b)
+			}
+			lines := strings.Fields(string(b))
+			if len(lines) < 100 {
+				t.Fatalf("go list returned %d packages: the guard is blind", len(lines))
+			}
+			for _, l := range lines {
+				for _, bad := range deleteStack {
+					key := l + "|" + goos + "|" + tags
+					if strings.HasSuffix(l, "/"+bad) && !seen[key] {
+						seen[key] = true
+						out = append(out, "a guarded package depends on "+l+" (goos "+goos+", tags "+label+")")
+					}
 				}
 			}
 		}
@@ -90,36 +97,67 @@ func TestNoWorkerOrAssistantPackageDependsOnTheDeleteStackEvenThroughAShim(t *te
 	if v := transitiveViolations(t, nil); len(v) != 0 {
 		t.Fatalf("a path from the assistant or a worker to the delete stack: %v", v)
 	}
-	// B's probe and one shim for each package of the stack, each imported from a different guarded package; the shims are virtual (go's -overlay)
-	shim := map[string]string{
-		"internal/zzshim/a.go":                  "package zzshim\n\nimport _ \"github.com/nevzatcirak/cirak/internal/workspace/wslife\"\n",
-		"internal/zzshim2/a.go":                 "package zzshim2\n\nimport _ \"github.com/nevzatcirak/cirak/internal/workspace/docker\"\n",
-		"internal/zzshim3/a.go":                 "package zzshim3\n\nimport _ \"github.com/nevzatcirak/cirak/internal/workspace/ocroute\"\n",
-		"internal/zzshim4/a.go":                 "package zzshim4\n\nimport _ \"github.com/nevzatcirak/cirak/internal/workspace/wsrun\"\n",
-		"internal/mcp/zz_shim_overlay.go":       "package mcp\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshim\"\n",
-		"internal/console/zz_shim_overlay.go":   "package console\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshim2\"\n",
-		"internal/dashboard/zz_shim_overlay.go": "package dashboard\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshim3\"\n",
-		"internal/admin/zz_shim_overlay.go":     "package admin\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshim4\"\n",
-	}
-	v := strings.Join(transitiveViolations(t, shim), "\n")
-	for _, bad := range []string{"internal/workspace/docker", "internal/workspace/wslife", "internal/workspace/ocroute", "internal/workspace/wsrun"} { // written out: the guard's own list may not decide what the test expects
-		if !strings.Contains(v, bad) {
-			t.Errorf("a shim that imports %s passed the guard (violations: %q)", bad, v)
+	// B's probe (review #1190 P2-2): a shim that imports each package of the stack, hosted by a guarded package; every call has ONE shim, so that one shim's violation cannot be
+	// supplied by another (review #1192 P3-2: a shim through `docker` also reached `wsrun`, which hid a guarded package that was not scanned at all)
+	for _, bad := range []string{"internal/workspace/docker", "internal/workspace/wslife", "internal/workspace/ocroute", "internal/workspace/wsrun"} {
+		shim := map[string]string{
+			"internal/zzshim/a.go":            "package zzshim\n\nimport _ \"github.com/nevzatcirak/cirak/" + bad + "\"\n",
+			"internal/mcp/zz_shim_overlay.go": "package mcp\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshim\"\n",
+		}
+		if v := strings.Join(transitiveViolations(t, shim), "\n"); !strings.Contains(v, bad+" (goos") {
+			t.Errorf("a shim that imports %s, hosted by internal/mcp, passed the guard (violations: %q)", bad, v)
 		}
 	}
 }
 
-// A shim that exists only under the `live` build tag is found too (the guard asks both ways).
-func TestAShimThatExistsOnlyUnderTheLiveTagIsFound(t *testing.T) {
-	shim := map[string]string{
-		"internal/zzshimlive/a.go":             "package zzshimlive\n\nimport _ \"github.com/nevzatcirak/cirak/internal/workspace/wslife\"\n",
-		"internal/mcp/zz_shim_live_overlay.go": "//go:build live\n\npackage mcp\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshimlive\"\n",
+// Every guarded package that can host an import is a host on its own: a shim that imports wslife, hosted by that package alone, is a finding. A guarded package left out of the
+// guard's list is found here (review #1192 P3-2: `internal/admin` could be dropped from the list and no test noticed). `adapters` and `execution` cannot host one: the stack is
+// built on them (wslife depends on internal/workspace, which depends on execution and the adapters), so an import the other way is a cycle the compiler refuses; the test says so,
+// and fails if that stops being true (then they are hosts too).
+func TestEachGuardedPackageIsScannedOnItsOwn(t *testing.T) {
+	for _, host := range []string{"mcp", "mcpclient", "console", "dashboard", "admin", "permissioncore", "overlay"} {
+		shim := map[string]string{
+			"internal/zzshim/a.go":                     "package zzshim\n\nimport _ \"github.com/nevzatcirak/cirak/internal/workspace/wslife\"\n",
+			"internal/" + host + "/zz_shim_overlay.go": "package " + host + "\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshim\"\n",
+		}
+		if v := strings.Join(transitiveViolations(t, shim), "\n"); !strings.Contains(v, "internal/workspace/wslife (goos") {
+			t.Errorf("a shim hosted by internal/%s alone passed the guard (violations: %q)", host, v)
+		}
 	}
-	v := strings.Join(transitiveViolations(t, shim), "\n")
-	if !strings.Contains(v, "wslife (tags live)") {
-		t.Fatalf("the live-only shim was not found: %q", v)
+	cmd := exec.Command(goTool(), "list", "-deps", "-f", "{{.ImportPath}}", "./internal/workspace/wslife", "./internal/workspace/docker")
+	cmd.Dir = "../../.."
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list: %v\n%s", err, b)
 	}
-	if strings.Contains(v, "wslife (tags )") {
-		t.Fatalf("the shim is live-only and was reported without the tag: %q", v)
+	for _, built := range []string{"/internal/execution", "/internal/adapters/opencode", "/internal/adapters/claudecode"} {
+		found := false
+		for _, l := range strings.Fields(string(b)) {
+			found = found || strings.HasSuffix(l, built)
+		}
+		if !found {
+			t.Errorf("the stack no longer depends on %s: it can host a shim now, add it to the hosts above", built)
+		}
+	}
+}
+
+// A shim that exists only under the `live` build tag, or only for darwin, is found too, and the report says under which (review #1192 P3-1: the guard asked the host's GOOS only,
+// and Cirak is built for darwin as well).
+func TestAShimThatExistsOnlyUnderOneBuildIsFoundAndNamed(t *testing.T) {
+	for name, c := range map[string]struct{ file, header, want, notWant string }{
+		"the live tag": {"internal/mcp/zz_shim_live_overlay.go", "//go:build live\n\n", "wslife (goos linux, tags live)", "wslife (goos linux, tags none)"},
+		"darwin":       {"internal/mcp/zz_shim_overlay_darwin.go", "", "wslife (goos darwin, tags none)", "wslife (goos linux"},
+	} {
+		shim := map[string]string{
+			"internal/zzshimb/a.go": "package zzshimb\n\nimport _ \"github.com/nevzatcirak/cirak/internal/workspace/wslife\"\n",
+			c.file:                  c.header + "package mcp\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshimb\"\n",
+		}
+		v := strings.Join(transitiveViolations(t, shim), "\n")
+		if !strings.Contains(v, c.want) {
+			t.Errorf("%s: the shim was not found as %q: %q", name, c.want, v)
+		}
+		if strings.Contains(v, c.notWant) {
+			t.Errorf("%s: the shim is reported for a build it does not exist in (%q): %q", name, c.notWant, v)
+		}
 	}
 }
