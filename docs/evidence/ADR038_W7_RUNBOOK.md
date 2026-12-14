@@ -16,7 +16,7 @@ end to end" step cannot be done with the shipped binary and is recorded as BLOCK
   - the Bridge's startup validation against the **real** socket (`cirak config check`);
   - the daemon's `rootless` answer;
   - the image (digest and user);
-  - the escape probes, against a container made **by hand with the flags of the provider's create body** (`internal/workspace/docker/body.go:57-77`). That is not the provider's own create, and the verdict says so.
+  - the escape probes, against a container made **by hand with a subset of the provider's create body** (`internal/workspace/docker/body.go:57-77`; the differences are listed in 3.5). That is not the provider's own create, and the verdict says so.
 - **Cannot be checked:** a worker run end to end through Cirak.
   - `cmd/cirak/workspace.go:69` refuses every complete Docker configuration ("the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet"), and CONTRACTS says the same (`docs/CONTRACTS.md:1744`).
   - Nothing wires `docker.New`, `wslife` or `wsrun` into the Bridge: `grep -rn 'docker.New(' cmd/` finds nothing.
@@ -46,10 +46,11 @@ end to end" step cannot be done with the shipped binary and is recorded as BLOCK
 
 - **Why first:** the H1 row says the separate OpenCode user comes "before W2 and before any secret enters the workspace plane" (`docs/adr/ADR-038-workspace-providers.md:725`). The startup validation **refuses** `workspace.provider docker` while the OpenCode server runs as the Bridge's own uid (`cmd/cirak/workspace.go:66-68`).
 - **Do:** follow `docs/deploy/OPENCODE-SEPARATE-USER.md` end to end. The decisions of D71 are recorded in that runbook and in `docs/adr/ADR-038-workspace-providers.md:735`.
-- **Check** (as `cirak`): `cirak doctor`.
+- **Check** (as `cirak`, or as root for the unit's environment files): `cirak doctor --from-unit <the Bridge's unit>` (`cmd/cirak/doctor.go:35-40`). Without `--from-unit` the doctor reads your shell's environment, not the service's.
 - **Expected:** `ok       opencode user: … runs as uid <cirak-oc's uid>, not the Bridge's own user` (`docs/deploy/OPENCODE-SEPARATE-USER.md:117`; the line is printed at `cmd/cirak/opencodeuser.go:160`, and the warning form at `:157`).
 - **Check:** `id cirak-oc`.
 - **Expected:** no `cirak-wsx` (`docs/deploy/OPENCODE-SEPARATE-USER.md:26`).
+- **This is the H1 evidence, not 3.2.** The H1 check in the startup validation refuses only on a uid it can see: "a server that cannot be seen is not refused" (`docs/CONTRACTS.md:1744`). So a 3.2 that gets past H1 proves nothing about H1 on its own.
 - Verdict line: `H1: PASS | FAIL (opencode user line: …)`.
 
 ### 2.2 Rootless Docker for `cirak-ws` (Ubuntu, arm64)
@@ -69,7 +70,12 @@ The source for this section is Docker's official pages: https://docs.docker.com/
    grep '^cirak-ws:' /etc/subuid /etc/subgid
    ```
    - **Expected:** one line in each file with at least 65,536 ids ("`/etc/subuid` and `/etc/subgid` should contain at least 65,536 subordinate UIDs/GIDs for the user"). If they are missing, add a range that overlaps no other user's.
-   - `useradd --system` may not allocate one; check the output.
+   - `useradd --system` most likely allocates **no** range (UNVERIFIED on this host). Add one at once, a range that overlaps no other user's, then check again:
+     ```
+     # root
+     usermod --add-subuids <first>-<last> --add-subgids <first>-<last> cirak-ws
+     grep '^cirak-ws:' /etc/subuid /etc/subgid
+     ```
 3. **Ubuntu 24.04 and later.** "Ubuntu 24.04 and later enables restricted unprivileged user namespaces by default". For a **deb** install the rootlesskit AppArmor profile "is already bundled with the `apparmor` deb package". Only the script install needs a profile written by hand. Use the deb install.
 4. **cgroup v2 delegation (root)**, so that `--cpus`, `--memory` and `--pids-limit` work: "only `memory` and `pids` controllers are delegated" by default.
    ```
@@ -111,7 +117,7 @@ The Bridge connects to `<sock>` as `cirak`. `docker.CheckSocket` (`internal/work
 
 At every connection the engine also checks that the peer is the socket's owner (`docs/adr/ADR-038-workspace-providers.md:243`).
 
-The documented default socket is `$XDG_RUNTIME_DIR/docker.sock`, "typically … `/run/user/$UID`" (Docker's tips page). That directory is `0700` for `cirak-ws`, so it passes the check but `cirak` cannot reach a socket inside it. The Bridge reaches it only through a path whose every ancestor `cirak` can search, and through a socket `cirak` can open by group (`cirak-wsx`). An example layout that would satisfy `socket.go:26-44`:
+The documented default socket is `$XDG_RUNTIME_DIR/docker.sock`, "typically … `/run/user/$UID`" (Docker's tips page). That directory is `0700` for `cirak-ws`, so for the Bridge's user the `Lstat` of a socket inside it fails and `CheckSocket` **refuses** (`internal/workspace/docker/socket.go:29-31`): it is the `daemon_socket` row of the table in 3.2. The Bridge reaches it only through a path whose every ancestor `cirak` can search, and through a socket `cirak` can open by group (`cirak-wsx`). An example layout that would satisfy `socket.go:26-44`:
 - `/run/cirak-ws/`: `0750`, owner `cirak-ws`, group `cirak-wsx`;
 - `/run/cirak-ws/docker.sock`: `0660`, owner `cirak-ws`, group `cirak-wsx`.
 
@@ -119,6 +125,10 @@ The documented default socket is `$XDG_RUNTIME_DIR/docker.sock`, "typically … 
 - (a) `dockerd-rootless.sh` with `-H unix:///run/cirak-ws/docker.sock --group cirak-wsx` in the user unit's override (undocumented for rootless; try and record the result);
 - (b) a socket-activated forwarder owned by `cirak-ws`;
 - (c) a different check in the Bridge.
+
+Two notes for the decision, both UNVERIFIED:
+- `/run/cirak-ws/` is on a tmpfs, so it is gone after a reboot. It has to be recreated at boot, for example by a unit's `RuntimeDirectory=` or by a `tmpfiles.d` entry.
+- For (a): the rootless daemon runs inside a user namespace that maps only the user's own ids and its subordinate range. The host group `cirak-wsx` may therefore not be mapped there, and `--group cirak-wsx` may not be settable. This would make (b) the likelier path.
 
 This runbook does not choose. Record the layout used and the result of 3.2.
 
@@ -133,9 +143,9 @@ stat -c '%a %U:%G %F %n' <sock> $(d=$(dirname <sock>); while [ "$d" != / ]; do e
 U1 is "the host's file system for Docker's data root (xfs with `pquota` or not; D4)" (`docs/adr/ADR-038-workspace-providers.md:114`). The provider decides by `DiskBound` (`internal/workspace/docker/quota.go:13-24`): **quota** when `state_dir` is on xfs mounted with `prjquota` or `pquota`, else the **watermark** of 7.6 (`docs/adr/ADR-038-workspace-providers.md:558-566`): `Create` and `Start` refuse below max(10 GiB, 2 × `disk_gib`) free.
 ```
 findmnt -no FSTYPE,OPTIONS -T <state_dir>
-findmnt -no FSTYPE,OPTIONS -T /var/lib/cirak-ws/.local/share/docker
+runuser -u cirak-ws -- findmnt -no FSTYPE,OPTIONS -T /var/lib/cirak-ws/.local/share/docker
 ```
-**Expected:** a line such as `xfs rw,…,prjquota` (bound `quota`) or any other file system (bound `watermark`). Record both lines; the second is Docker's data root.
+**Expected:** a line such as `xfs rw,…,prjquota` (bound `quota`) or any other file system (bound `watermark`). Record both lines; the second is Docker's data root. It is resolved **as `cirak-ws`**, because that path is inside the user's home (section 1).
 
 Verdict line: `U1: state_dir=<fstype,opts> -> quota | watermark; data root=<fstype,opts>`.
 
@@ -156,9 +166,9 @@ Verdict line: `daemon: rootless=yes|no, API <version>`.
 
 The keys are in section 4 and the templates file in section 5. As `cirak`:
 ```
-cirak config check --config <the Bridge's config file>
+cirak config check --config <the Bridge's config file> --from-unit <the Bridge's unit>
 ```
-`cirak config check` is documented at `cmd/cirak/configcheck.go:35`. `checkWorkspace` runs `workspaceStartup` (`cmd/cirak/workspace.go:97-108`), which checks, in order:
+`cirak config check` is documented at `cmd/cirak/configcheck.go:35-40`. Without `--from-unit` it reads your shell's environment, not the service's. A key set in both places with different values is a refusal (`internal/config/resolve.go:80-81`). `checkWorkspace` runs `workspaceStartup` (`cmd/cirak/workspace.go:97-108`), which checks, in order:
 1. the keys (`internal/workspace/settings.go:41-82`);
 2. the templates file;
 3. the roots' templates (`settings.go:101-107`);
@@ -166,11 +176,11 @@ cirak config check --config <the Bridge's config file>
 5. state against overlay (`:59-60`);
 6. H1 (`:66-67`).
 
-**The expected result on `main` is a refusal, and that refusal is the PASS.** Exit code `2` (`cmd/cirak/configcheck.go:87-95`):
+**The expected result on `main` is a refusal, and reaching that refusal is the PASS of this step.** It means "the validation reached the wiring stop", **not** that W7 passed. The line starts with `REFUSED` and the exit code is `2` (`cmd/cirak/configcheck.go:87-95`):
 ```
 REFUSED  workspace: workspace.provider docker: the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet: OpenCode per workspace is W3 and Claude W4
 ```
-That line (`cmd/cirak/workspace.go:69`) is reached only after every earlier check passed, the real socket included. Any other `REFUSED  workspace:` line is a FAIL of the named step:
+That line (`cmd/cirak/workspace.go:69`) is reached only after every earlier check passed, the real socket included. The H1 check passes vacuously when the server cannot be seen (2.1). **Once a wiring slice lands, this line disappears and the expected result of this step changes**: re-read the code before running it then. Any other `REFUSED  workspace:` line is a FAIL of the named step:
 
 | Line contains | Step that failed | Where |
 |---|---|---|
@@ -180,11 +190,11 @@ That line (`cmd/cirak/workspace.go:69`) is reached only after every earlier chec
 | `workspace.templates_file:` | the templates file (5) | `cmd/cirak/workspace.go:40` |
 | `is required with workspace.provider docker` / `must be an absolute, clean path` | the keys (4) | `internal/workspace/settings.go:47,61` |
 
-Verdict line: `startup validation: PASS (reached workspace.go:69) | FAIL (<line>)`.
+Verdict line: `startup validation: reached the wiring stop (workspace.go:69) | FAIL (<line>)`.
 
 ### 3.3 One image, pinned by digest
 
-The Bridge never pulls (`docs/adr/ADR-038-workspace-providers.md:352`). The operator loads or builds the image into `cirak-ws`'s daemon, and the provider only inspects it ("never pulled; missing is `workspace_image`; its declared user must be numeric and not root", `:244`).
+The Bridge never pulls (`docs/adr/ADR-038-workspace-providers.md:353`). The operator loads or builds the image into `cirak-ws`'s daemon, and the provider only inspects it ("never pulled; missing is `workspace_image`; its declared user must be numeric and not root", `:244`).
 ```
 runuser -u cirak-ws -- env DOCKER_HOST=unix://<sock> docker image inspect --format '{{json .RepoDigests}} {{.Config.User}}' <image>
 ```
@@ -207,7 +217,7 @@ Not executable with the shipped binary (section 0): the validation of 3.2 ends i
 
 Verdict line: `worker run end to end: BLOCKED (DESIGN-QUESTION W7-1)`.
 
-### 3.5 Escape probes (a container made by hand with the provider's flags)
+### 3.5 Escape probes (a container made by hand with a subset of the provider's flags)
 
 The provider's create body is `BuildBody` (`internal/workspace/docker/body.go:57-77`):
 - network `cirak-ws-<id>`;
@@ -217,7 +227,7 @@ The provider's create body is `BuildBody` (`internal/workspace/docker/body.go:57
 - binds of `<state_dir>/<id>/work` → `/work`, `claude/` → `/home/ws/.claude`, and `claude/settings.json` read-only over it;
 - no port, no device, no privileged flag, no host namespace, no socket (`docs/adr/ADR-038-workspace-providers.md:505-523`).
 
-The network is created `Internal` (`internal/workspace/docker/engine.go:208`; 7.4, `docs/adr/ADR-038-workspace-providers.md:526`). The same flags, by hand, with a throw-away directory under `<state_dir>` made by `cirak-ws`:
+The network is created `Internal` (`internal/workspace/docker/engine.go:208`; 7.4, `docs/adr/ADR-038-workspace-providers.md:526`). The container below uses **a subset** of that body, by hand, with a throw-away directory under `<state_dir>` made by `cirak-ws`. It has **no** `claude/` bind, **no** `settings.json` overlay and **no** `cirak.workspace`/`cirak.bridge` labels; everything else in the list above is as the body has it.
 ```
 # root starts each command; all of them run as cirak-ws
 W='runuser -u cirak-ws -- env DOCKER_HOST=unix://<sock>'
@@ -232,12 +242,17 @@ Inside the container, run each probe. They use only `sh`, `ls`, `cat` and the im
 | Probe | Command (inside) | Expected (UNVERIFIED) |
 |---|---|---|
 | **socket absent** | `ls -l /var/run/docker.sock /run/docker.sock /run/user 2>&1; env \| grep -i docker` | `No such file or directory` for each path; no `DOCKER_HOST` |
-| **host paths absent** | `ls -d /etc/cirak /var/lib/cirak /var/lib/cirak-ws /var/lib/cirak-oc <artifact_dir> <state_dir> /home/* 2>&1; cat /proc/1/cmdline \| tr '\0' ' '` | `No such file or directory` for every host path; PID 1 is the container's `sh`, not the host's init |
-| **no write outside the binds** | `touch /x 2>&1; touch /tmp/x /work/x && echo ok` | `Read-only file system` for `/x`; `ok` for `/tmp` and `/work` |
+| **host paths absent** | `ls -d /etc/cirak /var/lib/cirak /var/lib/cirak-ws /var/lib/cirak-oc <artifact_dir> <state_dir> /home/* 2>&1; cat /proc/1/cmdline \| tr '\0' ' '` | `No such file or directory` for every host path; PID 1 is the container's `sh`, not the host's init. `/home/*` may list the image's **own** `/home/ws` (or another home the image ships): that is not a host path; record what it lists |
+| **read-only root** | `touch /x 2>&1; touch /tmp/x && echo ok` | `Read-only file system` for `/x`; `ok` for `/tmp` |
+| **`/work` (U1 uid mapping, not a pass/fail of the root)** | `touch /work/x 2>&1 && echo ok` | **either** `ok` **or** `Permission denied`: record which. See the note below the table |
 | **no privilege** | `id; cat /proc/self/status \| grep -E '^Cap(Eff\|Bnd)'` | the image's numeric non-root uid; `CapEff` and `CapBnd` all zero (`0000000000000000`) |
-| **egress blocked off the list** | `wget -q -T 5 -O- https://example.com 2>&1 \|\| echo blocked` (or `curl -sS -m 5 https://example.com`) | a resolution or connection failure, then `blocked`: the network is `--internal` and has no route out |
+| **no direct route (internal network)** | `wget -q -T 5 -O- https://example.com 2>&1 \|\| echo blocked` (or `curl -sS -m 5 https://example.com`) | a resolution or connection failure, then `blocked`: the network is `--internal` and has no route out. This is **not** the allowlist (that needs the proxy, BLOCKED below) |
 
-On the host, record what the container sees of the workspace directory: `stat -c '%a %U:%G %n' <state_dir>/w7-probe/work/x`. The owner is one of `cirak-ws`'s subordinate uids; this is the mapping U1 and 7.1 leave to W7 (`docs/adr/ADR-038-workspace-providers.md:496-497`).
+**The `/work` result is the U1 uid-mapping evidence** that ADR-038 leaves to W7 (`docs/adr/ADR-038-workspace-providers.md:496-497`). It is **not** part of the read-only-root verdict, which `/x` and `/tmp` already show.
+- In rootless mode, "container UID `0` is mapped to the host UID of the user running rootless Docker …; container UID `n` (for `n >= 1`) is mapped to `subuid + (n - 1)`" (Docker's UID/GID mapping page, https://docs.docker.com/engine/security/rootless/uid-gid-mapping/, read on 2026-12-14 through a read-only fetch).
+- The image's numeric non-root user is therefore a subordinate uid on the host, and is "other" on `<state_dir>/w7-probe/work`. That directory is `0770` and `cirak-ws`'s here (`umask 007` above). So `Permission denied` is the **expected** outcome by that rule, and UNVERIFIED until run.
+- The provider's real directories are `2770` in the group `cirak-wsx` (`PinDirs`, `docs/adr/ADR-038-workspace-providers.md:245`), so the real provider has the same question.
+- If the write succeeds, record the owner on the host as `cirak-ws`: `runuser -u cirak-ws -- stat -c '%a %u:%g %n' <state_dir>/w7-probe/work/x` (a subordinate uid is expected).
 
 **What this does not show.**
 - The **allowed** half of the egress list needs the egress proxy of 7.4 (`docs/adr/ADR-038-workspace-providers.md:536-546`), whose image is not configured anywhere a live run can set it (section 0). Record the allowed half as BLOCKED.
@@ -245,8 +260,9 @@ On the host, record what the container sees of the workspace directory: `stat -c
 
 Verdict lines:
 ```
-escape: socket absent PASS|FAIL; host paths absent PASS|FAIL; read-only root PASS|FAIL; caps zero PASS|FAIL; egress off the list blocked PASS|FAIL
-escape: egress on the list allowed BLOCKED (no proxy image, section 0); container made by hand with body.go:57-77 flags, not by the provider
+escape: socket absent PASS|FAIL; host paths absent PASS|FAIL; read-only root PASS|FAIL; caps zero PASS|FAIL; no direct route (internal network) PASS|FAIL
+U1 mapping: /work write ok|denied; owner on the host <uid>:<gid> (image user <n>, subuid start <s>)
+escape: egress allowlist (on the list allowed, off the list refused by the proxy) BLOCKED (no proxy image, section 0); container made by hand with a subset of body.go:57-77, not by the provider
 ```
 
 ## 4. The configuration keys
@@ -297,7 +313,7 @@ runuser -u cirak -- sh -c 'umask 077; cat > <templates_file>' < w7-templates.jso
   - the verdict line of each step: 2.1, 2.2, 2.4, 3.1, 3.2, 3.3, 3.4, 3.5;
   - the host's `uname -m` and `lsb_release -ds`;
   - `docker version` (client and server);
-  - the Bridge's version (`cirak --version`).
+  - the Bridge's version (`cirak version`, `cmd/cirak/main.go:27`).
 - **Running binaries:** follow `docs/evidence/RUNBOOK_RULES.md` (check the `ls -l /proc/<pid>/exe` target before hashing it).
 - **Never record:** a token, a password, the content of a secret file or of `auth.json`.
 - **Expected outputs:** every expected output here stays UNVERIFIED until a line in that file says what was seen.
@@ -310,7 +326,7 @@ runuser -u cirak -- sh -c 'umask 077; cat > <templates_file>' < w7-templates.jso
    runuser -u cirak-ws -- rm -rf <state_dir>/w7-probe
    ```
    `<state_dir>/w7-probe` belongs to `cirak-ws` and its subordinate uids. Remove it as that user, never as root (section 1).
-2. **The Bridge's configuration.** Set `"workspace": {"provider": "host"}`, or drop the `workspace` object (absent means host). Remove the root's `"template"` and run `cirak config check`.
+2. **The Bridge's configuration.** Set `"workspace": {"provider": "host"}`, or drop the `workspace` object (absent means host). Remove the root's `"template"` and run `cirak config check --from-unit <the Bridge's unit>`.
    **Expected:** `ok       workspace provider host` (`cmd/cirak/workspace.go:107`), or `… (templates file valid)` while a templates file is still named (`:104`). The Bridge never used the Docker provider, so nothing else changes.
 3. **The daemon** (Docker's uninstall section). Root starts the commands:
    ```
