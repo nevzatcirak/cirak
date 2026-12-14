@@ -102,7 +102,7 @@ func TestNoWorkerOrAssistantPackageDependsOnTheDeleteStackEvenThroughAShim(t *te
 		"internal/admin/zz_shim_overlay.go":     "package admin\n\nimport _ \"github.com/nevzatcirak/cirak/internal/zzshim4\"\n",
 	}
 	v := strings.Join(transitiveViolations(t, shim), "\n")
-	for _, bad := range deleteStack {
+	for _, bad := range []string{"internal/workspace/docker", "internal/workspace/wslife", "internal/workspace/ocroute", "internal/workspace/wsrun"} { // written out: the guard's own list may not decide what the test expects
 		if !strings.Contains(v, bad) {
 			t.Errorf("a shim that imports %s passed the guard (violations: %q)", bad, v)
 		}
