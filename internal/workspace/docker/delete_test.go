@@ -365,7 +365,7 @@ func TestADR038AsBuiltW6AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 	}
 	for _, want := range []string{"fake daemon", "not used by the Bridge yet", "default off", "`DeleteConfig`", "`workspace_delete_off`", "`workspace_receipt`", "re-verifies", "`workspace_export_unverified`",
 		"`workspace_has_stashes`", "`workspace_not_dormant`", "`DELETE /containers/{name}`", "`DELETE /networks/{name}`", "never forced", "the export is never deleted", "tombstone", "never deletes a host workspace",
-		"no path from the assistant or a worker", "`go list -deps`", "directly or through any other package", "a function value", "any `Lstat` error other than \"does not exist\"", "`delete_after_days`", "`delete_manual`", "audit", "UNVERIFIED", "DESIGN-QUESTIONs", "`workspace_storage`"} {
+		"no path from the assistant or a worker", "`go list -deps`", "directly or through any other package", "for linux and darwin", "cannot host such an import", "Wiring rule", "a function value", "any `Lstat` error other than \"does not exist\"", "`delete_after_days`", "`delete_manual`", "audit", "UNVERIFIED", "DESIGN-QUESTIONs", "`workspace_storage`"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the W6 note lacks %q", want)
 		}
