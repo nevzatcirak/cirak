@@ -1262,3 +1262,48 @@ func TestAFreshStartThatIsNotHealthyIsStoppedWhateverTheEvidenceSays(t *testing.
 		t.Fatalf("outcome line %q", got)
 	}
 }
+
+// review #1184 H2 (P3), B's probe N5: a health recheck that finds the workspace in use writes no record, so only the manager's own forgetting can end the stopped period of the
+// pending export. Somebody works in the workspace behind the manager's back (the daemon runs it, a human is attached) and stops it again: the dormant that follows must not take
+// the export that was made before that work.
+func TestARecheckThatWritesNoRecordStillForgetsThePendingExport(t *testing.T) {
+	w := newWorld(t, Config{DormantAfterDays: 14})
+	w.keepUpdated = true
+	w.add(wsA, workspace.StatusStopped, 30*24*time.Hour)
+	w.archiveErr = errors.New("archive_per_hour")
+	tickAt(w, 1)
+	first := exportDirs(t, w)
+	if len(first) != 1 {
+		t.Fatalf("exports %v", first)
+	}
+	w.archiveErr = nil
+	// the daemon runs it without the manager; a human is attached; the health check fails
+	w.status[wsA] = workspace.StatusRunning
+	w.humans[wsA] = 1
+	neverHealthy(w)
+	before := w.recs[wsA]
+	err := w.m.Prompt(context.Background(), wsA, func(context.Context) error { t.Error("sent"); return nil })
+	wantReason(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
+	if got := w.audit[len(w.audit)-1]; got != "result start failed health_failed_busy" {
+		t.Fatalf("outcome line %q", got)
+	}
+	if w.recs[wsA] != before {
+		t.Fatalf("the busy recheck wrote the record (%v), so the binding to the record would have caught the start", w.recs[wsA])
+	}
+	// the human works and stops it again
+	newWork(w)
+	w.humans[wsA] = 0
+	w.status[wsA] = workspace.StatusStopped
+	w.m.d.Health = nil
+	w.now = w.now.Add(30 * 24 * time.Hour)
+	if err := w.m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stamp, _, _ := strings.Cut(w.recs[wsA].Receipt, ":")
+	if w.status_(wsA) != workspace.StatusDormant || stamp == first[0] || bundleOf(t, w, stamp) != "B-AFTER-A-WEEK-OF-WORK" {
+		t.Fatalf("the receipt names the export of before the work: %s %s %q", w.status_(wsA), stamp, w.audit)
+	}
+	if d := exportDirs(t, w); len(d) != 2 || bundleOf(t, w, first[0]) != "B" {
+		t.Fatalf("exports %v: the old one stays untouched and a new one is made", d)
+	}
+}

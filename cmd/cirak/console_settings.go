@@ -78,6 +78,10 @@ func printAttachSettings(cfgPath string, d consoleDeps) int {
 	case derr == nil && dash.Socket != "":
 		note("cirakAttach.consoleUrl", "the dashboard listens on a Unix socket (dashboard.socket) and not on a loopback address; the extension reads the console from a loopback URL only, "+
 			"and dashboard.addr and dashboard.socket are never both set (ADR-037 DESIGN-QUESTION 2, task #1185)", true)
+	case derr != nil:
+		// the dashboard's own configuration does not load (both dashboard.addr and dashboard.socket set, an address that is not a loopback host:port, a bad label): the note names
+		// the keys and never a value (review #1189 F3)
+		note("cirakAttach.consoleUrl", "the dashboard configuration is not valid (dashboard.addr must be 127.0.0.1 or [::1] with a port, and dashboard.addr and dashboard.socket are never both set)", true)
 	default:
 		note("cirakAttach.consoleUrl", "no dashboard address is configured (dashboard.addr)", true)
 	}

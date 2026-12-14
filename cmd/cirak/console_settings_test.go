@@ -186,3 +186,85 @@ func TestPrintSettingsTakesNoOtherFlagAndWritesNothing(t *testing.T) {
 		t.Fatalf("ran %v", r.calls)
 	}
 }
+
+// ---- review #1189 (task #1194) ---------------------------------------------------------------------------------------------------------------------------------
+
+// F3: a dashboard configuration that does not load is not "no dashboard address": the note says what is wrong (the key names only, never a value).
+func TestPrintSettingsSaysWhenTheDashboardConfigurationItselfIsNotValid(t *testing.T) {
+	for name, env := range map[string]map[string]string{
+		"address and socket both set": {"CIRAK_DASHBOARD_ADDR": "127.0.0.1:8090", "CIRAK_DASHBOARD_SOCKET": "/run/cirak/secret-socket-path.sock"},
+		"a non-loopback address":      {"CIRAK_DASHBOARD_ADDR": "10.9.8.7:8090"},
+		"an IPv4-mapped address":      {"CIRAK_DASHBOARD_ADDR": "[::ffff:127.0.0.1]:8090"},
+		"an address with no port":     {"CIRAK_DASHBOARD_ADDR": "127.0.0.1"},
+	} {
+		d, out, errb := settingsRig(t, env, map[string]string{"opencode": "/bin/opencode"})
+		if code := runConsole([]string{"install-extension", "--print-settings"}, d); code != 1 {
+			t.Errorf("%s: exit %d", name, code)
+		}
+		if _, ok := printedSettings(t, out)["cirakAttach.consoleUrl"]; ok {
+			t.Errorf("%s: a consoleUrl was printed", name)
+		}
+		e := errb.String()
+		if strings.Contains(e, "no dashboard address is configured") || !strings.Contains(e, "cirakAttach.consoleUrl") || !strings.Contains(e, "not valid") {
+			t.Errorf("%s: the note does not say the configuration is not valid: %q", name, e)
+		}
+		for _, leak := range []string{"secret-socket-path", "10.9.8.7", "ffff"} {
+			if strings.Contains(e, leak) {
+				t.Errorf("%s: the note carries a value (%s): %q", name, leak, e)
+			}
+		}
+	}
+	// and with nothing configured the old note stays
+	d, _, errb := settingsRig(t, map[string]string{}, nil)
+	_ = runConsole([]string{"install-extension", "--print-settings"}, d)
+	if !strings.Contains(errb.String(), "no dashboard address is configured") {
+		t.Errorf("nothing configured: %q", errb)
+	}
+}
+
+// F6: what the extension's own rule refuses, the printer refuses: each of these is pinned (the code was right, the tests did not say so).
+func TestPrintSettingsRefusesEveryShapeOfOpenCodeURLTheExtensionRefuses(t *testing.T) {
+	for name, u := range map[string]string{
+		"a query":              "http://127.0.0.1:4096/?x=1",
+		"a query without path": "http://127.0.0.1:4096?x=1",
+		"a bare question mark": "http://127.0.0.1:4096?",
+		"a path":               "http://127.0.0.1:4096/api",
+		"a fragment":           "http://127.0.0.1:4096/#f",
+		"userinfo":             "http://u:p@127.0.0.1:4096",
+		"a control character":  "http://127.0.0.1:4096\x01",
+		"a newline":            "http://127.0.0.1:4096\n",
+		"a trailing space":     "http://127.0.0.1:4096 ",
+		"another scheme":       "ftp://127.0.0.1:4096",
+		"a non-loopback host":  "http://127.0.0.2:4096",
+		"a name that is not":   "http://example.com:4096",
+	} {
+		d, out, errb := settingsRig(t, map[string]string{"CIRAK_DASHBOARD_ADDR": "127.0.0.1:8090", "OPENCODE_URL": u, "OPENCODE_SERVER_PASSWORD_FILE": "/p/pw"}, map[string]string{"opencode": "/bin/opencode"})
+		code := runConsole([]string{"install-extension", "--print-settings"}, d)
+		if _, ok := printedSettings(t, out)["cirakAttach.opencodeUrl"]; ok || code != 1 {
+			t.Errorf("%s: printed or exit %d: %s", name, code, out)
+		}
+		if !strings.Contains(errb.String(), "cirakAttach.opencodeUrl") {
+			t.Errorf("%s: no note: %q", name, errb)
+		}
+		if strings.Contains(errb.String(), "x=1") || strings.Contains(errb.String(), "u:p") {
+			t.Errorf("%s: the note carries a value: %q", name, errb)
+		}
+	}
+}
+
+func TestPrintSettingsPrintsOnlyAbsoluteCleanPathsForTheClientAndThePasswordFile(t *testing.T) {
+	for name, p := range map[string]string{"a relative file": "pw", "a file that is not clean": "/p/../pw", "a double slash": "/p//pw", "a trailing slash": "/p/pw/", "the root": "/"} {
+		d, out, errb := settingsRig(t, map[string]string{"CIRAK_DASHBOARD_ADDR": "127.0.0.1:8090", "OPENCODE_SERVER_PASSWORD_FILE": p}, map[string]string{"opencode": "/bin/opencode"})
+		code := runConsole([]string{"install-extension", "--print-settings"}, d)
+		if _, ok := printedSettings(t, out)["cirakAttach.opencodePasswordFile"]; ok || code != 1 || !strings.Contains(errb.String(), "cirakAttach.opencodePasswordFile") {
+			t.Errorf("%s: printed or exit %d, note %q", name, code, errb)
+		}
+	}
+	for name, p := range map[string]string{"a bare name from PATH": "opencode", "a relative path": "./opencode", "a path that is not clean": "/usr/bin/../bin/opencode"} {
+		d, out, errb := settingsRig(t, map[string]string{"CIRAK_DASHBOARD_ADDR": "127.0.0.1:8090", "OPENCODE_SERVER_PASSWORD_FILE": "/p/pw"}, map[string]string{"opencode": p})
+		code := runConsole([]string{"install-extension", "--print-settings"}, d)
+		if _, ok := printedSettings(t, out)["cirakAttach.opencodeBinary"]; ok || code != 1 || !strings.Contains(errb.String(), "cirakAttach.opencodeBinary") {
+			t.Errorf("%s: printed or exit %d, note %q", name, code, errb)
+		}
+	}
+}

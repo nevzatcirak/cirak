@@ -19,6 +19,12 @@ import (
 // `os.Rename(part, final)`, where `part` and `final` are the variables `Export` defines itself (not another variable of the same name). Every use counts, a method value
 // (`rm := os.RemoveAll`) as well as a call; `os.O_TRUNC`, `syscall.O_TRUNC` and `(*os.File).Truncate` are uses; an import of `os` or `syscall` under another name, or dotted, is one.
 // A scan that could not resolve `os` at all is a failure, not a pass (review #1182 G3).
+//
+// Review #1184 H3: the package may import only what it imports today (importAllowed): any other import (io/ioutil, os/exec, golang.org/x/sys/unix, reflect, unsafe, a helper
+// package that removes files for it) is a finding, so a removal cannot be reached through a package the scan does not read; the `syscall` calls Syscall, Syscall6, RawSyscall,
+// RawSyscall6 and every SYS_ number are findings; os.OpenFile must be written from the named flags (so a numeric O_TRUNC cannot hide), and a use of os.OpenFile that is not a call
+// is a finding; a Truncate method of any type (an interface included) is a finding. What stays out of its sight: code in another module that the module's own packages already
+// import and that is handed to wslife as a function value at run time (the package's `Deps` are interfaces with no delete).
 func scanSources(files map[string]string) []string {
 	var names []string
 	for n := range files {
@@ -52,6 +58,29 @@ func scanSources(files map[string]string) []string {
 		}
 		return ""
 	}
+
+	forbiddenName := func(p, name string) bool {
+		if p == "syscall" && (strings.HasPrefix(name, "SYS_") || strings.HasPrefix(name, "Syscall") || strings.HasPrefix(name, "RawSyscall")) {
+			return true
+		}
+		return forbidden[p][name]
+	}
+	openFlags := map[string]bool{"os.O_RDONLY": true, "os.O_WRONLY": true, "os.O_RDWR": true, "os.O_CREATE": true, "os.O_EXCL": true, "syscall.O_NOFOLLOW": true}
+	// flagsNamed reports whether an OpenFile flag is built only from the named flags above, joined by |.
+	var flagsNamed func(e ast.Expr) bool
+	flagsNamed = func(e ast.Expr) bool {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			return flagsNamed(x.X)
+		case *ast.BinaryExpr:
+			return x.Op == token.OR && flagsNamed(x.X) && flagsNamed(x.Y)
+		case *ast.SelectorExpr:
+			p := pkgOf(x.X)
+			return p != "" && openFlags[p+"."+x.Sel.Name]
+		}
+		return false
+	}
+	openCalls := map[token.Pos]bool{}
 
 	// the two allowed places, found in Export by what they are, not by a name
 	allowed := map[token.Pos]bool{}
@@ -124,8 +153,20 @@ func scanSources(files map[string]string) []string {
 			if (p == "os" || p == "syscall") && im.Name != nil {
 				out = append(out, fmt.Sprintf("%s: %s is imported under another name", names[i], p))
 			}
+			if !importAllowed[p] {
+				out = append(out, fmt.Sprintf("%s: imports %s, which the package did not import when the guard was written (a removal could be reached through it): review it and add it to importAllowed", names[i], p))
+			}
 		}
 		ast.Inspect(f, func(x ast.Node) bool {
+			if c, ok := x.(*ast.CallExpr); ok {
+				if se, ok := c.Fun.(*ast.SelectorExpr); ok && pkgOf(se.X) == "os" && se.Sel.Name == "OpenFile" {
+					openCalls[se.Pos()] = true
+					if len(c.Args) != 3 || !flagsNamed(c.Args[1]) {
+						out = append(out, fmt.Sprintf("%s: os.OpenFile with a flag that is not written from the named flags at %s", names[i], scanFset.Position(se.Pos())))
+					}
+				}
+				return true
+			}
 			se, ok := x.(*ast.SelectorExpr)
 			if !ok {
 				return true
@@ -134,16 +175,17 @@ func scanSources(files map[string]string) []string {
 				if p == "os" {
 					resolved++
 				}
-				if forbidden[p][se.Sel.Name] && !allowed[se.Pos()] {
+				if p == "os" && se.Sel.Name == "OpenFile" && !openCalls[se.Pos()] {
+					out = append(out, fmt.Sprintf("%s: os.OpenFile used other than as a call at %s", names[i], scanFset.Position(se.Pos())))
+				}
+				if forbiddenName(p, se.Sel.Name) && !allowed[se.Pos()] {
 					out = append(out, fmt.Sprintf("%s: %s.%s at %s", names[i], p, se.Sel.Name, scanFset.Position(se.Pos())))
 				}
 				return true
 			}
 			if sel, ok := info.Selections[se]; ok {
 				if fn, ok := sel.Obj().(*types.Func); ok && fn.Name() == "Truncate" {
-					if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil && strings.HasSuffix(sig.Recv().Type().String(), "os.File") {
-						out = append(out, fmt.Sprintf("%s: (*os.File).Truncate at %s", names[i], scanFset.Position(se.Pos())))
-					}
+					out = append(out, fmt.Sprintf("%s: a Truncate method (%s) at %s", names[i], fn.Type(), scanFset.Position(se.Pos())))
 				}
 			}
 			return true
@@ -154,6 +196,10 @@ func scanSources(files map[string]string) []string {
 	}
 	return out
 }
+
+// importAllowed is the set of packages the non-test sources import today (review #1184 H3).
+var importAllowed = set("bytes", "context", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "io", "os", "path/filepath", "regexp", "sort", "strings", "sync", "syscall", "time",
+	"github.com/nevzatcirak/cirak/internal/workspace")
 
 func set(n ...string) map[string]bool {
 	m := map[string]bool{}
@@ -254,6 +300,37 @@ func TestTheDeleteGuardFindsEveryFormOfARemoval(t *testing.T) {
 		},
 		"syscall.O_TRUNC": func(f map[string]string) {
 			f["export.go"] = strings.Replace(f["export.go"], tail, "	_ = syscall.O_TRUNC\n"+tail, 1)
+		},
+		// review #1184 H3: B's bypass probes
+		"io/ioutil.WriteFile (it truncates an existing file)": func(f map[string]string) {
+			f["manager.go"] = strings.Replace(f["manager.go"], "import (", "import (\n	\"io/ioutil\"", 1) + "\nfunc zi() { _ = ioutil.WriteFile(\"x\", nil, 0o600) }\n"
+		},
+		"os/exec running rm": func(f map[string]string) {
+			f["manager.go"] = strings.Replace(f["manager.go"], "import (", "import (\n	\"os/exec\"", 1) + "\nfunc ze() { _ = exec.Command(\"rm\", \"-rf\", \"x\").Run() }\n"
+		},
+		"a raw syscall number": func(f map[string]string) {
+			f["export.go"] = strings.Replace(f["export.go"], tail, "	_, _, _ = syscall.Syscall(syscall.SYS_UNLINKAT, 0, 0, 0)\n"+tail, 1)
+		},
+		"a numeric truncate flag": func(f map[string]string) {
+			f["export.go"] = strings.Replace(f["export.go"], tail, "	_, _ = os.OpenFile(\"x\", os.O_WRONLY|0x200, 0)\n"+tail, 1)
+		},
+		"an OpenFile flag held in a variable": func(f map[string]string) {
+			f["export.go"] = strings.Replace(f["export.go"], tail, "	fl := os.O_WRONLY\n	_, _ = os.OpenFile(\"x\", fl, 0)\n"+tail, 1)
+		},
+		"os.OpenFile as a method value": func(f map[string]string) {
+			f["export.go"] = strings.Replace(f["export.go"], tail, "	of := os.OpenFile\n	_ = of\n"+tail, 1)
+		},
+		"Truncate through an interface": func(f map[string]string) {
+			f["export.go"] = strings.Replace(f["export.go"], tail, "	if f2, err := os.Open(\"x\"); err == nil {\n		var tr interface{ Truncate(int64) error } = f2\n		_ = tr.Truncate(0)\n	}\n"+tail, 1)
+		},
+		"golang.org/x/sys/unix": func(f map[string]string) {
+			f["manager.go"] = strings.Replace(f["manager.go"], "import (", "import (\n	\"golang.org/x/sys/unix\"", 1) + "\nfunc zu() { _ = unix.Unlinkat(0, \"x\", 0) }\n"
+		},
+		"a helper package of the module": func(f map[string]string) {
+			f["manager.go"] = strings.Replace(f["manager.go"], "import (", "import (\n	\"github.com/nevzatcirak/cirak/internal/zzrm\"", 1) + "\nfunc zh() { zzrm.Do(\"x\") }\n"
+		},
+		"reflect (a method found by name)": func(f map[string]string) {
+			f["manager.go"] = strings.Replace(f["manager.go"], "import (", "import (\n	\"reflect\"", 1) + "\nfunc zr(v any) { _ = reflect.ValueOf(v).MethodByName(\"Truncate\") }\n"
 		},
 	} {
 		f := packageSources(t)
