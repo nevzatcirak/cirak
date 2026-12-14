@@ -90,7 +90,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			for _, re := range testAllowed {
 				ok = ok || re.MatchString(key)
 			}
-			if !ok || r.Method == "DELETE" || strings.Contains(r.Path, "prune") {
+			if !ok || strings.Contains(r.Path, "prune") || r.Query != "" && r.Method == "DELETE" {
 				t.Errorf("the daemon was sent a call that is not on the allowlist: %s", key)
 			}
 		}
@@ -108,6 +108,8 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /containers/cirak-(ws|px)-ws_[a-z2-7]{26}/json$`),
 	regexp.MustCompile(`^GET /networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`),
 	regexp.MustCompile(`^POST /networks/cirak-eg-ws_[a-z2-7]{26}/connect$`),
+	regexp.MustCompile(`^DELETE /containers/cirak-(ws|px)-ws_[a-z2-7]{26}$`),
+	regexp.MustCompile(`^DELETE /networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`),
 	// W4: exec in the workspace's own harness container, its start and its inspect; never resize, never the proxy, never another container
 	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/exec$`),
 	regexp.MustCompile(`^POST /exec/[0-9a-f]{64}/start$`),
@@ -192,6 +194,27 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		d.connected[n] = append(d.connected[n], c)
 		w.WriteHeader(200)
+	case r.Method == http.MethodDelete && strings.HasPrefix(p, "/containers/"):
+		name := strings.TrimPrefix(p, "/containers/")
+		c := d.containers[name]
+		if c == nil {
+			writeJSON(w, 404, map[string]string{"message": "no such container"})
+			return
+		}
+		if c.State == "running" {
+			writeJSON(w, 409, map[string]string{"message": "you cannot remove a running container"})
+			return
+		}
+		delete(d.containers, name)
+		w.WriteHeader(204)
+	case r.Method == http.MethodDelete && strings.HasPrefix(p, "/networks/"):
+		name := strings.TrimPrefix(p, "/networks/")
+		if _, ok := d.networks[name]; !ok {
+			writeJSON(w, 404, map[string]string{"message": "no such network"})
+			return
+		}
+		delete(d.networks, name)
+		w.WriteHeader(204)
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
 		n, ok := d.networks[strings.TrimPrefix(p, "/networks/")]
 		if !ok {
@@ -318,4 +341,12 @@ func (d *fakeDaemon) plantProxy(name, workspace, bridge, state string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.containers[name] = &fakeContainer{Name: name, Labels: map[string]string{"cirak.workspace": workspace, "cirak.bridge": bridge, "cirak.role": "egress-proxy"}, State: state}
+}
+
+// srvDelete removes a container as an earlier, half-done delete would have (no request is recorded).
+func (d *fakeDaemon) srvDelete(name string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.containers, name)
+	return nil
 }

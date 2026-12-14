@@ -141,6 +141,7 @@ func (cmdFS) Chown(string, int, int) error             { return errors.New("not 
 func (cmdFS) Chmod(string, os.FileMode) error          { return errors.New("not used") }
 func (cmdFS) LookupGroup(string) (uint32, error)       { return 0, errors.New("not used") }
 func (cmdFS) FreeBytes(string) (uint64, error)         { return 0, errors.New("not used") }
+func (cmdFS) RemoveAll(string) error                   { return errors.New("not used") }
 func (cmdFS) Backing(string) (string, []string, error) { return "", nil, errors.New("not used") }
 
 func dockerStartupEnv(t *testing.T, stateDir string, overlay string) (func(string) string, string) {

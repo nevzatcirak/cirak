@@ -16,14 +16,18 @@ import (
 // Deps is what a Manager needs. A missing source of evidence is never read as "nothing is happening": without Evidence or Humans no workspace is stopped, and without a Health
 // check no workspace is started.
 type Deps struct {
-	Config      Config
-	Controls    Controls
-	Records     Records
-	Evidence    Evidence
-	Humans      Humans
-	Sessions    Sessions
-	Source      Source
-	Audit       Audit
+	Config   Config
+	Controls Controls
+	Records  Records
+	Evidence Evidence
+	Humans   Humans
+	Sessions Sessions
+	Source   Source
+	Audit    Audit
+	// Deleter turns delete on (W6): nil, the default, means nothing is ever deleted. It is the provider's Delete.
+	Deleter Deleter
+	// Kind is the provider's kind ("host" or "docker"); a host workspace is never deleted.
+	Kind        string
 	ArtifactDir string
 	Health      func(ctx context.Context, id workspace.ID) error // nil refuses every start: no prompt is ever sent to a workspace nobody checked
 	HealthWait  time.Duration                                    // 60 s when zero (section 6.2)
@@ -82,6 +86,15 @@ func (m *Manager) forget(id workspace.ID) {
 	defer m.mu.Unlock()
 	delete(m.pending, id)
 	delete(m.stuck, id)
+}
+
+// forgetDeleted drops everything the manager remembers of a workspace that was deleted (a start's forget leaves the not-proven-healthy mark alone: only a passed check clears it).
+func (m *Manager) forgetDeleted(id workspace.ID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.pending, id)
+	delete(m.stuck, id)
+	delete(m.bad, id)
 }
 
 func unavailable() error {
@@ -156,6 +169,7 @@ func (m *Manager) Tick(ctx context.Context) error {
 			m.dormant(ctx, r.ID)
 		}
 	}
+	m.sweepDeletes(ctx)
 	return nil
 }
 
@@ -452,6 +466,31 @@ type Candidate struct {
 
 var stampRe = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z$`)
 
+// exportReason is why a dormant workspace's record is not a basis for a delete, or "" when it is: a receipt, an export that re-verifies now, no stashes, every session archived.
+func (m *Manager) exportReason(ctx context.Context, r workspace.Record) string {
+	stamp, sha, found := strings.Cut(r.Receipt, ":")
+	if !found || !stampRe.MatchString(stamp) || !receiptHex.MatchString(sha) {
+		return "no_receipt"
+	}
+	nk, err := Verify(filepath.Join(m.d.ArtifactDir, string(r.ID), stamp), sha)
+	switch {
+	case err != nil:
+		return "export_unverified"
+	case nk.Stashes > 0:
+		return "stashes"
+	case m.d.Sessions == nil:
+		return "sessions_unknown"
+	}
+	n, err := m.d.Sessions.NotArchived(ctx, r.ID)
+	switch {
+	case err != nil:
+		return "sessions_unknown"
+	case n > 0:
+		return "sessions_not_archived"
+	}
+	return ""
+}
+
 // Candidates reports the dormant workspaces older than delete_after_days (nothing when the key is off). One is eligible only with a receipt, an export that re-verifies now, no
 // stash, and every session archived (section 6.2, 6.3). It deletes nothing and writes no line: it is a report.
 func (m *Manager) Candidates(ctx context.Context) ([]Candidate, error) {
@@ -469,30 +508,7 @@ func (m *Manager) Candidates(ctx context.Context) ([]Candidate, error) {
 		if r.Status != workspace.StatusDormant || m.d.Now().Sub(r.UpdatedAt) < time.Duration(days)*24*time.Hour {
 			continue
 		}
-		c := Candidate{ID: r.ID}
-		stamp, sha, found := strings.Cut(r.Receipt, ":")
-		switch {
-		case !found || !stampRe.MatchString(stamp) || !receiptHex.MatchString(sha):
-			c.Reason = "no_receipt"
-		default:
-			nk, err := Verify(filepath.Join(m.d.ArtifactDir, string(r.ID), stamp), sha)
-			switch {
-			case err != nil:
-				c.Reason = "export_unverified"
-			case nk.Stashes > 0:
-				c.Reason = "stashes"
-			case m.d.Sessions == nil:
-				c.Reason = "sessions_unknown"
-			default:
-				n, err := m.d.Sessions.NotArchived(ctx, r.ID)
-				switch {
-				case err != nil:
-					c.Reason = "sessions_unknown"
-				case n > 0:
-					c.Reason = "sessions_not_archived"
-				}
-			}
-		}
+		c := Candidate{ID: r.ID, Reason: m.exportReason(ctx, r)}
 		c.Eligible = c.Reason == ""
 		out = append(out, c)
 	}

@@ -40,14 +40,16 @@ type Engine struct {
 func (e *Engine) Refused() int64 { return e.refused.Load() }
 
 var (
-	reImage     = regexp.MustCompile(`^/images/[a-z0-9][a-z0-9._:/@-]*/json$`)
-	reContainer = regexp.MustCompile(`^/containers/cirak-(ws|px)-ws_[a-z2-7]{26}/(start|stop|json)$`)
-	reNetwork   = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
-	reConnect   = regexp.MustCompile(`^/networks/cirak-eg-ws_[a-z2-7]{26}/connect$`)
-	reExecNew   = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/exec$`) // the workspace's own harness container only, never its proxy (cirak-px-)
-	reExecStart = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
-	reExecJSON  = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
-	reExecID    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	reImage        = regexp.MustCompile(`^/images/[a-z0-9][a-z0-9._:/@-]*/json$`)
+	reContainer    = regexp.MustCompile(`^/containers/cirak-(ws|px)-ws_[a-z2-7]{26}/(start|stop|json)$`)
+	reNetwork      = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
+	reDelContainer = regexp.MustCompile(`^/containers/cirak-(ws|px)-ws_[a-z2-7]{26}$`)
+	reDelNetwork   = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
+	reConnect      = regexp.MustCompile(`^/networks/cirak-eg-ws_[a-z2-7]{26}/connect$`)
+	reExecNew      = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/exec$`) // the workspace's own harness container only, never its proxy (cirak-px-)
+	reExecStart    = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
+	reExecJSON     = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
+	reExecID       = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, `GET /images/{ref}/json`, `POST /networks/create`,
@@ -67,6 +69,8 @@ func allowed(method, path string) bool {
 	switch method {
 	case "GET":
 		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && reContainer.MatchString(path) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
+	case "DELETE": // W6: a workspace's own container (harness or proxy) and its own network (workspace or egress), without a query
+		return reDelContainer.MatchString(path) || reDelNetwork.MatchString(path)
 	case "POST":
 		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reExecStart.MatchString(path)
 	}
@@ -114,7 +118,7 @@ func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %
 
 // call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
 func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
-	if !allowed(method, path) {
+	if !allowed(method, path) || method == "DELETE" && len(q) > 0 {
 		e.refused.Add(1)
 		return errNotAllowed
 	}
@@ -219,6 +223,16 @@ func (e *Engine) StartContainer(ctx context.Context, name string) error {
 
 func (e *Engine) StopContainer(ctx context.Context, name string) error {
 	return e.call(ctx, http.MethodPost, "/containers/"+name+"/stop", url.Values{"t": {"10"}}, nil, nil)
+}
+
+// DeleteContainer and DeleteNetwork are W6's only removals: a workspace's own container and network, with no query at all (a running container is refused by the daemon, and no
+// volume goes with it); the allowlist refuses anything else.
+func (e *Engine) DeleteContainer(ctx context.Context, name string) error {
+	return e.call(ctx, http.MethodDelete, "/containers/"+name, nil, nil, nil)
+}
+
+func (e *Engine) DeleteNetwork(ctx context.Context, name string) error {
+	return e.call(ctx, http.MethodDelete, "/networks/"+name, nil, nil, nil)
 }
 
 type networkInfo struct {
