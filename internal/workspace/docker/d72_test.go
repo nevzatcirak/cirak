@@ -67,6 +67,9 @@ func TestANamelessOrphanThatLooksLikeAWorkspaceIDIsNotReportedAsOne(t *testing.T
 	r.d.plant(look, "not-a-workspace-id", bridg, "running")
 	other := "ws_zzzzzzzzzzzzzzzzzzzzzzzzzz" // an ID-shaped name that belongs to no record
 	r.d.plant(other, "", bridg, "exited")
+	// an egress proxy with no record is reported by its name too (the other branch): its name can look like an ID as well
+	third := "ws_yyyyyyyyyyyyyyyyyyyyyyyyyy"
+	r.d.plantProxy(third, "ws_xxxxxxxxxxxxxxxxxxxxxxxxxx", bridg, "running")
 	got, err := r.p.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +83,7 @@ func TestANamelessOrphanThatLooksLikeAWorkspaceIDIsNotReportedAsOne(t *testing.T
 			if workspace.ValidID(string(w.ID)) {
 				t.Errorf("a nameless orphan is reported with a valid workspace ID: %+v", w)
 			}
-			if !strings.Contains(string(w.ID), look[3:]) && !strings.Contains(string(w.ID), other[3:]) {
+			if !strings.Contains(string(w.ID), look[3:]) && !strings.Contains(string(w.ID), other[3:]) && !strings.Contains(string(w.ID), third[3:]) {
 				t.Errorf("the orphan's name is lost: %+v", w)
 			}
 		}
@@ -90,8 +93,8 @@ func TestANamelessOrphanThatLooksLikeAWorkspaceIDIsNotReportedAsOne(t *testing.T
 			t.Errorf("the ID %q is listed %d times: %+v", id, n, got)
 		}
 	}
-	if orphans != 2 {
-		t.Errorf("both look-alikes must be reported as orphans, got %d: %+v", orphans, got)
+	if orphans != 3 {
+		t.Errorf("all three look-alikes must be reported as orphans, got %d: %+v", orphans, got)
 	}
 	// the real workspace is still the one entry that has the ID
 	if w, ok := byID(got)[wsA]; !ok || w.Orphaned {
