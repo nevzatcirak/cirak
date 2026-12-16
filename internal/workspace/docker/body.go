@@ -2,6 +2,7 @@ package docker
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -41,10 +42,15 @@ type mount struct {
 	ReadOnly bool   `json:"ReadOnly,omitempty"`
 }
 
-// SecretInside reports whether a secret file's host path is a clean absolute path strictly inside the workspace's own directory `<state_dir>/<id>/` (review #1162 F3).
+// SecretInside reports whether a secret file's host path is a clean absolute path strictly inside the workspace's own directory `<state_dir>/<id>/` (review #1162 F3) and not
+// inside (or at) `work/` or `claude/`, the two directories the container writes to: a link planted there could make the daemon bind another file (review #1164 G1, D72 item 3).
 func SecretInside(stateDir string, id workspace.ID, secret string) bool {
 	dir := filepath.Join(stateDir, string(id)) + "/"
-	return filepath.IsAbs(secret) && filepath.Clean(secret) == secret && len(secret) > len(dir) && secret[:len(dir)] == dir
+	if !(filepath.IsAbs(secret) && filepath.Clean(secret) == secret && len(secret) > len(dir) && secret[:len(dir)] == dir) {
+		return false
+	}
+	first, _, _ := strings.Cut(secret[len(dir):], "/")
+	return first != "work" && first != "claude"
 }
 
 // ContainerName and NetworkName are the names of a workspace's container and of its internal network.

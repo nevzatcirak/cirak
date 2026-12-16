@@ -486,13 +486,13 @@ func (p *Provider) List(ctx context.Context) ([]workspace.Workspace, error) {
 		if id := workspace.ID(c.Labels["cirak.workspace"]); workspace.ValidID(string(id)) && c.Labels["cirak.role"] == "egress-proxy" {
 			// an egress proxy is not a workspace: it belongs to its workspace's record, and one without a record is an orphan reported by its name
 			if !known[id] {
-				nameless = append(nameless, workspace.Workspace{ID: workspace.ID(safeName(c.Names)), Kind: "docker", Status: workspace.StatusUnknown, Orphaned: true})
+				nameless = append(nameless, namelessOrphan(c.Names))
 			}
 		} else if workspace.ValidID(string(id)) {
 			live[id] = c.State
 		} else {
 			// this Bridge's label, an unusable workspace label (review #1162 F5): reported by its name, never skipped
-			nameless = append(nameless, workspace.Workspace{ID: workspace.ID(safeName(c.Names)), Kind: "docker", Status: workspace.StatusUnknown, Orphaned: true})
+			nameless = append(nameless, namelessOrphan(c.Names))
 		}
 	}
 	var out []workspace.Workspace
@@ -518,6 +518,20 @@ func (p *Provider) List(ctx context.Context) ([]workspace.Workspace, error) {
 	out = append(out, nameless...)
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// OrphanPrefix starts the ID of a nameless orphan whose container name has the shape of a workspace ID. `safeName` never produces a colon, so the result is never a workspace ID
+// and never equals another orphan's name (review #1164 G2, D72 item 3).
+const OrphanPrefix = "container:"
+
+// namelessOrphan is the report of a container of this Bridge that is not a workspace of its records: its (sanitized) name is the ID, validated against the workspace ID format:
+// a name that has that shape is reported with OrphanPrefix, so List never shows two entries with one ID and a caller that trusts the shape never takes the orphan for a workspace.
+func namelessOrphan(names []string) workspace.Workspace {
+	n := safeName(names)
+	if workspace.ValidID(n) {
+		n = OrphanPrefix + n
+	}
+	return workspace.Workspace{ID: workspace.ID(n), Kind: "docker", Status: workspace.StatusUnknown, Orphaned: true}
 }
 
 // safeName is a container's name for a report: the first name without its slash, every character outside [A-Za-z0-9_.-] replaced, at most 128 characters.

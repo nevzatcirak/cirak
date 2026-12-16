@@ -238,10 +238,11 @@ type execChild struct {
 	trailing   bool // bytes after the marker's newline
 	streamErr  error
 
-	mu     sync.Mutex
-	reaped bool
-	waited bool
-	exit   runner.Exit
+	mu        sync.Mutex
+	reaped    bool
+	waited    bool
+	proofDone chan struct{} // closed when the first Wait's proof ended (a second Wait waits for it)
+	exit      runner.Exit
 }
 
 func newChild(eng *Engine, id string, conn net.Conn, br *bufio.Reader) *execChild {
@@ -351,34 +352,45 @@ func (c *execChild) Wait() runner.Exit {
 		c.release()
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.waited {
+		// a second Wait is the first one's answer: it waits for the proof that is under way, never guesses meanwhile
+		done := c.proofDone
+		c.mu.Unlock()
+		<-done
+		c.mu.Lock()
+		defer c.mu.Unlock()
 		return c.exit
 	}
 	c.waited = true
+	c.proofDone = make(chan struct{})
+	defer close(c.proofDone)
 	_ = c.conn.Close()
 	c.exit = runner.Exit{Unknown: true}
 	res, ok := wsrun.ParseMarker(string(c.marker))
 	if c.streamErr != nil || c.seps != 1 || c.trailing || !ok || !strings.HasSuffix(string(c.marker), "\n") || !res.GroupEmpty {
-		return c.exit
+		x := c.exit
+		c.mu.Unlock()
+		return x
 	}
+	// the daemon and the witness are asked WITHOUT the child's lock (D72 item 3, review #1174 N3): Signal and GroupEmpty do not wait for a slow witness. The answer stays
+	// Unknown (and the child unreaped) until the whole proof is in.
+	c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	i, err := c.eng.InspectExec(ctx, c.id)
-	if err != nil || i.Running || i.ExitCode != 0 {
-		return c.exit // the wrapper did not end normally (a signal, a kill): its marker proves nothing
-	}
-	if c.witness == nil {
-		return c.exit
+	if err != nil || i.Running || i.ExitCode != 0 || c.witness == nil { // the wrapper did not end normally (a signal, a kill): its marker proves nothing; no witness, no proof
+		return runner.Exit{Unknown: true}
 	}
 	if empty, err := c.witness(ctx); err != nil || !empty {
-		return c.exit
+		return runner.Exit{Unknown: true}
 	}
 	x := runner.Exit{Code: res.Code}
 	if res.Signal != 0 {
 		x.Signal = syscall.Signal(res.Signal).String()
 	}
+	c.mu.Lock()
 	c.exit, c.reaped = x, true
+	c.mu.Unlock()
 	return x
 }
 
