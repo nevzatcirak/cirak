@@ -76,6 +76,7 @@ type ocRig struct {
 	o       *ocFS
 	mu      sync.Mutex
 	fwds    []*fakeFwd
+	dials_  []func(context.Context) (net.Conn, error) // the dial function each forwarder was given (D72 R1)
 	dials   int
 	listens int
 }
@@ -94,10 +95,11 @@ func newOCRig(t *testing.T, mod func(*Config, *OpenCodeConfig)) *ocRig {
 				_ = b.Close()
 				return a, nil
 			},
-			Listen: func(dir string, _ func(context.Context) (net.Conn, error)) (Forwarder, error) {
+			Listen: func(dir string, dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
 				or.mu.Lock()
 				defer or.mu.Unlock()
 				or.listens++
+				or.dials_ = append(or.dials_, dial)
 				f := &fakeFwd{path: dir + "/opencode.sock"}
 				or.fwds = append(or.fwds, f)
 				return f, nil

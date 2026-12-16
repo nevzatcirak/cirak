@@ -46,6 +46,7 @@ type fakeDaemon struct {
 	failOn        string // "METHOD /path-suffix": answer 500 to that request
 	failExecStart bool   // the start of every exec answers 500
 	noExecIDs     bool   // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
+	afterInspect  func() // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale
 	onStop        func() // called when a workspace container's stop arrives, before the container changes state
 	backingFS     string
 	srv           *http.Server
@@ -299,6 +300,11 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 			} else {
 				out["ExecIDs"] = ids
 			}
+		}
+		if h := d.afterInspect; h != nil {
+			d.mu.Unlock()
+			h()
+			d.mu.Lock()
 		}
 		writeJSON(w, 200, out)
 	default:
