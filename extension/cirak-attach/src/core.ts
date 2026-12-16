@@ -338,3 +338,124 @@ export function buildClaudeAttach(cfg: ClaudeAttachConfig, uuid: string, cwd: st
   if ((cfg.claudeConfigDir ?? '') !== '') env.CLAUDE_CONFIG_DIR = cfg.claudeConfigDir;
   return { ok: true, value: { shellPath: cfg.claudeBinary, shellArgs: ['--resume', uuid], cwd, env } };
 }
+
+// ---- ATTACH-V2 (task #1201, D72 items 1 and 2): the console endpoint and the folder session picker -----------------------------------------------
+
+// Endpoint is where the console list is read: a loopback URL (dashboard.addr) or the dashboard's own Unix socket (dashboard.socket, D72 item 2). The
+// dashboard serves one of the two and never both, so exactly one of the settings may be set.
+export type Endpoint = { kind: 'url'; base: string } | { kind: 'socket'; path: string };
+
+export function consoleEndpoint(consoleUrl: string, consoleSocket: string): Parsed<Endpoint> {
+  const url = typeof consoleUrl === 'string' ? consoleUrl : '';
+  const sock = typeof consoleSocket === 'string' ? consoleSocket : '';
+  if (url !== '' && sock !== '') return fail('set exactly one of cirakAttach.consoleUrl and cirakAttach.consoleSocket (the dashboard serves dashboard.addr or dashboard.socket, never both)');
+  if (sock !== '') {
+    if (!cleanFolder(sock) || sock === '/') return fail('cirakAttach.consoleSocket must be the absolute clean path of the dashboard socket (dashboard.socket)');
+    return { ok: true, value: { kind: 'socket', path: sock } };
+  }
+  if (url === '') return fail('no console is configured: set cirakAttach.consoleSocket (dashboard.socket) or cirakAttach.consoleUrl (a loopback dashboard.addr)');
+  const u = normalizeLoopbackUrl(url);
+  if (!u.ok) return fail('cirakAttach.consoleUrl: ' + u.reason);
+  return { ok: true, value: { kind: 'url', base: u.value } };
+}
+
+export interface SocketStat {
+  isSocket: boolean;
+  isSymlink: boolean;
+  mode: number;
+  uid: number;
+}
+export interface DirStat {
+  isDirectory: boolean;
+  isSymlink: boolean;
+  mode: number;
+  uid: number;
+}
+
+// checkConsoleSocket is the rule the Bridge applies to its own sockets (internal/dashboard/listen_linux.go): the parent directory is this user's and exactly
+// 0700, the socket is a socket (not a link) of this user and exactly 0600 (srw-------). Both stats are lstat, so a link at either place is refused.
+export function checkConsoleSocket(sock: SocketStat, dir: DirStat, uid: number): Parsed<true> {
+  if (typeof uid !== 'number' || uid < 0) return fail('cirakAttach.consoleSocket: this process has no user id to compare the socket owner with');
+  if (dir.isSymlink || !dir.isDirectory) return fail('cirakAttach.consoleSocket: the socket directory must be a directory, not a link');
+  if (dir.uid !== uid || (dir.mode & 0o7777) !== 0o700) return fail('cirakAttach.consoleSocket: the socket directory must be owned by you with mode 0700, as the dashboard makes it');
+  if (sock.isSymlink || !sock.isSocket) return fail('cirakAttach.consoleSocket: the path is not a socket (a link is refused)');
+  if (sock.uid !== uid) return fail('cirakAttach.consoleSocket: the socket must be owned by you (code-server must run as the Bridge\'s user)');
+  if ((sock.mode & 0o7777) !== 0o600) return fail('cirakAttach.consoleSocket: the socket must have mode srw------- (0600), as the dashboard makes it');
+  return { ok: true, value: true };
+}
+
+export interface FolderCandidate {
+  link: Link; // built from the listed row only: folder = the row's directory, session = harness:id
+  session: ListedSession;
+}
+
+const MAX_LISTED = 20000;
+const OC_ID_RE = /^ses_[A-Za-z0-9]{1,128}$/;
+
+function own(r: Record<string, unknown>, k: string): unknown {
+  return Object.prototype.hasOwnProperty.call(r, k) ? r[k] : undefined;
+}
+
+// sessionsInFolder reads the console list strictly (D72 item 1): an answer that is not a list is refused; a row is a candidate only when its own fields name
+// a supported harness, an id of that harness's shape and a directory byte-equal to the folder, and it is not archived. Anything else is skipped, never
+// guessed. A missing guard reads as held and a missing state as unknown, so a short row can only be watch-only.
+export function sessionsInFolder(state: unknown, folder: string): Parsed<{ candidates: FolderCandidate[]; truncated: boolean }> {
+  if (!cleanFolder(folder)) return fail('the folder is not an absolute clean path');
+  if (typeof state !== 'object' || state === null || Array.isArray(state)) return fail('the console answered no session list');
+  const s = state as Record<string, unknown>;
+  const rows = own(s, 'sessions');
+  if (own(s, 'kind') !== 'list' || !Array.isArray(rows)) return fail('the console answered no session list');
+  if (rows.length > MAX_LISTED) return fail('the console list is longer than the extension reads');
+  const t = own(s, 'truncated');
+  const truncated = t === true || (typeof t === 'string' && t !== '');
+  const candidates: FolderCandidate[] = [];
+  for (const raw of rows as unknown[]) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
+    const r = raw as Record<string, unknown>;
+    const harness = own(r, 'harness');
+    const id = own(r, 'id');
+    const root = own(r, 'root');
+    if (typeof harness !== 'string' || typeof id !== 'string' || typeof root !== 'string') continue;
+    if (root !== folder || own(r, 'archived') === true) continue;
+    if (harness === 'opencode') {
+      if (!OC_ID_RE.test(id)) continue;
+    } else if (harness === 'claudecode') {
+      if (!UUID_RE.test(id)) continue;
+    } else continue;
+    const g = own(r, 'guard');
+    const guard = (typeof g === 'object' && g !== null ? g : {}) as Record<string, unknown>;
+    const held = own(guard, 'held');
+    const gs = own(guard, 'state');
+    const st = own(r, 'state');
+    const cur = own(r, 'current_execution');
+    candidates.push({
+      link: { folder: root, harness, session: harness + ':' + id },
+      session: {
+        harness,
+        id,
+        root,
+        state: typeof st === 'string' ? st : 'unknown',
+        guard: { held: held === true || held === undefined, state: typeof gs === 'string' ? gs : undefined },
+        currentExecution: typeof cur === 'string' ? cur : '',
+      },
+    });
+  }
+  return { ok: true, value: { candidates, truncated } };
+}
+
+export type FolderPlan =
+  | { kind: 'none' }
+  | { kind: 'offer'; c: FolderCandidate } // exactly one attachable: a notification offers it (D72 item 1)
+  | { kind: 'pick'; list: FolderCandidate[] } // several attachable, or several busy and none attachable: a quick pick
+  | { kind: 'watch'; c: FolderCandidate }; // one busy and none attachable: watch-only (S3)
+
+// planFolder decides what the folder open shows. Only an attachable session is ever offered for a writer, and even then the usual confirmation and re-check
+// run before a terminal opens (the plan offers, it never attaches).
+export function planFolder(items: { c: FolderCandidate; decision: Decision }[]): FolderPlan {
+  const attachable = items.filter((i) => i.decision.kind === 'attach').map((i) => i.c);
+  if (attachable.length === 1) return { kind: 'offer', c: attachable[0] };
+  if (attachable.length > 1) return { kind: 'pick', list: attachable };
+  if (items.length === 0) return { kind: 'none' };
+  if (items.length === 1) return { kind: 'watch', c: items[0].c };
+  return { kind: 'pick', list: items.map((i) => i.c) };
+}
