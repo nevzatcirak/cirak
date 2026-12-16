@@ -4,61 +4,123 @@ Date: 2026-12-16. Status: **PROPOSED** (D72 item 5: "write an ADR (ADR-039) eval
 proposal only, no implementation", issue #117). This record writes no code and changes no default. It takes up ADR-019 option (3), which ADR-019 kept as "the
 long-term option" that "needs its own ADR and security review". Task #1204.
 
-Preserves ADR-010 (single writer), ADR-019 option (2) as decided, the single configured principal of the H3 remote HTTP contract, and the remote boundary
-(`internal/security/remote.go`). Amends nothing until the maintainer answers section 9.
+Preserves ADR-010 (single writer), ADR-019 option (2) as decided, and the single configured principal of the H3 remote HTTP contract. It does **not** preserve
+the remote boundary (`internal/security/remote.go`) unchanged: option (B) makes several of its rules depend on the mode, listed in section 5.1, which change the
+H3 contract and need the maintainer's sign-off (DESIGN-QUESTION 5). Amends nothing until the maintainer answers section 9.
+
+**Revision 1 (task #1213, after review #1212 A).** Status stays PROPOSED; DESIGN-QUESTIONs 1 to 6 stay open, and no D-item changes. The changes are:
+- **Refresh rotation has a bounded grace** for a lost response or two concurrent refreshes, and a refresh is one atomic read-rotate-write (section 4 (B),
+  S1, S3; new DESIGN-QUESTION 7 on the window) (#1212 P2-1).
+- **The pairing code has a stated strength,** a global cap of wrong tries, a lockout of `/authorize`, a binding to one authorization request, and a consent page
+  that shows what is approved (section 4 (B), S1, S2) (#1212 P2-2).
+- **The boundary changes are named** (new section 5.1, S0 and S4 tests, DESIGN-QUESTION 5); the header no longer says the boundary is preserved, and S0's
+  query-string test is scoped to the paths that keep the rule (#1212 P2-3).
+- **The facts:**
+  - the newest MCP revision is 2026-07-28 (DCR deprecated there; the priority order);
+  - `client_credentials` is confirmed unsupported;
+  - the callback serves the hosted apps only, and Claude Code uses a loopback redirect;
+  - `state` and the consent form token are specified;
+  - claude.ai's behaviour on a failed refresh and its token lifetimes are marked UNVERIFIED (#1212 P3-1 to P3-5).
 
 ## 1. Problem
 
 The claude.ai custom connector authenticates to the Bridge with **one static bearer token** in a request header. Rotating it is manual and costs three things:
 
-1. **A new secret and a Bridge restart.** `cirak token rotate` writes a fresh token to a new `0600` file and points the configuration at it with a `token.expires` of at
-   most 168 h; "It takes effect at the next Bridge restart (ADR-019) and the connector must be added again" (`cmd/cirak/token.go:26-28`). The token and its expiry are
-   read once at startup (ADR-019 section 1; the expiry is enforced on every request, `internal/security/remote.go:128-129`). A restart resets the memory-only
-   registries (the idempotency registry and the hourly counter, `docs/CONTRACTS.md:1475`), so each rotation is also an ADR-010 writer restart.
+1. **A new secret and a Bridge restart.** `cirak token rotate` writes a fresh token to a new `0600` file and points the configuration at it with a `token.expires`
+   (168 h by default); "It takes effect at the next Bridge restart (ADR-019) and the connector must be added again" (`cmd/cirak/token.go:26-28`). The token and
+   its expiry are read once at startup (ADR-019 section 1; the expiry is enforced on every request, `internal/security/remote.go:128-129`). A restart resets the
+   memory-only registries (the idempotency registry and the hourly counter, `docs/CONTRACTS.md:1475`), so each rotation is also an ADR-010 writer restart.
 2. **Removing and re-adding the connector.** A request-header value cannot be edited in place (ADR-019 section 2; `docs/H3_CONNECTOR_GUIDE.md:172`).
 3. **A hard calendar.** The expiry is bounded by `limits.token_max_lifetime` (default `24h`, ceiling `720h`; `internal/config/schema.go:144`,
-   `internal/security/remote.go:27-29`). D72 item 4 (`cirak token rotate --valid-for <dur>`, task #1203, PR #1207 open at the time of writing) lets the operator
-   pick up to that ceiling: rotation becomes rarer, **not** automatic. At the expiry every request, the right token included, gets `401 invalid_token`
+   `internal/security/remote.go:27-29`). D72 item 4 (`cirak token rotate --valid-for <dur>`, task #1203, merged in PR #1207, `804b86b`) lets the operator pick up
+   to that ceiling: rotation becomes rarer, **not** automatic. At the expiry every request, the right token included, gets `401 invalid_token`
    (`internal/security/remote.go:128-129`).
 
 The authentication itself is a constant-time compare of exactly one `Authorization: Bearer` header (`internal/mcp/server.go:438-442`) after the boundary check
 (`internal/mcp/server.go:429`). The contract says so: "This is fixed-header auth, not OAuth" (`docs/CONTRACTS.md:182`).
 
-## 2. Verified facts (official sources, retrieved 2026-12-16 through a read-only fetch; the output was treated as data)
+## 2. Verified facts (official sources, retrieved 2026-12-16 through read-only fetches; the output was treated as data)
 
-**claude.ai custom connectors.** Sources: the help center article "Getting started with custom connectors using remote MCP"
-(https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp), "Authentication for connectors"
-(https://claude.com/docs/connectors/building/authentication) and "Building connectors" (https://claude.com/docs/connectors/building). The help center article
-https://support.claude.com/en/articles/11503834-building-custom-connectors-via-remote-mcp-servers answered **404** and was not used.
+**claude.ai custom connectors.** Sources:
+- the help center article "Getting started with custom connectors using remote MCP"
+  (https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp);
+- "Authentication for connectors" (https://claude.com/docs/connectors/building/authentication);
+- "Building connectors" (https://claude.com/docs/connectors/building);
+- for Claude Code, "Connect Claude Code to tools via MCP" (https://code.claude.com/docs/en/mcp).
+
+The help center article https://support.claude.com/en/articles/11503834-building-custom-connectors-via-remote-mcp-servers answered **404** and was not used.
 - **Three sign-in options:** "OAuth", "API key" or "No sign-in" (help center). The static credential is a header: "Authorization: Bearer" (Claude adds `Bearer`)
   or a "Custom header" (non-standard header names need approval). The authentication page lists `static_headers` on Free, Pro, Max, Ultra, Team and
   Enterprise, and `none` as "Supported by default". *Change since ADR-019:* ADR-019 (2026-11-06) read request headers as "a limited set of organizations"; the
   pages read today list the static header for every plan. Whether the maintainer's account shows it was **not** checked.
 - **OAuth client registration:** "Automatic registration (DCR)", "Claude's OAuth client (CIMD)" and "Your own OAuth client" (the client ID, and the client secret
   if the server issued one) (help center).
-- **Flow:** PKCE with `code_challenge_method=S256` on every authorization request; callback `https://claude.ai/api/mcp/auth_callback` (authentication page).
-- **Spec revisions:** "Claude follows the 2025-03-26, 2025-06-18, and 2025-11-25 authorization specifications" (building page).
-- **Refresh:** "Claude refreshes tokens reactively on a `401` response, and proactively up to five minutes before the stored expiry"; it "appends
-  `offline_access` when your authorization server metadata lists it in `scopes_supported`"; refresh requests wait up to 30 s, discovery and token requests 10 s
-  (authentication page).
+- **Flow:** PKCE with `code_challenge_method=S256` on every authorization request (authentication page).
+- **Callback, per client** (authentication page):
+  - The hosted apps (claude.ai web, Desktop, mobile and Cowork) "register exactly this redirect URI: `https://claude.ai/api/mcp/auth_callback`".
+  - **Claude Code** is different: it uses an RFC 8252 loopback redirect, "an ephemeral port that varies per session, such as
+    `http://localhost:3118/callback`", so the server must "accept a loopback redirect on any port". Its CIMD declares `http://localhost/callback` and
+    `http://127.0.0.1/callback`, "so match both with the port component ignored".
+  - The Claude Code page offers a fixed `--callback-port` and a pre-registered `--client-id` / `--client-secret`. That page was read in summary form only, so
+    those flag names are **not** quoted here as verified.
+- **Spec revisions:** "Claude follows the 2025-03-26, 2025-06-18, and 2025-11-25 authorization specifications" (building page, read 2026-12-16 and confirmed the
+  same day by review #1212).
+- **Refresh** (authentication page):
+  - "Claude refreshes tokens reactively on a `401` response, and proactively up to five minutes before the stored expiry".
+  - It "appends `offline_access` when your authorization server metadata lists it in `scopes_supported`".
+  - It waits up to 30 s for a refresh request, and 10 s for discovery and token requests.
+  - The server must "return the new refresh token in the same response that invalidates the old one".
+  - The server must answer `invalid_grant` "when a refresh token is no longer valid".
+  - "Rotate refresh tokens for public-client connections. DCR registers Claude as a public client, and CIMD normally does too."
+- **UNVERIFIED (not stated on the pages above):**
+  - what claude.ai does when a refresh fails (a re-authorization prompt, a silent disconnect, or an error to the user);
+  - any access or refresh token lifetime it expects or caps.
+
+  S6 must observe both.
 - **Egress:** the connection comes from Anthropic's cloud, not the user's device; a private or VPN-only server "won't connect"; the URL must be on port 443; the
   IP list is https://platform.claude.com/docs/en/api/ip-addresses (help center).
-- **Not re-verified today:** ADR-019 recorded "A machine-to-machine `client_credentials` grant isn't supported". The fetch of 2026-12-16 did not look for it,
-  so this record treats it as **UNVERIFIED** and assumes a human sign-in at least once (as ADR-019 did).
+- **No machine-to-machine grant (confirmed 2026-12-16):** "A machine-to-machine `client_credentials` grant, where a token is issued with no user, isn't
+  supported" (authentication page). A human signs in at least once.
 
-**MCP authorization specification.** Newest revision found: **2025-11-25**
-(https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization); the "latest" alias was not fetched. Compared with 2025-06-18
-(https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization):
-- "Authorization servers **MUST** implement OAuth 2.1"; "MCP clients **MUST** implement PKCE" (2025-11-25 adds that a client refuses when
-  `code_challenge_methods_supported` is absent).
-- "MCP servers **MUST** implement OAuth 2.0 Protected Resource Metadata" (RFC 9728); the 401 carries `WWW-Authenticate` (2025-11-25 also allows the well-known
-  URI alone).
+**MCP authorization specification.**
+
+The **newest revision is 2026-07-28** (https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). The "latest" alias
+(https://modelcontextprotocol.io/specification/latest/basic/authorization) serves the same text and links to 2026-07-28. Read for this record, on 2026-12-16:
+- that authorization page;
+- its "client registration" page (https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration);
+- its "security considerations" page (https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations).
+
+The earlier revisions are https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization and
+https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization. **Claude itself follows revisions up to 2025-11-25** (above), so (B) must satisfy
+2025-11-25. Where 2026-07-28 says more, it is noted.
+
+The rules:
+- "Authorization servers **MUST** implement OAuth 2.1" (2025-06-18, 2025-11-25).
+- PKCE: "MCP clients **MUST** use the `S256` code challenge method when technically capable", and they refuse when `code_challenge_methods_supported` is absent
+  (2026-07-28; 2025-11-25 says the same).
+- "MCP servers **MUST** implement OAuth 2.0 Protected Resource Metadata" (RFC 9728). The 401 carries `WWW-Authenticate`; 2025-11-25 also allows the well-known
+  URI alone.
 - Authorization servers "**MUST** provide at least one of" RFC 8414 metadata or OpenID Connect Discovery 1.0 (2025-11-25).
-- **Dynamic Client Registration is no longer required:** 2025-06-18 "**SHOULD** support"; 2025-11-25 "**MAY** support", "included for backwards
-  compatibility"; Client ID Metadata Documents "**SHOULD** support"; clients "**SHOULD** support an option for static client credentials" (pre-registration).
-  *The task text names DCR "as the MCP spec requires"; at 2025-11-25 it is optional, and this record says so instead of building it as a requirement.*
-- "MCP clients **MUST** implement Resource Indicators" (RFC 8707); servers "**MUST** validate that access tokens were issued specifically for them"; "The MCP
-  server **MUST NOT** pass through the token it received".
+- **Client registration:**
+  - In 2026-07-28: "**Deprecated**: Dynamic Client Registration is deprecated as of protocol version `2026-07-28`"; it stays "**MAY**"; "New implementations
+    should use Client ID Metadata Documents instead".
+  - In 2025-11-25, DCR is "**MAY** support … for backwards compatibility"; in 2025-06-18 it was "**SHOULD**".
+  - Clients supporting all options "**SHOULD** use the following priority order": pre-registered client information, Client ID Metadata Documents, DCR as a
+    fallback, prompting the user (2026-07-28).
+  - *The task text named DCR "as the MCP spec requires"; it is optional since 2025-11-25 and deprecated in 2026-07-28, and this record does not build it.*
+- **Resource indicators:**
+  - "MCP clients **MUST** implement Resource Indicators" (RFC 8707); the `resource` parameter "**MUST** be included in both authorization requests and token
+    requests" (2026-07-28).
+  - Servers "**MUST** validate that access tokens were issued specifically for them as the intended audience".
+  - "The MCP server **MUST NOT** pass through the token it received from the MCP client".
+- **Redirects and `state`:**
+  - "Authorization servers **MUST** validate exact redirect URIs against pre-registered values".
+  - "All redirect URIs **MUST** be either `localhost` or use HTTPS".
+  - "MCP clients **SHOULD** use and verify state parameters".
+  - The client applies the RFC 9207 `iss` check, so the authorization response carries `iss` (2026-07-28).
+- **Refresh tokens:**
+  - "For public clients, authorization servers **MUST** rotate refresh tokens" (2026-07-28 security considerations).
+  - Re-use detection and a grace period: **not stated** in the spec pages read.
 - The authorization server "may be hosted with the resource server or a separate entity".
 
 ## 3. Constraints of this deployment
@@ -66,10 +128,13 @@ https://support.claude.com/en/articles/11503834-building-custom-connectors-via-r
 - **One operator, one principal.** The Bridge serves one configured principal with an immutable ACL (`server.principal`, `internal/config/schema.go:67`; the H3
   contract). OAuth here is **not** per-user identity: a grant authorizes the one principal, and the audit gains a grant ID, never a second identity.
 - **The boundary admits one path.** `Remote.Check` refuses every path but `/mcp` and any query string (`internal/security/remote.go:126`). Every OAuth endpoint
-  is a new public path through it.
+  is a new public path through it, and `/authorize` needs a query string (section 5.1).
 - **Reachable from Anthropic's cloud only in practice.** The endpoint is public HTTPS on 443 (section 2), today behind the operator's own TLS (the Bridge's TLS or
-  the reviewed proxy examples, `docs/H3_CONNECTOR_GUIDE.md:102-110`). The OAuth consent page is opened by the operator's **browser**, so `/authorize` must work
-  from a browser (an `Origin` that is not the configured origin, a redirect to `claude.ai`).
+  the reviewed proxy examples, `docs/H3_CONNECTOR_GUIDE.md:102-110`).
+  - The OAuth consent page is opened by the operator's **browser**: a top-level navigation to `/authorize`, then a form posted back to the same origin, then a
+    redirect to `claude.ai`.
+  - `/token` is called by Anthropic's servers, with no `Origin`.
+  - So the existing "absent or equal" `Origin` rule can stay for every path (section 5.1).
 - **No new long-lived daemon by default** (ADR-023 / ADR-029 posture: one binary, user services). An external identity provider is a second service to run,
   patch and back up.
 - **Restarts are expensive** (ADR-010 / section 1): the point of OAuth here is rotation **without** a restart.
@@ -78,26 +143,70 @@ https://support.claude.com/en/articles/11503834-building-custom-connectors-via-r
 
 ### (A) Keep the bearer header, with `--valid-for` (D72 item 4)
 
-The operator chooses the lifetime up to `720h` (`limits.token_max_lifetime`); `cirak doctor` warns from 5 days before the expiry (D72 item 4). Cost: a restart and a
-connector re-add at least every 30 days; the leak window is the chosen lifetime; revocation is a restart with a new token. Effort: already in flight (#1203).
-**Does not meet D72 item 5's goal** ("rotation is no longer manual"); it is the fallback and the migration source.
+The operator chooses the lifetime up to `720h` (`limits.token_max_lifetime`); `cirak doctor` warns from 5 days before the expiry (D72 item 4).
+- **Cost:** a restart and a connector re-add at least every 30 days; the leak window is the chosen lifetime; revocation is a restart with a new token.
+- **Effort:** built (#1203, PR #1207).
+- **Does not meet D72 item 5's goal** ("rotation is no longer manual"); it is the fallback and the migration source.
 
 ### (B) A minimal OAuth 2.1 authorization server inside the Bridge
 
-The Bridge becomes its own authorization server and resource server, for one client and one principal:
-- **Metadata:** `/.well-known/oauth-protected-resource` (RFC 9728: `resource` = the public origin + `/mcp`, `authorization_servers` = the public origin) and
-  `/.well-known/oauth-authorization-server` (RFC 8414: `authorization_endpoint`, `token_endpoint`, `code_challenge_methods_supported: ["S256"]`,
-  `grant_types_supported: ["authorization_code", "refresh_token"]`, `token_endpoint_auth_methods_supported`, `scopes_supported` including `offline_access`).
-  The `401` of `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…"`.
-- **Client:** **pre-registered** ("Your own OAuth client", section 2): `cirak oauth client` prints a client ID (and, if chosen, a secret written to a `0600` file,
-  never printed) that the operator pastes into claude.ai once. The only admitted `redirect_uri` is `https://claude.ai/api/mcp/auth_callback`, byte for byte. No
-  DCR endpoint and no CIMD fetch unless DESIGN-QUESTION 2 says otherwise.
-- **Consent (who may approve):** `/authorize` shows one page that asks for a **one-time pairing code** printed on the host by `cirak oauth pair` (single use, 10
-  minutes, never logged). Nobody without shell access to the Bridge user can complete a sign-in, so a claude.ai organization member cannot connect on their own.
-- **Tokens:** authorization code single use, about 60 s, bound to the PKCE S256 challenge, the client and the redirect URI. The access token is opaque and
-  random, about 1 h, with its audience bound to the resource (RFC 8707 `resource`). The refresh token is opaque and **rotated on every use**, and re-use of a spent
-  one revokes the whole grant. Only hashes are stored, in a `0600` file under the state directory, so grants survive a restart. **No restart and no re-add for
-  rotation:** Claude refreshes by itself (section 2).
+The Bridge becomes its own authorization server and resource server, for one client and one principal.
+
+**Clients served:** the hosted apps (claude.ai web, Desktop, mobile, Cowork), through their one fixed callback. **Claude Code is not served**: its RFC 8252
+loopback redirect on a per-session port would need a second redirect rule (any port on `localhost` / `127.0.0.1`). That is a separate decision, outside this
+record (section 8).
+
+- **Metadata:**
+  - `/.well-known/oauth-protected-resource` (RFC 9728): `resource` = the public origin + `/mcp`, `authorization_servers` = the public origin.
+  - `/.well-known/oauth-authorization-server` (RFC 8414): `issuer`, `authorization_endpoint`, `token_endpoint`, `code_challenge_methods_supported: ["S256"]`,
+    `grant_types_supported: ["authorization_code", "refresh_token"]`, `token_endpoint_auth_methods_supported`, `scopes_supported` including `offline_access`,
+    and `authorization_response_iss_parameter_supported: true` (the authorization response carries `iss`, RFC 9207).
+  - The `401` of `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…"`.
+- **Client:** **pre-registered** ("Your own OAuth client", section 2; the first entry of the spec's priority order).
+  - `cirak oauth client` prints a client ID that the operator pastes into claude.ai once. If chosen, it also writes a secret to a `0600` file, never printed.
+  - The only admitted `redirect_uri` is `https://claude.ai/api/mcp/auth_callback`, byte for byte.
+  - No DCR endpoint and no CIMD fetch unless DESIGN-QUESTION 2 says otherwise.
+- **Authorization request and `state`:**
+  - `GET /authorize` takes only the known parameters (`response_type=code`, `client_id`, `redirect_uri`, `code_challenge`, `code_challenge_method=S256`,
+    `resource`, `state`, `scope`), each at most once and size-bounded.
+  - A valid request becomes a **pending authorization request** with a random request ID, held in memory for 10 minutes. At most 3 are pending at once; a
+    fourth is refused.
+  - `state` is stored as received and returned in the redirect **byte for byte** (no decoding, trimming or re-encoding), together with `code` and `iss`.
+- **Consent (who may approve, and what):**
+  1. The consent page shows what would be approved: the client ID, the redirect URI, the `resource`, and a **fingerprint of the PKCE challenge** (the first 8
+     characters, Crockford base32, of the SHA-256 of `code_challenge`).
+  2. On the host, the operator runs `cirak oauth pair`. It lists the pending requests with the same client, redirect and fingerprint. The operator picks the one
+     whose fingerprint matches the browser's, and the command prints a **pairing code bound to that one request**. A code can be spent only by the request it
+     was issued for: the first and only request that uses it.
+  3. The operator types the code into that page.
+
+  The pairing code:
+  - **Strength:** 10 characters from the 32-symbol Crockford base32 alphabet (no `I`, `L`, `O`, `U`), from the system CSPRNG: 50 bits.
+  - **Life:** single use; it expires with its request (10 minutes at most); never logged; only its hash is held.
+  - **Guessing:**
+    - A **global** cap of 3 wrong tries for a code (counted across all sources, not per address) invalidates the code and its request.
+    - After 3 invalidated codes within one hour, `/authorize` is **locked**: it answers `429` to every request until the operator runs `cirak oauth unlock`.
+      The lockout is announced in the audit and by `cirak doctor`.
+  - **Effect:** nobody without shell access to the Bridge user can complete a sign-in, so a claude.ai organization member cannot connect on their own.
+  - **Consent form token:** the consent form carries a single-use token, an HMAC over the request ID and the `code_challenge` under a per-process key. A form
+    posted with another request's token, a spent token, or no token is refused. One request yields at most one code.
+- **Tokens:**
+  - The authorization code is single use, about 60 s, bound to the PKCE S256 challenge, the client, the redirect URI and the `resource`.
+  - The access token is opaque and random, about 1 h, with its audience bound to the resource (RFC 8707 `resource`).
+  - The refresh token is opaque and **rotated on every use**.
+  - Only hashes are stored, in a `0600` file under the state directory, so grants survive a restart. **No restart and no re-add for rotation:** Claude refreshes
+    by itself (section 2).
+- **Refresh: atomic, with a bounded grace** (#1212 P2-1).
+  - **Atomic:** one refresh is **one atomic read-rotate-write**. Under the grant's lock it reads the grant, checks the presented token, makes the new pair,
+    writes the store (temp file, `fsync`, rename) and only then answers. Two concurrent refreshes are serialized; neither sees a half-written grant.
+  - **Grace:** the **immediately previous** refresh token stays usable for a short grace window (DESIGN-QUESTION 7; recommended 60 s, which covers Claude's 30 s
+    refresh timeout and one retry). Used inside the window, it is answered with **the same new pair** that the first use produced (an idempotent replay, not a
+    third pair). The pair's clear text is held **in memory only**, for the window, and never written.
+  - **Revocation:** the previous token after the window, or any older token, is treated as theft and **revokes the whole grant**.
+  - **Lost response and concurrent refresh:** both are covered. A retry of a lost response, or Claude's reactive (401) and proactive (5 minutes before expiry)
+    refreshes overlapping, gets the same answer.
+  - **Restart inside the window:** the replay is gone. The previous token is then answered `invalid_grant` **without** revoking the grant, and the next refresh
+    with the current token still works. If Claude never received the current token, it must sign in again (UNVERIFIED how claude.ai shows that, section 2).
 - **Resource check:** `/mcp` accepts an access token that is known, unexpired, unrevoked and has the right audience. The store is read per request (or through a
   short cache), so `cirak oauth revoke` takes effect without a restart.
 - **Effort:** large and security-critical (a new public surface, a consent page, a token store), but bounded: one client, one principal, two grant types, no
@@ -106,31 +215,66 @@ The Bridge becomes its own authorization server and resource server, for one cli
 ### (C) An external identity provider in front (for example Keycloak)
 
 A separate authorization server (Keycloak or another IdP) issues JWT access tokens, and the Bridge becomes a resource server only. It serves RFC 9728 metadata
-pointing at the IdP and validates the issuer, audience, expiry and signature against the IdP's JWKS. The spec allows the split (section 2). Cost: a second
-service with its own database, upgrades, TLS and backups on a single-user host; a JWKS fetch path and key rotation in the Bridge; the operator's IdP login on the
-internet. Whether a given IdP's DCR or CIMD support matches what claude.ai sends was **not** verified here and would be an acceptance step. Effort: medium in the
-Bridge, large in operations.
+pointing at the IdP and validates the issuer, audience, expiry and signature against the IdP's JWKS. The spec allows the split (section 2).
+- **Cost:**
+  - a second service with its own database, upgrades, TLS and backups on a single-user host;
+  - a JWKS fetch path and key rotation in the Bridge;
+  - the operator's IdP login on the internet.
+- **Not verified here:** whether a given IdP's registration support matches what claude.ai sends. It would be an acceptance step.
+- **Effort:** medium in the Bridge, large in operations.
 
 ## 5. Threat model deltas (against today's bearer header)
 
 | | (A) bearer + `--valid-for` | (B) built-in OAuth | (C) external IdP |
 |---|---|---|---|
-| Leak window of a stolen credential | up to the chosen lifetime (≤ 720 h) | access token ≈ 1 h; refresh token rotating, single use, revocable | access token per the IdP (minutes); refresh per the IdP |
+| Leak window of a stolen credential | up to the chosen lifetime (≤ 720 h) | access token ≈ 1 h; refresh token rotating, previous one valid only for the grace window (≈ 60 s), revocable | access token per the IdP (minutes); refresh per the IdP |
 | Revocation | restart with a new token, re-add the connector | `cirak oauth revoke`, no restart | at the IdP; the Bridge sees it at the access token's expiry (unless it introspects) |
 | Public surface | `/mcp` | `/mcp`, two metadata documents, `/authorize`, `/token` | `/mcp` and one metadata document on the Bridge, plus the whole IdP |
-| New attack classes | none | consent CSRF; code interception (PKCE S256 required); open redirect (one exact `redirect_uri`); refresh-token theft (rotation and re-use detection); brute force of the pairing code (single use, short, rate-limited); flooding of `/token` and `/authorize` (size and rate limits) | the same at the IdP, plus JWT validation errors (`alg`, `aud`, `iss`) and JWKS fetch failures in the Bridge |
+| New attack classes | none | see the list after the table | the same at the IdP, plus JWT validation errors (`alg`, `aud`, `iss`) and JWKS fetch failures in the Bridge |
 | Secrets at rest | the token file (`0600`) | hashes of codes and tokens; the client secret only if a confidential client is chosen | the IdP's signing keys and user store |
-| Audit | principal and outcome | plus grant ID, client ID and refresh/re-use events (never a token or a hash of one in logs) | the IdP's logs plus the Bridge's audience/issuer outcomes |
+| Audit | principal and outcome | plus grant ID, client ID, refresh, grace-replay, re-use, wrong-code and lockout events (never a token, a code or a hash of one in logs) | the IdP's logs plus the Bridge's audience/issuer outcomes |
 | Restarts for rotation | one per period, an ADR-010 writer restart each | none | none |
 
-What no option changes: the native harness stays on loopback, the single principal and its ACL, no token in URLs or logs, `Cache-Control: no-store` on every
-answer of the boundary (`internal/security/remote.go:116`), and the token-passthrough ban (the Bridge never forwards the client's token to OpenCode or Claude).
+New attack classes under (B), each with its control:
+- **Consent CSRF:** the single-use form token bound to the request and the challenge.
+- **Code interception:** PKCE S256, client, redirect and `resource` binding, 60 s single use.
+- **Open redirect:** one exact `redirect_uri`.
+- **Refresh-token theft:** rotation, re-use revocation, and a grace window of the previous token only.
+- **Guessing the pairing code:** 50 bits, a global cap of 3 tries per code, the `/authorize` lockout.
+- **Consent phishing:** the code is bound to one request, and the page and `cirak oauth pair` show the same fingerprint.
+- **Flooding of `/token` and `/authorize`:** size and rate limits, at most 3 pending requests.
+
+What no option changes:
+- the native harness stays on loopback;
+- the single principal and its ACL;
+- no token in URLs or logs;
+- `Cache-Control: no-store` on every answer of the boundary (`internal/security/remote.go:116`);
+- the token-passthrough ban (the Bridge never forwards the client's token to OpenCode or Claude).
+
+### 5.1 Boundary rules that become mode-dependent under (B) (#1212 P2-3)
+
+In `bearer` mode every rule below stays exactly as it is today. In `oauth` and `both` modes:
+
+| Rule today | Where | Under (B) | RED test |
+|---|---|---|---|
+| Every path but `/mcp` is refused (`400`) | `internal/security/remote.go:126` | Admitted paths: `/mcp`, the two `/.well-known/…` documents, `/authorize` (GET and the consent POST), `/token` (POST). Anything else stays `400`. | S0: in `oauth` mode each new path is admitted and `/other` still answers `400`; in `bearer` mode the new paths answer `400` as today |
+| Any query string is refused | `internal/security/remote.go:126` | A query is admitted **only** on `GET /authorize`, with the known parameters, each once. `/mcp`, `/token`, the consent POST and the metadata documents still refuse any query. | S0: a query on `/mcp`, `/token` or a metadata document answers `400`; `GET /authorize` with a repeated or unknown parameter answers `400` |
+| After the static token's expiry **every** request gets `401 invalid_token` | `internal/security/remote.go:128-129` | The expiry gate applies per credential kind. The static expiry stops only requests that carry the static token. In `both`, a lapsed static token does not stop OAuth access tokens or the OAuth endpoints. In `oauth` there is no static expiry. | S4: in `both`, after the static expiry, the static token gets `401 invalid_token` and a valid access token is still accepted |
+| Startup needs a future static expiry within the maximum lifetime | `NewRemote` → `newRemoteAt`, `internal/security/remote.go:79-93` | In `oauth` mode there is no static token, and startup does not require `token.expires`; in `both` and `bearer` it does, as today. | S0: `oauth` mode starts with no `token.expires`; `bearer` mode without it still refuses to start |
+| An empty static token answers `500 server misconfigured` | `internal/mcp/server.go:432-433` | In `oauth` mode an empty static token is the normal state: `/mcp` checks the access token, and the `500` stays only for `bearer` and `both`. | S4: `oauth` mode with no static token accepts a valid access token and answers `401` (not `500`) without one |
+| `Origin` absent or equal to the configured origin; exact `Host`; TLS | `internal/security/remote.go:115-125` | **Unchanged** for every path (section 3: navigation, same-origin form post, server-side `/token`). | S0: `/authorize` and `/token` with a foreign `Origin` or a second `Host` answer `403` |
+
+These change the **H3 remote HTTP contract** ("no query string, a single Authorization header and an unexpired credential … This is fixed-header auth, not
+OAuth", `docs/CONTRACTS.md:178-182`). The slice that builds them updates that contract, and they need the maintainer's sign-off: DESIGN-QUESTION 5.
 
 ## 6. Migration (if B is chosen)
 
-1. Ship (B) behind a new key `auth.mode` = `bearer` (the default, today's behaviour) | `oauth` | `both`. With `both`, `/mcp` accepts the static token **or** a
-   valid access token, so the operator can add the OAuth connector beside the header connector and remove the header connector afterwards.
-2. `cirak oauth client` and `cirak oauth pair`; add the connector in claude.ai with "Your own OAuth client"; complete the consent with the pairing code.
+1. Ship (B) behind a new key `auth.mode` = `bearer` (the default, today's behaviour) | `oauth` | `both`.
+   - With `both`, `/mcp` accepts the static token **or** a valid access token, so the operator can add the OAuth connector beside the header connector and
+     remove the header connector afterwards.
+   - The static token's expiry stops only the static token (section 5.1).
+2. Run `cirak oauth client` and add the connector in claude.ai with "Your own OAuth client". When claude.ai opens the consent page, run `cirak oauth pair`, check
+   the fingerprint, and type the code.
 3. After one week of refreshes seen in the audit, set `auth.mode=oauth` and remove the token file; `cirak doctor` then warns about a leftover `token.file`.
 4. **Rollback:** `auth.mode=bearer`, `cirak token rotate`, re-add the header connector (today's procedure). The grant store is left in place and ignored.
 
@@ -138,41 +282,106 @@ answer of the boundary (`internal/security/remote.go:116`), and the token-passth
 
 | Slice | What | RED tests first |
 |---|---|---|
-| S0 | `auth.mode` key (`bearer` default) and the two metadata documents; the `/mcp` `401` names `resource_metadata` | `bearer` mode serves no new path (404) and behaves byte for byte as today; `oauth` mode serves both documents with `resource` equal to the configured origin + `/mcp` and `code_challenge_methods_supported` exactly `["S256"]`; a query string or a second `Host` is still refused at the boundary |
-| S1 | Grant store (hashes only, `0600`, atomic replace) and `cirak oauth client` / `cirak oauth pair` | no token, code or pairing code appears in stdout, logs or the store in clear; a store that is not `0600` or not owned by the service user refuses startup; a pairing code works once and expires after 10 min |
-| S2 | `/authorize` with the consent page | refuses a `redirect_uri` that differs by one byte, a missing or `plain` PKCE method, an unknown client, a missing `resource` or one that is not this server; a wrong pairing code refuses without telling which part was wrong; the page carries anti-CSRF state and `frame-ancestors 'none'` |
-| S3 | `/token`: code exchange and refresh rotation | a code works once and only with its verifier; a refresh token works once; re-use of a spent refresh token revokes the grant (the next access token is refused); a token with another audience is not issued; oversize or non-form bodies are refused |
-| S4 | `/mcp` resource check | an expired, revoked, unknown or wrong-audience access token gets `401` with the challenge; the static token is refused in `oauth` mode and accepted in `both`; a revoke takes effect without a restart; the token is never passed to the native harness |
-| S5 | `cirak oauth revoke` / `list`, doctor lines | list shows grant IDs and times only; doctor warns on a leftover token file in `oauth` mode and on a grant store that is not private |
-| S6 | Live check runbook (evidence only) | — (UNVERIFIED until run: the consent from claude.ai, a refresh seen after one hour, a revoke seen by claude.ai) |
+| S0 | `auth.mode` key (`bearer` default), the two metadata documents, the boundary changes of section 5.1 (paths, query, startup); the `/mcp` `401` names `resource_metadata` | see the list after the table |
+| S1 | Grant store (hashes only, `0600`, temp file + `fsync` + rename), the per-grant lock, `cirak oauth client` / `cirak oauth pair` / `cirak oauth unlock` | see the list after the table |
+| S2 | `/authorize` with the consent page | see the list after the table |
+| S3 | `/token`: code exchange and refresh rotation with the grace window | see the list after the table |
+| S4 | `/mcp` resource check and the per-credential expiry gate | see the list after the table |
+| S5 | `cirak oauth revoke` / `list`, doctor lines | `list` shows grant IDs and times only; doctor warns on a leftover token file in `oauth` mode, on a grant store that is not private, and on a locked `/authorize` |
+| S6 | Live check runbook (evidence only) | — (see the list after the table) |
+
+RED tests per slice:
+- **S0:**
+  - `bearer` mode serves no new path (`400`) and behaves byte for byte as today.
+  - `oauth` mode serves both documents, with `resource` equal to the configured origin + `/mcp` and `code_challenge_methods_supported` exactly `["S256"]`.
+  - The section 5.1 rows of S0: new paths admitted, `/other` `400`; a query refused on `/mcp`, `/token` and the metadata documents; `oauth` starts without
+    `token.expires`; a foreign `Origin` or a second `Host` `403` on the new paths.
+- **S1:**
+  - No token, code or pairing code appears in stdout (except the one code `cirak oauth pair` prints), in logs, or in the store in clear.
+  - A store that is not `0600` or not owned by the service user refuses startup.
+  - A pairing code is 10 Crockford base32 characters from the CSPRNG.
+  - `cirak oauth pair` lists only pending requests, with the client, redirect and challenge fingerprint, and binds the code to the chosen one.
+  - A code works once and dies with its request after 10 minutes.
+  - Two concurrent rotations of one grant are serialized: a test with a store that blocks inside the write shows that neither returns a pair before the other's
+    write is complete, and the store ends with exactly one current token.
+- **S2:**
+  - Refused: a `redirect_uri` that differs by one byte, a missing or `plain` PKCE method, an unknown client, a missing `resource` or one that is not this server,
+    and a repeated or unknown parameter.
+  - A fourth pending request is refused.
+  - `state` comes back byte for byte (with percent-encoded, `+` and non-ASCII values), with `iss`.
+  - The page shows the client, redirect, `resource` and the fingerprint that `cirak oauth pair` shows.
+  - A wrong pairing code refuses without telling which part was wrong.
+  - The third wrong try for a code, **from different source addresses**, invalidates the code and its request (a fourth try with the right code fails).
+  - After 3 invalidated codes in an hour `/authorize` answers `429` until `cirak oauth unlock`.
+  - A code issued for request A is refused on request B.
+  - A form token from another request, a spent one, or none is refused.
+  - One request yields at most one code.
+  - The page carries `frame-ancestors 'none'`.
+- **S3:**
+  - A code works once and only with its verifier and its `resource`; a token with another audience is not issued.
+  - A refresh token works once.
+  - **Lost response:** the previous refresh token presented again within the grace window gets the **same** new pair, and the grant stays valid.
+  - **Concurrent refresh:** two refreshes with one token, sent together, both get the same pair.
+  - The previous token after the window, or an older token, revokes the grant (the next access token is refused).
+  - After a restart inside the window, the previous token gets `invalid_grant` and does **not** revoke the grant.
+  - Oversize or non-form bodies are refused.
+- **S4:**
+  - An expired, revoked, unknown or wrong-audience access token gets `401` with the challenge.
+  - The static token is refused in `oauth` mode and accepted in `both`.
+  - In `both`, after the static expiry, the static token gets `401 invalid_token` and a valid access token is still accepted.
+  - `oauth` mode with no static token answers `401`, not `500`, without a token.
+  - A revoke takes effect without a restart.
+  - The token is never passed to the native harness.
+- **S6** (UNVERIFIED until run): the consent from claude.ai; a refresh seen after one hour; a revoke seen by claude.ai; **what claude.ai shows when a refresh
+  fails** (`invalid_grant`); and any lifetime it applies to the tokens.
 
 DCR and CIMD are not in the plan; DESIGN-QUESTION 2 adds them as a slice if chosen.
 
 ## 8. What this does not do
 
 No code, no new configuration key, no change of the token rules of ADR-019 or of `cirak token rotate`. It does not decide per-user identity (the principal stays
-single). It does not verify the maintainer's claude.ai account options, nor any external IdP.
+single). It does not serve Claude Code's loopback redirect (section 4 (B)). It does not verify the maintainer's claude.ai account options, nor any external IdP.
 
 ## 9. DESIGN-QUESTIONs for the maintainer (each with a recommendation)
 
 1. **DESIGN-QUESTION 1: which option.** (A) bearer + `--valid-for` only; (B) built-in minimal OAuth; (C) an external IdP. **Recommendation: (B)**, the only one
    that removes the manual rotation without a second service; keep (A) as the default mode and the rollback.
 2. **DESIGN-QUESTION 2: how claude.ai registers as a client.** A pre-registered client entered as "Your own OAuth client"; DCR; CIMD (the Bridge fetches
-   Claude's client metadata document, an outbound fetch from the Bridge). **Recommendation: pre-registered only** (no public registration endpoint, no outbound
-   fetch; the 2025-11-25 spec makes DCR optional and asks clients to support static credentials); add CIMD later only if claude.ai stops offering a manual client.
+   Claude's client metadata document, an outbound fetch from the Bridge).
+   - **Recommendation: pre-registered only:**
+     - no public registration endpoint and no outbound fetch;
+     - pre-registered is first in the spec's priority order;
+     - DCR is optional in 2025-11-25 and deprecated in 2026-07-28.
+   - Add CIMD later only if claude.ai stops offering a manual client.
+   - Serving Claude Code (a loopback redirect on any port) is a separate, later question.
 3. **DESIGN-QUESTION 3: how the operator approves the consent.** A one-time pairing code from `cirak oauth pair`; a password on the consent page; the console gate's
-   identity (ADR-031). **Recommendation: the pairing code** (nothing reusable is typed into an internet-facing page, and it needs shell access as the Bridge user).
+   identity (ADR-031). **Recommendation: the pairing code**, with the strength, cap, lockout and request binding of section 4 (B). Nothing reusable is typed into
+   an internet-facing page, and it needs shell access as the Bridge user.
 4. **DESIGN-QUESTION 4: lifetimes.** **Recommendation:** access token 1 h; refresh token rotating, with an idle limit of 30 days and an absolute limit of 90
-   days, after which a new pairing code is needed. That is one human step per quarter, against one restart and re-add per month under (A).
-5. **DESIGN-QUESTION 5: coexistence.** **Recommendation:** `auth.mode` with `bearer` as the default, `both` for the migration, `oauth` as the target; the static
-   token stays available as the rollback, and removing it is a later decision.
+   days, after which a new pairing code is needed.
+   - That would be one human step per quarter, against one restart and re-add per month under (A), **if** claude.ai prompts a re-authorization when the refresh
+     token ends.
+   - Its behaviour on a failed refresh and any lifetime it applies are **UNVERIFIED** (section 2). S6 must observe them before the quarter figure is relied on.
+5. **DESIGN-QUESTION 5: coexistence and the boundary.** **Recommendation:**
+   - `auth.mode` with `bearer` as the default, `both` for the migration, and `oauth` as the target.
+   - Sign off the mode-dependent boundary rules of section 5.1, and the H3 contract change they make.
+   - The static token stays available as the rollback, and removing it is a later decision.
 6. **DESIGN-QUESTION 6: confidential or public client.** **Recommendation: a confidential client** (claude.ai accepts a client secret for "Your own OAuth client";
    the secret is a file, never printed), with PKCE kept on top, so a stolen code is useless without both the verifier and the secret.
+7. **DESIGN-QUESTION 7: the refresh grace window.** How long the immediately previous refresh token is still answered with the same new pair: none (strict
+   re-use revocation, which revokes a legitimate client on a lost response); 60 s; or longer. **Recommendation: 60 s**:
+   - it covers Claude's 30 s refresh timeout and one retry;
+   - only the one previous token is admitted;
+   - the replay lives in memory only;
+   - anything older still revokes the grant.
 
 ## 10. Consequences and limitations of this record
 
 - The capabilities in section 2 are what the official pages said on 2026-12-16; claude.ai's connector settings change, and S6 must re-read them before any build.
-- The `client_credentials` statement is carried from ADR-019 and was not re-verified; nothing in (B) depends on it.
-- (B) is security-critical code on a public surface; it needs the mandatory security review on every slice and a live acceptance (S6) before `oauth` can be the
+- The `client_credentials` statement is confirmed on 2026-12-16; nothing in (B) depends on it.
+- claude.ai's behaviour on a failed refresh and the token lifetimes it applies are UNVERIFIED (section 2; S6).
+- The Claude Code page was read in summary form; its flag names are not relied on.
+- The 2026-07-28 revision was read on three pages (authorization, client registration, security considerations); (B) targets 2025-11-25, which Claude follows.
+- (B) is security-critical code on a public surface. It needs the mandatory security review on every slice, and a live acceptance (S6) before `oauth` can be the
   recommended mode.
 - Until the maintainer answers section 9, the connector keeps the bearer header, and D72 item 4 (`--valid-for`) is the improvement in force.
