@@ -178,6 +178,21 @@ socket it cannot print `cirakAttach.consoleUrl` and exits 1: ADR-037 DESIGN-QUES
 folder but no attach terminal, because code-server delivers no page query to an extension (ADR-037 DESIGN-QUESTION 1); L1 to L4 below stay
 UNVERIFIED until both questions are decided.
 
+**After rc.8: the folder picker and the dashboard socket (task #1201, D72 items 1 and 2; not in the `v0.1.0-rc.8` tag).** The cites of this
+paragraph are on the task's PR head, not on the commit named at the top. Build the extension from `main` after that PR is merged (the pin
+changed: `extension/cirak-attach/PINNED.json`, `internal/console/extension_pin.go`) and install it as in 2.2. Then:
+1. `cirak console install-extension --print-settings` on the rc.8 host prints `"cirakAttach.consoleSocket": "<dashboard.socket>"` and no
+   `consoleUrl`, and no longer exits 1 for the console (`cmd/cirak/console_settings.go:81`). Put it in code-server's settings.json; leave
+   `cirakAttach.consoleUrl` unset (exactly one of the two, `extension/cirak-attach/src/core.ts:348`).
+2. code-server must run as the Bridge's user: the extension refuses a socket that is not yours, not `0600`, not in a `0700` directory of yours,
+   or a link (`extension/cirak-attach/src/core.ts:377`).
+3. Open a trusted session folder whose only session is **Idle**. **Expected (UNVERIFIED):** a notification `Cirak: opencode session <id> of
+   this folder is idle and can be attached as a writer.` with the button `Attach to opencode:<id>`; the button leads to the usual writer
+   confirmation of L1 (`extension/cirak-attach/src/extension.ts:251`). Several idle sessions give a quick pick; a busy one gives the L2 banner
+   with only "Tell me when it is idle" (over the socket there is no console page to open); a folder with no session shows nothing.
+
+Verdict (folder picker): `____`
+
 ## 3. Live check list
 
 The "Open in VS Code" link of a session's page carries `&harness=<h>&session=<id>` (`internal/console/deeplink.go:138-149`) and appears

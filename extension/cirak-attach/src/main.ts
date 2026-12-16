@@ -1,6 +1,8 @@
-// The entry point VS Code loads: it binds the real vscode module, the file system and fetch to the extension's Deps.
+// The entry point VS Code loads: it binds the real vscode module, the file system and the bounded GET reads of the console (a loopback URL or the dashboard
+// socket, src/transport.ts) to the extension's Deps.
 import * as fs from 'node:fs';
 import { activate as run } from './extension.ts';
+import { getJsonOverSocket, getJsonOverUrl, realSocketFs } from './transport.ts';
 
 export function activate(context: { subscriptions: { dispose(): void }[] }): void {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -13,12 +15,8 @@ export function activate(context: { subscriptions: { dispose(): void }[] }): voi
     read: (p: string) => fs.readFileSync(p, 'utf8'),
     uid: () => (typeof process.getuid === 'function' ? process.getuid() : -1),
   };
-  const fetchJson = async (url: string): Promise<unknown> => {
-    const res = await fetch(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5000) });
-    if (!res.ok) throw new Error('status ' + res.status);
-    return res.json();
-  };
-  run(context, vscode, files, fetchJson);
+  // the folder check may wait on a notification: it is not returned, so VS Code does not hold the activation (and the command) until it is answered
+  void run(context, vscode, files, (url: string) => getJsonOverUrl(url), (socketPath: string, path: string) => getJsonOverSocket(realSocketFs, socketPath, path));
 }
 
 export function deactivate(): void {}

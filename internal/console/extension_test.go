@@ -147,7 +147,16 @@ func runNode(t *testing.T, args ...string) (string, error) {
 
 func TestExtensionOwnTestsPass(t *testing.T) {
 	nodeCanBuild(t)
-	out, err := runNode(t, "--test", "test/core.test.ts", "test/extension.test.ts")
+	// every test file of the extension (task #1201 adds the folder picker and the socket transport tests); node 24 takes files, not a directory
+	tests, err := filepath.Glob(filepath.Join(extDir, "test", "*.test.ts"))
+	if err != nil || len(tests) < 7 {
+		t.Fatalf("the extension's test files: %v %v", tests, err)
+	}
+	args := []string{"--test"}
+	for _, f := range tests {
+		args = append(args, filepath.Join("test", filepath.Base(f)))
+	}
+	out, err := runNode(t, args...)
 	if err != nil {
 		t.Fatalf("the extension's tests failed: %v\n%s", err, out)
 	}
