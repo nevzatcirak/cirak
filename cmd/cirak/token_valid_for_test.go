@@ -129,7 +129,7 @@ func TestRotateHelpNamesValidForAndItsBounds(t *testing.T) {
 	if code := runToken([]string{"rotate", "--help"}, d); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	for _, want := range []string{"--valid-for", "168h", "720h", "limits.token_max_lifetime"} {
+	for _, want := range []string{"--valid-for", "168h", "720h", "limits.token_max_lifetime", "may not exceed limits.token_max_lifetime (itself at most 720h)", "names the key to raise", "at least 1m"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the help lacks %q: %s", want, out.String())
 		}
