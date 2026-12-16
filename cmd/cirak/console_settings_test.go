@@ -90,24 +90,63 @@ func TestPrintSettingsUsesTheDefaultOpenCodeURLAndLeavesTheDefaultUsernameOut(t 
 	}
 }
 
-func TestPrintSettingsSaysWhyThereIsNoLoopbackConsoleURLWhenTheDashboardIsASocket(t *testing.T) {
-	// the rc.8 host: the dashboard is a Unix socket that the console gate forwards; no loopback HTTP address exists for the extension
+func TestPrintSettingsPrintsTheDashboardSocketAsConsoleSocket(t *testing.T) {
+	// task #1201 (D72 item 2, ADR-037 DESIGN-QUESTION 2 option (a)): the rc.8 host's dashboard is a Unix socket; the extension reads it directly, so the
+	// socket's path is printed as cirakAttach.consoleSocket and no consoleUrl is printed (the extension takes exactly one of the two)
 	d, out, errb := settingsRig(t, map[string]string{"CIRAK_DASHBOARD_SOCKET": "/run/user/1000/cirak/dash.sock", "OPENCODE_SERVER_PASSWORD_FILE": "/p/pw"},
 		map[string]string{"opencode": "/bin/opencode"})
-	if code := runConsole([]string{"install-extension", "--print-settings"}, d); code != 1 {
-		t.Fatalf("an attach cannot work without consoleUrl: exit 1, got %d", code)
+	if code := runConsole([]string{"install-extension", "--print-settings"}, d); code != 0 {
+		t.Fatalf("a socket is a console the extension can read: exit 0, got %d, stderr %s", code, errb)
 	}
 	got := printedSettings(t, out)
-	if _, ok := got["cirakAttach.consoleUrl"]; ok {
-		t.Fatalf("no consoleUrl may be printed for a socket: %v", got)
+	if got["cirakAttach.consoleSocket"] != "/run/user/1000/cirak/dash.sock" {
+		t.Fatalf("consoleSocket must be dashboard.socket: %v", got)
 	}
-	for _, w := range []string{"cirakAttach.consoleUrl", "Unix socket", "loopback", "DESIGN-QUESTION"} {
-		if !strings.Contains(errb.String(), w) {
-			t.Fatalf("the note must say %q: %q", w, errb)
+	if _, ok := got["cirakAttach.consoleUrl"]; ok {
+		t.Fatalf("no consoleUrl may be printed beside a consoleSocket: %v", got)
+	}
+	if strings.Contains(errb.String(), "cirakAttach.consoleUrl") || strings.Contains(errb.String(), "cirakAttach.consoleSocket") {
+		t.Fatalf("no console note is due when the socket is printed: %q", errb)
+	}
+	// an address prints consoleUrl and never consoleSocket
+	d2, out2, errb2 := settingsRig(t, map[string]string{"CIRAK_DASHBOARD_ADDR": "127.0.0.1:8090", "OPENCODE_SERVER_PASSWORD_FILE": "/p/pw"}, map[string]string{"opencode": "/bin/opencode"})
+	if code := runConsole([]string{"install-extension", "--print-settings"}, d2); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, errb2)
+	}
+	if got2 := printedSettings(t, out2); got2["cirakAttach.consoleSocket"] != "" || got2["cirakAttach.consoleUrl"] != "http://127.0.0.1:8090" {
+		t.Fatalf("an address prints consoleUrl only: %v", got2)
+	}
+}
+
+func TestPrintSettingsRefusesADashboardSocketThatIsNotAnAbsoluteCleanPath(t *testing.T) {
+	for _, sock := range []string{"run/dash-canary.sock", "/run//dash-canary.sock", "/run/x/../dash-canary.sock", "/run/dash-canary.sock/"} {
+		d, out, errb := settingsRig(t, map[string]string{"CIRAK_DASHBOARD_SOCKET": sock, "OPENCODE_SERVER_PASSWORD_FILE": "/p/pw"}, map[string]string{"opencode": "/bin/opencode"})
+		if code := runConsole([]string{"install-extension", "--print-settings"}, d); code != 1 {
+			t.Fatalf("%q: exit 1, got %d", sock, code)
+		}
+		got := printedSettings(t, out)
+		if got["cirakAttach.consoleSocket"] != "" || got["cirakAttach.consoleUrl"] != "" {
+			t.Fatalf("%q: %v", sock, got)
+		}
+		if !strings.Contains(errb.String(), "cirakAttach.consoleSocket") || strings.Contains(errb.String(), "dash-canary") {
+			t.Fatalf("%q: the note names the key and never the path: %q", sock, errb)
 		}
 	}
-	if strings.Contains(errb.String()+out.String(), "dash.sock") {
-		t.Fatalf("the note names no path: %q", errb)
+}
+
+func TestPrintSettingsSaysWhenNoConsoleIsConfigured(t *testing.T) {
+	d, out, errb := settingsRig(t, map[string]string{"OPENCODE_SERVER_PASSWORD_FILE": "/p/pw"}, map[string]string{"opencode": "/bin/opencode"})
+	if code := runConsole([]string{"install-extension", "--print-settings"}, d); code != 1 {
+		t.Fatalf("no console: exit 1, got %d", code)
+	}
+	got := printedSettings(t, out)
+	if got["cirakAttach.consoleSocket"] != "" || got["cirakAttach.consoleUrl"] != "" {
+		t.Fatalf("%v", got)
+	}
+	for _, w := range []string{"cirakAttach.consoleSocket", "cirakAttach.consoleUrl", "dashboard.socket", "dashboard.addr"} {
+		if !strings.Contains(errb.String(), w) {
+			t.Fatalf("the note must name %q: %q", w, errb)
+		}
 	}
 }
 

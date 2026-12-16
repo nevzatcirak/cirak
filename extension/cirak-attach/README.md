@@ -2,11 +2,14 @@
 
 A first-party code-server extension. It opens an OpenCode session of the Cirak console in a terminal (`opencode attach <url> --session <id>`), or a Claude Code session (`claude --resume <uuid>`), when the session is idle, no other writer holds it and you confirm. For Claude the Bridge's single-writer process scan must say `none` (ADR-035 section 4 S3); otherwise you get the console detail view and instructions, never a second writer.
 
-Settings (all required for an attach; there are no defaults for URLs or paths):
+When a trusted folder opens (D72 item 1), the extension reads the console list once and looks for the sessions whose directory is that folder: exactly one idle session is offered in a notification ("Attach to `<harness>:<id>`"), several in a quick pick, a busy one shows the watch-only banner, none shows nothing. Attaching still asks for the writer confirmation and re-reads the list. The command "Cirak: Attach to a session from its link" stays for a pasted link.
+
+Settings (all required for an attach, except that exactly one of `consoleSocket` and `consoleUrl` is set; there are no defaults for URLs or paths):
 
 | Setting | Meaning |
 |---|---|
-| `cirakAttach.consoleUrl` | The console, a loopback URL. Read with GET `/api/state` only. |
+| `cirakAttach.consoleSocket` | The dashboard's Unix socket (`dashboard.socket`, absolute): yours, `0600`, in a `0700` directory of yours (code-server runs as the Bridge's user). Read with GET only. |
+| `cirakAttach.consoleUrl` | The console, a loopback URL (`dashboard.addr`). Read with GET `/api/state` only. Set exactly one of `consoleSocket` and `consoleUrl`. |
 | `cirakAttach.opencodeBinary` | Absolute path of the `opencode` client. |
 | `cirakAttach.opencodeUrl` | `harness.opencode.url`, a loopback URL. |
 | `cirakAttach.opencodeUsername` | `harness.opencode.username`, only if it is not `opencode`. |
@@ -19,7 +22,7 @@ Build and check (Node 22.13 or later, no package manager, no network):
     node build.mjs            # dist/cirak-attach-0.1.0.vsix and dist/PROVENANCE.json
     node build.mjs --check    # rebuild and compare with PINNED.json
     node build.mjs --pin      # after a reviewed source change
-    node --test test/         # the extension's own tests
+    node --test test/*.test.ts   # the extension's own tests (Node 24 takes files, not a directory)
 
 Install from the file, never from the marketplace: `code-server --install-extension dist/cirak-attach-0.1.0.vsix`. The `.vsix` is a build output and is not committed.
 

@@ -119,6 +119,14 @@ configuration (no secret; the OpenCode password stays a file path; a key it cann
 hands no page query to an extension, so the link opens the folder and nothing else (ADR-037 DESIGN-QUESTION 1), and that a host whose dashboard is a Unix socket has no loopback
 `cirakAttach.consoleUrl` (DESIGN-QUESTION 2). Both are the maintainer's to decide; the attach itself stays UNVERIFIED in a live code-server.
 
+**The folder session picker and the dashboard socket (task #1201, D72 items 1 and 2).** The maintainer chose the folder (DESIGN-QUESTION 1 (c)) and the socket (DESIGN-QUESTION 2 (a)).
+When you open a **trusted** session folder, the extension reads the console list once (GET only) and looks for the sessions whose directory is that folder: exactly one idle session is
+offered in a notification **Attach to `<harness>:<id>`**, several in a quick pick, a busy one shows the watch-only banner, and none shows nothing. Attaching still asks for the writer
+confirmation and re-reads the list first. The paste-link command ("Cirak: Attach to a session from its link") stays. Set **exactly one** of `cirakAttach.consoleSocket` (the path of
+`dashboard.socket`; code-server must run as the Bridge's user, and the socket must be yours, `0600`, in a `0700` directory of yours, as the dashboard makes it) and
+`cirakAttach.consoleUrl` (a loopback `dashboard.addr`); `--print-settings` prints the one that matches your dashboard. Over the socket the extension knows no address of the console,
+so a busy session's banner offers only "Tell me when it is idle": open the session's page at the console's own address yourself. How this behaves in a live code-server is UNVERIFIED.
+
 ## Terminal commands
 
 The session page also shows commands as text to copy; no button runs anything. A line is built only from a session ID that

@@ -13,7 +13,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 )
 
-// Task #1185: `cirak console install-extension --print-settings [--config path]` prints the code-server settings.json keys of the attach extension (ADR-037)
+// Task #1185 (and task #1201: consoleSocket): `cirak console install-extension --print-settings [--config path]` prints the code-server settings.json keys of the attach extension (ADR-037)
 // from the effective configuration, as one JSON object on stdout. It reads no secret: the OpenCode password is printed as its file path only, and an inline
 // password, an unresolved systemd credential, a URL with userinfo or a URL that is not loopback is never printed. Every key it cannot print is a note on
 // stderr (a key name and a reason, never a value or a path), and the exit is 1 when a key an OpenCode attach needs is missing. It runs no command and writes
@@ -65,7 +65,9 @@ func printAttachSettings(cfgPath string, d consoleDeps) int {
 		}
 	}
 
-	// consoleUrl: the dashboard's loopback HTTP address, the only loopback endpoint that serves GET /api/state without the gate's credentials
+	// the console the extension reads GET /api/state from, exactly one of two keys (the dashboard serves one of the two, never both): consoleUrl from the
+	// dashboard's loopback HTTP address, or consoleSocket from the dashboard's Unix socket (task #1201, D72 item 2: ADR-037 DESIGN-QUESTION 2 option (a); the
+	// extension checks the socket like the Bridge makes it: code-server's user, 0600, in a 0700 directory of that user)
 	dash, derr := dashboard.ConfigFromEnv(get)
 	switch {
 	case derr == nil && dash.Addr != "":
@@ -75,15 +77,16 @@ func printAttachSettings(cfgPath string, d consoleDeps) int {
 			break
 		}
 		out["cirakAttach.consoleUrl"] = "http://" + net.JoinHostPort(host, port)
+	case derr == nil && dash.Socket != "" && cleanAbs(dash.Socket):
+		out["cirakAttach.consoleSocket"] = dash.Socket
 	case derr == nil && dash.Socket != "":
-		note("cirakAttach.consoleUrl", "the dashboard listens on a Unix socket (dashboard.socket) and not on a loopback address; the extension reads the console from a loopback URL only, "+
-			"and dashboard.addr and dashboard.socket are never both set (ADR-037 DESIGN-QUESTION 2, task #1185)", true)
+		note("cirakAttach.consoleSocket", "dashboard.socket is not an absolute clean path", true)
 	case derr != nil:
 		// the dashboard's own configuration does not load (both dashboard.addr and dashboard.socket set, an address that is not a loopback host:port, a bad label): the note names
 		// the keys and never a value (review #1189 F3)
 		note("cirakAttach.consoleUrl", "the dashboard configuration is not valid (dashboard.addr must be 127.0.0.1 or [::1] with a port, and dashboard.addr and dashboard.socket are never both set)", true)
 	default:
-		note("cirakAttach.consoleUrl", "no dashboard address is configured (dashboard.addr)", true)
+		note("cirakAttach.consoleSocket or cirakAttach.consoleUrl", "no dashboard address is configured (dashboard.addr) and no dashboard socket (dashboard.socket)", true)
 	}
 
 	// OpenCode
