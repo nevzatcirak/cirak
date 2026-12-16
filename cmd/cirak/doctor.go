@@ -299,6 +299,9 @@ func (d doctorDeps) unitSource(name string) (*unitEnvironment, error) {
 	return u, nil
 }
 
+// tokenWarnWithin is how long before the deadline doctor starts to warn (5 days; it was 48 hours, task #1203: a deadline up to 720h away needs time to rotate in).
+const tokenWarnWithin = 5 * 24 * time.Hour
+
 // checkTokenDeadline reports the recorded rotation deadline of a local token (no runtime expiry, ADR-019).
 func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 	v := env("CIRAK_TOKEN_EXPIRES")
@@ -314,7 +317,7 @@ func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 	switch {
 	case left <= 0:
 		rep.warn("token deadline passed on %s: run `cirak token rotate` (local mode enforces no expiry, ADR-019)", t.UTC().Format("2006-01-02"))
-	case left < 48*time.Hour:
+	case left < tokenWarnWithin:
 		rep.warn("token deadline in %d hour(s), on %s: run `cirak token rotate` soon", int(left.Hours()), t.UTC().Format("2006-01-02"))
 	default:
 		rep.ok("token deadline in %d day(s), on %s", int(left.Hours()/24), t.UTC().Format("2006-01-02"))

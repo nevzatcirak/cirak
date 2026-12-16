@@ -24,7 +24,7 @@ var commandHelp = []commandInfo{
 	{"status", "", "one screen: running or not, config, mode, token expiry, executions in flight"},
 	{"doctor", "", "diagnose a setup: the single troubleshooting entry point (--smoke runs one real call)"},
 	{"connect", "[--tunnel cloudflared]", "print the connector values for Claude Chat; --tunnel starts an EXPERIMENTAL Cloudflare quick tunnel (a third party sees the traffic)"},
-	{"token", "rotate", "write a fresh token to a new file and point the config at it"},
+	{"token", "rotate [--valid-for 168h]", "write a fresh token to a new file and point the config at it; --valid-for sets its lifetime (within limits.token_max_lifetime, at most 720h)"},
 	{"upgrade", "", "download and verify the signed release (cosign bundle over checksums.txt) and replace the running binary; --insecure-checksum-only for sha256 only"},
 	{"uninstall", "", "remove the user service file Cirak wrote (--purge: also its own config, token and state)"},
 	{"config", "check | import", "check the configuration a start would use; import a unit's environment"},
