@@ -146,7 +146,14 @@ func (f *fake) Abort(context.Context, string) error {
 }
 func setup(t *testing.T, f *fake) *Manager {
 	t.Helper()
-	m := NewWithTiming(f, time.Second, 2*time.Millisecond)
+	return setupWindow(t, f, time.Second)
+}
+
+// setupWindow is setup with another monitor window. The ordinary one is a second; a fixture that must hold a run in waiting_for_permission while the test does other things
+// needs a window longer than the slowest runner (task #1214).
+func setupWindow(t *testing.T, f *fake, window time.Duration) *Manager {
+	t.Helper()
+	m := NewWithTiming(f, window, 2*time.Millisecond)
 	t.Cleanup(m.Close)
 	return m
 }

@@ -319,6 +319,30 @@ func TestWorkspaceIdentityRecheckBeforeTheWrite(t *testing.T) {
 	})
 }
 
+// Task #1214 (the flake of the "workspace replaced" subtest above): setup() gives the manager a ONE-SECOND monitor window (NewWithTiming(f, time.Second, 2ms)) and a manager
+// built that way has no monitorMax, so at the end of the window the monitor ends the run as MONITOR_EXPIRED, which is "not waiting for a permission". A fixture that took
+// longer than a second (a loaded CI runner with -race: the failure took 1.23 s) therefore found the pending permission gone before the call and got NOT_FOUND where the
+// test wants FORBIDDEN. The product is right (a run that is past its monitor window is not offered for a reply, and a real Bridge follows a waiting run up to monitorMax);
+// the fixture's window was too short. The reply fixtures now get a long one, and this test pins that the permission outlives the old window.
+func TestAReplyFixtureOutlivesTheOneSecondWindowOfSetup(t *testing.T) {
+	fx := newReplyFixture(t)
+	time.Sleep(1300 * time.Millisecond) // longer than the window setup() gives an ordinary manager
+	got, err := fx.m.Snapshot(context.Background(), fx.x.ID)
+	if err != nil || got.State != "waiting_for_permission" {
+		t.Fatalf("after 1.3 s the fixture's run is %q (%v): the monitor's window ended it", got.State, err)
+	}
+	// the re-check test's own case, after the delay: still FORBIDDEN, never NOT_FOUND
+	other, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, _ := fx.m.find(fx.x.ID)
+	fx.ev.setHook(func() { x.mu.Lock(); x.workspace = other; x.mu.Unlock() })
+	_, err = fx.m.ReplyPermission(fx.ctx(), fx.in())
+	wantErr(t, err, "FORBIDDEN", "")
+	fx.noSideEffects("replaced workspace after a slow fixture")
+}
+
 // Review #285 B P3-1: a native 401/403/429/5xx may have been processed: UNKNOWN_OUTCOME, never a
 // definite refusal, and the record allows exactly one explicit supersede.
 func TestNativeAuthAndServerFailuresAreUnknownOutcome(t *testing.T) {

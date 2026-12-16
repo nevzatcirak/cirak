@@ -229,6 +229,9 @@ func (s markedSource) PermissionView(ctx context.Context, session string) (openc
 	return s.inner.PermissionView(ctx, session)
 }
 
+// replyFixtureWindow is the monitor window of the reply fixtures: far longer than any test or runner (the fixture's manager is closed at the end of the test).
+const replyFixtureWindow = 10 * time.Minute
+
 type replyFixture struct {
 	t    *testing.T
 	m    *Manager
@@ -264,7 +267,8 @@ func newReplyFixture(t *testing.T) *replyFixture {
 		}
 		return batchOf("available", p)
 	}
-	fx.m, fx.f, fx.x = waitingExecution(t, nil, fx.src)
+	// a long monitor window: the fixture must not outlive it on a slow runner (task #1214); the product follows a waiting run up to monitorMax
+	fx.m, fx.f, fx.x = waitingExecutionWindow(t, nil, fx.src, replyFixtureWindow)
 	fx.m.SetPermissionSource(markedSource{fx.src, fx.ev})
 	fx.mu.Lock()
 	fx.exec = fx.x.ID
