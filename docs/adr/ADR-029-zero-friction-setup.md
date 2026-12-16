@@ -219,7 +219,7 @@ Claude? [y/N]` (default no); `--yes` never prints. A token is never in the confi
 dashboard (unchanged).
 
 `cirak token rotate` writes a fresh token to a **new** `0600` file next to the old one (an existing file is referenced,
-not regenerated: the ADR-027 rule), points the config at it with the 168 h deadline, then **tells the user what rotation
+not regenerated: the ADR-027 rule), points the config at it with the 168 h deadline (task #1203, D72 item 4: `--valid-for <Go duration>` sets another one, at least 1 minute and at most `limits.token_max_lifetime`, itself at most 720 h; above the limit the command refuses and names the key; `cirak doctor` warns from 5 days before the deadline), then **tells the user what rotation
 costs**: it takes effect at the next Bridge restart (ADR-019) and the connector must be removed and added again. It does
 not restart the Bridge itself unless the user answers yes, and it goes through the restart guard of decision E. The old
 token stays valid until that restart (ADR-019: stopping the service revokes it at once).

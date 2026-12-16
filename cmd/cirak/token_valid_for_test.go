@@ -56,7 +56,7 @@ func TestRotateValidForSetsTheDeadlineWithinTheLimit(t *testing.T) {
 }
 
 func TestRotateValidForAboveTheLimitRefusesAndNamesTheKeyToRaise(t *testing.T) {
-	for _, c := range []struct{ limit, valid string }{{"168h", "720h"}, {"168h", "169h"}, {"24h", "25h"}, {"24h", "168h"}, {"720h", "720h1s"}} {
+	for _, c := range []struct{ limit, valid string }{{"168h", "720h"}, {"168h", "169h"}, {"24h", "25h"}, {"24h", "168h"}} {
 		h := newRotHarness(t)
 		h.cfg.TokenMaxLifetime = c.limit
 		cfgBefore := readF(t, h.cfg.Path)
@@ -80,7 +80,7 @@ func TestRotateValidForAboveTheLimitRefusesAndNamesTheKeyToRaise(t *testing.T) {
 }
 
 func TestRotateValidForRefusesWhatIsNotAPositiveBoundedDuration(t *testing.T) {
-	for _, v := range []string{"", "0", "0s", "0h", "-1h", "-24h", "abc", "1d", "7 days", "1h30", "NaN", "Inf", "1e3h", "721h", "9999h", "30s", "59s", "1ms", "--restart"} {
+	for _, v := range []string{"", "0", "0s", "0h", "-1h", "-24h", "abc", "1d", "7 days", "1h30", "NaN", "Inf", "1e3h", "721h", "720h1s", "9999h", "30s", "59s", "1ms", "--restart"} {
 		h := newRotHarness(t)
 		h.cfg.TokenMaxLifetime = "720h"
 		cfgBefore := readF(t, h.cfg.Path)
@@ -168,6 +168,25 @@ func TestDoctorWarnsFromFiveDaysBeforeTheTokenDeadline(t *testing.T) {
 		}
 		if c.warn && c.left > 0 && !strings.Contains(out.String(), "cirak token rotate") {
 			t.Errorf("left %v: the warning does not point at the rotation: %q", c.left, out.String())
+		}
+	}
+}
+
+// the documents say what the command does (QUICKSTART section 8, the help line, ADR-029)
+func TestTheDocumentsNameValidForAndTheFiveDayWarning(t *testing.T) {
+	for file, wants := range map[string][]string{
+		"../../docs/QUICKSTART.md":                      {"cirak token rotate --valid-for", "**`--valid-for <duration>`**", "at most `limits.token_max_lifetime`", "720h", "names the key to raise", "warns from **5 days**", "MinLongLivedTokenLength", "`7d` is not one"},
+		"../../docs/adr/ADR-029-zero-friction-setup.md": {"`--valid-for <Go duration>`", "task #1203", "warns from 5 days"},
+		"help.go": {"--valid-for 168h", "limits.token_max_lifetime, at most 720h"},
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range wants {
+			if !strings.Contains(string(b), w) {
+				t.Errorf("%s lacks %q", file, w)
+			}
 		}
 	}
 }

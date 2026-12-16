@@ -30,12 +30,15 @@ import (
 // through the restart guard of decision E, which runs BEFORE anything is written: a restart that cannot be made safe
 // leaves the files as they were.
 
-const tokenUsage = `usage: cirak token rotate [--config path] [--restart] [--force]
+const tokenUsage = `usage: cirak token rotate [--config path] [--valid-for duration] [--restart] [--force]
 
 Writes a fresh token to a new 0600 file next to the current one, points the config at it (token.file and a
-token.expires of at most 168h) and tells you what the rotation costs. The token is never printed. The old file is not
-touched; its token stays valid until the Bridge restarts. --restart (or a yes to the question on a terminal) stops and
-starts the user service after the restart guard says no execution is in flight; --force overrides the guard.
+token.expires, 168h from now unless --valid-for says otherwise) and tells you what the rotation costs. The token is
+never printed. The old file is not touched; its token stays valid until the Bridge restarts. --valid-for takes a Go
+duration (for example 24h or 336h), at least 1m, and may not exceed limits.token_max_lifetime (itself at most 720h):
+above it the command refuses, writes nothing and names the key to raise. Without --valid-for the deadline is 168h, or
+limits.token_max_lifetime when that is smaller. --restart (or a yes to the question on a terminal) stops and starts
+the user service after the restart guard says no execution is in flight; --force overrides the guard.
 `
 
 type tokenDeps struct {
@@ -47,6 +50,28 @@ type tokenDeps struct {
 type tokenFlags struct {
 	config         string
 	restart, force bool
+	validFor       time.Duration // --valid-for; validForSet says it was given
+	validForSet    bool
+}
+
+// minValidFor is the shortest deadline --valid-for accepts: a rotation that expires at once is not a rotation (the deadline is written in whole seconds).
+const minValidFor = time.Minute
+
+// parseValidFor reads --valid-for: a Go duration in [1m, the 720h ceiling]. The bound of limits.token_max_lifetime is checked once the config is loaded.
+func parseValidFor(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil || d < minValidFor || d > security.TokenMaxLifetimeCeiling {
+		return 0, fmt.Errorf("--valid-for must be a Go duration of at least %s and at most %s, such as 168h (got %q)", minValidFor, shortDur(security.TokenMaxLifetimeCeiling), s)
+	}
+	return d, nil
+}
+
+// shortDur writes a whole number of hours as 168h, any other duration as Go does.
+func shortDur(d time.Duration) string {
+	if d%time.Hour == 0 {
+		return fmt.Sprintf("%dh", d/time.Hour)
+	}
+	return d.String()
 }
 
 func parseTokenFlags(args []string, stdout, stderr io.Writer) (tokenFlags, error) {
@@ -54,6 +79,7 @@ func parseTokenFlags(args []string, stdout, stderr io.Writer) (tokenFlags, error
 	fs := flag.NewFlagSet("token rotate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&f.config, "config", "", "path of the config file (the default path is used when omitted)")
+	validFor := fs.String("valid-for", "", "how long the new token is valid, a Go duration of at least 1m, such as 168h (default 168h; at most limits.token_max_lifetime, itself at most 720h)")
 	fs.BoolVar(&f.restart, "restart", false, "restart the user service after the rotation (through the restart guard)")
 	fs.BoolVar(&f.force, "force", false, "continue although an execution is in flight")
 	// help is asked for, so it goes to standard output; a mistake keeps its message on standard error
@@ -68,6 +94,14 @@ func parseTokenFlags(args []string, stdout, stderr io.Writer) (tokenFlags, error
 	}
 	if fs.NArg() != 0 {
 		return f, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	fs.Visit(func(x *flag.Flag) { f.validForSet = f.validForSet || x.Name == "valid-for" })
+	if f.validForSet {
+		d, err := parseValidFor(*validFor)
+		if err != nil {
+			return f, err
+		}
+		f.validFor = d
 	}
 	return f, nil
 }
@@ -148,6 +182,14 @@ func (r *rotation) run(ctx context.Context) error {
 	life := tokenValidity
 	if maxLife < life {
 		life = maxLife
+	}
+	if r.f.validForSet {
+		// an explicit deadline is never silently shortened: above the limit the command refuses before anything is written and names the key to raise
+		if r.f.validFor > maxLife {
+			return fmt.Errorf("--valid-for %s is above limits.token_max_lifetime (%s): raise limits.token_max_lifetime (CIRAK_TOKEN_MAX_LIFETIME) in the config to at least %s first (it may not exceed %s); nothing was written",
+				shortDur(r.f.validFor), shortDur(maxLife), shortDur(r.f.validFor), shortDur(security.TokenMaxLifetimeCeiling))
+		}
+		life = r.f.validFor
 	}
 	now := r.d.now().UTC().Truncate(time.Second)
 	expires := now.Add(life)
