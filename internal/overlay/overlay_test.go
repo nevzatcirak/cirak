@@ -153,20 +153,20 @@ func TestCorruptionTableIsUnknownNeverEmpty(t *testing.T) {
 		data []byte
 		mode os.FileMode
 	}{
-		"not json":        {[]byte("{"), 0o600},
-		"trailing data":   {append(append([]byte{}, good...), []byte(" {}")...), 0o600},
-		"unknown key":     {mutate(func(m map[string]any) { m["extra"] = 1 }), 0o600},
-		"missing sum":     {mutate(func(m map[string]any) { delete(m, "sum") }), 0o600},
-		"null entries":    {mutate(func(m map[string]any) { m["entries"] = nil }), 0o600},
-		"bad version":     {mutate(func(m map[string]any) { m["v"] = 2 }), 0o600},
-		"bad sum":         {mutate(func(m map[string]any) { m["sum"] = strings.Repeat("0", 64) }), 0o600},
-		"changed value":   {mutate(func(m map[string]any) { m["generation"] = 9 }), 0o600},
-		"claudecode id":   {fileBytes(&snapshot{generation: 1, entries: map[string]Entry{"claudecode:" + strings.Repeat("a", 36): {SessionID: "claudecode:" + strings.Repeat("a", 36), ArchivedAt: time.Now().UTC().Truncate(time.Second), Principal: "op"}}}), 0o600},
-		"over entries":    {fileBytes(snapOf(1, many...)), 0o600},
-		"wrong mode":      {good, 0o644},
-		"over size":       {append(append([]byte{}, good...), bytes.Repeat([]byte(" "), MaxFileBytes)...), 0o600},
-		"bad principal":   {bytes.ReplaceAll(good, []byte(`"op"`), []byte(`"o p"`)), 0o600},
-		"bad archived_at": {bytes.ReplaceAll(good, []byte("2026-11-16T01:02:03Z"), []byte("yesterday")), 0o600},
+		"not json":                {[]byte("{"), 0o600},
+		"trailing data":           {append(append([]byte{}, good...), []byte(" {}")...), 0o600},
+		"unknown key":             {mutate(func(m map[string]any) { m["extra"] = 1 }), 0o600},
+		"missing sum":             {mutate(func(m map[string]any) { delete(m, "sum") }), 0o600},
+		"null entries":            {mutate(func(m map[string]any) { m["entries"] = nil }), 0o600},
+		"bad version":             {mutate(func(m map[string]any) { m["v"] = 2 }), 0o600},
+		"bad sum":                 {mutate(func(m map[string]any) { m["sum"] = strings.Repeat("0", 64) }), 0o600},
+		"changed value":           {mutate(func(m map[string]any) { m["generation"] = 9 }), 0o600},
+		"malformed claudecode id": {fileBytes(&snapshot{generation: 1, entries: map[string]Entry{"claudecode:" + strings.Repeat("a", 36): {SessionID: "claudecode:" + strings.Repeat("a", 36), ArchivedAt: time.Now().UTC().Truncate(time.Second), Principal: "op"}}}), 0o600},
+		"over entries":            {fileBytes(snapOf(1, many...)), 0o600},
+		"wrong mode":              {good, 0o644},
+		"over size":               {append(append([]byte{}, good...), bytes.Repeat([]byte(" "), MaxFileBytes)...), 0o600},
+		"bad principal":           {bytes.ReplaceAll(good, []byte(`"op"`), []byte(`"o p"`)), 0o600},
+		"bad archived_at":         {bytes.ReplaceAll(good, []byte("2026-11-16T01:02:03Z"), []byte("yesterday")), 0o600},
 	}
 	var dup []byte
 	{
@@ -378,7 +378,7 @@ func TestIdempotenceAndBounds(t *testing.T) {
 			t.Fatal("an entry was dropped or added at the size bound")
 		}
 	})
-	t.Run("claudecode and malformed ids never become entries", func(t *testing.T) {
+	t.Run("malformed claudecode and other malformed ids never become entries", func(t *testing.T) {
 		s := open(t, newDir(t), true)
 		for _, id := range []string{"claudecode:" + strings.Repeat("a", 36), "ses_x", "opencode:bad", ""} {
 			if _, _, err := s.Archive(bg, id, "op"); KindOf(err) != KindInvalidID {

@@ -1512,7 +1512,8 @@ then reports `profile: "worker"`. The keys:
 
 `archive_session {session_id}`, `unarchive_session {session_id}` and `close_session {session_id}` ->
 `{session_id, archived, changed, archived_at?, interrupt?}`. `session_id` is `opencode:<id>` (the input
-schema has that one property, `SessionInput`). `archived` is the overlay state after the call;
+schema has that one property, `SessionInput`), or, for `archive_session` and `unarchive_session` with the Claude adapter enabled, the
+canonical `claudecode:<uuid>` (ADR-025 A1, D77; see the Claude bullet below). `archived` is the overlay state after the call;
 `changed` is false for an idempotent no-op (archiving an archived session, unarchiving one that is not
 archived); `archived_at` (RFC 3339) is set by `archive_session` and `close_session`; `interrupt`
 (`interrupted` or `none`) is set by `close_session` only (a `failed` interrupt never reaches a result: the
@@ -1537,6 +1538,16 @@ call is refused and the overlay is unchanged).
   (`archived=1` shows it), and `send_prompt` to it is refused `FORBIDDEN` with reason `session_archived`
   from an in-memory snapshot with no I/O and no native call (D18 Q1). `list_sessions`, `find_sessions`,
   `get_session` and `get_repository` are unchanged (D18 Q2); no authorization decision reads the overlay.
+- **A Claude Code session (ADR-025 A1, D77).** The overlay entry is the canonical `claudecode:<uuid>`. The same guards as an OpenCode
+  session (read-only, the Claude ACL or root admission, a lifecycle root with the `archive` mode, the overlay write role, the shared cap,
+  the re-check before the write), with "idle" meaning: the Claude executor's lifecycle reservation is taken (refused `SESSION_BUSY` while
+  a Bridge run holds the session; a new run is refused `SESSION_BUSY` while it is held) and the single-writer scan (ADR-035 S3a) answers
+  `none`, before and again right before the write. `found` is `SESSION_BUSY` reason `interactive_holder` (no pid); anything else is
+  `FORBIDDEN` reason `holder_scan_unknown` (the two-user mode has no scan and never archives a Claude session). No native transcript read and
+  no write outside the overlay. A new run on an archived Claude session is refused `FORBIDDEN` reason `session_archived` (a replay of an
+  earlier key is still returned). The dashboard hides an archived Claude row like an OpenCode one. `close_session` is OpenCode-only.
+  **Downgrade:** a binary from before A1 reads an overlay holding a Claude entry as invalid (fail closed); unarchive the Claude sessions
+  before a downgrade.
 - **No native write for archive or unarchive.** The preconditions are native READS. `close_session`
   makes at most one native write, the `POST /session/:id/abort` of the existing interrupt path, and only
   while a Bridge execution holds the session's guard.

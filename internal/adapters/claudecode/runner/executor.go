@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -99,7 +100,10 @@ type Executor struct {
 	closed bool
 	runs   map[string]*run
 	busy   map[string]string
-	keys   map[string]string
+	// lifecycle holds the ADR-025 A1 lifecycle reservations (lifecycle.go): a token per session, never an execution ID.
+	lifecycle    map[string]string
+	archiveCheck atomic.Pointer[func(string) bool]
+	keys         map[string]string
 	// lastEnd is the end of the Bridge's last run on each session (memory only: a restart forgets it, and the quiet-transcript check then treats
 	// any recent write as foreign, ADR-035 section 4).
 	lastEnd  map[string]time.Time
@@ -188,7 +192,7 @@ func New(cfg Config) (*Executor, error) {
 	if err := claudecode.CheckSessionACL(cfg.Sessions, cfg.AllowedSessions); err != nil {
 		return nil, err
 	}
-	e := &Executor{cfg: cfg, sessions: map[string]claudecode.Session{}, runs: map[string]*run{}, busy: map[string]string{},
+	e := &Executor{cfg: cfg, sessions: map[string]claudecode.Session{}, runs: map[string]*run{}, busy: map[string]string{}, lifecycle: map[string]string{},
 		keys: map[string]string{}, lastEnd: map[string]time.Time{}, fps: map[string][32]byte{}, pending: map[string]chan struct{}{}, closing: make(chan struct{})}
 	for _, s := range cfg.Sessions {
 		if !cfg.Locks.Held(s.ID) {
@@ -329,9 +333,15 @@ retry:
 			return execution.Execution{}, false, ctx.Err()
 		}
 	}
-	if e.busy[req.Session] != "" {
+	// ADR-025 A1: the archive check shares this critical section with the busy check, after the replay and pending-key branches (a replay
+	// returns an earlier execution and starts nothing). An archive that committed is seen here; one in flight holds the lifecycle reservation.
+	if e.archivedLocked(req.Session) {
 		e.mu.Unlock()
-		return execution.Execution{}, false, execution.Fail("SESSION_BUSY", "session has an active or uncertain execution")
+		return execution.Execution{}, false, &execution.Error{Code: "FORBIDDEN", Message: "session is archived", Reason: "session_archived"}
+	}
+	if e.busy[req.Session] != "" || e.lifecycle[req.Session] != "" {
+		e.mu.Unlock()
+		return execution.Execution{}, false, execution.Fail("SESSION_BUSY", "session has an active or uncertain execution or a lifecycle change in flight")
 	}
 	// Reserve the guard before any IO, so unrelated sessions are not blocked. The child
 	// slot is taken only after the preflight: a session that is refused is told so
