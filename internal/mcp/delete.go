@@ -65,6 +65,7 @@ const (
 	reasonTreeChanged    = "tree_changed"
 	reasonConfirm        = "confirmation_mismatch"
 	reasonClaudeDelete   = "claude_delete_unsupported"
+	reasonStoreUnsafe    = "store_component_unsafe"
 	reasonDeleteState    = "delete_state_unavailable"
 	reasonTreeHidden     = "tree_not_deletable"
 	reasonPreviewBusy    = "session_busy"
@@ -365,13 +366,23 @@ func (s *Server) deleteRun(ctx context.Context, c *DeleteConfig, a args, ev *del
 		return DeleteOutput{}, execution.Fail("FORBIDDEN", "mutations disabled on this bridge")
 	}
 	if strings.HasPrefix(a.SessionID, "claudecode:") {
-		// D65 Q2: no S2 until Claude Code documents a per-session delete.
-		return DeleteOutput{}, deleteRefusal("FORBIDDEN", reasonClaudeDelete, "Claude Code sessions cannot be deleted (no supported per-session delete); archive it, it ages out under cleanupPeriodDays")
+		// ADR-036 S2 (D75 item 3, D77): a canonical id with the Claude adapter enabled takes the Claude path; anything else is refused.
+		cid, ok := s.claudeID(a.SessionID)
+		if !ok {
+			return DeleteOutput{}, deleteRefusal("FORBIDDEN", reasonClaudeDelete, "a Claude Code session can be deleted only through the enabled Claude adapter, by its canonical id")
+		}
+		return s.deleteGuarded(ctx, c, a, ev, func() (DeleteOutput, error) { return s.deleteClaudeOnce(ctx, c, a, cid, ev) })
 	}
 	id, e := native(a.SessionID)
 	if e != nil {
 		return DeleteOutput{}, e
 	}
+	return s.deleteGuarded(ctx, c, a, ev, func() (DeleteOutput, error) { return s.deleteOnce(ctx, c, a, id, ev) })
+}
+
+// deleteGuarded is the part of delete_session both harnesses share: the typed id confirmation (guard 6) and the idempotency record of a call
+// that sent its write (a replay makes no second write and writes no line).
+func (s *Server) deleteGuarded(_ context.Context, c *DeleteConfig, a args, ev *deleteEvidence, once func() (DeleteOutput, error)) (DeleteOutput, error) {
 	if a.ConfirmSessionID != a.SessionID {
 		return DeleteOutput{}, deleteRefusal("INVALID_INPUT", reasonConfirm, "confirm_session_id must equal session_id byte for byte")
 	}
@@ -388,7 +399,7 @@ func (s *Server) deleteRun(ctx context.Context, c *DeleteConfig, a args, ev *del
 		}
 		return out, nil
 	}
-	out, err := s.deleteOnce(ctx, c, a, id, ev)
+	out, err := once()
 	c.settle(a.IdempotencyKey, rec, ev.sent, out, err)
 	return out, err
 }
@@ -860,4 +871,4 @@ func (s *Server) previewBusy(ctx context.Context, client *opencode.Client, tree 
 }
 
 // deleteSessionDescription is the tool description (ADR-036 sections 3.1, 4 and 5).
-const deleteSessionDescription = "Permanently delete one OpenCode session tree natively (irreversible): it removes the native session records and messages of the session and of its whole child tree, and never the working directory, repository files, Git data, worktrees or snapshots (not_removed lists what stays). Refused unless: the session is under a lifecycle root with the delete mode and is not on the operator's static ACL; it was archived with archive_session at least delete_min_archived_hours (default 24) before, counted from no earlier than delete was enabled for the root; confirm_session_id equals session_id and confirm_tree_size equals the live tree size (read get_session delete_preview); every session of the tree is idle with no pending permission, no unfinished message and no Bridge execution (a stuck unknown one is released by the operator first; there is no force). Capped by delete_per_hour in sessions removed. Makes exactly one native DELETE after an audit record and never retries it: an unproved outcome is UNKNOWN_OUTCOME, and the same idempotency_key returns the recorded outcome. Claude Code sessions are refused. Configure per-call approval for this tool: the server cannot verify a human approved (human_verified=false). Unavailable under CIRAK_READ_ONLY."
+const deleteSessionDescription = "Permanently delete one OpenCode session tree natively (irreversible): it removes the native session records and messages of the session and of its whole child tree, and never the working directory, repository files, Git data, worktrees or snapshots (not_removed lists what stays). Refused unless: the session is under a lifecycle root with the delete mode and is not on the operator's static ACL; it was archived with archive_session at least delete_min_archived_hours (default 24) before, counted from no earlier than delete was enabled for the root; confirm_session_id equals session_id and confirm_tree_size equals the live tree size (read get_session delete_preview); every session of the tree is idle with no pending permission, no unfinished message and no Bridge execution (a stuck unknown one is released by the operator first; there is no force). Capped by delete_per_hour in sessions removed. Makes exactly one native DELETE after an audit record and never retries it: an unproved outcome is UNKNOWN_OUTCOME, and the same idempotency_key returns the recorded outcome. A claudecode: session (the Claude adapter enabled, admitted by root) is deleted by removing its documented local files once (the transcript and its projects/, file-history/, uploads/ and dev-mods/ entries; fd-relative, never following a symlink), with confirm_tree_size 1, and is also refused while an interactive claude may hold it (found: SESSION_BUSY interactive_holder; cannot tell: FORBIDDEN holder_scan_unknown). Configure per-call approval for this tool: the server cannot verify a human approved (human_verified=false). Unavailable under CIRAK_READ_ONLY."

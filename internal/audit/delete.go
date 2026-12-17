@@ -30,7 +30,7 @@ var deleteFields = map[string]field{
 	"outcome":        s(`deleted|unknown|refused`, false),
 	"error_code":     s(`[A-Z_]{1,32}`, false),
 	"reason":         s(`[a-z0-9_]{1,48}`, false),
-	"session_id":     s(`opencode:ses[A-Za-z0-9_-]{1,253}`, false),
+	"session_id":     s(`opencode:ses[A-Za-z0-9_-]{1,253}|claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`, false), // ADR-036 S2: the canonical Claude id
 	"root_id":        n(2),
 	"tree_size":      n(3),
 	"still_present":  n(3),

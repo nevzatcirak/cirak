@@ -191,6 +191,7 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	case "get_session":
 		out := s.claudeView(ctx, sess)
 		out.Instructions = s.instructionsAt(sess.Root, projects.HarnessClaude)
+		out.DeletePreview = s.claudeDeletePreview(sess)
 		return out, nil
 	case "read_session_history":
 		return s.claudeHistory(ctx, &sess, id, a, "")

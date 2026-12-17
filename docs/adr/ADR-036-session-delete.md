@@ -196,7 +196,7 @@ Deleting one transcript plus the per-session directories of C7 by hand would rel
 - C9: two directories are unverified;
 - other references to the session are unknown, for example `history.jsonl` lines (C3).
 
-**Recommendation (Q2): S2 is not built until Claude Code documents a per-session delete.** Until then:
+*(Superseded: D75 item 3 asked for S2 now; it is built, section 9 S2.)* **Recommendation (Q2): S2 is not built until Claude Code documents a per-session delete.** Until then:
 - a `claudecode:` session is cleaned up by `archive_session` (overlay);
 - the store is bounded by the CLI's own `cleanupPeriodDays`;
 - `delete_session` on a `claudecode:` id returns `FORBIDDEN` with the reason `claude_delete_unsupported`.
@@ -532,7 +532,7 @@ live Bridge). Choices the record left open, written down here:
   non-Git directory is `FORBIDDEN non_git` and an unfinished native message is `SESSION_BUSY`, as for archive. Cleaning them up through
   Chat would need a maintainer decision (an open question in the S1 report).
 
-### S2: Claude Code delete (NOT BUILT: D65 Q2 answered "no S2" until a supported per-session delete exists)
+### S2: Claude Code delete (BUILT, task #1222: D75 item 3 reversed D65 Q2; D77 opened the overlay first, ADR-025 A1)
 
 - **Would remove, per documented paths (C1, C7):**
   - the transcript;
@@ -545,6 +545,34 @@ live Bridge). Choices the record left open, written down here:
 - **UNVERIFIED items (C8, C9)** are listed in the tool result as "not removed".
 - **RED tests:** a symlinked component is refused; nothing outside `~/.claude` is touched (recorded-unlink sentinel); a live holder is
   refused.
+
+**As built (task #1222, D75 item 3, D77).** Built as specified above, on top of ADR-025 A1 (the `claudecode:<uuid>` overlay entry, so
+archive-first applies):
+- **Removal** (`internal/claudewire/remove_unix.go`, `unix` only; elsewhere `claude_delete_unsupported`). It opens "/" and every component
+  down to `projects/<name>` with `openat(O_NOFOLLOW|O_DIRECTORY)`, each with the device and inode the admission recorded (a symlink in the
+  chain is refused, a changed one is `ErrChainChanged`). It verifies the transcript's identity, resolves the four directory targets
+  fd-relative (a symlinked or wrong-type target or parent, or another device, refuses) and walks them within 20000 entries and depth 32,
+  all before the first unlink (`CheckRemoval` is that half alone). It then empties each directory (subdirectories opened `O_NOFOLLOW` on the
+  same device; any other entry unlinked, never followed), removes it, removes the transcript last, and reads every target again for the
+  proof. The claudecode pure core keeps its import rule: it exposes the chain read-only (`Admitted.Chain`, `ConfigRoot`) and the error
+  values; the `x/sys/unix` code lives in `claudewire`.
+- **Tool** (`internal/mcp/delete_claude.go`): the guards of the CONTRACTS entry (S1's as they apply to a session with no child, the session
+  admitted by root, `confirm_tree_size` 1, the Claude executor's lifecycle reservation, the single-writer scan with `found` ->
+  `SESSION_BUSY` `interactive_holder` and anything but `none` -> `FORBIDDEN` `holder_scan_unknown`, the removal's check
+  `store_component_unsafe` / `tree_too_large`), the re-check under the reservation, the intent line, one removal never retried, the
+  proof, the tombstone. The idempotency record and the audit lines are S1's; the delete audit's `session_id` shape takes the canonical
+  Claude id. `get_session` carries the preview.
+- **Not removed** (`not_removed`): `session-env`, `shell-snapshots` (C9), `history.jsonl` lines (C3), the temp-directory scratchpad (C7)
+  and `single_session_hand_delete_unverified` (C8).
+- **Tests** (a real temporary HOME for the removal, fakes for the tool): the five targets removed and the other session, the unverified
+  paths, a sentinel outside the configuration directory and the repository kept; every recorded unlink under the configuration directory;
+  the transcript last; a symlinked target, a symlinked parent, a symlinked `projects/<name>/<uuid>/` and a file in place of a directory
+  each refused before any unlink, the symlink's target untouched; a symlink entry inside a session directory unlinked, not followed; a
+  changed chain refused; the depth bound; the tool's happy path (scans, checks, intent line, removal, result line, in that order) and
+  replay; each guard (a holder without its pid, an unknown scan, a Bridge run, a tree size other than 1, an unsafe or changed store, the
+  bound, read-only, the static ACL, no admission, a latched writer, an adapter without the removal, archive-first, a root without the delete
+  mode); each re-check under the reservation; an unproved removal `UNKNOWN_OUTCOME`; the preview. **Live behaviour UNVERIFIED** (C8:
+  single-session hand deletion is not documented by Claude Code).
 
 ### S3: Retention and the console
 
