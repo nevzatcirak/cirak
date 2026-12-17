@@ -134,7 +134,7 @@ func TestHolderStateBySessionIDInSingleUser(t *testing.T) {
 	proc.set(30, procEntry{uid: uid, exe: holderExe, cmdline: []string{"claude", "--resume", workerUUID}})
 	proc.set(20, procEntry{uid: uid, exe: holderExe, cmdline: []string{"claude", "--resume=" + workerUUID}})
 	check("two holders", "found", []int{20, 30})
-	proc.set(40, procEntry{uid: uid, exe: "/usr/bin/node", exeErr: syscall.EACCES})
+	proc.set(40, procEntry{uid: uid, exe: "/usr/bin/node", exeErr: syscall.EIO})
 	check("an unreadable candidate", "unknown", nil)
 	proc.del(40)
 	proc.pidErr = syscall.ENOSYS

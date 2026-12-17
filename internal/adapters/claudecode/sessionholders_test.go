@@ -113,7 +113,7 @@ func TestSessionScanHostileCommandLines(t *testing.T) {
 	}{
 		"the uuid only as argv[0]":         {fakeProcess{uid: 1000, exe: suClaude, cmdline: []string{scanUUID}}, 0},
 		"a huge argument list without it":  {fakeProcess{uid: 1000, exe: suClaude, cmdline: big}, 0},
-		"a huge list ending with it":       {fakeProcess{uid: 1000, exe: suClaude, cmdline: append(append([]string{}, big...), scanUUID)}, 1},
+		"a huge list ending with it":       {fakeProcess{uid: 1000, exe: suClaude, cmdline: append(append([]string{}, big...), "--resume", scanUUID)}, 1},
 		"grep of the uuid":                 {fakeProcess{uid: 1000, exe: "/usr/bin/grep", cmdline: []string{"grep", scanUUID}}, 0},
 		"a binary named claude elsewhere":  {fakeProcess{uid: 1000, exe: "/tmp/claude", cmdline: []string{"claude", "--resume", scanUUID}}, 0},
 		"a family look-alike":              {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude-evil/x", cmdline: []string{"x", "--resume", scanUUID}}, 0},
@@ -135,7 +135,7 @@ func TestSessionScanNeverAnswersNoneForWhatItCouldNotRead(t *testing.T) {
 	for name, p := range map[string]fakeProcess{
 		"unreadable cmdline":      {uid: 1000, exe: suClaude, cmdErr: syscall.EACCES},
 		"unreadable node cmdline": {uid: 1000, exe: "/usr/bin/node", cmdErr: syscall.EIO},
-		"unreadable exe":          {uid: 1000, exeErr: syscall.EACCES},
+		"unreadable exe (EIO)":    {uid: 1000, exeErr: syscall.EIO},
 		"unreadable owner":        {ownErr: syscall.EIO},
 	} {
 		f := newFakeProc(map[int]fakeProcess{4: p, 5: resumes(5)})
@@ -199,5 +199,57 @@ func TestSessionScanSkipsOwnChildrenAndBoundsThePIDs(t *testing.T) {
 	got, err = suScan(newFakeProc(map[int]fakeProcess{7: resumes(7, "--resume", scanUUID)})).Holders(context.Background(), scanUUID, map[int]bool{7: true})
 	if err != nil || len(got) != 0 {
 		t.Fatalf("own child: pids=%v err=%v", got, err)
+	}
+}
+
+// Review #1229 P2-2: an own-uid process whose exe cannot be read (EACCES: the non-dumpable systemd user helper "(sd-pam)") is not a holder when its
+// world-readable command line cannot name the session; it does not make every scan unknown. When the command line names the uuid, or cannot be read
+// either, the answer stays unknown. Any other exe error stays unknown.
+func TestSessionScanAnUnreadableExeFallsBackToTheCommandLine(t *testing.T) {
+	sdpam := fakeProcess{uid: 1000, exeErr: syscall.EACCES, cmdline: []string{"(sd-pam)"}}
+	got, err := suScan(newFakeProc(map[int]fakeProcess{900: sdpam})).Holders(context.Background(), scanUUID, nil)
+	if err != nil || len(got) != 0 {
+		t.Errorf("(sd-pam) alone: pids=%v err=%v, want none", got, err)
+	}
+	got, err = suScan(newFakeProc(map[int]fakeProcess{900: sdpam, 20: resumes(20, "--resume", scanUUID)})).Holders(context.Background(), scanUUID, nil)
+	if err != nil || !reflect.DeepEqual(got, []int{20}) {
+		t.Errorf("(sd-pam) next to a holder: pids=%v err=%v, want [20]", got, err)
+	}
+	for name, p := range map[string]fakeProcess{
+		"EACCES exe, the uuid in the command line":         {uid: 1000, exeErr: syscall.EACCES, cmdline: []string{"claude", "--resume", scanUUID}},
+		"EACCES exe, the uuid inside an element":           {uid: 1000, exeErr: syscall.EACCES, cmdline: []string{"x", "--resume=" + scanUUID}},
+		"EACCES exe, an unreadable command line":           {uid: 1000, exeErr: syscall.EACCES, cmdErr: syscall.EACCES},
+		"EPERM exe (also a permission error), uuid inside": {uid: 1000, exeErr: syscall.EPERM, cmdline: []string{"claude", "-r", scanUUID}},
+		"EIO exe (not a permission error)":                 {uid: 1000, exeErr: syscall.EIO, cmdline: []string{"(sd-pam)"}},
+	} {
+		got, err := suScan(newFakeProc(map[int]fakeProcess{901: p})).Holders(context.Background(), scanUUID, nil)
+		if !errors.Is(err, ErrScanIncomplete) || got != nil {
+			t.Errorf("%s: pids=%v err=%v, want ErrScanIncomplete (unknown)", name, got, err)
+		}
+	}
+}
+
+// Review #1229 P3-1: a bare uuid counts only as the value of --resume, -r or --session-id (the "=" forms are whole elements). The uuid as a prompt or
+// another flag's value is not a holder. --resume <uuid> --fork-session still counts (it reads the session; a false positive only withholds a writer).
+func TestSessionScanABareUUIDMustFollowAResumeFlag(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		want bool
+	}{
+		"--resume <uuid>":                 {[]string{"--resume", scanUUID}, true},
+		"-r <uuid>":                       {[]string{"-r", scanUUID}, true},
+		"--session-id <uuid>":             {[]string{"--session-id", scanUUID}, true},
+		"--resume <uuid> --fork-session":  {[]string{"--resume", scanUUID, "--fork-session"}, true},
+		"--resume=<uuid>":                 {[]string{"--resume=" + scanUUID}, true},
+		"--session-id=<uuid>":             {[]string{"--session-id=" + scanUUID}, true},
+		"the uuid as a positional prompt": {[]string{scanUUID}, false},
+		"the uuid as -p's value":          {[]string{"-p", scanUUID}, false},
+		"the uuid after another flag":     {[]string{"--model", scanUUID}, false},
+		"a flag value after --resume":     {[]string{"--resume", "--verbose", scanUUID}, false},
+	} {
+		got, err := suScan(newFakeProc(map[int]fakeProcess{30: resumes(30, tc.args...)})).Holders(context.Background(), scanUUID, nil)
+		if err != nil || (len(got) == 1) != tc.want {
+			t.Errorf("%s: pids=%v err=%v, want holder=%v", name, got, err, tc.want)
+		}
 	}
 }
