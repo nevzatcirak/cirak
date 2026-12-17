@@ -126,8 +126,8 @@ func TestASymlinkChainIsRefusedNamingTheElement(t *testing.T) {
 				cur, nxt := "/l"+itoa(i), "/l"+itoa(i+1)
 				f = f.link(cur, nxt, rlink)
 			}
-			return f
-		}(), "link"},
+			return f.link("/l12", "/usr/bin/socat1", rlink) // a good file at the end: only the number of links can refuse it
+		}(), "limit"},
 		{"a link whose target cannot be read", func() linkFS { f := ubuntu(); delete(f.links, "/usr/bin/socat"); return f }(), "/usr/bin/socat"},
 	}
 	for _, c := range cases {
@@ -148,6 +148,23 @@ func TestASymlinkChainIsRefusedNamingTheElement(t *testing.T) {
 }
 
 // An FS without Readlink cannot follow a link: refused, as before (the strict reading); a plain file is untouched by the new rules.
+// A chain of exactly the limit (8 links) to a good file is accepted; one more is refused.
+func TestTheHopLimitIsEight(t *testing.T) {
+	chain := func(n int) linkFS {
+		f := ubuntu().link("/usr/bin/socat", "/h1", rlink)
+		for i := 1; i < n; i++ {
+			f = f.link("/h"+itoa(i), "/h"+itoa(i+1), rlink)
+		}
+		return f.link("/h"+itoa(n), "/usr/bin/socat1", rlink)
+	}
+	if err := CheckSandboxTools(chain(7), ""); err != nil { // the PATH link + 7 = 8 links
+		t.Errorf("8 links: %v", err)
+	}
+	if CheckSandboxTools(chain(8), "") == nil { // 9
+		t.Error("9 links accepted")
+	}
+}
+
 func TestAnFSThatCannotReadLinksStillRefusesALink(t *testing.T) {
 	exe := FileInfo{Mode: 0o755, UID: 0, Nlink: 1}
 	f := fakeFS{"/usr/bin/bwrap": exe, "/usr/bin/socat": {Mode: fs.ModeSymlink | 0o777, UID: 0}}
