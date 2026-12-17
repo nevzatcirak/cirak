@@ -129,6 +129,9 @@ func (p *Remote) LogConfig() {
 	if p.mode != ModeBearer {
 		slog.Info("remote auth mode", "principal", p.principal, "auth_mode", string(p.mode))
 	}
+	if p.mode == ModeOAuth {
+		return // no static token, so no expiry to report (a zero time would read as "expired in year 1")
+	}
 	slog.Info("remote token lifetime", "principal", p.principal, "token_expires", p.expires.UTC().Format(time.RFC3339), "token_max_lifetime", p.maxLifetime.String())
 }
 

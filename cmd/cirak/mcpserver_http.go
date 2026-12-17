@@ -25,10 +25,16 @@ func newMCPHTTPServer(addr string, h http.Handler) *http.Server {
 		IdleTimeout: mcpIdleTimeout, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 }
 
-// bridgeMux is the one mux main serves. STUB for the RED run of review #1230's P1: it mounts /mcp only, as main did.
+// bridgeMux is the one mux main serves (review #1230 P1). In bearer mode, and in local mode where there is no Remote and Mode() reads bearer, it is today's mux: the exact pattern
+// /mcp and nothing else, byte for byte. In both and oauth the Server owns the whole path space: ADR-039 section 5.1's boundary runs on every request and decides which of the five
+// paths is admitted (anything else is its 400), so the documents, /authorize and /token reach it. Mounting "/" is only safe because Server.ServeHTTP hands a non-/mcp path to
+// the OAuth dispatcher in those two modes alone.
 func bridgeMux(h http.Handler, mode security.AuthMode) http.Handler {
-	_ = mode
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", h)
+	if mode == security.ModeBearer {
+		mux.Handle("/mcp", h)
+	} else {
+		mux.Handle("/", h)
+	}
 	return mux
 }
