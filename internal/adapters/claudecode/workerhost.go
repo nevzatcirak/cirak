@@ -7,6 +7,7 @@ package claudecode
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 )
 
@@ -118,3 +119,6 @@ func CheckSandboxTools(fsys FS, childPath string) error {
 	}
 	return nil
 }
+
+// sandboxServiceUID is the service user's uid (the Bridge's own); a variable for the tests. (RED stub: only the variable exists.)
+var sandboxServiceUID = uint32(os.Getuid())
