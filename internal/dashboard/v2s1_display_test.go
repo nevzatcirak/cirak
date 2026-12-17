@@ -108,7 +108,7 @@ func TestV2S1ShortPathCollisionGetsStableSuffix(t *testing.T) {
 func TestV2S1StateLabelMapIsTotalAndSentenceCase(t *testing.T) {
 	want := map[string][2]string{ // raw -> label, tone
 		"completed": {"Completed", "ok"}, "running": {"Running", "info"}, "waiting_for_permission": {"Waiting for permission", "secondary"}, "waiting_for_input": {"Waiting for input", "secondary"},
-		"idle": {"Idle", "neutral"}, "failed": {"Failed", "error"}, "interrupted": {"Interrupted", "warn"}, "unknown": {"Unknown", "warn"},
+		"active": {"Active", "info"}, "idle": {"Idle", "neutral"}, "failed": {"Failed", "error"}, "interrupted": {"Interrupted", "warn"}, "unknown": {"Unknown", "warn"},
 		"archived": {"Archived", "outline"}, "submitting": {"Submitting", "info"},
 	}
 	for raw, w := range want {

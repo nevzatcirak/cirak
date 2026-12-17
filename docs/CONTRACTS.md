@@ -1285,6 +1285,21 @@ at most 400 records; each text has its control characters (C0, DEL and C1) repla
 - **Residuals (same user; recorded, not controls).** (a) There is an intermediate component window between the chain re-check and the open: only the last component is `O_NOFOLLOW`, so an agent of the same user can swap a directory for a link in that window and point the reader at another single-link regular file of its own; what is read is
   still only `user` or `assistant` JSONL lines, redacted and capped, and the same agent can write the same content into its own transcript, so no new capability. (b) The same agent can append a fake `AskUserQuestion` line to its own transcript and make the console show a fake read-only "Waiting for input" card (escaped, redacted again, capped at 1500 characters, with no form or button).
 
+### Task #1237: last activity and `active` for a Claude session started in a terminal
+
+**Cause.** `ListByRoot` (the listing behind the console, `find_sessions` and `list_sessions`) built each listed session with its directory only, dropping the admitted chain that `AdmitByRoot` carried, so a listed
+terminal-run session had **no transcript modification time** (the console showed last activity "-") and the listing could not read its native tail. The adapter's `State` for such a session is `idle` whatever it is doing: it only
+knows the guard and the children of this Bridge.
+**Built.**
+- **`ListByRoot` carries `Admitted`** for host and worker sessions (the transcript path and the modification time of the `lstat` the discovery already makes; no new read).
+- **Last activity** of a Claude console row is the later of the Bridge's own record, the listing's modification time and the modification time of the native read (the fstat of the open file, fresher than the listing). It is still never a content read.
+- **`active`** is an additive session state, only ever a refinement of `idle` (as `waiting_for_input` is): the native read of the transcript says it changed **less than `liveness.no_progress_s`** ago (`CIRAK_LIVENESS_NO_PROGRESS_S`, default 120 s; a modification time more than that
+  in the future is not live) **and** the newest record of the main conversation is **not a finished assistant turn** (a prompt, a tool call or a tool result are unfinished; an assistant text is finished). `waiting_for_input` wins over it; `running` and `unknown` are never refined (the transcript is not read);
+  a failed, empty or unreadable read, a transcript with no modification time, and anything older leave `idle`. `get_session`, `find_sessions`, `list_sessions` and the console list and detail carry it; the `state` input enum of the listing tools names it (the tool contract golden gains the word);
+  `list_catalog`'s own closed filter is unchanged. The console chip reads "Active" (the info tone; the secondary tone stays reserved for states that await a human), the Sessions filter has `?state=active`.
+- **Limits.** The window is one threshold, not a model of the process: a model thinking for longer than the window with no write reads `idle` until its next record; a finished turn reads `idle` at once even if the process is still alive; the transcript is the only evidence (no process scan). The live state of the
+  desk's session is **UNVERIFIED** until it is re-checked on a real terminal-run session. An explicit-list (two-user) session still has no admitted transcript, so it keeps the adapter's state and no last activity from the transcript.
+
 ### ADR-033 S5: the console write surface (two POST templates; the projects socket)
 
 Off unless `console.projects_socket` (`CIRAK_CONSOLE_PROJECTS_SOCKET`) is set, in the gate **and** in the Bridge. It must be an absolute clean path, and neither `console.socket` nor the admin or dashboard
@@ -1323,7 +1338,7 @@ title, state, updated_at?, created_by_bridge, archived}], next_offset?, aggregat
 
 - Lists exactly the sessions the immutable ACL authorizes (same bounded discovery as
   `find_sessions`); it never lists a session outside the ACL and the lifecycle roots grant
-  nothing here. Filters are exact matches; `state` is `idle|running|waiting_for_permission|waiting_for_input|
+  nothing here. Filters are exact matches; `state` is `idle|running|waiting_for_permission|waiting_for_input|active|
   unknown` (`archived` is refused); `updated_since` is RFC 3339 and a session with no native
   update time never matches. Limit default 50, 1-200; offset 0-1000; session-ID order; a
   fresh view, not a snapshot; one total deadline of 10 s.

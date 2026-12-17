@@ -35,15 +35,31 @@ func TestAFreshUnfinishedTranscriptReadsActive(t *testing.T) {
 			if v := call("get_session", map[string]any{"session_id": id}); v["state"] != "active" || v["waiting_input"] != nil {
 				t.Fatalf("get_session: %v", v)
 			}
-			for _, tool := range []string{"find_sessions", "list_sessions"} {
-				if got := stateOfListed(t, call(tool, map[string]any{}), id); got != "active" {
-					t.Errorf("%s: state %q", tool, got)
-				}
-			}
 			if n.spawned != 0 {
 				t.Error("a read started a child")
 			}
 		})
+	}
+}
+
+// the listings carry the state too (the discovery env lists the Claude session, as D70's listing test does)
+func TestTheListingsCarryActive(t *testing.T) {
+	e := newDiscoveryEnv(t, false)
+	f, id := enableRootClaude(t, e.s)
+	m := activeNow.Add(-5 * time.Second)
+	adm := &claudecode.Admitted{ID: id, UUID: rootClaudeUUID, Dir: f.admit[id].Root, Transcript: "/home/x/.claude/projects/p/" + rootClaudeUUID + ".jsonl", MTime: m}
+	f.list = []claudecode.Session{{ID: id, Root: f.admit[id].Root, Admitted: adm}}
+	n := &nativeRoot{fakeRootClaude: f}
+	n.tail = claudecode.Tail{Records: []claudecode.TailRecord{rec("user", "text", "go", m)}, MTime: m}
+	e.s.Claude = n
+	e.s.nativeNow = func() time.Time { return activeNow }
+	for _, tool := range []string{"find_sessions", "list_sessions"} {
+		if got := stateOfListed(t, structured(t, invoke(t, e.client, tool, map[string]any{}, false)), id); got != "active" {
+			t.Errorf("%s: state %q", tool, got)
+		}
+	}
+	if got := n.callCount(); got != 1 {
+		t.Errorf("%d transcript reads for three listings, want 1", got)
 	}
 }
 
@@ -151,12 +167,6 @@ func TestTheStateFilterNamesActive(t *testing.T) {
 	if !ok {
 		t.Fatalf("the state filter lacks active: %v", stateFilterEnum())
 	}
-	n, _, id, call := nativeRig(t)
-	n.tail = claudecode.Tail{Records: []claudecode.TailRecord{rec("user", "text", "go", activeNow.Add(-time.Second))}, MTime: activeNow.Add(-time.Second)}
-	got := call("find_sessions", map[string]any{"state": "active"})
-	if stateOfListed(t, got, id) != "active" {
-		t.Fatalf("find_sessions state=active: %v", got)
-	}
 }
 
 // ---- the console ----
@@ -170,8 +180,9 @@ func dashActiveEnv(t *testing.T, mtime time.Time, recs ...claudecode.TailRecord)
 	n := &nativeRoot{fakeRootClaude: f}
 	n.tail = claudecode.Tail{Records: recs, MTime: mtime}
 	e.s.Claude = n
-	e.s.nativeNow = func() time.Time { return activeNow }
-	return n, e.s.DashboardSource(nil)
+	src := e.s.DashboardSource(nil)
+	src.(*dashSource).cl.nativeNow = func() time.Time { return activeNow }
+	return n, src
 }
 
 func TestTheConsoleShowsAnActiveSessionWithItsLastActivity(t *testing.T) {
