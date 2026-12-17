@@ -88,3 +88,15 @@ func TestDoctorAcceptsARootOwnedSocatSymlinkAndNamesABadElement(t *testing.T) {
 }
 
 func ubuntuNodesOnly() map[string]vnode { n, _ := ubuntuNodes(); return n }
+
+// The doctor's production dependencies carry the real link reader (a textual guard, as the other wiring is pinned): without it `cirak doctor` would refuse the Ubuntu layout
+// while the start accepts it.
+func TestDoctorsProductionPrerequisitesCarryTheLinkReader(t *testing.T) {
+	b, err := os.ReadFile("claudeworker_prereq.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "workerPrereq{lstat: os.Lstat, readlink: os.Readlink,") {
+		t.Fatal("the production workerPrereq has no readlink: os.Readlink")
+	}
+}

@@ -168,7 +168,7 @@ While `worker_roots` is set in `single_user` mode, the doctor resolves the worke
 Expected lines on a ready host, one set per worker:
 
 ```
-ok       worker sandbox: bwrap and socat are executable regular files in the worker PATH (available)
+ok       worker sandbox: bwrap and socat are executable regular files in the worker PATH (available)   [the wording stays; a root-owned symlink chain to such a file counts, task #1248]
 UNVERIFIED worker sandbox: whether it is ACTIVE is shown only by a worker run (ADR-035 S4 probes d and e); run them with docs/runbooks/ADR-035-S4-live-check.md
 ok       worker profile: the CLAUDE_CONFIG_DIR of worker a is a private directory (its login is checked by the S4 run, not here)
 ok       worker profile: the credential directory of worker a is private (0700, its N file(s) 0600; no content read)
@@ -179,7 +179,7 @@ Each refusal names its remediation. The table gives the meaning and the step tha
 
 | refusal (abridged) | meaning | fix |
 | --- | --- | --- |
-| `worker sandbox: ... bwrap/socat ...` | a sandbox command is missing, not a regular executable, or group/other-writable in the worker PATH (`/usr/local/bin:/usr/bin:/bin` plus `harness.claude.path`) | `# root` `apt install bubblewrap socat` |
+| `worker sandbox: ... bwrap/socat ...` | a sandbox command is missing, or is not an acceptable executable in the worker PATH (`/usr/local/bin:/usr/bin:/bin` plus `harness.claude.path`): a plain executable file that is not group/other-writable, or a **symbolic link chain** (Ubuntu's `/usr/bin/socat` is a link to `socat1`) whose every link and final target is owned by root or the service user, the target an executable regular file not group/other-writable, and every directory on the way root-owned and not group/other-writable. The refusal names the element at fault; **no copy into `/usr/local/bin` is needed for a stock distro install** | `# root` `apt install bubblewrap socat` (then fix the element the line names, if any) |
 | `the parent of the workers' CLAUDE_CONFIG_DIR ...` / `the CLAUDE_CONFIG_DIR of worker <w> ...` | missing, a symlink, not owned by `<SVC>`, or not mode 0700 | section 2 |
 | `the workers' credential directory <L>/.gh ...` / `the credential directory of worker <w> ...` | the same, for `<L>/.gh` and `<L>/.gh/<w>` | section 3 |
 | `in the credential directory of worker <w>, the entry "<name>" ...` | a symlink, a non-regular file, another owner, or a mode other than 0600 (subdirectories 0700) | `chmod 0600 <file>` or replace the link |

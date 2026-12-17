@@ -3,6 +3,7 @@ package claudecode
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"strings"
 	"testing"
 )
@@ -78,7 +79,8 @@ func TestARootOwnedSymlinkChainIsAccepted(t *testing.T) {
 		t.Errorf("a chain of two links: %v", err)
 	}
 	// merged /usr: PATH=/bin where /bin is a link to usr/bin (a directory link), the tool a plain file or a link behind it
-	merged := ubuntu().link("/bin", "usr/bin", rlink)
+	merged := ubuntu().link("/bin", "usr/bin", rlink).with("/bin/bwrap", rexe).with("/bin/socat", rlink)
+	merged.links["/bin/socat"] = "socat1" // the real Lstat reaches /bin/socat through the directory link; the fake lists that spelling too
 	if err := CheckSandboxTools(merged, "/bin"); err != nil {
 		t.Errorf("a directory link in the PATH (merged /usr): %v", err)
 	}
@@ -168,4 +170,26 @@ func TestALaterPathDirectoryCanStillProvideTheTool(t *testing.T) {
 	if CheckSandboxTools(f, "/usr/bin") == nil {
 		t.Error("the refused link was accepted alone")
 	}
+}
+
+// The production link reader: a real link's target, a plain file refused, a missing path refused (no panic, no empty answer).
+func TestOSFSReadlink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/target", []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", dir+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	osfs := OSFS{}
+	got, err := osfs.Readlink(dir + "/link")
+	if err != nil || got != "target" {
+		t.Fatalf("link: %q %v", got, err)
+	}
+	for _, p := range []string{dir + "/target", dir + "/missing"} {
+		if got, err := osfs.Readlink(p); err == nil || got != "" {
+			t.Errorf("%s: %q %v", p, got, err)
+		}
+	}
+	var _ Readlinker = OSFS{}
 }

@@ -44,9 +44,11 @@ var workerCredentialNames = []string{".gh", "hosts.yml", ".git-credentials", ".n
 // workerPrereq are the side effects of the check: Lstat, the names of a directory (readDir; production prodReadDir, which can open only a
 // directory) and the two-key git reader ("" when unset or unreadable). Nothing else is read.
 type workerPrereq struct {
-	lstat   func(string) (os.FileInfo, error)
-	readDir func(dir string) ([]string, error)
-	gitGet  func(file, key string) string
+	lstat func(string) (os.FileInfo, error)
+	// readlink reads one symbolic link's target for the sandbox tool check (nil: a link is not followed, which is the strict reading).
+	readlink func(string) (string, error)
+	readDir  func(dir string) ([]string, error)
+	gitGet   func(file, key string) string
 }
 
 // prodReadDir lists the names in dir. It opens with O_DIRECTORY|O_NOFOLLOW, so it can open neither a file nor a link.
@@ -99,6 +101,14 @@ func (l lstatFS) Lstat(path string) (claudecode.FileInfo, error) {
 	}
 	o, _ := ownerUID(fi)
 	return claudecode.FileInfo{Mode: fi.Mode(), UID: o}, nil
+}
+
+// Readlink makes lstatFS a claudecode.Readlinker when the prerequisites carry a reader.
+func (l lstatFS) Readlink(path string) (string, error) {
+	if l.p.readlink == nil {
+		return "", errors.New("no link reader")
+	}
+	return l.p.readlink(path)
 }
 
 func checkWorkerPrerequisites(rep *report, wc *claudewire.WorkerConfig, childPath string, uid int, p workerPrereq, compareGlobal bool) {
@@ -295,5 +305,5 @@ func checkClaudeWorkerPrereqHost(rep *report, env, sys func(string) string, d do
 	if get == nil {
 		get = prodGitConfigGet(h)
 	}
-	checkWorkerPrerequisites(rep, wc, path, uid, workerPrereq{lstat: os.Lstat, readDir: prodReadDir, gitGet: get}, d.unit == nil)
+	checkWorkerPrerequisites(rep, wc, path, uid, workerPrereq{lstat: os.Lstat, readlink: os.Readlink, readDir: prodReadDir, gitGet: get}, d.unit == nil)
 }

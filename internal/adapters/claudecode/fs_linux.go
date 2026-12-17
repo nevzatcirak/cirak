@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"errors"
 	"io/fs"
 	"syscall"
 	"time"
@@ -16,6 +17,19 @@ func (OSFS) Lstat(p string) (FileInfo, error) {
 		return FileInfo{}, &fs.PathError{Op: "lstat", Path: p, Err: err}
 	}
 	return FileInfo{Mode: modeFromStat(st.Mode), UID: st.Uid, Nlink: uint64(st.Nlink), MTime: time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec))}, nil
+}
+
+// Readlink reports the target of a symbolic link (the sandbox tool check follows a root-owned link chain; nothing else reads links).
+func (OSFS) Readlink(p string) (string, error) {
+	buf := make([]byte, 4096)
+	n, err := syscall.Readlink(p, buf)
+	if err != nil {
+		return "", &fs.PathError{Op: "readlink", Path: p, Err: err}
+	}
+	if n >= len(buf) {
+		return "", &fs.PathError{Op: "readlink", Path: p, Err: errors.New("link target too long")}
+	}
+	return string(buf[:n]), nil
 }
 
 func modeFromStat(m uint32) fs.FileMode {
