@@ -188,3 +188,17 @@ func TestBothAcceptsTheStaticTokenUntilItLapses(t *testing.T) {
 		t.Errorf("bearer after the expiry: %d", code)
 	}
 }
+
+// Review #1230 P3-1: the guard `mode != bearer` before serveOAuthPath is not redundant. A Server in local mode has no Remote, and the production mux hands it /mcp only today
+// but a mux that mounts "/" must never push another path into the OAuth dispatcher (a nil Remote would be dereferenced, and bearer mode would answer 404 where it answers
+// 401). Pinned directly on ServeHTTP.
+func TestALocalOrBearerServerNeverRunsTheOAuthDispatcher(t *testing.T) {
+	local := &Server{Token: strings.Repeat("t", 32)}
+	for _, p := range []string{"/other", "/authorize", "/token", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"} {
+		rec := httptest.NewRecorder()
+		local.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != 401 || rec.Header().Get("WWW-Authenticate") != `Bearer realm="cirak"` || rec.Body.String() == "404 page not found\n" {
+			t.Errorf("local %s: %d %q", p, rec.Code, rec.Header().Get("WWW-Authenticate"))
+		}
+	}
+}

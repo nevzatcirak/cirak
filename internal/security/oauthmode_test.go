@@ -1,7 +1,9 @@
 package security
 
 import (
+	"bytes"
 	"crypto/tls"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -270,6 +272,36 @@ func TestADR039IsAcceptedAndTheContractNamesTheModes(t *testing.T) {
 	for _, want := range []string{"`auth.mode`", "`bearer`", "`oauth`", "`both`", "/.well-known/oauth-protected-resource", "mode-dependent", "ADR-039"} {
 		if !strings.Contains(cs, want) {
 			t.Errorf("CONTRACTS lacks %q", want)
+		}
+	}
+}
+
+// Review #1230 P3-2: in oauth there is no static token, so the startup line must not print a zero time as its expiry.
+func TestTheStartupLineOfOAuthNamesNoStaticExpiry(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	for mode, wantExpiry := range map[AuthMode]bool{ModeBearer: true, ModeBoth: true, ModeOAuth: false} {
+		buf.Reset()
+		exp := time.Now().Add(time.Hour)
+		if mode == ModeOAuth {
+			exp = time.Time{}
+		}
+		r, err := NewRemoteWithMode("https://bridge.example", "operator", exp, 24*time.Hour, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.LogConfig()
+		out := buf.String()
+		if strings.Contains(out, "0001-01-01") {
+			t.Errorf("%s: a zero time was logged: %s", mode, out)
+		}
+		if got := strings.Contains(out, "token_expires"); got != wantExpiry {
+			t.Errorf("%s: token_expires logged=%v, want %v: %s", mode, got, wantExpiry, out)
+		}
+		if mode != ModeBearer && !strings.Contains(out, "auth_mode="+string(mode)) {
+			t.Errorf("%s: the mode is not logged: %s", mode, out)
 		}
 	}
 }
