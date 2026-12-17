@@ -142,7 +142,10 @@ title or a path, and is omitted otherwise.
   `opencode attach --help` before relying on it.
 
 For a Claude Code session the link also carries `harness=claudecode&session=claudecode%3A<uuid>` (ADR-037 S2); the attach extension then runs `claude --resume <uuid>` in the session's listed directory only when no other
-claude holds it: the Bridge's single-writer process scan (ADR-035 section 4 S3, worker profile) must answer `none`. Without the worker profile the scan does not exist and the extension offers the console detail view only. Set
+claude holds it: the Bridge's single-writer process scan must answer `none`. In `single_user` mode the Bridge scans its own user's processes for a claude that carries the session's id
+(`claude --resume <uuid>`, D74 / ADR-035 S3a; with the worker profile also by directory, S3); the two-user mode has no scan, and the extension then offers the console detail view only. The
+session's console page shows the same verdict in its header: `single writer: no other claude holds it`, `… held by another claude, pid <n> (watch-only)` or `… unknown (scan did not finish)`.
+A claude that opened the session from its own `/resume` picker is not seen by the scan; the writer confirmation still asks you. Set
 `cirakAttach.claudeBinary` (absolute) and, for a worker profile, `cirakAttach.claudeConfigDir`. Whether it works in a live code-server is UNVERIFIED.
 
 A busy session (a running prompt, a held guard, a pending permission, an unknown outcome, a question waiting for an answer, or a holder of a Claude session) is **watch-only**: the extension shows why and the take-over text (the commands you run yourself; it never interrupts, releases or answers anything) and offers the console detail page or "Tell me when it is idle". The second

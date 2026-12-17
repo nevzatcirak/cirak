@@ -243,7 +243,7 @@ func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, c
 		Command: env("CIRAK_CLAUDE_COMMAND"), Versions: env("CIRAK_CLAUDE_VERSIONS"), HistoryDir: histDir,
 		LockDir: env("CIRAK_WRITER_LOCK_DIR"), Home: home, Lang: env("CIRAK_CLAUDE_LANG"), Model: env("CIRAK_CLAUDE_MODEL"),
 		AllowedModels: splitList(env("CIRAK_CLAUDE_MODELS"), ","), MaxTurns: 20, MaxBudgetUSD: env("CIRAK_CLAUDE_MAX_BUDGET_USD"),
-		Deny: rt.Deny, Roots: roots, ServiceUID: uint32(uid), FS: cmdFS,
+		Deny: rt.Deny, Roots: roots, ServiceUID: uint32(uid), FS: cmdFS, CommandDirs: claudeCommandDirs(env("CIRAK_CLAUDE_COMMAND")),
 	}
 	if turns > 0 {
 		cfg.MaxTurns = turns

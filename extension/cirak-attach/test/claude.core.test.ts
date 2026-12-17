@@ -1,7 +1,7 @@
 // ADR-037 S2 RED/GREEN tests of the pure core for Claude Code sessions. Run: node --test test/   (Node 22.13+, no package manager, no network)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildClaudeAttach, decideClaude, detailPath, findSession, holderOf, parseLink } from '../src/core.ts';
+import { buildClaudeAttach, decideClaude, detailPath, findSession, holderOf, holderPids, parseLink, UNKNOWN_LABEL } from '../src/core.ts';
 import type { ClaudeAttachConfig, ListedSession } from '../src/core.ts';
 
 const UUID = '0b7d6c1e-4f5a-4b8c-9d2e-1a2b3c4d5e6f';
@@ -142,4 +142,38 @@ test('decideClaude: a holder is told to close the other claude by hand; the exte
   assert.match(unkText, /could not tell|cannot tell/i);
   assert.match(unkText, /single-writer/i);
   assert.match(unkText, /withheld/i);
+});
+
+// D74: the holders' pids come only with "found", for this very session, as positive safe integers (at most 8, no repeats).
+test('holderPids reads the pids of a found holder and nothing else', () => {
+  const detail = (over: Record<string, unknown> = {}) => ({ kind: 'detail', session: { harness: 'claudecode', id: UUID }, human_holder: 'found', human_holder_pids: [4242, 4343], ...over });
+  assert.deepEqual(holderPids(detail(), UUID), [4242, 4343]);
+  assert.deepEqual(holderPids(detail({ human_holder: 'none' }), UUID), []);
+  assert.deepEqual(holderPids(detail({ human_holder: 'unknown' }), UUID), []);
+  assert.deepEqual(holderPids(detail(), '00000000-0000-4000-8000-000000000009'), []);
+  assert.deepEqual(holderPids(detail({ human_holder_pids: 'x' }), UUID), []);
+  assert.deepEqual(holderPids(detail({ human_holder_pids: [0, -1, 1.5, '7', 2 ** 60, 7, 7, null] }), UUID), [7]);
+  assert.deepEqual(holderPids(detail({ human_holder_pids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }), UUID).length, 8);
+});
+
+// D74: an unknown scan is labelled "unknown (scan did not finish)" (never busy) and still withholds the writer; a holder names its pid; the scan is no
+// longer described as worker-profile only.
+test('decideClaude: D74 labels and the holder pid', () => {
+  const unk = decideClaude(listed(), 'unknown');
+  assert.ok(unk.kind === 'watch');
+  assert.equal(unk.kind === 'watch' ? unk.label : '', UNKNOWN_LABEL);
+  assert.equal(UNKNOWN_LABEL, 'unknown (scan did not finish)');
+  const text = unk.kind === 'watch' ? unk.banner + ' ' + unk.takeover.join(' ') : '';
+  assert.doesNotMatch(text, /busy/i);
+  assert.doesNotMatch(text, /only with the Claude worker profile/);
+  assert.match(text, /did not finish/);
+  const one = decideClaude(listed(), 'found', [4242]);
+  assert.ok(one.kind === 'watch' && one.label === 'held by another claude (pid 4242) (watch-only)' && one.banner.includes('(pid 4242)'));
+  const two = decideClaude(listed(), 'found', [41, 42]);
+  assert.ok(two.kind === 'watch' && two.banner.includes('(pids 41, 42)'));
+  const none = decideClaude(listed(), 'found');
+  assert.ok(none.kind === 'watch' && none.label === 'held by another claude (watch-only)');
+  // a busy session keeps decide's watch, which has no label (the picker reads it as busy)
+  const busy = decideClaude(listed({ state: 'running', currentExecution: 'e1' }), 'unknown');
+  assert.ok(busy.kind === 'watch' && busy.label === undefined);
 });

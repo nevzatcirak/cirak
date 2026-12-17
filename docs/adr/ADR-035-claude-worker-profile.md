@@ -799,6 +799,31 @@ RED tests (fake `/proc` tree behind an interface, with recorded opens):
 Mutants to kill: drop the cwd containment; drop the ancestor case; match only the pinned binary; read `environ`; treat a read error as "not a holder"; skip the mid-run tick;
 release the guard on `unknown`.
 
+### S3a: the scan in `single_user` mode (D74)
+
+**Decision (D74, maintainer, 2026-12-17).** The S3 scan is also enabled in `harness.claude.mode: single_user`, read-only, over `/proc` of the Bridge's own uid, matching by **session id**.
+`none found` offers the writer attach (with the existing confirmation); `found` is watch-only and shows the holder's pid; `unknown` gives no writer and reads **"unknown (scan did not
+finish)"**, never "busy" for an idle session.
+
+**As built (task #1218).** `claudecode.SessionScan` (`internal/adapters/claudecode/sessionholders.go`) over the same `ProcFS` (no `environ` method). A holder is a process of the
+service uid whose `exe` is below a directory of `harness.claude.command` (as written and as resolved, `cmd/cirak` `claudeCommandDirs`; a `(deleted)` suffix is dropped), or `node` with an
+absolute command-line element below one, **and** whose command line carries the session's uuid as one whole element after `argv[0]` (`--resume <uuid>`, `-r <uuid>`, `--resume=<uuid>`,
+`--session-id <uuid>`, `--session-id=<uuid>`). A prefix, a suffix, a case variant or the uuid inside a longer element is not a match. Another uid's process is never read past its owner, and
+a non-claude process's command line is never read. Any read error other than a process that vanished (`ENOENT`) makes the whole answer `unknown` (the S3 worker scan counts such a candidate
+as a holder instead; here a holder has to be named by its pid, so an unreadable one cannot be shown and the answer is "the scan did not finish"). No command directory, no process list
+(not Linux), the pid bound or the 2 s bound gives `unknown`. `found` carries at most 8 sorted pids. The Bridge's own children never count.
+
+It is wired by `claudewire.OpenSingleUser` as `SingleUserRuntime.Holders` and answers only the console's attach question (`Executor.HolderState(ctx, uuid, dir)`): it gates no Cirak
+run, and a worker start keeps the S3 checks above unchanged. With the worker profile both scans answer: `none` needs both to say none, a pid found by either is reported, and either one
+that cannot finish gives `unknown`. The two-user mode has no scan and stays `unknown`. The scan never kills, signals or writes.
+
+**Residual.** A claude that opened the session from inside (the `/resume` picker, `claude --continue`) does not carry the uuid in its command line and is not seen; the extension's
+writer confirmation still asks the operator. The live behaviour is UNVERIFIED (fake `/proc` only).
+
+Tests (fake `/proc`): no holder; one holder in each flag form; several holders (sorted pids); other-uid processes ignored and not read past the owner; an unreadable cmdline, exe or
+owner gives `unknown`; hostile command lines (the uuid as `argv[0]`, inside a path or another flag, a prefix, a suffix, a case variant, a NUL inside, a huge argument list, `grep <uuid>`,
+a binary named `claude` outside the family, `node` without claude). Mutants killed: the uid filter dropped; the session-id match loosened to a prefix; `unknown` mapped to a writer attach.
+
 ### S4: live check (evidence, not code; `docs/evidence/ADR035_EVIDENCE_<date>.md`, verdict lines only)
 
 On the **pinned** 2.1.333 (or the pin current at the time), as a throwaway user with decoys only (the A1 2.6 form A rules),
