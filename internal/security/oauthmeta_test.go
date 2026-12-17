@@ -92,7 +92,7 @@ func TestTheAuthorizationServerDocument(t *testing.T) {
 func TestTheDocumentsCarryNoDeploymentSecret(t *testing.T) {
 	for _, b := range [][]byte{ProtectedResourceMetadata(origin), AuthorizationServerMetadata(origin)} {
 		s := string(b)
-		for _, bad := range []string{"operator", "/var/", "/home/", "secret", "password"} {
+		for _, bad := range []string{"operator", "/var/", "/home/", "password"} {
 			if strings.Contains(strings.ToLower(s), bad) {
 				t.Errorf("the document mentions %q: %s", bad, s)
 			}

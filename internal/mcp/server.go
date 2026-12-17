@@ -429,6 +429,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.Remote != nil && !s.Remote.Check(w, r) {
 		return
 	}
+	mode := s.Remote.Mode() // a nil Remote is local mode: bearer
+	if mode != security.ModeBearer && s.serveOAuthPath(w, r) {
+		return
+	}
+	if mode == security.ModeOAuth {
+		// ADR-039 S0: no static token exists in oauth mode, and the access tokens are built in S1 to S4: every /mcp request is refused with the challenge that names the
+		// metadata (never a 500: an empty static token is this mode's normal state, section 5.1)
+		s.Remote.AuditAuth(false)
+		s.challenge(w, mode, false)
+		return
+	}
 	if s.Token == "" {
 		http.Error(w, "server misconfigured", 500)
 		return
@@ -439,8 +450,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.Remote != nil {
 			s.Remote.AuditAuth(false)
 		}
-		w.Header().Set("WWW-Authenticate", `Bearer realm="cirak"`)
-		http.Error(w, "unauthorized", 401)
+		s.challenge(w, mode, false)
+		return
+	}
+	if mode == security.ModeBoth && s.Remote.StaticExpired() {
+		// the static token lapsed: it stops here, where it is checked; the OAuth paths and the documents never depended on it (section 5.1)
+		s.Remote.AuditAuth(false)
+		s.challenge(w, mode, true)
 		return
 	}
 	if s.Remote != nil {
@@ -628,4 +644,43 @@ func validateArgs(name string, a args) error {
 		}
 	}
 	return nil
+}
+
+// challenge is the 401 of /mcp. In bearer mode it is exactly today's; in both and oauth it names the protected-resource metadata (RFC 9728), so a client can find the
+// authorization server; invalidToken adds the RFC 6750 error for a static token that lapsed.
+func (s *Server) challenge(w http.ResponseWriter, mode security.AuthMode, invalidToken bool) {
+	switch {
+	case mode == security.ModeBearer:
+		w.Header().Set("WWW-Authenticate", `Bearer realm="cirak"`)
+	case invalidToken:
+		w.Header().Set("WWW-Authenticate", `Bearer realm="cirak", error="invalid_token", resource_metadata="`+s.Remote.MetadataURL()+`"`)
+	default:
+		w.Header().Set("WWW-Authenticate", `Bearer realm="cirak", resource_metadata="`+s.Remote.MetadataURL()+`"`)
+	}
+	http.Error(w, "unauthorized", 401)
+}
+
+// serveOAuthPath answers the paths of ADR-039 that are not /mcp, after the boundary admitted them (both and oauth modes only). The two metadata documents are public and
+// GET only; /authorize and /token are S2 and S3 and answer 404 until they are built. It reports whether it answered.
+func (s *Server) serveOAuthPath(w http.ResponseWriter, r *http.Request) bool {
+	var doc []byte
+	switch r.URL.Path {
+	case security.PathMCP:
+		return false
+	case security.PathProtectedResource:
+		doc = security.ProtectedResourceMetadata(s.Remote.Origin())
+	case security.PathAuthorizationServer:
+		doc = security.AuthorizationServerMetadata(s.Remote.Origin())
+	default:
+		http.NotFound(w, r)
+		return true
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return true
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(doc)
+	return true
 }

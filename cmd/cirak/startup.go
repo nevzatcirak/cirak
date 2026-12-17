@@ -23,6 +23,10 @@ func loadIngress(env func(string) string, token string) (ingress, error) {
 // ingressWithToken is loadIngress without its log line and at a given instant: `cirak config check` calls
 // it, so the check and the start apply the same token-length rule to the same ingress settings.
 func ingressWithToken(env func(string) string, token string, now time.Time) (ingress, error) {
+	// oauth has no static token (ADR-039): no token is required and the token rules do not apply. An unreadable mode falls through, and readIngressAt names it.
+	if mode, merr := security.ParseAuthMode(env("CIRAK_AUTH_MODE")); merr == nil && mode == security.ModeOAuth {
+		return readIngressAt(env, now)
+	}
 	// A missing or short token is reported before any ingress setting, as before
 	// ADR-019 (#102 nit 1); the 43-character rule needs the lifetime and follows.
 	if len(token) < security.MinTokenLength {

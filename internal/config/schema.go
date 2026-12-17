@@ -67,6 +67,7 @@ var Keys = []Key{
 	{Path: "server.principal", Env: "CIRAK_PRINCIPAL", Guarded: true},
 	{Path: "server.tls.cert_file", Env: "CIRAK_TLS_CERT", Guarded: true, AbsPath: true},
 	{Path: "server.tls.key_file", Env: "CIRAK_TLS_KEY", Guarded: true, Secret: true, AbsPath: true},
+	{Path: "auth.mode", Env: "CIRAK_AUTH_MODE", Guarded: true, Default: "bearer"}, // ADR-039 S0: bearer | both | oauth
 	{Path: "token.file", Env: "CIRAK_TOKEN_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "token.credential", Env: "CIRAK_TOKEN_CREDENTIAL", Guarded: true, Secret: true},
 	{Path: "token.expires", Env: "CIRAK_TOKEN_EXPIRES", Guarded: true},

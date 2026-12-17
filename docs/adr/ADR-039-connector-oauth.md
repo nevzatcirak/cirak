@@ -1,6 +1,6 @@
 # ADR-039: OAuth for the claude.ai connector
 
-Date: 2026-12-16. Status: **PROPOSED** (D72 item 5: "write an ADR (ADR-039) evaluating OAuth for the claude.ai connector so rotation is no longer manual;
+Date: 2026-12-16. Status: **ACCEPTED** by D75 (maintainer, 2026-12-17: every section 9 recommendation, see "Decided (D75)" there); it was PROPOSED (D72 item 5: "write an ADR (ADR-039) evaluating OAuth for the claude.ai connector so rotation is no longer manual;
 proposal only, no implementation", issue #117). This record writes no code and changes no default. It takes up ADR-019 option (3), which ADR-019 kept as "the
 long-term option" that "needs its own ADR and security review". Task #1204.
 
@@ -8,7 +8,7 @@ Preserves ADR-010 (single writer), ADR-019 option (2) as decided, and the single
 the remote boundary (`internal/security/remote.go`) unchanged: option (B) makes several of its rules depend on the mode, listed in section 5.1, which change the
 H3 contract and need the maintainer's sign-off (DESIGN-QUESTION 5). Amends nothing until the maintainer answers section 9.
 
-**Revision 1 (task #1213, after review #1212 A).** Status stays PROPOSED; DESIGN-QUESTIONs 1 to 6 stay open, and no D-item changes. The changes are:
+**Revision 1 (task #1213, after review #1212 A).** Status stayed PROPOSED then; DESIGN-QUESTIONs 1 to 6 stayed open, and no D-item changed. The changes were:
 - **Refresh rotation has a bounded grace** for a lost response or two concurrent refreshes, and a refresh is one atomic read-rotate-write (section 4 (B),
   S1, S3; new DESIGN-QUESTION 7 on the window) (#1212 P2-1).
 - **The pairing code has a stated strength,** a global cap of wrong tries, a lockout of `/authorize`, a binding to one authorization request, and a consent page
@@ -344,6 +344,8 @@ single). It does not serve Claude Code's loopback redirect (section 4 (B)). It d
 
 ## 9. DESIGN-QUESTIONs for the maintainer (each with a recommendation)
 
+**Decided (D75, maintainer, 2026-12-17): all the recommendations below.** (1) Option **(B)**, the built-in minimal OAuth, with (A) as the default mode and the rollback. (2) A **pre-registered client only**: no DCR, no CIMD. (3) The **pairing code** from `cirak oauth pair`, with the strength, cap, lockout and request binding of section 4 (B). (4) Access token 1 h; refresh token rotating, **30 days idle, 90 days absolute**. (5) **`auth.mode`** `bearer` (the default) then `both` then `oauth`, with the **section 5.1 boundary rules and the H3 contract change signed off**. (6) A **confidential client** with PKCE. (7) A **60 s** refresh grace. Slices S0 to S5 are built in order; **S6 is live evidence with the maintainer**. The questions and their reasons stay below as the record of what was decided.
+
 1. **DESIGN-QUESTION 1: which option.** (A) bearer + `--valid-for` only; (B) built-in minimal OAuth; (C) an external IdP. **Recommendation: (B)**, the only one
    that removes the manual rotation without a second service; keep (A) as the default mode and the rollback.
 2. **DESIGN-QUESTION 2: how claude.ai registers as a client.** A pre-registered client entered as "Your own OAuth client"; DCR; CIMD (the Bridge fetches
@@ -375,7 +377,19 @@ single). It does not serve Claude Code's loopback redirect (section 4 (B)). It d
    - the replay lives in memory only;
    - anything older still revokes the grant.
 
-## 10. Consequences and limitations of this record
+## 10. As built
+
+**S0 (task #1219, D75).** The slice table of section 7 is the ADR's own (the task text calls it section 8). What S0 built, and the choices it had to make where this record is silent:
+- **`auth.mode`** (`CIRAK_AUTH_MODE`, a guarded key, default `bearer`; the key count of the schema is 79). `both` and `oauth` need remote mode and are refused in local mode; an unknown value is refused (`CIRAK_AUTH_MODE must be bearer, both or oauth`), never a silent default.
+- **`bearer` is today's behaviour byte for byte:** `Remote.Check` runs the old code unchanged (`checkBearer`), the 401 challenge is the old one, a missing static token is the old `500`; a test pins each.
+- **The boundary of `both` and `oauth`** (`checkOAuth`, section 5.1): TLS, exact `Host` and the `Origin` rule unchanged for every path; the admitted paths are exactly `/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/authorize` and `/token`, matched on the exact decoded path **and** refused when the path had an unusual escape (`/%61uthorize`); a query is admitted **only on `GET /authorize`**, with the eight known parameters (`response_type`, `client_id`, `redirect_uri`, `code_challenge`, `code_challenge_method`, `resource`, `state`, `scope`), each once, no `;` separator, the whole query at most **4096 bytes** and each decoded value at most **2048 bytes** (the bounds are this slice's choice: the record said "size-bounded"). Everything else, a query on `/mcp`, `/token`, the consent POST or a document included, is `400`.
+- **The expiry gate is per credential kind.** The boundary no longer refuses every request after the static token's expiry in `both` and `oauth`; `/mcp` refuses **the static token** with `401 invalid_token` once it lapsed (`both`), and the documents and the OAuth paths never depended on it. `oauth` starts with no `token.expires` and no static token (a given `token.expires` must still be RFC 3339); `both` and `bearer` need one as before.
+- **`/mcp`:** the 401 challenge in `both` and `oauth` is `Bearer realm="cirak", resource_metadata="<origin>/.well-known/oauth-protected-resource"` (plus `error="invalid_token"` for a lapsed static token). `oauth` answers 401 to every `/mcp` request until S4 builds the access-token check, and **never 500**; the static token is refused there even if the process has one.
+- **The two documents** (`security.ProtectedResourceMetadata`, `AuthorizationServerMetadata`; public, GET only, `application/json`, `Cache-Control: no-store`): the first holds `resource` (origin + `/mcp`) and `authorization_servers` (the origin) and nothing else; the second holds `issuer`, the two endpoints, `response_types_supported` `["code"]`, `grant_types_supported` `["authorization_code","refresh_token"]`, `code_challenge_methods_supported` exactly `["S256"]`, `token_endpoint_auth_methods_supported` `["client_secret_post","client_secret_basic"]` (a confidential client, D75; no `none`), `scopes_supported` `["offline_access"]` and `authorization_response_iss_parameter_supported` `true`. No registration, introspection, revocation or JWKS member is advertised: none is built. (The auth-method list and the scope list are this slice's reading of "a confidential client" and "including `offline_access`"; S3 enforces what S0 advertises.)
+- **`/authorize` and `/token`** are admitted by the boundary and answer **404** until S2 and S3 build them.
+- **UNVERIFIED live:** that claude.ai accepts these documents (S6).
+
+## 11. Consequences and limitations of this record
 
 - The capabilities in section 2 are what the official pages said on 2026-12-16; claude.ai's connector settings change, and S6 must re-read them before any build.
 - The `client_credentials` statement is confirmed on 2026-12-16; nothing in (B) depends on it.
@@ -384,4 +398,4 @@ single). It does not serve Claude Code's loopback redirect (section 4 (B)). It d
 - The 2026-07-28 revision was read on three pages (authorization, client registration, security considerations); (B) targets 2025-11-25, which Claude follows.
 - (B) is security-critical code on a public surface. It needs the mandatory security review on every slice, and a live acceptance (S6) before `oauth` can be the
   recommended mode.
-- Until the maintainer answers section 9, the connector keeps the bearer header, and D72 item 4 (`--valid-for`) is the improvement in force.
+- The connector keeps the bearer header (`auth.mode` `bearer`, the default) until S1 to S5 are built and the maintainer moves it to `both` and then `oauth`; D72 item 4 (`--valid-for`) is the improvement in force meanwhile.
