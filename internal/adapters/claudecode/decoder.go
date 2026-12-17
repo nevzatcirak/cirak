@@ -59,8 +59,12 @@ type InitInfo struct {
 	SessionID, CWD, PermissionMode, APIKeySource, Version string
 	MCPServers, Plugins                                   int
 	MCPServersKnown, PluginsKnown                         bool
-	Tools                                                 []string
-	ToolsKnown                                            bool
+	// PluginNames and MCPNames are the "name" of each element of the plugins and mcp_servers lists (D81); *NamesKnown is false when the list is absent
+	// or any element has no string name, in which case the approved-set check refuses. Statuses are never read: claude.ai connectors connect async.
+	PluginNames, MCPNames           []string
+	PluginNamesKnown, MCPNamesKnown bool
+	Tools                           []string
+	ToolsKnown                      bool
 }
 
 // ResultInfo is the result line content the state machine uses. Pointer fields
@@ -204,6 +208,23 @@ func rawCount(m map[string]json.RawMessage, k string) (int, bool) {
 	return len(a), true
 }
 
+// rawNames reads the string "name" of every element of a list of objects; one element without it makes the whole list unknown.
+func rawNames(m map[string]json.RawMessage, k string) ([]string, bool) {
+	var a []map[string]json.RawMessage
+	if m[k] == nil || json.Unmarshal(m[k], &a) != nil || a == nil {
+		return nil, false
+	}
+	out := make([]string, 0, len(a))
+	for _, el := range a {
+		var n string
+		if el == nil || json.Unmarshal(el["name"], &n) != nil || n == "" {
+			return nil, false
+		}
+		out = append(out, n)
+	}
+	return out, true
+}
+
 // DecodeLine decodes one non-blank line. Anything that is not exactly one JSON
 // object is an undecodable event (it still counts as a line for row 8).
 func DecodeLine(b []byte) Event {
@@ -219,6 +240,8 @@ func DecodeLine(b []byte) Event {
 			APIKeySource: rawString(m, "apiKeySource"), Version: rawString(m, "claude_code_version")}
 		i.MCPServers, i.MCPServersKnown = rawCount(m, "mcp_servers")
 		i.Plugins, i.PluginsKnown = rawCount(m, "plugins")
+		i.PluginNames, i.PluginNamesKnown = rawNames(m, "plugins")
+		i.MCPNames, i.MCPNamesKnown = rawNames(m, "mcp_servers")
 		if json.Unmarshal(m["tools"], &i.Tools) == nil && m["tools"] != nil && i.Tools != nil {
 			i.ToolsKnown = true
 		}

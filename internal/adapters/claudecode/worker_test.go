@@ -332,7 +332,7 @@ func TestWorkerUserSettingsHaveNoAllowList(t *testing.T) {
 	if sb["allowUnsandboxedCommands"] != false || sb["failIfUnavailable"] != true || obj(t, sb, "network")["allowAllUnixSockets"] != false {
 		t.Errorf("user sandbox switches %#v", sb)
 	}
-	if got := strs(t, obj(t, m, "permissions")["deny"]); !slices.Equal(got, r.denyRules()) {
+	if got := strs(t, obj(t, m, "permissions")["deny"]); !slices.Equal(got, r.permissions().Deny) {
 		t.Error("the user settings deny rules differ from the inline ones")
 	}
 }

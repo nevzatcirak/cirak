@@ -14,7 +14,7 @@ func TestParseAcceptsTheDocumentedShape(t *testing.T) {
 	  "token": {"file": "/etc/cirak/token", "credential": "", "expires": "2026-11-28T13:07:47Z"},
 	  "harness": {"opencode": {"url": "http://127.0.0.1:4096", "username": "", "password_file": "/etc/cirak/opencode-password", "password_credential": "", "models": ["provider/a"], "agents": ["build"], "agent_permissions": "{}"},
 	              "claude": {"command": "", "sessions_file": "", "versions": "", "history_dir": "", "home": "", "model": "", "lang": "C.UTF-8", "models": ["sonnet"],
-	                         "mode": "two_user", "path": [], "deny_paths": [], "worker_roots": [], "worker_egress": []}},
+	                         "mode": "two_user", "path": [], "deny_paths": [], "worker_roots": [], "worker_egress": [], "worker_account_extensions": false, "worker_mcp_deny": []}},
 	  "acl": {"roots": ["/opt/harness-bridge-test/workspace"], "sessions": ["ses_example", "claudecode:` + goodUUID + `"]},
 	  "writer": {"lock_dir": "/var/lib/cirak/writer-locks", "admin_socket": "/run/cirak-admin/admin.sock"},
 	  "lifecycle": {"config_file": "/etc/cirak/lifecycle.json"}, "overlay": {"dir": "/var/lib/cirak/overlay"},
@@ -121,7 +121,7 @@ func TestEveryKeyIsInTheSchemaOnceWithADistinctEnvName(t *testing.T) {
 			t.Errorf("Lookup(%s)", k.Path)
 		}
 	}
-	if len(Keys) != 78 {
+	if len(Keys) != 80 {
 		t.Errorf("ADR-027 section 1.3, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys, the seven ADR-031 S1 console keys, the two S5 deep-link keys, the seven ADR-033 S1 and three S2 projects keys, the ADR-032 S1 doctor.acknowledge key, the #993 liveness.monitor_max_s key and the six ADR-035 S2 worker keys and the ADR-033 S3 projects.trust_project_config key and the ADR-033 S5 console.projects_socket key and the five ADR-038 W1 workspace keys have 78 keys, the schema has %d", len(Keys))
 	}
 	// Exactly one key is display-only (section 1.2).

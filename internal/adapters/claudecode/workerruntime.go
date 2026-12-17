@@ -10,7 +10,10 @@ import (
 type WorkerRuntime struct {
 	Policy WorkerPolicy
 	Host   WorkerHost
-	Record WorkerRecord
+	// Extensions is the D81 approved-extension store; the worker start reads the approved file when Policy.AccountExtensions is on, and a refused
+	// run writes the observed file. Nil while the opt-in is off.
+	Extensions ExtensionStoreAPI
+	Record     WorkerRecord
 	// Resolve and Exists are the names-only admission and the collision check over the projects tree of one worker's
 	// CLAUDE_CONFIG_DIR (Q7 a); root is the worker root.
 	Resolve func(ctx context.Context, root, uuid string) (Admitted, error)
@@ -42,3 +45,9 @@ const (
 	WorkerQuietWindowDefault = 120 * time.Second
 	WorkerHolderTickDefault  = 30 * time.Second
 )
+
+// ExtensionStoreAPI is the file store of internal/claudewire as the runner sees it: the approved set and the observed list of one worker.
+type ExtensionStoreAPI interface {
+	Load(worker string, observed bool) (ExtensionSet, bool, error)
+	Save(worker string, observed bool, set ExtensionSet) error
+}

@@ -72,6 +72,10 @@ func main() {
 		stop()
 		os.Exit(code)
 	}
+	// D81: the host CLI of the approved-extension set of the Claude worker profile; files only, never through MCP or the console.
+	if len(os.Args) > 2 && os.Args[1] == "claude" && os.Args[2] == "extensions" {
+		os.Exit(productionClaudeExtensions(os.Args[3:], envOnly))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(runAdmin(os.Args[2:], envOnly, os.Stdout, os.Stderr))
 	}
