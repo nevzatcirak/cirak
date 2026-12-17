@@ -128,6 +128,8 @@ func TestAQueryIsAdmittedOnlyOnGetAuthorize(t *testing.T) {
 			{"a bad escape", "GET", "/authorize", "state=%zz"},
 			{"a semicolon separator", "GET", "/authorize", "client_id=a;state=b"},
 			{"a query over the size bound", "GET", "/authorize", "state=" + strings.Repeat("a", 5000)},
+			{"a query over the size bound made of small values", "GET", "/authorize", "state=" + strings.Repeat("a", 1000) + "&client_id=" + strings.Repeat("b", 1000) + "&redirect_uri=" + strings.Repeat("c", 1000) +
+				"&code_challenge=" + strings.Repeat("d", 1000) + "&resource=" + strings.Repeat("e", 1000)},
 			{"a value over the value bound", "GET", "/authorize", "state=" + strings.Repeat("a", 2100)},
 		} {
 			if ok, code := check(p, request(c.method, c.path, c.query)); ok || code != http.StatusBadRequest {
