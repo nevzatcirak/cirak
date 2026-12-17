@@ -66,6 +66,12 @@ type apiSession struct {
 	Liveness    *apiLiveness `json:"liveness,omitempty"`
 	// WaitingInput is the question of a waiting_for_input session (D70): the text and when it was asked, never an age (it would change every second and the ETag with it).
 	WaitingInput *apiWaiting `json:"waiting_input,omitempty"`
+	// D78: set only for a session of a configured agent workspace: the redacted label and project, the harness hint and the workspace's VS Code link. The
+	// list script shows such a row in the Agents table and leaves it out of the repository groups.
+	AgentLabel   string `json:"agent_label,omitempty"`
+	AgentProject string `json:"agent_project,omitempty"`
+	AgentHarness string `json:"agent_harness,omitempty"`
+	AgentCode    string `json:"agent_code_href,omitempty"`
 }
 
 type apiWaiting struct {
@@ -236,7 +242,8 @@ func toAPISession(r sessionRow) apiSession {
 	}
 	return apiSession{Harness: r.Harness, ID: r.ID, Title: r.Title, Root: r.Root, LifecycleRoot: r.LifecycleRoot, Archived: r.Archived, State: r.State, Guard: g, Current: r.Current, LastActivity: r.LastActivity, Href: r.Href,
 		HarnessName: r.HarnessName, StateLabel: r.StateLabel, StateTone: r.StateTone, GuardText: r.GuardText, PathShort: r.PathShort, RootLabel: r.RootLabel, LastISO: r.LastISO,
-		Liveness: apiLivenessFor(r.Liveness, r.UnavailableSince, r.Live), WaitingInput: apiWaitingFor(r)}
+		Liveness: apiLivenessFor(r.Liveness, r.UnavailableSince, r.Live), WaitingInput: apiWaitingFor(r),
+		AgentLabel: r.AgentLabel, AgentProject: r.AgentProject, AgentHarness: r.AgentHarness, AgentCode: r.AgentCodeHref}
 }
 
 func apiWaitingFor(r sessionRow) *apiWaiting {
@@ -412,7 +419,8 @@ func (d *dash) buildList(ctx context.Context) ([]byte, error) {
 	m.Connected = true
 	m.Message = fmt.Sprintf("%d sessions.", len(rows))
 	m.Count, m.CountText = len(rows), sessionsCountText(len(rows))
-	shown, trunc := listRows(rows, d.red)
+	shown, trunc := d.listRows(rows)
+	agentCodeHrefs(shown, d.codeLink)
 	m.Truncated = trunc
 	for _, r := range shown {
 		m.Sessions = append(m.Sessions, toAPISession(r))

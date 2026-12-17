@@ -279,3 +279,10 @@ Every P3 is folded or declined here in one line.
 | A P3-5 the redaction caveat inside a closed `<details>` | **Folded**: one visible line stays on every page that shows harness text; both ADR-031 S4 sentences stay in the page and in the JSON twin (section 5) |
 | A P3-6 the Hallmark commit date; the Overview twin | **Folded**: the commit is dated 2026-11-11 and A1.13 is task #469 of 2026-11-21 (section 1.1); the twin is stated (above) |
 | A note: 426 versus 422 visible words | **Declined as a finding**: a counting difference; B recomputed exactly 422 and 212 from the same golden, so the figures stay |
+
+## As built: agent workspaces (D78, task #1236)
+
+- **Key.** `console.agent_workspaces` (`CIRAK_CONSOLE_AGENT_WORKSPACES`), a JSON array of `{path,label,project,harness}` kept as one string like `console.allowed_identities`. `config.ParseAgentWorkspaces` is strict (unknown field, trailing data, more than 16 entries, relative or unclean path, `/`, duplicate path, label outside 1 to 40 printable characters, harness other than `opencode`/`claudecode`); `ValidateAgentWorkspacesUnder` requires every path under a configured lifecycle root. The start and `cirak config check` call the same function.
+- **Match.** A session is an agent row when its raw root equals a configured path exactly (not a prefix, not a parent). Label and project pass `displayText` (redactor and 40-rune cap).
+- **Where it shows.** Overview: an "Agents" card before Repositories (agent, project, harness, state chips, last activity, editor link); Sessions: an agents table before the repository groups. Agent sessions are not in Repositories or in the groups. `/api/state/overview` gains `agents`; `/api/state` rows gain `agent_label`, `agent_project`, `agent_harness`, `agent_code_href`. The list script draws the same two tables.
+- **Unchanged.** `Source` stays read-only; with the key unset or no session in a workspace, output is byte-identical.
