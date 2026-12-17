@@ -53,6 +53,16 @@ jobs:
           go version
           test "$(go env GOVERSION)" = go1.27.2
 
+      - name: Set up Node (the major that PINNED.json records, for the attach package build)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Verify Node
+        run: |
+          node --version
+          test "$(node -p "process.versions.node.split('.')[0]")" = 24
+
       - name: Install cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
@@ -110,6 +120,10 @@ jobs:
       - name: Gate the archives
         run: scripts/release/check-archives.sh dist "$GITHUB_SHA"
 
+      # The attach package (rc.8): checksums.txt, and so the cosign bundle over it, lists exactly the pinned package, and the file GoReleaser built is it.
+      - name: Gate the attach package
+        run: scripts/release/check-vsix.sh dist extension/cirak-attach/dist
+
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -117,6 +131,7 @@ jobs:
             dist/cirak_*_*.tar.gz
             dist/checksums.txt
             install.sh
+            extension/cirak-attach/dist/cirak-attach-*.vsix
 
       - name: Keep the archives for the independent rebuild
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -160,6 +175,16 @@ jobs:
           go version
           test "$(go env GOVERSION)" = go1.27.2
 
+      - name: Set up Node (the major that PINNED.json records, for the attach package build)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Verify Node
+        run: |
+          node --version
+          test "$(node -p "process.versions.node.split('.')[0]")" = 24
+
       - name: Fetch the archives of the build job
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -169,3 +194,10 @@ jobs:
       # A mismatch fails this job and the workflow; the release stays a draft.
       - name: Rebuild with the plain recipe and compare every binary
         run: scripts/release/reproduce.sh dist
+
+      # The attach package, rebuilt here on another runner image and another Node install, must be the pinned bytes that checksums.txt lists.
+      - name: Rebuild the attach package and compare it with checksums.txt
+        run: |
+          set -euo pipefail
+          node extension/cirak-attach/build.mjs
+          scripts/release/check-vsix.sh dist extension/cirak-attach/dist
