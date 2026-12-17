@@ -59,8 +59,15 @@ func batchOf(status string, ps ...opencode.ObservedPermission) opencode.Permissi
 // native pending list. mutate may change the list after the execution exists.
 func waitingExecution(t *testing.T, list []opencode.Permission, src *sourceFake) (*Manager, *fake, Execution) {
 	t.Helper()
+	return waitingExecutionWindow(t, list, src, time.Second)
+}
+
+// waitingExecutionWindow is waitingExecution with the monitor window of the manager: the run stays waiting_for_permission for that long and no longer (the monitor ends it as
+// MONITOR_EXPIRED at the window's end, which is not a permission that can be answered).
+func waitingExecutionWindow(t *testing.T, list []opencode.Permission, src *sourceFake, window time.Duration) (*Manager, *fake, Execution) {
+	t.Helper()
 	f := &fake{status: "idle", permissionList: list}
-	m := setup(t, f)
+	m := setupWindow(t, f, window)
 	if src != nil {
 		m.SetPermissionSource(src)
 	}

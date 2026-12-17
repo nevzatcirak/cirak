@@ -85,6 +85,8 @@ type serviceHarness struct {
 	env   map[string]string
 	// procExe is /proc/<pid>/exe of the fake units (task #1099)
 	procExe map[int]string
+	// procNet is the fake /proc/net table reader (ADR-038 Q6 c); nil: not asked
+	procNet func(string) ([]byte, error)
 }
 
 func newServiceHarness(t *testing.T) *serviceHarness {
@@ -127,7 +129,8 @@ func (h *serviceHarness) deps() serviceDeps {
 			h.execArgv, h.execEnv = append([]string(nil), argv...), append([]string(nil), env...)
 			return h.execErr
 		},
-		load: func(serveFlags) (serviceConfig, error) { return h.cfg, h.loadErr },
+		load:    func(serveFlags) (serviceConfig, error) { return h.cfg, h.loadErr },
+		procNet: h.procNet,
 		procExe: func(pid int) (string, error) {
 			if e, ok := h.procExe[pid]; ok {
 				return e, nil

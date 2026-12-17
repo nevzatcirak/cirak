@@ -344,6 +344,13 @@ killed by a named test; a survivor adds a test. `GOOS=darwin go build ./...` and
    dashboard `Source` method-set test unchanged; a test that exactly two `POST` templates exist; the same-UID agent reaching the projects socket is
    a recorded residual (section 10), not a tested guarantee. **Mutants:** a console `POST` accepted without the
    custom header; `Origin` not checked; the dashboard socket used instead of the projects socket; a third `POST` template added.
+   **As built (S5, #1118):** the Bridge serves the projects socket (`console.projects_socket`, `CIRAK_CONSOLE_PROJECTS_SOCKET`, the same checks as the admin socket) with
+   `projects.NewConsoleHandler`: `POST /projects` registers a project (state `registered`, never trusted, never from a URL) and `POST /projects/<name>/onboard` starts the clone of a
+   **registered** project through the ordinary onboarding service, with the remote, name and harnesses of the registry entry and the request's idempotency key. The handler applies every
+   gate rule again (a same-UID process can reach the socket). The gate (`internal/console/write.go`) is as in the amendment of ADR-031 section 6. `project_register` and
+   `project_onboard` audit lines come from both processes (`source=console_gate` for the gate's own refusals and the proxied outcome, `source=console_socket` for the Bridge's), with closed
+   fields. Not built here: the Projects page and `dashboard-projects.js` (S6), the **pause** action (it would be a third `POST` template; see the DESIGN-QUESTIONs of #1118).
+   Details: CONTRACTS, "ADR-033 S5".
 6. **S6 Projects page and docs** (`/projects`, the `ProjectsSource` reader, `dashboard-projects.js` within the D34 caps, `docs/deploy/ONBOARDING.md`,
    the credential runbook with the same-user residual, the partial-clone-directory step, the acceptance checklist, README and CONTRACTS entries). **The
    session list needs R4-DISC merged** (section 6). Tests: golden HTML for the list and the add form, every text escaped, no

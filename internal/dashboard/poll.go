@@ -64,6 +64,13 @@ type apiSession struct {
 	RootLabel   string       `json:"root_label,omitempty"`
 	LastISO     string       `json:"last_activity_iso,omitempty"`
 	Liveness    *apiLiveness `json:"liveness,omitempty"`
+	// WaitingInput is the question of a waiting_for_input session (D70): the text and when it was asked, never an age (it would change every second and the ETag with it).
+	WaitingInput *apiWaiting `json:"waiting_input,omitempty"`
+}
+
+type apiWaiting struct {
+	Question string `json:"question"`
+	AskedAt  string `json:"asked_at,omitempty"`
 }
 
 type apiExec struct {
@@ -217,6 +224,9 @@ type apiDetail struct {
 	Session    apiSession `json:"session"`
 	Truncated  string     `json:"truncated,omitempty"`
 	Executions []apiExec  `json:"executions"`
+	// HumanHolder is the single-writer scan word of a Claude session (ClaudeHolderSource): none, found or unknown. Absent for an OpenCode session and for a
+	// source without the capability.
+	HumanHolder string `json:"human_holder,omitempty"`
 }
 
 func toAPISession(r sessionRow) apiSession {
@@ -226,7 +236,14 @@ func toAPISession(r sessionRow) apiSession {
 	}
 	return apiSession{Harness: r.Harness, ID: r.ID, Title: r.Title, Root: r.Root, LifecycleRoot: r.LifecycleRoot, Archived: r.Archived, State: r.State, Guard: g, Current: r.Current, LastActivity: r.LastActivity, Href: r.Href,
 		HarnessName: r.HarnessName, StateLabel: r.StateLabel, StateTone: r.StateTone, GuardText: r.GuardText, PathShort: r.PathShort, RootLabel: r.RootLabel, LastISO: r.LastISO,
-		Liveness: apiLivenessFor(r.Liveness, r.UnavailableSince, r.Live)}
+		Liveness: apiLivenessFor(r.Liveness, r.UnavailableSince, r.Live), WaitingInput: apiWaitingFor(r)}
+}
+
+func apiWaitingFor(r sessionRow) *apiWaiting {
+	if r.WaitingQuestion == "" {
+		return nil
+	}
+	return &apiWaiting{Question: r.WaitingQuestion, AskedAt: r.WaitingISO}
 }
 
 // listRows applies the list cap and the row normalization once, for the HTML and
@@ -422,7 +439,19 @@ func (d *dash) buildDetail(ctx context.Context, harness, id string) ([]byte, err
 			Report: e.Report, Permission: e.Perm, Liveness: apiLivenessFor(e.Liveness, e.UnavailableSince, e.Live)})
 	}
 	m.Sig = execSignature(execs)
+	if src, ok := d.src.(ClaudeHolderSource); ok && harness == harnessClaudeCode {
+		m.HumanHolder = holderWord(src.ClaudeHolder(ctx, harness, id))
+	}
 	return json.Marshal(m)
+}
+
+// holderWord keeps the three words of the scan and reads anything else as unknown, so a source can never put its own text in the JSON.
+func holderWord(w string) string {
+	switch w {
+	case "none", "found":
+		return w
+	}
+	return "unknown"
 }
 
 type apiAudit struct {

@@ -1,4 +1,4 @@
-// ADR-037 slice S1: the pure core of the "Cirak attach" extension. No VS Code import, no I/O of its own (the glue injects every read), so every
+// ADR-037 slices S1 and S2: the pure core of the "Cirak attach" extension. No VS Code import, no I/O of its own (the glue injects every read), so every
 // rule below is a plain function a test can call. The extension never trusts the link: it parses it strictly, finds the session in the console's
 // own list, takes the working directory from that list (never from the link), builds the attach argv as a closed array and carries the
 // password through the environment only.
@@ -12,6 +12,9 @@ export interface Link {
 export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 const SESSION_RE = /^opencode:ses_[A-Za-z0-9]{1,128}$/;
+// S2: the canonical Claude Code session id, the form claudecode.ParseSessionID accepts (lower-case, 8-4-4-4-12, nothing else).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CLAUDE_SESSION_RE = /^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_QUERY = 2048;
 
 function fail<T>(reason: string): Parsed<T> {
@@ -56,8 +59,13 @@ export function parseLink(query: string): Parsed<Link> {
   const { folder, harness, session } = got;
   if (folder === undefined || harness === undefined || session === undefined) return fail('the link needs folder, harness and session');
   if (!cleanFolder(folder)) return fail('the folder is not an absolute clean path');
-  if (harness !== 'opencode') return fail('only OpenCode sessions can be attached (harness=opencode)');
-  if (!SESSION_RE.test(session)) return fail('the session id is not an OpenCode session id');
+  if (harness === 'opencode') {
+    if (!SESSION_RE.test(session)) return fail('the session id is not an OpenCode session id');
+  } else if (harness === 'claudecode') {
+    if (!CLAUDE_SESSION_RE.test(session)) return fail('the session id is not a Claude Code session id (claudecode:<lower-case uuid>)');
+  } else {
+    return fail('only OpenCode and Claude Code sessions can be attached (harness=opencode or harness=claudecode)');
+  }
   return { ok: true, value: { folder, harness, session } };
 }
 
@@ -72,7 +80,7 @@ export interface ListedSession {
 
 export interface Found {
   session: ListedSession;
-  nativeId: string; // ses_... (the part after opencode:)
+  nativeId: string; // the part after the harness prefix: ses_... for OpenCode, the uuid for Claude Code
   cwd: string; // the session's own directory, from the console list
 }
 
@@ -106,7 +114,9 @@ export function findSession(state: unknown, link: Link): Parsed<Found> {
 
 export type Decision =
   | { kind: 'attach' }
-  | { kind: 'watch'; banner: string; takeover: string[] };
+  // wait (D71 DQ-B): whether waiting can make the session attachable. False for the two decisions that can never resolve by themselves: a state the
+  // extension reads as unknown (only the operator's release-guard changes it) and an unknown single-writer scan (the scan is off or unavailable).
+  | { kind: 'watch'; banner: string; takeover: string[]; wait: boolean };
 
 // decide is the single-writer check (ADR-037 section 4, Q2, Q3). Only a session that reads idle, holds no Bridge guard and has no current
 // execution may be attached. Anything else is watch-only with a banner and the take-over instructions: the instructions are text for the operator,
@@ -118,6 +128,7 @@ export function decide(s: ListedSession): Decision {
     case 'running':
       return {
         kind: 'watch',
+        wait: true,
         banner: 'This session is busy: Cirak is running a prompt in it' + run + '. A writer attach is withheld.',
         takeover: [
           'To take over, interrupt the run from Chat with the interrupt_execution tool' + run + ', then open this link again.',
@@ -127,21 +138,35 @@ export function decide(s: ListedSession): Decision {
     case 'waiting_for_permission':
       return {
         kind: 'watch',
+        wait: true,
         banner: 'This session is busy: a permission request is waiting' + run + '. A writer attach is withheld.',
         takeover: [
           'Answer or reject the permission from Chat (reply_permission), or interrupt the run (interrupt_execution)' + run + ', then open this link again.',
           'The extension never answers a permission or interrupts a run itself.',
         ],
       };
+    case 'waiting_for_input':
+      // D70 (#1124): a Claude session whose transcript ends with a question nobody has answered. Not an attach: the claude that asked it still holds the session.
+      return {
+        kind: 'watch',
+        wait: true,
+        banner: 'This session is waiting for an answer: it asked a question and nobody has answered it (the console detail page shows it). A writer attach is withheld.',
+        takeover: [
+          'Answer the question in the terminal where that claude runs (or close that claude), then open this link again.',
+          'The extension never answers a question, never ends a process and never releases a guard; Cirak never answers it either.',
+        ],
+      };
     case 'idle':
       return {
         kind: 'watch',
+        wait: true,
         banner: 'This session reads idle, but a Bridge guard or execution still holds it' + run + '. A writer attach is withheld.',
         takeover: ['Wait until the run ends, then open this link again.'],
       };
     default:
       return {
         kind: 'watch',
+        wait: false, // D71 DQ-B: nothing but the operator's release-guard ends this
         banner: 'This session\'s state is unknown (an earlier run did not end cleanly)' + run + '. A writer attach is withheld.',
         takeover: [
           'Only you can release it: run `cirak admin release-guard <session> --ticket <ticket>` yourself, with the evidence step of ADR-020.',
@@ -243,5 +268,194 @@ export function readPasswordFile(fs: FileApi, path: string): Parsed<string> {
 
 // detailPath is the console page of the session, for the watch-only view (the console detail, no native client).
 export function detailPath(link: Link): string {
-  return '/session/opencode/' + link.session.slice('opencode:'.length);
+  return '/session/' + link.harness + '/' + link.session.slice(link.harness.length + 1);
+}
+
+// ---- ADR-037 S2: Claude Code ---------------------------------------------------------------------------------------------------------------
+
+export type Holder = 'none' | 'found' | 'unknown';
+
+// holderOf reads the single-writer scan word of the Bridge (ADR-035 section 4 S3) from the session detail JSON (GET /api/state/session/claudecode/<uuid>):
+// "none" only when this very session's detail says so, in one of the three words. Anything else (an absent word from a Bridge without the scan, another
+// word, another session, another harness, junk) is "unknown", and unknown withholds the writer attach.
+export function holderOf(detail: unknown, uuid: string): Holder {
+  if (typeof detail !== 'object' || detail === null) return 'unknown';
+  const d = detail as { kind?: unknown; session?: unknown; human_holder?: unknown };
+  if (d.kind !== 'detail' || typeof d.session !== 'object' || d.session === null) return 'unknown';
+  const s = d.session as { harness?: unknown; id?: unknown };
+  if (s.harness !== 'claudecode' || s.id !== uuid) return 'unknown';
+  return d.human_holder === 'none' || d.human_holder === 'found' ? d.human_holder : 'unknown';
+}
+
+// decideClaude is the single-writer check for a Claude session (ADR-037 section 4, section 4a, Q6): the checks of decide (an idle session that holds no Bridge
+// guard and has no execution) AND the scan word "none". A holder or an unknown scan is watch-only with a banner and instructions for the operator; the
+// extension never ends a process and never releases a guard.
+export function decideClaude(s: ListedSession, holder: Holder): Decision {
+  const base = decide(s);
+  if (base.kind === 'watch') return base;
+  if (holder === 'none') return base;
+  if (holder === 'found') {
+    return {
+      kind: 'watch',
+      wait: true, // the other claude may exit
+      banner: 'Another claude process of your user holds this session (a terminal, tmux or another editor). A writer attach is withheld: two writers on one transcript lose messages.',
+      takeover: ['To take over, close the other claude (exit it in its own terminal) and open this link again.', 'The extension never ends, kills or interrupts another process.'],
+    };
+  }
+  return {
+    kind: 'watch',
+    wait: false, // D71 DQ-B: an off or unavailable scan does not come back by waiting
+    banner: 'Cirak could not tell whether another claude holds this session: the single-writer process scan is off, unavailable or did not finish. A writer attach is withheld.',
+    takeover: [
+      'The scan exists only with the Claude worker profile (ADR-035); without it a writer attach to a Claude session is not offered.',
+      'If you have confirmed that no other claude has this session open, resume it yourself in a terminal. The extension will not do it without the scan.',
+    ],
+  };
+}
+
+export interface ClaudeAttachConfig {
+  claudeBinary: string; // absolute path of the claude client
+  claudeConfigDir: string; // CLAUDE_CONFIG_DIR of the worker profile (ADR-035 Q7 a), "" when none is configured
+}
+
+export function validateClaudeConfig(c: ClaudeAttachConfig): Parsed<true> {
+  const bin = c.claudeBinary ?? '';
+  if (typeof bin !== 'string' || !bin.startsWith('/') || !cleanFolder(bin) || bin === '/') return fail('cirakAttach.claudeBinary must be the absolute path of the claude client');
+  const dir = c.claudeConfigDir ?? '';
+  if (dir !== '' && (typeof dir !== 'string' || !cleanFolder(dir) || dir === '/')) return fail('cirakAttach.claudeConfigDir must be an absolute clean path (or empty)');
+  return { ok: true, value: true };
+}
+
+// buildClaudeAttach is the closed template of the Claude attach (ADR-037 S2, C1 and C3): `claude --resume <uuid>` with cwd = the listed session directory.
+// The argv is a closed array (the uuid has passed UUID_RE, never an option), the directory comes from the console list, and CLAUDE_CONFIG_DIR is set only
+// when a worker profile is configured in the settings: never from the link, never from the session list. No secret is involved.
+export function buildClaudeAttach(cfg: ClaudeAttachConfig, uuid: string, cwd: string): Parsed<Command> {
+  const v = validateClaudeConfig(cfg);
+  if (!v.ok) return v;
+  if (!UUID_RE.test(uuid)) return fail('the session id is not a Claude Code session uuid');
+  if (!cleanFolder(cwd)) return fail('the session directory is not an absolute clean path');
+  const env: Record<string, string> = {};
+  if ((cfg.claudeConfigDir ?? '') !== '') env.CLAUDE_CONFIG_DIR = cfg.claudeConfigDir;
+  return { ok: true, value: { shellPath: cfg.claudeBinary, shellArgs: ['--resume', uuid], cwd, env } };
+}
+
+// ---- ATTACH-V2 (task #1201, D72 items 1 and 2): the console endpoint and the folder session picker -----------------------------------------------
+
+// Endpoint is where the console list is read: a loopback URL (dashboard.addr) or the dashboard's own Unix socket (dashboard.socket, D72 item 2). The
+// dashboard serves one of the two and never both, so exactly one of the settings may be set.
+export type Endpoint = { kind: 'url'; base: string } | { kind: 'socket'; path: string };
+
+export function consoleEndpoint(consoleUrl: string, consoleSocket: string): Parsed<Endpoint> {
+  const url = typeof consoleUrl === 'string' ? consoleUrl : '';
+  const sock = typeof consoleSocket === 'string' ? consoleSocket : '';
+  if (url !== '' && sock !== '') return fail('set exactly one of cirakAttach.consoleUrl and cirakAttach.consoleSocket (the dashboard serves dashboard.addr or dashboard.socket, never both)');
+  if (sock !== '') {
+    if (!cleanFolder(sock) || sock === '/') return fail('cirakAttach.consoleSocket must be the absolute clean path of the dashboard socket (dashboard.socket)');
+    return { ok: true, value: { kind: 'socket', path: sock } };
+  }
+  if (url === '') return fail('no console is configured: set cirakAttach.consoleSocket (dashboard.socket) or cirakAttach.consoleUrl (a loopback dashboard.addr)');
+  const u = normalizeLoopbackUrl(url);
+  if (!u.ok) return fail('cirakAttach.consoleUrl: ' + u.reason);
+  return { ok: true, value: { kind: 'url', base: u.value } };
+}
+
+export interface SocketStat {
+  isSocket: boolean;
+  isSymlink: boolean;
+  mode: number;
+  uid: number;
+}
+export interface DirStat {
+  isDirectory: boolean;
+  isSymlink: boolean;
+  mode: number;
+  uid: number;
+}
+
+// checkConsoleSocket is the rule the Bridge applies to its own sockets (internal/dashboard/listen_linux.go): the parent directory is this user's and exactly
+// 0700, the socket is a socket (not a link) of this user and exactly 0600 (srw-------). Both stats are lstat, so a link at either place is refused.
+export function checkConsoleSocket(sock: SocketStat, dir: DirStat, uid: number): Parsed<true> {
+  if (typeof uid !== 'number' || uid < 0) return fail('cirakAttach.consoleSocket: this process has no user id to compare the socket owner with');
+  if (dir.isSymlink || !dir.isDirectory) return fail('cirakAttach.consoleSocket: the socket directory must be a directory, not a link');
+  if (dir.uid !== uid || (dir.mode & 0o7777) !== 0o700) return fail('cirakAttach.consoleSocket: the socket directory must be owned by you with mode 0700, as the dashboard makes it');
+  if (sock.isSymlink || !sock.isSocket) return fail('cirakAttach.consoleSocket: the path is not a socket (a link is refused)');
+  if (sock.uid !== uid) return fail('cirakAttach.consoleSocket: the socket must be owned by you (code-server must run as the Bridge\'s user)');
+  if ((sock.mode & 0o7777) !== 0o600) return fail('cirakAttach.consoleSocket: the socket must have mode srw------- (0600), as the dashboard makes it');
+  return { ok: true, value: true };
+}
+
+export interface FolderCandidate {
+  link: Link; // built from the listed row only: folder = the row's directory, session = harness:id
+  session: ListedSession;
+}
+
+const MAX_LISTED = 20000;
+const OC_ID_RE = /^ses_[A-Za-z0-9]{1,128}$/;
+
+function own(r: Record<string, unknown>, k: string): unknown {
+  return Object.prototype.hasOwnProperty.call(r, k) ? r[k] : undefined;
+}
+
+// sessionsInFolder reads the console list strictly (D72 item 1): an answer that is not a list is refused; a row is a candidate only when its own fields name
+// a supported harness, an id of that harness's shape and a directory byte-equal to the folder, and it is not archived. Anything else is skipped, never
+// guessed. A missing guard reads as held and a missing state as unknown, so a short row can only be watch-only.
+export function sessionsInFolder(state: unknown, folder: string): Parsed<{ candidates: FolderCandidate[]; truncated: boolean }> {
+  if (!cleanFolder(folder)) return fail('the folder is not an absolute clean path');
+  if (typeof state !== 'object' || state === null || Array.isArray(state)) return fail('the console answered no session list');
+  const s = state as Record<string, unknown>;
+  const rows = own(s, 'sessions');
+  if (own(s, 'kind') !== 'list' || !Array.isArray(rows)) return fail('the console answered no session list');
+  if (rows.length > MAX_LISTED) return fail('the console list is longer than the extension reads');
+  const t = own(s, 'truncated');
+  const truncated = t === true || (typeof t === 'string' && t !== '');
+  const candidates: FolderCandidate[] = [];
+  for (const raw of rows as unknown[]) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
+    const r = raw as Record<string, unknown>;
+    const harness = own(r, 'harness');
+    const id = own(r, 'id');
+    const root = own(r, 'root');
+    if (typeof harness !== 'string' || typeof id !== 'string' || typeof root !== 'string') continue;
+    if (root !== folder || own(r, 'archived') === true) continue;
+    if (harness === 'opencode') {
+      if (!OC_ID_RE.test(id)) continue;
+    } else if (harness === 'claudecode') {
+      if (!UUID_RE.test(id)) continue;
+    } else continue;
+    const g = own(r, 'guard');
+    const guard = (typeof g === 'object' && g !== null ? g : {}) as Record<string, unknown>;
+    const held = own(guard, 'held');
+    const gs = own(guard, 'state');
+    const st = own(r, 'state');
+    const cur = own(r, 'current_execution');
+    candidates.push({
+      link: { folder: root, harness, session: harness + ':' + id },
+      session: {
+        harness,
+        id,
+        root,
+        state: typeof st === 'string' ? st : 'unknown',
+        guard: { held: held === true || held === undefined, state: typeof gs === 'string' ? gs : undefined },
+        currentExecution: typeof cur === 'string' ? cur : '',
+      },
+    });
+  }
+  return { ok: true, value: { candidates, truncated } };
+}
+
+export type FolderPlan =
+  | { kind: 'none' }
+  | { kind: 'offer'; c: FolderCandidate } // exactly one attachable: a notification offers it (D72 item 1)
+  | { kind: 'pick'; list: FolderCandidate[] } // several attachable, or several busy and none attachable: a quick pick
+  | { kind: 'watch'; c: FolderCandidate }; // one busy and none attachable: watch-only (S3)
+
+// planFolder decides what the folder open shows. Only an attachable session is ever offered for a writer, and even then the usual confirmation and re-check
+// run before a terminal opens (the plan offers, it never attaches).
+export function planFolder(items: { c: FolderCandidate; decision: Decision }[]): FolderPlan {
+  const attachable = items.filter((i) => i.decision.kind === 'attach').map((i) => i.c);
+  if (attachable.length === 1) return { kind: 'offer', c: attachable[0] };
+  if (attachable.length > 1) return { kind: 'pick', list: attachable };
+  if (items.length === 0) return { kind: 'none' };
+  if (items.length === 1) return { kind: 'watch', c: items[0].c };
+  return { kind: 'pick', list: items.map((i) => i.c) };
 }

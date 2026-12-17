@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/config"
 )
 
@@ -124,12 +125,21 @@ func openCodeSessionID(id string) bool {
 	return true
 }
 
-// BuildSession is Build plus the two parameters of ADR-037 S1: `harness` and `session`. Only an OpenCode session qualifies (the Claude attach is
-// slice S2): the harness must be exactly "opencode" and the ID exactly `opencode:ses_<alphanumeric>`. The link carries the admitted folder, the
+// claudeSessionID is the canonical `claudecode:<uuid>` (lower-case, 8-4-4-4-12), the form claudecode.ParseSessionID accepts and nothing else.
+func claudeSessionID(id string) bool {
+	uuid, err := claudecode.ParseSessionID(id)
+	return err == nil && id == claudecode.SessionPrefix+uuid
+}
+
+// BuildSession is Build plus the two parameters of ADR-037 S1 and S2: `harness` and `session`. Two shapes qualify: the harness "opencode" with
+// `opencode:ses_<alphanumeric>` (S1), and the harness "claudecode" with the canonical `claudecode:<uuid>` (S2); an ID of the other harness never does. The link carries the admitted folder, the
 // harness and the session ID, in that order, and nothing else: no secret, no command, no server URL. The extension validates all three against the
 // console list before it opens anything.
 func (c CodeLink) BuildSession(admittedRoots []string, root, harness, id string) (string, bool) {
-	if harness != "opencode" || !openCodeSessionID(id) {
+	switch {
+	case harness == "opencode" && openCodeSessionID(id):
+	case harness == "claudecode" && claudeSessionID(id):
+	default:
 		return "", false
 	}
 	base, ok := c.Build(admittedRoots, root)

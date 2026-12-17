@@ -31,7 +31,7 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 	if err != nil {
 		return nil, errors.New("console.tls_cert / console.tls_key: cannot load the certificate and key pair")
 	}
-	gate, err := NewGate(Options{Hosts: cfg.Hosts, Secret: secret, Identity: cfg.Identities[0], SocketPath: cfg.Socket})
+	gate, err := NewGate(Options{Hosts: cfg.Hosts, Secret: secret, Identity: cfg.Identities[0], SocketPath: cfg.Socket, ProjectsSocketPath: cfg.ProjectsSocket})
 	if err != nil {
 		return nil, err
 	}

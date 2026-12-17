@@ -279,7 +279,7 @@ func TestS3ClaudeHistoryDefaultIsTheNewestFiveTextOnly(t *testing.T) {
 		t.Fatalf("Claude parts=all must keep the record form: %s", raw)
 	}
 	// the execution result is not a history page: every record of the execution, in the record form
-	res, err := bridge.claudeHistory(claudeUUID, args{}, "exe")
+	res, err := bridge.claudeHistory(context.Background(), nil, claudeUUID, args{}, "exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestS3ServerSideDefaultsWithoutTheSchema(t *testing.T) {
 	_, _, bridge, _ := integration(t, true)
 	f := enableClaude(t, bridge)
 	f.history = claudecode.ReadResult{Records: s3ClaudeRecords(12)}
-	h, err := bridge.claudeHistory(claudeUUID, args{}, "")
+	h, err := bridge.claudeHistory(context.Background(), nil, claudeUUID, args{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

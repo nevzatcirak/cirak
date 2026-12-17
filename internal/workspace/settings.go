@@ -1,0 +1,111 @@
+package workspace
+
+import (
+	"errors"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// The environment names of the five ADR-038 section 6.6 keys of the config file (workspace.provider, workspace.templates_file, workspace.state_dir,
+// workspace.artifact_dir, workspace.docker.host); the schema of internal/config carries the same names (a test pins that).
+const (
+	EnvProvider      = "CIRAK_WORKSPACE_PROVIDER"
+	EnvTemplatesFile = "CIRAK_WORKSPACE_TEMPLATES_FILE"
+	EnvStateDir      = "CIRAK_WORKSPACE_STATE_DIR"
+	EnvArtifactDir   = "CIRAK_WORKSPACE_ARTIFACT_DIR"
+	EnvDockerHost    = "CIRAK_WORKSPACE_DOCKER_HOST"
+)
+
+// Settings are the validated workspace keys. Absent means the host provider and nothing else.
+type Settings struct {
+	Provider      string
+	TemplatesFile string
+	StateDir      string
+	ArtifactDir   string
+	DockerHost    string
+}
+
+var dockerSocketPath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]+$`)
+
+// SettingsFromEnv validates the keys. A key that is set is checked whatever the provider; docker needs the four others; kubernetes is refused until K1
+// exists; workspace.docker.host is the unix:// socket of the rootless daemon (never the rootful /var/run/docker.sock), and only with the docker provider.
+// The socket's owner is W2's check.
+func SettingsFromEnv(env func(string) string) (Settings, error) {
+	s := Settings{Provider: env(EnvProvider), TemplatesFile: env(EnvTemplatesFile), StateDir: env(EnvStateDir), ArtifactDir: env(EnvArtifactDir), DockerHost: env(EnvDockerHost)}
+	switch s.Provider {
+	case "":
+		s.Provider = DefaultKind
+	case "host", "docker":
+	case "kubernetes":
+		return Settings{}, errors.New("workspace.provider kubernetes is not available until K1 exists (ADR-038 section 9)")
+	default:
+		return Settings{}, errors.New("workspace.provider must be host or docker")
+	}
+	for _, p := range []struct{ key, v string }{{"workspace.templates_file", s.TemplatesFile}, {"workspace.state_dir", s.StateDir}, {"workspace.artifact_dir", s.ArtifactDir}} {
+		if p.v != "" && !cleanAbs(p.v) {
+			return Settings{}, errors.New(p.key + " must be an absolute, clean path")
+		}
+	}
+	if s.DockerHost != "" {
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.docker.host is only for workspace.provider docker")
+		}
+		if err := checkDockerHost(s.DockerHost); err != nil {
+			return Settings{}, err
+		}
+	}
+	if s.Provider == "docker" {
+		for _, p := range []struct{ key, v string }{{"workspace.templates_file", s.TemplatesFile}, {"workspace.state_dir", s.StateDir}, {"workspace.artifact_dir", s.ArtifactDir}, {"workspace.docker.host", s.DockerHost}} {
+			if p.v == "" {
+				return Settings{}, errors.New(p.key + " is required with workspace.provider docker")
+			}
+		}
+	}
+	return s, nil
+}
+
+func cleanAbs(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\x00\n\r")
+}
+
+func checkDockerHost(h string) error {
+	const prefix = "unix://"
+	if !strings.HasPrefix(h, prefix) {
+		return errors.New("workspace.docker.host must be a unix:// socket path")
+	}
+	p := strings.TrimPrefix(h, prefix)
+	if !dockerSocketPath.MatchString(p) || !cleanAbs(p) || p == "/" {
+		return errors.New("workspace.docker.host must be unix:// and an absolute, clean socket path")
+	}
+	if p == "/var/run/docker.sock" || p == "/run/docker.sock" {
+		return errors.New("workspace.docker.host must be the rootless daemon's socket, never the rootful /var/run/docker.sock")
+	}
+	return nil
+}
+
+// RootTemplate is a lifecycle root's path and its template ("" for a host root).
+type RootTemplate struct {
+	Path     string
+	Template string
+}
+
+// CheckRootTemplates is the cross-check of a lifecycle root's `template` key (section 6.6): only with a non-host provider, and a name of the templates file.
+// A root without a template stays host mode whatever the provider (both run side by side).
+func CheckRootTemplates(s Settings, t *Templates, roots []RootTemplate) error {
+	for _, r := range roots {
+		if r.Template == "" {
+			continue
+		}
+		if s.Provider == DefaultKind {
+			return errors.New("lifecycle root " + r.Path + " names a template, which needs a non-host workspace.provider")
+		}
+		if t == nil {
+			return errors.New("lifecycle root " + r.Path + " names a template but no templates file is loaded")
+		}
+		if _, ok := t.Lookup(r.Template); !ok {
+			return errors.New("lifecycle root " + r.Path + " names a template that is not in the templates file")
+		}
+	}
+	return nil
+}

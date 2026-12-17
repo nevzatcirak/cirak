@@ -133,6 +133,10 @@ type Session struct {
 	// UnavailableSince is the current execution's A2 S3 native-read failure window, a copy.
 	UnavailableSince *time.Time
 	LastActivity     time.Time
+	// WaitingQuestion and WaitingSince are the question a Claude session waits on and when it was asked (D70, task #1124), only with state waiting_for_input: the text is
+	// from a transcript, already redacted and capped by the source and redacted and capped again here. Read-only: Cirak never answers it.
+	WaitingQuestion string
+	WaitingSince    time.Time
 }
 
 // SessionDetail is one session with its executions, newest first.
@@ -157,6 +161,15 @@ type TranscriptLine struct {
 // that is not listed. A Source that does not implement it simply has no transcript section.
 type ClaudeTranscriptSource interface {
 	ClaudeTranscript(ctx context.Context, harness, id string) ([]TranscriptLine, error)
+}
+
+// ClaudeHolderSource is an optional capability of a Source (ADR-037 S2, gated on ADR-035 section 4 S3): the answer of the Bridge's single-writer process scan for
+// one Claude session, as one closed word: "none" (the scan completed and found no interactive claude holding the session), "found", or "unknown" (the scan cannot
+// say none). The session detail JSON carries it as human_holder, for the "Cirak attach" extension, which opens a writer terminal only on "none". It is a
+// read: it starts nothing, takes no guard and reads no environ. It is separate from Source, so the Source method set (the proof that the dashboard cannot
+// mutate) is unchanged. Any other word is read as "unknown".
+type ClaudeHolderSource interface {
+	ClaudeHolder(ctx context.Context, harness, id string) string
 }
 
 // Health is what the About and health page shows (ADR-023 A1.4 item 6, A1.8): facts about the process and the

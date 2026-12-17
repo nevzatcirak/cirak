@@ -1,0 +1,288 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+)
+
+// ADR-038 W1: the workspace settings are checked at startup and by `cirak config check`, with the same function. Absent means the host provider and
+// changes nothing; every other provider is refused until it is built (W2), after its keys, its templates file and its roots' templates are checked.
+
+const wsTplFile = `{"formatVersion":1,"templates":{"go-worker":{"image":"registry.example/cirak-ws-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","harnesses":["opencode"],"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20}}}`
+
+func wsEnv(t *testing.T, tpl string, rootTemplate string, extra map[string]string) func(string) string {
+	t.Helper()
+	work := realDir(t)
+	m := map[string]string{}
+	if tpl != "" {
+		p := filepath.Join(work, "templates.json")
+		if err := os.WriteFile(p, []byte(tpl), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m["CIRAK_WORKSPACE_TEMPLATES_FILE"] = p
+	}
+	if rootTemplate != "-" {
+		root := filepath.Join(work, "root")
+		if err := os.Mkdir(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cfg := filepath.Join(work, "lifecycle.json")
+		tk := ""
+		if rootTemplate != "" {
+			tk = `,"template":"` + rootTemplate + `"`
+		}
+		if err := os.WriteFile(cfg, []byte(`{"roots":[{"path":"`+root+`","modes":["archive"]`+tk+`}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m["CIRAK_LIFECYCLE_CONFIG"] = cfg
+		m["CIRAK_OVERLAY_DIR"] = filepath.Join(work, "ov")
+	}
+	for k, v := range extra {
+		m[k] = v
+	}
+	return func(k string) string { return m[k] }
+}
+
+func TestWorkspaceStartupWithNothingSetIsTheHostProvider(t *testing.T) {
+	s, err := workspaceStartup(func(string) string { return "" }, os.Geteuid())
+	if err != nil || s.Provider != "host" {
+		t.Fatalf("%+v %v", s, err)
+	}
+}
+
+func TestWorkspaceStartupChecksATemplatesFileEvenWithTheHostProvider(t *testing.T) {
+	if _, err := workspaceStartup(wsEnv(t, wsTplFile, "-", nil), os.Geteuid()); err != nil {
+		t.Fatalf("a valid templates file: %v", err)
+	}
+	tag := strings.Replace(wsTplFile, "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", ":latest", 1)
+	_, err := workspaceStartup(wsEnv(t, tag, "-", nil), os.Geteuid())
+	if err == nil || !strings.Contains(err.Error(), "workspace.templates_file") {
+		t.Fatalf("a tag-only image: %v", err)
+	}
+	if _, err := workspaceStartup(wsEnv(t, `{"formatVersion":1,"templates":{},"x":1}`, "-", nil), os.Geteuid()); err == nil {
+		t.Fatal("an unknown key was accepted")
+	}
+}
+
+func TestWorkspaceStartupRefusesARootTemplateUnderTheHostProvider(t *testing.T) {
+	env := wsEnv(t, wsTplFile, "go-worker", nil)
+	_, err := workspaceStartup(env, os.Geteuid())
+	if err == nil || !strings.Contains(err.Error(), "non-host") {
+		t.Fatalf("a template on a host-provider root: %v", err)
+	}
+	if _, err := workspaceStartup(wsEnv(t, wsTplFile, "", nil), os.Geteuid()); err != nil {
+		t.Fatalf("a root without a template: %v", err)
+	}
+}
+
+// docker: the keys, the templates file and the roots are checked first; what is left (W2 built the provider) is that the Bridge does not use it yet (W3, W4).
+func TestWorkspaceStartupRefusesDockerBecauseTheBridgeDoesNotUseItYet(t *testing.T) {
+	work := realDir(t)
+	dockerKeys := map[string]string{
+		"CIRAK_WORKSPACE_PROVIDER":     "docker",
+		"CIRAK_WORKSPACE_STATE_DIR":    filepath.Join(work, "state"),
+		"CIRAK_WORKSPACE_ARTIFACT_DIR": filepath.Join(work, "art"),
+		"CIRAK_WORKSPACE_DOCKER_HOST":  "unix:///run/user/1005/docker.sock",
+	}
+	deps := workspaceDeps{fs: goodSocketFS("/run/user/1005/docker.sock", 1005), procNet: netFor("", "")}
+	_, err := workspaceStartupWith(wsEnv(t, wsTplFile, "go-worker", dockerKeys), os.Geteuid(), deps)
+	if err == nil || !strings.Contains(err.Error(), "does not use it yet") || !strings.Contains(err.Error(), "W3") {
+		t.Fatalf("a complete docker configuration: %v", err)
+	}
+	// an unknown template on a root is reported as that, before the provider is
+	_, err = workspaceStartupWith(wsEnv(t, wsTplFile, "nope", dockerKeys), os.Geteuid(), deps)
+	if err == nil || !strings.Contains(err.Error(), "not in the templates file") {
+		t.Fatalf("an unknown template: %v", err)
+	}
+	// a missing key is reported as that
+	bad := map[string]string{"CIRAK_WORKSPACE_PROVIDER": "docker"}
+	if _, err := workspaceStartup(wsEnv(t, wsTplFile, "-", bad), os.Geteuid()); err == nil || !strings.Contains(err.Error(), "required") {
+		t.Fatalf("docker without its keys: %v", err)
+	}
+}
+
+func TestConfigCheckReportsTheWorkspaceSettings(t *testing.T) {
+	var out strings.Builder
+	rep := &report{out: &out}
+	checkWorkspace(rep, wsEnv(t, wsTplFile, "-", nil), os.Geteuid())
+	if rep.refused != 0 || !strings.Contains(out.String(), "workspace") {
+		t.Fatalf("refused %d: %q", rep.refused, out.String())
+	}
+	out.Reset()
+	rep = &report{out: &out}
+	checkWorkspace(rep, wsEnv(t, wsTplFile, "-", map[string]string{"CIRAK_WORKSPACE_PROVIDER": "kubernetes"}), os.Geteuid())
+	if rep.refused != 1 || !strings.Contains(out.String(), "K1") {
+		t.Fatalf("kubernetes: refused %d: %q", rep.refused, out.String())
+	}
+}
+
+// ---- ADR-038 W2: the docker checks of the startup validation ------------------------------------------------------------------------------------------------------
+//
+// A complete docker configuration is checked in this order: the keys, the templates file, the roots' templates, the daemon's socket (root-owned, the Bridge's own uid, a
+// link, reachable by others: refused), the state directory against the overlay directory (the same directory, or one inside the other: refused, review #1146 P3-2) and
+// the H1 check (a non-host provider is refused while the OpenCode server runs as the Bridge's own uid). What is left is that the Bridge does not use a docker provider yet.
+
+type cmdFS struct{ files map[string]docker.FileInfo }
+
+func (f cmdFS) Lstat(p string) (docker.FileInfo, error) {
+	if i, ok := f.files[p]; ok {
+		return i, nil
+	}
+	return docker.FileInfo{}, os.ErrNotExist
+}
+func (cmdFS) Mkdir(string, os.FileMode) error          { return errors.New("not used") }
+func (cmdFS) CreateFile(string, os.FileMode) error     { return errors.New("not used") }
+func (cmdFS) Chown(string, int, int) error             { return errors.New("not used") }
+func (cmdFS) Chmod(string, os.FileMode) error          { return errors.New("not used") }
+func (cmdFS) LookupGroup(string) (uint32, error)       { return 0, errors.New("not used") }
+func (cmdFS) FreeBytes(string) (uint64, error)         { return 0, errors.New("not used") }
+func (cmdFS) RemoveAll(string) error                   { return errors.New("not used") }
+func (cmdFS) Backing(string) (string, []string, error) { return "", nil, errors.New("not used") }
+
+func dockerStartupEnv(t *testing.T, stateDir string, overlay string) (func(string) string, string) {
+	t.Helper()
+	work := realDir(t)
+	sock := "/run/user/1005/docker.sock"
+	keys := map[string]string{
+		"CIRAK_WORKSPACE_PROVIDER":     "docker",
+		"CIRAK_WORKSPACE_STATE_DIR":    stateDir,
+		"CIRAK_WORKSPACE_ARTIFACT_DIR": filepath.Join(work, "art"),
+		"CIRAK_WORKSPACE_DOCKER_HOST":  "unix://" + sock,
+	}
+	if overlay != "" {
+		keys["CIRAK_OVERLAY_DIR"] = overlay
+	}
+	base := wsEnv(t, wsTplFile, "go-worker", keys)
+	return func(k string) string {
+		if v, ok := keys[k]; ok {
+			return v
+		}
+		return base(k)
+	}, sock
+}
+
+func goodSocketFS(sock string, uid uint32) cmdFS {
+	return cmdFS{files: map[string]docker.FileInfo{
+		sock:             {Mode: os.ModeSocket | 0o660, UID: uid, GID: 2000},
+		"/run/user/1005": {Mode: os.ModeDir | 0o700, UID: uid, GID: uid},
+		"/run/user":      {Mode: os.ModeDir | 0o755},
+		"/run":           {Mode: os.ModeDir | 0o755},
+		"/":              {Mode: os.ModeDir | 0o755},
+	}}
+}
+
+func TestDockerStartupChecksTheSocketThenTheDirectoriesThenH1(t *testing.T) {
+	uid := os.Geteuid()
+	state := filepath.Join(realDir(t), "state")
+	env, sock := dockerStartupEnv(t, state, filepath.Join(realDir(t), "overlay"))
+	deps := func(fs cmdFS, procNet func(string) ([]byte, error)) workspaceDeps {
+		return workspaceDeps{fs: fs, procNet: procNet}
+	}
+	none := netFor("", "")
+	// a root-owned socket: refused, before anything else about the daemon
+	_, err := workspaceStartupWith(env, uid, deps(goodSocketFS(sock, 0), none))
+	if err == nil || !strings.Contains(err.Error(), "daemon_socket") {
+		t.Fatalf("a root-owned socket: %v", err)
+	}
+	// the Bridge's own uid owning the socket: refused (an escape would land as the Bridge)
+	_, err = workspaceStartupWith(env, uid, deps(goodSocketFS(sock, uint32(uid)), none))
+	if err == nil || !strings.Contains(err.Error(), "daemon_socket") {
+		t.Fatalf("a socket of the Bridge's own user: %v", err)
+	}
+	// a good socket and nothing seen of OpenCode: only "not used by the Bridge yet" is left
+	_, err = workspaceStartupWith(env, uid, deps(goodSocketFS(sock, 1005), none))
+	if err == nil || !strings.Contains(err.Error(), "W3") || strings.Contains(err.Error(), "own user") {
+		t.Fatalf("a good docker configuration: %v", err)
+	}
+	// H1: the OpenCode server runs as the Bridge's own uid: a non-host provider is REFUSED, and says why
+	bridgeUser := netFor(tcpLine(0, lo4, "0A", uint32(uid)), "")
+	_, err = workspaceStartupWith(env, uid, deps(goodSocketFS(sock, 1005), bridgeUser))
+	if err == nil || !strings.Contains(err.Error(), "runs as the Bridge's own user") || !strings.Contains(err.Error(), "H1") {
+		t.Fatalf("H1: %v", err)
+	}
+	// another uid: the H1 check passes
+	other := netFor(tcpLine(0, lo4, "0A", uint32(uid)+1), "")
+	_, err = workspaceStartupWith(env, uid, deps(goodSocketFS(sock, 1005), other))
+	if err == nil || strings.Contains(err.Error(), "own user") || !strings.Contains(err.Error(), "W3") {
+		t.Fatalf("a separate OpenCode user: %v", err)
+	}
+}
+
+func TestDockerStartupRefusesAStateDirectoryThatIsTheOverlayOrNestedWithIt(t *testing.T) {
+	uid := os.Geteuid()
+	base := realDir(t)
+	for name, c := range map[string]struct{ state, overlay string }{
+		"the same directory":           {filepath.Join(base, "x"), filepath.Join(base, "x")},
+		"the state inside the overlay": {filepath.Join(base, "ov", "ws"), filepath.Join(base, "ov")},
+		"the overlay inside the state": {filepath.Join(base, "ws"), filepath.Join(base, "ws", "ov")},
+	} {
+		env, sock := dockerStartupEnv(t, c.state, c.overlay)
+		_, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")})
+		if err == nil || !strings.Contains(err.Error(), "workspace.state_dir") || !strings.Contains(err.Error(), "overlay") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// two different siblings are fine (the error left is the later one)
+	env, sock := dockerStartupEnv(t, filepath.Join(base, "a"), filepath.Join(base, "b"))
+	if _, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err == nil || strings.Contains(err.Error(), "overlay") {
+		t.Errorf("siblings: %v", err)
+	}
+}
+
+// The host provider reads none of this: no socket is looked at, no /proc table is read, no directory is compared.
+func TestHostStartupDoesNotTouchTheDockerChecks(t *testing.T) {
+	touched := false
+	deps := workspaceDeps{fs: cmdFS{}, procNet: func(string) ([]byte, error) { touched = true; return nil, errors.New("no") }}
+	if _, err := workspaceStartupWith(func(string) string { return "" }, os.Geteuid(), deps); err != nil {
+		t.Fatal(err)
+	}
+	if touched {
+		t.Fatal("the host provider read a /proc table")
+	}
+}
+
+// Review #1162 F6: two spellings of one directory are one directory. The comparison resolves the links of the path that exists (and keeps the rest), so a state directory that
+// is a link to the overlay directory, or lies below such a link, is refused.
+func TestDockerStartupResolvesLinksBeforeComparingTheStateAndOverlayDirectories(t *testing.T) {
+	uid := os.Geteuid()
+	base := realDir(t)
+	ov := filepath.Join(base, "overlay")
+	if err := os.Mkdir(ov, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(ov, link); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(base, "other")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	otherLink := filepath.Join(base, "otherlink")
+	if err := os.Symlink(other, otherLink); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ state, overlay string }{
+		"the state directory is a link to the overlay":         {link, ov},
+		"the state directory lies below a link to the overlay": {filepath.Join(link, "ws"), ov},
+		"the overlay is a link to the state directory":         {ov, link},
+		"the overlay lies below a link to the state directory": {ov, filepath.Join(link, "x")},
+		"both are links to the same directory":                 {link, filepath.Join(base, "link")},
+	} {
+		env, sock := dockerStartupEnv(t, c.state, c.overlay)
+		_, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")})
+		if err == nil || !strings.Contains(err.Error(), "workspace.state_dir") || !strings.Contains(err.Error(), "overlay") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// two directories that only look alike through links are two directories
+	env, sock := dockerStartupEnv(t, otherLink, ov)
+	if _, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err == nil || strings.Contains(err.Error(), "overlay directory") {
+		t.Errorf("a link to a different directory: %v", err)
+	}
+}

@@ -47,7 +47,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <label class="visually-hidden" for="f-q">Search sessions</label>
 <input class="input" id="f-q" type="search" maxlength="64" autocomplete="off" placeholder="Search title, path or ID">
 <label class="visually-hidden" for="f-state">State</label>
-<select class="select" id="f-state"><option value="">All states</option><option value="running">Running</option><option value="waiting_for_permission">Waiting for permission</option><option value="idle">Idle</option><option value="unknown">Unknown</option></select>
+<select class="select" id="f-state"><option value="">All states</option><option value="running">Running</option><option value="waiting_for_permission">Waiting for permission</option><option value="waiting_for_input">Waiting for input</option><option value="idle">Idle</option><option value="unknown">Unknown</option></select>
 <label class="visually-hidden" for="f-harness">Harness</label>
 <select class="select" id="f-harness"><option value="">All harnesses</option><option value="opencode">OpenCode</option><option value="claudecode">Claude Code</option></select>
 </div>
@@ -183,7 +183,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <p class="links"><a href="/">Back to the sessions</a>{{if $.TimelineHref}} <a href="{{$.TimelineHref}}">Timeline</a>{{end}}</p>
 <p class="head-chips"><span class="badge">{{.HarnessName}}</span> <span id="h-state"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></span>{{if $.HeadModel}} <span class="chip chip--outline">{{$.HeadModel}}</span>{{end}}{{if $.HeadAgent}} <span class="chip chip--outline">{{$.HeadAgent}}</span>{{end}} <span class="chip chip--outline" title="{{.Root}}">{{.PathShort}}</span>{{if $.CodeHref}} <a class="chip chip--outline nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}} <span id="h-last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</span>{{if and (eq .Harness "claudecode") (eq .State "unknown")}}{{if .Guard.Held}} <span class="label" id="h-unknown">an unreaped execution holds the guard</span>{{else}} <span class="label" id="h-unknown">state unknown</span>{{end}}{{end}}</p>
 <p class="label" id="note-redaction">{{redactionLine}}</p>
-<div class="card">
+{{if .WaitingQuestion}}<section class="card waiting" aria-labelledby="h-wait"><h2 id="h-wait">Waiting for input</h2><p class="label">The session asked a question and nobody has answered it. Cirak never answers it: answer it in the session's own terminal.</p><pre class="msg-text">{{.WaitingQuestion}}</pre>{{if .WaitingISO}}<p class="label">Asked <time datetime="{{.WaitingISO}}" title="{{.WaitingAt}}">{{.WaitingRel}}</time></p>{{end}}</section>
+{{end}}<div class="card">
 <details class="details"><summary>Details</summary>
 <dl class="kv">
 <dt>Harness</dt><dd><span class="badge">{{.HarnessName}}</span></dd>

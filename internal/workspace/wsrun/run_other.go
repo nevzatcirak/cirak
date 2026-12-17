@@ -1,0 +1,27 @@
+//go:build !linux
+
+package wsrun
+
+import (
+	"io"
+	"time"
+)
+
+// The wrapper runs inside a Linux container only.
+func run(time.Duration, string, []string, Options) int {
+	return startFailed(Options{}, nil)
+}
+
+func startFailed(o Options, _ error) int {
+	if o.Stderr != nil {
+		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: Linux only\n")
+	}
+	return 127
+}
+
+func probe(o Options) int {
+	if o.Stderr != nil {
+		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: sandbox not active: Linux only\n")
+	}
+	return 1
+}

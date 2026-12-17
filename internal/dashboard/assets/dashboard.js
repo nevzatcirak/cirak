@@ -76,7 +76,7 @@
   // The values of a page the SERVER filtered (rc.6 hotfix, D68): a repository key and a state word. The state select has no option for the words
   // `stalled` and `waiting`, and none for the key, so the address bar keeps what the server accepted; a value outside these shapes is never echoed.
   // serverStates is the server's own list (stateFilterWords in filter.go; a test keeps the two equal).
-  var serverStates = ['idle', 'running', 'waiting', 'waiting_for_permission', 'unknown', 'stalled'];
+  var serverStates = ['idle', 'running', 'waiting', 'waiting_for_permission', 'waiting_for_input', 'unknown', 'stalled'];
   var serverRepo = /^[0-9a-f]{12}$/.test(query.repo || '') ? query.repo : '';
   var serverState = serverStates.indexOf(query.state || '') >= 0 ? query.state : '';
   function writeUrl(q, state, harness) {

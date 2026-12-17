@@ -16,6 +16,7 @@ const (
 	EnvTLSCert           = "CIRAK_CONSOLE_TLS_CERT"
 	EnvTLSKey            = "CIRAK_CONSOLE_TLS_KEY"
 	EnvSocket            = "CIRAK_CONSOLE_SOCKET"
+	EnvProjectsSocket    = "CIRAK_CONSOLE_PROJECTS_SOCKET"
 	EnvHosts             = "CIRAK_CONSOLE_HOSTS"
 	EnvGateSecretFile    = "CIRAK_CONSOLE_GATE_SECRET_FILE"
 	EnvAllowedIdentities = "CIRAK_CONSOLE_ALLOWED_IDENTITIES"
@@ -27,6 +28,7 @@ type Config struct {
 	TLSCert        string     // console.tls_cert
 	TLSKey         string     // console.tls_key
 	Socket         string     // console.socket: the dashboard's Unix socket
+	ProjectsSocket string     // console.projects_socket: the Bridge's projects socket (ADR-033 S5); empty means the gate is read-only
 	Hosts          []string   // console.hosts: lower-case DNS names
 	GateSecretFile string     // console.gate_secret_file
 	Identities     []Identity // console.allowed_identities: exactly one entry in v1
@@ -35,7 +37,7 @@ type Config struct {
 // ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
 // It parses the structured value and lower-cases the hosts; Validate is the start refusal.
 func ConfigFromEnv(env func(string) string) (Config, error) {
-	c := Config{Listen: env(EnvListen), TLSCert: env(EnvTLSCert), TLSKey: env(EnvTLSKey), Socket: env(EnvSocket), GateSecretFile: env(EnvGateSecretFile)}
+	c := Config{Listen: env(EnvListen), TLSCert: env(EnvTLSCert), TLSKey: env(EnvTLSKey), Socket: env(EnvSocket), ProjectsSocket: env(EnvProjectsSocket), GateSecretFile: env(EnvGateSecretFile)}
 	if h := env(EnvHosts); h != "" {
 		for _, e := range strings.Split(h, ",") {
 			c.Hosts = append(c.Hosts, strings.ToLower(strings.TrimSpace(e)))
@@ -69,6 +71,14 @@ func (c Config) Validate() error {
 		}
 		if !filepath.IsAbs(f.v) || filepath.Clean(f.v) != f.v {
 			return fmt.Errorf("%s must be an absolute, clean path", f.name)
+		}
+	}
+	if c.ProjectsSocket != "" {
+		if !filepath.IsAbs(c.ProjectsSocket) || filepath.Clean(c.ProjectsSocket) != c.ProjectsSocket {
+			return errors.New("console.projects_socket must be an absolute, clean path")
+		}
+		if c.ProjectsSocket == c.Socket {
+			return errors.New("console.projects_socket must not be the dashboard socket (console.socket): the write surface never shares the read-only socket")
 		}
 	}
 	if len(c.Hosts) == 0 {

@@ -1,0 +1,275 @@
+package workspace
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/config"
+)
+
+// ADR-038 section 5 (W1): the strict templates file. The file rules are the config file's (absolute clean path, no symlink, a regular file of the
+// process user with mode 0600, at most 1 MiB: config.ReadChecked); the content is strict JSON: no unknown, duplicate or miscased key, no null, and every
+// value of its type. An error names a field and a reason, never a value.
+
+const (
+	// MaxTemplates bounds the number of templates in one file.
+	MaxTemplates = 32
+	maxEgress    = 64
+	// The upper bounds of section 5 ("in code"): 8 CPUs, 32 GiB, 4096 pids, 200 GiB.
+	maxCPUs      = 8
+	maxMemoryMiB = 32 << 10
+	maxPIDs      = 4096
+	maxDiskGiB   = 200
+)
+
+// Template is one named template of the file.
+type Template struct {
+	Image     string
+	Harnesses []string
+	CPUs      int
+	MemoryMiB int
+	PIDs      int
+	DiskGiB   int
+	Egress    []string
+	Secrets   map[string]string
+}
+
+// Templates is a parsed templates file.
+type Templates struct{ by map[string]Template }
+
+// Lookup returns a copy of the named template.
+func (t *Templates) Lookup(name string) (Template, bool) {
+	if t == nil {
+		return Template{}, false
+	}
+	x, ok := t.by[name]
+	if !ok {
+		return Template{}, false
+	}
+	return copyTemplate(x), true
+}
+
+// Names lists the template names, sorted.
+func (t *Templates) Names() []string {
+	if t == nil {
+		return nil
+	}
+	out := make([]string, 0, len(t.by))
+	for n := range t.by {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func copyTemplate(x Template) Template {
+	x.Harnesses = append([]string(nil), x.Harnesses...)
+	x.Egress = append([]string(nil), x.Egress...)
+	m := make(map[string]string, len(x.Secrets))
+	for k, v := range x.Secrets {
+		m[k] = v
+	}
+	x.Secrets = m
+	return x
+}
+
+// defaultEgress is ADR-035 Q8's list (D61), the default of a template that states none.
+var defaultEgress = []string{"github.com", "api.github.com", "codeload.github.com", "proxy.golang.org", "sum.golang.org"}
+
+var (
+	templateName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	imagePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9._:/-]{0,198}[a-z0-9])?@sha256:[0-9a-f]{64}$`)
+)
+
+// LoadTemplates applies the file rules and parses the file. uid is the process user.
+func LoadTemplates(path string, uid uint32) (*Templates, error) {
+	data, err := config.ReadChecked(path, uid)
+	if err != nil {
+		return nil, err
+	}
+	t, err := ParseTemplates(data)
+	if err != nil {
+		return nil, errors.New("templates file " + path + ": " + err.Error())
+	}
+	return t, nil
+}
+
+var templateKeys = []string{"image", "harnesses", "cpus", "memory_mib", "pids", "disk_gib", "egress", "secrets"}
+
+// ParseTemplates parses the content of a templates file.
+func ParseTemplates(data []byte) (*Templates, error) {
+	top, err := strictObject(data, []string{"formatVersion", "templates"}, false)
+	if err != nil {
+		return nil, err
+	}
+	var version int
+	if raw, ok := top["formatVersion"]; !ok || json.Unmarshal(raw, &version) != nil || version != 1 {
+		return nil, errors.New("formatVersion must be 1")
+	}
+	rawTemplates, ok := top["templates"]
+	if !ok || isNull(rawTemplates) {
+		return nil, errors.New("templates is required")
+	}
+	named, err := strictObject(rawTemplates, nil, true)
+	if err != nil {
+		return nil, errors.New("templates: " + err.Error())
+	}
+	if len(named) > MaxTemplates {
+		return nil, errors.New("too many templates")
+	}
+	out := &Templates{by: make(map[string]Template, len(named))}
+	for name, body := range named {
+		if !templateName.MatchString(name) {
+			return nil, errors.New("a template name must match [a-z][a-z0-9_-]{0,31}")
+		}
+		t, err := parseTemplate(body)
+		if err != nil {
+			return nil, errors.New("template " + name + ": " + err.Error())
+		}
+		out.by[name] = t
+	}
+	return out, nil
+}
+
+func parseTemplate(body json.RawMessage) (Template, error) {
+	f, err := strictObject(body, templateKeys, false)
+	if err != nil {
+		return Template{}, err
+	}
+	var t Template
+	var image string
+	if err := field(f, "image", &image); err != nil || !validImage(image) {
+		return Template{}, errors.New("image must be pinned by digest: name@sha256:<64 lower-case hex>")
+	}
+	t.Image = image
+	var hs []string
+	if err := field(f, "harnesses", &hs); err != nil || len(hs) == 0 || len(hs) > 2 {
+		return Template{}, errors.New("harnesses must be a non-empty list of claudecode and opencode")
+	}
+	seen := map[string]bool{}
+	for _, h := range hs {
+		if (h != "claudecode" && h != "opencode") || seen[h] {
+			return Template{}, errors.New("harnesses must be distinct names from claudecode and opencode")
+		}
+		seen[h] = true
+	}
+	t.Harnesses = hs
+	for _, r := range []struct {
+		key string
+		dst *int
+		max int
+	}{{"cpus", &t.CPUs, maxCPUs}, {"memory_mib", &t.MemoryMiB, maxMemoryMiB}, {"pids", &t.PIDs, maxPIDs}, {"disk_gib", &t.DiskGiB, maxDiskGiB}} {
+		var n int
+		if err := field(f, r.key, &n); err != nil || n < 1 || n > r.max {
+			return Template{}, errors.New(r.key + " is required, a whole number from 1 to its upper bound")
+		}
+		*r.dst = n
+	}
+	if raw, ok := f["egress"]; !ok {
+		t.Egress = append([]string(nil), defaultEgress...)
+	} else {
+		var eg []string
+		if isNull(raw) || json.Unmarshal(raw, &eg) != nil || len(eg) > maxEgress {
+			return Template{}, errors.New("egress must be a list of at most 64 exact host names")
+		}
+		seenHost := map[string]bool{}
+		for _, h := range eg {
+			if !claudecode.ValidEgressHost(h) || seenHost[h] {
+				return Template{}, errors.New("egress entries must be distinct exact host names (no scheme, wildcard, port or path)")
+			}
+			seenHost[h] = true
+		}
+		t.Egress = append([]string{}, eg...)
+	}
+	t.Secrets = map[string]string{}
+	if raw, ok := f["secrets"]; ok {
+		sec, err := strictObject(raw, []string{"gh_dir", "claude_config_dir"}, false)
+		if err != nil {
+			return Template{}, errors.New("secrets: " + err.Error())
+		}
+		for k, v := range sec {
+			var s string
+			if json.Unmarshal(v, &s) != nil || s != "worker" {
+				return Template{}, errors.New("secrets." + k + " must be the word worker (the directory ADR-035 assigns to the workspace's worker), never a path")
+			}
+			t.Secrets[k] = s
+		}
+	}
+	return t, nil
+}
+
+func validImage(s string) bool {
+	if !imagePattern.MatchString(s) {
+		return false
+	}
+	name := s[:strings.Index(s, "@")]
+	if strings.Contains(name, "..") || strings.Contains(name, "//") {
+		return false
+	}
+	last := name[strings.LastIndex(name, "/")+1:]
+	return !strings.Contains(last, ":") // a tag next to a digest is ambiguous: refused
+}
+
+func field(m map[string]json.RawMessage, key string, dst any) error {
+	raw, ok := m[key]
+	if !ok || isNull(raw) {
+		return errors.New("missing")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	return nil
+}
+
+func isNull(raw json.RawMessage) bool { return strings.TrimSpace(string(raw)) == "null" }
+
+// strictObject decodes one JSON object into its raw members, refusing trailing data, a duplicate key, a key outside allowed (exact, case-sensitive;
+// any key when anyKey) and a value that is not an object. Nested values stay raw for the caller.
+func strictObject(data []byte, allowed []string, anyKey bool) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, errors.New("not a JSON object")
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, errors.New("not a JSON object")
+	}
+	ok := map[string]bool{}
+	for _, k := range allowed {
+		ok[k] = true
+	}
+	out := map[string]json.RawMessage{}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return nil, errors.New("malformed JSON")
+		}
+		k, _ := kt.(string)
+		if _, dup := out[k]; dup {
+			return nil, errors.New("duplicate key")
+		}
+		if !anyKey && !ok[k] {
+			return nil, errors.New("unknown key")
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, errors.New("malformed JSON")
+		}
+		out[k] = raw
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, errors.New("malformed JSON")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing data")
+	}
+	return out, nil
+}

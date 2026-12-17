@@ -27,7 +27,8 @@ function fake(states: unknown[], opts: { confirm?: boolean; detail?: boolean; fe
     },
     files: { stat: () => ({ isFile: true, size: 9, mode: 0o100600, uid: 5 }), read: () => (opts.password ?? '') + '\n', uid: () => 5 },
     confirm: async (m) => (calls.push('confirm:' + m), opts.confirm ?? true),
-    inform: async (m, label) => (calls.push('inform:' + m), opts.detail ?? false),
+    choose: async (m, labels) => (calls.push('inform:' + m), opts.detail ? labels[0] : undefined),
+    sleep: async () => {},
     error: (m) => void calls.push('error:' + m),
     openExternal: (u) => void calls.push('open:' + u),
     createTerminal: (o) => (terminals.push(o), { show: () => void calls.push('show') }),
@@ -128,7 +129,7 @@ test('the extension only reads: every request is a GET of the console list, and 
   await handleLink(f.deps, QUERY);
   assert.ok(f.fetched.every((u) => u === 'http://127.0.0.1:7788/api/state'), f.fetched.join());
   const keys = Object.keys(f.deps).sort();
-  assert.deepEqual(keys, ['confirm', 'createTerminal', 'error', 'fetchJson', 'files', 'inform', 'openExternal', 'settings']);
+  assert.deepEqual(keys, ['choose', 'confirm', 'createTerminal', 'error', 'fetchJson', 'files', 'openExternal', 'settings', 'sleep']);
 });
 
 test('source guard: no shell, no sendText, no child process, no write method, no literal server URL in the attach path', () => {

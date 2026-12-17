@@ -41,7 +41,7 @@ var knownHarness = map[string]bool{harnessOpenCode: true, harnessClaudeCode: tru
 
 // Session state is one of idle|running|waiting_for_permission|unknown;
 // "completed" is an execution state and never a session state (section 5.1).
-var sessionStates = map[string]bool{"idle": true, "running": true, "waiting_for_permission": true, "unknown": true}
+var sessionStates = map[string]bool{"idle": true, "running": true, "waiting_for_permission": true, "waiting_for_input": true, "unknown": true}
 
 var executionStates = map[string]bool{"submitting": true, "running": true, "waiting_for_permission": true,
 	"completed": true, "failed": true, "interrupted": true, "unknown": true}
@@ -133,6 +133,8 @@ type sessionRow struct {
 	// Liveness and UnavailableSince are the raw optional fields of the current execution for the JSON twin.
 	Liveness         *Liveness
 	UnavailableSince *time.Time
+	// The question of a waiting_for_input session (D70): the redacted, capped text, its time (JSON and HTML) and the relative text (HTML only: it depends on the clock).
+	WaitingQuestion, WaitingAt, WaitingISO, WaitingRel string
 }
 
 func harnessLabel(h string) (label, class string) {
@@ -160,7 +162,33 @@ func toRow(s Session) sessionRow {
 		LastActivity: fmtTime(s.LastActivity), LastISO: isoTime(s.LastActivity),
 		Href: rowHref(s), Live: cellForLiveness(s.Liveness, s.UnavailableSince),
 		Liveness: s.Liveness, UnavailableSince: s.UnavailableSince,
+		WaitingQuestion: waitingQuestion(state, s.WaitingQuestion), WaitingAt: waitingAt(state, s.WaitingSince), WaitingISO: waitingISO(state, s.WaitingSince),
 	}
+}
+
+// maxWaitingRunes caps the question shown on a page: the source caps it too, and this is the bound the page itself keeps.
+const maxWaitingRunes = 1500
+
+// waitingQuestion, waitingAt and waitingISO fill the question block only for the state waiting_for_input: stale text on any other state is never believed.
+func waitingQuestion(state, q string) string {
+	if state != "waiting_for_input" {
+		return ""
+	}
+	return truncRunes(q, maxWaitingRunes)
+}
+
+func waitingAt(state string, t time.Time) string {
+	if state != "waiting_for_input" || t.IsZero() {
+		return ""
+	}
+	return fmtTime(t)
+}
+
+func waitingISO(state string, t time.Time) string {
+	if state != "waiting_for_input" || t.IsZero() {
+		return ""
+	}
+	return isoTime(t)
 }
 
 type execRow struct {
@@ -580,6 +608,7 @@ func (d *dash) detailHandler() http.Handler {
 		row := toRow(det.Session)
 		redactRow(d.red, &row)
 		row.LastRel = relTimeISO(d.now().UTC(), row.LastISO)
+		row.WaitingRel = relTimeISO(d.now().UTC(), row.WaitingISO)
 		p := page{Title: "Session " + truncRunes(det.ID, 128) + " - Cirak", Active: "sessions", Detail: &row}
 		if !turn {
 			p.TimelineHref = timelineHref(harness, id)
@@ -682,6 +711,7 @@ func redactRow(red *Redactor, r *sessionRow) {
 	r.Root = displayText(red, r.Root, maxRootRunes)
 	r.PathShort = shortPath(r.Root)
 	r.LifecycleRoot = displayText(red, r.LifecycleRoot, maxRootRunes)
+	r.WaitingQuestion = displayText(red, r.WaitingQuestion, maxWaitingRunes)
 }
 
 // transcriptLine is one rendered line of the Claude transcript on the detail page: a role word ("user" or "assistant")

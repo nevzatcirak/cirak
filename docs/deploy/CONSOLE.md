@@ -31,6 +31,7 @@ are file references only, never a value in the file, the environment or argv.
 | `console.listen` | `CIRAK_CONSOLE_LISTEN` | the gate's private address and port (loopback or an explicit private IP literal; no wildcard, public address or name) |
 | `console.tls_cert`, `console.tls_key` | `CIRAK_CONSOLE_TLS_CERT`, `CIRAK_CONSOLE_TLS_KEY` | the gate's certificate and key; it refuses to start without both |
 | `console.socket` | `CIRAK_CONSOLE_SOCKET` | the dashboard's Unix socket the gate proxies to |
+| `console.projects_socket` | `CIRAK_CONSOLE_PROJECTS_SOCKET` | optional (ADR-033 S5): the Bridge's dedicated projects socket (`0700` directory, `0600` socket). Set in the gate **and** in the Bridge it turns on the two `POST` templates `/projects` and `/projects/{name}/onboard`; unset, the gate stays read-only. Never the same path as `console.socket` |
 | `console.hosts` | `CIRAK_CONSOLE_HOSTS` | the Host names the gate answers to (lower-case DNS names; none by default) |
 | `console.gate_secret_file` | `CIRAK_CONSOLE_GATE_SECRET_FILE` | a `0600` file of at least 32 random bytes, owned by the service user, read once at start; the proxy sends its content in `X-Cirak-Console-Gate` |
 | `console.allowed_identities` | `CIRAK_CONSOLE_ALLOWED_IDENTITIES` | a JSON array with exactly one `{"user", "email"}` entry: the GitHub login and the verified email, both must match `X-Auth-Request-User` and `X-Auth-Request-Email` |
@@ -118,6 +119,19 @@ workspaces unsupported). Trust the lifecycle roots only, from code-server's "Man
 `security.workspace.trust.enabled` to `false`. Cirak does not write code-server's settings or its trust store. **UNVERIFIED:** how code-server hands the deep link's query to the
 extension (a `UriHandler` and a "paste the link" command are registered) needs a live code-server.
 
+**Settings and the rc.8 finding (task #1185).** `cirak console install-extension --print-settings [--config path]` prints the extension's settings.json keys from the effective
+configuration (no secret; the OpenCode password stays a file path; a key it cannot print is a note on stderr and the exit is 1). The rc.8 run showed that code-server 4.146.0
+hands no page query to an extension, so the link opens the folder and nothing else (ADR-037 DESIGN-QUESTION 1), and that a host whose dashboard is a Unix socket has no loopback
+`cirakAttach.consoleUrl` (DESIGN-QUESTION 2). Both are the maintainer's to decide; the attach itself stays UNVERIFIED in a live code-server.
+
+**The folder session picker and the dashboard socket (task #1201, D72 items 1 and 2).** The maintainer chose the folder (DESIGN-QUESTION 1 (c)) and the socket (DESIGN-QUESTION 2 (a)).
+When you open a **trusted** session folder, the extension reads the console list once (GET only) and looks for the sessions whose directory is that folder: exactly one idle session is
+offered in a notification **Attach to `<harness>:<id>`**, several in a quick pick, a busy one shows the watch-only banner, and none shows nothing. Attaching still asks for the writer
+confirmation and re-reads the list first. The paste-link command ("Cirak: Attach to a session from its link") stays. Set **exactly one** of `cirakAttach.consoleSocket` (the path of
+`dashboard.socket`; code-server must run as the Bridge's user, and the socket must be yours, `0600`, in a `0700` directory of yours, as the dashboard makes it) and
+`cirakAttach.consoleUrl` (a loopback `dashboard.addr`); `--print-settings` prints the one that matches your dashboard. Over the socket the extension knows no address of the console,
+so a busy session's banner offers only "Tell me when it is idle": open the session's page at the console's own address yourself. How this behaves in a live code-server is UNVERIFIED.
+
 ## Terminal commands
 
 The session page also shows commands as text to copy; no button runs anything. A line is built only from a session ID that
@@ -131,6 +145,13 @@ title or a path, and is omitted otherwise.
 - OpenCode: `opencode attach <harness.opencode.url> --session <id>` (the page shows your session's id). This form is UNVERIFIED: the per-session flag `--session` was read from
   the OpenCode v1.19.6 source (ADR-037 S1), not run against your install; replace `<harness.opencode.url>` with your `harness.opencode.url` (a loopback address) and run
   `opencode attach --help` before relying on it.
+
+For a Claude Code session the link also carries `harness=claudecode&session=claudecode%3A<uuid>` (ADR-037 S2); the attach extension then runs `claude --resume <uuid>` in the session's listed directory only when no other
+claude holds it: the Bridge's single-writer process scan (ADR-035 section 4 S3, worker profile) must answer `none`. Without the worker profile the scan does not exist and the extension offers the console detail view only. Set
+`cirakAttach.claudeBinary` (absolute) and, for a worker profile, `cirakAttach.claudeConfigDir`. Whether it works in a live code-server is UNVERIFIED.
+
+A busy session (a running prompt, a held guard, a pending permission, an unknown outcome, a question waiting for an answer, or a holder of a Claude session) is **watch-only**: the extension shows why and the take-over text (the commands you run yourself; it never interrupts, releases or answers anything) and offers the console detail page or "Tell me when it is idle". The second
+polls the console with GET only, every 5 s for at most 5 minutes, under a progress notification with a **Cancel**, and offers the writer attach (with the usual confirmation) only when the session reads idle. A session whose state is unknown, or a Claude session whose single-writer scan is unknown, cannot resolve by waiting: it offers only the detail page (D71). How the banner and the wait behave in a live code-server is UNVERIFIED.
 
 ## Acceptance checklist
 

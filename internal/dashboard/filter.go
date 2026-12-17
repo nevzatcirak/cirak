@@ -33,7 +33,7 @@ func ValidRepoKey(v string) bool { return repoKeyPattern.MatchString(v) }
 // "waiting" as the short spelling of waiting_for_permission, and "stalled" (a running session whose current execution has a liveness stall reason).
 var stateFilterWords = map[string]string{
 	"idle": "idle", "running": "running", "waiting": "waiting_for_permission", "waiting_for_permission": "waiting_for_permission",
-	"unknown": "unknown", "stalled": "stalled",
+	"waiting_for_input": "waiting_for_input", "unknown": "unknown", "stalled": "stalled",
 }
 
 // CanonicalStateFilter returns the closed word of a state filter value, or false for any other value.

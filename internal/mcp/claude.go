@@ -100,8 +100,17 @@ func (s *Server) claudeSession(ctx context.Context, id string) (claudecode.Sessi
 	return sess, nil
 }
 
-func (s *Server) claudeView(sess claudecode.Session) Session {
-	return Session{SessionID: sess.ID, NativeID: sess.UUID(), Harness: "claudecode", Directory: sess.Root, Title: sess.Label, State: s.Claude.State(sess.ID)}
+func (s *Server) claudeView(ctx context.Context, sess claudecode.Session) Session {
+	v := Session{SessionID: sess.ID, NativeID: sess.UUID(), Harness: "claudecode", Directory: sess.Root, Title: sess.Label, State: s.Claude.State(sess.ID)}
+	// D70: a session that reads idle and whose native transcript ends with an unanswered question is waiting for input. Only "idle" is refined: a run of this Bridge, or
+	// an unknown outcome, is already a stronger statement and the transcript is not even read.
+	if v.State == "idle" {
+		if tl, ok := s.claudeNative(ctx, sess); ok && tl.Waiting != nil {
+			v.State = waitingForInputWord
+			v.WaitingInput = waitingView(*tl.Waiting, s.nativeClock())
+		}
+	}
+	return v
 }
 
 // claudeRootSessions is the root half of the Claude listing, shared by the MCP tools and the dashboard so both admit exactly the
@@ -138,7 +147,7 @@ func (s *Server) claudeViews(ctx context.Context) []Session {
 	seen := map[string]bool{}
 	for _, sess := range s.Claude.Sessions() {
 		if s.Policy != nil && s.Policy.Sessions[sess.ID] {
-			out = append(out, s.claudeView(sess))
+			out = append(out, s.claudeView(ctx, sess))
 			seen[sess.ID] = true
 		}
 	}
@@ -151,7 +160,7 @@ func (s *Server) claudeViews(ctx context.Context) []Session {
 		if seen[sess.ID] {
 			continue
 		}
-		out = append(out, s.claudeView(sess))
+		out = append(out, s.claudeView(ctx, sess))
 		seen[sess.ID] = true
 	}
 	return out
@@ -180,11 +189,11 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	}
 	switch name {
 	case "get_session":
-		out := s.claudeView(sess)
+		out := s.claudeView(ctx, sess)
 		out.Instructions = s.instructionsAt(sess.Root, projects.HarnessClaude)
 		return out, nil
 	case "read_session_history":
-		return s.claudeHistory(id, a, "")
+		return s.claudeHistory(ctx, &sess, id, a, "")
 	}
 	if a.Agent != "" {
 		if config.ValidOpenCodeAgent(a.Agent) != nil {
@@ -248,7 +257,7 @@ func (s *Server) resolveClaudeModel(requested string) (string, error) {
 // source "bridge_record". Each record becomes one message whose single part is the record's
 // API whitelist projection; prompt text is the operator's own prompt and tool output is
 // already redacted by the store.
-func (s *Server) claudeHistory(id string, a args, onlyExecution string) (History, error) {
+func (s *Server) claudeHistory(ctx context.Context, sess *claudecode.Session, id string, a args, onlyExecution string) (History, error) {
 	if a.Before != "" {
 		return History{}, execution.Fail("INVALID_INPUT", "a history cursor is not supported for claudecode sessions")
 	}
@@ -271,6 +280,13 @@ func (s *Server) claudeHistory(id string, a args, onlyExecution string) (History
 	}
 	if limit > 0 && len(msgs) > limit {
 		msgs = msgs[len(msgs)-limit:]
+	}
+	// D70: a session this Bridge never ran has no record of its own. Its native transcript (read-only, bounded, redacted) answers instead, labelled as such and never
+	// complete; a read that cannot be done leaves the empty Bridge answer, and the Bridge's own record always wins when it has one.
+	if len(res.Records) == 0 && onlyExecution == "" && sess != nil {
+		if tl, ok := s.claudeNative(ctx, *sess); ok {
+			return nativeHistory(id, tl, limit, textOnly), nil
+		}
 	}
 	complete, truncated := !res.Partial && !res.Corrupt, res.Partial
 	h := History{Messages: msgs, Source: "bridge_record", HistoryComplete: &complete, HistoryTruncated: &truncated}
@@ -322,7 +338,7 @@ func (s *Server) claudeExecutionCall(ctx context.Context, name string, a args) (
 	case "interrupt_execution":
 		return s.Claude.Interrupt(a.ExecutionID)
 	}
-	h, e := s.claudeHistory(x.SessionID, args{}, x.ID)
+	h, e := s.claudeHistory(ctx, nil, x.SessionID, args{}, x.ID)
 	if e != nil {
 		return nil, e
 	}

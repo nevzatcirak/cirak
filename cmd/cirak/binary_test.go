@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -464,8 +465,11 @@ func TestBinaryDoctorSmokeAgainstTheRealDaemon(t *testing.T) {
 	token := strings.TrimSpace(readF(t, tok))
 	_ = c.Process.Signal(syscall.SIGTERM)
 	_ = c.Wait()
-	if code != 0 || !strings.Contains(out, "smoke: initialize and tools/list answered, 13 tools (13 required by the configuration), no prompt sent") ||
-		!strings.Contains(out, "opencode reachable at "+oc.URL) || !strings.Contains(out, "result: all checks pass") {
+	// ADR-038 Q6 (c): the fake OpenCode server of this test listens under the test's own uid, which is the Bridge's, so the real /proc/net/tcp read of the doctor binary
+	// reports exactly the one warning (exit 1) and nothing else; the rest of the report is unchanged.
+	if code != 1 || !strings.Contains(out, "smoke: initialize and tools/list answered, 13 tools (13 required by the configuration), no prompt sent") ||
+		!strings.Contains(out, "opencode reachable at "+oc.URL) || !strings.Contains(out, "warning  opencode user: the OpenCode server at "+oc.URL+" runs as the Bridge's own user (uid "+strconv.Itoa(os.Getuid())+")") ||
+		strings.Count(out, "\nwarning ")+strings.Count(out, "\nUNVERIFIED ")+strings.Count(out, "\nREFUSED ") != 1 || !strings.Contains(out, "result: warnings (exit 1)") {
 		t.Fatalf("doctor against the daemon: exit %d\n%s", code, out)
 	}
 	if strings.Contains(out, token) || strings.Contains(buf.String(), token) {

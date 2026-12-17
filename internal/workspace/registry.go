@@ -1,0 +1,116 @@
+package workspace
+
+import (
+	"context"
+	"regexp"
+	"time"
+)
+
+// ADR-038 section 6.4 (W1): the registry is the provider-neutral face of workspaces.json. A state file that is unreadable or corrupt refuses every
+// workspace operation (fail closed, with a closed reason and never the file's text) and leaves host roots unaffected: a host root never reads it.
+
+// Record is one stored workspace.
+type Record struct {
+	ID        ID
+	Template  string
+	Root      string
+	Worker    string
+	Status    Status
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	Receipt   string
+}
+
+// StateStore is the persistent store of records; internal/overlay's Store is the production one (wired by the first provider that creates workspaces).
+type StateStore interface {
+	Records(ctx context.Context) ([]Record, error)
+	Put(ctx context.Context, r Record) error
+	Remove(ctx context.Context, id ID) error
+}
+
+// Registry fails closed over a StateStore.
+type Registry struct{ st StateStore }
+
+// NewRegistry wraps a store.
+func NewRegistry(st StateStore) *Registry { return &Registry{st: st} }
+
+func unavailable() error { return &Error{Code: CodeUpstream, Reason: ReasonUnavailable} }
+
+// ForRoot is the gate of a lifecycle root: a host root (no template) passes without reading the state file; a templated root needs the file readable.
+func (r *Registry) ForRoot(ctx context.Context, template string) error {
+	if template == "" {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := r.st.Records(ctx); err != nil {
+		return unavailable()
+	}
+	return nil
+}
+
+// List returns every record.
+func (r *Registry) List(ctx context.Context) ([]Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	recs, err := r.st.Records(ctx)
+	if err != nil {
+		return nil, unavailable()
+	}
+	return recs, nil
+}
+
+// Get returns one record.
+func (r *Registry) Get(ctx context.Context, id ID) (Record, error) {
+	recs, err := r.List(ctx)
+	if err != nil {
+		return Record{}, err
+	}
+	for _, x := range recs {
+		if x.ID == id {
+			return x, nil
+		}
+	}
+	return Record{}, &Error{Code: CodeForbidden, Reason: ReasonUnknown}
+}
+
+var recordTemplate = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func validRecord(x Record) bool {
+	switch x.Status {
+	case StatusCreating, StatusRunning, StatusStopped, StatusDormant, StatusDeleted, StatusFailed:
+	default:
+		return false
+	}
+	return ValidID(string(x.ID)) && recordTemplate.MatchString(x.Template) && cleanAbs(x.Root) && !x.CreatedAt.IsZero() && !x.UpdatedAt.Before(x.CreatedAt)
+}
+
+// Put validates and stores a record.
+func (r *Registry) Put(ctx context.Context, x Record) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validRecord(x) {
+		return &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
+	}
+	if err := r.st.Put(ctx, x); err != nil {
+		return unavailable()
+	}
+	return nil
+}
+
+// Remove deletes a record.
+func (r *Registry) Remove(ctx context.Context, id ID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !ValidID(string(id)) {
+		return &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
+	}
+	if err := r.st.Remove(ctx, id); err != nil {
+		return unavailable()
+	}
+	return nil
+}

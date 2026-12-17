@@ -56,6 +56,11 @@ type Harness struct {
 	record  claudecode.WorkerRecord
 
 	rootCheck atomic.Value // RootCheckFunc, installed by main once the Policy exists
+
+	// D70: the native transcript tail (nativetail.go). uid is the service user's; tail and tree are test seams (nil: the production OSTail and OSTree).
+	uid  uint32
+	tail claudecode.TailFS
+	tree claudecode.TreeFS
 }
 
 // ClaudeSessionIDs filters the claudecode: entries out of an ACL list. The OpenCode writer
@@ -150,7 +155,7 @@ func Open(cfg Config) (*Harness, error) {
 		_ = store.Close()
 		return nil, fmt.Errorf("claude: %w", err)
 	}
-	return &Harness{ex: ex, store: store, locks: locks}, nil
+	return &Harness{ex: ex, store: store, locks: locks, uid: cfg.ServiceUID}, nil
 }
 
 func orDefault(s, d string) string {
@@ -221,6 +226,13 @@ func (h *Harness) Model() string { return h.ex.Model() }
 
 // Owns reports whether the execution belongs to this adapter.
 func (h *Harness) Owns(id string) bool { return h.ex.Owns(id) }
+
+// HolderState is the single-writer process scan of the worker profile for one session directory (ADR-037 S2, gated on ADR-035 section 4 S3): "none",
+// "found" or "unknown". The console reads it, read-only, before it lets a human open a writer terminal; an adapter without the worker profile answers
+// "unknown", never "none".
+func (h *Harness) HolderState(ctx context.Context, dir string) string {
+	return h.ex.HolderState(ctx, dir)
+}
 
 // Get is get_execution_status.
 func (h *Harness) Get(id string) (execution.Execution, error) { return h.ex.Get(id) }

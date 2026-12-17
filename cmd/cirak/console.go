@@ -24,7 +24,7 @@ import (
 // keys through the same effective configuration as the daemon (flag, environment, file), refuses to start on any gap
 // (invariant 3), and never prints a secret: the gate secret is only ever a file reference.
 
-const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension (--vsix FILE | --from-release TAG | --check) [--code-server PATH]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
+const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension (--vsix FILE | --from-release TAG | --check) [--code-server PATH]\n       cirak console install-extension --print-settings [--config path]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
 
 // consoleServer is the part of console.Server the command needs (a fake in the tests).
 type consoleServer interface {
@@ -139,19 +139,28 @@ func runInstallExtension(args []string, d consoleDeps) int {
 	fromRelease := fs.String("from-release", "", "install the pinned .vsix of this release tag (v...), downloaded and verified like `cirak upgrade`")
 	check := fs.Bool("check", false, "only report whether the attach extension is installed at the pinned version (no install, no --vsix)")
 	cs := fs.String("code-server", "", "absolute path of code-server (default: found on PATH)")
+	printSettings := fs.Bool("print-settings", false, "print the attach extension's settings.json keys from the effective configuration (task #1185; no secret, no install)")
+	cfgPath := fs.String("config", "", "path of the config file, with --print-settings only (it must exist)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprint(d.stderr, consoleUsage)
 		return 2
 	}
 	fromReleaseSet := false // --from-release "" is a refusal of its own, not "not given"
 	fs.Visit(func(f *flag.Flag) { fromReleaseSet = fromReleaseSet || f.Name == "from-release" })
+	if *printSettings {
+		if *check || *vsix != "" || fromReleaseSet || *cs != "" {
+			fmt.Fprint(d.stderr, consoleUsage)
+			return 2
+		}
+		return printAttachSettings(*cfgPath, d)
+	}
 	modes := 0
 	for _, on := range []bool{*check, *vsix != "", fromReleaseSet} {
 		if on {
 			modes++
 		}
 	}
-	if modes != 1 {
+	if *cfgPath != "" || modes != 1 {
 		fmt.Fprint(d.stderr, consoleUsage)
 		return 2
 	}

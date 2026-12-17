@@ -506,21 +506,29 @@ expiry at every request. One command does the rotation (ADR-029 D):
 ```sh
 cirak token rotate               # writes the new token and points the config at it; does not restart
 cirak token rotate --restart     # also stops and starts the user service, through the restart guard
+cirak token rotate --valid-for 336h   # a deadline other than the default 168h (see below)
 ```
 
 It writes a fresh 64-character token to a **new** `0600` file next to the current one (`token-<UTC time>`; an existing
 file is never overwritten and the old path is never reused), backs up and rewrites the config so that `token.file`
-names the new file and `token.expires` is **at most 168 h** from now (never more than `limits.token_max_lifetime`), keeps
+names the new file and `token.expires` is **168 h** from now by default (or `limits.token_max_lifetime` when that is smaller), keeps
 every other config key, and **never prints a token**. The old file is not touched: its token stays valid until the Bridge
 restarts, and stopping the service revokes it at once. Rotation costs two things, which the command repeats: the new token
 takes effect only at the next restart (a restart loses in-memory executions, idempotency and parent-ID records,
 ADR-010/ADR-019, so reconcile any open execution first), and the connector must be **removed and added again** in
 claude.ai.
 
+**`--valid-for <duration>`** sets another lifetime: a Go duration such as `24h` or `336h`, at least `1m`, and **at most `limits.token_max_lifetime`**, which is itself at most 720h
+(the compiled-in ceiling; the default of the limit is 24h and `cirak init` writes 168h). Above the limit the command refuses, writes nothing and names the key to raise:
+set `limits.token_max_lifetime` (or `CIRAK_TOKEN_MAX_LIFETIME`) in the config to at least the lifetime you want, then rotate again. Zero, a negative value, anything that is
+not a Go duration (`7d` is not one: write `168h`) and more than 720h are refused as a usage error. A token that lives longer than 24h must be at least 43 characters
+(`MinLongLivedTokenLength`); a rotated token has 64, whatever the lifetime. A quick tunnel (`cirak connect --tunnel`) accepts a deadline within 168h only, so rotate without
+a longer `--valid-for` for it.
+
 The restart is yours to choose: `--restart`, or a yes to the question on a terminal (default no). It goes through the
 restart guard of section 4 **before anything is written**, so a refused restart leaves the files as they were; `--force`
 overrides the guard. Without a restart, run `cirak stop && cirak start` when no execution is in flight. `cirak doctor`
-warns when the deadline is near or passed and points here.
+warns from **5 days** before the deadline, and when it has passed, and points here.
 
 The command refuses, writing nothing, when it cannot rotate safely: without a config file or with a token that comes from a
 systemd credential, from a flag or from the environment (editing the file would change nothing), or when the directory of

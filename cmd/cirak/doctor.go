@@ -72,6 +72,7 @@ type doctorDeps struct {
 	ocData         ocdata.FS                                                      // task #1090: the file system of the OpenCode data check (nil: the check is off)
 	ocHome         func() (string, error)                                         // the service user's home for that check (nil: the source's home)
 	gitConfigGet   func(file, key string) string                                  // #1100: the worker identity reader, user.name/user.email only (nil: git)
+	procNet        func(name string) ([]byte, error)                              // ADR-038 Q6 (c): /proc/net/tcp and tcp6, read-only (nil: the OpenCode user check is off)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -241,6 +242,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	checkOpenCodeLive(rep, ld, env, d, ctx)
+	checkOpenCodeUser(rep, env, d)
 	checkSockets(rep, env, cfg, d)
 	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
@@ -297,6 +299,9 @@ func (d doctorDeps) unitSource(name string) (*unitEnvironment, error) {
 	return u, nil
 }
 
+// tokenWarnWithin is how long before the deadline doctor starts to warn (5 days; it was 48 hours, task #1203: a deadline up to 720h away needs time to rotate in).
+const tokenWarnWithin = 5 * 24 * time.Hour
+
 // checkTokenDeadline reports the recorded rotation deadline of a local token (no runtime expiry, ADR-019).
 func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 	v := env("CIRAK_TOKEN_EXPIRES")
@@ -312,7 +317,7 @@ func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 	switch {
 	case left <= 0:
 		rep.warn("token deadline passed on %s: run `cirak token rotate` (local mode enforces no expiry, ADR-019)", t.UTC().Format("2006-01-02"))
-	case left < 48*time.Hour:
+	case left < tokenWarnWithin:
 		rep.warn("token deadline in %d hour(s), on %s: run `cirak token rotate` soon", int(left.Hours()), t.UTC().Format("2006-01-02"))
 	default:
 		rep.ok("token deadline in %d day(s), on %s", int(left.Hours()/24), t.UTC().Format("2006-01-02"))
@@ -722,7 +727,8 @@ func productionDoctor(args []string, getenv func(string) string, environ []strin
 
 func productionDoctorDeps(getenv func(string) string, environ []string, stdout, stderr io.Writer) doctorDeps {
 	return doctorDeps{
-		getenv: getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
+		procNet: prodProcNet,
+		getenv:  getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
 		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe, ocData: ocdata.OS{},
 	}

@@ -1,17 +1,17 @@
 {
   "name": "cirak-attach",
   "displayName": "Cirak attach",
-  "description": "Open a Cirak-managed OpenCode session in a terminal from the console's Open in VS Code link (ADR-037).",
+  "description": "Open a Cirak-managed OpenCode or Claude Code session in a terminal: offered when its trusted folder opens, or from a pasted console link (ADR-037).",
   "version": "0.1.0",
   "publisher": "cirak",
   "license": "UNLICENSED",
   "private": true,
   "engines": { "vscode": "^1.80.0" },
   "main": "./out/main.js",
-  "activationEvents": ["onUri", "onCommand:cirakAttach.attach"],
+  "activationEvents": ["onUri", "onCommand:cirakAttach.attach", "onStartupFinished"],
   "extensionKind": ["workspace"],
   "capabilities": {
-    "untrustedWorkspaces": { "supported": false, "description": "The attach terminal runs the OpenCode client; open only trusted folders." },
+    "untrustedWorkspaces": { "supported": false, "description": "The attach terminal runs the OpenCode or the Claude Code client; open only trusted folders." },
     "virtualWorkspaces": false
   },
   "contributes": {
@@ -19,11 +19,14 @@
     "configuration": {
       "title": "Cirak attach",
       "properties": {
-        "cirakAttach.consoleUrl": { "type": "string", "default": "", "markdownDescription": "The Cirak console, a loopback URL (for example `http://127.0.0.1:PORT`). Read with GET only." },
+        "cirakAttach.consoleSocket": { "type": "string", "default": "", "markdownDescription": "The dashboard's Unix socket (`dashboard.socket`), an absolute path. It must be yours, mode `0600`, in a `0700` directory of yours (code-server runs as the Bridge's user). Read with GET only. Set exactly one of this and `consoleUrl`." },
+        "cirakAttach.consoleUrl": { "type": "string", "default": "", "markdownDescription": "The Cirak console, a loopback URL (`dashboard.addr`, for example `http://127.0.0.1:PORT`). Read with GET only. Set exactly one of this and `consoleSocket`." },
         "cirakAttach.opencodeBinary": { "type": "string", "default": "", "markdownDescription": "Absolute path of the `opencode` client." },
         "cirakAttach.opencodeUrl": { "type": "string", "default": "", "markdownDescription": "The OpenCode server (`harness.opencode.url`), a loopback URL. No default." },
         "cirakAttach.opencodeUsername": { "type": "string", "default": "", "markdownDescription": "`harness.opencode.username` when it is not `opencode`." },
-        "cirakAttach.opencodePasswordFile": { "type": "string", "default": "", "markdownDescription": "`harness.opencode.password_file`: read here, passed to the client through the environment, never in argv or a log." }
+        "cirakAttach.opencodePasswordFile": { "type": "string", "default": "", "markdownDescription": "`harness.opencode.password_file`: read here, passed to the client through the environment, never in argv or a log." },
+        "cirakAttach.claudeBinary": { "type": "string", "default": "", "markdownDescription": "Absolute path of the `claude` client (the pinned Claude Code). No default." },
+        "cirakAttach.claudeConfigDir": { "type": "string", "default": "", "markdownDescription": "`CLAUDE_CONFIG_DIR` of the Claude worker profile (ADR-035 Q7 a), an absolute path. Empty: the variable is not set. Never taken from the link." }
       }
     }
   }
