@@ -204,6 +204,7 @@ func TestPrintSettingsTakesNoOtherFlagAndWritesNothing(t *testing.T) {
 		{"install-extension", "--print-settings", "--check"},
 		{"install-extension", "--print-settings", "--vsix", "/tmp/x.vsix"},
 		{"install-extension", "--print-settings", "--code-server", "/bin/code-server"},
+		{"install-extension", "--print-settings", "--from-release", "v0.1.0"}, // merge of #1115 with #1185: the two modes exclude each other
 		{"install-extension", "--print-settings", "extra"},
 	} {
 		r := &extRun{}
