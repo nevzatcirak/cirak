@@ -694,3 +694,9 @@ report); no recommendation, bound or slice design changed.
 | A user-level `claude` launcher works under the fixed child `PATH` | UNVERIFIED | `harness.claude.path` covers it; slice 1 detection |
 | Layout that the CLI installer produces for the `claude` binary (symlink or file) | UNVERIFIED | handled generically by `EvalSymlinks` |
 | Everything in single-user mode on a real host, real login, real CLI | UNVERIFIED | no live run in this ADR |
+
+## Amendment (task #1237): the listing carries the admitted chain; `active`
+
+Section 3.3 item 10's discovery listing now carries the admitted chain (the transcript path and its modification time) of every session it lists, as `AdmitByRoot` always did, so the console shows a terminal-run session's last
+activity and the listing reads its native tail. A session the adapter calls `idle` whose transcript changed within `liveness.no_progress_s` and whose newest record is not a finished assistant turn is `active`. The rules, bounds and limits
+are in `docs/CONTRACTS.md` ("Task #1237"); no read of the transcript beyond D70's one bounded tail is added.

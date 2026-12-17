@@ -20,7 +20,50 @@ const waitingForInputWord = "waiting_for_input"
 
 // stateFilterEnum is the closed set of the `state` input of the listing tools.
 func stateFilterEnum() []any {
-	return []any{"idle", "running", "waiting_for_permission", waitingForInputWord, "unknown"}
+	return []any{"idle", "running", "waiting_for_permission", waitingForInputWord, activeWord, "unknown"}
+}
+
+// activeWord is the additive session state of a Claude session that is working without the Bridge running it (task #1237): a session started in a terminal. The adapter can only
+// say idle for it (no guard, no child of this Bridge), so the native transcript decides: it changed within the live window and its newest record is not a finished assistant turn.
+// waiting_for_input wins over it and a run of this Bridge is `running`; this word is only ever a refinement of `idle`.
+const activeWord = "active"
+
+// defaultActiveWindow is liveness.no_progress_s's default (ADR-017 A2.6): the transcript must have changed this recently.
+const defaultActiveWindow = 120 * time.Second
+
+func (s *Server) activeWindow() time.Duration {
+	if s.ClaudeActiveWindow > 0 {
+		return s.ClaudeActiveWindow
+	}
+	return defaultActiveWindow
+}
+
+// claudeActive reports whether a native tail read at now shows a session that is working: its modification time (the fstat of the open file) is inside the window, and the newest
+// record is not a finished assistant turn (a prompt, a tool call or a tool result is: the model still owes the next step). No records, no modification time or one in the future
+// beyond the window cannot be shown to be live, so they are not active. Nothing here reads more than the tail the waiting check already reads.
+func (s *Server) claudeActive(tl claudecode.Tail, now time.Time) bool {
+	if tl.MTime.IsZero() || len(tl.Records) == 0 {
+		return false
+	}
+	age := now.Sub(tl.MTime)
+	w := s.activeWindow()
+	if age >= w || age <= -w {
+		return false
+	}
+	last := tl.Records[len(tl.Records)-1]
+	return !(last.Role == "assistant" && last.Kind == "text")
+}
+
+// claudeLastActivity is the later of the listing's modification time and the native read's (the file may have changed since the listing).
+func claudeLastActivity(sess claudecode.Session, tl claudecode.Tail, ok bool) time.Time {
+	var t time.Time
+	if sess.Admitted != nil {
+		t = sess.Admitted.MTime
+	}
+	if ok && tl.MTime.After(t) {
+		t = tl.MTime
+	}
+	return t
 }
 
 // claudeNativeTail is the optional capability of the Claude adapter (the production harness has it). The Admitted chain is re-checked by the adapter before it opens the file.

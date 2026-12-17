@@ -41,7 +41,7 @@ var knownHarness = map[string]bool{harnessOpenCode: true, harnessClaudeCode: tru
 
 // Session state is one of idle|running|waiting_for_permission|unknown;
 // "completed" is an execution state and never a session state (section 5.1).
-var sessionStates = map[string]bool{"idle": true, "running": true, "waiting_for_permission": true, "waiting_for_input": true, "unknown": true}
+var sessionStates = map[string]bool{"idle": true, "running": true, "waiting_for_permission": true, "waiting_for_input": true, "active": true, "unknown": true}
 
 var executionStates = map[string]bool{"submitting": true, "running": true, "waiting_for_permission": true,
 	"completed": true, "failed": true, "interrupted": true, "unknown": true}

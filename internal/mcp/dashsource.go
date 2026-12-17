@@ -643,7 +643,14 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 	// D70: an idle session whose native transcript ends with an unanswered question is waiting for input. The same bounded, cached read as the MCP tools; a run of this Bridge or
 	// an unknown outcome is already a stronger statement, so only "idle" is refined, and a read that fails leaves the row as it was.
 	if r.State == "idle" && d.cl != nil && d.cl.Claude != nil {
-		if tl, ok := d.cl.claudeNative(context.Background(), sess); ok && tl.Waiting != nil {
+		tl, ok := d.cl.claudeNative(context.Background(), sess)
+		if t := claudeLastActivity(sess, tl, ok); t.After(r.LastActivity) {
+			r.LastActivity = t // the transcript's own modification time (task #1237): the file may have changed since the listing
+		}
+		if ok && tl.Waiting == nil && d.cl.claudeActive(tl, d.cl.nativeClock()) {
+			r.State = activeWord
+		}
+		if ok && tl.Waiting != nil {
 			r.State, r.WaitingQuestion, r.WaitingSince = waitingForInputWord, tl.Waiting.Question, tl.Waiting.At
 		}
 	}
