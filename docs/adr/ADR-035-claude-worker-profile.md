@@ -944,3 +944,45 @@ Q10 is accepted for A and B only after S4 passes in full, with Q6 and Q7 in plac
 - Nothing here changes the read-only profile, the two-user mode, OpenCode `create_session`, or any D-item. D60's
   "When it ships, the tmux/`/loop` interim for A and B (D59) is retired" is carried out by section 6, after the
   maintainer's decisions.
+
+## 11. D81: account extensions under an approved set (task #1251)
+
+D81 (maintainer, 2026-12-18, #117) amends sections 3 and 4 (the init check `plugins==0`, `mcp_servers==0`; the worker settings `syncClaudeAiPlugins:false`, `disableClaudeAiConnectors:true`). **Live evidence** (desk and maintainer, pinned 2.1.333): six `@builtin` plugins load in every `-p` run (`cc-plugin-sec-default`, `-agents-md`, `-telemetry`, `-privacy`, `-plugin-authoring`, `-verbs`), so the old rule refused every worker session with `IDENTITY_MISMATCH`; with the two settings flipped, 2 synced plugins (12 bundled MCP servers) and 21 claude.ai connectors loaded.
+
+### 11.1 Decisions (D81)
+
+1. **Approved set, trust on first use, opt-in per worker profile.** `harness.claude.worker_account_extensions` (default false). The names seen are recorded as the approved set only by `cirak claude extensions approve <w>`; a new plugin or MCP server refuses the session until then. Removals are fine. The pinned version's builtin plugins are in the set in **both** modes.
+2. **Write tools need approval; read tools run freely** (see 11.4: this decision is only partly deliverable today).
+3. **Noise connectors are denied** by default (`harness.claude.worker_mcp_deny`): Indeed, ZipRecruiter, Expedia, Kiwi.com, lastminute.com, Windsor.ai, Remesh, Metaview, Crossbeam.
+4. **The Cirak connector is always denied**, not configurable.
+5. Hooks stay off (`disableAllHooks` unchanged).
+
+### 11.2 Mechanism (documented Claude Code facts only; read from the official pages by a read-only subagent on 2026-12-18, **not re-run live**)
+
+- **Denial by name.** `deniedMcpServers` is accepted from "any settings scope", and a match in "managed settings, user settings, or the `--settings` flag" is blocked and "stays blocked even if it's on the allowlist" (https://code.claude.com/docs/en/managed-mcp). It covers "the claude.ai connectors it fetches", by `serverName`, which for a connector is the display name returned by claude.ai (`{ "serverName": "claude.ai Slack" }`), exact match; the page warns the display name "can change". Cirak renders `{"serverName":"claude.ai <name>"}` for the Cirak connector and every `worker_mcp_deny` name into **both** the inline `--settings` document and the pinned user `settings.json`.
+- **Denial by tool.** Permission deny rules `mcp__<server>__*`; connector tools appear as `mcp__claude_ai_<server>__<tool>`, with `.` and spaces turned into `_`; "if a tool is denied at any level, no other level can allow it" (https://code.claude.com/docs/en/permissions). Cirak renders `mcp__claude_ai_<name>__*` into `permissions.deny` of both documents.
+- **Not used: `serverUrl`.** The docs allow `serverUrl` matching, but the per-connector URL of a claude.ai connector is **not published** (only the proxy host is named), so a URL denial of the Cirak connector from Cirak's own configuration cannot be written without inventing a value. **Consequence:** the Cirak connector is denied by its display name (`CIRAK MCP`, live `claude.ai CIRAK MCP`), which is user-editable. Backstop: `checkInit` refuses any session whose MCP names contain `cirak` (case-insensitive), approved or not. A connector renamed to something without `cirak` is a new name and is refused until approved, and `approve` shows it; the maintainer must not approve it (DESIGN-QUESTION 1).
+- **Init shape (documented):** `plugins: [{name, path}]`, `mcp_servers: [{name, status, source?}]`; `status` is `connected|failed|needs-auth|pending|disabled` and claude.ai connectors connect asynchronously, so **status is never read**.
+
+### 11.3 The check
+
+`checkInit` for a worker run: the observed plugin names must be within the builtin baseline plus the approved plugins, and the observed MCP names within the approved MCP names (none with the opt-in off); names are compared exactly after a closed-character-set check (a name outside letters, digits, space and `. _ @ : + / -`, 64 bytes, can never be approved). A new name ends the run `unknown` with the **distinct** reason `EXTENSIONS_UNAPPROVED`, the error `EXTENSIONS_UNAPPROVED: extensions_unapproved=plugins<N>_mcp<M> (<names>): run `cirak claude extensions approve <w>` on the host` (names only, never a path, URL or value; the closed turn-end detail carries counts). A denied name (Cirak, or in `worker_mcp_deny`) is refused as `extensions_denied` even if the store lists it. A list that is absent or has an element with no name is `extensions_unknown` (refused). Hook events before init still refuse. Every other init check is unchanged, and a failure of any of them stays `IDENTITY_MISMATCH`.
+
+### 11.4 Write tools: what is deliverable (DESIGN-QUESTIONs)
+
+The worker runs in `dontAsk`. The docs say `dontAsk` "denies every call that would otherwise prompt", MCP tools are not in the set that needs no approval, and `readOnlyHint` "changes nothing" for permissions. Cirak adds **no** allow rule for any MCP tool, so every connector tool falls to the permission path, which under `dontAsk` is a **denial**.
+- **DESIGN-QUESTION 2 (read tools).** D81 item 2 wants read tools to run freely. The only documented way is an explicit allow rule per tool name (`mcp__claude_ai_<server>__<tool>`); there is no documented read-only distinction. Do the maintainer want a per-connector read-tool allow list (a new key and a review of each tool's behaviour), or is "connectors are listed and approved but no tool runs" the first step? As built: **no connector tool runs**.
+- **DESIGN-QUESTION 3 (approval of writes).** Routing a write to Cirak's reject_only or to a console approve needs a permission prompt path for Claude Code (`--permission-prompt-tool` or a `PermissionRequest` hook), which ADR-024 A2.2 parked (D52 Q5; the input schema is NOT FOUND in the docs) and D81 item 5 keeps hooks off. As built: a write is denied, not approvable.
+- **DESIGN-QUESTION 1 (Cirak connector by URL).** Can the maintainer or the desk read the connector's URL from a live init (`mcp_servers[].source`, runbook probe (t))? If so, `serverUrl` denial from Cirak's `server.public_origin` is a small follow-up.
+
+### 11.5 Threat notes
+
+- **Connector traffic is not covered by `worker_egress`.** It goes to Anthropic's connector proxy, not through the sandbox's `allowedDomains`; an injected worker can use an approved read-capable connector to read the account's mail, chat or documents (none runs as built, DESIGN-QUESTION 2) and, with a future allow rule, to write to them.
+- **A plugin's MCP server runs outside the Bash sandbox** (a stdio MCP server is a process Claude Code starts, not a sandboxed Bash command). Approving a synced plugin approves its servers' code and their reach. The approved set is names, not hashes: an approved plugin whose content changes upstream keeps its name (limitation).
+- **Repository-sourced prompt injection.** Text in the repository can instruct the worker to use a connector; with no allow rule no connector tool runs, and when read tools are later allowed the injection can read what they reach.
+- **TOFU.** The first observed set is what the maintainer approves; a hostile plugin present at the first observation is approved by a careless `approve`. `approve` therefore shows every name and needs a typed confirmation.
+- The approved and observed files are in the Cirak state directory, which is in every Claude run's deny list; the worker cannot read or write them. Nothing in the Bridge writes the approved file; a refused run writes only the observed file (names only).
+
+### 11.6 As built (task #1251)
+
+`internal/adapters/claudecode/extensions.go` (policy, baseline, deny names, `Compare`), `decoder.go` (`PluginNames`, `MCPNames`), `state.go` (`Config.Extensions`, `EXTENSIONS_UNAPPROVED`), `worker.go` (`deniedMcpServers`, `mcp__claude_ai_*` deny rules, the two flags per mode), `internal/claudewire/extstore.go` (the 0600/0700 atomic store), `runner` (policy per run, observed recording), `cmd/cirak/claudeextensions.go` (`show`/`approve`), config keys `harness.claude.worker_account_extensions` and `harness.claude.worker_mcp_deny`, `config check` lines, the runbook probes (m) to (t). **Not verified live:** the builtin plugin names (`BuiltinBaseline` is the D81 text; the shape of `plugins[].name` is the documented `{name, path}`), the display name of the Cirak connector, and that `deniedMcpServers` from `--settings` removes a claude.ai connector from init (documented, not run).
