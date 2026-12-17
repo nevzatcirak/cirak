@@ -135,6 +135,10 @@ type sessionRow struct {
 	UnavailableSince *time.Time
 	// The question of a waiting_for_input session (D70): the redacted, capped text, its time (JSON and HTML) and the relative text (HTML only: it depends on the clock).
 	WaitingQuestion, WaitingAt, WaitingISO, WaitingRel string
+	// ADR-023 A2 S5: the figures of the header chips, the list line and the JSON twin. Each is the dash when the harness declares nothing.
+	// Branch and Head are the raw (capped) values; BranchText is rebuilt from the redacted values by redactRow.
+	Branch, Head                     string
+	TokensText, CostText, BranchText string
 }
 
 func harnessLabel(h string) (label, class string) {
@@ -163,8 +167,16 @@ func toRow(s Session) sessionRow {
 		Href: rowHref(s), Live: cellForLiveness(s.Liveness, s.UnavailableSince),
 		Liveness: s.Liveness, UnavailableSince: s.UnavailableSince,
 		WaitingQuestion: waitingQuestion(state, s.WaitingQuestion), WaitingAt: waitingAt(state, s.WaitingSince), WaitingISO: waitingISO(state, s.WaitingSince),
+		Branch: truncRunes(s.Branch, maxBranchRunes), Head: truncRunes(s.Head, maxHeadRunes),
+		TokensText: tokensText(s.Usage), CostText: costText(s.Usage), BranchText: branchText(truncRunes(s.Branch, maxBranchRunes), truncRunes(s.Head, maxHeadRunes)),
 	}
 }
+
+// maxBranchRunes and maxHeadRunes bound the branch name and the HEAD revision the page keeps (a full SHA-256 is 64 characters).
+const (
+	maxBranchRunes = 80
+	maxHeadRunes   = 64
+)
 
 // maxWaitingRunes caps the question shown on a page: the source caps it too, and this is the bound the page itself keeps.
 const maxWaitingRunes = 1500
@@ -210,6 +222,8 @@ type execRow struct {
 	// ADR-023 A2 S2: Anchor is the id of the table row and the target of the chart's bar link; Model and Agent are the execution's
 	// per-prompt selection after the redactor and the caps; updatedAt ends a terminal bar that has no Ended.
 	Anchor, Model, Agent string
+	// TokensText and CostText are the execution's declared usage (ADR-023 A2 S5), empty (not the dash) when the harness declares none for it.
+	TokensText, CostText string
 	updatedAt            time.Time
 }
 
@@ -712,6 +726,9 @@ func redactRow(red *Redactor, r *sessionRow) {
 	r.PathShort = shortPath(r.Root)
 	r.LifecycleRoot = displayText(red, r.LifecycleRoot, maxRootRunes)
 	r.WaitingQuestion = displayText(red, r.WaitingQuestion, maxWaitingRunes)
+	r.Branch = displayText(red, r.Branch, maxBranchRunes)
+	r.Head = displayText(red, r.Head, maxHeadRunes)
+	r.BranchText = branchText(r.Branch, r.Head)
 }
 
 // transcriptLine is one rendered line of the Claude transcript on the detail page: a role word ("user" or "assistant")

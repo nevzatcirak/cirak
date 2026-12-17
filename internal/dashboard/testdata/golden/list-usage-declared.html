@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessions - Cirak</title>
+<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<span class="brand">Cirak</span>
+<details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
+<li><a href="/">Overview</a></li>
+<li><a href="/sessions" aria-current="page">Sessions</a></li>
+<li><a href="/audit">Audit</a></li>
+<li><a href="/health">Health</a></li>
+</ul></nav></details>
+<span class="spacer"></span>
+<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+<span class="label">Read-only</span>
+</div></header>
+<main id="content" tabindex="-1" class="wrap" data-poll="list">
+<p class="banner" id="stale" role="status" hidden></p>
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Sessions</h1>
+<div class="card">
+<div class="toolbar">
+<div class="filters" id="filters" role="search" aria-label="Filter sessions" hidden>
+<label class="visually-hidden" for="f-q">Search sessions</label>
+<input class="input" id="f-q" type="search" maxlength="64" autocomplete="off" placeholder="Search title, path or ID">
+<label class="visually-hidden" for="f-state">State</label>
+<select class="select" id="f-state"><option value="">All states</option><option value="running">Running</option><option value="waiting_for_permission">Waiting for permission</option><option value="waiting_for_input">Waiting for input</option><option value="idle">Idle</option><option value="unknown">Unknown</option></select>
+<label class="visually-hidden" for="f-harness">Harness</label>
+<select class="select" id="f-harness"><option value="">All harnesses</option><option value="opencode">OpenCode</option><option value="claudecode">Claude Code</option></select>
+</div>
+<a class="btn" href="/sessions?archived=1">Show archived</a>
+<a class="btn btn--primary" href="/sessions">Refresh</a>
+<span class="label" id="status">1 session, updated <time datetime="2026-11-21T17:48:05Z" title="2026-11-21 17:48:05Z">0 s ago</time></span>
+</div>
+<div id="live">
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
+<table class="sessions">
+<caption class="visually-hidden">Sessions grouped by repository</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
+<tr class="group-row" data-group="grp-1"><th colspan="3" scope="colgroup" id="grp-1"><span title="/srv/demo/work/payments-api/services/billing">payments-api/services/billing</span> <span class="label">1 session</span></th></tr>
+<tr data-harness="opencode" data-state="running" data-group="grp-1">
+<td><span class="chip chip--info" title="running">Running</span></td>
+<td><span class="badge">OpenCode</span> <a href="/session/opencode/ses_demo0001">Fix flaky retry test</a><br><code>ses_demo0001</code><br><span class="label">Lifecycle root <code>/srv/demo/work</code></span><br><span class="label">Guard: Held, running</span><br><span class="label">Tokens 12.3k in, 450 out, 0 reasoning, cost $0.5, branch feat/console-usage @ 0123456789ab</span><br><span class="label">Current execution <code>7a2c91e0</code></span> <span class="live"><span class="chip chip--info" title="PROVIDER_RETRYING">Retrying</span> <span class="label">attempt 2/5, next 2026-11-21 17:48:25Z</span></span></td>
+<td><time datetime="2026-11-21T17:47:12Z" title="2026-11-21 17:47:12Z">53 s ago</time></td>
+</tr>
+</tbody></table></div>
+
+</div>
+</div>
+</section>
+
+
+
+
+
+
+
+
+</main>
+<script src="/dashboard.js"></script>
+<script src="/dashboard-list.js"></script>
+</body>
+</html>
