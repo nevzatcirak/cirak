@@ -228,12 +228,24 @@ screenshots rendered from the fixtures when a browser is available**; this recor
    executions in the window, the zero-based bar, "since the Bridge started, newest 200" shown when the cap or a restart applies, the empty state, a gate test that the
    exact set of added routes is `/sessions` and `/api/state/overview` and that both are GET templates, an old `/` bookmark still answers, byte budget.
    Mutants: counts that do not sum, the bar drawn as a donut path, a state missing from the legend, the cap note dropped.
-5. **S5 Optional data and polish: DEFERRED by D50 (Q4).** Tokens and cost and the branch and HEAD chip are **not** in S1 to S4; S5 needs a separate maintainer
-   decision after the fields are verified against a live server. When it is decided: tokens and cost from the assistant messages already read for the timeline
-   (one extra field read, no new native call), branch and HEAD chips if a read-only source is approved, a sparkline in a table row; absent fields omitted, never
-   zero-filled; a hostile number clamped; redaction unchanged.
+5. **S5 Optional data: BUILT (D75 item 3, task #1223; D50 Q4 reversed).** Tokens and cost per session and per execution **where the harness declares them**, and the branch and HEAD
+   chip, in the session list, the session header and the JSON twins (`tokens_text`, `cost_text`, `branch_text`; per execution `tokens_text` and `cost_text`, omitted when undeclared).
+   **What is read, and from where (no new native call):**
+   - OpenCode: the assistant message's `info.cost` and `info.tokens{input, output, reasoning, cache{read, write}}`, decoded leniently from the same bytes as the message
+     (`opencode.Message.Usage`, unexported, so no tool schema or output changes), summed over the newest window the timeline already read. A session whose timeline has not been read
+     shows the dash; a sum over a window that has an older page is marked "(newest messages)". The cost unit is not stated by the server, so no currency sign is shown.
+   - Claude Code: the `cost_usd` of each turn's end record, already in the history store the row reads (cached); **zero means not reported**, because the record stores a plain
+     number. Claude's history has no token counts: tokens show the dash. The sum is over every turn, shown with `$` (the unit is stated: `total_cost_usd`).
+   - Branch and HEAD: OpenCode, the workspace the discovery already inspected; Claude, the same bounded, policy-checked `repository.Inspect` (HEAD, the ref and `packed-refs` under the
+     admitted root, 2 s budget), a failure is the dash. Branch and HEAD pass the page's redactor and caps (80 and 64 runes) like every other free-text field.
+   **Rules kept:** a value that is not declared shows the dash (never zero, never a guess); a declared 0 shows 0; a negative, non-finite or absurd number (over 10^12 tokens or 10^6 cost) is
+   read as not declared; the chips carry `chip--wrap` so a long branch wraps inside the 390 px row. **Limits:** the OpenCode figure is per last timeline read (not live); no sparkline
+   (optional, not built); the header chips are rendered with the page and are not updated by the 5 s poll; no screenshots (no headless browser in the sandbox; goldens
+   `detail-usage-declared.html` and `list-usage-declared.html` carry the declared form). Mutants killed: sum not summed, zero-filled dash, clamp removed (counts and cost),
+   Partial dropped, branch not redacted, currency sign without a stated unit, zero cost read as reported, the wrap rule removed, an empty branch chip without the dash, a user
+   message read as usage.
 
-Dependencies: S2 and S3 need S1; S4 needs S2 (the timeline component) and S3 (the nav and `/sessions`); S5 is not scheduled.
+Dependencies: S2 and S3 need S1; S4 needs S2 (the timeline component) and S3 (the nav and `/sessions`); S5 is built (D75).
 
 ## 9. Maintainer decisions (D50, 2026-12-03, PR #850 comment 7377731826)
 
