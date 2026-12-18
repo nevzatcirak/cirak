@@ -24,6 +24,8 @@ type fakeProcess struct {
 	cmdline []string
 	cmdErr  error
 	ownErr  error
+	comm    string // /proc/<pid>/comm
+	commErr error
 }
 
 type fakeProc struct {
@@ -57,6 +59,11 @@ func (f *fakeProc) Cwd(pid int) (string, error) {
 func (f *fakeProc) Cmdline(pid int) ([]string, error) {
 	f.calls = append(f.calls, "cmdline")
 	return f.procs[pid].cmdline, f.procs[pid].cmdErr
+}
+
+func (f *fakeProc) Comm(pid int) (string, error) {
+	f.calls = append(f.calls, "comm")
+	return f.procs[pid].comm, f.procs[pid].commErr
 }
 
 func scanOf(f *fakeProc) HolderScan {
@@ -128,7 +135,7 @@ func TestHolderScanMatchesTheNodeLauncherByItsEntryPoint(t *testing.T) {
 		t.Fatalf("holders=%d err=%v, want only the claude entry point in the directory", n, err)
 	}
 	// a node process whose command line cannot be read might be claude: it counts when its directory is related
-	g := newFakeProc(map[int]fakeProcess{1: {uid: 1000, exe: "/usr/bin/node", cwd: holderDir, cmdErr: syscall.EACCES}})
+	g := newFakeProc(map[int]fakeProcess{1: {uid: 1000, exe: "/usr/bin/node", cwd: holderDir, cmdErr: syscall.EACCES, comm: "node"}})
 	if n, err := scanOf(g).Holders(context.Background(), holderDir, nil); err != nil || n != 1 {
 		t.Fatalf("an unreadable node command line: holders=%d err=%v", n, err)
 	}
@@ -159,24 +166,74 @@ func TestHolderScanSkipsTheBridgesOwnChildrenAndOtherUsers(t *testing.T) {
 	}
 }
 
-// An unreadable candidate is "possibly a holder" (fail closed); a process that vanished mid-scan is not.
+// An unreadable candidate is classified by its comm (D82); a process that vanished mid-scan is not a holder; an unreadable owner still counts.
 func TestHolderScanCountsAnUnreadableCandidateAndIgnoresAVanishedOne(t *testing.T) {
 	gone := fs.ErrNotExist
 	for name, tc := range map[string]struct {
 		p    fakeProcess
 		want int
 	}{
-		"exe unreadable":   {fakeProcess{uid: 1000, exeErr: syscall.EACCES, cwd: holderDir}, 1},
-		"cwd unreadable":   {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwdErr: syscall.EACCES}, 1},
-		"owner unreadable": {fakeProcess{ownErr: syscall.EACCES, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: holderDir}, 1},
-		"exe vanished":     {fakeProcess{uid: 1000, exeErr: gone}, 0},
-		"cwd vanished":     {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwdErr: gone}, 0},
-		"owner vanished":   {fakeProcess{ownErr: gone}, 0},
+		"exe unreadable, comm claude": {fakeProcess{uid: 1000, exeErr: syscall.EACCES, cwd: holderDir, comm: "claude"}, 1},
+		"cwd unreadable, comm claude": {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwdErr: syscall.EACCES, comm: "claude"}, 1},
+		"owner unreadable":            {fakeProcess{ownErr: syscall.EACCES, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: holderDir}, 1},
+		"exe vanished":                {fakeProcess{uid: 1000, exeErr: gone}, 0},
+		"cwd vanished":                {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwdErr: gone}, 0},
+		"owner vanished":              {fakeProcess{ownErr: gone}, 0},
 	} {
 		f := newFakeProc(map[int]fakeProcess{7: tc.p})
 		n, err := scanOf(f).Holders(context.Background(), holderDir, nil)
 		if err != nil || n != tc.want {
 			t.Errorf("%s: holders=%d err=%v, want %d", name, n, err, tc.want)
+		}
+	}
+}
+
+// D82: the systemd user helper "(sd-pam)" is non-dumpable, so its exe is unreadable even to the same uid; comm classifies it.
+func TestHolderScanClassifiesAnUnreadableCandidateByComm(t *testing.T) {
+	gone := fs.ErrNotExist
+	for name, tc := range map[string]struct {
+		p    fakeProcess
+		want int
+	}{
+		"(sd-pam), EACCES exe":                  {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "(sd-pam)"}, 0},
+		"bash, EACCES exe":                      {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "bash"}, 0},
+		"systemd, EPERM exe":                    {fakeProcess{uid: 1000, exeErr: syscall.EPERM, comm: "systemd"}, 0},
+		"claude, EACCES exe":                    {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "claude"}, 1},
+		"node, EACCES exe":                      {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "node"}, 1},
+		"version-shaped, EACCES exe":            {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "2.1.340"}, 1},
+		"version-shaped, three parts":           {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "10.20.30.4"}, 1},
+		"comm with a trailing newline":          {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "claude\n"}, 1},
+		"nodejs is not node":                    {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "nodejs"}, 0},
+		"claude-helper is not claude":           {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "claude-helper"}, 0},
+		"Claude (case) is not claude":           {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "Claude"}, 0},
+		"digits only is not version-shaped":     {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "2340"}, 0},
+		"a name with a version-like suffix":     {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "x2.1.340"}, 0},
+		"a version-like prefix":                 {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "2.1.340x"}, 0},
+		"a trailing dot":                        {fakeProcess{uid: 1000, exeErr: syscall.EACCES, comm: "2.1."}, 0},
+		"EACCES exe and EACCES comm":            {fakeProcess{uid: 1000, exeErr: syscall.EACCES, commErr: syscall.EACCES}, 1},
+		"EACCES exe, vanished at comm":          {fakeProcess{uid: 1000, exeErr: syscall.EACCES, commErr: gone}, 0},
+		"EACCES cwd, comm (sd-pam)":             {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwdErr: syscall.EACCES, comm: "(sd-pam)"}, 0},
+		"EACCES cwd, comm unreadable":           {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwdErr: syscall.EACCES, commErr: syscall.EACCES}, 1},
+		"node, unreadable command line, bash":   {fakeProcess{uid: 1000, exe: "/usr/bin/node", cwd: holderDir, cmdErr: syscall.EACCES, comm: "bash"}, 0},
+		"node, unreadable command line, gone":   {fakeProcess{uid: 1000, exe: "/usr/bin/node", cwd: holderDir, cmdErr: gone}, 0},
+		"readable claude, related cwd":          {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: holderDir, comm: "(sd-pam)"}, 1},
+		"readable claude, unrelated cwd":        {fakeProcess{uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: "/srv/w/wb", comm: "claude"}, 0},
+		"unreadable owner counts whatever comm": {fakeProcess{ownErr: syscall.EACCES, comm: "(sd-pam)"}, 1},
+	} {
+		f := newFakeProc(map[int]fakeProcess{7: tc.p})
+		n, err := scanOf(f).Holders(context.Background(), holderDir, nil)
+		if err != nil || n != tc.want {
+			t.Errorf("%s: holders=%d err=%v, want %d", name, n, err, tc.want)
+		}
+	}
+	// comm is read only for a candidate that could not be read otherwise, never for a readable one
+	f := newFakeProc(map[int]fakeProcess{1: claudeAt(holderDir), 2: {uid: 1000, exe: "/usr/bin/vim", cwd: holderDir}})
+	if _, err := scanOf(f).Holders(context.Background(), holderDir, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.calls {
+		if c == "comm" {
+			t.Fatal("comm was read for a readable process")
 		}
 	}
 }

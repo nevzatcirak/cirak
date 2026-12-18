@@ -96,6 +96,10 @@ against a real login until the maintainer has provisioned an authenticated run (
   setup) is refused as `store_component_unsafe` and nothing is removed. So is a session directory, a store directory or the project
   directory the service user cannot write (a read-only or foreign-owned directory), and a tree over the bounds (`tree_too_large`). Use the
   real path for the configuration directory; archive-and-age-out remains for a session that cannot be deleted.
+- `SESSION_BUSY interactive_holder` on a worker session with no interactive claude running (D82, task #1285): the single-writer scan no longer counts a
+  same-uid process whose binary it cannot read unless its `comm` (`/proc/<pid>/comm`) is `claude`, `node` or a version name such as `2.1.340`, so the
+  systemd user helper `(sd-pam)` (one per user manager, one more per `machinectl shell`; non-dumpable, exe unreadable) is not a holder. To see what is
+  counted, list the same user's processes with `ps -u <service user> -o pid,comm,args`. A process that renames its own comm to `claude` is still counted.
 - Creating a session under a worker root (`create_session`, task #1281): the bootstrap child is checked against the same D81 approved set as a worker
   run. With `worker_account_extensions` off only the builtin baseline is accepted; with it on, an unapproved plugin or connector refuses the create as
   `UNKNOWN_OUTCOME` with `EXTENSIONS_UNAPPROVED (names): ... run `cirak claude extensions approve <worker>``, the observed names are recorded for

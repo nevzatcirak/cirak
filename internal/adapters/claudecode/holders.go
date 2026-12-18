@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,9 @@ type ProcFS interface {
 	Exe(pid int) (string, error)
 	Cwd(pid int) (string, error)
 	Cmdline(pid int) ([]string, error)
+	// Comm is the short process name (/proc/<pid>/comm, at most 15 bytes, world-readable even for a non-dumpable process). D82: it classifies a same-uid
+	// process whose exe, cwd or command line cannot be read.
+	Comm(pid int) (string, error)
 }
 
 // HolderScan is the single-writer process scan of one Bridge.
@@ -57,7 +61,8 @@ type HolderScan struct {
 
 // Holders counts the processes that could hold the session directory d: a candidate is a same-uid process whose exe is an installed claude (or node
 // running one's entry point) and whose cwd is d, below d or an ancestor of d. own holds the Bridge's own children, which never count. A candidate
-// that cannot be read counts ("possibly a holder"); one that vanished mid-scan does not. A scan that cannot finish returns ErrScanIncomplete and a
+// that cannot be read is classified by its comm (D82): it counts only when comm is claude, node, a version-shaped name (digits and dots, as the installed
+// binaries are named) or cannot be read either; "(sd-pam)", bash or systemd are not candidates. One that vanished mid-scan does not count. A scan that cannot finish returns ErrScanIncomplete and a
 // missing process list ErrScanUnavailable, never a count.
 func (s HolderScan) Holders(ctx context.Context, d string, own map[int]bool) (int, error) {
 	pids, err := s.HolderPIDs(ctx, d, own)
@@ -100,7 +105,7 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			found = append(found, pid) // an owner that cannot be read is a possible holder
+			found = append(found, pid) // an owner that cannot be read is a possible holder (D82: the owner rule is unchanged)
 			continue
 		case uid != s.UID:
 			continue
@@ -110,19 +115,26 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			found = append(found, pid)
+			if s.unreadableCounts(pid) {
+				found = append(found, pid)
+			}
 			continue
 		}
 		match, unreadable := s.isClaude(pid, exe)
 		if !match && !unreadable {
 			continue
 		}
+		if unreadable && !s.unreadableCounts(pid) {
+			continue // a node whose command line cannot be read, by comm not a claude (or vanished)
+		}
 		cwd, err := s.FS.Cwd(pid)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			found = append(found, pid)
+			if s.unreadableCounts(pid) {
+				found = append(found, pid)
+			}
 			continue
 		}
 		if CwdRelated(cwd, d) {
@@ -131,6 +143,24 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 	}
 	sort.Ints(found)
 	return found, nil
+}
+
+// versionComm is the comm of an installed Claude Code binary named by its version (digits and dots).
+var versionComm = regexp.MustCompile(`^[0-9]+(\.[0-9]+)+$`)
+
+// unreadableCounts is the D82 rule for a same-uid process that one of exe, cwd or the node command line could not be read: it counts when its comm is
+// claude, node or version-shaped, or when comm cannot be read either; it does not count when comm names anything else, or when the process vanished
+// (fs.ErrNotExist). The comm read is at most 15 bytes; environ is never read.
+func (s HolderScan) unreadableCounts(pid int) bool {
+	comm, err := s.FS.Comm(pid)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	comm = strings.TrimSpace(comm)
+	return comm == "claude" || comm == "node" || versionComm.MatchString(comm)
 }
 
 // isClaude reports whether the process runs an installed Claude Code: its exe lies in a family directory, or it is node with a command-line element
@@ -144,6 +174,9 @@ func (s HolderScan) isClaude(pid int, exe string) (match, unreadable bool) {
 		return false, false
 	}
 	args, err := s.FS.Cmdline(pid)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, false // vanished
+	}
 	if err != nil {
 		return false, true
 	}

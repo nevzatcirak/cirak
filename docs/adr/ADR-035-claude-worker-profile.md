@@ -505,7 +505,7 @@ two processes on one transcript lose messages (E4). During the D59 interim A and
      write a session of `d` through `--resume`, and Cirak cannot tell from outside which session it holds. An ancestor is
      therefore a holder, and a false positive costs only a retry.
 
-   The Bridge reads `exe`, `cwd` and, for the Node form only, `cmdline`. It **never** reads `environ` (secrets, A1 2.2), and `/proc` stays denied to the child. A read error on a candidate pid counts as "possibly a holder",
+   The Bridge reads `exe`, `cwd` and, for the Node form only, `cmdline`. It **never** reads `environ` (secrets, A1 2.2), and `/proc` stays denied to the child. A read error on a candidate pid counts as "possibly a holder" (an unreadable owner), **except** that D82 classifies a same-uid process whose `exe`, `cwd` or Node `cmdline` cannot be read by its `comm` (section 11.7),
    and an incomplete scan (the bound exceeded) refuses (fail closed). On non-Linux the scan is unavailable, so the worker
    profile is Linux-only, as `ownership_linux.go` already is.
 2. **Quiet transcript.** `lstat` of the admitted transcript: if its mtime is later than the end of the Bridge's last run on
@@ -1031,6 +1031,10 @@ Live on rc.10 a worker `create_session` ended `UNKNOWN_OUTCOME: identity_mismatc
 **Connector tools in init.** With a policy the init `tools` list may carry `mcp__<server>__<tool>`; those names are not compared as built-in tools (the server names are checked by the extension check, and the Cirak connector is denied by name), every other tool is compared exactly. This holds for runs too. **Not verified live:** that the CLI lists connector tools in `tools` (the rule is harmless if it does not).
 
 **DESIGN-QUESTION (not decided; the latch stays).** With `syncClaudeAiPlugins:true` the CLI may emit `system/plugin_install` before `init`; today any pre-init `hook_*`/`plugin_install` event is `IDENTITY_MISMATCH` (`pre_init_hook_event`). Allowing `plugin_install` under the opt-in would need the plugin name from that event to be checked against the init and the approved set; the event's shape is not decoded here and not documented in the pages read, so it cannot be done safely without a live capture. Ask: should a live capture of the pre-init event (names only) be taken on rc.11 before the latch is relaxed?
+
+### 11.7 D82 as built: an unreadable candidate is classified by `comm` (task #1285)
+
+Live (rc.11), every `send_prompt` to a worker session was refused `SESSION_BUSY interactive_holder`: the counted processes were `(sd-pam)`, systemd's PAM helper, which is non-dumpable, so `/proc/<pid>/exe` is unreadable even to the same uid, and the old rule counted every unreadable candidate. **D82 amends section 4:** `ProcFS` gains `Comm(pid)` (`/proc/<pid>/comm`; the read is bounded to 16 bytes plus the newline, the newline is trimmed, environ is still never opened and the recorded-open sentinel test covers it). In `HolderScan` a same-uid process whose `exe`, `cwd` or Node `cmdline` cannot be read (anything but `fs.ErrNotExist`, which still means vanished) is counted only when its comm is `claude`, `node`, matches `^[0-9]+(\.[0-9]+)+$` (the installed binaries are named by their version) or cannot be read either (not `ErrNotExist`); `(sd-pam)`, `bash`, `systemd` and the rest are not candidates. An unreadable **owner** still counts (the owner rule is unchanged), and a readable claude is judged by its cwd as before. **Accepted trade-off (D82):** a same-uid process can set its own `comm`; the scan guards against an accidental interactive claude, not a same-uid adversary, who could write the transcript directly anyway. The D74 session scan (`sessionholders.go`) has no "unreadable counts" branch: it already classifies an unreadable exe by its command line (review #1229 P2-2) and reads no comm, so it is unchanged.
 
 ### 11.6 As built (task #1251)
 
