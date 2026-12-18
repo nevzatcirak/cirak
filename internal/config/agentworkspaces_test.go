@@ -50,3 +50,28 @@ func TestValidateAgentWorkspacesUnder(t *testing.T) {
 		}
 	}
 }
+
+// R1238-FIX-1 P3-1: like checkStrictKeys in internal/lifecycle/config.go, a case-variant key, a duplicate key and null are refused.
+func TestParseAgentWorkspacesIsStrictAboutKeys(t *testing.T) {
+	bad := map[string]string{
+		"case variant key":    `[{"Path":"/srv/a","label":"A"}]`,
+		"upper label":         `[{"path":"/srv/a","LABEL":"A"}]`,
+		"duplicate key":       `[{"path":"/srv/a","path":"/srv/b","label":"A"}]`,
+		"duplicate label":     `[{"path":"/srv/a","label":"A","label":"B"}]`,
+		"null list":           `null`,
+		"null entry":          `[null]`,
+		"null field":          `[{"path":"/srv/a","label":null}]`,
+		"null optional":       `[{"path":"/srv/a","label":"A","project":null}]`,
+		"non-object entry":    `["/srv/a"]`,
+		"number field":        `[{"path":"/srv/a","label":1}]`,
+		"nested object value": `[{"path":"/srv/a","label":{"x":1}}]`,
+	}
+	for name, raw := range bad {
+		if _, err := ParseAgentWorkspaces(raw); err == nil {
+			t.Errorf("%s accepted: %s", name, raw)
+		}
+	}
+	if ws, err := ParseAgentWorkspaces(`[]`); err != nil || len(ws) != 0 {
+		t.Errorf("an empty array is the empty list: %v %v", ws, err)
+	}
+}

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"sort"
+	"strings"
 )
 
 // D78: agent workspaces. A directory listed in console.agent_workspaces is the HOME of an agent (a worker of the project), not a repository: the sessions
@@ -123,15 +124,14 @@ func buildAgents(rows []sessionRow, codeLink func([]string, string) (string, boo
 				names = append(names, r.HarnessName)
 			}
 		}
-		if list[0].AgentHarness != "" {
-			a.Harness = harnessName(list[0].AgentHarness)
-		} else {
-			for i, n := range names {
-				if i > 0 {
-					a.Harness += ", "
-				}
-				a.Harness += n
+		// The badge shows the harnesses the sessions really belong to; the configured hint never replaces them (a wrong hint must not relabel a
+		// session). A hint that names a harness none of the sessions uses is added as "<name> (configured)", so the difference stays visible.
+		a.Harness = strings.Join(names, ", ")
+		if h := list[0].AgentHarness; h != "" && !seen[harnessName(h)] {
+			if a.Harness != "" {
+				a.Harness += ", "
 			}
+			a.Harness += harnessName(h) + " (configured)"
 		}
 		a.StateChips = repoStateCounts(counts, key, archived)
 		if newestRow != nil {

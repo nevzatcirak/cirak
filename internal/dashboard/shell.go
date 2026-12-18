@@ -58,20 +58,20 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{with .FilterNote}}<p class="filter-note" id="filter-note">Filtered: {{.Text}}. <a class="btn" href="{{.ClearHref}}">Clear filter</a></p>
 {{end}}<div id="live">
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
-{{else}}{{if .AgentRows}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
+{{else}}{{if .AgentRows}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-agents-cap">
 <table class="sessions agents">
-<caption class="visually-hidden">Agent workspaces</caption>
+<caption class="visually-hidden" id="h-agents-cap">Agent workspaces</caption>
 <thead><tr><th scope="col">State</th><th scope="col">Agent</th><th scope="col">Last activity</th></tr></thead>
 <tbody>
 {{range .AgentRows}}<tr data-harness="{{.Harness}}" data-state="{{.State}}">
 <td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
-<td><span class="badge">{{.HarnessName}}</span> <span title="{{.Root}}">{{.AgentLabel}}</span>{{if .AgentProject}} <span class="chip chip--outline">{{.AgentProject}}</span>{{end}}<br>{{if .Href}}<a href="{{.Href}}">{{if .Title}}{{.Title}}{{else}}{{.ID}}{{end}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .AgentCodeHref}} <a class="nowrap" href="{{.AgentCodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>
+<td><span class="badge">{{.HarnessName}}</span> <span title="{{.Root}}">{{.AgentLabel}}</span>{{if .AgentProject}} <span class="chip chip--outline">{{.AgentProject}}</span>{{end}}<br>{{if .Href}}<a href="{{.Href}}">{{if .Title}}{{.Title}}{{else}}{{.ID}}{{end}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}{{if .AgentCodeHref}} <a class="nowrap" href="{{.AgentCodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>
 <td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</td>
 </tr>
 {{end}}</tbody></table></div>
-{{end}}{{if .SessionGroups}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
+{{end}}{{if .SessionGroups}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="{{if .AgentRows}}h-groups-cap{{else}}h-main{{end}}">
 <table class="sessions">
-<caption class="visually-hidden">Sessions grouped by repository</caption>
+<caption class="visually-hidden"{{if .AgentRows}} id="h-groups-cap"{{end}}>Sessions grouped by repository</caption>
 <thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
 <tbody>
 {{range .SessionGroups}}{{$g := .}}<tr class="group-row" data-group="{{$g.Anchor}}"><th colspan="3" scope="colgroup" id="{{$g.Anchor}}">{{if $g.Root}}<span title="{{$g.Root}}">{{$g.Label}}</span>{{else}}{{$g.Label}}{{end}} <span class="label">{{$g.CountTxt}}</span></th></tr>

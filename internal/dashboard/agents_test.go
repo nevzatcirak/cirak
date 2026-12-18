@@ -162,3 +162,72 @@ func TestAgentWorkspaceScriptMatchesTheServer(t *testing.T) {
 		t.Errorf("script and server differ.\nscript: %s\nserver: %s", normHTML(res.Live), normHTML(live))
 	}
 }
+
+// R1238-FIX-1 P3-2: an archived agent session carries the Archived chip in the server HTML and in the script, like a repository row.
+func TestAgentWorkspaceArchivedChip(t *testing.T) {
+	rows := agentRowsFixture()
+	rows[0].Archived = true
+	h := agentHandler(rows, agentC)
+	live, _, model, etag := serverLive(t, h, "/sessions?archived=1")
+	i := strings.Index(live, `<table class="sessions agents">`)
+	j := strings.Index(live, `<table class="sessions">`)
+	if i < 0 || j < 0 || !strings.Contains(live[i:j], `<span class="chip chip--outline">Archived</span>`) {
+		t.Fatalf("the archived agent row has no Archived chip:\n%s", live)
+	}
+	if strings.Count(live[i:j], "Archived") != 1 {
+		t.Errorf("the Archived chip is not on exactly one agent row")
+	}
+	var body any
+	if err := json.Unmarshal(model, &body); err != nil {
+		t.Fatal(err)
+	}
+	res := runJS(t, map[string]any{"dom": listDOM(), "now": v2Now.Add(-5 * time.Second).Format(time.RFC3339), "search": "?archived=1", "pathname": "/sessions",
+		"responses": []any{map[string]any{"status": 200, "body": body, "headers": map[string]string{"ETag": etag}}},
+		"steps":     []any{map[string]any{"advance": 5000}}})
+	if normHTML(res.Live) != normHTML(live) {
+		t.Errorf("script and server differ for an archived agent row.\nscript: %s\nserver: %s", normHTML(res.Live), normHTML(live))
+	}
+}
+
+// R1238-FIX-1 nit: with both tables on the Sessions page no two regions are labelled by the same element, in the server HTML and the script.
+func TestAgentWorkspaceRegionsHaveDistinctNames(t *testing.T) {
+	h := agentHandler(agentRowsFixture(), agentC)
+	live, _, model, etag := serverLive(t, h, "/sessions")
+	check := func(where, html string) {
+		for _, id := range []string{"h-agents-cap", "h-groups-cap"} {
+			if strings.Count(html, `aria-labelledby="`+id+`"`) != 1 || strings.Count(html, `id="`+id+`"`) != 1 {
+				t.Errorf("%s: region label %s is not one region naming one caption:\n%s", where, id, html)
+			}
+		}
+		if strings.Count(html, `aria-labelledby="h-main"`) != 0 {
+			t.Errorf("%s: a table region is still labelled by h-main", where)
+		}
+	}
+	check("server", live)
+	var body any
+	if err := json.Unmarshal(model, &body); err != nil {
+		t.Fatal(err)
+	}
+	res := runJS(t, map[string]any{"dom": listDOM(), "now": v2Now.Add(-5 * time.Second).Format(time.RFC3339), "search": "", "pathname": "/sessions",
+		"responses": []any{map[string]any{"status": 200, "body": body, "headers": map[string]string{"ETag": etag}}},
+		"steps":     []any{map[string]any{"advance": 5000}}})
+	check("script", res.Live)
+	// without an agent workspace the page is unchanged: the one table keeps h-main
+	plain, _, _, _ := serverLive(t, agentHandler(agentRowsFixture()), "/sessions")
+	if !strings.Contains(plain, `aria-labelledby="h-main"`) || strings.Contains(plain, "h-groups-cap") {
+		t.Errorf("without agent workspaces the groups region changed:\n%s", plain)
+	}
+}
+
+// R1238-FIX-1 P3-3: the configured harness hint does not replace the real harness of a workspace's sessions in the Overview.
+func TestAgentWorkspaceHintDoesNotHideTheRealHarness(t *testing.T) {
+	ws := AgentWorkspace{Path: "/srv/w/c", Label: "Worker C", Harness: "opencode"} // the session in /srv/w/c is claudecode
+	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), ws), "/")
+	sec := section(body, "h-agents")
+	if sec == "" {
+		t.Fatalf("no Agents section:\n%s", body)
+	}
+	if !strings.Contains(sec, "Claude Code") {
+		t.Errorf("the real harness (Claude Code) is not shown:\n%s", sec)
+	}
+}

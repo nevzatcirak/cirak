@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
@@ -51,5 +52,21 @@ func checkAgentWorkspaces(rep *report, env func(string) string, uid int) {
 		rep.refuse("%v", err)
 	case len(ws) > 0:
 		rep.ok("console.agent_workspaces (%d agent workspace(s), shown apart from the repositories)", len(ws))
+		warnAgentWorkspacePaths(rep, ws)
+	}
+}
+
+// warnAgentWorkspacePaths warns, never refuses, about a workspace whose directory does not exist here or is not its own real path: sessions are matched
+// to a workspace by the exact root string the harness reports, which is a resolved path, so a symlinked entry would silently match nothing. The check
+// reads only the path itself (EvalSymlinks); the start accepts both.
+func warnAgentWorkspacePaths(rep *report, ws []config.AgentWorkspace) {
+	for i, w := range ws {
+		real, err := filepath.EvalSymlinks(w.Path)
+		switch {
+		case err != nil:
+			rep.warn("console.agent_workspaces entry %d: the directory does not exist or cannot be read here; no session can match it until it does", i+1)
+		case real != w.Path:
+			rep.warn("console.agent_workspaces entry %d: the path is not its own real path (a symlink or a symlinked parent); sessions are matched by the real path the harness reports, so list the real path", i+1)
+		}
 	}
 }

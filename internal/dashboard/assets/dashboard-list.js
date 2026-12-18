@@ -149,6 +149,7 @@
     td.appendChild(el('br'));
     var href = safeHref(s.href);
     if (href) { var a = el('a', s.title || s.id); a.setAttribute('href', href); td.appendChild(a); } else { td.appendChild(el('code', s.id)); }
+    if (s.archived) { td.appendChild(doc.createTextNode(' ')); td.appendChild(el('span', 'Archived', 'chip chip--outline')); }
     if (typeof s.agent_code_href === 'string' && s.agent_code_href.indexOf('https') === 0 && s.agent_code_href.charAt(5) === ':') {
       td.appendChild(doc.createTextNode(' '));
       var c = el('a', 'Open in VS Code', 'nowrap');
@@ -171,9 +172,11 @@
     var wrap = el('div', null, 'table-wrap');
     wrap.setAttribute('tabindex', '0');
     wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-labelledby', 'h-main');
+    wrap.setAttribute('aria-labelledby', 'h-agents-cap');
     var table = el('table', null, 'sessions agents');
-    table.appendChild(el('caption', 'Agent workspaces', 'visually-hidden'));
+    var acap = el('caption', 'Agent workspaces', 'visually-hidden');
+    acap.setAttribute('id', 'h-agents-cap');
+    table.appendChild(acap);
     var head = el('tr');
     ['State', 'Agent', 'Last activity'].forEach(function (t) {
       var th = el('th', t);
@@ -187,13 +190,16 @@
     wrap.appendChild(table);
     return wrap;
   }
-  function sessionTable(list) {
+  function sessionTable(list, withAgents) {
     var wrap = el('div', null, 'table-wrap');
     wrap.setAttribute('tabindex', '0');
     wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-labelledby', 'h-main');
+    // with an Agents table above, the two regions need distinct names (the server does the same)
+    wrap.setAttribute('aria-labelledby', withAgents ? 'h-groups-cap' : 'h-main');
     var table = el('table', null, 'sessions');
-    table.appendChild(el('caption', 'Sessions grouped by repository', 'visually-hidden'));
+    var gcap = el('caption', 'Sessions grouped by repository', 'visually-hidden');
+    if (withAgents) { gcap.setAttribute('id', 'h-groups-cap'); }
+    table.appendChild(gcap);
     var head = el('tr');
     ['State', 'Session', 'Last activity'].forEach(function (t) {
       var th = el('th', t);
@@ -233,7 +239,7 @@
     var agents = m.sessions.filter(function (s) { return !!s.agent_label; });
     var others = m.sessions.filter(function (s) { return !s.agent_label; });
     if (agents.length) { live.appendChild(agentTable(agents)); }
-    if (others.length) { live.appendChild(sessionTable(others)); }
+    if (others.length) { live.appendChild(sessionTable(others, agents.length > 0)); }
     if (m.truncated) { live.appendChild(el('p', m.truncated, 'label')); }
     if (fq && fstate && fharness) { applySessionFilter(); }
   }

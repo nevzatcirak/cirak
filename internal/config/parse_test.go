@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -152,5 +153,34 @@ func TestListFormsMatchTheRuntime(t *testing.T) {
 	}
 	if got := f.EnvForm("dashboard.redact_extra"); got != `["a","b\"c"]` {
 		t.Errorf("redact_extra is a JSON array: %q", got)
+	}
+}
+
+// R1238-FIX-1 P3-4 (mutant B3): the file parser validates console.agent_workspaces with the same strict parser as the start; "" stays an explicit unset.
+func TestParseValidatesAgentWorkspaces(t *testing.T) {
+	for name, v := range map[string]string{
+		"not json":         `nope`,
+		"relative path":    `[{"path":"srv/a","label":"A"}]`,
+		"duplicate path":   `[{"path":"/srv/a","label":"A"},{"path":"/srv/a","label":"B"}]`,
+		"unknown field":    `[{"path":"/srv/a","label":"A","x":1}]`,
+		"case variant key": `[{"Path":"/srv/a","label":"A"}]`,
+		"bad harness":      `[{"path":"/srv/a","label":"A","harness":"vim"}]`,
+		"null":             `null`,
+	} {
+		doc, _ := json.Marshal(map[string]any{"console": map[string]any{"agent_workspaces": v}})
+		_, err := Parse(doc)
+		if err == nil {
+			t.Errorf("%s: the file parser accepted %s", name, v)
+			continue
+		}
+		if strings.Contains(err.Error(), "srv/a") {
+			t.Errorf("%s: the refusal carries the value: %v", name, err)
+		}
+	}
+	for _, v := range []string{``, `[{"path":"/srv/a","label":"A"}]`} {
+		doc, _ := json.Marshal(map[string]any{"console": map[string]any{"agent_workspaces": v}})
+		if _, err := Parse(doc); err != nil {
+			t.Errorf("%q refused: %v", v, err)
+		}
 	}
 }

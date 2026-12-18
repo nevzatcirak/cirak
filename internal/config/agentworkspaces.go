@@ -41,6 +41,9 @@ func ParseAgentWorkspaces(raw string) ([]AgentWorkspace, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
+	if err := checkAgentKeys(raw); err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
 	dec.DisallowUnknownFields()
 	var out []AgentWorkspace
@@ -122,4 +125,50 @@ func ValidateAgentWorkspacesUnder(ws []AgentWorkspace, roots []string) error {
 		}
 	}
 	return nil
+}
+
+// agentKeys are the only keys of an entry, exactly as written (the decoder alone would also take "Path" for "path").
+var agentKeys = map[string]bool{"path": true, "label": true, "project": true, "harness": true}
+
+// checkAgentKeys walks the tokens of the list like checkStrictKeys in internal/lifecycle/config.go: the list is an array (not null), every element
+// an object (not null), every key exactly one of agentKeys (a key that differs only by case, a duplicate and an unknown key are refused), and every
+// value a string (null, a number, an object and an array are refused). The decode that follows validates the values.
+func checkAgentKeys(raw string) error {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	tok, err := dec.Token()
+	if d, ok := tok.(json.Delim); err != nil || !ok || d != '[' {
+		return errors.New(agentWorkspacesShape)
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if d, ok := tok.(json.Delim); err != nil || !ok || d != '{' {
+			return errors.New(agentWorkspacesShape)
+		}
+		seen := map[string]bool{}
+		for dec.More() {
+			kt, err := dec.Token()
+			key, ok := kt.(string)
+			if err != nil || !ok {
+				return errors.New(agentWorkspacesShape)
+			}
+			if !agentKeys[key] {
+				if agentKeys[strings.ToLower(key)] {
+					return errors.New("console.agent_workspaces has a key that differs from its canonical lower-case name only by case")
+				}
+				return errors.New(agentWorkspacesShape)
+			}
+			if seen[key] {
+				return errors.New("console.agent_workspaces repeats a key in an entry")
+			}
+			seen[key] = true
+			vt, err := dec.Token()
+			if _, isStr := vt.(string); err != nil || !isStr {
+				return errors.New("console.agent_workspaces: every value must be a string (null is not accepted)")
+			}
+		}
+		if _, err := dec.Token(); err != nil { // the closing }
+			return errors.New(agentWorkspacesShape)
+		}
+	}
+	return nil // the closing ] and any trailing data are the decode's to judge
 }
