@@ -561,8 +561,8 @@ func (r *run) unreaped() bool {
 // tick tries again.
 func (r *run) watchHolders() {
 	w := r.e.cfg.SingleUser
-	if w == nil || w.Worker == nil || w.Worker.Holders == nil || r.worker == nil {
-		return
+	if w == nil || w.Worker == nil || w.Worker.Holders == nil || r.worker == nil || r.create {
+		return // a create bootstrap carries r.worker for the extension policy only: there is no transcript to hold yet
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

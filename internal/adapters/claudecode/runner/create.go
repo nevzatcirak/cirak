@@ -136,7 +136,10 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 		res.Outcome = "unknown"
 	}
 	res.IdentityMismatch = v.Reason == "IDENTITY_MISMATCH" || v.Code == "IDENTITY_MISMATCH"
-	if res.Outcome != "completed" || res.IdentityMismatch {
+	if v.Reason == "EXTENSIONS_UNAPPROVED" && r.worker != nil {
+		res.ExtensionsUnapproved, res.ExtensionNames, res.Worker = true, v.ExtensionNames, r.worker.Name
+	}
+	if res.Outcome != "completed" || res.IdentityMismatch || res.ExtensionsUnapproved {
 		return res, nil
 	}
 	// ADR-035 2.2 item 6: the new session exists only as root admission finds it: its transcript under exactly one project
@@ -223,9 +226,21 @@ func (e *Executor) preflightWorkerCreate(r *run) error {
 	if err != nil {
 		return execution.Fail("FORBIDDEN", "the worker configuration directory failed its checks")
 	}
+	// D81: the bootstrap is a worker run for the init check: the same approved-set policy as a run (the bootstrap's tools stay the empty set), and
+	// r.worker, so a refused init records the observed names and the error names the approve command. Read before the record is written, so a refused
+	// create (an unusable approved file) leaves no record.
+	ext, err := workerExtensionPolicy(w, run.Name)
+	if err != nil {
+		return err
+	}
 	if err := w.Host.Record(w.Record, r.uuid); err != nil {
 		return execution.Fail("UPSTREAM_FAILURE", "the creation record could not be written")
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.worker = &run
+	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.root, AllowedVersions: e.cfg.AllowedVersions,
+		Tools: []string{}, PermissionMode: "dontAsk", Extensions: ext})
 	return nil
 }
 

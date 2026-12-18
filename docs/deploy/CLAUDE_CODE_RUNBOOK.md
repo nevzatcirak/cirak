@@ -96,6 +96,11 @@ against a real login until the maintainer has provisioned an authenticated run (
   setup) is refused as `store_component_unsafe` and nothing is removed. So is a session directory, a store directory or the project
   directory the service user cannot write (a read-only or foreign-owned directory), and a tree over the bounds (`tree_too_large`). Use the
   real path for the configuration directory; archive-and-age-out remains for a session that cannot be deleted.
+- Creating a session under a worker root (`create_session`, task #1281): the bootstrap child is checked against the same D81 approved set as a worker
+  run. With `worker_account_extensions` off only the builtin baseline is accepted; with it on, an unapproved plugin or connector refuses the create as
+  `UNKNOWN_OUTCOME` with `EXTENSIONS_UNAPPROVED (names): ... run `cirak claude extensions approve <worker>``, the observed names are recorded for
+  `cirak claude extensions show <worker>`, and the create is not retried (use a new idempotency key after approving). It is no longer reported as
+  `identity_mismatch=true`. Live probe to run once (operator-present, UNVERIFIED): a worker create on rc.11 with the opt-in on completes after `approve`.
 
 ## 7. Live acceptance (operator-run; R6 complete 2026-11-21)
 See `internal/adapters/claudecode/ACCEPTANCE_S3.md` and ADR-021 §10 slice 5 (R6).

@@ -247,3 +247,22 @@ func TestExtensionsCirakConnectorSpellings(t *testing.T) {
 		t.Error("an unrelated connector is denied by the backstop")
 	}
 }
+
+// #1281: with an extension policy the init's connector tools (mcp__<server>__<tool>) are not part of the tools comparison; every other name still is.
+func TestExtensionsInitConnectorToolsAreNotAToolsMismatch(t *testing.T) {
+	mk := func(ext *ExtensionPolicy, tools string) Verdict {
+		cfg := Config{RequestedUUID: testUUID, CanonicalRoot: "/srv/w", AllowedVersions: []string{"2.1.322"}, Tools: []string{}, PermissionMode: "dontAsk", Extensions: ext}
+		init := `{"type":"system","subtype":"init","session_id":"` + testUUID + `","cwd":"/srv/w","claude_code_version":"2.1.322","tools":[` + tools + `],"mcp_servers":[],"plugins":[],"apiKeySource":"none","permissionMode":"dontAsk"}`
+		return Decide(cfg, []Step{line(init), eof(), exit(0)})
+	}
+	on := &ExtensionPolicy{Account: true, MCP: []string{"Slack"}}
+	if v := mk(on, `"mcp__Slack__post","mcp__Slack__read"`); strings.Contains(v.InitDetail, "tools") {
+		t.Errorf("connector tools counted as a tools mismatch: %q", v.InitDetail)
+	}
+	if v := mk(on, `"mcp__Slack__post","Bash"`); !strings.Contains(v.InitDetail, "tools") {
+		t.Errorf("a built-in tool next to connector tools was accepted: %q", v.InitDetail)
+	}
+	if v := mk(nil, `"mcp__Slack__post"`); !strings.Contains(v.InitDetail, "tools") {
+		t.Errorf("without an extension policy a connector tool must still be a mismatch: %q", v.InitDetail)
+	}
+}

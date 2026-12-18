@@ -363,7 +363,13 @@ func (m *Machine) checkInit(i *InitInfo) []string {
 			m.extFinding = f
 		}
 	}
-	if !i.ToolsKnown || !sameSet(i.Tools, m.cfg.Tools) {
+	tools := i.Tools
+	if m.cfg.Extensions != nil {
+		// D81: a connector's tools are listed in init as mcp__<server>__<tool>; the names of the servers are checked by the extension check above
+		// (and the deny rules keep the Cirak connector out), so the built-in tools are compared exactly and the mcp__ ones are not.
+		tools = withoutMCPTools(i.Tools)
+	}
+	if !i.ToolsKnown || !sameSet(tools, m.cfg.Tools) {
 		v = append(v, "tools")
 	}
 	return v
@@ -450,6 +456,20 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// withoutMCPTools drops the connector tool names (mcp__<server>__<tool>) of an init tools list; every other name stays, duplicates included.
+func withoutMCPTools(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	for _, t := range in {
+		if !strings.HasPrefix(t, "mcp__") {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func sameSet(a, b []string) bool {
