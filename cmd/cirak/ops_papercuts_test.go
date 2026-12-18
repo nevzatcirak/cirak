@@ -224,3 +224,41 @@ func readFileString(p string) (string, error) {
 	b, err := os.ReadFile(p)
 	return string(b), err
 }
+
+func TestTheStatusCommandPrintsNoSocketThatNeedsQuoting(t *testing.T) {
+	st := admin.Status{InFlight: 1, Unresolved: []execution.UnresolvedRun{{SessionID: unresSession, ExecutionID: unresExec}}}
+	for _, p := range []string{"/run/my dir/admin.sock", "/run/x;rm/admin.sock", "/run/$HOME/a.sock", "/run/'q'/a.sock"} {
+		if strings.Contains(unresolvedHelp(st, p), "--socket") {
+			t.Errorf("an unquoted --socket for %q", p)
+		}
+	}
+}
+
+// main hands the production configuration reader to release-guard (a textual guard, as the other wiring is pinned) and the reader finds the key in a real file.
+func TestMainWiresTheConfigIntoReleaseGuardAndTheReaderFindsTheKey(t *testing.T) {
+	b, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "runAdminWith(os.Args[2:], envOnly, adminConfigSocket(envOnly), os.Stdout, os.Stderr)") {
+		t.Fatal("main.go does not pass adminConfigSocket to runAdminWith")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := dir + "/config.json"
+	if err := os.WriteFile(cfg, []byte(`{"writer":{"admin_socket":"/run/cirak-test/admin.sock"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := func(k string) string {
+		if k == "CIRAK_CONFIG" {
+			return cfg
+		}
+		return ""
+	}
+	sock, path, err := adminConfigSocket(env)()
+	if err != nil || sock != "/run/cirak-test/admin.sock" || path != cfg {
+		t.Fatalf("socket %q path %q err %v", sock, path, err)
+	}
+}
