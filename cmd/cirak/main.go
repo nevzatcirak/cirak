@@ -77,7 +77,7 @@ func main() {
 		os.Exit(productionClaudeExtensions(os.Args[3:], envOnly))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
-		os.Exit(runAdmin(os.Args[2:], envOnly, os.Stdout, os.Stderr))
+		os.Exit(runAdminWith(os.Args[2:], envOnly, adminConfigSocket(envOnly), os.Stdout, os.Stderr))
 	}
 	// ADR-031 S1: the console gate, a separate process of the same binary; it never opens the writer lock, the
 	// native client or the Bridge listener.

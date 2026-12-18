@@ -576,7 +576,7 @@ func (s *service) guard(ctx context.Context, force bool) error {
 	}
 	if n > 0 {
 		msg := fmt.Sprintf("%d execution(s) in flight; use --force to stop anyway", n)
-		if h := unresolvedHelp(st); h != "" {
+		if h := unresolvedHelp(st, s.cfg.AdminSocket); h != "" {
 			msg += "\n" + h
 		}
 		return errors.New(msg)
@@ -616,10 +616,18 @@ func validUnresolved(in []execution.UnresolvedRun) []execution.UnresolvedRun {
 	return out
 }
 
+// socketArg is " --socket <path>" for a configured admin socket whose path needs no shell quoting, else "" (the command then resolves the socket itself).
+func socketArg(p string) string {
+	if p == "" || strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-") != "" {
+		return ""
+	}
+	return " --socket " + p
+}
+
 // unresolvedHelp says what the unresolved-with-child-gone executions are and how the operator clears them: it prints only
 // validated ids. The guard of such a session stays held and only the operator releases it (ADR-021 D14 Q3); once released, the run
 // no longer counts in flight and the restart proceeds. The list is a snapshot as of the child's exit; the release re-checks live.
-func unresolvedHelp(st admin.Status) string {
+func unresolvedHelp(st admin.Status, socket string) string {
 	list := validUnresolved(st.Unresolved)
 	if len(list) == 0 {
 		return ""
@@ -627,7 +635,7 @@ func unresolvedHelp(st admin.Status) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d of them ended with an unresolved identity and, as of the child's exit, nothing of them is running (process group empty), but the session guard is held. Release it as the operator (TICKET is a label you choose: letters, digits, dot, dash, underscore, up to 64), then run the restart again:", len(list))
 	for _, u := range list {
-		fmt.Fprintf(&b, "\n  cirak admin release-guard --session %s --execution %s --ticket TICKET", u.SessionID, u.ExecutionID)
+		fmt.Fprintf(&b, "\n  cirak admin release-guard --session %s --execution %s --ticket TICKET%s", u.SessionID, u.ExecutionID, socketArg(socket))
 	}
 	b.WriteString("\n(the release re-checks live that the child exited and its process group is empty; or use --force: the restart then drops the in-memory guard without that check)")
 	return b.String()
@@ -671,7 +679,7 @@ func (s *service) status(ctx context.Context) error {
 		fmt.Fprintf(s.d.stdout, "in-flight: unknown (%v)\n", err)
 	} else {
 		fmt.Fprintf(s.d.stdout, "in-flight: %d\n", st.InFlight)
-		if h := unresolvedHelp(st); h != "" {
+		if h := unresolvedHelp(st, s.cfg.AdminSocket); h != "" {
 			fmt.Fprintf(s.d.stdout, "unresolved (child exited): %d of the in-flight executions\n%s\n", len(validUnresolved(st.Unresolved)), h)
 		}
 	}

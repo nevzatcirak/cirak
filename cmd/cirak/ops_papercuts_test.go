@@ -120,6 +120,7 @@ func TestTheUpgradeUserGuard(t *testing.T) {
 		{"another ordinary user than the service's owner", 1005, false, owner(1004, "cirak"), []string{"cirak", "1005"}},
 		{"--allow-root does not excuse another ordinary user", 1005, true, owner(1004, "cirak"), []string{"cirak"}},
 		{"the owner is root and root runs it", 0, false, owner(0, "root"), []string{"--allow-root"}},
+		{"a system config owned by root does not refuse the service user", 1004, false, owner(0, "root"), nil},
 	}
 	for _, c := range cases {
 		err := upgradeUserGuard(c.uid, c.allowRoot, c.owner)
@@ -154,12 +155,16 @@ func TestUpgradeAsRootIsRefusedBeforeAnythingHappens(t *testing.T) {
 		t.Errorf("an audit log was written before the guard: %v", h.auditLines())
 	}
 	// the read-only forms stay available to root
-	for _, flag := range []string{"--check", "--dry-run"} {
-		h2 := newUpHarness(t)
-		h2.uid = 0
-		if code := h2.run(flag); code != 0 {
-			t.Errorf("%s as root: exit %d:\n%s", flag, code, h2.all())
-		}
+	h2 := newUpHarness(t)
+	h2.uid = 0
+	h2.buildRelease("v0.3.0", true)
+	if code := h2.run("--check", "--from-dir", h2.relDir); code != 0 {
+		t.Errorf("--check as root: exit %d:\n%s", code, h2.all())
+	}
+	h3 := newUpHarness(t)
+	h3.uid = 0
+	if code := h3.run("--dry-run"); code != 0 {
+		t.Errorf("--dry-run as root: exit %d:\n%s", code, h3.all())
 	}
 }
 

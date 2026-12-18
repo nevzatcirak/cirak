@@ -298,8 +298,9 @@ adapter enabled the answer is also unknown.
 `IDENTITY_MISMATCH` and whose CLI exited) still counts as in flight, because its session guard is held and only the operator
 releases it (ADR-021 D14 Q3): the restart does not do that for you. `cirak status` then prints `unresolved (child exited): N of the
 in-flight executions` and the refusal of `stop`/`restart` names the class and prints the exact command, for example
-`cirak admin release-guard --session claudecode:<uuid> --execution <execution_id> --ticket TICKET` (run it as the service user;
-`TICKET` is a label you choose). The list is a snapshot as of the child's exit; the release re-checks live that the child exited and
+`cirak admin release-guard --session claudecode:<uuid> --execution <execution_id> --ticket TICKET --socket <admin socket>` (run it as the service user;
+`TICKET` is a label you choose; `--socket` defaults to `CIRAK_ADMIN_SOCKET`, then `writer.admin_socket` of the configuration, so it can be left out where the shell sees the configuration; when no source gives a socket the command says which ones it tried).
+`cirak upgrade` refuses to run as root, or as a user other than the owner of the configured service, unless root passes `--allow-root`: a root run would replace root's own binary and start root's own unit (`--check` and `--dry-run` stay available). The list is a snapshot as of the child's exit; the release re-checks live that the child exited and
 its process group is empty. **After a successful release the run no longer counts in flight and is no longer listed**, so the restart
 proceeds without `--force`. `--force` still overrides, and then drops the memory-only guard without that check. A child that may still be
 alive (a running one, one whose exit is unknown, or one whose process group is not empty) is never listed as exited and keeps the plain
