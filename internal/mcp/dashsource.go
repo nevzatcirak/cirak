@@ -220,7 +220,17 @@ func (d *dashSource) Sessions(ctx context.Context) ([]dashboard.Session, error) 
 		out = append(out, row)
 	}
 	for _, sess := range d.claudeSessions(ctx) { // a failed discovery keeps the explicit rows and drops the root ones (Health says why)
-		out = append(out, d.claudeRow(v, sess))
+		// ADR-025 A1 (D77): an archived Claude session follows the OpenCode rule (hidden by default, flagged with the filter, fail closed).
+		archived, err := d.archivedState(ctx, sess.ID)
+		if err != nil {
+			return nil, err
+		}
+		if archived && !dashboard.ArchivedShown(ctx) {
+			continue
+		}
+		row := d.claudeRow(v, sess)
+		row.Archived = archived
+		out = append(out, row)
 	}
 	return out, nil
 }
@@ -710,7 +720,16 @@ func (d *dashSource) SessionDetail(ctx context.Context, harness, id string) (das
 		if !ok {
 			return dashboard.SessionDetail{}, dashboard.ErrNotFound
 		}
-		return dashboard.SessionDetail{Session: d.claudeRow(snap, sess), Executions: d.claudeExecutions(sess.ID)}, nil
+		archived, err := d.archivedState(ctx, sess.ID)
+		if err != nil {
+			return dashboard.SessionDetail{}, err
+		}
+		if archived && !dashboard.ArchivedShown(ctx) {
+			return dashboard.SessionDetail{}, dashboard.ErrNotFound
+		}
+		row := d.claudeRow(snap, sess)
+		row.Archived = archived
+		return dashboard.SessionDetail{Session: row, Executions: d.claudeExecutions(sess.ID)}, nil
 	}
 	v, _, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {

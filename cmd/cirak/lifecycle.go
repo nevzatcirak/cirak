@@ -208,6 +208,16 @@ func (w *lifecycleWiring) apply(s *mcp.Server, runs *execution.Manager) {
 		runs.SetArchiveCheck(func(session string) bool { return store.ArchivedKnown("opencode:" + session) })
 		w.startPoller()
 	}
+	// ADR-025 A1 (D77): a Claude session archived in the same overlay refuses a new run, in every process that refuses an archived OpenCode one.
+	if c, ok := s.Claude.(claudeArchiveCheck); ok && (w.archive != nil || (w.store != nil && !w.readOnly)) {
+		store := w.store
+		c.SetArchiveCheck(func(session string) bool { return store.ArchivedKnown(session) })
+	}
+}
+
+// claudeArchiveCheck is the Claude adapter's archive refusal of a new run (claudewire.Harness).
+type claudeArchiveCheck interface {
+	SetArchiveCheck(func(session string) bool)
 }
 
 // The auto-archive timer (ADR-036 S3, section 7; D65 Q4). It runs only in the process that holds the overlay's write role

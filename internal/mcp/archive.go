@@ -208,6 +208,9 @@ func (s *Server) archiveCall(ctx context.Context, name string, a args) (any, err
 		return nil, execution.Fail("FORBIDDEN", "mutations disabled on this bridge")
 	}
 	ev := archiveEv(ctx)
+	if cid, ok := s.claudeID(a.SessionID); ok && name != "close_session" {
+		return s.claudeArchiveCall(ctx, name, cid, ev) // ADR-025 A1 (D77): close_session stays an OpenCode tool
+	}
 	id, e := native(a.SessionID)
 	if e != nil {
 		return nil, e

@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"io"
 	"os"
@@ -371,10 +372,14 @@ func checksum(b canonBody) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ValidID reports whether id is an archivable session ID: opencode:ses_... only.
+// ValidID reports whether id is an archivable session ID: opencode:ses_..., or the canonical claudecode:<uuid> (ADR-025 A1, D77: lowercase
+// hex, exactly as claudecode.ParseSessionID admits it and nothing around it).
 func ValidID(id string) bool {
-	rest, ok := strings.CutPrefix(id, "opencode:")
-	return ok && opencode.ValidID(rest, "ses")
+	if rest, ok := strings.CutPrefix(id, "opencode:"); ok {
+		return opencode.ValidID(rest, "ses")
+	}
+	uuid, err := claudecode.ParseSessionID(id)
+	return err == nil && id == claudecode.SessionPrefix+uuid
 }
 
 // readFile reads and verifies the overlay file. An absent file is the empty overlay; anything
@@ -456,7 +461,7 @@ func decode(data []byte) (*snapshot, error) {
 	snap := &snapshot{generation: *f.Generation, entries: make(map[string]Entry, len(*f.Entries))}
 	for _, e := range *f.Entries {
 		if !ValidID(e.SessionID) {
-			return nil, errors.New("overlay entry is not an opencode: session ID")
+			return nil, errors.New("overlay entry is not an archivable session ID")
 		}
 		if _, dup := snap.entries[e.SessionID]; dup {
 			return nil, errors.New("overlay file has a duplicate entry")

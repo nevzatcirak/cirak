@@ -234,6 +234,15 @@ func (h *Harness) HolderState(ctx context.Context, uuid, dir string) (string, []
 	return h.ex.HolderState(ctx, uuid, dir)
 }
 
+// ReserveLifecycle is the Claude session's lifecycle reservation (ADR-025 A1): archive_session and unarchive_session hold it, so no run starts
+// during the change, and it is refused while a run holds the session.
+func (h *Harness) ReserveLifecycle(session string) (func(), error) {
+	return h.ex.ReserveLifecycle(session)
+}
+
+// SetArchiveCheck installs the overlay lookup (keyed by the canonical claudecode:<uuid> ID) that refuses a new run on an archived session.
+func (h *Harness) SetArchiveCheck(f func(session string) bool) { h.ex.SetArchiveCheck(f) }
+
 // Get is get_execution_status.
 func (h *Harness) Get(id string) (execution.Execution, error) { return h.ex.Get(id) }
 
