@@ -138,3 +138,19 @@ func TestPermissionPhaseLinesAreByteIdentical(t *testing.T) {
 		t.Fatal("a delete attribute leaked into a permission line")
 	}
 }
+
+// ADR-036 S2: a delete line carries the canonical claudecode:<uuid> session id; no other claudecode: form, and the permission-reply lines
+// still take only opencode: ids.
+func TestDeleteLineTakesACanonicalClaudeID(t *testing.T) {
+	const id = "claudecode:0123abcd-0123-4abc-8def-0123456789ab"
+	f := Fields{"tool": "delete_session", "session_id": id, "root_id": "0", "tree_size": "1", "archived_hours": "25", "key_hash": "0123456789abcdef"}
+	if _, err := CheckForTesting(PhaseAttempt, f); err != nil {
+		t.Fatalf("a canonical claudecode: id: %v", err)
+	}
+	for _, bad := range []string{"claudecode:0123ABCD-0123-4abc-8def-0123456789ab", "claudecode:0123abcd-0123-4abc-8def-0123456789a", "claudecode:x", id + " ", "claudecode:" + id} {
+		f["session_id"] = bad
+		if _, err := CheckForTesting(PhaseAttempt, f); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

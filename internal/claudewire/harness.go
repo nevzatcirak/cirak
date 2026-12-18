@@ -243,6 +243,15 @@ func (h *Harness) ReserveLifecycle(session string) (func(), error) {
 // SetArchiveCheck installs the overlay lookup (keyed by the canonical claudecode:<uuid> ID) that refuses a new run on an archived session.
 func (h *Harness) SetArchiveCheck(f func(session string) bool) { h.ex.SetArchiveCheck(f) }
 
+// CheckRemoval is the read-only half of a session's removal (ADR-036 S2): the refusal RemoveSession would return before its first unlink.
+func (h *Harness) CheckRemoval(a claudecode.Admitted) error { return CheckRemoval(a) }
+
+// RemoveSession removes one admitted session's data (ADR-036 S2, remove_unix.go): delete_session calls it once, after every guard and the
+// intent line.
+func (h *Harness) RemoveSession(a claudecode.Admitted, onUnlink func(string)) (claudecode.Removal, error) {
+	return RemoveSession(a, onUnlink)
+}
+
 // Get is get_execution_status.
 func (h *Harness) Get(id string) (execution.Execution, error) { return h.ex.Get(id) }
 

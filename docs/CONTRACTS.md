@@ -1666,7 +1666,8 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   never runs it, never opens the database and reports no freed bytes.
 - **Registered when** `Server.Delete != nil` and not read-only: built by `cmd/cirak` only when a lifecycle root has the `delete` mode,
   `CIRAK_OVERLAY_DIR` is set and this process holds the overlay write lock. Under `CIRAK_READ_ONLY` the tool is absent and a call is
-  `FORBIDDEN`. A `claudecode:` id is `FORBIDDEN` `claude_delete_unsupported` (D65 Q2: no Claude delete until Claude Code documents one).
+  `FORBIDDEN`. A `claudecode:` id takes the Claude path below (ADR-036 S2, D75 item 3, D77) when the Claude adapter is enabled and the id
+  is canonical; otherwise it is `FORBIDDEN` `claude_delete_unsupported`.
 - **Configuration** (lifecycle file): `"delete"` in a root's `modes` (separate from `archive`); `delete_per_hour` (default 20, 1 to 200,
   counts **sessions removed**, not calls); `delete_min_archived_hours` (default 24, 1 to 720). `0` needs
   `delete_unsafe_no_archive_wait: true` as well, and either alone is a startup error: the window is the main control against a
@@ -1708,6 +1709,28 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   so a rollback keeps the archive tools and only ignores `deleted.json`. A tombstone that cannot be written still returns `deleted` (the
   native row is gone) and is logged. An unreadable, corrupt, oversize or unwritable `deleted.json` refuses every `delete_session` and
   makes `delete_preview` `unavailable`; the archive tools are unaffected.
+- **A Claude Code session (ADR-036 S2, D75 item 3, D77).** `delete_session {session_id: "claudecode:<uuid>", confirm_session_id,
+  confirm_tree_size: 1, idempotency_key}` removes, once, the session's documented local data under the configuration directory of its
+  admitted chain (`projects/<name>/<uuid>.jsonl` last, `projects/<name>/<uuid>/`, `file-history/<uuid>/`, `uploads/<uuid>/`,
+  `dev-mods/<uuid>/`). Every path is reached fd-relative from `/` with `O_NOFOLLOW`, each component of the admitted chain still with its
+  admitted device and inode; inside a session directory a non-directory entry (a symlink included) is unlinked, never followed. It never
+  touches `session-env/`, `shell-snapshots/`, `history.jsonl` lines or the temp-directory scratchpad, nor anything outside the
+  configuration directory; `not_removed` is `["session-env","shell-snapshots","history.jsonl_lines","temp_scratchpad",
+  "single_session_hand_delete_unverified"]` (ADR-036 C3, C8, C9). Guards: rules 1 to 3 as above; the session must be **admitted by root**
+  (the Claude root admission; a static-ACL session is `static_acl_session`, one without a resolved transcript `claude_delete_unsupported`);
+  rule 4 is `Authorize(dir, delete)` on its resolved directory; rule 5 (archive-first, on the `claudecode:` overlay entry of ADR-025 A1);
+  `confirm_tree_size` must be 1; the Claude executor's lifecycle reservation (a Bridge run holding the session is `SESSION_BUSY`, and no run
+  starts during the call); the single-writer scan (ADR-035 S3a): `found` is `SESSION_BUSY` `interactive_holder` (no pid), anything but
+  `none` is `FORBIDDEN` `holder_scan_unknown` (the two-user mode has no scan and never deletes a Claude session); the removal's own read-only
+  check (a symlinked, wrong-type or other-device component, or a chain that changed since admission, is `FORBIDDEN`
+  `store_component_unsafe`; more than 20000 entries or depth 32 is `FORBIDDEN` `tree_too_large`); one unit of `delete_per_hour`; the
+  re-check under the reservation (the authorization, the admission with the same directory and transcript, archive-first, the scan, and the
+  removal's check on the fresh admission as the last step); the intent line. The removal is never retried: every target is read again,
+  `deleted` only when all are absent, otherwise `UNKNOWN_OUTCOME` with `still_present`. A proved removal tombstones the id.
+  `get_session` of such a session under a delete root carries `delete_preview` (`tree_size` 1, `eligible_at`, `blocked_by`
+  `archive_first`, `session_busy` for a Bridge run, `static_acl_session` or `claude_delete_unsupported`); the preview runs no scan and
+  no filesystem walk. The audit `session_id` of a delete line is `opencode:ses...` or the canonical `claudecode:<uuid>`. Single-session
+  removal by hand is not documented by Claude Code (C8): the live behaviour is UNVERIFIED.
 - **Audit (guard 11).** `event=session_delete tool=delete_session` lines go through the failure-reporting attempt writer of
   `internal/audit` (never `slog.Info`): `phase=attempt` ("session delete attempt") before the `DELETE` with `session_id`, `root_id`
   (the root's index), `tree_size`, `archived_hours`, `key_hash` (first 8 bytes of the key's SHA-256) and `principal`;
