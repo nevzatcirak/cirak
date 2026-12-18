@@ -269,3 +269,23 @@ func TestWorkerRuntimeCarriesTheSingleWriterScan(t *testing.T) {
 }
 
 type fakeProcTable struct{ claudecode.ProcFS }
+
+// #1263 P3-2 (start): a worker root that contains the approved-extension directory is refused when the runtime is built.
+func TestWorkerRuntimeRefusesARootOverlappingTheExtensionsDir(t *testing.T) {
+	base := realTemp(t)
+	root := filepath.Join(base, "srv", "wb")
+	mk := func(ext string) SingleUserConfig {
+		wc := &WorkerConfig{Roots: []string{root}, Lifecycle: filepath.Dir(root), ConfigBase: filepath.Join(base, "state", "claude-worker"), ExtensionsDir: ext,
+			RecordDir: filepath.Join(base, "state", "created"), OpenCode: []string{filepath.Join(base, ".config", "opencode")},
+			CommandDirs: []string{filepath.Join(base, ".local", "share", "claude", "versions")}}
+		return SingleUserConfig{Home: filepath.Join(base, "home"), ServiceUID: 4321, Worker: wc}
+	}
+	if _, _, err := workerRuntime(mk(filepath.Join(base, "state", "claude-worker-extensions")), claudecode.OSTree{}); err != nil {
+		t.Fatalf("a separate directory: %v", err)
+	}
+	for name, ext := range map[string]string{"inside the root": filepath.Join(root, "ext"), "the root": root, "the parent of the root": filepath.Dir(root)} {
+		if _, _, err := workerRuntime(mk(ext), claudecode.OSTree{}); err == nil || !strings.Contains(err.Error(), "approved-extension directory") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

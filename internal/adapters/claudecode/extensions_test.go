@@ -228,3 +228,22 @@ func TestExtensionSetValidation(t *testing.T) {
 		}
 	}
 }
+
+// #1263 P3-1: the self-connector backstop is case-insensitive and does not depend on the separator: the live display name `CIRAK MCP` (space,
+// upper case), `CIRAK_MCP` and a hyphenated or mixed-case spelling are all denied, even when the approved set lists them.
+func TestExtensionsCirakConnectorSpellings(t *testing.T) {
+	for _, name := range []string{"CIRAK MCP", "claude.ai CIRAK MCP", "CIRAK_MCP", "claude.ai CIRAK_MCP", "Cirak MCP", "cirak-mcp", "claude.ai cirak_mcp", "xCIRAKx"} {
+		p := &ExtensionPolicy{Account: true, MCP: []string{name}}
+		if !p.IsDenied(name) {
+			t.Errorf("%q is not denied", name)
+		}
+		v := refuses(t, name, p, map[string]any{"plugins": baseline(), "mcp_servers": srv("connected", name)}, name)
+		if !slices.Contains(v.Violations, "extensions_denied") {
+			t.Errorf("%q: violations %v", name, v.Violations)
+		}
+	}
+	// a name without the marker is not caught by the backstop (it is a new name: refused until approved, never auto-approved)
+	if (&ExtensionPolicy{}).IsDenied("claude.ai Slack") {
+		t.Error("an unrelated connector is denied by the backstop")
+	}
+}

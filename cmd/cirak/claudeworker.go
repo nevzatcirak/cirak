@@ -220,7 +220,7 @@ func pathReal(p string) string {
 
 // claudeWorkerPolicy is the pure worker policy of a resolved worker configuration (the one the adapter builds from it).
 func claudeWorkerPolicy(home string, deny []string, wc *claudewire.WorkerConfig) claudecode.WorkerPolicy {
-	return claudecode.WorkerPolicy{AccountExtensions: wc.AccountExtensions, MCPDeny: wc.MCPDeny, Home: home, Deny: deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress, ConfigBase: wc.ConfigBase,
+	return claudecode.WorkerPolicy{AccountExtensions: wc.AccountExtensions, MCPDeny: wc.MCPDeny, Home: home, Deny: deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress, ConfigBase: wc.ConfigBase, ExtensionsDir: wc.ExtensionsDir,
 		OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain}
 }
 

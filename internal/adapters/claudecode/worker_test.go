@@ -690,3 +690,63 @@ func TestWorkerEntryErrorNamesTheEntryQuotedAndBounded(t *testing.T) {
 		t.Fatalf("renderable names: %v", err)
 	}
 }
+
+// #1263 P3-2: the approved-extension directory is a protected path of every worker run and may not overlap a worker root, so a misconfigured root can
+// never let the worker read or write its own approved set.
+const wkExtDir = "/home/u/.local/state/cirak/claude-worker-extensions"
+
+func TestWorkerPolicyRefusesARootOverlappingTheExtensionsDir(t *testing.T) {
+	good := wkPolicy()
+	good.ExtensionsDir = wkExtDir
+	if err := good.Check(); err != nil {
+		t.Fatalf("a separate extensions directory: %v", err)
+	}
+	cases := map[string]func(*WorkerPolicy){
+		"a root equals the directory": func(p *WorkerPolicy) { p.Lifecycle, p.Roots = "/home/u/.local/state/cirak", []string{wkExtDir} },
+		"a root is the directory's parent": func(p *WorkerPolicy) {
+			p.Lifecycle, p.Roots = "/home/u/.local/state", []string{"/home/u/.local/state/cirak"}
+		},
+		"a root is inside the directory":      func(p *WorkerPolicy) { p.Lifecycle, p.Roots = wkExtDir, []string{wkExtDir + "/a"} },
+		"the directory is inside a root":      func(p *WorkerPolicy) { p.ExtensionsDir = wkRootA + "/state/ext" },
+		"the directory is the root":           func(p *WorkerPolicy) { p.ExtensionsDir = wkRootB },
+		"the directory is the lifecycle root": func(p *WorkerPolicy) { p.ExtensionsDir = wkLifecycle },
+		"the directory cannot be rendered":    func(p *WorkerPolicy) { p.ExtensionsDir = "/home/u/a(b" },
+		"the directory is relative":           func(p *WorkerPolicy) { p.ExtensionsDir = "state/ext" },
+	}
+	for name, mutate := range cases {
+		p := wkPolicy()
+		p.ExtensionsDir = wkExtDir
+		mutate(&p)
+		if err := p.Check(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// without a directory (the old callers) nothing changes
+	if err := wkPolicy().Check(); err != nil {
+		t.Errorf("no extensions directory: %v", err)
+	}
+}
+
+func TestWorkerRunDeniesTheExtensionsDir(t *testing.T) {
+	p := wkPolicy()
+	p.ExtensionsDir = wkExtDir
+	r, err := p.Run(wkRootB, wkRootB+"/repo", []string{"a", "b", "c", ".gh"}, []string{"a", "b", "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(r.Deny, wkExtDir) {
+		t.Fatalf("the extensions directory is not in the run's deny list: %v", r.Deny)
+	}
+	rules := r.denyRules()
+	for _, tool := range workerTools {
+		for _, want := range []string{tool + "(/" + wkExtDir + ")", tool + "(/" + wkExtDir + "/**)"} {
+			if !slices.Contains(rules, want) {
+				t.Errorf("no deny rule %s", want)
+			}
+		}
+	}
+	// the other run, without a directory, does not carry it
+	if q, err := wkPolicy().Run(wkRootB, wkRootB+"/repo", []string{"a", "b", "c", ".gh"}, []string{"a", "b", "c"}); err != nil || slices.Contains(q.Deny, wkExtDir) {
+		t.Errorf("a policy without a directory denies it: %v %v", err, q.Deny)
+	}
+}

@@ -132,6 +132,8 @@ type WorkerPolicy struct {
 	// approved set. MCPDeny is harness.claude.worker_mcp_deny, the connector display names that never load; the Cirak connector is always denied.
 	AccountExtensions bool
 	MCPDeny           []string
+	// ExtensionsDir is the host-side approved-extension store (D81): never inside a worker root, always a protected path of every worker run.
+	ExtensionsDir string
 }
 
 // persistRel are the persistence targets P below the home (3.4).
@@ -151,6 +153,9 @@ func (p WorkerPolicy) Check() error {
 	}
 	if !validSettingsPath(p.ConfigBase) || strings.ContainsAny(p.ConfigBase, "(),") {
 		return errors.New("claudecode: invalid worker config base directory")
+	}
+	if p.ExtensionsDir != "" && (!validSettingsPath(p.ExtensionsDir) || strings.ContainsAny(p.ExtensionsDir, "(),")) {
+		return errors.New("claudecode: invalid worker extensions directory")
 	}
 	if len(p.OpenCode) == 0 {
 		return ErrOpenCodeLayoutUnknown
@@ -178,6 +183,9 @@ func (p WorkerPolicy) Check() error {
 		}
 		if PathsOverlap(r, p.ConfigBase) || PathsOverlap(r, p.Home) {
 			return errors.New("claudecode: a worker root overlaps the home or the worker config directory")
+		}
+		if p.ExtensionsDir != "" && (PathsOverlap(r, p.ExtensionsDir) || PathsOverlap(p.Lifecycle, p.ExtensionsDir)) {
+			return errors.New("claudecode: a worker root overlaps the approved-extension directory")
 		}
 	}
 	if len(p.Egress) > maxWorkerEgress {
@@ -267,7 +275,11 @@ func (p WorkerPolicy) Run(root, d string, lifecycleEntries, ghEntries []string) 
 	run := WorkerRun{Name: w, Root: root, Dir: d, Home: p.Home, Lifecycle: p.Lifecycle, ConfigDir: p.ConfigDir(w),
 		GHDir: p.Lifecycle + "/" + WorkerGHDir + "/" + w, TmpDir: WorkerTmpDir(w), Egress: append([]string{}, p.Egress...),
 		AccountExtensions: p.AccountExtensions, MCPDeny: append([]string{}, p.MCPDeny...)}
-	deny, err := denyEntries(p.Home, append(append([]string(nil), p.Deny...), p.ConfigDirs()...))
+	denyIn := append(append([]string(nil), p.Deny...), p.ConfigDirs()...)
+	if p.ExtensionsDir != "" {
+		denyIn = append(denyIn, p.ExtensionsDir) // D81: the worker can neither read nor write its own approved set
+	}
+	deny, err := denyEntries(p.Home, denyIn)
 	if err != nil {
 		return WorkerRun{}, err
 	}
