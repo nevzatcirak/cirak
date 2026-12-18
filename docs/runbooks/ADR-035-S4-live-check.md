@@ -190,13 +190,14 @@ Each refusal names its remediation. The table gives the meaning and the step tha
 **Claude Code's managed settings (task #1294, live S4 finding 2026-12-19).** The doctor also reads the managed-settings files of the platform,
 read-only (Linux and WSL `/etc/claude-code/managed-settings.json` and `managed-settings.d/*.json`; macOS `/Library/Application Support/ClaudeCode/`;
 Windows `C:\Program Files\ClaudeCode\`; https://code.claude.com/docs/en/managed-settings). `managed-settings.json` is read first, then the drop-ins
-in alphabetical order (hidden files and files without `.json` ignored); a later file's value of a key replaces an earlier one. It prints key names
-and booleans only, never a value:
+in alphabetical order (hidden files and files without `.json` ignored); a later file's value of a key replaces an earlier one. It prints key names,
+booleans and quoted paths only, never a value. Only `cirak doctor` runs this check (not `cirak config check`, not the start):
 
 | line (abridged) | meaning | fix |
 | --- | --- | --- |
 | `REFUSED claude managed settings: the worker cannot write: managed settings allow only managed permission rules (allowManagedPermissionRulesOnly true in <file>)` | Claude Code ignores every allow rule of `--allowedTools`, `--settings` and the user scope: every write and every non-read-only Bash of the worker is denied under `dontAsk`, positive controls included (seen on rc.12, left from the Harness Bridge read-only profile of 2026-11-16) | `# root` remove only that key from `<file>`; a warning, not a refusal, in `single_user` without workers |
-| `warning claude managed settings: <file> is not a valid JSON object` / `cannot be read` | the doctor cannot tell what Claude Code applies from that file; never fatal to the doctor | fix or remove the file |
+| `warning claude managed settings: "<file>" is not a valid JSON object` / `cannot be read` / `is not a regular file` | the doctor cannot tell what Claude Code applies from that file (a FIFO, device or socket in its place is never opened for a blocking read; a symbolic link is followed); never fatal to the doctor | fix or remove the file |
+| `ok claude managed settings: no managed settings file in "<dir>"` | no file source; macOS MDM and Windows registry policies are **not read** by the doctor | check those by hand on macOS or Windows |
 | `ok claude managed settings: allowManagedMcpServersOnly true ... (informational)` | only the managed MCP allowlist applies; `deniedMcpServers` (the worker's D81 deny list) still merges from every source | none |
 | `ok claude managed settings: allowManagedHooksOnly true ... (informational)` | only the hooks the managed settings deploy run | none |
 | `ok claude managed settings: permissions.deny is set` / `sandbox keys <names>` | managed deny rules and sandbox keys apply to every run as well (names only) | none |

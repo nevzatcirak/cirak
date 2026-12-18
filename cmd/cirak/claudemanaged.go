@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // Task #1294 (live S4 finding, rc.12): Claude Code's managed settings sit above every other settings source. With
@@ -60,17 +61,50 @@ func prodManagedSettingsFS() *managedSettingsFS {
 	return &managedSettingsFS{dir: managedSettingsDir(runtime.GOOS), readFile: readManagedFile, readDir: readManagedDir}
 }
 
+// errManagedNotRegular and errManagedNotDir are a managed path of the wrong type (review #1298 N1): a FIFO, a device or a socket is never read.
+var (
+	errManagedNotRegular = errors.New("not a regular file")
+	errManagedNotDir     = errors.New("not a directory")
+)
+
+// openManaged opens a managed path without blocking: O_NONBLOCK, so a FIFO in place of a file or of the drop-in directory returns at once (and the
+// type check on the descriptor refuses it) instead of hanging the doctor. A symbolic link is followed, like an ordinary open: whether Claude Code
+// follows one is not documented (UNVERIFIED), and following it reads what an ordinary reader of the path would read.
+func openManaged(name string) (*os.File, os.FileInfo, error) {
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, fi, nil
+}
+
 func readManagedFile(name string) ([]byte, error) {
-	f, err := os.Open(name)
+	f, fi, err := openManaged(name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if !fi.Mode().IsRegular() {
+		return nil, errManagedNotRegular
+	}
 	return io.ReadAll(io.LimitReader(f, maxManagedSettingsBytes+1))
 }
 
 func readManagedDir(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+	f, fi, err := openManaged(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if !fi.IsDir() {
+		return nil, errManagedNotDir
+	}
+	entries, err := f.ReadDir(-1)
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +144,10 @@ func loadManagedSettings(m *managedSettingsFS) managedView {
 	names, err := m.readDir(dropIn)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, errManagedNotDir):
+		v.problems = append(v.problems, fmt.Sprintf("%q is not a directory", dropIn))
 	case err != nil:
-		v.problems = append(v.problems, dropIn+" cannot be listed")
+		v.problems = append(v.problems, fmt.Sprintf("%q cannot be listed", dropIn))
 	default:
 		sort.Strings(names)
 		for _, n := range names {
@@ -128,16 +164,19 @@ func loadManagedSettings(m *managedSettingsFS) managedView {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
+		case errors.Is(err, errManagedNotRegular):
+			v.problems = append(v.problems, fmt.Sprintf("%q is not a regular file", p))
+			continue
 		case err != nil:
-			v.problems = append(v.problems, p+" cannot be read")
+			v.problems = append(v.problems, fmt.Sprintf("%q cannot be read", p))
 			continue
 		case len(data) > maxManagedSettingsBytes:
-			v.problems = append(v.problems, fmt.Sprintf("%s is larger than %d bytes and was not parsed", p, maxManagedSettingsBytes))
+			v.problems = append(v.problems, fmt.Sprintf("%q is larger than %d bytes and was not parsed", p, maxManagedSettingsBytes))
 			continue
 		}
 		var top map[string]json.RawMessage
 		if err := json.Unmarshal(data, &top); err != nil || top == nil {
-			v.problems = append(v.problems, p+" is not a valid JSON object")
+			v.problems = append(v.problems, fmt.Sprintf("%q is not a valid JSON object", p))
 			continue
 		}
 		v.files = append(v.files, p)
@@ -192,35 +231,35 @@ func checkClaudeManagedSettings(rep *report, m *managedSettingsFS, worker bool) 
 	}
 	if len(v.files) == 0 {
 		if len(v.problems) == 0 {
-			rep.ok("claude managed settings: none in %s", m.dir)
+			rep.ok("claude managed settings: no managed settings file in %q (file sources only: macOS MDM and Windows registry policies are not read)", m.dir)
 		}
 		return
 	}
 	rules := v.keys[managedPermissionRulesOnly]
 	switch {
 	case rules.set && !rules.isBool:
-		rep.warn("claude managed settings: %s in %s is not a boolean; Claude Code's reading of it is unknown (remove it or set false)", managedPermissionRulesOnly, rules.file)
+		rep.warn("claude managed settings: %s in %q is not a boolean; Claude Code's reading of it is unknown (remove it or set false)", managedPermissionRulesOnly, rules.file)
 	case rules.enabled && worker:
-		rep.refuse("claude managed settings: the worker cannot write: managed settings allow only managed permission rules (%s true in %s), so Claude Code ignores "+
+		rep.refuse("claude managed settings: the worker cannot write: managed settings allow only managed permission rules (%s true in %q), so Claude Code ignores "+
 			"the worker's --allowedTools and --settings allow rules; remove the key (%s section 5)", managedPermissionRulesOnly, rules.file, workerRunbook)
 	case rules.enabled:
-		rep.warn("claude managed settings: %s true in %s: Claude Code applies only managed permission rules, never those of the CLI or --settings", managedPermissionRulesOnly, rules.file)
+		rep.warn("claude managed settings: %s true in %q: Claude Code applies only managed permission rules, never those of the CLI or --settings", managedPermissionRulesOnly, rules.file)
 	default:
 		rep.ok("claude managed settings: %d file(s); %s is not true, so the allow rules of the CLI and --settings apply", len(v.files), managedPermissionRulesOnly)
 	}
 	if mcp := v.keys[managedMcpServersOnly]; mcp.set {
 		if mcp.enabled {
-			rep.ok("claude managed settings: %s true in %s (informational): only the managed MCP allowlist applies; deniedMcpServers, the worker's D81 deny list, "+
+			rep.ok("claude managed settings: %s true in %q (informational): only the managed MCP allowlist applies; deniedMcpServers, the worker's D81 deny list, "+
 				"still merges from every source", managedMcpServersOnly, mcp.file)
 		} else if !mcp.isBool {
-			rep.warn("claude managed settings: %s in %s is not a boolean", managedMcpServersOnly, mcp.file)
+			rep.warn("claude managed settings: %s in %q is not a boolean", managedMcpServersOnly, mcp.file)
 		}
 	}
 	if hooks := v.keys[managedHooksOnly]; hooks.set {
 		if hooks.enabled {
-			rep.ok("claude managed settings: %s true in %s (informational): only the hooks the managed settings deploy run", managedHooksOnly, hooks.file)
+			rep.ok("claude managed settings: %s true in %q (informational): only the hooks the managed settings deploy run", managedHooksOnly, hooks.file)
 		} else if !hooks.isBool {
-			rep.warn("claude managed settings: %s in %s is not a boolean", managedHooksOnly, hooks.file)
+			rep.warn("claude managed settings: %s in %q is not a boolean", managedHooksOnly, hooks.file)
 		}
 	}
 	if v.deny {

@@ -1048,6 +1048,13 @@ refuses that key for the worker profile (a warning in `single_user` without work
 `permissions.deny` and the sandbox keys are informational lines, names and booleans only. A file that cannot be read or parsed is a warning. The
 runbook records two more S4 findings: the sandbox masks `.git/config` (workers push with `git push origin <branch>`, not `-u`), and `curl` asks for
 permission under `dontAsk` (probe the network with `git ls-remote` or `gh`). **Not verified live:** the macOS and Windows paths (documented only).
+Review #1298 (task #1301): a managed path is opened non-blocking and read only when it is a regular file (the drop-in directory only when it is a
+directory), so a FIFO, a device or a socket in its place is a warning ("not a regular file" / "not a directory") and never hangs the doctor; a symbolic
+link is followed like an ordinary open (whether Claude Code follows one is **UNVERIFIED**); paths are printed quoted, so a control byte in a file name
+never reaches the terminal. **Limits:** the doctor reads the file sources only; the managed policy that the same page lists through **macOS MDM**
+(`com.anthropic.claudecode`) and the **Windows registry** (`HKLM\SOFTWARE\Policies\ClaudeCode`) is not read
+(https://code.claude.com/docs/en/managed-settings), so "no managed settings file" says nothing about those. **`cirak config check` and the Bridge start
+do not run this check**: a host with the key starts, and its workers are denied at run time; a start-time line is a follow-up for the maintainer.
 
 ### 11.6 As built (task #1251)
 
