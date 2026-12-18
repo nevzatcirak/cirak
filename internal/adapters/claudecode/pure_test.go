@@ -28,7 +28,7 @@ var pureCoreImports = []string{
 // StartProcess, Kill, Setpgid, Flock, Socket, ...) fails the guard. O_* and S_*
 // constants are allowed by prefix.
 var (
-	syscallAllowed = map[string]bool{"Open": true, "Openat": true, "Close": true, "Fstat": true, "Lstat": true, "Stat_t": true}
+	syscallAllowed = map[string]bool{"Open": true, "Openat": true, "Close": true, "Fstat": true, "Lstat": true, "Readlink": true, "Stat_t": true} // Readlink: the sandbox tool check follows a root-owned link chain (task #1248), read-only like Lstat
 	osAllowed      = map[string]bool{"File": true, "Geteuid": true, "NewFile": true}
 	// Only the spawn file may also signal and group the child.
 	spawnSyscallExtra = map[string]bool{"Kill": true, "SysProcAttr": true, "SIGINT": true, "SIGTERM": true, "ESRCH": true, "WaitStatus": true}

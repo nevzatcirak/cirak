@@ -7,6 +7,8 @@ package claudecode
 import (
 	"fmt"
 	"io/fs"
+	"os"
+	"path"
 	"strings"
 )
 
@@ -97,24 +99,152 @@ func (r WorkerRecord) Has(uuid string) bool {
 // not an executable regular file in the child's fixed PATH (Q2: no run without the sandbox).
 var SandboxTools = []string{"bwrap", "socat"}
 
-// CheckSandboxTools reports the first sandbox command missing from the child PATH, through the lstat seam. A symlink is
-// resolved by the caller's FS only if it chooses to; OSFS refuses one, which is the strict reading.
+// CheckSandboxTools checks that every sandbox command is an acceptable executable in the child PATH, through the lstat seam. A plain executable regular file that is not group or
+// other writable is accepted as it always was. A symbolic link (Ubuntu ships /usr/bin/socat as a link to socat1) is accepted only through sandboxChain's rules: the chain is
+// followed, bounded, and every link and the final target must be owned by root or the service user, the final target an executable regular file, not group or other writable,
+// and every directory the walk passes through root-owned and not group or other writable. A refusal names the exact element. One function: the start (the executor) and the
+// diagnostics (`cirak doctor`, `config check`) call this one.
 func CheckSandboxTools(fsys FS, childPath string) error {
 	if childPath == "" {
 		childPath = defaultChildPath
 	}
 	for _, tool := range SandboxTools {
 		found := false
+		var refusal error
 		for _, dir := range strings.Split(childPath, ":") {
-			info, err := fsys.Lstat(dir + "/" + tool)
-			if err == nil && info.isRegular() && info.Mode.Perm()&0o111 != 0 && info.Mode.Perm()&0o022 == 0 {
+			cand := dir + "/" + tool
+			info, err := fsys.Lstat(cand)
+			if err != nil {
+				continue
+			}
+			if info.isRegular() && info.Mode.Perm()&0o111 != 0 && info.Mode.Perm()&0o022 == 0 {
+				found = true
+				break
+			}
+			if info.isSymlink() {
+				if err := sandboxChain(fsys, cand); err != nil {
+					if refusal == nil {
+						refusal = err
+					}
+					continue
+				}
 				found = true
 				break
 			}
 		}
 		if !found {
+			if refusal != nil {
+				return fmt.Errorf("claudecode: the Bash sandbox needs %s in the child PATH and its symbolic link is refused: %w", tool, refusal)
+			}
 			return fmt.Errorf("claudecode: the Bash sandbox needs %s in the child PATH (an executable regular file, not group or other writable)", tool)
 		}
+	}
+	return nil
+}
+
+// Readlinker is the optional second half of the FS seam: the target of a symbolic link. An FS without it cannot follow a link, so a link is refused (the strict reading).
+type Readlinker interface {
+	Readlink(path string) (string, error)
+}
+
+// maxSandboxHops bounds the symbolic links one sandbox tool may pass through (a link in the PATH directory, a link to the real binary, a directory link such as /bin).
+const maxSandboxHops = 8
+
+// sandboxTrustedOwner reports whether uid may own a link or the final target: root or the service user (this process).
+func sandboxTrustedOwner(uid uint32) bool { return uid == 0 || uid == sandboxServiceUID }
+
+// sandboxServiceUID is the service user's uid: the Bridge's own, which runs the check at start and in doctor. A variable for the tests.
+var sandboxServiceUID = uint32(os.Geteuid())
+
+// sandboxChain follows the symbolic link at cand component by component (so a link in a directory position, as /bin on a merged-usr system, is followed too) and returns a
+// *PathFault naming the first element that breaks a rule, nil when the whole walk is acceptable. Rules: at most maxSandboxHops links; every link owned by root or the
+// service user (a link's own mode bits are not meaningful); every directory the walk enters owned by root and not group or other writable; the final element an
+// executable regular file owned by root or the service user and not group or other writable; a missing target is a refusal naming the link.
+func sandboxChain(fsys FS, cand string) error {
+	rl, ok := fsys.(Readlinker)
+	if !ok {
+		return faultAt(cand, "is a symbolic link and this filesystem seam cannot follow one", "")
+	}
+	queue := strings.Split(strings.TrimPrefix(cand, "/"), "/")
+	cur := "/"
+	if err := sandboxDirOK(fsys, "/"); err != nil {
+		return err
+	}
+	hops := 0
+	lastLink := cand
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			cur = path.Dir(cur)
+			continue
+		}
+		next := path.Join(cur, name)
+		info, err := fsys.Lstat(next)
+		if err != nil {
+			return faultAt(lastLink, "is a symbolic link whose target does not exist ("+next+")", "")
+		}
+		switch {
+		case info.isSymlink():
+			hops++
+			if hops > maxSandboxHops {
+				return faultAt(next, fmt.Sprintf("is past the limit of %d symbolic links (a loop?)", maxSandboxHops), "")
+			}
+			if !sandboxTrustedOwner(info.UID) {
+				return faultAt(next, fmt.Sprintf("is a symbolic link owned by uid %d, not root or the service user", info.UID), "")
+			}
+			target, err := rl.Readlink(next)
+			if err != nil || target == "" {
+				return faultAt(next, "is a symbolic link that cannot be read", "")
+			}
+			lastLink = next
+			if strings.HasPrefix(target, "/") {
+				cur = "/"
+			}
+			queue = append(strings.Split(strings.TrimPrefix(target, "/"), "/"), queue...)
+		case info.isDir():
+			if len(queue) == 0 {
+				return faultAt(next, "is a directory, not an executable file", "")
+			}
+			if err := sandboxDirOK(fsys, next); err != nil {
+				return err
+			}
+			cur = next
+		default:
+			if len(queue) != 0 {
+				return faultAt(next, "is not a directory", "")
+			}
+			switch {
+			case !info.isRegular():
+				return faultAt(next, "is not a regular file", "")
+			case !sandboxTrustedOwner(info.UID):
+				return faultAt(next, fmt.Sprintf("is owned by uid %d, not root or the service user", info.UID), "")
+			case info.Mode.Perm()&0o111 == 0:
+				return faultAt(next, "is not executable", "")
+			case info.Mode.Perm()&0o022 != 0:
+				return faultAt(next, "is group or other writable", "go-w")
+			}
+			return nil
+		}
+	}
+	return faultAt(lastLink, "is a symbolic link that does not lead to a file", "")
+}
+
+// sandboxDirOK checks one directory of the walk: a real directory, owned by root, not group or other writable.
+func sandboxDirOK(fsys FS, dir string) error {
+	info, err := fsys.Lstat(dir)
+	switch {
+	case err != nil:
+		return faultAt(dir, "cannot be inspected", "")
+	case !info.isDir():
+		return faultAt(dir, "is not a directory", "")
+	case info.UID != 0:
+		return faultAt(dir, fmt.Sprintf("is owned by uid %d, not root", info.UID), "")
+	case info.Mode.Perm()&0o022 != 0:
+		return faultAt(dir, "is group or other writable", "go-w")
 	}
 	return nil
 }
