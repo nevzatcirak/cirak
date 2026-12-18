@@ -262,9 +262,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer psock.Close()
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpServer)
-	srv := newMCPHTTPServer(cfg.addr, mux)
+	srv := newMCPHTTPServer(cfg.addr, bridgeMux(mcpServer, cfg.remote.Mode()))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	shutdownDone := make(chan struct{})

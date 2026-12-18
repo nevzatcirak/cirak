@@ -179,7 +179,9 @@ remote mode requires HTTPS, exact configured Host, matching or absent Origin,
 no query string, a single Authorization header and an unexpired credential.
 401 includes a Bearer challenge; boundary denials use 403, invalid query/path 400,
 and oversized POST 413. The principal is configured with its immutable ACL,
-never supplied by request headers. This is fixed-header auth, not OAuth.
+never supplied by request headers. In `bearer` mode (the default) this is fixed-header auth, not OAuth.
+
+**`auth.mode` (ADR-039 S0, D75; `CIRAK_AUTH_MODE`):** `bearer` (default), `both` or `oauth`. `bearer` is everything above, byte for byte. `both` and `oauth` need remote mode and make the boundary's rules **mode-dependent** (ADR-039 section 5.1, signed off by D75): the admitted paths are `/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/authorize` and `/token` (anything else 400); a query string is admitted only on `GET /authorize`, with the known parameters each once and bounded (any other query 400); HTTPS, the exact Host and the Origin rule are unchanged for every path; the static token's expiry stops only the static token (`401 invalid_token` on `/mcp`), not the documents or the OAuth paths; `oauth` starts with no static token and no `token.expires`, and answers 401 (never 500) without a credential; the 401 challenge names `resource_metadata`. The two documents are public and GET only; `/authorize` and `/token` answer 404 until ADR-039 S2 and S3.
 
 Token lifetime (ADR-019 option (2), accepted 2026-11-06):
 - `CIRAK_TOKEN_EXPIRES` (RFC3339) must be in the future and at most
