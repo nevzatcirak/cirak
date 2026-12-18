@@ -73,6 +73,7 @@ type doctorDeps struct {
 	ocHome         func() (string, error)                                         // the service user's home for that check (nil: the source's home)
 	gitConfigGet   func(file, key string) string                                  // #1100: the worker identity reader, user.name/user.email only (nil: git)
 	procNet        func(name string) ([]byte, error)                              // ADR-038 Q6 (c): /proc/net/tcp and tcp6, read-only (nil: the OpenCode user check is off)
+	claudeManaged  *managedSettingsFS                                             // task #1294: Claude Code's managed settings, read-only (nil: the check is off)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read
@@ -731,6 +732,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 		getenv:  getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
 		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe, ocData: ocdata.OS{},
+		claudeManaged: prodManagedSettingsFS(),
 	}
 }
 

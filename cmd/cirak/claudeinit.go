@@ -287,6 +287,7 @@ func checkClaudeSingleUserHost(rep *report, env func(string) string, d doctorDep
 	if m, err := claudeModeOf(env); err != nil || m != claudeModeSingleUser {
 		return
 	}
+	checkClaudeManagedSettings(rep, d.claudeManaged, env("CIRAK_CLAUDE_WORKER_ROOTS") != "")
 	cmd, pin, home := env("CIRAK_CLAUDE_COMMAND"), strings.TrimSpace(env("CIRAK_CLAUDE_VERSIONS")), env("CIRAK_CLAUDE_HOME")
 	rep.ok("claude code (single_user): pinned %s at %s", pin, cmd)
 	if d.unit != nil || d.claudeRun == nil {
