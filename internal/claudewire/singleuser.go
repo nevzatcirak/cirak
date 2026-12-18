@@ -31,6 +31,12 @@ type SingleUserConfig struct {
 	MaxBudgetUSD  string
 	ServiceUID    uint32
 
+	// CommandDirs are the directories of the claude command (as written and as resolved): the D74 session-id scan matches only a process that runs
+	// a binary below one of them. Empty leaves that scan unavailable (the console then reads "unknown").
+	CommandDirs []string
+	// Proc is the process table of the D74 scan (test seam; nil reads the real /proc).
+	Proc claudecode.ProcFS
+
 	// Worker is the ADR-035 worker profile (harness.claude.worker_roots); nil keeps every session read-only.
 	Worker *WorkerConfig
 
@@ -171,6 +177,12 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 	h := &Harness{}
 	rc.SingleUser = &claudecode.SingleUserRuntime{Home: cfg.Home, UID: cfg.ServiceUID, Deny: cfg.Deny, Resolve: disc.Resolve, Exists: disc.Exists, Tree: tree,
 		RootCheck: h.CheckRoot}
+	// D74: the session-id single-writer scan of the console's attach question, over the real /proc (Linux only), for the Bridge's own uid.
+	proc := cfg.Proc
+	if proc == nil {
+		proc = OSProcFS{}
+	}
+	rc.SingleUser.Holders = &claudecode.SessionScan{FS: proc, UID: cfg.ServiceUID, Families: cfg.CommandDirs}
 	if cfg.Worker != nil {
 		wrt, discs, err := workerRuntime(cfg, tree)
 		if err != nil {
@@ -279,7 +291,8 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 	}
 	out := make([]claudecode.Session, 0, len(list))
 	for _, a := range list {
-		out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir})
+		a := a
+		out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir, Admitted: &a}) // the chain and the transcript's mtime of the lstat the listing already made (task #1237)
 	}
 	for _, d := range h.workers {
 		wl, err := d.List(ctx)
@@ -288,7 +301,8 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 		}
 		for _, a := range wl {
 			if h.record.Has(a.UUID) { // Q9: only the sessions the Bridge created under a worker root
-				out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir})
+				a := a
+				out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir, Admitted: &a})
 			}
 		}
 	}

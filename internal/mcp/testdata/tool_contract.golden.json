@@ -2978,6 +2978,7 @@
             "running",
             "waiting_for_permission",
             "waiting_for_input",
+            "active",
             "unknown"
           ],
           "type": "string"

@@ -4,6 +4,8 @@ package claudewire
 // claudecode.ProcFS interface, which has no method for environ; this is its production implementation, and it never opens environ either.
 
 import (
+	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,8 +27,13 @@ type ProcSeams struct {
 	Stat     func(string) (fs.FileInfo, error)
 }
 
-// maxCmdline bounds the command line read for a node process.
-const maxCmdline = 64 << 10
+// maxCmdline bounds the command line read (review #1229 P2-1). It is above anything one argument can hold (the kernel's MAX_ARG_STRLEN is 128 KiB)
+// and above the default ARG_MAX (2 MiB with an 8 MiB stack), so a real command line is read to its end; a longer one is not cut but refused
+// (errCmdlineTooLong), which makes the scan "unknown", never "none".
+const maxCmdline = 2 << 20
+
+// errCmdlineTooLong: the command line is longer than maxCmdline, so it cannot be read to its end.
+var errCmdlineTooLong = errors.New("claudewire: the command line is longer than the reader's bound")
 
 // OSProcFS reads /proc (Root "" is /proc). It has no method that opens environ.
 type OSProcFS struct {
@@ -35,7 +42,7 @@ type OSProcFS struct {
 }
 
 func (p OSProcFS) seams() ProcSeams {
-	s := ProcSeams{ReadDir: os.ReadDir, Readlink: os.Readlink, ReadFile: os.ReadFile, Stat: os.Stat}
+	s := ProcSeams{ReadDir: os.ReadDir, Readlink: os.Readlink, ReadFile: readBounded, Stat: os.Stat}
 	if p.Seams != nil {
 		if p.Seams.ReadDir != nil {
 			s.ReadDir = p.Seams.ReadDir
@@ -125,7 +132,7 @@ func (p OSProcFS) Cwd(pid int) (string, error) {
 	return p.seams().Readlink(f)
 }
 
-// Cmdline is the command line of the process, bounded, split at NUL.
+// Cmdline is the command line of the process, split at NUL, read to its end; one longer than maxCmdline is errCmdlineTooLong, never cut.
 func (p OSProcFS) Cmdline(pid int) ([]string, error) {
 	f, err := p.entry(pid, "cmdline")
 	if err != nil {
@@ -136,7 +143,7 @@ func (p OSProcFS) Cmdline(pid int) ([]string, error) {
 		return nil, err
 	}
 	if len(data) > maxCmdline {
-		data = data[:maxCmdline]
+		return nil, errCmdlineTooLong // never cut: an element past the cut could be the session id
 	}
 	var out []string
 	for _, a := range strings.Split(strings.TrimRight(string(data), "\x00"), "\x00") {
@@ -145,4 +152,15 @@ func (p OSProcFS) Cmdline(pid int) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// readBounded reads a /proc file up to one byte past maxCmdline: enough to read any real command line to its end, and to see that a longer one is
+// longer, without reading an unbounded file into memory.
+func readBounded(name string) ([]byte, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxCmdline+1))
 }

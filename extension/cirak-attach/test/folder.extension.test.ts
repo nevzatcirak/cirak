@@ -105,7 +105,7 @@ test('several idle sessions: a quick pick, then the same confirmation; the busy 
   const st = list(row(), row({ id: B }), row({ id: 'ses_busy', state: 'running' }));
   const f = fake([st], { pick: 1 });
   await handleFolders(f.deps, [DIR]);
-  const pick = f.calls.find((c) => c.startsWith('pick:')) ?? '';
+  const pick = f.calls.find((c) => c.startsWith('pick:')) ?? 'no picker: ' + f.calls.join(' // ');
   assert.match(pick, /opencode:ses_0123456789abcdefAAAA/);
   assert.match(pick, /opencode:ses_0123456789abcdefBBBB/);
   assert.doesNotMatch(pick, /ses_busy/);
@@ -215,6 +215,24 @@ test('the folder check never writes: only the list and the scan routes are read'
   const f = fake([st], { pick: 0, detail: (uuid) => ({ kind: 'detail', session: { harness: 'claudecode', id: uuid }, human_holder: 'none' }) });
   await handleFolders(f.deps, [DIR]);
   for (const u of f.fetched) assert.match(u, /^socket \S+ \/api\/state(\/session\/claudecode\/[0-9a-f-]{36})?$/);
+});
+
+// D74: in the picker an idle Claude session whose single-writer scan did not answer reads "unknown (scan did not finish)", never "busy ...: idle"; one held
+// by another claude names the holder's pid; a busy session still reads busy with its state.
+test('the picker describes an unknown scan as unknown, a holder by its pid, and a busy session as busy', async () => {
+  const U2 = '0b1c2d3e-4f50-4617-8899-aabbccddee02';
+  const U3 = '0b1c2d3e-4f50-4617-8899-aabbccddee03';
+  // nothing is attachable, so the picker lists every session (the live case of #1218: every scan unknown, each row read "busy (watch-only): idle")
+  const st = list(row({ harness: 'claudecode', id: UUID }), row({ harness: 'claudecode', id: U2 }), row({ harness: 'claudecode', id: U3, state: 'waiting_for_input' }), row({ id: B, state: 'running', currentExecution: 'e1' }));
+  const words: Record<string, unknown> = { [UUID]: { human_holder: 'unknown' }, [U2]: { human_holder: 'found', human_holder_pids: [4242] }, [U3]: { human_holder: 'none' } };
+  const f = fake([st], { detail: (uuid) => ({ kind: 'detail', session: { harness: 'claudecode', id: uuid }, ...(words[uuid] as object) }) });
+  await handleFolders(f.deps, [DIR]);
+  const pick = f.calls.find((c) => c.startsWith('pick:')) ?? 'no picker: ' + f.calls.join(' // ');
+  assert.ok(pick.includes('claudecode:' + UUID + ' / unknown (scan did not finish)'), pick);
+  assert.ok(pick.includes('claudecode:' + U2 + ' / held by another claude (pid 4242) (watch-only)'), pick);
+  assert.ok(pick.includes('claudecode:' + U3 + ' / busy (watch-only): waiting_for_input'), pick);
+  assert.ok(pick.includes('opencode:' + B + ' / busy (watch-only): running'), pick);
+  assert.ok(!/busy \(watch-only\): idle/.test(pick), 'an idle session reads busy: ' + pick);
 });
 
 // ---- activation over a fake vscode module ----

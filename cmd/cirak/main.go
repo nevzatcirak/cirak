@@ -206,6 +206,7 @@ func main() {
 	// CIRAK_DASHBOARD_ADDR is set; local transports only.
 	// The one server builder (#291): a nil Claude adapter never reaches the interface.
 	mcpServer := newMCPServer(client, runs, token, policy, cfg.remote, cfg.readOnly, claude)
+	mcpServer.ClaudeActiveWindow = time.Duration(liveness.NoProgressS) * time.Second // task #1237: a terminal-run Claude session reads active inside liveness.no_progress_s
 	routing, err := routingConfig(env)
 	if err != nil {
 		log.Fatal(err)
@@ -265,9 +266,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer psock.Close()
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpServer)
-	srv := newMCPHTTPServer(cfg.addr, mux)
+	srv := newMCPHTTPServer(cfg.addr, bridgeMux(mcpServer, cfg.remote.Mode()))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	shutdownDone := make(chan struct{})

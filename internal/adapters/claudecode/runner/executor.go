@@ -1018,26 +1018,62 @@ func (e *Executor) ownPIDs() map[int]bool {
 	return own
 }
 
-// HolderState is the single-writer process scan of a Bridge start, asked read-only by the console (ADR-037 S2, gated on ADR-035 section 4 S3) before it
-// lets a human open a writer terminal: "found" when an interactive claude of the service user holds dir, a directory below it or one around it; "none" when
-// the scan completed and found no such process; "unknown" whenever the scan cannot say none (no worker profile, no scan configured, no process list, over its
-// bound, a cancelled request). It starts nothing, takes no guard and reads no environ (the scan's ProcFS has no such method). The Bridge's own children never
-// count. The transcript-quiet rule of a start is not part of it: that one protects Cirak's run, this one a human attach.
-func (e *Executor) HolderState(ctx context.Context, dir string) string {
+// HolderState is the single-writer answer the console asks, read-only, before it lets a human open a writer terminal (ADR-037 S2; ADR-035 section 4 S3;
+// D74): "found" with the holders' sorted pids (at most claudecode.MaxHolderPIDs), "none" when every configured scan completed and found no holder, and
+// "unknown" whenever a scan cannot say none (no scan configured, no process list, over its bound, an unreadable candidate, a cancelled request). Two scans
+// may answer: the worker profile's directory scan of dir (ADR-035 S3) and the session-id scan of uuid (D74, the single_user mode); when both are
+// configured both must say none, and any found pid is reported. It starts nothing, takes no guard, never kills, signals or writes, and reads no environ
+// (the scans' ProcFS has no such method). The Bridge's own children never count. The transcript-quiet rule of a start is not part of it: that one
+// protects Cirak's run, this one a human attach.
+func (e *Executor) HolderState(ctx context.Context, uuid, dir string) (string, []int) {
 	su := e.cfg.SingleUser
-	if su == nil || su.Worker == nil || su.Worker.Holders == nil || dir == "" {
-		return "unknown"
+	if su == nil {
+		return "unknown", nil
+	}
+	var worker *claudecode.HolderScan
+	if su.Worker != nil {
+		worker = su.Worker.Holders
+	}
+	if worker == nil && su.Holders == nil {
+		return "unknown", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, claudecode.DefaultScanBound+time.Second)
 	defer cancel()
-	n, err := su.Worker.Holders.Holders(ctx, dir, e.ownPIDs())
-	switch {
-	case err != nil:
-		return "unknown"
-	case n > 0:
-		return "found"
+	own := e.ownPIDs()
+	seen := map[int]bool{}
+	if worker != nil {
+		if dir == "" {
+			return "unknown", nil
+		}
+		pids, err := worker.HolderPIDs(ctx, dir, own)
+		if err != nil {
+			return "unknown", nil
+		}
+		for _, p := range pids {
+			seen[p] = true
+		}
 	}
-	return "none"
+	if su.Holders != nil {
+		pids, err := su.Holders.Holders(ctx, uuid, own)
+		if err != nil {
+			return "unknown", nil
+		}
+		for _, p := range pids {
+			seen[p] = true
+		}
+	}
+	if len(seen) == 0 {
+		return "none", nil
+	}
+	out := make([]int, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Ints(out)
+	if len(out) > claudecode.MaxHolderPIDs {
+		out = out[:claudecode.MaxHolderPIDs]
+	}
+	return "found", out
 }
 
 // holderRefusal is the SESSION_BUSY of a start refused by the single-writer check. The reason is a closed word; the message carries the process
