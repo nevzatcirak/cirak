@@ -36,6 +36,7 @@ func (p suProc) get(pid int) (suProcess, error) {
 }
 func (p suProc) Owner(pid int) (uint32, error)     { e, err := p.get(pid); return e.uid, err }
 func (p suProc) Exe(pid int) (string, error)       { e, err := p.get(pid); return e.exe, err }
+func (p suProc) Comm(pid int) (string, error)      { _, err := p.get(pid); return "claude", err }
 func (p suProc) Cwd(int) (string, error)           { return "/", nil }
 func (p suProc) Cmdline(pid int) ([]string, error) { e, err := p.get(pid); return e.args, err }
 

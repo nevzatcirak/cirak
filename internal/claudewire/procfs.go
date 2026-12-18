@@ -25,6 +25,8 @@ type ProcSeams struct {
 	Readlink func(string) (string, error)
 	ReadFile func(string) ([]byte, error)
 	Stat     func(string) (fs.FileInfo, error)
+	// ReadN reads at most n bytes of a file (the comm read).
+	ReadN func(name string, n int) ([]byte, error)
 }
 
 // maxCmdline bounds the command line read (review #1229 P2-1). It is above anything one argument can hold (the kernel's MAX_ARG_STRLEN is 128 KiB)
@@ -42,7 +44,7 @@ type OSProcFS struct {
 }
 
 func (p OSProcFS) seams() ProcSeams {
-	s := ProcSeams{ReadDir: os.ReadDir, Readlink: os.Readlink, ReadFile: readBounded, Stat: os.Stat}
+	s := ProcSeams{ReadDir: os.ReadDir, Readlink: os.Readlink, ReadFile: readBounded, Stat: os.Stat, ReadN: readN}
 	if p.Seams != nil {
 		if p.Seams.ReadDir != nil {
 			s.ReadDir = p.Seams.ReadDir
@@ -55,6 +57,9 @@ func (p OSProcFS) seams() ProcSeams {
 		}
 		if p.Seams.Stat != nil {
 			s.Stat = p.Seams.Stat
+		}
+		if p.Seams.ReadN != nil {
+			s.ReadN = p.Seams.ReadN
 		}
 	}
 	return s
@@ -152,6 +157,32 @@ func (p OSProcFS) Cmdline(pid int) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// maxComm is the kernel's comm length (TASK_COMM_LEN 16, so 15 bytes) plus the newline; the read is bounded to it.
+const maxComm = 16
+
+// Comm is the short name of the process (/proc/<pid>/comm), without its newline; never environ.
+func (p OSProcFS) Comm(pid int) (string, error) {
+	f, err := p.entry(pid, "comm")
+	if err != nil {
+		return "", err
+	}
+	data, err := p.seams().ReadN(f, maxComm+1)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(data), "\n"), nil
+}
+
+// readN reads at most n bytes of a /proc file.
+func readN(name string, n int) ([]byte, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, int64(n)))
 }
 
 // readBounded reads a /proc file up to one byte past maxCmdline: enough to read any real command line to its end, and to see that a longer one is

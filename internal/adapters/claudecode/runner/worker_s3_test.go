@@ -59,7 +59,8 @@ func (p *procTable) Exe(pid int) (string, error) {
 	e, err := p.get(pid)
 	return e.exe, firstErr(err, e.exeErr)
 }
-func (p *procTable) Cwd(pid int) (string, error) { e, err := p.get(pid); return e.cwd, err }
+func (p *procTable) Cwd(pid int) (string, error)  { e, err := p.get(pid); return e.cwd, err }
+func (p *procTable) Comm(pid int) (string, error) { _, err := p.get(pid); return "claude", err }
 func (p *procTable) Cmdline(pid int) ([]string, error) {
 	e, err := p.get(pid)
 	return e.cmdline, err
