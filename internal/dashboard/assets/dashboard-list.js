@@ -78,6 +78,7 @@
     }
     if (s.lifecycle_root) { extra('Lifecycle root ', s.lifecycle_root); }
     if (s.guard_text && s.guard_text !== 'None') { extra('Guard: ' + s.guard_text); }
+    extra('Tokens ' + (s.tokens_text || '\u2014') + ', cost ' + (s.cost_text || '\u2014') + ', branch ' + (s.branch_text || '\u2014'));
     if (s.current_execution) {
       extra('Current execution ', s.current_execution);
       if (s.liveness && s.liveness.badges && s.liveness.badges.length) {

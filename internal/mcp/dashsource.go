@@ -13,6 +13,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/repository"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
 )
@@ -105,6 +106,9 @@ type dashSource struct {
 	// claudeHistMu guards claudeHist, the per-session history-store cache of claudeSummary (bounded, TTL, memory only, derived values only).
 	claudeHistMu sync.Mutex
 	claudeHist   map[string]claudeHistEntry
+	// ocUsage is the OpenCode usage of the last timeline read per session (ADR-023 A2 S5), memory only, at most openCodeUsageMax entries.
+	ocUsageMu sync.Mutex
+	ocUsage   map[string]dashboard.Usage
 
 	// What Health reports (ADR-023 A1.8): the Bridge's own settings, fixed at construction, and the outcome of the
 	// last session-list read, which every Sessions call records. Health makes no native call of its own.
@@ -185,6 +189,11 @@ func (d *dashSource) openCodeRow(v dashView, m Session, native opencode.Session)
 	if t, ok := native.UpdatedAt(); ok {
 		r.LastActivity = t
 	}
+	// ADR-023 A2 S5: the branch and HEAD the discovery already inspected (no new read) and the usage the timeline last read (no new native call).
+	if m.Workspace != nil {
+		r.Branch, r.Head = m.Workspace.Branch, m.Workspace.Head
+	}
+	r.Usage = d.openCodeUsageOf(native.ID)
 	return r
 }
 
@@ -338,8 +347,10 @@ type claudeHistEntry struct {
 	title  string
 	lastAt time.Time
 	execs  []dashboard.Execution
-	err    error
-	at     time.Time
+	// cost is the sum of the reported cost of every turn of the session (nil: no turn reported one), cached with the entry.
+	cost *float64
+	err  error
+	at   time.Time
 }
 
 // claudeSummary reads the Claude history store of one session, cached per session for claudeHistoryTTL (bounded to
@@ -356,7 +367,7 @@ func (d *dashSource) claudeSummary(session string) (title string, lastAt time.Ti
 		return e.title, e.lastAt, e.execs, e.err
 	}
 	d.claudeHistMu.Unlock()
-	title, lastAt, execs, err = d.readClaudeSummary(session)
+	title, lastAt, execs, cost, err := d.readClaudeSummary(session)
 	d.claudeHistMu.Lock()
 	if d.claudeHist == nil {
 		d.claudeHist = map[string]claudeHistEntry{}
@@ -371,7 +382,7 @@ func (d *dashSource) claudeSummary(session string) (title string, lastAt time.Ti
 		}
 		delete(d.claudeHist, oldest)
 	}
-	d.claudeHist[session] = claudeHistEntry{title: title, lastAt: lastAt, execs: execs, err: err, at: d.now()}
+	d.claudeHist[session] = claudeHistEntry{title: title, lastAt: lastAt, execs: execs, cost: cost, err: err, at: d.now()}
 	d.claudeHistMu.Unlock()
 	return title, lastAt, execs, err
 }
@@ -380,10 +391,10 @@ func (d *dashSource) claudeSummary(session string) (title string, lastAt time.Ti
 // shows and drops the full Records. The title is the first turn_start prompt (bounded to the page's title cap), the last
 // activity the newest record time, and the execution list the turn_start/turn_end pairs reduced to ID, state and times
 // (bounded to the newest maxClaudeDetailExecs).
-func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []dashboard.Execution, error) {
+func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []dashboard.Execution, *float64, error) {
 	res, err := d.claudeH.History(session)
 	if err != nil {
-		return "", time.Time{}, nil, err
+		return "", time.Time{}, nil, nil, err
 	}
 	title := ""
 	lastAt := time.Time{}
@@ -411,20 +422,133 @@ func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []das
 	}
 	title = boundedRunes(title, maxClaudeTitleRunes)
 	execs := make([]dashboard.Execution, 0, len(order))
+	total, anyCost := 0.0, false
 	for _, exec := range order {
 		st := starts[exec]
 		x := dashboard.Execution{ID: exec, SessionID: session, State: "unknown", Started: st.At, Updated: st.At}
 		if e, ok := ends[exec]; ok {
 			t := e.At
 			x.State, x.Updated, x.Ended = e.State, e.At, &t
+			// ADR-023 A2 S5: the cost the turn reported (total_cost_usd). The record stores a plain number, so zero means "not reported";
+			// it is never shown as a cost of 0.
+			if c := e.CostUSD; c > 0 {
+				x.Usage = &dashboard.Usage{Cost: &c, CostUnit: "USD"}
+				total += c
+				anyCost = true
+			}
 		}
 		execs = append(execs, x)
 	}
 	if len(execs) > maxClaudeDetailExecs {
 		execs = execs[len(execs)-maxClaudeDetailExecs:]
 	}
-	return title, lastAt, execs, nil
+	var cost *float64
+	if anyCost {
+		cost = &total
+	}
+	return title, lastAt, execs, cost, nil
 }
+
+// claudeUsage is the session's reported cost (the sum over every turn of the history store, the cached read the row already makes), nil when no turn
+// reported one. Claude Code's history carries no token counts, so the token figures stay undeclared.
+func (d *dashSource) claudeUsage(session string) *dashboard.Usage {
+	if _, _, _, err := d.claudeSummary(session); err != nil {
+		return nil
+	}
+	d.claudeHistMu.Lock()
+	e, ok := d.claudeHist[session]
+	d.claudeHistMu.Unlock()
+	if !ok || e.cost == nil {
+		return nil
+	}
+	c := *e.cost
+	return &dashboard.Usage{Cost: &c, CostUnit: "USD"}
+}
+
+// claudeBranchHead reads the branch and HEAD of a Claude session's directory through the same bounded, policy-checked repository inspection the
+// discovery uses (it opens only HEAD, the ref and packed-refs under the admitted root; a failure is "unavailable", shown as the dash).
+func (d *dashSource) claudeBranchHead(sess claudecode.Session) (branch, head string) {
+	if d.cl == nil || d.cl.Policy == nil || sess.Root == "" {
+		return "", ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), claudeInspectBudget)
+	defer cancel()
+	_, w, err := repository.Inspect(ctx, sess.Root, d.cl.Policy, sess.ID)
+	if err != nil {
+		return "", ""
+	}
+	return w.Branch, w.Head
+}
+
+// claudeInspectBudget bounds one branch and HEAD inspection of a list row.
+const claudeInspectBudget = 2 * time.Second
+
+// openCodeUsageOf is the usage the timeline last read for an OpenCode session (nil before any timeline read of it: the list makes no native call).
+func (d *dashSource) openCodeUsageOf(id string) *dashboard.Usage {
+	d.ocUsageMu.Lock()
+	defer d.ocUsageMu.Unlock()
+	u, ok := d.ocUsage[id]
+	if !ok {
+		return nil
+	}
+	c := u
+	return &c
+}
+
+// noteOpenCodeUsage records the usage summed over the assistant messages of one timeline window. complete is true only when the window reached the
+// oldest message (no older page): otherwise the sum covers the newest messages only and is marked Partial. At most openCodeUsageMax sessions are kept.
+func (d *dashSource) noteOpenCodeUsage(id string, msgs []opencode.Message, complete bool) {
+	var sum dashboard.Usage
+	any := false
+	addI := func(dst **int64, v *int64) {
+		if v == nil {
+			return
+		}
+		if *dst == nil {
+			z := int64(0)
+			*dst = &z
+		}
+		**dst += *v
+	}
+	for _, m := range msgs {
+		u, ok := m.Usage()
+		if !ok {
+			continue
+		}
+		any = true
+		addI(&sum.Input, u.Input)
+		addI(&sum.Output, u.Output)
+		addI(&sum.Reasoning, u.Reasoning)
+		addI(&sum.CacheRead, u.CacheRead)
+		addI(&sum.CacheWrite, u.CacheWrite)
+		if u.Cost != nil {
+			if sum.Cost == nil {
+				z := 0.0
+				sum.Cost = &z
+			}
+			*sum.Cost += *u.Cost
+		}
+	}
+	d.ocUsageMu.Lock()
+	defer d.ocUsageMu.Unlock()
+	if !any {
+		delete(d.ocUsage, id)
+		return
+	}
+	sum.Partial = !complete
+	if d.ocUsage == nil {
+		d.ocUsage = map[string]dashboard.Usage{}
+	}
+	if _, ok := d.ocUsage[id]; !ok && len(d.ocUsage) >= openCodeUsageMax {
+		for k := range d.ocUsage {
+			delete(d.ocUsage, k)
+			break
+		}
+	}
+	d.ocUsage[id] = sum
+}
+
+const openCodeUsageMax = 256
 
 // boundedRunes cuts s to at most n runes on a rune boundary, marking the cut (the same shape the dashboard renders
 // with), so a cached value keeps only what the page can show and never a full 32 KiB prompt.
@@ -519,6 +643,8 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 	if d.roots != nil {
 		r.LifecycleRoot = d.roots.RootOf(sess.Root)
 	}
+	r.Usage = d.claudeUsage(sess.ID)
+	r.Branch, r.Head = d.claudeBranchHead(sess)
 	if d.cl != nil && d.cl.Claude != nil {
 		r.State = d.cl.Claude.State(sess.ID)
 	}
@@ -531,7 +657,14 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 	// D70: an idle session whose native transcript ends with an unanswered question is waiting for input. The same bounded, cached read as the MCP tools; a run of this Bridge or
 	// an unknown outcome is already a stronger statement, so only "idle" is refined, and a read that fails leaves the row as it was.
 	if r.State == "idle" && d.cl != nil && d.cl.Claude != nil {
-		if tl, ok := d.cl.claudeNative(context.Background(), sess); ok && tl.Waiting != nil {
+		tl, ok := d.cl.claudeNative(context.Background(), sess)
+		if t := claudeLastActivity(sess, tl, ok); t.After(r.LastActivity) {
+			r.LastActivity = t // the transcript's own modification time (task #1237): the file may have changed since the listing
+		}
+		if ok && tl.Waiting == nil && d.cl.claudeActive(tl, d.cl.nativeClock()) {
+			r.State = activeWord
+		}
+		if ok && tl.Waiting != nil {
 			r.State, r.WaitingQuestion, r.WaitingSince = waitingForInputWord, tl.Waiting.Question, tl.Waiting.At
 		}
 	}

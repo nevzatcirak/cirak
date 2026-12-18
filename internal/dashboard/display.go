@@ -28,6 +28,7 @@ var stateLabels = map[string]chip{
 	"running":                {"Running", "info", "running"},
 	"waiting_for_permission": {"Waiting for permission", "secondary", "waiting_for_permission"},
 	"waiting_for_input":      {"Waiting for input", "secondary", "waiting_for_input"},
+	"active":                 {"Active", "info", "active"},
 	"idle":                   {"Idle", "neutral", "idle"},
 	"failed":                 {"Failed", "error", "failed"},
 	"interrupted":            {"Interrupted", "warn", "interrupted"},
