@@ -78,7 +78,7 @@ func TestACreateRefusedAtInitReleasesItsGuardAfterTheLiveCheck(t *testing.T) {
 		t.Errorf("an auto-released create is still listed unresolved: %v", got)
 	}
 	out := logs.String()
-	for _, want := range []string{"event=guard_release", "guard_released_by=create_init_refusal", "outcome=released", "session_id=" + sess, "child_exited=true", "group_empty=true", "rechecked=true"} {
+	for _, want := range []string{"event=guard_release", "guard_released_by=create_init_refusal", "outcome=released", "session_id=" + sess, "child_exited=true", "group_empty=true", "rechecked=true", "settle_ms=30"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the audit line lacks %q:\n%s", want, out)
 		}
@@ -174,5 +174,56 @@ func TestAWorkerCreateRefusedForItsExtensionsReleasesItsGuard(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "guard_released_by=create_init_refusal") {
 		t.Errorf("no audit line:\n%s", logs.String())
+	}
+}
+
+// the release waits for the run to be done: ReleaseGuard refuses a run that has not ended, so a goroutine that did not wait would lose a race against the end of work and
+// leave the guard held (flaky, fail-safe, but the feature would not work). Pinned on a synthetic run whose done channel the test holds open.
+func TestTheAutoReleaseWaitsForTheRunToBeDone(t *testing.T) {
+	h := newCreateHarness(t, newUUID1)
+	h.ex.cfg.CreateReleaseSettle = autoSettle
+	sess := "claudecode:" + newUUID1
+	r := h.ex.newCreateRun(newUUID1, sess, "", claudecode.CreateParams{Dir: h.w.root})
+	r.done = make(chan struct{})
+	v := claudecode.Verdict{Decided: true, Row: "0", State: "unknown", Reason: "IDENTITY_MISMATCH"}
+	r.mu.Lock()
+	r.view.State, r.decided, r.verdict = "unknown", true, v
+	r.mu.Unlock()
+	h.ex.mu.Lock()
+	h.ex.busy[sess] = r.id
+	h.ex.runs[r.id] = r
+	h.ex.mu.Unlock()
+	h.ex.autoReleaseCreate(r, v)
+	time.Sleep(6 * autoSettle)
+	if held, _ := h.ex.SessionGuard(sess); !held {
+		t.Fatal("the guard was released before the run was done")
+	}
+	close(r.done)
+	eventually(t, "the guard is released once the run is done", func() bool { held, _ := h.ex.SessionGuard(sess); return !held })
+}
+
+// a run on an EXISTING session latched at init verification keeps its guard, however long one waits (the unchanged behaviour: only a create releases)
+func TestASendPromptRunRefusedAtInitKeepsItsGuard(t *testing.T) {
+	logs := captureSlog(t)
+	h := newCreateHarness(t, newUUID1)
+	h.ex.cfg.CreateReleaseSettle = autoSettle
+	h.w.session(t, h.w.root, rootUUID)
+	x, _, err := h.send(rootUUID, "hello", "key-autorel-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.sp.child(t, h.w.root)
+	c.emit(initFor(newUUID2, h.w.root)) // another session id: IDENTITY_MISMATCH
+	x = h.wait(x.ID)
+	c.finish(Exit{Code: 0})
+	if x.State != "unknown" {
+		t.Fatalf("state %s", x.State)
+	}
+	time.Sleep(10 * autoSettle)
+	if held, _ := h.ex.SessionGuard("claudecode:" + rootUUID); !held {
+		t.Fatal("a send_prompt run refused at init lost its guard")
+	}
+	if strings.Contains(logs.String(), "create_init_refusal") {
+		t.Errorf("an auto release was audited for a non-create run:\n%s", logs.String())
 	}
 }

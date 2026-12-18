@@ -23,8 +23,8 @@ func createRefusalReleasable(v claudecode.Verdict) bool {
 
 // autoReleaseCreate starts the release of a refused create's guard. It is called at the end of work, while the run still holds a slot of the executor's wait group, and
 // returns at once: the release waits for the run to be done, then for the settle window, off the caller's path.
-func (e *Executor) autoReleaseCreate(r *run) {
-	if !r.create || !createRefusalReleasable(r.verdictCopy()) {
+func (e *Executor) autoReleaseCreate(r *run, v claudecode.Verdict) {
+	if !r.create || !createRefusalReleasable(v) {
 		return
 	}
 	e.wg.Add(1)
