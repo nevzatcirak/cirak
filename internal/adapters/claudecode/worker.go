@@ -35,6 +35,9 @@ var workerPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 // workerNamePattern is <w>: at most 8 characters from a closed set (3.4 item 6), so /tmp/cw-<w> is at most 16 bytes.
 var workerNamePattern = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
 
+// ValidWorkerName reports whether w is a worker name (<w>).
+func ValidWorkerName(w string) bool { return workerNamePattern.MatchString(w) }
+
 // egressHostPattern is one exact host name of worker_egress: lower-case labels, no wildcard, scheme, port or path.
 var egressHostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
@@ -125,6 +128,10 @@ type WorkerPolicy struct {
 	// Toolchain are the directories the work needs to read under a read-denied tree (3.4 item 2), such as a Go installation
 	// below the home.
 	Toolchain []string
+	// AccountExtensions is harness.claude.worker_account_extensions (D81): the account's synced plugins and claude.ai connectors may load, under the
+	// approved set. MCPDeny is harness.claude.worker_mcp_deny, the connector display names that never load; the Cirak connector is always denied.
+	AccountExtensions bool
+	MCPDeny           []string
 }
 
 // persistRel are the persistence targets P below the home (3.4).
@@ -239,6 +246,9 @@ type WorkerRun struct {
 	Other     []string // O
 	Toolchain []string
 	Egress    []string
+
+	AccountExtensions bool     // D81: syncClaudeAiPlugins true and disableClaudeAiConnectors false
+	MCPDeny           []string // the connector display names to deny, besides the Cirak connector
 }
 
 // Run computes the worker run of d under root. lifecycleEntries are the names directly under the lifecycle root and
@@ -255,7 +265,8 @@ func (p WorkerPolicy) Run(root, d string, lifecycleEntries, ghEntries []string) 
 	}
 	w, _ := WorkerName(root)
 	run := WorkerRun{Name: w, Root: root, Dir: d, Home: p.Home, Lifecycle: p.Lifecycle, ConfigDir: p.ConfigDir(w),
-		GHDir: p.Lifecycle + "/" + WorkerGHDir + "/" + w, TmpDir: WorkerTmpDir(w), Egress: append([]string{}, p.Egress...)}
+		GHDir: p.Lifecycle + "/" + WorkerGHDir + "/" + w, TmpDir: WorkerTmpDir(w), Egress: append([]string{}, p.Egress...),
+		AccountExtensions: p.AccountExtensions, MCPDeny: append([]string{}, p.MCPDeny...)}
 	deny, err := denyEntries(p.Home, append(append([]string(nil), p.Deny...), p.ConfigDirs()...))
 	if err != nil {
 		return WorkerRun{}, err
@@ -381,6 +392,7 @@ type workerSettingsDoc struct {
 	FileCheckpointingEnabled  bool              `json:"fileCheckpointingEnabled"`
 	DisableClaudeAiConnectors bool              `json:"disableClaudeAiConnectors"`
 	SyncClaudeAiPlugins       bool              `json:"syncClaudeAiPlugins"`
+	DeniedMcpServers          []mcpServerRule   `json:"deniedMcpServers"`
 	Env                       map[string]string `json:"env"`
 	Permissions               workerPermissions `json:"permissions"`
 	Sandbox                   workerSandbox     `json:"sandbox"`
@@ -395,6 +407,7 @@ type workerUserDoc struct {
 	FileCheckpointingEnabled  bool              `json:"fileCheckpointingEnabled"`
 	DisableClaudeAiConnectors bool              `json:"disableClaudeAiConnectors"`
 	SyncClaudeAiPlugins       bool              `json:"syncClaudeAiPlugins"`
+	DeniedMcpServers          []mcpServerRule   `json:"deniedMcpServers"`
 	Env                       map[string]string `json:"env"`
 	Permissions               workerPermissions `json:"permissions"`
 	Sandbox                   struct {
@@ -440,7 +453,52 @@ func (r WorkerRun) denyRules() []string {
 
 func (r WorkerRun) permissions() workerPermissions {
 	return workerPermissions{BlockReadsOutsideWorkingDirectories: true, DisableBypassPermissionsMode: "disable",
-		DisableAutoMode: "disable", Deny: r.denyRules()}
+		DisableAutoMode: "disable", Deny: append(r.denyRules(), r.mcpDenyRules()...)}
+}
+
+// mcpServerRule is one deniedMcpServers entry (Claude Code documents serverName, serverUrl and serverCommand; one key each).
+type mcpServerRule struct {
+	ServerName string `json:"serverName"`
+}
+
+// CirakConnectorName is the display name the Cirak connector has in claude.ai (live: the server "claude.ai CIRAK MCP"). The display name is
+// user-editable and the documented serverUrl of a claude.ai connector is not published, so this denial is by name; checkInit refuses a session
+// in which any server whose name contains "cirak" appears, and a renamed connector is added to worker_mcp_deny by the maintainer.
+const CirakConnectorName = "CIRAK MCP"
+
+// denyNames are the connector display names this run denies: the Cirak connector always (D81 item 4, not configurable), then worker_mcp_deny.
+func (r WorkerRun) denyNames() []string {
+	return uniqSorted(append([]string{CirakConnectorName}, r.MCPDeny...))
+}
+
+// mcpServerRules renders the denied connectors as deniedMcpServers entries: claude.ai names its servers "claude.ai <display name>" and
+// serverName is an exact match (docs: managed-mcp, deniedMcpServers). The rule is rendered in both modes, so a connector never loads.
+func (r WorkerRun) mcpServerRules() []mcpServerRule {
+	var out []mcpServerRule
+	for _, n := range r.denyNames() {
+		out = append(out, mcpServerRule{ServerName: "claude.ai " + n})
+	}
+	return out
+}
+
+// mcpDenyRules renders the same denial as permission deny rules: the tools of a connector are mcp__claude_ai_<name>__*, where every character
+// outside letters, digits, _ and - becomes _ (docs: permissions, MCP).
+func (r WorkerRun) mcpDenyRules() []string {
+	var out []string
+	for _, n := range r.denyNames() {
+		out = append(out, "mcp__"+mcpToolSegment("claude.ai "+n)+"__*")
+	}
+	return out
+}
+
+func mcpToolSegment(name string) string {
+	b := []byte(name)
+	for i, c := range b {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			b[i] = '_'
+		}
+	}
+	return string(b)
 }
 
 // denyRead is the whole home, the lifecycle root, the deny list, P and O (3.4 item 2).
@@ -490,7 +548,8 @@ func RenderWorkerSettings(r WorkerRun) (string, error) {
 		d.ClaudeMdExcludes = append(d.ClaudeMdExcludes, r.Dir+"/"+n)
 	}
 	d.Env = map[string]string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"}
-	d.DisableClaudeAiConnectors = true
+	d.DisableClaudeAiConnectors, d.SyncClaudeAiPlugins = !r.AccountExtensions, r.AccountExtensions
+	d.DeniedMcpServers = r.mcpServerRules()
 	d.Permissions = r.permissions()
 	s := &d.Sandbox
 	s.Enabled, s.FailIfUnavailable, s.AllowUnsandboxedCommands = true, true, false
@@ -511,7 +570,8 @@ func RenderWorkerUserSettings(r WorkerRun) (string, error) {
 	var d workerUserDoc
 	d.DisableAllHooks = true
 	d.Env = map[string]string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"}
-	d.DisableClaudeAiConnectors = true
+	d.DisableClaudeAiConnectors, d.SyncClaudeAiPlugins = !r.AccountExtensions, r.AccountExtensions
+	d.DeniedMcpServers = r.mcpServerRules()
 	d.Permissions = r.permissions()
 	d.Sandbox.Enabled, d.Sandbox.FailIfUnavailable = true, true
 	d.Sandbox.Filesystem.DenyRead = r.denyRead()

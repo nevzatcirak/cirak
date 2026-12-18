@@ -220,7 +220,17 @@ func (d *dashSource) Sessions(ctx context.Context) ([]dashboard.Session, error) 
 		out = append(out, row)
 	}
 	for _, sess := range d.claudeSessions(ctx) { // a failed discovery keeps the explicit rows and drops the root ones (Health says why)
-		out = append(out, d.claudeRow(v, sess))
+		// ADR-025 A1 (D77): an archived Claude session follows the OpenCode rule (hidden by default, flagged with the filter, fail closed).
+		archived, err := d.archivedState(ctx, sess.ID)
+		if err != nil {
+			return nil, err
+		}
+		if archived && !dashboard.ArchivedShown(ctx) {
+			continue
+		}
+		row := d.claudeRow(v, sess)
+		row.Archived = archived
+		out = append(out, row)
 	}
 	return out, nil
 }
@@ -261,45 +271,49 @@ func (d *dashSource) claudeSessions(ctx context.Context) []claudecode.Session {
 // process scan; the extension reads the field once before it opens a writer terminal and again just before, so a few seconds is the most it can be stale.
 const claudeHolderTTL = 3 * time.Second
 
-// claudeHolderScan is the optional scan of the Claude adapter (the production Harness has it; ADR-035 section 4 S3): "none", "found" or "unknown".
+// claudeHolderScan is the optional scan of the Claude adapter (the production Harness has it; ADR-035 section 4 S3, D74): "none", "found" with the
+// holders' pids, or "unknown".
 type claudeHolderScan interface {
-	HolderState(ctx context.Context, dir string) string
+	HolderState(ctx context.Context, uuid, dir string) (string, []int)
 }
 
 type holderEntry struct {
 	word string
+	pids []int
 	at   time.Time
 }
 
-// ClaudeHolder is dashboard.ClaudeHolderSource (ADR-037 S2): the adapter's single-writer scan for a LISTED Claude session's own directory, or "unknown" for
-// whatever it cannot check (another harness, an unlisted or malformed id, an adapter without the scan, an answer that is not one of the three words). It
-// never answers "none" without a completed scan, starts nothing and takes no guard.
-func (d *dashSource) ClaudeHolder(ctx context.Context, harness, id string) string {
+// ClaudeHolder is dashboard.ClaudeHolderSource (ADR-037 S2, D74): the adapter's single-writer scan for a LISTED Claude session (its id and its own
+// directory), or "unknown" for whatever it cannot check (another harness, an unlisted or malformed id, an adapter without the scan, an answer that is not
+// one of the three words). Pids come only with "found". It never answers "none" without a completed scan, starts nothing and takes no guard.
+func (d *dashSource) ClaudeHolder(ctx context.Context, harness, id string) (string, []int) {
 	if harness != "claudecode" || d.cl == nil || d.cl.Claude == nil {
-		return "unknown"
+		return "unknown", nil
 	}
 	scan, ok := d.cl.Claude.(claudeHolderScan)
 	if !ok {
-		return "unknown"
+		return "unknown", nil
 	}
 	if _, err := claudecode.ParseSessionID("claudecode:" + id); err != nil {
-		return "unknown"
+		return "unknown", nil
 	}
 	d.holderMu.Lock()
 	if e, ok := d.holders[id]; ok && d.now().Sub(e.at) < claudeHolderTTL {
 		d.holderMu.Unlock()
-		return e.word
+		return e.word, e.pids
 	}
 	d.holderMu.Unlock()
 	sess, ok := d.claudeSessionByID(ctx, id)
 	if !ok || sess.Root == "" {
-		return "unknown"
+		return "unknown", nil
 	}
-	word := scan.HolderState(ctx, sess.Root)
+	word, pids := scan.HolderState(ctx, id, sess.Root)
 	switch word {
-	case "none", "found":
+	case "found":
+	case "none":
+		pids = nil
 	default:
-		word = "unknown"
+		word, pids = "unknown", nil
 	}
 	d.holderMu.Lock()
 	if d.holders == nil {
@@ -308,9 +322,9 @@ func (d *dashSource) ClaudeHolder(ctx context.Context, harness, id string) strin
 	if len(d.holders) >= 256 {
 		d.holders = map[string]holderEntry{} // bounded: a Bridge lists far fewer sessions than this
 	}
-	d.holders[id] = holderEntry{word: word, at: d.now()}
+	d.holders[id] = holderEntry{word: word, pids: pids, at: d.now()}
 	d.holderMu.Unlock()
-	return word
+	return word, pids
 }
 
 // claudeSessionByID returns the listed Claude session (with its directory) for an unprefixed ID, or !ok when it is not one the
@@ -643,7 +657,14 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 	// D70: an idle session whose native transcript ends with an unanswered question is waiting for input. The same bounded, cached read as the MCP tools; a run of this Bridge or
 	// an unknown outcome is already a stronger statement, so only "idle" is refined, and a read that fails leaves the row as it was.
 	if r.State == "idle" && d.cl != nil && d.cl.Claude != nil {
-		if tl, ok := d.cl.claudeNative(context.Background(), sess); ok && tl.Waiting != nil {
+		tl, ok := d.cl.claudeNative(context.Background(), sess)
+		if t := claudeLastActivity(sess, tl, ok); t.After(r.LastActivity) {
+			r.LastActivity = t // the transcript's own modification time (task #1237): the file may have changed since the listing
+		}
+		if ok && tl.Waiting == nil && d.cl.claudeActive(tl, d.cl.nativeClock()) {
+			r.State = activeWord
+		}
+		if ok && tl.Waiting != nil {
 			r.State, r.WaitingQuestion, r.WaitingSince = waitingForInputWord, tl.Waiting.Question, tl.Waiting.At
 		}
 	}
@@ -699,7 +720,16 @@ func (d *dashSource) SessionDetail(ctx context.Context, harness, id string) (das
 		if !ok {
 			return dashboard.SessionDetail{}, dashboard.ErrNotFound
 		}
-		return dashboard.SessionDetail{Session: d.claudeRow(snap, sess), Executions: d.claudeExecutions(sess.ID)}, nil
+		archived, err := d.archivedState(ctx, sess.ID)
+		if err != nil {
+			return dashboard.SessionDetail{}, err
+		}
+		if archived && !dashboard.ArchivedShown(ctx) {
+			return dashboard.SessionDetail{}, dashboard.ErrNotFound
+		}
+		row := d.claudeRow(snap, sess)
+		row.Archived = archived
+		return dashboard.SessionDetail{Session: row, Executions: d.claudeExecutions(sess.ID)}, nil
 	}
 	v, _, err := d.authorizedOpenCode(ctx, harness, id)
 	if err != nil {

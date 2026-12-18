@@ -116,7 +116,8 @@ export type Decision =
   | { kind: 'attach' }
   // wait (D71 DQ-B): whether waiting can make the session attachable. False for the two decisions that can never resolve by themselves: a state the
   // extension reads as unknown (only the operator's release-guard changes it) and an unknown single-writer scan (the scan is off or unavailable).
-  | { kind: 'watch'; banner: string; takeover: string[]; wait: boolean };
+  // label (D74): the picker's description of a watch-only Claude session that the single-writer scan withholds; a decision without one is described as busy.
+  | { kind: 'watch'; banner: string; takeover: string[]; wait: boolean; label?: string };
 
 // decide is the single-writer check (ADR-037 section 4, Q2, Q3). Only a session that reads idle, holds no Bridge guard and has no current
 // execution may be attached. Anything else is watch-only with a banner and the take-over instructions: the instructions are text for the operator,
@@ -287,27 +288,50 @@ export function holderOf(detail: unknown, uuid: string): Holder {
   return d.human_holder === 'none' || d.human_holder === 'found' ? d.human_holder : 'unknown';
 }
 
+// MAX_HOLDER_PIDS bounds the pids the extension shows (the Bridge sends at most 8).
+const MAX_HOLDER_PIDS = 8;
+
+// holderPids reads the holders' pids (D74) of this very session's detail, only when its word is "found": positive safe integers, at most MAX_HOLDER_PIDS,
+// in the order given. Anything else is no pid (the banner then names none).
+export function holderPids(detail: unknown, uuid: string): number[] {
+  if (holderOf(detail, uuid) !== 'found') return [];
+  const raw = (detail as { human_holder_pids?: unknown }).human_holder_pids;
+  if (!Array.isArray(raw)) return [];
+  const out: number[] = [];
+  for (const p of raw) {
+    if (typeof p === 'number' && Number.isSafeInteger(p) && p > 0 && !out.includes(p)) out.push(p);
+    if (out.length === MAX_HOLDER_PIDS) break;
+  }
+  return out;
+}
+
+// UNKNOWN_LABEL is the picker's description of a session whose single-writer scan did not answer (D74): never "busy", which an idle session is not.
+export const UNKNOWN_LABEL = 'unknown (scan did not finish)';
+
 // decideClaude is the single-writer check for a Claude session (ADR-037 section 4, section 4a, Q6): the checks of decide (an idle session that holds no Bridge
 // guard and has no execution) AND the scan word "none". A holder or an unknown scan is watch-only with a banner and instructions for the operator; the
 // extension never ends a process and never releases a guard.
-export function decideClaude(s: ListedSession, holder: Holder): Decision {
+export function decideClaude(s: ListedSession, holder: Holder, pids: number[] = []): Decision {
   const base = decide(s);
   if (base.kind === 'watch') return base;
   if (holder === 'none') return base;
   if (holder === 'found') {
+    const who = pids.length === 0 ? '' : pids.length === 1 ? ' (pid ' + pids[0] + ')' : ' (pids ' + pids.join(', ') + ')';
     return {
       kind: 'watch',
       wait: true, // the other claude may exit
-      banner: 'Another claude process of your user holds this session (a terminal, tmux or another editor). A writer attach is withheld: two writers on one transcript lose messages.',
+      label: 'held by another claude' + who + ' (watch-only)',
+      banner: 'Another claude process of your user' + who + ' holds this session (a terminal, tmux or another editor). A writer attach is withheld: two writers on one transcript lose messages.',
       takeover: ['To take over, close the other claude (exit it in its own terminal) and open this link again.', 'The extension never ends, kills or interrupts another process.'],
     };
   }
   return {
     kind: 'watch',
     wait: false, // D71 DQ-B: an off or unavailable scan does not come back by waiting
-    banner: 'Cirak could not tell whether another claude holds this session: the single-writer process scan is off, unavailable or did not finish. A writer attach is withheld.',
+    label: UNKNOWN_LABEL,
+    banner: 'Cirak could not tell whether another claude holds this session: the single-writer process scan did not finish (or is not available on this Bridge). A writer attach is withheld.',
     takeover: [
-      'The scan exists only with the Claude worker profile (ADR-035); without it a writer attach to a Claude session is not offered.',
+      'The Bridge scans its own user\'s processes for a claude that resumes this session (D74); the console detail page shows the same verdict. Open this link again to retry the scan.',
       'If you have confirmed that no other claude has this session open, resume it yourself in a terminal. The extension will not do it without the scan.',
     ],
   };

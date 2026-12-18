@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -66,6 +68,12 @@ type apiSession struct {
 	Liveness    *apiLiveness `json:"liveness,omitempty"`
 	// WaitingInput is the question of a waiting_for_input session (D70): the text and when it was asked, never an age (it would change every second and the ETag with it).
 	WaitingInput *apiWaiting `json:"waiting_input,omitempty"`
+	// D78: set only for a session of a configured agent workspace: the redacted label and project, the harness hint and the workspace's VS Code link. The
+	// list script shows such a row in the Agents table and leaves it out of the repository groups.
+	AgentLabel   string `json:"agent_label,omitempty"`
+	AgentProject string `json:"agent_project,omitempty"`
+	AgentHarness string `json:"agent_harness,omitempty"`
+	AgentCode    string `json:"agent_code_href,omitempty"`
 	// ADR-023 A2 S5: the figures as display text; the dash when the harness declares nothing (never zero, never a guess).
 	TokensText string `json:"tokens_text"`
 	CostText   string `json:"cost_text"`
@@ -234,6 +242,9 @@ type apiDetail struct {
 	// HumanHolder is the single-writer scan word of a Claude session (ClaudeHolderSource): none, found or unknown. Absent for an OpenCode session and for a
 	// source without the capability.
 	HumanHolder string `json:"human_holder,omitempty"`
+	// HumanHolderPIDs (with "found" only, at most 8) and HumanHolderLabel (the console's text of the verdict) come with it (D74).
+	HumanHolderPIDs  []int  `json:"human_holder_pids,omitempty"`
+	HumanHolderLabel string `json:"human_holder_label,omitempty"`
 }
 
 func toAPISession(r sessionRow) apiSession {
@@ -244,6 +255,7 @@ func toAPISession(r sessionRow) apiSession {
 	return apiSession{Harness: r.Harness, ID: r.ID, Title: r.Title, Root: r.Root, LifecycleRoot: r.LifecycleRoot, Archived: r.Archived, State: r.State, Guard: g, Current: r.Current, LastActivity: r.LastActivity, Href: r.Href,
 		HarnessName: r.HarnessName, StateLabel: r.StateLabel, StateTone: r.StateTone, GuardText: r.GuardText, PathShort: r.PathShort, RootLabel: r.RootLabel, LastISO: r.LastISO,
 		Liveness: apiLivenessFor(r.Liveness, r.UnavailableSince, r.Live), WaitingInput: apiWaitingFor(r),
+		AgentLabel: r.AgentLabel, AgentProject: r.AgentProject, AgentHarness: r.AgentHarness, AgentCode: r.AgentCodeHref,
 		TokensText: r.TokensText, CostText: r.CostText, BranchText: r.BranchText}
 }
 
@@ -423,7 +435,8 @@ func (d *dash) buildList(ctx context.Context) ([]byte, error) {
 	m.Connected = true
 	m.Message = fmt.Sprintf("%d sessions.", len(rows))
 	m.Count, m.CountText = len(rows), sessionsCountText(len(rows))
-	shown, trunc := listRows(rows, d.red)
+	shown, trunc := d.listRows(rows)
+	agentCodeHrefs(shown, d.codeLink)
 	m.Truncated = trunc
 	for _, r := range shown {
 		m.Sessions = append(m.Sessions, toAPISession(r))
@@ -450,10 +463,44 @@ func (d *dash) buildDetail(ctx context.Context, harness, id string) ([]byte, err
 			Report: e.Report, Permission: e.Perm, Liveness: apiLivenessFor(e.Liveness, e.UnavailableSince, e.Live)})
 	}
 	m.Sig = execSignature(execs)
-	if src, ok := d.src.(ClaudeHolderSource); ok && harness == harnessClaudeCode {
-		m.HumanHolder = holderWord(src.ClaudeHolder(ctx, harness, id))
+	if v, ok := d.claudeHolder(ctx, harness, id); ok {
+		m.HumanHolder, m.HumanHolderPIDs, m.HumanHolderLabel = v.Word, v.PIDs, v.Label()
 	}
 	return json.Marshal(m)
+}
+
+// holderVerdict is the single-writer answer as the console shows it: one of the three words, and the holders' pids with "found" only.
+type holderVerdict struct {
+	Word string
+	PIDs []int
+}
+
+// Label is the verdict as the console detail page shows it (D74). It names no path and no command line: only the word and, for "found", the pids.
+func (v holderVerdict) Label() string {
+	switch v.Word {
+	case "none":
+		return "single writer: no other claude holds it"
+	case "found":
+		if len(v.PIDs) == 0 {
+			return "single writer: held by another claude (watch-only)"
+		}
+		ids := make([]string, len(v.PIDs))
+		for i, p := range v.PIDs {
+			ids[i] = strconv.Itoa(p)
+		}
+		return "single writer: held by another claude, pid " + strings.Join(ids, ", ") + " (watch-only)"
+	}
+	return "single writer: unknown (scan did not finish)"
+}
+
+// claudeHolder asks the optional ClaudeHolderSource for a Claude session (false for another harness or a source without the capability).
+func (d *dash) claudeHolder(ctx context.Context, harness, id string) (holderVerdict, bool) {
+	src, ok := d.src.(ClaudeHolderSource)
+	if !ok || harness != harnessClaudeCode {
+		return holderVerdict{}, false
+	}
+	w, pids := src.ClaudeHolder(ctx, harness, id)
+	return holderVerdict{Word: holderWord(w), PIDs: holderPIDs(holderWord(w), pids)}, true
 }
 
 // holderWord keeps the three words of the scan and reads anything else as unknown, so a source can never put its own text in the JSON.
@@ -463,6 +510,29 @@ func holderWord(w string) string {
 		return w
 	}
 	return "unknown"
+}
+
+// maxHolderPIDs bounds the pids the page and the JSON carry.
+const maxHolderPIDs = 8
+
+// holderPIDs keeps, for "found" only, at most maxHolderPIDs positive pids, sorted and without repeats.
+func holderPIDs(word string, pids []int) []int {
+	if word != "found" {
+		return nil
+	}
+	var out []int
+	seen := map[int]bool{}
+	for _, p := range pids {
+		if p > 0 && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Ints(out)
+	if len(out) > maxHolderPIDs {
+		out = out[:maxHolderPIDs]
+	}
+	return out
 }
 
 type apiAudit struct {

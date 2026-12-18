@@ -15,6 +15,7 @@ import {
   detailPath,
   findSession,
   holderOf,
+  holderPids,
   parseLink,
   planFolder,
   readPasswordFile,
@@ -209,13 +210,14 @@ async function attachFlow(deps: Deps, ep: Endpoint, link: Link, pre?: Assessment
   deps.createTerminal({ name: 'OpenCode ' + again.value.found.nativeId, ...cmd.value }).show();
 }
 
-// holderLookup reads the Bridge's single-writer scan word of one Claude session: GET of that session's detail, nothing else. A console that cannot be read
-// or answers anything but the three words is "unknown".
-async function holderLookup(deps: Deps, ep: Endpoint, uuid: string): Promise<Holder> {
+// holderLookup reads the Bridge's single-writer scan word of one Claude session, with the holders' pids when it is "found" (D74): GET of that session's
+// detail, nothing else. A console that cannot be read or answers anything but the three words is "unknown".
+async function holderLookup(deps: Deps, ep: Endpoint, uuid: string): Promise<{ holder: Holder; pids: number[] }> {
   try {
-    return holderOf(await get(deps, ep, '/api/state/session/claudecode/' + uuid), uuid);
+    const detail = await get(deps, ep, '/api/state/session/claudecode/' + uuid);
+    return { holder: holderOf(detail, uuid), pids: holderPids(detail, uuid) };
   } catch {
-    return 'unknown';
+    return { holder: 'unknown', pids: [] };
   }
 }
 
@@ -223,7 +225,8 @@ async function holderLookup(deps: Deps, ep: Endpoint, uuid: string): Promise<Hol
 // the scan is not run for it).
 async function decideFor(deps: Deps, ep: Endpoint, s: ListedSession, uuid: string): Promise<Decision> {
   if (decide(s).kind === 'watch') return decide(s);
-  return decideClaude(s, await holderLookup(deps, ep, uuid));
+  const h = await holderLookup(deps, ep, uuid);
+  return decideClaude(s, h.holder, h.pids);
 }
 
 async function lookup(deps: Deps, ep: Endpoint, link: Link) {
@@ -242,6 +245,14 @@ const LABEL_ATTACH = 'Attach to ';
 
 function sessionLabel(c: FolderCandidate): string {
   return c.link.session;
+}
+
+// pickDescription is the picker's second line of a candidate: idle when it may be attached, the single-writer label when the scan withholds it (D74: an
+// unknown scan reads "unknown (scan did not finish)", never busy), and busy with the listed state otherwise.
+export function pickDescription(c: FolderCandidate, d: Decision | undefined): string {
+  if (d?.kind === 'attach') return 'idle';
+  if (d?.kind === 'watch' && d.label !== undefined) return d.label;
+  return 'busy (watch-only): ' + c.session.state;
 }
 
 // handleFolders runs once when the extension activates in a trusted workspace: it reads the console list (one GET), keeps the sessions whose listed directory
@@ -287,7 +298,7 @@ export async function handleFolders(deps: Deps, folders: string[]): Promise<void
       return;
     }
     case 'pick': {
-      const list = plan.list.map((c) => ({ label: sessionLabel(c), description: decisions.get(c)?.kind === 'attach' ? 'idle' : 'busy (watch-only): ' + c.session.state }));
+      const list = plan.list.map((c) => ({ label: sessionLabel(c), description: pickDescription(c, decisions.get(c)) }));
       const i = await deps.pick(list, 'Cirak: sessions of this folder (attaching asks for confirmation first)');
       if (i === undefined || !Number.isInteger(i) || i < 0 || i >= plan.list.length) return;
       await attachFlow(deps, ep.value, plan.list[i].link, pre(plan.list[i]));

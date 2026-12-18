@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -99,7 +100,10 @@ type Executor struct {
 	closed bool
 	runs   map[string]*run
 	busy   map[string]string
-	keys   map[string]string
+	// lifecycle holds the ADR-025 A1 lifecycle reservations (lifecycle.go): a token per session, never an execution ID.
+	lifecycle    map[string]string
+	archiveCheck atomic.Pointer[func(string) bool]
+	keys         map[string]string
 	// lastEnd is the end of the Bridge's last run on each session (memory only: a restart forgets it, and the quiet-transcript check then treats
 	// any recent write as foreign, ADR-035 section 4).
 	lastEnd  map[string]time.Time
@@ -188,7 +192,7 @@ func New(cfg Config) (*Executor, error) {
 	if err := claudecode.CheckSessionACL(cfg.Sessions, cfg.AllowedSessions); err != nil {
 		return nil, err
 	}
-	e := &Executor{cfg: cfg, sessions: map[string]claudecode.Session{}, runs: map[string]*run{}, busy: map[string]string{},
+	e := &Executor{cfg: cfg, sessions: map[string]claudecode.Session{}, runs: map[string]*run{}, busy: map[string]string{}, lifecycle: map[string]string{},
 		keys: map[string]string{}, lastEnd: map[string]time.Time{}, fps: map[string][32]byte{}, pending: map[string]chan struct{}{}, closing: make(chan struct{})}
 	for _, s := range cfg.Sessions {
 		if !cfg.Locks.Held(s.ID) {
@@ -329,9 +333,15 @@ retry:
 			return execution.Execution{}, false, ctx.Err()
 		}
 	}
-	if e.busy[req.Session] != "" {
+	// ADR-025 A1: the archive check shares this critical section with the busy check, after the replay and pending-key branches (a replay
+	// returns an earlier execution and starts nothing). An archive that committed is seen here; one in flight holds the lifecycle reservation.
+	if e.archivedLocked(req.Session) {
 		e.mu.Unlock()
-		return execution.Execution{}, false, execution.Fail("SESSION_BUSY", "session has an active or uncertain execution")
+		return execution.Execution{}, false, &execution.Error{Code: "FORBIDDEN", Message: "session is archived", Reason: "session_archived"}
+	}
+	if e.busy[req.Session] != "" || e.lifecycle[req.Session] != "" {
+		e.mu.Unlock()
+		return execution.Execution{}, false, execution.Fail("SESSION_BUSY", "session has an active or uncertain execution or a lifecycle change in flight")
 	}
 	// Reserve the guard before any IO, so unrelated sessions are not blocked. The child
 	// slot is taken only after the preflight: a session that is refused is told so
@@ -560,6 +570,34 @@ func (e *Executor) selectProfile(dir, uuid, transcript string) (string, error) {
 	return root, nil
 }
 
+// workerExtensionPolicy is the D81 policy of one worker run: always set, so the init check compares names to the baseline and the approved set and
+// never falls back to the older "no plugin, no server" rule. With the account opt-in off the approved set is empty (only the builtin baseline loads, no
+// MCP server). With it on, the approved file is read: missing is the empty set (the first run is refused at init, listing what it observed, and the
+// maintainer runs `cirak claude extensions approve`); an unreadable, wrongly owned, wrongly moded or malformed file refuses the start.
+func workerExtensionPolicy(w *claudecode.WorkerRuntime, name string) (*claudecode.ExtensionPolicy, error) {
+	p := &claudecode.ExtensionPolicy{Account: w.Policy.AccountExtensions, Deny: w.Policy.MCPDeny}
+	if !p.Account {
+		return p, nil
+	}
+	if w.Extensions == nil {
+		return nil, execution.Fail("FORBIDDEN", "the approved-extension set is not available")
+	}
+	set, _, err := w.Extensions.Load(name, false)
+	if err != nil {
+		return nil, execution.Fail("FORBIDDEN", "the approved-extension set is unusable (run `cirak claude extensions show "+name+"`)")
+	}
+	p.Plugins, p.MCP = set.Plugins, set.MCP
+	return p, nil
+}
+
+// recordObservedExtensions writes the names a refused init reported, for `cirak claude extensions approve` to show; best effort, names only.
+func recordObservedExtensions(w *claudecode.WorkerRuntime, name string, v claudecode.Verdict) {
+	if w == nil || w.Extensions == nil || v.Reason != "EXTENSIONS_UNAPPROVED" || (len(v.ObservedPlugins) == 0 && len(v.ObservedMCP) == 0) {
+		return
+	}
+	_ = w.Extensions.Save(name, true, claudecode.ExtensionSet{Version: 1, Plugins: v.ObservedPlugins, MCP: v.ObservedMCP})
+}
+
 // workerListing is the names-only listing of the lifecycle root and of its credential directory, for the other-roots list.
 func workerListing(w *claudecode.WorkerRuntime) ([]string, []string, error) {
 	lc, err := w.Host.ListNames(w.Policy.Lifecycle)
@@ -614,11 +652,15 @@ func (e *Executor) workerPreflight(r *run, root, dir string) error {
 	if err := e.singleWriter(r, dir); err != nil {
 		return err
 	}
+	ext, err := workerExtensionPolicy(w, run.Name)
+	if err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.workerRoot, r.worker, r.runMax = root, &run, w.RunMax
 	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: dir, AllowedVersions: e.cfg.AllowedVersions,
-		Tools: claudecode.WorkerTools(), PermissionMode: "dontAsk"})
+		Tools: claudecode.WorkerTools(), PermissionMode: "dontAsk", Extensions: ext})
 	return nil
 }
 
@@ -986,26 +1028,62 @@ func (e *Executor) ownPIDs() map[int]bool {
 	return own
 }
 
-// HolderState is the single-writer process scan of a Bridge start, asked read-only by the console (ADR-037 S2, gated on ADR-035 section 4 S3) before it
-// lets a human open a writer terminal: "found" when an interactive claude of the service user holds dir, a directory below it or one around it; "none" when
-// the scan completed and found no such process; "unknown" whenever the scan cannot say none (no worker profile, no scan configured, no process list, over its
-// bound, a cancelled request). It starts nothing, takes no guard and reads no environ (the scan's ProcFS has no such method). The Bridge's own children never
-// count. The transcript-quiet rule of a start is not part of it: that one protects Cirak's run, this one a human attach.
-func (e *Executor) HolderState(ctx context.Context, dir string) string {
+// HolderState is the single-writer answer the console asks, read-only, before it lets a human open a writer terminal (ADR-037 S2; ADR-035 section 4 S3;
+// D74): "found" with the holders' sorted pids (at most claudecode.MaxHolderPIDs), "none" when every configured scan completed and found no holder, and
+// "unknown" whenever a scan cannot say none (no scan configured, no process list, over its bound, an unreadable candidate, a cancelled request). Two scans
+// may answer: the worker profile's directory scan of dir (ADR-035 S3) and the session-id scan of uuid (D74, the single_user mode); when both are
+// configured both must say none, and any found pid is reported. It starts nothing, takes no guard, never kills, signals or writes, and reads no environ
+// (the scans' ProcFS has no such method). The Bridge's own children never count. The transcript-quiet rule of a start is not part of it: that one
+// protects Cirak's run, this one a human attach.
+func (e *Executor) HolderState(ctx context.Context, uuid, dir string) (string, []int) {
 	su := e.cfg.SingleUser
-	if su == nil || su.Worker == nil || su.Worker.Holders == nil || dir == "" {
-		return "unknown"
+	if su == nil {
+		return "unknown", nil
+	}
+	var worker *claudecode.HolderScan
+	if su.Worker != nil {
+		worker = su.Worker.Holders
+	}
+	if worker == nil && su.Holders == nil {
+		return "unknown", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, claudecode.DefaultScanBound+time.Second)
 	defer cancel()
-	n, err := su.Worker.Holders.Holders(ctx, dir, e.ownPIDs())
-	switch {
-	case err != nil:
-		return "unknown"
-	case n > 0:
-		return "found"
+	own := e.ownPIDs()
+	seen := map[int]bool{}
+	if worker != nil {
+		if dir == "" {
+			return "unknown", nil
+		}
+		pids, err := worker.HolderPIDs(ctx, dir, own)
+		if err != nil {
+			return "unknown", nil
+		}
+		for _, p := range pids {
+			seen[p] = true
+		}
 	}
-	return "none"
+	if su.Holders != nil {
+		pids, err := su.Holders.Holders(ctx, uuid, own)
+		if err != nil {
+			return "unknown", nil
+		}
+		for _, p := range pids {
+			seen[p] = true
+		}
+	}
+	if len(seen) == 0 {
+		return "none", nil
+	}
+	out := make([]int, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Ints(out)
+	if len(out) > claudecode.MaxHolderPIDs {
+		out = out[:claudecode.MaxHolderPIDs]
+	}
+	return "found", out
 }
 
 // holderRefusal is the SESSION_BUSY of a start refused by the single-writer check. The reason is a closed word; the message carries the process

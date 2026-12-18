@@ -52,14 +52,14 @@ func TestAttachV2CitationsNameTheirLine(t *testing.T) {
 	for _, c := range []struct{ file, line, want string }{
 		{"extension/cirak-attach/package.json", "11", `"onStartupFinished"`},
 		{"extension/cirak-attach/package.json", "14", `"untrustedWorkspaces": { "supported": false`},
-		{"extension/cirak-attach/src/extension.ts", "381", "export async function activate("},
-		{"extension/cirak-attach/src/extension.ts", "251", "export async function handleFolders("},
-		{"extension/cirak-attach/src/extension.ts", "151", "async function attachFlow("},
-		{"extension/cirak-attach/src/extension.ts", "86", "function labels("},
-		{"extension/cirak-attach/src/core.ts", "348", "export function consoleEndpoint("},
-		{"extension/cirak-attach/src/core.ts", "377", "export function checkConsoleSocket("},
-		{"extension/cirak-attach/src/core.ts", "402", "export function sessionsInFolder("},
-		{"extension/cirak-attach/src/core.ts", "454", "export function planFolder("},
+		{"extension/cirak-attach/src/extension.ts", "392", "export async function activate("},
+		{"extension/cirak-attach/src/extension.ts", "262", "export async function handleFolders("},
+		{"extension/cirak-attach/src/extension.ts", "152", "async function attachFlow("},
+		{"extension/cirak-attach/src/extension.ts", "87", "function labels("},
+		{"extension/cirak-attach/src/core.ts", "372", "export function consoleEndpoint("},
+		{"extension/cirak-attach/src/core.ts", "401", "export function checkConsoleSocket("},
+		{"extension/cirak-attach/src/core.ts", "426", "export function sessionsInFolder("},
+		{"extension/cirak-attach/src/core.ts", "478", "export function planFolder("},
 		{"extension/cirak-attach/src/transport.ts", "9", "export const MAX_BODY = 4 * 1024 * 1024;"},
 		{"extension/cirak-attach/src/transport.ts", "10", "export const TIMEOUT_MS = 5000;"},
 		{"extension/cirak-attach/src/transport.ts", "37", "const PATH_RE ="},
@@ -78,12 +78,13 @@ func TestAttachV2CitationsNameTheirLine(t *testing.T) {
 			t.Errorf("%s:%s does not hold %q", c.file, c.line, c.want)
 		}
 	}
-	for _, doc := range []string{"docs/adr/ADR-037-console-to-vscode-attach.md", "docs/evidence/RC8_RUNBOOK.md"} {
+	// The ADR's "As built" cites the live lines (checked above); the runbook's after-rc.8 paragraph keeps the lines of the #1201 PR head it names.
+	for doc, cites := range map[string][]string{
+		"docs/adr/ADR-037-console-to-vscode-attach.md": {"`extension/cirak-attach/src/core.ts:372`", "`core.ts:401`"},
+		"docs/evidence/RC8_RUNBOOK.md":                 {"`extension/cirak-attach/src/core.ts:348`", "`extension/cirak-attach/src/core.ts:377`"},
+	} {
 		s := readDoc(t, doc)
-		for _, cite := range []string{"`extension/cirak-attach/src/core.ts:348`", "`extension/cirak-attach/src/core.ts:377`"} {
-			if doc == "docs/adr/ADR-037-console-to-vscode-attach.md" {
-				cite = strings.Replace(cite, "extension/cirak-attach/src/core.ts:377", "core.ts:377", 1)
-			}
+		for _, cite := range cites {
 			if !strings.Contains(s, cite) {
 				t.Errorf("%s lacks the citation %s", doc, cite)
 			}

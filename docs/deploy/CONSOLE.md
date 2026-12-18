@@ -37,6 +37,7 @@ are file references only, never a value in the file, the environment or argv.
 | `console.allowed_identities` | `CIRAK_CONSOLE_ALLOWED_IDENTITIES` | a JSON array with exactly one `{"user", "email"}` entry: the GitHub login and the verified email, both must match `X-Auth-Request-User` and `X-Auth-Request-Email` |
 | `console.code_url` | `CIRAK_CONSOLE_CODE_URL` | the code-server address of the deep link: `https://<host>` only (no userinfo, port, path, query or fragment) |
 | `console.code_hosts` | `CIRAK_CONSOLE_CODE_HOSTS` | the hosts the deep link may use (lower-case DNS names); the host of `console.code_url` must be byte-equal to one of them |
+| `console.agent_workspaces` | `CIRAK_CONSOLE_AGENT_WORKSPACES` | optional, D78: a JSON array of `{"path","label","project","harness"}` naming the directories that are the home of an agent (for example `/opt/cirak/workspace/workers/a`, `/b`, `/c`). Sessions whose directory is **exactly** one of them are shown in an "Agents" section (Overview and Sessions), not under Repositories. `path` is absolute, clean and under a lifecycle root; `label` is 1 to 40 printable characters; `project` and `harness` (`opencode` or `claudecode`, a hint) are optional; at most 16 entries, no duplicate path. An invalid list is a start error and a `cirak config check` refusal; unset changes nothing. |
 
 `console.code_url` and `console.code_hosts` are set together or not at all. `cirak config check` and `cirak doctor` refuse an
 invalid pair (an `http` URL, a host outside the list, an upper-case host, a trailing dot, a wildcard); so does the Bridge at
@@ -147,7 +148,10 @@ title or a path, and is omitted otherwise.
   `opencode attach --help` before relying on it.
 
 For a Claude Code session the link also carries `harness=claudecode&session=claudecode%3A<uuid>` (ADR-037 S2); the attach extension then runs `claude --resume <uuid>` in the session's listed directory only when no other
-claude holds it: the Bridge's single-writer process scan (ADR-035 section 4 S3, worker profile) must answer `none`. Without the worker profile the scan does not exist and the extension offers the console detail view only. Set
+claude holds it: the Bridge's single-writer process scan must answer `none`. In `single_user` mode the Bridge scans its own user's processes for a claude that carries the session's id
+(`claude --resume <uuid>`, D74 / ADR-035 S3a; with the worker profile also by directory, S3); the two-user mode has no scan, and the extension then offers the console detail view only. The
+session's console page shows the same verdict in its header: `single writer: no other claude holds it`, `… held by another claude, pid <n> (watch-only)` or `… unknown (scan did not finish)`.
+A claude that opened the session from its own `/resume` picker is not seen by the scan; the writer confirmation still asks you. Set
 `cirakAttach.claudeBinary` (absolute) and, for a worker profile, `cirakAttach.claudeConfigDir`. Whether it works in a live code-server is UNVERIFIED.
 
 A busy session (a running prompt, a held guard, a pending permission, an unknown outcome, a question waiting for an answer, or a holder of a Claude session) is **watch-only**: the extension shows why and the take-over text (the commands you run yourself; it never interrupts, releases or answers anything) and offers the console detail page or "Tell me when it is idle". The second

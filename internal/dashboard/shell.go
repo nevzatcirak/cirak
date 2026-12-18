@@ -47,7 +47,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <label class="visually-hidden" for="f-q">Search sessions</label>
 <input class="input" id="f-q" type="search" maxlength="64" autocomplete="off" placeholder="Search title, path or ID">
 <label class="visually-hidden" for="f-state">State</label>
-<select class="select" id="f-state"><option value="">All states</option><option value="running">Running</option><option value="waiting_for_permission">Waiting for permission</option><option value="waiting_for_input">Waiting for input</option><option value="idle">Idle</option><option value="unknown">Unknown</option></select>
+<select class="select" id="f-state"><option value="">All states</option><option value="running">Running</option><option value="waiting_for_permission">Waiting for permission</option><option value="waiting_for_input">Waiting for input</option><option value="active">Active</option><option value="idle">Idle</option><option value="unknown">Unknown</option></select>
 <label class="visually-hidden" for="f-harness">Harness</label>
 <select class="select" id="f-harness"><option value="">All harnesses</option><option value="opencode">OpenCode</option><option value="claudecode">Claude Code</option></select>
 </div>
@@ -58,9 +58,20 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{with .FilterNote}}<p class="filter-note" id="filter-note">Filtered: {{.Text}}. <a class="btn" href="{{.ClearHref}}">Clear filter</a></p>
 {{end}}<div id="live">
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
-{{else}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-main">
+{{else}}{{if .AgentRows}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-agents-cap">
+<table class="sessions agents">
+<caption class="visually-hidden" id="h-agents-cap">Agent workspaces</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Agent</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
+{{range .AgentRows}}<tr data-harness="{{.Harness}}" data-state="{{.State}}">
+<td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
+<td><span class="badge">{{.HarnessName}}</span> <span title="{{.Root}}">{{.AgentLabel}}</span>{{if .AgentProject}} <span class="chip chip--outline">{{.AgentProject}}</span>{{end}}<br>{{if .Href}}<a href="{{.Href}}">{{if .Title}}{{.Title}}{{else}}{{.ID}}{{end}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}{{if .AgentCodeHref}} <a class="nowrap" href="{{.AgentCodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>
+<td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</td>
+</tr>
+{{end}}</tbody></table></div>
+{{end}}{{if .SessionGroups}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="{{if .AgentRows}}h-groups-cap{{else}}h-main{{end}}">
 <table class="sessions">
-<caption class="visually-hidden">Sessions grouped by repository</caption>
+<caption class="visually-hidden"{{if .AgentRows}} id="h-groups-cap"{{end}}>Sessions grouped by repository</caption>
 <thead><tr><th scope="col">State</th><th scope="col">Session</th><th scope="col">Last activity</th></tr></thead>
 <tbody>
 {{range .SessionGroups}}{{$g := .}}<tr class="group-row" data-group="{{$g.Anchor}}"><th colspan="3" scope="colgroup" id="{{$g.Anchor}}">{{if $g.Root}}<span title="{{$g.Root}}">{{$g.Label}}</span>{{else}}{{$g.Label}}{{end}} <span class="label">{{$g.CountTxt}}</span></th></tr>
@@ -69,7 +80,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <td><span class="badge">{{.HarnessName}}</span> {{if .Title}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}<br><code>{{.ID}}</code>{{else}}{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}{{end}}{{if .LifecycleRoot}}<br><span class="label">Lifecycle root <code>{{.LifecycleRoot}}</code></span>{{end}}{{if .Guard.Held}}<br><span class="label">Guard: {{.GuardText}}</span>{{end}}<br><span class="label">Tokens {{.TokensText}}, cost {{.CostText}}, branch {{.BranchText}}</span>{{if .Current}}<br><span class="label">Current execution <code>{{.Current}}</code></span>{{if .Live.Badges}} <span class="live">{{template "live" .Live}}</span>{{end}}{{end}}</td>
 <td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</td>
 </tr>
-{{end}}{{end}}</tbody></table></div>
+{{end}}{{end}}</tbody></table></div>{{end}}
 {{if .Truncate}}<p class="label">{{.Truncate}}</p>{{end}}{{end}}
 </div>
 </div>
@@ -99,6 +110,14 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <div class="tl-axis"><span class="tl-ticks"><span>{{.Fleet.AxisStart}}</span><span>{{.Fleet.AxisMiddle}}</span><span>now</span></span></div>
 </figure>
 {{if .Fleet.MoreSessions}}<p class="label">{{.Fleet.MoreSessions}}</p>{{end}}
+</section>{{end}}{{if .Agents}}<section class="card" aria-labelledby="h-agents">
+<h2 id="h-agents">Agents</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-agents"><table class="repos agents">
+<caption class="visually-hidden">Agent workspaces: the homes of the agents that work on a project, with the state of each session</caption>
+<thead><tr><th scope="col">Agent</th><th scope="col">Project</th><th scope="col">Harness</th><th scope="col">Sessions</th><th scope="col">Last activity</th>{{if .Editor}}<th scope="col">Editor</th>{{end}}</tr></thead>
+<tbody>
+{{range .Agents}}<tr><td>{{if .Href}}<a href="{{.Href}}" title="{{.Root}}">{{.Label}}</a>{{else}}<span title="{{.Root}}">{{.Label}}</span>{{end}}</td><td>{{if .Project}}{{.Project}}{{else}}-{{end}}</td><td>{{if .Harness}}<span class="badge">{{.Harness}}</span>{{else}}-{{end}}</td><td>{{range .StateChips}}{{if .Href}}<a class="{{.Class}} chip-link" href="{{.Href}}" title="{{.Raw}}">{{.Count}} {{.Label}}</a>{{else}}<span class="{{.Class}}" title="{{.Raw}}">{{.Count}} {{.Label}}</span>{{end}} {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td>{{if $.Overview.Editor}}<td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>{{end}}</tr>
+{{end}}</tbody></table></div>
 </section>{{end}}<section class="card" aria-labelledby="h-repos">
 <h2 id="h-repos">Repositories</h2>
 {{if .Repos}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-repos"><table class="repos">
@@ -181,7 +200,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{with .Detail}}<section class="session cards" aria-labelledby="h-main">
 <h1 id="h-main">Session <code>{{.ID}}</code></h1>
 <p class="links"><a href="/">Back to the sessions</a>{{if $.TimelineHref}} <a href="{{$.TimelineHref}}">Timeline</a>{{end}}</p>
-<p class="head-chips"><span class="badge">{{.HarnessName}}</span> <span id="h-state"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></span>{{if $.HeadModel}} <span class="chip chip--outline">{{$.HeadModel}}</span>{{end}}{{if $.HeadAgent}} <span class="chip chip--outline">{{$.HeadAgent}}</span>{{end}} <span class="chip chip--outline chip--wrap" id="h-tokens" title="Tokens declared by the harness">Tokens {{.TokensText}}</span> <span class="chip chip--outline chip--wrap" id="h-cost" title="Cost declared by the harness">Cost {{.CostText}}</span> <span class="chip chip--outline chip--wrap" id="h-branch" title="Branch and HEAD of the workspace">Branch {{.BranchText}}</span> <span class="chip chip--outline" title="{{.Root}}">{{.PathShort}}</span>{{if $.CodeHref}} <a class="chip chip--outline nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}} <span id="h-last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</span>{{if and (eq .Harness "claudecode") (eq .State "unknown")}}{{if .Guard.Held}} <span class="label" id="h-unknown">an unreaped execution holds the guard</span>{{else}} <span class="label" id="h-unknown">state unknown</span>{{end}}{{end}}</p>
+<p class="head-chips"><span class="badge">{{.HarnessName}}</span> <span id="h-state"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></span>{{if $.HeadModel}} <span class="chip chip--outline">{{$.HeadModel}}</span>{{end}}{{if $.HeadAgent}} <span class="chip chip--outline">{{$.HeadAgent}}</span>{{end}} <span class="chip chip--outline chip--wrap" id="h-tokens" title="Tokens declared by the harness">Tokens {{.TokensText}}</span> <span class="chip chip--outline chip--wrap" id="h-cost" title="Cost declared by the harness">Cost {{.CostText}}</span> <span class="chip chip--outline chip--wrap" id="h-branch" title="Branch and HEAD of the workspace">Branch {{.BranchText}}</span> <span class="chip chip--outline" title="{{.Root}}">{{.PathShort}}</span>{{if $.CodeHref}} <a class="chip chip--outline nowrap" href="{{$.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}} <span id="h-last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</span>{{if and (eq .Harness "claudecode") (eq .State "unknown")}}{{if .Guard.Held}} <span class="label" id="h-unknown">an unreaped execution holds the guard</span>{{else}} <span class="label" id="h-unknown">state unknown</span>{{end}}{{end}}{{if $.HolderLabel}} <span class="label" id="h-holder">{{$.HolderLabel}}</span>{{end}}</p>
 <p class="label" id="note-redaction">{{redactionLine}}</p>
 {{if .WaitingQuestion}}<section class="card waiting" aria-labelledby="h-wait"><h2 id="h-wait">Waiting for input</h2><p class="label">The session asked a question and nobody has answered it. Cirak never answers it: answer it in the session's own terminal.</p><pre class="msg-text">{{.WaitingQuestion}}</pre>{{if .WaitingISO}}<p class="label">Asked <time datetime="{{.WaitingISO}}" title="{{.WaitingAt}}">{{.WaitingRel}}</time></p>{{end}}</section>
 {{end}}<div class="card">

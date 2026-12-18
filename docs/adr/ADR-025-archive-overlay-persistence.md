@@ -110,10 +110,9 @@ One strict-JSON object (unknown keys refuse, like the lifecycle config, `interna
 ```
 
 - `session_id`: the existing global form `opencode:<id>`, validated with `opencode.ValidID` after the prefix; no
-  duplicates. **A `claudecode:` ID is never an entry** (it is a shape violation, so the file is invalid), and
-  `Archived` is never asked for one: the dashboard's Claude rows never consult the overlay
-  (`internal/mcp/dashsource.go:48-51` keeps `claudecode:` IDs out of the OpenCode path and the pending rows are
-  built without it), so ADR-021 sessions cannot be hidden or refused by the overlay.
+  duplicates. *(As decided in S6: a `claudecode:` ID was never an entry. **Superseded by amendment A1 (D77,
+  section 12):** the canonical `claudecode:<uuid>` is an entry; every other `claudecode:` form is still a shape
+  violation, so a file holding one is invalid.)*
 - `archived_at`: the Bridge's own clock (the same rule as the archive timestamp in ADR-022 7.1).
 - `principal`: the closed shape of the audit `principal` attribute (a label for the operator's eyes; it
   authorizes nothing).
@@ -432,3 +431,46 @@ The maintainer accepted every recommendation:
   poll is triggered by `Archived` (the catalog and dashboard lists); `ArchivedKnown`, the memory-only lookup of the
   `send_prompt` refusal (4.5, Q1), does no I/O, so in a reader process it sees a change only after the next list call
   has re-read the file. Installing the refusal in a reader process is a wiring decision for the startup task.
+
+## 12. Amendment A1: Claude Code sessions in the overlay (D77, 2026-12-17, task #1222)
+
+**Decision (D77, maintainer, option (a)).** The overlay is opened to Claude Code sessions, as the first slice of ADR-036 S2 (the Claude
+delete needs S1's archive-first guard, which needs an archived Claude session a human can see in the console).
+
+**As built.**
+- **Entry.** `overlay.ValidID` accepts the canonical `claudecode:<uuid>` exactly as `claudecode.ParseSessionID` admits it (lowercase hex,
+  nothing around it), next to `opencode:ses_...`. An uppercase, padded, truncated or otherwise non-canonical `claudecode:` form is an invalid
+  ID in a call and makes a file holding it invalid (the writer refuses to start; a reader is in the unknown state).
+- **Tools.** `archive_session` and `unarchive_session` accept a `claudecode:` session when the Claude adapter is enabled; `close_session`
+  stays an OpenCode tool. The guards are those of an OpenCode session: a read-only Bridge refuses; the session must be admitted by the
+  Claude ACL or root admission (`claudeSession`); its directory must be under a lifecycle root with the `archive` mode; the overlay must be
+  readable and this process must hold the write role; the cap `archive_per_hour` is shared; the authorization, the admission (same
+  directory) and the preconditions are checked again immediately before the one overlay write. "Idle" has the Claude meaning:
+  - the Bridge holds no guard and runs no child (ADR-021 section 6): the call holds the Claude executor's **lifecycle reservation**
+    (`runner.Executor.ReserveLifecycle`), refused `SESSION_BUSY` while a run holds the session, and a new run is refused `SESSION_BUSY`
+    while the reservation is held;
+  - no human `claude` holds the session: the single-writer scan (ADR-035 S3a, D74), before and again right before the write. `found` is
+    `SESSION_BUSY` reason `interactive_holder` (the pid is never in the message); anything but `none` is `FORBIDDEN` reason
+    `holder_scan_unknown`. The two-user mode has no scan, so it never archives a Claude session; an adapter without the scan or the
+    reservation is refused the same way.
+  The native transcript is not read: a session whose transcript ends with an unanswered question is idle once nothing runs or holds it.
+- **Send refusal.** The Claude executor consults the same overlay snapshot (memory only, keyed by the canonical ID) in the critical section
+  of its busy check, after the replay branch: a new run on an archived Claude session is refused `FORBIDDEN` reason `session_archived`, and
+  a replay of an earlier key still returns that execution. `cmd/cirak` installs it in every process that installs the OpenCode refusal.
+- **Dashboard.** An archived Claude row is hidden by default and shown, flagged archived, with `archived=1`; its detail follows the same
+  rule; an overlay that cannot answer fails the list (never a guess). `list_catalog` lists no Claude session, so it is unchanged.
+- **No format version bump.** The format stays `v:1`. An older binary already treats a `claudecode:` entry as a shape violation, so it fails
+  closed on exactly the files that hold one; a `v:2` would make it fail on every file, Claude entries or not.
+
+**Downgrade effect.** With at least one Claude entry in `overlay.json`, a binary from before A1 reads the file as invalid: a writer process
+refuses to start (`CIRAK_OVERLAY_DIR: ...`, D18 Q3) and a read-only process is in the unknown state (the catalog and the dashboard fail,
+archive is refused). Nothing is listed, hidden or deleted by a guess. Before a downgrade, `unarchive_session` every archived Claude session
+(or remove its entry with the overlay's own tools); a file without Claude entries is read by the older binary unchanged.
+
+**Tests (fakes only).** The overlay round-trip of a Claude entry across a reopen and the refusal of every non-canonical form (in a call and
+in a file); archive and unarchive of a Claude session (the entry, the reservation taken and released, the scan for the session's uuid and
+its own directory before and before the write); `found` refused without the pid; `unknown`, empty and any other word refused; a holder that
+appears between the checks; a Bridge run that holds the session (no scan without the reservation); the ACL, root, mode and read-only
+guards; `close_session` still OpenCode-only; an adapter without the guards; the executor's reservation against a run and a second
+reservation; the archived-send refusal and the replay; the wiring of the refusal; the dashboard rows, detail and the unknown overlay. The
+live behaviour is UNVERIFIED.

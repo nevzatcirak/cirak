@@ -15,13 +15,13 @@
     var q = fq.value.slice(0, 64), state = fstate.value, harness = fharness.value;
     if (live) {
       // one table: the session rows are filtered, and a group header row whose rows are all hidden is hidden with them (ADR-023 A2 S3)
-      var tbody = live.querySelector('tbody');
-      if (tbody) {
-        var sessionRows = [], groupRows = [];
-        tbody.querySelectorAll('tr').forEach(function (r) {
-          if (r.getAttribute('data-state')) { sessionRows.push(r); }
-          else if (r.getAttribute('data-group')) { groupRows.push(r); }
-        });
+      // the Agents table (D78) and the repository groups are two tbody elements: both are filtered
+      var sessionRows = [], groupRows = [];
+      live.querySelectorAll('tr').forEach(function (r) {
+        if (r.getAttribute('data-state')) { sessionRows.push(r); }
+        else if (r.getAttribute('data-group')) { groupRows.push(r); }
+      });
+      if (sessionRows.length) {
         D.filterRows(sessionRows, q.toLowerCase(), state, harness);
         groupRows.forEach(function (gr) {
           var group = gr.getAttribute('data-group');
@@ -131,13 +131,75 @@
     gr.appendChild(th);
     return gr;
   }
-  function sessionTable(list) {
+  // D78: a session of a configured agent workspace is a row of the Agents table, not of a repository group
+  function agentRow(s) {
+    var tr = el('tr');
+    tr.setAttribute('data-harness', s.harness);
+    tr.setAttribute('data-state', s.state);
+    var chip = el('span', s.state_label, D.chipClass(s.state_tone));
+    chip.setAttribute('title', s.state);
+    tr.appendChild(el('td')).appendChild(chip);
+    var td = el('td');
+    td.appendChild(el('span', s.harness_name, 'badge'));
+    td.appendChild(doc.createTextNode(' '));
+    var lab = el('span', s.agent_label);
+    lab.setAttribute('title', s.root);
+    td.appendChild(lab);
+    if (s.agent_project) { td.appendChild(doc.createTextNode(' ')); td.appendChild(el('span', s.agent_project, 'chip chip--outline')); }
+    td.appendChild(el('br'));
+    var href = safeHref(s.href);
+    if (href) { var a = el('a', s.title || s.id); a.setAttribute('href', href); td.appendChild(a); } else { td.appendChild(el('code', s.id)); }
+    if (s.archived) { td.appendChild(doc.createTextNode(' ')); td.appendChild(el('span', 'Archived', 'chip chip--outline')); }
+    if (typeof s.agent_code_href === 'string' && s.agent_code_href.indexOf('https') === 0 && s.agent_code_href.charAt(5) === ':') {
+      td.appendChild(doc.createTextNode(' '));
+      var c = el('a', 'Open in VS Code', 'nowrap');
+      c.setAttribute('href', s.agent_code_href);
+      c.setAttribute('rel', 'noopener noreferrer');
+      td.appendChild(c);
+    }
+    tr.appendChild(td);
+    var last = el('td');
+    if (s.last_activity_iso) {
+      var t = el('time', D.rel(s.last_activity_iso));
+      t.setAttribute('datetime', s.last_activity_iso);
+      t.setAttribute('title', s.last_activity);
+      last.appendChild(t);
+    } else { last.textContent = '-'; }
+    tr.appendChild(last);
+    return tr;
+  }
+  function agentTable(list) {
     var wrap = el('div', null, 'table-wrap');
     wrap.setAttribute('tabindex', '0');
     wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-labelledby', 'h-main');
+    wrap.setAttribute('aria-labelledby', 'h-agents-cap');
+    var table = el('table', null, 'sessions agents');
+    var acap = el('caption', 'Agent workspaces', 'visually-hidden');
+    acap.setAttribute('id', 'h-agents-cap');
+    table.appendChild(acap);
+    var head = el('tr');
+    ['State', 'Agent', 'Last activity'].forEach(function (t) {
+      var th = el('th', t);
+      th.setAttribute('scope', 'col');
+      head.appendChild(th);
+    });
+    table.appendChild(el('thead')).appendChild(head);
+    var body = el('tbody');
+    list.forEach(function (s) { body.appendChild(agentRow(s)); });
+    table.appendChild(body);
+    wrap.appendChild(table);
+    return wrap;
+  }
+  function sessionTable(list, withAgents) {
+    var wrap = el('div', null, 'table-wrap');
+    wrap.setAttribute('tabindex', '0');
+    wrap.setAttribute('role', 'region');
+    // with an Agents table above, the two regions need distinct names (the server does the same)
+    wrap.setAttribute('aria-labelledby', withAgents ? 'h-groups-cap' : 'h-main');
     var table = el('table', null, 'sessions');
-    table.appendChild(el('caption', 'Sessions grouped by repository', 'visually-hidden'));
+    var gcap = el('caption', 'Sessions grouped by repository', 'visually-hidden');
+    if (withAgents) { gcap.setAttribute('id', 'h-groups-cap'); }
+    table.appendChild(gcap);
     var head = el('tr');
     ['State', 'Session', 'Last activity'].forEach(function (t) {
       var th = el('th', t);
@@ -174,7 +236,10 @@
         archived ? base : base + '?archived=1', archived ? 'Hide archived' : 'Show archived'));
       return;
     }
-    live.appendChild(sessionTable(m.sessions));
+    var agents = m.sessions.filter(function (s) { return !!s.agent_label; });
+    var others = m.sessions.filter(function (s) { return !s.agent_label; });
+    if (agents.length) { live.appendChild(agentTable(agents)); }
+    if (others.length) { live.appendChild(sessionTable(others, agents.length > 0)); }
     if (m.truncated) { live.appendChild(el('p', m.truncated, 'label')); }
     if (fq && fstate && fharness) { applySessionFilter(); }
   }

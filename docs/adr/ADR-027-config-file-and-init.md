@@ -162,6 +162,7 @@ component for secrets and the config itself).
 | `server.tls.key_file` | string | `CIRAK_TLS_KEY` / `BRIDGE_TLS_KEY` | `""` | **yes (file)** |
 | `token.file` | string | `CIRAK_TOKEN_FILE` / `BRIDGE_TOKEN_FILE` | `""` | **yes (file)** |
 | `token.credential` | string | `CIRAK_TOKEN_CREDENTIAL` (new; no legacy name) | `""` | **yes (systemd credential name)** |
+| `auth.mode` | `bearer`, `both` or `oauth` | `CIRAK_AUTH_MODE` | `bearer` | no |
 | `token.expires` | RFC3339 | `CIRAK_TOKEN_EXPIRES` / `BRIDGE_TOKEN_EXPIRES` | `""` | no |
 | `harness.opencode.url` | string | `OPENCODE_URL` (unchanged, not legacy) | `http://127.0.0.1:4096` | no |
 | `harness.opencode.username` | string | `OPENCODE_SERVER_USERNAME` (unchanged) | `""` | no |

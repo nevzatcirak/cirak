@@ -41,7 +41,7 @@ var knownHarness = map[string]bool{harnessOpenCode: true, harnessClaudeCode: tru
 
 // Session state is one of idle|running|waiting_for_permission|unknown;
 // "completed" is an execution state and never a session state (section 5.1).
-var sessionStates = map[string]bool{"idle": true, "running": true, "waiting_for_permission": true, "waiting_for_input": true, "unknown": true}
+var sessionStates = map[string]bool{"idle": true, "running": true, "waiting_for_permission": true, "waiting_for_input": true, "active": true, "unknown": true}
 
 var executionStates = map[string]bool{"submitting": true, "running": true, "waiting_for_permission": true,
 	"completed": true, "failed": true, "interrupted": true, "unknown": true}
@@ -135,6 +135,11 @@ type sessionRow struct {
 	UnavailableSince *time.Time
 	// The question of a waiting_for_input session (D70): the redacted, capped text, its time (JSON and HTML) and the relative text (HTML only: it depends on the clock).
 	WaitingQuestion, WaitingAt, WaitingISO, WaitingRel string
+	// D78: an agent workspace row (console.agent_workspaces): the redacted label and project of the workspace whose path is exactly this row's root, the
+	// harness hint, and the VS Code link of the workspace (the Sessions page's Agents table).
+	IsAgent                                bool
+	AgentLabel, AgentProject, AgentHarness string
+	AgentCodeHref                          string
 	// ADR-023 A2 S5: the figures of the header chips, the list line and the JSON twin. Each is the dash when the harness declares nothing.
 	// Branch and Head are the raw (capped) values; BranchText is rebuilt from the redacted values by redactRow.
 	Branch, Head                     string
@@ -248,6 +253,8 @@ type page struct {
 	Rows       []sessionRow
 	// Groups are the rows of the sessions list grouped by repository (ADR-023 A2 S3); the list script groups the JSON model the same way.
 	SessionGroups []sessionGroup
+	// AgentRows are the rows of the configured agent workspaces (D78), shown in their own table above the repository groups; they are not in SessionGroups.
+	AgentRows []sessionRow
 	// The sessions screen (A1.4 item 1).
 	ListPage                            bool
 	State                               *stateBlock
@@ -260,6 +267,8 @@ type page struct {
 	// ClaudeTranscript is the compact, redacted transcript of a Claude session's history (the read_session_history
 	// source), newest last, for the detail page; empty for a non-Claude session or an unreadable history.
 	ClaudeTranscript []transcriptLine
+	// HolderLabel is the D74 single-writer verdict of a Claude session (ClaudeHolderSource), "" without the capability.
+	HolderLabel string
 	// Chart is the visual execution timeline of the session page (nil when no execution has a start time); HeadModel and HeadAgent are the
 	// model and agent of the newest execution that has them, for the header chips.
 	Chart                *tlChart
@@ -396,6 +405,8 @@ type dash struct {
 	dataNotice func() []DataNotice
 	// sessionLink is Options.SessionLink (ADR-037 S1).
 	sessionLink func(admittedRoots []string, root, harness, id string) (string, bool)
+	// agents are the configured agent workspaces by exact path (Options.AgentWorkspaces, D78); nil without the key.
+	agents map[string]AgentWorkspace
 }
 
 func newDash(src Source, opts Options) *dash {
@@ -408,7 +419,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces)}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then
@@ -469,7 +480,7 @@ func (d *dash) listHandler(base, active string) http.Handler {
 			d.unavailablePage(ctx, w, p)
 			return
 		}
-		p.Rows, p.Truncate = listRows(rows, d.red)
+		p.Rows, p.Truncate = d.listRows(rows)
 		total := len(p.Rows)
 		if flt.active() {
 			p.Rows, p.FilterNote = flt.apply(p.Rows, sessionsHref("", "", archived))
@@ -485,7 +496,10 @@ func (d *dash) listHandler(base, active string) http.Handler {
 		for i := range p.Rows {
 			p.Rows[i].LastRel = relTimeISO(now, p.Rows[i].LastISO)
 		}
-		p.SessionGroups = groupRows(p.Rows)
+		var groupable []sessionRow
+		groupable, p.AgentRows = splitAgentRows(p.Rows)
+		agentCodeHrefs(p.AgentRows, d.codeLink)
+		p.SessionGroups = groupRows(groupable)
 		switch {
 		case len(p.Rows) == 0 && flt.active():
 			p.State = &stateBlock{Class: "state", Heading: "No matching sessions", Text: "No session this Bridge lists matches this filter.",
@@ -633,6 +647,9 @@ func (d *dash) detailHandler() http.Handler {
 		}
 		p.Executions, p.Truncate = execRows(det.Executions, d.red)
 		p.ClaudeTranscript = transcriptRows(d.claudeTranscript(ctx, harness, id), d.red)
+		if v, ok := d.claudeHolder(ctx, harness, id); ok {
+			p.HolderLabel = v.Label()
+		}
 		p.Sig = execSignature(p.Executions)
 		clockRows(p.Executions, d.now().UTC())
 		p.Chart = buildChart(p.Executions, d.now().UTC())

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"sort"
 	"strings"
 	"time"
 )
@@ -59,8 +60,15 @@ type HolderScan struct {
 // that cannot be read counts ("possibly a holder"); one that vanished mid-scan does not. A scan that cannot finish returns ErrScanIncomplete and a
 // missing process list ErrScanUnavailable, never a count.
 func (s HolderScan) Holders(ctx context.Context, d string, own map[int]bool) (int, error) {
+	pids, err := s.HolderPIDs(ctx, d, own)
+	return len(pids), err
+}
+
+// HolderPIDs is Holders naming the processes: the sorted pids of every candidate it counts (an unreadable candidate included), so that a console can
+// show which process holds the session (D74). The count of Holders is its length.
+func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) ([]int, error) {
 	if s.FS == nil {
-		return 0, ErrScanUnavailable
+		return nil, ErrScanUnavailable
 	}
 	bound := s.Bound
 	if bound <= 0 {
@@ -74,15 +82,15 @@ func (s HolderScan) Holders(ctx context.Context, d string, own map[int]bool) (in
 	defer cancel()
 	pids, err := s.FS.PIDs()
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrScanUnavailable, err)
+		return nil, fmt.Errorf("%w: %v", ErrScanUnavailable, err)
 	}
 	if len(pids) > maxPIDs {
-		return 0, ErrScanIncomplete
+		return nil, ErrScanIncomplete
 	}
-	n := 0
+	var found []int
 	for _, pid := range pids {
 		if ctx.Err() != nil {
-			return 0, ErrScanIncomplete
+			return nil, ErrScanIncomplete
 		}
 		if own[pid] {
 			continue
@@ -92,7 +100,7 @@ func (s HolderScan) Holders(ctx context.Context, d string, own map[int]bool) (in
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			n++ // an owner that cannot be read is a possible holder
+			found = append(found, pid) // an owner that cannot be read is a possible holder
 			continue
 		case uid != s.UID:
 			continue
@@ -102,7 +110,7 @@ func (s HolderScan) Holders(ctx context.Context, d string, own map[int]bool) (in
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			n++
+			found = append(found, pid)
 			continue
 		}
 		match, unreadable := s.isClaude(pid, exe)
@@ -114,20 +122,21 @@ func (s HolderScan) Holders(ctx context.Context, d string, own map[int]bool) (in
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			n++
+			found = append(found, pid)
 			continue
 		}
 		if CwdRelated(cwd, d) {
-			n++
+			found = append(found, pid)
 		}
 	}
-	return n, nil
+	sort.Ints(found)
+	return found, nil
 }
 
 // isClaude reports whether the process runs an installed Claude Code: its exe lies in a family directory, or it is node with a command-line element
 // that does. unreadable is true for a node process whose command line cannot be read (it might be claude). The command line is read for node only.
 func (s HolderScan) isClaude(pid int, exe string) (match, unreadable bool) {
-	exe = strings.TrimSuffix(exe, " (deleted)") // the kernel's spelling of a binary replaced by an update
+	exe = trimDeleted(exe)
 	if underAny(exe, s.Families) {
 		return true, false
 	}
@@ -145,6 +154,9 @@ func (s HolderScan) isClaude(pid int, exe string) (match, unreadable bool) {
 	}
 	return false, false
 }
+
+// trimDeleted drops the kernel's spelling of a binary replaced by an update ("<path> (deleted)").
+func trimDeleted(exe string) string { return strings.TrimSuffix(exe, " (deleted)") }
 
 func underAny(p string, families []string) bool {
 	for _, f := range families {
