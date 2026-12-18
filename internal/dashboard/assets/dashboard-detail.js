@@ -56,6 +56,9 @@
         hl.appendChild(ht);
       } else { hl.textContent = '-'; }
     }
+    // the single-writer verdict of a Claude session (D74): the same text the page rendered, refreshed with each poll
+    var hh = byId('h-holder');
+    if (hh && typeof m.human_holder_label === 'string' && m.human_holder_label !== '') { hh.textContent = m.human_holder_label; }
     // the timeline changed shape: reload
     if (m.sig !== app.getAttribute('data-sig')) { window.location.reload(); return; }
     (m.executions || []).forEach(function (x) {

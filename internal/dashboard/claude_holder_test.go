@@ -15,12 +15,13 @@ import (
 type holderSource struct {
 	*fakeSource
 	word  string
+	pids  []int
 	calls []string
 }
 
-func (h *holderSource) ClaudeHolder(_ context.Context, harness, id string) string {
+func (h *holderSource) ClaudeHolder(_ context.Context, harness, id string) (string, []int) {
 	h.calls = append(h.calls, harness+"/"+id)
-	return h.word
+	return h.word, h.pids
 }
 
 func claudeHolderRig(word string) (*holderSource, http.Handler) {
@@ -95,5 +96,90 @@ func TestTheHolderCapabilityIsNotASourceMethod(t *testing.T) {
 	var _ Source = (*fakeSource)(nil) // fakeSource has no ClaudeHolder and is still a Source
 	if _, ok := Source(&fakeSource{}).(ClaudeHolderSource); ok {
 		t.Error("the plain fake source already implements the capability")
+	}
+}
+
+const holderUUID = "0b7d6c1e-4f5a-4b8c-9d2e-1a2b3c4d5e6f"
+
+func detailJSON(t *testing.T, h http.Handler) map[string]any {
+	t.Helper()
+	rec := serve(h, http.MethodGet, "/api/state/session/claudecode/"+holderUUID, "")
+	var m map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// D74: "found" carries the holders' pids (positive, sorted, without repeats, bounded); the other words carry none. Every word carries the console's label.
+func TestTheHolderPIDsComeWithFoundOnly(t *testing.T) {
+	src, h := claudeHolderRig("found")
+	src.pids = []int{4343, 4242, 4343, 0, -1, 9, 8, 7, 6, 5, 4, 3, 2}
+	m := detailJSON(t, h)
+	got, _ := json.Marshal(m["human_holder_pids"])
+	if string(got) != "[2,3,4,5,6,7,8,9]" {
+		t.Errorf("found: human_holder_pids = %s, want the 8 lowest positive pids", got)
+	}
+	src, h = claudeHolderRig("found") // a fresh handler: the detail JSON is kept between polls
+	src.pids = []int{4242}
+	m = detailJSON(t, h)
+	if m["human_holder_label"] != "single writer: held by another claude, pid 4242 (watch-only)" {
+		t.Errorf("found label: %v", m["human_holder_label"])
+	}
+	for word, label := range map[string]string{"none": "single writer: no other claude holds it", "unknown": "single writer: unknown (scan did not finish)",
+		"junk": "single writer: unknown (scan did not finish)"} {
+		src, h := claudeHolderRig(word)
+		src.pids = []int{4242}
+		m := detailJSON(t, h)
+		if _, ok := m["human_holder_pids"]; ok {
+			t.Errorf("%s carries pids: %v", word, m["human_holder_pids"])
+		}
+		if m["human_holder_label"] != label {
+			t.Errorf("%s label: %v, want %q", word, m["human_holder_label"], label)
+		}
+	}
+}
+
+// D74: the console detail page of a Claude session shows the same verdict as the JSON the extension reads; an unknown scan is never "busy".
+func TestTheConsoleDetailShowsTheHolderVerdict(t *testing.T) {
+	for word, want := range map[string]string{
+		"none":    "single writer: no other claude holds it",
+		"found":   "single writer: held by another claude, pid 4242 (watch-only)",
+		"unknown": "single writer: unknown (scan did not finish)",
+	} {
+		src, h := claudeHolderRig(word)
+		src.pids = []int{4242}
+		_, body, _ := v2Get(t, h, "/session/claudecode/"+holderUUID)
+		if !strings.Contains(body, `<span class="label" id="h-holder">`+want+`</span>`) {
+			t.Errorf("%s: the page does not show %q", word, want)
+		}
+		if word == "unknown" && strings.Contains(strings.ToLower(body[strings.Index(body, `id="h-holder"`):][:80]), "busy") {
+			t.Errorf("an unknown scan reads busy")
+		}
+	}
+	// an OpenCode session and a source without the capability show no verdict
+	_, h := claudeHolderRig("none")
+	if _, body, _ := v2Get(t, h, "/session/opencode/ses_aaa"); strings.Contains(body, `id="h-holder"`) {
+		t.Error("an OpenCode session shows a holder verdict")
+	}
+	claude := Session{Harness: "claudecode", ID: holderUUID, Root: "/srv/demo/work/site", State: "idle"}
+	plain := &fakeSource{rows: []Session{claude}, details: map[string]SessionDetail{"claudecode/" + claude.ID: {Session: claude}}}
+	if _, body, _ := v2Get(t, NewHandler(plain, nil), "/session/claudecode/"+holderUUID); strings.Contains(body, `id="h-holder"`) {
+		t.Error("a source without the capability shows a holder verdict")
+	}
+}
+
+// The detail poll refreshes the verdict from human_holder_label, as text (never markup).
+func TestTheDetailPollRefreshesTheHolderVerdictAsText(t *testing.T) {
+	b, err := assets.ReadFile("assets/dashboard-detail.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(b)
+	if !strings.Contains(js, "byId('h-holder')") || !strings.Contains(js, "hh.textContent = m.human_holder_label") {
+		t.Error("the detail poll does not refresh #h-holder from human_holder_label")
+	}
+	if strings.Contains(js, "innerHTML") {
+		t.Error("the detail script writes markup")
 	}
 }

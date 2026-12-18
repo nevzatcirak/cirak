@@ -8,4 +8,4 @@ const (
 )
 
 // AttachExtensionSHA256 is the sha256 of the pinned cirak-attach .vsix (64 lower-case hex characters).
-var AttachExtensionSHA256 = "c2e4d53ad15d8fff772c7d113e5c4d4eea8a52586de77255f6871b977f238c79"
+var AttachExtensionSHA256 = "8a3cd2e0561f8204416d9e6cc7078e1d618c9a0b7f38d0512f662871219df320"

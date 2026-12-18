@@ -44,6 +44,9 @@ type SingleUserRuntime struct {
 	Exists func(ctx context.Context, uuid string) (bool, error)
 	// Worker is the ADR-035 worker profile (slice S2); nil keeps every run read-only.
 	Worker *WorkerRuntime
+	// Holders is the D74 session-id single-writer scan the console asks before a human writer attach (nil: the answer is "unknown"). It gates no
+	// Cirak run: a worker start keeps the ADR-035 S3 checks of Worker.
+	Holders *SessionScan
 }
 
 const maxSingleDeny = 256

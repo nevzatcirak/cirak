@@ -267,6 +267,8 @@ type page struct {
 	// ClaudeTranscript is the compact, redacted transcript of a Claude session's history (the read_session_history
 	// source), newest last, for the detail page; empty for a non-Claude session or an unreadable history.
 	ClaudeTranscript []transcriptLine
+	// HolderLabel is the D74 single-writer verdict of a Claude session (ClaudeHolderSource), "" without the capability.
+	HolderLabel string
 	// Chart is the visual execution timeline of the session page (nil when no execution has a start time); HeadModel and HeadAgent are the
 	// model and agent of the newest execution that has them, for the header chips.
 	Chart                *tlChart
@@ -645,6 +647,9 @@ func (d *dash) detailHandler() http.Handler {
 		}
 		p.Executions, p.Truncate = execRows(det.Executions, d.red)
 		p.ClaudeTranscript = transcriptRows(d.claudeTranscript(ctx, harness, id), d.red)
+		if v, ok := d.claudeHolder(ctx, harness, id); ok {
+			p.HolderLabel = v.Label()
+		}
 		p.Sig = execSignature(p.Executions)
 		clockRows(p.Executions, d.now().UTC())
 		p.Chart = buildChart(p.Executions, d.now().UTC())
