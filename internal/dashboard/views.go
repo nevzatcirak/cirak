@@ -41,7 +41,7 @@ var knownHarness = map[string]bool{harnessOpenCode: true, harnessClaudeCode: tru
 
 // Session state is one of idle|running|waiting_for_permission|unknown;
 // "completed" is an execution state and never a session state (section 5.1).
-var sessionStates = map[string]bool{"idle": true, "running": true, "waiting_for_permission": true, "waiting_for_input": true, "unknown": true}
+var sessionStates = map[string]bool{"idle": true, "running": true, "waiting_for_permission": true, "waiting_for_input": true, "active": true, "unknown": true}
 
 var executionStates = map[string]bool{"submitting": true, "running": true, "waiting_for_permission": true,
 	"completed": true, "failed": true, "interrupted": true, "unknown": true}
@@ -135,6 +135,15 @@ type sessionRow struct {
 	UnavailableSince *time.Time
 	// The question of a waiting_for_input session (D70): the redacted, capped text, its time (JSON and HTML) and the relative text (HTML only: it depends on the clock).
 	WaitingQuestion, WaitingAt, WaitingISO, WaitingRel string
+	// D78: an agent workspace row (console.agent_workspaces): the redacted label and project of the workspace whose path is exactly this row's root, the
+	// harness hint, and the VS Code link of the workspace (the Sessions page's Agents table).
+	IsAgent                                bool
+	AgentLabel, AgentProject, AgentHarness string
+	AgentCodeHref                          string
+	// ADR-023 A2 S5: the figures of the header chips, the list line and the JSON twin. Each is the dash when the harness declares nothing.
+	// Branch and Head are the raw (capped) values; BranchText is rebuilt from the redacted values by redactRow.
+	Branch, Head                     string
+	TokensText, CostText, BranchText string
 }
 
 func harnessLabel(h string) (label, class string) {
@@ -163,8 +172,16 @@ func toRow(s Session) sessionRow {
 		Href: rowHref(s), Live: cellForLiveness(s.Liveness, s.UnavailableSince),
 		Liveness: s.Liveness, UnavailableSince: s.UnavailableSince,
 		WaitingQuestion: waitingQuestion(state, s.WaitingQuestion), WaitingAt: waitingAt(state, s.WaitingSince), WaitingISO: waitingISO(state, s.WaitingSince),
+		Branch: truncRunes(s.Branch, maxBranchRunes), Head: truncRunes(s.Head, maxHeadRunes),
+		TokensText: tokensText(s.Usage), CostText: costText(s.Usage), BranchText: branchText(truncRunes(s.Branch, maxBranchRunes), truncRunes(s.Head, maxHeadRunes)),
 	}
 }
+
+// maxBranchRunes and maxHeadRunes bound the branch name and the HEAD revision the page keeps (a full SHA-256 is 64 characters).
+const (
+	maxBranchRunes = 80
+	maxHeadRunes   = 64
+)
 
 // maxWaitingRunes caps the question shown on a page: the source caps it too, and this is the bound the page itself keeps.
 const maxWaitingRunes = 1500
@@ -210,6 +227,8 @@ type execRow struct {
 	// ADR-023 A2 S2: Anchor is the id of the table row and the target of the chart's bar link; Model and Agent are the execution's
 	// per-prompt selection after the redactor and the caps; updatedAt ends a terminal bar that has no Ended.
 	Anchor, Model, Agent string
+	// TokensText and CostText are the execution's declared usage (ADR-023 A2 S5), empty (not the dash) when the harness declares none for it.
+	TokensText, CostText string
 	updatedAt            time.Time
 }
 
@@ -234,6 +253,8 @@ type page struct {
 	Rows       []sessionRow
 	// Groups are the rows of the sessions list grouped by repository (ADR-023 A2 S3); the list script groups the JSON model the same way.
 	SessionGroups []sessionGroup
+	// AgentRows are the rows of the configured agent workspaces (D78), shown in their own table above the repository groups; they are not in SessionGroups.
+	AgentRows []sessionRow
 	// The sessions screen (A1.4 item 1).
 	ListPage                            bool
 	State                               *stateBlock
@@ -384,6 +405,8 @@ type dash struct {
 	dataNotice func() []DataNotice
 	// sessionLink is Options.SessionLink (ADR-037 S1).
 	sessionLink func(admittedRoots []string, root, harness, id string) (string, bool)
+	// agents are the configured agent workspaces by exact path (Options.AgentWorkspaces, D78); nil without the key.
+	agents map[string]AgentWorkspace
 }
 
 func newDash(src Source, opts Options) *dash {
@@ -396,7 +419,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces)}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then
@@ -457,7 +480,7 @@ func (d *dash) listHandler(base, active string) http.Handler {
 			d.unavailablePage(ctx, w, p)
 			return
 		}
-		p.Rows, p.Truncate = listRows(rows, d.red)
+		p.Rows, p.Truncate = d.listRows(rows)
 		total := len(p.Rows)
 		if flt.active() {
 			p.Rows, p.FilterNote = flt.apply(p.Rows, sessionsHref("", "", archived))
@@ -473,7 +496,10 @@ func (d *dash) listHandler(base, active string) http.Handler {
 		for i := range p.Rows {
 			p.Rows[i].LastRel = relTimeISO(now, p.Rows[i].LastISO)
 		}
-		p.SessionGroups = groupRows(p.Rows)
+		var groupable []sessionRow
+		groupable, p.AgentRows = splitAgentRows(p.Rows)
+		agentCodeHrefs(p.AgentRows, d.codeLink)
+		p.SessionGroups = groupRows(groupable)
 		switch {
 		case len(p.Rows) == 0 && flt.active():
 			p.State = &stateBlock{Class: "state", Heading: "No matching sessions", Text: "No session this Bridge lists matches this filter.",
@@ -717,6 +743,9 @@ func redactRow(red *Redactor, r *sessionRow) {
 	r.PathShort = shortPath(r.Root)
 	r.LifecycleRoot = displayText(red, r.LifecycleRoot, maxRootRunes)
 	r.WaitingQuestion = displayText(red, r.WaitingQuestion, maxWaitingRunes)
+	r.Branch = displayText(red, r.Branch, maxBranchRunes)
+	r.Head = displayText(red, r.Head, maxHeadRunes)
+	r.BranchText = branchText(r.Branch, r.Head)
 }
 
 // transcriptLine is one rendered line of the Claude transcript on the detail page: a role word ("user" or "assistant")

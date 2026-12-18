@@ -105,9 +105,14 @@ func (s *Server) claudeView(ctx context.Context, sess claudecode.Session) Sessio
 	// D70: a session that reads idle and whose native transcript ends with an unanswered question is waiting for input. Only "idle" is refined: a run of this Bridge, or
 	// an unknown outcome, is already a stronger statement and the transcript is not even read.
 	if v.State == "idle" {
-		if tl, ok := s.claudeNative(ctx, sess); ok && tl.Waiting != nil {
-			v.State = waitingForInputWord
-			v.WaitingInput = waitingView(*tl.Waiting, s.nativeClock())
+		if tl, ok := s.claudeNative(ctx, sess); ok {
+			switch {
+			case tl.Waiting != nil:
+				v.State = waitingForInputWord
+				v.WaitingInput = waitingView(*tl.Waiting, s.nativeClock())
+			case s.claudeActive(tl, s.nativeClock()):
+				v.State = activeWord // task #1237: a terminal-run session that is working
+			}
 		}
 	}
 	return v

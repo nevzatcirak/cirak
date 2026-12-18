@@ -67,6 +67,7 @@ var Keys = []Key{
 	{Path: "server.principal", Env: "CIRAK_PRINCIPAL", Guarded: true},
 	{Path: "server.tls.cert_file", Env: "CIRAK_TLS_CERT", Guarded: true, AbsPath: true},
 	{Path: "server.tls.key_file", Env: "CIRAK_TLS_KEY", Guarded: true, Secret: true, AbsPath: true},
+	{Path: "auth.mode", Env: "CIRAK_AUTH_MODE", Guarded: true, Default: "bearer"}, // ADR-039 S0: bearer | both | oauth
 	{Path: "token.file", Env: "CIRAK_TOKEN_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "token.credential", Env: "CIRAK_TOKEN_CREDENTIAL", Guarded: true, Secret: true},
 	{Path: "token.expires", Env: "CIRAK_TOKEN_EXPIRES", Guarded: true},
@@ -123,6 +124,7 @@ var Keys = []Key{
 	{Path: "console.hosts", Env: "CIRAK_CONSOLE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	{Path: "console.gate_secret_file", Env: "CIRAK_CONSOLE_GATE_SECRET_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "console.allowed_identities", Env: "CIRAK_CONSOLE_ALLOWED_IDENTITIES", Guarded: true},
+	{Path: "console.agent_workspaces", Env: "CIRAK_CONSOLE_AGENT_WORKSPACES", Guarded: true}, // D78: a JSON array of objects, kept as one string
 	// ADR-031 S5: the "Open in VS Code" deep link (https only; the host must be one of code_hosts).
 	{Path: "console.code_url", Env: "CIRAK_CONSOLE_CODE_URL", Guarded: true},
 	{Path: "console.code_hosts", Env: "CIRAK_CONSOLE_CODE_HOSTS", Kind: List, List: Comma, Guarded: true},

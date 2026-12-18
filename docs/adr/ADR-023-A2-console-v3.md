@@ -228,12 +228,24 @@ screenshots rendered from the fixtures when a browser is available**; this recor
    executions in the window, the zero-based bar, "since the Bridge started, newest 200" shown when the cap or a restart applies, the empty state, a gate test that the
    exact set of added routes is `/sessions` and `/api/state/overview` and that both are GET templates, an old `/` bookmark still answers, byte budget.
    Mutants: counts that do not sum, the bar drawn as a donut path, a state missing from the legend, the cap note dropped.
-5. **S5 Optional data and polish: DEFERRED by D50 (Q4).** Tokens and cost and the branch and HEAD chip are **not** in S1 to S4; S5 needs a separate maintainer
-   decision after the fields are verified against a live server. When it is decided: tokens and cost from the assistant messages already read for the timeline
-   (one extra field read, no new native call), branch and HEAD chips if a read-only source is approved, a sparkline in a table row; absent fields omitted, never
-   zero-filled; a hostile number clamped; redaction unchanged.
+5. **S5 Optional data: BUILT (D75 item 3, task #1223; D50 Q4 reversed).** Tokens and cost per session and per execution **where the harness declares them**, and the branch and HEAD
+   chip, in the session list, the session header and the JSON twins (`tokens_text`, `cost_text`, `branch_text`; per execution `tokens_text` and `cost_text`, omitted when undeclared).
+   **What is read, and from where (no new native call):**
+   - OpenCode: the assistant message's `info.cost` and `info.tokens{input, output, reasoning, cache{read, write}}`, decoded leniently from the same bytes as the message
+     (`opencode.Message.Usage`, unexported, so no tool schema or output changes), summed over the newest window the timeline already read. A session whose timeline has not been read
+     shows the dash; a sum over a window that has an older page is marked "(newest messages)". The cost unit is not stated by the server, so no currency sign is shown.
+   - Claude Code: the `cost_usd` of each turn's end record, already in the history store the row reads (cached); **zero means not reported**, because the record stores a plain
+     number. Claude's history has no token counts: tokens show the dash. The sum is over every turn, shown with `$` (the unit is stated: `total_cost_usd`).
+   - Branch and HEAD: OpenCode, the workspace the discovery already inspected; Claude, the same bounded, policy-checked `repository.Inspect` (HEAD, the ref and `packed-refs` under the
+     admitted root, 2 s budget), a failure is the dash. Branch and HEAD pass the page's redactor and caps (80 and 64 runes) like every other free-text field.
+   **Rules kept:** a value that is not declared shows the dash (never zero, never a guess); a declared 0 shows 0; a negative, non-finite or absurd number (over 10^12 tokens or 10^6 cost) is
+   read as not declared; the chips carry `chip--wrap` so a long branch wraps inside the 390 px row. **Limits:** the OpenCode figure is per last timeline read (not live); no sparkline
+   (optional, not built); the header chips are rendered with the page and are not updated by the 5 s poll; no screenshots (no headless browser in the sandbox; goldens
+   `detail-usage-declared.html` and `list-usage-declared.html` carry the declared form). Mutants killed: sum not summed, zero-filled dash, clamp removed (counts and cost),
+   Partial dropped, branch not redacted, currency sign without a stated unit, zero cost read as reported, the wrap rule removed, an empty branch chip without the dash, a user
+   message read as usage.
 
-Dependencies: S2 and S3 need S1; S4 needs S2 (the timeline component) and S3 (the nav and `/sessions`); S5 is not scheduled.
+Dependencies: S2 and S3 need S1; S4 needs S2 (the timeline component) and S3 (the nav and `/sessions`); S5 is built (D75).
 
 ## 9. Maintainer decisions (D50, 2026-12-03, PR #850 comment 7377731826)
 
@@ -279,3 +291,11 @@ Every P3 is folded or declined here in one line.
 | A P3-5 the redaction caveat inside a closed `<details>` | **Folded**: one visible line stays on every page that shows harness text; both ADR-031 S4 sentences stay in the page and in the JSON twin (section 5) |
 | A P3-6 the Hallmark commit date; the Overview twin | **Folded**: the commit is dated 2026-11-11 and A1.13 is task #469 of 2026-11-21 (section 1.1); the twin is stated (above) |
 | A note: 426 versus 422 visible words | **Declined as a finding**: a counting difference; B recomputed exactly 422 and 212 from the same golden, so the figures stay |
+
+## As built: agent workspaces (D78, task #1236)
+
+- **Key.** `console.agent_workspaces` (`CIRAK_CONSOLE_AGENT_WORKSPACES`), a JSON array of `{path,label,project,harness}` kept as one string like `console.allowed_identities`. `config.ParseAgentWorkspaces` is strict (unknown field, trailing data, more than 16 entries, relative or unclean path, `/`, duplicate path, label outside 1 to 40 printable characters, harness other than `opencode`/`claudecode`); `ValidateAgentWorkspacesUnder` requires every path under a configured lifecycle root. The start and `cirak config check` call the same function.
+- **Match.** A session is an agent row when its raw root equals a configured path exactly (not a prefix, not a parent). Label and project pass `displayText` (redactor and 40-rune cap).
+- **Where it shows.** Overview: an "Agents" card before Repositories (agent, project, harness, state chips, last activity, editor link); Sessions: an agents table before the repository groups. Agent sessions are not in Repositories or in the groups. `/api/state/overview` gains `agents`; `/api/state` rows gain `agent_label`, `agent_project`, `agent_harness`, `agent_code_href`. The list script draws the same two tables.
+- **Unchanged.** `Source` stays read-only; with the key unset or no session in a workspace, output is byte-identical.
+- **Delta (R1238-FIX-1, review #1242).** (1) The strict parser also refuses a key that differs only by case, a repeated key, `null` (the list, an entry or a field) and a non-string value, like `checkStrictKeys` in `internal/lifecycle/config.go`. (2) An archived agent session carries the `Archived` chip in the Agents table, server and script. (3) `cirak config check` **warns** (never refuses; the start accepts it) for a listed path that does not exist here or is not its own `EvalSymlinks` result, because sessions are matched by the exact root string the harness reports. (4) The `harness` hint no longer replaces what the sessions really are: the Overview badge lists the real harness names, and a hint naming a harness none of the sessions uses is added as `<name> (configured)`; a session's own badge was never touched. (5) With both tables on the Sessions page, the regions are named by their captions (`h-agents-cap`, `h-groups-cap`); without an agent workspace the one table keeps `h-main`, byte-identical. (6) The merge with `main` (#1228 tokens, cost and branch; #1250 Claude `active`) kept both sides of `poll.go` and `views.go`; no golden changed.

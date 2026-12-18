@@ -34,6 +34,11 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	if err != nil {
 		return nil, err
 	}
+	// D78: the agent workspaces (the homes of the project's workers) are shown apart from the repositories; an invalid list is a startup error.
+	agents, err := agentWorkspacesFromEnv(env, os.Geteuid())
+	if err != nil {
+		return nil, err
+	}
 	var src dashboard.Source = dashboard.NullSource{}
 	if cfg.Enabled() && source != nil {
 		src = source()
@@ -43,7 +48,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now)})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now)})
 	if err != nil {
 		return nil, err
 	}

@@ -14,6 +14,8 @@ type ingress struct {
 	// maxLifetime is CIRAK_TOKEN_MAX_LIFETIME (ADR-019), default 24h. It is
 	// validated in every mode and sets the minimum token length.
 	maxLifetime time.Duration
+	// authMode is CIRAK_AUTH_MODE (ADR-039): bearer by default; both and oauth need remote mode.
+	authMode security.AuthMode
 	// warnings are the startup warnings of the ingress settings: one line each, never a value.
 	warnings []string
 }
@@ -46,18 +48,29 @@ func readIngressAt(env func(string) string, now time.Time) (ingress, error) {
 	if c.maxLifetime, err = security.ParseTokenMaxLifetime(env("CIRAK_TOKEN_MAX_LIFETIME")); err != nil {
 		return c, err
 	}
+	mode, err := security.ParseAuthMode(env("CIRAK_AUTH_MODE"))
+	if err != nil {
+		return c, errors.New("CIRAK_AUTH_MODE must be bearer, both or oauth")
+	}
+	c.authMode = mode
 	if env("CIRAK_PUBLIC_ORIGIN") != "" || env("CIRAK_PRINCIPAL") != "" || c.cert != "" || c.key != "" {
 		if c.cert == "" || c.key == "" {
 			return c, errors.New("remote mode requires TLS certificate and key")
 		}
-		expires, err := time.Parse(time.RFC3339, env("CIRAK_TOKEN_EXPIRES"))
-		if err != nil {
-			return c, errors.New("CIRAK_TOKEN_EXPIRES must be RFC3339")
+		var expires time.Time
+		// oauth has no static token: its expiry is optional there (a given one must still be well formed)
+		if raw := env("CIRAK_TOKEN_EXPIRES"); mode != security.ModeOAuth || raw != "" {
+			expires, err = time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return c, errors.New("CIRAK_TOKEN_EXPIRES must be RFC3339")
+			}
 		}
-		c.remote, err = security.NewRemoteWithMaxLifetime(env("CIRAK_PUBLIC_ORIGIN"), env("CIRAK_PRINCIPAL"), expires, c.maxLifetime)
+		c.remote, err = security.NewRemoteWithMode(env("CIRAK_PUBLIC_ORIGIN"), env("CIRAK_PRINCIPAL"), expires, c.maxLifetime, mode)
 		if err != nil {
 			return c, err
 		}
+	} else if mode != security.ModeBearer {
+		return c, errors.New("CIRAK_AUTH_MODE both and oauth need remote mode (a public origin, a principal and TLS)")
 	}
 	if c.remote == nil && env("CIRAK_TOKEN_EXPIRES") != "" {
 		// Local mode: the deadline must be well formed, and a passed one is one warning without a value.

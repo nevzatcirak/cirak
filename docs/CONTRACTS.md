@@ -179,7 +179,9 @@ remote mode requires HTTPS, exact configured Host, matching or absent Origin,
 no query string, a single Authorization header and an unexpired credential.
 401 includes a Bearer challenge; boundary denials use 403, invalid query/path 400,
 and oversized POST 413. The principal is configured with its immutable ACL,
-never supplied by request headers. This is fixed-header auth, not OAuth.
+never supplied by request headers. In `bearer` mode (the default) this is fixed-header auth, not OAuth.
+
+**`auth.mode` (ADR-039 S0, D75; `CIRAK_AUTH_MODE`):** `bearer` (default), `both` or `oauth`. `bearer` is everything above, byte for byte. `both` and `oauth` need remote mode and make the boundary's rules **mode-dependent** (ADR-039 section 5.1, signed off by D75): the admitted paths are `/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/authorize` and `/token` (anything else 400); a query string is admitted only on `GET /authorize`, with the known parameters each once and bounded (any other query 400); HTTPS, the exact Host and the Origin rule are unchanged for every path; the static token's expiry stops only the static token (`401 invalid_token` on `/mcp`), not the documents or the OAuth paths; `oauth` starts with no static token and no `token.expires`, and answers 401 (never 500) without a credential; the 401 challenge names `resource_metadata`. The two documents are public and GET only; `/authorize` and `/token` answer 404 until ADR-039 S2 and S3.
 
 Token lifetime (ADR-019 option (2), accepted 2026-11-06):
 - `CIRAK_TOKEN_EXPIRES` (RFC3339) must be in the future and at most
@@ -1285,6 +1287,21 @@ at most 400 records; each text has its control characters (C0, DEL and C1) repla
 - **Residuals (same user; recorded, not controls).** (a) There is an intermediate component window between the chain re-check and the open: only the last component is `O_NOFOLLOW`, so an agent of the same user can swap a directory for a link in that window and point the reader at another single-link regular file of its own; what is read is
   still only `user` or `assistant` JSONL lines, redacted and capped, and the same agent can write the same content into its own transcript, so no new capability. (b) The same agent can append a fake `AskUserQuestion` line to its own transcript and make the console show a fake read-only "Waiting for input" card (escaped, redacted again, capped at 1500 characters, with no form or button).
 
+### Task #1237: last activity and `active` for a Claude session started in a terminal
+
+**Cause.** `ListByRoot` (the listing behind the console, `find_sessions` and `list_sessions`) built each listed session with its directory only, dropping the admitted chain that `AdmitByRoot` carried, so a listed
+terminal-run session had **no transcript modification time** (the console showed last activity "-") and the listing could not read its native tail. The adapter's `State` for such a session is `idle` whatever it is doing: it only
+knows the guard and the children of this Bridge.
+**Built.**
+- **`ListByRoot` carries `Admitted`** for host and worker sessions (the transcript path and the modification time of the `lstat` the discovery already makes; no new read).
+- **Last activity** of a Claude console row is the later of the Bridge's own record, the listing's modification time and the modification time of the native read (the fstat of the open file, fresher than the listing). It is still never a content read.
+- **`active`** is an additive session state, only ever a refinement of `idle` (as `waiting_for_input` is): the native read of the transcript says it changed **less than `liveness.no_progress_s`** ago (`CIRAK_LIVENESS_NO_PROGRESS_S`, default 120 s; a modification time more than that
+  in the future is not live) **and** the newest record of the main conversation is **not a finished assistant turn** (a prompt, a tool call or a tool result are unfinished; an assistant text is finished). `waiting_for_input` wins over it; `running` and `unknown` are never refined (the transcript is not read);
+  a failed, empty or unreadable read, a transcript with no modification time, and anything older leave `idle`. `get_session`, `find_sessions`, `list_sessions` and the console list and detail carry it; the `state` input enum of the listing tools names it (the tool contract golden gains the word);
+  `list_catalog`'s own closed filter is unchanged. The console chip reads "Active" (the info tone; the secondary tone stays reserved for states that await a human), the Sessions filter has `?state=active`.
+- **Limits.** The window is one threshold, not a model of the process: a model thinking for longer than the window with no write reads `idle` until its next record; a finished turn reads `idle` at once even if the process is still alive; the transcript is the only evidence (no process scan). The live state of the
+  desk's session is **UNVERIFIED** until it is re-checked on a real terminal-run session. An explicit-list (two-user) session still has no admitted transcript, so it keeps the adapter's state and no last activity from the transcript.
+
 ### ADR-033 S5: the console write surface (two POST templates; the projects socket)
 
 Off unless `console.projects_socket` (`CIRAK_CONSOLE_PROJECTS_SOCKET`) is set, in the gate **and** in the Bridge. It must be an absolute clean path, and neither `console.socket` nor the admin or dashboard
@@ -1323,7 +1340,7 @@ title, state, updated_at?, created_by_bridge, archived}], next_offset?, aggregat
 
 - Lists exactly the sessions the immutable ACL authorizes (same bounded discovery as
   `find_sessions`); it never lists a session outside the ACL and the lifecycle roots grant
-  nothing here. Filters are exact matches; `state` is `idle|running|waiting_for_permission|waiting_for_input|
+  nothing here. Filters are exact matches; `state` is `idle|running|waiting_for_permission|waiting_for_input|active|
   unknown` (`archived` is refused); `updated_since` is RFC 3339 and a session with no native
   update time never matches. Limit default 50, 1-200; offset 0-1000; session-ID order; a
   fresh view, not a snapshot; one total deadline of 10 s.
@@ -2012,6 +2029,7 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_DASHBOARD_SOCKET` | Path of a unix socket in a `0700` directory owned by the service user (the recommended transport, D17 Q1). |
 | `CIRAK_DASHBOARD_ADDR` | `host:port` where host is exactly `127.0.0.1` or `::1`; any other address is a startup error. Requests need a `Host` of `localhost`, `127.0.0.1` or `[::1]`. |
 | `CIRAK_DASHBOARD_REDACT_EXTRA` | **Slice-5a proposal name** (the ADR names none): a JSON array of at most 16 RE2 patterns of 1 to 256 bytes, additive to the shipped redaction list (always on). An invalid value is a startup error and is never logged. |
+| `CIRAK_CONSOLE_AGENT_WORKSPACES` (`console.agent_workspaces`) | D78: a JSON array of `{"path","label","project","harness"}` objects (strict: no unknown field, at most 16, absolute clean unique paths under a lifecycle root, label 1 to 40 printable characters). The console lists sessions whose directory equals a path exactly in an "Agents" section, apart from Repositories. Unset: nothing changes. |
 | `CIRAK_CONSOLE_CODE_URL` (`console.code_url`) | ADR-031 S5: the code-server address of the "Open in VS Code" deep link, `https://<host>` only (no userinfo, port, path, query or fragment). Set together with `console.code_hosts`; an invalid pair is a `config check`/`doctor` refusal and a startup error. Operator runbook: `docs/deploy/CONSOLE.md`. |
 | `CIRAK_CONSOLE_CODE_HOSTS` (`console.code_hosts`) | ADR-031 S5: comma-separated lower-case DNS names; the host of `console.code_url` must be byte-equal to one. The deep link is built only from a listed session's admitted root, percent-encoded; the session page then also shows the terminal commands as text. |
 | ADR-037 S1 (the OpenCode session link) | With the deep link configured, the session page of an **OpenCode** session links `https://<code host>/?folder=<root>&harness=opencode&session=opencode%3Ases_<id>`: the admitted folder, the harness and the qualified ID, built from the listed row only, and nothing else (no secret, path or command). (ADR-037 S2: a Claude session's link is built the same way, see the next row.) The first-party "Cirak attach" extension (`extension/cirak-attach`, built to a pinned `.vsix` outside the default Go build, hash in `PINNED.json`) reads the console list over GET, attaches only an idle, unheld session after an in-extension confirmation (`opencode attach <url> --session <id>`, closed argv, password through the environment only) and shows the console detail with take-over instructions for a busy one; it never interrupts or releases. See ADR-037 "As built". |
