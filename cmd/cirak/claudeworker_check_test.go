@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 )
 
 // ADR-035 slice S2 (D61): `config check` (and the start, through the same function) for harness.claude.worker_roots,
@@ -203,5 +205,18 @@ func TestWorkerConfigNamesAnUnrenderableLifecycleEntry(t *testing.T) {
 	n, out = c.run()
 	if n != 0 || !strings.Contains(out, `every worker start refuses: the entry "lost+found" under the credential directory .gh`) {
 		t.Fatalf("the credential entry is not named (%d refusals):\n%s", n, out)
+	}
+}
+
+// #1263 P3-2 (doctor and config check): the policy `claudeWorkerPolicy` builds refuses the same overlap as the start.
+func TestClaudeWorkerPolicyRefusesARootOverlappingTheExtensionsDir(t *testing.T) {
+	wc := &claudewire.WorkerConfig{Roots: []string{"/srv/w/a"}, Lifecycle: "/srv/w", ConfigBase: "/home/u/.local/state/cirak/claude-worker",
+		ExtensionsDir: "/srv/w/a/ext", OpenCode: []string{"/home/u/.config/opencode"}}
+	if err := claudeWorkerPolicy("/home/u", nil, wc).Check(); err == nil || !strings.Contains(err.Error(), "approved-extension directory") {
+		t.Errorf("a root containing the directory: %v", err)
+	}
+	wc.ExtensionsDir = "/home/u/.local/state/cirak/claude-worker-extensions"
+	if err := claudeWorkerPolicy("/home/u", nil, wc).Check(); err != nil {
+		t.Errorf("a separate directory: %v", err)
 	}
 }

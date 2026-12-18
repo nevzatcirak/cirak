@@ -1,6 +1,7 @@
 package claudewire
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,5 +125,34 @@ func writeExt(t *testing.T, st ExtensionStore, body string, mode os.FileMode) {
 	}
 	if err := os.Chmod(p, mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// #1263 P3-3: an error from Stat of the opened file is a refusal, never a nil dereference.
+func TestExtensionStoreStatErrorIsARefusal(t *testing.T) {
+	st := extStore(t)
+	writeExt(t, st, `{"version":1,"plugins":["a"],"mcp":[]}`, 0o600)
+	old := statOpened
+	defer func() { statOpened = old }()
+	statOpened = func(*os.File) (os.FileInfo, error) { return nil, errors.New("stat failed") }
+	_, _, err := st.Load("w", false)
+	if !errors.Is(err, claudecode.ErrExtensionStore) {
+		t.Errorf("Load with a failing Stat: %v", err)
+	}
+}
+
+// The same class in checkDir: an Lstat error that is not "does not exist" (a parent that cannot be searched) is a refusal, not a nil dereference.
+func TestExtensionStoreUnsearchableParentIsARefusal(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can search every directory")
+	}
+	parent := t.TempDir()
+	st := ExtensionStore{Dir: filepath.Join(parent, "ext"), UID: os.Geteuid()}
+	if err := os.Chmod(parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(parent, 0o700)
+	if _, _, err := st.Load("w", false); !errors.Is(err, claudecode.ErrExtensionStore) {
+		t.Errorf("Load under an unsearchable parent: %v", err)
 	}
 }

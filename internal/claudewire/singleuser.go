@@ -80,7 +80,7 @@ func workerRuntime(cfg SingleUserConfig, tree claudecode.TreeFS) (*claudecode.Wo
 	wc := cfg.Worker
 	pol := claudecode.WorkerPolicy{Home: cfg.Home, Deny: cfg.Deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress,
 		ConfigBase: wc.ConfigBase, OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain,
-		AccountExtensions: wc.AccountExtensions, MCPDeny: wc.MCPDeny}
+		AccountExtensions: wc.AccountExtensions, MCPDeny: wc.MCPDeny, ExtensionsDir: wc.ExtensionsDir}
 	if err := pol.Check(); err != nil {
 		return nil, nil, fmt.Errorf("claude: worker profile: %w", err)
 	}

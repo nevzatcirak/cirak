@@ -53,9 +53,12 @@ func (st ExtensionStore) Load(worker string, observed bool) (claudecode.Extensio
 		return claudecode.ExtensionSet{}, false, claudecode.ErrExtensionStore
 	}
 	defer f.Close()
-	fi, err := f.Stat()
+	fi, err := statOpened(f)
+	if err != nil {
+		return claudecode.ExtensionSet{}, false, claudecode.ErrExtensionStore
+	}
 	st2, ok := fi.Sys().(*syscall.Stat_t)
-	if err != nil || !ok || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || int(st2.Uid) != st.UID || fi.Size() > claudecode.MaxExtStoreBytes {
+	if !ok || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || int(st2.Uid) != st.UID || fi.Size() > claudecode.MaxExtStoreBytes {
 		return claudecode.ExtensionSet{}, false, claudecode.ErrExtensionStore
 	}
 	data, err := io.ReadAll(io.LimitReader(f, claudecode.MaxExtStoreBytes+1))
@@ -94,8 +97,11 @@ func (st ExtensionStore) checkDir(create bool) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return os.ErrNotExist
 	}
+	if err != nil {
+		return claudecode.ErrExtensionStore
+	}
 	sys, ok := fi.Sys().(*syscall.Stat_t)
-	if err != nil || !ok || !fi.IsDir() || fi.Mode().Perm() != 0o700 || int(sys.Uid) != st.UID {
+	if !ok || !fi.IsDir() || fi.Mode().Perm() != 0o700 || int(sys.Uid) != st.UID {
 		return claudecode.ErrExtensionStore
 	}
 	return nil
@@ -147,3 +153,6 @@ func (st ExtensionStore) Save(worker string, observed bool, set claudecode.Exten
 	}
 	return nil
 }
+
+// statOpened is the Stat of the opened store file (a seam for the test of its error path).
+var statOpened = func(f *os.File) (os.FileInfo, error) { return f.Stat() }
