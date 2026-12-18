@@ -20,7 +20,7 @@ import (
 )
 
 // claudeWorkerKeys are the worker keys: used only with harness.claude.mode single_user.
-var claudeWorkerKeys = []string{"CIRAK_CLAUDE_WORKER_ROOTS", "CIRAK_CLAUDE_WORKER_EGRESS", "CIRAK_CLAUDE_WORKER_MAX_TURNS",
+var claudeWorkerKeys = []string{"CIRAK_CLAUDE_WORKER_ROOTS", "CIRAK_CLAUDE_WORKER_EGRESS", "CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS", "CIRAK_CLAUDE_WORKER_MCP_DENY", "CIRAK_CLAUDE_WORKER_MAX_TURNS",
 	"CIRAK_CLAUDE_WORKER_RUN_MAX", "CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD", "CIRAK_CLAUDE_WORKER_MIN_FREE"}
 
 // claudeStateBase is the Cirak state directory of the caller ($XDG_STATE_HOME or ~/.local/state, then cirak). It is in the
@@ -185,7 +185,11 @@ func claudeWorkerConfig(env, sys func(string) string, home string, uid int, aclR
 		return nil, err
 	}
 	state := claudeStateBase(sys, home)
-	wc := &claudewire.WorkerConfig{Roots: roots, Lifecycle: lifecycleRoot, Egress: egress, ConfigBase: filepath.Join(state, "claude-worker"),
+	account, mcpDeny, err := claudeWorkerExtensions(env)
+	if err != nil {
+		return nil, err
+	}
+	wc := &claudewire.WorkerConfig{AccountExtensions: account, MCPDeny: mcpDeny, ExtensionsDir: filepath.Join(state, "claude-worker-extensions"), Roots: roots, Lifecycle: lifecycleRoot, Egress: egress, ConfigBase: filepath.Join(state, "claude-worker"),
 		RecordDir: filepath.Join(state, "claude-worker-created"), OpenCode: opencode, CommandDirs: claudeCommandDirs(env("CIRAK_CLAUDE_COMMAND")),
 		Toolchain: claudeWorkerToolchain(env, home), MaxTurns: turns, RunMax: runMax, MaxBudgetUSD: budget, MinFree: minFree}
 	pol := claudeWorkerPolicy(home, deny, wc)
@@ -216,7 +220,7 @@ func pathReal(p string) string {
 
 // claudeWorkerPolicy is the pure worker policy of a resolved worker configuration (the one the adapter builds from it).
 func claudeWorkerPolicy(home string, deny []string, wc *claudewire.WorkerConfig) claudecode.WorkerPolicy {
-	return claudecode.WorkerPolicy{Home: home, Deny: deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress, ConfigBase: wc.ConfigBase,
+	return claudecode.WorkerPolicy{AccountExtensions: wc.AccountExtensions, MCPDeny: wc.MCPDeny, Home: home, Deny: deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress, ConfigBase: wc.ConfigBase,
 		OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain}
 }
 
@@ -254,4 +258,32 @@ func claudeWorkerEntryProblems(home string, deny []string, wc *claudewire.Worker
 		}
 	}
 	return out
+}
+
+// claudeWorkerExtensions reads harness.claude.worker_account_extensions (D81) and harness.claude.worker_mcp_deny. The deny list is the maintainer's
+// display names (at most 32, each 1 to 64 of letters, digits, space and . + _ -, no duplicate); unset takes the D81 noise list.
+func claudeWorkerExtensions(env func(string) string) (bool, []string, error) {
+	on := false
+	switch v := env("CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS"); v {
+	case "", "0", "false":
+	case "1", "true":
+		on = true
+	default:
+		return false, nil, errors.New("harness.claude.worker_account_extensions must be true or false")
+	}
+	deny := splitList(env("CIRAK_CLAUDE_WORKER_MCP_DENY"), ",")
+	if env("CIRAK_CLAUDE_WORKER_MCP_DENY") == "" {
+		deny = claudecode.DefaultMCPDeny
+	}
+	if len(deny) > 32 {
+		return false, nil, errors.New("harness.claude.worker_mcp_deny lists more than 32 names")
+	}
+	seen := map[string]bool{}
+	for _, n := range deny {
+		if n == "" || len(n) > 64 || claudecode.CleanExtensionName(n) != n || strings.TrimSpace(n) != n || seen[strings.ToLower(n)] {
+			return false, nil, fmt.Errorf("harness.claude.worker_mcp_deny entry %q is not a connector display name (1 to 64 of letters, digits, space and . + _ -, no duplicate)", claudecode.CleanExtensionName(n))
+		}
+		seen[strings.ToLower(n)] = true
+	}
+	return on, append([]string{}, deny...), nil
 }

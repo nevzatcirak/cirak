@@ -1,0 +1,230 @@
+package claudecode
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// D81: the init check compares plugin and MCP server names to the builtin baseline and the approved set.
+
+func plug(names ...string) []any {
+	out := []any{}
+	for _, n := range names {
+		out = append(out, map[string]any{"name": n, "path": "/x/" + n})
+	}
+	return out
+}
+
+func srv(status string, names ...string) []any {
+	out := []any{}
+	for _, n := range names {
+		out = append(out, map[string]any{"name": n, "status": status})
+	}
+	return out
+}
+
+func extCfg(p *ExtensionPolicy) Config {
+	c := testCfg()
+	c.Extensions = p
+	return c
+}
+
+func initVerdict(t *testing.T, p *ExtensionPolicy, mods map[string]any) Verdict {
+	t.Helper()
+	m := NewMachine(extCfg(p))
+	m.Feed(line(initJSON(mods)))
+	return m.Verdict()
+}
+
+func passes(t *testing.T, name string, p *ExtensionPolicy, mods map[string]any) {
+	t.Helper()
+	v := initVerdict(t, p, mods)
+	if v.Decided && len(v.Violations) > 0 {
+		t.Errorf("%s: refused: %v %s", name, v.Violations, v.InitDetail)
+	}
+}
+
+func refuses(t *testing.T, name string, p *ExtensionPolicy, mods map[string]any, wantNames ...string) Verdict {
+	t.Helper()
+	v := initVerdict(t, p, mods)
+	if !v.Decided || v.Reason != "EXTENSIONS_UNAPPROVED" {
+		t.Fatalf("%s: verdict reason %q violations %v (want EXTENSIONS_UNAPPROVED)", name, v.Reason, v.Violations)
+	}
+	for _, n := range wantNames {
+		if !slices.Contains(v.ExtensionNames, n) {
+			t.Errorf("%s: names %v lack %q", name, v.ExtensionNames, n)
+		}
+	}
+	return v
+}
+
+func baseline() []any { return plug(BuiltinBaseline...) }
+
+func TestExtensionsBaselinePassesOffAndOn(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		passes(t, "baseline", &ExtensionPolicy{Account: on}, map[string]any{"plugins": baseline()})
+	}
+	passes(t, "empty", &ExtensionPolicy{}, map[string]any{"plugins": plug()})
+}
+
+func TestExtensionsExtraBuiltinRefuses(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		v := refuses(t, "extra builtin", &ExtensionPolicy{Account: on}, map[string]any{"plugins": plug(append(slices.Clone(BuiltinBaseline), "cc-plugin-new-thing")...)}, "cc-plugin-new-thing")
+		if len(v.ExtensionNames) != 1 {
+			t.Errorf("names %v: only the new one belongs in the error", v.ExtensionNames)
+		}
+	}
+}
+
+func TestExtensionsApprovedSyncedPluginPassesAndNewOneRefusesWithNamesOnly(t *testing.T) {
+	p := &ExtensionPolicy{Account: true, Plugins: []string{"design", "engineering"}}
+	passes(t, "approved", p, map[string]any{"plugins": append(baseline(), plug("design", "engineering")...)})
+	m := NewMachine(extCfg(p))
+	m.Feed(line(initJSON(map[string]any{"plugins": append(baseline(), plug("design", "surprise")...)})))
+	v := m.Verdict()
+	if v.Reason != "EXTENSIONS_UNAPPROVED" || !slices.Equal(v.ExtensionNames, []string{"surprise"}) {
+		t.Fatalf("reason %q names %v", v.Reason, v.ExtensionNames)
+	}
+	if strings.Contains(v.InitDetail, "/x/") || strings.Contains(v.InitDetail, "surprise") {
+		t.Errorf("the closed detail must carry counts, not names or paths: %q", v.InitDetail)
+	}
+	if !detailString.MatchString(v.InitDetail) {
+		t.Errorf("detail %q is not a closed turn_end detail", v.InitDetail)
+	}
+	// with the account opt-in off, the approved set is ignored
+	refuses(t, "off ignores store", &ExtensionPolicy{Plugins: []string{"design"}}, map[string]any{"plugins": append(baseline(), plug("design")...)}, "design")
+}
+
+func TestExtensionsConnectorInAnyStatusPassesAndNewOneRefuses(t *testing.T) {
+	p := &ExtensionPolicy{Account: true, MCP: []string{"claude.ai Gmail", "plugin:design:figma"}}
+	for _, st := range []string{"connected", "pending", "needs-auth", "failed", "disabled", "whatever-new"} {
+		passes(t, st, p, map[string]any{"plugins": baseline(), "mcp_servers": srv(st, "claude.ai Gmail", "plugin:design:figma")})
+	}
+	for _, st := range []string{"pending", "failed", "needs-auth"} {
+		refuses(t, "new connector "+st, p, map[string]any{"plugins": baseline(), "mcp_servers": srv(st, "claude.ai Slack")}, "claude.ai Slack")
+	}
+	// removals are fine: fewer than the approved set is not a refusal
+	passes(t, "removal", p, map[string]any{"plugins": baseline(), "mcp_servers": srv("connected", "claude.ai Gmail")})
+	passes(t, "none", p, map[string]any{"plugins": baseline(), "mcp_servers": srv("connected")})
+	refuses(t, "new connector", p, map[string]any{"plugins": baseline(), "mcp_servers": srv("connected", "claude.ai Gmail", "claude.ai Slack")}, "claude.ai Slack")
+	// the opt-in off: no MCP server at all
+	refuses(t, "off", &ExtensionPolicy{MCP: []string{"claude.ai Gmail"}}, map[string]any{"plugins": baseline(), "mcp_servers": srv("connected", "claude.ai Gmail")}, "claude.ai Gmail")
+}
+
+func TestExtensionsCirakConnectorIsRefusedEvenIfApproved(t *testing.T) {
+	p := &ExtensionPolicy{Account: true, MCP: []string{"claude.ai CIRAK MCP"}}
+	v := refuses(t, "cirak", p, map[string]any{"plugins": baseline(), "mcp_servers": srv("connected", "claude.ai CIRAK MCP")}, "claude.ai CIRAK MCP")
+	if !slices.Contains(v.Violations, "extensions_denied") || slices.Contains(v.Violations, "extensions_unapproved") {
+		t.Errorf("violations %v: a denied server is denied, not merely new", v.Violations)
+	}
+	// case does not matter; a worker_mcp_deny name is denied the same way
+	refuses(t, "case", p, map[string]any{"plugins": baseline(), "mcp_servers": srv("failed", "claude.ai cirak mcp")})
+	d := &ExtensionPolicy{Account: true, MCP: []string{"claude.ai Indeed"}, Deny: []string{"Indeed"}}
+	refuses(t, "noise", d, map[string]any{"plugins": baseline(), "mcp_servers": srv("connected", "claude.ai Indeed")}, "claude.ai Indeed")
+}
+
+func TestExtensionsUnknownListsAndOddNamesRefuse(t *testing.T) {
+	p := &ExtensionPolicy{Account: true}
+	for name, mods := range map[string]map[string]any{
+		"plugins absent":     {"plugins": nil},
+		"mcp absent":         {"mcp_servers": nil},
+		"plugin no name":     {"plugins": []any{map[string]any{"path": "/x"}}},
+		"mcp name not text":  {"mcp_servers": []any{map[string]any{"name": 7}}},
+		"plugins not a list": {"plugins": "none"},
+	} {
+		v := initVerdict(t, p, mods)
+		if v.Reason != "EXTENSIONS_UNAPPROVED" || !slices.Contains(v.Violations, "extensions_unknown") {
+			t.Errorf("%s: reason %q violations %v", name, v.Reason, v.Violations)
+		}
+	}
+	// a name with characters outside the closed set can never be approved, and is shown cleaned
+	odd := "evil\nname"
+	v := refuses(t, "odd", &ExtensionPolicy{Account: true, Plugins: []string{odd}}, map[string]any{"plugins": append(baseline(), plug(odd)...)})
+	for _, n := range v.ExtensionNames {
+		if strings.ContainsAny(n, "\n\x00") {
+			t.Errorf("name %q was not cleaned", n)
+		}
+	}
+	if len(v.ObservedPlugins) != len(BuiltinBaseline) {
+		t.Errorf("observed %v: an unsupported name must not be offered for approval", v.ObservedPlugins)
+	}
+}
+
+func TestExtensionsOtherInitFailuresKeepIdentityMismatch(t *testing.T) {
+	v := initVerdict(t, &ExtensionPolicy{Account: true}, map[string]any{"plugins": append(baseline(), plug("zzz")...), "cwd": "/elsewhere"})
+	if v.Reason != "IDENTITY_MISMATCH" {
+		t.Errorf("reason %q: a wrong directory is a mismatch even with an extension finding", v.Reason)
+	}
+}
+
+func TestExtensionsNilPolicyKeepsTheOlderRule(t *testing.T) {
+	v := initVerdict(t, nil, map[string]any{"plugins": plug("anything")})
+	if v.Reason != "IDENTITY_MISMATCH" || !slices.Contains(v.Violations, "plugins") {
+		t.Errorf("reason %q violations %v", v.Reason, v.Violations)
+	}
+}
+
+func TestExtensionsHookEventBeforeInitStillRefuses(t *testing.T) {
+	m := NewMachine(extCfg(&ExtensionPolicy{Account: true}))
+	m.Feed(line(mustJSON(map[string]any{"type": "system", "subtype": "hook_started", "session_id": testUUID})))
+	v := m.Verdict()
+	if !v.Decided || v.Reason != "IDENTITY_MISMATCH" {
+		t.Errorf("verdict %+v", v)
+	}
+}
+
+func TestWorkerSettingsRenderTheExtensionKeysPerMode(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		r := wkRun(t)
+		r.AccountExtensions, r.MCPDeny = on, []string{"Indeed", "Kiwi.com"}
+		inline, err := RenderWorkerSettings(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user, err := RenderWorkerUserSettings(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, doc := range map[string]string{"inline": inline, "user": user} {
+			wantSync, wantDis := `"syncClaudeAiPlugins":false`, `"disableClaudeAiConnectors":true`
+			if on {
+				wantSync, wantDis = `"syncClaudeAiPlugins":true`, `"disableClaudeAiConnectors":false`
+			}
+			for _, w := range []string{wantSync, wantDis, `"disableAllHooks":true`,
+				`{"serverName":"claude.ai CIRAK MCP"}`, `{"serverName":"claude.ai Indeed"}`, `{"serverName":"claude.ai Kiwi.com"}`,
+				`"mcp__claude_ai_CIRAK_MCP__*"`, `"mcp__claude_ai_Indeed__*"`, `"mcp__claude_ai_Kiwi_com__*"`} {
+				if !strings.Contains(doc, w) {
+					t.Errorf("on=%v %s lacks %s", on, name, w)
+				}
+			}
+			if strings.Contains(doc, `"allow"`) {
+				t.Errorf("%s carries an allow list: connector tools must stay on the permission path", name)
+			}
+		}
+	}
+	// the Cirak connector is denied with no configured list at all
+	r := wkRun(t)
+	doc, _ := RenderWorkerSettings(r)
+	if !strings.Contains(doc, `"claude.ai CIRAK MCP"`) || !strings.Contains(doc, `mcp__claude_ai_CIRAK_MCP__*`) {
+		t.Error("the Cirak connector is not denied by default")
+	}
+}
+
+func TestExtensionSetValidation(t *testing.T) {
+	good := ExtensionSet{Version: 1, Plugins: []string{"design"}, MCP: []string{"claude.ai Gmail"}}
+	if err := good.Valid(); err != nil {
+		t.Error(err)
+	}
+	for name, s := range map[string]ExtensionSet{
+		"version":   {Version: 2},
+		"empty":     {Version: 1, Plugins: []string{""}},
+		"bad chars": {Version: 1, MCP: []string{"a\nb"}},
+		"question":  {Version: 1, MCP: []string{"a?b"}},
+		"long":      {Version: 1, MCP: []string{strings.Repeat("a", 65)}},
+	} {
+		if s.Valid() == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

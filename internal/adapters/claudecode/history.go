@@ -550,7 +550,7 @@ var (
 	turnEndStates  = map[string]bool{"completed": true, "failed": true, "interrupted": true, "unknown": true}
 	turnEndRows    = map[string]bool{"0": true, "9": true, "6a": true, "9s": true, "6b": true, "1": true, "1s": true, "2": true, "8": true, "3": true, "4": true, "5": true, "6": true, "7": true, "10": true}
 	turnEndReasons = map[string]bool{"": true, "EXIT_UNCONFIRMED": true, "MONITOR_EXPIRED": true, "MANAGER_CLOSED": true, "ABORT_UNCONFIRMED": true,
-		"SUBMISSION_UNCONFIRMED": true, "IDENTITY_MISMATCH": true, "PROCESS_ENDED_WITHOUT_RESULT": true}
+		"SUBMISSION_UNCONFIRMED": true, "IDENTITY_MISMATCH": true, "EXTENSIONS_UNAPPROVED": true, "PROCESS_ENDED_WITHOUT_RESULT": true}
 	turnEndExits = map[string]bool{"": true, "zero": true, "nonzero": true, "signal": true, "unknown": true, "none": true}
 	enumString   = regexp.MustCompile(`^[A-Za-z0-9_.-]{0,64}$`)
 	detailString = regexp.MustCompile(`^[A-Za-z0-9_=+,.-]{1,96}$`)

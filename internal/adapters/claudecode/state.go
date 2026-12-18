@@ -19,6 +19,9 @@ type Config struct {
 	// PermissionMode is the permissionMode the init event must report: empty means "default" (every resume shape). The
 	// create bootstrap of ADR-035 S1 sets "dontAsk", the mode its argv pins.
 	PermissionMode string
+	// Extensions is the D81 approved-set policy of a worker run. Nil keeps the older rule (no plugin and no MCP server at all), which every other
+	// profile uses; non-nil replaces the plugins and mcp_servers count checks by names within the baseline and the approved set.
+	Extensions *ExtensionPolicy
 }
 
 // StepKind is the kind of one input to the machine, in the order it happened.
@@ -80,6 +83,10 @@ type Verdict struct {
 	// InitDetail names the failed init checks as closed words and counts ("session_id,mcp_servers=31,tools_extra=2"), never a
 	// value the CLI reported (R3-LIVE #809): it is how a live IDENTITY_MISMATCH is read without a debugger.
 	InitDetail string
+	// ExtensionNames are the new or denied plugin and MCP names of an EXTENSIONS_UNAPPROVED refusal, cleaned (CleanExtensionName); names only.
+	ExtensionNames []string
+	// ObservedPlugins and ObservedMCP are every name the refused init event reported (cleaned, at most 256 each): what `cirak claude extensions approve` shows.
+	ObservedPlugins, ObservedMCP []string
 
 	Subtype           string
 	TerminalReason    string
@@ -114,6 +121,7 @@ type Machine struct {
 
 	decided, latched bool
 	v                Verdict
+	extFinding       ExtensionFinding // the D81 init finding of the refused init event
 
 	initSeen, initOK bool
 	results          int
@@ -239,7 +247,11 @@ func (m *Machine) line(e Event) Action {
 			m.v.Violations = viol
 			m.v.InitDetail = m.initDetail(e.Init, viol)
 			m.interrupts = append(m.interrupts, "latch")
-			m.latch("0", "unknown", "IDENTITY_MISMATCH", "init_verification")
+			reason := "IDENTITY_MISMATCH"
+			if onlyExtensionViolations(viol) {
+				reason = "EXTENSIONS_UNAPPROVED" // D81: a distinct reason, so the operator reads "approve the set", not "wrong session"
+			}
+			m.latch("0", "unknown", reason, "init_verification")
 			return Action{Interrupt: "latch"}
 		}
 		m.initOK = true
@@ -279,6 +291,31 @@ func (m *Machine) countAfter(e Event) {
 	}
 }
 
+func cleanNames(l []string) []string {
+	if len(l) > maxExtNames {
+		l = l[:maxExtNames]
+	}
+	out := make([]string, 0, len(l))
+	for _, n := range l {
+		if ValidExtensionName(n) { // a name that cannot be approved is left out of the list approve shows; it stays "new" at every init
+			out = append(out, n)
+		}
+	}
+	return uniqSorted(out)
+}
+
+// onlyExtensionViolations reports a refusal that is about the D81 extension set alone: every other init check passed.
+func onlyExtensionViolations(viol []string) bool {
+	for _, v := range viol {
+		switch v {
+		case "extensions_unapproved", "extensions_denied", "extensions_unknown":
+		default:
+			return false
+		}
+	}
+	return len(viol) > 0
+}
+
 func (m *Machine) checkInit(i *InitInfo) []string {
 	if i == nil {
 		return []string{"init_unreadable"}
@@ -303,11 +340,28 @@ func (m *Machine) checkInit(i *InitInfo) []string {
 	if !contains(m.cfg.AllowedVersions, i.Version) {
 		v = append(v, "claude_code_version")
 	}
-	if !i.MCPServersKnown || i.MCPServers != 0 {
-		v = append(v, "mcp_servers")
-	}
-	if !i.PluginsKnown || i.Plugins != 0 {
-		v = append(v, "plugins")
+	if m.cfg.Extensions == nil {
+		if !i.MCPServersKnown || i.MCPServers != 0 {
+			v = append(v, "mcp_servers")
+		}
+		if !i.PluginsKnown || i.Plugins != 0 {
+			v = append(v, "plugins")
+		}
+	} else {
+		// D81: the observed names must be within the baseline and the approved set; the status of a server is never read.
+		if !i.MCPNamesKnown || !i.PluginNamesKnown {
+			v = append(v, "extensions_unknown")
+		} else if f := m.cfg.Extensions.Compare(i.PluginNames, i.MCPNames); !f.Empty() {
+			if len(f.Denied) > 0 {
+				v = append(v, "extensions_denied")
+			}
+			if len(f.NewPlugins)+len(f.NewMCP) > 0 {
+				v = append(v, "extensions_unapproved")
+			}
+			m.v.ExtensionNames = f.Names()
+			m.v.ObservedPlugins, m.v.ObservedMCP = cleanNames(i.PluginNames), cleanNames(i.MCPNames)
+			m.extFinding = f
+		}
 	}
 	if !i.ToolsKnown || !sameSet(i.Tools, m.cfg.Tools) {
 		v = append(v, "tools")
@@ -327,6 +381,12 @@ func (m *Machine) initDetail(i *InitInfo, viol []string) string {
 			out = append(out, countWord("mcp_servers", i != nil && i.MCPServersKnown, func() int { return i.MCPServers }))
 		case "plugins":
 			out = append(out, countWord("plugins", i != nil && i.PluginsKnown, func() int { return i.Plugins }))
+		case "extensions_unapproved":
+			out = append(out, "extensions_unapproved=plugins"+intWord(len(m.extFinding.NewPlugins))+"_mcp"+intWord(len(m.extFinding.NewMCP)))
+		case "extensions_denied":
+			out = append(out, "extensions_denied="+intWord(len(m.extFinding.Denied)))
+		case "extensions_unknown":
+			out = append(out, "extensions=unknown")
 		case "tools":
 			if i == nil || !i.ToolsKnown {
 				out = append(out, "tools=unknown")

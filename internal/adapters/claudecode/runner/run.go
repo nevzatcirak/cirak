@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -210,6 +211,13 @@ func (r *run) sync() {
 		if v.InitDetail != "" {
 			// which init checks failed, as closed words and counts (R3-LIVE #809): the existing error field, so the tool contract is unchanged
 			x.Error = reason + ": " + v.InitDetail
+			if len(v.ExtensionNames) > 0 {
+				// D81: the names only, cleaned; never a path, URL or value the CLI reported
+				x.Error += " (" + strings.Join(v.ExtensionNames, ", ") + "): run `cirak claude extensions approve " + r.workerName() + "` on the host"
+			}
+		}
+		if r.worker != nil && r.e.cfg.SingleUser != nil && r.e.cfg.SingleUser.Worker != nil {
+			recordObservedExtensions(r.e.cfg.SingleUser.Worker, r.worker.Name, v)
 		}
 	}
 	_ = r.e.cfg.History.EndTurn(r.uuid, r.id, claudecode.TurnEnd{State: v.State, Row: v.Row, Reason: v.Reason, Subtype: v.Subtype,
@@ -596,4 +604,12 @@ func (r *run) holderTick() {
 		return
 	}
 	r.scheduleHolderTick()
+}
+
+// workerName is the worker of this run (empty for a run that is not a worker run).
+func (r *run) workerName() string {
+	if r.worker == nil {
+		return "<worker>"
+	}
+	return r.worker.Name
 }
