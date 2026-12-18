@@ -44,6 +44,8 @@ type Execution struct {
 	// Model and Agent are the per-prompt selection of the execution (execution.Execution carries both), display data for the
 	// session header and its JSON twin (ADR-023 A2 section 2). They pass the page's redactor and caps before they are shown.
 	Model, Agent string
+	// Usage is the execution's declared usage (ADR-023 A2 S5): nil when the harness declares none. Display data.
+	Usage *Usage
 }
 
 // Liveness is the ADR-017 (A1 and A2) report-only block of one execution, copied from the Manager's record. Every
@@ -137,6 +139,11 @@ type Session struct {
 	// from a transcript, already redacted and capped by the source and redacted and capped again here. Read-only: Cirak never answers it.
 	WaitingQuestion string
 	WaitingSince    time.Time
+	// Usage is the session's declared tokens and cost (ADR-023 A2 S5), nil when none is declared; Branch and Head are the workspace's branch
+	// and HEAD revision from the read-only repository inspection (empty when unavailable). Display data only: the page shows the dash for
+	// what is absent and never guesses.
+	Usage        *Usage
+	Branch, Head string
 }
 
 // SessionDetail is one session with its executions, newest first.

@@ -72,6 +72,10 @@ type apiSession struct {
 	AgentProject string `json:"agent_project,omitempty"`
 	AgentHarness string `json:"agent_harness,omitempty"`
 	AgentCode    string `json:"agent_code_href,omitempty"`
+	// ADR-023 A2 S5: the figures as display text; the dash when the harness declares nothing (never zero, never a guess).
+	TokensText string `json:"tokens_text"`
+	CostText   string `json:"cost_text"`
+	BranchText string `json:"branch_text"`
 }
 
 type apiWaiting struct {
@@ -89,6 +93,9 @@ type apiExec struct {
 	// Model and Agent are the per-prompt selection after the redactor and the caps (ADR-023 A2 S2); omitted when the execution has none.
 	Model string `json:"model,omitempty"`
 	Agent string `json:"agent,omitempty"`
+	// TokensText and CostText are the execution's declared usage, omitted when the harness declares none for it (ADR-023 A2 S5).
+	TokensText string `json:"tokens_text,omitempty"`
+	CostText   string `json:"cost_text,omitempty"`
 	// Report and Permission are the liveness report and the pending-permission row of the CURRENT execution, as the
 	// same parts the page renders; the script rebuilds those two blocks from them without deciding any label.
 	Report     *reportView `json:"report,omitempty"`
@@ -243,7 +250,8 @@ func toAPISession(r sessionRow) apiSession {
 	return apiSession{Harness: r.Harness, ID: r.ID, Title: r.Title, Root: r.Root, LifecycleRoot: r.LifecycleRoot, Archived: r.Archived, State: r.State, Guard: g, Current: r.Current, LastActivity: r.LastActivity, Href: r.Href,
 		HarnessName: r.HarnessName, StateLabel: r.StateLabel, StateTone: r.StateTone, GuardText: r.GuardText, PathShort: r.PathShort, RootLabel: r.RootLabel, LastISO: r.LastISO,
 		Liveness: apiLivenessFor(r.Liveness, r.UnavailableSince, r.Live), WaitingInput: apiWaitingFor(r),
-		AgentLabel: r.AgentLabel, AgentProject: r.AgentProject, AgentHarness: r.AgentHarness, AgentCode: r.AgentCodeHref}
+		AgentLabel: r.AgentLabel, AgentProject: r.AgentProject, AgentHarness: r.AgentHarness, AgentCode: r.AgentCodeHref,
+		TokensText: r.TokensText, CostText: r.CostText, BranchText: r.BranchText}
 }
 
 func apiWaitingFor(r sessionRow) *apiWaiting {
@@ -331,6 +339,9 @@ func execRows(execs []Execution, red *Redactor) (out []execRow, truncated string
 			StateLabel: c.Label, StateClass: chipClass(c.Tone), StartedISO: isoTime(e.Started), Live: cellFor(e),
 			startedAt: e.Started, endedAt: e.Ended, updatedAt: e.Updated, Liveness: e.Liveness, UnavailableSince: e.UnavailableSince,
 			Anchor: anchorFor(id, seen), Model: displayText(red, e.Model, maxModelRunes), Agent: displayText(red, e.Agent, maxAgentRunes),
+		}
+		if u := e.Usage.sanitized(); u != nil {
+			row.TokensText, row.CostText = declaredText(tokensText(u)), declaredText(costText(u))
 		}
 		if e.Current {
 			row.Report = buildReport(e.Liveness, e.UnavailableSince)
@@ -443,7 +454,7 @@ func (d *dash) buildDetail(ctx context.Context, harness, id string) ([]byte, err
 	m.Truncated = trunc
 	for _, e := range execs {
 		m.Executions = append(m.Executions, apiExec{ID: e.ID, State: e.State, Started: e.Started, Updated: e.Updated, Ended: e.Ended, Current: e.Current,
-			Model: e.Model, Agent: e.Agent,
+			Model: e.Model, Agent: e.Agent, TokensText: e.TokensText, CostText: e.CostText,
 			Report: e.Report, Permission: e.Perm, Liveness: apiLivenessFor(e.Liveness, e.UnavailableSince, e.Live)})
 	}
 	m.Sig = execSignature(execs)

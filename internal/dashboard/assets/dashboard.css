@@ -233,6 +233,7 @@ main { padding-block: var(--space-4) var(--space-6); min-width: 0; }
   color: var(--chip-neutral); background: var(--tint-neutral);
 }
 
+.chip--wrap { white-space: normal; overflow-wrap: anywhere; max-width: 100%; min-width: 0; }
 .chip--ok { color: var(--chip-ok); background: var(--tint-ok); }
 .chip--info { color: var(--chip-info); background: var(--tint-info); }
 .chip--secondary { color: var(--chip-secondary); background: var(--tint-secondary); }

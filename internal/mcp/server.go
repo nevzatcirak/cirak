@@ -51,6 +51,9 @@ type Server struct {
 	nativeMu    sync.Mutex
 	nativeCache map[nativeKey]nativeEntry
 	nativeNow   func() time.Time
+	// ClaudeActiveWindow is how recently a terminal-run Claude session's transcript must have changed for the session to read `active` (task #1237). Zero is the
+	// liveness default (120 s, liveness.no_progress_s).
+	ClaudeActiveWindow time.Duration
 	// Create enables the create_session tool (ADR-022 S4). Nil leaves it unregistered.
 	Create *CreateConfig
 	// Archive enables archive_session, unarchive_session and close_session (ADR-022 S6, ADR-025).

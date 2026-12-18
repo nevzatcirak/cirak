@@ -270,7 +270,8 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 	}
 	out := make([]claudecode.Session, 0, len(list))
 	for _, a := range list {
-		out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir})
+		a := a
+		out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir, Admitted: &a}) // the chain and the transcript's mtime of the lstat the listing already made (task #1237)
 	}
 	for _, d := range h.workers {
 		wl, err := d.List(ctx)
@@ -279,7 +280,8 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 		}
 		for _, a := range wl {
 			if h.record.Has(a.UUID) { // Q9: only the sessions the Bridge created under a worker root
-				out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir})
+				a := a
+				out = append(out, claudecode.Session{ID: a.ID, Root: a.Dir, Admitted: &a})
 			}
 		}
 	}

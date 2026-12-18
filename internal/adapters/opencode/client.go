@@ -76,9 +76,87 @@ type MessageInfo struct {
 	// reads the presence rule from it.
 	Summary json.RawMessage `json:"summary,omitempty"`
 }
+
+// Usage is the declared token and cost usage of one assistant message. nil fields were not declared (or were not a finite
+// number inside the bounds below); they are never zero-filled.
+type Usage struct {
+	Input, Output, Reasoning, CacheRead, CacheWrite *int64
+	Cost                                            *float64
+}
+
+// maxUsageCount and maxUsageCost bound a declared number: anything above, below zero, or not finite is read as not declared.
+const (
+	maxUsageCount = 1_000_000_000_000
+	maxUsageCost  = 1_000_000.0
+)
+
+func usageCount(raw json.RawMessage) *int64 {
+	var f float64
+	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil || f != f || f < 0 || f > maxUsageCount {
+		return nil
+	}
+	n := int64(f)
+	return &n
+}
+
+// UsageOf reads info.cost and info.tokens{input, output, reasoning, cache{read, write}} of an ASSISTANT message. A user message,
+// or a message that declares none of them, returns ok=false.
+func usageFromRaw(role string, rawCost, rawTokens json.RawMessage) (u Usage, ok bool) {
+	if role != "assistant" {
+		return Usage{}, false
+	}
+	var c float64
+	if len(rawCost) > 0 && json.Unmarshal(rawCost, &c) == nil && c == c && c >= 0 && c <= maxUsageCost {
+		u.Cost = &c
+	}
+	var t struct {
+		Input     json.RawMessage `json:"input"`
+		Output    json.RawMessage `json:"output"`
+		Reasoning json.RawMessage `json:"reasoning"`
+		Cache     struct {
+			Read  json.RawMessage `json:"read"`
+			Write json.RawMessage `json:"write"`
+		} `json:"cache"`
+	}
+	if len(rawTokens) > 0 && json.Unmarshal(rawTokens, &t) == nil {
+		u.Input, u.Output, u.Reasoning = usageCount(t.Input), usageCount(t.Output), usageCount(t.Reasoning)
+		u.CacheRead, u.CacheWrite = usageCount(t.Cache.Read), usageCount(t.Cache.Write)
+	}
+	ok = u.Cost != nil || u.Input != nil || u.Output != nil || u.Reasoning != nil || u.CacheRead != nil || u.CacheWrite != nil
+	return u, ok
+}
+
 type Message struct {
 	Info  MessageInfo       `json:"info"`
 	Parts []json.RawMessage `json:"parts"`
+	// usage is the declared info.cost and info.tokens of an assistant message (ADR-023 A2 S5), filled by UnmarshalJSON. It is unexported on
+	// purpose: it never reaches a tool schema, a tool output or a golden of the MCP contract.
+	usage    Usage
+	hasUsage bool
+}
+
+// Usage returns the declared usage of an assistant message; ok is false for a user message or one that declares none.
+func (m Message) Usage() (Usage, bool) { return m.usage, m.hasUsage }
+
+// UnmarshalJSON decodes the message as before and, from the same bytes, the usage fields read leniently: a cost or tokens value of an unexpected
+// shape leaves the usage undeclared and never fails the history read.
+func (m *Message) UnmarshalJSON(b []byte) error {
+	type plain Message
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	var x struct {
+		Info struct {
+			Cost   json.RawMessage `json:"cost"`
+			Tokens json.RawMessage `json:"tokens"`
+		} `json:"info"`
+	}
+	*m = Message(p)
+	if json.Unmarshal(b, &x) == nil {
+		m.usage, m.hasUsage = usageFromRaw(m.Info.Role, x.Info.Cost, x.Info.Tokens)
+	}
+	return nil
 }
 
 // UnfinishedAssistant reports whether any assistant message in msgs has no

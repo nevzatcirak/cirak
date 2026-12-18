@@ -38,6 +38,16 @@ jobs:
           go version
           test "$(go env GOVERSION)" = go1.27.2
 
+      - name: Set up Node (the major that PINNED.json records, for the attach package build)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Verify Node
+        run: |
+          node --version
+          test "$(node -p "process.versions.node.split('.')[0]")" = 24
+
       - name: Check the GoReleaser configuration
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:

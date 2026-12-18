@@ -91,7 +91,7 @@ func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, pa
 		if page.Expand != "" {
 			return d.openCodeExpand(ctx, c, id, page)
 		}
-		in.Native = openCodeNative{c: c, id: id, red: page.Redactor}
+		in.Native = openCodeNative{c: c, id: id, red: page.Redactor, note: d.noteOpenCodeUsage}
 		in.WorkingTree = func(ctx context.Context) (dashboard.DiffResult, error) {
 			files, err := c.VCSDiff(ctx, opencode.VCSModeGit, -1)
 			if err != nil {
@@ -130,6 +130,8 @@ type openCodeNative struct {
 	c   *opencode.Client
 	id  string
 	red *dashboard.Redactor // the dashboard's redactor, applied before every cut (nil: the default list)
+	// note receives the messages of every window read and whether it reached the oldest message (ADR-023 A2 S5 usage); nil: not recorded.
+	note func(id string, msgs []opencode.Message, complete bool)
 }
 
 func (o openCodeNative) Window(ctx context.Context, limit int, before string) (dashboard.NativeWindow, error) {
@@ -139,6 +141,10 @@ func (o openCodeNative) Window(ctx context.Context, limit int, before string) (d
 	}
 	if err != nil {
 		return dashboard.NativeWindow{}, err
+	}
+	if o.note != nil && before == "" {
+		// only the newest window is summed: an older page would be added to a different set of messages
+		o.note(o.id, msgs, next == "")
 	}
 	conv, err := convertWindow(ctx, msgs, func(m opencode.Message) dashboard.NativeMessage { return convertMessage(o.red, m) })
 	if err != nil {
