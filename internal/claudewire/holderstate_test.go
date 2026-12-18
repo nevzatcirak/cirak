@@ -5,15 +5,15 @@ import (
 	"testing"
 )
 
-// ADR-037 S2: the production Harness answers the console's single-writer question. Without the ADR-035 worker profile (the two-user mode, or single-user
-// without worker_roots) there is no scan, and the answer is "unknown": a host that cannot scan never reports that nobody holds a session.
-func TestHarnessWithoutAWorkerProfileNeverAnswersNone(t *testing.T) {
+// ADR-037 S2: the production Harness answers the console's single-writer question. The two-user mode has no scan (D74 enables one in single_user only,
+// holderstate_su_test.go), and the answer is "unknown": a host that cannot scan never reports that nobody holds a session.
+func TestTwoUserHarnessNeverAnswersNone(t *testing.T) {
 	e := newEnv(t)
 	h := e.open(t)
 	var _ interface {
-		HolderState(ctx context.Context, dir string) string
+		HolderState(ctx context.Context, uuid, dir string) (string, []int)
 	} = h
-	if got := h.HolderState(context.Background(), e.root(t)); got != "unknown" {
+	if got, pids := h.HolderState(context.Background(), uuid1, e.root(t)); got != "unknown" || pids != nil {
 		t.Fatalf("no worker profile: %q, want unknown", got)
 	}
 }

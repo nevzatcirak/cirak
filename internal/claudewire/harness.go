@@ -227,11 +227,11 @@ func (h *Harness) Model() string { return h.ex.Model() }
 // Owns reports whether the execution belongs to this adapter.
 func (h *Harness) Owns(id string) bool { return h.ex.Owns(id) }
 
-// HolderState is the single-writer process scan of the worker profile for one session directory (ADR-037 S2, gated on ADR-035 section 4 S3): "none",
-// "found" or "unknown". The console reads it, read-only, before it lets a human open a writer terminal; an adapter without the worker profile answers
-// "unknown", never "none".
-func (h *Harness) HolderState(ctx context.Context, dir string) string {
-	return h.ex.HolderState(ctx, dir)
+// HolderState is the single-writer answer for one session (ADR-037 S2; ADR-035 section 4 S3; D74): "none", "found" with the holders' pids, or "unknown".
+// The console reads it, read-only, before it lets a human open a writer terminal. The single_user mode scans by session id (D74) and, with the worker
+// profile, also by directory; the two-user mode has no scan and answers "unknown", never "none".
+func (h *Harness) HolderState(ctx context.Context, uuid, dir string) (string, []int) {
+	return h.ex.HolderState(ctx, uuid, dir)
 }
 
 // Get is get_execution_status.
