@@ -529,7 +529,8 @@ type overviewView struct {
 	Legend        []stateBucket
 	Fleet         *fleetChart
 	Repos         []overviewRepo
-	Caption       string // "since the Bridge started, newest 200 executions"
+	Agents        []overviewAgent // D78: the configured agent workspaces with sessions, apart from Repos
+	Caption       string          // "since the Bridge started, newest 200 executions"
 	// WindowEmpty marks "executions exist, but none were observed in the last 24 hours" (the state bar is empty): the
 	// hero still shows "0 running now", and the state-bar region draws a worded empty state instead of a blank bar.
 	WindowEmpty bool
@@ -565,6 +566,9 @@ func (d *dash) overviewHandler() http.Handler {
 		for i := range p.Overview.Repos {
 			p.Overview.Repos[i].LastRel = relTimeISO(now, p.Overview.Repos[i].LastISO)
 		}
+		for i := range p.Overview.Agents {
+			p.Overview.Agents[i].LastRel = relTimeISO(now, p.Overview.Agents[i].LastISO)
+		}
 		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), relTime(now, now)
 		d.render(ctx, w, http.StatusOK, p)
 	})
@@ -598,9 +602,11 @@ func (d *dash) buildOverview(ctx context.Context) (overviewView, error) {
 	if ov.StateBar != nil {
 		ov.StateBarTotal = ov.StateBar.Total
 	}
-	rows, _ := listRows(sessions, d.red)
+	rows, _ := d.listRows(sessions)
 	ov.Fleet = buildFleet(execs, rows, now)
-	ov.Repos = buildRepos(rows, d.codeLink, archived)
+	repoRows, agentRows := splitAgentRows(rows)
+	ov.Repos = buildRepos(repoRows, d.codeLink, archived)
+	ov.Agents = buildAgents(agentRows, d.codeLink, archived)
 	ov.WindowEmpty = !ov.Hero.Empty && ov.StateBar == nil
 	ov.FleetEmpty = !ov.Hero.Empty && (ov.Fleet == nil || len(ov.Fleet.Lanes) == 0)
 	ov.Editor = d.codeLink != nil
@@ -626,6 +632,14 @@ type apiOverviewRepo struct {
 	LastActivity string               `json:"last_activity,omitempty"`
 }
 
+type apiOverviewAgent struct {
+	Label        string               `json:"label"`
+	Project      string               `json:"project,omitempty"`
+	Harness      string               `json:"harness"`
+	Sessions     []apiOverviewSession `json:"sessions"`
+	LastActivity string               `json:"last_activity,omitempty"`
+}
+
 type apiOverviewSession struct {
 	ID         string `json:"id"`
 	Href       string `json:"href,omitempty"`
@@ -640,7 +654,9 @@ type apiOverview struct {
 	Hero         apiOverviewHero   `json:"hero"`
 	StateBar     []stateBucket     `json:"state_bar"`
 	Repositories []apiOverviewRepo `json:"repositories"`
-	Caption      string            `json:"caption"`
+	// Agents is the D78 Agents table of the page (omitted without a configured agent workspace with a session).
+	Agents  []apiOverviewAgent `json:"agents,omitempty"`
+	Caption string             `json:"caption"`
 	// WindowEmpty is "executions exist, but none in the last 24 hours" (the fleet is not in the twin: it is the HTML
 	// timeline, and this flag carries the empty state).
 	WindowEmpty bool `json:"window_empty,omitempty"`
@@ -667,6 +683,13 @@ func (d *dash) buildOverviewJSON(ctx context.Context) ([]byte, error) {
 				StateLabel: s.StateLabel, StateTone: toneOfClass(s.StateClass)})
 		}
 		m.Repositories = append(m.Repositories, ar)
+	}
+	for _, a := range ov.Agents {
+		aa := apiOverviewAgent{Label: a.Label, Project: a.Project, Harness: a.Harness, Sessions: []apiOverviewSession{}, LastActivity: a.LastAbs}
+		for _, s := range a.Sessions {
+			aa.Sessions = append(aa.Sessions, apiOverviewSession{ID: s.ID, Href: s.Href, State: s.State, StateLabel: s.StateLabel, StateTone: toneOfClass(s.StateClass)})
+		}
+		m.Agents = append(m.Agents, aa)
 	}
 	return json.Marshal(m)
 }

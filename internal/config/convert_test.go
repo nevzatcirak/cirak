@@ -65,6 +65,8 @@ func sampleEnv(k Key) string {
 		return "https://bridge.example"
 	case k.Path == "harness.opencode.agent_permissions":
 		return `{"build":{"edit":"ask","bash":"ask"}}`
+	case k.Path == "console.agent_workspaces":
+		return `[{"path":"/srv/a","label":"A"}]`
 	case k.Path == "console.allowed_identities":
 		return `[{"user":"maintainer","email":"maintainer@example.test"}]`
 	}

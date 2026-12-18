@@ -218,6 +218,11 @@ func leaf(k Key, raw any) (Value, error) {
 				return Value{}, err
 			}
 		}
+		if k.Path == "console.agent_workspaces" && s != "" {
+			if _, err := ParseAgentWorkspaces(s); err != nil {
+				return Value{}, err
+			}
+		}
 		return Value{Str: s}, nil
 	case Bool:
 		b, ok := raw.(bool)
