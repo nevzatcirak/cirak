@@ -96,6 +96,10 @@ var Keys = []Key{
 	// exact host names. Absent worker_roots means no worker profile at all.
 	{Path: "harness.claude.worker_roots", Env: "CIRAK_CLAUDE_WORKER_ROOTS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
 	{Path: "harness.claude.worker_egress", Env: "CIRAK_CLAUDE_WORKER_EGRESS", Kind: List, List: Comma, Guarded: true},
+	// D81: the account's synced plugins and claude.ai connectors in worker sessions, under an approved set; the connector display names that never load
+	// (the Cirak connector is always denied and is not in this list).
+	{Path: "harness.claude.worker_account_extensions", Env: "CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS", Kind: Bool, Guarded: true, Default: "0"},
+	{Path: "harness.claude.worker_mcp_deny", Env: "CIRAK_CLAUDE_WORKER_MCP_DENY", Kind: List, List: Comma, Guarded: true, Default: "Indeed,ZipRecruiter,Expedia,Kiwi.com,lastminute.com,Windsor.ai,Remesh,Metaview,Crossbeam"},
 	{Path: "acl.roots", Env: "CIRAK_ALLOWED_ROOTS", Kind: List, List: PathList, Guarded: true, AbsPath: true},
 	{Path: "acl.sessions", Env: "CIRAK_ALLOWED_SESSIONS", Kind: List, List: Comma, Guarded: true},
 	{Path: "writer.lock_dir", Env: "CIRAK_WRITER_LOCK_DIR", Guarded: true, AbsPath: true},

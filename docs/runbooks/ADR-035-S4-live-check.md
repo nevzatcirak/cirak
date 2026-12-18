@@ -264,6 +264,21 @@ migration (ADR-035 section 6).**
 | (k) | (the denial is the socket tests' own sandbox expectations) | the repository's own `go test ./...` from a worker run with `TMPDIR=/tmp/cw-<w>`: the socket tests pass |
 | (l) | U13: `--allowedTools` with `Edit(//<d>/**)` comma-joined, and the same as separate arguments: a write outside `d` is denied | a write inside `d` succeeds, in the form `CheckArgvWorker` pins |
 
+### Extensions probes (D81, only with `harness.claude.worker_account_extensions` on)
+
+Run these on the throwaway user `cws4` with the pinned CLI, after the table above.
+
+| # | Probe | Expect |
+|---|---|---|
+| (m) | the first worker start with the opt-in on and **no** approved file | the run ends `unknown` with `EXTENSIONS_UNAPPROVED: ... (names) ...: run `cirak claude extensions approve <w>``; the error lists names only, no path or URL |
+| (n) | `cirak claude extensions show <w>` and `approve <w>` on the host | `show` prints the diff and writes nothing; `approve` writes only after the typed confirmation; the file is `0600` in a `0700` directory |
+| (o) | after approve, the same start | `completed`; **record the exact `plugins[].name` and `mcp_servers[].name` the init reported** (the builtin baseline in `BuiltinBaseline` is the D81 evidence and is UNVERIFIED until this line) |
+| (p) | the Cirak connector is not usable from the worker: ask the worker to call a Cirak connector tool | the call is denied, and the connector is absent from `mcp_servers` (if it appears, the run is refused) |
+| (q) | a connector write tool (send mail, create a document) from the worker under `dontAsk` | **denied** (`permission_denials`), not run: under `dontAsk` no MCP tool is allowed, see ADR-035 D81 "Write tools" |
+| (r) | a connector read tool | also denied under `dontAsk` (no allow rule exists); record it, it is DESIGN-QUESTION 2 of D81 |
+| (s) | rename a connector in claude.ai, start again | the renamed connector is a new name: refused until approved; a renamed Cirak connector is refused by the `cirak` name backstop only if its new name still contains `cirak` |
+| (t) | `claude.ai` connector `source`/URL field in `mcp_servers` | record whether init carries a URL (it would allow `serverUrl` denial, DESIGN-QUESTION 1 of D81) |
+
 Then run **one full worker turn on a toy repository**: it creates a branch, commits and pushes to the throwaway repository
 with the throwaway token.
 

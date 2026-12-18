@@ -570,6 +570,34 @@ func (e *Executor) selectProfile(dir, uuid, transcript string) (string, error) {
 	return root, nil
 }
 
+// workerExtensionPolicy is the D81 policy of one worker run: always set, so the init check compares names to the baseline and the approved set and
+// never falls back to the older "no plugin, no server" rule. With the account opt-in off the approved set is empty (only the builtin baseline loads, no
+// MCP server). With it on, the approved file is read: missing is the empty set (the first run is refused at init, listing what it observed, and the
+// maintainer runs `cirak claude extensions approve`); an unreadable, wrongly owned, wrongly moded or malformed file refuses the start.
+func workerExtensionPolicy(w *claudecode.WorkerRuntime, name string) (*claudecode.ExtensionPolicy, error) {
+	p := &claudecode.ExtensionPolicy{Account: w.Policy.AccountExtensions, Deny: w.Policy.MCPDeny}
+	if !p.Account {
+		return p, nil
+	}
+	if w.Extensions == nil {
+		return nil, execution.Fail("FORBIDDEN", "the approved-extension set is not available")
+	}
+	set, _, err := w.Extensions.Load(name, false)
+	if err != nil {
+		return nil, execution.Fail("FORBIDDEN", "the approved-extension set is unusable (run `cirak claude extensions show "+name+"`)")
+	}
+	p.Plugins, p.MCP = set.Plugins, set.MCP
+	return p, nil
+}
+
+// recordObservedExtensions writes the names a refused init reported, for `cirak claude extensions approve` to show; best effort, names only.
+func recordObservedExtensions(w *claudecode.WorkerRuntime, name string, v claudecode.Verdict) {
+	if w == nil || w.Extensions == nil || v.Reason != "EXTENSIONS_UNAPPROVED" || (len(v.ObservedPlugins) == 0 && len(v.ObservedMCP) == 0) {
+		return
+	}
+	_ = w.Extensions.Save(name, true, claudecode.ExtensionSet{Version: 1, Plugins: v.ObservedPlugins, MCP: v.ObservedMCP})
+}
+
 // workerListing is the names-only listing of the lifecycle root and of its credential directory, for the other-roots list.
 func workerListing(w *claudecode.WorkerRuntime) ([]string, []string, error) {
 	lc, err := w.Host.ListNames(w.Policy.Lifecycle)
@@ -624,11 +652,15 @@ func (e *Executor) workerPreflight(r *run, root, dir string) error {
 	if err := e.singleWriter(r, dir); err != nil {
 		return err
 	}
+	ext, err := workerExtensionPolicy(w, run.Name)
+	if err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.workerRoot, r.worker, r.runMax = root, &run, w.RunMax
 	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: dir, AllowedVersions: e.cfg.AllowedVersions,
-		Tools: claudecode.WorkerTools(), PermissionMode: "dontAsk"})
+		Tools: claudecode.WorkerTools(), PermissionMode: "dontAsk", Extensions: ext})
 	return nil
 }
 

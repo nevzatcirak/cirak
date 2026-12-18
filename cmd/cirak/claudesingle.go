@@ -706,6 +706,10 @@ func checkClaudeSingleUser(rep *report, env, sys func(string) string, roots []st
 			rep.warn("%s", claudeWorkerS4Warning)
 			if h, err := home(); err == nil {
 				if wc, err := claudeWorkerConfig(env, sys, h, uid, roots, claudeDenyList(env, sys, h, cfgPath)); err == nil {
+					if wc.AccountExtensions {
+						rep.ok("harness.claude.worker_account_extensions (D81): the account's synced plugins and claude.ai connectors load under a per-worker approved set (`cirak claude extensions show|approve <worker>`); the Cirak connector and %d named connector(s) never load", len(wc.MCPDeny))
+						rep.warn("worker extensions: claude.ai connector traffic goes through Anthropic and is NOT covered by harness.claude.worker_egress, and a plugin's MCP server runs outside the Bash sandbox")
+					}
 					for _, p := range claudeWorkerEntryProblems(h, claudeDenyList(env, sys, h, cfgPath), wc) {
 						rep.warn("worker profile: every worker start refuses: %s", p)
 					}

@@ -57,6 +57,10 @@ type WorkerConfig struct {
 	OpenCode    []string // the recorded OpenCode layout
 	CommandDirs []string // the directories of the claude command and its installed versions
 	Toolchain   []string
+	// D81: harness.claude.worker_account_extensions, harness.claude.worker_mcp_deny and the directory of the approved-extension files.
+	AccountExtensions bool
+	MCPDeny           []string
+	ExtensionsDir     string
 
 	MaxTurns     int
 	RunMax       time.Duration
@@ -75,7 +79,8 @@ type WorkerConfig struct {
 func workerRuntime(cfg SingleUserConfig, tree claudecode.TreeFS) (*claudecode.WorkerRuntime, map[string]*claudecode.Discovery, error) {
 	wc := cfg.Worker
 	pol := claudecode.WorkerPolicy{Home: cfg.Home, Deny: cfg.Deny, Roots: wc.Roots, Lifecycle: wc.Lifecycle, Egress: wc.Egress,
-		ConfigBase: wc.ConfigBase, OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain}
+		ConfigBase: wc.ConfigBase, OpenCode: wc.OpenCode, CommandDirs: wc.CommandDirs, Toolchain: wc.Toolchain,
+		AccountExtensions: wc.AccountExtensions, MCPDeny: wc.MCPDeny}
 	if err := pol.Check(); err != nil {
 		return nil, nil, fmt.Errorf("claude: worker profile: %w", err)
 	}
@@ -89,7 +94,11 @@ func workerRuntime(cfg SingleUserConfig, tree claudecode.TreeFS) (*claudecode.Wo
 	if host == nil {
 		host = OSWorkerHost{}
 	}
-	rt := &claudecode.WorkerRuntime{Policy: pol, Host: host, Record: claudecode.WorkerRecord{Dir: wc.RecordDir, UID: cfg.ServiceUID, FS: wc.RecordFS},
+	var exts claudecode.ExtensionStoreAPI
+	if wc.AccountExtensions && wc.ExtensionsDir != "" {
+		exts = ExtensionStore{Dir: wc.ExtensionsDir, UID: int(cfg.ServiceUID)}
+	}
+	rt := &claudecode.WorkerRuntime{Extensions: exts, Policy: pol, Host: host, Record: claudecode.WorkerRecord{Dir: wc.RecordDir, UID: cfg.ServiceUID, FS: wc.RecordFS},
 		Resolve: func(ctx context.Context, root, uuid string) (claudecode.Admitted, error) {
 			if d := discs[root]; d != nil {
 				return d.Resolve(ctx, uuid)
