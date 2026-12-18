@@ -8,20 +8,23 @@ schema or code is taken from it).
 **Relation to earlier decisions.** It builds on, and invents no API beyond: ADR-021 section 5 (the Bridge's own history store, built from the stream-json events of the runs it
 drives), ADR-021 A1 section 3.3 as amended by D70 (the one reader of an admitted transcript's tail, `claudecode.ReadTail`), ADR-023 and its amendments A1/A2 (the read-only
 dashboard, polling, the D34 script caps, server-rendered SVG), ADR-031 (the console gate: GET-only), ADR-035 (the worker profile, `system/init` start evidence, D81 extensions)
-and ADR-040 (PROPOSED: the live tail by polling with a cursor). D83 item 5 says the transcript view is the same in every mode and only its source changes; section 3 keeps that
-true by putting the source behind one interface. **Q1 would change ADR-021 A1 section 3.3** (what the Bridge may read of a transcript file) and is the first question.
+and ADR-040 (PROPOSED: the live tail by polling with a cursor). **It needs an ADR-031 gate amendment** (section 7, slice G0: a new session sub-path, a closed `view` word set, a bounded `q`, a per-item output route and the new script as an exact route); the console gate forwards nothing it does not name (`internal/console/gate.go`). D83 item 5 says the transcript view is the same in every mode and only its source changes; section 3 keeps that
+true by putting the source behind one interface. Revised 2026-12-18 (task #1300) to fold review #1297 (two P2 and six P3); it stays PROPOSED. **Q1 would change ADR-021 A1 section 3.3** (what the Bridge may read of a transcript file) and is the first question.
 
 ## 0. Summary of the recommendations
 
 | Question | Recommendation |
 |---|---|
 | Q1 read content of the JSONL | **Only for sessions Cirak runs** (worker profile and sessions driven by `send_prompt`); a terminal-run session keeps "last activity only" in this view. **But the primary source for those sessions is the Bridge's own history store, not the CLI's file** (Q4), so Q1 is needed only for what the store lacks. |
+| Q1b terminal-run sessions | Show the **existing D70 `ReadTail` tail** (the recent conversation text it already gives `read_session_history`) for a terminal-run session, with **no widening** of ADR-021 A1 section 3.3. Recommendation: yes. |
 | Q2 masking | Yes: the existing redaction rules on every text, every tool output capped at 4 KiB, the D34 caps kept. |
 | Q3 thinking | **Never shown.** (The history store never records it; `ReadTail` already skips it.) |
 | Q4 parsing and fields | In the **Bridge**, never the browser. Source order: the history store (documented stream events) first; the CLI's JSONL only for gaps, field by field, each marked UNVERIFIED with a "does not ship" outcome. The official pages say the JSONL entry format is **internal and changes between versions**. Unknown entry types are counted and shown as one neutral row, never parsed further. |
 | Q5 live updates | Polling with a cursor over the existing dashboard socket (ADR-040's `GET .../tail`), **no new script beyond one page script inside the D34 caps**; filters and search are **server-side GET parameters**, not script. |
-| Order | T0 evidence, then the read-only model and page from the history store (T1 to T3), then the right rail (T4), live follow (T5), the JSONL reader only if Q1 and Q4 ask for it (T6). |
-| Maintainer | Five DESIGN-QUESTIONs (section 8), each with a recommendation. |
+| Q6 tool output | **Not in the page.** A tool row shows name, summary and outcome; the output (capped at 4 KiB, redacted) is fetched **per item** by a GET route, as the ADR-031 timeline does. The alternative (outputs inside the page, `<details>`) is a new exposure and is asked, not assumed. |
+| Order | T0 evidence and the **gate amendment G0** first, then the read-only model and page from the history store (T1 to T3), then the right rail (T4), live follow (T5), the JSONL reader only if Q1 and Q4 ask for it (T6). |
+| Gate | The route is `/session/{harness}/{id}/transcript`; slice **G0** amends ADR-031 first (route, `view` and `q` values, output route, script pin). T1, T3, T5 depend on it. |
+| Maintainer | Seven DESIGN-QUESTIONs (section 8: Q1, Q1b, Q2 to Q6), each with a recommendation. |
 
 ## 1. Context (what exists, verified against `main` `4619966`, 2026-12-18)
 
@@ -37,21 +40,23 @@ true by putting the source behind one interface. **Q1 would change ADR-021 A1 se
    than the question carries its name only, never its input**; thinking blocks are skipped. It serves `read_session_history` and `waiting_for_input` for a session the Bridge did not
    run. This ADR does not widen it unless Q1 is answered yes.
 4. **The console polls; it does not stream.** `GET /api/state/session/<harness>/<id>` is cached 1 s with `ETag`/304; the page scripts follow D34 (ADR-023 A1.17: each script at most
-   16 KiB, all at most 32 KiB, `script-src 'self'`) and a test forbids `innerHTML`, `eval`, `WebSocket`, `EventSource`, `sendBeacon`, `POST` (`d34_scripts_test.go`). Charts are
+   16 KiB, all at most 32 KiB, `script-src 'self'`) and tests forbid `innerHTML`, `eval`, `WebSocket`, `EventSource`, `sendBeacon` and a write method (the scan of every script is `internal/dashboard/poll_test.go:318`; the A1.6 list and the size caps are `internal/dashboard/v2s1_script_test.go:59-70`; `d34_scripts_test.go` tests the assets, the CSP and inline scripts, not that list). ADR-040 section 1 item 3 cites `d34_scripts_test.go` for the same claim; that citation is to be corrected in a later cleanup of ADR-040, not in this record. Charts are
    server-rendered SVG with presentation attributes and class names (ADR-023 A2: no `style` attribute, no external URL).
+   **The gate only forwards what it names** (`internal/console/gate.go`): the session routes are `/session/{harness}/{id}` and the sub-paths `turn/<id>`, `timeline` and `timeline/item/<item>` (`matchSessionPath`, lines 436-455); the exact routes and the prefixes are pinned literally (`TestGateExactRoutesArePinned`, `routes_test.go:62`); and `cleanQuery` (lines 571-600) keeps a closed set of query pairs (`archived`, `page`, `before`, `limit`, `repo`, `state`, `harness`) and **silently drops every other**. A tool's output is deliberately not carried in the timeline page: it is behind the per-item expand route (ADR-031 section 4; `internal/mcp/dashsource_timeline.go:196`), and `read_session_history` returns tool output only under `parts=all`.
 5. **Start evidence is read but mostly discarded.** The `system/init` check (ADR-021 section 8.3 item 4, ADR-035, D81) compares the permission mode, the plugin and MCP-server
    **names**, the tools and the version; only a refusal keeps a closed `InitDetail` and, for D81, the observed names. A successful init is not stored.
 6. **What the official pages document** (read 2026-12-18 by a read-only subagent; output treated as data):
    - https://code.claude.com/docs/en/sessions: the transcript lives at `~/.claude/projects/<project>/<session-id>.jsonl`, and "the entry format is internal to Claude Code and changes
-     between versions, so scripts that parse these files directly can break on any release". Field names, entry types, content block types, usage and cost fields: **NOT FOUND**.
-   - https://code.claude.com/docs/en/headless: the stream-json events (`system/init` lists model, tools, MCP servers and plugins; `assistant`/`user` carry `parent_tool_use_id`, which
-     is `null` for the main conversation; `result` has the final text, the running cost, `session_id`, `is_error`, `permission_denials`). `usage` is named without a field list;
+     between versions, so scripts that parse these files directly can break on any release". The page names the **kinds** of entry in one sentence (a message, a tool use or result, a record
+     of a request sent to the model, a metadata entry) but **no field**: field names, content block types, usage and cost fields are **NOT FOUND**. The page points to `/export` and to the
+     hook input `transcript_path` instead of parsing the files (alternatives, section 5).
+   - https://code.claude.com/docs/en/headless: the stream-json events (`system/init` lists model, tools, MCP servers and plugins; `assistant`/`user` of a **subagent** carry `parent_tool_use_id` (that it is `null` for the main conversation is **NOT FOUND** on these two pages); `result` has the final text, the running cost, `session_id`, `is_error`, `permission_denials`). `usage` is named without a field list;
      `duration_ms`, `num_turns` and `terminal_reason` were **NOT FOUND** on that page (the Bridge already decodes them from the pinned CLI, ADR-021, which is observation, not
      documentation). Thinking in the main stream and `tool_use_id` linking of a result to its call: **NOT FOUND** (the Bridge pairs them since ADR-017 A2 S4).
 
 ## 2. The design (what the page shows)
 
-One route per session, `GET /sessions/claudecode/<id>/transcript` (a new GET template; the gate stays GET-only). Everything below is rendered **by the Bridge as escaped HTML and
+One route per session, `GET /session/claudecode/<id>/transcript` (a new GET template **in the existing shape of the gate**, `/session/{harness}/{id}/transcript`, added by slice G0; the gate stays GET-only). Everything below is rendered **by the Bridge as escaped HTML and
 inline SVG**; the browser filters nothing and parses nothing.
 
 **2.1 Session header.** State, harness, profile (for example `worker cws4`), sandbox and egress words, the pinned CLI version, the session id, and two links: **Follow live** (section
@@ -60,27 +65,32 @@ inline SVG**; the browser filters nothing and parses nothing.
 **2.2 Run strip.** Each Cirak run (the create bootstrap and every `send_prompt`) is one bar on a time axis; the bar's length is the run's duration. Kinds are told apart **by label
 and by pattern, never by colour alone**: *completed* (solid, label `done`), *ended on denial* (striped, label `denied ×n`), *bootstrap* (outlined, label `bootstrap`), *unresolved*
 (dotted, label `unresolved`). Above it the totals: duration, cost, tokens (tokens only where the source gives them, section 3). The axis is linear over the session's span, a bar is
-at least 6 px wide, and a gap longer than 15 minutes is drawn as one break mark, so a session that lasted days stays readable. Each bar is a link to its run in the transcript.
+at least 6 px wide, and a gap longer than 15 minutes is drawn as one break mark, so a session that lasted days stays readable. Each bar is a link to its run in the transcript. **Accessibility** (ADR-023 A2 rules for a chart): the strip has a **table alternative**, present and linked (one row per run: kind, start, duration, cost, denials), each kind has a colour pair with a stated contrast and is also told apart by pattern and label, no `style` attribute, and every bar carries text for a screen reader ("run 3, denied ×2, 41 s"), so nothing depends on seeing the picture.
 
 **2.3 Transcript grouped by run.** A **run header** (state, denial count, start, duration, cost, tokens), then in order:
 - the **prompt**, with its source ("Claude Chat via CIRAK_MCP", from the principal and the key-hash prefix, never the key);
 - the **assistant prose** (text blocks);
-- **tool calls as one row each**: tool name, the command or path (a short, redacted summary), the outcome (exit code, duration, line count; `+`/`-` counts for an edit), and the
-  output **behind a native `<details>`** (so no script);
+- **tool calls as one row each**: tool name, the command or path (a short, redacted summary), the outcome (exit code, duration, line count; `+`/`-` counts for an edit); the **output is not in the page**: the row has a "show output" link to a per-item GET route
+  (`/session/claudecode/<id>/transcript/output/<item>`, slice G0), which answers one redacted output capped at 4 KiB, as the ADR-031 timeline does (Q6);
 - **denials** (sandbox, dontAsk permission) as highlighted rows with a text label;
 - **thinking: not shown** (Q3);
-- **subagent (sidechain) threads collapsed** to one line each (the `parent_tool_use_id` of the stream);
-- older runs collapsed to one line (a native `<details>` with the run header as its summary).
+- **subagent (sidechain) threads collapsed** to one line each (the `parent_tool_use_id` of the stream), and, until the store keeps that id, **no tool row is drawn for a record
+  written before it** (or the row says "unknown thread"; section 3);
+- older runs (all but the last three) collapsed to **one line with the run header**; their body is **not in the page**: the line links to `?run=<n>`, which the server answers with that run (a link, no script, and `run` is a short digit value of the gate amendment G0).
 
 **2.4 Filters and search.** *All, Conversation, Tools, Problems* (denials, errors, non-zero exits, listed across runs) and a text search. They are **GET parameters**
-(`?view=problems&q=...`) answered by the server (Q5), so a filtered view is a link and needs no script.
+(`?view=problems&q=...`) answered by the server (Q5), so a filtered view is a link and needs no script. **They reach the dashboard only after the gate amendment G0:** `view` is a closed
+word set (`all`, `conversation`, `tools`, `problems`) and `q` a bounded, character-restricted value, each read by a new `queryPolicy` of this route; today `cleanQuery` would drop both.
+**Search runs over the already redacted and capped text only**, never a raw field, and shows no count or hint for a redacted span, so it cannot reveal that a secret was there.
 
 **2.5 Right rail.** *The run at a glance*: tokens split cache/in/out, tool counts. *Changes in the session*: per file the `+`/`-` bars (a diff summary from edit tool calls, not a diff of
 the disk). *Start evidence* from `system/init`: permission mode, the plugin count and whether it is within the approved set (D81), the MCP servers approved, the Cirak connector denied,
 the tool count, the login kind. Each line is "not recorded" when its source is missing (section 3).
 
 **2.6 States.** *Live run* (follow live, pausing when the reader scrolls up); *empty* (the bootstrap only); *unresolved run* (for example `EXTENSIONS_UNAPPROVED`, with the
-`cirak claude extensions approve <worker>` command, D81); **not readable** for a terminal-run session (Q1: "last activity only"), with the reason in words.
+`cirak claude extensions approve <worker>` command, D81); a **terminal-run session** shows what D70's `ReadTail` already gives (the recent conversation text, Q1b) and says in words that the full view is for sessions Cirak runs; with Q1b answered no it is "not readable" with the reason.
+
+**2.6a Live follow and screen readers.** New entries are announced through **one polite live region** (`aria-live="polite"`, a short summary, not the text), focus never moves, and following pauses when the reader scrolls up or has focus inside the transcript.
 
 **2.7 Phone width.** The same order, stacked: header, run strip (horizontally scrollable, bars keep their labels), the transcript, then the right rail as sections.
 
@@ -102,10 +112,12 @@ cannot mutate is unchanged).
 | Tool duration | **derivable** only from the record timestamps of a call and its result (approximate); the exact figure is not recorded | UNVERIFIED |
 | Edit `+`/`-` counts | **derivable** from the edit tool's input text (old and new string); not a stored field | UNVERIFIED |
 | Denials as rows | count only today; the denied tool name and reason are in the `result` event (`permission_denials`, documented) and need a new record field (T1) | not needed |
-| Subagent threads | `parent_tool_use_id` (documented) must be kept in the record (T1); not stored today | `isSidechain`-like flag: not documented |
+| Subagent threads | `parent_tool_use_id` (documented for subagent messages) must be kept in the record (T1); **not stored today**, and until then a store record cannot say whether a tool call is the main thread's or a subagent's | `isSidechain`-like flag: not documented |
 | Tokens split cache/in/out | **not recorded today**; `result.usage` is named but its fields are **not documented** | UNVERIFIED |
 | Start evidence (`system/init`) | **not stored on success today**; a new closed record of the checked facts is needed (T4) | not applicable |
 | Thinking | never recorded | never read |
+
+**Rule for records without a thread id.** The store records every `assistant` event's blocks with no `parent_tool_use_id` (subagent *text* is not forwarded by default, their tool use is). So T1 draws a **tool row only for a record written after the field exists**; an earlier record is shown as one neutral row "unknown thread" and never as the main thread's call (a mutant pins it).
 
 **Rule for an UNVERIFIED element: "does not ship".** An element whose source field is not documented and was not observed by the T0 capture (names only, a fake or a maintainer-run
 CLI, never a credential) is **left out and the row says "not recorded"**; it is never guessed and never filled from another field. A new record field (the denied tool, the
@@ -119,9 +131,11 @@ CLI, never a credential) is **left out and the row says "not recorded"**; it is 
   (a URL in a text stays text), never in an SVG `<text>` except escaped. If Markdown rendering is ever wanted it needs its own sanitiser and its own amendment.
 - **CSP unchanged** (ADR-023 A1.0: `script-src 'self'`, no inline script, no external URL); a test fixes the response headers of the new route and forbids a `style` attribute.
 - **Secrets.** The history store is redacted at write time and the page redacts and caps again (the existing rule list, best effort: it covers known credential shapes only, ADR-021
-  section 5). Tool output is the largest risk: a file the agent read can hold a secret that matches no rule. Hence the 4 KiB cap and the details-on-demand (Q2), and the statement
-  that **masking is best effort**.
-- **Size and cost.** A bounded page: at most 200 tool rows and 64 KiB of text per run on the first load, older runs collapsed server-side and fetched on demand; one reader per session
+  section 5). Tool output is the largest risk: a file the agent read can hold a secret that matches no rule. Hence the 4 KiB cap (Q2), **and that a tool output is not carried in the page at all**: it is delivered only by the per-item route when the reader asks for it (Q6), the
+  ADR-031 rule for the timeline. A `<details>` element would **not** do this (its content is in the response and the DOM whether or not it is opened), so it is not used for outputs.
+  Masking is best effort.
+- **Search.** `q` matches only the redacted, capped text the page would show; a hit never reveals a redacted span and the page shows no match count over redacted text.
+- **Size and cost.** A bounded page: at most 200 tool rows per run and **64 KiB of text per run (prompt, prose and tool-row summaries; tool outputs are not in it)** on the first load, older runs collapsed server-side and fetched on demand; one reader per session
   per second (single-flight); the poll never reads the store when nothing changed (304).
 - **Authority.** The route is a read; it takes no guard, starts nothing and holds no lock the writer needs. The console gate (ADR-031) applies unchanged. A session the console cannot
   list is a 404, with the same body as a session that does not exist.
@@ -147,26 +161,34 @@ CLI, never a credential) is **left out and the row says "not recorded"**; it is 
 5. Thinking is never read into the model (Q3).
 6. A terminal-run session is "not readable" unless Q1 says otherwise.
 7. No D-item is changed; where a slice would need one, it stops with a DESIGN-QUESTION.
+8. A tool output is **never in the page response**; it is served only by the per-item route, redacted and capped (unless the maintainer answers Q6 differently).
+9. The route, the `view` and `q` values, the output route and the script are named in the gate and its pin tests (G0) before any slice that uses them is merged.
+10. The search reads redacted text only and shows no count over redacted spans.
 
 ## 7. Slices (one PR each; the ones that read content need an independent A or B review)
 
 | Slice | Content | Tests |
 |---|---|---|
 | **T0** (evidence, no code shipped) | Observe, with names only and no credential, the shapes the page would rely on: `result.usage`, `permission_denials` entries, `parent_tool_use_id`, the tool result shape of Bash/Edit, `system/init` facts. A maintainer-run capture on the pinned CLI, or a fake that replays documented shapes; the result is a table of OBSERVED/UNVERIFIED per field in this ADR. | the table itself; a decoder test per observed field |
-| **T1** | `TranscriptModelSource` over the history store: run model, tool rows, denials (new closed record fields only for what T0 observed), subagent collapse, the "not readable" and "empty" states. | golden pages per state; redaction and escaping of every element; hostile strings; method-set test; mutants: redaction dropped, escaping dropped, thinking passed through, a terminal-run session read |
-| **T2** | The run strip (inline SVG, ADR-023 A2 rules): geometry (linear scale, 6 px minimum, 15-minute break), label and pattern per kind, links to runs. | geometry numbers pinned by a golden SVG; every kind distinguishable with colour removed (a test greps the pattern id and the label); mutants: scale off by one, break not drawn, label dropped |
-| **T3** | Filters and search as GET parameters; older runs collapsed server-side; the page caps. | each filter lists exactly the expected rows; a `q` with markup is escaped and bounded; the caps; mutants: filter ignored, a problem row hidden |
+| **G0** (ADR-031 amendment; a security slice, independent review) | The gate learns the route `/session/{harness}/{id}/transcript` and `/session/{harness}/{id}/transcript/output/{item}` (new `matchSessionPath` cases with `idPattern` and `validItem`), a `queryPolicy` field for the transcript route (`view` in the closed word set, `run` one to three digits, `q` bounded and character-restricted, every other pair still dropped), and the new script as an exact route in `TestGateExactRoutesArePinned`. | route templates pinned literally; `view=nope`, a non-numeric `run` and an over-long or markup `q` dropped; the output route accepts only a valid item; the old routes unchanged; mutants: a new route not pinned, `q` unbounded, `view` open |
+| **T1** (needs G0) | `TranscriptModelSource` over the history store: run model, tool rows, denials (new closed record fields only for what T0 observed), subagent collapse, the "not readable" and "empty" states. | golden pages per state; redaction and escaping of every element; hostile strings; method-set test; mutants: redaction dropped, escaping dropped, thinking passed through, a terminal-run session read in full, **a pre-field record drawn as a main-thread tool row**, a tool output carried in the page |
+| **T2** | The run strip (inline SVG, ADR-023 A2 rules): geometry (linear scale, 6 px minimum, 15-minute break), label and pattern per kind, links to runs, **the table alternative, the contrast pairs and the screen-reader text of section 2.2**. | geometry numbers pinned by a golden SVG; every kind distinguishable with colour removed (a test greps the pattern id and the label); the table is present and linked, every colour pair meets its stated contrast, no `style` attribute; mutants: scale off by one, break not drawn, label dropped, the table dropped |
+| **T3** (needs G0) | Filters and search as GET parameters; older runs collapsed server-side; the page caps; the per-item output route. | each filter lists exactly the expected rows; a `q` with markup is escaped and bounded; **`q` finds text only in the redacted page text, never in a redacted span, and the page shows no match count over redacted text**; the caps; mutants: filter ignored, a problem row hidden, search over the raw field, an output served unredacted or over 4 KiB |
 | **T4** | The right rail: tokens (only if T0 observed them), tool counts, the session's changes, and **start evidence** (a closed record of the checked `init` facts, names and counts only, written on success too). | closed vocabulary test; "not recorded" when absent; mutants: a name stored, an unapproved plugin shown as approved |
-| **T5** | Follow live: ADR-040's `GET .../tail?after=<cursor>` reused (if ADR-040 S1 is accepted; otherwise the same shape here), one page script inside the D34 budget. | script size test; no forbidden API; pause on scroll; 304 when unchanged; back-off when hidden |
+| **T5** (needs G0) | Follow live: ADR-040's `GET .../tail?after=<cursor>` reused (if ADR-040 S1 is accepted; otherwise the same shape here), one page script inside the D34 budget, **one polite live region and no focus move** (section 2.6a). | script size test; no forbidden API; pause on scroll; 304 when unchanged; back-off when hidden; the live region present and polite, focus unchanged after an update; mutants: focus moved, region assertive |
+| **T7** (only if Q1b = yes) | A terminal-run session shows the D70 `ReadTail` tail in the same page (no new reader, no widening). | the sentinel of `ReadTail` unchanged; a terminal-run session never shows more than the tail; mutants: the full file read, a tool input shown |
 | **T6** (only if Q1 = yes and Q4 asks for a gap) | The JSONL reader for the one field set T0 observed, as a new mode of `ReadTail`, with its own recorded-open sentinel. | the sentinel; a hostile file (FIFO, link, huge line, unknown entry types counted and shown as one row); mutants: a field outside the allowed set read |
 
 ## 8. DESIGN-QUESTIONs for the maintainer (each with a recommendation)
 
 1. **Q1: read the content of the JSONL of a session.** Today the Bridge reads only the tail of one admitted transcript, for sessions it did not run (D70), and the conversation view
    uses its own history store. Should this view read the file's **content** (not only the tail) **for sessions Cirak runs** (worker profile and sessions driven by `send_prompt`), and
-   keep terminal-run sessions at "last activity only"? This changes ADR-021 A1 section 3.3. *Recommendation: yes, but only after T0 shows that the history store cannot give an
+   keep terminal-run sessions at "last activity only" (Q1b asks what they show)? This changes ADR-021 A1 section 3.3. *Recommendation: yes, but only after T0 shows that the history store cannot give an
    element (tokens, exact outcomes); until then the history store alone serves the view and Q1 changes nothing.* Note the interplay: D70's tail reader for terminal-run sessions
    stays exactly as it is; this question does not widen it.
+1b. **Q1b: terminal-run sessions.** Show, for a session the maintainer ran in a terminal, the **same tail D70 already allows** (`ReadTail`: the last 256 KiB, at most 400 records, text redacted and
+   capped at 8 KiB, a tool use by name only), in this page instead of "not readable"? It widens nothing in ADR-021 A1 section 3.3: it is the data `read_session_history` and the `waiting_for_input` card already
+   use. *Recommendation: yes (slice T7); the sessions the maintainer watches most are terminal-run ones.*
 2. **Q2: masking and caps.** Keys, tokens and e-mail addresses masked (the existing rule list, plus an e-mail rule if the maintainer wants addresses hidden: the current list has none);
    each tool output capped at 4 KiB; the D34 script caps kept. *Recommendation: yes. State plainly that masking is best effort and the cap is the real limit.*
 3. **Q3: thinking blocks.** Never shown (recommended), or collapsed behind a details element? *Recommendation: never. They are model reasoning, not record; the history store and `ReadTail` already omit them; showing them adds an exposure for no audit value.*
@@ -177,15 +199,20 @@ CLI, never a credential) is **left out and the row says "not recorded"**; it is 
 5. **Q5: live updates and scripts.** Polling with a cursor over the existing socket (ADR-040 section 4.2), 1 to 2 s, 304 when unchanged, back-off when hidden; **no stream**. The page
    needs one script (follow live, pause on scroll); filters and search are server-side. *Recommendation: one script `dashboard-transcript.js` inside the D34 caps (budget: 6 KiB, so the
    sum stays under 32 KiB); if the sum would exceed 32 KiB, name the exception here rather than reaching for a stream.*
+6. **Q6: tool output, in the page or on demand.** Recommended: **on demand**, one GET per output through a gate-named route, redacted and capped at 4 KiB (the rule ADR-031 chose for the timeline); the page carries
+   names, summaries and outcomes only. The alternative is the output **inside the page** (up to 200 rows of 4 KiB per run, in the response whether or not it is opened): it is a new exposure of a known class,
+   like ADR-040's question 5, and would need the maintainer's decision and a size bound. *Recommendation: on demand.*
 
 ## 9. Consequences and limitations
 
 - **Nothing here is built or decided.** The tables of section 3 are the honest state: most elements of the canvas can come from the history store, but tokens, the exact tool outcome,
   the denied tool's name, subagent threads and the start evidence need fields that are **not recorded today** and whose upstream shape is **not documented**; T0 must observe them
   first, and what T0 cannot observe does not ship.
+- The gate amendment G0 is a prerequisite, not an option: without it no route, filter or script of this view reaches the dashboard.
 - The history store holds only what this Bridge ran: a session driven before the store existed, or from another host, shows what the store has; the rest is "not recorded".
 - Masking is best effort (ADR-021 section 5). The view adds a browser surface for conversation content a person with console access could already read through
-  `read_session_history`; it does not add a data class unless Q1 is answered yes and T6 is built.
+  `read_session_history` (prompts, prose, tool names). **Tool output is different:** `read_session_history` returns it only under `parts=all`, and the timeline fetches it per item; this view would
+  deliver it automatically if Q6 chose the in-page alternative, which is a new exposure of a known class. With the recommended on-demand route it adds no data class unless Q1 is answered yes and T6 is built.
 - **Docker and Kubernetes (D83 item 5):** in those modes the source is streamed by the workspace agent (ADR-038). This record fixes only that the page and the model do not change;
   the stream's shape, its authentication and its bounds are for the ADR-038 slice that builds the agent, **not decided here**.
 - UNVERIFIED: every JSONL field name; `result.usage`; `permission_denials` entry fields; whether a tool result carries an exit code in a stable place; the `system/init` facts beyond
