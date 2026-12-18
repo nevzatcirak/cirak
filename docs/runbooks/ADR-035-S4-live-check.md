@@ -185,7 +185,7 @@ Each refusal names its remediation. The table gives the meaning and the step tha
 | `in the credential directory of worker <w>, the entry "<name>" ...` | a symlink, a non-regular file, another owner, or a mode other than 0600 (subdirectories 0700) | `chmod 0600 <file>` or replace the link |
 | `worker <w>'s root holds "<name>"` | a credential name (`.gh`, `hosts.yml`, `.git-credentials`, `.netrc`, `token`, `.config`, `.ssh`, `.aws`) directly in the worker root; `.env`, `.npmrc` and `.pypirc` are deliberately not refused (legitimate project files) | move it to `<L>/.gh/<w>` |
 | `the git identity of worker <w> ...` | `<L>/.gh/<w>/gitconfig` is missing or has no `user.name`/`user.email` | section 3, the `git config --file` lines |
-| `the identity of worker <w> equals the service user's own git identity` | the worker would author as the maintainer (Q6 a) | set the machine user's identity |
+| `the identity of worker <w> equals the service user's own git identity` | the worker would author as the maintainer (Q6 a) | set the worker's own git identity (D79: `Cirak Worker` and its noreply address) |
 
 What the doctor does **not** check, and does not claim:
 - The sandbox being **active**. That is shown only by a run (probes d and e).
@@ -321,5 +321,5 @@ From ADR-035 section 6 step 6.
   checked against the installed versions.
 - There is no repository driver for the worker-form probes (the A1 driver `cmd/hb-claude-acceptance` covers only the
   single-user form). The probes run by hand through the throwaway Bridge.
-- The doctor sees the machine user only through the git identity. The GitHub login behind the token is checked by hand in
+- The doctor sees the worker only through the git identity. After D79 (the maintainer's own account, a fine-grained token with Contents RW, Pull requests RW and Metadata R and no Issues, Workflows or Administration) it prints one UNVERIFIED line per worker with the by-hand check (`gh api user --jq .login`, the `github_pat_` prefix, the permissions and expiry); it opens no credential file and never prints a token. The GitHub login behind the token is checked by hand in
   section 3.

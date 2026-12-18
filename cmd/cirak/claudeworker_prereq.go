@@ -151,6 +151,10 @@ func checkWorkerPrerequisites(rep *report, wc *claudewire.WorkerConfig, childPat
 		checkWorkerCredentialDir(rep, p, w, filepath.Join(gh, w), uid)
 		checkWorkerRootHoldsNoCredential(rep, p, w, root, filepath.Join(gh, w))
 		checkWorkerIdentity(rep, p, w, filepath.Join(gh, w, "gitconfig"), compareGlobal, globalName, globalEmail)
+		// D79: the worker uses the maintainer's own account with a fine-grained token. The doctor opens no credential file, so the token is a hand check, and says so.
+		rep.unverified("worker profile: the GitHub token of worker %s is not read by the doctor (no credential file is opened); check by hand that GH_CONFIG_DIR=%s gh api user --jq .login "+
+			"prints the intended account (D79: the maintainer's own) and that the token is fine-grained (it starts with github_pat_) with Contents RW, Pull requests RW and Metadata R only: "+
+			"no Issues, no Workflows, no Administration, 30 to 90 days to expiry (%s)", w, filepath.Join(gh, w), workerRunbook)
 	}
 }
 
@@ -210,7 +214,7 @@ func checkWorkerRootHoldsNoCredential(rep *report, p workerPrereq, w, root, ghDi
 }
 
 func checkWorkerIdentity(rep *report, p workerPrereq, w, gitconfig string, compareGlobal bool, globalName, globalEmail string) {
-	setup := fmt.Sprintf("git config --file %s user.email <machine-user noreply address> and user.name <machine-user name> (%s)", gitconfig, workerRunbook)
+	setup := fmt.Sprintf("git config --file %s user.email <the worker's noreply address> and user.name <the worker's name, for example Cirak Worker> (%s)", gitconfig, workerRunbook)
 	if _, err := p.lstat(gitconfig); err != nil {
 		rep.refuse("worker profile: the git identity of worker %s: %s does not exist (GIT_CONFIG_GLOBAL of the worker); set it with %s", w, gitconfig, setup)
 		return
@@ -225,10 +229,10 @@ func checkWorkerIdentity(rep *report, p workerPrereq, w, gitconfig string, compa
 		rep.refuse("worker profile: the git identity of worker %s has no %s in %s; set it with %s", w, missing, gitconfig, setup)
 	case !compareGlobal:
 		rep.unverified("worker profile: the identity of worker %s is set; whether it differs from the maintainer's is not compared in a --from-unit check: "+
-			"compare by hand (GH_CONFIG_DIR=<its credential directory> gh api user --jq .login must not be the maintainer's login)", w)
+			"the token behind it is checked by hand (D79: the maintainer's own account, a fine-grained token): see the token line of worker %s", w, w)
 	case globalEmail == "" && globalName == "":
 		rep.unverified("worker profile: the identity of worker %s is set, but the service user has no global git identity to compare it with: "+
-			"check by hand that GH_CONFIG_DIR=<its credential directory> gh api user --jq .login is the machine user, not the maintainer", w)
+			"the token behind it is checked by hand (D79: the maintainer's own account, a fine-grained token): see the token line of worker %s", w, w)
 	case (globalEmail != "" && strings.EqualFold(email, globalEmail)) || (globalName != "" && strings.EqualFold(name, globalName)):
 		rep.refuse("worker profile: the identity of worker %s equals the service user's own git identity (the maintainer's): a worker must never author as the "+
 			"maintainer (ADR-035 Q6 a); set the machine user's identity with %s", w, setup)

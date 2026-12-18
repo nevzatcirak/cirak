@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -42,6 +43,7 @@ type upgradeFlags struct {
 	yes            bool
 	insecure       bool
 	fromDir        string
+	allowRoot      bool
 }
 
 func parseUpgradeFlags(args []string, stderr io.Writer) (upgradeFlags, error) {
@@ -55,9 +57,10 @@ func parseUpgradeFlags(args []string, stderr io.Writer) (upgradeFlags, error) {
 	fs.BoolVar(&f.force, "force", false, "continue although the in-flight state is unknown")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask for confirmation")
 	fs.BoolVar(&f.insecure, "insecure-checksum-only", false, "verify by sha256 only, without the signature (printed and audited; refused under --yes)")
+	fs.BoolVar(&f.allowRoot, "allow-root", false, "run as root although the service belongs to another user (root then upgrades root's own binary and unit)")
 	fs.StringVar(&f.fromDir, "from-dir", "", "test and offline path: read the archive, checksums.txt and the bundle from DIR instead of the release URL (no request is made; the signature is still verified)")
 	fs.Usage = func() {
-		fmt.Fprint(stderr, "usage: cirak upgrade [--version vX.Y.Z] [--allow-downgrade] [--check] [--dry-run] [--force] [--yes] [--insecure-checksum-only] [--from-dir DIR]\n")
+		fmt.Fprint(stderr, "usage: cirak upgrade [--version vX.Y.Z] [--allow-downgrade] [--check] [--dry-run] [--force] [--yes] [--insecure-checksum-only] [--allow-root] [--from-dir DIR]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -239,6 +242,8 @@ type upgradeDeps struct {
 	replace func(target string, newBytes []byte, rand io.Reader) (oldPath string, err error)
 	// restartUnits restarts the other cirak user units that run the replaced binary (the console gate, task #1099); nil: none are looked at
 	restartUnits func(ctx context.Context) ([]string, error)
+	// serviceOwner is the owner of the configured service (the uid and name of the user that owns the configuration file in use); ok is false when none is known (task #1276).
+	serviceOwner func() (uid int, name string, ok bool)
 }
 
 // restartUnitsTimeout bounds the restart of the other units at the end of an upgrade: a stuck user bus must not hang it.
@@ -359,6 +364,12 @@ func (u *upgrader) run() error {
 	if u.f.dryRun {
 		u.printPlan(cur, target)
 		return nil
+	}
+
+	// Task #1276: the one unusual run that is not read-only. As root, or as a user other than the service's owner, the upgrade would replace that user's own binary and
+	// start that user's own unit (seen live: root's stale cirak.service). Refused before anything is written; --check and --dry-run above stay available.
+	if err := upgradeUserGuard(u.d.uid, u.f.allowRoot, u.d.serviceOwner); err != nil {
+		return err
 	}
 
 	// The audit log is opened before the first printed decision, so every decision is recorded; a failure
@@ -894,6 +905,25 @@ func productionUpgradeDeps(getenv func(string) string) upgradeDeps {
 		}
 		return svc, svcErr
 	}
+	d.serviceOwner = func() (int, string, bool) {
+		s, err := load()
+		if err != nil || s.cfg.Path == "" {
+			return 0, "", false
+		}
+		fi, err := os.Stat(s.cfg.Path)
+		if err != nil {
+			return 0, "", false
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, "", false
+		}
+		name := ""
+		if u, err := user.LookupId(strconv.Itoa(int(st.Uid))); err == nil {
+			name = u.Username
+		}
+		return int(st.Uid), name, true
+	}
 	d.adminSocket = func() string {
 		s, err := load()
 		if err != nil {
@@ -923,4 +953,33 @@ func productionUpgradeDeps(getenv func(string) string) upgradeDeps {
 		return s.restartStaleUnits(ctx, s.kind(ctx))
 	}
 	return d
+}
+
+// upgradeUserGuard refuses an upgrade run by the wrong user. Root is refused unless --allow-root (and the service user is named when it is known); another ordinary user
+// than the owner of the configured service is refused whatever the flags say. A configuration owned by root (a system file) names no user, so it refuses nobody. A pure
+// check: it reads nothing.
+func upgradeUserGuard(uid int, allowRoot bool, owner func() (int, string, bool)) error {
+	ownerUID, ownerName, known := -1, "", false
+	if owner != nil {
+		ownerUID, ownerName, known = owner()
+	}
+	named := known && ownerUID > 0 && ownerName != ""
+	if uid == 0 {
+		if allowRoot {
+			return nil
+		}
+		msg := "refusing to run as root: it would upgrade root's own binary and start root's own service, not the service user's"
+		if named {
+			msg += "; run it as " + ownerName + " (sudo -u " + ownerName + " cirak upgrade)"
+		}
+		return errors.New(msg + "; pass --allow-root if root really owns the service")
+	}
+	if known && ownerUID > 0 && ownerUID != uid {
+		who := ownerName
+		if who == "" {
+			who = fmt.Sprintf("uid %d", ownerUID)
+		}
+		return fmt.Errorf("refusing to run as uid %d: the service's configuration belongs to %s; run it as %s (sudo -u %s cirak upgrade)", uid, who, who, who)
+	}
+	return nil
 }

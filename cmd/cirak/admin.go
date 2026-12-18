@@ -64,13 +64,45 @@ const adminUsage = `usage: cirak admin release-guard --session opencode:ses_<id>
 Releases the busy guard of one session through the writer's private admin
 socket (ADR-020 b; for claudecode: sessions the Claude extension of ADR-021
 slice 4, which has no native read and is refused while no Claude Code adapter is
-running; --allow-missing-user-message does not apply to it). The socket defaults to $CIRAK_ADMIN_SOCKET. Run as the
+running; --allow-missing-user-message does not apply to it). The socket defaults to $CIRAK_ADMIN_SOCKET, then writer.admin_socket of the loaded configuration (the file "cirak status" and "cirak doctor" read). Run as the
 service user (sudo -u <service user>). --ticket must match [A-Za-z0-9._-]{1,64}.
 Exit status: 0 released, 1 refused or unreachable, 2 usage error.
 `
 
-// runAdmin is the "admin" client subcommand. It prints the JSON evidence.
+// resolveAdminSocket is the socket of release-guard (task #1276): the flag, then CIRAK_ADMIN_SOCKET, then writer.admin_socket of the loaded configuration, the same
+// resolution `cirak status` and `cirak doctor` use. fromConfig returns the socket, the configuration file it read ("" when there is none) and a load error; nil means
+// no configuration is consulted. When nothing resolves, tried says which sources were looked at.
+func resolveAdminSocket(flagVal string, env func(string) string, fromConfig func() (string, string, error)) (sock, tried string) {
+	if flagVal != "" {
+		return flagVal, ""
+	}
+	if v := env("CIRAK_ADMIN_SOCKET"); v != "" {
+		return v, ""
+	}
+	cfgDesc := "writer.admin_socket (no configuration is consulted)"
+	if fromConfig != nil {
+		s, path, err := fromConfig()
+		switch {
+		case err != nil:
+			cfgDesc = "writer.admin_socket (the configuration could not be loaded: " + err.Error() + ")"
+		case s != "":
+			return s, ""
+		case path != "":
+			cfgDesc = "writer.admin_socket in " + path + " (not set there)"
+		default:
+			cfgDesc = "writer.admin_socket (no configuration file was found)"
+		}
+	}
+	return "", "--socket (not given), CIRAK_ADMIN_SOCKET (not set), " + cfgDesc
+}
+
+// runAdmin is runAdminWith with no configuration consulted (the environment and the flag only).
 func runAdmin(args []string, env func(string) string, stdout, stderr io.Writer) int {
+	return runAdminWith(args, env, nil, stdout, stderr)
+}
+
+// runAdminWith is the "admin" client subcommand. It prints the JSON evidence.
+func runAdminWith(args []string, env func(string) string, fromConfig func() (string, string, error), stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "release-guard" {
 		fmt.Fprint(stderr, adminUsage)
 		return 2
@@ -82,11 +114,17 @@ func runAdmin(args []string, env func(string) string, stdout, stderr io.Writer) 
 	executionID := fs.String("execution", "", "execution ID holding the guard")
 	ticket := fs.String("ticket", "", "ticket ID, [A-Za-z0-9._-]{1,64}")
 	allowMissing := fs.Bool("allow-missing-user-message", false, "release although the correlated user message is absent (audited)")
-	socket := fs.String("socket", env("CIRAK_ADMIN_SOCKET"), "admin socket path")
+	socketFlag := fs.String("socket", "", "admin socket path (default: CIRAK_ADMIN_SOCKET, then writer.admin_socket of the configuration)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 || *session == "" || *executionID == "" || *socket == "" {
+	if fs.NArg() != 0 || *session == "" || *executionID == "" {
+		fmt.Fprint(stderr, adminUsage)
+		return 2
+	}
+	socket, tried := resolveAdminSocket(*socketFlag, env, fromConfig)
+	if socket == "" {
+		fmt.Fprintf(stderr, "cirak admin: no admin socket: tried %s\n", tried)
 		fmt.Fprint(stderr, adminUsage)
 		return 2
 	}
@@ -96,7 +134,7 @@ func runAdmin(args []string, env func(string) string, stdout, stderr io.Writer) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	resp, err := admin.Call(ctx, *socket, admin.Request{Op: admin.OpReleaseGuard, SessionID: *session, ExecutionID: *executionID, Ticket: *ticket, AllowMissingUserMessage: *allowMissing})
+	resp, err := admin.Call(ctx, socket, admin.Request{Op: admin.OpReleaseGuard, SessionID: *session, ExecutionID: *executionID, Ticket: *ticket, AllowMissingUserMessage: *allowMissing})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -124,4 +162,16 @@ func (s sumStatus) UnresolvedExited() []execution.UnresolvedRun {
 		return u.UnresolvedExited()
 	}
 	return nil
+}
+
+// adminConfigSocket is the production fromConfig of release-guard: the effective configuration as `cirak status` loads it (flag-less, the usual discovery). It reads
+// the socket path only.
+func adminConfigSocket(env func(string) string) func() (string, string, error) {
+	return func() (string, string, error) {
+		l, err := loadEffective(serveFlags{}, env, uint32(os.Geteuid()), processHome)
+		if err != nil {
+			return "", "", err
+		}
+		return l.res.Get("CIRAK_ADMIN_SOCKET"), l.path, nil
+	}
 }
