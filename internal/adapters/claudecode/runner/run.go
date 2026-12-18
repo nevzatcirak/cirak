@@ -484,6 +484,7 @@ func (e *Executor) work(r *run, prompt string) {
 		x = Exit{Unknown: true}
 	}
 	r.feed(claudecode.Step{Kind: claudecode.StepExit, ExitCode: x.Code, ExitSignal: x.Signal, ExitUnknown: x.Unknown})
+	e.autoReleaseCreate(r, r.verdictCopy()) // task #1284: a create refused at init verification does not keep its guard
 }
 
 // buildArgv builds the argv and the environment configuration of the run's profile: the two-user shape, the S1 create
