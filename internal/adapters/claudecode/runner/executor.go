@@ -66,6 +66,9 @@ type Config struct {
 	// CreateReleaseSettle is the settle window of the automatic guard release of a create refused at init verification (task #1284); zero is DefaultReleaseSettle.
 	// Settable so a test can shorten it.
 	CreateReleaseSettle time.Duration
+	// OnCreateRelease receives the outcome of that automatic release (the runner has no logger of its own): the session, the execution, the release evidence and the error
+	// (nil: released). Nil: nothing is reported.
+	OnCreateRelease func(session, execution string, ev ReleaseEvidence, err error)
 	// NewUUID draws the uuid of a new session (default NewSessionUUID); a test seam only.
 	NewUUID func() (string, error)
 	// NoProgressS and ToolLongS are the ADR-017 A2 S4 liveness thresholds

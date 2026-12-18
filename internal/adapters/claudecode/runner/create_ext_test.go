@@ -33,6 +33,12 @@ func bootstrapInitExt(uuid, cwd string, plugins, mcp, tools []string) string {
 // workerCreateExt runs one worker create whose bootstrap emits init; session is written (the CLI created it) only when withSession is set.
 func workerCreateExt(t *testing.T, account bool, st *memExtStore, init func(d string) string, withSession bool) (createOut, *workerWorld, *workerHarness) {
 	t.Helper()
+	return workerCreateExtHook(t, account, st, init, withSession, nil)
+}
+
+// workerCreateExtHook is workerCreateExt with the executor's OnCreateRelease set before the create starts (task #1284).
+func workerCreateExtHook(t *testing.T, account bool, st *memExtStore, init func(d string) string, withSession bool, onRelease func(session, exec string, ev ReleaseEvidence, err error)) (createOut, *workerWorld, *workerHarness) {
+	t.Helper()
 	w := newWorkerWorld(t)
 	h := newWorkerHarness(t, w, func(rt *claudecode.WorkerRuntime) {
 		rt.Policy.AccountExtensions = account
@@ -40,6 +46,7 @@ func workerCreateExt(t *testing.T, account bool, st *memExtStore, init func(d st
 			rt.Extensions = st
 		}
 	})
+	h.ex.cfg.OnCreateRelease = onRelease
 	uuids := []string{newUUID1}
 	h.ex.cfg.NewUUID = func() (string, error) { u := uuids[0]; uuids = uuids[1:]; return u, nil }
 	d := filepath.Join(w.rootB, "proj")

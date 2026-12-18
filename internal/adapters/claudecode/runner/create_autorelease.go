@@ -2,11 +2,9 @@ package runner
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
-	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
 // Task #1284: a create bootstrap that init verification refused leaves its session guard held (an unknown verdict keeps it, ADR-021 D14 Q3), and the operator had to run
@@ -38,28 +36,8 @@ func (e *Executor) autoReleaseCreate(r *run, v claudecode.Verdict) {
 		ctx, cancel := context.WithTimeout(context.Background(), settle+30*time.Second)
 		defer cancel()
 		ev, err := e.ReleaseGuard(ctx, r.session, r.id, ReleaseOptions{Settle: settle})
-		attrs := []any{"event", "guard_release", "tool", "create", "harness", "claudecode", "session_id", r.session, "execution_id", r.id}
-		if err == nil {
-			attrs = append(attrs, "outcome", "released", "accepted", true, "guard_released_by", "create_init_refusal")
-		} else {
-			code := "INTERNAL"
-			if ee, ok := err.(*execution.Error); ok {
-				code = ee.Code
-			}
-			attrs = append(attrs, "outcome", "refused", "accepted", false, "error_code", code)
+		if e.cfg.OnCreateRelease != nil {
+			e.cfg.OnCreateRelease(r.session, r.id, ev, err)
 		}
-		if ev.Harness != "" {
-			attrs = append(attrs, "child_exited", ev.ChildExited, "group_empty", ev.GroupEmpty, "rechecked", ev.Rechecked)
-			if ev.Row != "" {
-				attrs = append(attrs, "row", ev.Row)
-			}
-			if ev.ExitClass != "" {
-				attrs = append(attrs, "exit_class", ev.ExitClass)
-			}
-			if ev.SettleMS > 0 {
-				attrs = append(attrs, "settle_ms", ev.SettleMS)
-			}
-		}
-		slog.Default().Info("guard release", attrs...)
 	}()
 }

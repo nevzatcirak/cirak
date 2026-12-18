@@ -1,35 +1,44 @@
 package runner
 
 import (
-	"bytes"
-	"log/slog"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/execution"
 )
 
 // Task #1284: a create bootstrap refused at init verification (IDENTITY_MISMATCH, EXTENSIONS_UNAPPROVED, a pre-init hook event) must not hold the session guard. The
 // session id was drawn fresh by Cirak, the child is latched before any model turn, and the release-guard live check (child exited, process group empty, settle window)
-// is run before the guard is dropped. Runs on an existing session (send_prompt) keep the guard, as before.
+// is run before the guard is dropped. Runs on an existing session (send_prompt) keep the guard, as before. The runner has no logger: OnCreateRelease reports each outcome
+// (the audit line is claudewire's, tested there).
 
-type syncBuf struct {
-	mu sync.Mutex
-	b  bytes.Buffer
+type releaseCall struct {
+	session, exec string
+	ev            ReleaseEvidence
+	err           error
 }
 
-func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
-func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+type releaseLog struct {
+	mu    sync.Mutex
+	calls []releaseCall
+}
 
-func captureSlog(t *testing.T) *syncBuf {
-	t.Helper()
-	buf := &syncBuf{}
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
-	return buf
+func (l *releaseLog) all() []releaseCall {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]releaseCall(nil), l.calls...)
+}
+
+func hookRelease(h *createHarness) *releaseLog {
+	l := &releaseLog{}
+	h.ex.cfg.OnCreateRelease = func(session, exec string, ev ReleaseEvidence, err error) {
+		l.mu.Lock()
+		l.calls = append(l.calls, releaseCall{session, exec, ev, err})
+		l.mu.Unlock()
+	}
+	return l
 }
 
 const autoSettle = 30 * time.Millisecond
@@ -37,7 +46,7 @@ const autoSettle = 30 * time.Millisecond
 func (h *createHarness) refusedAtInit(dir string, groupBusy bool) createOut {
 	h.ex.cfg.CreateReleaseSettle = autoSettle
 	ch := h.start(dir)
-	c := h.sp.child(t0(h), dir)
+	c := h.sp.child(h.t, dir)
 	c.mu.Lock()
 	c.groupBusy = groupBusy
 	c.mu.Unlock()
@@ -47,8 +56,6 @@ func (h *createHarness) refusedAtInit(dir string, groupBusy bool) createOut {
 	c.finish(Exit{Code: 0})
 	return await(h.t, ch)
 }
-
-func t0(h *createHarness) *testing.T { return h.t }
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
@@ -63,8 +70,8 @@ func eventually(t *testing.T, what string, ok func() bool) {
 }
 
 func TestACreateRefusedAtInitReleasesItsGuardAfterTheLiveCheck(t *testing.T) {
-	logs := captureSlog(t)
 	h := newCreateHarness(t, newUUID1)
+	calls := hookRelease(h)
 	o := h.refusedAtInit(h.w.root, false)
 	if o.err != nil || !o.res.IdentityMismatch {
 		t.Fatalf("%+v %v", o.res, o.err)
@@ -77,37 +84,21 @@ func TestACreateRefusedAtInitReleasesItsGuardAfterTheLiveCheck(t *testing.T) {
 	if got := h.ex.UnresolvedExited(); len(got) != 0 {
 		t.Errorf("an auto-released create is still listed unresolved: %v", got)
 	}
-	out := logs.String()
-	for _, want := range []string{"event=guard_release", "guard_released_by=create_init_refusal", "outcome=released", "session_id=" + sess, "child_exited=true", "group_empty=true", "rechecked=true", "settle_ms=30"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("the audit line lacks %q:\n%s", want, out)
-		}
+	eventually(t, "the outcome is reported", func() bool { return len(calls.all()) == 1 })
+	c := calls.all()[0]
+	if c.err != nil || c.session != sess || c.exec == "" || !c.ev.ChildExited || !c.ev.GroupEmpty || !c.ev.Rechecked || c.ev.GuardReleasedAt == nil || c.ev.SettleMS != autoSettle.Milliseconds() || c.ev.NativeRead {
+		t.Errorf("the reported outcome: %+v", c)
 	}
-	// nothing but what the record already holds: no prompt, no path, no init detail
-	for _, bad := range []string{h.w.root, "tools", "cwd"} {
-		if strings.Contains(out, "guard_released_by") && strings.Contains(lineWith(out, "guard_released_by"), bad) {
-			t.Errorf("the audit line carries %q", bad)
-		}
-	}
-}
-
-func lineWith(s, sub string) string {
-	for _, l := range strings.Split(s, "\n") {
-		if strings.Contains(l, sub) {
-			return l
-		}
-	}
-	return ""
 }
 
 func TestALingeringChildKeepsTheGuardOfARefusedCreate(t *testing.T) {
-	logs := captureSlog(t)
 	h := newCreateHarness(t, newUUID1)
+	calls := hookRelease(h)
 	o := h.refusedAtInit(h.w.root, true) // a member of the process group is still alive
 	if o.err != nil {
 		t.Fatal(o.err)
 	}
-	time.Sleep(10 * autoSettle)
+	eventually(t, "the failed check is reported", func() bool { return len(calls.all()) == 1 })
 	sess := "claudecode:" + newUUID1
 	if held, _ := h.ex.SessionGuard(sess); !held {
 		t.Fatal("the guard of a create whose process group is not empty was released")
@@ -115,9 +106,19 @@ func TestALingeringChildKeepsTheGuardOfARefusedCreate(t *testing.T) {
 	if h.ex.InFlight() != 1 {
 		t.Errorf("in flight %d, want 1", h.ex.InFlight())
 	}
-	if strings.Contains(logs.String(), "guard_released_by=create_init_refusal") && strings.Contains(logs.String(), "outcome=released") {
-		t.Errorf("a release was audited although the check failed:\n%s", logs.String())
+	c := calls.all()[0]
+	var ee *execution.Error
+	if c.err == nil || !asExec(c.err, &ee) || ee.Code != "SESSION_BUSY" || c.ev.GuardReleasedAt != nil {
+		t.Errorf("the reported outcome of a failed check: %+v", c)
 	}
+}
+
+func asExec(err error, out **execution.Error) bool {
+	e, ok := err.(*execution.Error)
+	if ok {
+		*out = e
+	}
+	return ok
 }
 
 // the rule is by verdict: the row is init verification (0), the state unknown, the reason one of the two refusals; every other unknown verdict keeps its guard
@@ -153,11 +154,16 @@ func TestOnlyAnInitVerificationRefusalIsReleasable(t *testing.T) {
 
 // the second refusal of row 0 releases too, through the real worker create path (the default settle, so it waits for it)
 func TestAWorkerCreateRefusedForItsExtensionsReleasesItsGuard(t *testing.T) {
-	logs := captureSlog(t)
 	st := &memExtStore{}
-	o, _, h := workerCreateExt(t, true, st, func(d string) string {
+	var mu sync.Mutex
+	var got []releaseCall
+	o, _, h := workerCreateExtHook(t, true, st, func(d string) string {
 		return bootstrapInitExt(newUUID1, d, append([]string{"cc-plugin-synced"}, claudecode.BuiltinBaseline...), nil, nil)
-	}, false)
+	}, false, func(session, exec string, ev ReleaseEvidence, err error) {
+		mu.Lock()
+		got = append(got, releaseCall{session, exec, ev, err})
+		mu.Unlock()
+	})
 	if o.err != nil || !o.res.ExtensionsUnapproved {
 		t.Fatalf("%+v %v", o.res, o.err)
 	}
@@ -172,8 +178,10 @@ func TestAWorkerCreateRefusedForItsExtensionsReleasesItsGuard(t *testing.T) {
 	if held, _ := h.ex.SessionGuard(sess); held || h.ex.InFlight() != 0 {
 		t.Fatalf("the guard of a create refused for its extensions is still held (in flight %d)", h.ex.InFlight())
 	}
-	if !strings.Contains(logs.String(), "guard_released_by=create_init_refusal") {
-		t.Errorf("no audit line:\n%s", logs.String())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0].err != nil {
+		t.Errorf("the reported outcome: %+v", got)
 	}
 }
 
@@ -204,8 +212,8 @@ func TestTheAutoReleaseWaitsForTheRunToBeDone(t *testing.T) {
 
 // a run on an EXISTING session latched at init verification keeps its guard, however long one waits (the unchanged behaviour: only a create releases)
 func TestASendPromptRunRefusedAtInitKeepsItsGuard(t *testing.T) {
-	logs := captureSlog(t)
 	h := newCreateHarness(t, newUUID1)
+	calls := hookRelease(h)
 	h.ex.cfg.CreateReleaseSettle = autoSettle
 	h.w.session(t, h.w.root, rootUUID)
 	x, _, err := h.send(rootUUID, "hello", "key-autorel-0001")
@@ -223,7 +231,7 @@ func TestASendPromptRunRefusedAtInitKeepsItsGuard(t *testing.T) {
 	if held, _ := h.ex.SessionGuard("claudecode:" + rootUUID); !held {
 		t.Fatal("a send_prompt run refused at init lost its guard")
 	}
-	if strings.Contains(logs.String(), "create_init_refusal") {
-		t.Errorf("an auto release was audited for a non-create run:\n%s", logs.String())
+	if n := len(calls.all()); n != 0 {
+		t.Errorf("an automatic release was attempted for a non-create run (%d)", n)
 	}
 }
