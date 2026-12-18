@@ -118,6 +118,9 @@ type Options struct {
 	// DataNotice returns the rows of the host checks shown on the Health page (the OpenCode data check, task #1090); nil shows none. It is called when
 	// the page's model is rebuilt (every few seconds at most), so it must be cheap or cache.
 	DataNotice func() []DataNotice
+	// AgentWorkspaces are the directories that are the home of an agent (console.agent_workspaces, D78): sessions whose root is exactly one of them are
+	// shown in an Agents section apart from the repositories. Empty: nothing changes.
+	AgentWorkspaces []AgentWorkspace
 }
 
 func routes(src Source, opts Options) []Route {

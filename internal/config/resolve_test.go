@@ -54,6 +54,9 @@ func sampleFor(k Key) sample {
 	if k.Path == "harness.opencode.agent_permissions" {
 		return sample{`"{\"build\":{\"edit\":\"ask\"}}"`, `"{}"`, `{"build":{"edit":"ask"}}`, "{}"}
 	}
+	if k.Path == "console.agent_workspaces" {
+		return sample{`"[{\"path\":\"/srv/a\",\"label\":\"A\"}]"`, `"[{\"path\":\"/srv/b\",\"label\":\"B\"}]"`, `[{"path":"/srv/a","label":"A"}]`, `[{"path":"/srv/b","label":"B"}]`}
+	}
 	if k.Path == "console.allowed_identities" {
 		return sample{`"[{\"user\":\"a\",\"email\":\"a@example.test\"}]"`, `"[{\"user\":\"b\",\"email\":\"b@example.test\"}]"`, `[{"user":"a","email":"a@example.test"}]`, `[{"user":"b","email":"b@example.test"}]`}
 	}

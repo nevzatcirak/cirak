@@ -246,6 +246,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkProjectsRoot(rep, env, roots)
 	checkDashboard(rep, env, uid)
 	checkConsoleCodeLink(rep, env)
+	checkAgentWorkspaces(rep, env, uid)
 	checkConsolePaths(rep, env, uid)
 	checkDoctorAcknowledge(rep, env)
 	checkPermission(rep, env)
