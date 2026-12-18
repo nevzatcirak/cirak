@@ -290,3 +290,27 @@ func TestClaudeCreateAuditFields(t *testing.T) {
 	l = oneLine(t, buf, &seen)
 	absentKeys(t, l, "session_id", "bootstrap_outcome")
 }
+
+// #1281: a worker bootstrap refused for unapproved extensions is its own message (not identity_mismatch=true), still UNKNOWN_OUTCOME and never retried.
+func TestClaudeCreateExtensionsUnapprovedIsItsOwnMessage(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, nil)
+	f.res = claudecode.CreateResult{SessionID: "claudecode:" + createdUUID, Started: true, Outcome: "unknown", Profile: "worker",
+		ExtensionsUnapproved: true, ExtensionNames: []string{"cc-plugin-synced", "Slack"}, Worker: "cws4"}
+	_, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-cc-000031"})
+	var ce *createError
+	asCreateError(err, &ce)
+	if codeOf(err) != "UNKNOWN_OUTCOME" || ce == nil || ce.IdentityMismatch {
+		t.Fatalf("%v %+v", err, ce)
+	}
+	for _, want := range []string{"EXTENSIONS_UNAPPROVED (cc-plugin-synced, Slack)", "cirak claude extensions approve cws4", createdUUID, "not retried"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message %q lacks %q", err.Error(), want)
+		}
+	}
+	if strings.Contains(err.Error(), "identity_mismatch") {
+		t.Errorf("message still says identity_mismatch: %q", err.Error())
+	}
+	if _, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-cc-000031"}); codeOf(err) != "UNKNOWN_OUTCOME" || f.n() != 1 {
+		t.Fatalf("replay: %v, %d creates", err, f.n())
+	}
+}

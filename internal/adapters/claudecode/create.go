@@ -107,6 +107,11 @@ type CreateResult struct {
 	Started          bool   // a bootstrap child may have run
 	Outcome          string // the bootstrap verdict state: completed, failed, interrupted, unknown ("" when not started)
 	IdentityMismatch bool   // the init event named another session or directory
-	Admitted         bool   // the root admission admitted the new session in the requested directory
-	Profile          string // "worker" when the directory is under a worker root (ADR-035 3.1), otherwise "read_only"
+	// ExtensionsUnapproved is set (instead of IdentityMismatch) when a worker create's init listed plugins or connectors outside the baseline and the approved set (D81);
+	// ExtensionNames are those names (cleaned, names only) and Worker is the worker the maintainer approves them for.
+	ExtensionsUnapproved bool
+	ExtensionNames       []string
+	Worker               string
+	Admitted             bool   // the root admission admitted the new session in the requested directory
+	Profile              string // "worker" when the directory is under a worker root (ADR-035 3.1), otherwise "read_only"
 }

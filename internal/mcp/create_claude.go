@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -117,6 +118,12 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	hint := "find it through the catalog"
 	if ev.sessionID != "" {
 		hint = "look for " + ev.sessionID + " through the catalog"
+	}
+	if res.ExtensionsUnapproved {
+		// D81: not a wrong session: the worker's bootstrap loaded plugins or connectors the maintainer has not approved. The session is not used and not retried.
+		e := unknownOutcome("EXTENSIONS_UNAPPROVED ("+strings.Join(res.ExtensionNames, ", ")+"): the bootstrap child loaded plugins or connectors that are not approved for this worker; the session is not used: "+hint+"; run `cirak claude extensions approve "+res.Worker+"` on the host, then create again; it is not retried", false)
+		c.reg.finish(keyHash, rec, nil, e)
+		return nil, e
 	}
 	if res.IdentityMismatch {
 		e := &createError{E: &execution.Error{Code: "UNKNOWN_OUTCOME", Message: "identity_mismatch=true: the bootstrap child reported another session or directory; the session is not used: " + hint + "; it is not retried"}, IdentityMismatch: true}
