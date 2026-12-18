@@ -91,6 +91,11 @@ against a real login until the maintainer has provisioned an authenticated run (
   then release. An empty group does **not** prove that a `setsid`/detached descendant is gone: check the
   systemd scope or cgroup of the Claude user's commands (ADR-021 section 4) before a release.
 - Restart gap: killing the Bridge mid-turn leaves a turn the next start marks `restart_gap`.
+- Deleting a Claude Code session (`delete_session`, ADR-036 S2, single_user mode): the removal walks the configuration directory without
+  following a symlink, so a Claude configuration directory that is itself a symlink (or sits under a symlinked component, as in a dotfiles
+  setup) is refused as `store_component_unsafe` and nothing is removed. So is a session directory, a store directory or the project
+  directory the service user cannot write (a read-only or foreign-owned directory), and a tree over the bounds (`tree_too_large`). Use the
+  real path for the configuration directory; archive-and-age-out remains for a session that cannot be deleted.
 
 ## 7. Live acceptance (operator-run; R6 complete 2026-11-21)
 See `internal/adapters/claudecode/ACCEPTANCE_S3.md` and ADR-021 §10 slice 5 (R6).

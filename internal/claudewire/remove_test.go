@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -295,5 +297,285 @@ func TestRemoveSessionRefusesAReplacedChainDirectory(t *testing.T) {
 	}
 	if _, err := r.remove(); !errors.Is(err, claudecode.ErrChainChanged) || len(r.unlinked) != 0 {
 		t.Fatalf("remove: %v (unlinked %v)", err, r.unlinked)
+	}
+}
+
+// #1265 P3 (C's N1 and A's F1, F2, F4; task #1273): the removal is bounded on its own, refuses a directory it could not empty before the first
+// unlink, and the three device checks are pinned through the stat seam (a second device cannot be built in a temporary tree).
+
+// withStat replaces the stat seam for one test; mod sees every result and may change it.
+func withStat(t *testing.T, fstat func(fd int, st *unix.Stat_t), fstatat func(dirfd int, name string, st *unix.Stat_t)) {
+	t.Helper()
+	of, ofa := fstatFn, fstatatFn
+	t.Cleanup(func() { fstatFn, fstatatFn = of, ofa })
+	if fstat != nil {
+		fstatFn = func(fd int, st *unix.Stat_t) error {
+			err := of(fd, st)
+			if err == nil {
+				fstat(fd, st)
+			}
+			return err
+		}
+	}
+	if fstatat != nil {
+		fstatatFn = func(dirfd int, name string, st *unix.Stat_t, flags int) error {
+			err := ofa(dirfd, name, st, flags)
+			if err == nil {
+				fstatat(dirfd, name, st)
+			}
+			return err
+		}
+	}
+}
+
+func inoOf(t *testing.T, p string) uint64 {
+	t.Helper()
+	var st unix.Stat_t
+	if err := unix.Lstat(p, &st); err != nil {
+		t.Fatal(err)
+	}
+	return uint64(st.Ino) //nolint:unconvert
+}
+
+// wantRefusedBeforeAnyUnlink is the property every refusal keeps: nothing unlinked, every target and the transcript still there.
+func (r *rmTree) wantRefusedBeforeAnyUnlink(err error, want error) {
+	r.t.Helper()
+	if !errors.Is(err, want) || len(r.unlinked) != 0 {
+		r.t.Fatalf("remove: %v (want %v), unlinked %d", err, want, len(r.unlinked))
+	}
+	for _, p := range []string{filepath.Join(r.nameDir, rmUUID1+".jsonl"), filepath.Join(r.nameDir, rmUUID1), filepath.Join(r.cfg, "file-history", rmUUID1),
+		filepath.Join(r.cfg, "uploads", rmUUID1), filepath.Join(r.cfg, "dev-mods", rmUUID1)} {
+		if !r.exists(p) {
+			r.t.Errorf("%s was removed by a refused removal", p)
+		}
+	}
+	r.kept()
+}
+
+// N1: a tree that grows deeper than the bound after the check is not removed unbounded; the removal stops and the transcript stays.
+func TestRemoveSessionBoundsATreeThatGrowsAfterTheCheck(t *testing.T) {
+	r := newRmTree(t)
+	grown := false
+	_, err := RemoveSession(r.adm, func(p string) {
+		r.unlinked = append(r.unlinked, p)
+		if !grown { // just before the first unlink: the check is over
+			grown = true
+			deep := filepath.Join(r.cfg, "dev-mods", rmUUID1)
+			for i := 0; i < claudecode.RemoveMaxDepth+2; i++ {
+				deep = filepath.Join(deep, "d")
+			}
+			if err := os.MkdirAll(deep, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if !errors.Is(err, claudecode.ErrRemovalBound) {
+		t.Fatalf("remove of a tree grown past the depth bound: %v", err)
+	}
+	if !r.exists(r.nameDir, rmUUID1+".jsonl") {
+		t.Error("the transcript was removed although the removal stopped")
+	}
+	r.kept()
+}
+
+// N1/F4: the entry bound applies while removing, and a directory is not read past the budget.
+func TestRemoveTreeAndWalkTreeStopAtTheEntryBudget(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 5; i++ {
+		if err := os.WriteFile(filepath.Join(dir, "f"+string(rune('a'+i))), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pfd, err := unix.Open(filepath.Dir(dir), dirFlags, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(pfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(pfd, &st); err != nil {
+		t.Fatal(err)
+	}
+	budget := 3
+	if err := walkTree(pfd, filepath.Base(dir), uint64(st.Dev), 0, &budget); !errors.Is(err, claudecode.ErrRemovalBound) { //nolint:unconvert
+		t.Fatalf("walkTree over the budget: %v", err)
+	}
+	budget = 3
+	var unlinked int
+	err = removeTree(pfd, filepath.Base(dir), dir, uint64(st.Dev), 0, &budget, func(string) { unlinked++ }) //nolint:unconvert
+	if !errors.Is(err, claudecode.ErrRemovalBound) || unlinked != 0 {
+		t.Fatalf("removeTree over the budget: %v (unlinked %d)", err, unlinked)
+	}
+	for max, want := range map[int]int{4: -1, 5: 5} { // a fresh fd each time: the dup names reads through shares the offset
+		dfd, err := unix.Open(dir, dirFlags, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := names(dfd, max)
+		_ = unix.Close(dfd)
+		if want < 0 && (got != nil || !errors.Is(err, claudecode.ErrRemovalBound)) || want >= 0 && (len(got) != want || err != nil) {
+			t.Errorf("names(max %d): %v %v", max, got, err)
+		}
+	}
+}
+
+// F1: a directory the removal could not empty (or a target whose parent it could not write) refuses before the first unlink.
+func TestRemoveSessionRefusesAnUnwritableDirectoryBeforeAnyUnlink(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode bits")
+	}
+	for name, rel := range map[string][]string{
+		"a read-only subdirectory": {"projects-sub"},
+		"a read-only target":       {"uploads", rmUUID1},
+		"a read-only store":        {"file-history"},
+		"a read-only project dir":  {"name-dir"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRmTree(t)
+			var p string
+			switch rel[0] {
+			case "projects-sub":
+				p = filepath.Join(r.nameDir, rmUUID1, "subagents")
+			case "name-dir":
+				p = r.nameDir
+			default:
+				p = filepath.Join(append([]string{r.cfg}, rel...)...)
+			}
+			if err := os.Chmod(p, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
+			_, err := r.remove()
+			_ = os.Chmod(p, 0o700)
+			r.wantRefusedBeforeAnyUnlink(err, claudecode.ErrUnsafeComponent)
+		})
+	}
+}
+
+// F2: each device check, reached through the seam.
+func TestRemoveSessionRefusesAnotherDeviceAtEveryLevel(t *testing.T) {
+	t.Run("a store directory on another device", func(t *testing.T) {
+		r := newRmTree(t)
+		ino := inoOf(t, filepath.Join(r.cfg, "uploads"))
+		withStat(t, func(_ int, st *unix.Stat_t) {
+			if uint64(st.Ino) == ino { //nolint:unconvert
+				st.Dev++
+			}
+		}, nil)
+		_, err := r.remove()
+		r.wantRefusedBeforeAnyUnlink(err, claudecode.ErrUnsafeComponent)
+	})
+	t.Run("a target on another device", func(t *testing.T) {
+		r := newRmTree(t)
+		ino := inoOf(t, filepath.Join(r.cfg, "file-history", rmUUID1))
+		withStat(t, nil, func(_ int, _ string, st *unix.Stat_t) {
+			if uint64(st.Ino) == ino { //nolint:unconvert
+				st.Dev++
+			}
+		})
+		_, err := r.remove()
+		r.wantRefusedBeforeAnyUnlink(err, claudecode.ErrUnsafeComponent)
+	})
+	t.Run("a mount inside the session's data (the walk)", func(t *testing.T) {
+		r := newRmTree(t)
+		ino := inoOf(t, filepath.Join(r.nameDir, rmUUID1, "tool-results"))
+		withStat(t, nil, func(_ int, _ string, st *unix.Stat_t) {
+			if uint64(st.Ino) == ino { //nolint:unconvert
+				st.Dev++
+			}
+		})
+		_, err := r.remove()
+		r.wantRefusedBeforeAnyUnlink(err, claudecode.ErrUnsafeComponent)
+	})
+	t.Run("a mount that appears after the check (the removal)", func(t *testing.T) {
+		r := newRmTree(t)
+		ino := inoOf(t, filepath.Join(r.nameDir, rmUUID1, "tool-results"))
+		seen := 0 // the walk stats the directory once; the removal's stat is the second
+		withStat(t, nil, func(_ int, _ string, st *unix.Stat_t) {
+			if uint64(st.Ino) == ino { //nolint:unconvert
+				if seen++; seen > 1 {
+					st.Dev++
+				}
+			}
+		})
+		_, err := r.remove()
+		if !errors.Is(err, claudecode.ErrUnsafeComponent) {
+			t.Fatalf("remove with a mount after the check: %v", err)
+		}
+		if !r.exists(r.nameDir, rmUUID1, "tool-results", "deep", "a", "b") || !r.exists(r.nameDir, rmUUID1+".jsonl") {
+			t.Error("the removal went into the other device or removed the transcript")
+		}
+		r.kept()
+	})
+}
+
+// F4: the chunked read crosses chunk boundaries correctly and still refuses one entry past the bound.
+func TestNamesReadsInChunksWithinItsBound(t *testing.T) {
+	dir := t.TempDir()
+	n := 2*namesChunk + 7
+	for i := 0; i < n; i++ {
+		if err := os.WriteFile(filepath.Join(dir, "f"+strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for max, ok := range map[int]bool{n: true, n - 1: false} {
+		fd, err := unix.Open(dir, dirFlags, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := names(fd, max)
+		_ = unix.Close(fd)
+		if ok && (len(got) != n || err != nil) || !ok && !errors.Is(err, claudecode.ErrRemovalBound) {
+			t.Errorf("names(max %d) of %d entries: %d %v", max, n, len(got), err)
+		}
+	}
+}
+
+// N1: the removal's budget is shared across the directories it descends into, not reset per directory.
+func TestRemoveTreeSharesItsBudgetAcrossSubdirectories(t *testing.T) {
+	dir := t.TempDir()
+	for _, sub := range []string{"a", "b"} {
+		for _, f := range []string{"1", "2"} {
+			p := filepath.Join(dir, "top", sub, f)
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	pfd, err := unix.Open(dir, dirFlags, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(pfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(pfd, &st); err != nil {
+		t.Fatal(err)
+	}
+	budget := 5                                                                              // six entries below top: two directories and four files
+	err = removeTree(pfd, "top", filepath.Join(dir, "top"), uint64(st.Dev), 0, &budget, nil) //nolint:unconvert
+	if !errors.Is(err, claudecode.ErrRemovalBound) {
+		t.Fatalf("removeTree of six entries with a budget of five: %v", err)
+	}
+}
+
+// F1: with no projects/<name>/<uuid>/ directory, the project directory holding the transcript is still checked for write access.
+func TestRemoveSessionRefusesAnUnwritableTranscriptDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode bits")
+	}
+	r := newRmTree(t)
+	if err := os.RemoveAll(filepath.Join(r.nameDir, rmUUID1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(r.nameDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(r.nameDir, 0o700) })
+	_, err := r.remove()
+	_ = os.Chmod(r.nameDir, 0o700)
+	if !errors.Is(err, claudecode.ErrUnsafeComponent) || len(r.unlinked) != 0 || !r.exists(r.nameDir, rmUUID1+".jsonl") || !r.exists(r.cfg, "uploads", rmUUID1) {
+		t.Fatalf("remove under a read-only project directory: %v (unlinked %d)", err, len(r.unlinked))
 	}
 }

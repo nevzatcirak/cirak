@@ -554,7 +554,13 @@ archive-first applies):
   fd-relative (a symlinked or wrong-type target or parent, or another device, refuses) and walks them within 20000 entries and depth 32,
   all before the first unlink (`CheckRemoval` is that half alone). It then empties each directory (subdirectories opened `O_NOFOLLOW` on the
   same device; any other entry unlinked, never followed), removes it, removes the transcript last, and reads every target again for the
-  proof. The claudecode pure core keeps its import rule: it exposes the chain read-only (`Admitted.Chain`, `ConfigRoot`) and the error
+  proof. The proof covers the targets found at check time: a store directory created for this session after the check is neither removed
+  nor counted (the scan and the reservation keep that window small). **Follow-up (task #1273, reviews #1257/#1265 P3):** a directory the
+  service user cannot write and search (a target, a subdirectory, a store directory or the project directory holding the transcript) is
+  refused before the first unlink (`store_component_unsafe`) instead of failing half-way; the removal keeps the walk's bounds on its own,
+  so a tree that grew after the check stops it (the tool's `UNKNOWN_OUTCOME`, never retried) and the transcript stays; directories are read in chunks of 256 and
+  never past the remaining budget; and the device checks read the stat through a seam, so each (store directory, target, a mount found by
+  the walk, a mount that appears before the removal reaches it) is refused in a unit test. The claudecode pure core keeps its import rule: it exposes the chain read-only (`Admitted.Chain`, `ConfigRoot`) and the error
   values; the `x/sys/unix` code lives in `claudewire`.
 - **Tool** (`internal/mcp/delete_claude.go`): the guards of the CONTRACTS entry (S1's as they apply to a session with no child, the session
   admitted by root, `confirm_tree_size` 1, the Claude executor's lifecycle reservation, the single-writer scan with `found` ->
