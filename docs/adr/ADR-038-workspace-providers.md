@@ -590,7 +590,7 @@ design into a corner.
 - **RBAC for the Bridge (least privilege).** A namespaced **Role** (K2), never a ClusterRole:
   - `create`, `get`, `list`, `watch` and `delete` on `pods` and `persistentvolumeclaims`;
   - `get` on `pods/log`;
-  - nothing on `secrets` beyond `create` and `delete` of the per-workspace password secret;
+  - nothing on `secrets` beyond `create` and `delete` of the per-workspace password secret (**corrected by ADR-038 A1 section 1.3: Kubernetes RBAC cannot limit `create` by resource name, so this is `create` and `delete` on `secrets` in the namespace; the mitigations below and the admission policy are what narrow it**);
   - no `pods/exec`, no `roles` or `rolebindings`, no `nodes`.
 
   **This Role is namespace-admin-equivalent** (review #1035 A P3-10). The good-practices page says that creating workloads

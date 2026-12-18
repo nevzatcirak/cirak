@@ -14,7 +14,7 @@ product is chosen or named here** (maintainer, D84 item 4): the design says only
 
 | # | Topic | Decision (source) |
 |---|---|---|
-| 1 | Host | The host binary stays the default, and the only option on one machine, on macOS and on Windows (D83 1). |
+| 1 | Host | The host binary stays the default on a single machine, on macOS and on Windows (D83 1). |
 | 2 | Docker | **Cirak as a container** (compose or a Swarm stack), given **only the rootless `cirak-ws` socket**, is a second option **after the migration of ADR-038 section 11** (D83 2); preconditions in 1.2. |
 | 3 | Kubernetes | **Cirak runs in the cluster** (Deployment, 1 replica, PVC, ServiceAccount, a namespaced Role on `cirak-workspaces`), replacing "the Bridge stays on the host" of ADR-038 section 8; workspaces are **Agent Sandbox** objects, the **workspace agent dials back** to the Cirak Service; the 9.2 threshold is unchanged: designed, not built (D83 3). |
 | 4 | Agent Substrate | **Not planned** (D83 4), with three reasons and two ideas kept (1.5). |
@@ -77,12 +77,20 @@ the interface does not paint the design into a corner.
 - **How the Bridge and the workspaces talk.** ADR-038 8 had the Bridge outside the cluster reaching an agent in each pod through one Service. With Cirak in the cluster the direction flips: the
   **workspace agent dials back to the Cirak Service** over one authenticated, TLS-pinned connection (the Coder idea X5, no code), and the Cirak Service is the **only egress** a workspace pod has besides
   the egress proxy. Consequences, stated rather than hidden: (a) the agent endpoint is reachable from every workspace pod, so the connection is bound to **one workspace id by a per-workspace credential**
-  (a Secret created with the Sandbox, mounted as a file, never in the pod spec's environment) and an agent can neither name nor reach another workspace's id; (b) a compromised workspace can
+  (a Secret created with the Sandbox, mounted as a file, never in the pod spec's environment; **UNVERIFIED** how a per-workspace Secret is mounted into a pod that comes from a **shared**
+  `SandboxTemplate`, see the KS1 outcome) and an agent can neither name nor reach another workspace's id; (b) a compromised workspace can
   attempt the endpoint, so rate limits and the audit line of every refused handshake are part of KS1; (c) the Service has no external exposure; the console gate stays the only way in from outside.
 - **RBAC for the in-cluster ServiceAccount.** A namespaced **Role** on `cirak-workspaces` (never a ClusterRole), bound to the Cirak ServiceAccount of namespace `cirak` by a RoleBinding in
   `cirak-workspaces`:
   - `create`, `get`, `list`, `watch`, `delete` on `sandboxclaims` (API group `extensions.agents.x-k8s.io`), `get`, `list`, `watch` on `sandboxes` (group `agents.x-k8s.io`), `get`, `list`, `watch`
-    on `sandboxtemplates` and `sandboxwarmpools`; `get`, `list`, `watch` on `persistentvolumeclaims` and `pods`, `get` on `pods/log`; `create` and `delete` of the per-workspace Secret only;
+    on `sandboxtemplates` and `sandboxwarmpools`; `get`, `list`, `watch` on `persistentvolumeclaims` and `pods`, `get` on `pods/log`; and `create` and `delete` on `secrets` **in the namespace**: Kubernetes RBAC **cannot** narrow this to the per-workspace Secret (next bullet);
+  - **The Secret line is namespace-wide, and says so.** The RBAC reference states that "You cannot restrict **deletecollection** or top-level **create** requests by resource name. For **create**,
+    this limitation is because the name of the new object may not be known at authorization time" (https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources; read
+    through a fetch whose body came back as a summary, so the quote is that summary's, to be re-checked against the page). `create` on `secrets` therefore cannot carry `resourceNames`; and a
+    `delete` limited by `resourceNames` needs the names in advance, which per-workspace Secrets (names derived from the workspace id) do not have. So the Role can create and delete **any**
+    Secret of `cirak-workspaces`. The mitigation is not the Role: it is that the namespace holds **only** workspace objects (no other Secret lives there), the admission policy below (a pod may
+    mount only a Secret named for its workspace) and, as a requirement of slice KS1, an audit line for each Secret Cirak creates or deletes. **ADR-038 section 8 carries the same wording ("nothing on `secrets` beyond `create` and
+    `delete` of the per-workspace password secret") and is read in the same way; this record corrects the reading, and ADR-038 section 8 carries a pointer to it.** The "improvement" below concerns the **pod spec** only, not Secrets.
   - **no** `pods/exec`, no `roles` or `rolebindings`, no `nodes`, no `create` on `sandboxes` or `sandboxtemplates` (the pod spec comes from templates the **operator** applies, not from Cirak). That
     last line is the improvement over ADR-038 8: whether a `SandboxClaim` can name a template **without** a warm pool is **UNVERIFIED** (the API page was truncated; AS4 says a claim creates Sandboxes
     "from a `SandboxWarmPool`"). **Outcome:** if it cannot, Cirak needs `create` on `sandboxes` and the Role is **namespace-admin-equivalent**, exactly as ADR-038 8 says of its pod Role.
@@ -100,7 +108,7 @@ the interface does not paint the design into a corner.
 | Mode | Where Cirak runs | Workspaces | Transcript source |
 |---|---|---|---|
 | host (default) | the service user on the host | none (harnesses on the host) | the file on the host |
-| docker (host Bridge) | the service user on the host | containers on the rootless daemon | the bind-mounted `claude/` directory (a file, ADR-038 4.3) |
+| docker (host Bridge) | the service user on the host | containers on the rootless daemon | the bind-mounted `claude/` directory (a file, ADR-038 4.3) **(pending DESIGN-QUESTION 2: D83 item 5 says streamed by the workspace agent)** |
 | docker (Cirak as a container) | a container | containers on the rootless daemon | streamed by the workspace agent |
 | kubernetes | a Deployment in the cluster | Agent Sandbox objects | streamed by the workspace agent |
 
@@ -246,8 +254,8 @@ refused at start with the reason; that image is then not usable with that app, a
 The console's transcript view is **the same in every mode**; only its **source** changes. The view itself is **ADR-041**, a separate task; this section fixes only the source interface and who
 supplies it, so ADR-041 does not have to guess:
 - **Host:** the file under the admitted configuration directory, read by the bounded tail reader of ADR-021 A1 / D70 (`claudecode.ReadTail`), as today.
-- **Docker, Bridge on the host:** the workspace's `claude/` directory is bind-mounted from `state_dir/<id>/` (ADR-038 4.3), so the transcript is **still a file on the host** and the same reader
-  works; nothing is streamed.
+- **Docker, Bridge on the host (pending DESIGN-QUESTION 2):** D83 item 5 says the transcript is streamed by the workspace agent in Docker and Kubernetes; this record **proposes** that, with the Bridge
+  on the host, the workspace's `claude/` directory bind-mounted from `state_dir/<id>/` (ADR-038 4.3) stays a **file on the host** read by the same reader, with nothing streamed, until the maintainer answers.
 - **Docker with Cirak as a container, and Kubernetes:** there is no host path. The **workspace agent streams the transcript** to Cirak over its connection: a read-only, bounded tail with the
   same limits as the file reader (the last bytes, the record cap, the per-line bound, the redaction and the control-character rules of D70), tagged with the workspace id; the Bridge never receives
   a path from the agent. A stopped or suspended workspace's transcript is served from the last snapshot the agent sent (or the artifact export, ADR-038 6.3), marked as such.
@@ -257,10 +265,11 @@ supplies it, so ADR-041 does not have to guess:
 ## 6. DESIGN-QUESTIONs for the maintainer (each with a recommendation)
 
 1. **The single-writer scan inside a workspace.** ADR-035 section 4 (and D82) scans the **host's `/proc`** for an interactive `claude` that holds a session before the Bridge starts a run in it.
-   Inside a workspace the host's `/proc` shows only the container's init, not the processes in it: a human who opens a terminal in the workspace's code-server (section 4) and runs `claude --resume`
-   is **invisible to that scan**. ADR-038's design covers the *attached human* only for **stop** (6.1: an exec instance the runner did not start), and a code-server terminal is **not** an Engine
+   The host's `/proc` does list a container's processes (PID namespaces are hierarchical), but the scan **does not match them**: under a rootless daemon the container's processes run under
+   **subordinate uids**, so the same-uid filter of `HolderScan` skips them, and their `cwd` and `exe` are paths of the **container's mount namespace**, not of the host's, so they do not compare with the
+   session's directory. A human who opens a terminal in the workspace's code-server (section 4) and runs `claude --resume` is therefore **invisible to that scan**. ADR-038's design covers the *attached human* only for **stop** (6.1: an exec instance the runner did not start), and a code-server terminal is **not** an Engine
    exec: it is a child of the code-server process inside the container, so even that signal does not see it. **The current design does not cover this.** *Recommendation:* the scan runs **in the
-   workspace agent** (the same `HolderScan` rules, `/proc` of the workspace's own PID namespace, the same `comm` rule of D82, never `environ`), answered to the Bridge as `none`/`found`/`unknown`
+   workspace agent** (the same `HolderScan` rules, `/proc` of the workspace's own PID and mount namespaces, the same `comm` rule of D82, never `environ`), answered to the Bridge as `none`/`found`/`unknown`
    with the same fail-closed meaning; the attached-human signal of 6.1 is **the same answer**, not a separate exec listing. **Until the agent answers, Claude in a workspace does not ship** (it
    already does not ship without U4's stop path; this adds a second condition). Is the agent-side scan the intended design?
 2. **The transcript for Docker with a host Bridge.** D83 says the transcript is "streamed by the workspace agent in Docker and Kubernetes". With the Bridge on the host, ADR-038 4.3's bind mount
@@ -286,7 +295,7 @@ ADR-038's W slices are unchanged in content except as noted. New slices are name
 | **AG1** | the **workspace agent's** holder scan and attached-human signal (DESIGN-QUESTION 1), the transcript stream (section 5) | Claude in a workspace does not ship without the scan |
 | **CC1** | the **Cirak container image and its compose or stack file**, the rootless-socket-only mount | **UNVERIFIED:** how a container user is allowed to use the rootless socket; the Cirak container does not ship without a mount that gives it that socket and no other daemon access (1.2 item 4) |
 | **KS0** | the in-cluster **manifests** (`deploy/kubernetes/`: namespaces, quota, policies, the Role of 1.3, the Deployment, the Service) | **not scheduled** (ADR-038 9.2) |
-| **KS1** | the **Agent Sandbox provider**: claims, the template reference, the states mapping, the dial-back agent endpoint | **not scheduled**; **UNVERIFIED:** a claim naming a template, resume timing, the lifecycle and snapshot pages |
+| **KS1** | the **Agent Sandbox provider**: claims, the template reference, the states mapping, the dial-back agent endpoint | **not scheduled**; **UNVERIFIED:** a claim naming a template, resume timing, the lifecycle and snapshot pages; **UNVERIFIED:** mounting a **per-claim** Secret into a pod made from a shared `SandboxTemplate` (the API page was truncated and its summary says `SandboxClaimSpec` carries only a warm pool reference, not verbatim). **Outcome:** if a claim cannot carry a per-workspace Secret, the agent's credential must reach the pod another way (for example a per-workspace template, or a token the agent fetches over the dial-back with a one-time bootstrap the Bridge issues) or **KS1 does not ship** |
 | **EP1** | credentials injected at the egress proxy (1.5, the second kept idea) | **not scheduled**; a direction, not a decision |
 
 W slices that change: **W1** is extended by TW1 (the format); **W4** loses "the image provides the wrapper" for VP1's volume; **W5**'s attached-human signal becomes the agent's answer
@@ -310,7 +319,7 @@ GKE **Agent Substrate** (the page that the release notes link to; the two concep
 ## 9. Consequences and limitations of this record
 
 - **Design only.** No code, no test, no live call. Nothing here changes a default or a shipped behaviour.
-- **UNVERIFIED, each with its outcome in section 7:** the rootless socket from a container (CC1); Agent Sandbox claims naming a template, resume timing and the lifecycle and snapshot behaviour (KS1);
+- **UNVERIFIED, each with its outcome in section 7:** the rootless socket from a container (CC1); a per-claim Secret mounted into a pod from a shared template (KS1); Agent Sandbox claims naming a template, resume timing and the lifecycle and snapshot behaviour (KS1);
   the build on the rootless daemon with the egress proxy (T2); Cirak's apps running from a read-only volume in an arbitrary image (VP1); the agent-side holder scan (AG1).
 - **The Kubernetes form is a design, not a plan:** ADR-038 9.2 gates it, and the Agent Sandbox project is `v1beta1` with no stability statement in the pages read.
 - **Repository build files run code at build time for `dev`.** That is D84's accepted trade-off; it is bounded in 3.7 and not removed.
