@@ -150,3 +150,29 @@ func TestOnlyAnInitVerificationRefusalIsReleasable(t *testing.T) {
 		}
 	}
 }
+
+// the second refusal of row 0 releases too, through the real worker create path (the default settle, so it waits for it)
+func TestAWorkerCreateRefusedForItsExtensionsReleasesItsGuard(t *testing.T) {
+	logs := captureSlog(t)
+	st := &memExtStore{}
+	o, _, h := workerCreateExt(t, true, st, func(d string) string {
+		return bootstrapInitExt(newUUID1, d, append([]string{"cc-plugin-synced"}, claudecode.BuiltinBaseline...), nil, nil)
+	}, false)
+	if o.err != nil || !o.res.ExtensionsUnapproved {
+		t.Fatalf("%+v %v", o.res, o.err)
+	}
+	sess := "claudecode:" + newUUID1
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if held, _ := h.ex.SessionGuard(sess); !held {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if held, _ := h.ex.SessionGuard(sess); held || h.ex.InFlight() != 0 {
+		t.Fatalf("the guard of a create refused for its extensions is still held (in flight %d)", h.ex.InFlight())
+	}
+	if !strings.Contains(logs.String(), "guard_released_by=create_init_refusal") {
+		t.Errorf("no audit line:\n%s", logs.String())
+	}
+}
