@@ -5,6 +5,7 @@ package claudewire
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -15,6 +16,12 @@ import (
 )
 
 const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+
+// fstatFn and fstatatFn are the stats every device check reads (a test seam: a second device cannot be built in a temporary tree, #1265 F2).
+var (
+	fstatFn   = unix.Fstat
+	fstatatFn = unix.Fstatat
+)
 
 // target is one removal target: the directory fd it lives in, its name there and its path relative to the configuration directory.
 type target struct {
@@ -62,13 +69,14 @@ func RemoveSession(a claudecode.Admitted, onUnlink func(string)) (claudecode.Rem
 	defer o.close()
 	res := claudecode.Removal{ConfigRoot: o.root}
 	var rmErr error
+	budget := claudecode.RemoveMaxEntries
 	for _, t := range o.targets {
 		if !t.exists {
 			continue
 		}
 		abs := o.root + "/" + t.rel
 		if t.dir {
-			rmErr = removeTree(t.parent, t.name, abs, o.dev, onUnlink)
+			rmErr = removeTree(t.parent, t.name, abs, o.dev, 0, &budget, onUnlink)
 		} else {
 			if onUnlink != nil {
 				onUnlink(abs)
@@ -169,7 +177,7 @@ func openForRemoval(a claudecode.Admitted) (*opened, error) {
 			return nil, fmt.Errorf("%w: %s", claudecode.ErrUnsafeComponent, d)
 		}
 		o.fds = append(o.fds, pfd)
-		if err := unix.Fstat(pfd, &st); err != nil || uint64(st.Dev) != o.dev { //nolint:unconvert
+		if err := fstatFn(pfd, &st); err != nil || uint64(st.Dev) != o.dev { //nolint:unconvert
 			o.close()
 			return nil, fmt.Errorf("%w: %s is on another device", claudecode.ErrUnsafeComponent, d)
 		}
@@ -178,7 +186,7 @@ func openForRemoval(a claudecode.Admitted) (*opened, error) {
 	budget := claudecode.RemoveMaxEntries
 	for i := range dirs {
 		t := &dirs[i]
-		err := unix.Fstatat(t.parent, t.name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		err := fstatatFn(t.parent, t.name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		switch {
 		case errors.Is(err, unix.ENOENT):
 			continue
@@ -186,25 +194,56 @@ func openForRemoval(a claudecode.Admitted) (*opened, error) {
 			o.close()
 			return nil, fmt.Errorf("%w: %s", claudecode.ErrUnsafeComponent, t.rel)
 		}
+		if !writable(t.parent) {
+			o.close()
+			return nil, fmt.Errorf("%w: the directory holding %s is not writable", claudecode.ErrUnsafeComponent, t.rel)
+		}
 		if err := walkTree(t.parent, t.name, o.dev, 0, &budget); err != nil {
 			o.close()
 			return nil, err
 		}
 		t.exists = true
 	}
+	if !writable(nameFD) {
+		o.close()
+		return nil, fmt.Errorf("%w: the directory holding the transcript is not writable", claudecode.ErrUnsafeComponent)
+	}
 	o.targets = append(dirs, target{parent: nameFD, name: a.UUID + ".jsonl", rel: projRel + a.UUID + ".jsonl", exists: true})
 	return o, nil
 }
 
-// names lists a directory fd's entries without consuming the fd.
-func names(fd int) ([]string, error) {
+// namesChunk is how many entries names reads at a time.
+const namesChunk = 256
+
+// names lists a directory fd's entries without consuming the fd, reading in chunks and stopping as soon as there are more than max
+// (claudecode.ErrRemovalBound), so a huge directory is never read whole before the bound applies (#1265 F4).
+func names(fd int, max int) ([]string, error) {
 	dup, err := unix.Dup(fd)
 	if err != nil {
 		return nil, err
 	}
 	f := os.NewFile(uintptr(dup), "dir")
 	defer f.Close()
-	return f.Readdirnames(-1)
+	var out []string
+	for {
+		chunk, err := f.Readdirnames(namesChunk)
+		out = append(out, chunk...)
+		if len(out) > max {
+			return nil, claudecode.ErrRemovalBound
+		}
+		if errors.Is(err, io.EOF) || (err == nil && len(chunk) == 0) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+// writable reports whether the service user may remove entries of the directory fd (write and search): a directory it could not empty
+// is refused before the first unlink instead of failing half-way (#1265 F1).
+func writable(fd int) bool {
+	return unix.Faccessat(fd, ".", unix.W_OK|unix.X_OK, 0) == nil
 }
 
 // walkTree checks a target directory within the bounds: every subdirectory opens O_NOFOLLOW on the store's device.
@@ -217,7 +256,13 @@ func walkTree(parent int, name string, dev uint64, depth int, budget *int) error
 		return fmt.Errorf("%w: %s", claudecode.ErrUnsafeComponent, name)
 	}
 	defer unix.Close(fd)
-	entries, err := names(fd)
+	if !writable(fd) {
+		return fmt.Errorf("%w: %s cannot be emptied (not writable)", claudecode.ErrUnsafeComponent, name)
+	}
+	entries, err := names(fd, *budget)
+	if errors.Is(err, claudecode.ErrRemovalBound) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %s cannot be listed", claudecode.ErrUnsafeComponent, name)
 	}
@@ -226,7 +271,7 @@ func walkTree(parent int, name string, dev uint64, depth int, budget *int) error
 			return claudecode.ErrRemovalBound
 		}
 		var st unix.Stat_t
-		if err := unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if err := fstatatFn(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			return fmt.Errorf("%w: %s", claudecode.ErrUnsafeComponent, n)
 		}
 		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
@@ -243,20 +288,25 @@ func walkTree(parent int, name string, dev uint64, depth int, budget *int) error
 }
 
 // removeTree empties and removes one directory fd-relative: a subdirectory (same device, opened O_NOFOLLOW) recursively, any other entry
-// (a symlink included) by unlinkat, never followed.
-func removeTree(parent int, name, abs string, dev uint64, onUnlink func(string)) error {
+// (a symlink included) by unlinkat, never followed. It keeps the walk's bounds on its own (#1265 N1): a tree that grew after the check
+// stops the removal with claudecode.ErrRemovalBound, and the caller then leaves the transcript.
+func removeTree(parent int, name, abs string, dev uint64, depth int, budget *int, onUnlink func(string)) error {
+	if depth > claudecode.RemoveMaxDepth {
+		return claudecode.ErrRemovalBound
+	}
 	fd, err := unix.Openat(parent, name, dirFlags, 0)
 	if err != nil {
 		return err
 	}
-	entries, err := names(fd)
+	entries, err := names(fd, *budget)
 	if err != nil {
 		_ = unix.Close(fd)
 		return err
 	}
+	*budget -= len(entries) // names never returns more than the budget: what is left bounds the subdirectories
 	for _, n := range entries {
 		var st unix.Stat_t
-		if err := unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if err := fstatatFn(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			_ = unix.Close(fd)
 			return err
 		}
@@ -265,7 +315,7 @@ func removeTree(parent int, name, abs string, dev uint64, onUnlink func(string))
 				_ = unix.Close(fd)
 				return claudecode.ErrUnsafeComponent
 			}
-			if err := removeTree(fd, n, abs+"/"+n, dev, onUnlink); err != nil {
+			if err := removeTree(fd, n, abs+"/"+n, dev, depth+1, budget, onUnlink); err != nil {
 				_ = unix.Close(fd)
 				return err
 			}

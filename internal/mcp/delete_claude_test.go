@@ -33,6 +33,7 @@ type delClaude struct {
 	removeErr error
 	present   int
 	removed   []claudecode.Admitted
+	checked   []claudecode.Admitted
 	checks    int
 	scans     int
 	log       *delLog
@@ -60,6 +61,7 @@ func (d *delClaude) CheckRemoval(a claudecode.Admitted) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.checks++
+	d.checked = append(d.checked, a)
 	return d.checkErr
 }
 
@@ -358,4 +360,31 @@ func TestClaudeDeleteRefusesBeforeTheScanAndTheIntentLine(t *testing.T) {
 		_, err := e.delClaude(1)
 		e.wantNoClaudeDelete(dc, err, "FORBIDDEN", reasonClaudeDelete)
 	})
+}
+
+// #1265 F3 (task #1273): the re-admission under the reservation is the one the last check and the removal use, not the first read. The
+// fake answers the second admission with a different (fresh) chain value; both the last CheckRemoval and RemoveSession must get it.
+func TestClaudeDeleteUsesTheFreshAdmission(t *testing.T) {
+	e, dc := newDelClaudeEnv(t)
+	e.readyClaude()
+	fresh := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	deleteHook = func(stage string) {
+		if stage == "before_last_read" {
+			s := dc.admit[delClaudeID]
+			a := *s.Admitted
+			a.MTime = fresh // same directory and transcript: the re-check passes
+			s.Admitted = &a
+			dc.admit[delClaudeID] = s
+		}
+	}
+	t.Cleanup(func() { deleteHook = nil })
+	if out, err := e.delClaude(1); err != nil || !out.Deleted {
+		t.Fatalf("delete: %+v %v", out, err)
+	}
+	if len(dc.checked) != 2 || !dc.checked[0].MTime.IsZero() || !dc.checked[1].MTime.Equal(fresh) {
+		t.Fatalf("the checks saw %v, want the first read then the fresh admission", dc.checked)
+	}
+	if len(dc.removed) != 1 || !dc.removed[0].MTime.Equal(fresh) {
+		t.Fatalf("the removal got %v, want the fresh admission", dc.removed)
+	}
 }
