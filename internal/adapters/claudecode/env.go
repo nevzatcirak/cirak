@@ -93,6 +93,7 @@ func ScrubEnv(parent []string, c EnvConfig) ([]string, error) {
 		"LANG=" + c.Lang,
 		"TERM=dumb",
 	}
+	// The Worker half is defence in depth: the CreateConfigDir block above already refuses a create with a worker run (review #1330 P3-3).
 	if c.CreateAccountExtensions && (c.CreateConfigDir == "" || c.Worker != nil) {
 		return nil, errors.New("claudecode: the account-extensions create environment needs a create config directory and no worker run")
 	}

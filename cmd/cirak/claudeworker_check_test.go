@@ -232,3 +232,29 @@ func TestWorkerConfigSaysAccountExtensionsAllowSync(t *testing.T) {
 		t.Fatalf("no sync line (%d refusals):\n%s", n, out)
 	}
 }
+
+// Task #1333 (review #1330 P2-1): while --strict-mcp-config stays in the worker argv, no doctor line may promise that claude.ai
+// connectors load; every line that names connectors must say they are blocked or point to the line that does.
+func TestNoDoctorLinePromisesConnectorsWhileStrictMCPConfigStays(t *testing.T) {
+	c := newWKCheck(t)
+	c.env["CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS"] = "1"
+	n, out := c.run()
+	if n != 0 {
+		t.Fatalf("%d refusals:\n%s", n, out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		low := strings.ToLower(l)
+		if !strings.Contains(low, "connector") {
+			continue
+		}
+		if strings.Contains(low, "connectors load") || strings.Contains(low, "and claude.ai connectors load") {
+			t.Errorf("a doctor line promises connectors: %s", l)
+		}
+		if strings.Contains(low, "worker_account_extensions (d81)") && !strings.Contains(low, "claude.ai connectors: see below") {
+			t.Errorf("the D81 line must send the reader to the connector statement: %s", l)
+		}
+	}
+	if !strings.Contains(out, "claude.ai connectors stay blocked by --strict-mcp-config") {
+		t.Errorf("the line that says connectors are blocked is missing:\n%s", out)
+	}
+}
