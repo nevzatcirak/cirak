@@ -27,6 +27,10 @@ const (
 	MaxWorkspaceRecords     = 256
 	MaxWorkspacesBytes      = 256 << 10
 	workspacesFormatVersion = 1
+	// MaxTemplateVersion and maxWorkspaceOptions bound the template state of a record.
+	MaxTemplateVersion  = 1000000
+	maxWorkspaceOptions = 128
+	maxOptionLen        = 200
 )
 
 // WorkspaceRecord is one workspace: its ID, template, root, worker, state, timestamps and the receipt of its export (opaque, empty until archived).
@@ -39,6 +43,19 @@ type WorkspaceRecord struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	Receipt   string
+	// ADR-038 A1 section 2 (TW1): the template version the workspace was made from (0: never recorded, which is template version 1: every earlier file), the options it
+	// chose (sorted, distinct; the canonical names of workspace.Options) and the options an update removed, which it must be asked about again.
+	TemplateVersion int
+	Options         []string
+	AsksAgain       []string
+}
+
+// EffectiveTemplateVersion is the recorded template version, 1 for a record that never stored one.
+func (r WorkspaceRecord) EffectiveTemplateVersion() int {
+	if r.TemplateVersion == 0 {
+		return 1
+	}
+	return r.TemplateVersion
 }
 
 type workspaceEntry struct {
@@ -50,6 +67,10 @@ type workspaceEntry struct {
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 	Receipt   string `json:"receipt"`
+	// the template state is written only when there is some, so a record without it is byte-identical to every earlier file
+	TemplateVersion int      `json:"template_version,omitempty"`
+	Options         []string `json:"options,omitempty"`
+	AsksAgain       []string `json:"asks_again,omitempty"`
 }
 
 type workspacesFile struct {
@@ -61,6 +82,7 @@ var (
 	wsIDPattern       = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
 	wsTemplatePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	wsReceiptPattern  = regexp.MustCompile(`^[A-Za-z0-9._:/+=-]{0,256}$`)
+	wsOptionPattern   = regexp.MustCompile(`^[a-z]+(:[a-z0-9._/-]+)+$`)
 	wsStates          = map[string]bool{"creating": true, "running": true, "stopped": true, "dormant": true, "deleted": true, "failed": true}
 )
 
@@ -80,8 +102,42 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 		return errors.New("bad time")
 	case !wsReceiptPattern.MatchString(r.Receipt):
 		return errors.New("bad receipt")
+	case r.TemplateVersion < 0 || r.TemplateVersion > MaxTemplateVersion:
+		return errors.New("bad template version")
+	}
+	if err := validOptionSet(r.Options); err != nil {
+		return errors.New("options: " + err.Error())
+	}
+	if err := validOptionSet(r.AsksAgain); err != nil {
+		return errors.New("asks_again: " + err.Error())
 	}
 	return nil
+}
+
+// validOptionSet accepts a sorted list of distinct canonical option names within the bounds.
+func validOptionSet(opts []string) error {
+	if len(opts) > maxWorkspaceOptions {
+		return errors.New("too many")
+	}
+	for i, o := range opts {
+		if len(o) > maxOptionLen || !wsOptionPattern.MatchString(o) {
+			return errors.New("not a canonical option name")
+		}
+		if i > 0 && opts[i-1] >= o {
+			return errors.New("not sorted and distinct")
+		}
+	}
+	return nil
+}
+
+// normalizeOptions returns a sorted copy (distinctness is checked after, so a duplicate is refused, never merged).
+func normalizeOptions(opts []string) []string {
+	if len(opts) == 0 {
+		return nil
+	}
+	out := append([]string(nil), opts...)
+	sort.Strings(out)
+	return out
 }
 
 func validWorkspaceWorker(w string) bool {
@@ -113,6 +169,7 @@ func (s *Store) WorkspaceRecords() ([]WorkspaceRecord, error) {
 
 // PutWorkspace inserts or replaces a record by ID. The process must hold the overlay write role; an invalid file or record is a refusal that changes nothing.
 func (s *Store) PutWorkspace(ctx context.Context, r WorkspaceRecord) error {
+	r.Options, r.AsksAgain = normalizeOptions(r.Options), normalizeOptions(r.AsksAgain)
 	if err := validWorkspaceRecord(r); err != nil {
 		return fail(KindInvalidID, "not a valid workspace record: "+err.Error(), nil)
 	}
@@ -122,6 +179,51 @@ func (s *Store) PutWorkspace(ctx context.Context, r WorkspaceRecord) error {
 			return false, fail(KindLimit, "workspaces.json is at its record bound", nil)
 		}
 		recs[r.ID] = r
+		return true, nil
+	})
+}
+
+// MarkAsksAgain records the options an update of the workspace's template removed (the answer to ask again), replacing an earlier mark. It changes nothing else: the
+// recorded version and options stay as they were, so no update happens by itself (ADR-038 A1 section 2).
+func (s *Store) MarkAsksAgain(ctx context.Context, id string, removed []string) error {
+	if !wsIDPattern.MatchString(id) {
+		return fail(KindInvalidID, "not a workspace ID", nil)
+	}
+	removed = normalizeOptions(removed)
+	if err := validOptionSet(removed); err != nil {
+		return fail(KindInvalidID, "not a valid option set: "+err.Error(), nil)
+	}
+	return s.changeWorkspaces(ctx, func(recs map[string]WorkspaceRecord) (bool, error) {
+		r, ok := recs[id]
+		if !ok {
+			return false, fail(KindInvalidID, "no such workspace record", nil)
+		}
+		r.AsksAgain = removed
+		recs[id] = r
+		return true, nil
+	})
+}
+
+// AcceptTemplateUpdate is the explicit operator step: the workspace moves to a newer template version with the options the operator picked, and its question is cleared.
+// A version that is not higher than the recorded one is refused.
+func (s *Store) AcceptTemplateUpdate(ctx context.Context, id string, version int, options []string) error {
+	if !wsIDPattern.MatchString(id) {
+		return fail(KindInvalidID, "not a workspace ID", nil)
+	}
+	options = normalizeOptions(options)
+	if version < 1 || version > MaxTemplateVersion || validOptionSet(options) != nil {
+		return fail(KindInvalidID, "not a valid template version or option set", nil)
+	}
+	return s.changeWorkspaces(ctx, func(recs map[string]WorkspaceRecord) (bool, error) {
+		r, ok := recs[id]
+		if !ok {
+			return false, fail(KindInvalidID, "no such workspace record", nil)
+		}
+		if version <= r.EffectiveTemplateVersion() {
+			return false, fail(KindInvalidID, "the template version must be higher than the recorded one", nil)
+		}
+		r.TemplateVersion, r.Options, r.AsksAgain = version, options, nil
+		recs[id] = r
 		return true, nil
 	})
 }
@@ -224,7 +326,8 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 	for _, e := range raw.Workspaces {
 		c, err1 := time.Parse(timeLayout, e.CreatedAt)
 		u, err2 := time.Parse(timeLayout, e.UpdatedAt)
-		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt}
+		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt,
+			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain}
 		if err1 != nil || err2 != nil || validWorkspaceRecord(r) != nil {
 			return errors.New("bad entry")
 		}
@@ -240,7 +343,8 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 	out := workspacesFile{Version: workspacesFormatVersion, Workspaces: make([]workspaceEntry, 0, len(recs))}
 	for _, r := range sortedWorkspaces(recs) {
 		out.Workspaces = append(out.Workspaces, workspaceEntry{ID: r.ID, Template: r.Template, Root: r.Root, Worker: r.Worker, State: r.State,
-			CreatedAt: r.CreatedAt.UTC().Format(timeLayout), UpdatedAt: r.UpdatedAt.UTC().Format(timeLayout), Receipt: r.Receipt})
+			CreatedAt: r.CreatedAt.UTC().Format(timeLayout), UpdatedAt: r.UpdatedAt.UTC().Format(timeLayout), Receipt: r.Receipt,
+			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain})
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
