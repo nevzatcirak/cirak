@@ -44,6 +44,9 @@ type upgradeFlags struct {
 	insecure       bool
 	fromDir        string
 	allowRoot      bool
+	// channel is stable (the latest release, as always) or rc (the newest published and verified rc, task #1308, D85 item 1); ifIdle makes the run skip, never force, when anything is in flight.
+	channel string
+	ifIdle  bool
 }
 
 func parseUpgradeFlags(args []string, stderr io.Writer) (upgradeFlags, error) {
@@ -57,10 +60,12 @@ func parseUpgradeFlags(args []string, stderr io.Writer) (upgradeFlags, error) {
 	fs.BoolVar(&f.force, "force", false, "continue although the in-flight state is unknown")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask for confirmation")
 	fs.BoolVar(&f.insecure, "insecure-checksum-only", false, "verify by sha256 only, without the signature (printed and audited; refused under --yes)")
+	fs.StringVar(&f.channel, "channel", "stable", "stable (the latest release) or rc (the newest published rc, verified like any release)")
+	fs.BoolVar(&f.ifIdle, "if-idle", false, "install only when nothing is in flight and no guard is held; otherwise skip (exit 0), never force (the opt-in auto-update runs this)")
 	fs.BoolVar(&f.allowRoot, "allow-root", false, "run as root although the service belongs to another user (root then upgrades root's own binary and unit)")
 	fs.StringVar(&f.fromDir, "from-dir", "", "test and offline path: read the archive, checksums.txt and the bundle from DIR instead of the release URL (no request is made; the signature is still verified)")
 	fs.Usage = func() {
-		fmt.Fprint(stderr, "usage: cirak upgrade [--version vX.Y.Z] [--allow-downgrade] [--check] [--dry-run] [--force] [--yes] [--insecure-checksum-only] [--allow-root] [--from-dir DIR]\n")
+		fmt.Fprint(stderr, "usage: cirak upgrade [--version vX.Y.Z] [--allow-downgrade] [--check] [--dry-run] [--force] [--yes] [--insecure-checksum-only] [--allow-root] [--channel stable|rc] [--if-idle] [--from-dir DIR]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -73,6 +78,18 @@ func parseUpgradeFlags(args []string, stderr io.Writer) (upgradeFlags, error) {
 		if err := validateTarget(f.version); err != nil {
 			return f, err
 		}
+	}
+	if f.channel != "stable" && f.channel != "rc" {
+		return f, fmt.Errorf("--channel must be stable or rc, got %q", f.channel)
+	}
+	if f.channel == "rc" && f.version != "" {
+		return f, errors.New("--channel rc resolves the tag itself: it cannot be combined with --version")
+	}
+	if f.channel == "rc" && f.insecure {
+		return f, errors.New("--channel rc needs the signature: it cannot be combined with --insecure-checksum-only")
+	}
+	if f.ifIdle && f.force {
+		return f, errors.New("--if-idle never forces: it cannot be combined with --force")
 	}
 	return f, nil
 }
@@ -244,6 +261,8 @@ type upgradeDeps struct {
 	restartUnits func(ctx context.Context) ([]string, error)
 	// serviceOwner is the owner of the configured service (the uid and name of the user that owns the configuration file in use); ok is false when none is known (task #1276).
 	serviceOwner func() (uid int, name string, ok bool)
+	// releases lists the published releases for --channel rc (nil: the fixed GitHub releases API, no token; task #1308).
+	releases func(ctx context.Context) ([]releaseInfo, error)
 }
 
 // restartUnitsTimeout bounds the restart of the other units at the end of an upgrade: a stuck user bus must not hang it.
@@ -314,11 +333,22 @@ func runUpgrade(args []string, d upgradeDeps) int {
 	}
 	u := &upgrader{d: d, f: f}
 	if err := u.run(); err != nil {
+		var sk *skippedError
+		if errors.As(err, &sk) {
+			// --if-idle: not now is not a failure (a timer must not report it as one); it is said on stdout and was audited
+			fmt.Fprintln(d.stdout, sk.Error())
+			return 0
+		}
 		fmt.Fprintln(d.stderr, "upgrade:", err)
 		return 1
 	}
 	return 0
 }
+
+// skippedError is the outcome of --if-idle when the Bridge is busy or its state is unknown: nothing was downloaded or changed.
+type skippedError struct{ reason string }
+
+func (e *skippedError) Error() string { return "skipped: " + e.reason }
 
 type upgrader struct {
 	d upgradeDeps
@@ -383,6 +413,26 @@ func (u *upgrader) run() error {
 		return err
 	}
 	defer u.audit.close()
+
+	// Task #1308 (D85 item 1): --if-idle looks first, before anything is downloaded; it skips, it never forces and never asks.
+	if u.f.ifIdle {
+		if err := u.idleCheck(); err != nil {
+			return err
+		}
+	}
+	// --channel rc: the newest published rc becomes the explicit target of the ordinary verified path, so the signature must name exactly that tag.
+	if u.f.channel == "rc" {
+		tag, err := u.resolveRC()
+		if err != nil {
+			return err
+		}
+		u.decide("channel", fmt.Sprintf("channel rc: the newest published rc is %s (the running version is %s)", tag, cur))
+		if parseSemVer(cur).ok && compareVersions(tag, cur) <= 0 {
+			fmt.Fprintf(u.d.stdout, "up to date on channel rc: current %s, newest rc %s\n", cur, tag)
+			return nil
+		}
+		u.f.version = tag
+	}
 
 	// The unauthenticated path has no verified tag: it needs an explicit --version, so the monotonic rule and the post-start
 	// check always have a target (#1056 P3-13).
@@ -543,7 +593,15 @@ func (u *upgrader) rollback(targetPath, oldPath string, cause error) error {
 // and the verified tag is printed beside the current version. It writes nothing and never touches the service.
 func (u *upgrader) checkLatest(cur string) error {
 	fmt.Fprintf(u.d.stdout, "current: %s\n", cur)
-	get := u.getter("")
+	tag, label := "", "latest"
+	if u.f.channel == "rc" {
+		var err error
+		if tag, err = u.resolveRC(); err != nil {
+			return err
+		}
+		label = "latest (rc)"
+	}
+	get := u.getter(tag)
 	checksums, err := get(release.ChecksumsName)
 	if err != nil {
 		return fmt.Errorf("cannot get %s: %w", release.ChecksumsName, err)
@@ -556,7 +614,61 @@ func (u *upgrader) checkLatest(cur string) error {
 	if err != nil {
 		return fmt.Errorf("signature verification failed: %w", err)
 	}
-	fmt.Fprintf(u.d.stdout, "latest: %s\n", verified.Tag())
+	if tag != "" && verified.Tag() != tag {
+		return fmt.Errorf("the release served for %s is signed as %s", tag, verified.Tag())
+	}
+	fmt.Fprintf(u.d.stdout, "%s: %s\n", label, verified.Tag())
+	return nil
+}
+
+// resolveRC is the newest published rc of the releases API, as a tag. It is only a request: the signature of the release it names must be for exactly that tag.
+func (u *upgrader) resolveRC() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list := u.d.releases
+	if list == nil {
+		list = func(ctx context.Context) ([]releaseInfo, error) {
+			return fetchReleases(ctx, upgradeClient(), releasesAPIURL)
+		}
+	}
+	rels, err := list(ctx)
+	if err != nil {
+		return "", fmt.Errorf("cannot read the release list: %w", err)
+	}
+	tag, ok := newestRC(rels)
+	if !ok {
+		return "", errors.New("no published rc release was found")
+	}
+	return tag, nil
+}
+
+// idleCheck is the --if-idle test: nothing in flight, no unresolved run holding a guard, and a state that could be read. Anything else is a skip (printed and
+// audited, exit 0); there is no --force and no question.
+func (u *upgrader) idleCheck() error {
+	skip := func(reason string) error {
+		if u.audit != nil {
+			if err := u.audit.line("skipped", "skipped: "+reason); err != nil && u.auditErr == nil {
+				u.auditErr = err
+			}
+		}
+		return &skippedError{reason: reason}
+	}
+	socket := u.d.adminSocket()
+	if socket == "" {
+		return skip("cannot determine whether the Bridge is idle: no admin socket is configured")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	report, err := u.d.probe(ctx, socket)
+	if err != nil {
+		return skip("cannot determine whether the Bridge is idle: " + err.Error())
+	}
+	if n := len(report.Status.Unresolved); n > 0 {
+		return skip(fmt.Sprintf("%d session guard(s) are held by an unresolved run (cirak status names the release command)", n))
+	}
+	if report.Status.InFlight > 0 {
+		return skip(fmt.Sprintf("%d execution(s) in flight", report.Status.InFlight))
+	}
 	return nil
 }
 
@@ -779,6 +891,9 @@ func restoreBinary(target, oldPath string) error {
 // guard is the in-flight check of step 4: hello -> status -> unknown. Unknown requires --force or an
 // interactive [y/N] (default No), and is never treated as zero.
 func (u *upgrader) guard() error {
+	if u.f.ifIdle {
+		return u.idleCheck()
+	}
 	if u.f.force {
 		u.decide("force", "force: continuing although the in-flight state is unknown")
 		return nil

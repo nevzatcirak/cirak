@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -201,5 +202,48 @@ func TestWorkerCreateDoesNotStartTheMidRunHolderScan(t *testing.T) {
 	o := await(t, ch)
 	if o.err != nil || o.res.Outcome != "completed" || !o.res.Admitted {
 		t.Fatalf("a holder interrupted the bootstrap: %+v %v", o.res, o.err)
+	}
+}
+
+// Review #1317 P2-1: the create bootstrap of a worker root carries the same environment as a worker run (no umbrella, the individual switches) with the opt-in on, and is
+// unchanged with it off.
+func TestWorkerCreateEnvironmentFollowsTheAccountExtensionsOptIn(t *testing.T) {
+	for _, account := range []bool{false, true} {
+		o, _, h := workerCreateExt(t, account, &memExtStore{}, func(d string) string {
+			return bootstrapInitExt(newUUID1, d, claudecode.BuiltinBaseline, nil, nil)
+		}, true)
+		if o.err != nil {
+			t.Fatalf("account=%v: %v", account, o.err)
+		}
+		env := h.onlySpec(t).Env
+		umbrella := slices.Contains(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+		telemetry := slices.Contains(env, "DISABLE_TELEMETRY=1")
+		if umbrella == account || telemetry != account {
+			t.Errorf("account=%v: umbrella=%v telemetry-switch=%v in %q", account, umbrella, telemetry, env)
+		}
+		if !hasPrefixKV(env, "CLAUDE_CONFIG_DIR=") {
+			t.Errorf("account=%v: no CLAUDE_CONFIG_DIR in %q", account, env)
+		}
+	}
+}
+
+func hasPrefixKV(env []string, p string) bool {
+	for _, e := range env {
+		if strings.HasPrefix(e, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// Review #1317 P1-1 (c): an init that lists an MCP server nobody approved, such as one a repository's .mcp.json would add, is EXTENSIONS_UNAPPROVED in a create
+// and its name is recorded for the maintainer, with the opt-in on.
+func TestWorkerCreateWithAProjectMCPServerIsExtensionsUnapproved(t *testing.T) {
+	st := &memExtStore{}
+	o, _, _ := workerCreateExt(t, true, st, func(d string) string {
+		return bootstrapInitExt(newUUID1, d, claudecode.BuiltinBaseline, []string{"repo-mcp"}, nil)
+	}, false)
+	if o.err != nil || !o.res.ExtensionsUnapproved || o.res.Admitted || len(o.res.ExtensionNames) != 1 || o.res.ExtensionNames[0] != "repo-mcp" {
+		t.Fatalf("result %+v %v", o.res, o.err)
 	}
 }

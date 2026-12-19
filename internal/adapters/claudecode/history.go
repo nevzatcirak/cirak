@@ -106,6 +106,9 @@ type Record struct {
 	KeyHashPrefix string `json:"key_hash_prefix,omitempty"`
 
 	Block *Block `json:"block,omitempty"`
+	// Thread is the thread of an assistant_block or tool_result (ADR-041 T1): ThreadMain, "sub:<tool use id>", or "" for a record written before the field existed
+	// or by a stream that did not state it. It is NOT part of the read_session_history projection (API); only the console's transcript model reads it.
+	Thread string `json:"thread,omitempty"`
 
 	ToolUseID string `json:"tool_use_id,omitempty"`
 	Content   string `json:"content,omitempty"`
@@ -266,7 +269,18 @@ func (s *Store) Append(uuid, exec string, r Record) error {
 		r.Block = &b
 	}
 	r.Content, r.ToolUseID = Redact(r.Content), boundedASCII(r.ToolUseID, 128)
+	r.Thread = cleanThread(r.Thread)
 	return s.write(uuid, st, r, ts)
+}
+
+var threadPattern = regexp.MustCompile(`^(main|sub:[A-Za-z0-9._:-]{1,128})$`)
+
+// cleanThread keeps a thread word of the closed shape and drops anything else (a record then reads as "not stated").
+func cleanThread(t string) string {
+	if threadPattern.MatchString(t) {
+		return t
+	}
+	return ""
 }
 
 // EndTurn writes the turn_end. It is always written, even past the turn budget,
