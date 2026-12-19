@@ -758,3 +758,37 @@ func TestWorkerStartNamesTheUnrenderableEntry(t *testing.T) {
 		}
 	}
 }
+
+// Task #1307: the child of a worker run carries the umbrella CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC only when harness.claude.worker_account_extensions
+// is off; with it on the umbrella is absent and the individual switches are set (otherwise the D81 opt-in never takes effect).
+func TestWorkerRunEnvironmentFollowsTheAccountExtensionsOptIn(t *testing.T) {
+	for _, account := range []bool{false, true} {
+		w := newWorkerWorld(t)
+		d := filepath.Join(w.rootB, "repo")
+		w.workerSession(t, "wb", d, workerUUID)
+		w.record(t, workerUUID)
+		h := newWorkerHarness(t, w, func(rt *claudecode.WorkerRuntime) {
+			rt.Policy.AccountExtensions = account
+			if account {
+				rt.Extensions = &memExtStore{}
+			}
+		})
+		x, _, err := h.send(workerUUID, "work", "key-worker-env-opt1")
+		if err != nil {
+			t.Fatalf("account=%v: %v", account, err)
+		}
+		finishWith(h.dynHarness, d, workerInit(workerUUID, d), workerResult(workerUUID))
+		if y := h.wait(x.ID); y.State != "completed" {
+			t.Fatalf("account=%v: final view %+v", account, y)
+		}
+		env := h.onlySpec(t).Env
+		umbrella := slices.Contains(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+		telemetry := slices.Contains(env, "DISABLE_TELEMETRY=1")
+		if umbrella == account || telemetry != account {
+			t.Errorf("account=%v: umbrella=%v telemetry-switch=%v in %q", account, umbrella, telemetry, env)
+		}
+		if !slices.Contains(env, "DISABLE_AUTOUPDATER=1") || !slices.Contains(env, "DISABLE_UPDATES=1") {
+			t.Errorf("account=%v: updater switches missing in %q", account, env)
+		}
+	}
+}

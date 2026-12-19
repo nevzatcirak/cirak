@@ -220,3 +220,41 @@ func TestClaudeWorkerPolicyRefusesARootOverlappingTheExtensionsDir(t *testing.T)
 		t.Errorf("a separate directory: %v", err)
 	}
 }
+
+// Task #1307: with the D81 opt-in on, the check says that claude.ai sync and connectors are allowed for worker runs; with it off it says nothing of the kind.
+func TestWorkerConfigSaysAccountExtensionsAllowSync(t *testing.T) {
+	c := newWKCheck(t)
+	if _, out := c.run(); strings.Contains(out, "account extensions on") {
+		t.Fatalf("the sync line with the opt-in off:\n%s", out)
+	}
+	c.env["CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS"] = "1"
+	if n, out := c.run(); n != 0 || !strings.Contains(out, "account extensions on: claude.ai plugin sync is allowed for worker runs") || !strings.Contains(out, "connectors stay blocked by --strict-mcp-config") {
+		t.Fatalf("no sync line (%d refusals):\n%s", n, out)
+	}
+}
+
+// Task #1333 (review #1330 P2-1): while --strict-mcp-config stays in the worker argv, no doctor line may promise that claude.ai
+// connectors load; every line that names connectors must say they are blocked or point to the line that does.
+func TestNoDoctorLinePromisesConnectorsWhileStrictMCPConfigStays(t *testing.T) {
+	c := newWKCheck(t)
+	c.env["CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS"] = "1"
+	n, out := c.run()
+	if n != 0 {
+		t.Fatalf("%d refusals:\n%s", n, out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		low := strings.ToLower(l)
+		if !strings.Contains(low, "connector") {
+			continue
+		}
+		if strings.Contains(low, "connectors load") || strings.Contains(low, "and claude.ai connectors load") {
+			t.Errorf("a doctor line promises connectors: %s", l)
+		}
+		if strings.Contains(low, "worker_account_extensions (d81)") && !strings.Contains(low, "claude.ai connectors: see below") {
+			t.Errorf("the D81 line must send the reader to the connector statement: %s", l)
+		}
+	}
+	if !strings.Contains(out, "claude.ai connectors stay blocked by --strict-mcp-config") {
+		t.Errorf("the line that says connectors are blocked is missing:\n%s", out)
+	}
+}

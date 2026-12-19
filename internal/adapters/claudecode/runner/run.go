@@ -508,6 +508,7 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 				return nil, envCfg, errors.New("runner: the worker of the create is not configured")
 			}
 			envCfg.CreateConfigDir = su.Worker.Policy.ConfigDir(w)
+			envCfg.CreateAccountExtensions = su.Worker.Policy.AccountExtensions
 		}
 		return argv, envCfg, err
 	case r.worker != nil:
