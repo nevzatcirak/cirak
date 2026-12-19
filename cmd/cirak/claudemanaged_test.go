@@ -106,6 +106,9 @@ func TestClaudeManagedSettingsGolden(t *testing.T) {
 	want := "warning  claude managed settings: \"<dir>/managed-settings.d/20-broken.json\" is not a valid JSON object; whether Claude Code applies it is unknown (fix or remove it)\n" +
 		"REFUSED  claude managed settings: the worker cannot write: managed settings allow only managed permission rules (allowManagedPermissionRulesOnly true in \"<dir>/managed-settings.json\"), " +
 		"so Claude Code ignores the worker's --allowedTools and --settings allow rules; remove the key (docs/runbooks/ADR-035-S4-live-check.md section 5)\n" +
+		"         fix, run as root: remove the key from the managed settings file, after a backup that keeps owner and mode; Claude Code then applies the worker's allow rules again\n" +
+		"           cp -p <dir>/managed-settings.json <dir>/managed-settings.json.bak\n" +
+		"           jq 'del(.allowManagedPermissionRulesOnly)' <dir>/managed-settings.json > <dir>/managed-settings.json.new && chmod --reference=<dir>/managed-settings.json <dir>/managed-settings.json.new && mv <dir>/managed-settings.json.new <dir>/managed-settings.json\n" +
 		"ok       claude managed settings: allowManagedMcpServersOnly true in \"<dir>/managed-settings.d/10-mcp.json\" (informational): only the managed MCP allowlist applies; " +
 		"deniedMcpServers, the worker's D81 deny list, still merges from every source\n" +
 		"ok       claude managed settings: allowManagedHooksOnly true in \"<dir>/managed-settings.d/10-mcp.json\" (informational): only the hooks the managed settings deploy run\n" +
