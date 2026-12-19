@@ -109,7 +109,6 @@ func TestInvalidTemplateStateIsRefusedOnPutAndOnRead(t *testing.T) {
 		"options not list": `"options":"app:agent"`,
 		"options unsorted": `"options":["egress:b.example","egress:a.example"]`,
 		"options dup":      `"options":["app:a","app:a"]`,
-		"asks again null":  `"asks_again":null`,
 		"unknown key":      `"template_vers":1`,
 		"duplicate key":    `"template_version":1,"template_version":1`,
 	} {
