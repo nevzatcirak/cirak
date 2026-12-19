@@ -290,7 +290,7 @@ Run these on the throwaway user `cws4` with the pinned CLI, after the table abov
 
 | # | Probe | Expect |
 |---|---|---|
-| (m) | the first worker start with the opt-in on and **no** approved file | the run ends `unknown` with `EXTENSIONS_UNAPPROVED: ... (names) ...: run `cirak claude extensions approve <w>``; the error lists names only, no path or URL |
+| (m) | the first worker start with the opt-in on and **no** approved file (**precondition, task #1307:** the child has no `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; before that fix this probe could never fail, see ADR-035 "As built (task #1307)") | the run ends `unknown` with `EXTENSIONS_UNAPPROVED: ... (names) ...: run `cirak claude extensions approve <w>``; the error lists names only, no path or URL |
 | (n) | `cirak claude extensions show <w>` and `approve <w>` on the host | `show` prints the diff and writes nothing; `approve` writes only after the typed confirmation; the file is `0600` in a `0700` directory |
 | (o) | after approve, the same start | `completed`; **record the exact `plugins[].name` and `mcp_servers[].name` the init reported** (the builtin baseline in `BuiltinBaseline` is the D81 evidence and is UNVERIFIED until this line) |
 | (p) | the Cirak connector is not usable from the worker: ask the worker to call a Cirak connector tool | the call is denied, and the connector is absent from `mcp_servers` (if it appears, the run is refused) |

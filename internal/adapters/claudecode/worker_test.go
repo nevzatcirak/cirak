@@ -750,3 +750,80 @@ func TestWorkerRunDeniesTheExtensionsDir(t *testing.T) {
 		t.Errorf("a policy without a directory denies it: %v %v", err, q.Deny)
 	}
 }
+
+// Task #1307 (live S4 finding): with harness.claude.worker_account_extensions on, the child must not carry the umbrella
+// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which kept the account's synced plugins and claude.ai connectors from loading (D81 never took
+// effect). The individual documented switches replace what the umbrella covered that does not touch sync or connectors.
+func TestWorkerEnvAccountExtensionsDropsTheUmbrellaOnly(t *testing.T) {
+	const umbrella = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+	individual := []string{"DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1"}
+	has := func(env []string, kv string) bool { return slices.Contains(env, kv) }
+	hasKey := func(env []string, k string) bool {
+		for _, e := range env {
+			if strings.HasPrefix(e, k+"=") {
+				return true
+			}
+		}
+		return false
+	}
+	r := wkRun(t)
+	build := func(name string, c EnvConfig) []string {
+		env, err := ScrubEnv(nil, c)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return env
+	}
+	on := WorkerEnvOf(r)
+	on.AccountExtensions = true
+	off := WorkerEnvOf(r)
+	if off.AccountExtensions {
+		t.Fatal("WorkerEnvOf turned the opt-in on by itself")
+	}
+	type row struct {
+		name     string
+		cfg      EnvConfig
+		umbrella bool
+		indiv    bool
+	}
+	rows := []row{
+		{"worker, opt-in on", EnvConfig{Home: wkHome, Lang: "C.UTF-8", Worker: on}, false, true},
+		{"worker, opt-in off", EnvConfig{Home: wkHome, Lang: "C.UTF-8", Worker: off}, true, false},
+		{"single_user", EnvConfig{Home: wkHome, Lang: "C.UTF-8", SingleUser: true}, true, false},
+		{"read-only", EnvConfig{Home: wkHome, Lang: "C.UTF-8"}, true, false},
+		{"create", EnvConfig{Home: wkHome, Lang: "C.UTF-8", CreateConfigDir: wkBase + "/b"}, true, false},
+	}
+	for _, rw := range rows {
+		env := build(rw.name, rw.cfg)
+		if got := hasKey(env, umbrella); got != rw.umbrella {
+			t.Errorf("%s: umbrella present = %v, want %v (%q)", rw.name, got, rw.umbrella, env)
+		}
+		for _, kv := range individual {
+			if got := has(env, kv); got != rw.indiv {
+				t.Errorf("%s: %s present = %v, want %v", rw.name, kv, got, rw.indiv)
+			}
+		}
+		for _, kv := range []string{"DISABLE_AUTOUPDATER=1", "DISABLE_UPDATES=1"} {
+			if !has(env, kv) {
+				t.Errorf("%s: %s missing", rw.name, kv)
+			}
+		}
+	}
+	// the worker with the opt-in on keeps everything else of the closed list, auto memory and checkpointing off included
+	env := build("on", EnvConfig{Home: wkHome, Lang: "C.UTF-8", Worker: on})
+	for _, kv := range []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1", "CLAUDE_CONFIG_DIR=" + wkBase + "/b", "TERM=dumb"} {
+		if !has(env, kv) {
+			t.Errorf("opt-in on lost %s", kv)
+		}
+	}
+	// the opt-in comes from the policy through the run, not from the caller
+	pol := wkPolicy()
+	pol.AccountExtensions = true
+	run, err := pol.Run(wkRootB, wkRootB+"/repo", []string{"a", "b", "c", ".gh"}, []string{"a", "b", "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !WorkerEnvOf(run).AccountExtensions {
+		t.Error("WorkerEnvOf does not carry the run's AccountExtensions")
+	}
+}
