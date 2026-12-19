@@ -1,5 +1,7 @@
 # ADR-038: Workspace providers (host today, Docker, Kubernetes), chosen by configuration
 
+> **Amended by [ADR-038 A1](ADR-038-A1-deployment-and-toolchain.md) (D83, D84, 2026-12-18):** where Cirak itself runs (the host binary stays the default; Cirak as a Docker container after the migration of section 11; Cirak in a Kubernetes cluster with Agent Sandbox workspaces, replacing section 8's "the Bridge stays on the host"; Agent Substrate not planned), versioned templates, and the toolchain from the repository (sections 3, 5, 8, 11). The 9.2 threshold is unchanged.
+
 Date: 2026-12-09. Status: **ACCEPTED (D67, 2026-12-10)** (research-based; Kubernetes stays designed, not built). This record writes no code and changes no default. Host mode stays the
 default and the only mode until its slices are merged; the maintainer answered section 13 in D67 (2026-12-10, issue #117, comment 7580092611). It was written for
 maintainer decision **D64** (2026-12-09, issue #117). D64's words:
@@ -588,7 +590,7 @@ design into a corner.
 - **RBAC for the Bridge (least privilege).** A namespaced **Role** (K2), never a ClusterRole:
   - `create`, `get`, `list`, `watch` and `delete` on `pods` and `persistentvolumeclaims`;
   - `get` on `pods/log`;
-  - nothing on `secrets` beyond `create` and `delete` of the per-workspace password secret;
+  - nothing on `secrets` beyond `create` and `delete` of the per-workspace password secret (**corrected by ADR-038 A1 section 1.3: Kubernetes RBAC cannot limit `create` by resource name, so this is `create` and `delete` on `secrets` in the namespace; the mitigations below and the admission policy are what narrow it**);
   - no `pods/exec`, no `roles` or `rolebindings`, no `nodes`.
 
   **This Role is namespace-admin-equivalent** (review #1035 A P3-10). The good-practices page says that creating workloads
