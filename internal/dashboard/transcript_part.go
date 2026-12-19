@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -38,8 +39,9 @@ type TranscriptPartSource interface {
 const (
 	// trPartMax is the cap of the text shown (D86 Q2: each tool output capped at 4 KiB; the input is the same class, Q6).
 	trPartMax = 4096
-	// trPartScan bounds what the rules scan: a hostile part of any size costs one scan of this many bytes. A value that straddles this cut starts
-	// past trPartMax-len(value) and so can never reach the shown 4 KiB, which is cut only AFTER the rules ran.
+	// trPartScan bounds what the rules scan: a hostile part of any size costs one scan of this many bytes. When it cuts, the run of non-whitespace
+	// it cut into is dropped before the rules run (dropCutRun), because a redaction that collapses an earlier match can move a straddling value
+	// into the shown 4 KiB (review #1357 P2-2); the shown 4 KiB is cut only AFTER the rules ran.
 	trPartScan = 64 << 10
 	// trPartToolRunes bounds the tool name.
 	trPartToolRunes = 64
@@ -76,10 +78,13 @@ func capBytes(s string, max int) (out string, cut bool) {
 	return s, true
 }
 
-// partText is the one path a part's text takes to the page: bound the scan, clean, redact (the dashboard's rules, then the e-mail rule), and only
-// then cap at trPartMax, so a secret is replaced whole before any cut.
+// partText is the one path a part's text takes to the page: bound the scan, drop the run the bound cut into, clean, redact (the dashboard's rules,
+// then the e-mail rule), and only then cap at trPartMax, so a secret is replaced whole before any cut.
 func (d *dash) partText(s string) (text string, cut bool) {
 	s, scanCut := capBytes(s, trPartScan)
+	if scanCut {
+		s = dropCutRun(s)
+	}
 	s = cleanTranscriptText(s)
 	s, _ = d.red.Redact(s)
 	s = emailRule.ReplaceAllString(s, redactedText)
@@ -138,4 +143,17 @@ func (d *dash) transcriptPartPage(w http.ResponseWriter, r *http.Request, harnes
 	}
 	pg := page{Title: label + " " + truncRunes(item, 64) + " - Cirak", Active: "sessions", TranscriptPart: v}
 	d.render(ctx, w, http.StatusOK, pg)
+}
+
+// dropCutRun is applied when the scan bound cut the text (review #1357 P2-2): it drops the trailing run of non-whitespace the cut fell into. A redaction
+// that collapses a long match earlier in the text moves what follows it forward, so without this a credential the cut split (its prefix too short for
+// its rule) could reach the shown 4 KiB. Every shape the rules know that holds no whitespace (sk-ant-, ghp_, github_pat_, AKIA, a bearer value, an
+// e-mail address) therefore lies wholly before the last whitespace or wholly in the dropped run; the multi-word shapes are a keyword and such a value
+// (dropped with the run) or a private-key block, which its unterminated rule masks to the end. A text with no whitespace at all is dropped whole.
+func dropCutRun(s string) string {
+	i := strings.LastIndexAny(s, " \t\n\r\f\v")
+	if i < 0 {
+		return ""
+	}
+	return s[:i+1]
 }

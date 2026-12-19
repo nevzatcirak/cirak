@@ -456,13 +456,19 @@ func trMatch(q, shown string) bool {
 		return false
 	}
 	lq := strings.ToLower(q)
-	for _, seg := range strings.Split(shown, redactedText) {
-		if strings.Contains(strings.ToLower(seg), lq) {
+	// lower-cased, the dashboard's marker and the adapter's stored one ("[redacted]" and "[REDACTED]", review #1357 P2-1) are the same
+	// separator; q cannot hold a bracket (the gate's class), so a hit always lies wholly inside visible text
+	for _, seg := range strings.Split(strings.ToLower(shown), trMarkerLower) {
+		if strings.Contains(seg, lq) {
 			return true
 		}
 	}
 	return false
 }
+
+// trMarkerLower is every redaction marker a shown text can hold, lower-cased: the dashboard's redactedText and the claudecode adapter's "[REDACTED]"
+// (written into the history store at write time) lower-case to the same string.
+var trMarkerLower = strings.ToLower(redactedText)
 
 // problemRun is a run the Problems view lists: it ended on a denial, or its state is failed, interrupted or unknown. Tool outcomes are not recorded, so a
 // failing tool call inside a completed run is not a problem the page can see.
