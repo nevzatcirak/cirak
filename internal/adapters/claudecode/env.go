@@ -49,12 +49,11 @@ func WorkerEnvOf(r WorkerRun) *WorkerEnv {
 }
 
 // accountExtensionsEnv is what replaces the umbrella for a worker run with the account opt-in on: only switches that the official pages list by
-// name (https://code.claude.com/docs/en/data-usage: DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DISABLE_FEEDBACK_COMMAND,
-// CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY). The auto-updater and update switches stay in the common list. CLAUDE_CODE_DISABLE_FEATURE_FLAGS is not
-// set: the pages do not say whether feature flags gate claude.ai sync or connectors, and the umbrella's other effects (release notes, PR status
-// badge checks, availability checks) have no individually documented switch that was found.
+// name (https://code.claude.com/docs/en/data-usage: DISABLE_ERROR_REPORTING, DISABLE_FEEDBACK_COMMAND, CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY). The
+// auto-updater and update switches stay in the common list. DISABLE_TELEMETRY is NOT in it (D88, live probe u on 2.1.333): it alone stopped the
+// claude.ai plugin sync, and the other three did not, so telemetry is allowed for these runs because it carries the plugin sync (ADR-035
+// DESIGN-QUESTION B, answered). CLAUDE_CODE_DISABLE_FEATURE_FLAGS is not set either. Every other run kind keeps the umbrella and no individual switch.
 var accountExtensionsEnv = []string{
-	"DISABLE_TELEMETRY=1",
 	"DISABLE_ERROR_REPORTING=1",
 	"DISABLE_FEEDBACK_COMMAND=1",
 	"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",

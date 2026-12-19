@@ -756,7 +756,7 @@ func TestWorkerRunDeniesTheExtensionsDir(t *testing.T) {
 // effect). The individual documented switches replace what the umbrella covered that does not touch sync or connectors.
 func TestWorkerEnvAccountExtensionsDropsTheUmbrellaOnly(t *testing.T) {
 	const umbrella = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
-	individual := []string{"DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1"}
+	individual := []string{"DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1"}
 	has := func(env []string, kv string) bool { return slices.Contains(env, kv) }
 	hasKey := func(env []string, k string) bool {
 		for _, e := range env {
@@ -803,6 +803,9 @@ func TestWorkerEnvAccountExtensionsDropsTheUmbrellaOnly(t *testing.T) {
 				t.Errorf("%s: %s present = %v, want %v", rw.name, kv, got, rw.indiv)
 			}
 		}
+		if has(env, "DISABLE_TELEMETRY=1") { // D88: no run kind carries it (the account-extensions worker dropped it, every other kind has the umbrella instead)
+			t.Errorf("%s: DISABLE_TELEMETRY=1 present in %q", rw.name, env)
+		}
 		for _, kv := range []string{"DISABLE_AUTOUPDATER=1", "DISABLE_UPDATES=1"} {
 			if !has(env, kv) {
 				t.Errorf("%s: %s missing", rw.name, kv)
@@ -839,7 +842,7 @@ func TestWorkerEnvAccountExtensionsOnIsTheExactClosedList(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/u", "LANG=C.UTF-8", "TERM=dumb",
-		"DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
+		"DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
 		"DISABLE_AUTOUPDATER=1", "DISABLE_UPDATES=1",
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1",
 		"GOCACHE=/srv/workers/b/repo/.cache/go-build", "GOMODCACHE=/srv/workers/b/repo/.cache/go-mod",
@@ -869,7 +872,7 @@ func TestCreateEnvAccountExtensionsFollowsTheOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/u", "LANG=C.UTF-8", "TERM=dumb",
-		"DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
+		"DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
 		"DISABLE_AUTOUPDATER=1", "DISABLE_UPDATES=1",
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1", "CLAUDE_CONFIG_DIR=" + cfgDir}
 	if !slices.Equal(on, want) {
