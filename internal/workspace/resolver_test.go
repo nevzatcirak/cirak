@@ -359,6 +359,11 @@ func TestInputHashLengthPrefixKeepsBoundaries(t *testing.T) {
 		in.BaseDigests = d
 		return mustResolve(t, in).InputHash
 	}
+	// A separator-shaped byte run inside a field must not move a boundary (a constant-width prefix would collide here).
+	z := strings.Repeat("\x00", 8)
+	if mk("a", "b"+z+"c") == mk("a"+z+"b", "c") {
+		t.Fatal("a prefix-shaped run inside a field moves the boundary")
+	}
 	if mk("ab", "c") == mk("a", "bc") || mk("abc") == mk("ab", "c") || mk("a", "") == mk("a") {
 		t.Fatal("a boundary shift collides")
 	}

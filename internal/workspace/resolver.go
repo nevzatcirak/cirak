@@ -47,8 +47,10 @@ var (
 	ErrDevcontainerShape = errors.New("workspace: devcontainer.json has a shape this resolver does not support")
 )
 
-// RepoFile is one entry of the repository listing: a slash-separated path relative to the repository root. Data is read ONLY for the devcontainer.json and the Dockerfile it names
-// (and only for a trusted workspace); for every other entry it is ignored, so a caller may leave it nil.
+// RepoFile is one entry of the repository listing: a slash-separated path relative to the repository root. The caller passes REGULAR FILES only, with bytes read without
+// following links (as the clone step does): the resolver sees a path and bytes, not a file type, so a symlink in the listing cannot be told from a file. Data is read ONLY for
+// the devcontainer.json and the Dockerfile it names (and only for a trusted workspace) and is REQUIRED for both: a named Dockerfile with no bytes is refused (ErrDockerfile),
+// because the cache key covers its contents. For every other entry Data is ignored, so a caller may leave it nil.
 type RepoFile struct {
 	Path string
 	Data []byte
@@ -123,6 +125,13 @@ func ResolveToolchain(in ResolveInput) (Resolution, error) {
 	// A forced preset ignores the repository altogether: nothing in it can change the result, so nothing in it is parsed or hashed.
 	if in.ForcePreset != "" {
 		res.Source, res.Preset, res.Detected = SourcePreset, in.ForcePreset, nil
+		if dcPath != "" {
+			res.Ignored = append(res.Ignored, "devcontainer")
+		}
+		if hasDockerfile(files) {
+			res.Ignored = append(res.Ignored, "dockerfile")
+		}
+		sort.Strings(res.Ignored)
 		res.InputHash = hashInputs(hashFields{kind: "preset", preset: in.ForcePreset, version: in.TemplateVersion})
 		return res, nil
 	}
@@ -172,6 +181,15 @@ func resolveDevcontainer(in ResolveInput, files map[string][]byte, dcPath string
 	if err := json.Unmarshal(clean, &all); err != nil {
 		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
 	}
+	// Fail closed on a shape the resolver does not interpret: compose, the legacy dockerFile, or neither an image nor a build.dockerfile. Never "devcontainer, empty".
+	for _, k := range []string{"dockerComposeFile", "dockerFile"} {
+		if _, ok := all[k]; ok {
+			return res, fmt.Errorf("%w: %s is not supported", ErrDevcontainerShape, k)
+		}
+	}
+	if dc.Image == "" && dc.Build.Dockerfile == "" {
+		return res, fmt.Errorf("%w: neither image nor build.dockerfile", ErrDevcontainerShape)
+	}
 	for _, k := range lifecycleKeys {
 		if v, ok := all[k]; ok && string(bytes.TrimSpace(v)) != "null" {
 			res.Hooks = append(res.Hooks, k)
@@ -193,14 +211,20 @@ func resolveDevcontainer(in ResolveInput, files map[string][]byte, dcPath string
 			return res, fmt.Errorf("%w: path leaves the repository", ErrDockerfile)
 		}
 		data, ok := files[p]
-		if !ok || len(data) > maxDockerfileSize {
-			return res, fmt.Errorf("%w: %q not in the listing or too large", ErrDockerfile, p)
+		if !ok || len(data) == 0 || len(data) > maxDockerfileSize {
+			return res, fmt.Errorf("%w: %q not in the listing, has no bytes or is too large", ErrDockerfile, p)
 		}
 		res.DockerfilePath, dockerfile = p, data
 	}
 	for _, d := range res.Detected {
 		res.Ignored = append(res.Ignored, "detect:"+d)
 	}
+	for _, p := range devcontainerLocations {
+		if _, ok := files[p]; ok && p != dcPath {
+			res.Ignored = append(res.Ignored, "devcontainer:"+p)
+		}
+	}
+	sort.Strings(res.Ignored)
 	digests := append([]string(nil), in.BaseDigests...)
 	sort.Strings(digests)
 	res.InputHash = hashInputs(hashFields{kind: "devcontainer", devcontainer: raw, dockerfile: dockerfile, hasDockerfile: res.DockerfilePath != "",
