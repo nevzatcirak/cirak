@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worker w1 extensions - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<span class="brand">Cirak</span>
+<nav aria-label="Main"><ul>
+<li><a href="/">Overview</a></li>
+<li><a href="/sessions">Sessions</a></li>
+<li><a href="/audit">Audit</a></li>
+<li><a href="/health">Health</a></li>
+</ul></nav>
+<span class="spacer"></span>
+<span class="label" id="operator">nevzat</span>
+<span class="label" id="instance">test box</span>
+<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Worker w1: extensions</h1>
+<div class="card">
+<p class="label">Account extensions are on for this worker. The list below is what the last refused start observed.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-cap">
+<table class="sessions">
+<caption class="visually-hidden" id="h-cap">Plugins and MCP servers of worker w1</caption>
+<thead><tr><th scope="col">Kind</th><th scope="col">Name</th><th scope="col">State</th></tr></thead>
+<tbody>
+<tr data-state="approved"><td>plugin</td><td><code>keep</code></td><td><span class="chip chip--ok">approved</span></td></tr>
+<tr data-state="new"><td>plugin</td><td><code>fresh</code></td><td><span class="chip chip--warn">new</span></td></tr>
+<tr data-state="removed"><td>plugin</td><td><code>old</code></td><td><span class="chip chip--outline">removed</span></td></tr>
+<tr data-state="new"><td>mcp</td><td><code>claude.ai Slack</code></td><td><span class="chip chip--warn">new</span></td></tr>
+<tr data-state="denied"><td>mcp</td><td><code>claude.ai Indeed</code></td><td><span class="chip chip--error">denied</span></td></tr>
+</tbody></table></div>
+
+<p class="label">A denied connector is listed and can never be approved. An approval writes exactly the names marked approved or new, and drops those marked removed.</p>
+<p><button class="btn btn--primary" type="button" id="ext-approve" data-worker="w1" data-digest="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" hidden>Approve the observed set (2 new, 1 removed)</button>
+<span class="label" id="ext-result" role="status"></span></p>
+<noscript><p class="label">Approving from the console needs the page script. The host command <code>cirak claude extensions approve w1</code> does the same.</p></noscript>
+
+</div>
+</section>
+</main>
+<script src="/dashboard-extensions.js"></script>
+</body>
+</html>

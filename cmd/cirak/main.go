@@ -269,6 +269,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer psock.Close()
+	// D85 item 4: the dedicated extensions socket for the console's one worker-extension approval; inert unless console.extensions_socket is set.
+	esock, err := openExtensionsSocket(env, extensionsServiceFromEnv(env), cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer esock.Close()
 	srv := newMCPHTTPServer(cfg.addr, bridgeMux(mcpServer, cfg.remote.Mode()))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

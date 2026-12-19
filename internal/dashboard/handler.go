@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/theme.js
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/theme.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -32,7 +32,7 @@ var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 
 // allScripts is every script the server serves: the four above, then theme.js. Every route, every cap and every
 // scan of the scripts runs over this one table.
-var allScripts = append(append([]string{}, scriptFiles...), scriptTheme)
+var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -121,6 +121,8 @@ type Options struct {
 	// AgentWorkspaces are the directories that are the home of an agent (console.agent_workspaces, D78): sessions whose root is exactly one of them are
 	// shown in an Agents section apart from the repositories. Empty: nothing changes.
 	AgentWorkspaces []AgentWorkspace
+	// Extensions is the read-only reader of the worker extension page (D85 item 4). Nil: the page says it is not enabled. It carries no write method.
+	Extensions ExtensionsSource
 }
 
 func routes(src Source, opts Options) []Route {
@@ -139,6 +141,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: "/api/state/executions", Methods: getHead, Handler: d.executionsJSONHandler(), Data: true},
 		{Path: "/api/state/catalog", Methods: getHead, Handler: d.catalogJSONHandler(), Data: true},
 		{Path: "/api/state/health", Methods: getHead, Handler: d.healthJSONHandler(), Data: true},
+		{Path: workersPrefix, Methods: getHead, Handler: d.extensionsHandler(), Prefix: true, Data: true},
 		{Path: "/audit", Methods: getHead, Handler: d.auditPageHandler()},
 		{Path: "/api/audit", Methods: getHead, Handler: d.auditJSONHandler()},
 		{Path: "/dashboard.css", Methods: getHead, Handler: assetHandler("assets/dashboard.css", "text/css; charset=utf-8")},
