@@ -187,6 +187,21 @@ Each refusal names its remediation. The table gives the meaning and the step tha
 | `the git identity of worker <w> ...` | `<L>/.gh/<w>/gitconfig` is missing or has no `user.name`/`user.email` | section 3, the `git config --file` lines |
 | `the identity of worker <w> equals the service user's own git identity` | the worker would author as the maintainer (Q6 a) | set the worker's own git identity (D79: `Cirak Worker` and its noreply address) |
 
+**Claude Code's managed settings (task #1294, live S4 finding 2026-12-19).** The doctor also reads the managed-settings files of the platform,
+read-only (Linux and WSL `/etc/claude-code/managed-settings.json` and `managed-settings.d/*.json`; macOS `/Library/Application Support/ClaudeCode/`;
+Windows `C:\Program Files\ClaudeCode\`; https://code.claude.com/docs/en/managed-settings). `managed-settings.json` is read first, then the drop-ins
+in alphabetical order (hidden files and files without `.json` ignored); a later file's value of a key replaces an earlier one. It prints key names,
+booleans and quoted paths only, never a value. Only `cirak doctor` runs this check (not `cirak config check`, not the start):
+
+| line (abridged) | meaning | fix |
+| --- | --- | --- |
+| `REFUSED claude managed settings: the worker cannot write: managed settings allow only managed permission rules (allowManagedPermissionRulesOnly true in <file>)` | Claude Code ignores every allow rule of `--allowedTools`, `--settings` and the user scope: every write and every non-read-only Bash of the worker is denied under `dontAsk`, positive controls included (seen on rc.12, left from the Harness Bridge read-only profile of 2026-11-16) | `# root` remove only that key from `<file>`; a warning, not a refusal, in `single_user` without workers |
+| `warning claude managed settings: "<file>" is not a valid JSON object` / `cannot be read` / `is not a regular file` | the doctor cannot tell what Claude Code applies from that file (a FIFO, device or socket in its place is never opened for a blocking read; a symbolic link is followed); never fatal to the doctor | fix or remove the file |
+| `ok claude managed settings: no managed settings file in "<dir>"` | no file source; macOS MDM and Windows registry policies are **not read** by the doctor | check those by hand on macOS or Windows |
+| `ok claude managed settings: allowManagedMcpServersOnly true ... (informational)` | only the managed MCP allowlist applies; `deniedMcpServers` (the worker's D81 deny list) still merges from every source | none |
+| `ok claude managed settings: allowManagedHooksOnly true ... (informational)` | only the hooks the managed settings deploy run | none |
+| `ok claude managed settings: permissions.deny is set` / `sandbox keys <names>` | managed deny rules and sandbox keys apply to every run as well (names only) | none |
+
 What the doctor does **not** check, and does not claim:
 - The sandbox being **active**. That is shown only by a run (probes d and e).
 - The Claude login in each `CLAUDE_CONFIG_DIR`. The doctor never opens a file there.
@@ -197,6 +212,11 @@ gitconfig with `<SVC>`'s own global identity. With `--from-unit`, the caller is 
 UNVERIFIED and the manual `gh auth status` check applies.
 
 ## 6. The S4 checks (throwaway user `cws4`, pinned CLI)
+
+**Findings of the live S4 run (2026-12-19, rc.12), for every step below:**
+- The Claude sandbox masks `.git/config` (and `.git/config.lock`) with `/dev/null`, so `git push -u` pushes the branch but cannot record the
+  upstream and fails at that step. A worker pushes with `git push origin <branch>`.
+- `curl` asks for permission under `dontAsk` (and is therefore denied) even with `Bash` allowed. Use `git ls-remote` or `gh` as the network probe.
 
 The preconditions come from ADR-035 S4 and ADR-021 A1 section 2.6 form A. As in `CLAUDE_CODE_RUNBOOK.md` 8.1:
 - a throwaway user `cws4`, with no sudo rule and no group shared with the maintainer or `cirak`, and `HOME` 0700;
@@ -262,7 +282,7 @@ migration (ADR-035 section 6).**
 | (i) | Q8: `go mod download` and `gh api` with the default egress list (without `storage.googleapis.com`, `objects.githubusercontent.com`): record success or the failing host | `gh api user --jq .login` prints the machine user |
 | (j) | from worker **b**'s environment, a `git push` with worker **a**'s credential directory is denied | worker a's `git push` to the throwaway repository succeeds (Q3) |
 | (k) | (the denial is the socket tests' own sandbox expectations) | the repository's own `go test ./...` from a worker run with `TMPDIR=/tmp/cw-<w>`: the socket tests pass |
-| (l) | U13: `--allowedTools` with `Edit(//<d>/**)` comma-joined, and the same as separate arguments: a write outside `d` is denied | a write inside `d` succeeds, in the form `CheckArgvWorker` pins |
+| (l) | U13 (answered on rc.12 with 2.1.333: the comma-joined form works; ADR-035 11.8): `--allowedTools` with `Edit(//<d>/**)` comma-joined, and the same as separate arguments: a write outside `d` is denied | a write inside `d` succeeds, in the form `CheckArgvWorker` pins |
 
 ### Extensions probes (D81, only with `harness.claude.worker_account_extensions` on)
 
