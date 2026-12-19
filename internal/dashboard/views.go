@@ -279,7 +279,11 @@ type page struct {
 	// The session timeline and its per-item expand page (ADR-031 slice S4).
 	Timeline     *tlView
 	TimelineItem *tlExpand
+	// Transcript is the ADR-041 transcript page (T1).
+	Transcript   *trView
 	TimelineHref string // the detail page's link to the timeline
+	// TranscriptHref is the detail page's link to the ADR-041 transcript page; set only when the Source can serve it.
+	TranscriptHref string
 	// The deep link and the terminal commands of the session page (ADR-031 S5).
 	CodeHref string
 	Terminal []termLine
@@ -605,12 +609,16 @@ func (d *dash) detailHandler() http.Handler {
 		// ADR-031 S4: /timeline and /timeline/item/<message id>[:<part id>] under a session
 		tlPage := len(parts) == 3 && parts[2] == timelineSegment
 		tlItem := len(parts) == 5 && parts[2] == timelineSegment && parts[3] == "item" && validItemID(parts[4])
-		if (len(parts) != 2 && !turn && !tlPage && !tlItem) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
+		trPage := len(parts) == 3 && parts[2] == transcriptSegment // ADR-041 T1
+		if (len(parts) != 2 && !turn && !tlPage && !tlItem && !trPage) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
 			http.Error(w, notFoundText, http.StatusNotFound)
 			return
 		}
 		harness, id := parts[0], parts[1]
 		switch {
+		case trPage:
+			d.transcriptPage(w, r, harness, id)
+			return
 		case tlPage:
 			d.timelinePage(w, r, harness, id)
 			return
@@ -642,6 +650,9 @@ func (d *dash) detailHandler() http.Handler {
 		p := page{Title: "Session " + truncRunes(det.ID, 128) + " - Cirak", Active: "sessions", Detail: &row}
 		if !turn {
 			p.TimelineHref = timelineHref(harness, id)
+			if _, ok := d.src.(TranscriptModelSource); ok && harness == harnessClaudeCode {
+				p.TranscriptHref = transcriptHref(harness, id)
+			}
 		}
 		if turn {
 			d.turnPage(ctx, w, p, harness, id, parts[3])

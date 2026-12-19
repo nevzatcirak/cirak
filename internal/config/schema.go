@@ -112,6 +112,9 @@ var Keys = []Key{
 	{Path: "workspace.state_dir", Env: "CIRAK_WORKSPACE_STATE_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.artifact_dir", Env: "CIRAK_WORKSPACE_ARTIFACT_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.docker.host", Env: "CIRAK_WORKSPACE_DOCKER_HOST", Guarded: true},
+	// ADR-038 A1 RG1: the global registry allowlist (hosts) and the operator's own registries (a JSON array of {host, credential_file}; a credential is only a file reference).
+	{Path: "workspace.registry_allow", Env: "CIRAK_WORKSPACE_REGISTRY_ALLOW", Kind: List, List: Comma, Guarded: true},
+	{Path: "workspace.own_registries", Env: "CIRAK_WORKSPACE_OWN_REGISTRIES", Guarded: true},
 	{Path: "permission.relay", Env: "CIRAK_PERMISSION_RELAY", Guarded: true, Default: "reject_only"},
 	{Path: "permission.incarnation", Env: "CIRAK_PERMISSION_INCARNATION", Guarded: true, Default: "off"},
 	{Path: "dashboard.socket", Env: "CIRAK_DASHBOARD_SOCKET", Guarded: true, AbsPath: true},

@@ -246,10 +246,10 @@ func (r *run) line(ev claudecode.Event) {
 	if correlated && !r.decided {
 		for _, b := range ev.Blocks {
 			b := b
-			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &b})
+			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &b, Thread: ev.Thread})
 		}
 		for _, tr := range ev.ToolResults {
-			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: tr.ToolUseID, Content: tr.Content})
+			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: tr.ToolUseID, Content: tr.Content, Thread: ev.Thread})
 		}
 	}
 	if correlated && ev.Type == "result" && !r.graceStarted && !r.exited {
@@ -508,6 +508,7 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 				return nil, envCfg, errors.New("runner: the worker of the create is not configured")
 			}
 			envCfg.CreateConfigDir = su.Worker.Policy.ConfigDir(w)
+			envCfg.CreateAccountExtensions = su.Worker.Policy.AccountExtensions
 		}
 		return argv, envCfg, err
 	case r.worker != nil:

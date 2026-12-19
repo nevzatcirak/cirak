@@ -260,7 +260,7 @@ AGENTS.md: the Coding Agent never tags, publishes or releases. The pipeline keep
    compares the sha256 of every binary with the archives (the H5 reproducibility check, automated); a mismatch
    leaves the release a draft and fails the workflow.
 3. The maintainer reviews the draft (checksums, the verification block, the reproducibility result) and
-   **publishes it by hand**. The channel jobs (tap, npm, packages) trigger on `release: published`, run in a
+   **publishes it by hand** (a **final** tag; an **rc** tag is published automatically, **D85 item 1**: see "As built (task #1308)" at the end of this record). The channel jobs (tap, npm, packages) trigger on `release: published`, run in a
    protected GitHub environment `release` whose required reviewer is the maintainer, and hold the secrets of §6.
    A repository ruleset restricts who may push `v*` tags.
 
@@ -688,3 +688,19 @@ Facts about the code, no new decision. The S4 files are `.goreleaser.yaml` (`nfp
   An unconditional `preremove` stop: the script check fails and the Debian container upgrade reports "the
   upgrade stopped the unit". A `postinstall` that restarts: the script check fails and the Debian container
   upgrade reports a changed main PID.
+
+## As built (task #1308, D85 item 1): rc tags publish themselves, final tags stay drafts
+
+D85 (the maintainer, 2026-12-19) asked for zero-touch releases: after rc.10 to rc.12 each release needed hand work. What changed, and what did not:
+- **An rc tag** (the strict shape `vX.Y.Z-rc.N`) **is published automatically** by a last job of `release.yml`, **`publish`**, which `needs` both `build` (the gates, the cosign bundle over `checksums.txt`, the attestations) and `reproduce`
+  (the independent rebuild on another runner image). Any failure of either, or of the job's own checks, leaves the release a **draft**, as before. A **final tag stays a draft** for the maintainer (section 3.2 step 3 is unchanged for it).
+- **The job's checks** (it holds `contents: write` and nothing else, and uses only the built-in `GITHUB_TOKEN`): the ref is a tag of the strict rc shape (the job-level condition and the shell both check it); the release is still a draft and
+  holds the four platform archives, `checksums.txt`, `checksums.txt.sigstore.json`, `install.sh` and exactly one `cirak-attach` package; **`cosign verify-blob` of `checksums.txt` against its bundle**, with the pin that `cirak upgrade`
+  uses (this workflow at `refs/tags/<tag>`, the GitHub Actions OIDC issuer); then one `gh release edit --draft=false --prerelease --latest=false`: **a published rc is a prerelease and never "latest"**.
+- **Not changed:** the trigger (a `v*` tag push and nothing else), no new secret, no environment, no tag created, no repository setting, `.goreleaser.yaml` (`draft: true`, `prerelease: auto`), the channels. **The channels (`channels.yml`, tap and npm) start on `release: published`**; a release published with the
+  built-in token is not expected to start another workflow (GitHub documents that events caused by `GITHUB_TOKEN` do not), so publishing an rc this way starts no channel job: **UNVERIFIED here** (no tag was pushed); if it does start one, the
+  `release` environment's required reviewer still gates it. The maintainer's hand publication of a final tag starts them as before.
+- **Consumers:** `cirak upgrade --channel rc` (the newest published and verified rc, through the releases API: a fixed host, no token) and the opt-in `cirak autoupdate`; see the QUICKSTART upgrade section.
+- **Guards:** `internal/releasecheck/zero_touch_test.go` pins the job (needs, the rc-only condition, the verification before the one edit, the permissions, no other `gh release` verb, no secret but `GITHUB_TOKEN`), and the permission and no-publication
+  guards of `workflows_test.go` now name the `publish` job as the one exception.
+- **Limits:** live behaviour is **UNVERIFIED** until an rc tag is pushed (the desk pushes them, by its authorisation of 2026-11-29); a rate-limited or unreachable GitHub API stops `--channel rc` with a message; an rc published by mistake is a prerelease the maintainer can unpublish.

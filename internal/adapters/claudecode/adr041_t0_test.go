@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -26,10 +27,10 @@ func t0Play(t *testing.T, lines ...string) ([]Event, []Record) {
 		evs = append(evs, e)
 		for _, b := range e.Blocks {
 			b := b
-			mustAppend(t, s, t0Exec, Record{Kind: KindAssistantBlock, Block: &b})
+			mustAppend(t, s, t0Exec, Record{Kind: KindAssistantBlock, Block: &b, Thread: e.Thread})
 		}
 		for _, r := range e.ToolResults {
-			mustAppend(t, s, t0Exec, Record{Kind: KindToolResult, ToolUseID: r.ToolUseID, Content: r.Content})
+			mustAppend(t, s, t0Exec, Record{Kind: KindToolResult, ToolUseID: r.ToolUseID, Content: r.Content, Thread: e.Thread})
 		}
 		if r := e.Result; r != nil {
 			end.Subtype, end.TerminalReason, end.CostUSD, end.Denials = r.Subtype, r.TerminalReason, r.CostUSD, len(r.Denials)
@@ -83,25 +84,35 @@ func TestT0PermissionDenialsReachTheRecordAsACount(t *testing.T) {
 	}
 }
 
-// OBSERVED: parent_tool_use_id (headless: "Messages from the main conversation carry `null` in that field."). The assistant blocks decode the same with
-// null or with a tool id; the store keeps NO thread id today (T1 adds it), which is why a pre-field record is an "unknown thread" row in ADR-041.
-func TestT0ParentToolUseIDIsNotKeptToday(t *testing.T) {
+// ADR-041 T1 (was "not kept today"): the thread id is kept, on purpose. OBSERVED: null is the main conversation, a string names the parent tool call; a message that
+// does not state the key (or states something else) is "" (unknown thread), never the main thread.
+func TestT0ParentToolUseIDIsKeptAsAThread(t *testing.T) {
 	main := `{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"/r/a"}}]}}`
 	sub := `{"type":"assistant","parent_tool_use_id":"toolu_9","message":{"content":[{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/r/a"}}]}}`
-	evs, recs := t0Play(t, main, sub)
-	if len(evs[0].Blocks) != 1 || len(evs[1].Blocks) != 1 || evs[0].Blocks[0].Name != "Read" || evs[1].Blocks[0].Name != "Read" {
-		t.Fatalf("blocks %+v %+v", evs[0].Blocks, evs[1].Blocks)
-	}
-	for _, typ := range []reflect.Type{reflect.TypeOf(Record{}), reflect.TypeOf(Event{}), reflect.TypeOf(Block{})} {
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
-			if strings.Contains(strings.ToLower(f.Name+f.Tag.Get("json")), "parent") {
-				t.Fatalf("%s.%s keeps a thread id: update ADR-041 T1 and this test together", typ.Name(), f.Name)
-			}
+	none := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_3","name":"Read","input":{"file_path":"/r/a"}}]}}`
+	odd := `{"type":"assistant","parent_tool_use_id":7,"message":{"content":[{"type":"tool_use","id":"toolu_4","name":"Read","input":{"file_path":"/r/a"}}]}}`
+	hostile := `{"type":"assistant","parent_tool_use_id":"x y\u0000<b>","message":{"content":[{"type":"tool_use","id":"toolu_5","name":"Read","input":{}}]}}`
+	evs, recs := t0Play(t, main, sub, none, odd, hostile)
+	want := []string{ThreadMain, "sub:toolu_9", "", "", ""}
+	for i, w := range want {
+		if evs[i].Thread != w && i != 4 {
+			t.Errorf("event %d thread %q want %q", i, evs[i].Thread, w)
 		}
 	}
-	if len(recs) < 4 { // begin, two blocks, end
-		t.Fatalf("records %d", len(recs))
+	var got []string
+	for _, r := range recs {
+		if r.Kind == KindAssistantBlock {
+			got = append(got, r.Thread)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored threads %q want %q (a thread outside the closed shape must be dropped, not stored)", got, want)
+	}
+	// The read_session_history projection does not carry the thread.
+	for _, r := range recs {
+		if b, _ := json.Marshal(r.API()); strings.Contains(string(b), "thread") {
+			t.Fatalf("the API projection leaks the thread: %s", b)
+		}
 	}
 }
 
