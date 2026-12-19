@@ -32,6 +32,7 @@ func newExtRig(t *testing.T, account bool) *extTestRig {
 	rig.svc = &extensionsService{
 		store:   claudewire.ExtensionStore{Dir: filepath.Join(t.TempDir(), "claude-worker-extensions"), UID: os.Geteuid()},
 		account: account, deny: []string{"Indeed"}, audit: func(a extensionsAudit) { rig.audit = append(rig.audit, a) },
+		userGate: func() (string, string) { return "", "" },
 	}
 	return rig
 }
@@ -165,12 +166,21 @@ func TestExtensionsSocketBodyAndMethodRefusals(t *testing.T) {
 	d := rig.digest(t)
 	for name, body := range map[string]string{
 		"unknown field": `{"digest":"` + d + `","x":1}`, "duplicate": `{"digest":"` + d + `","digest":"` + d + `"}`, "trailing": `{"digest":"` + d + `"}{}`, "array": `[]`, "null": `null`,
+		"escaped duplicate": `{"digest":"` + d + `","dig\u0065st":"` + strings.Repeat("1", 64) + `"}`, "escaped key": `{"dig\u0065st":"` + d + `"}`, "escaped value": `{"digest":"\u0030` + d[1:] + `"}`,
 		"empty": ``, "short": `{"digest":"abc"}`, "upper": `{"digest":"` + strings.ToUpper(d) + `"}`, "number": `{"digest":1}`, "names": `{"names":["a"]}`, "big": `{"digest":"` + d + `","pad":"` + strings.Repeat("x", 5000) + `"}`,
 	} {
 		w := extPost(rig.svc, "/workers/w1/extensions/approve", body)
 		if w.Code != 400 {
 			t.Errorf("%s: %d %q", name, w.Code, w.Body.String())
 		}
+	}
+	// F3: a body that is valid but larger than the socket's own 4 KiB cap is refused by the cap, not decoded (the gate caps it first; this is the socket's own line)
+	padded := `{"digest":"` + d + `"}` + strings.Repeat(" ", 5000)
+	if w := extPost(rig.svc, "/workers/w1/extensions/approve", padded); w.Code != 400 || !strings.Contains(w.Body.String(), `"reason":"body"`) {
+		t.Errorf("a padded body: %d %q", w.Code, w.Body.String())
+	}
+	if len(rig.audit) == 0 || rig.audit[len(rig.audit)-1].Reason != "body" {
+		t.Errorf("the cap refusal is not audited as body: %+v", rig.audit)
 	}
 	for _, m := range []string{"GET", "HEAD", "PUT", "DELETE", "PATCH"} {
 		r := httptest.NewRequest(m, "/workers/w1/extensions/approve", nil)

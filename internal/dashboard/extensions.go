@@ -22,12 +22,14 @@ type ExtensionsRow struct {
 
 // ExtensionsModel is what a Source of the page returns for one worker.
 type ExtensionsModel struct {
-	Worker       string
-	Account      bool // harness.claude.worker_account_extensions
-	Seen         bool // a refused start has recorded an observed list
-	Rows         []ExtensionsRow
-	Digest       string // 64 hex: the approval is bound to exactly the names shown
-	Approvable   bool
+	Worker     string
+	Account    bool // harness.claude.worker_account_extensions
+	Seen       bool // a refused start has recorded an observed list
+	Rows       []ExtensionsRow
+	Digest     string // 64 hex: the approval is bound to exactly the names shown
+	Approvable bool
+	// Blocked is a closed word (same_user, owner_unknown) when the Bridge refuses console approval in this deployment: the page then offers no control.
+	Blocked      string
 	New, Removed int
 }
 
@@ -50,6 +52,12 @@ var (
 	extStates    = map[string]string{"approved": "chip chip--ok", "new": "chip chip--warn", "denied": "chip chip--error", "removed": "chip chip--outline"}
 )
 
+// blockedSentences are the closed reasons the page gives; an unknown word gets the owner_unknown sentence (fail closed).
+var blockedSentences = map[string]string{
+	"same_user":     "the harness server runs as the same user as the Bridge, so a process of that user could answer the approval itself",
+	"owner_unknown": "who runs the harness server could not be determined, so the approval is refused (fail closed)",
+}
+
 type extView struct {
 	Worker, Title string
 	Operator      string
@@ -60,6 +68,7 @@ type extView struct {
 	Approvable    bool
 	Digest        string
 	New, Removed  int
+	BlockedText   string // why the Bridge refuses console approval here (a closed sentence); empty when it does not
 }
 
 type extViewRow struct{ Kind, Name, State, Class string }
@@ -103,7 +112,8 @@ var extensionsTemplate = template.Must(template.New("ext").Parse(`<!doctype html
 {{end}}</tbody></table></div>
 {{else}}<p>No plugin or MCP server is recorded.</p>{{end}}
 <p class="label">A denied connector is listed and can never be approved. An approval writes exactly the names marked approved or new, and drops those marked removed.</p>
-{{if .Approvable}}<p><button class="btn btn--primary" type="button" id="ext-approve" data-worker="{{.Worker}}" data-digest="{{.Digest}}" hidden>Approve the observed set ({{.New}} new, {{.Removed}} removed)</button>
+{{if .BlockedText}}<p class="label">Approval from the console is off in this deployment: {{.BlockedText}}. Approve on the host with <code>cirak claude extensions approve {{.Worker}}</code>.</p>
+{{else if .Approvable}}<p><button class="btn btn--primary" type="button" id="ext-approve" data-worker="{{.Worker}}" data-digest="{{.Digest}}" hidden>Approve the observed set ({{.New}} new, {{.Removed}} removed)</button>
 <span class="label" id="ext-result" role="status"></span></p>
 <noscript><p class="label">Approving from the console needs the page script. The host command <code>cirak claude extensions approve {{.Worker}}</code> does the same.</p></noscript>
 {{else}}<p class="label">{{if not .Account}}Nothing to approve: harness.claude.worker_account_extensions is off.{{else if not .Seen}}Nothing to approve: no refused start has been recorded.{{else}}Nothing to approve: the approved set already matches.{{end}}</p>
@@ -148,6 +158,13 @@ func (d *dash) extensionsHandler() http.Handler {
 			// the approve control only exists for a complete, well-formed model: a digest that is not 64 hex, or a list cut short, offers no approve
 			v.Approvable = m.Approvable && digestRe.MatchString(m.Digest) && len(m.Rows) <= maxExtensionRows
 			v.Digest = m.Digest
+			if m.Blocked != "" {
+				// ADR-040 3.1: a same-user deployment (or one whose owner cannot be determined) shows the request and the reason, and offers no approve
+				v.Approvable, v.Digest, v.BlockedText = false, "", blockedSentences[m.Blocked]
+				if v.BlockedText == "" {
+					v.BlockedText = blockedSentences["owner_unknown"]
+				}
+			}
 		}
 		var buf bytes.Buffer
 		if extensionsTemplate.Execute(&buf, v) != nil {

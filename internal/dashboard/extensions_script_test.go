@@ -50,7 +50,10 @@ func runExtScript(t *testing.T, cfg map[string]any) nodeRun {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node is not installed")
+		if os.Getenv("CI") != "" {
+			t.Fatal("node is not installed on this CI runner: the behaviour of the extension script would go unpinned") // F3 of the review of #1349: never a silent skip in CI
+		}
+		t.Skip("node is not installed (CI has it, and fails instead of skipping)")
 	}
 	dir := t.TempDir()
 	h := dir + "/h.js"

@@ -187,7 +187,7 @@ func TestApproveObservedRefusesAnUnusableStoreFile(t *testing.T) {
 
 // The digest must tell apart name lists that concatenate alike, and sets that move a name between the approved and the observed side.
 func TestExtensionDigestIsInjective(t *testing.T) {
-	d := func(ap, ob claudecode.ExtensionSet) string { return extensionDigest(ap, ob) }
+	d := func(ap, ob claudecode.ExtensionSet) string { return extensionDigest(ap, ob, true, nil) }
 	e := claudecode.ExtensionSet{Version: 1}
 	ab := claudecode.ExtensionSet{Version: 1, Plugins: []string{"ab", "c"}}
 	a_bc := claudecode.ExtensionSet{Version: 1, Plugins: []string{"a", "bc"}}
@@ -203,5 +203,56 @@ func TestExtensionDigestIsInjective(t *testing.T) {
 	}
 	if d(e, claudecode.ExtensionSet{Version: 1, Plugins: []string{"b", "a"}}) != d(e, claudecode.ExtensionSet{Version: 1, Plugins: []string{"a", "b"}}) {
 		t.Error("order changes the digest")
+	}
+}
+
+// F2 of the review of #1349: the digest binds the effective deny list and the opt-in as well, so a deny list that changed between the page load and the click makes
+// the approval stale instead of writing a connector the page showed as "denied".
+func TestTheDigestBindsTheDenyListAndTheOptIn(t *testing.T) {
+	st := extStore(t)
+	seedExt(t, st, set([]string{"a"}, nil), set([]string{"a", "b"}, []string{"claude.ai Indeed", "claude.ai Slack"}))
+	digest := func(account bool, deny []string) string {
+		v, err := st.ExtensionView("w", account, deny)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Digest
+	}
+	base := digest(true, []string{"Indeed"})
+	if digest(true, []string{"Indeed", "Slack"}) == base {
+		t.Error("a longer deny list does not change the digest")
+	}
+	if digest(true, []string{"Slack"}) == base {
+		t.Error("a different deny list does not change the digest")
+	}
+	if digest(true, nil) == base {
+		t.Error("an empty deny list does not change the digest")
+	}
+	if digest(false, []string{"Indeed"}) == base {
+		t.Error("the opt-in does not change the digest")
+	}
+	// the order and the case of the list are not part of its meaning
+	if digest(true, []string{"Slack", "indeed"}) != digest(true, []string{"INDEED", "slack"}) || digest(true, []string{"Slack", "Indeed"}) != digest(true, []string{"Indeed", "Slack"}) {
+		t.Error("the order or the case of the deny list changes the digest")
+	}
+	if digest(true, []string{"Indeed", "Indeed"}) != digest(true, []string{"Indeed"}) {
+		t.Error("a repeated entry changes the digest")
+	}
+	// a name of the list that merely contains another does not collide with it
+	if digest(true, []string{"ab", "c"}) == digest(true, []string{"a", "bc"}) || digest(true, []string{"a b"}) == digest(true, []string{"a", "b"}) {
+		t.Error("two different lists collide")
+	}
+	// the approval itself: the page was built with one list, the Bridge now runs with another
+	if _, err := st.ApproveObserved("w", true, []string{"Slack"}, base); !errors.Is(err, ErrExtStale) {
+		t.Errorf("a deny list that changed since the page: %v", err)
+	}
+	if _, err := st.ApproveObserved("w", false, []string{"Indeed"}, base); !errors.Is(err, ErrExtStale) && !errors.Is(err, ErrExtOff) {
+		t.Errorf("the opt-in that changed since the page: %v", err)
+	}
+	if a, found, _ := st.Load("w", false); !found || strings.Join(a.Plugins, ",") != "a" || len(a.MCP) != 0 {
+		t.Errorf("a refusal wrote: %v", a)
+	}
+	if _, err := st.ApproveObserved("w", true, []string{"Indeed"}, base); err != nil {
+		t.Errorf("the unchanged configuration: %v", err)
 	}
 }

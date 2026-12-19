@@ -223,10 +223,14 @@ func TestExtensionsScriptIsOnePinnedPost(t *testing.T) {
 			t.Errorf("the script lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"'PUT'", "'PATCH'", "'DELETE'", "innerHTML", "document.write", "eval(", "localStorage", "http:", "https:", "location.href", "location.assign", "window.open"} {
+	for _, bad := range []string{"'PUT'", "'PATCH'", "'DELETE'", "innerHTML", "document.write", "eval(", "localStorage", "http:", "https:", "location.href", "location.assign", "window.open",
+		"sendBeacon", "WebSocket", "EventSource", "XMLHttpRequest", "importScripts"} {
 		if strings.Contains(js, bad) {
 			t.Errorf("the script contains %q", bad)
 		}
+	}
+	if m := regexp.MustCompile("['\"`]//").FindString(js); m != "" {
+		t.Errorf("the script holds a protocol-relative URL literal: %q", m)
 	}
 	if m := regexp.MustCompile(`method:\s*'(\w+)'`).FindAllStringSubmatch(js, -1); len(m) != 1 || m[0][1] != "POST" {
 		t.Errorf("methods: %v", m)
@@ -246,5 +250,51 @@ func TestExtensionsScriptIsOnePinnedPost(t *testing.T) {
 		if strings.Contains(body, scriptExtensions) {
 			t.Errorf("%s loads the extension script", target)
 		}
+	}
+}
+
+// ADR-040 3.1 "Same-user reach": a deployment where the Bridge refuses console approval shows the request and the reason and offers no approve control, whatever
+// the model says about the digest or Approvable.
+func TestExtensionsPageOffersNoApproveWhenTheBridgeBlocksIt(t *testing.T) {
+	for word, sentence := range map[string]string{
+		"same_user":     "runs as the same user",
+		"owner_unknown": "could not be determined",
+	} {
+		m := approvableModel()
+		m.Blocked = word
+		rec := extPage(t, &fakeExt{model: m}, "/workers/w1/extensions", "")
+		body := rec.Body.String()
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", word, rec.Code)
+		}
+		for _, bad := range []string{"ext-approve", "dashboard-extensions.js", "data-digest", goodDigest} {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s: the page has %q", word, bad)
+			}
+		}
+		for _, want := range []string{sentence, "cirak claude extensions approve w1", `data-state="new"`, "claude.ai Slack"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: the page lacks %q", word, want)
+			}
+		}
+	}
+	// an unknown word is treated as blocked too (fail closed), with the generic sentence
+	m := approvableModel()
+	m.Blocked = "<b>x</b>"
+	body := extPage(t, &fakeExt{model: m}, "/workers/w1/extensions", "").Body.String()
+	if strings.Contains(body, "ext-approve") || strings.Contains(body, "<b>x</b>") {
+		t.Errorf("unknown blocked word: %s", body)
+	}
+	if !strings.Contains(body, "could not be determined") || !strings.Contains(body, "cirak claude extensions approve w1") {
+		t.Errorf("an unknown blocked word gives no reason or no host path: %s", body)
+	}
+}
+
+// The model's own Approvable flag decides, apart from the digest: a good digest with Approvable false offers nothing.
+func TestExtensionsPageApprovableFlagIsNotImpliedByTheDigest(t *testing.T) {
+	m := approvableModel()
+	m.Approvable = false
+	if body := extPage(t, &fakeExt{model: m}, "/workers/w1/extensions", "").Body.String(); strings.Contains(body, "ext-approve") || strings.Contains(body, goodDigest) {
+		t.Errorf("a good digest with Approvable false offers the control: %s", body)
 	}
 }

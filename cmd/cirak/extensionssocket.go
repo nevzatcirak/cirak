@@ -33,6 +33,8 @@ type extensionsService struct {
 	deny    []string
 	mu      sync.Mutex // one approval at a time: the re-read and the write are one step
 	audit   func(extensionsAudit)
+	// userGate is the ADR-040 same-uid rule, asked on every page and every approval: it returns a closed word ("" allowed) and a detail for logs.
+	userGate func() (word, detail string)
 }
 
 // extensionsAudit is one line of the approval (ADR-033 section 2 shape): who (the operator the gate forwarded), which worker, how many names were written, when
@@ -61,7 +63,7 @@ func newExtensionsService(env func(string) string, home string, uid int) (*exten
 	}
 	return &extensionsService{
 		store:   claudewire.ExtensionStore{Dir: filepath.Join(claudeStateBase(os.Getenv, home), "claude-worker-extensions"), UID: uid},
-		account: account, deny: deny, audit: slogExtensionsAudit,
+		account: account, deny: deny, audit: slogExtensionsAudit, userGate: prodExtensionsGate(env, uid, prodProcNet),
 	}, nil
 }
 
@@ -72,6 +74,9 @@ func (s *extensionsService) Extensions(_ context.Context, worker string) (dashbo
 		return dashboard.ExtensionsModel{}, err
 	}
 	m := dashboard.ExtensionsModel{Worker: worker, Account: v.Account, Seen: v.Seen, Digest: v.Digest, Approvable: v.Approvable, New: v.New, Removed: v.Removed}
+	if word, _ := s.ownerGate(); word != "" {
+		m.Blocked, m.Approvable = word, false // a same-user deployment shows the request and offers no approve (ADR-040 3.1)
+	}
 	for _, r := range v.Rows {
 		m.Rows = append(m.Rows, dashboard.ExtensionsRow{Kind: r.Kind, Name: r.Name, State: r.State})
 	}
@@ -117,6 +122,12 @@ func (s *extensionsService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.Operator == "" {
 		refuse(http.StatusForbidden, "FORBIDDEN", "operator")
+		return
+	}
+	// ADR-040 3.1: asked on every approval, not only at start, so a deployment that became same-user after the start still refuses (fail closed).
+	if word, detail := s.ownerGate(); word != "" {
+		log.Printf("extensions socket: approval refused (%s): %s", word, detail)
+		refuse(http.StatusForbidden, "FORBIDDEN", word)
 		return
 	}
 	if ct := r.Header.Values("Content-Type"); len(ct) != 1 || ct[0] != "application/json" {
@@ -171,6 +182,11 @@ func extErrorAnswer(err error) extAnswer {
 
 // decodeExtApprove accepts exactly {"digest":"<64 lower-case hex>"}: one field, no unknown or duplicate field, nothing after it.
 func decodeExtApprove(raw []byte) (string, bool) {
+	// F4 of the review of #1349: a JSON escape could spell a key or a value ("dig\u0065st") past the duplicate check below. A body of this shape never holds a
+	// backslash, so any backslash is refused.
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		return "", false
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var v struct {
@@ -222,6 +238,10 @@ func openExtensionsSocket(env func(string) string, svc *extensionsService, readO
 		log.Printf("console.extensions_socket ignored: a read-only process opens no write socket")
 		return nil, nil
 	}
+	if word, detail := svc.ownerGate(); word != "" {
+		log.Printf("console.extensions_socket not opened (%s): %s", word, detail)
+		return nil, nil
+	}
 	if !svc.account {
 		log.Printf("console.extensions_socket: harness.claude.worker_account_extensions is off, so every approval will be refused")
 	}
@@ -247,4 +267,24 @@ func (p *extensionsSocket) Close() {
 		return
 	}
 	_ = p.srv.Close()
+}
+
+// prodExtensionsGate is the production same-uid gate (ADR-040 3.1, D87 item 1 (3)): the OpenCode server of the effective configuration against the Bridge's uid,
+// read from the kernel's tables each time it is asked. A nil reader means the tables cannot be read, which is a refusal.
+func prodExtensionsGate(env func(string) string, uid int, read func(string) ([]byte, error)) func() (string, string) {
+	return func() (string, string) {
+		base := env("OPENCODE_URL")
+		if base == "" {
+			base = defaultOpenCode
+		}
+		return extensionsOwnerGate(base, uid, read)
+	}
+}
+
+// ownerGate asks the same-uid gate; no gate at all is the fail-closed answer.
+func (s *extensionsService) ownerGate() (word, detail string) {
+	if s.userGate == nil {
+		return gateOwnerUnknown, "no same-user gate is configured"
+	}
+	return s.userGate()
 }

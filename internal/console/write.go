@@ -267,6 +267,11 @@ var approveDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // decodeApprove decodes the approval body strictly: exactly one object with exactly one field, "digest", a string of 64 lower-case hex digits, and nothing after it
 // (no unknown field, no duplicate field, no trailing data).
 func decodeApprove(raw []byte) (string, bool) {
+	// F4 of the review of #1349: a JSON escape could spell a key or a value ("dig\u0065st") past the duplicate check below. A body of this shape never holds a
+	// backslash, so any backslash is refused.
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		return "", false
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var v struct {

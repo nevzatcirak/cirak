@@ -35,10 +35,11 @@ func TestV2S1ScriptHygiene(t *testing.T) {
 		code := string(raw)
 		all.WriteString(code)
 		for _, bad := range forbiddenScriptAPIs {
+			re := bad.re
 			if name == scriptExtensions && bad.what == "a write method" {
-				continue // D85 item 4: the one POST of the dashboard scripts (extensions_script_test.go)
+				re = `method:\s*'(PUT|PATCH|DELETE)'` // D85 item 4: the one POST of the dashboard scripts, and no other write method (extensions_script_test.go)
 			}
-			if regexp.MustCompile(bad.re).MatchString(code) {
+			if regexp.MustCompile(re).MatchString(code) {
 				t.Errorf("%s uses %s", name, bad.what)
 			}
 		}

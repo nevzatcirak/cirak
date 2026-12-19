@@ -253,6 +253,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkConsoleCodeLink(rep, env)
 	checkAgentWorkspaces(rep, env, uid)
 	checkConsolePaths(rep, env, uid)
+	checkExtensionsSocketOwner(rep, env, uid, extensionsProcNet)
 	checkDoctorAcknowledge(rep, env)
 	checkPermission(rep, env)
 	checkLiveness(rep, env)
@@ -720,3 +721,23 @@ func acknowledged(env func(string) string, token string) bool {
 	}
 	return false
 }
+
+// checkExtensionsSocketOwner is the ADR-040 same-uid rule for console.extensions_socket (D87 item 1 (3)): with the key set, the OpenCode server (the harness
+// listener) must be seen under another uid than the Bridge's; the same uid and an undeterminable owner are both refused (fail closed). The key unset: no line.
+func checkExtensionsSocketOwner(rep *report, env func(string) string, uid int, read func(string) ([]byte, error)) {
+	if env("CIRAK_CONSOLE_EXTENSIONS_SOCKET") == "" {
+		return
+	}
+	word, detail := prodExtensionsGate(env, uid, read)()
+	switch word {
+	case extensionsGateOK:
+		rep.ok("console.extensions_socket: the harness listener runs under another user than the Bridge")
+	case gateSameUser:
+		rep.refuse("console.extensions_socket: %s (same user, ADR-040 3.1)", detail)
+	default:
+		rep.refuse("console.extensions_socket: %s", detail)
+	}
+}
+
+// extensionsProcNet reads the kernel's TCP tables for the same-uid rule (a test seam; the doctor's own deps are not reachable from checkConfigurationHome).
+var extensionsProcNet = prodProcNet

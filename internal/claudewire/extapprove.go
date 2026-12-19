@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
@@ -108,14 +110,14 @@ func (st ExtensionStore) build(worker string, account bool, deny []string) (Exte
 	}
 	add("plugin", observed.Plugins, approved.Plugins)
 	add("mcp", observed.MCP, approved.MCP)
-	v.Digest = extensionDigest(approved, observed)
+	v.Digest = extensionDigest(approved, observed, account, deny)
 	v.Approvable = account && seen && v.New+v.Removed > 0
 	return v, want.Normalized(), nil
 }
 
 // extensionDigest binds an approval to what the human saw: the approved and the observed names, one name per line under a count header, so that no two different pairs of sets
 // hash alike.
-func extensionDigest(approved, observed claudecode.ExtensionSet) string {
+func extensionDigest(approved, observed claudecode.ExtensionSet, account bool, deny []string) string {
 	h := sha256.New()
 	put := func(tag string, l []string) {
 		h.Write([]byte(tag + ":" + strconv.Itoa(len(l)) + "\n"))
@@ -123,7 +125,19 @@ func extensionDigest(approved, observed claudecode.ExtensionSet) string {
 			h.Write([]byte(n + "\n")) // a name never holds a newline (the closed character set), so the line is the boundary
 		}
 	}
-	h.Write([]byte("cirak-ext-approve-v1\n"))
+	h.Write([]byte("cirak-ext-approve-v2\n"))
+	// F2 of the review of #1349: what the page showed as denied, and whether the opt-in was on, are part of what was approved. The deny list is compared the way
+	// IsDenied compares it (lower case), once per entry, in a fixed order.
+	if account {
+		h.Write([]byte("account:on\n"))
+	} else {
+		h.Write([]byte("account:off\n"))
+	}
+	low := make([]string, 0, len(deny))
+	for _, d := range deny {
+		low = append(low, strings.ToLower(d))
+	}
+	put("deny", uniqSorted(low))
 	put("approved-plugins", approved.Normalized().Plugins)
 	put("approved-mcp", approved.Normalized().MCP)
 	put("observed-plugins", observed.Normalized().Plugins)
@@ -152,4 +166,17 @@ func (st ExtensionStore) ApproveObserved(worker string, account bool, deny []str
 		return v, err
 	}
 	return v, nil
+}
+
+// uniqSorted returns the list sorted and without repeats (a copy).
+func uniqSorted(l []string) []string {
+	c := append([]string{}, l...)
+	sort.Strings(c)
+	out := c[:0]
+	for _, n := range c {
+		if len(out) == 0 || out[len(out)-1] != n {
+			out = append(out, n)
+		}
+	}
+	return out
 }
