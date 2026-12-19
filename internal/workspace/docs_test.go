@@ -103,3 +103,22 @@ func TestADR038RecordsWhatTheReviewsOfW0AndW1LeftOpen(t *testing.T) {
 		t.Error("the CONTRACTS W1 section calls workspaces.json strict without its known limit (review #1146 P3-1)")
 	}
 }
+
+// ADR-038 A1 RG1: the as-built note states what is validated, what is refused and what is open.
+func TestADR038A1AsBuiltRG1NamesWhatIsBuiltAndWhatIsOpen(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-038-A1-deployment-and-toolchain.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "## As built: RG1, registry configuration")
+	if i < 0 {
+		t.Fatal("ADR-038 A1 lacks the RG1 as-built note")
+	}
+	note := s[i:]
+	for _, want := range []string{"Validation only", "never a gate", "By digest", "never a value", "never opened here", "no insecure switch", "DESIGN-QUESTIONs", "84 keys", "No registry product is named"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the RG1 note lacks %q", want)
+		}
+	}
+}
