@@ -100,9 +100,266 @@ var devcontainerLocations = []string{".devcontainer/devcontainer.json", ".devcon
 
 var lifecycleKeys = []string{"initializeCommand", "onCreateCommand", "updateContentCommand", "postCreateCommand", "postStartCommand", "postAttachCommand"}
 
-// ResolveToolchain is a RED stub: the implementation follows in the next commit.
+// ResolveToolchain applies the order of ADR-038 A1 3.1 to the listing.
 func ResolveToolchain(in ResolveInput) (Resolution, error) {
-	return Resolution{}, errors.New("not implemented")
+	var res Resolution
+	if in.ForcePreset != "" && !presets[in.ForcePreset] {
+		return res, ErrBadPreset
+	}
+	files, err := indexListing(in.Files)
+	if err != nil {
+		return res, err
+	}
+	res.Detected = detect(files)
+	dcPath := ""
+	for _, p := range devcontainerLocations {
+		if _, ok := files[p]; ok {
+			dcPath = p
+			break
+		}
+	}
+
+	// A forced preset ignores the repository altogether: nothing in it can change the result, so nothing in it is parsed or hashed.
+	if in.ForcePreset != "" {
+		res.Source, res.Preset, res.Detected = SourcePreset, in.ForcePreset, nil
+		res.InputHash = hashInputs(hashFields{kind: "preset", preset: in.ForcePreset, version: in.TemplateVersion})
+		return res, nil
+	}
+
+	// Untrusted: the repository's build files are named as ignored and never read.
+	if in.Untrusted {
+		if dcPath != "" {
+			res.Ignored = append(res.Ignored, "devcontainer")
+		}
+		if hasDockerfile(files) {
+			res.Ignored = append(res.Ignored, "dockerfile")
+		}
+		sort.Strings(res.Ignored)
+		res.Source, res.Preset = presetFromDetected(res.Detected)
+		res.InputHash = hashInputs(hashFields{kind: "untrusted", preset: res.Preset, version: in.TemplateVersion})
+		return res, nil
+	}
+
+	if dcPath != "" {
+		return resolveDevcontainer(in, files, dcPath, res)
+	}
+	res.Source, res.Preset = presetFromDetected(res.Detected)
+	res.InputHash = hashInputs(hashFields{kind: "detect", preset: res.Preset, version: in.TemplateVersion})
+	return res, nil
 }
 
-var _ = []any{bytes.Equal, sha256.New, binary.BigEndian, hex.EncodeToString, json.Unmarshal, fmt.Sprint, path.Clean, sort.Strings, strings.HasPrefix}
+func resolveDevcontainer(in ResolveInput, files map[string][]byte, dcPath string, res Resolution) (Resolution, error) {
+	raw := files[dcPath]
+	if len(raw) == 0 || len(raw) > maxDevcontainerSize {
+		return res, ErrDevcontainerBytes
+	}
+	var dc struct {
+		Image string `json:"image"`
+		Build struct {
+			Dockerfile string `json:"dockerfile"`
+		} `json:"build"`
+		Features map[string]json.RawMessage `json:"features"`
+	}
+	clean, err := stripJSONC(raw)
+	if err != nil {
+		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
+	}
+	if err := json.Unmarshal(clean, &dc); err != nil {
+		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(clean, &all); err != nil {
+		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
+	}
+	for _, k := range lifecycleKeys {
+		if v, ok := all[k]; ok && string(bytes.TrimSpace(v)) != "null" {
+			res.Hooks = append(res.Hooks, k)
+		}
+	}
+	sort.Strings(res.Hooks)
+
+	res.Source, res.DevcontainerPath, res.Image = SourceDevcontainer, dcPath, dc.Image
+	for id := range dc.Features {
+		res.Features = append(res.Features, id)
+	}
+	sort.Strings(res.Features)
+
+	var dockerfile []byte
+	if dc.Build.Dockerfile != "" {
+		// Relative to the devcontainer.json's directory; it must stay inside the repository and be in the listing.
+		p := path.Clean(path.Join(path.Dir(dcPath), dc.Build.Dockerfile))
+		if path.IsAbs(dc.Build.Dockerfile) || p == ".." || strings.HasPrefix(p, "../") || p == "." {
+			return res, fmt.Errorf("%w: path leaves the repository", ErrDockerfile)
+		}
+		data, ok := files[p]
+		if !ok || len(data) > maxDockerfileSize {
+			return res, fmt.Errorf("%w: %q not in the listing or too large", ErrDockerfile, p)
+		}
+		res.DockerfilePath, dockerfile = p, data
+	}
+	for _, d := range res.Detected {
+		res.Ignored = append(res.Ignored, "detect:"+d)
+	}
+	digests := append([]string(nil), in.BaseDigests...)
+	sort.Strings(digests)
+	res.InputHash = hashInputs(hashFields{kind: "devcontainer", devcontainer: raw, dockerfile: dockerfile, hasDockerfile: res.DockerfilePath != "",
+		features: res.Features, digests: digests, version: in.TemplateVersion})
+	return res, nil
+}
+
+// presetFromDetected maps the families found to a source and preset: one family is that preset, none or several is the polyglot image (3.4).
+func presetFromDetected(d []string) (source, preset string) {
+	if len(d) == 1 {
+		return SourceDetect, d[0]
+	}
+	return SourcePolyglot, "polyglot"
+}
+
+// indexListing validates the listing and returns path to bytes. A path must be relative, clean, slash-separated and unique.
+func indexListing(files []RepoFile) (map[string][]byte, error) {
+	if len(files) > maxListingEntries {
+		return nil, fmt.Errorf("%w: too many entries", ErrBadListing)
+	}
+	m := make(map[string][]byte, len(files))
+	for _, f := range files {
+		p := f.Path
+		if p == "" || len(p) > maxListingPathBytes || strings.ContainsAny(p, "\\\x00") || path.IsAbs(p) || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
+			return nil, fmt.Errorf("%w: %q", ErrBadListing, p)
+		}
+		if _, dup := m[p]; dup {
+			return nil, fmt.Errorf("%w: duplicate %q", ErrBadListing, p)
+		}
+		m[p] = f.Data
+	}
+	return m, nil
+}
+
+// detect looks at ROOT-level file names only (never contents) and returns the matching presets, sorted.
+func detect(files map[string][]byte) []string {
+	var out []string
+	for _, fam := range detectFamilies {
+		for _, n := range fam.files {
+			if _, ok := files[n]; ok {
+				out = append(out, fam.preset)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hasDockerfile(files map[string][]byte) bool {
+	for p := range files {
+		b := path.Base(p)
+		if b == "Dockerfile" || strings.HasPrefix(b, "Dockerfile.") || strings.HasSuffix(b, ".Dockerfile") {
+			return true
+		}
+	}
+	return false
+}
+
+type hashFields struct {
+	kind          string
+	devcontainer  []byte
+	dockerfile    []byte
+	hasDockerfile bool
+	features      []string
+	digests       []string
+	preset        string
+	version       int
+}
+
+// hashInputs is the 3.2 cache key: a domain-separated, length-prefixed SHA-256 over exactly the fields that change the result. Field order is fixed here, never taken from the caller.
+func hashInputs(h hashFields) string {
+	s := sha256.New()
+	put := func(b []byte) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(b)))
+		s.Write(n[:])
+		s.Write(b)
+	}
+	putList := func(l []string) {
+		put([]byte(fmt.Sprint(len(l))))
+		for _, x := range l {
+			put([]byte(x))
+		}
+	}
+	put([]byte("cirak-toolchain-input-v1"))
+	put([]byte(h.kind))
+	put(h.devcontainer)
+	if h.hasDockerfile {
+		put([]byte("dockerfile"))
+	} else {
+		put([]byte("no-dockerfile"))
+	}
+	put(h.dockerfile)
+	putList(h.features)
+	putList(h.digests)
+	put([]byte(h.preset))
+	put([]byte(fmt.Sprint(h.version)))
+	return hex.EncodeToString(s.Sum(nil))
+}
+
+// stripJSONC removes // and /* */ comments and trailing commas (devcontainer.json is JSON with comments) without touching string contents.
+func stripJSONC(in []byte) ([]byte, error) {
+	out := make([]byte, 0, len(in))
+	for i := 0; i < len(in); i++ {
+		c := in[i]
+		switch {
+		case c == '"':
+			j := i + 1
+			for ; j < len(in) && in[j] != '"'; j++ {
+				if in[j] == '\\' {
+					j++
+				}
+			}
+			if j >= len(in) {
+				return nil, errors.New("unterminated string")
+			}
+			out = append(out, in[i:j+1]...)
+			i = j
+		case c == '/' && i+1 < len(in) && in[i+1] == '/':
+			for i < len(in) && in[i] != '\n' {
+				i++
+			}
+			out = append(out, '\n')
+		case c == '/' && i+1 < len(in) && in[i+1] == '*':
+			end := bytes.Index(in[i+2:], []byte("*/"))
+			if end < 0 {
+				return nil, errors.New("unterminated comment")
+			}
+			i += end + 3
+			out = append(out, ' ')
+		default:
+			out = append(out, c)
+		}
+	}
+	// Trailing commas: drop a comma whose next non-space byte closes an object or array (outside strings).
+	res := make([]byte, 0, len(out))
+	for i := 0; i < len(out); i++ {
+		c := out[i]
+		if c == '"' {
+			j := i + 1
+			for ; j < len(out) && out[j] != '"'; j++ {
+				if out[j] == '\\' {
+					j++
+				}
+			}
+			res = append(res, out[i:j+1]...)
+			i = j
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(out) && (out[j] == ' ' || out[j] == '\t' || out[j] == '\n' || out[j] == '\r') {
+				j++
+			}
+			if j < len(out) && (out[j] == '}' || out[j] == ']') {
+				continue
+			}
+		}
+		res = append(res, c)
+	}
+	return res, nil
+}
