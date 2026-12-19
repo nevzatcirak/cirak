@@ -81,13 +81,24 @@ func TestFetchReleasesRefusesWhatItCannotTrust(t *testing.T) {
 		body   string
 	}{
 		"a 403 (rate limit)": {403, `{"message":"API rate limit exceeded"}`},
+		"a 403 with a list":  {403, `[{"tag_name":"v0.9.0-rc.1","prerelease":true,"draft":false}]`},
+		"a 500 with a list":  {500, `[]`},
 		"not json":           {200, `<html>`},
 		"an object":          {200, `{"tag_name":"v1.0.0-rc.1"}`},
 		"too large":          {200, "[" + strings.Repeat(`{"tag_name":"v0.0.1-rc.1","prerelease":true},`, 40000) + `{}]`},
 	} {
 		srv := serve(c.status, c.body)
-		if list, err := fetchReleases(context.Background(), srv.Client(), srv.URL); err == nil {
+		list, err := fetchReleases(context.Background(), srv.Client(), srv.URL)
+		if err == nil {
 			t.Errorf("%s: accepted %v", name, list)
+		}
+		if name == "too large" && (err == nil || !strings.Contains(err.Error(), "larger than the bound")) {
+			t.Errorf("the size bound is not what stopped it: %v", err)
+		}
+		if strings.HasPrefix(name, "a 403 with") || strings.HasPrefix(name, "a 500") {
+			if err == nil || !strings.Contains(err.Error(), "unexpected status") {
+				t.Errorf("%s: the status is not what stopped it: %v", name, err)
+			}
 		}
 		srv.Close()
 	}
@@ -303,5 +314,29 @@ func TestIfIdleRollsBackWhenThePostStartCheckFails(t *testing.T) {
 	mustContainUp(t, h.all(), "rollback: restored", "and restarted the previous version")
 	if got, _ := os.ReadFile(h.exe); string(got) != "old-binary-v0.2.0" {
 		t.Errorf("the previous binary is not back: %q", got)
+	}
+}
+
+// the Bridge can become busy between the first look and the stop: the second look (the ordinary step-5 guard) is the same strict test, never a prompt and never a force
+func TestIfIdleLooksAgainRightBeforeTheStop(t *testing.T) {
+	h, d, _ := idleHarness(t)
+	n := 0
+	d.probe = func(context.Context, string) (admin.Report, error) {
+		n++
+		inflight := 0
+		if n >= 2 {
+			inflight = 1 // a run started after the first look
+		}
+		return admin.Report{Protocol: 1, Version: h.serving, Status: admin.Status{InFlight: inflight}}, nil
+	}
+	if code := runUpgrade([]string{"--channel", "rc", "--if-idle", "--from-dir", h.relDir}, d); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, h.all())
+	}
+	if n < 2 || h.stopCalls != 0 || h.startCalls != 0 {
+		t.Fatalf("probes %d, stop %d, start %d: the service was stopped although a run had started:\n%s", n, h.stopCalls, h.startCalls, h.all())
+	}
+	mustContainUp(t, h.out.String(), "skipped", "in flight")
+	if string(h.installedBytes()) != "old-binary-v0.2.0" {
+		t.Error("the binary changed")
 	}
 }

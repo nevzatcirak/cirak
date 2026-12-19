@@ -64,6 +64,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "upgrade" {
 		os.Exit(runUpgrade(os.Args[2:], productionUpgradeDeps(envOnly)))
 	}
+	// D85 item 1 (task #1308): the opt-in update timer.
+	if len(os.Args) > 1 && os.Args[1] == "autoupdate" {
+		os.Exit(runAutoupdate(os.Args[2:], productionAutoupdateDeps(envOnly)))
+	}
 	// ADR-029 S4: connect prints the connector values and, with --tunnel cloudflared (experimental), runs the
 	// quick tunnel helper in the foreground until it is interrupted.
 	if len(os.Args) > 1 && os.Args[1] == "connect" {
