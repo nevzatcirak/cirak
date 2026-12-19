@@ -73,6 +73,7 @@ type doctorDeps struct {
 	ocHome         func() (string, error)                                         // the service user's home for that check (nil: the source's home)
 	gitConfigGet   func(file, key string) string                                  // #1100: the worker identity reader, user.name/user.email only (nil: git)
 	procNet        func(name string) ([]byte, error)                              // ADR-038 Q6 (c): /proc/net/tcp and tcp6, read-only (nil: the OpenCode user check is off)
+	sysctl         func(name string) (string, error)                              // task #1310: one /proc/sys setting by dotted name, read-only (nil: the AppArmor check is off)
 	claudeManaged  *managedSettingsFS                                             // task #1294: Claude Code's managed settings, read-only (nil: the check is off)
 }
 
@@ -101,7 +102,7 @@ func runDoctor(args []string, d doctorDeps) int {
 	fs.StringVar(&opts.fromUnit, "from-unit", "", "read the environment of this systemd unit instead of the shell")
 	fs.StringVar(&opts.envFile, "env-file", "", "read this environment file instead of the shell")
 	fs.BoolVar(&opts.smoke, "smoke", false, "one initialize + tools/list call against the running local service")
-	fs.BoolVar(&opts.fix, "fix", false, "offer chmod go-w for each offending private-path component you own, and chmod go-rwx for the OpenCode data directory and database files you own (y/N)")
+	fs.BoolVar(&opts.fix, "fix", false, "offer chmod go-w for each offending private-path component you own, and chmod go-rwx for the OpenCode data directory and database files you own, and chmod 0700 for a worker directory of yours that is only too open (y/N); never sudo, never a printed command")
 	fs.BoolVar(&opts.yes, "yes", false, "with --fix: apply every offered fix without a prompt")
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "with --fix: list the fixes and change nothing")
 	fs.BoolVar(&opts.noAck, "no-ack", false, "print acknowledged warnings (doctor.acknowledge) raw, with the acknowledgement state")
@@ -148,6 +149,7 @@ func runDoctor(args []string, d doctorDeps) int {
 			fixed += fixChain(rep.chain, opts, d, answers)
 		}
 		fixed += fixOpenCodeData(rep.data, opts, d, answers)
+		fixed += fixWorkerDirs(rep.modeDirs, opts, d, answers)
 	}
 	if fixed > 0 {
 		fmt.Fprintln(d.stdout, "re-check after the fix:")
@@ -221,6 +223,9 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	getenv, environ := src.getenv, src.environ
 	d.unit = src.unit // every check below is made as the unit's service user and through its credentials
 	rep.ok("%s", doctorIdentity(d, o))
+	if o.fromUnit == "" {
+		rep.svcUser = d.userName
+	}
 	if src.unit != nil {
 		if src.unit.err != nil {
 			rep.refuse("unit %s: %v", o.fromUnit, src.unit.err)
@@ -318,8 +323,10 @@ func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 	switch {
 	case left <= 0:
 		rep.warn("token deadline passed on %s: run `cirak token rotate` (local mode enforces no expiry, ADR-019)", t.UTC().Format("2006-01-02"))
+		rep.block(fixTokenRotate())
 	case left < tokenWarnWithin:
 		rep.warn("token deadline in %d hour(s), on %s: run `cirak token rotate` soon", int(left.Hours()), t.UTC().Format("2006-01-02"))
+		rep.block(fixTokenRotate())
 	default:
 		rep.ok("token deadline in %d day(s), on %s", int(left.Hours()/24), t.UTC().Format("2006-01-02"))
 	}
@@ -509,6 +516,9 @@ func checkSockets(rep *report, env func(string) string, cfg ingress, d doctorDep
 			cancel()
 		}
 		reportListenerWithProcess(rep, cfg.addr, cfg.remote != nil, rpt, d)
+		if rpt != nil {
+			reportHeldGuards(rep, rpt.Status, env("CIRAK_ADMIN_SOCKET"))
+		}
 	}
 }
 
@@ -731,7 +741,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 		procNet: prodProcNet,
 		getenv:  getenv, environ: environ, uid: os.Geteuid(), now: time.Now, stdout: stdout, stderr: stderr,
 		showUnit: prodShowUnit, readFile: osReadEnvFile, openCode: liveOpenCode, dial: dialOnce, smoke: smokeCall,
-		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, adminReport: admin.Probe, ocData: ocdata.OS{},
+		stageDir: prodStageDir, random: rand.Reader, userName: currentUserName(), claudeRun: execFixed, stdin: os.Stdin, sysctl: prodSysctl, adminReport: admin.Probe, ocData: ocdata.OS{},
 		claudeManaged: prodManagedSettingsFS(),
 	}
 }
