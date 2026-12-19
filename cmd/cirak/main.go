@@ -76,6 +76,9 @@ func main() {
 	if len(os.Args) > 2 && os.Args[1] == "claude" && os.Args[2] == "extensions" {
 		os.Exit(productionClaudeExtensions(os.Args[3:], envOnly))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "worker" {
+		os.Exit(productionWorker(os.Args[2:], envOnly))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(runAdminWith(os.Args[2:], envOnly, adminConfigSocket(envOnly), os.Stdout, os.Stderr))
 	}

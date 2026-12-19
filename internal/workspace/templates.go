@@ -28,8 +28,10 @@ const (
 	maxDiskGiB   = 200
 )
 
-// Template is one named template of the file.
+// Template is one named template of the file. Version and everything after Secrets are format 2 (ADR-038 A1 section 2); a format 1 template has Version 1 and
+// every later field at its zero value, which is what it always meant.
 type Template struct {
+	Version   int
 	Image     string
 	Harnesses []string
 	CPUs      int
@@ -38,10 +40,31 @@ type Template struct {
 	DiskGiB   int
 	Egress    []string
 	Secrets   map[string]string
+
+	Provider           string
+	DescriptionForChat string
+	HiddenFromChat     bool
+	Toolchain          *Toolchain
+	Registries         *Registries
+	Apps               Apps
+	Lifecycle          Lifecycle
+	ReadyPool          int
+	Questions          []Question
 }
 
 // Templates is a parsed templates file.
-type Templates struct{ by map[string]Template }
+type Templates struct {
+	format int
+	by     map[string]Template
+}
+
+// FormatVersion is the formatVersion of the file that was loaded: 1 or 2.
+func (t *Templates) FormatVersion() int {
+	if t == nil {
+		return 0
+	}
+	return t.format
+}
 
 // Lookup returns a copy of the named template.
 func (t *Templates) Lookup(name string) (Template, bool) {
@@ -76,6 +99,23 @@ func copyTemplate(x Template) Template {
 		m[k] = v
 	}
 	x.Secrets = m
+	if x.Toolchain != nil {
+		c := *x.Toolchain
+		x.Toolchain = &c
+	}
+	if x.Registries != nil {
+		c := *x.Registries
+		c.Own = append([]string(nil), c.Own...)
+		x.Registries = &c
+	}
+	if x.Questions != nil {
+		qs := make([]Question, len(x.Questions))
+		for i, q := range x.Questions {
+			q.Answers = append([]string(nil), q.Answers...)
+			qs[i] = q
+		}
+		x.Questions = qs
+	}
 	return x
 }
 
@@ -109,8 +149,8 @@ func ParseTemplates(data []byte) (*Templates, error) {
 		return nil, err
 	}
 	var version int
-	if raw, ok := top["formatVersion"]; !ok || json.Unmarshal(raw, &version) != nil || version != 1 {
-		return nil, errors.New("formatVersion must be 1")
+	if raw, ok := top["formatVersion"]; !ok || json.Unmarshal(raw, &version) != nil || (version != 1 && version != 2) {
+		return nil, errors.New("formatVersion must be 1 or 2")
 	}
 	rawTemplates, ok := top["templates"]
 	if !ok || isNull(rawTemplates) {
@@ -123,12 +163,12 @@ func ParseTemplates(data []byte) (*Templates, error) {
 	if len(named) > MaxTemplates {
 		return nil, errors.New("too many templates")
 	}
-	out := &Templates{by: make(map[string]Template, len(named))}
+	out := &Templates{format: version, by: make(map[string]Template, len(named))}
 	for name, body := range named {
 		if !templateName.MatchString(name) {
 			return nil, errors.New("a template name must match [a-z][a-z0-9_-]{0,31}")
 		}
-		t, err := parseTemplate(body)
+		t, err := parseTemplate(body, version)
 		if err != nil {
 			return nil, errors.New("template " + name + ": " + err.Error())
 		}
@@ -137,17 +177,27 @@ func ParseTemplates(data []byte) (*Templates, error) {
 	return out, nil
 }
 
-func parseTemplate(body json.RawMessage) (Template, error) {
-	f, err := strictObject(body, templateKeys, false)
+func parseTemplate(body json.RawMessage, format int) (Template, error) {
+	keys := templateKeys
+	if format == 2 {
+		keys = templateKeys2
+	}
+	f, err := strictObject(body, keys, false)
 	if err != nil {
 		return Template{}, err
 	}
-	var t Template
-	var image string
-	if err := field(f, "image", &image); err != nil || !validImage(image) {
-		return Template{}, errors.New("image must be pinned by digest: name@sha256:<64 lower-case hex>")
+	t := Template{Version: 1}
+	if format == 2 {
+		if err := parseVersion2(f, &t); err != nil {
+			return Template{}, err
+		}
+	} else {
+		var image string
+		if err := field(f, "image", &image); err != nil || !validImage(image) {
+			return Template{}, errors.New("image must be pinned by digest: name@sha256:<64 lower-case hex>")
+		}
+		t.Image = image
 	}
-	t.Image = image
 	var hs []string
 	if err := field(f, "harnesses", &hs); err != nil || len(hs) == 0 || len(hs) > 2 {
 		return Template{}, errors.New("harnesses must be a non-empty list of claudecode and opencode")
@@ -160,13 +210,21 @@ func parseTemplate(body json.RawMessage) (Template, error) {
 		seen[h] = true
 	}
 	t.Harnesses = hs
+	limits := f
+	if format == 2 {
+		// format 2 names the four limits in one object (A1 section 2, the `limits` field); the top-level keys of format 1 are not accepted beside it
+		var lerr error
+		if limits, lerr = limitsObject(f); lerr != nil {
+			return Template{}, lerr
+		}
+	}
 	for _, r := range []struct {
 		key string
 		dst *int
 		max int
 	}{{"cpus", &t.CPUs, maxCPUs}, {"memory_mib", &t.MemoryMiB, maxMemoryMiB}, {"pids", &t.PIDs, maxPIDs}, {"disk_gib", &t.DiskGiB, maxDiskGiB}} {
 		var n int
-		if err := field(f, r.key, &n); err != nil || n < 1 || n > r.max {
+		if err := field(limits, r.key, &n); err != nil || n < 1 || n > r.max {
 			return Template{}, errors.New(r.key + " is required, a whole number from 1 to its upper bound")
 		}
 		*r.dst = n
@@ -199,6 +257,11 @@ func parseTemplate(body json.RawMessage) (Template, error) {
 				return Template{}, errors.New("secrets." + k + " must be the word worker (the directory ADR-035 assigns to the workspace's worker), never a path")
 			}
 			t.Secrets[k] = s
+		}
+	}
+	if format == 2 {
+		if err := parseExtras2(f, &t); err != nil {
+			return Template{}, err
 		}
 	}
 	return t, nil

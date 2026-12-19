@@ -49,6 +49,8 @@ type workerPrereq struct {
 	readlink func(string) (string, error)
 	readDir  func(dir string) ([]string, error)
 	gitGet   func(file, key string) string
+	// sysctl reads one kernel setting under /proc/sys by its dotted name (read-only; nil: the AppArmor check is off).
+	sysctl func(name string) (string, error)
 }
 
 // prodReadDir lists the names in dir. It opens with O_DIRECTORY|O_NOFOLLOW, so it can open neither a file nor a link.
@@ -119,18 +121,27 @@ func checkWorkerPrerequisites(rep *report, wc *claudewire.WorkerConfig, childPat
 	if err := claudecode.CheckSandboxTools(lstatFS{p}, childPath); err != nil {
 		rep.refuse("worker sandbox: %s; install them (Debian/Ubuntu, as root: apt install bubblewrap socat) in a directory of the worker PATH (%s)",
 			strings.TrimPrefix(err.Error(), "claudecode: "), childPath)
+		var pf *claudecode.PathFault
+		if errors.As(err, &pf) && pf.Path != "" {
+			rep.block(fixSandboxHelper(pf.Path))
+		} else {
+			rep.block(fixSandboxTools())
+		}
 	} else {
 		rep.ok("worker sandbox: bwrap and socat are executable regular files in the worker PATH (available)")
 	}
+	checkAppArmorUserns(rep, p)
 	rep.unverified("worker sandbox: whether it is ACTIVE is shown only by a worker run (ADR-035 S4 probes d and e); run them with %s", workerRunbook)
 
 	// Q7 (a): the per-worker Claude configuration directories
 	if why := privateDirProblem(p, wc.ConfigBase, uid); why != "" {
 		rep.refuse("worker profile: the parent of the workers' CLAUDE_CONFIG_DIR %s %s; make it with install -d -m 0700 %s", wc.ConfigBase, why, wc.ConfigBase)
+		rep.dirBlock(wc.ConfigBase, why)
 	}
 	gh := filepath.Join(wc.Lifecycle, claudecode.WorkerGHDir)
 	if why := privateDirProblem(p, gh, uid); why != "" {
 		rep.refuse("worker profile: the workers' credential directory %s %s; make it with install -d -m 0700 %s", gh, why, gh)
+		rep.dirBlock(gh, why)
 	}
 	var globalName, globalEmail string
 	if compareGlobal {
@@ -145,6 +156,7 @@ func checkWorkerPrerequisites(rep *report, wc *claudewire.WorkerConfig, childPat
 		if why := privateDirProblem(p, cfg, uid); why != "" {
 			rep.refuse("worker profile: the CLAUDE_CONFIG_DIR of worker %s (%s) %s; make it with install -d -m 0700 %s, then log that worker in once: "+
 				"CLAUDE_CONFIG_DIR=%s claude (then /login; %s)", w, cfg, why, cfg, cfg, workerRunbook)
+			rep.dirBlock(cfg, why)
 		} else {
 			rep.ok("worker profile: the CLAUDE_CONFIG_DIR of worker %s is a private directory (its login is checked by the S4 run, not here)", w)
 		}
@@ -162,6 +174,7 @@ func checkWorkerCredentialDir(rep *report, p workerPrereq, w, dir string, uid in
 	if why := privateDirProblem(p, dir, uid); why != "" {
 		rep.refuse("worker profile: the credential directory of worker %s (%s) %s; make it with install -d -m 0700 %s (GH_CONFIG_DIR of the worker, outside its root; %s)",
 			w, dir, why, dir, workerRunbook)
+		rep.dirBlock(dir, why)
 		return
 	}
 	names, err := p.readDir(dir)
@@ -309,5 +322,5 @@ func checkClaudeWorkerPrereqHost(rep *report, env, sys func(string) string, d do
 	if get == nil {
 		get = prodGitConfigGet(h)
 	}
-	checkWorkerPrerequisites(rep, wc, path, uid, workerPrereq{lstat: os.Lstat, readlink: os.Readlink, readDir: prodReadDir, gitGet: get}, d.unit == nil)
+	checkWorkerPrerequisites(rep, wc, path, uid, workerPrereq{lstat: os.Lstat, readlink: os.Readlink, readDir: prodReadDir, gitGet: get, sysctl: d.sysctl}, d.unit == nil)
 }

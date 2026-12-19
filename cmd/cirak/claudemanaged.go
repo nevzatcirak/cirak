@@ -242,6 +242,7 @@ func checkClaudeManagedSettings(rep *report, m *managedSettingsFS, worker bool) 
 	case rules.enabled && worker:
 		rep.refuse("claude managed settings: the worker cannot write: managed settings allow only managed permission rules (%s true in %q), so Claude Code ignores "+
 			"the worker's --allowedTools and --settings allow rules; remove the key (%s section 5)", managedPermissionRulesOnly, rules.file, workerRunbook)
+		rep.block(fixManagedRulesOnly(rules.file))
 	case rules.enabled:
 		rep.warn("claude managed settings: %s true in %q: Claude Code applies only managed permission rules, never those of the CLI or --settings", managedPermissionRulesOnly, rules.file)
 	default:

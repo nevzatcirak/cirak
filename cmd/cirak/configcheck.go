@@ -51,6 +51,11 @@ type report struct {
 	chain []security.ChainIssue
 	// data collects the OpenCode data findings `doctor --fix` can fix (task #1090).
 	data []ocdata.Fix
+	// fixes are the fix blocks printed so far (task #1310, D85 item 3); svcUser names the service user in them ("" when unknown); modeDirs are the
+	// worker directories whose only problem is their mode, the one thing `doctor --fix` changes there.
+	fixes    []fixBlock
+	svcUser  string
+	modeDirs []string
 }
 
 // collect keeps the chain issues carried by an error argument of a warning or a refusal.

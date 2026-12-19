@@ -1,6 +1,6 @@
 # ADR-041: Console transcript view for Claude Code sessions
 
-Date: 2026-12-18. Status: **PROPOSED** (issue #117 design discussion, task #1291). This record writes no code, changes no default and changes **no D-item**. It is a proposal for
+Date: 2026-12-18. Status: **ACCEPTED (D86, 2026-12-19)** (issue #117 design discussion, task #1291; accepted with every recommendation of section 8, recorded there as D86 states it). This record writes no code, changes no default and changes **no D-item**. It is a proposal for
 maintainer decision: nothing in it is enabled until the maintainer answers section 8 and the slices of section 7 are merged. The design canvas ("Cirak transcript view") is
 private; section 2 describes it in words so that the record stands alone. The design is Cirak's own; ideas from other products' consoles are not copied (Coder is AGPL: no text,
 schema or code is taken from it).
@@ -9,7 +9,7 @@ schema or code is taken from it).
 drives), ADR-021 A1 section 3.3 as amended by D70 (the one reader of an admitted transcript's tail, `claudecode.ReadTail`), ADR-023 and its amendments A1/A2 (the read-only
 dashboard, polling, the D34 script caps, server-rendered SVG), ADR-031 (the console gate: GET-only), ADR-035 (the worker profile, `system/init` start evidence, D81 extensions)
 and ADR-040 (PROPOSED: the live tail by polling with a cursor). **It needs an ADR-031 gate amendment** (section 7, slice G0: a new session sub-path, a closed `view` word set, a bounded `q`, a per-item output route and the new script as an exact route); the console gate forwards nothing it does not name (`internal/console/gate.go`). D83 item 5 says the transcript view is the same in every mode and only its source changes; section 3 keeps that
-true by putting the source behind one interface. Revised 2026-12-18 (task #1300) to fold review #1297 (two P2 and six P3); it stays PROPOSED. **Q1 would change ADR-021 A1 section 3.3** (what the Bridge may read of a transcript file) and is the first question.
+true by putting the source behind one interface. Revised 2026-12-18 (task #1300) to fold review #1297 (two P2 and six P3); it stayed PROPOSED until D86. **Q1 would change ADR-021 A1 section 3.3** (what the Bridge may read of a transcript file) and is the first question.
 
 ## 0. Summary of the recommendations
 
@@ -123,6 +123,26 @@ cannot mutate is unchanged).
 CLI, never a credential) is **left out and the row says "not recorded"**; it is never guessed and never filled from another field. A new record field (the denied tool, the
 `parent_tool_use_id`, the usage counts, the init facts) is added only after T0 has observed it.
 
+### 3.1 T0 field evidence (task #1312, D86 item 1)
+
+Method: a **fake that replays documented shapes only** (`internal/adapters/claudecode/adr041_t0_test.go`); no live CLI capture, no file read. OBSERVED here means: an official page states the field **for the CLI's stream-json** in words, quoted verbatim below, **and** a decoder test pins how the history-store path treats it. A field named only in the Agent SDK's type reference is UNVERIFIED for the CLI (the pages read do not say that the CLI's stream-json is identical), and an UNVERIFIED field has **no decoder** (a test pins that). A maintainer-run capture on the pinned CLI is a later, separate step.
+
+| Field | Status | Official source (quoted) | What the history-store path does today (test) |
+|---|---|---|---|
+| `result.total_cost_usd` | **OBSERVED** | https://code.claude.com/docs/en/headless: "the response payload includes `total_cost_usd` and a per-model cost breakdown" | stored as the turn's `cost_usd`; a `cost_usd` key (not documented) is ignored (`TestT0ResultCostIsTotalCostUSD`) |
+| `result.is_error`, `result.subtype` | **OBSERVED** | headless: "`is_error` is `true`. The `subtype` field is still `"success"`." | both decoded; `subtype` stored; `is_error` independent of it (`TestT0IsErrorIsIndependentOfSubtype`) |
+| `result.permission_denials` (the array) | **OBSERVED** | headless: "the final result message lists them in `permission_denials`." | **count only** is stored (`TestT0PermissionDenialsReachTheRecordAsACount`) |
+| `permission_denials` entry shape (`tool_name`, `tool_use_id`, `tool_input`) | **UNVERIFIED** for the CLI: seen only in a model-extracted summary of the SDK reference, no verbatim quote obtained | Agent SDK reference (https://code.claude.com/docs/en/agent-sdk/typescript), not quoted | the decoder already reads it (ADR-021, observation of the pinned CLI, not documentation); **the denied tool as a page row does not ship** until a capture shows it (T1) |
+| `parent_tool_use_id` (`null` for the main conversation) | **OBSERVED** | headless: "Their `parent_tool_use_id` field says which run each one belongs to. Messages from the main conversation carry `null` in that field." | decoded blocks are the same with `null` or an id; **no thread id is kept in the record today**; T1 adds it (`TestT0ParentToolUseIDIsNotKeptToday`) |
+| `system/init`: tools, MCP servers, plugins | **OBSERVED** | headless: "The `system/init` event reports session metadata including the model, tools, MCP servers, and loaded plugins." | tools, MCP and plugin **names** decoded (D81) (`TestT0InitCarriesToolsMCPAndPluginsButNotTheModel`) |
+| `system/init`: model | **OBSERVED** (same sentence) | as above | **not carried today**; T4 adds it, with this test updated on purpose |
+| `result.usage` (input, output, cache read and creation tokens) | **UNVERIFIED** for the CLI | named in the Agent SDK pages (https://code.claude.com/docs/en/agent-sdk/agent-loop: "All result subtypes carry `total_cost_usd`, `usage`, `num_turns`, and `session_id`"), which do not say the CLI output is identical | **no decoder**; tokens are "not recorded" (`TestT0UnverifiedFieldsHaveNoDecoder`) |
+| `result.duration_ms`, `num_turns`, `terminal_reason` | **UNVERIFIED** in the docs for the CLI (SDK type reference only) | not quoted | `num_turns` and `terminal_reason` are decoded from the pinned CLI already (ADR-021, observation), `duration_ms` has no decoder; no new use is added here |
+| `tool_result` block shape (`tool_use_id`, `content`, `is_error`) | **UNVERIFIED** (NOT FOUND in the pages read) | none | `tool_use_id` and `content` are read by the existing decoder (ADR-017 A2 S4); `is_error` is not |
+| Bash and Edit result structure (exit code, stdout, patch) | **UNVERIFIED** (NOT FOUND in any page read) | none | **no decoder**; the outcome (exit code, line count) is "not recorded" until a capture shows a stable shape |
+
+**Gap list: what the history store gives and what would need Q1** (without reading any real JSONL). *The store gives:* the run list with state, start, end, duration, cost, denial count and exit; the prompt and its source; assistant prose; every tool call's name and input text; the tool result's content (redacted and capped at write time). *Derivable, approximate:* a tool's duration (record timestamps), an edit's `+`/`-` counts (from the input text). *A new record field is needed (T1) and the evidence above allows it:* the thread id (`parent_tool_use_id`), and, only after a capture, the denied tool and reason; the model (T4). *Not available from the store and UNVERIFIED in the JSONL:* the token split, the exact outcome of Bash and Edit, and anything about thinking (never recorded, never shown, Q3). **So T0 shows no gap that Q1 would fill with a documented field:** every missing element is either derivable, a T1/T4 record field, or UNVERIFIED and therefore not shipped; Q1 stays "the store alone" under D86 until a maintainer-run capture says otherwise.
+
 ## 4. Threat model
 
 - **Transcript text is untrusted** (an agent wrote it; a prompt, a file's content or a command output can be hostile). Two readers are attacked: the maintainer's browser (XSS,
@@ -170,7 +190,7 @@ CLI, never a credential) is **left out and the row says "not recorded"**; it is 
 
 | Slice | Content | Tests |
 |---|---|---|
-| **T0** (evidence, no code shipped) | Observe, with names only and no credential, the shapes the page would rely on: `result.usage`, `permission_denials` entries, `parent_tool_use_id`, the tool result shape of Bash/Edit, `system/init` facts. A maintainer-run capture on the pinned CLI, or a fake that replays documented shapes; the result is a table of OBSERVED/UNVERIFIED per field in this ADR. | the table itself; a decoder test per observed field |
+| **T0** (evidence, no code shipped) | Observe, with names only and no credential, the shapes the page would rely on: `result.usage`, `permission_denials` entries, `parent_tool_use_id`, the tool result shape of Bash/Edit, `system/init` facts. A maintainer-run capture on the pinned CLI, or a fake that replays documented shapes; the result is a table of OBSERVED/UNVERIFIED per field in this ADR. | the table itself (section 3.1, task #1312); a decoder test per observed field (`internal/adapters/claudecode/adr041_t0_test.go`) |
 | **G0** (ADR-031 amendment; a security slice, **two** independent reviews with mutants, as ADR-040 S3 and S4 and ADR-033 S5 had) | The gate learns the route `/session/{harness}/{id}/transcript` and `/session/{harness}/{id}/transcript/output/{item}` (new `matchSessionPath` cases with `idPattern` and `validItem`), a `queryPolicy` field for the transcript route (`view` in the closed word set, `run` one to three digits, `q` at most **64 bytes** (the bound of the sessions search field, `shell.go:48`) of the class `[A-Za-z0-9 ._:/-]` only, **first occurrence decides** as in `cleanQuery`, every other pair still dropped; a `q` the gate drops makes the page render **unfiltered**, so the search form carries `maxlength="64"` and a `pattern` of the same class, and the page says in one sentence "search accepts letters, digits and . _ : / - up to 64 characters"); the output route's `<item>` is `<execution_id>:<seq>` (both fit `idPattern` and `validItem`, `gate.go:420-427`), **resolved by the Bridge from its own store, never from a path in the request** (ADR-031 invariant 5), with `input` or `output` as the one fixed word after it, and the new script as an exact route in `TestGateExactRoutesArePinned`. | route templates pinned literally; `view=nope`, a non-numeric `run` and an over-long or markup `q` dropped; the output route accepts only a valid item; the old routes unchanged; the accept and refuse tables follow the pattern of `internal/console/s4_gate_test.go:25-57`; mutants: a new route not pinned, `q` unbounded, `view` open, **a doubled colon, `..` or a percent-encoded slash in the output item accepted, the first value of a repeated `view` or `q` not the one that decides** |
 | **T1** (needs G0) | `TranscriptModelSource` over the history store: run model, tool rows, denials (new closed record fields only for what T0 observed), subagent collapse, the "not readable" and "empty" states. | golden pages per state; redaction and escaping of every element; hostile strings; method-set test; mutants: redaction dropped, escaping dropped, thinking passed through, a terminal-run session read in full, **a pre-field record drawn as a main-thread tool row**, a tool output carried in the page, **a command shown in the page** (a Bash row shows only its name; a file tool shows its path) |
 | **T2** | The run strip (inline SVG, ADR-023 A2 rules): geometry (linear scale, 6 px minimum, 15-minute break), label and pattern per kind, links to runs, **the table alternative, the contrast pairs and the screen-reader text of section 2.2**. | geometry numbers pinned by a golden SVG; every kind distinguishable with colour removed (a test greps the pattern id and the label); the table is present and linked, every colour pair meets its stated contrast, no `style` attribute; mutants: scale off by one, break not drawn, label dropped, the table dropped |
@@ -187,22 +207,29 @@ CLI, never a credential) is **left out and the row says "not recorded"**; it is 
    keep terminal-run sessions at "last activity only" (Q1b asks what they show)? This changes ADR-021 A1 section 3.3. *Recommendation: yes, but only after T0 shows that the history store cannot give an
    element (tokens, exact outcomes); until then the history store alone serves the view and Q1 changes nothing.* Note the interplay: D70's tail reader for terminal-run sessions
    stays exactly as it is; this question does not widen it.
+   **D86 answer:** the history store alone serves the view; JSONL content for Cirak-run sessions only if T0 shows a gap the store cannot fill (ADR-021 A1 3.3 unchanged until then).
 1b. **Q1b: terminal-run sessions.** Show, for a session the maintainer ran in a terminal, the **same tail D70 already allows** (`ReadTail`: the last 256 KiB, at most 400 records, text redacted and
    capped at 8 KiB, a tool use by name only), in this page instead of "not readable"? It widens nothing in ADR-021 A1 section 3.3: it is the data `read_session_history` and the `waiting_for_input` card already
    use. *Recommendation: yes (slice T7); the sessions the maintainer watches most are terminal-run ones.*
+   **D86 answer:** terminal-run sessions show the D70 `ReadTail` tail in the same page (slice T7), nothing wider.
 2. **Q2: masking and caps.** Keys, tokens and e-mail addresses masked (the existing rule list, plus an e-mail rule if the maintainer wants addresses hidden: the current list has none);
    each tool output capped at 4 KiB; the D34 script caps kept. *Recommendation: yes. State plainly that masking is best effort and the cap is the real limit.*
+   **D86 answer:** the existing mask rules plus an e-mail rule, each tool output capped at 4 KiB, D34 script caps kept; masking is best effort, the cap is the limit.
 3. **Q3: thinking blocks.** Never shown (recommended), or collapsed behind a details element? *Recommendation: never. They are model reasoning, not record; the history store and `ReadTail` already omit them; showing them adds an exposure for no audit value.*
+   **D86 answer:** thinking blocks never shown.
 4. **Q4: where the parsing happens and what it relies on.** In the Bridge (never the browser). Source order: the history store, then the JSONL for gaps. The JSONL fields relied on, if
    any, are listed after T0, each OBSERVED or UNVERIFIED; **an UNVERIFIED field does not ship** (the row says "not recorded"). Unknown entry types are **counted and shown as one
    neutral row** ("N entries of a kind this version does not show"), never rendered or parsed further; a line that does not parse is skipped, as `ReadTail` does. *Recommendation: as written.*
    The official pages call the entry format internal, so a CLI upgrade can change it; the pinned-version gate (ADR-021) stays the control, and a version outside the observed one shows the page without the JSONL-derived rows.
+   **D86 answer:** parsing in the Bridge; an UNVERIFIED field does not ship; unknown entry types counted as one neutral row.
 5. **Q5: live updates and scripts.** Polling with a cursor over the existing socket (ADR-040 section 4.2), 1 to 2 s, 304 when unchanged, back-off when hidden; **no stream**. The page
    needs one script (follow live, pause on scroll); filters and search are server-side. *Recommendation: one script `dashboard-transcript.js` inside the D34 caps (budget: 6 KiB, so the
    sum stays under 32 KiB); if the sum would exceed 32 KiB, name the exception here rather than reaching for a stream.*
+   **D86 answer:** polling with a cursor, no stream, one script `dashboard-transcript.js` within 6 KiB.
 6. **Q6: tool output and tool input, in the page or on demand.** Recommended: **on demand**, one GET per output through a gate-named route, redacted and capped at 4 KiB (the rule ADR-031 chose for the timeline); the page carries
    names, the path of a file tool and outcomes only; the command text of a Bash or other tool is on demand too, because it is the same class as an output. The alternative is the output (and the command) **inside the page** (up to 200 rows of 4 KiB per run, in the response whether or not it is opened): it is a new exposure of a known class,
    like ADR-040's question 5, and would need the maintainer's decision and a size bound. *Recommendation: on demand.*
+   **D86 answer:** tool output and tool/Bash input on demand through a gate-named route, never inside the page.
 
 ## 9. Consequences and limitations
 

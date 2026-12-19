@@ -65,6 +65,44 @@ Create a **fine-grained** personal access token for the machine user, or an App 
 
 Use one token per worker. Each worker's token is stored only in that worker's credential directory (section 3).
 
+### 1.4 One command per worker (D85 item 2): `cirak worker add`
+
+Sections 2 to 4 are what `cirak worker add <w> --repo <owner/repo>` does for one worker, as `<SVC>`; the manual blocks below
+stay the reference and the fallback. Each step prints its result (`ok`, `done`, `pending`, `skipped`, `FAILED`), and a rerun of a
+finished setup changes nothing (no clone, no config write, no restart).
+
+```
+# <SVC>
+cirak worker add a --repo <owner>/<repo>          # --lifecycle <L> when there is more than one lifecycle root
+```
+
+1. Validates the name (1 to 8 `[a-z0-9]`), the repository and the configuration (`single_user`, a config file, a lifecycle root,
+   no worker key from a flag or the environment). A worker root `<L>/<w>` that exists and is not an empty directory or a clone of
+   that repository is refused before anything is written.
+2. Makes `<state>/claude-worker`, `<state>/claude-worker/<w>`, `<L>/.gh` and `<L>/.gh/<w>` as 0700 directories, and accepts
+   existing ones only when they are real 0700 directories of `<SVC>` (it never changes a mode it did not set). Writes
+   `<L>/.gh/<w>/gitconfig` (0600) with the D79 identity (`Cirak Worker`, `<owner>@users.noreply.github.com`; `--git-name`,
+   `--git-email`) and a credential helper that runs `gh auth git-credential` with the worker's `GH_CONFIG_DIR`. An existing
+   gitconfig is kept; only a missing `user.name` or `user.email` is set. An identity equal to `<SVC>`'s own global git identity
+   is refused.
+3. Clones `https://github.com/<owner>/<repo>.git` into `<L>/<w>` without a login. When that fails (a private repository), the
+   clone is retried after the GitHub login.
+4. Prints the two login commands (`CLAUDE_CONFIG_DIR=... claude auth login`, and `GH_CONFIG_DIR=... gh auth login ...
+   --insecure-storage --with-token < TOKEN_FILE` with the D79 token permissions), waits for Enter (`--no-wait`: checks once and
+   goes on) and checks them by the exit codes of `claude auth status` and `gh auth status` only. Nothing reads or prints a secret.
+5. Adds `<L>/<w>` to `harness.claude.worker_roots` through the backup-and-atomic-replace (the backup is `config.json.bak-<stamp>`),
+   writes the recommended `worker_egress` only when none is set, runs the config check and restores the old file when it refuses.
+6. Runs the worker checks of `cirak doctor` (the worker profile, the managed settings, section 5's prerequisites). With no
+   refusal it restarts the Bridge (`--no-restart` skips it), then names the next step: `cirak claude extensions show|approve <w>`.
+
+`cirak worker remove <w>` takes `<L>/<w>` out of `worker_roots` (with the last worker, the other worker keys go too: they are
+refused without `worker_roots`) and restarts. The clone and both logins stay, unless `--delete-files` is given and confirmed by
+typing the worker's name.
+
+**Limits:** `claude auth status` and `claude auth login` are the subcommands this task names; check `claude --help` of the pinned
+CLI first (the `/login` fallback is printed too). The token itself is still the hand check of section 5's token line. A run the
+doctor stopped has written the config already: after the fix run `cirak restart`.
+
 ## 2. Per-worker `CLAUDE_CONFIG_DIR` and the one-time login (Q7 a)
 
 Cirak derives each worker's configuration directory as `<state>/cirak/claude-worker/<w>`, where `<state>` is

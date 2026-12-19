@@ -74,7 +74,7 @@ func TestUnknownDuplicateAndMiscasedKeysAreRefused(t *testing.T) {
 		"secrets unknown":    tpl(strings.Replace(goodTpl, `"gh_dir":"worker"`, `"ssh_dir":"worker"`, 1)),
 		"secrets duplicate":  tpl(strings.Replace(goodTpl, `"gh_dir":"worker"`, `"gh_dir":"worker","gh_dir":"worker"`, 1)),
 		"no version":         `{"templates":{}}`,
-		"version 2":          `{"formatVersion":2,"templates":{}}`,
+		"version 3":          `{"formatVersion":3,"templates":{}}`,
 		"no templates":       `{"formatVersion":1}`,
 		"null templates":     `{"formatVersion":1,"templates":null}`,
 		"trailing data":      tpl(goodTpl) + ` {}`,
