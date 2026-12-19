@@ -24,6 +24,10 @@ type EnvConfig struct {
 	// CreateConfigDir is the CLAUDE_CONFIG_DIR of a create bootstrap under a worker root (ADR-035 2.2 "Config root": the
 	// session is created where its later worker runs look for it). Empty for every other child.
 	CreateConfigDir string
+	// CreateAccountExtensions is harness.claude.worker_account_extensions for the create bootstrap of a worker root (review #1317 P2-1): the init check of
+	// the create (EXTENSIONS_UNAPPROVED) must see the account's extensions, so that child drops the umbrella exactly as a worker run does. Only with
+	// CreateConfigDir; set alone it is refused.
+	CreateAccountExtensions bool
 }
 
 // WorkerEnv is the worker part of the child environment. Every value is derived by the Bridge from the selected worker
@@ -33,11 +37,27 @@ type WorkerEnv struct {
 	TmpDir    string // TMPDIR and GOTMPDIR: /tmp/cw-<w>, at most 16 bytes
 	GHDir     string // GH_CONFIG_DIR; GIT_CONFIG_GLOBAL is <GHDir>/gitconfig
 	ConfigDir string // CLAUDE_CONFIG_DIR
+	// AccountExtensions is harness.claude.worker_account_extensions (D81), taken from the run. On, the child does not carry the umbrella
+	// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: with it the account's synced plugins and claude.ai connectors never loaded (live S4 finding, task
+	// #1307), so the opt-in had no effect. The individual documented switches (accountExtensionsEnv) stand in for what it covered.
+	AccountExtensions bool
 }
 
 // WorkerEnvOf is the worker environment of a run.
 func WorkerEnvOf(r WorkerRun) *WorkerEnv {
-	return &WorkerEnv{Dir: r.Dir, TmpDir: r.TmpDir, GHDir: r.GHDir, ConfigDir: r.ConfigDir}
+	return &WorkerEnv{Dir: r.Dir, TmpDir: r.TmpDir, GHDir: r.GHDir, ConfigDir: r.ConfigDir, AccountExtensions: r.AccountExtensions}
+}
+
+// accountExtensionsEnv is what replaces the umbrella for a worker run with the account opt-in on: only switches that the official pages list by
+// name (https://code.claude.com/docs/en/data-usage: DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING, DISABLE_FEEDBACK_COMMAND,
+// CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY). The auto-updater and update switches stay in the common list. CLAUDE_CODE_DISABLE_FEATURE_FLAGS is not
+// set: the pages do not say whether feature flags gate claude.ai sync or connectors, and the umbrella's other effects (release notes, PR status
+// badge checks, availability checks) have no individually documented switch that was found.
+var accountExtensionsEnv = []string{
+	"DISABLE_TELEMETRY=1",
+	"DISABLE_ERROR_REPORTING=1",
+	"DISABLE_FEEDBACK_COMMAND=1",
+	"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
 }
 
 const defaultChildPath = "/usr/local/bin:/usr/bin:/bin"
@@ -72,10 +92,16 @@ func ScrubEnv(parent []string, c EnvConfig) ([]string, error) {
 		"HOME=" + c.Home,
 		"LANG=" + c.Lang,
 		"TERM=dumb",
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
-		"DISABLE_AUTOUPDATER=1",
-		"DISABLE_UPDATES=1",
 	}
+	if c.CreateAccountExtensions && (c.CreateConfigDir == "" || c.Worker != nil) {
+		return nil, errors.New("claudecode: the account-extensions create environment needs a create config directory and no worker run")
+	}
+	if (c.Worker != nil && c.Worker.AccountExtensions) || c.CreateAccountExtensions {
+		out = append(out, accountExtensionsEnv...)
+	} else {
+		out = append(out, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+	}
+	out = append(out, "DISABLE_AUTOUPDATER=1", "DISABLE_UPDATES=1")
 	if c.SingleUser || c.Worker != nil {
 		out = append(out, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1")
 	}

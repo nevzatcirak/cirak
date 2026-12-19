@@ -220,3 +220,15 @@ func TestClaudeWorkerPolicyRefusesARootOverlappingTheExtensionsDir(t *testing.T)
 		t.Errorf("a separate directory: %v", err)
 	}
 }
+
+// Task #1307: with the D81 opt-in on, the check says that claude.ai sync and connectors are allowed for worker runs; with it off it says nothing of the kind.
+func TestWorkerConfigSaysAccountExtensionsAllowSync(t *testing.T) {
+	c := newWKCheck(t)
+	if _, out := c.run(); strings.Contains(out, "account extensions on") {
+		t.Fatalf("the sync line with the opt-in off:\n%s", out)
+	}
+	c.env["CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS"] = "1"
+	if n, out := c.run(); n != 0 || !strings.Contains(out, "account extensions on: claude.ai plugin sync is allowed for worker runs") || !strings.Contains(out, "connectors stay blocked by --strict-mcp-config") {
+		t.Fatalf("no sync line (%d refusals):\n%s", n, out)
+	}
+}
