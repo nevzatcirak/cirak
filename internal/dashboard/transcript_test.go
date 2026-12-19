@@ -344,3 +344,70 @@ func TestCleanTranscriptText(t *testing.T) {
 		}
 	}
 }
+
+// F1 (review #1341): a partial read says so, and run numbers are relative to what was read.
+func TestTranscriptPartialHistoryIsSaidOnThePage(t *testing.T) {
+	m := TranscriptModel{State: TranscriptOK, Partial: true, Runs: []TranscriptRun{trRunOf(1, prose("newest"))}}
+	_, body, _ := trGet(t, newTrSource(m), "/session/claudecode/"+trSession+"/transcript")
+	if !strings.Contains(body, "Older history was not read") || !strings.Contains(body, "relative to the history that was read") {
+		t.Errorf("a partial read is not said")
+	}
+	m.Partial = false
+	_, body, _ = trGet(t, newTrSource(m), "/session/claudecode/"+trSession+"/transcript")
+	if strings.Contains(body, "Older history was not read") {
+		t.Errorf("the partial note is shown for a complete read")
+	}
+}
+
+// F5: with more than trMaxRuns runs the page keeps the source's numbers (the newest run keeps its number, the trimmed ones are 404).
+func TestTranscriptRunNumbersSurviveTrimming(t *testing.T) {
+	var runs []TranscriptRun
+	total := trMaxRuns + 5
+	for i := 1; i <= total; i++ {
+		runs = append(runs, trRunOf(i, prose(fmt.Sprintf("body-of-run-%d-end", i))))
+	}
+	src := newTrSource(TranscriptModel{State: TranscriptOK, Runs: runs})
+	_, body, _ := trGet(t, src, "/session/claudecode/"+trSession+"/transcript")
+	for _, want := range []string{fmt.Sprintf("<h2 id=\"run-%d-h\">Run %d</h2>", total, total), fmt.Sprintf("body-of-run-%d-end", total), fmt.Sprintf("Run %d:", total-trKeepRuns),
+		fmt.Sprintf("/transcript?run=%d\"", total-trKeepRuns), "Run 6:", "/transcript?run=6\""} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "Run 1:") || strings.Contains(body, "Run 5:") || strings.Contains(body, "?run=5\"") {
+		t.Errorf("a trimmed run is listed")
+	}
+	code, one, _ := trGet(t, src, fmt.Sprintf("/session/claudecode/%s/transcript?run=%d", trSession, 6))
+	if code != 200 || !strings.Contains(one, "body-of-run-6-end") || strings.Contains(one, "body-of-run-7-end") {
+		t.Errorf("?run=6: %d", code)
+	}
+	for _, n := range []int{1, 5} {
+		if code, _, _ := trGet(t, src, fmt.Sprintf("/session/claudecode/%s/transcript?run=%d", trSession, n)); code != http.StatusNotFound {
+			t.Errorf("?run=%d (trimmed) = %d", n, code)
+		}
+	}
+}
+
+// F6: invisible format characters are replaced like the bidi ones.
+func TestCleanTranscriptTextStripsInvisibleFormatCharacters(t *testing.T) {
+	var rs []rune
+	for r := rune(0x2060); r <= 0x2064; r++ {
+		rs = append(rs, r)
+	}
+	rs = append(rs, 0x180e)
+	for r := rune(0xfe00); r <= 0xfe0f; r++ {
+		rs = append(rs, r)
+	}
+	for r := rune(0xe0000); r <= 0xe007f; r += 7 {
+		rs = append(rs, r)
+	}
+	rs = append(rs, 0xe0041, 0xe007f, 0xe0000)
+	for _, r := range rs {
+		if got := cleanTranscriptText("a" + string(r) + "b"); got != "a\uFFFDb" {
+			t.Errorf("U+%04X survived: %q", r, got)
+		}
+	}
+	if got := cleanTranscriptText("plain text é 日本"); got != "plain text é 日本" {
+		t.Errorf("ordinary text changed: %q", got)
+	}
+}

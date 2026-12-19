@@ -67,7 +67,9 @@ type TranscriptRun struct {
 type TranscriptModel struct {
 	State  string
 	Reason string
-	Runs   []TranscriptRun
+	// Partial is set when the store read stopped at its byte bound and older history was left out: Runs are the newest ones read.
+	Partial bool
+	Runs    []TranscriptRun
 }
 
 // TranscriptModelSource is an optional capability of a Source, read-only and separate from Source (like ClaudeTranscriptSource), so the proof that the dashboard cannot

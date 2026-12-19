@@ -140,3 +140,16 @@ func TestTranscriptModelNoRunAnswers(t *testing.T) {
 		t.Errorf("empty: %+v", m)
 	}
 }
+
+// F1: a partial read (older segments left out) is carried into the model; a complete one is not marked.
+func TestTranscriptModelCarriesAPartialRead(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	for _, partial := range []bool{true, false} {
+		h := &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: []claudecode.Record{histTurnStart(1, "e1", "p", t0)}, Partial: partial}}, calls: map[string]int{}}
+		d, _ := histSource(t, h)
+		m, err := d.TranscriptModel(context.Background(), "claudecode", claudeUUID)
+		if err != nil || m.State != dashboard.TranscriptOK || m.Partial != partial {
+			t.Errorf("partial=%v: %+v %v", partial, m, err)
+		}
+	}
+}
