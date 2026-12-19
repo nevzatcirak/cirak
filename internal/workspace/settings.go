@@ -24,6 +24,9 @@ type Settings struct {
 	StateDir      string
 	ArtifactDir   string
 	DockerHost    string
+	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
+	RegistryAllow []string
+	OwnRegistries []OwnRegistry
 }
 
 var dockerSocketPath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]+$`)
@@ -46,6 +49,16 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		if p.v != "" && !cleanAbs(p.v) {
 			return Settings{}, errors.New(p.key + " must be an absolute, clean path")
 		}
+	}
+	var err error
+	if s.RegistryAllow, err = parseRegistryAllow(env(EnvRegistryAllow)); err != nil {
+		return Settings{}, err
+	}
+	if s.OwnRegistries, err = parseOwnRegistries(env(EnvOwnRegistries)); err != nil {
+		return Settings{}, err
+	}
+	if err := checkRegistrySettings(s); err != nil {
+		return Settings{}, err
 	}
 	if s.DockerHost != "" {
 		if s.Provider != "docker" {
