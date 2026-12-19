@@ -371,6 +371,14 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 </section>
 {{end}}{{end}}{{end}}
+</section>{{end}}{{with .TranscriptPart}}<section class="transcript-part cards" aria-labelledby="h-main">
+<h1 id="h-main">{{.Heading}}</h1>
+<p class="links"><a href="{{.BackHref}}">Back to the transcript</a> <span class="label">item <code>{{.Item}}</code> of session <code>{{.ID}}</code></span></p>
+<div class="card">
+<p class="label">{{.Note}}</p>
+{{if .Recorded}}<pre class="msg-text" id="tr-part-text">{{.Text}}</pre>
+{{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
+</div>
 </section>{{end}}
 {{if .BackHref}}<p><a href="{{.BackHref}}">Back to the session</a></p>{{end}}
 {{if .AuditPage}}<section class="audit cards" aria-labelledby="h-main">
