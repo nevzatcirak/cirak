@@ -256,3 +256,120 @@ func TestRunStripCSSUsesTokensOnly(t *testing.T) {
 		}
 	}
 }
+
+// F1348 P2-1: hour-spaced runs (every gap over 15 minutes) must keep every bar and every break mark inside the axis, with x non-decreasing.
+func TestRunStripManySegmentsStayInsideTheAxis(t *testing.T) {
+	for _, n := range []int{30, 63, 64, 70, 100} {
+		var runs []StripRun
+		for i := 1; i <= n; i++ {
+			runs = append(runs, StripRun{Seq: i, Start: rsAt(i * 3600), End: rsAt(i*3600 + 300), Kind: RunDone})
+		}
+		s := buildRunStrip(runs, StripTotals{})
+		if len(s.Bars) != n {
+			t.Fatalf("n=%d: %d bars", n, len(s.Bars))
+		}
+		prev := -1
+		for _, b := range s.Bars {
+			if b.X < 0 || b.W < rsMinW || b.X+b.W > rsAxis || b.X < prev {
+				t.Fatalf("n=%d: run %d x=%d w=%d (prev x %d) outside the axis or out of order", n, b.Seq, b.X, b.W, prev)
+			}
+			prev = b.X
+		}
+		prev = -1
+		for _, k := range s.Breaks {
+			if k.X < 0 || k.X+rsBreakW > rsAxis || k.X < prev {
+				t.Fatalf("n=%d: break at x=%d (prev %d) outside the axis or out of order", n, k.X, prev)
+			}
+			prev = k.X
+		}
+		if len(s.Breaks) > rsMaxBreaks {
+			t.Errorf("n=%d: %d break marks, cap is %d", n, len(s.Breaks), rsMaxBreaks)
+		}
+	}
+}
+
+// With few segments nothing is merged: every gap over 15 minutes is still one break mark.
+func TestRunStripUnderTheCapEveryGapIsABreak(t *testing.T) {
+	var runs []StripRun
+	for i := 1; i <= rsMaxBreaks+1; i++ {
+		runs = append(runs, StripRun{Seq: i, Start: rsAt(i * 3600), End: rsAt(i*3600 + 300), Kind: RunDone})
+	}
+	if s := buildRunStrip(runs, StripTotals{}); len(s.Breaks) != rsMaxBreaks {
+		t.Errorf("%d breaks, want %d", len(s.Breaks), rsMaxBreaks)
+	}
+}
+
+// The smallest gaps are the ones merged: the largest gap keeps its break mark.
+func TestRunStripCapKeepsTheLargestGapsAsBreaks(t *testing.T) {
+	var runs []StripRun
+	at := 0
+	for i := 1; i <= 40; i++ {
+		runs = append(runs, StripRun{Seq: i, Start: rsAt(at), End: rsAt(at + 60), Kind: RunDone})
+		at += 60 + 3600
+		if i == 20 {
+			at += 10 * 86400 // one huge gap
+		}
+	}
+	s := buildRunStrip(runs, StripTotals{})
+	found := false
+	for _, k := range s.Breaks {
+		if strings.Contains(k.Title, "10 d") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the 10 day gap lost its break mark: %+v", s.Breaks)
+	}
+}
+
+// F1348 P3-1: an unknown kind is drawn as unresolved, never as done; the bound is the literal 100; the bar title text is asserted.
+func TestRunStripUnknownKindIsUnresolvedNotDone(t *testing.T) {
+	s := buildRunStrip([]StripRun{{Seq: 1, Start: rsAt(0), End: rsAt(5), Kind: RunKind("weird")}, {Seq: 2, Start: rsAt(6), End: rsAt(9), Kind: ""}}, StripTotals{})
+	for _, b := range s.Bars {
+		if b.Class != "rs-unresolved" || b.Pattern != "dot" || b.KindWord != "unresolved" {
+			t.Errorf("run %d drawn as %+v", b.Seq, b)
+		}
+	}
+	if k, c := stripClass(RunKind("weird")); k != RunUnresolved || c != "rs-unresolved" {
+		t.Errorf("stripClass fallback = %q %q", k, c)
+	}
+}
+
+func TestRunStripBoundIsOneHundred(t *testing.T) {
+	if rsMaxRuns != 100 {
+		t.Fatalf("rsMaxRuns = %d, the ADR bound is 100 (maxDetailRows)", rsMaxRuns)
+	}
+	var runs []StripRun
+	for i := 1; i <= 101; i++ {
+		runs = append(runs, StripRun{Seq: i, Start: rsAt(i), End: rsAt(i + 1), Kind: RunDone})
+	}
+	out := string(RenderRunStrip(runs, StripTotals{}))
+	if n := strings.Count(out, "<rect"); n != 100 {
+		t.Errorf("%d bars, want exactly 100", n)
+	}
+	if !strings.Contains(out, "and 1 more run not shown") || strings.Contains(out, `href="#run-101"`) {
+		t.Error("run 101 must be counted, not drawn or listed")
+	}
+}
+
+func TestRunStripBarTitleText(t *testing.T) {
+	out := string(RenderRunStrip(rsRuns(), StripTotals{}))
+	if !strings.Contains(out, `<title>run 3, denied ×2, 41 s</title>`) {
+		t.Errorf("bar title missing:\n%s", out)
+	}
+}
+
+// F1348 P3-3: a Seq of 0 or less is replaced by the run's position (1-based), so the anchor stays in step with T1's run-<n> numbering.
+func TestRunStripNonPositiveSeqFallsBackToPosition(t *testing.T) {
+	out := string(RenderRunStrip([]StripRun{{Seq: 0, Start: rsAt(0), End: rsAt(5), Kind: RunDone}, {Seq: -3, Start: rsAt(6), End: rsAt(9), Kind: RunDone}}, StripTotals{}))
+	for _, bad := range []string{"run-0", "run--3", "run 0", "run -3"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("output contains %q", bad)
+		}
+	}
+	for _, want := range []string{`href="#run-1"`, `href="#run-2"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}

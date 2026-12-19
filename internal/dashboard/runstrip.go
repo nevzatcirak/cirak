@@ -48,6 +48,8 @@ const (
 	rsBreakW = 16
 	// rsGap is the longest gap drawn to scale: a longer one is replaced by one break mark.
 	rsGap = 15 * time.Minute
+	// rsMaxBreaks caps the break marks, so the bars always keep at least rsAxis - rsMaxBreaks*rsBreakW px: past it the smallest gaps are drawn to scale.
+	rsMaxBreaks = 20
 	// rsMaxRuns bounds the drawn runs and the table rows (the executions bound, maxDetailRows); the rest is counted in a line.
 	rsMaxRuns = maxDetailRows
 )
@@ -158,14 +160,14 @@ func buildRunStrip(runs []StripRun, totals StripTotals) *runStrip {
 	}
 	sort.SliceStable(order, func(a, b int) bool { return ns[order[a]].start.Before(ns[order[b]].start) })
 
-	// Segments of the axis: runs whose gap to the segment so far is at most rsGap.
+	// Segments of the axis: runs whose gap to the segment so far is at most rsGap. Each keeps the runs it holds.
 	type seg struct {
 		from, to time.Time
 		off      float64 // the left of the segment in px
 		w        float64
+		members  []int
 	}
 	var segs []seg
-	segOf := make(map[int]int, len(order))
 	for _, i := range order {
 		n := ns[i]
 		if len(segs) == 0 || n.start.Sub(segs[len(segs)-1].to) > rsGap {
@@ -173,7 +175,29 @@ func buildRunStrip(runs []StripRun, totals StripTotals) *runStrip {
 		} else if n.end.After(segs[len(segs)-1].to) {
 			segs[len(segs)-1].to = n.end
 		}
-		segOf[i] = len(segs) - 1
+		segs[len(segs)-1].members = append(segs[len(segs)-1].members, i)
+	}
+	// At most rsMaxBreaks break marks (F1348 P2-1): while there are more segments, the two with the smallest gap between them are merged
+	// and that gap is drawn to scale, so the bars always keep at least rsAxis - rsMaxBreaks*rsBreakW px and no mark leaves the axis.
+	for len(segs) > rsMaxBreaks+1 {
+		best := 0
+		for k := 1; k < len(segs)-1; k++ {
+			if segs[k+1].from.Sub(segs[k].to) < segs[best+1].from.Sub(segs[best].to) {
+				best = k
+			}
+		}
+		a, b := segs[best], segs[best+1]
+		if b.to.After(a.to) {
+			a.to = b.to
+		}
+		a.members = append(a.members, b.members...)
+		segs = append(segs[:best], append([]seg{a}, segs[best+2:]...)...)
+	}
+	segOf := make(map[int]int, len(order))
+	for si, g := range segs {
+		for _, i := range g.members {
+			segOf[i] = si
+		}
 	}
 	if len(segs) > 0 {
 		var active time.Duration
@@ -224,6 +248,9 @@ func buildRunStrip(runs []StripRun, totals StripTotals) *runStrip {
 		dur := "not recorded"
 		if n.hasStart {
 			dur = durationText(n.end.Sub(n.start))
+		}
+		if n.Seq <= 0 { // T1 numbers runs from 1: a missing number falls back to the position, so the anchor stays in step
+			n.Seq = i + 1
 		}
 		anchor := "run-" + strconv.Itoa(n.Seq)
 		row := stripRow{Seq: n.Seq, KindWord: word, Duration: dur, Cost: "not recorded", Start: "not recorded", Denials: max(n.Denials, 0), Anchor: anchor}
