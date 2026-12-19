@@ -1,0 +1,118 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/dashboard"
+)
+
+// TranscriptModel is the dashboard's optional TranscriptModelSource (ADR-041 T1, D86 Q1): the run model of one Claude session built from the Bridge's own history store ONLY.
+// It reads no JSONL and no native transcript. A tool call is reduced HERE to its name and, for a file tool, its path: the tool input (a command) and the tool result (an output)
+// never leave this function, so the page cannot show them. Thinking is never recorded and never read: only "text" and "tool_use" blocks are looked at. A record written before the
+// thread id existed is never drawn as the main thread's tool call. The read is not cached (once per page).
+func (d *dashSource) TranscriptModel(ctx context.Context, harness, id string) (dashboard.TranscriptModel, error) {
+	if harness != "claudecode" || d.claudeH == nil {
+		return dashboard.TranscriptModel{}, dashboard.ErrNotFound
+	}
+	sess, ok := d.claudeSessionByID(ctx, id)
+	if !ok {
+		return dashboard.TranscriptModel{}, dashboard.ErrNotFound
+	}
+	res, err := d.claudeH.History(sess.ID)
+	if err != nil || res.Corrupt {
+		return dashboard.TranscriptModel{State: dashboard.TranscriptNotReadable, Reason: dashboard.ReasonUnreadable}, nil
+	}
+	m := buildTranscriptModel(res.Records)
+	if len(m.Runs) == 0 {
+		return noRunModel(sess.Admitted), nil
+	}
+	return m, nil
+}
+
+// noRunModel is the answer for a session whose store holds no run: a session Cirak never ran but whose native transcript the Bridge resolved is a terminal-run session (not
+// readable here; Q1b is slice T7); any other is empty.
+func noRunModel(admitted *claudecode.Admitted) dashboard.TranscriptModel {
+	if admitted != nil {
+		return dashboard.TranscriptModel{State: dashboard.TranscriptNotReadable, Reason: dashboard.ReasonTerminalRun}
+	}
+	return dashboard.TranscriptModel{State: dashboard.TranscriptEmpty}
+}
+
+// buildTranscriptModel is the pure reduction of history records to runs and items.
+func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
+	recs := append([]claudecode.Record(nil), in...)
+	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
+	m := dashboard.TranscriptModel{State: dashboard.TranscriptOK}
+	idx := map[string]int{}               // execution id -> index in m.Runs
+	subIdx := map[string]map[string]int{} // execution id -> thread -> index of its item
+	unknownIdx := map[string]int{}        // execution id -> index of its unknown-thread item
+	for _, r := range recs {
+		switch r.Kind {
+		case claudecode.KindTurnStart:
+			if _, dup := idx[r.ExecutionID]; dup {
+				continue
+			}
+			idx[r.ExecutionID] = len(m.Runs)
+			m.Runs = append(m.Runs, dashboard.TranscriptRun{ExecutionID: r.ExecutionID, Started: r.At, Prompt: r.Prompt, Principal: r.Principal, KeyHash: r.KeyHashPrefix})
+		case claudecode.KindTurnEnd:
+			if i, ok := idx[r.ExecutionID]; ok {
+				run := &m.Runs[i]
+				run.State, run.Ended, run.CostUSD, run.Denials = r.State, r.At, r.CostUSD, r.Denials
+			}
+		case claudecode.KindAssistantBlock:
+			i, ok := idx[r.ExecutionID]
+			if !ok || r.Block == nil {
+				continue
+			}
+			run := &m.Runs[i]
+			sub := len(r.Thread) > 4 && r.Thread[:4] == "sub:"
+			switch {
+			case sub:
+				// A subagent thread (text and tool calls alike) is one collapsed line per thread.
+				if subIdx[r.ExecutionID] == nil {
+					subIdx[r.ExecutionID] = map[string]int{}
+				}
+				j, seen := subIdx[r.ExecutionID][r.Thread]
+				if !seen {
+					j = len(run.Items)
+					subIdx[r.ExecutionID][r.Thread] = j
+					run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemSubagent, At: r.At})
+				}
+				run.Items[j].Count++
+			case r.Block.Type == "text":
+				run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemProse, At: r.At, Text: r.Block.Text})
+			case r.Block.Type == "tool_use" && r.Thread == claudecode.ThreadMain:
+				run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemTool, At: r.At, Tool: r.Block.Name, Path: filePath(r.Block)})
+			case r.Block.Type == "tool_use":
+				// A record that states no thread: one neutral row per run, never the main thread's call.
+				j, seen := unknownIdx[r.ExecutionID]
+				if !seen {
+					j = len(run.Items)
+					unknownIdx[r.ExecutionID] = j
+					run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemUnknownThread, At: r.At})
+				}
+				run.Items[j].Count++
+			}
+		}
+	}
+	return m
+}
+
+// filePath is the path of a file tool (Read, Edit, Write) from its input text, and "" for every other tool: no other part of any input is carried.
+func filePath(b *claudecode.Block) string {
+	switch b.Name {
+	case "Read", "Edit", "Write":
+	default:
+		return ""
+	}
+	var in struct {
+		FilePath string `json:"file_path"`
+	}
+	if json.Unmarshal([]byte(b.Input), &in) != nil {
+		return ""
+	}
+	return in.FilePath
+}
