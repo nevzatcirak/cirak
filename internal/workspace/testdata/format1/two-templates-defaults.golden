@@ -1,0 +1,36 @@
+[
+  {
+    "Name": "a-min",
+    "Image": "registry.example:5000/a/b@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "Harnesses": [
+      "claudecode"
+    ],
+    "CPUs": 1,
+    "MemoryMiB": 1,
+    "PIDs": 1,
+    "DiskGiB": 1,
+    "Egress": null,
+    "Secrets": {
+      "claude_config_dir": "worker"
+    }
+  },
+  {
+    "Name": "b-node",
+    "Image": "ghcr.io/x/node@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "Harnesses": [
+      "opencode"
+    ],
+    "CPUs": 8,
+    "MemoryMiB": 32768,
+    "PIDs": 4096,
+    "DiskGiB": 200,
+    "Egress": [
+      "github.com",
+      "api.github.com",
+      "codeload.github.com",
+      "proxy.golang.org",
+      "sum.golang.org"
+    ],
+    "Secrets": {}
+  }
+]

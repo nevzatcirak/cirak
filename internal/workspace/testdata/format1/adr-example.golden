@@ -1,0 +1,25 @@
+[
+  {
+    "Name": "go-worker",
+    "Image": "registry.example/cirak-ws-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "Harnesses": [
+      "claudecode",
+      "opencode"
+    ],
+    "CPUs": 2,
+    "MemoryMiB": 4096,
+    "PIDs": 1024,
+    "DiskGiB": 20,
+    "Egress": [
+      "github.com",
+      "api.github.com",
+      "codeload.github.com",
+      "proxy.golang.org",
+      "sum.golang.org"
+    ],
+    "Secrets": {
+      "claude_config_dir": "worker",
+      "gh_dir": "worker"
+    }
+  }
+]

@@ -1,0 +1,4 @@
+{"formatVersion":1,"templates":{
+ "b-node":{"image":"ghcr.io/x/node@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210","harnesses":["opencode"],"cpus":8,"memory_mib":32768,"pids":4096,"disk_gib":200},
+ "a-min":{"image":"registry.example:5000/a/b@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","harnesses":["claudecode"],"cpus":1,"memory_mib":1,"pids":1,"disk_gib":1,"egress":[],"secrets":{"claude_config_dir":"worker"}}
+}}
