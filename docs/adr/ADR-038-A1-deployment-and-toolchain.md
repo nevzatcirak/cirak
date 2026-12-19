@@ -272,13 +272,17 @@ supplies it, so ADR-041 does not have to guess:
    workspace agent** (the same `HolderScan` rules, `/proc` of the workspace's own PID and mount namespaces, the same `comm` rule of D82, never `environ`), answered to the Bridge as `none`/`found`/`unknown`
    with the same fail-closed meaning; the attached-human signal of 6.1 is **the same answer**, not a separate exec listing. **Until the agent answers, Claude in a workspace does not ship** (it
    already does not ship without U4's stop path; this adds a second condition). Is the agent-side scan the intended design?
+   **Answered (D86 item 2, 2026-12-19): yes, the scan runs in the workspace agent; Claude in a workspace does not ship before it.**
 2. **The transcript for Docker with a host Bridge.** D83 says the transcript is "streamed by the workspace agent in Docker and Kubernetes". With the Bridge on the host, ADR-038 4.3's bind mount
    already gives a file the existing reader handles, and streaming would add a second path to the same bytes. *Recommendation:* keep the file for Docker with a host Bridge, and use the agent
    stream where there is no host path (Cirak as a container, Kubernetes), as section 5 states. Confirm, or ask for the stream everywhere?
+   **Answered (D86 item 2, 2026-12-19): the file for Docker with a host Bridge, the agent stream where there is no host path (as section 5 states).**
 3. **The template file version.** This record adds fields as `formatVersion` 2 and keeps version 1 loading. *Recommendation:* as written. The alternative is to keep version 1 and make every new
    field optional inside it, which hides which files know about versions of templates; say if you prefer that.
+   **Answered (D86 item 2, 2026-12-19): `formatVersion` 2, version 1 keeps loading (as written).**
 4. **A claim that names a template (Kubernetes only).** Section 1.3's Role is narrow only if a `SandboxClaim` can name a `SandboxTemplate` without a warm pool, which the pages read do not settle.
    *Recommendation:* decide nothing now; KS1 settles it from the CRD, and if it fails, the Role is the namespace-admin-equivalent one and this record says so.
+   **Answered (D86 item 2, 2026-12-19): open until KS1 (nothing is decided now).**
 
 ## 7. Slices
 
