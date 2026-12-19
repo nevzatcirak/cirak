@@ -426,15 +426,41 @@ func validItem(v string) bool {
 	return itemPartPattern.MatchString(m) && (!hasPart || itemPartPattern.MatchString(p))
 }
 
-// The session routes of the dashboard: the detail page, a turn's diff, and (ADR-031 S4) the timeline page and the per-item
-// expand page. Their templates are the journal's route names.
+// The session routes of the dashboard: the detail page, a turn's diff, (ADR-031 S4) the timeline page and the per-item
+// expand page, and (ADR-041 G0) the transcript page and its per-item input or output route. Their templates are the journal's
+// route names.
 const (
-	tmplSession   = "/session/{harness}/{id}"
-	tmplTurn      = "/session/{harness}/{id}/turn/{message}"
-	tmplTimeline  = "/session/{harness}/{id}/timeline"
-	tmplItem      = "/session/{harness}/{id}/timeline/item/{item}"
-	tmplTimelineJ = "/api/session/{harness}/{id}/timeline"
+	tmplSession        = "/session/{harness}/{id}"
+	tmplTurn           = "/session/{harness}/{id}/turn/{message}"
+	tmplTimeline       = "/session/{harness}/{id}/timeline"
+	tmplItem           = "/session/{harness}/{id}/timeline/item/{item}"
+	tmplTimelineJ      = "/api/session/{harness}/{id}/timeline"
+	tmplTranscript     = "/session/{harness}/{id}/transcript"
+	tmplTranscriptItem = "/session/{harness}/{id}/transcript/output/{item}/{part}"
 )
+
+// transcriptSeqMax bounds the sequence half of a transcript item.
+const transcriptSeqMax = 9
+
+// validTranscriptItem accepts exactly "<execution_id>:<seq>" (ADR-041 G0): the execution id in the shape of validItem's first
+// half, then one colon, then one to transcriptSeqMax decimal digits. A doubled colon, a dot (so "..") or any other byte is
+// refused, and cleanPath has already refused every percent escape. The Bridge resolves the item from its own store; the
+// gate never builds a path from it beyond this one segment (ADR-031 invariant 5).
+func validTranscriptItem(v string) bool {
+	exec, seq, ok := strings.Cut(v, ":")
+	if !ok || !validItem(v) || len(seq) == 0 || len(seq) > transcriptSeqMax || exec == "" {
+		return false
+	}
+	for i := 0; i < len(seq); i++ {
+		if seq[i] < '0' || seq[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// transcriptParts are the one fixed word after a transcript item: its redacted input or its redacted output.
+var transcriptParts = map[string]bool{"input": true, "output": true}
 
 func matchSessionPath(rest string) (string, string, string, bool) {
 	parts := strings.Split(rest, "/")
@@ -452,6 +478,10 @@ func matchSessionPath(rest string) (string, string, string, bool) {
 		return base + "/timeline", tmplTimeline, session, true
 	case len(parts) == 5 && parts[2] == "timeline" && parts[3] == "item" && validItem(parts[4]):
 		return base + "/timeline/item/" + parts[4], tmplItem, session, true
+	case len(parts) == 3 && parts[2] == "transcript":
+		return base + "/transcript", tmplTranscript, session, true
+	case len(parts) == 6 && parts[2] == "transcript" && parts[3] == "output" && validTranscriptItem(parts[4]) && transcriptParts[parts[5]]:
+		return base + "/transcript/output/" + parts[4] + "/" + parts[5], tmplTranscriptItem, session, true
 	}
 	return "", "", "", false
 }
@@ -482,6 +512,16 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 }
 
 var exactSet, prefixList = buildRoutes()
+
+// aheadRoutes are exact routes the gate names before the dashboard serves them (ADR-041 invariant 9: the route and the script
+// are in the gate and its pin tests before the slice that uses them merges). Until then the dashboard answers them 404.
+var aheadRoutes = []string{"/dashboard-transcript.js"}
+
+func init() {
+	for _, p := range aheadRoutes {
+		exactSet[p] = true
+	}
+}
 
 // buildRoutes derives the allowlist from the dashboard route table: every read-only exact route, and the read-only
 // prefix routes that have a matcher.
@@ -558,7 +598,7 @@ func matchTarget(r *http.Request) (target, bool) {
 	for _, pr := range prefixList {
 		if rest, ok := strings.CutPrefix(p, pr.prefix); ok {
 			if built, tmpl, session, ok := pr.match(rest); ok {
-				return target{path: built, query: cleanQuery(q, queryPolicy{timeline: tmpl == tmplTimeline || tmpl == tmplTimelineJ}), template: tmpl, session: session}, true
+				return target{path: built, query: cleanQuery(q, queryPolicy{timeline: tmpl == tmplTimeline || tmpl == tmplTimelineJ, transcript: tmpl == tmplTranscript}), template: tmpl, session: session}, true
 			}
 			return target{}, false
 		}
@@ -566,12 +606,53 @@ func matchTarget(r *http.Request) (target, bool) {
 	return target{}, false
 }
 
-// queryPolicy says which of the optional query values a route reads: page (the audit routes) and the timeline's before and
-// limit (the timeline page and its JSON twin; the expand route reads neither).
-type queryPolicy struct{ page, timeline, sessions bool }
+// queryPolicy says which of the optional query values a route reads: page (the audit routes), the timeline's before and
+// limit (the timeline page and its JSON twin; the expand route reads neither) and the transcript page's view, run and q
+// (ADR-041 G0; the transcript's per-item route reads none).
+type queryPolicy struct{ page, timeline, sessions, transcript bool }
+
+// transcriptViews is the closed word set of the transcript filter (ADR-041 section 2.4).
+var transcriptViews = map[string]bool{"all": true, "conversation": true, "tools": true, "problems": true}
+
+// transcriptQueryMax is the bound of q in bytes: the bound of the sessions search field (dashboard shell.go).
+const transcriptQueryMax = 64
+
+// validRun is a run number: one to three decimal digits.
+func validRun(v string) bool {
+	if len(v) == 0 || len(v) > 3 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanTranscriptQuery decodes one q value and returns it re-encoded in its canonical form, or false. The decoded text is at
+// most transcriptQueryMax bytes of [A-Za-z0-9 ._:/-]; anything else (markup, a quote, a percent sign, a control or non-ASCII
+// byte, an empty value) is dropped, and the page then renders unfiltered.
+func cleanTranscriptQuery(v string) (string, bool) {
+	d, err := url.QueryUnescape(v)
+	if err != nil || d == "" || len(d) > transcriptQueryMax {
+		return "", false
+	}
+	for i := 0; i < len(d); i++ {
+		c := d[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == ' ', c == '.', c == '_', c == ':', c == '/', c == '-':
+		default:
+			return "", false
+		}
+	}
+	return url.QueryEscape(d), true
+}
 
 // cleanQuery keeps only the query values the dashboard reads, each in its one valid form: archived=1, on the audit routes
-// page=<digits>, on /sessions repo=<12 hex> (RepoKey), state=<a filter word> and harness=<opencode|claudecode> (rc.6 hotfix, D68), and on the timeline routes before=<URL-safe base64, at most 4 KiB> and limit=<1 to 3 digits, not zero>.
+// page=<digits>, on /sessions repo=<12 hex> (RepoKey), state=<a filter word> and harness=<opencode|claudecode> (rc.6 hotfix, D68), on the timeline routes before=<URL-safe base64, at most 4 KiB> and limit=<1 to 3 digits, not zero>,
+// and on the transcript page (ADR-041 G0) view=<all|conversation|tools|problems>, run=<1 to 3 digits> and q=<at most 64 bytes of [A-Za-z0-9 ._:/-], decoded and re-encoded>.
 // The first occurrence of a key decides (as url.Values.Get does); every other pair is dropped, never forwarded and never
 // an error.
 func cleanQuery(q string, pol queryPolicy) string {
@@ -601,6 +682,14 @@ func cleanQuery(q string, pol queryPolicy) string {
 			out = append(out, "state="+v)
 		case k == "harness" && pol.sessions && (v == "opencode" || v == "claudecode"):
 			out = append(out, "harness="+v)
+		case k == "view" && pol.transcript && transcriptViews[v]:
+			out = append(out, "view="+v)
+		case k == "run" && pol.transcript && validRun(v):
+			out = append(out, "run="+v)
+		case k == "q" && pol.transcript:
+			if c, ok := cleanTranscriptQuery(v); ok {
+				out = append(out, "q="+c)
+			}
 		}
 	}
 	sort.Strings(out)

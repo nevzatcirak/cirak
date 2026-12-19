@@ -452,6 +452,27 @@ that key is set. On a `POST` the gate applies, after the Host, secret and identi
 application/json` exactly; a body of at most 4 KiB; a body decoded strictly (no unknown or duplicate field). Every refusal makes **zero** calls to either socket. The upstream request
 is built from the matched template and the validated fields; no client header and no other client byte reaches the socket. The invariants 2 to 5 and 7 are unchanged.
 
+**Amendment (ADR-041 G0, D86 item 1, task #1313; the gate side of the console transcript view).** The gate's read allowlist gains, and nothing else changes:
+
+- **Two session sub-paths** under the existing `/session/` prefix, matched by `matchSessionPath`: `GET /session/{harness}/{id}/transcript` (journal template
+  `/session/{harness}/{id}/transcript`) and `GET /session/{harness}/{id}/transcript/output/{item}/{part}` (journal template with those two placeholders), where `{item}` is
+  exactly `<execution_id>:<seq>`: the execution id in the shape of `validItem`'s first half (`[A-Za-z0-9][A-Za-z0-9_-]{0,127}`), one colon, then one to nine decimal digits
+  (`validTranscriptItem`; a doubled colon, a dot, so `..`, or any other byte is refused, and `cleanPath` already refuses every percent escape), and `{part}` is the one fixed word
+  `input` or `output`. `{harness}` and `{id}` are checked as on every session route (`knownHarness`, `idPattern`). The upstream path is rebuilt from the validated segments; the
+  item is **resolved by the Bridge from its own store, never from a path in the request** (invariant 5). The journal names the template and the session only, never the item,
+  the part or a query value (invariant 6).
+- **A transcript `queryPolicy`** read on the transcript page only (not on its per-item route, not on any other route): `view` in the closed word set `all`, `conversation`,
+  `tools`, `problems`; `run` of one to three decimal digits; `q` decoded once, then at most **64 bytes** (the bound of the sessions search field) of `[A-Za-z0-9 ._:/-]` and
+  forwarded re-encoded in its canonical form (`url.QueryEscape`). Anything else (markup, a quote, a percent sign, a control or non-ASCII byte, an empty or over-long value) is
+  dropped, and the page then renders **unfiltered**. As in `cleanQuery` for every route, the **first occurrence of a key decides** and every other pair is dropped, never
+  forwarded and never an error; `archived=1` keeps its existing rule.
+- **The transcript script** `/dashboard-transcript.js` is an exact route of the gate, **named ahead of the dashboard** (`aheadRoutes`; ADR-041 invariant 9): the route-table test
+  requires the gate's exact routes to be the dashboard's plus that list, and fails once the dashboard serves a listed route (it must then leave the list). It is pinned literally
+  in `TestGateExactRoutesArePinned`.
+
+Until ADR-041 T1 (page and per-item route) and T5 (script) merge, the dashboard serves none of the three and they answer **404** through the gate (a test drives the real
+dashboard handler). The method set, the Host, secret, identity and budget checks, the two `POST` templates of the ADR-033 S5 amendment and invariants 1 to 7 are unchanged.
+
 ## 7. Deployment split
 
 | Where | What |

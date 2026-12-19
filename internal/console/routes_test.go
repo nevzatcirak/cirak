@@ -27,6 +27,15 @@ func TestGateRoutesAreTheDashboardRouteTable(t *testing.T) {
 			wantExact = append(wantExact, r.Path)
 		}
 	}
+	// the routes the gate names ahead of the dashboard (ADR-041 invariant 9); one the dashboard already serves must leave the list
+	for _, p := range aheadRoutes {
+		for _, d := range wantExact {
+			if d == p {
+				t.Errorf("%s is served by the dashboard now: remove it from aheadRoutes", p)
+			}
+		}
+		wantExact = append(wantExact, p)
+	}
 	exact, prefixes := routeTemplates()
 	sort.Strings(wantExact)
 	sort.Strings(wantPrefix)
@@ -64,7 +73,7 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 	wantExact := []string{
 		"/", "/api/audit", "/api/state", "/api/state/catalog", "/api/state/executions",
 		"/api/state/health", "/api/state/overview", "/audit", "/catalog", "/dashboard-audit.js", "/dashboard-detail.js",
-		"/dashboard-list.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/sessions", "/theme.js",
+		"/dashboard-list.js", "/dashboard-transcript.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/sessions", "/theme.js",
 	}
 	wantPrefixes := []string{"/api/session/", "/api/state/session/", "/session/"}
 	if !equal(exact, wantExact) {
@@ -72,5 +81,8 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 	}
 	if !equal(prefixes, wantPrefixes) {
 		t.Fatalf("prefix routes\n gate: %v\n want: %v", prefixes, wantPrefixes)
+	}
+	if !equal(aheadRoutes, []string{"/dashboard-transcript.js"}) {
+		t.Fatalf("routes named ahead of the dashboard: %v", aheadRoutes)
 	}
 }
