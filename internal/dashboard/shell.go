@@ -358,7 +358,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <p class="links"><a href="{{.BackHref}}">Back to the session</a> <a href="{{.TimelineHref}}">Timeline</a>{{if .AllHref}} <a href="{{.AllHref}}">All runs</a>{{end}}</p>
 {{if .NotReadable}}<div class="card"><h2>Not readable</h2><p>{{.ReasonText}}</p></div>
 {{else if .Empty}}<div class="card"><h2>Empty</h2><p>Cirak has recorded no run of this session yet.</p></div>
-{{else}}<p class="label">{{.Note}}</p>{{if .Older}}<p class="label">{{.Older}}</p>{{end}}
+{{else}}<p class="label">{{.Note}}</p>{{if .Partial}}<p class="label">{{.Partial}}</p>{{end}}{{if .Older}}<p class="label">{{.Older}}</p>{{end}}
 {{range .Runs}}{{if .Collapsed}}<p class="tr-run-line" id="{{.Anchor}}">Run {{.N}}: <span class="badge">{{.StateText}}</span>{{if .Denials}} <span class="badge">{{.Denials}}</span>{{end}} <time datetime="{{.StartedI}}">{{.Started}}</time>, {{.Duration}}{{if .OnlyHref}} <a href="{{.OnlyHref}}">Open run {{.N}}</a>{{end}}</p>
 {{else}}<section class="card tr-run" id="{{.Anchor}}" aria-labelledby="{{.Anchor}}-h">
 <h2 id="{{.Anchor}}-h">Run {{.N}}</h2>

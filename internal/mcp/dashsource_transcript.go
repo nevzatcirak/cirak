@@ -26,6 +26,7 @@ func (d *dashSource) TranscriptModel(ctx context.Context, harness, id string) (d
 		return dashboard.TranscriptModel{State: dashboard.TranscriptNotReadable, Reason: dashboard.ReasonUnreadable}, nil
 	}
 	m := buildTranscriptModel(res.Records)
+	m.Partial = res.Partial // the read stopped at its byte bound: older history is not in Runs (the page says so)
 	if len(m.Runs) == 0 {
 		return noRunModel(sess.Admitted), nil
 	}

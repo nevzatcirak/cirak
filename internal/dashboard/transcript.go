@@ -110,7 +110,7 @@ func cleanTranscriptText(s string) string {
 			return '\n'
 		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
 			return utf8.RuneError
-		case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200b, r == 0x200c, r == 0x200d, r == 0x200e, r == 0x200f, r == 0x061c, r == 0xfeff, r == 0x2028, r == 0x2029:
+		case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r >= 0x2060 && r <= 0x2064, r == 0x180e, r >= 0xfe00 && r <= 0xfe0f, r >= 0xe0000 && r <= 0xe007f, r == 0x200b, r == 0x200c, r == 0x200d, r == 0x200e, r == 0x200f, r == 0x061c, r == 0xfeff, r == 0x2028, r == 0x2029:
 			return utf8.RuneError
 		}
 		return r
@@ -161,6 +161,7 @@ type trView struct {
 	Runs                       []trRun
 	Older                      string
 	Note                       string
+	Partial                    string
 }
 
 // transcriptHref is the page's own path, built from escaped segments.
@@ -199,7 +200,7 @@ func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, i
 		http.Error(w, unavailableText, http.StatusServiceUnavailable)
 		return
 	}
-	if only > len(m.Runs) {
+	if only > len(m.Runs) || (only > 0 && only <= len(m.Runs)-trMaxRuns) { // beyond the last run, or a run the page trimmed away
 		http.Error(w, notFoundText, http.StatusNotFound)
 		return
 	}
@@ -253,6 +254,9 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int) *
 	}
 	if only == 0 && len(runs) > trKeepRuns {
 		v.Older = plural(len(runs)-trKeepRuns, "older run", "older runs") + " collapsed to one line each"
+	}
+	if m.Partial {
+		v.Partial = "Older history was not read (the stored history is larger than the read bound). Run numbers are relative to the history that was read, so a run keeps its number only while no older history is added or dropped."
 	}
 	v.Note = "Tool calls show the tool name and, for Read, Edit and Write, the path. Commands and tool output are not in this page. Tool outcomes and token counts are not recorded. Masking is best effort."
 	return v
