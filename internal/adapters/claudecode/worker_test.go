@@ -827,3 +827,87 @@ func TestWorkerEnvAccountExtensionsDropsTheUmbrellaOnly(t *testing.T) {
 		t.Error("WorkerEnvOf does not carry the run's AccountExtensions")
 	}
 }
+
+// Review #1317 P3-2: the environment of a worker run with the account opt-in on is a CLOSED list, in this order. A variable added to it (for
+// example CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1, which would stop the sync the opt-in is for) must fail here.
+func TestWorkerEnvAccountExtensionsOnIsTheExactClosedList(t *testing.T) {
+	r := wkRun(t)
+	on := WorkerEnvOf(r)
+	on.AccountExtensions = true
+	env, err := ScrubEnv([]string{"CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1"}, EnvConfig{Home: wkHome, Lang: "C.UTF-8", Worker: on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/u", "LANG=C.UTF-8", "TERM=dumb",
+		"DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
+		"DISABLE_AUTOUPDATER=1", "DISABLE_UPDATES=1",
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1",
+		"GOCACHE=/srv/workers/b/repo/.cache/go-build", "GOMODCACHE=/srv/workers/b/repo/.cache/go-mod",
+		"TMPDIR=/tmp/cw-b", "GOTMPDIR=/tmp/cw-b",
+		"GH_CONFIG_DIR=/srv/workers/.gh/b", "GIT_CONFIG_GLOBAL=/srv/workers/.gh/b/gitconfig",
+		"CLAUDE_CONFIG_DIR=" + wkBase + "/b"}
+	if !slices.Equal(env, want) {
+		t.Fatalf("opt-in env\n got %q\nwant %q", env, want)
+	}
+}
+
+// Review #1317 P2-1: the create bootstrap of a worker root with the opt-in on carries the same switches as a worker run (so the init check of the create sees
+// the account's extensions); with it off the create is unchanged; the flag alone, or with a worker run, is refused.
+func TestCreateEnvAccountExtensionsFollowsTheOptIn(t *testing.T) {
+	cfgDir := wkBase + "/b"
+	base := EnvConfig{Home: wkHome, Lang: "C.UTF-8", SingleUser: true, CreateConfigDir: cfgDir}
+	off, err := ScrubEnv(nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(off, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1") || slices.Contains(off, "DISABLE_TELEMETRY=1") {
+		t.Fatalf("create, opt-in off: %q", off)
+	}
+	base.CreateAccountExtensions = true
+	on, err := ScrubEnv(nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/u", "LANG=C.UTF-8", "TERM=dumb",
+		"DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
+		"DISABLE_AUTOUPDATER=1", "DISABLE_UPDATES=1",
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1", "CLAUDE_CONFIG_DIR=" + cfgDir}
+	if !slices.Equal(on, want) {
+		t.Fatalf("create, opt-in on\n got %q\nwant %q", on, want)
+	}
+	if _, err := ScrubEnv(nil, EnvConfig{Home: wkHome, Lang: "C.UTF-8", CreateAccountExtensions: true}); err == nil {
+		t.Error("the create flag without a create config directory was accepted")
+	}
+	w := WorkerEnvOf(wkRun(t))
+	if _, err := ScrubEnv(nil, EnvConfig{Home: wkHome, Lang: "C.UTF-8", CreateConfigDir: cfgDir, CreateAccountExtensions: true, Worker: w}); err == nil {
+		t.Error("the create flag with a worker run was accepted")
+	}
+}
+
+// Review #1317 P1-1: --strict-mcp-config is in the argv of EVERY mode, the opt-in on included. Dropping it is a DESIGN-QUESTION (ADR-035 D81 "As built (task #1307)"
+// and the questions of #1324), not a default: without it a repository's .mcp.json server could start before the D81 init check can refuse it.
+func TestStrictMCPConfigStaysInEveryArgvEvenWithTheOptIn(t *testing.T) {
+	has := func(argv []string) bool { return slices.Contains(argv, "--strict-mcp-config") }
+	r := wkRun(t)
+	for _, account := range []bool{false, true} {
+		r.AccountExtensions = account
+		argv, err := BuildWorkerArgv(wkArgvConfig(r))
+		if err != nil || !has(argv) {
+			t.Errorf("worker run, opt-in %v: strict present=%v err=%v", account, has(argv), err)
+		}
+		if err := CheckArgvWorker(argv, r); err != nil {
+			t.Errorf("worker run, opt-in %v: checker %v", account, err)
+		}
+		without := slices.DeleteFunc(slices.Clone(argv), func(s string) bool { return s == "--strict-mcp-config" })
+		if CheckArgvWorker(without, r) == nil {
+			t.Errorf("worker run, opt-in %v: the checker accepts an argv without --strict-mcp-config", account)
+		}
+	}
+	ca, err := BuildCreateArgv(ccConfig())
+	if err != nil || !has(ca) {
+		t.Errorf("create: strict present=%v err=%v", has(ca), err)
+	}
+	if CheckArgvCreate(slices.DeleteFunc(slices.Clone(ca), func(s string) bool { return s == "--strict-mcp-config" }), suHome, suDeny()) == nil {
+		t.Error("the create checker accepts an argv without --strict-mcp-config")
+	}
+}

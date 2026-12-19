@@ -228,7 +228,7 @@ func TestWorkerConfigSaysAccountExtensionsAllowSync(t *testing.T) {
 		t.Fatalf("the sync line with the opt-in off:\n%s", out)
 	}
 	c.env["CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS"] = "1"
-	if n, out := c.run(); n != 0 || !strings.Contains(out, "account extensions on: claude.ai sync and connectors allowed for worker runs") {
+	if n, out := c.run(); n != 0 || !strings.Contains(out, "account extensions on: claude.ai plugin sync is allowed for worker runs") || !strings.Contains(out, "connectors stay blocked by --strict-mcp-config") {
 		t.Fatalf("no sync line (%d refusals):\n%s", n, out)
 	}
 }

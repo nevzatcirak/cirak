@@ -24,6 +24,10 @@ type EnvConfig struct {
 	// CreateConfigDir is the CLAUDE_CONFIG_DIR of a create bootstrap under a worker root (ADR-035 2.2 "Config root": the
 	// session is created where its later worker runs look for it). Empty for every other child.
 	CreateConfigDir string
+	// CreateAccountExtensions is harness.claude.worker_account_extensions for the create bootstrap of a worker root (review #1317 P2-1): the init check of
+	// the create (EXTENSIONS_UNAPPROVED) must see the account's extensions, so that child drops the umbrella exactly as a worker run does. Only with
+	// CreateConfigDir; set alone it is refused.
+	CreateAccountExtensions bool
 }
 
 // WorkerEnv is the worker part of the child environment. Every value is derived by the Bridge from the selected worker
@@ -89,7 +93,10 @@ func ScrubEnv(parent []string, c EnvConfig) ([]string, error) {
 		"LANG=" + c.Lang,
 		"TERM=dumb",
 	}
-	if c.Worker != nil && c.Worker.AccountExtensions {
+	if c.CreateAccountExtensions && (c.CreateConfigDir == "" || c.Worker != nil) {
+		return nil, errors.New("claudecode: the account-extensions create environment needs a create config directory and no worker run")
+	}
+	if (c.Worker != nil && c.Worker.AccountExtensions) || c.CreateAccountExtensions {
 		out = append(out, accountExtensionsEnv...)
 	} else {
 		out = append(out, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
