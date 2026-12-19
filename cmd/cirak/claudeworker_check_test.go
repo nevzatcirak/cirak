@@ -233,6 +233,36 @@ func TestWorkerConfigSaysAccountExtensionsAllowSync(t *testing.T) {
 	}
 }
 
+// D88 (live probe u): the doctor line states what was verified, not "UNVERIFIED": telemetry is allowed for these runs because DISABLE_TELEMETRY=1 alone stopped
+// the plugin sync; the other three switches are still named as switched off.
+func TestAccountExtensionsLineStatesTheVerifiedTelemetryDecision(t *testing.T) {
+	c := newWKCheck(t)
+	c.env["CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS"] = "1"
+	n, out := c.run()
+	if n != 0 {
+		t.Fatalf("%d refusals:\n%s", n, out)
+	}
+	var line string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "account extensions on") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatalf("no sync line:\n%s", out)
+	}
+	for _, want := range []string{"telemetry is allowed for these runs because it carries the plugin sync", "D88", "error reporting, the feedback command and the survey are switched off one by one"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the line lacks %q: %s", want, line)
+		}
+	}
+	for _, bad := range []string{"UNVERIFIED", "DESIGN-QUESTION B", "may also stop feature-flag fetching"} {
+		if strings.Contains(line, bad) {
+			t.Errorf("the line still says %q: %s", bad, line)
+		}
+	}
+}
+
 // Task #1333 (review #1330 P2-1): while --strict-mcp-config stays in the worker argv, no doctor line may promise that claude.ai
 // connectors load; every line that names connectors must say they are blocked or point to the line that does.
 func TestNoDoctorLinePromisesConnectorsWhileStrictMCPConfigStays(t *testing.T) {
