@@ -53,6 +53,13 @@ func workspaceStartupWith(env func(string) string, uid int, d workspaceDeps) (wo
 	if s.Provider == workspace.DefaultKind {
 		return s, nil
 	}
+	// ADR-038 A1 RG1: validation only (no pull, no network): each template against the registry keys, and the credential file references by mode and owner (never opened).
+	if err := workspace.CheckTemplateRegistries(s, ts); err != nil {
+		return workspace.Settings{}, fmt.Errorf("workspace.templates_file: %w", err)
+	}
+	if err := workspace.CheckOwnRegistryCredentials(s, uint32(uid), ownerUID); err != nil {
+		return workspace.Settings{}, err
+	}
 	if err := docker.CheckSocket(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid)); err != nil {
 		return workspace.Settings{}, fmt.Errorf("workspace.docker.host: %w", err)
 	}
