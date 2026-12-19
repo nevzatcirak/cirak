@@ -156,7 +156,8 @@ func TestTranscriptHostileStrings(t *testing.T) {
 	if strings.Contains(sec, "href=\"javascript") {
 		t.Errorf("a text became a link")
 	}
-	if n := strings.Count(strings.ToLower(sec), "<a "); n > 3 {
+	// the page's own links: back, timeline, all runs, and (ADR-041 T3) the four filter links; no transcript text is ever a link
+	if n := strings.Count(strings.ToLower(sec), "<a ") - strings.Count(sec, `<a class="tr-filter"`); n > 3 {
 		t.Errorf("more links than the page's own: %d", n)
 	}
 }

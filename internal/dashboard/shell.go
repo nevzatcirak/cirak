@@ -358,14 +358,18 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <p class="links"><a href="{{.BackHref}}">Back to the session</a> <a href="{{.TimelineHref}}">Timeline</a>{{if .AllHref}} <a href="{{.AllHref}}">All runs</a>{{end}}</p>
 {{if .NotReadable}}<div class="card"><h2>Not readable</h2><p>{{.ReasonText}}</p></div>
 {{else if .Empty}}<div class="card"><h2>Empty</h2><p>Cirak has recorded no run of this session yet.</p></div>
-{{else}}<p class="label">{{.Note}}</p>{{if .Partial}}<p class="label">{{.Partial}}</p>{{end}}{{if .Older}}<p class="label">{{.Older}}</p>{{end}}
+{{else}}<nav class="tr-filters" aria-label="Transcript filter">{{range .Filters}}<a class="tr-filter" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a> {{end}}</nav>
+<form class="tr-search" method="get" action="{{.Base}}" role="search"><label for="tr-q">Search the shown text</label> <input id="tr-q" type="search" name="q" value="{{.Q}}" maxlength="64" pattern="[A-Za-z0-9 ._:/\-]{1,64}">{{if ne .View "all"}}<input type="hidden" name="view" value="{{.View}}">{{end}}{{if .RunValue}}<input type="hidden" name="run" value="{{.RunValue}}">{{end}} <button type="submit">Search</button></form>
+<p class="label">Note: search accepts letters, digits and . _ : / - up to 64 characters; it looks only at the masked text this page shows, never inside a masked value.</p>
+{{if .ProblemsNote}}<p class="label">{{.ProblemsNote}}</p>{{end}}{{if .NoProblems}}<p>{{.NoProblems}}</p>{{end}}{{if .NoMatch}}<p>{{.NoMatch}}</p>{{end}}
+<p class="label">{{.Note}}</p>{{if .Partial}}<p class="label">{{.Partial}}</p>{{end}}{{if .Older}}<p class="label">{{.Older}}</p>{{end}}
 {{range .Runs}}{{if .Collapsed}}<p class="tr-run-line" id="{{.Anchor}}">Run {{.N}}: <span class="badge">{{.StateText}}</span>{{if .Denials}} <span class="badge">{{.Denials}}</span>{{end}} <time datetime="{{.StartedI}}">{{.Started}}</time>, {{.Duration}}{{if .OnlyHref}} <a href="{{.OnlyHref}}">Open run {{.N}}</a>{{end}}</p>
 {{else}}<section class="card tr-run" id="{{.Anchor}}" aria-labelledby="{{.Anchor}}-h">
 <h2 id="{{.Anchor}}-h">Run {{.N}}</h2>
 <p class="label"><span class="badge">{{.StateText}}</span>{{if .Denials}} <span class="badge">{{.Denials}}</span>{{end}} started <time datetime="{{.StartedI}}">{{.Started}}</time>, duration {{.Duration}}, cost {{.Cost}}</p>
 <div class="tr-prompt"><p class="label">Prompt, {{.Source}}</p><pre class="msg-text">{{.Prompt}}</pre></div>
 <ol class="tr-items">{{range .Items}}{{if .Prose}}<li class="tr-prose"><pre class="msg-text">{{.Text}}</pre></li>
-{{else if .Tool}}<li class="tr-tool"><span class="badge">{{.Name}}</span>{{if .PathText}} <code>{{.PathText}}</code>{{end}}</li>
+{{else if .Tool}}<li class="tr-tool"><span class="badge">{{.Name}}</span>{{if .PathText}} <code>{{.PathText}}</code>{{end}}{{if .InputHref}} <a href="{{.InputHref}}">show input</a> <a href="{{.OutputHref}}">show output</a>{{end}}</li>
 {{else if .Label}}<li class="tr-note label">{{.Note}}</li>
 {{end}}{{end}}</ol>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}

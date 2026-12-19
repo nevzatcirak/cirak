@@ -47,6 +47,9 @@ type TranscriptItem struct {
 	Tool  string // ItemTool
 	Path  string // ItemTool of a file tool only
 	Count int    // ItemSubagent, ItemUnknownThread
+	// Seq is the history record's sequence number of a main-thread ItemTool (ADR-041 T3): with the run's ExecutionID it names the call on the per-item
+	// route. 0: no link.
+	Seq int64
 }
 
 // TranscriptRun is one Cirak run (a turn of the history store): the create bootstrap or one send_prompt.
@@ -133,6 +136,8 @@ type trItem struct {
 	Text, Name, PathText     string
 	Note                     string
 	At, AtISO                string
+	// InputHref and OutputHref are the per-item route of a tool row (ADR-041 T3): "" without a sequence number or with an execution id that is not an item.
+	InputHref, OutputHref string
 }
 
 type trRun struct {
@@ -162,6 +167,19 @@ type trView struct {
 	Older                      string
 	Note                       string
 	Partial                    string
+	// ADR-041 T3: the filter links, the search form's values and the lines of a filtered page.
+	Filters             []trFilterLink
+	Base                string // the form's action: the page without a query
+	View, Q, RunValue   string // the form keeps the view and the run; Q is the applied search ("" when none or refused)
+	Problems            bool
+	ProblemsNote        string
+	NoMatch, NoProblems string
+}
+
+// trFilterLink is one filter of the page: a link that keeps the search and the run.
+type trFilterLink struct {
+	Label, Href string
+	Current     bool
 }
 
 // transcriptHref is the page's own path, built from escaped segments.
@@ -204,12 +222,12 @@ func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, i
 		http.Error(w, notFoundText, http.StatusNotFound)
 		return
 	}
-	v := d.transcriptView(m, harness, id, only)
+	v := d.transcriptView(m, harness, id, only, transcriptFilterOf(r.URL.Query()))
 	p := page{Title: "Transcript " + truncRunes(id, 128) + " - Cirak", Active: "sessions", Transcript: v}
 	d.render(ctx, w, http.StatusOK, p)
 }
 
-func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int) *trView {
+func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f trFilter) *trView {
 	v := &trView{Harness: harness, ID: truncRunes(id, 128), BackHref: sessionHref(harness, id), TimelineHref: timelineHref(harness, id), State: m.State}
 	switch m.State {
 	case TranscriptNotReadable:
@@ -244,15 +262,36 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int) *
 		v.Single = true
 		v.AllHref = base
 	}
+	d.filterControls(v, base, only, f)
 	for i, r := range runs {
 		n := offset + i + 1
-		full := only == n || (only == 0 && i >= len(runs)-trKeepRuns)
 		if only > 0 && only != n {
 			continue
 		}
-		v.Runs = append(v.Runs, d.transcriptRun(r, n, full, base))
+		full := only == n || (only == 0 && i >= len(runs)-trKeepRuns)
+		switch {
+		case f.View == trViewProblems:
+			// every problem run of the history read, older ones included, as one line with its link
+			if !problemRun(r) {
+				continue
+			}
+			full = false
+		case f.Q != "":
+			full = true // the search looks into every run; a run with no match is left out below
+		}
+		tr := d.transcriptRun(r, n, full, base, f)
+		if f.Q != "" && f.View != trViewProblems && tr.Prompt == "" && len(tr.Items) == 0 {
+			continue
+		}
+		v.Runs = append(v.Runs, tr)
 	}
-	if only == 0 && len(runs) > trKeepRuns {
+	switch {
+	case f.View == trViewProblems && len(v.Runs) == 0:
+		v.NoProblems = "No run ended on a denial or failed."
+	case f.Q != "" && f.View != trViewProblems && len(v.Runs) == 0:
+		v.NoMatch = "No entry matches this search in the text shown on this page."
+	}
+	if only == 0 && len(runs) > trKeepRuns && f.View != trViewProblems && f.Q == "" {
 		v.Older = plural(len(runs)-trKeepRuns, "older run", "older runs") + " collapsed to one line each"
 	}
 	if m.Partial {
@@ -262,7 +301,7 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int) *
 	return v
 }
 
-func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string) trRun {
+func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string, f trFilter) trRun {
 	state := ""
 	if r.State != "" {
 		state = normExecutionState(r.State)
@@ -290,17 +329,17 @@ func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string) trR
 		return out
 	}
 	budget := trMaxRunBytes
-	take := func(s string, max int) (string, bool) {
+	take := func(t string) string {
 		if budget <= 0 {
-			return "", false
+			return ""
 		}
-		t, _ := d.transcriptText(s, max)
 		if len(t) > budget {
 			t = strings.ToValidUTF8(t[:budget], "") + "…"
 		}
 		budget -= len(t)
-		return t, true
+		return t
 	}
+	text := func(s string, max int) string { t, _ := d.transcriptText(s, max); return t }
 	src := "source not recorded"
 	if pw, _ := d.transcriptText(r.Principal, trMaxWordRunes); pw != "" {
 		src = "sent by " + pw
@@ -309,35 +348,60 @@ func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string) trR
 		}
 	}
 	out.Source = src
-	out.Prompt, _ = take(r.Prompt, trMaxProse)
-	shown := 0
-	for _, it := range r.Items {
-		if shown >= trMaxItems || budget <= 0 {
-			out.More = plural(len(r.Items)-shown, "more entry", "more entries") + " not shown"
-			break
+	if f.View != trViewTools {
+		if p := text(r.Prompt, trMaxProse); f.Q == "" || trMatch(f.Q, p) {
+			out.Prompt = take(p)
 		}
+	}
+	// the rows this view and this search keep, each with its shown (redacted, capped) text; the page caps apply to them
+	var rows []trItem
+	for _, it := range r.Items {
 		row := trItem{At: fmtTime(it.At), AtISO: isoTime(it.At)}
 		switch it.Kind {
 		case ItemProse:
-			row.Prose = true
-			row.Text, _ = take(it.Text, trMaxProse)
-		case ItemTool:
-			row.Tool = true
-			row.Name, _ = take(it.Tool, trMaxToolName)
-			if fileTools[it.Tool] && it.Path != "" {
-				row.PathText, _ = take(it.Path, trMaxPath)
+			if f.View == trViewTools {
+				continue
 			}
-		case ItemSubagent:
+			row.Prose = true
+			row.Text = text(it.Text, trMaxProse)
+			if f.Q != "" && !trMatch(f.Q, row.Text) {
+				continue
+			}
+		case ItemTool:
+			if f.View == trViewConversation {
+				continue
+			}
+			row.Tool = true
+			row.Name = text(it.Tool, trMaxToolName)
+			if fileTools[it.Tool] && it.Path != "" {
+				row.PathText = text(it.Path, trMaxPath)
+			}
+			if f.Q != "" && !trMatch(f.Q, row.Name) && !trMatch(f.Q, row.PathText) {
+				continue
+			}
+			row.InputHref, row.OutputHref = itemHrefs(base, r.ExecutionID, it.Seq)
+		case ItemSubagent, ItemUnknownThread:
+			if f.View == trViewConversation || f.Q != "" { // a fixed note, not transcript text: never a search hit
+				continue
+			}
 			row.Label = true
-			row.Note = "subagent thread collapsed: " + plural(clampItemCount(it.Count), "entry", "entries") + " not shown"
-		case ItemUnknownThread:
-			row.Label = true
-			row.Note = "unknown thread: " + plural(clampItemCount(it.Count), "tool call", "tool calls") + " recorded before the thread was kept, not shown"
+			if it.Kind == ItemSubagent {
+				row.Note = "subagent thread collapsed: " + plural(clampItemCount(it.Count), "entry", "entries") + " not shown"
+			} else {
+				row.Note = "unknown thread: " + plural(clampItemCount(it.Count), "tool call", "tool calls") + " recorded before the thread was kept, not shown"
+			}
 		default:
 			continue
 		}
+		rows = append(rows, row)
+	}
+	for i, row := range rows {
+		if i >= trMaxItems || budget <= 0 {
+			out.More = plural(len(rows)-i, "more entry", "more entries") + " not shown"
+			break
+		}
+		row.Text, row.Name, row.PathText = take(row.Text), take(row.Name), take(row.PathText)
 		out.Items = append(out.Items, row)
-		shown++
 	}
 	return out
 }
@@ -350,4 +414,108 @@ func clampItemCount(n int) int {
 		return 1000000
 	}
 	return n
+}
+
+// ---- ADR-041 T3: filters and search --------------------------------------------------------------------------------
+
+// The closed words of the view filter (ADR-041 section 2.4; the gate's transcriptViews).
+const (
+	trViewAll          = "all"
+	trViewConversation = "conversation"
+	trViewTools        = "tools"
+	trViewProblems     = "problems"
+)
+
+var trViews = []struct{ word, label string }{{trViewAll, "All"}, {trViewConversation, "Conversation"}, {trViewTools, "Tools"}, {trViewProblems, "Problems"}}
+
+// trFilter is what the page was asked to show: a view word and a search. Both are re-checked here: the gate drops anything else, and a direct request
+// that carries a value outside the rules is answered as if it carried none (unfiltered), never with an error that echoes it.
+type trFilter struct{ View, Q string }
+
+// trQueryMax and trQueryClass are the gate's bound and class of q (ADR-041 G0: at most 64 bytes of [A-Za-z0-9 ._:/-]).
+const trQueryMax = 64
+
+var trQueryClass = regexp.MustCompile(`^[A-Za-z0-9 ._:/-]{1,64}$`)
+
+func transcriptFilterOf(q url.Values) trFilter {
+	f := trFilter{View: trViewAll}
+	switch v := q.Get("view"); v {
+	case trViewConversation, trViewTools, trViewProblems:
+		f.View = v
+	}
+	if v := q.Get("q"); len(v) <= trQueryMax && trQueryClass.MatchString(v) && strings.TrimSpace(v) != "" {
+		f.Q = v
+	}
+	return f
+}
+
+// trMatch reports whether the shown text holds q, case-insensitively, in a part of the text that is NOT a redaction marker: the text is split at every
+// marker first, so neither the marker's own word nor a span that was masked can ever be a hit (invariant 10). No count is ever computed.
+func trMatch(q, shown string) bool {
+	if shown == "" {
+		return false
+	}
+	lq := strings.ToLower(q)
+	for _, seg := range strings.Split(shown, redactedText) {
+		if strings.Contains(strings.ToLower(seg), lq) {
+			return true
+		}
+	}
+	return false
+}
+
+// problemRun is a run the Problems view lists: it ended on a denial, or its state is failed, interrupted or unknown. Tool outcomes are not recorded, so a
+// failing tool call inside a completed run is not a problem the page can see.
+func problemRun(r TranscriptRun) bool {
+	if r.Denials > 0 {
+		return true
+	}
+	if r.State == "" {
+		return false
+	}
+	switch normExecutionState(r.State) {
+	case "failed", "interrupted", "unknown":
+		return true
+	}
+	return false
+}
+
+// itemHrefs are the per-item links of a tool row: only for a sequence number and an execution id that make a valid item (the gate's shape).
+func itemHrefs(base, execution string, seq int64) (in, out string) {
+	if base == "" || seq < 1 {
+		return "", ""
+	}
+	item := execution + ":" + strconv.FormatInt(seq, 10)
+	if _, _, ok := parseTranscriptItem(item); !ok {
+		return "", ""
+	}
+	return base + "/output/" + item + "/" + TranscriptPartInput, base + "/output/" + item + "/" + TranscriptPartOutput
+}
+
+// filterControls sets the filter links and the search form's values; every link keeps the applied search and the run.
+func (d *dash) filterControls(v *trView, base string, only int, f trFilter) {
+	v.Base, v.View, v.Q, v.Problems = base, f.View, f.Q, f.View == trViewProblems
+	if only > 0 {
+		v.RunValue = strconv.Itoa(only)
+	}
+	for _, w := range trViews {
+		q := url.Values{}
+		if w.word != trViewAll {
+			q.Set("view", w.word)
+		}
+		if f.Q != "" {
+			q.Set("q", f.Q)
+		}
+		if only > 0 {
+			q.Set("run", strconv.Itoa(only))
+		}
+		href := base
+		if e := q.Encode(); e != "" {
+			href += "?" + e
+		}
+		v.Filters = append(v.Filters, trFilterLink{Label: w.label, Href: href, Current: w.word == f.View})
+	}
+	if v.Problems {
+		v.ProblemsNote = "Problems lists the runs that ended on a denial or failed, were interrupted or are unknown; tool outcomes are not recorded, so a failing tool call inside a completed run is not listed."
+	}
 }
