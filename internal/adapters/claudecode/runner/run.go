@@ -246,10 +246,10 @@ func (r *run) line(ev claudecode.Event) {
 	if correlated && !r.decided {
 		for _, b := range ev.Blocks {
 			b := b
-			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &b})
+			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &b, Thread: ev.Thread})
 		}
 		for _, tr := range ev.ToolResults {
-			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: tr.ToolUseID, Content: tr.Content})
+			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: tr.ToolUseID, Content: tr.Content, Thread: ev.Thread})
 		}
 	}
 	if correlated && ev.Type == "result" && !r.graceStarted && !r.exited {

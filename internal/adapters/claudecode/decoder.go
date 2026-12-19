@@ -113,12 +113,15 @@ type ToolResult struct {
 // records (§5): assistant text and tool_use blocks, and tool_result blocks.
 type Event struct {
 	Type, Subtype, SessionID string
-	Undecodable              bool
-	Init                     *InitInfo
-	Result                   *ResultInfo
-	Retry                    *APIRetry
-	Blocks                   []Block
-	ToolResults              []ToolResult
+	// Thread is the stream's parent_tool_use_id (ADR-041 T1, OBSERVED in T0): ThreadMain when the key is null (the main conversation), "sub:<id>" when it names a
+	// parent tool call (a subagent's message), and "" when the key is absent or not a string or null, which is NOT the main thread.
+	Thread      string
+	Undecodable bool
+	Init        *InitInfo
+	Result      *ResultInfo
+	Retry       *APIRetry
+	Blocks      []Block
+	ToolResults []ToolResult
 }
 
 const (
@@ -272,8 +275,10 @@ func DecodeLine(b []byte) Event {
 		e.Retry = decodeAPIRetry(m)
 	case e.Type == "assistant":
 		e.Blocks = decodeBlocks(m["message"])
+		e.Thread = decodeThread(m)
 	case e.Type == "user":
 		e.ToolResults = decodeToolResults(m["message"])
+		e.Thread = decodeThread(m)
 	}
 	return e
 }
@@ -299,6 +304,26 @@ func contentOf(msg json.RawMessage) []contentItem {
 		m.Content = m.Content[:maxBlocks]
 	}
 	return m.Content
+}
+
+// ThreadMain is the Record.Thread of a message of the main conversation (the stream's parent_tool_use_id is null).
+const ThreadMain = "main"
+
+// decodeThread reads the stream's parent_tool_use_id: null is the main conversation, a string is a subagent's parent tool call, anything else (absent, a number)
+// is unknown, so a record never claims a thread the stream did not state.
+func decodeThread(m map[string]json.RawMessage) string {
+	raw, ok := m["parent_tool_use_id"]
+	if !ok {
+		return ""
+	}
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return ThreadMain
+	}
+	var id string
+	if json.Unmarshal(raw, &id) != nil || id == "" {
+		return ""
+	}
+	return "sub:" + boundedASCII(id, 128)
 }
 
 func decodeBlocks(msg json.RawMessage) []Block {
