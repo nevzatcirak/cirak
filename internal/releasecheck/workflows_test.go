@@ -166,9 +166,10 @@ func TestWorkflowPermissionsAreLeastPrivilege(t *testing.T) {
 		}
 	}
 	rel := read(t, ".github/workflows/release.yml")
-	for _, perm := range []string{"contents: write", "id-token: write", "attestations: write"} {
-		if strings.Count(rel, perm) != 1 {
-			t.Errorf("release.yml must request %q exactly once (on the build job), found %d", perm, strings.Count(rel, perm))
+	// D85 item 1 (task #1308): `contents: write` is on the build job and on the final `publish` job (and nowhere else); the signing permissions stay on the build job only.
+	for perm, want := range map[string]int{"contents: write": 2, "id-token: write": 1, "attestations: write": 1} {
+		if strings.Count(rel, perm) != want {
+			t.Errorf("release.yml must request %q exactly %d time(s), found %d", perm, want, strings.Count(rel, perm))
 		}
 	}
 	for _, other := range regexp.MustCompile(`(?m)^\s+([a-z-]+): write`).FindAllStringSubmatch(rel, -1) {
@@ -178,7 +179,7 @@ func TestWorkflowPermissionsAreLeastPrivilege(t *testing.T) {
 			t.Errorf("release.yml requests an unexpected write permission: %s", other[1])
 		}
 	}
-	// The write permissions belong to the build job, not to the reproducibility job.
+	// The write permissions belong to the build and publish jobs, not to the reproducibility job.
 	reproduce := jobBlock(rel, "reproduce")
 	if strings.Contains(reproduce, ": write") {
 		t.Errorf("the reproduce job must not hold a write permission:\n%s", reproduce)
@@ -220,6 +221,10 @@ func TestWorkflowsCreateNoSecretsEnvironmentsTagsOrPublications(t *testing.T) {
 		}
 		b, _ := os.ReadFile(f)
 		src := string(b)
+		if filepath.Base(f) == "release.yml" {
+			// D85 item 1 (task #1308): the final `publish` job of an rc tag is the one place that runs `gh release`; its commands are pinned by zero_touch_test.go
+			src = strings.Replace(src, jobBlock(src, "publish"), "", 1)
+		}
 		for _, m := range secret.FindAllStringSubmatch(src, -1) {
 			if m[1] != "GITHUB_TOKEN" {
 				t.Errorf("%s references the secret %s; S2 may use only GITHUB_TOKEN", filepath.Base(f), m[1])
