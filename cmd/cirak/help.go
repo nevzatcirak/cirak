@@ -30,6 +30,7 @@ var commandHelp = []commandInfo{
 	{"config", "check | import", "check the configuration a start would use; import a unit's environment"},
 	{"admin", "release-guard", "operator-only release of a session guard over the admin socket"},
 	{"claude", "extensions show|approve <worker>", "the approved plugins and connectors of a Claude worker (D81): show the diff, approve after a typed confirmation; host CLI only"},
+	{"worker", "add <worker> --repo <owner/repo> | remove <worker>", "set up one Claude worker in one command (D85): clone, private directories, git identity, config, guided logins, worker checks, restart; remove takes it out of the config"},
 	{"console", "serve | install-extension (--vsix FILE | --check | --print-settings)", "serve: run the ADR-031 remote console gate (TLS, shared secret, identity pair) in front of the dashboard socket; install-extension: install the pinned Cirak attach extension into code-server, check it, or print its settings.json keys"},
 	{"version", "", "print the version"},
 	{"serve", "", "run Cirak in the foreground (the default when no command is given)"},
