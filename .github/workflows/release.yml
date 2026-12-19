@@ -1,9 +1,11 @@
 name: Release
 
-# ADR-026 section 3: the release pipeline. It starts ONLY when the maintainer pushes a v* tag; no branch push,
-# pull request, schedule or manual dispatch can start it. It builds, gates, signs and creates a DRAFT GitHub
-# release; the maintainer reviews the draft and publishes it by hand (section 3.2). It uses no secret other than
-# the built-in token, creates no tag, no environment and no repository setting, and publishes to no channel.
+# ADR-026 section 3: the release pipeline. It starts ONLY when a v* tag is pushed; no branch push, pull request,
+# schedule or manual dispatch can start it. It builds, gates, signs and creates a DRAFT GitHub release. A FINAL tag
+# stays a draft: the maintainer reviews it and publishes it by hand (section 3.2). A release-candidate tag
+# (v*-rc.N) is published automatically by the last job, `publish`, only after the build, the gates, the cosign
+# bundle and the independent rebuild have all passed (D85 item 1, task #1308). It uses no secret other than the
+# built-in token, creates no tag, no environment and no repository setting, and publishes to no channel.
 on:
   push:
     tags: ['v*']
@@ -201,3 +203,56 @@ jobs:
           set -euo pipefail
           node extension/cirak-attach/build.mjs
           scripts/release/check-vsix.sh dist extension/cirak-attach/dist
+
+  # D85 item 1 (task #1308): the last job. It runs only for an rc tag, and only when `build` (the gates, the cosign bundle) and `reproduce` (the independent rebuild) both
+  # succeeded: any failure leaves the release a draft. It publishes the draft that the build job made, as a PRERELEASE that never becomes "latest". A final tag never reaches it.
+  publish:
+    name: Publish an rc after every gate
+    needs: [build, reproduce]
+    if: ${{ github.ref_type == 'tag' && contains(github.ref_name, '-rc.') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify that this run is an rc tag
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_TYPE" = tag
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]] || { echo "not an rc tag: $GITHUB_REF_NAME" >&2; exit 1; }
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v3.1.4
+
+      # The release must still be the draft the build job made, and must hold every file a verifier needs.
+      - name: Check that the draft holds every file
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/release.json"
+          test "$(jq -r .isDraft "$RUNNER_TEMP/release.json")" = true
+          for name in cirak_linux_amd64.tar.gz cirak_linux_arm64.tar.gz cirak_darwin_amd64.tar.gz cirak_darwin_arm64.tar.gz checksums.txt checksums.txt.sigstore.json install.sh; do
+            jq -e --arg n "$name" '.assets | map(.name) | index($n)' "$RUNNER_TEMP/release.json" > /dev/null || { echo "the draft lacks $name" >&2; exit 1; }
+          done
+          jq -e '.assets | map(.name) | map(select(startswith("cirak-attach-"))) | length == 1' "$RUNNER_TEMP/release.json" > /dev/null || { echo "the draft must hold exactly one cirak-attach package" >&2; exit 1; }
+
+      # The signature is verified here with the same pin that `cirak upgrade` uses: this workflow at this tag.
+      - name: Verify the signature of checksums.txt
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/verify"
+          cd "$RUNNER_TEMP/verify"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --pattern checksums.txt.sigstore.json
+          cosign verify-blob --bundle checksums.txt.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            checksums.txt
+
+      - name: Publish the rc as a prerelease
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
