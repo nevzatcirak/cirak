@@ -46,12 +46,12 @@ func TestOtherDocsRecordTheApprovalAsBuiltAndItsLimits(t *testing.T) {
 	}
 	adr40 := readDoc(t, "docs/adr/ADR-040-console-permissions-and-live-view.md")
 	for _, want := range []string{"Same-uid rule (task #1359", "`extensionsOwnerGate`", "`same_user`", "`owner_unknown`", "`checkExtensionsSocketOwner`", "every approval", "offers no approve control",
-		"effective deny list", "any backslash", "last writer wins", "another network namespace"} {
+		"effective deny list", "Workers are denied the socket (task #1368", "`claudeDenyList`", "any backslash", "last writer wins", "another network namespace"} {
 		if !strings.Contains(adr40, want) {
 			t.Errorf("ADR-040 section 11 lacks %q", want)
 		}
 	}
-	if !strings.Contains(readDoc(t, "docs/deploy/CONSOLE.md"), "Same-uid rule (ADR-040 3.1, fail closed)") {
+	if !strings.Contains(readDoc(t, "docs/deploy/CONSOLE.md"), "Same-uid rule (ADR-040 3.1, fail closed)") || !strings.Contains(readDoc(t, "docs/deploy/CONSOLE.md"), "added to every Claude worker run's deny paths") {
 		t.Error("CONSOLE.md does not state the same-uid rule")
 	}
 	if !strings.Contains(readDoc(t, "docs/adr/ADR-023-dashboard.md"), "One write, one script (D85 item 4, task #1311)") {
