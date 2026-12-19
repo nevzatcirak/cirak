@@ -58,3 +58,14 @@ func TestT3ScanCutNeverServesASecretPrefix(t *testing.T) {
 		t.Error("e-mail collapse: a ghp_ prefix was served")
 	}
 }
+
+// The rules run over more than the shown 4 KiB: text after a long masked block (here a 6 KiB private key) is shown, so the scan is not the cap.
+func TestT3RulesScanPastTheShownCap(t *testing.T) {
+	src := t3Source()
+	block := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("B", 6<<10) + "\n-----END PRIVATE KEY-----\n"
+	src.parts["exec_1:22/output"] = TranscriptPart{Tool: "Bash", Text: block + "VISIBLE AFTER THE KEY", Recorded: true}
+	_, body := t3Get(t, src, t3Base+"exec_1:22/output")
+	if !strings.Contains(body, "VISIBLE AFTER THE KEY") || strings.Contains(body, "BBBB") {
+		t.Errorf("the text after the masked block is missing, or the block shows:\n%s", body[strings.Index(body, `id="tr-part-text"`):])
+	}
+}
