@@ -392,3 +392,25 @@ a.hero-link { color: inherit; }
 a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: baseline; }
 a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underline; }
 .filter-note { margin: 0.5rem 0; }
+
+/* ADR-041 slice T2: the run strip. Every fill and stroke is a token through a class (no colour literal, no style attribute). Colour is never the
+ * only signal: each kind has its label and its pattern (done solid, denied striped, bootstrap outlined, unresolved dotted). The pairs, each >= 3:1
+ * against the page surfaces in both themes (tested): done --ok, denied --error, bootstrap --info, unresolved --warn. The track is drawn at its
+ * real pixel width, so the 6 px minimum bar is 6 px; a narrow screen scrolls the strip sideways. */
+.run-strip { margin: 0 0 var(--space-3); }
+.rs-defs { position: absolute; }
+.rs-scroll { overflow-x: auto; }
+.rs-axis, .rs-track { display: block; }
+.rs-ticks { display: flex; justify-content: space-between; min-width: 1000px; font-size: var(--fs-0); color: var(--text-muted); }
+.rs-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.rs-row { display: flex; gap: var(--space-2); align-items: center; }
+.rs-label, .rs-kind { white-space: nowrap; }
+.rs-base { stroke: var(--hairline); stroke-width: 1; }
+.rs-break { fill: none; stroke: var(--text); stroke-width: 2; }
+.rs-done { fill: var(--ok); stroke: var(--ok); }
+.rs-denied { fill: url(#rs-stripe); stroke: var(--error); stroke-width: 2; }
+.rs-bootstrap { fill: none; stroke: var(--info); stroke-width: 2; }
+.rs-unresolved { fill: url(#rs-dot); stroke: var(--warn); stroke-width: 2; stroke-dasharray: 1 3; }
+.rs-stripe-line { stroke: var(--error); stroke-width: 2; }
+.rs-dot-mark { fill: var(--warn); }
+.rs-table { margin-top: var(--space-3); }
