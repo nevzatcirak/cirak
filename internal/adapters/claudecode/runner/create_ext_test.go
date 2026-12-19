@@ -218,7 +218,7 @@ func TestWorkerCreateEnvironmentFollowsTheAccountExtensionsOptIn(t *testing.T) {
 		env := h.onlySpec(t).Env
 		umbrella := slices.Contains(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 		telemetry := slices.Contains(env, "DISABLE_TELEMETRY=1")
-		if umbrella == account || telemetry != account {
+		if umbrella == account || telemetry { // D88: DISABLE_TELEMETRY=1 is in no worker or create environment
 			t.Errorf("account=%v: umbrella=%v telemetry-switch=%v in %q", account, umbrella, telemetry, env)
 		}
 		if !hasPrefixKV(env, "CLAUDE_CONFIG_DIR=") {
