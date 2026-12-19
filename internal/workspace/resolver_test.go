@@ -149,10 +149,10 @@ func TestResolveDockerfile(t *testing.T) {
 }
 
 func TestResolveForcedPreset(t *testing.T) {
-	hostile := withData(lst("go.mod"), ".devcontainer.json", `{ not json at all`)
+	hostile := withData(withData(lst("go.mod"), ".devcontainer.json", `{ not json at all`), "Dockerfile", "FROM x\n")
 	for _, untrusted := range []bool{false, true} {
 		r := mustResolve(t, ResolveInput{Files: hostile, Untrusted: untrusted, ForcePreset: "rust", TemplateVersion: 3})
-		if r.Source != SourcePreset || r.Preset != "rust" || r.Detected != nil || r.Ignored != nil {
+		if r.Source != SourcePreset || r.Preset != "rust" || r.Detected != nil || !reflect.DeepEqual(r.Ignored, []string{"devcontainer", "dockerfile"}) {
 			t.Fatalf("untrusted=%v: %+v", untrusted, r)
 		}
 	}
@@ -292,5 +292,90 @@ func TestResolveDoesNotMutateInput(t *testing.T) {
 	mustResolve(t, in)
 	if !reflect.DeepEqual(before, in.BaseDigests) {
 		t.Fatalf("BaseDigests reordered in place")
+	}
+}
+
+// F1 (review #1336): a Dockerfile the devcontainer.json names must come with its bytes; an empty one would make the cache key ignore its contents.
+func TestResolveNamedDockerfileNeedsBytes(t *testing.T) {
+	dc := `{"build":{"dockerfile":"Dockerfile"}}`
+	for name, data := range map[string][]byte{"nil": nil, "empty": {}} {
+		f := append(withData(nil, ".devcontainer/devcontainer.json", dc), RepoFile{Path: ".devcontainer/Dockerfile", Data: data})
+		if _, err := ResolveToolchain(ResolveInput{Files: f}); !errors.Is(err, ErrDockerfile) {
+			t.Errorf("%s Dockerfile: %v", name, err)
+		}
+	}
+	// Two repositories whose Dockerfiles differ never share a key.
+	a := mustResolve(t, ResolveInput{Files: withData(withData(nil, ".devcontainer/devcontainer.json", dc), ".devcontainer/Dockerfile", "FROM a\n")})
+	b := mustResolve(t, ResolveInput{Files: withData(withData(nil, ".devcontainer/devcontainer.json", dc), ".devcontainer/Dockerfile", "FROM b\n")})
+	if a.InputHash == b.InputHash {
+		t.Fatal("different Dockerfiles share a key")
+	}
+}
+
+// F2: a devcontainer.json the resolver cannot interpret fails closed, never "devcontainer, empty".
+func TestResolveUnsupportedDevcontainerShapes(t *testing.T) {
+	for name, dc := range map[string]string{
+		"empty object":       `{}`,
+		"features only":      `{"features":{"f/one:1":{}}}`,
+		"compose":            `{"dockerComposeFile":"c.yml","service":"a"}`,
+		"compose with image": `{"image":"a@sha256:1","dockerComposeFile":["c.yml"]}`,
+		"legacy dockerFile":  `{"dockerFile":"Dockerfile","context":".."}`,
+		"build without file": `{"build":{"context":"."}}`,
+	} {
+		if _, err := ResolveToolchain(ResolveInput{Files: withData(nil, ".devcontainer.json", dc)}); !errors.Is(err, ErrDevcontainerShape) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Supported shapes still resolve, and an untrusted resolve never looks at the shape.
+	for _, dc := range []string{`{"image":"a@sha256:1"}`, `{"build":{"dockerfile":"Dockerfile"},"image":"x"}`} {
+		f := withData(withData(nil, ".devcontainer.json", dc), "Dockerfile", "FROM a\n")
+		mustResolve(t, ResolveInput{Files: f})
+	}
+	mustResolve(t, ResolveInput{Files: withData(lst("go.mod"), ".devcontainer.json", `{"dockerComposeFile":"c.yml"}`), Untrusted: true})
+	mustResolve(t, ResolveInput{Files: withData(lst("go.mod"), ".devcontainer.json", `{"dockerComposeFile":"c.yml"}`), ForcePreset: "go"})
+}
+
+// F3: what lost is recorded: the second devcontainer location, and the repository build files a forced preset overrode.
+func TestResolveIgnoredIsComplete(t *testing.T) {
+	both := withData(withData(lst("go.mod"), ".devcontainer.json", `{"image":"b@sha256:22"}`), ".devcontainer/devcontainer.json", `{"image":"a@sha256:11"}`)
+	r := mustResolve(t, ResolveInput{Files: both})
+	if r.DevcontainerPath != ".devcontainer/devcontainer.json" || !reflect.DeepEqual(r.Ignored, []string{"detect:go", "devcontainer:.devcontainer.json"}) {
+		t.Fatalf("both locations: %+v", r)
+	}
+	u := mustResolve(t, ResolveInput{Files: both, Untrusted: true})
+	if !reflect.DeepEqual(u.Ignored, []string{"devcontainer"}) {
+		t.Fatalf("untrusted: %+v", u.Ignored)
+	}
+	f := mustResolve(t, ResolveInput{Files: withData(both, "sub/Dockerfile", "FROM x\n"), ForcePreset: "node"})
+	if !reflect.DeepEqual(f.Ignored, []string{"devcontainer", "dockerfile"}) {
+		t.Fatalf("forced: %+v", f.Ignored)
+	}
+}
+
+// F6a: the length prefix keeps field boundaries: the same bytes split differently are different inputs.
+func TestInputHashLengthPrefixKeepsBoundaries(t *testing.T) {
+	mk := func(d ...string) string {
+		in := baseDevInput()
+		in.BaseDigests = d
+		return mustResolve(t, in).InputHash
+	}
+	if mk("ab", "c") == mk("a", "bc") || mk("abc") == mk("ab", "c") || mk("a", "") == mk("a") {
+		t.Fatal("a boundary shift collides")
+	}
+	// the same across the feature list and the Dockerfile/devcontainer split
+	x := withData(withData(nil, ".devcontainer.json", `{"build":{"dockerfile":"D"}}`), "D", "FROM a")
+	y := withData(withData(nil, ".devcontainer.json", `{"build":{"dockerfile":"D"} }`), "D", "FROMa")
+	if mustResolve(t, ResolveInput{Files: x}).InputHash == mustResolve(t, ResolveInput{Files: y}).InputHash {
+		t.Fatal("collision across devcontainer and Dockerfile bytes")
+	}
+}
+
+// F6b: an absolute Dockerfile path is refused by its own rule, even when joining it under the devcontainer directory would name a listed file.
+func TestResolveAbsoluteDockerfilePathIsRefusedOnItsOwn(t *testing.T) {
+	f := withData(withData(nil, ".devcontainer/devcontainer.json", `{"build":{"dockerfile":"/x"}}`), ".devcontainer/x", "FROM a\n")
+	f = withData(f, "x", "FROM a\n")
+	_, err := ResolveToolchain(ResolveInput{Files: f})
+	if !errors.Is(err, ErrDockerfile) || !strings.Contains(err.Error(), "leaves the repository") {
+		t.Fatalf("absolute: %v", err)
 	}
 }

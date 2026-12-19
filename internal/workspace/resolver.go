@@ -44,6 +44,7 @@ var (
 	ErrDevcontainerBytes = errors.New("workspace: devcontainer.json bytes are missing or too large")
 	ErrDevcontainerJSON  = errors.New("workspace: devcontainer.json is not valid JSON with comments")
 	ErrDockerfile        = errors.New("workspace: the Dockerfile named by devcontainer.json is unusable")
+	ErrDevcontainerShape = errors.New("workspace: devcontainer.json has a shape this resolver does not support")
 )
 
 // RepoFile is one entry of the repository listing: a slash-separated path relative to the repository root. Data is read ONLY for the devcontainer.json and the Dockerfile it names
