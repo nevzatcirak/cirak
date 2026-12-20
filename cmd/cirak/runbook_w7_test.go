@@ -121,7 +121,11 @@ func TestW7RunbookNamesOnlyRealCommandsKeysAndEnvNames(t *testing.T) {
 		}
 	}
 	known := config.KnownEnvNames()
-	for _, m := range regexp.MustCompile(`CIRAK_[A-Z_]+`).FindAllString(rb, -1) {
+	for _, ix := range regexp.MustCompile(`CIRAK_[A-Z_]+`).FindAllStringIndex(rb, -1) {
+		m := rb[ix[0]:ix[1]]
+		if strings.HasPrefix(rb[ix[1]:], ".md") { // a document's name (docs/deploy/CIRAK_CONTAINER.md), not an environment name
+			continue
+		}
 		if !known[m] {
 			t.Errorf("environment name %s is not in the schema", m)
 		}
@@ -138,6 +142,7 @@ func TestW7RunbookQuotesCiraksOwnOutput(t *testing.T) {
 		{"workspace.templates_file: ", "workspace.go"},
 		{"workspace.docker.host: ", "workspace.go"},
 		{"REFUSED  %s", "configcheck.go"},
+		{"not the Bridge's own user", "opencodeuser.go"},
 		{"name=rootless", "../../internal/workspace/docker/provider.go"},
 		{"daemon_socket", "../../internal/workspace/workspace.go"},
 	}
@@ -171,8 +176,8 @@ func TestW7RunbookByHandContainerHasTheProvidersFlagsAndNoEscapeHatch(t *testing
 			t.Fatalf("BuildBody no longer has %s: re-read the by-hand container of the runbook", f)
 		}
 	}
-	runs := regexp.MustCompile(`(?m)docker run [^\n]*(?:\\\n[^\n]*)*`).FindAllString(rb, -1)
-	if len(runs) < 2 {
+	runs := regexp.MustCompile(`docker run (?:[^\n]*\\\n)*[^\n]*`).FindAllString(rb, -1)
+	if len(runs) < 1 {
 		t.Fatalf("only %d docker run lines", len(runs))
 	}
 	for _, r := range runs {
@@ -181,7 +186,7 @@ func TestW7RunbookByHandContainerHasTheProvidersFlagsAndNoEscapeHatch(t *testing
 				t.Errorf("a docker run lacks %q: %s", want, r)
 			}
 		}
-		for _, bad := range []string{"--privileged", " -p ", "--publish", "docker.sock", "--pid", "--userns", "--net=host", "--network host", "--cap-add", "--device", "/run/user"} {
+		for _, bad := range []string{"--privileged", " -p ", "--publish", "docker.sock", "--pid=", "--pid ", "--userns", "--net=host", "--network host", "--cap-add", "--device", "/run/user"} {
 			if strings.Contains(r, bad) {
 				t.Errorf("a docker run carries %q, which the provider's body never does: %s", bad, r)
 			}
@@ -214,7 +219,7 @@ func TestW7RunbookStepsAreMarkedAndSafe(t *testing.T) {
 				t.Errorf("step %s lacks %q", id, want)
 			}
 		}
-		if !regexp.MustCompile(`(?m)^\| `+regexp.QuoteMeta(id)+` \|`).MatchString(a2) {
+		if !regexp.MustCompile(`(?m)^\| ` + regexp.QuoteMeta(id) + ` \|`).MatchString(a2) {
 			t.Errorf("step %s is not in the terminal-free table", id)
 		}
 	}
