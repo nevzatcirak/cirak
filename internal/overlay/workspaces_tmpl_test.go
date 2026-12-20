@@ -239,3 +239,31 @@ func TestTemplateStateNeedsTheWriteRole(t *testing.T) {
 		t.Fatal("a read-only process changed the record")
 	}
 }
+
+// P3 roll-up (#1393), review #1329 P3-4: what an update removed is something the workspace had chosen; an option it never chose cannot be marked to ask again.
+func TestMarkAsksAgainOnlyMarksOptionsTheWorkspaceChose(t *testing.T) {
+	s, err := Open(newDir(t), clockAt(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	r := wsRec(wsA)
+	r.Options = []string{"app:agent", "toolchain:preset:go"}
+	if err := s.PutWorkspace(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"app:code_server"}, {"app:agent", "app:code_server"}} {
+		if err := s.MarkAsksAgain(ctx, wsA, bad); err == nil {
+			t.Errorf("%v: an option the workspace never chose was marked", bad)
+		}
+	}
+	if got, _ := s.WorkspaceRecords(); len(got[0].AsksAgain) != 0 {
+		t.Errorf("a refused mark changed the record: %v", got[0].AsksAgain)
+	}
+	if err := s.MarkAsksAgain(ctx, wsA, []string{"toolchain:preset:go", "app:agent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkAsksAgain(ctx, wsA, nil); err != nil {
+		t.Errorf("clearing the mark: %v", err)
+	}
+}
