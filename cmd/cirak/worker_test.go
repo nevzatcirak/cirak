@@ -40,6 +40,11 @@ type wkHost struct {
 	doctors       int
 	restarts      int
 	elsewhere     []string
+	// WORKER-ADD-LINKS (#1448): the fake poll sleep and the fake gh api check
+	sleeps      []time.Duration
+	cancelAfter int  // the sleep reports an interrupt after this many calls (0: never)
+	apiOK       bool // `gh api repos/<r>` under the source worker's GH_CONFIG_DIR exits 0
+	apiEnvs     []string
 }
 
 func newWKHost(t *testing.T) *wkHost {
@@ -175,7 +180,35 @@ func (h *wkHost) deps() workerDeps {
 			}
 			return ""
 		},
+		sleep: func(_ context.Context, dt time.Duration) bool {
+			h.sleeps = append(h.sleeps, dt)
+			if h.cancelAfter > 0 && len(h.sleeps) >= h.cancelAfter {
+				return false
+			}
+			if h.loginOnEnter {
+				h.loggedIn = true // the login appears while the poll waits
+			}
+			return true
+		},
 		status: func(_ context.Context, env []string, argv ...string) int {
+			ghDir := ""
+			for _, e := range env {
+				if v, ok := strings.CutPrefix(e, "GH_CONFIG_DIR="); ok {
+					ghDir = v
+				}
+			}
+			if argv[0] == "gh" && len(argv) > 1 && argv[1] == "api" {
+				h.apiEnvs = append(h.apiEnvs, ghDir+"|"+strings.Join(argv[1:], " "))
+				if h.apiOK {
+					return 0
+				}
+				return 1
+			}
+			if argv[0] == "gh" && ghDir != "" {
+				if _, err := os.Stat(filepath.Join(ghDir, "hosts.yml")); err == nil {
+					return 0 // a hosts.yml is the fake's proof of a login
+				}
+			}
 			if h.loggedIn || (h.claudeLoggedIn && argv[0] == "claude") {
 				return 0
 			}
@@ -257,7 +290,7 @@ func TestWorkerAddHappyPath(t *testing.T) {
 		"cloned https://github.com/nevzatcirak/cirak.git into " + root,
 		"CLAUDE_CONFIG_DIR=" + shq(cfg) + " 'claude' auth login",
 		"GH_CONFIG_DIR=" + shq(gh) + " gh auth login --hostname github.com --git-protocol https --insecure-storage --with-token < TOKEN_FILE",
-		"Press Enter when the logins are done",
+		"waiting for the logins",
 		"restarted the Bridge",
 		"cirak claude extensions approve b",
 		"set harness.claude.worker_egress to the recommended",
@@ -464,7 +497,7 @@ func TestWorkerAddClonesAPrivateRepositoryAfterTheLogin(t *testing.T) {
 	}
 	out := h.out.String()
 	pending := strings.Index(out, "retried after the gh login")
-	enter := strings.Index(out, "Press Enter")
+	enter := strings.Index(out, "waiting for the logins")
 	cloned := strings.Index(out, "cloned https://github.com/nevzatcirak/private.git")
 	if pending < 0 || enter < pending || cloned < enter {
 		t.Errorf("the clone was not retried after the login:\n%s", out)
@@ -491,7 +524,7 @@ func TestWorkerAddNoWaitGoesOnWithThePendingLogin(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, h.out.String())
 	}
 	out := h.out.String()
-	if strings.Contains(out, "Press Enter") || !strings.Contains(out, "pending  worker b is not logged in to GitHub") || h.restarts != 1 {
+	if strings.Contains(out, "waiting for the logins") || len(h.sleeps) != 0 || !strings.Contains(out, "pending  worker b is not logged in to GitHub") || h.restarts != 1 {
 		t.Errorf("output:\n%s", out)
 	}
 }
@@ -708,7 +741,7 @@ func TestWorkerAddAsksOnlyForTheMissingLogin(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, h.out.String())
 	}
 	out := h.out.String()
-	if strings.Contains(out, "auth login   (or start") || !strings.Contains(out, "gh auth login --hostname github.com") || !strings.Contains(out, "Press Enter") {
+	if strings.Contains(out, "auth login   (or start") || !strings.Contains(out, "gh auth login --hostname github.com") || !strings.Contains(out, "waiting for the logins") {
 		t.Errorf("only the GitHub login should be asked for:\n%s", out)
 	}
 }

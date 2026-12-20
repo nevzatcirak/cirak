@@ -86,11 +86,15 @@ type workerDeps struct {
 	restart func(cfgPath string) error
 	// ghPath is the absolute path of gh for the credential helper ("" writes the bare name, found on the worker's PATH).
 	ghPath string
+	// sleep waits dt for the login poll and reports false when the run was interrupted (Ctrl-C); nil waits for real.
+	sleep func(ctx context.Context, dt time.Duration) bool
 }
 
 type workerOptions struct {
 	cmd, name, repo, lifecycle, gitName, gitEmail, config string
 	noWait, noRestart, deleteFiles                        bool
+	ghFrom                                                string // reuse the GitHub login of this existing worker (#1448)
+	json                                                  bool   // the result as one JSON document on stdout, the steps on stderr (#1448)
 }
 
 func parseWorkerArgs(args []string, stderr io.Writer) (workerOptions, error) {
@@ -108,6 +112,8 @@ func parseWorkerArgs(args []string, stderr io.Writer) (workerOptions, error) {
 		fs.StringVar(&o.lifecycle, "lifecycle", "", "the lifecycle root the worker root is created under")
 		fs.StringVar(&o.gitName, "git-name", workerDefaultGitName, "user.name of the worker")
 		fs.StringVar(&o.gitEmail, "git-email", "", "user.email of the worker (default <owner>@users.noreply.github.com)")
+		fs.StringVar(&o.ghFrom, "gh-from", "", "reuse the GitHub login of this existing worker, after checking that its token can read the repository")
+		fs.BoolVar(&o.json, "json", false, "print the result (the links and the state of each login) as one JSON document on stdout; the steps go to stderr")
 		fs.BoolVar(&o.noWait, "no-wait", false, "check the logins once instead of waiting for them")
 	} else {
 		fs.BoolVar(&o.deleteFiles, "delete-files", false, "also delete the clone, the CLAUDE_CONFIG_DIR and the credential directory (asks for confirmation)")
