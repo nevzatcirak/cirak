@@ -186,3 +186,23 @@ func TestAWorkspaceWithoutTheClaudeCLIIsNotAsked(t *testing.T) {
 		t.Fatalf("asked: %v", hb)
 	}
 }
+
+// The question's exec is the runner's own while it runs: an Attached that looks during a start's question does not see a human in it.
+func TestAQuestionThatIsRunningIsNotAnAttachedHuman(t *testing.T) {
+	r := newExecRig(t, nil)
+	var n int
+	var ok bool
+	var err error
+	r.d.mu.Lock()
+	r.d.agentHook = func() { n, ok, err = r.p.Attached(context.Background(), wsA) }
+	r.d.mu.Unlock()
+	c, serr := r.spawner(t).Start(r.spec())
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	_ = c.CloseStdin()
+	waitExit(t, c, 20*time.Second)
+	if n != 0 || !ok || err != nil {
+		t.Fatalf("Attached during the question: %d %v %v", n, ok, err)
+	}
+}

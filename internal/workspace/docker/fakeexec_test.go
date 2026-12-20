@@ -222,8 +222,12 @@ func (a agentProc) Comm(int) (string, error)      { return "claude", nil }
 // serveHolders is the agent's side of the holder question in the fake container: the real wrapper and agent, or a hostile one.
 func (d *fakeDaemon) serveHolders(args []string, so io.Writer) int {
 	d.mu.Lock()
-	mode, pfs := d.agentMode, d.agentFS
+	mode, pfs, hook := d.agentMode, d.agentFS, d.agentHook
+	d.agentHook = nil
 	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if pfs == nil {
 		pfs = agentProc{}
 	}

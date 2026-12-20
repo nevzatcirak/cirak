@@ -62,6 +62,7 @@ type fakeDaemon struct {
 	// AG1: the holder question (`cirak-ws-run holders <dir> <nonce>`). agentMode "" runs the REAL agent over agentFS (nil: a /proc with no candidate); other modes
 	// are a hostile or broken agent: silent, exit1 (a good answer and exit 1), malformed, stale, replay, unknown.
 	agentMode string
+	agentHook func() // called once while a holder question runs (its exec is running), then cleared
 	agentFS   claudecode.ProcFS
 	appBig    map[string]bool // VP1: a probe that exits 0 and prints more than the provider reads
 	appExit   map[string]int  // VP1: the exit code of an app's probe by program path (absent: 0); a failing probe writes DAEMONSECRET to stderr
