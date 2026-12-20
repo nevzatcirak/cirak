@@ -31,7 +31,7 @@ func railBody(t *testing.T, m TranscriptModel, q string) string {
 }
 
 func goodEvidence() *StartEvidenceModel {
-	return &StartEvidenceModel{Mode: "dontAsk", ModeOK: true, Login: "none", LoginOK: true, ListsKnown: true, ExtensionsChecked: true, Plugins: 2, MCP: 1, Tools: 9, ToolsOK: true, OK: true}
+	return &StartEvidenceModel{Mode: "dontAsk", ModeOK: true, Login: "none", LoginOK: true, CwdOK: true, SessionOK: true, VersionOK: true, ListsKnown: true, ExtensionsChecked: true, Plugins: 2, MCP: 1, Tools: 9, ToolsOK: true, OK: true}
 }
 
 func railModel() TranscriptModel {
@@ -249,5 +249,101 @@ func TestTheADRRecordsTheRailAsBuilt(t *testing.T) {
 		if !strings.Contains(s[i:], want) {
 			t.Errorf("As built: T4 lacks %q", want)
 		}
+	}
+}
+
+// Review #1389 P2-1: a refused init is never shown as clean evidence. One explicit line says every init check held, or that the start evidence failed and which closed checks did.
+func TestRailSaysWhenTheStartEvidenceFailedAndWhichCheck(t *testing.T) {
+	cases := map[string]struct {
+		mutate func(*StartEvidenceModel)
+		want   []string
+	}{
+		"only the directory":   {func(e *StartEvidenceModel) { e.CwdOK, e.OK = false, false }, []string{"directory"}},
+		"only the session id":  {func(e *StartEvidenceModel) { e.SessionOK, e.OK = false, false }, []string{"session id"}},
+		"only the version":     {func(e *StartEvidenceModel) { e.VersionOK, e.OK = false, false }, []string{"CLI version"}},
+		"mode and login":       {func(e *StartEvidenceModel) { e.ModeOK, e.LoginOK, e.OK = false, false, false }, []string{"permission mode", "login"}},
+		"the tool set":         {func(e *StartEvidenceModel) { e.ToolsOK, e.OK = false, false }, []string{"tool set"}},
+		"an unapproved plugin": {func(e *StartEvidenceModel) { e.PluginsUnapproved, e.OK = 1, false }, []string{"extension set"}},
+		"a denied connector":   {func(e *StartEvidenceModel) { e.MCPDenied, e.OK = 1, false }, []string{"extension set"}},
+		"unknown lists":        {func(e *StartEvidenceModel) { e.ListsKnown, e.OK = false, false }, []string{"extension set"}},
+		"nothing named":        {func(e *StartEvidenceModel) { e.OK = false }, []string{"an init check"}},
+	}
+	for name, c := range cases {
+		m := railModel()
+		ev := goodEvidence()
+		c.mutate(ev)
+		m.Runs[1].Evidence = ev
+		rail := railBody(t, m, "")
+		if !strings.Contains(rail, "Start evidence failed") {
+			t.Errorf("%s: no failure line:\n%s", name, rail)
+		}
+		if strings.Contains(rail, "Every init check held") {
+			t.Errorf("%s: a refused init is said to have held:\n%s", name, rail)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(rail, "Start evidence failed") || !strings.Contains(rail, w) {
+				t.Errorf("%s: the failed check %q is not named:\n%s", name, w, rail)
+			}
+		}
+	}
+	// a clean run says so, once, and never the failure line
+	rail := railBody(t, railModel(), "")
+	if !strings.Contains(rail, "Every init check held") || strings.Contains(rail, "Start evidence failed") {
+		t.Errorf("a clean run:\n%s", rail)
+	}
+	// the three checks that had no line before are named only when they failed
+	if strings.Contains(rail, "directory") || strings.Contains(rail, "session id") || strings.Contains(rail, "CLI version") {
+		t.Errorf("a clean run names a check that held:\n%s", rail)
+	}
+}
+
+// Review #1389 P3-1: an unreadable Write is worded as a Write, and an unreadable Edit as an Edit; the counted figure of each is its own.
+func TestRailWordsAnUnreadableWriteAsAWrite(t *testing.T) {
+	m := railModel()
+	m.Changes = []FileChange{
+		{Path: "/r/w.go", Writes: 2, Unreadable: 1, UnreadableWrites: 1, Added: 4},
+		{Path: "/r/mix.go", Edits: 1, Writes: 1, Unreadable: 1, UnreadableWrites: 1, Added: 1, Removed: 1},
+		{Path: "/r/e.go", Edits: 2, Unreadable: 1, Added: 2},
+	}
+	rail := railBody(t, m, "")
+	for _, want := range []string{"1 write, 1 write not counted", "1 edit, 1 write not counted", "1 edit, 1 edit not counted"} {
+		if !strings.Contains(rail, want) {
+			t.Errorf("rail lacks %q:\n%s", want, rail)
+		}
+	}
+	if strings.Contains(rail, "2 writes, 1 edit not counted") {
+		t.Errorf("an unreadable write is worded as an edit:\n%s", rail)
+	}
+}
+
+// Review #1389 P3-2: a tool name goes the one path of the page: cleaned, redacted and capped, not only escaped.
+func TestRailCleansAndRedactsAToolName(t *testing.T) {
+	m := railModel()
+	m.ToolCounts = []ToolCount{{Name: "<script>x</script> ghp_abcdefghijklmnopqrstuvwxyz0123456789 \u202ebidi\u2060x a@b.example.com", Count: 1}, {Name: strings.Repeat("N", 200), Count: 1}}
+	rail := railBody(t, m, "")
+	for _, bad := range []string{"<script", "ghp_abcdef", "\u202e", "\u2060", "a@b.example.com", strings.Repeat("N", 65)} {
+		if strings.Contains(rail, bad) {
+			t.Errorf("the rail shows %q:\n%s", bad, rail)
+		}
+	}
+	if !strings.Contains(rail, "[redacted]") || !strings.Contains(rail, "&lt;script&gt;") {
+		t.Errorf("not redacted and escaped:\n%s", rail)
+	}
+}
+
+// Review #1389 P3-3 and P3-4: the rail says what its numbers cover.
+func TestRailSaysWhenItsCountsCoverOnlyPartOfTheHistory(t *testing.T) {
+	m := railModel()
+	m.Partial = true
+	rail := railBody(t, m, "")
+	if !strings.Contains(rail, "These counts cover only the history that was read") {
+		t.Errorf("a partial history is not said on the rail:\n%s", rail)
+	}
+	m.Partial = false
+	if rail = railBody(t, m, ""); strings.Contains(rail, "These counts cover only") {
+		t.Errorf("a complete history is called partial:\n%s", rail)
+	}
+	if !strings.Contains(rail, "subagent threads are not listed") {
+		t.Errorf("the rail does not say that edits of subagent threads are not listed:\n%s", rail)
 	}
 }

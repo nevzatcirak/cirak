@@ -25,7 +25,7 @@ func TestStartEvidenceOfASuccessfulInit(t *testing.T) {
 	if e == nil {
 		t.Fatal("no evidence for a passing init")
 	}
-	want := StartEvidence{Mode: "default", ModeOK: true, Login: "none", LoginOK: true, ListsKnown: true, Tools: 3, ToolsOK: true, OK: true}
+	want := StartEvidence{Mode: "default", ModeOK: true, Login: "none", LoginOK: true, CwdOK: true, SessionOK: true, VersionOK: true, ListsKnown: true, Tools: 3, ToolsOK: true, OK: true}
 	if *e != want {
 		t.Fatalf("got  %+v\nwant %+v", *e, want)
 	}
@@ -171,5 +171,37 @@ func TestTheStoreWritesOnlyClosedEvidence(t *testing.T) {
 	ev := res.Records[len(res.Records)-1].Evidence
 	if ev == nil || ev.Mode != "other" || ev.Login != "other" || ev.Plugins != maxEvidenceCount {
 		t.Fatalf("stored %+v", ev)
+	}
+}
+
+// Review #1389 P2-1: an init refused ONLY by the directory, the session id or the CLI version used to leave every other field looking clean. The record now says which of those
+// checks failed, and OK is false.
+func TestStartEvidenceNamesTheCheckThatFailed(t *testing.T) {
+	cases := map[string]struct {
+		mods   map[string]any
+		failed string // cwd, session, version
+	}{
+		"only the directory":  {map[string]any{"cwd": "/somewhere/else"}, "cwd"},
+		"only the session id": {map[string]any{"session_id": "11111111-2222-4333-8444-555555555555"}, "session"},
+		"only the version":    {map[string]any{"claude_code_version": "9.9.9"}, "version"},
+	}
+	for name, c := range cases {
+		e := evidenceOf(t, nil, c.mods)
+		if e == nil {
+			t.Fatalf("%s: no evidence", name)
+		}
+		if e.OK {
+			t.Errorf("%s: OK is true for a refused init: %+v", name, *e)
+		}
+		got := map[string]bool{"cwd": e.CwdOK, "session": e.SessionOK, "version": e.VersionOK}
+		for k, ok := range got {
+			if want := k != c.failed; ok != want {
+				t.Errorf("%s: %s ok = %v, want %v (%+v)", name, k, ok, want, *e)
+			}
+		}
+		// every other fact still reads true: the flags name the one that failed and nothing else
+		if !e.ModeOK || !e.LoginOK || !e.ToolsOK || !e.ListsKnown {
+			t.Errorf("%s: another check is flagged: %+v", name, *e)
+		}
 	}
 }

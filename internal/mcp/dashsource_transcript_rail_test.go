@@ -132,3 +132,35 @@ func TestTranscriptModelCarriesTheStartEvidenceOfEachRun(t *testing.T) {
 		t.Errorf("hostile text in the model: %s", b)
 	}
 }
+
+// Review #1389 P3-1: an unreadable Write is counted as an unreadable Write.
+func TestTranscriptModelCountsAnUnreadableWriteApartFromAnEdit(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	recs := []claudecode.Record{
+		histTurnStart(1, "e1", "p", t0),
+		trTool(2, "e1", "Write", `{"file_path":"/r/w.go","content":"a\nb"}`, claudecode.ThreadMain, t0),
+		trTool(3, "e1", "Write", `{"file_path":"/r/w.go","content":5}`, claudecode.ThreadMain, t0),
+		trTool(4, "e1", "Edit", `{"file_path":"/r/w.go","old_string":"x"}`, claudecode.ThreadMain, t0),
+		histTurnEnd(5, "e1", "completed", t0.Add(time.Second)),
+	}
+	m := trModel(t, recs)
+	if len(m.Changes) != 1 {
+		t.Fatalf("changes %+v", m.Changes)
+	}
+	c := m.Changes[0]
+	if c.Writes != 2 || c.Edits != 1 || c.Unreadable != 2 || c.UnreadableWrites != 1 || c.Added != 2 {
+		t.Errorf("w.go %+v: two writes (one unreadable), one unreadable edit", c)
+	}
+}
+
+// Review #1389 P2-1: the three checks that had no flag reach the page model.
+func TestTranscriptModelCarriesTheNewEvidenceFlags(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	end := histTurnEnd(3, "e1", "unknown", t0.Add(time.Second))
+	end.Evidence = &claudecode.StartEvidence{Mode: "default", ModeOK: true, Login: "none", LoginOK: true, CwdOK: false, SessionOK: true, VersionOK: false, ListsKnown: true, Tools: 3, ToolsOK: true}
+	m := trModel(t, []claudecode.Record{histTurnStart(1, "e1", "p", t0), end})
+	e := m.Runs[0].Evidence
+	if e == nil || e.CwdOK || !e.SessionOK || e.VersionOK || e.OK {
+		t.Errorf("evidence %+v", e)
+	}
+}
