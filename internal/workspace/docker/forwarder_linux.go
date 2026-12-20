@@ -38,7 +38,16 @@ func (f *forwarder) Path() string { return f.path }
 // directory); a path at the socket that is not a socket is never replaced; the socket is made 0600; and every connection must come from the Bridge's own uid (SO_PEERCRED),
 // else it is closed before anything is dialled. At most 64 connections are served at once.
 func ListenForwarder(dir string, bridgeUID uint32, peer func(net.Conn) (uint32, error), dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
+	return ListenForwarderAs(dir, OpenCodeSocketName, bridgeUID, peer, dial)
+}
+
+// ListenForwarderAs is ListenForwarder for one of the two socket names a workspace's directory may hold (OpenCodeSocketName, CodeSocketName: ADR-038 A1 CS1). Every other name,
+// a path included, is refused, so the socket's place is never a value anybody chooses.
+func ListenForwarderAs(dir, name string, bridgeUID uint32, peer func(net.Conn) (uint32, error), dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
 	bad := errors.New("the forwarder cannot be opened")
+	if name != OpenCodeSocketName && name != CodeSocketName {
+		return nil, bad
+	}
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || peer == nil || dial == nil || bridgeUID == 0 {
 		return nil, bad
 	}
@@ -49,7 +58,7 @@ func ListenForwarder(dir string, bridgeUID uint32, peer func(net.Conn) (uint32, 
 	if st, ok := di.Sys().(*syscall.Stat_t); !ok || st.Uid != bridgeUID {
 		return nil, bad
 	}
-	path := filepath.Join(dir, "opencode.sock")
+	path := filepath.Join(dir, name)
 	if li, err := os.Lstat(path); err == nil {
 		if li.Mode()&os.ModeSocket == 0 {
 			return nil, bad
