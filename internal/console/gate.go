@@ -88,6 +88,8 @@ type Options struct {
 	ExtensionsTransport http.RoundTripper
 	// ProjectAudit receives one record per write-surface request (event project_register or project_onboard). Nil uses the process slog logger.
 	ProjectAudit func(ProjectAudit)
+	// Code turns the per-workspace code-server surface on (ADR-031 amendment, ADR-038 A1 CS1). nil leaves the gate as it was.
+	Code *CodeOptions
 }
 
 // Gate is the http.Handler of the console gate.
@@ -104,6 +106,8 @@ type Gate struct {
 	// extRT is the extensions socket's round tripper; nil means the approval template is off (D85 item 4).
 	extRT        http.RoundTripper
 	projectAudit func(ProjectAudit)
+	// code is the per-workspace code-server surface (ADR-038 A1 CS1); nil means it is off.
+	code *codeSurface
 }
 
 var (
@@ -152,6 +156,11 @@ func NewGate(o Options) (*Gate, error) {
 		now = time.Now
 	}
 	g.budget = newBudget(now)
+	code, err := newCodeSurface(o.Code, g.hosts)
+	if err != nil {
+		return nil, err
+	}
+	g.code = code
 	switch {
 	case o.ProjectsTransport != nil:
 		g.writeRT = o.ProjectsTransport
@@ -271,6 +280,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, target{})
 		return
 	}
+	if g.code != nil && g.code.hosts[strings.ToLower(r.Host)] { // the code host serves the code surface and nothing else
+		g.serveCode(w, r, peer)
+		return
+	}
 	if g.writeOn() && r.Method == http.MethodPost {
 		g.servePost(w, r, peer)
 		return
@@ -373,7 +386,10 @@ func bodyPresent(r *http.Request) bool {
 }
 
 // checkHost wants exactly one Host, with no port and no trailing dot, equal to an entry after lower-casing.
-func (g *Gate) checkHost(r *http.Request) (string, bool) {
+func (g *Gate) checkHost(r *http.Request) (string, bool) { return hostIn(r, g.hosts) }
+
+// hostIn is checkHost over one host set (the console's, or the code hosts').
+func hostIn(r *http.Request, hosts map[string]bool) (string, bool) {
 	if len(headerValues(r.Header, "Host")) > 1 {
 		return "", false
 	}
@@ -382,7 +398,7 @@ func (g *Gate) checkHost(r *http.Request) (string, bool) {
 		return "", false
 	}
 	h = strings.ToLower(h)
-	if !g.hosts[h] {
+	if !hosts[h] {
 		return "", false
 	}
 	return h, true
