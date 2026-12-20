@@ -35,11 +35,20 @@ const (
 func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	if _, err := p.known(ctx, id); err != nil {
+	r, err := p.known(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	if p.cfg.ClaudeRunMax <= 0 {
 		return nil, notBuilt()
+	}
+	// VP1: the wrapper and the Claude CLI come from the read-only volume, never from the image: the template must enable the Claude CLI and the volume must be the pinned one
+	tpl, ok := p.cfg.Templates.Lookup(r.Template)
+	if !ok || !tpl.Apps.ClaudeCLI {
+		return nil, refuseApps()
+	}
+	if err := p.checkApps(tpl); err != nil {
+		return nil, err
 	}
 	if err := p.verify(ctx); err != nil { // the rootless daemon is asserted before the first exec, as before every other call (review #1171 F7)
 		return nil, err
@@ -88,7 +97,7 @@ func (s *spawner) mapSpec(sp runner.Spec) (ExecBody, error) {
 		}
 		env = append(env, k+"="+v)
 	}
-	cmd := append([]string{DefaultWrapper, "run", "--deadline-seconds", strconv.Itoa(s.deadline), "--", DefaultClaude}, sp.Argv...)
+	cmd := append([]string{WrapperPath, "run", "--deadline-seconds", strconv.Itoa(s.deadline), "--", ClaudePath}, sp.Argv...)
 	return ExecBody{AttachStdin: true, AttachStdout: true, AttachStderr: true, Env: env, WorkingDir: wd, Cmd: cmd}, nil
 }
 
@@ -159,7 +168,7 @@ var errSandbox = &workspace.Error{Code: workspace.CodeForbidden, Reason: "worksp
 
 // probe runs the wrapper's sandbox probe in the container (U6): the worker profile starts only when it printed exactly its line and exited 0.
 func (s *spawner) probe(ctx context.Context) error {
-	id, err := s.eng.CreateExec(ctx, ContainerName(s.id), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: containerWork, Cmd: []string{DefaultWrapper, "probe-sandbox"}})
+	id, err := s.eng.CreateExec(ctx, ContainerName(s.id), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: containerWork, Cmd: []string{WrapperPath, "probe-sandbox"}})
 	if err != nil {
 		return fail(err)
 	}

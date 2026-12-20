@@ -57,6 +57,8 @@ type fakeDaemon struct {
 	probeMode   string
 	execScript  func(stdout, stderr, raw io.Writer) int
 	execRunning bool
+	appBig      map[string]bool // VP1: a probe that exits 0 and prints more than the provider reads
+	appExit     map[string]int  // VP1: the exit code of an app's probe by program path (absent: 0); a failing probe writes DAEMONSECRET to stderr
 }
 
 type fakeExec struct {
@@ -355,4 +357,44 @@ func (d *fakeDaemon) srvDelete(name string) error {
 	defer d.mu.Unlock()
 	delete(d.containers, name)
 	return nil
+}
+
+// VP1 helpers: what the provider asked of the daemon, in order.
+func (d *fakeDaemon) hasContainer(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.containers[name] != nil
+}
+
+func (d *fakeDaemon) running(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c := d.containers[name]
+	return c != nil && c.State == "running"
+}
+
+func (d *fakeDaemon) started(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, r := range d.reqs {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.Path, "/containers/"+name+"/start") {
+			return true
+		}
+	}
+	return false
+}
+
+// execCmds is the Cmd of every exec the provider created, in order.
+func (d *fakeDaemon) execCmds() [][]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out [][]string
+	for _, r := range d.reqs {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.Path, "/exec") {
+			var b map[string]any
+			_ = json.Unmarshal(r.Body, &b)
+			out = append(out, strs(b["Cmd"]))
+		}
+	}
+	return out
 }

@@ -176,6 +176,14 @@ func TestFormatTwoInvalidFieldsTable(t *testing.T) {
 		{"apps unknown", base(`"toolchain":{"source":"detect"},"apps":{"vim":true}`)},
 		{"apps not a bool", base(`"toolchain":{"source":"detect"},"apps":{"agent":"yes"}`)},
 		{"apps a list", base(`"toolchain":{"source":"detect"},"apps":["agent"]`)},
+		{"apps volume not a string", base(`"toolchain":{"source":"detect"},"apps":{"agent":true,"volume":5}`)},
+		{"apps volume without the prefix", base(`"toolchain":{"source":"detect"},"apps":{"agent":true,"volume":"` + strings.Repeat("a", 64) + `"}`)},
+		{"apps volume upper case", base(`"toolchain":{"source":"detect"},"apps":{"agent":true,"volume":"sha256:` + strings.Repeat("A", 64) + `"}`)},
+		{"apps volume too short", base(`"toolchain":{"source":"detect"},"apps":{"agent":true,"volume":"sha256:` + strings.Repeat("a", 63) + `"}`)},
+		{"apps volume too long", base(`"toolchain":{"source":"detect"},"apps":{"agent":true,"volume":"sha256:` + strings.Repeat("a", 65) + `"}`)},
+		{"apps volume another algorithm", base(`"toolchain":{"source":"detect"},"apps":{"agent":true,"volume":"sha512:` + strings.Repeat("a", 64) + `"}`)},
+		{"apps volume empty", base(`"toolchain":{"source":"detect"},"apps":{"agent":true,"volume":""}`)},
+		{"apps volume twice", base(`"toolchain":{"source":"detect"},"apps":{"volume":"sha256:` + strings.Repeat("a", 64) + `","volume":"sha256:` + strings.Repeat("b", 64) + `"}`)},
 		{"lifecycle idle too low", base(`"toolchain":{"source":"detect"},"lifecycle":{"idle_stop_minutes":9}`)},
 		{"lifecycle idle too high", base(`"toolchain":{"source":"detect"},"lifecycle":{"idle_stop_minutes":1441}`)},
 		{"lifecycle dormant zero", base(`"toolchain":{"source":"detect"},"lifecycle":{"dormant_after_days":0}`)},
@@ -370,5 +378,25 @@ func TestPlanUpdateDoesNotMutateItsInputs(t *testing.T) {
 	_ = PlanUpdate(chosen, opts(t, `{`+f2Body+`,"toolchain":{"source":"detect"}}`))
 	if !reflect.DeepEqual(chosen, cp) {
 		t.Fatal("the chosen slice was changed")
+	}
+}
+
+// VP1: the volume's digest is recorded in the template next to the apps it holds (ADR-038 A1 section 4); absent means "not pinned" (the provider then refuses apps).
+func TestAppsVolumeIsAnOptionalDigestPin(t *testing.T) {
+	pin := "sha256:" + strings.Repeat("0123456789abcdef", 4)
+	ts, err := ParseTemplates([]byte(f2(`{` + f2Body + `,"toolchain":{"source":"detect"},"apps":{"agent":true,"claude_cli":true,"volume":"` + pin + `"}}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl, _ := ts.Lookup("dev")
+	if tpl.Apps != (Apps{Agent: true, ClaudeCLI: true, Volume: pin}) {
+		t.Errorf("apps = %+v", tpl.Apps)
+	}
+	ts, err = ParseTemplates([]byte(f2(`{` + f2Body + `,"toolchain":{"source":"detect"},"apps":{"agent":true}}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tpl, _ := ts.Lookup("dev"); tpl.Apps.Volume != "" {
+		t.Errorf("an absent pin read as %q", tpl.Apps.Volume)
 	}
 }
