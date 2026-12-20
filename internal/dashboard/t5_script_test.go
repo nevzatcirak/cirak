@@ -231,8 +231,8 @@ func TestT5ScriptDrawsOnlySessionLinks(t *testing.T) {
 		"steps": []any{map[string]any{"advance": 2000, "read": t5Read}},
 	})
 	h := res.el(t, 0, "tr-live-items").HTML
-	if strings.Contains(h, "<a ") || strings.Contains(h, "javascript") || strings.Contains(h, "evil") {
-		t.Errorf("a link outside the session routes was drawn: %s", h)
+	if strings.Contains(h, "javascript") || strings.Contains(h, "evil") || strings.Contains(h, `href="/api/state"`) || strings.Count(h, "<a ") != 1 {
+		t.Errorf("a link outside the session routes was drawn (only the one session link may be): %s", h)
 	}
 	if !strings.Contains(h, ">Bash<") || !strings.Contains(h, ">Read<") {
 		t.Errorf("the rows are missing: %s", h)
