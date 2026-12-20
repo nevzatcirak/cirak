@@ -267,8 +267,8 @@ func TestExtensionsInitConnectorToolsAreNotAToolsMismatch(t *testing.T) {
 	}
 }
 
-// Live S4 (rc.14): the refusal of the extension set is a definite failure for a run that asks for it (a worker start); every other refusal, and a run that does not
-// ask (a create bootstrap), keeps ADR-021 row 0: unknown, guard kept.
+// Live S4 (rc.14): the refusal of the extension set is a definite failure for a run that asks for it (a worker start, and since D89 item 1.2 a create bootstrap);
+// every other refusal, and a run that does not ask, keeps ADR-021 row 0: unknown, guard kept.
 func refusedWith(t *testing.T, fail bool, p *ExtensionPolicy, mods map[string]any) (Verdict, Action) {
 	t.Helper()
 	cfg := extCfg(p)
@@ -301,7 +301,7 @@ func TestAnExtensionOnlyRefusalFailsAndFreesTheGuardWhenAsked(t *testing.T) {
 func TestWithoutTheAskARefusalKeepsRowZeroUnknown(t *testing.T) {
 	v, _ := refusedWith(t, false, &ExtensionPolicy{Account: true}, map[string]any{"plugins": plug(append(append([]string{}, BuiltinBaseline...), "new-one")...)})
 	if v.State != "unknown" || v.Reason != "EXTENSIONS_UNAPPROVED" || v.GuardReleased || v.Code != "" {
-		t.Errorf("a create bootstrap changed: %+v", v)
+		t.Errorf("a run that does not ask changed: %+v", v)
 	}
 }
 
@@ -322,5 +322,25 @@ func TestAnyOtherViolationBesideTheExtensionsKeepsRowZero(t *testing.T) {
 		if v.State != "unknown" || v.GuardReleased || v.Code != "" || v.Row != "0" {
 			t.Errorf("%s: state %q released %v code %q row %q", name, v.State, v.GuardReleased, v.Code, v.Row)
 		}
+	}
+}
+
+// D89 item 1.2 (task #1433): a create bootstrap asks for the definite failure too, but its guard is freed by the create auto-release (live check, settle, audit), so
+// the verdict does not release it; any other violation beside the extensions keeps row 0 unknown there as well.
+func TestACreateRefusalIsFailedButLeavesTheReleaseToTheCheck(t *testing.T) {
+	p := &ExtensionPolicy{Account: true}
+	plugins := plug(append(append([]string{}, BuiltinBaseline...), "new-one")...)
+	cfg := extCfg(p)
+	cfg.FailOnExtensionRefusal, cfg.ReleaseRefusalByCheck = true, true
+	m := NewMachine(cfg)
+	act := m.Feed(line(initJSON(map[string]any{"plugins": plugins})))
+	v := m.Verdict()
+	if !v.Decided || v.Row != "0" || v.State != "failed" || v.Code != "EXTENSIONS_UNAPPROVED" || v.GuardReleased || act.Interrupt != "latch" {
+		t.Errorf("verdict row %q state %q code %q released %v, action %+v", v.Row, v.State, v.Code, v.GuardReleased, act)
+	}
+	m = NewMachine(cfg)
+	m.Feed(line(initJSON(map[string]any{"plugins": plugins, "cwd": "/elsewhere"})))
+	if v := m.Verdict(); v.State != "unknown" || v.GuardReleased || v.Code != "" {
+		t.Errorf("an identity violation beside the extensions: %+v", v)
 	}
 }

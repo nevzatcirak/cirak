@@ -23,8 +23,11 @@ type Config struct {
 	// profile uses; non-nil replaces the plugins and mcp_servers count checks by names within the baseline and the approved set.
 	Extensions *ExtensionPolicy
 	// FailOnExtensionRefusal makes a refusal that is ONLY about the D81 extension set a definite failure: state failed, code EXTENSIONS_UNAPPROVED, the guard released once
-	// the child is reaped. It is set for a worker start (a send_prompt); a create bootstrap keeps row 0 as ADR-021 and the create auto-release (#1284) have it.
+	// the child is reaped. It is set for a worker start (a send_prompt) and, with ReleaseRefusalByCheck, for a create bootstrap (D89 item 1.2).
 	FailOnExtensionRefusal bool
+	// ReleaseRefusalByCheck keeps GuardReleased false on that definite failure: the guard is freed by the create auto-release (#1284: the live check that the child exited
+	// and its process group is empty, a settle window, a re-check and the audit line), not by the verdict. Set for a create bootstrap only.
+	ReleaseRefusalByCheck bool
 }
 
 // StepKind is the kind of one input to the machine, in the order it happened.
@@ -260,7 +263,7 @@ func (m *Machine) line(e Event) Action {
 			if definiteStartRefusal(viol) && m.cfg.FailOnExtensionRefusal {
 				// Live S4 (rc.14): the refusal is decided at system/init, before any model turn, with every identity fact verified (the session id, the directory, the mode,
 				// the login, the version, the tools): nothing ran, nothing is uncertain. A definite failure frees the session.
-				m.decide("0", "failed", reason, reason, "init_verification", true)
+				m.decide("0", "failed", reason, reason, "init_verification", !m.cfg.ReleaseRefusalByCheck)
 				m.latched = true
 				return Action{Interrupt: "latch"}
 			}

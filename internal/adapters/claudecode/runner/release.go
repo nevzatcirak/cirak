@@ -112,7 +112,7 @@ func (e *Executor) releaseCheck(session, executionID string) (releaseFacts, erro
 // releaseFactsLocked reads the run's facts. Caller holds r.mu.
 func (r *run) releaseFactsLocked() (releaseFacts, error) {
 	f := releaseFacts{r: r}
-	if r.view.State != "unknown" || !r.decided {
+	if !r.guardRecoverableLocked() || !r.decided {
 		return f, execution.Fail("INVALID_INPUT", "execution is not unknown with a decided verdict")
 	}
 	f.row, f.exit = r.verdict.Row, r.verdict.ExitClass
