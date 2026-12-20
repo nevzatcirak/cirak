@@ -109,7 +109,12 @@ func TestWalkRefusesADirectorySwappedForALinkAfterItWasListed(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(src, "d")); err != nil {
 		t.Skipf("symlinks are not available here: %v", err)
 	}
-	c := &copier{src: src, dst: shortDir(t), protIDs: map[fileID]bool{}}
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	c := &copier{src: src, dst: shortDir(t), protIDs: map[fileID]bool{}, root: root}
 	if _, err := c.readDir("d", fi); err == nil {
 		t.Error("a directory swapped for a link was read")
 	}
@@ -118,5 +123,30 @@ func TestWalkRefusesADirectorySwappedForALinkAfterItWasListed(t *testing.T) {
 	fe, _ := os.Lstat(filepath.Join(src, "e"))
 	if es, err := c.readDir("e", fe); err != nil || len(es) != 1 {
 		t.Errorf("an unchanged directory: %v %v", es, err)
+	}
+}
+
+// P2-1 and P2-2 of review #1388: the ADR says what the code does and does not enforce.
+func TestADR038A1TellsTheTruthAboutHardLinksAndTheRunNetwork(t *testing.T) {
+	b, err := os.ReadFile("../../../docs/adr/ADR-038-A1-deployment-and-toolchain.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "## As built: T2, the build step against the fake daemon (task #1376")
+	if i < 0 {
+		t.Fatal("no T2 block")
+	}
+	blk := s[i:]
+	for _, want := range []string{
+		"**a hard link to a file inside a protected directory**", "walked, bounded", "`.config/gh`, `.config/cirak`, `.config/opencode` and `.local/share/opencode` at any depth", "`.envrc`", "`.vault-token`", "`os.OpenRoot`",
+		"This slice does not enforce a `RUN` step's network.", "the proxy variables are advisory", "network isolation of 7.4 (UNVERIFIED)", "**proxy mode is UNVERIFIED and not for production**",
+	} {
+		if !strings.Contains(blk, want) {
+			t.Errorf("the T2 block lacks %q", want)
+		}
+	}
+	if strings.Contains(blk, "is enforced only by the proxy") {
+		t.Error("the T2 block still says a RUN step's network is enforced by the proxy")
 	}
 }

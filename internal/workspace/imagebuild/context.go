@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,7 +22,7 @@ import (
 // The build context (ADR-038 A1 3.2): a COPY of the repository at the workspace's commit, in a directory owned by the Bridge's build user, with no Cirak secret in it.
 // Two rules decide what is copied: an ALLOWLIST of kinds (regular files and directories only: never a link, a pipe, a socket or a device) and a DENYLIST of names (the
 // secret and credential names, compared after the name is normalised), plus a scan of every copied file's content for the shapes of a private key or a token. A path the
-// Bridge protects (a token file, a gh_dir) is never copied, and neither is a hard link to one.
+// Bridge protects (a token file, a gh_dir) is never copied, and neither is a hard link to one (or to a file inside a protected directory).
 
 const maxOmitted = 1000
 
@@ -45,9 +46,12 @@ var (
 	deniedNames = map[string]bool{
 		".env": true, ".netrc": true, "_netrc": true, ".npmrc": true, ".pypirc": true, ".git-credentials": true, ".htpasswd": true, "credentials": true, "credentials.json": true,
 		".dockercfg": true, "id_rsa": true, "id_dsa": true, "id_ecdsa": true, "id_ed25519": true, "token": true, "secrets.json": true, "secret.txt": true,
+		".envrc": true, ".vault-token": true, "kubeconfig": true, ".terraformrc": true, ".s3cfg": true, ".boto": true, ".claude.json": true,
 	}
 	deniedSuffixes = []string{".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx", ".password", ".token"}
-	deniedDirs     = map[string]bool{".git": true, ".ssh": true, ".aws": true, ".gnupg": true, ".docker": true, ".kube": true, "gh_dir": true}
+	deniedDirs     = map[string]bool{".git": true, ".ssh": true, ".aws": true, ".gnupg": true, ".docker": true, ".kube": true, "gh_dir": true, ".claude": true}
+	// deniedDirPaths are directories named by two path elements, denied at any depth (compared normalised, slash separated).
+	deniedDirPaths = []string{".config/gh", ".config/cirak", ".config/opencode", ".local/share/opencode"}
 	secretShapes   = []*regexp.Regexp{
 		regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
 		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36,}`),
@@ -67,6 +71,17 @@ func nameDenied(name string) bool {
 	}
 	for _, s := range deniedSuffixes {
 		if strings.HasSuffix(n, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// dirPathDenied is true when the directory at rel (slash separated) is, or ends in, one of deniedDirPaths.
+func dirPathDenied(rel string) bool {
+	n := "/" + normName(rel)
+	for _, p := range deniedDirPaths {
+		if strings.HasSuffix(n, "/"+p) {
 			return true
 		}
 	}
@@ -113,6 +128,7 @@ type copier struct {
 	lim       Limits
 	protPaths []string
 	protIDs   map[fileID]bool
+	root      *os.Root // the source, opened once: every directory read and file open goes through it
 	m         Manifest
 	omitted   int
 }
@@ -125,7 +141,7 @@ func (c *copier) omit(rel string) {
 }
 
 // CopyContext copies the allowed files of src into the new or empty 0700 directory dst and returns the manifest. protected are absolute paths the Bridge never lets into a
-// context: a source that is or lies inside one is refused, a file at or under one is left out, and so is a hard link to one. A refused copy removes what it wrote.
+// context: a source that is or lies inside one is refused, a file at or under one is left out, and so is a hard link to one or to a file inside one (the protected directory is walked, bounded; past the bound the copy is refused). A refused copy removes what it wrote.
 func CopyContext(src, dst string, protected []string, lim Limits) (m Manifest, err error) {
 	if !filepath.IsAbs(src) || !filepath.IsAbs(dst) || filepath.Clean(src) != src || filepath.Clean(dst) != dst {
 		return m, fmt.Errorf("%w: the source and the destination must be absolute clean paths", ErrContext)
@@ -146,9 +162,16 @@ func CopyContext(src, dst string, protected []string, lim Limits) (m Manifest, e
 			return m, fmt.Errorf("%w: the source is, or lies inside, a protected path", ErrContext)
 		}
 		c.protPaths = append(c.protPaths, p, rp)
-		if fi, e := os.Lstat(rp); e == nil && fi.Mode().IsRegular() {
-			if id, ok := idOf(fi); ok {
-				c.protIDs[id] = true
+		if fi, e := os.Lstat(rp); e == nil {
+			switch {
+			case fi.Mode().IsRegular():
+				if id, ok := idOf(fi); ok {
+					c.protIDs[id] = true
+				}
+			case fi.IsDir():
+				if err := c.protectDir(rp); err != nil {
+					return m, err
+				}
 			}
 		}
 	}
@@ -189,7 +212,13 @@ func CopyContext(src, dst string, protected []string, lim Limits) (m Manifest, e
 			m = Manifest{}
 		}
 	}()
-	if err = c.walk("", false); err != nil {
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return m, fmt.Errorf("%w: the source cannot be opened", ErrContext)
+	}
+	defer root.Close()
+	c.root = root
+	if err = c.walk("", false, si); err != nil {
 		return m, err
 	}
 	sort.Slice(c.m.Files, func(i, j int) bool { return c.m.Files[i].Path < c.m.Files[j].Path })
@@ -198,9 +227,60 @@ func CopyContext(src, dst string, protected []string, lim Limits) (m Manifest, e
 	return c.m, nil
 }
 
-func (c *copier) walk(rel string, denied bool) error {
-	dir := filepath.Join(c.src, filepath.FromSlash(rel))
-	es, err := os.ReadDir(dir)
+// maxProtectedWalk bounds the walk of one protected directory: a directory with more entries is refused, never half checked.
+var maxProtectedWalk = 100000
+
+// protectDir records the device and inode of every regular file under a protected directory, so a hard link to one of them is left out of the context. The walk does not
+// follow a link; an unreadable entry or too many entries refuses the copy (the check would be incomplete).
+func (c *copier) protectDir(dir string) error {
+	n := 0
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if n++; n > maxProtectedWalk {
+			return errProtectedWalk
+		}
+		if d.Type().IsRegular() {
+			fi, e := d.Info()
+			if e != nil {
+				return e
+			}
+			if id, ok := idOf(fi); ok {
+				c.protIDs[id] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("%w: a protected directory could not be checked completely", ErrContext)
+	}
+	return nil
+}
+
+var errProtectedWalk = errors.New("too many entries")
+
+// readDir lists the directory at rel (slash separated, "" is the root) THROUGH the root handle, so no component of the path is followed out of the source, and only if it is
+// still the directory the walk saw (want): a directory swapped for a link after it was listed is refused.
+func (c *copier) readDir(rel string, want os.FileInfo) ([]os.DirEntry, error) {
+	name := "."
+	if rel != "" {
+		name = rel
+	}
+	f, err := c.root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.IsDir() || (want != nil && !os.SameFile(st, want)) {
+		return nil, errors.New("the directory changed")
+	}
+	return f.ReadDir(-1)
+}
+
+func (c *copier) walk(rel string, denied bool, want os.FileInfo) error {
+	es, err := c.readDir(rel, want)
 	if err != nil {
 		return fmt.Errorf("%w: a directory cannot be read", ErrContext)
 	}
@@ -219,19 +299,19 @@ func (c *copier) walk(rel string, denied bool) error {
 		case denied:
 			if !mode.IsDir() {
 				c.omit(r)
-			} else if err := c.walk(r, true); err != nil {
+			} else if err := c.walk(r, true, fi); err != nil {
 				return err
 			}
 		case !safeName(name):
 			c.omit(r)
 		case mode.IsDir():
-			if nameDenied(name) || normName(r) == ".config/gh" || c.protected(filepath.Join(c.src, filepath.FromSlash(r))) {
-				if err := c.walk(r, true); err != nil {
+			if nameDenied(name) || dirPathDenied(r) || c.protected(filepath.Join(c.src, filepath.FromSlash(r))) {
+				if err := c.walk(r, true, fi); err != nil {
 					return err
 				}
 				continue
 			}
-			if err := c.walk(r, false); err != nil {
+			if err := c.walk(r, false, fi); err != nil {
 				return err
 			}
 		case !mode.IsRegular():
@@ -271,7 +351,7 @@ func (c *copier) copyFile(rel string, fi os.FileInfo) error {
 	if c.m.Bytes+fi.Size() > c.lim.MaxContextBytes {
 		return fmt.Errorf("%w: the context is over %d bytes", ErrLimits, c.lim.MaxContextBytes)
 	}
-	f, err := os.OpenFile(filepath.Join(c.src, filepath.FromSlash(rel)), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := c.root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fmt.Errorf("%w: a file cannot be opened", ErrContext)
 	}
@@ -364,11 +444,4 @@ func WriteTar(w io.Writer, dir string, m Manifest) error {
 		}
 	}
 	return tw.Close()
-}
-
-// RED stubs (F1381-FIX-D): replaced by the real bounded walk and the identity-checked directory read in the next commit.
-var maxProtectedWalk = 100000
-
-func (c *copier) readDir(rel string, _ os.FileInfo) ([]os.DirEntry, error) {
-	return os.ReadDir(filepath.Join(c.src, filepath.FromSlash(rel)))
 }
