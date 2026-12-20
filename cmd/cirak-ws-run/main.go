@@ -1,5 +1,6 @@
 // Command cirak-ws-run is the in-container wrapper of ADR-038 U4 (a): the Docker provider's Claude spawner execs it instead of `claude`. It is a static binary placed in
-// the workspace image at /usr/local/bin/cirak-ws-run by the image's builder (CGO_ENABLED=0 go build ./cmd/cirak-ws-run). See internal/workspace/wsrun.
+// the read-only volume of Cirak's parts at bin/cirak-ws-run (ADR-038 A1 VP1: the workspace sees it at /opt/cirak/bin/cirak-ws-run; the image provides nothing),
+// built by the operator (CGO_ENABLED=0 go build ./cmd/cirak-ws-run). See internal/workspace/wsrun.
 package main
 
 import (
