@@ -284,7 +284,14 @@ func (s *workerAddService) flow(j *workerAddJob) {
 
 // rollback takes the worker out of the config again (the same edit as `cirak worker remove`, which touches no file of the worker) and records why.
 func (s *workerAddService) rollback(d workerDeps, j *workerAddJob, reason string) {
-	code, _ := workerWriteConfig(d, workerStep{io.Discard}, j.Config, func(data []byte) ([]byte, []string, error) { return removeWorkerRoot(data, j.Name) })
+	// The backup of the config is named by the second (backupAndReplace refuses to overwrite one), and the add wrote its own a moment ago: each attempt
+	// uses a later stamp, and the edit is idempotent, so a second attempt after a refused backup name is safe.
+	code := 1
+	for i := 1; i <= 3 && code != 0; i++ {
+		at := s.now().Add(time.Duration(i) * 7 * time.Second)
+		d.now = func() time.Time { return at }
+		code, _ = workerWriteConfig(d, workerStep{io.Discard}, j.Config, func(data []byte) ([]byte, []string, error) { return removeWorkerRoot(data, j.Name) })
+	}
 	if code != 0 {
 		s.fail(j, phaseFailed, "rollback", "rollback_failed")
 		return
