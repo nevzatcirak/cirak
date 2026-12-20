@@ -173,3 +173,42 @@ func TestT7ThePageCapIsTheD70RecordCap(t *testing.T) {
 		t.Errorf("page cap %d, ReadTail cap %d", dashboard.MaxTailEntries, claudecode.MaxTailRecords)
 	}
 }
+
+// Review #1383 P2-1: the tail path is for a store with NO record at all. A store that holds records but no run (a turn_start left out by the read bound, or a store that
+// begins mid-run) is a session Cirak ran: no native read, and never the words "run in a terminal".
+func TestT7RecordsWithoutARunAreNotATerminalRunSession(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	for name, res := range map[string]claudecode.ReadResult{
+		"partial, the start was left out": {Records: []claudecode.Record{histAssistant(5, "e1", "reply", t0), histTurnEnd(6, "e1", "completed", t0)}, Partial: true},
+		"not partial, no turn_start":      {Records: []claudecode.Record{histAssistant(5, "e1", "reply", t0), histTurnEnd(6, "e1", "completed", t0)}},
+	} {
+		n, d, id := t7Env(t, res, nil)
+		n.tail = t7Tail()
+		m, err := d.TranscriptModel(context.Background(), "claudecode", id)
+		if err != nil || m.State != dashboard.TranscriptNotReadable || m.Reason != dashboard.ReasonPartialHistory || len(m.Tail) != 0 || len(m.Runs) != 0 {
+			t.Errorf("%s: %v %+v", name, err, m)
+		}
+		if n.callCount() != 0 {
+			t.Errorf("%s: a session Cirak ran read its native transcript %d time(s)", name, n.callCount())
+		}
+	}
+}
+
+// Review #1383 P3-2: an explicit-list session (no admitted transcript) with no record stays empty through the whole path, and nothing is read.
+func TestT7AnExplicitListSessionWithNoRecordStaysEmptyEndToEnd(t *testing.T) {
+	n, d, id := t7Env(t, claudecode.ReadResult{}, nil)
+	for i := range d.cl.Claude.(*nativeRoot).list {
+		d.cl.Claude.(*nativeRoot).list[i].Admitted = nil
+	}
+	d.claudeMu.Lock()
+	d.claudeOK, d.claudeSess = false, nil // forget the listing cached by the rig
+	d.claudeMu.Unlock()
+	n.tail = t7Tail()
+	m, err := d.TranscriptModel(context.Background(), "claudecode", id)
+	if err != nil || m.State != dashboard.TranscriptEmpty || len(m.Tail) != 0 {
+		t.Errorf("%v %+v", err, m)
+	}
+	if n.callCount() != 0 {
+		t.Errorf("an explicit-list session read a native transcript %d time(s)", n.callCount())
+	}
+}

@@ -158,3 +158,28 @@ func TestT7ThePageShowsAtMostTheD70RecordCapNewestFirst(t *testing.T) {
 		t.Errorf("not the newest 400")
 	}
 }
+
+// Review #1383 P3-1: a tool name comes from a transcript file, so it takes the page's one path too (redacted, escaped, capped).
+func TestT7ToolNameIsRedactedEscapedAndCapped(t *testing.T) {
+	sec := tailSection(t, tailModel(
+		tailEntry("assistant", "tool_use", "Tool-"+plantedGhp, ""),
+		tailEntry("assistant", "tool_use", "<script>alert(1)</script>", ""),
+		tailEntry("assistant", "tool_use", strings.Repeat("N", 500), ""),
+	))
+	for _, bad := range []string{plantedGhp, "<script>"} {
+		if strings.Contains(sec, bad) {
+			t.Errorf("the tail page carries %q in a tool name", bad)
+		}
+	}
+	if strings.Contains(sec, strings.Repeat("N", trMaxToolName+1)) {
+		t.Errorf("a tool name is not capped")
+	}
+}
+
+// Review #1383 P2-1: the closed reason of a session that has records but no run is its own sentence, never "run in a terminal".
+func TestT7PartialHistoryReasonIsNotTheTerminalRunSentence(t *testing.T) {
+	sec := tailSection(t, TranscriptModel{State: TranscriptNotReadable, Reason: ReasonPartialHistory})
+	if !strings.Contains(sec, "Not readable") || strings.Contains(sec, "run in a terminal") || !strings.Contains(sec, "no run") {
+		t.Errorf("partial history page:\n%s", sec)
+	}
+}
