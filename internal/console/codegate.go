@@ -265,6 +265,9 @@ func (g *Gate) serveCode(w http.ResponseWriter, r *http.Request, peer string) {
 			http.Error(w, "bad gateway", http.StatusBadGateway)
 		},
 	}
+	for _, h := range []string{"Cache-Control", "Referrer-Policy", "X-Content-Type-Options"} {
+		w.Header().Del(h) // ModifyResponse and the error handler set them on the way out: one value each, never ours beside the workspace's
+	}
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = http.MaxBytesReader(w, r.Body, maxCodeBody)
 	}

@@ -153,8 +153,8 @@ func TestACodeRequestReachesOnlyTheSocketOfTheWorkspaceNamedByTheRecord(t *testi
 		t.Errorf("Accept was not forwarded")
 	}
 	for h, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"} {
-		if w.Header().Get(h) != want {
-			t.Errorf("%s = %q", h, w.Header().Get(h))
+		if v := w.Header().Values(h); len(v) != 1 || v[0] != want { // exactly one value: the workspace's own Cache-Control, Referrer-Policy or nosniff cannot ride beside ours
+			t.Errorf("%s = %q", h, v)
 		}
 	}
 	// a workspace's own process cannot plant a cookie on the shared code host or name itself
