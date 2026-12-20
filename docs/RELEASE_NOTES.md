@@ -5,7 +5,7 @@ operator must do.
 
 ## v0.1.0-rc.15 (what main holds at the cut-off; the rest is listed as upcoming)
 
-Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 2026-12-20 16:16 +03:00). The cut-off takes whatever is merged by then, so the last entry is a list of work that is **not in this release** and may change.
+Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 2026-12-20 17:55 +03:00). The cut-off takes whatever is merged by then, so the last entry is a list of work that is **not in this release** and may change.
 
 ### The transcript page gets a right rail and start evidence (ADR-041 T4)
 
@@ -23,13 +23,29 @@ Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 20
 
 **What to do.** Nothing.
 
+### A refused worker start is failed and frees the session (D88 follow-up)
+
+**What changed.** With `harness.claude.worker_account_extensions` on, a worker run whose start was refused **only** because a plugin or MCP server was not approved (or was denied) now ends **`failed`** and releases the session, with the error `EXTENSIONS_UNAPPROVED: ... run cirak claude extensions approve <worker> on the host`. Before, it ended `unknown` and kept the session guard, so after you approved the extensions the next prompt was refused as `SESSION_BUSY` until you ran `cirak admin release-guard`. The six builtin plugins are also shown as **builtin** (no approval needed) in `cirak claude extensions show|approve` and on the console page, no longer as "new plugin". Every other start refusal (a wrong mode, login, version or tool set) is unchanged and still keeps the guard.
+
+**Who is affected.** Operators with that key on who approve a worker's extensions. A replay of the same `idempotency_key` returns the same failed execution, so send the next prompt with a new key.
+
+**What to do.** Nothing to configure. After a refused first run: approve (`cirak claude extensions approve <worker>`, or the console page), then send the prompt again with a new key; `cirak admin release-guard` is no longer needed for this case.
+
+### Experimental container files for running Cirak itself (ADR-038 A1 CC1): not supported, not shipped
+
+**What changed.** The repository now holds the experimental container files: a `Containerfile` and a `compose.yaml` under `deploy/cirak-container/` and a page, `docs/deploy/CIRAK_CONTAINER.md`, that describe Cirak as a container managing workspaces through the rootless workspace daemon. They are a **definition to experiment with**: **experimental, not supported**, and **not in the release assets**: no workflow builds or publishes an image, `cirak upgrade` and the package channels do not know them, and the host binary stays the default and the only supported way to run Cirak. The page lists what is still unverified and refuses the rootful Docker socket.
+
+**Who is affected.** Nobody: nothing changes for an existing install, and no release asset, package or channel changes.
+
+**What to do.** Nothing. Use the files only as your own experiment, after reading the page's limits.
+
 ### Upcoming (not in this release; may change)
 
-**What changed.** These are open pull requests at the time of writing; none is merged, and each may change or be dropped:
+**What changed.** This list is a **snapshot** of the open pull requests when these notes were written (main at 2026-12-20 17:55 +03:00); it is **rebuilt from the open pull request list at tag time**, so anything merged by then moves into a section above and anything dropped leaves. None of these is merged, and each may change or be dropped:
 - **live follow** of a transcript (the page polls for new entries without a reload) and the **terminal-run** tail (sessions you ran in a terminal show the recent tail);
-- **a refused worker start is failed and frees the session**: a worker run refused only for an unapproved or denied extension ends `failed` instead of `unknown`, so approving no longer needs `cirak admin release-guard`; the six builtin plugins are shown as builtin, not "new";
 - the **workspace agent** that scans for a human-held `claude` session inside a workspace (a security change under review);
-- **experimental container** files for running Cirak itself as a container (experimental, not supported, not shipped) and a longer live-check runbook for worker probes.
+- **code-server in the workspace** through the console gate (a gate route to a workspace's code-server; the workspace provider is not built yet);
+- a longer live-check runbook for the worker probes (the S4 runbook).
 
 **Who is affected.** Nobody until they are merged and released.
 
@@ -111,7 +127,9 @@ Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 20
 
 **What to do.** Nothing.
 
-## Unreleased (planned for v0.1.0-rc.6)
+## Earlier notes (before v0.1.0-rc.13)
+
+The entries below were written for the earlier release candidates, from v0.1.0-rc.6 on; they stay as they were.
 
 ### The start can refuse a group-writable or symlinked ancestor of a private directory (ADR-032 S1, D54)
 
