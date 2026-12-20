@@ -43,8 +43,9 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 		return nil, notBuilt()
 	}
 	// VP1: the wrapper and the Claude CLI come from the read-only volume, never from the image: the template must enable the Claude CLI and the volume must be the pinned one
+	// AG1 (D86 item 2 DQ1): Claude in a workspace does not ship without the workspace agent's holder scan, so the template must enable the agent too.
 	tpl, ok := p.cfg.Templates.Lookup(r.Template)
-	if !ok || !tpl.Apps.ClaudeCLI {
+	if !ok || !tpl.Apps.ClaudeCLI || !tpl.Apps.Agent {
 		return nil, refuseApps()
 	}
 	if err := p.checkApps(tpl); err != nil {
@@ -137,6 +138,10 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
+	// AG1: no Claude starts in a workspace without the agent's fresh "none" for the run's own directory (fail closed, before any exec of the run).
+	if _, err := s.p.agentCheck(s.id).Holders(ctx, body.WorkingDir); err != nil {
+		return nil, holderRefusal(err)
+	}
 	if !singleUser(sp.Argv) {
 		if err := s.probe(ctx); err != nil {
 			return nil, err

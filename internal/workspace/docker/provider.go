@@ -48,6 +48,8 @@ type Config struct {
 	ClaudeReapWitness func(ctx context.Context, id workspace.ID) (bool, error)
 	// OpenCode is slice W3's; nil keeps the provider as W2 built it.
 	OpenCode *OpenCodeConfig
+	// CodeServer is slice CS1's; nil leaves code-server unreachable.
+	CodeServer *CodeServerConfig
 	// Delete is slice W6's switch: nil (the default) means no workspace is ever deleted. It is set only when the operator turned delete on.
 	Delete *DeleteConfig
 }
@@ -68,6 +70,7 @@ type Provider struct {
 	own   map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
 	fmu   sync.Mutex
 	fwds  map[workspace.ID]Forwarder // the open forwarders (W3)
+	cfwds map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
 }
 
 // New validates the configuration and the socket (7.1) and contacts nothing: the daemon is first asked at the first call.
@@ -99,6 +102,16 @@ func New(cfg Config) (*Provider, error) {
 		}
 		cfg.OpenCode = &oc
 	}
+	if cfg.CodeServer != nil {
+		cs := *cfg.CodeServer // a copy: the caller's value is never changed
+		if cs.Listen == nil {
+			uid := cfg.BridgeUID
+			cs.Listen = func(dir, name string, dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
+				return ListenForwarderAs(dir, name, uid, OSPeerUID, dial)
+			}
+		}
+		cfg.CodeServer = &cs
+	}
 	if err := checkAppsDir(cfg.FS, cfg.AppsDir, cfg.StateDir, cfg.BridgeUID); err != nil {
 		return nil, err
 	}
@@ -121,7 +134,7 @@ func New(cfg Config) (*Provider, error) {
 		}
 		return nil
 	}
-	return &Provider{cfg: cfg, eng: NewEngine(cfg.Socket, check), fwds: map[workspace.ID]Forwarder{}}, nil
+	return &Provider{cfg: cfg, eng: NewEngine(cfg.Socket, check), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}, nil
 }
 
 func (p *Provider) Kind() string { return "docker" }
@@ -412,6 +425,11 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 			return err
 		}
 	}
+	if p.codeServerFor(r.Template) {
+		if err := p.ensureCodeForwarder(id); err != nil {
+			return err
+		}
+	}
 	_, err = p.put(ctx, r, workspace.StatusRunning)
 	return fail(err)
 }
@@ -428,9 +446,11 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 	if oc {
 		p.closeForwarder(id) // the way in closes before the harness stops
 	}
+	p.closeCodeForwarder(id) // CS1: so does code-server's
 	if err := p.eng.StopContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
 		return fail(err)
 	}
+	p.closeCodeForwarder(id) // a call that landed while the container still ran may have opened another: a stopped workspace has no way in
 	if oc {
 		if err := p.eng.StopContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
 			return fail(err)

@@ -161,7 +161,8 @@ func (e *Executor) newCreateRun(uuid, session, model string, p claudecode.Create
 	r := e.newRun(uuid, Request{Session: session, Principal: p.Principal, Model: model}, &claudecode.Admitted{ID: session, UUID: uuid, Dir: p.Dir})
 	r.adm = nil // nothing to re-check before exec: the transcript does not exist yet
 	r.create, r.runMax = true, e.cfg.CreateRunMax
-	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: p.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: []string{}, PermissionMode: "dontAsk"})
+	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: p.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: []string{}, PermissionMode: "dontAsk",
+		FailOnExtensionRefusal: true, ReleaseRefusalByCheck: true}) // D89 item 1.2: a refusal only for the extension set is failed; the auto-release frees the guard
 	return r
 }
 
@@ -240,7 +241,7 @@ func (e *Executor) preflightWorkerCreate(r *run) error {
 	defer r.mu.Unlock()
 	r.worker = &run
 	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.root, AllowedVersions: e.cfg.AllowedVersions,
-		Tools: []string{}, PermissionMode: "dontAsk", Extensions: ext})
+		Tools: []string{}, PermissionMode: "dontAsk", Extensions: ext, FailOnExtensionRefusal: true, ReleaseRefusalByCheck: true})
 	return nil
 }
 

@@ -13,10 +13,26 @@ import (
 // The release is the operator's own (ReleaseGuard: the live check that the child exited and its process group is empty, a settle window, a re-check, then the commit),
 // run by the executor once the child has ended. When the check fails the guard stays, exactly as before. A run on an existing session (send_prompt) is never touched.
 
-// createRefusalReleasable is the rule: the verdict is decided, unknown, latched by init verification (row 0), and its reason is one of the two refusals that row gives
-// (a wrong identity, including a pre-init hook event, or an unapproved extension set). Every other unknown verdict keeps its guard.
+// createRefusalReleasable is the rule: the verdict is decided by init verification (row 0) and is one of the refusals that row gives: unknown for a wrong identity
+// (including a pre-init hook event) or an unapproved extension set, or (D89 item 1.2) the definite failure for the extension set alone, whose guard the verdict did
+// not release (claudecode.Config.ReleaseRefusalByCheck) so that this release, with its live check and its audit line, frees it. Every other verdict keeps its guard.
 func createRefusalReleasable(v claudecode.Verdict) bool {
-	return v.Decided && v.State == "unknown" && v.Row == "0" && (v.Reason == "IDENTITY_MISMATCH" || v.Reason == "EXTENSIONS_UNAPPROVED")
+	if !v.Decided || v.Row != "0" {
+		return false
+	}
+	switch v.State {
+	case "unknown":
+		return v.Reason == "IDENTITY_MISMATCH" || v.Reason == "EXTENSIONS_UNAPPROVED"
+	case "failed":
+		return v.Reason == "EXTENSIONS_UNAPPROVED" && !v.GuardReleased
+	}
+	return false
+}
+
+// guardRecoverableLocked says whether a held guard of this run is one the release check may free: an unknown verdict (ADR-020), or the failed create refusal above.
+// The caller holds r.mu.
+func (r *run) guardRecoverableLocked() bool {
+	return r.view.State == "unknown" || (r.create && r.view.State == "failed" && createRefusalReleasable(r.verdict))
 }
 
 // autoReleaseCreate starts the release of a refused create's guard. It is called at the end of work, while the run still holds a slot of the executor's wait group, and

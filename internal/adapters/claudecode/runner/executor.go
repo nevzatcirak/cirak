@@ -993,7 +993,7 @@ func (e *Executor) UnresolvedExited() []execution.UnresolvedRun {
 	var out []execution.UnresolvedRun
 	for _, r := range runs {
 		r.mu.Lock()
-		if r.view.State == "unknown" && r.view.GuardReleasedAt == nil && r.exited && r.gone && len(out) < maxUnresolvedListed {
+		if r.guardRecoverableLocked() && r.view.GuardReleasedAt == nil && r.exited && r.gone && len(out) < maxUnresolvedListed {
 			out = append(out, execution.UnresolvedRun{SessionID: r.session, ExecutionID: r.id})
 		}
 		r.mu.Unlock()
