@@ -39,7 +39,8 @@ type WorkerEnv struct {
 	ConfigDir string // CLAUDE_CONFIG_DIR
 	// AccountExtensions is harness.claude.worker_account_extensions (D81), taken from the run. On, the child does not carry the umbrella
 	// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: with it the account's synced plugins and claude.ai connectors never loaded (live S4 finding, task
-	// #1307), so the opt-in had no effect. The individual documented switches (accountExtensionsEnv) stand in for what it covered.
+	// #1307), so the opt-in had no effect. The individual documented switches (accountExtensionsEnv) stand in for what it covered, except DISABLE_TELEMETRY: it is left out on purpose,
+	// because it also stopped the claude.ai plugin sync (D88, live probe u).
 	AccountExtensions bool
 }
 

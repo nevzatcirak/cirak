@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -341,4 +342,42 @@ func ownerOfFile(fi fs.FileInfo) (uint32, bool) {
 		return 0, false
 	}
 	return st.Uid, true
+}
+
+// P3 roll-up (#1393), review #1347 F4: "no access for group or others" means a group-readable 0640 file is refused too, and the credential_file path has an exact bound.
+func TestTheCredentialFileModeAndPathBounds(t *testing.T) {
+	dir := t.TempDir()
+	uid := uint32(os.Geteuid())
+	for mode, ok := range map[os.FileMode]bool{0o600: true, 0o400: true, 0o640: false, 0o604: false, 0o660: false, 0o700: false} {
+		p := filepath.Join(dir, fmt.Sprintf("m%04o.cred", mode))
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		err := CheckOwnRegistryCredentials(Settings{OwnRegistries: []OwnRegistry{{Host: ownHost, CredentialFile: p}}}, uid, ownerOfFile)
+		if (err == nil) != ok {
+			t.Errorf("mode %04o: accepted=%v, want %v (%v)", mode, err == nil, ok, err)
+		}
+	}
+	pad := func(n int) string { return "/" + strings.Repeat("a", n-1) }
+	if _, err := SettingsFromEnv(regEnv(map[string]string{EnvOwnRegistries: own(ownHost, pad(255))})); err != nil {
+		t.Errorf("a 255-byte path: %v", err)
+	}
+	if _, err := SettingsFromEnv(regEnv(map[string]string{EnvOwnRegistries: own(ownHost, pad(256))})); err == nil {
+		t.Error("a 256-byte path was accepted")
+	}
+}
+
+// Review #1347 F3: a "." component is no repository name; a registry rejects it, and the image rule refuses it like "..".
+func TestAnImageWithADotComponentIsRefused(t *testing.T) {
+	for _, im := range []string{img(ownHost, "team/./x"), img(ownHost, "./x"), img(ownHost, "team/.")} {
+		if validImage(im) {
+			t.Errorf("%s was accepted", im)
+		}
+	}
+	if !validImage(img(ownHost, "team/x.y")) || !validImage(img(ownHost, "team/.hidden")) {
+		t.Error("a name with a dot inside a component was refused")
+	}
 }

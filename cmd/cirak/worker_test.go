@@ -39,6 +39,7 @@ type wkHost struct {
 	doctorRefuses int
 	doctors       int
 	restarts      int
+	restartErr    error // the fake restart fails with it (P3 roll-up #1393)
 	elsewhere     []string
 }
 
@@ -190,7 +191,7 @@ func (h *wkHost) deps() workerDeps {
 		doctor: func(string, io.Writer) int { h.doctors++; return h.doctorRefuses },
 		restart: func(string) error {
 			h.restarts++
-			return nil
+			return h.restartErr
 		},
 	}
 }
@@ -718,6 +719,106 @@ func TestWorkerGitconfigNamesGhByAbsolutePathOnly(t *testing.T) {
 		"gh": "helper = !gh auth git-credential", "/opt/my gh/gh": "helper = !gh auth git-credential"} {
 		if got := string(workerGitconfig("Cirak Worker", "w@example.com", gh)); !strings.Contains(got, want+"\n") || !strings.Contains(got, "\thelper =\n") {
 			t.Errorf("%q:\n%s", gh, got)
+		}
+	}
+}
+
+// ---- P3 roll-up (#1393), review #1327 ----------------------------------------------------------------------------------------------------------------
+
+// P3-1: a repository that is only ".git" is nothing once the suffix is trimmed: refused before any directory is made.
+func TestWorkerAddRefusesARepositoryThatIsOnlyDotGit(t *testing.T) {
+	for _, repo := range []string{"o/.git", "o/.GIT", "nevzatcirak/.git"} {
+		h := newWKHost(t)
+		if code := h.run("add", "b", "--repo", repo); code != 2 {
+			t.Errorf("%s: code %d, want 2\n%s", repo, code, h.out.String())
+		}
+		if entries, _ := os.ReadDir(h.lifecycle); len(entries) != 0 {
+			t.Errorf("%s created %v", repo, entries)
+		}
+		if len(h.gitCalls) != 0 {
+			t.Errorf("%s ran git: %v", repo, h.gitCalls)
+		}
+	}
+}
+
+// P3-2: git finds a repository UPWARDS, so a non-empty directory inside another clone of the same repository answers with the parent's origin. A worker root counts as an
+// existing clone only when it holds its own .git.
+func TestWorkerAddRefusesANonEmptyRootThatIsNotItselfAClone(t *testing.T) {
+	h := newWKHost(t)
+	root := filepath.Join(h.lifecycle, "b")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.writeFile(filepath.Join(root, "notes"), "x")
+	h.origins[root] = "https://github.com/nevzatcirak/cirak.git" // what git answers by discovering a parent's repository
+	if code := h.run("add", "b", "--repo", "nevzatcirak/cirak"); code != 1 || !strings.Contains(h.out.String(), "refusing") {
+		t.Errorf("a plain directory with the parent's origin was accepted: code %d\n%s", code, h.out.String())
+	}
+	if _, err := os.Stat(filepath.Join(h.lifecycle, ".gh")); err == nil {
+		t.Error("directories were created after the refusal")
+	}
+}
+
+// P3-3: --delete-files goes on to delete the clone only when the Bridge was restarted (or --no-restart was chosen): a failed restart means the Bridge may still run in it.
+func TestWorkerRemoveDeleteFilesDeletesNothingWhenTheRestartFailed(t *testing.T) {
+	h := newWKHost(t)
+	h.loggedIn = true
+	if code := h.run("add", "b", "--repo", "nevzatcirak/cirak"); code != 0 {
+		t.Fatal(h.out.String())
+	}
+	root := filepath.Join(h.lifecycle, "b")
+	gh := filepath.Join(h.lifecycle, ".gh", "b")
+	cfg := filepath.Join(h.state, "cirak", "claude-worker", "b")
+	h.writeFile(h.cf, fmt.Sprintf(`{"harness":{"claude":{"mode":"single_user","worker_roots":[%q]}}}`, root))
+	h.restartErr = errors.New("systemctl: unit not found")
+	h.stdin = strings.NewReader("b\n")
+	h.now(t, func() {
+		if code := h.run("remove", "b", "--delete-files"); code != 1 {
+			t.Errorf("code %d, want 1\n%s", code, h.out.String())
+		}
+	})
+	for _, p := range []string{root, gh, cfg} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("a failed restart still deleted %s", p)
+		}
+	}
+	if !strings.Contains(h.out.String(), "restart") || !strings.Contains(h.out.String(), "not deleted") {
+		t.Errorf("no explanation:\n%s", h.out.String())
+	}
+	// --no-restart is an explicit choice: the deletion goes on
+	h.writeFile(h.cf, fmt.Sprintf(`{"harness":{"claude":{"mode":"single_user","worker_roots":[%q]}}}`, root))
+	h.stdin = strings.NewReader("b\n")
+	h.now(t, func() {
+		if code := h.run("remove", "b", "--delete-files", "--no-restart"); code != 0 {
+			t.Errorf("--no-restart: code %d\n%s", code, h.out.String())
+		}
+	})
+	if _, err := os.Stat(root); err == nil {
+		t.Error("--no-restart did not delete the clone")
+	}
+}
+
+// P3-2 (continued): a .git that is a link is not the root's own repository; a .git FILE (a linked worktree) is.
+func TestWorkerRootStateOnlyTrustsItsOwnDotGit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(h *wkHost, root string)
+		clone bool
+	}{
+		"a .git link":      {func(h *wkHost, root string) { _ = os.Symlink(h.home, filepath.Join(root, ".git")) }, false},
+		"a .git file":      {func(h *wkHost, root string) { h.writeFile(filepath.Join(root, ".git"), "gitdir: /elsewhere\n") }, true},
+		"a .git directory": {func(h *wkHost, root string) { _ = os.Mkdir(filepath.Join(root, ".git"), 0o755) }, true},
+	} {
+		h := newWKHost(t)
+		root := filepath.Join(h.lifecycle, "b")
+		if err := os.Mkdir(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h.writeFile(filepath.Join(root, "README"), "x")
+		tc.setup(h, root)
+		h.origins[root] = "https://github.com/nevzatcirak/cirak.git"
+		got, err := workerRootState(context.Background(), h.deps(), nil, root, "https://github.com/nevzatcirak/cirak.git")
+		if got != tc.clone || (err == nil) != tc.clone {
+			t.Errorf("%s: clone=%v err=%v, want clone=%v", name, got, err, tc.clone)
 		}
 	}
 }
