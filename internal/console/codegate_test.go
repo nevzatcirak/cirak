@@ -289,6 +289,23 @@ func TestACodeWriteNeedsTheSameOriginAndAnUpgradeNeedsAnOrigin(t *testing.T) {
 	}
 }
 
+// Only the WebSocket upgrade is served: any other protocol switch, or two Upgrade values, is refused before the record is asked.
+func TestAnyOtherUpgradeIsRefusedBeforeTheRecordIsAsked(t *testing.T) {
+	r := newCodeRig(t)
+	for name, rq := range map[string]*http.Request{
+		"h2c":        creq("GET", "/w/"+wsAid+"/", with("Upgrade", "h2c"), with("Connection", "Upgrade"), origin("https://"+codeHost)),
+		"two values": creq("GET", "/w/"+wsAid+"/", with("Upgrade", "websocket"), add("Upgrade", "websocket"), origin("https://"+codeHost)),
+		"tls":        creq("GET", "/w/"+wsAid+"/", with("Upgrade", "TLS/1.2"), origin("https://"+codeHost)),
+	} {
+		if w := serve(r.g, rq); w.Code != 403 {
+			t.Errorf("%s: status %d, want 403", name, w.Code)
+		}
+	}
+	if len(r.tg.questions()) != 0 || r.up.count() != 0 {
+		t.Errorf("the record was asked or an upstream was called")
+	}
+}
+
 func body(s string) func(*http.Request) {
 	return func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader(s)); r.ContentLength = int64(len(s)) }
 }
