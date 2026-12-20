@@ -616,14 +616,22 @@ func (d *dash) detailHandler() http.Handler {
 		trPage := len(parts) == 3 && parts[2] == transcriptSegment // ADR-041 T1
 		// ADR-041 T3: /transcript/output/<execution_id>:<seq>/{input|output} under a session (the item and the word are checked by the page)
 		trPart := len(parts) == 6 && parts[2] == transcriptSegment && parts[3] == "output"
-		if (len(parts) != 2 && !turn && !tlPage && !tlItem && !trPage && !trPart) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
+		details := len(parts) == 3 && parts[2] == detailsSegment // task #1455: the old session page, reachable as a link
+		if (len(parts) != 2 && !turn && !tlPage && !tlItem && !trPage && !trPart && !details) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
 			http.Error(w, notFoundText, http.StatusNotFound)
 			return
 		}
 		harness, id := parts[0], parts[1]
+		// task #1455: the transcript is a Claude session's main view, so the session URL renders it; the details page keeps the old content, for every harness
+		if len(parts) == 2 && harness == harnessClaudeCode {
+			if _, ok := d.src.(TranscriptModelSource); ok {
+				d.transcriptPage(w, r, harness, id, true)
+				return
+			}
+		}
 		switch {
 		case trPage:
-			d.transcriptPage(w, r, harness, id)
+			d.transcriptPage(w, r, harness, id, false)
 			return
 		case tlPage:
 			d.timelinePage(w, r, harness, id)

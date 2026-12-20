@@ -19,7 +19,9 @@ func t8Source(m TranscriptModel) *trSource {
 	return &trSource{fakeSource: &fakeSource{rows: []Session{claude}, details: map[string]SessionDetail{"claudecode/" + t8UUID: {Session: claude}}}, model: m}
 }
 
-func t8Model(runs ...TranscriptRun) TranscriptModel { return TranscriptModel{State: TranscriptOK, Runs: runs} }
+func t8Model(runs ...TranscriptRun) TranscriptModel {
+	return TranscriptModel{State: TranscriptOK, Runs: runs}
+}
 
 func t8Get(t *testing.T, m TranscriptModel, path string) string {
 	t.Helper()
@@ -36,7 +38,7 @@ func TestTheTranscriptPageDrawsTheRunStripWhenRunsExist(t *testing.T) {
 	denied := trRunOf(2, tool("Read", "/r/a.go"))
 	denied.Denials = 2
 	body := t8Get(t, t8Model(trRunOf(1, prose("hi")), denied), "/session/claudecode/"+t8UUID+"/transcript")
-	for _, want := range []string{`class="run-strip"`, `<svg`, `href="#run-1"`, `href="#run-2"`, `denied ×2`, `<table`, `Totals`} {
+	for _, want := range []string{`class="run-strip"`, `<svg`, `href="#run-1"`, `href="#run-2"`, `denied ×2`, `<table`, `rs-totals`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -64,7 +66,7 @@ func TestTheRunStripKindsFollowTheRunsAndCostIsTotalled(t *testing.T) {
 	failed.State = "failed"
 	body := t8Get(t, t8Model(boot, trRunOf(2), open, failed), "/session/claudecode/"+t8UUID+"/transcript")
 	strip := between(t, body, `class="run-strip"`, `</section>`)
-	for _, want := range []string{"bootstrap", "done", "unresolved", "$0.0369"} { // 3 runs of $0.0123
+	for _, want := range []string{"bootstrap", "done", "unresolved", "$0.0492"} { // 4 runs of $0.0123
 		if !strings.Contains(strip, want) {
 			t.Errorf("the strip lacks %q", want)
 		}
@@ -123,7 +125,7 @@ func TestTheOldSessionPageIsReachableAsDetails(t *testing.T) {
 		t.Errorf("opencode session page: %d", code)
 	}
 	// an unknown session is 404 on every one of the three URLs
-	for _, p := range []string{"", "/transcript", "/details"} {
+	for _, p := range []string{"", "/transcript", "/details"} { // the fake model source answers any id: the listing decides
 		src := t8Source(t8Model(trRunOf(1)))
 		if code, _, _ := trGet(t, src, "/session/claudecode/00000000-0000-4000-8000-000000000000"+p); code != 404 {
 			t.Errorf("unknown session%s: %d", p, code)
@@ -178,15 +180,14 @@ func TestARunCardHasHeaderChipsAndRightAlignedMeta(t *testing.T) {
 	if !strings.Contains(card, `class="tr-denied"`) {
 		t.Error("a run with denials has no highlighted denial line")
 	}
-	if !strings.Contains(card, `<li class="tr-tool tr-row"><span class="badge">Read</span> <code>/r/a.go</code>`) || !strings.Contains(card, `class="tr-outcome label">outcome not recorded<`) {
+	if !strings.Contains(card, `<li class="tr-tool"><span class="badge">Read</span> <code>/r/a.go</code>`) || !strings.Contains(card, `class="tr-outcome label">outcome not recorded<`) {
 		t.Errorf("the tool row is not the compact row with the outcome slot: %s", card)
 	}
 }
 
 func TestTheRailSitsBesideTheTranscriptFrom1200px(t *testing.T) {
 	body := t8Get(t, t8Model(trRunOf(1, tool("Read", "/r/a.go"))), "/session/claudecode/"+t8UUID)
-	lay := between(t, body, `<div class="tr-layout">`, `</section>
-`)
+	lay := body[strings.Index(body, `<div class="tr-layout">`):]
 	if i, j := strings.Index(lay, `class="tr-main"`), strings.Index(lay, `<aside class="tr-rail"`); i < 0 || j < 0 || i > j {
 		t.Errorf("the main column (%d) is not before the rail (%d) inside the layout", i, j)
 	}
@@ -198,7 +199,7 @@ func TestTheRailSitsBesideTheTranscriptFrom1200px(t *testing.T) {
 	if !re.Match(css) {
 		t.Error("no two-column layout from 75rem (1200 px) in the stylesheet")
 	}
-	for _, c := range []string{".tr-head-chips", ".tr-seg", ".tr-pill", ".tr-run-head", ".tr-run-meta", ".tr-denied", ".tr-row", ".tr-outcome", ".breadcrumb"} {
+	for _, c := range []string{".tr-head-chips", ".tr-seg", ".tr-pill", ".tr-run-head", ".tr-run-meta", ".tr-denied", ".tr-tool", ".tr-outcome", ".breadcrumb"} {
 		if !strings.Contains(string(css), c) {
 			t.Errorf("the stylesheet has no %s", c)
 		}
@@ -220,5 +221,28 @@ func TestTheHeaderIsOnEveryStateOfTheSessionPage(t *testing.T) {
 				t.Errorf("state %s: the page lacks %q", m.State, want)
 			}
 		}
+	}
+}
+
+// The golden page of the session URL (task #1455): a Claude session with a bootstrap, a done run with tool rows, and a denied run, over a fake model. UPDATE_GOLDEN=1 rewrites it.
+func TestTheSessionURLGolden(t *testing.T) {
+	boot := trRunOf(1)
+	boot.Prompt = ""
+	done := trRunOf(2, prose("Reading the file."), tool("Read", "/r/a.go"), tool("Bash", ""), TranscriptItem{Kind: ItemSubagent, Count: 2})
+	denied := trRunOf(3, tool("Edit", "/r/b.go"))
+	denied.Denials = 1
+	body := t8Get(t, t8Model(boot, done, denied), "/session/claudecode/"+t8UUID)
+	const golden = "testdata/session_transcript.golden.html"
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(golden, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != string(want) {
+		t.Errorf("the session page differs from %s (UPDATE_GOLDEN=1 rewrites it)", golden)
 	}
 }
