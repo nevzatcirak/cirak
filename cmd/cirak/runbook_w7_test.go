@@ -277,3 +277,65 @@ func TestW7RunbookDaemonSocketEgressAndCleanupArePinned(t *testing.T) {
 		t.Error("root still redirects a file inside cirak's directory")
 	}
 }
+
+// Re-review #1468 (task #1473): the templates file is written by a here-document (a paste of a block cannot feed the next lines to cat), the egress PASS
+// takes only the errors of a network with no route (a timeout is INCONCLUSIVE), the wget branch can print its error, and the cleanup's free-space PASS
+// leaves the daemon's own data out.
+func TestW7RunbookTemplatesHeredocAndEgressWordsArePinned(t *testing.T) {
+	rb := readW7(t)
+	steps := w7Steps(t, rb)
+	s := steps["2.2"]
+	// P2-1: the cat line is followed at once by the heredoc's body, which is the json example with the digest replaced by $IMG, closed by JSON alone on a line, then stat
+	const catLine = "br sh -c \"umask 077; cat > $S/templates.json\" <<JSON\n"
+	i := strings.Index(s, catLine)
+	if i < 0 {
+		t.Fatalf("2.2 does not write the templates file with %q", strings.TrimSpace(catLine))
+	}
+	rest := s[i+len(catLine):]
+	end := strings.Index(rest, "\nJSON\n")
+	if end < 0 {
+		t.Fatal("2.2's heredoc is not closed by JSON on its own line")
+	}
+	body, after := rest[:end+1], rest[end+len("\nJSON\n"):]
+	if !strings.HasPrefix(after, "stat -c '%a %U:%G %n' $SD $SD-artifacts $S/templates.json\n") {
+		t.Error("the stat check does not follow the heredoc")
+	}
+	ex := regexp.MustCompile("(?s)```json templates\n(.*?)```").FindStringSubmatch(rb)
+	if ex == nil {
+		t.Fatal("no templates example")
+	}
+	const zero = "registry.example/w7@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	if want := strings.ReplaceAll(ex[1], zero, "$IMG"); body != want {
+		t.Errorf("the heredoc is not the example with the digest replaced by $IMG:\n%s\nwant:\n%s", body, want)
+	}
+	// the heredoc is unquoted so $IMG expands: nothing else in it may expand, and an unset IMG stops the step before the file is written
+	if strings.Count(body, "$") != strings.Count(body, "$IMG") || strings.ContainsAny(body, "`\\") {
+		t.Error("the unquoted heredoc holds another expansion")
+	}
+	if g := strings.Index(s, `: "${IMG:?set IMG as in 2.1}"`); g < 0 || g > i {
+		t.Error("2.2 does not stop on an unset IMG before writing the file")
+	}
+	if strings.Contains(s, "Ctrl-D") {
+		t.Error("2.2 still asks for a paste ended by Ctrl-D")
+	}
+	// P3-1: only the errors of a network with no route are PASS words; a timeout is INCONCLUSIVE
+	e := steps["4.2"]
+	if !strings.Contains(e, "the tool's error is `Network is unreachable` or `No route to host`") {
+		t.Error("the egress PASS words are not exactly the no-route errors")
+	}
+	if !strings.Contains(e, "A timeout (`timed out`, `Connection timed out`) is INCONCLUSIVE") {
+		t.Error("the egress row does not make a timeout INCONCLUSIVE")
+	}
+	// P3-2: wget prints its error, and BusyBox clients are named
+	if strings.Contains(e, "wget -q") || !strings.Contains(e, "wget -T 5 -O /dev/null http://1.1.1.1/") {
+		t.Error("the wget branch suppresses the error the PASS reads")
+	}
+	if !strings.Contains(e, "BusyBox `nc` and `wget`") {
+		t.Error("the egress step does not warn about BusyBox clients")
+	}
+	// P3-3: the free-space PASS leaves the daemon's own data out
+	c := rb[strings.Index(rb, "## Cleanup"):strings.Index(rb, "## The terminal-free table")]
+	if !strings.Contains(c, "excluding the daemon's own data") {
+		t.Error("the cleanup's free-space PASS counts the daemon's data it leaves in place")
+	}
+}
