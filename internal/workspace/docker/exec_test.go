@@ -76,7 +76,7 @@ func newExecRig(t *testing.T, mod func(*Config)) *execRig {
 	tree := goodTree() // VP1: the wrapper and the Claude CLI come from the read-only volume, pinned by the template
 	r := newRig(t, func(c *Config) {
 		c.StateDir = dir
-		c.Templates = appsTemplates(t, digestOf(t, tree), `"claude_cli":true`)
+		c.Templates = appsTemplates(t, digestOf(t, tree), `"claude_cli":true,"agent":true`) // AG1: Claude needs the agent
 		c.AppsDir = appsDir
 		c.AppsFS = func(string) fs.FS { return tree }
 		c.FS.(*fakeFS).dirTree(appsDir, FileInfo{Mode: os.ModeDir | 0o755, UID: 1000, GID: 1000})
@@ -121,6 +121,9 @@ func (r *execRig) execBodies() []map[string]any {
 			_ = json.Unmarshal(rq.Body, &b)
 			if c := strs(b["Cmd"]); len(c) == 2 && strings.HasPrefix(c[0], AppsMount+"/bin/") && (c[1] == "version" || c[1] == "--version") {
 				continue // VP1: the start-time probe of an app is not one of the run's execs
+			}
+			if c := strs(b["Cmd"]); len(c) >= 2 && c[0] == AgentPath && c[1] == "holders" {
+				continue // AG1: the holder question before a start is not one of the run's execs (agent_test.go reads it)
 			}
 			out = append(out, b)
 		}

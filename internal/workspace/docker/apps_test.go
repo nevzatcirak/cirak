@@ -494,6 +494,7 @@ func TestTheWrapperAndTheClaudeCLIRunFromTheVolumeNeverFromTheImage(t *testing.T
 func TestTheSpawnerNeedsTheClaudeAppFromTheVolumeAndNeverFallsBackToTheImage(t *testing.T) {
 	for name, c := range map[string]struct{ apps, template string }{
 		"agent only":       {`"agent":true`, "claude-ws"},
+		"claude, no agent": {`"claude_cli":true`, "claude-ws"}, // AG1: Claude in a workspace does not ship without the agent's scan
 		"code-server only": {`"code_server":true`, "claude-ws"},
 		"no apps":          {allAppsJSON, "plain"},
 	} {
