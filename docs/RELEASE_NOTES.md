@@ -3,6 +3,114 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
+## v0.1.0-rc.15 (what main holds at the cut-off; the rest is listed as upcoming)
+
+Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 2026-12-20 16:16 +03:00). The cut-off takes whatever is merged by then, so the last entry is a list of work that is **not in this release** and may change.
+
+### The transcript page gets a right rail and start evidence (ADR-041 T4)
+
+**What changed.** Next to the runs, the transcript page of a Cirak-run Claude session now shows a "Session at a glance" column: the tool calls of the main conversation by tool, the files the session changed (paths and how many lines were added or removed, never a line of text), and the **start evidence** of a run: whether the start checks held (permission mode, login, directory, session id, CLI version, tool set) and how many plugins and MCP servers were seen, how many were outside your approved set and how many were denied connectors. Tokens say "not recorded": Claude Code's token fields are not documented for the CLI, so Cirak does not guess them. Each run now stores this evidence when it ends, success or refusal; runs from before the upgrade show "not recorded".
+
+**Who is affected.** Operators who use the console and the transcript page. Nothing on the wire changes for MCP clients (the evidence is not part of `read_session_history`).
+
+**What to do.** Nothing. A run that was refused at start now shows "Start evidence failed" with the checks that failed instead of looking clean.
+
+### Workspace building blocks: the read-only volume and the build step (ADR-038 A1 VP1, T2)
+
+**What changed.** Two more pieces of the planned Docker workspace provider exist and are tested against fakes only: Cirak's own tools (agent, code-server, Claude CLI) can be offered to a workspace from a **read-only volume**, and the image **build step** (context copy, limits, digest recorded, cache) works against a fake daemon.
+
+**Who is affected.** Nobody yet. The Docker provider does not exist and `workspace.provider` stays `host`; no daemon, image or host is touched.
+
+**What to do.** Nothing.
+
+### Upcoming (not in this release; may change)
+
+**What changed.** These are open pull requests at the time of writing; none is merged, and each may change or be dropped:
+- **live follow** of a transcript (the page polls for new entries without a reload) and the **terminal-run** tail (sessions you ran in a terminal show the recent tail);
+- **a refused worker start is failed and frees the session**: a worker run refused only for an unapproved or denied extension ends `failed` instead of `unknown`, so approving no longer needs `cirak admin release-guard`; the six builtin plugins are shown as builtin, not "new";
+- the **workspace agent** that scans for a human-held `claude` session inside a workspace (a security change under review);
+- **experimental container** files for running Cirak itself as a container (experimental, not supported, not shipped) and a longer live-check runbook for worker probes.
+
+**Who is affected.** Nobody until they are merged and released.
+
+**What to do.** Nothing.
+
+## v0.1.0-rc.14 (2026-12-20)
+
+### Approve a worker's extensions from the console (D85 item 4)
+
+**What changed.** The console has a page `/workers/<name>/extensions` that lists a worker's plugins and MCP servers as approved, new, denied or removed (names only), with one button, "Approve the observed set". The approval goes through the console gate to a new, dedicated socket, **`console.extensions_socket`**, which is off unless you set it. `cirak claude extensions approve <worker>` still works and writes the same file. The page's digest binds what you saw (the two name sets, the deny list and the opt-in), so a change between page and click is refused as stale. A denied connector (the Cirak connector among them) is listed and never approved.
+
+**Who is affected.** Operators who use the console with Claude workers and `harness.claude.worker_account_extensions`.
+
+**What to do.** Nothing if you do not use it. To turn it on, set `console.extensions_socket` in both the Bridge and the console gate. **The approval is refused when the OpenCode server runs as the same user as the Bridge, or when who runs it cannot be determined**: `cirak config check` refuses the key in that case, the Bridge does not open the socket, and the page offers no button. Run the OpenCode server as a separate user (docs/deploy/OPENCODE-SEPARATE-USER.md) or approve with the CLI. Workers are denied the socket's directory.
+
+### Worker runs with account extensions load claude.ai plugins again (D88)
+
+**What changed.** With `harness.claude.worker_account_extensions` on, a worker run no longer sets `DISABLE_TELEMETRY=1`: a live probe showed that this one switch stops the claude.ai plugin sync, so the approved-set check never saw the plugins you approved. The other three switches (`DISABLE_ERROR_REPORTING`, `DISABLE_FEEDBACK_COMMAND`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY`) stay. `cirak doctor` states the decision on the worker lines.
+
+**Who is affected.** Operators with that key on. Claude Code may send its normal telemetry for those worker runs.
+
+**What to do.** If you do not want that, leave the key off: workers then accept only the six builtin plugins.
+
+### The transcript view of a Claude session (ADR-041 T1 to T3)
+
+**What changed.** The console shows a **transcript** of a session that Cirak ran (`/session/claudecode/<id>/transcript`): each run with its prompt and where it came from, the assistant's text and one row per tool call (the tool name, and the path only for Read, Edit and Write). Commands and tool output are **not in the page**: each row links to its input or output **on demand**, masked and cut at 4 KiB. A **run strip** draws the runs on a time line (with a table alternative), the last three runs are shown in full and older ones are one line with a link, and you can filter (All, Conversation, Tools, Problems) and **search** the shown text. Thinking is never shown, and subagent threads are collapsed to one line each. The history now keeps the thread of each tool call so this is possible.
+
+**Who is affected.** Operators who use the console. The page reads only the Bridge's own history; a session you ran in a terminal says it is not readable.
+
+**What to do.** Nothing. The console gate learned the new routes (the old ones are unchanged).
+
+### Workspace building blocks: the toolchain resolver and registry settings (ADR-038 A1)
+
+**What changed.** For the planned Docker workspaces: a **toolchain resolver** decides which language image a repository needs (devcontainer first, then the file families, then a polyglot fallback, never reading a repository's build files for an untrusted workspace), and two new settings, `workspace.registry_allow` (the global registries an image may come from) and `workspace.own_registries` (your own registries, with a credential only as a file reference), are validated at start and by `cirak config check`.
+
+**Who is affected.** Nobody yet: the settings are only accepted with `workspace.provider docker`, which does not exist, and the resolver is not wired to a provider.
+
+**What to do.** Nothing.
+
+## v0.1.0-rc.13 (2026-12-19)
+
+### Release candidates publish themselves, and `cirak upgrade` can follow them (D85 item 1)
+
+**What changed.** A `v*-rc.N` tag is now published automatically as a pre-release once the build, the checks, the signature and the independent rebuild have all passed (a final, non-rc tag still stays a draft for the maintainer). This is **zero-touch** release candidates. `cirak upgrade --channel rc|stable` picks the newest published and verified rc or the latest release (stable is the default); `--if-idle` installs only when nothing is in flight and no session guard is held, otherwise it skips and says why. **`cirak autoupdate on|off|status`** (off by default) installs a daily timer (a systemd user timer, or a launchd agent on macOS) that runs `cirak upgrade --channel <channel> --if-idle`, and rolls back to the previous binary when the post-start check fails.
+
+**Who is affected.** Anyone who installs release candidates; nobody is changed unless they opt in.
+
+**What to do.** Nothing. To follow release candidates by hand use `cirak upgrade --channel rc`; to opt in to the timer run `cirak autoupdate on --channel rc` (as the service user, not root, and not for a package-managed binary).
+
+### `cirak worker add` and `cirak worker remove` (D85 item 2)
+
+**What changed.** One command sets up a Claude worker: `cirak worker add <name> --repo <owner/repo>` clones the repository, makes the private directories, writes the worker's git identity, adds it to the config, walks you through the two logins and runs the worker checks of the doctor before it restarts the Bridge. `cirak worker remove <name>` takes it out of the config; the clone and the logins stay unless you pass `--delete-files` and type the worker's name.
+
+**Who is affected.** Operators who run Claude workers.
+
+**What to do.** Nothing for an existing setup. Use `--no-restart` to apply the change yourself.
+
+### `cirak doctor` prints the fix and can apply the safe ones (D85 item 3)
+
+**What changed.** Under each host problem the doctor can recognise it now prints a **fix block**: the exact commands, who runs them (root or the service user) and why (missing `bwrap` or `socat`, an AppArmor user-namespace restriction, a managed-settings file that would make Claude ignore the Bridge's permission rules, a passed token deadline, a held session guard whose child exited, a worker directory that is too open or not yours). **`cirak doctor --fix`** also offers `chmod 0700` for a worker directory that is yours and only too open, with the usual prompts, `--yes` and `--dry-run`; it never runs sudo and never runs a printed command. The doctor also reads Claude Code's managed settings file.
+
+**Who is affected.** Everyone who runs the doctor.
+
+**What to do.** Run `cirak doctor`; follow a fix block or run `cirak doctor --fix`.
+
+### Worker runs with account extensions are really checked (D81)
+
+**What changed.** With `harness.claude.worker_account_extensions` on, the worker's child now sees the account's extensions, so the approved-set check compares real names and `cirak claude extensions show` lists what a refused start observed. Before, the check could pass without seeing anything.
+
+**Who is affected.** Operators with that key on.
+
+**What to do.** After the upgrade the first run may be refused with `EXTENSIONS_UNAPPROVED`; run `cirak claude extensions show <worker>` and approve the names you want.
+
+### Groundwork you cannot see yet: the transcript routes and the workspace template file format 2
+
+**What changed.** The console gate now knows the routes for the transcript page (the page itself arrives in rc.14), and the workspace **template file format 2** (`formatVersion` 2: a template version, a toolchain rule, registries, apps, limits, lifecycle and questions) loads, while format 1 files load exactly as before; a workspace records which template version it was made from, and an update that removes an option it chose asks again instead of changing anything.
+
+**Who is affected.** Nobody: the transcript routes answer 404 until the page ships, and the template file is only read by the planned Docker workspace provider.
+
+**What to do.** Nothing.
+
 ## Unreleased (planned for v0.1.0-rc.6)
 
 ### The start can refuse a group-writable or symlinked ancestor of a private directory (ADR-032 S1, D54)
