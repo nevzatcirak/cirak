@@ -219,3 +219,22 @@ func TestT5ScriptBudgetAndShape(t *testing.T) {
 		t.Error("the rows are not built as text")
 	}
 }
+
+// A link the script draws is only a /session/claudecode/... path: any other value from the answer (a scheme, another route) draws no anchor.
+func TestT5ScriptDrawsOnlySessionLinks(t *testing.T) {
+	res := runJS(t, map[string]any{
+		"dom": t5DOM(t5After),
+		"responses": []any{t5OK(t5Body("exec-2:5",
+			map[string]any{"k": "t", "n": "Bash", "i": "javascript:alert(1)", "o": "/session/claudecode/s/transcript/output/exec-2:7/output"},
+			map[string]any{"k": "t", "n": "Read", "i": "//evil.example/x", "o": "/api/state"},
+		), `"a"`)},
+		"steps": []any{map[string]any{"advance": 2000, "read": t5Read}},
+	})
+	h := res.el(t, 0, "tr-live-items").HTML
+	if strings.Contains(h, "<a ") || strings.Contains(h, "javascript") || strings.Contains(h, "evil") {
+		t.Errorf("a link outside the session routes was drawn: %s", h)
+	}
+	if !strings.Contains(h, ">Bash<") || !strings.Contains(h, ">Read<") {
+		t.Errorf("the rows are missing: %s", h)
+	}
+}
