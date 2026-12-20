@@ -29,7 +29,7 @@ func TestReleaseNotesHaveTheThreeReleasesNewestFirst(t *testing.T) {
 	src := read(t, releaseNotes)
 	var at []int
 	for _, h := range []string{"## v0.1.0-rc.15", "## v0.1.0-rc.14", "## v0.1.0-rc.13"} {
-		loc := regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(h)+` \(`).FindStringIndex(src)
+		loc := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(h) + ` \(`).FindStringIndex(src)
 		if loc == nil {
 			t.Fatalf("no heading line %q (followed by a parenthesis with its date or status)", h)
 		}
