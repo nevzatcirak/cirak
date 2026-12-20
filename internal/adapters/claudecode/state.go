@@ -122,6 +122,7 @@ type Machine struct {
 	decided, latched bool
 	v                Verdict
 	extFinding       ExtensionFinding // the D81 init finding of the refused init event
+	evidence         *StartEvidence   // ADR-041 T4: the checked init facts of this run (nil before the init, or for one that cannot be read)
 
 	initSeen, initOK bool
 	results          int
@@ -243,7 +244,9 @@ func (m *Machine) line(e Event) Action {
 	}
 	if e.Type == "system" && e.Subtype == "init" && !m.initSeen {
 		m.initSeen = true
-		if viol := m.checkInit(e.Init); len(viol) > 0 {
+		viol := m.checkInit(e.Init)
+		m.recordEvidence(e.Init, viol)
+		if len(viol) > 0 {
 			m.v.Violations = viol
 			m.v.InitDetail = m.initDetail(e.Init, viol)
 			m.interrupts = append(m.interrupts, "latch")
