@@ -86,6 +86,9 @@ func fixSandboxHelper(element string) fixBlock {
 }
 
 // fixAppArmorUserns is the block for Ubuntu 24.04's kernel.apparmor_restrict_unprivileged_userns=1, which stops bwrap from creating a user namespace.
+// The profile is a minimal one of this project's own (unconfined, userns allowed, a local include for site additions); it is not a copy of the profile that
+// Ubuntu ships for other programs, and the exact syntax depends on the installed apparmor ABI (review #1326 P3-4), so the operator checks it against the
+// profiles in /etc/apparmor.d before loading it.
 func fixAppArmorUserns() fixBlock {
 	return fixBlock{RunAs: "root", Why: "kernel.apparmor_restrict_unprivileged_userns is 1, so an unprivileged bwrap cannot create a user namespace; allow only /usr/bin/bwrap with a profile",
 		Cmds: []string{
@@ -102,7 +105,8 @@ func fixAppArmorUserns() fixBlock {
 		}}
 }
 
-// fixManagedRulesOnly is the block for allowManagedPermissionRulesOnly true in a managed settings file the worker run cannot get past.
+// fixManagedRulesOnly is the block for allowManagedPermissionRulesOnly true in a managed settings file the worker run cannot get past. `chmod --reference` is
+// GNU coreutils (the Linux hosts this runs on); where it is missing the operator sets the mode of the new file by hand (review #1326 P3-3).
 func fixManagedRulesOnly(file string) fixBlock {
 	f := fixq(file)
 	return fixBlock{RunAs: "root", Why: "remove the key from the managed settings file, after a backup that keeps owner and mode; Claude Code then applies the worker's allow rules again",
