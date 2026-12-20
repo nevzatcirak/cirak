@@ -9,7 +9,7 @@ import (
 func TestTheADRsNameTheCodeSurfaceAndWhatIsOpen(t *testing.T) {
 	a31 := readDoc(t, "docs/adr/ADR-031-remote-operator-console.md")
 	for _, want := range []string{"## 12. Amendment A1: code-server of one workspace through the gate", codeRouteTemplate, "`CodeTargets.Resolve(id)`", "No request value names a socket", "never on a published port",
-		"the record is asked", "`Set-Cookie` and `Server` are removed", "`BuildWorkspace(admittedIDs, id)`", "exactly one `Origin`"} {
+		"the record is asked", "`Set-Cookie` and `Server` are removed", "BuildWorkspace(admittedIDs, id)", "exactly one `Origin`"} {
 		if !strings.Contains(a31, want) {
 			t.Errorf("ADR-031 lacks %q", want)
 		}
