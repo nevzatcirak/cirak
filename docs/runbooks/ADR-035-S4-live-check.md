@@ -87,9 +87,17 @@ cirak worker add a --repo <owner>/<repo>          # --lifecycle <L> when there i
    is refused.
 3. Clones `https://github.com/<owner>/<repo>.git` into `<L>/<w>` without a login. When that fails (a private repository), the
    clone is retried after the GitHub login.
-4. Prints the two login commands (`CLAUDE_CONFIG_DIR=... claude auth login`, and `GH_CONFIG_DIR=... gh auth login ...
-   --insecure-storage --with-token < TOKEN_FILE` with the D79 token permissions), waits for Enter (`--no-wait`: checks once and
-   goes on) and checks them by the exit codes of `claude auth status` and `gh auth status` only. Nothing reads or prints a secret.
+4. Prints the links of the missing logins: the Claude step (`CLAUDE_CONFIG_DIR=... claude auth login`) and the GitHub fine-grained
+   token page `https://github.com/settings/personal-access-tokens/new` prefilled with the parameters GitHub documents (docs.github.com,
+   "Managing your personal access tokens", "Pre-filling fine-grained personal access token details using URL parameters": `name`,
+   `description`, `target_name`, `expires_in=30`, `contents=write`, `pull_requests=write`, `metadata=read`; the repository cannot be
+   prefilled, so the output says which one to select), then `GH_CONFIG_DIR=... gh auth login ... --insecure-storage --with-token <
+   TOKEN_FILE`. It then **polls** the two status commands (every 3 s, at most 10 minutes, Ctrl-C safe; `--no-wait` checks once and
+   goes on) instead of waiting for Enter, and checks them by the exit codes of `claude auth status` and `gh auth status` only.
+   `--json` prints the links and the state of each login as one JSON document on stdout (the steps go to stderr). `--gh-from <worker>`
+   reuses an existing worker's GitHub login: it copies that worker's `hosts.yml` (a regular file of the caller, mode 0600, never
+   overwriting one that exists) after `gh api repos/<owner>/<repo>` under the SOURCE worker's `GH_CONFIG_DIR` exits 0. There is no
+   `--claude-from`: see DESIGN-QUESTION 1 of task #1448. Nothing reads or prints a secret.
 5. Adds `<L>/<w>` to `harness.claude.worker_roots` through the backup-and-atomic-replace (the backup is `config.json.bak-<stamp>`),
    writes the recommended `worker_egress` only when none is set, runs the config check and restores the old file when it refuses.
 6. Runs the worker checks of `cirak doctor` (the worker profile, the managed settings, section 5's prerequisites). With no
