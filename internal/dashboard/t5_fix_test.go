@@ -75,6 +75,7 @@ func TestT5TailSaysCappedWhenTheRunIsLongerThanThePageShows(t *testing.T) {
 	// a newer run that is itself over the cap: the header and the first rows, then capped at its end
 	two := newTrSource(t5Model(trRunOf(1, prose("one")), trRunOf(2, t5Rows(250, func(i int) string { return fmt.Sprintf("r2 %d", i) })...)))
 	_, body, _ = t5Get(t, two, t5Tail+"?after=exec-1:1")
+	x = t5Capped{}
 	_ = jsonUnmarshal(body, &x)
 	if r := t5Decode(t, body); r.Run == nil || len(r.Items) != 100 || !r.More || x.Capped {
 		t.Errorf("newer long run, first answer: %s", body[:min(len(body), 300)])

@@ -39,7 +39,7 @@ func TestT5ScriptFollowsTheTailAndAnnouncesPolitely(t *testing.T) {
 		"responses": []any{
 			t5OK(t5Body("exec-2:5",
 				map[string]any{"k": "p", "t": "<img src=x onerror=alert(1)>"},
-				map[string]any{"k": "t", "n": "Bash", "i": "/session/claudecode/s/transcript/output/exec-2:7/input", "o": "/session/claudecode/s/transcript/output/exec-2:7/output"}), `"a"`),
+				map[string]any{"k": "t", "n": "Bash", "i": "/session/claudecode/" + trSession + "/transcript/output/exec-2:7/input", "o": "/session/claudecode/" + trSession + "/transcript/output/exec-2:7/output"}), `"a"`),
 			map[string]any{"status": 304, "headers": map[string]string{"ETag": `"a"`}},
 		},
 		"steps": []any{
@@ -60,7 +60,7 @@ func TestT5ScriptFollowsTheTailAndAnnouncesPolitely(t *testing.T) {
 	if !strings.Contains(items.HTML, "&lt;img src=x onerror=alert(1)&gt;") || strings.Contains(items.HTML, "<img") {
 		t.Errorf("the row is not text: %s", items.HTML)
 	}
-	if !strings.Contains(items.HTML, `<a href="/session/claudecode/s/transcript/output/exec-2:7/input">show input</a>`) || !strings.Contains(items.HTML, ">Bash<") {
+	if !strings.Contains(items.HTML, `<a href="/session/claudecode/`+trSession+`/transcript/output/exec-2:7/input">show input</a>`) || !strings.Contains(items.HTML, ">Bash<") {
 		t.Errorf("the tool row: %s", items.HTML)
 	}
 	if !strings.Contains(items.HTML, "shown row") {
@@ -226,7 +226,7 @@ func TestT5ScriptDrawsOnlySessionLinks(t *testing.T) {
 	res := runJS(t, map[string]any{
 		"dom": t5DOM(t5After),
 		"responses": []any{t5OK(t5Body("exec-2:5",
-			map[string]any{"k": "t", "n": "Bash", "i": "javascript:alert(1)", "o": "/session/claudecode/s/transcript/output/exec-2:7/output"},
+			map[string]any{"k": "t", "n": "Bash", "i": "javascript:alert(1)", "o": "/session/claudecode/" + trSession + "/transcript/output/exec-2:7/output"},
 			map[string]any{"k": "t", "n": "Read", "i": "//evil.example/x", "o": "/api/state"},
 		), `"a"`)},
 		"steps": []any{map[string]any{"advance": 2000, "read": t5Read}},

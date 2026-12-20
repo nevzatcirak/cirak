@@ -11,7 +11,8 @@ import (
 // shape of ADR-040 section 4.2 (polling with a cursor, no stream; ADR-040 S1 is not accepted, so the route is this ADR's own). It answers the rows of
 // the LATEST run after the cursor, built by the page's own path (transcriptRun: clean, redact, the e-mail rule, the caps; a tool row carries its
 // name, a file tool's path and the per-item links, never an input or an output, invariant 8). At most trTailMax rows a response; the rest on the next
-// poll. A newer run comes with its header, and "skip" when rows between the cursor and it were never sent. A cursor the history does not match (an
+// poll. A newer run comes with its header, and "skip" when rows between the cursor and it were never sent; "capped" when the follower has the
+// last row the page can show of a run that has more. A cursor the history does not match (an
 // unknown run, a row count past its run, a malformed value) is answered "reset" and nothing else: a stale or crafted cursor never brings content at or
 // before it. The model is read through the dashboard's one-second single-flight cache (d.model): one source read a second per cursor, an ETag on
 // the body and 304 when unchanged; every response is no-store (the shell).
@@ -44,6 +45,9 @@ type trTail struct {
 	More   bool         `json:"more,omitempty"`
 	Skip   bool         `json:"skip,omitempty"`
 	Reset  bool         `json:"reset,omitempty"`
+	// Capped: the follower has every row the page can show of the latest run, and the run has more (the page's cap of trMaxItems rows or its text
+	// budget, "N more entries not shown"): nothing past it will ever come, so the script says so and stops (review #1386 P2-1).
+	Capped bool `json:"capped,omitempty"`
 }
 
 // trTailCursorMax bounds the cursor kept in the cache key; the gate passes only the item shape, which is shorter.
@@ -151,6 +155,7 @@ func (d *dash) buildTail(m TranscriptModel, harness, id string, has bool, after 
 		out.Items = append(out.Items, tailItem(it))
 	}
 	out.More = end < len(tr.Items)
+	out.Capped = !out.More && tr.More != ""
 	out.Cursor = tailCursor(runs[last].ExecutionID, end)
 	if out.Cursor == "" {
 		return reset
