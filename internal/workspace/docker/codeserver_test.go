@@ -253,3 +253,23 @@ func TestNoPortIsPublishedForACodeServerWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// Start opens the way in for a code-server workspace, so the console can reach it without a call to CodeServer first.
+func TestStartOpensTheCodeForwarder(t *testing.T) {
+	r := newCSRig(t, nil)
+	r.running(t)
+	if len(r.listens) != 1 || r.listens[0] != state+"/"+string(wsA)+"|code.sock" {
+		t.Fatalf("forwarders opened by Start: %v", r.listens)
+	}
+	// a template without the app opens none
+	r2 := newCSRig(t, nil)
+	if _, err := r2.p.Create(context.Background(), workspace.Spec{ID: wsA, Root: "/srv/work/proj", Template: "plain"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r2.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if len(r2.listens) != 0 {
+		t.Errorf("a template without code_server opened %v", r2.listens)
+	}
+}
