@@ -20,6 +20,7 @@ const (
 	ExtNew      = "new"      // observed, not approved: the action approves it
 	ExtDenied   = "denied"   // a denied connector: listed, never approvable
 	ExtRemoved  = "removed"  // approved but no longer observed: the action drops it
+	ExtBuiltin  = "builtin"  // a plugin every start reports (claudecode.BuiltinBaseline): needs no approval, is never new or removed, and is kept when an approval writes the observed names
 )
 
 // Closed refusals of the approval. Each is a word the audit line and the page may show.
@@ -84,6 +85,8 @@ func (st ExtensionStore) build(worker string, account bool, deny []string) (Exte
 		for _, n := range obs {
 			row := ExtensionRow{Kind: kind, Name: n}
 			switch {
+			case kind == "plugin" && isBuiltinPlugin(n):
+				row.State = ExtBuiltin
 			case kind == "mcp" && pol.IsDenied(n):
 				row.State = ExtDenied
 			case has(app, n):
@@ -92,7 +95,7 @@ func (st ExtensionStore) build(worker string, account bool, deny []string) (Exte
 				row.State = ExtNew
 				v.New++
 			}
-			if row.State == ExtApproved || row.State == ExtNew {
+			if row.State == ExtApproved || row.State == ExtNew || row.State == ExtBuiltin {
 				if kind == "plugin" {
 					want.Plugins = append(want.Plugins, n)
 				} else {
@@ -102,7 +105,7 @@ func (st ExtensionStore) build(worker string, account bool, deny []string) (Exte
 			v.Rows = append(v.Rows, row)
 		}
 		for _, n := range app {
-			if !has(obs, n) {
+			if !has(obs, n) && !(kind == "plugin" && isBuiltinPlugin(n)) {
 				v.Rows = append(v.Rows, ExtensionRow{Kind: kind, Name: n, State: ExtRemoved})
 				v.Removed++
 			}
@@ -179,4 +182,14 @@ func uniqSorted(l []string) []string {
 		}
 	}
 	return out
+}
+
+// isBuiltinPlugin reports whether name is one of the builtin plugins every start of the pinned CLI reports (claudecode.BuiltinBaseline).
+func isBuiltinPlugin(name string) bool {
+	for _, b := range claudecode.BuiltinBaseline {
+		if name == b {
+			return true
+		}
+	}
+	return false
 }

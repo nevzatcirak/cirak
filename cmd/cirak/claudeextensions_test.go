@@ -111,3 +111,49 @@ func TestClaudeWorkerExtensionsConfig(t *testing.T) {
 		t.Error("a non-boolean opt-in was accepted")
 	}
 }
+
+// Live S4 (rc.14): the six builtin plugins every start reports are shown as builtin, never as "new plugin", and they alone make nothing to approve. The approval
+// still writes the observed names (the approved file keeps them, as before).
+func TestClaudeExtensionsShowsTheBuiltinPluginsAsBuiltin(t *testing.T) {
+	d, out, _, st := clExtDeps(t, "approve wb\n", accountOn)
+	obs := append(append([]string{}, claudecode.BuiltinBaseline...), "design")
+	if err := st.Save("wb", true, claudecode.ExtensionSet{Version: 1, Plugins: obs}); err != nil {
+		t.Fatal(err)
+	}
+	if code := runClaudeExtensions([]string{"show", "wb"}, d); code != 0 {
+		t.Fatalf("show %d\n%s", code, out)
+	}
+	for _, b := range claudecode.BuiltinBaseline {
+		if strings.Contains(out.String(), "new plugin: "+b) {
+			t.Errorf("builtin %s is listed as new:\n%s", b, out)
+		}
+		if !strings.Contains(out.String(), "builtin plugin (no approval needed): "+b) {
+			t.Errorf("builtin %s is not listed as builtin:\n%s", b, out)
+		}
+	}
+	if !strings.Contains(out.String(), "new plugin: design") {
+		t.Errorf("a real new plugin is not listed:\n%s", out)
+	}
+	// builtins alone: nothing to approve, nothing written
+	d, out, _, st = clExtDeps(t, "approve wb\n", accountOn)
+	if err := st.Save("wb", true, claudecode.ExtensionSet{Version: 1, Plugins: append([]string{}, claudecode.BuiltinBaseline...)}); err != nil {
+		t.Fatal(err)
+	}
+	if code := runClaudeExtensions([]string{"approve", "wb"}, d); code != 0 || !strings.Contains(out.String(), "already equals") {
+		t.Fatalf("builtins only: %d\n%s", code, out)
+	}
+	if _, found, _ := st.Load("wb", false); found {
+		t.Error("an approval of builtins alone wrote the approved set")
+	}
+	// beside a real change the approval records the builtins with it
+	d, out, _, st = clExtDeps(t, "approve wb\n", accountOn)
+	if err := st.Save("wb", true, claudecode.ExtensionSet{Version: 1, Plugins: obs}); err != nil {
+		t.Fatal(err)
+	}
+	if code := runClaudeExtensions([]string{"approve", "wb"}, d); code != 0 {
+		t.Fatalf("approve %d\n%s", code, out)
+	}
+	if got, _, _ := st.Load("wb", false); len(got.Plugins) != len(obs) {
+		t.Errorf("approved %v", got.Plugins)
+	}
+}
