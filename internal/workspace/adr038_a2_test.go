@@ -306,7 +306,7 @@ func TestADR038A2FollowsTheCitedPageAndPinsWhatTheReviewFound(t *testing.T) {
 		t.Error("\"prints it once\" is not on the authentication page")
 	}
 	a2Need(t, "section 2.3", s, "the token prints to the terminal after you approve access in the browser", "`claude auth status --text`", "Sign-in ends", "generates \"a one-year OAuth token\"", "it ranks fifth")
-	a2Need(t, "section 1", a2Section(t, s, "## 1. Container mode is the primary target (D89)"), "D84 / A1 row 2", "macOS and Windows")
+	a2Need(t, "section 1", a2Section(t, s, "## 1. Container mode is the primary target (D89)"), "D84 / A1 row 2", "**macOS and Windows.**", "(they stay host-only)")
 	a2Need(t, "section 2.1", s, "`profiles.json` (mode 0600, in a 0700 directory", "(0600, created `O_EXCL|O_NOFOLLOW`")
 	a2Need(t, "section 2.5", a2Section(t, s, "## 2. Harness profiles (D90)"), "an untrusted workspace gets no GitHub login and cannot push")
 	rows := map[string][]string{}
