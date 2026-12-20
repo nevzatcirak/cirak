@@ -218,7 +218,7 @@ func TestExtensionsScriptIsOnePinnedPost(t *testing.T) {
 		t.Errorf("%d fetch calls", n)
 	}
 	for _, want := range []string{"method: 'POST'", "'X-Cirak-Console-Action': '1'", "'Content-Type': 'application/json'", "'/workers/' + worker + '/extensions/approve'",
-		"/^[a-z0-9]{1,8}$/.test(worker)", "/^[0-9a-f]{64}$/.test(digest)", "credentials: 'same-origin'", "redirect: 'error'", "JSON.stringify({ digest: digest })"} {
+		"/^[a-z0-9]{1,8}$/.test(worker)", "/^[0-9a-f]{64}$/.test(digest)", "credentials: 'same-origin'", "redirect: 'error'", "{ digest: digest }", "JSON.stringify(body)", "send('/workers/add', body,", "/^[a-z0-9]{1,8}$/.test(name)"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the script lacks %q", want)
 		}

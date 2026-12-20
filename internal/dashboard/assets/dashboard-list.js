@@ -14,8 +14,8 @@
     var live = byId('live');
     var q = fq.value.slice(0, 64), state = fstate.value, harness = fharness.value;
     if (live) {
-      // one table: the session rows are filtered, and a group header row whose rows are all hidden is hidden with them (ADR-023 A2 S3)
-      // the Agents table (D78) and the repository groups are two tbody elements: both are filtered
+      // rows are filtered; a group header whose rows are all hidden is hidden too (ADR-023 A2 S3)
+      // the Agents table (D78) and the groups are two tbody elements: both are filtered
       var sessionRows = [], groupRows = [];
       live.querySelectorAll('tr').forEach(function (r) {
         if (r.getAttribute('data-state')) { sessionRows.push(r); }
@@ -42,8 +42,7 @@
     applySessionFilter();
   }
 
-  // the sessions list, rebuilt from the model: grouped by repository (the session's root) exactly as the server groups it (groups.go): the groups
-  // are ordered by the newest activity of their rows (newest first, a row without a time is oldest, ties by root), the rows keep the list's order.
+  // the list rebuilt from the model, grouped by root as the server does (groups.go): groups by newest activity (a row without a time is oldest, ties by root).
   function sessionRow(s) {
     var tr = el('tr');
     tr.setAttribute('data-harness', s.harness);
@@ -67,7 +66,7 @@
       if (href) { var b = el('a', s.id); b.setAttribute('href', href); td.appendChild(b); } else { td.appendChild(el('code', s.id)); }
       archivedChip();
     }
-    // a non-empty lifecycle root, guard and current execution are text of the title line (empty ones are not shown at all)
+    // lifecycle root, guard and current execution are title text (empty ones are not shown)
     function extra(label, code, text) {
       td.appendChild(el('br'));
       var sp = el('span', null, 'label');
@@ -104,7 +103,7 @@
     list.forEach(function (s) {
       var g = byRoot[s.root];
       if (!g) {
-        // the group label matches the server (groups.go): root_label, disambiguated like the short paths
+        // the group label matches the server (groups.go)
         var label = s.root ? (s.root_label || s.path_short) : 'No repository path';
         g = { root: s.root, label: label, rows: [], newest: '' }; byRoot[s.root] = g; order.push(g);
       }
@@ -131,7 +130,7 @@
     gr.appendChild(th);
     return gr;
   }
-  // D78: a session of a configured agent workspace is a row of the Agents table, not of a repository group
+  // D78: a session of an agent workspace is a row of the Agents table
   function agentRow(s) {
     var tr = el('tr');
     tr.setAttribute('data-harness', s.harness);
@@ -194,7 +193,7 @@
     var wrap = el('div', null, 'table-wrap');
     wrap.setAttribute('tabindex', '0');
     wrap.setAttribute('role', 'region');
-    // with an Agents table above, the two regions need distinct names (the server does the same)
+    // with an Agents table above, the two regions need distinct names
     wrap.setAttribute('aria-labelledby', withAgents ? 'h-groups-cap' : 'h-main');
     var table = el('table', null, 'sessions');
     var gcap = el('caption', 'Sessions grouped by repository', 'visually-hidden');

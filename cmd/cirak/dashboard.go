@@ -48,7 +48,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), Extensions: extensionsSource(env)})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1")})
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +111,14 @@ func extensionsServiceFromEnv(env func(string) string) *extensionsService {
 		return nil
 	}
 	return svc
+}
+
+// workerAddSource is the dashboard's read-only source of the add-worker page (D91); a nil interface when there is none (never a typed nil).
+func workerAddSource(env func(string) string, readOnly bool) dashboard.WorkerAddSource {
+	if svc := workerAddServiceFromEnv(env, readOnly); svc != nil {
+		return svc
+	}
+	return nil
 }
 
 // extensionsSource is the dashboard's read-only source of the worker extension page; a nil interface when there is none (never a typed nil).

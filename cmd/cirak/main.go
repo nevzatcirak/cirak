@@ -279,6 +279,16 @@ func main() {
 		log.Fatal(err)
 	}
 	defer esock.Close()
+	// D91 (task #1448): the add-worker socket, and the end of an add whose restart brought this Bridge up.
+	wsvc := workerAddServiceFromEnv(env, cfg.readOnly)
+	wsock, err := openWorkersSocket(env, wsvc, cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer wsock.Close()
+	if wsvc != nil && !cfg.readOnly {
+		go wsvc.Resume()
+	}
 	srv := newMCPHTTPServer(cfg.addr, bridgeMux(mcpServer, cfg.remote.Mode()))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

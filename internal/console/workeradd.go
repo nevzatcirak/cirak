@@ -37,9 +37,9 @@ func indexSlash(s string) int { return bytes.IndexByte([]byte(s), '/') }
 
 func hasGitSuffix(s string) bool { return len(s) >= 4 && s[len(s)-4:] == ".git" }
 
-// decodeWorkerAdd decodes the body strictly. The decoder reads tokens, so a duplicate key is seen as it is read; a backslash anywhere is refused so that no
+// DecodeWorkerAdd decodes the body strictly; the Bridge's socket uses this same decoder, so the gate and the socket cannot disagree about what a valid body is. The decoder reads tokens, so a duplicate key is seen as it is read; a backslash anywhere is refused so that no
 // escape can spell a key or a value past the checks (F4 of the review of #1349).
-func decodeWorkerAdd(raw []byte) (WorkerAddRequest, bool) {
+func DecodeWorkerAdd(raw []byte) (WorkerAddRequest, bool) {
 	var req WorkerAddRequest
 	if bytes.IndexByte(raw, '\\') >= 0 {
 		return req, false

@@ -252,7 +252,7 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
 	if wt.add {
-		req, ok := decodeWorkerAdd(raw)
+		req, ok := DecodeWorkerAdd(raw)
 		if !ok {
 			return nil, "", false
 		}
