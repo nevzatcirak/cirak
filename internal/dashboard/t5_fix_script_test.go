@@ -67,3 +67,21 @@ func TestT5ScriptDrawsOnlyThisSessionsItemLinks(t *testing.T) {
 		t.Errorf("only the two links of this session's item may be drawn: %s", h)
 	}
 }
+
+// The reviewers' probe: the page already shows the first 200 rows, so the first answer is capped with no row at all; it still stops with the sentence.
+func TestT5ScriptStopsOnACappedAnswerWithNoRows(t *testing.T) {
+	body := t5Body("exec-1:200")
+	body["items"] = []any{}
+	body["capped"] = true
+	res := runJS(t, map[string]any{
+		"dom":       t5DOM("exec-1:200"),
+		"responses": []any{t5OK(body, `"c"`)},
+		"steps":     []any{map[string]any{"advance": 2000, "read": t5Read}, map[string]any{"advance": 60000}},
+	})
+	if len(res.Log.Fetches) != 1 {
+		t.Errorf("%d requests: polling went on after a capped answer with no rows", len(res.Log.Fetches))
+	}
+	if say := res.el(t, 0, "tr-live-say").Text; !strings.Contains(say, "longer than this page shows") {
+		t.Errorf("the region says %q", say)
+	}
+}
