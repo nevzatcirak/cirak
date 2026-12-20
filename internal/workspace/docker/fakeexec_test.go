@@ -105,7 +105,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 			return true
 		}
 		question := false // AG1: execRunning is about the run's exec, not the holder question before it
-		if c := strs(e.Body["Cmd"]); len(c) >= 2 && c[0] == WrapperPath && c[1] == "holders" {
+		if c := strs(e.Body["Cmd"]); len(c) >= 2 && c[0] == AgentPath && c[1] == "holders" {
 			question = true
 		}
 		writeJSON(w, 200, map[string]any{"Running": e.Running || d.execRunning && !question, "ExitCode": e.Exit, "Pid": 4242})
@@ -140,7 +140,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		var mu sync.Mutex
 		so, se := muxWriter{&mu, conn, 1}, muxWriter{&mu, conn, 2}
 		var code int
-		if cmd := strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == WrapperPath && cmd[1] == "holders" {
+		if cmd := strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == AgentPath && cmd[1] == "holders" {
 			code = d.serveHolders(cmd[1:], so)
 		} else if script != nil {
 			code = script(so, se, conn)
@@ -258,5 +258,5 @@ func (d *fakeDaemon) serveHolders(args []string, so io.Writer) int {
 		answer(args[1], args[2], wsagent.VerdictUnknown, time.Now())
 		return 0
 	}
-	return wsrun.Run(args, wsrun.Options{Stdout: so, Agent: ag})
+	return wsagent.Main(args, so, *ag)
 }

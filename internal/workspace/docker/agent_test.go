@@ -13,7 +13,7 @@ import (
 )
 
 // ADR-038 A1 AG1 (D86 item 2 DQ1): the host's scan cannot see a container's processes, so before every Claude start in a workspace the Bridge asks
-// the workspace agent (the wrapper from the read-only volume, `holders <dir> <nonce>`, over Engine exec) and starts only on a fresh "none".
+// the workspace agent (cirak-ws-agent from the read-only volume, `holders <dir> <nonce>`, over Engine exec) and starts only on a fresh "none".
 
 var reNonce = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -26,7 +26,7 @@ func (r *rig) holderBodies() []map[string]any {
 		if strings.HasSuffix(rq.Path, "/exec") {
 			var b map[string]any
 			_ = json.Unmarshal(rq.Body, &b)
-			if c := strs(b["Cmd"]); len(c) >= 2 && c[0] == WrapperPath && c[1] == "holders" {
+			if c := strs(b["Cmd"]); len(c) >= 2 && c[0] == AgentPath && c[1] == "holders" {
 				out = append(out, b)
 			}
 		}
@@ -72,7 +72,7 @@ func TestAClaudeStartAsksTheAgentFirstAndStartsOnAFreshNone(t *testing.T) {
 		if strings.HasSuffix(rq.Path, "/exec") {
 			var b map[string]any
 			_ = json.Unmarshal(rq.Body, &b)
-			if c := strs(b["Cmd"]); len(c) >= 2 && c[0] == WrapperPath && (c[1] == "holders" || c[1] == "run") {
+			if c := strs(b["Cmd"]); len(c) >= 2 && (c[0] == AgentPath && c[1] == "holders" || c[0] == WrapperPath && c[1] == "run") {
 				first = c[1]
 				break
 			}
@@ -176,8 +176,8 @@ func TestTheAgentsAnswerIsTheAttachedHumanSignal(t *testing.T) {
 	}
 }
 
-// A workspace without the Claude CLI has no agent on its volume: its attached-human signal stays the exec listing, and nothing is asked.
-func TestAWorkspaceWithoutTheClaudeCLIIsNotAsked(t *testing.T) {
+// A workspace without the agent: its attached-human signal stays the exec listing, and nothing is asked.
+func TestAWorkspaceWithoutTheAgentIsNotAsked(t *testing.T) {
 	r := startedRig(t)
 	if n, ok, err := r.p.Attached(context.Background(), wsA); n != 0 || !ok || err != nil {
 		t.Fatalf("%d %v %v", n, ok, err)

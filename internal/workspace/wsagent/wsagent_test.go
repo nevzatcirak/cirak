@@ -300,3 +300,21 @@ func TestThePackageMakesNoOSCallOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// The binary's command line: --version for the start-time probe, holders for the question, nothing else.
+func TestMainAnswersVersionAndHoldersOnly(t *testing.T) {
+	var out bytes.Buffer
+	if code := Main([]string{"--version"}, &out, agent(newFS(nil))); code != 0 || out.String() != VersionLine+"\n" {
+		t.Fatalf("--version: %d %q", code, out.String())
+	}
+	out.Reset()
+	if code := Main([]string{"holders", "/work", nonce}, &out, agent(newFS(nil))); code != 0 || !strings.Contains(out.String(), `"verdict":"none"`) {
+		t.Fatalf("holders: %d %q", code, out.String())
+	}
+	for _, argv := range [][]string{nil, {"run"}, {"--version", "x"}, {"holders"}, {"HOLDERS", "/work", nonce}} {
+		out.Reset()
+		if code := Main(argv, &out, agent(newFS(nil))); code != 125 || out.Len() != 0 {
+			t.Errorf("%q: %d %q", argv, code, out.String())
+		}
+	}
+}

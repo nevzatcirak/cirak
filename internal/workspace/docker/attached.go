@@ -63,15 +63,15 @@ func (p *Provider) Attached(ctx context.Context, id workspace.ID) (n int, reliab
 	return p.agentAttached(ctx, id, n)
 }
 
-// agentAttached adds the agent's answer to the exec count (AG1, DQ1: the attached-human signal is the same answer): in a workspace whose template has
-// the Claude CLI (so its volume has the agent), a claude anywhere in the container is an attached human, and an agent that cannot answer freshly makes
-// the signal unreliable. A workspace without the Claude CLI has no agent: its signal stays the exec listing.
+// agentAttached adds the agent's answer to the exec count (AG1, DQ1: the attached-human signal is the same answer): in a workspace whose template
+// enables the agent, a claude anywhere in the container is an attached human, and an agent that cannot answer freshly makes the signal unreliable.
+// A workspace without the agent (it cannot run Claude either) keeps the exec listing.
 func (p *Provider) agentAttached(ctx context.Context, id workspace.ID, n int) (int, bool, error) {
 	r, err := p.known(ctx, id)
 	if err != nil {
 		return 0, false, err
 	}
-	if tpl, ok := p.cfg.Templates.Lookup(r.Template); !ok || !tpl.Apps.ClaudeCLI {
+	if tpl, ok := p.cfg.Templates.Lookup(r.Template); !ok || !tpl.Apps.Agent {
 		return n, true, nil
 	}
 	h, err := p.agentCheck(id).Holders(ctx, "/")

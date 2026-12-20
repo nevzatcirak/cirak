@@ -105,6 +105,23 @@ func Serve(ctx context.Context, a Agent, argv []string, stdout io.Writer) int {
 	return 0
 }
 
+// VersionLine is what `cirak-ws-agent --version` prints: the start-time probe of an enabled app (ADR-038 A1 VP1).
+const VersionLine = "cirak-ws-agent 1"
+
+// Main is the agent binary's whole command line: `--version`, or `holders <dir> <nonce>` (Serve). Anything else writes nothing and returns 125.
+func Main(argv []string, stdout io.Writer, a Agent) int {
+	if len(argv) == 1 && argv[0] == "--version" && stdout != nil {
+		if _, err := io.WriteString(stdout, VersionLine+"\n"); err != nil {
+			return 125
+		}
+		return 0
+	}
+	if len(argv) >= 1 && argv[0] == "holders" {
+		return Serve(context.Background(), a, argv[1:], stdout)
+	}
+	return 125
+}
+
 // Channel carries one question to a workspace's agent and returns its raw answer (the agent's stdout). An error, a non-zero exit included, is no
 // answer whatever the bytes say.
 type Channel interface {

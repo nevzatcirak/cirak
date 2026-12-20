@@ -59,7 +59,7 @@ type fakeDaemon struct {
 	probeMode   string
 	execScript  func(stdout, stderr, raw io.Writer) int
 	execRunning bool
-	// AG1: the holder question (`cirak-ws-run holders <dir> <nonce>`). agentMode "" runs the REAL agent over agentFS (nil: a /proc with no candidate); other modes
+	// AG1: the holder question (`cirak-ws-agent holders <dir> <nonce>`). agentMode "" runs the REAL agent over agentFS (nil: a /proc with no candidate); other modes
 	// are a hostile or broken agent: silent, exit1 (a good answer and exit 1), malformed, stale, replay, unknown.
 	agentMode string
 	agentHook func() // called once while a holder question runs (its exec is running), then cleared

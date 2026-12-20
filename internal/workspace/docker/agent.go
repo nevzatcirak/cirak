@@ -11,8 +11,8 @@ import (
 )
 
 // ADR-038 A1 AG1 (D86 item 2 DQ1): the host's single-writer scan does not see a container's processes (subordinate uids, the container's mount
-// namespace), so a human's `claude --resume` in a code-server terminal is invisible to it. The workspace agent answers instead: the wrapper from the
-// read-only volume, run as `holders <dir> <nonce>` over Engine exec (ADR-038 D67 Q3: Engine API exec in Docker mode until the dial-back agent), runs
+// namespace), so a human's `claude --resume` in a code-server terminal is invisible to it. The workspace agent answers instead: cirak-ws-agent from
+// the read-only volume (`apps.agent`), run as `holders <dir> <nonce>` over Engine exec (ADR-038 D67 Q3: Engine API exec in Docker mode until the dial-back agent), runs
 // the shared claudecode.HolderScan over the workspace's own /proc. A Claude start, and the attached-human signal of 6.1, need a fresh answer.
 
 // agentChannel is the Engine exec channel to one workspace's agent.
@@ -24,7 +24,7 @@ type agentChannel struct {
 // Ask runs the question as an exec of its own (recorded as the runner's, so it is never an attached human): no environment, no stdin, no TTY, from
 // the root. The answer is stdout, bounded; stderr is read and dropped; anything but exit 0 is no answer.
 func (c agentChannel) Ask(ctx context.Context, dir, nonce string) ([]byte, error) {
-	id, err := c.p.eng.CreateExec(ctx, ContainerName(c.id), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: "/", Cmd: []string{WrapperPath, "holders", dir, nonce}})
+	id, err := c.p.eng.CreateExec(ctx, ContainerName(c.id), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: "/", Cmd: []string{AgentPath, "holders", dir, nonce}})
 	if err != nil {
 		return nil, fail(err)
 	}
