@@ -273,3 +273,69 @@ func TestStartOpensTheCodeForwarder(t *testing.T) {
 		t.Errorf("a template without code_server opened %v", r2.listens)
 	}
 }
+
+// Review #1426 P3-2: Delete closes both ways in. A container that stopped without the Bridge's Stop (an OOM, an outside `docker stop`) leaves its listeners open, and a deleted workspace has none.
+func TestDeleteClosesTheCodeAndTheOpenCodeForwarderOfTheWorkspace(t *testing.T) {
+	var cf []*fakeFwd
+	var mu sync.Mutex
+	d := newDelRigWith(t, true, 0, func(c *Config) {
+		c.CodeServer = &CodeServerConfig{
+			Upstream: func(context.Context, workspace.ID) (net.Conn, error) {
+				a, b := net.Pipe()
+				_ = b.Close()
+				return a, nil
+			},
+			Listen: func(dir, name string, _ func(context.Context) (net.Conn, error)) (Forwarder, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				f := &fakeFwd{path: dir + "/" + name}
+				cf = append(cf, f)
+				return f, nil
+			},
+		}
+	})
+	ctx := context.Background()
+	if err := d.p.ensureCodeForwarder(wsA); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.p.ensureForwarder(wsA); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	oc := append([]*fakeFwd(nil), d.fwds...)
+	d.mu.Unlock()
+	if len(cf) != 1 || len(oc) != 1 || cf[0].isClosed() || oc[0].isClosed() {
+		t.Fatalf("setup: %d code and %d OpenCode forwarders", len(cf), len(oc))
+	}
+	if err := d.p.Delete(ctx, wsA, d.rcpt); err != nil {
+		t.Fatal(err)
+	}
+	if !cf[0].isClosed() || !oc[0].isClosed() {
+		t.Errorf("after Delete: code forwarder closed %v, OpenCode forwarder closed %v", cf[0].isClosed(), oc[0].isClosed())
+	}
+}
+
+// Review #1427 finding 2 (c): the second close in Stop is for a CodeServer call that lands while the container is still stopping; without it that call leaves a way in to a stopped workspace.
+func TestACodeForwarderOpenedWhileStopIsStoppingDoesNotOutliveTheStop(t *testing.T) {
+	r := newCSRig(t, nil)
+	r.running(t)
+	ctx := context.Background()
+	r.d.onStop = func() {
+		if _, err := r.p.CodeServer(ctx, wsA); err != nil {
+			t.Errorf("the interleaved CodeServer: %v", err)
+		}
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.fwds) != 2 {
+		t.Fatalf("the interleaving did not happen: %d forwarders", len(r.fwds))
+	}
+	for i, f := range r.fwds {
+		if !f.isClosed() {
+			t.Errorf("code forwarder %d is still open after Stop: a stopped workspace has an open way in", i)
+		}
+	}
+}

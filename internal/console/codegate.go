@@ -255,17 +255,18 @@ func (g *Gate) serveCode(w http.ResponseWriter, r *http.Request, peer string) {
 		Transport:     cs.transport(socket),
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
-			setSecurityHeaders(resp.Header)
-			resp.Header.Del("Set-Cookie") // a process in a workspace cannot plant a cookie on the shared code host
-			resp.Header.Del("Server")
+			// The response of a workspace process reaches the browser on the shared code origin: an ALLOW-list (reviews #1426 and #1427), then the gate's own headers.
+			cleanCodeResponse(resp.Header, resp.StatusCode, ct.host)
+			resp.Trailer = nil
+			setCodeSecurityHeaders(resp.Header)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			setSecurityHeaders(w.Header())
+			setCodeSecurityHeaders(w.Header())
 			http.Error(w, "bad gateway", http.StatusBadGateway)
 		},
 	}
-	for _, h := range []string{"Cache-Control", "Referrer-Policy", "X-Content-Type-Options"} {
+	for _, h := range []string{"Cache-Control", "Referrer-Policy", "X-Content-Type-Options", "Content-Security-Policy"} {
 		w.Header().Del(h) // ModifyResponse and the error handler set them on the way out: one value each, never ours beside the workspace's
 	}
 	if r.Body != nil && r.Body != http.NoBody {
@@ -377,4 +378,52 @@ func (c CodeLink) BuildWorkspace(admittedIDs []string, id string) (string, bool)
 		}
 	}
 	return "", false
+}
+
+// codeResponseAllowed is the response headers of a workspace process that the browser may see (canonical form). Everything else is dropped: Set-Cookie and Set-Cookie2, Service-Worker-Allowed,
+// Clear-Site-Data, Strict-Transport-Security, Refresh, Content-Security-Policy and X-Frame-Options, Alt-Svc, Link, Access-Control-*, Content-Disposition, Report-To and the rest. A header the
+// list does not name is dropped, so a header invented tomorrow is dropped too. Content-Disposition is left out on purpose (downloads are off: --disable-file-downloads).
+var codeResponseAllowed = map[string]bool{
+	"Content-Type": true, "Content-Length": true, "Content-Encoding": true, "Content-Range": true, "Accept-Ranges": true, "Etag": true, "Last-Modified": true, "Vary": true,
+	"Content-Language": true, "Date": true,
+}
+
+// codeUpgradeAllowed is added on a 101: the handshake of the one protocol switch served.
+var codeUpgradeAllowed = map[string]bool{
+	"Connection": true, "Upgrade": true, "Sec-Websocket-Accept": true, "Sec-Websocket-Protocol": true, "Sec-Websocket-Extensions": true,
+}
+
+// cleanCodeResponse keeps only the allowed headers. Location stays only on a redirect or a creation and only as a relative reference or an https URL of the same code host the request was
+// admitted on (never another host, a scheme-relative URL, a backslash or another scheme).
+func cleanCodeResponse(h http.Header, status int, codeHost string) {
+	loc := h.Get("Location")
+	for k := range h {
+		if codeResponseAllowed[k] || (status == http.StatusSwitchingProtocols && codeUpgradeAllowed[k]) {
+			continue
+		}
+		delete(h, k)
+	}
+	if (status >= 300 && status < 400 || status == http.StatusCreated) && codeLocationOK(loc, codeHost) {
+		h.Set("Location", loc)
+	}
+}
+
+func codeLocationOK(loc, codeHost string) bool {
+	if loc == "" || len(loc) > 2048 || strings.ContainsAny(loc, "\\\r\n\x00") || strings.HasPrefix(loc, "//") {
+		return false
+	}
+	u, err := url.Parse(loc)
+	if err != nil || u.User != nil {
+		return false
+	}
+	if u.Scheme == "" && u.Host == "" {
+		return true // a relative reference: it resolves against the code host
+	}
+	return u.Scheme == "https" && u.Host == codeHost && u.Opaque == ""
+}
+
+// setCodeSecurityHeaders is setSecurityHeaders plus the frame protection of the shared code origin: the editor's own frames are same-origin, nothing else may frame it.
+func setCodeSecurityHeaders(h http.Header) {
+	setSecurityHeaders(h)
+	h.Set("Content-Security-Policy", "frame-ancestors 'self'")
 }

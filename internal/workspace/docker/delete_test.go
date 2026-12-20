@@ -54,10 +54,19 @@ func tmpArt(t *testing.T) string {
 // newDelRig makes a workspace with its proxy and egress network, exports it for real, and records it dormant with that receipt; delete is configured unless off.
 func newDelRig(t *testing.T, on bool, stashes int) *delRig {
 	t.Helper()
+	return newDelRigWith(t, on, stashes, nil)
+}
+
+// newDelRigWith is newDelRig with a change to the Config (the code-server tests of #1430 turn CodeServer on).
+func newDelRigWith(t *testing.T, on bool, stashes int, mod func(*Config)) *delRig {
+	t.Helper()
 	art := tmpArt(t)
 	r := newOCRig(t, func(c *Config, _ *OpenCodeConfig) {
 		if on {
 			c.Delete = &DeleteConfig{ArtifactDir: art}
+		}
+		if mod != nil {
+			mod(c)
 		}
 	})
 	ctx := context.Background()
