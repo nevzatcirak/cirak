@@ -21,7 +21,7 @@ template for a small Go repo and see `go version` inside" cannot be done with th
 |---|---|---|
 | TW1 (template format 2), T1 (resolver), RG1 (registries), T2 (build step), VP1 (read-only volume), CC1 (experimental Cirak container) | merged (PRs #1322, #1334, #1345, #1381, #1380, #1398) | parsing and validation are RUNNABLE (1.x, 2.x); resolver and build are not called by any command |
 | CS1 (code-server through the console gate) | **PR #1419, open, not on `main`** | 5.x is BLOCKED |
-| AG1 (the workspace agent's holder scan) | **PR #1402, open, not on `main`** (`cmd/cirak-ws-agent` does not exist on `main`) | 6.x is BLOCKED |
+| AG1 (the workspace agent's holder scan) | merged (PR #1402); `cmd/cirak-ws-agent` is on `main`, the Bridge does not call it yet | 6.1 is RUNNABLE by hand (the agent's own answer) and BLOCKED through the Bridge |
 | the wiring (the Bridge uses the provider; a way to create a workspace) | **not built** (W3 and W4 are "fake daemon only") | 4.x is BLOCKED |
 
 Check this table against `main` before the sitting; if a PR has merged since, the step is RUNNABLE once its command is named in the slice's "As built" section of `docs/adr/ADR-038-A1-deployment-and-toolchain.md`.
@@ -29,7 +29,7 @@ Check this table against `main` before the sitting; if a PR has merged since, th
 **DESIGN-QUESTIONs this page raises (maintainer; none is decided here):**
 - **DQ-1, no way to create a workspace.** The goal of this sitting (one real workspace) needs the wiring slice and a creating command or tool. Until then the A1 claims are settled **by hand**, with a container made with the same flags and the same read-only mount as the provider's bodies (the method of W7 section 3.4). A by-hand run is **not** the provider's own create and the verdict lines say so.
 - **DQ-2, nothing builds the apps volume or prints its pin.** `apps.volume` is the digest of a host directory (`docker.VolumeDigest`, `internal/workspace/docker/apps.go`), the directory itself is a Go field of the provider's configuration (`Config.AppsDir`), not a `workspace.*` key, and no command computes the digest. Step 3.1 gives a throwaway program for it; ask for a command or a key.
-- **DQ-3, `code-server` and `cirak-ws-agent` have no binary on `main`.** Their `--version` is the contract the provider asks of them (VP1 limit 5). Steps 3.x use the two binaries that do exist (`cirak-ws-run`, the pinned `claude`), and the others are BLOCKED until they exist.
+- **DQ-3, `code-server` has no binary on the volume.** Its `--version` is the contract the provider asks of it (VP1 limit 5). Steps 3.x use the three that exist (`cirak-ws-run`, `cirak-ws-agent` from this repository, and the pinned `claude`); code-server is BLOCKED until its binary and its pin are decided.
 
 ## 1. The template (TW1, the resolver's presets) and the configuration keys
 
@@ -190,17 +190,18 @@ Verdict line: `2.2: image <digest or id>, user <uid>, go <version>`.
 Who: `cirak` (the Bridge's user owns the directory; it must be outside `workspace.state_dir`, clean, absolute, not group- or world-writable, with no link, set-uid bit or device inside, VP1).
 
 The layout is `<dir>/bin/` holding `/opt/cirak/bin/cirak-ws-run`, `/opt/cirak/bin/claude`, `/opt/cirak/bin/cirak-ws-agent` and `/opt/cirak/bin/code-server` as the container sees them, the directory mounted read-only at `/opt/cirak` (`WrapperPath`, `ClaudePath`, `AgentPath`, `CodeServerPath` in `internal/workspace/docker/apps.go`).
-Only `cirak-ws-run` is built from this repository; the pinned Claude CLI is the operator's (the version `docs/runbooks/ADR-035-S4-live-check.md` section 6 runs with); `cirak-ws-agent` and `code-server` do not exist yet (DQ-3):
+Only `cirak-ws-run` is built from this repository; the pinned Claude CLI is the operator's (the version `docs/runbooks/ADR-035-S4-live-check.md` section 6 runs with); `cirak-ws-agent` is built from this repository too, and `code-server` does not exist yet (DQ-3):
 
 ```
 # cirak, in a checkout of main
 mkdir -p <dir>/bin && chmod 0755 <dir> <dir>/bin
 CGO_ENABLED=0 go build -o <dir>/bin/cirak-ws-run ./cmd/cirak-ws-run
+CGO_ENABLED=0 go build -o <dir>/bin/cirak-ws-agent ./cmd/cirak-ws-agent
 cp <the pinned claude binary> <dir>/bin/claude && chmod 0755 <dir>/bin/*
-file <dir>/bin/cirak-ws-run
+file <dir>/bin/cirak-ws-run <dir>/bin/cirak-ws-agent
 ```
 
-**Expected:** `statically linked` for `cirak-ws-run` (the ADR relies on it being `ldd`-clean).
+**Expected:** `statically linked` for both (the ADR relies on them being `ldd`-clean).
 
 The pin: no command prints it (DQ-2). In the same checkout, a throwaway program that is **not committed**:
 
@@ -243,16 +244,18 @@ Who: `cirak-ws`.
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user <uid-of-the-image-user> \
   -v <dir>:/opt/cirak:ro <image> /opt/cirak/bin/cirak-ws-run version
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user <uid-of-the-image-user> \
+  -v <dir>:/opt/cirak:ro <image> /opt/cirak/bin/cirak-ws-agent --version
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user <uid-of-the-image-user> \
   -v <dir>:/opt/cirak:ro <image> /opt/cirak/bin/claude --version
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user <uid-of-the-image-user> \
   -v <dir>:/opt/cirak:ro <image> sh -c 'touch /opt/cirak/x 2>&1; echo "exit=$?"'
 ```
 
-**Expected:** the first prints `cirak-ws-run 1` and exits 0 (VP1's start probe); the second prints the pinned CLI's version and exits 0; the third prints a `Read-only file system` error and `exit=1`. If the CLI does not start (a missing shared library), **record the library**: that is the "an app that cannot run is refused, never installed into the image" outcome (`FORBIDDEN app_cannot_run`).
+**Expected:** the first prints `cirak-ws-run 1` and exits 0 (VP1's start probe); the second prints `cirak-ws-agent 1`; the third prints the pinned CLI's version and exits 0; the fourth prints a `Read-only file system` error and `exit=1`. If the CLI does not start (a missing shared library), **record the library**: that is the "an app that cannot run is refused, never installed into the image" outcome (`FORBIDDEN app_cannot_run`).
 
-This step verifies: VP1 UNVERIFIED (1), "each app really running from a read-only volume in an arbitrary image" for the two apps that exist, and `<app> --version` as the start probe's contract. `code-server` and `cirak-ws-agent` stay BLOCKED (DQ-3).
+This step verifies: VP1 UNVERIFIED (1), "each app really running from a read-only volume in an arbitrary image" for the three programs that exist, and `<app> --version` as the start probe's contract. `code-server` stays BLOCKED (DQ-3).
 
-Verdict line: `3.2: wrapper PASS|FAIL, claude PASS|FAIL (<missing library>), read-only PASS|FAIL`.
+Verdict line: `3.2: wrapper PASS|FAIL, agent PASS|FAIL, claude PASS|FAIL (<missing library>), read-only PASS|FAIL`.
 
 ## 4. A real workspace from the `dev` template (the goal of the sitting)
 
@@ -265,7 +268,7 @@ Who: `cirak` (the Bridge's user) once a command exists.
 What PASS looks like, from the ADR and the provider's code: the workspace is created from `dev` with the repository cloned into its `work/`; `Start` runs the three probes (`cirak-ws-run version`, each enabled app's `--version`) and answers no `FORBIDDEN app_cannot_run`; `go version` inside prints the toolchain of 2.2; a stopped workspace has no code or OpenCode forwarder socket; no create body carries a port key (`CheckNoPorts`). The by-hand part that **can** be checked now is that no port is published:
 
 ```
-# cirak-ws   (a container started as in 3.2, kept running: add `-d --name cirak-s4-probe` and `sleep 600` as the command)
+# cirak-ws   (the docker run of 3.2 with `--rm` replaced by `-d --name cirak-s4-probe`, the same `-v <dir>:/opt/cirak:ro`, and `sleep 600` as the command)
 docker inspect --format '{{json .NetworkSettings.Ports}} {{json .HostConfig.PortBindings}}' cirak-s4-probe
 ```
 
@@ -306,26 +309,47 @@ The part that can be checked now, by hand, is only the absence of a port, as in 
 
 Verdict line: `5.1: BLOCKED (PR #1419 open, no code-server binary)`.
 
-## 6. The agent's holder scan: attach a terminal, a Claude start is refused (AG1, PR #1402)
+## 6. The agent's holder scan: attach a terminal, a Claude start is refused (AG1)
 
-### 6.1 The scan answers `found` for a Claude someone runs by hand, and the start is refused
+### 6.1 The agent answers `found` for a Claude someone runs by hand
 
-**BLOCKED**: PR #1402 is open; `cmd/cirak-ws-agent` is not on `main`.
+**RUNNABLE** by hand for the agent's own answer (PR #1402 is merged; the binary is `cmd/cirak-ws-agent`); **BLOCKED** for the Bridge's use of it (the start refusals `workspace_session_held` and `workspace_agent_answer` need the wiring, DQ-1).
 
-Who: `cirak` for the Bridge's question, the operator for the terminal.
+Who: `cirak-ws` (the daemon's user), with the container of 4.1 running and `<dir>` (3.1) mounted read-only at `/opt/cirak`.
 
-What would be checked (from the PR's "As built: AG1"): the Bridge asks the agent about the run's working directory by an Engine exec (`cirak-ws-agent holders <dir> <nonce>`); with nothing running it answers `none` and the start goes on; the operator attaches (`docker exec -it <container> sh`, then runs the volume's `claude --resume` in the workspace's directory) and the next Claude start is refused `workspace_session_held`; with the agent made unreachable (stopped, or answering garbage) the start is refused `workspace_agent_answer`, never allowed. A human who attaches **after** a run began is not seen until the next start (the limitation of "Start-time only, not host parity").
-
-UNVERIFIED claim this step would settle: **that the rootless daemon's exec gives the agent the workspace's own PID namespace and a readable `/proc` for the workspace user's processes.** A by-hand check that can be done now, with any container and a shell, is the namespace half:
+The agent takes exactly `holders <dir> <nonce>`: `<dir>` an absolute clean path (the run's working directory, `/work`), `<nonce>` 32 lower-case hex digits; it prints **one compact JSON line** with the six keys `v`, `dir`, `nonce`, `verdict`, `holders`, `at`, no pid, path or command line, and exits 0; anything else prints nothing and exits 125.
 
 ```
-# cirak-ws   (the container of 4.1 is running)
+# cirak-ws   (the container of 4.1, which mounts the volume)
+docker exec cirak-s4-probe /opt/cirak/bin/cirak-ws-agent holders /work 0123456789abcdef0123456789abcdef
+docker exec cirak-s4-probe /opt/cirak/bin/cirak-ws-agent holders work 0123456789abcdef0123456789abcdef; echo "exit=$?"
+```
+
+**Expected:** the first prints `{"v":1,"dir":"/work","nonce":"0123456789abcdef0123456789abcdef","verdict":"none","holders":0,"at":"2026-12-20T10:00:00Z"}` (the time is the agent's own clock, RFC 3339); the second prints nothing and `exit=125`.
+
+Now attach a terminal and start the volume's Claude by hand in `/work` (an operator doing what the agent exists to see):
+
+```
+# cirak-ws, a second terminal
+docker exec -it -w /work cirak-s4-probe /opt/cirak/bin/claude
+# the first terminal, while that runs
+docker exec cirak-s4-probe /opt/cirak/bin/cirak-ws-agent holders /work 0123456789abcdef0123456789abcdef
+```
+
+**Expected:** `"verdict":"found","holders":1` (or more). **If it still says `none`, record it**: the pinned CLI's process did not match the holder rule (the same-uid filter, the family `/opt/cirak/bin`, the node command line and the `comm` rule of ADR-035 D82), which is exactly what this step is for. Exit the CLI, ask again: `none`.
+
+Through the Bridge (BLOCKED): the next Claude start is refused `workspace_session_held`; with the agent stopped or answering garbage it is refused `workspace_agent_answer`, never allowed; a human who attaches **after** a run began is not seen until the next start ("Start-time only, not host parity" in "As built: AG1").
+
+UNVERIFIED claim this step settles: **that the rootless daemon's exec gives the agent the workspace's own PID namespace and a readable `/proc` for the workspace user's processes.** The namespace half, with any shell:
+
+```
+# cirak-ws
 docker exec cirak-s4-probe sh -c 'ls /proc | grep -c "^[0-9]"; id -u'
 ```
 
 **Expected:** a small count (the container's own processes, not the host's hundreds) and the container user's uid. A count in the hundreds means the exec saw the host's processes: **record it**.
 
-Verdict line: `6.1: BLOCKED (PR #1402 open, no agent binary); exec sees its own PID namespace (by hand): yes | no`.
+Verdict line: `6.1: agent none/found as expected: yes | no (<what it said>); exec sees its own PID namespace: yes | no; through the Bridge: BLOCKED (no wiring)`.
 
 ## Cleanup
 
@@ -348,10 +372,10 @@ Every claim of ADR-038 and A1 that a slice of this page depends on, and the step
 |---|---|---|
 | whether the **Engine API build endpoint** and its features run on the rootless daemon (A1 slice T2) | 2.1 | RUNNABLE (without the egress proxy; with it, BLOCKED: no proxy is built) |
 | the pinned **API v1.41** against the live daemon (ADR-038 W2) | 2.1 | RUNNABLE |
-| each app running from a **read-only volume in an arbitrary image** (A1 slice VP1, limit 1) | 3.2 | RUNNABLE for `cirak-ws-run` and `claude`; BLOCKED for `code-server`, `cirak-ws-agent` |
-| `<app> --version` as the start probe's contract (VP1 limit 5) | 3.2 | RUNNABLE for the two apps that exist |
+| each app running from a **read-only volume in an arbitrary image** (A1 slice VP1, limit 1) | 3.2 | RUNNABLE for `cirak-ws-run`, `cirak-ws-agent` and `claude`; BLOCKED for `code-server` |
+| `<app> --version` as the start probe's contract (VP1 limit 5) | 3.2 | RUNNABLE for the three programs that exist |
 | a path swapped between the volume check and the mount (VP1 limit 2) | none | not testable by hand without racing the daemon; stays UNVERIFIED |
-| that the rootless daemon's exec gives the agent **its own PID namespace** and a readable `/proc` (AG1) | 6.1 | the namespace half RUNNABLE by hand; the agent's own answer BLOCKED |
+| that the rootless daemon's exec gives the agent **its own PID namespace** and a readable `/proc` (AG1) | 6.1 | RUNNABLE by hand (the agent's answer and the namespace); the Bridge's refusal BLOCKED |
 | code-server behind a **stripped path prefix**, its WebSocket Host/Origin comparison, and `--user-data-dir` under the read-only root's `/tmp` (CS1, limit 4) | 5.1 | BLOCKED |
 | the **rootless socket from a container** (A1 1.2 item 4, CC1) | not in this sitting | CC1 is experimental and has its own steps in `docs/deploy/CIRAK_CONTAINER.md` |
 | **removing `<state_dir>/<id>`** with container-made files (W6, DESIGN-QUESTION 1) | 4.2 | RUNNABLE by hand |
@@ -362,4 +386,4 @@ Every claim of ADR-038 and A1 that a slice of this page depends on, and the step
 
 - No step was run by its author. The by-hand containers use a subset of the provider's create body (read-only root, no capabilities, no new privileges, no published port, the apps mount read-only); they do not carry the memory, pids and cpu limits, the user namespace labels or the egress proxy, so a PASS here is not "the provider works".
 - `docker` flags and the Engine API call are the ones Docker documents; they were not checked against the installed version.
-- Steps 1.3, 4.1, 4.2 (through Cirak), 5.1 and 6.1 become RUNNABLE only with the slices named in section 0; when they do, replace the BLOCKED text by their commands and keep the PASS criteria.
+- Steps 1.3, 4.1, 4.2 (through Cirak), 5.1 and 6.1 (through the Bridge) become RUNNABLE only with the slices named in section 0; when they do, replace the BLOCKED text by their commands and keep the PASS criteria.

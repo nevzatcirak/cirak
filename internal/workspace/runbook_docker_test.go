@@ -1,12 +1,14 @@
 package workspace
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsagent"
 )
 
 // The Docker live-check runbook (docs/runbooks/ADR-038-A1-docker-live-check.md, task #1434) is steps nobody has run, so a test can pin only that it is honest and that what it names
@@ -132,5 +134,17 @@ func TestDockerRunbookListsEveryUnverifiedClaimASliceDependsOn(t *testing.T) {
 		if !strings.Contains(tbl, want) {
 			t.Errorf("the UNVERIFIED table does not list %q", want)
 		}
+	}
+}
+
+// The agent's answer line in the runbook is the agent's own: the keys, their order and the compact form are those of wsagent.Answer.
+func TestDockerRunbookAgentAnswerLineIsTheAgentsOwn(t *testing.T) {
+	rb := readRunbook(t)
+	b, err := json.Marshal(wsagent.Answer{V: wsagent.Version, Dir: "/work", Nonce: "0123456789abcdef0123456789abcdef", Verdict: wsagent.VerdictNone, At: "2026-12-20T10:00:00Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rb, "`"+string(b)+"`") {
+		t.Errorf("the runbook does not show the agent's own answer line %s", b)
 	}
 }
