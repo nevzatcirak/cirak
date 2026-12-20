@@ -38,8 +38,14 @@ type Registries struct {
 	Own    []string
 }
 
-// Apps are the tools Cirak puts in the workspace (section 4). Whether each runs from the read-only volume is VP1's, not this loader's.
-type Apps struct{ CodeServer, Agent, ClaudeCLI bool }
+// Apps are the tools Cirak puts in the workspace (section 4), each from the read-only volume; Volume is the volume's pinned digest (VP1), empty when the template pins none (the
+// Docker provider then refuses a template that asks for apps).
+type Apps struct {
+	CodeServer, Agent, ClaudeCLI bool
+	Volume                       string
+}
+
+var volumePin = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // Lifecycle is the template's lifecycle (ADR-038 6.6 ranges); 0 means "not stated" (the provider's default, delete off). Hooks is "none" or "repository" ("" is "none").
 type Lifecycle struct {
@@ -171,9 +177,14 @@ func parseExtras2(f map[string]json.RawMessage, t *Template) error {
 		t.Registries = &r
 	}
 	if raw, ok := f["apps"]; ok {
-		m, err := strictObject(raw, []string{"code_server", "agent", "claude_cli"}, false)
+		m, err := strictObject(raw, []string{"code_server", "agent", "claude_cli", "volume"}, false)
 		if err != nil {
 			return errors.New("apps: " + err.Error())
+		}
+		if _, ok := m["volume"]; ok { // VP1: the digest of the read-only volume the apps come from
+			if err := field(m, "volume", &t.Apps.Volume); err != nil || !volumePin.MatchString(t.Apps.Volume) {
+				return errors.New("apps.volume must be a sha256 digest (sha256:<64 lower-case hex digits>)")
+			}
 		}
 		for k, dst := range map[string]*bool{"code_server": &t.Apps.CodeServer, "agent": &t.Apps.Agent, "claude_cli": &t.Apps.ClaudeCLI} {
 			if _, ok := m[k]; ok {

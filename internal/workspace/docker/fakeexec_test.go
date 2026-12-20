@@ -138,14 +138,28 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 			code = script(so, se, conn)
 		} else {
 			cmd := strs(e.Body["Cmd"])
-			if len(cmd) == 0 || cmd[0] != DefaultWrapper {
+			if len(cmd) == 2 && cmd[0] != WrapperPath && strings.HasPrefix(cmd[0], AppsMount+"/bin/") && cmd[1] == "--version" { // VP1: an app's probe
+				d.mu.Lock()
+				code = d.appExit[cmd[0]]
+				d.mu.Unlock()
+				if code != 0 {
+					_, _ = se.Write([]byte("DAEMONSECRET"))
+				} else if d.appBigOf(cmd[0]) {
+					_, _ = so.Write(make([]byte, 5000))
+				} else {
+					_, _ = so.Write([]byte("app 1.0\n"))
+				}
+			} else if len(cmd) == 0 || cmd[0] != WrapperPath {
 				code = 126
+			} else if len(cmd) == 2 && cmd[1] == "version" && d.appExitOf(cmd[0]) != 0 { // VP1: the wrapper itself that cannot run
+				code = d.appExitOf(cmd[0])
+				_, _ = se.Write([]byte("DAEMONSECRET"))
 			} else {
 				args := append([]string(nil), cmd[1:]...)
 				o := wsrun.Options{Stdin: rw, Stdout: so, Stderr: se, Grace: 300 * time.Millisecond, GroupWait: 2 * time.Second, Dir: mapPath(c, e.Body["WorkingDir"].(string))}
 				mode := claudeMode
 				for i, a := range args {
-					if a == "--" && i+1 < len(args) && args[i+1] == DefaultClaude {
+					if a == "--" && i+1 < len(args) && args[i+1] == ClaudePath {
 						args[i+1] = os.Args[0]
 					}
 				}
@@ -167,4 +181,16 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		return true
 	}
 	return false
+}
+
+func (d *fakeDaemon) appExitOf(path string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.appExit[path]
+}
+
+func (d *fakeDaemon) appBigOf(path string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.appBig[path]
 }
