@@ -128,7 +128,8 @@ func TestT5ScriptStartsANewRunSection(t *testing.T) {
 		"steps":     []any{map[string]any{"advance": 2000}, map[string]any{"advance": 2000, "read": t5Read}},
 	})
 	runs := res.el(t, 1, "tr-live-runs").HTML
-	for _, want := range []string{"Run 3", "running", "&lt;b&gt;prompt three&lt;/b&gt;", "first of run three", "second of run three", "reload the page"} {
+	for _, want := range []string{"<h2>Run 3</h2>", `<p class="label">running</p>`, `<pre class="msg-text">&lt;b&gt;prompt three&lt;/b&gt;</pre>`, `<p class="label">Prompt, operator</p>`,
+		`<pre class="msg-text">first of run three</pre>`, `<pre class="msg-text">second of run three</pre>`, "reload the page"} {
 		if !strings.Contains(runs, want) {
 			t.Errorf("the new run lacks %q: %s", want, runs)
 		}
