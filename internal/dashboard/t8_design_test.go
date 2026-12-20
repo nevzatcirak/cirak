@@ -246,3 +246,28 @@ func TestTheSessionURLGolden(t *testing.T) {
 		t.Errorf("the session page differs from %s (UPDATE_GOLDEN=1 rewrites it)", golden)
 	}
 }
+
+// Only the FIRST run without a prompt is the create bootstrap: a later run without one is an ordinary run.
+func TestOnlyTheFirstPromptlessRunIsTheBootstrap(t *testing.T) {
+	later := trRunOf(2)
+	later.Prompt = ""
+	body := t8Get(t, t8Model(trRunOf(1), later), "/session/claudecode/"+t8UUID)
+	strip := between(t, body, `class="run-strip"`, `</section>`)
+	if strings.Contains(strip, "bootstrap") {
+		t.Errorf("a later run without a prompt, or a run with one, is drawn as the bootstrap: %s", strip)
+	}
+}
+
+// A source that cannot read the session: the session URL says so (503 with Retry-After, as every page), the transcript route still serves its page without the header.
+func TestAnUnreadableSessionIs503OnTheSessionURLAndHeaderlessOnTheTranscriptRoute(t *testing.T) {
+	src := t8Source(t8Model(trRunOf(1, prose("hi"))))
+	src.fakeSource.detailErr = http.ErrHandlerTimeout
+	code, _, h := trGet(t, src, "/session/claudecode/"+t8UUID)
+	if code != http.StatusServiceUnavailable || h.Get("Retry-After") == "" {
+		t.Errorf("the session URL: %d, Retry-After %q", code, h.Get("Retry-After"))
+	}
+	code, body, _ := trGet(t, src, "/session/claudecode/"+t8UUID+"/transcript")
+	if code != 200 || strings.Contains(body, `<nav class="breadcrumb"`) || !strings.Contains(body, `<h1 id="h-main">Transcript <code>`) {
+		t.Errorf("the transcript route without a header: %d", code)
+	}
+}
