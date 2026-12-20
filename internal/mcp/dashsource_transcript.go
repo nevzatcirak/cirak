@@ -29,12 +29,17 @@ func (d *dashSource) TranscriptModel(ctx context.Context, harness, id string) (d
 	m := buildTranscriptModel(res.Records)
 	m.Partial = res.Partial // the read stopped at its byte bound: older history is not in Runs (the page says so)
 	if len(m.Runs) == 0 {
+		if len(res.Records) > 0 {
+			// the store holds records but no run start: a session Cirak ran whose start the read bound left out (or a store that begins mid-run). Not a terminal run, and no
+			// native read (review #1383 P2-1).
+			return dashboard.TranscriptModel{State: dashboard.TranscriptNotReadable, Reason: dashboard.ReasonPartialHistory}, nil
+		}
 		return d.terminalTailModel(ctx, sess), nil
 	}
 	return m, nil
 }
 
-// terminalTailModel is ADR-041 T7 (D86 Q1b): a session with no run of Cirak's and an admitted native transcript shows the D70 tail, through the one existing reader (claudeNative:
+// terminalTailModel is ADR-041 T7 (D86 Q1b): a session with NO record in the store and an admitted native transcript shows the D70 tail, through the one existing reader (claudeNative:
 // the Policy-admitted chain re-checked, one file, the same caps and redaction), and nothing wider. A tool use leaves here as its name, a tool result with no text, and the
 // question text of a tool use is dropped: the model cannot show what it never holds. Any other answer (no capability, a refused or failing read) is the old "not readable".
 func (d *dashSource) terminalTailModel(ctx context.Context, sess claudecode.Session) dashboard.TranscriptModel {

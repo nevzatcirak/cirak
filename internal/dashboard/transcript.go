@@ -30,6 +30,9 @@ const (
 const (
 	ReasonTerminalRun = "terminal_run" // a session run in a terminal, whose D70 tail could not be read (T7 shows the tail when it can)
 	ReasonUnreadable  = "unreadable"   // the history store could not be read
+	// ReasonPartialHistory is a session whose store holds records but no run start (the read bound left the start out, or the store begins mid-run): Cirak ran it, so it is not a
+	// terminal run, and its tail is not read (review #1383 P2-1).
+	ReasonPartialHistory = "partial_history"
 )
 
 // The kinds of a TranscriptItem.
@@ -250,6 +253,8 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 		switch m.Reason {
 		case ReasonTerminalRun:
 			v.ReasonText = "This session was run in a terminal, not by Cirak, so Cirak holds no record of its conversation. The full transcript view is for sessions Cirak runs."
+		case ReasonPartialHistory:
+			v.ReasonText = "Cirak holds records of this session, but none of them starts a run (the stored history is larger than the read bound, or it begins in the middle of a run), so no run can be drawn."
 		default:
 			v.ReasonText = "The history of this session could not be read."
 		}
