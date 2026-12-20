@@ -321,6 +321,13 @@ func TestResolveUnsupportedDevcontainerShapes(t *testing.T) {
 		"compose with image": `{"image":"a@sha256:1","dockerComposeFile":["c.yml"]}`,
 		"legacy dockerFile":  `{"dockerFile":"Dockerfile","context":".."}`,
 		"build without file": `{"build":{"context":"."}}`,
+		// P3 roll-up (#1393), review #1346 N2: the legacy dockerFile is refused by its own rule, not only through the "neither" rule
+		"image beside the legacy dockerFile": `{"image":"a@sha256:1","dockerFile":"D"}`,
+		// review #1346 N1: the devcontainer spec reads exact keys; a key in another case is no image and no build
+		"IMAGE in capitals": `{"IMAGE":"a@sha256:1"}`,
+		"Image capitalised": `{"Image":"a"}`,
+		"build.DockerFile":  `{"build":{"DockerFile":"D"}}`,
+		"BUILD in capitals": `{"BUILD":{"dockerfile":"D"}}`,
 	} {
 		if _, err := ResolveToolchain(ResolveInput{Files: withData(nil, ".devcontainer.json", dc)}); !errors.Is(err, ErrDevcontainerShape) {
 			t.Errorf("%s: %v", name, err)
