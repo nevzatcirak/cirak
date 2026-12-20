@@ -239,3 +239,87 @@ func TestADR038A2NamesItsSourcesAndHoldsNoSecretOrPrivateHost(t *testing.T) {
 		}
 	}
 }
+
+// Review #1458 (task #1469). P1-1: D91 decided that the console "Add worker" is a real write action; the record must list it as "console via D91", with D91's rules
+// and without the old "waits for a decision" sentences.
+func TestADR038A2WorkerAddIsConsoleViaD91(t *testing.T) {
+	s := a2Text(t)
+	a2Need(t, "the record", s, "console via D91 (different-user deployments only), otherwise `cirak worker add`", "**console via D91**", "a real write action", "ADR-040/D87 owner gate",
+		"a dedicated 0700 write socket and gate route", "CSRF", "one audit line per step", "the same single-writer rules", "enabled only where the Bridge runs as a different uid than the workers",
+		"shown disabled with the reason", "single_user", "the two links and the live login state", "container mode", "restart pending", "the existing restart path with a health check", "never inside the request",
+		"`console.workers_socket`", "ADR-031 and ADR-040 amendment", "two independent security reviews", "#1466")
+	for _, bad := range []string{"waits for a maintainer decision", "waits for a decision"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("the record still says %q (D91 decided it)", bad)
+		}
+	}
+	found := false
+	for _, r := range a2Rows(a2Section(t, s, "## 3. Terminal-free operation")) {
+		if strings.EqualFold(r[0], "Worker add") {
+			found = true
+			if !strings.Contains(r[2], "console via D91") {
+				t.Errorf("the worker add row does not say console via D91: %v", r)
+			}
+		}
+	}
+	if !found {
+		t.Error("no worker add row")
+	}
+}
+
+// P2-1: the write sockets are counted with D91's, and DESIGN-QUESTION 5 is a real choice.
+func TestADR038A2CountsTheWriteSocketsWithD91AndLeavesTheChoiceToTheMaintainer(t *testing.T) {
+	s := a2Text(t)
+	a2Need(t, "section 2.2", a2Section(t, s, "## 2. Harness profiles (D90)"), "HP1 adds a fourth", "`console.workers_socket`", "unless DESIGN-QUESTION 5")
+	for _, bad := range []string{"HP1 adds a third", "A third console write socket", "a third, dedicated"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("the record still counts the profiles socket as the third: %q", bad)
+		}
+	}
+	dq := a2Section(t, s, "## 7. DESIGN-QUESTIONs")
+	a2Need(t, "DESIGN-QUESTION 5", dq, "5. **A fourth console write socket, or profiles and worker add on one?**", "(a) one socket per surface", "(b) profiles and worker add share", "projects, extensions, workers and profiles")
+	a2Need(t, "section 6", a2Section(t, s, "## 6. Threat model rows"), "its own socket (DESIGN-QUESTION 5)")
+	if n := strings.Count(dq, "*Recommendation:*"); n < 6 {
+		t.Errorf("%d recommendations, want at least 6 (DESIGN-QUESTION 6 on macOS and Windows is new)", n)
+	}
+}
+
+// P2-2: whether the rootless container user can read a Bridge-owned secret file is UNVERIFIED and the slices that depend on it do not ship without an answer.
+func TestADR038A2SecretFileReadabilityIsAnUnverifiedDependency(t *testing.T) {
+	s := a2Text(t)
+	for _, id := range []string{"HP2", "HP3"} {
+		var cell string
+		for _, r := range a2Rows(a2Section(t, s, "## 5. Slices")) {
+			if strings.Trim(r[0], "* ") == id && len(r) == 4 {
+				cell = r[3]
+			}
+		}
+		a2Need(t, id+"'s does-not-ship cell", cell, "UNVERIFIED", "sub-uid", "0600", "0640", "`cirak-wsx`", "read a Bridge-owned secret file")
+	}
+	a2Need(t, "section 5", a2Section(t, s, "## 5. Slices"), "Live-check steps these slices need", "docs/runbooks/ADR-038-W7-live-check.md", "next to the probe container of 4.1", "not edited here")
+}
+
+// P3-1: the quotes of the authentication page; P3-2: D89's own wording and macOS and Windows; P3-3: acceptance; P3-4: pins of C's four mutants; P3-5: the untrusted consequence.
+func TestADR038A2FollowsTheCitedPageAndPinsWhatTheReviewFound(t *testing.T) {
+	s := a2Text(t)
+	if strings.Contains(s, "prints it once") {
+		t.Error("\"prints it once\" is not on the authentication page")
+	}
+	a2Need(t, "section 2.3", s, "the token prints to the terminal after you approve access in the browser", "`claude auth status --text`", "Sign-in ends", "generates \"a one-year OAuth token\"", "it ranks fifth")
+	a2Need(t, "section 1", a2Section(t, s, "## 1. Container mode is the primary target (D89)"), "D84 / A1 row 2", "macOS and Windows")
+	a2Need(t, "section 2.1", s, "`profiles.json` (mode 0600, in a 0700 directory", "(0600, created `O_EXCL|O_NOFOLLOW`")
+	a2Need(t, "section 2.5", a2Section(t, s, "## 2. Harness profiles (D90)"), "an untrusted workspace gets no GitHub login and cannot push")
+	rows := map[string][]string{}
+	for _, r := range a2Rows(a2Section(t, s, "## 5. Slices")) {
+		if len(r) == 4 {
+			rows[strings.Trim(r[0], "* ")] = r
+		}
+	}
+	if r := rows["HP1"]; len(r) == 4 {
+		a2Need(t, "HP1's acceptance", r[2], "30, 7 and 0 days", "`cirak doctor` lines")
+	}
+	if r := rows["HP2"]; len(r) == 4 {
+		a2Need(t, "HP2's acceptance", r[2], "a stale marker")
+	}
+	a2Need(t, "section 7", a2Section(t, s, "## 7. DESIGN-QUESTIONs"), "6. **Does D89 change anything on macOS and Windows?**")
+}
