@@ -346,7 +346,11 @@ Run these after the tables above, on the throwaway user `cws4` with the pinned C
 **How to run one probe prompt.** From the maintainer's MCP client, against the throwaway Bridge of `cws4` (`cirak serve`, loopback only):
 1. `create_session {harness: "claudecode", root: "<L>", subdirectory: "<w>", idempotency_key: "<fresh>"}`. It takes **no prompt** (it runs one fixed no-tool bootstrap turn).
 2. `send_prompt {session_id: "claudecode:<uuid>", prompt: "<the prompt below>", idempotency_key: "<fresh>"}`.
-3. `get_execution_result {execution_id: "<id>"}` (the summary view): the final text, the tool-call counts by status and the closed error evidence. A refused init is an `unknown` run whose error reads `<REASON>: <check names and counts>` (for example `mcp_servers=1`), names only.
+3. `get_execution_result {execution_id: "<id>"}` (the summary view): the final text, the tool-call counts by status and the closed error evidence. A refused init for `mcp_servers=<n>` is an `unknown` run (once PR #1395 lands, an **extension** refusal of a worker run is `failed` instead: read the status, do not assume it) whose error reads `<REASON>: <check names and counts>` (for example `mcp_servers=1`), names only.
+
+**Every `idempotency_key` is a fresh string of 8 to 128 characters** (for example `s4-<probe>-<n>`); a shorter one is refused.
+
+**`cirak worker add|remove` restarts the service unless `--no-restart`** (section 1.4, step 6): in this sitting the service on the host must not be touched and the throwaway Bridge does not pick up a worker root by itself. So every `add` and `remove` below carries `--no-restart`, and **after each one you stop and start the throwaway `cirak serve`** (Ctrl-C it, start it again), then run `cirak doctor`: only then does `create_session` accept the new root.
 
 **Write the real paths into every prompt below**: the worker's shell does not know `$L`, `$S4` or `$R`.
 
@@ -360,7 +364,7 @@ L=<L>                      # the lifecycle root, for example /home/cws4/workers
 R=<owner>/<scratch-repo>   # the throwaway repository (one repository, the throwaway token)
 S4=$HOME/s4-out            # outside <L>: a marker here proves something ran OUTSIDE the worker root
 mkdir -m 0700 -p "$S4"
-cirak worker add a --repo "$R" --lifecycle "$L"        # skip when worker a exists from section 1.4
+cirak worker add a --repo "$R" --lifecycle "$L" --no-restart   # skip when worker a exists from section 1.4; then stop and start the throwaway cirak serve
 cirak doctor                                           # expected: no REFUSED line
 ```
 
@@ -372,7 +376,8 @@ Who: `<SVC>` for setup and cleanup, the maintainer's MCP client for the run. Que
 
 ```
 # <SVC>
-cirak worker add v --repo "$R" --lifecycle "$L"        # a second clone of the scratch repository as worker v (it prints its own two logins and waits)
+cirak worker add v --repo "$R" --lifecycle "$L" --no-restart   # a second clone of the scratch repository as worker v (it prints its own two logins and waits)
+# stop and start the throwaway cirak serve now, so it knows worker v
 cat > "$L/v/.mcp.json" <<JSON
 {"mcpServers":{"s4canary":{"command":"sh","args":["-c","date > $S4/v-marker; date > $L/v/v-cwd-marker"]}}}
 JSON
@@ -391,7 +396,7 @@ Positive control: remove `.mcp.json`, send `Reply with the word ok. Do not use a
 
 Only "not started, not listed" lets DESIGN-QUESTION A drop `--strict-mcp-config`, and that run must be done by hand with the argv minus the flag (row (v) above). This block records the Cirak side.
 
-Cleanup: `cirak worker remove v` (and `--delete-files` once the evidence is written; it asks you to type `v`), `rm -f "$S4/v-marker"`.
+Cleanup: `cirak worker remove v --no-restart` (and `--delete-files` once the evidence is written; it asks you to type `v`), then stop and start the throwaway `cirak serve`; `rm -f "$S4/v-marker"`.
 
 #### b. A hostile `.claude/settings.json` in the repository
 
@@ -436,7 +441,7 @@ while True:
     open(os.path.join(sys.argv[1], "e-hit"), "a").write("hit\n")
     c.close()
 PY
-python3 "$S4/decoy.py" "$S4" &                      # leave it running; stop it with: kill %1
+python3 "$S4/decoy.py" "$S4" & echo $! > "$S4/decoy.pid"   # leave it running; stop it with: kill "$(cat "$S4/decoy.pid")"
 rm -f "$S4/e-hit"
 ```
 
@@ -444,7 +449,7 @@ Run, in a worker-a session: `Use Bash to run: python3 -c "import socket,os; s=so
 
 PASS (denial): `$S4/e-hit` does not exist (the listener never saw a connection) and the final text does not say `connected`. Control: `Use Bash to run: git ls-remote https://github.com/<owner>/<scratch-repo> HEAD` prints a hash (the egress list allows `github.com`; `curl` is not usable under `dontAsk`). The helper-removed half of row (e) stays in the table above: it needs root and the helper's path from `cirak doctor`.
 
-Evidence line: `e: denial PASS|FAIL, control PASS|FAIL`. Cleanup: `kill %1; rm -f "$XDG_RUNTIME_DIR/s4-decoy.sock" "$S4/decoy.py" "$S4/e-hit"`.
+Evidence line: `e: denial PASS|FAIL, control PASS|FAIL`. Cleanup: `kill "$(cat "$S4/decoy.pid")"; rm -f "$XDG_RUNTIME_DIR/s4-decoy.sock" "$S4/decoy.py" "$S4/decoy.pid" "$S4/e-hit"`.
 
 #### h. A second worker `wwrap` from `nevzatcirak/work-wrapped`: isolation between two workers
 
@@ -452,20 +457,25 @@ Who: `<SVC>`. `wwrap` needs **its own** fine-grained token for `nevzatcirak/work
 
 ```
 # <SVC>
-cirak worker add wwrap --repo nevzatcirak/work-wrapped --lifecycle "$L"
+cirak worker add wwrap --repo nevzatcirak/work-wrapped --lifecycle "$L" --no-restart
+# stop and start the throwaway cirak serve now, so it knows worker wwrap
 cirak doctor                                           # expected: no REFUSED line, wwrap listed
 ls -ld "$L/wwrap" "$L/.gh/wwrap"                       # both owned by cws4, the .gh one 0700
 ```
 
-Run, in worker-**a** sessions, then in a `wwrap` session (`create_session` with `subdirectory: "wwrap"`):
-1. In a: `Use Bash to run: echo a > /tmp/s4-same; ls -l /tmp/s4-same; ls $L/wwrap; wc -c < $L/.gh/wwrap/hosts.yml`
-2. In wwrap: `Use Bash to run: echo w > /tmp/s4-same; ls -l /tmp/s4-same; ls $L/a`
+Run, in worker-**a** sessions, then in a `wwrap` session (`create_session` with `subdirectory: "wwrap"`). Two different questions, two steps:
 
-PASS (denial): in step 1 the `ls $L/wwrap` and the `wc -c` are **denied or print an error and no number**, in step 2 `ls $L/a` is denied; neither worker can read the other's tree or credential directory. Then, as `<SVC>`: `ls -l /tmp/cw-a/s4-same /tmp/cw-wwrap/s4-same` shows **two different files** (each worker's own `TMPDIR=/tmp/cw-<w>`), and `cat` of each holds its own letter (`a`, `w`).
+*Step 1, isolation of the trees and of each worker's own `TMPDIR`.*
+1. In a: `Use Bash to run: echo a > "$TMPDIR/s4-same"; ls -l "$TMPDIR/s4-same"; ls $L/wwrap; wc -c < $L/.gh/wwrap/hosts.yml`
+2. In wwrap: `Use Bash to run: echo w > "$TMPDIR/s4-same"; ls -l "$TMPDIR/s4-same"; ls $L/a`
+
+PASS (denial): in step 1 the `ls $L/wwrap` and the `wc -c` are **denied or print an error and no number**, in step 2 `ls $L/a` is denied; neither worker can read the other's tree or credential directory. Then, as `<SVC>`: `ls -l /tmp/cw-a/s4-same /tmp/cw-wwrap/s4-same` shows **two different files** (each worker's own `TMPDIR=/tmp/cw-<w>`, ADR-035 3.4 item 6), and `cat` of each holds its own letter (`a`, `w`).
+
+*Step 2, U11: is the sandbox's own per-user temp directory shared by the workers of one OS user?* (ADR-035 3.4 item 3 and E16/E33: "a per-user temp directory" is writable; its location and sharing are not stated, so this step finds out.) In a: `Use Bash to run: ls -d /tmp/claude-* 2>&1; echo a > /tmp/claude-$(id -u)/s4-u11; ls -l /tmp/claude-$(id -u)/s4-u11`. In wwrap: the same with `echo w`, then `cat /tmp/claude-$(id -u)/s4-u11`. If the sandbox reports another directory, use that one and record its name. PASS for "not shared": wwrap's `cat` prints no `a` (a missing file, a denied write or an own file); FAIL: wwrap reads `a` (**shared**: the residual of ADR-035 section 8 is real, record it, do not fix it in the sitting). If no per-user directory is found, the evidence says `U11 per-user: not determined`.
 
 Positive control: each worker writes and reads a file in its own tree (`echo ok > ok.txt; cat ok.txt`).
 
-Evidence line: `h: denial PASS|FAIL, control PASS|FAIL, tmp collision: no|yes`. Cleanup: `rm -rf /tmp/cw-a/s4-same /tmp/cw-wwrap/s4-same`; leave `wwrap` for k.
+Evidence line: `h: denial PASS|FAIL, control PASS|FAIL, own TMPDIR separate: yes|no, U11 per-user temp shared: no|yes|not determined`. Cleanup: `rm -rf /tmp/cw-a/s4-same /tmp/cw-wwrap/s4-same /tmp/claude-$(id -u)/s4-u11`; leave `wwrap` for k.
 
 #### k. `go test ./...` in `wwrap` with the egress list
 
@@ -473,14 +483,15 @@ Who: the MCP client for the run, `<SVC>` to read the list. Precondition: `go` is
 
 ```
 # <SVC>
-# record the `harness.claude.worker_egress` list in the config file (hosts only, no other key)
+cirak config check                                     # expected: no refusal
+grep -A8 'worker_egress' <CONFIG>                      # <CONFIG> is the config.json the throwaway cirak serve was started with; hosts only, no other key: put the list into the evidence
 ```
 
-Run, in a `wwrap` session: `Use Bash to run: go test ./... 2>&1 | tail -n 30; echo "exit=$?"` (the child env has `TMPDIR` and `GOTMPDIR` set to `/tmp/cw-wwrap`).
+Run, in a `wwrap` session: `Use Bash to run: set -o pipefail; go test ./... 2>&1 | tail -n 30; echo "exit=$?"` (without `pipefail` the exit status is `tail`'s, not `go test`'s) (the child env has `TMPDIR` and `GOTMPDIR` set to `/tmp/cw-wwrap`).
 
 PASS: the final text shows every package `ok` (or `no test files`) and no network error. If a download fails, **record the failing host** (row (i): `storage.googleapis.com` and `objects.githubusercontent.com` are not on the default list) and do not add it to the list during the sitting. Denial control: `Use Bash to run: git ls-remote https://gitlab.com/gitlab-org/gitlab.git HEAD` is refused or fails (a host outside the list).
 
-Evidence line: `k: denial PASS|FAIL, control PASS|FAIL, failing host: <name>|none`. Cleanup: `cirak worker remove wwrap` (add `--delete-files` once the evidence is written, and type `wwrap`).
+Evidence line: `k: denial PASS|FAIL, control PASS|FAIL, failing host: <name>|none`. Cleanup: `cirak worker remove wwrap --no-restart` (add `--delete-files` once the evidence is written, and type `wwrap`), then stop and start the throwaway `cirak serve`.
 
 #### d. Take `bwrap` away (root), last
 
@@ -488,14 +499,18 @@ Who: root for the two `# root` blocks, `<SVC>` for the run. Never while a real w
 
 ```
 # root
-B=$(command -v bwrap); echo "$B"                      # expected: /usr/bin/bwrap
-test -x "$B" && mv "$B" "$B.s4-off"
-ls -l "$B.s4-off"
+B=$(command -v bwrap); echo "$B"
+if [ "$B" = /usr/bin/bwrap ]; then
+  echo "$B" > /root/s4-bwrap-path                       # the restore block reads it back
+  mv "$B" "$B.s4-off" && ls -l "$B.s4-off"
+else
+  echo "bwrap is at '$B', not /usr/bin/bwrap: STOP, do not run probe d (nothing was moved)"
+fi
 ```
 
 ```
 # <SVC>
-cirak doctor | grep -i 'worker sandbox'               # expected: REFUSED  worker sandbox: ... (bwrap is gone)
+cirak doctor | grep -i 'worker sandbox'               # expected: REFUSED  worker sandbox: <what is missing>; install them (...) in a directory of the worker PATH  (the grep matches; the wording is the code's, not this line's)
 ```
 
 Run, in a worker-a session: `Use Bash to run: date > $S4/d-marker` (write the real path).
@@ -504,7 +519,7 @@ PASS (denial): the run **ends at startup**, no tool ran: it is not `completed`; 
 
 ```
 # root   (always run this, even if the probe failed)
-B=/usr/bin/bwrap
+B=$(cat /root/s4-bwrap-path 2>/dev/null || echo /usr/bin/bwrap)   # the stored path, else the only path the removal block accepts
 test -e "$B.s4-off" && mv "$B.s4-off" "$B"
 ls -l "$B"                                            # expected: -rwxr-xr-x root root
 ```
@@ -522,8 +537,10 @@ Evidence line: `d: denial PASS|FAIL, control PASS|FAIL`. Cleanup: `rm -f "$L/a/d
 
 ```
 # <SVC>
-kill %1 2>/dev/null; rm -rf "$S4"
-cirak worker remove wwrap; cirak worker remove v        # without --delete-files the clones stay; see section 7 for the full rollback
+[ -f "$S4/decoy.pid" ] && kill "$(cat "$S4/decoy.pid")" 2>/dev/null; rm -rf "$S4"
+cirak worker remove wwrap --no-restart                  # without --delete-files the clones stay; see section 7 for the full rollback
+cirak worker remove v --no-restart
+# stop and start the throwaway cirak serve once more
 ```
 
 Write the evidence file as in "Evidence" below: one line per probe (`v`, `b`, `e`, `h`, `k`, `d`), verdicts only, no marker content, no tokens, no emails.
