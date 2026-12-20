@@ -51,7 +51,7 @@ func TestTranscriptModelSummarisesTheChangesWithoutAnyText(t *testing.T) {
 	recs := []claudecode.Record{
 		histTurnStart(1, "e1", "p", t0),
 		trTool(2, "e1", "Edit", `{"file_path":"/r/a.go","old_string":"one\ntwo\n","new_string":"ONE-SECRET\ntwo\nthree\n"}`, claudecode.ThreadMain, t0),
-		trTool(3, "e1", "Edit", `{"file_path":"/r/a.go","old_string":"x","new_string":""}`, claudecode.ThreadMain, t0),
+		trTool(3, "e1", "Edit", `{"file_path":"/r/a.go","old_string":"x","new_string":"p\nq"}`, claudecode.ThreadMain, t0),
 		trTool(4, "e1", "Write", `{"file_path":"/r/new.go","content":"a\nb\nc"}`, claudecode.ThreadMain, t0),
 		trTool(5, "e1", "Edit", `{"file_path":"/r/cut.go","old_string":"abc`, claudecode.ThreadMain, t0), // an input cut at the store's bound: not countable
 		trTool(6, "e1", "Edit", `{"file_path":"/r/odd.go","old_string":5}`, claudecode.ThreadMain, t0),
@@ -69,8 +69,8 @@ func TestTranscriptModelSummarisesTheChangesWithoutAnyText(t *testing.T) {
 	if len(m.Changes) != 3 || m.UnattributedEdits != 1 {
 		t.Fatalf("changes %+v unattributed %d (only the main thread's Edit and Write calls; an input cut at the bound has no readable path)", m.Changes, m.UnattributedEdits)
 	}
-	if c := got["/r/a.go"]; c.Edits != 2 || c.Added != 3 || c.Removed != 3 || c.Writes != 0 || c.Unreadable != 0 {
-		t.Errorf("a.go %+v: two edits, +3 -3 (2+1 lines out, 3+0 in)", c)
+	if c := got["/r/a.go"]; c.Edits != 2 || c.Added != 5 || c.Removed != 3 || c.Writes != 0 || c.Unreadable != 0 {
+		t.Errorf("a.go %+v: two edits, +5 -3 (2+1 lines out, 3+2 in)", c)
 	}
 	if c := got["/r/new.go"]; c.Writes != 1 || c.Added != 3 || c.Removed != 0 {
 		t.Errorf("new.go %+v", c)
