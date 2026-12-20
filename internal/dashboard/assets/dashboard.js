@@ -149,13 +149,14 @@
   }
   function poll() {
     timer = null;
-    if (doc.hidden || ctl || !url) { return; }
+    var u = typeof url === 'function' ? url() : url; // ADR-041 T5
+    if (doc.hidden || ctl || !u) { return; }
     var mine = new AbortController();
     ctl = mine;
     function done() { if (ctl === mine) { ctl = null; } }
     var headers = { 'Accept': 'application/json' };
     if (etag) { headers['If-None-Match'] = etag; }
-    fetch(url, { method: 'GET', headers: headers, credentials: 'same-origin', cache: 'no-store', signal: mine.signal }).then(function (r) {
+    fetch(u, { method: 'GET', headers: headers, credentials: 'same-origin', cache: 'no-store', signal: mine.signal }).then(function (r) {
       if (r.status === 304) { done(); ok(); return null; }
       if (!r.ok) { done(); fail(r); return null; }
       fresh = r.headers.get('ETag');

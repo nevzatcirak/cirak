@@ -151,6 +151,7 @@ type trRun struct {
 	Denials           string
 	Source            string // "Claude Chat via CIRAK_MCP": the principal and the key-hash prefix
 	Prompt            string
+	Live              bool // ADR-041 T5: the last run of a following page; its list is the one the script appends to
 	Items             []trItem
 	More              string
 }
@@ -174,6 +175,9 @@ type trView struct {
 	Problems            bool
 	ProblemsNote        string
 	NoMatch, NoProblems string
+	// ADR-041 T5: follow live, on the unfiltered every-run page only: the tail route and the cursor after the last rendered row of the last run.
+	Follow          bool
+	TailHref, After string
 }
 
 // trFilterLink is one filter of the page: a link that keeps the search and the run.
@@ -293,6 +297,12 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 	}
 	if only == 0 && len(runs) > trKeepRuns && f.View != trViewProblems && f.Q == "" {
 		v.Older = plural(len(runs)-trKeepRuns, "older run", "older runs") + " collapsed to one line each"
+	}
+	if only == 0 && f.View == trViewAll && f.Q == "" && len(v.Runs) > 0 {
+		lr := &v.Runs[len(v.Runs)-1]
+		if c := tailCursor(runs[len(runs)-1].ExecutionID, len(lr.Items)); c != "" && !lr.Collapsed {
+			v.Follow, v.TailHref, v.After, lr.Live = true, tailHref(harness, id), c, true
+		}
 	}
 	if m.Partial {
 		v.Partial = "Older history was not read (the stored history is larger than the read bound). Run numbers are relative to the history that was read, so a run keeps its number only while no older history is added or dropped."

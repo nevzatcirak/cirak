@@ -42,12 +42,16 @@ type t5Resp struct {
 
 func t5Get(t *testing.T, src Source, target string, hdr ...string) (int, string, http.Header) {
 	t.Helper()
+	return t5Serve(v2Handler(src), target, hdr...)
+}
+
+func t5Serve(h http.Handler, target string, hdr ...string) (int, string, http.Header) {
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	rec := httptest.NewRecorder()
-	v2Handler(src).ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String(), rec.Header()
 }
 
@@ -60,7 +64,9 @@ func t5Decode(t *testing.T, body string) t5Resp {
 	return r
 }
 
-func t5Model(runs ...TranscriptRun) TranscriptModel { return TranscriptModel{State: TranscriptOK, Runs: runs} }
+func t5Model(runs ...TranscriptRun) TranscriptModel {
+	return TranscriptModel{State: TranscriptOK, Runs: runs}
+}
 
 func t5Tool(name, path string, seq int64) TranscriptItem {
 	it := tool(name, path)
@@ -221,18 +227,19 @@ func TestT5TailRowsAreThePageRowsBoundedAndRedacted(t *testing.T) {
 // 304 when unchanged, no-store, JSON, one source read a second for the same cursor (single-flight), GET and HEAD only, claudecode only.
 func TestT5TailIsCachedConditionalAndReadOnly(t *testing.T) {
 	src := newTrSource(t5TwoRuns())
-	code, _, h := t5Get(t, src, t5Tail+"?after=exec-2:3")
+	hd := v2Handler(src) // one dashboard: its cache is the single-flight
+	code, _, h := t5Serve(hd, t5Tail+"?after=exec-2:3")
 	etag := h.Get("ETag")
 	if code != http.StatusOK || etag == "" || h.Get("Cache-Control") != "no-store" || !strings.HasPrefix(h.Get("Content-Type"), "application/json") {
 		t.Fatalf("status %d etag %q cache %q type %q", code, etag, h.Get("Cache-Control"), h.Get("Content-Type"))
 	}
-	if code, body, _ := t5Get(t, src, t5Tail+"?after=exec-2:3", "If-None-Match", etag); code != http.StatusNotModified || body != "" {
+	if code, body, _ := t5Serve(hd, t5Tail+"?after=exec-2:3", "If-None-Match", etag); code != http.StatusNotModified || body != "" {
 		t.Errorf("unchanged: status %d body %q", code, body)
 	}
 	if src.calls != 1 {
 		t.Errorf("%d source reads for two polls within a second", src.calls)
 	}
-	if code, _, _ := t5Get(t, src, t5Tail+"?after=exec-2:1", "If-None-Match", etag); code != http.StatusOK {
+	if code, _, _ := t5Serve(hd, t5Tail+"?after=exec-2:1", "If-None-Match", etag); code != http.StatusOK {
 		t.Errorf("a different answer under the old tag: %d", code)
 	}
 	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {

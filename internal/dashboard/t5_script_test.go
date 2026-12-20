@@ -143,7 +143,7 @@ func TestT5ScriptPausesWhenHiddenBacksOffAndStops(t *testing.T) {
 	res := runJS(t, map[string]any{
 		"dom": t5DOM(t5After),
 		"responses": []any{
-			map[string]any{"status": 503, "headers": map[string]string{"Retry-After": "2"}},
+			map[string]any{"status": 503, "headers": map[string]string{"Retry-After": "5"}},
 			t5OK(map[string]any{"cursor": "", "items": []any{}, "reset": true}, `"r"`),
 		},
 		"steps": []any{
@@ -163,7 +163,7 @@ func TestT5ScriptPausesWhenHiddenBacksOffAndStops(t *testing.T) {
 	}
 	f, _, _ = res.step(t, 3)
 	if f != 1 {
-		t.Errorf("after the failure %d requests within 3 s (back-off is 4 s)", f)
+		t.Errorf("after the failure %d requests within 3 s (back-off: max(interval, Retry-After) = 5 s)", f)
 	}
 	f, _, _ = res.step(t, 5)
 	if f != 2 {

@@ -77,8 +77,8 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+2 || allScripts[len(allScripts)-2] != scriptTheme || allScripts[len(allScripts)-1] != scriptExtensions {
-		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, then the extension page's script", allScripts)
+	if len(allScripts) != len(scriptFiles)+3 || allScripts[len(allScripts)-3] != scriptTheme || allScripts[len(allScripts)-2] != scriptExtensions || allScripts[len(allScripts)-1] != scriptTranscript {
+		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script and the transcript's (ADR-041 T5)", allScripts)
 	}
 	for _, n := range scriptFiles {
 		if n == scriptTheme {
