@@ -7,10 +7,14 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace/wsagent"
 )
 
 // Options is the wrapper's world: in the container it is the process's own (cmd/cirak-ws-run); tests and the fake daemon give their own.
 type Options struct {
+	// Agent answers the Bridge's holder question (`holders <dir> <nonce>`, ADR-038 A1 AG1); nil refuses the command.
+	Agent  *wsagent.Agent
 	Env    []string // the child's environment, exactly
 	Dir    string   // the child's working directory
 	Stdin  io.Reader

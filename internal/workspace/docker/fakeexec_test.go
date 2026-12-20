@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsagent"
 	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
@@ -134,7 +136,9 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		var mu sync.Mutex
 		so, se := muxWriter{&mu, conn, 1}, muxWriter{&mu, conn, 2}
 		var code int
-		if script != nil {
+		if cmd := strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == WrapperPath && cmd[1] == "holders" {
+			code = d.serveHolders(cmd[1:], so)
+		} else if script != nil {
 			code = script(so, se, conn)
 		} else {
 			cmd := strs(e.Body["Cmd"])
@@ -193,4 +197,58 @@ func (d *fakeDaemon) appBigOf(path string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.appBig[path]
+}
+
+// agentProc is a fake /proc of a workspace for the real agent: pid -> exe, cwd (uid 1000, comm claude).
+type agentProc map[int][2]string
+
+func (a agentProc) PIDs() ([]int, error) {
+	var out []int
+	for pid := range a {
+		out = append(out, pid)
+	}
+	return out, nil
+}
+func (a agentProc) Owner(int) (uint32, error)     { return 1000, nil }
+func (a agentProc) Exe(pid int) (string, error)   { return a[pid][0], nil }
+func (a agentProc) Cwd(pid int) (string, error)   { return a[pid][1], nil }
+func (a agentProc) Cmdline(int) ([]string, error) { return nil, nil }
+func (a agentProc) Comm(int) (string, error)      { return "claude", nil }
+
+// serveHolders is the agent's side of the holder question in the fake container: the real wrapper and agent, or a hostile one.
+func (d *fakeDaemon) serveHolders(args []string, so io.Writer) int {
+	d.mu.Lock()
+	mode, pfs := d.agentMode, d.agentFS
+	d.mu.Unlock()
+	if pfs == nil {
+		pfs = agentProc{}
+	}
+	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: []string{AppsMount + "/bin"}}, Self: 1, Now: time.Now}
+	answer := func(dir, nonce, verdict string, at time.Time) {
+		b, _ := json.Marshal(wsagent.Answer{V: wsagent.Version, Dir: dir, Nonce: nonce, Verdict: verdict, At: at.UTC().Format(time.RFC3339Nano)})
+		_, _ = so.Write(append(b, '\n'))
+	}
+	if len(args) != 3 {
+		return 125
+	}
+	switch mode {
+	case "silent":
+		return 0
+	case "exit1":
+		answer(args[1], args[2], wsagent.VerdictNone, time.Now())
+		return 1
+	case "malformed":
+		_, _ = so.Write([]byte("none\n"))
+		return 0
+	case "stale":
+		answer(args[1], args[2], wsagent.VerdictNone, time.Now().Add(-time.Minute))
+		return 0
+	case "replay":
+		answer(args[1], strings.Repeat("ab", 16), wsagent.VerdictNone, time.Now())
+		return 0
+	case "unknown":
+		answer(args[1], args[2], wsagent.VerdictUnknown, time.Now())
+		return 0
+	}
+	return wsrun.Run(args, wsrun.Options{Stdout: so, Agent: ag})
 }

@@ -122,6 +122,9 @@ func (r *execRig) execBodies() []map[string]any {
 			if c := strs(b["Cmd"]); len(c) == 2 && strings.HasPrefix(c[0], AppsMount+"/bin/") && (c[1] == "version" || c[1] == "--version") {
 				continue // VP1: the start-time probe of an app is not one of the run's execs
 			}
+			if c := strs(b["Cmd"]); len(c) >= 2 && c[0] == WrapperPath && c[1] == "holders" {
+				continue // AG1: the holder question before a start is not one of the run's execs (agent_test.go reads it)
+			}
 			out = append(out, b)
 		}
 	}

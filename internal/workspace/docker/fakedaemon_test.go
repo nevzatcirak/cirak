@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
 
 // A fake Docker Engine API over a Unix socket: ADR-038 W2 is tested against it and nothing else (no live daemon; that is W7). It records every request so a test can say
@@ -57,8 +59,12 @@ type fakeDaemon struct {
 	probeMode   string
 	execScript  func(stdout, stderr, raw io.Writer) int
 	execRunning bool
-	appBig      map[string]bool // VP1: a probe that exits 0 and prints more than the provider reads
-	appExit     map[string]int  // VP1: the exit code of an app's probe by program path (absent: 0); a failing probe writes DAEMONSECRET to stderr
+	// AG1: the holder question (`cirak-ws-run holders <dir> <nonce>`). agentMode "" runs the REAL agent over agentFS (nil: a /proc with no candidate); other modes
+	// are a hostile or broken agent: silent, exit1 (a good answer and exit 1), malformed, stale, replay, unknown.
+	agentMode string
+	agentFS   claudecode.ProcFS
+	appBig    map[string]bool // VP1: a probe that exits 0 and prints more than the provider reads
+	appExit   map[string]int  // VP1: the exit code of an app's probe by program path (absent: 0); a failing probe writes DAEMONSECRET to stderr
 }
 
 type fakeExec struct {
