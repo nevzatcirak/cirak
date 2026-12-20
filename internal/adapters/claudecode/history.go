@@ -123,6 +123,8 @@ type Record struct {
 	NumTurns       int     `json:"num_turns,omitempty"`
 	ExitClass      string  `json:"exit_class,omitempty"`
 	CostUSD        float64 `json:"cost_usd,omitempty"`
+	// Evidence is the closed start evidence of the run (ADR-041 T4), on its turn_end only; NOT part of the read_session_history projection.
+	Evidence *StartEvidence `json:"start_evidence,omitempty"`
 
 	OriginalKind string `json:"original_kind,omitempty"`
 	OriginalSize int64  `json:"original_size,omitempty"`
@@ -143,6 +145,8 @@ type TurnEnd struct {
 	Detail            string
 	NumTurns, Denials int
 	CostUSD           float64
+	// Evidence is the start evidence of the run (nil: not recorded). The store closes it before it writes (cleanEvidence).
+	Evidence *StartEvidence
 }
 
 // ReadResult is the readable history of one session. Corrupt is set when reading
@@ -301,7 +305,7 @@ func (s *Store) EndTurn(uuid, exec string, e TurnEnd) error {
 	}
 	e, invalid := e.closed()
 	rec := Record{Kind: KindTurnEnd, ExecutionID: exec, State: e.State, Row: e.Row, Reason: e.Reason, Subtype: e.Subtype,
-		TerminalReason: e.TerminalReason, Denials: e.Denials, NumTurns: e.NumTurns, ExitClass: e.ExitClass, CostUSD: e.CostUSD, Detail: e.Detail}
+		TerminalReason: e.TerminalReason, Denials: e.Denials, NumTurns: e.NumTurns, ExitClass: e.ExitClass, CostUSD: e.CostUSD, Detail: e.Detail, Evidence: cleanEvidence(e.Evidence)}
 	err = s.write(uuid, st, rec, nil)
 	delete(st.turns, exec)
 	if err == nil && invalid {
