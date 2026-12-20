@@ -133,7 +133,7 @@ func TestRejectedAdmissionGivesTheChildSlotBack(t *testing.T) {
 	h := newHarness(t, func(c *Config, s *claudecode.StoreConfig) {
 		c.MaxChildren = 1
 		s.MaxSessionBytes = 400
-		s.MaxRecordBytes = 400
+		s.MaxRecordBytes = 1000 // the turn_end carries the start evidence (ADR-041 T4)
 	})
 	x := h.mustSend(1, strings.Repeat("a", 300), "key-slot-000001")
 	c := h.next(1)
