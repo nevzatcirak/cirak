@@ -44,13 +44,15 @@ func prodProcNet(name string) ([]byte, error) {
 	return b, nil
 }
 
-// openCodeUserFinding answers for the OpenCode server at rawURL: level "warn" when a listening socket on its port is owned by bridgeUID, otherwise "ok" with the
-// reason (another user, nothing listening here, not a loopback address, the tables unreadable). msg is a clause for a line that starts with "opencode user: ".
-func openCodeUserFinding(rawURL string, bridgeUID int, read func(string) ([]byte, error)) (level, msg string) {
-	shown := config.RedactURL(rawURL)
+// openCodeListeners finds the uids of the listening sockets of the OpenCode server at rawURL. unknown is empty when at least one listener was seen; otherwise it is the
+// clause that says why the owner could not be determined (a URL this check does not understand, a non-loopback address, an unreadable table, nothing listening here).
+// shown is the redacted URL. It is the one reader of the kernel tables that the doctor's warning (openCodeUserFinding) and the ADR-040 same-uid gate of the
+// extensions socket (extensionsOwnerGate) share.
+func openCodeListeners(rawURL string, read func(string) ([]byte, error)) (uids []int, shown, unknown string) {
+	shown = config.RedactURL(rawURL)
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return "ok", "the OpenCode URL is not a URL this check understands, so who runs the server was not checked"
+		return nil, shown, "the OpenCode URL is not a URL this check understands, so who runs the server was not checked"
 	}
 	port := 80
 	if u.Scheme == "https" {
@@ -59,7 +61,7 @@ func openCodeUserFinding(rawURL string, bridgeUID int, read func(string) ([]byte
 	if p := u.Port(); p != "" {
 		n, perr := strconv.Atoi(p)
 		if perr != nil || n < 1 || n > 65535 {
-			return "ok", "the OpenCode URL has no valid port, so who runs the server was not checked"
+			return nil, shown, "the OpenCode URL has no valid port, so who runs the server was not checked"
 		}
 		port = n
 	}
@@ -74,17 +76,19 @@ func openCodeUserFinding(rawURL string, bridgeUID int, read func(string) ([]byte
 			v6 = true
 		}
 	default:
-		return "ok", fmt.Sprintf("the OpenCode server at %s is not a loopback address, so who runs it cannot be seen from this host", shown)
+		return nil, shown, fmt.Sprintf("the OpenCode server at %s is not a loopback address, so who runs it cannot be seen from this host", shown)
+	}
+	if read == nil {
+		return nil, shown, fmt.Sprintf("the kernel's TCP table cannot be read here, so who runs the OpenCode server at %s was not checked", shown)
 	}
 	tcp, err := read("tcp")
 	if err != nil || len(tcp) > ocUserTableCap {
-		return "ok", fmt.Sprintf("the kernel's TCP table cannot be read here, so who runs the OpenCode server at %s was not checked", shown)
+		return nil, shown, fmt.Sprintf("the kernel's TCP table cannot be read here, so who runs the OpenCode server at %s was not checked", shown)
 	}
 	tcp6, err := read("tcp6")
 	if err != nil || len(tcp6) > ocUserTableCap {
 		tcp6 = nil // no IPv6 on this host (or an unusable table): the IPv4 table decides
 	}
-	var uids []int
 	scan := func(table []byte, six bool) {
 		for _, line := range strings.Split(string(table), "\n") {
 			f := strings.Fields(line)
@@ -115,7 +119,17 @@ func openCodeUserFinding(rawURL string, bridgeUID int, read func(string) ([]byte
 	scan(tcp, false)
 	scan(tcp6, true)
 	if len(uids) == 0 {
-		return "ok", fmt.Sprintf("no listening socket on the port of %s was seen from this host, so who runs the OpenCode server was not checked", shown)
+		return nil, shown, fmt.Sprintf("no listening socket on the port of %s was seen from this host, so who runs the OpenCode server was not checked", shown)
+	}
+	return uids, shown, ""
+}
+
+// openCodeUserFinding answers for the OpenCode server at rawURL: level "warn" when a listening socket on its port is owned by bridgeUID, otherwise "ok" with the
+// reason (another user, nothing listening here, not a loopback address, the tables unreadable). msg is a clause for a line that starts with "opencode user: ".
+func openCodeUserFinding(rawURL string, bridgeUID int, read func(string) ([]byte, error)) (level, msg string) {
+	uids, shown, unknown := openCodeListeners(rawURL, read)
+	if unknown != "" {
+		return "ok", unknown
 	}
 	for _, uid := range uids {
 		if uid == bridgeUID {
@@ -123,6 +137,29 @@ func openCodeUserFinding(rawURL string, bridgeUID int, read func(string) ([]byte
 		}
 	}
 	return "ok", fmt.Sprintf("the OpenCode server at %s runs as uid %d, not the Bridge's own user", shown, uids[0])
+}
+
+// The closed words of the same-uid gate of the extensions socket (ADR-040 3.1 "Same-user reach", D87 item 1 (3)).
+const (
+	gateSameUser     = "same_user"     // the harness listener runs as the socket's owner
+	gateOwnerUnknown = "owner_unknown" // who runs the listener could not be determined: fail closed
+	extensionsGateOK = ""
+)
+
+// extensionsOwnerGate is the ADR-040 same-uid rule for console.extensions_socket: the write socket is refused while the harness listener (the OpenCode server at
+// openCodeURL) runs under the socket owner's uid (bridgeUID), and refused when the owner cannot be determined (fail closed). The word is "" when the listener was seen
+// under another uid. detail is a sentence for a log line or a refusal, with the URL redacted, never a secret.
+func extensionsOwnerGate(openCodeURL string, bridgeUID int, read func(string) ([]byte, error)) (word, detail string) {
+	uids, shown, unknown := openCodeListeners(openCodeURL, read)
+	if unknown != "" {
+		return gateOwnerUnknown, "who runs the harness listener could not be determined, so the console approval is refused (fail closed): " + unknown
+	}
+	for _, uid := range uids {
+		if uid == bridgeUID {
+			return gateSameUser, fmt.Sprintf("the harness listener at %s runs as the socket owner's own user (uid %d): a process of that user could dial the extensions socket, so the console approval is refused; move the OpenCode server to a separate OS user (ADR-038 Q6 (c), %s) or approve with `cirak claude extensions approve` on the host", shown, uid, openCodeUserRunbook)
+		}
+	}
+	return extensionsGateOK, ""
 }
 
 // splitHexAddr splits a "ADDR:PORT" column of /proc/net/tcp (hex; the address is 8 or 32 hex digits).

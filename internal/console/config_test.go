@@ -131,3 +131,33 @@ func TestProjectsSocketKeyIsOptionalAbsoluteAndNeverTheDashboardSocket(t *testin
 		}
 	}
 }
+
+// D85 item 4: console.extensions_socket is optional, absolute and clean, and is neither the dashboard socket nor the projects socket.
+func TestExtensionsSocketKeyIsOptionalAbsoluteAndItsOwnSocket(t *testing.T) {
+	c, err := load(goodEnv())
+	if err != nil || c.ExtensionsSocket != "" {
+		t.Fatalf("unset: %+v %v", c, err)
+	}
+	e := goodEnv()
+	e["CIRAK_CONSOLE_EXTENSIONS_SOCKET"] = "/run/user/1000/cirak/extensions.sock"
+	if c, err := load(e); err != nil || c.ExtensionsSocket != "/run/user/1000/cirak/extensions.sock" {
+		t.Fatalf("set: %+v %v", c, err)
+	}
+	e["CIRAK_CONSOLE_PROJECTS_SOCKET"] = "/run/user/1000/cirak/projects.sock"
+	if _, err := load(e); err != nil {
+		t.Fatalf("both sockets: %v", err)
+	}
+	for name, v := range map[string]string{"relative": "extensions.sock", "unclean": "/run/x/../extensions.sock", "the dashboard socket": "/run/user/1000/cirak/dashboard.sock", "trailing slash": "/run/x/"} {
+		e := goodEnv()
+		e["CIRAK_CONSOLE_EXTENSIONS_SOCKET"] = v
+		if _, err := load(e); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	e = goodEnv()
+	e["CIRAK_CONSOLE_PROJECTS_SOCKET"] = "/run/user/1000/cirak/projects.sock"
+	e["CIRAK_CONSOLE_EXTENSIONS_SOCKET"] = "/run/user/1000/cirak/projects.sock"
+	if _, err := load(e); err == nil {
+		t.Error("the projects socket was accepted as the extensions socket")
+	}
+}

@@ -1051,6 +1051,8 @@ existing rules stay: values set with `textContent`, no markup built from data, n
 | JS-5 | Re-render `<time>` relative text from `datetime` every 30 s; no network | none | the server-rendered relative text and the absolute time in `title` |
 | JS-6 | Close the navigation `<details>` below 60rem and open it above (`matchMedia`) | none | the menu is open: every destination is visible |
 
+**One write, one script (D85 item 4, task #1311).** `dashboard-extensions.js` is the only dashboard script that is not `GET` only: it carries one `POST` of `{"digest":...}` to `/workers/<name>/extensions/approve` on the console gate (never to the dashboard, which still refuses every method but `GET` and `HEAD`), with the custom header the gate requires, for a worker name and a digest of a closed shape. Only the worker extension page loads it, and only when an approval is offered. The scans of this section keep running on it with exactly one exception, the write-method scan, and a test pins that script to one `fetch`, one `POST`, one path and no other mutating word.
+
 Forbidden by test in the shipped JS: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`,
 `new Function`, string arguments to `setTimeout`/`setInterval`, dynamic `import()`, any `http:`/`https:` literal,
 `localStorage` for anything but the theme key. No third-party code.

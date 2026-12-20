@@ -81,6 +81,11 @@ type Options struct {
 	// ProjectsTransport is the round tripper of the write surface (a test seam). Nil with a ProjectsSocketPath means that Unix socket. It is never the
 	// dashboard's transport.
 	ProjectsTransport http.RoundTripper
+	// ExtensionsSocketPath is the Bridge's worker-extension approval socket (console.extensions_socket, D85 item 4). Setting it, or ExtensionsTransport, turns the third
+	// POST template on; it is never the projects socket and never the dashboard socket.
+	ExtensionsSocketPath string
+	// ExtensionsTransport is the round tripper of that template (a test seam).
+	ExtensionsTransport http.RoundTripper
 	// ProjectAudit receives one record per write-surface request (event project_register or project_onboard). Nil uses the process slog logger.
 	ProjectAudit func(ProjectAudit)
 }
@@ -95,7 +100,9 @@ type Gate struct {
 	observe    func(string)
 	journal    func(Access)
 	// writeRT is the projects socket's round tripper; nil means the write surface is off (ADR-033 S5).
-	writeRT      http.RoundTripper
+	writeRT http.RoundTripper
+	// extRT is the extensions socket's round tripper; nil means the approval template is off (D85 item 4).
+	extRT        http.RoundTripper
 	projectAudit func(ProjectAudit)
 }
 
@@ -154,7 +161,16 @@ func NewGate(o Options) (*Gate, error) {
 		}
 		g.writeRT = socketTransport(o.ProjectsSocketPath)
 	}
-	if g.writeRT != nil {
+	switch {
+	case o.ExtensionsTransport != nil:
+		g.extRT = o.ExtensionsTransport
+	case o.ExtensionsSocketPath != "":
+		if !strings.HasPrefix(o.ExtensionsSocketPath, "/") {
+			return nil, errors.New("console.extensions_socket must be an absolute path")
+		}
+		g.extRT = socketTransport(o.ExtensionsSocketPath)
+	}
+	if g.writeRT != nil || g.extRT != nil {
 		g.projectAudit = o.ProjectAudit
 		if g.projectAudit == nil {
 			g.projectAudit = slogProjectAudit
@@ -255,11 +271,11 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, target{})
 		return
 	}
-	if g.writeRT != nil && r.Method == http.MethodPost {
+	if g.writeOn() && r.Method == http.MethodPost {
 		g.servePost(w, r, peer)
 		return
 	}
-	if g.writeRT != nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
+	if g.writeOn() && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		g.serveOtherMethod(w, r, peer)
 		return
 	}
@@ -509,6 +525,23 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	"/session/":           matchSessionPath,
 	"/api/session/":       matchAPISessionPath,
 	"/api/state/session/": matchStateSessionPath,
+	workersPrefix:         matchWorkerPath,
+}
+
+// workersPrefix is the dashboard's worker route (D85 item 4); its only page is GET /workers/{name}/extensions.
+const workersPrefix = "/workers/"
+
+const tmplWorkerExtensions = "/workers/{name}/extensions"
+
+var workerNamePattern = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
+
+// matchWorkerPath accepts exactly "<name>/extensions", the worker name in the closed shape of ADR-035 (1 to 8 of a-z0-9). The upstream path is built from it.
+func matchWorkerPath(rest string) (string, string, string, bool) {
+	name, tail, ok := strings.Cut(rest, "/")
+	if !ok || tail != "extensions" || !workerNamePattern.MatchString(name) {
+		return "", "", "", false
+	}
+	return workersPrefix + name + "/extensions", tmplWorkerExtensions, "", true
 }
 
 var exactSet, prefixList = buildRoutes()

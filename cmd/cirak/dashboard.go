@@ -48,7 +48,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now)})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), Extensions: extensionsSource(env)})
 	if err != nil {
 		return nil, err
 	}
@@ -97,4 +97,26 @@ func dataNoticeFunc(env func(string) string, home func() (string, error), uid in
 		at = now()
 		return cached
 	}
+}
+
+// extensionsServiceFromEnv builds the worker-extension service from the effective configuration, or nil when the home directory or the worker configuration is
+// unusable (the page then says it is not enabled and an extensions socket refuses to start).
+func extensionsServiceFromEnv(env func(string) string) *extensionsService {
+	home, err := processHome()
+	if err != nil {
+		return nil
+	}
+	svc, err := newExtensionsService(env, home, os.Geteuid())
+	if err != nil {
+		return nil
+	}
+	return svc
+}
+
+// extensionsSource is the dashboard's read-only source of the worker extension page; a nil interface when there is none (never a typed nil).
+func extensionsSource(env func(string) string) dashboard.ExtensionsSource {
+	if svc := extensionsServiceFromEnv(env); svc != nil {
+		return svc
+	}
+	return nil
 }

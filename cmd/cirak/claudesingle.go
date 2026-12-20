@@ -662,7 +662,10 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	for _, d := range splitList(env("CIRAK_CLAUDE_DENY_PATHS"), string(os.PathListSeparator)) {
 		add(d)
 	}
-	for _, f := range []string{cfgPath, env("CIRAK_TOKEN_FILE"), env("CIRAK_TLS_CERT"), env("CIRAK_TLS_KEY"), env("OPENCODE_SERVER_PASSWORD_FILE"), env("CIRAK_CLAUDE_SESSIONS"), env("CIRAK_ADMIN_SOCKET")} {
+	for _, f := range []string{cfgPath, env("CIRAK_TOKEN_FILE"), env("CIRAK_TLS_CERT"), env("CIRAK_TLS_KEY"), env("OPENCODE_SERVER_PASSWORD_FILE"), env("CIRAK_CLAUDE_SESSIONS"), env("CIRAK_ADMIN_SOCKET"),
+		// R1349-REREVIEW-C P2-1 (task #1368, D81): the console extensions socket writes the same approved set the worker is denied (ExtensionsDir); in single_user the
+		// CLI has the Bridge's uid, so the socket's directory is denied like the admin socket's
+		env("CIRAK_CONSOLE_EXTENSIONS_SOCKET")} {
 		if f != "" {
 			add(filepath.Dir(f))
 		}

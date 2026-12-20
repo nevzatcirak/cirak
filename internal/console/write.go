@@ -28,6 +28,8 @@ import (
 const (
 	tmplRegister = "/projects"
 	tmplOnboard  = "/projects/{name}/onboard"
+	// tmplApprove is the third template (D85 item 4, ADR-040 "As built"): approve the observed extension set of one worker, proxied ONLY to console.extensions_socket.
+	tmplApprove = "/workers/{name}/extensions/approve"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -40,8 +42,9 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly two.
-func WriteTemplates() []string { return []string{tmplRegister, tmplOnboard} }
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly three: the two project templates (projects
+// socket) and the extension approval (extensions socket).
+func WriteTemplates() []string { return []string{tmplRegister, tmplOnboard, tmplApprove} }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
 // request that matched no template), the operator login (empty until the identity pair matched), the route template, the validated project name, the outcome
@@ -49,11 +52,18 @@ func WriteTemplates() []string { return []string{tmplRegister, tmplOnboard} }
 // Never a URL query, a header or a body value beyond the validated name.
 type ProjectAudit struct {
 	Event, Operator, Route, Project, Outcome, Code, Reason string
+	// Worker is the validated worker name of the extension approval (empty for a project template).
+	Worker string
+	// Names is the count of extension names the approval wrote (outcome accepted only; the Bridge's answer carries it).
+	Names int
 }
 
 func slogProjectAudit(a ProjectAudit) {
 	attrs := []any{"event", a.Event, "source", "console_gate", "operator", a.Operator, "route", a.Route, "outcome", a.Outcome}
-	for _, kv := range [][2]string{{"project", a.Project}, {"error_code", a.Code}, {"reason", a.Reason}} {
+	if a.Event == "worker_extensions_approve" && a.Outcome == "accepted" {
+		attrs = append(attrs, "names", a.Names)
+	}
+	for _, kv := range [][2]string{{"project", a.Project}, {"worker", a.Worker}, {"error_code", a.Code}, {"reason", a.Reason}} {
 		if kv[1] != "" {
 			attrs = append(attrs, kv[0], kv[1])
 		}
@@ -64,6 +74,7 @@ func slogProjectAudit(a ProjectAudit) {
 type writeTarget struct {
 	path, template, event, name string
 	query                       bool
+	ext                         bool // the extension approval: its own socket, its own body
 }
 
 // matchWrite matches the RAW request target against the two templates. The name of the onboard template is taken from the path only when it is a valid
@@ -79,12 +90,29 @@ func matchWrite(raw string) (writeTarget, bool) {
 	if p == "/projects" {
 		return writeTarget{path: "/projects", template: tmplRegister, event: "project_register", query: hasQuery}, true
 	}
+	if rest, ok := strings.CutPrefix(p, workersPrefix); ok {
+		if name, ok := strings.CutSuffix(rest, "/extensions/approve"); ok && workerNamePattern.MatchString(name) {
+			return writeTarget{path: workersPrefix + name + "/extensions/approve", template: tmplApprove, event: "worker_extensions_approve", name: name, query: hasQuery, ext: true}, true
+		}
+	}
 	if rest, ok := strings.CutPrefix(p, "/projects/"); ok {
 		if name, ok := strings.CutSuffix(rest, "/onboard"); ok && projects.ValidName(name) == nil {
 			return writeTarget{path: "/projects/" + name + "/onboard", template: tmplOnboard, event: "project_onboard", name: name, query: hasQuery}, true
 		}
 	}
 	return writeTarget{}, false
+}
+
+// writeOn reports whether any write template is on.
+func (g *Gate) writeOn() bool { return g.writeRT != nil || g.extRT != nil }
+
+// rtFor is the round tripper of one template: the projects socket for the two project templates, the extensions socket for the approval; nil when that
+// template's socket is not configured.
+func (g *Gate) rtFor(wt writeTarget) http.RoundTripper {
+	if wt.ext {
+		return g.extRT
+	}
+	return g.writeRT
 }
 
 func (g *Gate) auditProject(a ProjectAudit) {
@@ -118,6 +146,9 @@ var (
 // servePost is the whole write path. It runs after the failure budget; nothing here calls an upstream before every check has passed.
 func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	wt, ok := matchWrite(r.RequestURI)
+	if ok && g.rtFor(wt) == nil {
+		ok = false // a template whose socket is not configured does not exist
+	}
 	if !ok {
 		a := ProjectAudit{Event: "project_console"}
 		if _, readable := matchTarget(r); readable {
@@ -131,6 +162,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	}
 	t := target{template: wt.template}
 	a := ProjectAudit{Event: wt.event, Route: wt.template, Project: wt.name}
+	if wt.ext {
+		a.Project, a.Worker = "", wt.name
+	}
 	// Gate 1: Host, then the exact Origin (required on a POST).
 	host, ok := g.checkHost(r)
 	if !ok {
@@ -190,7 +224,7 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 		g.refuseWrite(w, peer, http.StatusBadRequest, "json", false, t, a)
 		return
 	}
-	if name != "" {
+	if name != "" && !wt.ext {
 		a.Project = name
 	}
 	g.journal(Access{Operator: a.Operator, Route: wt.template, Outcome: "allowed"})
@@ -200,6 +234,16 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.ext {
+		d, ok := decodeApprove(raw)
+		if !ok {
+			return nil, "", false
+		}
+		b, err := json.Marshal(struct {
+			Digest string `json:"digest"`
+		}{d})
+		return b, "", err == nil
+	}
 	if wt.template == tmplOnboard {
 		key, reason := projects.DecodeOnboard(raw)
 		if reason != "" {
@@ -218,6 +262,35 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 	return b, req.Name, err == nil
 }
 
+var approveDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// decodeApprove decodes the approval body strictly: exactly one object with exactly one field, "digest", a string of 64 lower-case hex digits, and nothing after it
+// (no unknown field, no duplicate field, no trailing data).
+func decodeApprove(raw []byte) (string, bool) {
+	// F4 of the review of #1349: a JSON escape could spell a key or a value ("dig\u0065st") past the duplicate check below. A body of this shape never holds a
+	// backslash, so any backslash is refused.
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		return "", false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var v struct {
+		Digest *string `json:"digest"`
+	}
+	if dec.Decode(&v) != nil || v.Digest == nil || !approveDigest.MatchString(*v.Digest) {
+		return "", false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", false
+	}
+	// a duplicate "digest" key would decode as the last one: refuse any body that is not the canonical single-field object
+	var probe map[string]json.RawMessage
+	if json.Unmarshal(raw, &probe) != nil || len(probe) != 1 || bytes.Count(raw, []byte(`"digest"`)) != 1 {
+		return "", false
+	}
+	return *v.Digest, true
+}
+
 func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt writeTarget, body []byte, a ProjectAudit) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -230,7 +303,7 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	out.Header.Set("Content-Type", "application/json")
 	out.Header.Set(HeaderOperator, a.Operator)
 	out.ContentLength = int64(len(body))
-	client := &http.Client{Transport: g.writeRT, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: g.rtFor(wt), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(out)
 	if err != nil {
 		g.upstreamFailed(w, a)
@@ -257,6 +330,14 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 			if closedReason.MatchString(e.Reason) {
 				a.Reason = e.Reason
 			}
+		}
+	}
+	if wt.ext && a.Outcome == "accepted" {
+		var ok struct {
+			Names int `json:"names"`
+		}
+		if json.Unmarshal(answer, &ok) == nil && ok.Names > 0 && ok.Names <= 1024 { // an out-of-range or missing count is logged as 0, never trusted
+			a.Names = ok.Names
 		}
 	}
 	g.auditProject(a)
