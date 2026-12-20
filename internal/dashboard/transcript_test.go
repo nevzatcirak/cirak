@@ -412,3 +412,33 @@ func TestCleanTranscriptTextStripsInvisibleFormatCharacters(t *testing.T) {
 		t.Errorf("ordinary text changed: %q", got)
 	}
 }
+
+// P3 roll-up (#1393), review #1351 N1: the 500-run trim is said (the runs before the first listed one are neither listed nor silently gone), and a complete page says nothing of it.
+func TestTranscriptSaysWhenEarlierRunsAreNotListed(t *testing.T) {
+	var runs []TranscriptRun
+	for i := 1; i <= trMaxRuns+5; i++ {
+		runs = append(runs, trRunOf(i, prose(fmt.Sprintf("body-of-run-%d-end", i))))
+	}
+	_, body, _ := trGet(t, newTrSource(TranscriptModel{State: TranscriptOK, Runs: runs}), "/session/claudecode/"+trSession+"/transcript")
+	if !strings.Contains(body, "5 earlier runs are not listed (the page shows at most 500)") {
+		t.Errorf("the trim is not said")
+	}
+	_, body, _ = trGet(t, newTrSource(TranscriptModel{State: TranscriptOK, Runs: runs[:trMaxRuns]}), "/session/claudecode/"+trSession+"/transcript")
+	if strings.Contains(body, "earlier runs are not listed") {
+		t.Errorf("a complete page says runs are missing")
+	}
+}
+
+// Review #1351 N3: blank-looking characters beyond the first list are replaced too: the soft hyphen, the Hangul fillers, the braille blank and the variation selector supplement.
+func TestCleanTranscriptTextStripsMoreBlankCharacters(t *testing.T) {
+	for _, r := range []rune{0x00ad, 0x115f, 0x1160, 0x3164, 0xffa0, 0x2800, 0xe0100, 0xe01ef} {
+		if got := cleanTranscriptText("a" + string(r) + "b"); got != "a\uFFFDb" {
+			t.Errorf("U+%04X survived: %q", r, got)
+		}
+	}
+	for _, r := range []rune{0x00ac, 0x00ae, 0x1161, 0x2801, 0xe01f0, 'é', '漢'} { // neighbours stay
+		if got := cleanTranscriptText("a" + string(r) + "b"); got != "a"+string(r)+"b" {
+			t.Errorf("U+%04X was replaced: %q", r, got)
+		}
+	}
+}
