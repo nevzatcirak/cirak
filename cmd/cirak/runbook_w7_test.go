@@ -155,6 +155,14 @@ func TestW7RunbookQuotesCiraksOwnOutput(t *testing.T) {
 			t.Errorf("%q is no longer in %s: the runbook quotes a line the code does not print", q.text, q.file)
 		}
 	}
+	// the line the operator compares in 2.3 is the whole refusal as config check prints it: "REFUSED  " + "workspace: " + the error of workspaceStartupWith
+	full := "`REFUSED  workspace: workspace.provider docker: " + quotes[0].text + "`"
+	if !strings.Contains(readSource(t, "workspace.go"), `rep.refuse("workspace: %v", err)`) || !strings.Contains(readSource(t, "workspace.go"), `"workspace.provider " + s.Provider + ": `+quotes[0].text) {
+		t.Error("the wiring stop is no longer printed as REFUSED  workspace: workspace.provider docker: ...")
+	}
+	if !strings.Contains(rb, "PASS: exit `2` and the line\n"+full) {
+		t.Errorf("step 2.3 does not expect exactly %s", full)
+	}
 	if !strings.Contains(rb, "`"+docker.APIVersion+"`") {
 		t.Errorf("the runbook does not name the provider's pinned API version %s", docker.APIVersion)
 	}
