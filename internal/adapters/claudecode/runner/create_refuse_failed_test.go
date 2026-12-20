@@ -170,3 +170,29 @@ func TestTheFailedCreateRefusalIsReleasableByTheCheckOnly(t *testing.T) {
 		}
 	}
 }
+
+// the doctor's held-guard list (UnresolvedExited) names a failed create whose guard is still held, as it names an unknown run; a failed send_prompt run is not listed
+// (its guard was released by its verdict). Pinned on synthetic runs: an exited child, its group gone, the guard held.
+func TestTheHeldGuardListNamesAFailedCreateWhoseGuardIsHeld(t *testing.T) {
+	h := newCreateHarness(t, newUUID1)
+	mk := func(uuid string, create bool) string {
+		sess := "claudecode:" + uuid
+		r := h.ex.newCreateRun(uuid, sess, "", claudecode.CreateParams{Dir: h.w.root})
+		r.create = create
+		r.mu.Lock()
+		r.view.State, r.decided, r.exited, r.gone = "failed", true, true, true
+		r.verdict = claudecode.Verdict{Decided: true, Row: "0", State: "failed", Reason: "EXTENSIONS_UNAPPROVED", Code: "EXTENSIONS_UNAPPROVED"}
+		r.mu.Unlock()
+		h.ex.mu.Lock()
+		h.ex.busy[sess] = r.id
+		h.ex.runs[r.id] = r
+		h.ex.mu.Unlock()
+		return sess
+	}
+	want := mk(newUUID1, true)
+	mk(nextUUID, false)
+	got := h.ex.UnresolvedExited()
+	if len(got) != 1 || got[0].SessionID != want {
+		t.Errorf("listed %v, want only %s", got, want)
+	}
+}
