@@ -52,7 +52,7 @@ func fixq(s string) string {
 	b.WriteByte('\'')
 	for _, c := range s {
 		switch {
-		case c < 0x20 || c == 0x7f:
+		case c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f): // C0, DEL and the C1 controls (CSI is U+009B)
 			b.WriteByte('?')
 		case c == '\'':
 			b.WriteString(`'\''`)
@@ -120,7 +120,10 @@ func fixTokenRotate() fixBlock {
 
 // fixPrivateDir is the block for a worker directory that is not a private directory of the service user.
 func fixPrivateDir(dir, why, svcUser string) fixBlock {
-	_ = svcUser // RED stub (#1393): used by the next commit
+	user := "SERVICEUSER" // the doctor knows the service user unless it was asked about a unit file
+	if svcUser != "" {
+		user = fixq(svcUser)
+	}
 	d := fixq(dir)
 	switch {
 	case why == "does not exist":
@@ -128,7 +131,7 @@ func fixPrivateDir(dir, why, svcUser string) fixBlock {
 	case strings.HasPrefix(why, "is mode"):
 		return fixBlock{RunAs: "the service user", Why: "make it private (`cirak doctor --fix` does this one for you)", Cmds: []string{"chmod 0700 " + d}}
 	case strings.HasPrefix(why, "is not owned"):
-		return fixBlock{RunAs: "root", Why: "hand it to the service user, then make it private", Cmds: []string{"chown SERVICEUSER " + d, "chmod 0700 " + d}}
+		return fixBlock{RunAs: "root", Why: "hand it to the service user, then make it private", Cmds: []string{"chown " + user + " " + d, "chmod 0700 " + d}}
 	}
 	return fixBlock{RunAs: "the service user", Why: "it is a link or not a directory: look at it, move it aside, then create the directory",
 		Cmds: []string{"ls -ld " + d, "mv " + d + " " + fixq(dir+".moved"), "install -d -m 0700 " + d}}
