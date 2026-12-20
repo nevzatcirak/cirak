@@ -111,6 +111,13 @@ typing the worker's name.
 CLI first (the `/login` fallback is printed too). The token itself is still the hand check of section 5's token line. A run the
 doctor stopped has written the config already: after the fix run `cirak restart`.
 
+**From the console (D91, task #1448; only where the Bridge and the OpenCode server are different users, so not in the single-user S4 sitting).** The page `/workers/add`
+runs this same command in the background, answers "restart pending", then asks the service manager for the restart through a transient unit (`systemd-run --user`),
+and the Bridge that starts checks the worker and puts the config back if the checks refuse. **Not run against a real service manager by the task that built it**: in
+the first sitting where the key is on, check (1) `systemd-run --user --collect --quiet --on-active=3s --unit=cirak-worker-add-restart -- cirak restart --config <cfg>`
+restarts the Bridge once and the transient unit is gone afterwards, (2) `/workers/add/<name>` ends in `done`, (3) with a deliberately broken worker (a doctor refusal)
+it ends in `rolled_back` and `worker_roots` no longer holds the worker, (4) the audit lines `event=worker_add` name the five steps and never the repository.
+
 ## 2. Per-worker `CLAUDE_CONFIG_DIR` and the one-time login (Q7 a)
 
 Cirak derives each worker's configuration directory as `<state>/cirak/claude-worker/<w>`, where `<state>` is
