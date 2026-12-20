@@ -489,3 +489,143 @@ func volumeSource(v string) string {
 	src, _, _ := strings.Cut(v, ":")
 	return src
 }
+
+// ---- review #1406 (task #1411) ------------------------------------------------------------------------------------------------------------------------------
+
+// P2-1: the only host path is a DEDICATED, socket-only directory, mounted read-only; the rootless default directory ($XDG_RUNTIME_DIR, /run/user/<uid>) also holds the user
+// D-Bus, rootlesskit's API and rootless containerd's sockets, so it is never the source, in the volume or in any text that tells the operator what to set.
+func TestComposeMountsOnlyADedicatedSocketDirectoryReadOnly(t *testing.T) {
+	m := compose(t)
+	var sock string
+	for _, v := range listValues(m, "services.cirak.volumes") {
+		if strings.HasPrefix(v, "${CIRAK_WS_SOCKET_DIR:?") {
+			sock = v
+		}
+		if strings.Contains(v, "/run/user/") || strings.Contains(v, "XDG_RUNTIME_DIR") || strings.Contains(v, "/run/user") {
+			t.Errorf("a volume names the rootless runtime directory: %q", v)
+		}
+	}
+	if sock == "" {
+		t.Fatal("no socket directory volume")
+	}
+	if !strings.HasSuffix(sock, ":/run/cirak-ws:ro") {
+		t.Errorf("the socket directory is not mounted read-only: %q", sock)
+	}
+	if !strings.Contains(sock, "dedicated") || !strings.Contains(sock, "only the socket") {
+		t.Errorf("the required-variable message does not say the directory is dedicated and holds only the socket: %q", sock)
+	}
+	for _, f := range []string{composeFile, containerDoc} {
+		src := read(t, f)
+		for _, want := range []string{"dedicated", "only the socket", "XDG_RUNTIME_DIR", "/run/user/"} {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q (the rootless runtime directory must be named, and forbidden)", f, want)
+			}
+		}
+	}
+	doc := read(t, containerDoc)
+	for _, want := range []string{"--host unix:///run/cirak-ws-sock/docker.sock", "0750", "never", "the directory holds only the socket", "read-only"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("%s lacks %q", containerDoc, want)
+		}
+	}
+}
+
+// P3-4: the mounted directory is the directory of the socket the Bridge is told to use.
+func TestComposeSocketTargetEqualsTheDockerHostDirectory(t *testing.T) {
+	m := compose(t)
+	var host string
+	for _, e := range listValues(m, "services.cirak.environment") {
+		if v, ok := strings.CutPrefix(e, "CIRAK_WORKSPACE_DOCKER_HOST=unix://"); ok {
+			host = v
+		}
+	}
+	if host == "" {
+		t.Fatal("no CIRAK_WORKSPACE_DOCKER_HOST")
+	}
+	var target string
+	for _, v := range listValues(m, "services.cirak.volumes") {
+		if strings.HasPrefix(v, "${CIRAK_WS_SOCKET_DIR:?") {
+			rest := strings.TrimPrefix(v[len(volumeSource(v)):], ":")
+			target, _, _ = strings.Cut(rest, ":")
+		}
+	}
+	dir := host[:strings.LastIndex(host, "/")]
+	if target == "" || dir != target {
+		t.Errorf("the socket is at %q but the mounted directory is %q", host, target)
+	}
+	if host == "/var/run/docker.sock" || host == "/run/docker.sock" {
+		t.Error("the rootful socket")
+	}
+}
+
+// P3-1: BOTH bases are refused unless pinned by digest; the compose image is "an image you pinned".
+func TestContainerfileRefusesATagOnlyRuntimeImageToo(t *testing.T) {
+	src := read(t, containerFile)
+	for _, want := range []string{`case "${FETCH_IMAGE}" in *@sha256:*)`, `case "${RUNTIME_IMAGE}" in *@sha256:*)`, "RUNTIME_IMAGE must be pinned by digest"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the Containerfile lacks %q", want)
+		}
+	}
+	// the argument is declared again in the stage that runs the check (an ARG before FROM is not visible inside a stage)
+	if strings.Count(src, "ARG RUNTIME_IMAGE") < 2 {
+		t.Error("RUNTIME_IMAGE is not re-declared inside the stage that checks it")
+	}
+	img := compose(t)["services.cirak.image"]
+	if !strings.Contains(img, "an image you pinned by digest") {
+		t.Errorf("the CIRAK_IMAGE message: %q", img)
+	}
+}
+
+// P3-2: the lines that harden the download are pinned (each used to survive a mutant that removed it).
+func TestContainerfilePinsTheDownloadHardeningLines(t *testing.T) {
+	src := read(t, containerFile)
+	for _, want := range []string{"curl --proto '=https' --tlsv1.2 -fsSLO", `test "$(wc -l < want.txt)" = 1`, "test ! -L cirak", "test -f cirak"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the Containerfile lacks %q", want)
+		}
+	}
+}
+
+// P3-3: a named volume on a path absent from the image is created root-owned, so the state directory is created in the image for the numeric user.
+func TestContainerfileCreatesTheStateDirectoryForTheNumericUser(t *testing.T) {
+	var user, stateCopy string
+	for _, l := range containerInstructions(read(t, containerFile)) {
+		switch l.op {
+		case "USER":
+			user = l.args
+		case "COPY":
+			if strings.Contains(l.args, "/var/lib/cirak") {
+				stateCopy = l.args
+			}
+		}
+	}
+	if user == "" || stateCopy == "" {
+		t.Fatalf("user %q, state copy %q", user, stateCopy)
+	}
+	if !strings.Contains(stateCopy, "--chown="+user) || !strings.Contains(stateCopy, "--from=fetch") {
+		t.Errorf("the state directory is not created owned by the user %s: COPY %s", user, stateCopy)
+	}
+	if doc := read(t, containerDoc); !strings.Contains(doc, "/var/lib/cirak") || !strings.Contains(doc, "owned by 65532") {
+		t.Errorf("the doc does not say who owns the state volume's directory")
+	}
+}
+
+// P2-1 (d), P3-3: the new UNVERIFIED points are named where an operator reads them.
+func TestTheContainerDocNamesTheNewUnverifiedPoints(t *testing.T) {
+	doc := read(t, containerDoc)
+	for _, want := range []string{"holds only the socket", "read-only bind mount", "pre-created state directory"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("%s: the UNVERIFIED list lacks %q", containerDoc, want)
+		}
+	}
+	adr := read(t, "docs/adr/ADR-038-A1-deployment-and-toolchain.md")
+	i := strings.Index(adr, "Review fixes of #1406")
+	if i < 0 {
+		t.Fatal("ADR-038 A1 has no 'Review fixes of #1406' paragraph")
+	}
+	for _, want := range []string{"dedicated", "XDG_RUNTIME_DIR", "read-only", "RUNTIME_IMAGE", "owned", "UNVERIFIED"} {
+		if !strings.Contains(adr[i:], want) {
+			t.Errorf("the ADR paragraph lacks %q", want)
+		}
+	}
+}
