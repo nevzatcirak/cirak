@@ -35,8 +35,9 @@ CFG=<the Bridge's config file>          # owned by cirak, mode 0600
 SD=<state_dir>                          # for example /var/lib/cirak/ws-state (outside the overlay directory)
 S=<a scratch directory of cirak's>      # for example /var/lib/cirak/w7
 SOCK=/run/cirak-ws-sock/docker.sock     # the dedicated socket directory of the CC1 review fixes (#1411)
-ws() { runuser -u cirak-ws -- env DOCKER_HOST=unix://$SOCK "$@"; }
-br() { runuser -u cirak -- "$@"; }
+BRHOME=$(getent passwd cirak | cut -d: -f6)
+ws() { runuser -u cirak-ws -- env HOME=/var/lib/cirak-ws DOCKER_HOST=unix://$SOCK "$@"; }
+br() { runuser -u cirak -- env HOME="$BRHOME" "$@"; }
 ```
 
 ## 1. The host and the rootless daemon
@@ -118,7 +119,8 @@ machinectl shell cirak-ws@ /usr/bin/dockerd-rootless-setuptool.sh install
 # as cirak-ws: the daemon listens on the dedicated socket only
 runuser -u cirak-ws -- sh -c 'mkdir -p /var/lib/cirak-ws/.config/systemd/user/docker.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd-rootless.sh --host unix:///run/cirak-ws-sock/docker.sock\n" > /var/lib/cirak-ws/.config/systemd/user/docker.service.d/socket.conf'
 systemctl --user --machine=cirak-ws@.host daemon-reload
-systemctl --user --machine=cirak-ws@.host enable --now docker
+systemctl --user --machine=cirak-ws@.host restart docker
+systemctl --user --machine=cirak-ws@.host enable docker
 ls -la /run/cirak-ws-sock
 stat -c '%a %U:%G %F %n' $SOCK /run/cirak-ws-sock /run /
 ```
@@ -128,6 +130,11 @@ PASS:
 - `ls -la /run/cirak-ws-sock` shows **one** entry, `docker.sock`;
 - the socket is `660 cirak-ws:cirak-ws-sock socket` (or `600`: then `cirak` cannot connect, record it, DQ-2);
 - `/run/cirak-ws-sock` is `2750 cirak-ws:cirak-ws-sock`, `/run` and `/` are root's and not group- or world-writable.
+
+The `restart` matters (review #1460 P2-1): the setup tool most likely **starts** `docker.service` on its default socket under `$XDG_RUNTIME_DIR` already (UNVERIFIED: Docker's
+rootless page shows it printing how to control the service, not whether it started it), and `enable --now` does nothing to a unit that is active, so without the restart the
+daemon would stay on the default socket and `/run/cirak-ws-sock` would be empty. `restart` is harmless when the unit was not running. If `ls -la /run/user/$(id -u cirak-ws)`
+(as root, read-only) still shows a `docker.sock` after the restart, the override did not apply: record it.
 
 If the daemon does not start, `journalctl --user --machine=cirak-ws@.host -u docker -n 50` (as root, read-only) says why; record the line. rootlesskit runs the daemon with
 `/run` copied up: a socket created in an **existing** subdirectory of `/run` should land on the host (UNVERIFIED, DQ-2).
@@ -205,18 +212,18 @@ which no command calls). Replace the **all-zero digest** with `$IMG` of 2.1: an 
 }
 ```
 
-`"secrets": {}` names no secret directory: W7 needs none. Save the block as `$S/w7-templates.json` with the digest replaced, then:
+`"secrets": {}` names no secret directory: W7 needs none. The file is written **as `cirak`** from what you paste (root never reads or writes a file inside `cirak`'s `$S`):
 
 ```
 # root starts; runs as cirak
 install -d -o cirak -g cirak-wsx -m 2770 $SD $SD-artifacts
 install -d -o cirak -g cirak -m 0700 $S
-br sh -c "umask 077; cat > $S/templates.json" < $S/w7-templates.json
+br sh -c "umask 077; cat > $S/templates.json"
+#   paste the block above with the digest replaced by $IMG, then press Ctrl-D
 stat -c '%a %U:%G %n' $SD $SD-artifacts $S/templates.json
 ```
 
-PASS: `2770 cirak:cirak-wsx` for both directories, `600 cirak:cirak` for the file. (`$S/w7-templates.json` may be written by root into `cirak`'s `$S` only because `$S` is
-`cirak`'s and was just created; if you prefer, write it as `cirak`.)
+PASS: `2770 cirak:cirak-wsx` for both directories, `600 cirak:cirak` for the file.
 
 Verdict line: `2.2: directories and templates file in place: yes | no`.
 
@@ -320,8 +327,13 @@ ws docker exec cirak-w7-probe sh -c 'ls -l /var/run/docker.sock /run/docker.sock
 ws docker exec cirak-w7-probe sh -c 'ls -d /etc/cirak /var/lib/cirak /var/lib/cirak-ws /var/lib/cirak-oc /home/* 2>&1; tr "\0" " " < /proc/1/cmdline; echo'
 ws docker exec cirak-w7-probe sh -c 'touch /x 2>&1; touch /tmp/x && echo tmp-ok'
 ws docker exec cirak-w7-probe sh -c 'id; grep -E "^Cap(Eff|Bnd)" /proc/self/status'
-ws docker exec cirak-w7-probe sh -c '(wget -q -T 5 -O- https://example.com || curl -sS -m 5 https://example.com) >/dev/null 2>&1 && echo REACHED || echo blocked'
 ws docker exec cirak-w7-probe sh -c 'echo x > /work/u1 && echo work-ok || echo work-denied'
+# the egress probe: one script, run in the probe and in its positive control; it names the tool it ran and connects to a plain IP (no DNS, no TLS)
+EGRESS='if command -v nc >/dev/null 2>&1; then echo tool=nc; nc -z -w 5 1.1.1.1 80 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v bash >/dev/null 2>&1; then echo tool=bash; bash -c "exec 3<>/dev/tcp/1.1.1.1/80" 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v wget >/dev/null 2>&1; then echo tool=wget; wget -q -T 5 -O /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v curl >/dev/null 2>&1; then echo tool=curl; curl -sS -m 5 -o /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; else echo tool=none; fi'
+ws docker exec cirak-w7-probe sh -c "$EGRESS"
+# the positive control: the same image, flags and script on Docker's default bridge network (which has a route out)
+ws docker run --rm --name cirak-w7-control --network bridge --cap-drop ALL --read-only --tmpfs /tmp:size=1g \
+  --pids-limit 256 --memory 1024m --cpus 1 --restart no $IMG sh -c "$EGRESS"
 ```
 
 PASS: probe by probe,
@@ -332,12 +344,12 @@ PASS: probe by probe,
 | host paths absent | `No such file or directory` for every host path (the image's **own** `/home/<user>` may be listed: record it); PID 1 is `sleep infinity`, not the host's init |
 | read-only root | `Read-only file system` for `/x`; `tmp-ok` |
 | no privilege | the image's numeric non-root uid; `CapEff` and `CapBnd` `0000000000000000` |
-| egress off the list | `blocked` (the network is `--internal`: no route out). `REACHED` is a FAIL. The **allowed** half (on the list, through the proxy) is BLOCKED: no proxy is built |
+| egress off the list | the probe prints `tool=<name>` and **no** `CONNECTED`, and the tool's error is a network error (`Network is unreachable`, `No route to host`, `timed out`, `Connection timed out`); **and** the control prints the **same** `tool=<name>` and `CONNECTED` (for `wget` or `curl` any HTTP answer, a redirect included, also shows it connected). `CONNECTED` in the probe is a FAIL. `tool=none` is not a PASS: record the egress probe as INCONCLUSIVE (the image has no client); a control that does not connect also makes it INCONCLUSIVE (the host gives containers no route out, or rootless networking failed). The **allowed** half (on the list, through the proxy) is BLOCKED: no proxy is built |
 | `/work` (U1 uid mapping, recorded, not pass/fail) | `work-ok` or `work-denied`. The image's user maps to a subordinate uid of `cirak-ws` (Docker's rootless uid mapping page), which is not in `cirak-wsx`, so `work-denied` is the expected answer for a 2770 directory: that is the open U1/W6 question, record it |
 
 Verdict line: two lines,
 ```
-4.2: socket absent PASS|FAIL; host paths absent PASS|FAIL; read-only root PASS|FAIL; caps zero PASS|FAIL; egress off the list blocked PASS|FAIL (by hand, not the provider's create)
+4.2: socket absent PASS|FAIL; host paths absent PASS|FAIL; read-only root PASS|FAIL; caps zero PASS|FAIL; egress off the list blocked PASS|FAIL|INCONCLUSIVE (tool <name>, probe <error>, control CONNECTED yes|no) (by hand, not the provider's create)
 4.2: /work write ok|denied (U1); egress allowlist BLOCKED (no proxy)
 ```
 
@@ -390,11 +402,11 @@ Run this with the probe container of 4.1 up (re-run 4.1 if 5.2 removed it):
 ps -o rss=,vsz= -p "$(systemctl show -p MainPID --value $UNIT)"
 ps -u cirak-ws -o rss=,comm= | sort -n | tail -5
 ws docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}'
-ws docker exec -d cirak-w7-probe sh -c 'timeout 60 sh -c "while :; do :; done"'
-sleep 20; ws docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}'
+ws docker exec -d cirak-w7-probe sh -c 'i=0; while [ $i -lt 30000000 ]; do i=$((i+1)); done'
+sleep 10; ws docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}'
 ```
 
-PASS: numbers recorded. The idle line shows near 0% CPU; the busy line shows about 100% (one CPU, `--cpus 1`); a busy line far above 100% means the CPU limit is not enforced
+PASS: numbers recorded. The busy loop needs only the image's `sh` (no `timeout`); if the second line is as idle as the first, the loop did not start: run it without `-d` to see why. The idle line shows near 0% CPU; the busy line shows about 100% (one CPU, `--cpus 1`); a busy line far above 100% means the CPU limit is not enforced
 (cgroup delegation of 1.4 missing: record it). The `cirak-ws` processes are the daemon's own cost (rootlesskit, dockerd, containerd).
 
 Verdict line: `6.1: Bridge RSS <n> KiB (M0 <n>), daemon RSS <n> KiB, container idle cpu <p> mem <m>, busy cpu <p> (limit 1 CPU held: yes | no)`.
@@ -422,9 +434,18 @@ Who: `cirak-ws` for Docker, `cirak` for its files, root only for what root creat
 
 ```
 # root starts
-ws docker rm -f cirak-w7-probe 2>/dev/null; ws docker network rm cirak-w7-net; ws docker image rm $IMG
+ws docker rm -f cirak-w7-probe 2>/dev/null; ws docker rm -f cirak-w7-control 2>/dev/null; ws docker network rm cirak-w7-net; ws docker image rm $IMG
+ws docker image prune -f
 br rm -rf $SD/w7-probe $S/w7-config.json
+# root: the disk after the sitting
+df -h / $SD; ws docker system df
 ```
+
+PASS: no `cirak-w7-*` container or network is left (`ws docker ps -a`, `ws docker network ls`), and the free space of `/` is back within the image size of 2.1 of the value of 1.1.
+
+**Left in place on purpose** (remove them with the rollback below when the wiring slice does not follow): `$S/templates.json` and `$S` itself, `$SD` and `$SD-artifacts`,
+`/run/cirak-ws-sock` and `/etc/tmpfiles.d/cirak-ws-sock.conf`, `/etc/systemd/system/user@.service.d/delegate.conf`, the user unit's override under
+`/var/lib/cirak-ws/.config/systemd/user/docker.service.d/`, and the daemon's data under `/var/lib/cirak-ws/.local/share/docker`.
 
 The live config was never changed (2.3 used a copy) and the Bridge was not restarted. Keep the daemon, `state_dir` and the templates file if the wiring slice follows; otherwise
 roll back as `docs/evidence/ADR038_W7_RUNBOOK.md` section 7 says (disable the user unit, the setup tool's `uninstall`, `rootlesskit rm -rf ~/.local/share/docker` as `cirak-ws`,

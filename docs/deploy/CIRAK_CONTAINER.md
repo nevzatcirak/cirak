@@ -15,7 +15,7 @@ operator owns). Using these files before that is your own experiment.
   more daemon access than the socket. No other daemon path, store or API is named.
 - **The dedicated socket directory (host side, yours to create).** Start the rootless daemon with `--host unix:///run/cirak-ws-sock/docker.sock` and make `/run/cirak-ws-sock` a directory of
   **only that socket**, owned by the daemon's user (`cirak-ws`), **mode `0750`**, group a dedicated group (the one in `CIRAK_WS_SOCKET_GID`), for example the systemd tmpfiles line
-  `d /run/cirak-ws-sock 0750 cirak-ws cirak-ws-sock -`. This is the shape the Bridge's own socket check accepts (`CheckSocket`: the socket owned by neither root nor the Bridge's user and with no
+  `d /run/cirak-ws-sock 0750 cirak-ws cirak-ws-sock -` (or `2750`, see `docs/runbooks/ADR-038-W7-live-check.md` 1.4: the setgid bit gives the socket the directory's group). This is the shape the Bridge's own socket check accepts (`CheckSocket`: the socket owned by neither root nor the Bridge's user and with no
   access for others; every ancestor directory owned by root or the socket's owner and not writable by group or others). The container's group reaches the socket through that directory and nothing else.
 - **Never root, never widened.** `user` is a numeric non-root uid:gid; `read_only: true` with a `/tmp` tmpfs; `cap_drop: ALL`; `no-new-privileges`; no `privileged`, host PID, IPC or network, no
   devices, no published port, no `cap_add`.

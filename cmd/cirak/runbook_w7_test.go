@@ -247,7 +247,7 @@ func TestW7RunbookDaemonSocketEgressAndCleanupArePinned(t *testing.T) {
 	if reload < 0 || restart < reload || enable < restart {
 		t.Errorf("1.4 does not reload, then restart, then enable the daemon (positions %d %d %d)", reload, restart, enable)
 	}
-	if strings.Contains(d, "enable --now") {
+	if strings.Contains(d, "host enable --now docker") { // the prose may name it; the command may not
 		t.Error("1.4 still relies on enable --now, which leaves a running daemon on its old socket")
 	}
 	// 4.2: the egress probe names the tool it ran, has no tool-less PASS, uses a plain IP (no DNS, no TLS) and has a positive control (P2-2)
