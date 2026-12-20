@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/config"
-	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
@@ -16,6 +15,7 @@ import (
 // subcommand of main.go, every workspace key and environment name is in the schema, every quoted line of Cirak's own output is in the source that
 // prints it, the by-hand container carries the provider's flags and never a published port, a privileged flag or a daemon socket, every step is marked
 // RUNNABLE or BLOCKED and says who runs it, its PASS, its verdict line and whether a console path should replace it (ADR-038 A2), and no secret appears.
+// The template example is loaded by internal/workspace/runbook_w7_test.go: only the startup validation may import the workspace package from cmd/cirak.
 
 const w7Runbook = "../../docs/runbooks/ADR-038-W7-live-check.md"
 
@@ -52,30 +52,6 @@ func w7Steps(t *testing.T, rb string) map[string]string {
 		}
 	}
 	return out
-}
-
-func TestW7RunbookTemplateLoadsWithTheRealLoader(t *testing.T) {
-	rb := readW7(t)
-	blocks := regexp.MustCompile("(?s)```json templates\n(.*?)```").FindAllStringSubmatch(rb, -1)
-	if len(blocks) != 1 {
-		t.Fatalf("want exactly one templates example, found %d", len(blocks))
-	}
-	ts, err := workspace.ParseTemplates([]byte(blocks[0][1]))
-	if err != nil {
-		t.Fatalf("the templates example does not load: %v", err)
-	}
-	if ts.FormatVersion() != 2 {
-		t.Errorf("the templates example is format %d, want 2", ts.FormatVersion())
-	}
-	for _, name := range []string{"w7-claude", "w7-opencode"} {
-		if _, ok := ts.Lookup(name); !ok {
-			t.Errorf("the templates example has no template %q", name)
-		}
-	}
-	// the example's image placeholder is the only thing the operator replaces: it must be the all-zero digest, never a real-looking one
-	if !strings.Contains(blocks[0][1], "@sha256:0000000000000000000000000000000000000000000000000000000000000000") {
-		t.Error("the templates example does not use the all-zero digest placeholder")
-	}
 }
 
 func TestW7RunbookNamesOnlyRealCommandsKeysAndEnvNames(t *testing.T) {
