@@ -188,7 +188,7 @@ func goTemplate(t *testing.T) workspace.Template {
 
 func bodyJSON(t *testing.T, secret string) map[string]any {
 	t.Helper()
-	b := BuildBody(goTemplate(t), wsA, bridg, state, "10001", secret)
+	b := BuildBody(goTemplate(t), wsA, bridg, state, "10001", secret, "")
 	raw, err := json.Marshal(b)
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +256,7 @@ func TestTheCreateBodyNeverHasWhatSection73Forbids(t *testing.T) {
 	// the body comes from the template: a larger template gives larger limits, never a missing one
 	big := goTemplate(t)
 	big.CPUs, big.MemoryMiB, big.PIDs = 8, 32768, 4096
-	b := BuildBody(big, wsA, bridg, state, "10001", "")
+	b := BuildBody(big, wsA, bridg, state, "10001", "", "")
 	hc := mustJSON(b)
 	for _, want := range []string{`"PidsLimit":4096`, `"NanoCpus":8000000000`, `"Memory":34359738368`} {
 		if !strings.Contains(hc, want) {

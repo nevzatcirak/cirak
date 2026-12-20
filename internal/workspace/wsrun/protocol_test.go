@@ -2,6 +2,7 @@ package wsrun
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,20 @@ func TestOnlyAWellFormedMarkerIsAMarker(t *testing.T) {
 	} {
 		if _, ok := ParseMarker(s); ok {
 			t.Errorf("%q parsed as a marker", strings.TrimPrefix(s, "\x1e"))
+		}
+	}
+}
+
+// VP1: `cirak-ws-run version` is the start-time proof that the wrapper itself runs from the volume in an image: one fixed line, exit 0, nothing started.
+func TestVersionPrintsItsLineAndExitsZero(t *testing.T) {
+	var out, errb strings.Builder
+	if code := Run([]string{"version"}, Options{Stdout: &out, Stderr: &errb}); code != 0 || out.String() != VersionLine+"\n" || errb.Len() != 0 {
+		t.Errorf("version: code %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	for _, bad := range [][]string{{"version", "x"}, {"Version"}, {"--version"}} {
+		var o strings.Builder
+		if code := Run(bad, Options{Stdout: &o, Stderr: io.Discard}); code != 125 || o.Len() != 0 {
+			t.Errorf("%v: code %d, stdout %q: only the bare word is the version command", bad, code, o.String())
 		}
 	}
 }
