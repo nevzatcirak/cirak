@@ -206,3 +206,24 @@ func TestAQuestionThatIsRunningIsNotAnAttachedHuman(t *testing.T) {
 		t.Fatalf("Attached during the question: %d %v %v", n, ok, err)
 	}
 }
+
+// The agent, not the Claude CLI, decides whether the attached-human signal asks: a workspace with the agent only is asked; one with the Claude CLI
+// and no agent is not (it cannot run Claude either).
+func TestTheAttachedSignalAsksExactlyWhenTheAgentIsEnabled(t *testing.T) {
+	for apps, want := range map[string]int{`"agent":true`: 1, `"claude_cli":true`: 0} {
+		r := newAppsRig(t, apps, nil)
+		ctx := context.Background()
+		if _, err := r.p.Create(ctx, claudeSpec); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.p.Start(ctx, wsA); err != nil {
+			t.Fatalf("%s: Start: %v", apps, err)
+		}
+		if n, ok, err := r.p.Attached(ctx, wsA); n != 0 || !ok || err != nil {
+			t.Fatalf("%s: %d %v %v", apps, n, ok, err)
+		}
+		if got := len(r.holderBodies()); got != want {
+			t.Errorf("%s: %d question(s), want %d", apps, got, want)
+		}
+	}
+}
