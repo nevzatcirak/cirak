@@ -102,7 +102,7 @@ func TestS4SittingPromptsStateTheIdempotencyKeyBounds(t *testing.T) {
 		t.Error("the idempotency_key bounds (8 to 128 characters) are not stated")
 	}
 	k := probeBlock(t, sec, "k")
-	if !strings.Contains(k, "pipefail") && !strings.Contains(k, "PIPESTATUS") {
+	if !strings.Contains(k, "set -o pipefail; go test") && !strings.Contains(k, "PIPESTATUS") {
 		t.Error("probe k reports the exit status of tail, not of go test")
 	}
 }
