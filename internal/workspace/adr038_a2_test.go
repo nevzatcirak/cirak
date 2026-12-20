@@ -113,10 +113,10 @@ func TestADR038A2ContainerPrimaryKeepsTheGatesAndChangesNoDItem(t *testing.T) {
 func TestADR038A2ProfilesKeepSecretsWriteOnlyAndOutOfChat(t *testing.T) {
 	s := a2Text(t)
 	a2Need(t, "section 2.1", a2Section(t, s, "## 2. Harness profiles (D90)"),
-		"`profile`", "`default`", "0700", "profiles.json", "format 2", "closed list of keys", "pinned `settings.json`", "stays authoritative", "never merged as an array",
+		"`profile`", "A format-2 template without the field uses `default`", "reason `profile_missing`", "0700", "profiles.json", "format 2", "closed list of keys", "pinned `settings.json`", "stays authoritative", "never merged as an array",
 		"approved extension set", "names only", "opencode.json", "secret references", "gh login", "#1448", "git identity")
 	a2Need(t, "section 2.2", a2Section(t, s, "### 2.2 Secrets"),
-		"write-only", "never displayed back", "fingerprint", "set-at", "expiry", "never accepted from Chat", "never in templates", "labels", "args", "the Bridge's own environment",
+		"**Write-only in the console.**", "never displayed back", "fingerprint", "set-at", "expiry", "never accepted from Chat", "never in templates", "labels", "args", "the Bridge's own environment",
 		"/run/secrets", "read-only", "CLAUDE_CODE_OAUTH_TOKEN", "cirak-ws-run", "never in the exec's `Env`", "same-uid", "console.profiles_socket", "ADR-031", "never echoed", "AUDIT-01",
 		"bind source is a path of the daemon's host", "UNVERIFIED")
 	a2Need(t, "section 2.5", a2Section(t, s, "### 2.5 Chat and MCP"), "name and description only", "list_catalog", "cannot create, change or read", "`untrusted`", "no secret")
@@ -190,8 +190,8 @@ func TestADR038A2SlicesHaveAcceptanceAndADoesNotShipOutcome(t *testing.T) {
 			continue
 		}
 		for i, c := range r {
-			if c == "" {
-				t.Errorf("slice %s has an empty cell %d", id, i)
+			if c == "" || (i > 0 && len(c) < 40) {
+				t.Errorf("slice %s has an empty or too short cell %d: %q", id, i, c)
 			}
 		}
 	}
