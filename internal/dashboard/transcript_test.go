@@ -442,3 +442,14 @@ func TestCleanTranscriptTextStripsMoreBlankCharacters(t *testing.T) {
 		}
 	}
 }
+
+func TestTranscriptTrimNoteSingular(t *testing.T) {
+	var runs []TranscriptRun
+	for i := 1; i <= trMaxRuns+1; i++ {
+		runs = append(runs, trRunOf(i, prose("x")))
+	}
+	_, body, _ := trGet(t, newTrSource(TranscriptModel{State: TranscriptOK, Runs: runs}), "/session/claudecode/"+trSession+"/transcript")
+	if !strings.Contains(body, "1 earlier run is not listed") {
+		t.Error("singular wording")
+	}
+}

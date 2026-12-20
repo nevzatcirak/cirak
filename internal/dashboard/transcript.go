@@ -156,7 +156,8 @@ func cleanTranscriptText(s string) string {
 			return '\n'
 		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
 			return utf8.RuneError
-		case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r >= 0x2060 && r <= 0x2064, r == 0x180e, r >= 0xfe00 && r <= 0xfe0f, r >= 0xe0000 && r <= 0xe007f, r == 0x200b, r == 0x200c, r == 0x200d, r == 0x200e, r == 0x200f, r == 0x061c, r == 0xfeff, r == 0x2028, r == 0x2029:
+		case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r >= 0x2060 && r <= 0x2064, r == 0x180e, r >= 0xfe00 && r <= 0xfe0f, r >= 0xe0000 && r <= 0xe007f, r == 0x200b, r == 0x200c, r == 0x200d, r == 0x200e, r == 0x200f, r == 0x061c, r == 0xfeff, r == 0x2028, r == 0x2029,
+			r == 0x00ad, r == 0x115f, r == 0x1160, r == 0x3164, r == 0xffa0, r == 0x2800, r >= 0xe0100 && r <= 0xe01ef: // soft hyphen, Hangul fillers, braille blank, variation selector supplement (review #1351 N3)
 			return utf8.RuneError
 		}
 		return r
@@ -210,6 +211,7 @@ type trView struct {
 	Older                      string
 	Note                       string
 	Partial                    string
+	Trimmed                    string  // runs before the first listed one, over the page bound (review #1351 N1)
 	Rail                       *trRail // ADR-041 T4
 	// ADR-041 T3: the filter links, the search form's values and the lines of a filtered page.
 	Filters             []trFilterLink
@@ -346,6 +348,13 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 	v.Rail = d.transcriptRail(m, evN, ev)
 	if only == 0 && len(runs) > trKeepRuns && f.View != trViewProblems && f.Q == "" {
 		v.Older = plural(len(runs)-trKeepRuns, "older run", "older runs") + " collapsed to one line each"
+	}
+	if offset > 0 {
+		verb := " are"
+		if offset == 1 {
+			verb = " is"
+		}
+		v.Trimmed = plural(offset, "earlier run", "earlier runs") + verb + " not listed (the page shows at most " + strconv.Itoa(trMaxRuns) + ")"
 	}
 	if m.Partial {
 		v.Partial = "Older history was not read (the stored history is larger than the read bound). Run numbers are relative to the history that was read, so a run keeps its number only while no older history is added or dropped."
