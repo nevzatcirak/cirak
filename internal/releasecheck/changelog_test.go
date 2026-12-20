@@ -132,3 +132,38 @@ func TestUnmergedWorkIsOnlyEverUpcoming(t *testing.T) {
 		}
 	}
 }
+
+func entryWith(t *testing.T, section, headingWord string) string {
+	t.Helper()
+	for _, e := range strings.Split(section, "\n### ")[1:] {
+		if title, _, _ := strings.Cut(e, "\n"); strings.Contains(strings.ToLower(title), headingWord) {
+			return e
+		}
+	}
+	t.Fatalf("no entry whose heading names %q", headingWord)
+	return ""
+}
+
+// The two entries that moved out of Upcoming (review #1428) say what an operator needs: the container files are not supported and not in the release assets and
+// change nothing for an existing install; the failed-start entry says the new key and that release-guard is no longer needed, in its "What to do".
+func TestTheMovedRc15EntriesStateTheirLimits(t *testing.T) {
+	s := notesSection(t, "v0.1.0-rc.15")
+	c := entryWith(t, s, "container")
+	for _, w := range []string{"experimental", "not supported", "**not in the release assets**", "nothing changes for an existing install", "rootful"} {
+		if !strings.Contains(c, w) {
+			t.Errorf("the container entry lacks %q", w)
+		}
+	}
+	f := entryWith(t, s, "refused worker start")
+	do := f[strings.Index(f, "**What to do.**"):]
+	for _, w := range []string{"new key", "release-guard", "approve"} {
+		if !strings.Contains(do, w) {
+			t.Errorf("the failed-start entry's What to do lacks %q", w)
+		}
+	}
+	for _, w := range []string{"`failed`", "`unknown`", "SESSION_BUSY", "builtin"} {
+		if !strings.Contains(f, w) {
+			t.Errorf("the failed-start entry lacks %q", w)
+		}
+	}
+}
