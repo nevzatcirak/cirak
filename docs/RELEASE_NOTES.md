@@ -5,7 +5,7 @@ operator must do.
 
 ## v0.1.0-rc.15 (what main holds at the cut-off; the rest is listed as upcoming)
 
-Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 2026-12-20 17:55 +03:00). The cut-off takes whatever is merged by then, so the last entry is a list of work that is **not in this release** and may change.
+Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 2026-12-20 19:02 +03:00). The cut-off takes whatever is merged by then, so the last entry is a list of work that is **not in this release** and may change.
 
 ### The transcript page gets a right rail and start evidence (ADR-041 T4)
 
@@ -39,13 +39,28 @@ Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 20
 
 **What to do.** Nothing. Use the files only as your own experiment, after reading the page's limits.
 
+### The transcript page follows a transcript live (ADR-041 T5)
+
+**What changed.** The transcript page of a Cirak-run Claude session can **follow** the latest run: the page asks a new console route, `/api/state/session/<harness>/<id>/transcript/tail`, for the rows after the last one it showed (at most 100 per answer) and adds them without a reload. This is the live follow. A row is the same as on the page: the tool name and a file path and a link to its input or output on demand, never the input or output itself. A stale or malformed cursor, or a history that cannot be read, makes the page start again from the top and sends no row. The answer is cached for a second and is `304` when nothing changed.
+
+**Who is affected.** Operators who use the console. The console gate learned the new route (the old ones are unchanged).
+
+**What to do.** Nothing.
+
+### The S4 live-check runbook lists the remaining probes (docs only)
+
+**What changed.** The S4 runbook (`docs/runbooks/ADR-035-S4-live-check.md`) now holds the probes v, b, e, h, k and d as copy-paste steps for one sitting, with a safe order (the one that takes `bwrap` away last), a restore step, and `--no-restart` on every `cirak worker add|remove` so a live service is not restarted. It is a page for the maintainer's live checks; no code changes.
+
+**Who is affected.** Whoever runs the S4 live checks on a throwaway user.
+
+**What to do.** Nothing.
+
 ### Upcoming (not in this release; may change)
 
-**What changed.** This list is a **snapshot** of the open pull requests when these notes were written (main at 2026-12-20 17:55 +03:00); it is **rebuilt from the open pull request list at tag time**, so anything merged by then moves into a section above and anything dropped leaves. None of these is merged, and each may change or be dropped:
-- **live follow** of a transcript (the page polls for new entries without a reload) and the **terminal-run** tail (sessions you ran in a terminal show the recent tail);
+**What changed.** This list is a **snapshot** of the open pull requests when these notes were written (main at 2026-12-20 19:02 +03:00); it is **rebuilt from the open pull request list at tag time**, so anything merged by then moves into a section above and anything dropped leaves. None of these is merged, and each may change or be dropped:
+- the **terminal-run** tail (sessions you ran in a terminal show the recent tail of the run);
 - the **workspace agent** that scans for a human-held `claude` session inside a workspace (a security change under review);
-- **code-server in the workspace** through the console gate (a gate route to a workspace's code-server; the workspace provider is not built yet);
-- a longer live-check runbook for the worker probes (the S4 runbook).
+- **code-server in the workspace** through the console gate (a gate route to a workspace's code-server; the workspace provider is not built yet).
 
 **Who is affected.** Nobody until they are merged and released.
 
