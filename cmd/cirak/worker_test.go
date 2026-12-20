@@ -797,3 +797,28 @@ func TestWorkerRemoveDeleteFilesDeletesNothingWhenTheRestartFailed(t *testing.T)
 		t.Error("--no-restart did not delete the clone")
 	}
 }
+
+// P3-2 (continued): a .git that is a link is not the root's own repository; a .git FILE (a linked worktree) is.
+func TestWorkerRootStateOnlyTrustsItsOwnDotGit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(h *wkHost, root string)
+		clone bool
+	}{
+		"a .git link":      {func(h *wkHost, root string) { _ = os.Symlink(h.home, filepath.Join(root, ".git")) }, false},
+		"a .git file":      {func(h *wkHost, root string) { h.writeFile(filepath.Join(root, ".git"), "gitdir: /elsewhere\n") }, true},
+		"a .git directory": {func(h *wkHost, root string) { _ = os.Mkdir(filepath.Join(root, ".git"), 0o755) }, true},
+	} {
+		h := newWKHost(t)
+		root := filepath.Join(h.lifecycle, "b")
+		if err := os.Mkdir(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h.writeFile(filepath.Join(root, "README"), "x")
+		tc.setup(h, root)
+		h.origins[root] = "https://github.com/nevzatcirak/cirak.git"
+		got, err := workerRootState(context.Background(), h.deps(), nil, root, "https://github.com/nevzatcirak/cirak.git")
+		if got != tc.clone || (err == nil) != tc.clone {
+			t.Errorf("%s: clone=%v err=%v, want clone=%v", name, got, err, tc.clone)
+		}
+	}
+}
