@@ -92,12 +92,17 @@ cirak worker add a --repo <owner>/<repo>          # --lifecycle <L> when there i
    "Managing your personal access tokens", "Pre-filling fine-grained personal access token details using URL parameters": `name`,
    `description`, `target_name`, `expires_in=30`, `contents=write`, `pull_requests=write`, `metadata=read`; the repository cannot be
    prefilled, so the output says which one to select), then `GH_CONFIG_DIR=... gh auth login ... --insecure-storage --with-token <
-   TOKEN_FILE`. It then **polls** the two status commands (every 3 s, at most 10 minutes, Ctrl-C safe; `--no-wait` checks once and
-   goes on) instead of waiting for Enter, and checks them by the exit codes of `claude auth status` and `gh auth status` only.
-   `--json` prints the links and the state of each login as one JSON document on stdout (the steps go to stderr). `--gh-from <worker>`
-   reuses an existing worker's GitHub login: it copies that worker's `hosts.yml` (a regular file of the caller, mode 0600, never
-   overwriting one that exists) after `gh api repos/<owner>/<repo>` under the SOURCE worker's `GH_CONFIG_DIR` exits 0. There is no
-   `--claude-from`: see DESIGN-QUESTION 1 of task #1448. Nothing reads or prints a secret.
+   TOKEN_FILE`. It then **polls** the two status commands (every 3 s, for at most 10 minutes **by the clock**, only the login that is still missing is asked again;
+   the end of the time is reported as "timed out", a Ctrl-C as "interrupted", and Ctrl-C also stops a running `git clone` with SIGINT first;
+   `--no-wait` checks once and goes on) instead of waiting for Enter, and checks them by the exit codes of `claude auth status` and `gh auth status`
+   only. `--json` prints the links and the state of each login as one JSON document on stdout (everything else, the restart's output included, goes to
+   stderr); **no JSON on stdout means the command stopped before the login step**: read the exit code and stderr; scripts and agents add `--no-wait`,
+   or the default wait holds the document back. `--gh-from <worker>` reuses an existing worker's GitHub login: it copies that worker's `hosts.yml` (a
+   regular file of the caller, mode 0600, in directories of the caller that group and others cannot write, never overwriting one that exists) after
+   `gh api repos/<owner>/<repo>` under the SOURCE worker's `GH_CONFIG_DIR` exits 0, then runs the same check under the NEW worker's `GH_CONFIG_DIR` and
+   removes the copy when that fails. **That check proves the token can read the repository (a GET; D79's write permissions are not checked), and the
+   two workers then share ONE token**: its expiry, revocation and repository scope are the source's (D79 says one token per worker and repository; the
+   convenience was kept and the question is the maintainer's). There is no `--claude-from`: see DESIGN-QUESTION 1 of task #1448. Nothing reads or prints a secret.
 5. Adds `<L>/<w>` to `harness.claude.worker_roots` through the backup-and-atomic-replace (the backup is `config.json.bak-<stamp>`),
    writes the recommended `worker_egress` only when none is set, runs the config check and restores the old file when it refuses.
 6. Runs the worker checks of `cirak doctor` (the worker profile, the managed settings, section 5's prerequisites). With no

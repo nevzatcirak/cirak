@@ -88,9 +88,11 @@ func workerLogins(ctx context.Context, o workerOptions, d workerDeps, st workerS
 	}
 	owner, _, _ := strings.Cut(repo, "/")
 	claudeLine := "CLAUDE_CONFIG_DIR=" + shq(p.cfg) + " " + shq(claudeCmd) + " auth login"
-	check := func() (bool, bool) {
-		return d.status(ctx, env, claudeCmd, "auth", "status") == 0, d.status(ctx, env, "gh", "auth", "status", "--hostname", "github.com") == 0
+	checkClaude := func(c context.Context) bool { return d.status(c, env, claudeCmd, "auth", "status") == 0 }
+	checkGH := func(c context.Context) bool {
+		return d.status(c, env, "gh", "auth", "status", "--hostname", "github.com") == 0
 	}
+	check := func() (bool, bool) { return checkClaude(ctx), checkGH(ctx) }
 	var res workerLoginResult
 	res.Worker, res.Repo = o.name, repo
 	res.Claude.Command = claudeLine
@@ -115,7 +117,7 @@ func workerLogins(ctx context.Context, o workerOptions, d workerDeps, st workerS
 		res.GitHub.ReusedFrom = o.ghFrom
 		cOK, gOK = check()
 		if gOK {
-			st.say("done", "worker %s reuses the GitHub login of worker %s (hosts.yml copied, mode 0600; the token was checked against %s first)", o.name, o.ghFrom, repo)
+			st.say("done", "worker %s reuses the GitHub login of worker %s (hosts.yml copied, mode 0600): its token can read %s (GET only; write permissions are not checked), under both workers' GH_CONFIG_DIR; both workers now share ONE token: expiry, revocation and repository scope are worker %s's", o.name, o.ghFrom, repo, o.ghFrom)
 		}
 	}
 	if cOK && gOK {
@@ -141,14 +143,32 @@ func workerLogins(ctx context.Context, o workerOptions, d workerDeps, st workerS
 			sleep = realSleep
 		}
 		fmt.Fprintf(d.stdout, "waiting for the logins (checked every %s, up to %s; Ctrl-C stops, finished steps are kept)\n", every, total)
-		for waited := time.Duration(0); waited < total && !(cOK && gOK); waited += every {
-			if !sleep(ctx, every) {
+		// the bound is the clock (a slow check does not stretch it), a check cannot outlive it, and only the login still missing is asked again
+		now := d.now
+		if now == nil {
+			now = time.Now
+		}
+		deadline := now().Add(total)
+		for !(cOK && gOK) {
+			left := deadline.Sub(now())
+			if left <= 0 {
+				st.say("FAILED", "timed out waiting for the logins after %s", total)
+				break
+			}
+			if !sleep(ctx, min(every, left)) {
 				st.say("FAILED", "interrupted while waiting for the logins")
 				fmt.Fprintf(d.stdout, "nothing after this step was done; finished steps are kept: run the same command again\n")
 				emit(cOK, gOK)
 				return 1
 			}
-			cOK, gOK = check()
+			cctx, ccancel := context.WithDeadline(ctx, deadline)
+			if !cOK {
+				cOK = checkClaude(cctx)
+			}
+			if !gOK {
+				gOK = checkGH(cctx)
+			}
+			ccancel()
 		}
 	}
 	result := "FAILED"
@@ -174,13 +194,21 @@ func workerLogins(ctx context.Context, o workerOptions, d workerDeps, st workerS
 }
 
 // reuseGitHubLogin copies the gh hosts.yml of an existing worker into this worker's GH_CONFIG_DIR. The source must be a regular file of the caller with mode 0600 (opened
-// without following a link and checked again on the descriptor), and its token must read the repository: `gh api repos/<repo>` under the SOURCE worker's GH_CONFIG_DIR
-// exits 0. The target is never overwritten (a hard link of a temporary file, which fails when the name exists). The file's content is never printed or logged.
+// without following a link and checked again on the descriptor) in directories of the caller that nobody else can write, and its token must be able to READ the repository:
+// `gh api repos/<repo>` (a GET; the write permissions of D79 are not checked) exits 0 under the SOURCE worker's GH_CONFIG_DIR before the copy and under the NEW worker's
+// after it, and a copy that fails the second check is removed. The target is never overwritten (a hard link of a temporary file, which fails when the name exists). The
+// two workers then share ONE token: its expiry, revocation and repository scope are the source's. The file's content is never printed or logged.
 func reuseGitHubLogin(ctx context.Context, d workerDeps, st workerStep, env []string, p workerPaths, src, repo string) error {
 	srcPaths := newWorkerPaths(p.lifecycle, filepath.Dir(p.cfgBase), src)
 	srcHosts := filepath.Join(srcPaths.gh, "hosts.yml")
 	if _, err := os.Lstat(srcHosts); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("worker %s has no GitHub login (no hosts.yml in %s)", src, srcPaths.gh)
+	}
+	// the directories above the file decide who can swap it: real directories of the caller that group and others cannot write
+	for _, dir := range []string{filepath.Dir(srcPaths.gh), srcPaths.gh} {
+		if err := checkOwnPrivateDir(dir, d.uid); err != nil {
+			return err
+		}
 	}
 	data, err := readOwnedPrivateFile(srcHosts, d.uid)
 	if err != nil {
@@ -198,7 +226,8 @@ func reuseGitHubLogin(ctx context.Context, d workerDeps, st workerStep, env []st
 		return fmt.Errorf("the token of worker %s cannot read %s (gh api repos/%s under its GH_CONFIG_DIR did not exit 0): log in as the links say instead", src, repo, repo)
 	}
 	dst := filepath.Join(p.gh, "hosts.yml")
-	tmp, err := os.OpenFile(filepath.Join(p.gh, ".hosts.yml.tmp"), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	// a fresh random name (O_EXCL, mode 0600): a file left by a crash never blocks a rerun
+	tmp, err := os.CreateTemp(p.gh, ".hosts.yml.tmp-*")
 	if err != nil {
 		return fmt.Errorf("cannot create a temporary file in %s: %v", p.gh, unwrapErr(err))
 	}
@@ -215,6 +244,31 @@ func reuseGitHubLogin(ctx context.Context, d workerDeps, st workerStep, env []st
 			return fmt.Errorf("%s exists: it is not overwritten (remove it yourself if that login is wrong)", dst)
 		}
 		return fmt.Errorf("cannot place %s: %v", dst, unwrapErr(err))
+	}
+	// the copy is what the worker will use: the same read check under the NEW worker's GH_CONFIG_DIR (the bytes the source check saw and the bytes copied may differ)
+	if code := d.status(ctx, env, "gh", "api", "repos/"+repo); code != 0 {
+		if rerr := os.Remove(dst); rerr != nil {
+			return fmt.Errorf("the copied login cannot read %s (gh api under %s did not exit 0) and could not be removed (%v): remove %s yourself", repo, p.gh, unwrapErr(rerr), dst)
+		}
+		return fmt.Errorf("the copied login cannot read %s (gh api repos/%s under %s did not exit 0): the copy was removed", repo, repo, p.gh)
+	}
+	return nil
+}
+
+// checkOwnPrivateDir refuses a path that is not a real directory (a link is refused), is not owned by uid, or can be written by group or others.
+func checkOwnPrivateDir(dir string, uid int) error {
+	fi, err := os.Lstat(dir)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s cannot be inspected: %v", dir, unwrapErr(err))
+	case !fi.IsDir():
+		return fmt.Errorf("%s is not a directory (a link is refused)", dir)
+	}
+	if o, ok := ownerUID(fi); !ok || int(o) != uid {
+		return fmt.Errorf("%s is not owned by uid %d", dir, uid)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is writable by group or others (mode %04o): chmod 0700 it first", dir, fi.Mode().Perm())
 	}
 	return nil
 }

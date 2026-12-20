@@ -46,6 +46,13 @@ type wkHost struct {
 	cancelAfter int  // the sleep reports an interrupt after this many calls (0: never)
 	apiOK       bool // `gh api repos/<r>` under the source worker's GH_CONFIG_DIR exits 0
 	apiEnvs     []string
+	// F1449-FIX-D (#1464): a clock the fake sleep advances, the cost of one status check, per-command status counts, an api check that fails under one directory,
+	// and what the fake restart prints
+	elapsed       time.Duration
+	checkCost     time.Duration
+	statusCalls   map[string]int
+	apiFailDir    string
+	restartWrites string
 }
 
 func newWKHost(t *testing.T) *wkHost {
@@ -127,7 +134,7 @@ func (h *wkHost) deps() workerDeps {
 		uid:    os.Getuid(),
 		stdin:  stdin,
 		stdout: &h.out, stderr: &h.errOut,
-		now:    func() time.Time { return time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC) },
+		now:    func() time.Time { return time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC).Add(h.elapsed) },
 		random: bytes.NewReader(bytes.Repeat([]byte{7}, 4096)),
 		load: func(string) (workerConfigView, error) {
 			roots := strings.Join(h.fileRoots(), ":")
@@ -183,6 +190,7 @@ func (h *wkHost) deps() workerDeps {
 		},
 		sleep: func(_ context.Context, dt time.Duration) bool {
 			h.sleeps = append(h.sleeps, dt)
+			h.elapsed += dt
 			if h.cancelAfter > 0 && len(h.sleeps) >= h.cancelAfter {
 				return false
 			}
@@ -192,6 +200,11 @@ func (h *wkHost) deps() workerDeps {
 			return true
 		},
 		status: func(_ context.Context, env []string, argv ...string) int {
+			if h.statusCalls == nil {
+				h.statusCalls = map[string]int{}
+			}
+			h.statusCalls[argv[0]]++
+			h.elapsed += h.checkCost
 			ghDir := ""
 			for _, e := range env {
 				if v, ok := strings.CutPrefix(e, "GH_CONFIG_DIR="); ok {
@@ -200,6 +213,9 @@ func (h *wkHost) deps() workerDeps {
 			}
 			if argv[0] == "gh" && len(argv) > 1 && argv[1] == "api" {
 				h.apiEnvs = append(h.apiEnvs, ghDir+"|"+strings.Join(argv[1:], " "))
+				if h.apiFailDir != "" && strings.Contains(ghDir, h.apiFailDir) {
+					return 1
+				}
 				if h.apiOK {
 					return 0
 				}
@@ -222,8 +238,11 @@ func (h *wkHost) deps() workerDeps {
 			}
 		},
 		doctor: func(string, io.Writer) int { h.doctors++; return h.doctorRefuses },
-		restart: func(string) error {
+		restart: func(_ string, stdout, _ io.Writer) error {
 			h.restarts++
+			if h.restartWrites != "" {
+				fmt.Fprint(stdout, h.restartWrites)
+			}
 			return h.restartErr
 		},
 	}
