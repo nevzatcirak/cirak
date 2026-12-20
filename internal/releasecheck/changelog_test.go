@@ -29,11 +29,11 @@ func TestReleaseNotesHaveTheThreeReleasesNewestFirst(t *testing.T) {
 	src := read(t, releaseNotes)
 	var at []int
 	for _, h := range []string{"## v0.1.0-rc.15", "## v0.1.0-rc.14", "## v0.1.0-rc.13"} {
-		i := strings.Index(src, "\n"+h)
-		if i < 0 {
-			t.Fatalf("no heading %q", h)
+		loc := regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(h)+` \(`).FindStringIndex(src)
+		if loc == nil {
+			t.Fatalf("no heading line %q (followed by a parenthesis with its date or status)", h)
 		}
-		at = append(at, i)
+		at = append(at, loc[0])
 	}
 	if !(at[0] < at[1] && at[1] < at[2]) {
 		t.Errorf("the releases are not newest first: %v", at)
@@ -108,7 +108,7 @@ func TestUnmergedWorkIsOnlyEverUpcoming(t *testing.T) {
 	if i < 0 {
 		t.Fatal("no Upcoming entry")
 	}
-	before := s[:i]
+	before := strings.ToLower(s[:i])
 	for _, w := range []string{"live follow", "refused worker start", "workspace agent", "experimental container", "terminal-run"} {
 		if strings.Contains(before, w) {
 			t.Errorf("%q is described before the Upcoming entry, as if it had shipped", w)
