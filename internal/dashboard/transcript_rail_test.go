@@ -198,8 +198,13 @@ func TestRailIsOnTheSamePageWithNoNewRouteOrScript(t *testing.T) {
 		t.Fatalf("%d", code)
 	}
 	_, base, _ := trGet(t, newTrSource(TranscriptModel{State: TranscriptEmpty}), "/session/claudecode/"+trSession+"/transcript")
-	if n, want := strings.Count(body, `<script`), strings.Count(base, `<script`); n != want || !strings.Contains(body, `<script src="/dashboard.js">`) {
-		t.Errorf("the page loads %d scripts, a page without a rail loads %d: the rail adds none", n, want)
+	// T5 (follow live) loads its script on a followable page and the empty page does not follow: discount it, so the count is the rail's alone.
+	follow := `<script src="/` + scriptTranscript + `"`
+	if !strings.Contains(body, follow) || strings.Contains(base, follow) {
+		t.Errorf("the follow-live script is not where T5 puts it")
+	}
+	if n, want := strings.Count(body, `<script`)-strings.Count(body, follow), strings.Count(base, `<script`); n != want || !strings.Contains(body, `<script src="/dashboard.js">`) {
+		t.Errorf("the page loads %d scripts besides follow-live, a page without a rail loads %d: the rail adds none", n, want)
 	}
 	if strings.Contains(body, " style=") {
 		t.Error("a style attribute")
