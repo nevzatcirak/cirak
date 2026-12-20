@@ -1,0 +1,47 @@
+# Status: experimental, not supported, not shipped (ADR-038 A1 slice CC1, task #1394). No workflow builds or publishes this image and nothing in Cirak refers to it.
+# UNVERIFIED: how a container user is allowed to use the rootless cirak-ws daemon's socket (ADR-038 A1 1.2 item 4), and whether this image runs the Bridge at all
+# on a read-only root filesystem. The Cirak container does not ship without a mount that gives it that socket and no other daemon access.
+#
+# What it is: the released `cirak` binary (the same file `cirak upgrade` and install.sh install) in a minimal image, run as a numeric non-root user, with no secret
+# in it. The binary is VERIFIED here, before it is unpacked, exactly as install.sh does: the sha256 of the archive against checksums.txt, and the cosign bundle of
+# checksums.txt against the release workflow's identity for THIS tag.
+#
+# Build (the context is empty, see .dockerignore; every base is given by the operator and pinned by digest, none is defaulted here):
+#   docker build -f Containerfile \
+#     --build-arg FETCH_IMAGE=<image with curl, tar, grep, sha256sum and cosign>@sha256:<64 hex> \
+#     --build-arg RUNTIME_IMAGE=<minimal image>@sha256:<64 hex> \
+#     --build-arg CIRAK_VERSION=<release tag, for example v0.3.0> -t cirak-experimental .
+
+ARG FETCH_IMAGE
+ARG RUNTIME_IMAGE
+
+FROM ${FETCH_IMAGE} AS fetch
+ARG FETCH_IMAGE
+ARG CIRAK_VERSION
+ARG TARGETARCH
+# no shell word of the release is trusted until it is verified: a tag-only base, an unpinned argument or a missing tag stops the build here
+RUN set -eu; \
+    case "${FETCH_IMAGE}" in *@sha256:*) ;; *) echo "FETCH_IMAGE must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1;; esac; \
+    case "${CIRAK_VERSION}" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "CIRAK_VERSION must be a release tag such as v0.3.0" >&2; exit 1;; esac; \
+    case "${TARGETARCH}" in amd64|arm64) ;; *) echo "TARGETARCH must be amd64 or arm64" >&2; exit 1;; esac; \
+    archive="cirak_linux_${TARGETARCH}.tar.gz"; \
+    base="https://github.com/nevzatcirak/cirak/releases/download/${CIRAK_VERSION}"; \
+    mkdir /dl; cd /dl; \
+    for f in "${archive}" checksums.txt checksums.txt.sigstore.json; do curl --proto '=https' --tlsv1.2 -fsSLO "${base}/${f}"; done; \
+    cosign verify-blob --bundle checksums.txt.sigstore.json \
+      --certificate-identity "https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/${CIRAK_VERSION}" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      checksums.txt; \
+    grep " ${archive}\$" checksums.txt > want.txt; \
+    test "$(wc -l < want.txt)" = 1; \
+    sha256sum -c want.txt; \
+    tar -xzf "${archive}" cirak; \
+    test -f cirak; test ! -L cirak; \
+    chmod 0555 cirak
+
+FROM ${RUNTIME_IMAGE}
+COPY --from=fetch --chmod=0555 /dl/cirak /usr/local/bin/cirak
+# a numeric non-root user and group: no passwd entry is needed, and root is never the user. Nothing else is installed; no secret, config or state is in the image.
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/cirak"]
+CMD ["serve"]

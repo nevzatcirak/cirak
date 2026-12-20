@@ -196,7 +196,7 @@ func TestComposeNeverMountsTheRootfulDockerSocket(t *testing.T) {
 	rootful := regexp.MustCompile(`(^|[:/ ])(var/)?run/docker\.sock|docker\.sock|containerd\.sock|/run/podman|/var/lib/docker|\.docker/`)
 	hostPaths := 0
 	for _, v := range vols {
-		src, _, _ := strings.Cut(v, ":")
+		src := volumeSource(v)
 		if rootful.MatchString(v) {
 			t.Errorf("a volume names a daemon socket or store: %q", v)
 		}
@@ -294,7 +294,8 @@ func TestComposeKeepsStateOnNamedVolumesAndConfigReadOnly(t *testing.T) {
 	vols := listValues(m, "services.cirak.volumes")
 	var named []string
 	for _, v := range vols {
-		src, rest, _ := strings.Cut(v, ":")
+		src := volumeSource(v)
+		rest := strings.TrimPrefix(v[len(src):], ":")
 		if !strings.HasPrefix(src, "${") {
 			named = append(named, src)
 			if _, declared := m["volumes."+src]; !declared {
@@ -476,4 +477,15 @@ func tryRead(t *testing.T, rel string) (string, error) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(repoRoot(t), rel))
 	return string(b), err
+}
+
+// volumeSource is the source of a short-syntax volume: a "${VAR:?message}" expansion whole, else the text before the first colon.
+func volumeSource(v string) string {
+	if strings.HasPrefix(v, "${") {
+		if i := strings.Index(v, "}"); i >= 0 {
+			return v[:i+1]
+		}
+	}
+	src, _, _ := strings.Cut(v, ":")
+	return src
 }
