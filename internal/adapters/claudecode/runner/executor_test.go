@@ -413,7 +413,7 @@ func TestChildCap(t *testing.T) {
 
 // A session at its history size bound gets no new execution and no child.
 func TestHistoryCapRefusesNewExecutions(t *testing.T) {
-	h := newHarness(t, func(_ *Config, s *claudecode.StoreConfig) { s.MaxSessionBytes = 400; s.MaxRecordBytes = 400 })
+	h := newHarness(t, func(_ *Config, s *claudecode.StoreConfig) { s.MaxSessionBytes = 400; s.MaxRecordBytes = 1000 }) // 1000: the turn_end carries the start evidence (ADR-041 T4, about 0.3 KiB), which must stay a record, not a truncation marker
 	x := h.mustSend(1, strings.Repeat("a", 300), "key-hist-000001")
 	c := h.next(1)
 	c.emit(h.initLine(1))
