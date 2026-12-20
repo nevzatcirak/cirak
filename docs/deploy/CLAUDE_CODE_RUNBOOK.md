@@ -105,6 +105,7 @@ against a real login until the maintainer has provisioned an authenticated run (
   `UNKNOWN_OUTCOME` with `EXTENSIONS_UNAPPROVED (names): ... run `cirak claude extensions approve <worker>``, the observed names are recorded for
   `cirak claude extensions show <worker>`, and the create is not retried (use a new idempotency key after approving). It is no longer reported as
   `identity_mismatch=true`. Live probe to run once (operator-present, UNVERIFIED): a worker create on rc.11 with the opt-in on completes after `approve`.
+- A **worker run** (`send_prompt`) refused for the same reason (task #1379) is `failed` with `error` `EXTENSIONS_UNAPPROVED: ...`, and it frees the session: after `cirak claude extensions approve <worker>` the next `send_prompt` is accepted with no `cirak admin release-guard`. Any other init refusal stays `unknown` with the guard kept.
 
 ## 7. Live acceptance (operator-run; R6 complete 2026-11-21)
 See `internal/adapters/claudecode/ACCEPTANCE_S3.md` and ADR-021 §10 slice 5 (R6).

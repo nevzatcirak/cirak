@@ -144,11 +144,14 @@ func TestTheTranscriptRoutesAnswer404UntilTheDashboardServesThem(t *testing.T) {
 	for _, target := range []string{
 		g0Session + "/transcript", g0Session + "/transcript?view=problems&q=x",
 		g0Session + "/transcript/output/exec_1:42/output", g0Session + "/transcript/output/exec_1:42/input",
-		"/dashboard-transcript.js",
 	} {
 		if code, _ := get(t, g, target); code != 404 {
 			t.Errorf("%s: status %d, want 404 until T1", target, code)
 		}
+	}
+	// ADR-041 T5: the dashboard serves the transcript script now, through its own route table
+	if code, _ := get(t, g, "/dashboard-transcript.js"); code != 200 {
+		t.Errorf("/dashboard-transcript.js: status %d, want 200 since T5", code)
 	}
 }
 

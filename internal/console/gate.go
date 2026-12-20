@@ -453,6 +453,9 @@ const (
 	tmplTimelineJ      = "/api/session/{harness}/{id}/timeline"
 	tmplTranscript     = "/session/{harness}/{id}/transcript"
 	tmplTranscriptItem = "/session/{harness}/{id}/transcript/output/{item}/{part}"
+	// tmplTranscriptTail is the transcript's JSON tail (ADR-041 T5, in the shape of ADR-040 section 4.2, whose S1 is not accepted): the rows of the
+	// latest run after the one query value `after`.
+	tmplTranscriptTail = "/api/state/session/{harness}/{id}/transcript/tail"
 )
 
 // transcriptSeqMax bounds the sequence half of a transcript item.
@@ -513,10 +516,17 @@ func matchAPISessionPath(rest string) (string, string, string, bool) {
 
 func matchStateSessionPath(rest string) (string, string, string, bool) {
 	parts := strings.Split(rest, "/")
-	if len(parts) != 2 || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) {
+	if len(parts) < 2 || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) {
 		return "", "", "", false
 	}
-	return "/api/state/session/" + parts[0] + "/" + parts[1], "/api/state/session/{harness}/{id}", parts[0] + ":" + parts[1], true
+	base, session := "/api/state/session/"+parts[0]+"/"+parts[1], parts[0]+":"+parts[1]
+	switch {
+	case len(parts) == 2:
+		return base, "/api/state/session/{harness}/{id}", session, true
+	case len(parts) == 4 && parts[2] == "transcript" && parts[3] == "tail": // ADR-041 T5
+		return base + "/transcript/tail", tmplTranscriptTail, session, true
+	}
+	return "", "", "", false
 }
 
 // prefixMatchers are the validators of the dashboard's two prefix routes. A prefix route the dashboard gains without a
@@ -547,8 +557,9 @@ func matchWorkerPath(rest string) (string, string, string, bool) {
 var exactSet, prefixList = buildRoutes()
 
 // aheadRoutes are exact routes the gate names before the dashboard serves them (ADR-041 invariant 9: the route and the script
-// are in the gate and its pin tests before the slice that uses them merges). Until then the dashboard answers them 404.
-var aheadRoutes = []string{"/dashboard-transcript.js"}
+// are in the gate and its pin tests before the slice that uses them merges). Until then the dashboard answers them 404. Empty since
+// ADR-041 T5: the dashboard serves /dashboard-transcript.js, so its route table names it.
+var aheadRoutes []string
 
 func init() {
 	for _, p := range aheadRoutes {
@@ -631,7 +642,7 @@ func matchTarget(r *http.Request) (target, bool) {
 	for _, pr := range prefixList {
 		if rest, ok := strings.CutPrefix(p, pr.prefix); ok {
 			if built, tmpl, session, ok := pr.match(rest); ok {
-				return target{path: built, query: cleanQuery(q, queryPolicy{timeline: tmpl == tmplTimeline || tmpl == tmplTimelineJ, transcript: tmpl == tmplTranscript}), template: tmpl, session: session}, true
+				return target{path: built, query: cleanQuery(q, queryPolicy{timeline: tmpl == tmplTimeline || tmpl == tmplTimelineJ, transcript: tmpl == tmplTranscript, tail: tmpl == tmplTranscriptTail}), template: tmpl, session: session}, true
 			}
 			return target{}, false
 		}
@@ -641,8 +652,8 @@ func matchTarget(r *http.Request) (target, bool) {
 
 // queryPolicy says which of the optional query values a route reads: page (the audit routes), the timeline's before and
 // limit (the timeline page and its JSON twin; the expand route reads neither) and the transcript page's view, run and q
-// (ADR-041 G0; the transcript's per-item route reads none).
-type queryPolicy struct{ page, timeline, sessions, transcript bool }
+// (ADR-041 G0; the transcript's per-item route reads none), and the transcript tail's after (ADR-041 T5).
+type queryPolicy struct{ page, timeline, sessions, transcript, tail bool }
 
 // transcriptViews is the closed word set of the transcript filter (ADR-041 section 2.4).
 var transcriptViews = map[string]bool{"all": true, "conversation": true, "tools": true, "problems": true}
@@ -685,7 +696,8 @@ func cleanTranscriptQuery(v string) (string, bool) {
 
 // cleanQuery keeps only the query values the dashboard reads, each in its one valid form: archived=1, on the audit routes
 // page=<digits>, on /sessions repo=<12 hex> (RepoKey), state=<a filter word> and harness=<opencode|claudecode> (rc.6 hotfix, D68), on the timeline routes before=<URL-safe base64, at most 4 KiB> and limit=<1 to 3 digits, not zero>,
-// and on the transcript page (ADR-041 G0) view=<all|conversation|tools|problems>, run=<1 to 3 digits> and q=<at most 64 bytes of [A-Za-z0-9 ._:/-], decoded and re-encoded>.
+// on the transcript page (ADR-041 G0) view=<all|conversation|tools|problems>, run=<1 to 3 digits> and q=<at most 64 bytes of [A-Za-z0-9 ._:/-], decoded and re-encoded>,
+// and on the transcript tail (ADR-041 T5) after=<execution_id>:<1 to 9 digits>, raw, in the shape of a transcript item.
 // The first occurrence of a key decides (as url.Values.Get does); every other pair is dropped, never forwarded and never
 // an error.
 func cleanQuery(q string, pol queryPolicy) string {
@@ -719,6 +731,8 @@ func cleanQuery(q string, pol queryPolicy) string {
 			out = append(out, "view="+v)
 		case k == "run" && pol.transcript && validRun(v):
 			out = append(out, "run="+v)
+		case k == "after" && pol.tail && validTranscriptItem(v): // the raw value, so an escaped colon or slash is dropped
+			out = append(out, "after="+v)
 		case k == "q" && pol.transcript:
 			if c, ok := cleanTranscriptQuery(v); ok {
 				out = append(out, "q="+c)

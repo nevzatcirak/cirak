@@ -204,3 +204,17 @@ func TestT7TheTailPageHasNoRail(t *testing.T) {
 		}
 	}
 }
+
+// The merge of T5 (follow live) and T7 (the tail): the tail page is a snapshot of the D70 tail, so it carries none of the follow hooks and does not load the follow script
+// (task #1432). The rail's own test is TestT7TheTailPageHasNoRail.
+func TestT7TheTailPageDoesNotFollowLive(t *testing.T) {
+	code, body, _ := trGet(t, newTrSource(tailModel(tailEntry("user", "text", "", "hello from the terminal"))), trPage)
+	if code != http.StatusOK || !strings.Contains(body, "hello from the terminal") {
+		t.Fatalf("the tail page: %d", code)
+	}
+	for _, bad := range []string{`id="tr-live"`, `id="tr-live-say"`, `id="tr-live-runs"`, `id="tr-live-items"`, "data-tail=", "data-after=", `src="/` + scriptTranscript + `"`, "Following live"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the tail page carries a follow-live hook %q", bad)
+		}
+	}
+}

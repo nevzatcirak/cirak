@@ -443,6 +443,8 @@ func (p page) Scripts() []string {
 		out = append(out, "/"+scriptDetail)
 	case p.AuditPage && p.AuditOn && len(p.Audit) > 0:
 		out = append(out, "/"+scriptAudit)
+	case p.Transcript != nil && p.Transcript.Follow: // ADR-041 T5: the unfiltered transcript page only
+		out = append(out, "/"+scriptTranscript)
 	}
 	return out
 }
