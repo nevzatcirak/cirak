@@ -3,8 +3,10 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsagent"
 )
 
 // maxExecInspects bounds how many foreign exec instances are inspected one by one; more than that is a pile that blocks without being counted exactly.
@@ -58,7 +60,28 @@ func (p *Provider) Attached(ctx context.Context, id workspace.ID) (n int, reliab
 			n++
 		}
 	}
-	return n, true, nil
+	return p.agentAttached(ctx, id, n)
+}
+
+// agentAttached adds the agent's answer to the exec count (AG1, DQ1: the attached-human signal is the same answer): in a workspace whose template has
+// the Claude CLI (so its volume has the agent), a claude anywhere in the container is an attached human, and an agent that cannot answer freshly makes
+// the signal unreliable. A workspace without the Claude CLI has no agent: its signal stays the exec listing.
+func (p *Provider) agentAttached(ctx context.Context, id workspace.ID, n int) (int, bool, error) {
+	r, err := p.known(ctx, id)
+	if err != nil {
+		return 0, false, err
+	}
+	if tpl, ok := p.cfg.Templates.Lookup(r.Template); !ok || !tpl.Apps.ClaudeCLI {
+		return n, true, nil
+	}
+	h, err := p.agentCheck(id).Holders(ctx, "/")
+	switch {
+	case err == nil:
+		return n, true, nil
+	case errors.Is(err, wsagent.ErrHeld):
+		return n + h, true, nil
+	}
+	return n, false, nil
 }
 
 func (p *Provider) ownSnapshot() map[string]struct{} {

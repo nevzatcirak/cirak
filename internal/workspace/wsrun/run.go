@@ -1,6 +1,7 @@
 package wsrun
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -50,6 +51,12 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
+	}
+	if len(argv) >= 1 && argv[0] == "holders" { // ADR-038 A1 AG1: the workspace agent's answer to the Bridge's holder question
+		if o.Agent == nil {
+			return refuse(o)
+		}
+		return wsagent.Serve(context.Background(), *o.Agent, argv[1:], o.Stdout)
 	}
 	if len(argv) < 5 || argv[0] != "run" || argv[1] != "--deadline-seconds" || argv[3] != "--" || !filepath.IsAbs(argv[4]) {
 		return refuse(o)

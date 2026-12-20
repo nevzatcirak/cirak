@@ -137,6 +137,10 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
+	// AG1: no Claude starts in a workspace without the agent's fresh "none" for the run's own directory (fail closed, before any exec of the run).
+	if _, err := s.p.agentCheck(s.id).Holders(ctx, body.WorkingDir); err != nil {
+		return nil, holderRefusal(err)
+	}
 	if !singleUser(sp.Argv) {
 		if err := s.probe(ctx); err != nil {
 			return nil, err

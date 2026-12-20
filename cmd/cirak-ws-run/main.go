@@ -5,9 +5,16 @@ package main
 
 import (
 	"os"
+	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/procfs"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsagent"
 	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
+
+// appsBin is the family directory of the Claude CLI on Cirak's read-only volume (ADR-038 A1 VP1: /opt/cirak/bin/claude).
+const appsBin = "/opt/cirak/bin"
 
 func main() {
 	dir, err := os.Getwd()
@@ -17,5 +24,7 @@ func main() {
 	os.Exit(wsrun.Run(os.Args[1:], wsrun.Options{
 		Env: os.Environ(), Dir: dir, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Subreaper: true,
 		Bwrap: "/usr/bin/bwrap", Socat: "/usr/bin/socat", ProbeCmd: []string{"/bin/true"},
+		// AG1 (D86 item 2 DQ1): the holder scan in the workspace, over the workspace's own /proc, as the workspace user, never environ.
+		Agent: &wsagent.Agent{Scan: claudecode.HolderScan{FS: procfs.OSProcFS{}, UID: uint32(os.Getuid()), Families: []string{appsBin}}, Self: os.Getpid(), Now: time.Now},
 	}))
 }

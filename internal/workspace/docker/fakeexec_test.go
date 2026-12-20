@@ -104,7 +104,11 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 			writeJSON(w, 404, map[string]string{"message": "no such exec"})
 			return true
 		}
-		writeJSON(w, 200, map[string]any{"Running": e.Running || d.execRunning, "ExitCode": e.Exit, "Pid": 4242})
+		question := false // AG1: execRunning is about the run's exec, not the holder question before it
+		if c := strs(e.Body["Cmd"]); len(c) >= 2 && c[0] == WrapperPath && c[1] == "holders" {
+			question = true
+		}
+		writeJSON(w, 200, map[string]any{"Running": e.Running || d.execRunning && !question, "ExitCode": e.Exit, "Pid": 4242})
 		return true
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/start"):
 		d.mu.Lock()
