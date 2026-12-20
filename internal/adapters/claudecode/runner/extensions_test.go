@@ -82,7 +82,7 @@ func TestWorkerExtensionsOffAcceptsOnlyTheBaseline(t *testing.T) {
 	st, msg, err := extRun(t, false, nil, func(d string) string {
 		return workerInitExt(workerUUID, d, append(append([]string{}, claudecode.BuiltinBaseline...), "design"), nil)
 	})
-	if err != nil || st != "unknown" || !strings.Contains(msg, "EXTENSIONS_UNAPPROVED") {
+	if err != nil || st != "failed" || !strings.Contains(msg, "EXTENSIONS_UNAPPROVED") {
 		t.Fatalf("a synced plugin with the opt-in off: %q %q %v", st, msg, err)
 	}
 }
@@ -100,7 +100,7 @@ func TestWorkerExtensionsApprovedSetCompletesAndNewNameIsRecordedNamesOnly(t *te
 	state, msg, err = extRun(t, true, st, func(d string) string {
 		return workerInitExt(workerUUID, d, plugins, []string{"claude.ai Gmail", "claude.ai Slack"})
 	})
-	if err != nil || state != "unknown" || !strings.Contains(msg, "EXTENSIONS_UNAPPROVED") || !strings.Contains(msg, "claude.ai Slack") ||
+	if err != nil || state != "failed" || !strings.Contains(msg, "EXTENSIONS_UNAPPROVED") || !strings.Contains(msg, "claude.ai Slack") ||
 		!strings.Contains(msg, "cirak claude extensions approve wb") || strings.Contains(msg, "/p/") {
 		t.Fatalf("new connector: %q %q %v", state, msg, err)
 	}
@@ -114,7 +114,7 @@ func TestWorkerExtensionsFirstRunWithAnEmptyStoreRefusesAndIsNotAutoApproved(t *
 	state, msg, err := extRun(t, true, st, func(d string) string {
 		return workerInitExt(workerUUID, d, claudecode.BuiltinBaseline, []string{"claude.ai Gmail"})
 	})
-	if err != nil || state != "unknown" || !strings.Contains(msg, "claude.ai Gmail") {
+	if err != nil || state != "failed" || !strings.Contains(msg, "claude.ai Gmail") {
 		t.Fatalf("first run: %q %q %v", state, msg, err)
 	}
 	if len(st.approved.MCP) != 0 || st.have {
@@ -140,7 +140,7 @@ func TestWorkerExtensionsCirakConnectorRefusedEvenWhenApproved(t *testing.T) {
 	state, msg, err := extRun(t, true, st, func(d string) string {
 		return workerInitExt(workerUUID, d, claudecode.BuiltinBaseline, []string{"claude.ai CIRAK MCP"})
 	})
-	if err != nil || state != "unknown" || !strings.Contains(msg, "EXTENSIONS_UNAPPROVED") {
+	if err != nil || state != "failed" || !strings.Contains(msg, "EXTENSIONS_UNAPPROVED") {
 		t.Fatalf("%q %q %v", state, msg, err)
 	}
 }

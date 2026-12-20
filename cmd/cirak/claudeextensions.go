@@ -65,7 +65,20 @@ func runClaudeExtensions(args []string, d claudeExtDeps) int {
 			okMCP = append(okMCP, n)
 		}
 	}
-	newP, goneP := diffNames(approved.Plugins, observed.Plugins)
+	var builtinP, obsPlugins, appPlugins []string // the builtin plugins need no approval (live S4): listed apart, never new or gone
+	for _, n := range observed.Plugins {
+		if isBuiltinPluginName(n) {
+			builtinP = append(builtinP, n)
+		} else {
+			obsPlugins = append(obsPlugins, n)
+		}
+	}
+	for _, n := range approved.Plugins {
+		if !isBuiltinPluginName(n) {
+			appPlugins = append(appPlugins, n)
+		}
+	}
+	newP, goneP := diffNames(appPlugins, obsPlugins)
 	newM, goneM := diffNames(approved.MCP, okMCP)
 	for _, l := range [][]string{observed.Plugins, observed.MCP} {
 		for _, n := range l {
@@ -85,6 +98,7 @@ func runClaudeExtensions(args []string, d claudeExtDeps) int {
 		fmt.Fprintln(w, "observed: nothing (no refused start has been recorded; start a worker session first)")
 	} else {
 		fmt.Fprintf(w, "observed at the last refused start: %d plugin(s), %d MCP server(s)\n", len(observed.Plugins), len(observed.MCP))
+		printNames(w, "  builtin plugin (no approval needed)", builtinP)
 		printNames(w, "  new plugin", newP)
 		printNames(w, "  new MCP server", newM)
 		printNames(w, "  no longer present (plugin)", goneP)
@@ -172,4 +186,14 @@ func productionClaudeExtensions(args []string, getenv func(string) string) int {
 		return 1
 	}
 	return runClaudeExtensions(args, claudeExtDeps{env: l.res.Get, sys: os.Getenv, home: home, uid: os.Geteuid(), stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr})
+}
+
+// isBuiltinPluginName is one of the builtin plugins every start reports (claudecode.BuiltinBaseline): never "new", never a reason to approve.
+func isBuiltinPluginName(n string) bool {
+	for _, b := range claudecode.BuiltinBaseline {
+		if n == b {
+			return true
+		}
+	}
+	return false
 }
