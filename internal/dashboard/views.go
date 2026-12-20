@@ -280,8 +280,10 @@ type page struct {
 	Timeline     *tlView
 	TimelineItem *tlExpand
 	// Transcript is the ADR-041 transcript page (T1).
-	Transcript   *trView
-	TimelineHref string // the detail page's link to the timeline
+	Transcript *trView
+	// TranscriptPart is the ADR-041 T3 per-item input or output page.
+	TranscriptPart *trPartView
+	TimelineHref   string // the detail page's link to the timeline
 	// TranscriptHref is the detail page's link to the ADR-041 transcript page; set only when the Source can serve it.
 	TranscriptHref string
 	// The deep link and the terminal commands of the session page (ADR-031 S5).
@@ -610,7 +612,9 @@ func (d *dash) detailHandler() http.Handler {
 		tlPage := len(parts) == 3 && parts[2] == timelineSegment
 		tlItem := len(parts) == 5 && parts[2] == timelineSegment && parts[3] == "item" && validItemID(parts[4])
 		trPage := len(parts) == 3 && parts[2] == transcriptSegment // ADR-041 T1
-		if (len(parts) != 2 && !turn && !tlPage && !tlItem && !trPage) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
+		// ADR-041 T3: /transcript/output/<execution_id>:<seq>/{input|output} under a session (the item and the word are checked by the page)
+		trPart := len(parts) == 6 && parts[2] == transcriptSegment && parts[3] == "output"
+		if (len(parts) != 2 && !turn && !tlPage && !tlItem && !trPage && !trPart) || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) || (turn && !idPattern.MatchString(parts[3])) {
 			http.Error(w, notFoundText, http.StatusNotFound)
 			return
 		}
@@ -624,6 +628,9 @@ func (d *dash) detailHandler() http.Handler {
 			return
 		case tlItem:
 			d.itemPage(w, r, harness, id, parts[4])
+			return
+		case trPart:
+			d.transcriptPartPage(w, r, harness, id, parts[4], parts[5])
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), requestBound)

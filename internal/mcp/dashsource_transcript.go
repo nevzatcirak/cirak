@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -86,7 +87,7 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 			case r.Block.Type == "text":
 				run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemProse, At: r.At, Text: r.Block.Text})
 			case r.Block.Type == "tool_use" && r.Thread == claudecode.ThreadMain:
-				run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemTool, At: r.At, Tool: r.Block.Name, Path: filePath(r.Block)})
+				run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemTool, At: r.At, Tool: r.Block.Name, Path: filePath(r.Block), Seq: r.Seq})
 			case r.Block.Type == "tool_use":
 				// A record that states no thread: one neutral row per run, never the main thread's call.
 				j, seen := unknownIdx[r.ExecutionID]
@@ -117,3 +118,52 @@ func filePath(b *claudecode.Block) string {
 	}
 	return in.FilePath
 }
+
+// TranscriptPart is the dashboard's optional TranscriptPartSource (ADR-041 T3, Q6): the input or the output of ONE tool call, resolved from the Bridge's own
+// history store by the execution id and the record's sequence number, never from a path in the request. Only a main-thread tool_use record of that
+// execution is an item (exactly the calls the page draws as tool rows): a subagent call, a record written before the thread id was kept, a text block
+// and any other record are ErrNotFound. The output is the tool_result of the same execution whose tool_use_id is the call's id; none is "not recorded".
+// The texts are returned as stored (redacted at write time); the page redacts, cleans and caps them again.
+func (d *dashSource) TranscriptPart(ctx context.Context, harness, id, execution string, seq int64, part string) (dashboard.TranscriptPart, error) {
+	if harness != "claudecode" || d.claudeH == nil || (part != dashboard.TranscriptPartInput && part != dashboard.TranscriptPartOutput) || seq < 1 {
+		return dashboard.TranscriptPart{}, dashboard.ErrNotFound
+	}
+	sess, ok := d.claudeSessionByID(ctx, id)
+	if !ok {
+		return dashboard.TranscriptPart{}, dashboard.ErrNotFound
+	}
+	res, err := d.claudeH.History(sess.ID)
+	if err != nil {
+		return dashboard.TranscriptPart{}, err
+	}
+	if res.Corrupt {
+		return dashboard.TranscriptPart{}, errTranscriptCorrupt
+	}
+	var call *claudecode.Block
+	for i := range res.Records {
+		r := &res.Records[i]
+		if r.Seq == seq && r.ExecutionID == execution {
+			if r.Kind == claudecode.KindAssistantBlock && r.Block != nil && r.Block.Type == "tool_use" && r.Thread == claudecode.ThreadMain {
+				call = r.Block
+			}
+			break
+		}
+	}
+	if call == nil {
+		return dashboard.TranscriptPart{}, dashboard.ErrNotFound
+	}
+	if part == dashboard.TranscriptPartInput {
+		return dashboard.TranscriptPart{Tool: call.Name, Text: call.Input, Recorded: true}, nil
+	}
+	if call.ID != "" {
+		for _, r := range res.Records {
+			if r.Kind == claudecode.KindToolResult && r.ExecutionID == execution && r.ToolUseID == call.ID {
+				return dashboard.TranscriptPart{Tool: call.Name, Text: r.Content, Recorded: true}, nil
+			}
+		}
+	}
+	return dashboard.TranscriptPart{Tool: call.Name}, nil
+}
+
+// errTranscriptCorrupt is a store that cannot be read: the per-item page answers 503, never a 404 that would read as "no such call".
+var errTranscriptCorrupt = errors.New("mcp: the history store of the session could not be read")
