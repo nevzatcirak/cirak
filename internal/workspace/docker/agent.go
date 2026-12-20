@@ -15,6 +15,9 @@ import (
 // the read-only volume (`apps.agent`), run as `holders <dir> <nonce>` over Engine exec (ADR-038 D67 Q3: Engine API exec in Docker mode until the dial-back agent), runs
 // the shared claudecode.HolderScan over the workspace's own /proc. A Claude start, and the attached-human signal of 6.1, need a fresh answer.
 
+// maxAgentStream bounds every byte the agent's exec sends (stdout and stderr together); the answer itself is at most wsagent.MaxAnswer.
+const maxAgentStream = 64 << 10
+
 // agentChannel is the Engine exec channel to one workspace's agent.
 type agentChannel struct {
 	p  *Provider
@@ -22,7 +25,7 @@ type agentChannel struct {
 }
 
 // Ask runs the question as an exec of its own (recorded as the runner's, so it is never an attached human): no environment, no stdin, no TTY, from
-// the root. The answer is stdout, bounded; stderr is read and dropped; anything but exit 0 is no answer.
+// the root. The answer is stdout, bounded; stderr is read and dropped, the whole stream bounded by maxAgentStream; anything but exit 0 is no answer.
 func (c agentChannel) Ask(ctx context.Context, dir, nonce string) ([]byte, error) {
 	id, err := c.p.eng.CreateExec(ctx, ContainerName(c.id), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: "/", Cmd: []string{AgentPath, "holders", dir, nonce}})
 	if err != nil {
@@ -40,8 +43,12 @@ func (c agentChannel) Ask(ctx context.Context, dir, nonce string) ([]byte, error
 	}
 	_ = conn.SetDeadline(deadline)
 	var out bytes.Buffer
+	total := 0
 	errLong := errors.New("docker: the agent's answer is over its bound")
 	err = demux(br, func(stream byte, p []byte) error {
+		if total += len(p); total > maxAgentStream { // stderr is dropped, but the stream as a whole is bounded too (review #1408 P3-4)
+			return errLong
+		}
 		if stream == 1 {
 			if out.Len()+len(p) > wsagent.MaxAnswer {
 				return errLong

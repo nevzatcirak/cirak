@@ -197,20 +197,26 @@ func (c Check) Holders(ctx context.Context, dir string) (int, error) {
 	return 0, ErrUnknown
 }
 
-// parse is the strict reader of one answer: at most MaxAnswer bytes, one JSON object and an optional final newline, closed fields, no duplicate
-// key, every field present, a known version and verdict, a count that agrees with the verdict, a valid time.
+// parse is the strict reader of one answer: at most MaxAnswer bytes, one compact JSON object and an optional final newline, exactly the six keys
+// (case included), no duplicate key, every field present, a known version and verdict, a count that agrees with the verdict, a valid time.
 func parse(raw []byte) (Answer, error) {
 	var a Answer
 	if len(raw) > MaxAnswer {
 		return a, ErrMalformed
 	}
 	body := bytes.TrimSuffix(raw, []byte("\n"))
-	if !json.Valid(body) || bytes.ContainsAny(body, "\n") {
-		return a, ErrMalformed
+	var compact bytes.Buffer
+	if !json.Valid(body) || json.Compact(&compact, body) != nil || !bytes.Equal(compact.Bytes(), body) {
+		return a, ErrMalformed // nothing outside the compact object but one final newline (review #1408 P3-3)
 	}
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(body, &keys); err != nil || keys == nil || len(keys) != 6 || dupKey(body) {
+	if err := json.Unmarshal(body, &keys); err != nil || keys == nil || len(keys) != len(answerKeys) || dupKey(body) {
 		return a, ErrMalformed
+	}
+	for _, k := range answerKeys { // exact case: encoding/json matches a key without case, so "Verdict" would stand in for "verdict" (review #1408 P2-1)
+		if _, ok := keys[k]; !ok {
+			return a, ErrMalformed
+		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
@@ -231,6 +237,9 @@ func parse(raw []byte) (Answer, error) {
 	}
 	return a, nil
 }
+
+// answerKeys are the answer's keys, exactly (with their case).
+var answerKeys = []string{"v", "dir", "nonce", "verdict", "holders", "at"}
 
 // dupKey reports a key that occurs twice in the top-level object (encoding/json keeps the last one silently).
 func dupKey(body []byte) bool {
