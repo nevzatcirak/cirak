@@ -221,7 +221,7 @@ func (r *run) sync() {
 		}
 	}
 	_ = r.e.cfg.History.EndTurn(r.uuid, r.id, claudecode.TurnEnd{State: v.State, Row: v.Row, Reason: v.Reason, Subtype: v.Subtype,
-		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail})
+		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail, Evidence: r.m.StartEvidence()})
 	if v.GuardReleased {
 		if r.child != nil && !r.exited {
 			// One child per session (§2): the verdict may be decided early, but the

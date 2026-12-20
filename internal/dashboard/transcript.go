@@ -61,10 +61,45 @@ type TranscriptRun struct {
 	CostUSD     float64   // 0: not reported
 	Denials     int       // permission_denials, the COUNT (the entry shape is UNVERIFIED in T0)
 	Prompt      string
-	Principal   string // who sent it (the Bridge's principal word), never a key
-	KeyHash     string // the idempotency-key hash PREFIX, never the key
+	Principal   string              // who sent it (the Bridge's principal word), never a key
+	Evidence    *StartEvidenceModel // the start evidence of the run, nil when none was recorded
+	KeyHash     string              // the idempotency-key hash PREFIX, never the key
 	Items       []TranscriptItem
 }
+
+// StartEvidenceModel is the closed start evidence of one run (ADR-041 T4): words from a closed set and counts, never a name or any text the CLI reported. A run with none
+// recorded has a nil pointer.
+type StartEvidenceModel struct {
+	Mode    string // a permission-mode word of the closed set, else "other"
+	ModeOK  bool
+	Login   string // "none" or "other"
+	LoginOK bool
+	// the checks that had no line of their own: the init's directory, session id and CLI version (review #1389)
+	CwdOK, SessionOK, VersionOK bool
+	Tools                       int
+	ToolsOK                     bool
+
+	ListsKnown, ExtensionsChecked                             bool
+	Plugins, PluginsUnapproved, MCP, MCPUnapproved, MCPDenied int
+	OK                                                        bool
+}
+
+// ToolCount is how many times the main thread called one tool (ADR-041 T4: the rail's tool counts).
+type ToolCount struct {
+	Name  string
+	Count int
+}
+
+// FileChange is the summary of the edit tool calls of the session on one path (ADR-041 T4): counts only, never a line of text. Writes are whole-file writes (their lines are
+// Added, what they replaced is not known); Unreadable edits could not be counted (an input cut at the store's bound, or of another shape).
+type FileChange struct {
+	Path                                      string
+	Edits, Writes, Added, Removed, Unreadable int
+	UnreadableWrites                          int // of Unreadable, the Write calls (the others are Edit calls)
+}
+
+// MaxChangedFiles bounds the changed paths of a model; the rest is ChangesMore.
+const MaxChangedFiles = 200
 
 // TranscriptModel is the whole read of one session. Runs are in order, oldest first.
 type TranscriptModel struct {
@@ -73,6 +108,14 @@ type TranscriptModel struct {
 	// Partial is set when the store read stopped at its byte bound and older history was left out: Runs are the newest ones read.
 	Partial bool
 	Runs    []TranscriptRun
+	// The rail (ADR-041 T4): tool calls of the main thread by tool (most called first), the tool calls of subagent threads and of records that state no thread (counted
+	// apart, never as the main thread's), and the changes of the session by path (sorted), at most MaxChangedFiles with ChangesMore left out.
+	ToolCounts                        []ToolCount
+	SubagentCalls, UnknownThreadCalls int
+	Changes                           []FileChange
+	ChangesMore                       int
+	// UnattributedEdits are Edit and Write calls of the main thread whose input could not be read at all (cut at the store's bound), so they have no path to count under.
+	UnattributedEdits int
 }
 
 // TranscriptModelSource is an optional capability of a Source, read-only and separate from Source (like ClaudeTranscriptSource), so the proof that the dashboard cannot
@@ -168,6 +211,7 @@ type trView struct {
 	Older                      string
 	Note                       string
 	Partial                    string
+	Rail                       *trRail // ADR-041 T4
 	// ADR-041 T3: the filter links, the search form's values and the lines of a filtered page.
 	Filters             []trFilterLink
 	Base                string // the form's action: the page without a query
@@ -295,6 +339,15 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 	case f.Q != "" && f.View != trViewProblems && len(v.Runs) == 0:
 		v.NoMatch = "No entry matches this search in the text shown on this page."
 	}
+	// ADR-041 T4: the rail, with the start evidence of the run shown (the one asked for, else the latest)
+	evN, ev := offset+len(runs), runs[len(runs)-1].Evidence
+	if only > 0 {
+		evN, ev = only, nil
+		if i := only - offset - 1; i >= 0 && i < len(runs) {
+			ev = runs[i].Evidence
+		}
+	}
+	v.Rail = d.transcriptRail(m, evN, ev)
 	if only == 0 && len(runs) > trKeepRuns && f.View != trViewProblems && f.Q == "" {
 		v.Older = plural(len(runs)-trKeepRuns, "older run", "older runs") + " collapsed to one line each"
 	}

@@ -51,6 +51,7 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 	idx := map[string]int{}               // execution id -> index in m.Runs
 	subIdx := map[string]map[string]int{} // execution id -> thread -> index of its item
 	unknownIdx := map[string]int{}        // execution id -> index of its unknown-thread item
+	rail := newRailCounter()              // ADR-041 T4
 	for _, r := range recs {
 		switch r.Kind {
 		case claudecode.KindTurnStart:
@@ -63,6 +64,7 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 			if i, ok := idx[r.ExecutionID]; ok {
 				run := &m.Runs[i]
 				run.State, run.Ended, run.CostUSD, run.Denials = r.State, r.At, r.CostUSD, r.Denials
+				run.Evidence = evidenceModel(r.Evidence)
 			}
 		case claudecode.KindAssistantBlock:
 			i, ok := idx[r.ExecutionID]
@@ -70,6 +72,9 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 				continue
 			}
 			run := &m.Runs[i]
+			if r.Block.Type == "tool_use" {
+				rail.add(r)
+			}
 			sub := len(r.Thread) > 4 && r.Thread[:4] == "sub:"
 			switch {
 			case sub:
@@ -100,6 +105,7 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 			}
 		}
 	}
+	rail.finish(&m)
 	return m
 }
 

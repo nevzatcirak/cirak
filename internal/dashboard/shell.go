@@ -376,7 +376,25 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </section>
 {{end}}{{end}}{{if .Follow}}<div id="tr-live-runs"></div>
 <div id="tr-live" hidden data-tail="{{.TailHref}}" data-after="{{.After}}"><p class="label">Following live: new entries are added below while you are at the end of the page.</p><p id="tr-live-say" class="label" aria-live="polite"></p></div>
-{{end}}{{end}}
+{{end}}{{with .Rail}}<aside class="tr-rail" aria-labelledby="rail-h">
+<div class="card">
+<h2 id="rail-h">Session at a glance</h2>
+<p>Tokens: not recorded</p>
+{{if .PartialNote}}<p class="label">{{.PartialNote}}</p>
+{{end}}
+<h3>Tool calls</h3>
+{{if .Tools}}<ul class="tr-rail-tools">{{range .Tools}}<li>{{.Name}} ×{{.Count}}</li>
+{{end}}</ul>{{if .MoreTools}}<p class="label">{{.MoreTools}}</p>{{end}}{{else}}<p class="label">No main-thread tool call is recorded.</p>{{end}}
+{{if .Subagent}}<p class="label">{{.Subagent}}</p>{{end}}{{if .Unknown}}<p class="label">{{.Unknown}}</p>{{end}}
+<h3>Changes in the session</h3>
+<p class="label">Counts from the main thread's edit tool calls, not a diff of the disk; the edits of subagent threads are not listed; no text of a change is shown.</p>
+{{if .Files}}<ul class="tr-rail-files">{{range .Files}}<li><code>{{.Path}}</code>{{if .Add}} +{{.Add}}{{end}}{{if .Rem}} −{{.Rem}}{{end}}{{if .Bar}} <span aria-hidden="true">{{.Bar}}</span>{{end}}{{if .What}} ({{.What}}){{end}}</li>
+{{end}}</ul>{{end}}{{if .MoreFiles}}<p class="label">{{.MoreFiles}}</p>{{end}}{{if .Unattributed}}<p class="label">{{.Unattributed}}</p>{{end}}{{if .NoChanges}}<p class="label">No edit or write is recorded.</p>{{end}}
+<h3>Start evidence, run {{.EvRun}}</h3>
+{{if .EvNone}}<p class="label">Start evidence is not recorded for this run.</p>{{else}}<ul class="tr-rail-evidence">{{range .EvLines}}<li>{{.Text}}</li>
+{{end}}</ul>{{end}}
+</div>
+</aside>{{end}}{{end}}
 </section>{{end}}{{with .TranscriptPart}}<section class="transcript-part cards" aria-labelledby="h-main">
 <h1 id="h-main">{{.Heading}}</h1>
 <p class="links"><a href="{{.BackHref}}">Back to the transcript</a> <span class="label">item <code>{{.Item}}</code> of session <code>{{.ID}}</code></span></p>
