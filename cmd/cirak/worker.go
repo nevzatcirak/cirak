@@ -86,8 +86,8 @@ type workerDeps struct {
 	check func(rep *report, cfgPath string)
 	// doctor runs the worker checks of the doctor and returns the number of refusals.
 	doctor func(cfgPath string, w io.Writer) int
-	// restart applies the config to the running Bridge.
-	restart func(cfgPath string) error
+	// restart applies the config to the running Bridge. Everything it prints goes to the writers it is given (--json: the steps' stream, never the real stdout).
+	restart func(cfgPath string, stdout, stderr io.Writer) error
 	// ghPath is the absolute path of gh for the credential helper ("" writes the bare name, found on the worker's PATH).
 	ghPath string
 	// sleep waits dt for the login poll and reports false when the run was interrupted (Ctrl-C); nil waits for real.
@@ -528,7 +528,7 @@ func workerRestart(o workerOptions, d workerDeps, st workerStep, cfgPath string,
 	case !changed:
 		st.say("skipped", "restart: the config did not change (if an earlier run stopped before its restart, run cirak restart)")
 	default:
-		if err := d.restart(cfgPath); err != nil {
+		if err := d.restart(cfgPath, io.Discard, io.Discard); err != nil { // RED stub: the real writers come with the fix
 			st.say("FAILED", "restart: %v (the config is written; run cirak restart)", err)
 			return false
 		}
@@ -805,7 +805,7 @@ func productionWorker(args []string, getenv func(string) string) int {
 		prodWorkerDoctor(rep, getenv, cfgPath, uid, h)
 		return rep.refused
 	}
-	d.restart = func(cfgPath string) error {
+	d.restart = func(cfgPath string, _, _ io.Writer) error {
 		if code := runService("restart", []string{"--config", cfgPath}, productionServiceDeps(getenv)); code != 0 {
 			return fmt.Errorf("cirak restart exited %d", code)
 		}
@@ -903,3 +903,6 @@ func prodWorkerStatus(ctx context.Context, env []string, argv ...string) int {
 	}
 	return 0
 }
+
+// workerSignalContext is a RED stub (F1449-FIX-D).
+func workerSignalContext(args []string) (context.Context, func()) { return nil, func() {} }
