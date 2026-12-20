@@ -358,6 +358,11 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <p class="links"><a href="{{.BackHref}}">Back to the session</a> <a href="{{.TimelineHref}}">Timeline</a>{{if .AllHref}} <a href="{{.AllHref}}">All runs</a>{{end}}</p>
 {{if .NotReadable}}<div class="card"><h2>Not readable</h2><p>{{.ReasonText}}</p></div>
 {{else if .Empty}}<div class="card"><h2>Empty</h2><p>Cirak has recorded no run of this session yet.</p></div>
+{{else if .TerminalTail}}<div class="card tr-tail"><h2>Terminal tail</h2><p class="label">{{.Note}}</p>{{if .TailNote}}<p class="label">{{.TailNote}}</p>{{end}}{{if .TailEmpty}}<p>{{.TailEmpty}}</p>{{end}}
+<ol class="tr-items">{{range .Tail}}{{if .Tool}}<li class="tr-tool"><span class="label">{{.Who}}</span> <span class="badge">{{.Tool}}</span>{{if .Time}} <time datetime="{{.TimeI}}">{{.Time}}</time>{{end}}</li>
+{{else if .Result}}<li class="tr-note label">{{.Who}}: tool result (not shown){{if .Time}} <time datetime="{{.TimeI}}">{{.Time}}</time>{{end}}</li>
+{{else}}<li class="tr-prose"><p class="label">{{.Who}}{{if .Time}} <time datetime="{{.TimeI}}">{{.Time}}</time>{{end}}</p><pre class="msg-text">{{.Text}}</pre></li>
+{{end}}{{end}}</ol></div>
 {{else}}<nav class="tr-filters" aria-label="Transcript filter">{{range .Filters}}<a class="tr-filter" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a> {{end}}</nav>
 <form class="tr-search" method="get" action="{{.Base}}" role="search"><label for="tr-q">Search the shown text</label> <input id="tr-q" type="search" name="q" value="{{.Q}}" maxlength="64" pattern="[A-Za-z0-9 ._:/\-]{1,64}">{{if ne .View "all"}}<input type="hidden" name="view" value="{{.View}}">{{end}}{{if .RunValue}}<input type="hidden" name="run" value="{{.RunValue}}">{{end}} <button type="submit">Search</button></form>
 <p class="label">Note: search accepts letters, digits and . _ : / - up to 64 characters; it looks only at the masked text this page shows, never inside a masked value.</p>
