@@ -161,3 +161,21 @@ func TestTheSocketTransportKeepsNothingIdleAndNeverCompresses(t *testing.T) {
 		t.Errorf("keep-alives disabled %v, compression disabled %v, header timeout %v", tr.DisableKeepAlives, tr.DisableCompression, tr.ResponseHeaderTimeout)
 	}
 }
+
+// A trailer is a header that arrives after the body: the allow-list would not see it, so none is passed on.
+func TestAWorkspaceResponseTrailerIsNotPassedOn(t *testing.T) {
+	r := newCodeRig(t)
+	r.up.resp = func(q *http.Request) *http.Response {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain"}, "Trailer": {"Set-Cookie"}}, Trailer: http.Header{"Set-Cookie": {"planted=1"}, "Clear-Site-Data": {`"*"`}},
+			Body: io.NopCloser(strings.NewReader("editor")), Request: q}
+	}
+	w := serve(r.g, creq("GET", "/w/"+wsAid+"/"))
+	for k := range w.Header() {
+		if strings.Contains(strings.ToLower(k), "set-cookie") || strings.Contains(strings.ToLower(k), "clear-site-data") || strings.EqualFold(k, "Trailer") {
+			t.Errorf("a trailer or its announcement reached the browser: %s", k)
+		}
+	}
+	if len(w.Result().Trailer) != 0 {
+		t.Errorf("trailers %v", w.Result().Trailer)
+	}
+}
