@@ -22,6 +22,9 @@ type Config struct {
 	// Extensions is the D81 approved-set policy of a worker run. Nil keeps the older rule (no plugin and no MCP server at all), which every other
 	// profile uses; non-nil replaces the plugins and mcp_servers count checks by names within the baseline and the approved set.
 	Extensions *ExtensionPolicy
+	// FailOnExtensionRefusal makes a refusal that is ONLY about the D81 extension set a definite failure: state failed, code EXTENSIONS_UNAPPROVED, the guard released once
+	// the child is reaped. It is set for a worker start (a send_prompt); a create bootstrap keeps row 0 as ADR-021 and the create auto-release (#1284) have it.
+	FailOnExtensionRefusal bool
 }
 
 // StepKind is the kind of one input to the machine, in the order it happened.
@@ -251,6 +254,13 @@ func (m *Machine) line(e Event) Action {
 			if onlyExtensionViolations(viol) {
 				reason = "EXTENSIONS_UNAPPROVED" // D81: a distinct reason, so the operator reads "approve the set", not "wrong session"
 			}
+			if definiteStartRefusal(viol) && m.cfg.FailOnExtensionRefusal {
+				// Live S4 (rc.14): the refusal is decided at system/init, before any model turn, with every identity fact verified (the session id, the directory, the mode,
+				// the login, the version, the tools): nothing ran, nothing is uncertain. A definite failure frees the session.
+				m.decide("0", "failed", reason, reason, "init_verification", true)
+				m.latched = true
+				return Action{Interrupt: "latch"}
+			}
 			m.latch("0", "unknown", reason, "init_verification")
 			return Action{Interrupt: "latch"}
 		}
@@ -314,6 +324,22 @@ func onlyExtensionViolations(viol []string) bool {
 		}
 	}
 	return len(viol) > 0
+}
+
+// definiteStartRefusal is the one rule of which init refusals are definite: only the ones that name an unapproved or denied extension and nothing else (every other check
+// of the init event held, so the run is the right session, in the right directory, under the right mode, login, version and tools, and the CLI reported the lists that
+// were refused). Any other violation, alone or beside those, keeps ADR-021 row 0: unknown, guard kept (a wrong session, directory, mode or login says the child may have
+// been something else; lists the CLI did not report say nothing about what it loaded).
+func definiteStartRefusal(viol []string) bool {
+	if len(viol) == 0 {
+		return false
+	}
+	for _, v := range viol {
+		if v != "extensions_unapproved" && v != "extensions_denied" {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Machine) checkInit(i *InitInfo) []string {

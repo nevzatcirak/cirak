@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
@@ -85,6 +86,13 @@ func TestARefusedWorkerStartIsFailedAndFreesTheSession(t *testing.T) {
 		t.Fatalf("the next send after the approval: %v", err)
 	}
 	c2 := h.sp.child(t, d)
+	for i := 0; c2 == c && i < 2500; i++ { // the spawner hands out the latest child of a directory: wait for the new one
+		time.Sleep(2 * time.Millisecond)
+		c2 = h.sp.child(t, d)
+	}
+	if c2 == c {
+		t.Fatal("no second child was started after the approval")
+	}
 	c2.emit(workerInitExt(workerUUID, d, baselinePlus("design", "engineering"), nil))
 	c2.emit(workerResult(workerUUID))
 	c2.finish(Exit{Code: 0})

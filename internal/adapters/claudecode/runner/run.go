@@ -177,6 +177,17 @@ func (r *run) userInterrupt() execution.Execution {
 	return r.snapshotLocked()
 }
 
+// initRefusalError words an init refusal: the code or reason, the closed list of failed checks and, for an extension refusal, the cleaned names and the host command.
+// One helper for the definite failure and the unknown form, so the two never drift.
+func (r *run) initRefusalError(code string, v claudecode.Verdict) string {
+	out := code + ": " + v.InitDetail
+	if len(v.ExtensionNames) > 0 {
+		// D81: the names only, cleaned; never a path, URL or value the CLI reported
+		out += " (" + strings.Join(v.ExtensionNames, ", ") + "): run `cirak claude extensions approve " + r.workerName() + "` on the host"
+	}
+	return out
+}
+
 // sync applies the first decided verdict: the execution view, the history
 // turn_end, and the guard release when the verdict allows it.
 func (r *run) sync() {
@@ -197,6 +208,9 @@ func (r *run) sync() {
 		x.Ended = &now
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
+		if v.Row == "0" && v.InitDetail != "" {
+			x.Error = r.initRefusalError(v.Code, v) // an init refusal that is definite (the extension set): the closed detail, the names and the command, as the unknown form had
+		}
 		if v.Code == "PRE_SUBMISSION_UNAVAILABLE" {
 			x.LocalFailure = &execution.LocalFailure{Code: v.Code, RecordedAt: now}
 		} else {
@@ -210,15 +224,12 @@ func (r *run) sync() {
 		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now}
 		if v.InitDetail != "" {
 			// which init checks failed, as closed words and counts (R3-LIVE #809): the existing error field, so the tool contract is unchanged
-			x.Error = reason + ": " + v.InitDetail
-			if len(v.ExtensionNames) > 0 {
-				// D81: the names only, cleaned; never a path, URL or value the CLI reported
-				x.Error += " (" + strings.Join(v.ExtensionNames, ", ") + "): run `cirak claude extensions approve " + r.workerName() + "` on the host"
-			}
+			x.Error = r.initRefusalError(reason, v)
 		}
-		if r.worker != nil && r.e.cfg.SingleUser != nil && r.e.cfg.SingleUser.Worker != nil {
-			recordObservedExtensions(r.e.cfg.SingleUser.Worker, r.worker.Name, v)
-		}
+	}
+	// the names an extension refusal observed are recorded for `cirak claude extensions approve`, whether the verdict is the definite failure or the unknown form
+	if r.worker != nil && r.e.cfg.SingleUser != nil && r.e.cfg.SingleUser.Worker != nil {
+		recordObservedExtensions(r.e.cfg.SingleUser.Worker, r.worker.Name, v)
 	}
 	_ = r.e.cfg.History.EndTurn(r.uuid, r.id, claudecode.TurnEnd{State: v.State, Row: v.Row, Reason: v.Reason, Subtype: v.Subtype,
 		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail})
