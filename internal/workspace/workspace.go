@@ -158,6 +158,9 @@ const (
 	ReasonOwnership         = "workspace_ownership" // the directories of a workspace are not as 7.1 pins them
 	ReasonSessionUnknown    = "session_unknown"     // no running workspace listed this session (4.3)
 	ReasonSessionAmbiguous  = "session_ambiguous"   // two workspaces listed the same session ID: routed to neither
+	// ADR-038 A1 AG1 (D86 item 2 DQ1): the workspace agent's holder scan before a Claude start
+	ReasonSessionHeld = "workspace_session_held" // the agent found an interactive claude that holds the session's directory or one around it
+	ReasonAgentAnswer = "workspace_agent_answer" // the agent did not answer, answered malformed, stale or replayed, or could not complete its scan: refused (fail closed)
 	// W6 (delete, section 6.2): every refusal is one of these
 	ReasonDeleteOff           = "workspace_delete_off"            // the operator has not turned delete on (the default)
 	ReasonReceipt             = "workspace_receipt"               // no receipt, or one that is not this workspace's dormant export

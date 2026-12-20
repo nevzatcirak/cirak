@@ -3,7 +3,7 @@ package claudecode
 // ADR-035 slice S3 (D61 Q4): the single writer. Two processes on one transcript lose messages (E4), and ADR-010's guard binds only the Bridge's own
 // runs, so before every worker start and every 30 s during a worker run the Bridge scans its own uid's processes for an interactive `claude` that
 // could be writing the session, and checks that the transcript is quiet. This file is the pure part: the scan over a ProcFS, the directory relation
-// and the quiet-transcript rule; the real /proc reader (OSProcFS) lives in internal/claudewire, because this package makes no OS call. The Bridge reads exe, cwd and, for the Node launcher only, cmdline. It NEVER reads environ (secrets, ADR-021 A1
+// and the quiet-transcript rule; the real /proc reader (OSProcFS) lives in internal/procfs, because this package makes no OS call. The Bridge reads exe, cwd and, for the Node launcher only, cmdline. It NEVER reads environ (secrets, ADR-021 A1
 // 2.2): ProcFS has no method for it, and the production reader is tested with a recorded-open sentinel.
 
 import (
