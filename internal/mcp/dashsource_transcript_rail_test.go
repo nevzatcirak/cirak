@@ -66,8 +66,8 @@ func TestTranscriptModelSummarisesTheChangesWithoutAnyText(t *testing.T) {
 	for _, c := range m.Changes {
 		got[c.Path] = c
 	}
-	if len(m.Changes) != 4 {
-		t.Fatalf("changes %+v (only the main thread's Edit and Write calls)", m.Changes)
+	if len(m.Changes) != 3 || m.UnattributedEdits != 1 {
+		t.Fatalf("changes %+v unattributed %d (only the main thread's Edit and Write calls; an input cut at the bound has no readable path)", m.Changes, m.UnattributedEdits)
 	}
 	if c := got["/r/a.go"]; c.Edits != 2 || c.Added != 3 || c.Removed != 3 || c.Writes != 0 || c.Unreadable != 0 {
 		t.Errorf("a.go %+v: two edits, +3 -3 (2+1 lines out, 3+0 in)", c)
@@ -75,10 +75,10 @@ func TestTranscriptModelSummarisesTheChangesWithoutAnyText(t *testing.T) {
 	if c := got["/r/new.go"]; c.Writes != 1 || c.Added != 3 || c.Removed != 0 {
 		t.Errorf("new.go %+v", c)
 	}
-	if c := got["/r/cut.go"]; c.Unreadable != 1 || c.Added != 0 || c.Removed != 0 {
-		t.Errorf("cut.go %+v", c)
+	if _, ok := got["/r/cut.go"]; ok {
+		t.Errorf("a cut input produced a path row")
 	}
-	if c := got["/r/odd.go"]; c.Unreadable != 1 {
+	if c := got["/r/odd.go"]; c.Unreadable != 1 || c.Edits != 1 || c.Added != 0 || c.Removed != 0 {
 		t.Errorf("odd.go %+v", c)
 	}
 	for i := 1; i < len(m.Changes); i++ {

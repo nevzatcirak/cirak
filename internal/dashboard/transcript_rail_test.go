@@ -41,7 +41,8 @@ func railModel() TranscriptModel {
 	return TranscriptModel{State: TranscriptOK, Runs: []TranscriptRun{r1, r2},
 		ToolCounts:    []ToolCount{{Name: "Read", Count: 5}, {Name: "Bash", Count: 2}},
 		SubagentCalls: 3, UnknownThreadCalls: 1,
-		Changes: []FileChange{{Path: "/r/a.go", Edits: 2, Added: 12, Removed: 3}, {Path: "/r/new.go", Writes: 1, Added: 40}, {Path: "/r/cut.go", Edits: 1, Unreadable: 1}}}
+		UnattributedEdits: 2,
+		Changes:           []FileChange{{Path: "/r/a.go", Edits: 2, Added: 12, Removed: 3}, {Path: "/r/new.go", Writes: 1, Added: 40}, {Path: "/r/cut.go", Edits: 1, Unreadable: 1}}}
 }
 
 func TestRailTokensAreNotRecordedBecauseT0DidNotObserveThem(t *testing.T) {
@@ -74,7 +75,7 @@ func TestRailShowsToolCountsAndTheThreadsNotCounted(t *testing.T) {
 
 func TestRailShowsTheChangesAsCountsAndPathsOnly(t *testing.T) {
 	rail := railBody(t, railModel(), "")
-	for _, want := range []string{"<code>/r/a.go</code>", "+12 −3", "2 edits", "<code>/r/new.go</code>", "+40", "1 write", "<code>/r/cut.go</code>", "1 edit not counted"} {
+	for _, want := range []string{"<code>/r/a.go</code>", "+12 −3", "2 edits", "<code>/r/new.go</code>", "+40", "1 write", "<code>/r/cut.go</code>", "1 edit not counted", "2 edit calls could not be counted (their input was cut or unreadable)"} {
 		if !strings.Contains(rail, want) {
 			t.Errorf("rail lacks %q:\n%s", want, rail)
 		}
@@ -196,8 +197,9 @@ func TestRailIsOnTheSamePageWithNoNewRouteOrScript(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("%d", code)
 	}
-	if n := strings.Count(body, `<script`); n != 1 || !strings.Contains(body, `<script src="/dashboard.js">`) {
-		t.Errorf("the page loads %d scripts: the rail adds none", n)
+	_, base, _ := trGet(t, newTrSource(TranscriptModel{State: TranscriptEmpty}), "/session/claudecode/"+trSession+"/transcript")
+	if n, want := strings.Count(body, `<script`), strings.Count(base, `<script`); n != want || !strings.Contains(body, `<script src="/dashboard.js">`) {
+		t.Errorf("the page loads %d scripts, a page without a rail loads %d: the rail adds none", n, want)
 	}
 	if strings.Contains(body, " style=") {
 		t.Error("a style attribute")
