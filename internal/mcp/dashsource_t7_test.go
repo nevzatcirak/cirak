@@ -24,6 +24,13 @@ func t7Env(t *testing.T, store claudecode.ReadResult, storeErr error) (*nativeRo
 	}
 	d.claudeH = &keyedHist{histReader: h, res: store}
 	row := claudeRowOf(t, src)
+	// the list read above is the waiting card's own D70 read: forget it, so a test counts only what the transcript page reads
+	n.mu.Lock()
+	n.calls = nil
+	n.mu.Unlock()
+	d.cl.nativeMu.Lock()
+	d.cl.nativeCache = nil
+	d.cl.nativeMu.Unlock()
 	return n, d, row.ID
 }
 
@@ -157,5 +164,12 @@ func TestT7AFailedOrMissingNativeReadIsNotReadable(t *testing.T) {
 func TestT7AnExplicitListSessionWithNoRunStaysEmpty(t *testing.T) {
 	if m := noRunModel(nil); m.State != dashboard.TranscriptEmpty || len(m.Tail) != 0 {
 		t.Errorf("%+v", m)
+	}
+}
+
+// The page cap is the D70 reader's own record cap, never a wider one.
+func TestT7ThePageCapIsTheD70RecordCap(t *testing.T) {
+	if dashboard.MaxTailEntries != claudecode.MaxTailRecords {
+		t.Errorf("page cap %d, ReadTail cap %d", dashboard.MaxTailEntries, claudecode.MaxTailRecords)
 	}
 }

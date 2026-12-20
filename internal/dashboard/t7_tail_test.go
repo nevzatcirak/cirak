@@ -1,8 +1,8 @@
 package dashboard
 
 import (
+	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +144,17 @@ func TestT7OnlyTheTerminalTailStateShowsTheTail(t *testing.T) {
 	}
 }
 
-var _ = regexp.MustCompile
-var _ = time.Second
+// The page never shows more than the D70 tail: at most MaxTailRecords entries, the NEWEST ones, whatever a source hands over.
+func TestT7ThePageShowsAtMostTheD70RecordCapNewestFirst(t *testing.T) {
+	var many []TailEntry
+	for i := 0; i < 1000; i++ {
+		many = append(many, tailEntry("user", "text", "", fmt.Sprintf("entry-%04d", i)))
+	}
+	sec := tailSection(t, tailModel(many...))
+	if n := strings.Count(sec, "entry-"); n != 400 {
+		t.Errorf("%d entries shown, want the 400 of the D70 cap", n)
+	}
+	if !strings.Contains(sec, "entry-0999") || strings.Contains(sec, "entry-0599") || !strings.Contains(sec, "entry-0600") {
+		t.Errorf("not the newest 400")
+	}
+}

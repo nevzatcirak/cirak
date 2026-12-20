@@ -22,11 +22,13 @@ const (
 	TranscriptOK          = "ok"
 	TranscriptEmpty       = "empty"        // the session is listed and its history holds no run
 	TranscriptNotReadable = "not_readable" // the page cannot show it; Reason says why in one closed word
+	// TranscriptTerminalTail is a terminal-run session (ADR-041 T7, D86 Q1b): the page shows the D70 ReadTail tail, labelled as such, and nothing wider.
+	TranscriptTerminalTail = "terminal_tail"
 )
 
 // The closed reasons of TranscriptNotReadable.
 const (
-	ReasonTerminalRun = "terminal_run" // a session run in a terminal: Cirak holds no history of it (Q1b is T7)
+	ReasonTerminalRun = "terminal_run" // a session run in a terminal, whose D70 tail could not be read (T7 shows the tail when it can)
 	ReasonUnreadable  = "unreadable"   // the history store could not be read
 )
 
@@ -73,6 +75,16 @@ type TranscriptModel struct {
 	// Partial is set when the store read stopped at its byte bound and older history was left out: Runs are the newest ones read.
 	Partial bool
 	Runs    []TranscriptRun
+	// Tail is the D70 ReadTail tail of a terminal-run session (State TranscriptTerminalTail), oldest first. TailTruncated: the file or the record cap left older entries out.
+	Tail          []TailEntry
+	TailTruncated bool
+}
+
+// TailEntry is one record of the D70 tail as ReadTail gives it. The page re-cleans, re-redacts and re-caps Text, shows a tool_use by Tool only and a tool_result without text;
+// a Role or Kind outside the closed sets is dropped.
+type TailEntry struct {
+	Role, Kind, Tool, Text string
+	At                     time.Time
 }
 
 // TranscriptModelSource is an optional capability of a Source, read-only and separate from Source (like ClaudeTranscriptSource), so the proof that the dashboard cannot
@@ -167,6 +179,9 @@ type trView struct {
 	Older                      string
 	Note                       string
 	Partial                    string
+	TerminalTail               bool
+	TailNote, TailEmpty        string
+	Tail                       []trTailRow
 	// ADR-041 T3: the filter links, the search form's values and the lines of a filtered page.
 	Filters             []trFilterLink
 	Base                string // the form's action: the page without a query
@@ -242,6 +257,8 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 	case TranscriptEmpty:
 		v.Empty = true
 		return v
+	case TranscriptTerminalTail:
+		return d.terminalTailView(v, m)
 	case TranscriptOK:
 	default: // a state outside the closed set is shown as not readable, never guessed
 		v.NotReadable = true
@@ -524,4 +541,73 @@ func (d *dash) filterControls(v *trView, base string, only int, f trFilter) {
 	if v.Problems {
 		v.ProblemsNote = "Problems lists the runs that ended on a denial or failed, were interrupted or are unknown; tool outcomes are not recorded, so a failing tool call inside a completed run is not listed."
 	}
+}
+
+// trTailRow is one drawn entry of the terminal tail.
+type trTailRow struct {
+	Who, Time, TimeI string
+	Text             string // prose only
+	Tool             string // a tool use: the name
+	Result           bool   // a tool result: a marker, never its text
+}
+
+// MaxTailEntries is the entry cap of the page: the same as the D70 reader's (claudecode.MaxTailRecords; a test in internal/mcp pins the two together).
+const MaxTailEntries = 400
+
+// terminalTailView draws the D70 tail (ADR-041 T7). Nothing here reads a file or links out of the tail: every text takes the page's one path (clean, redact, cap), a tool use is
+// its name only, a tool result is a marker, and the newest entries win when the entry or byte bound is reached.
+func (d *dash) terminalTailView(v *trView, m TranscriptModel) *trView {
+	v.TerminalTail = true
+	v.Note = "Terminal tail: this session was run in a terminal, not by Cirak, so this is the recent conversation text only, not the full transcript. Commands, tool output and questions' tool input are not shown. Masking is best effort."
+	if m.TailTruncated {
+		v.TailNote = "The transcript holds older entries than this tail shows (the tail window is bounded)."
+	}
+	entries := m.Tail
+	if len(entries) > MaxTailEntries {
+		entries = entries[len(entries)-MaxTailEntries:]
+		v.TailNote = "The transcript holds older entries than this tail shows (the tail window is bounded)."
+	}
+	budget := trMaxRunBytes
+	var rows []trTailRow
+	for i := len(entries) - 1; i >= 0 && budget > 0; i-- {
+		e := entries[i]
+		who := map[string]string{"user": "You", "assistant": "Assistant", "tool": "Tool"}[e.Role]
+		if who == "" {
+			continue
+		}
+		row := trTailRow{Who: who}
+		if !e.At.IsZero() {
+			row.Time, row.TimeI = fmtTime(e.At), isoTime(e.At)
+		}
+		switch e.Kind {
+		case "text":
+			t, _ := d.transcriptText(e.Text, trMaxProse)
+			if len(t) > budget {
+				t = strings.ToValidUTF8(t[:budget], "") + "…"
+			}
+			budget -= len(t)
+			row.Text = t
+		case "tool_use":
+			name, _ := d.transcriptText(e.Tool, trMaxToolName)
+			row.Tool = name
+			budget -= len(name) + 16
+		case "tool_result":
+			row.Result = true
+			budget -= 16
+		default:
+			continue
+		}
+		rows = append(rows, row)
+	}
+	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	if len(rows) < len(entries) && v.TailNote == "" {
+		v.TailNote = "The transcript holds older entries than this page shows (the page is bounded)."
+	}
+	v.Tail = rows
+	if len(rows) == 0 {
+		v.TailEmpty = "There is no recent conversation text in this session's transcript."
+	}
+	return v
 }
