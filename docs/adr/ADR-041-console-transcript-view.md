@@ -87,7 +87,7 @@ word set (`all`, `conversation`, `tools`, `problems`) and `q` a bounded, charact
 the disk). *Start evidence* from `system/init`: permission mode, the plugin count and whether it is within the approved set (D81), the MCP servers approved, the Cirak connector denied,
 the tool count, the login kind. Each line is "not recorded" when its source is missing (section 3).
 
-**2.6 States.** *Live run* (follow live, pausing when the reader scrolls up); *empty* (the bootstrap only); *unresolved run* (for example `EXTENSIONS_UNAPPROVED`, with the
+**2.6 States.** *Live run* (follow live, pausing when the reader scrolls up); *empty* (the bootstrap only); *unresolved run* (for example `EXTENSIONS_UNAPPROVED` of a create bootstrap; a refused worker run is a failed run since task #1379, with the
 `cirak claude extensions approve <worker>` command, D81); a **terminal-run session** shows what D70's `ReadTail` already gives (the recent conversation text, Q1b) and says in words that the full view is for sessions Cirak runs; with Q1b answered no it is "not readable" with the reason.
 
 **2.6a Live follow and screen readers.** New entries are announced through **one polite live region** (`aria-live="polite"`, a short summary, not the text), focus never moves, and following pauses when the reader scrolls up or has focus inside the transcript.

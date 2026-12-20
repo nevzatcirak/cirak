@@ -256,3 +256,45 @@ func TestTheDigestBindsTheDenyListAndTheOptIn(t *testing.T) {
 		t.Errorf("the unchanged configuration: %v", err)
 	}
 }
+
+// Live S4 (rc.14): the six builtin plugins every start reports are not "new": the view shows them as builtin, they never make an approval necessary, and an approval
+// still writes the observed names (the approved file keeps them, as the CLI always did).
+func TestBuiltinPluginsAreNeitherNewNorAReasonToApprove(t *testing.T) {
+	st := extStore(t)
+	builtin := append([]string{}, claudecode.BuiltinBaseline...)
+	seedExt(t, st, set(nil, nil), set(builtin, nil))
+	v, err := st.ExtensionView("w", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.New != 0 || v.Approvable {
+		t.Fatalf("builtins only: new %d approvable %v", v.New, v.Approvable)
+	}
+	for _, r := range v.Rows {
+		if r.State != ExtBuiltin {
+			t.Errorf("%s is %q, want builtin", r.Name, r.State)
+		}
+	}
+	// beside a real new plugin they stay builtin, and the approval writes them with it
+	seedExt(t, st, set(nil, nil), set(append(append([]string{}, builtin...), "design"), nil))
+	v, _ = st.ExtensionView("w", true, nil)
+	rows := map[string]string{}
+	for _, r := range v.Rows {
+		rows[r.Name] = r.State
+	}
+	if v.New != 1 || rows["design"] != ExtNew || rows[builtin[0]] != ExtBuiltin || !v.Approvable {
+		t.Fatalf("mixed: new %d states %v", v.New, rows)
+	}
+	if _, err := st.ApproveObserved("w", true, nil, v.Digest); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := st.Load("w", false)
+	if len(got.Plugins) != len(builtin)+1 {
+		t.Errorf("the approval wrote %v", got.Plugins)
+	}
+	// a builtin the CLI no longer reports is not a removal
+	seedExt(t, st, set(builtin, nil), set(builtin[1:], nil))
+	if v, _ = st.ExtensionView("w", true, nil); v.Removed != 0 || v.Approvable {
+		t.Errorf("a vanished builtin: removed %d approvable %v", v.Removed, v.Approvable)
+	}
+}
