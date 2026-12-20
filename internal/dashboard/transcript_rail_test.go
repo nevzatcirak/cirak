@@ -252,6 +252,23 @@ func TestTheADRRecordsTheRailAsBuilt(t *testing.T) {
 	}
 }
 
+func TestTheADRRecordsTheReviewFixesOfTheRail(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-041-console-transcript-view.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "Review fixes of #1389")
+	if i < 0 {
+		t.Fatal("ADR-041 has no 'Review fixes of #1389' paragraph")
+	}
+	for _, want := range []string{"every init check held", "start evidence failed", "cwd_ok", "session_ok", "version_ok", "unreadable Write", "subagent", "partial"} {
+		if !strings.Contains(strings.ToLower(s[i:]), strings.ToLower(want)) {
+			t.Errorf("the paragraph lacks %q", want)
+		}
+	}
+}
+
 // Review #1389 P2-1: a refused init is never shown as clean evidence. One explicit line says every init check held, or that the start evidence failed and which closed checks did.
 func TestRailSaysWhenTheStartEvidenceFailedAndWhichCheck(t *testing.T) {
 	cases := map[string]struct {

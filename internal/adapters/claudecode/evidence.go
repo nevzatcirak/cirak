@@ -12,12 +12,15 @@ var evidenceModes = map[string]bool{"default": true, "acceptEdits": true, "bypas
 
 // StartEvidence is the checked init facts of one run.
 type StartEvidence struct {
-	Mode    string `json:"mode"`     // the permission mode the CLI reported: a word of the closed set, else "other"
-	ModeOK  bool   `json:"mode_ok"`  // it is the mode the Bridge requires
-	Login   string `json:"login"`    // "none" (no API key source, the only accepted one) or "other"
-	LoginOK bool   `json:"login_ok"` // the Bridge's login check held
-	Tools   int    `json:"tools"`    // the number of tools the CLI reported
-	ToolsOK bool   `json:"tools_ok"` // the tool set is the exact one the Bridge requires
+	Mode      string `json:"mode"`       // the permission mode the CLI reported: a word of the closed set, else "other"
+	ModeOK    bool   `json:"mode_ok"`    // it is the mode the Bridge requires
+	Login     string `json:"login"`      // "none" (no API key source, the only accepted one) or "other"
+	LoginOK   bool   `json:"login_ok"`   // the Bridge's login check held
+	CwdOK     bool   `json:"cwd_ok"`     // the init's directory is the session's root
+	SessionOK bool   `json:"session_ok"` // the init's session id is the one asked for
+	VersionOK bool   `json:"version_ok"` // the CLI version is one of the allowed ones
+	Tools     int    `json:"tools"`      // the number of tools the CLI reported
+	ToolsOK   bool   `json:"tools_ok"`   // the tool set is the exact one the Bridge requires
 
 	ListsKnown        bool `json:"lists_known"`        // the plugin and MCP server lists were reported (never read as empty when absent)
 	ExtensionsChecked bool `json:"extensions_checked"` // the D81 approved-set policy was in force (account extensions on); off, every plugin and server is outside the set
@@ -46,7 +49,7 @@ func (m *Machine) recordEvidence(i *InitInfo, viol []string) {
 		return
 	}
 	has := func(name string) bool { return contains(viol, name) }
-	e := StartEvidence{Mode: closedMode(i.PermissionMode), ModeOK: !has("permission_mode"), Login: "other", LoginOK: !has("api_key_source"), OK: len(viol) == 0}
+	e := StartEvidence{Mode: closedMode(i.PermissionMode), ModeOK: !has("permission_mode"), Login: "other", LoginOK: !has("api_key_source"), CwdOK: !has("cwd"), SessionOK: !has("session_id"), VersionOK: !has("claude_code_version"), OK: len(viol) == 0}
 	if i.APIKeySource == "none" {
 		e.Login = "none"
 	}

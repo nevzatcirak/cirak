@@ -73,6 +73,7 @@ func (c *railCounter) change(b *claudecode.Block) {
 		content, ok := str("content")
 		if !ok {
 			f.Unreadable++
+			f.UnreadableWrites++
 			return
 		}
 		f.Added += lineCount(content)
@@ -129,5 +130,5 @@ func evidenceModel(e *claudecode.StartEvidence) *dashboard.StartEvidenceModel {
 		return nil
 	}
 	return &dashboard.StartEvidenceModel{Mode: e.Mode, ModeOK: e.ModeOK, Login: e.Login, LoginOK: e.LoginOK, Tools: e.Tools, ToolsOK: e.ToolsOK, ListsKnown: e.ListsKnown,
-		ExtensionsChecked: e.ExtensionsChecked, Plugins: e.Plugins, PluginsUnapproved: e.PluginsUnapproved, MCP: e.MCP, MCPUnapproved: e.MCPUnapproved, MCPDenied: e.MCPDenied, OK: e.OK}
+		CwdOK: e.CwdOK, SessionOK: e.SessionOK, VersionOK: e.VersionOK, ExtensionsChecked: e.ExtensionsChecked, Plugins: e.Plugins, PluginsUnapproved: e.PluginsUnapproved, MCP: e.MCP, MCPUnapproved: e.MCPUnapproved, MCPDenied: e.MCPDenied, OK: e.OK}
 }

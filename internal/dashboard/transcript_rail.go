@@ -33,6 +33,7 @@ type trRail struct {
 	MoreFiles    string
 	Unattributed string
 	NoChanges    bool
+	PartialNote  string // the rail's counts cover only the history that was read
 
 	EvRun   int
 	EvNone  bool
@@ -75,6 +76,9 @@ func expected(ok bool) string {
 // transcriptRail builds the rail from the model. evRun is the 1-based number of the run whose start evidence is shown and ev its evidence (nil: none recorded).
 func (d *dash) transcriptRail(m TranscriptModel, evRun int, ev *StartEvidenceModel) *trRail {
 	r := &trRail{EvRun: evRun}
+	if m.Partial {
+		r.PartialNote = "These counts cover only the history that was read; older history was not read."
+	}
 	for i, t := range m.ToolCounts {
 		if i == maxRailTools {
 			r.MoreTools = plural(len(m.ToolCounts)-maxRailTools, "more tool", "more tools") + " not shown"
@@ -117,6 +121,11 @@ func (d *dash) railFile(f FileChange) trRailFile {
 	path, _ := d.transcriptText(f.Path, trMaxPath)
 	add, rem := railClamp(f.Added), railClamp(f.Removed)
 	edits, writes, bad := railClamp(f.Edits), railClamp(f.Writes), railClamp(f.Unreadable)
+	badWrites := railClamp(f.UnreadableWrites)
+	if badWrites > bad {
+		badWrites = bad
+	}
+	badEdits := bad - badWrites
 	out := trRailFile{Path: path}
 	if add > 0 {
 		out.Add = strconv.Itoa(add)
@@ -135,18 +144,24 @@ func (d *dash) railFile(f FileChange) trRailFile {
 		out.Bar = strings.Repeat("+", plus) + strings.Repeat("−", railBarCells-plus)
 	}
 	var parts []string
-	counted := edits - bad
-	if counted < 0 {
-		counted = 0
+	countedEdits, countedWrites := edits-badEdits, writes-badWrites
+	if countedEdits < 0 {
+		countedEdits = 0
 	}
-	if counted > 0 {
-		parts = append(parts, plural(counted, "edit", "edits"))
+	if countedWrites < 0 {
+		countedWrites = 0
 	}
-	if writes > 0 {
-		parts = append(parts, plural(writes, "write", "writes"))
+	if countedEdits > 0 {
+		parts = append(parts, plural(countedEdits, "edit", "edits"))
 	}
-	if bad > 0 {
-		parts = append(parts, plural(bad, "edit", "edits")+" not counted")
+	if countedWrites > 0 {
+		parts = append(parts, plural(countedWrites, "write", "writes"))
+	}
+	if badEdits > 0 {
+		parts = append(parts, plural(badEdits, "edit", "edits")+" not counted")
+	}
+	if badWrites > 0 {
+		parts = append(parts, plural(badWrites, "write", "writes")+" not counted")
 	}
 	out.What = strings.Join(parts, ", ")
 	return out
@@ -156,6 +171,12 @@ func (d *dash) railFile(f FileChange) trRailFile {
 func railEvidence(e *StartEvidenceModel) []trRailLine {
 	var l []trRailLine
 	add := func(s string) { l = append(l, trRailLine{Text: s}) }
+	// one explicit line first: a refused init is never shown as clean evidence (review #1389). The failed checks are named by closed words.
+	if e.OK {
+		add("Every init check held")
+	} else {
+		add("Start evidence failed: " + failedChecks(e))
+	}
 	add("Permission mode: " + railMode(e.Mode) + " (" + expected(e.ModeOK) + ")")
 	add("Login: " + railLogin(e.Login) + " (" + expected(e.LoginOK) + ")")
 	if !e.ListsKnown {
@@ -169,4 +190,34 @@ func railEvidence(e *StartEvidenceModel) []trRailLine {
 	}
 	add("Tools: " + strconv.Itoa(railClamp(e.Tools)) + " seen (" + expected(e.ToolsOK) + ")")
 	return l
+}
+
+// failedChecks names, by closed words, the init checks that did not hold. When the init was refused for a reason none of the recorded flags names, it says so.
+func failedChecks(e *StartEvidenceModel) string {
+	var n []string
+	if !e.ModeOK {
+		n = append(n, "permission mode")
+	}
+	if !e.LoginOK {
+		n = append(n, "login")
+	}
+	if !e.CwdOK {
+		n = append(n, "directory")
+	}
+	if !e.SessionOK {
+		n = append(n, "session id")
+	}
+	if !e.VersionOK {
+		n = append(n, "CLI version")
+	}
+	if !e.ToolsOK {
+		n = append(n, "tool set")
+	}
+	if !e.ListsKnown || e.PluginsUnapproved > 0 || e.MCPUnapproved > 0 || e.MCPDenied > 0 {
+		n = append(n, "extension set")
+	}
+	if len(n) == 0 {
+		return "an init check did not hold"
+	}
+	return strings.Join(n, ", ") + " did not hold"
 }

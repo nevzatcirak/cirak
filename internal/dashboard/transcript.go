@@ -74,8 +74,10 @@ type StartEvidenceModel struct {
 	ModeOK  bool
 	Login   string // "none" or "other"
 	LoginOK bool
-	Tools   int
-	ToolsOK bool
+	// the checks that had no line of their own: the init's directory, session id and CLI version (review #1389)
+	CwdOK, SessionOK, VersionOK bool
+	Tools                       int
+	ToolsOK                     bool
 
 	ListsKnown, ExtensionsChecked                             bool
 	Plugins, PluginsUnapproved, MCP, MCPUnapproved, MCPDenied int
@@ -93,6 +95,7 @@ type ToolCount struct {
 type FileChange struct {
 	Path                                      string
 	Edits, Writes, Added, Removed, Unreadable int
+	UnreadableWrites                          int // of Unreadable, the Write calls (the others are Edit calls)
 }
 
 // MaxChangedFiles bounds the changed paths of a model; the rest is ChangesMore.

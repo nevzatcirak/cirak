@@ -378,12 +378,14 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <div class="card">
 <h2 id="rail-h">Session at a glance</h2>
 <p>Tokens: not recorded</p>
+{{if .PartialNote}}<p class="label">{{.PartialNote}}</p>
+{{end}}
 <h3>Tool calls</h3>
 {{if .Tools}}<ul class="tr-rail-tools">{{range .Tools}}<li>{{.Name}} ×{{.Count}}</li>
 {{end}}</ul>{{if .MoreTools}}<p class="label">{{.MoreTools}}</p>{{end}}{{else}}<p class="label">No main-thread tool call is recorded.</p>{{end}}
 {{if .Subagent}}<p class="label">{{.Subagent}}</p>{{end}}{{if .Unknown}}<p class="label">{{.Unknown}}</p>{{end}}
 <h3>Changes in the session</h3>
-<p class="label">Counts from the edit tool calls, not a diff of the disk; no text of a change is shown.</p>
+<p class="label">Counts from the main thread's edit tool calls, not a diff of the disk; the edits of subagent threads are not listed; no text of a change is shown.</p>
 {{if .Files}}<ul class="tr-rail-files">{{range .Files}}<li><code>{{.Path}}</code>{{if .Add}} +{{.Add}}{{end}}{{if .Rem}} −{{.Rem}}{{end}}{{if .Bar}} <span aria-hidden="true">{{.Bar}}</span>{{end}}{{if .What}} ({{.What}}){{end}}</li>
 {{end}}</ul>{{end}}{{if .MoreFiles}}<p class="label">{{.MoreFiles}}</p>{{end}}{{if .Unattributed}}<p class="label">{{.Unattributed}}</p>{{end}}{{if .NoChanges}}<p class="label">No edit or write is recorded.</p>{{end}}
 <h3>Start evidence, run {{.EvRun}}</h3>
