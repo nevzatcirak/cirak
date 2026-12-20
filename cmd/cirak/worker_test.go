@@ -205,8 +205,8 @@ func (h *wkHost) deps() workerDeps {
 				return 1
 			}
 			if argv[0] == "gh" && ghDir != "" {
-				if _, err := os.Stat(filepath.Join(ghDir, "hosts.yml")); err == nil {
-					return 0 // a hosts.yml is the fake's proof of a login
+				if b, err := os.ReadFile(filepath.Join(ghDir, "hosts.yml")); err == nil && !strings.Contains(string(b), "STALE") {
+					return 0 // a hosts.yml is the fake's proof of a login (a STALE one is a login that no longer works)
 				}
 			}
 			if h.loggedIn || (h.claudeLoggedIn && argv[0] == "claude") {

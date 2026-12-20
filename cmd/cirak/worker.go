@@ -23,9 +23,11 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -33,11 +35,13 @@ import (
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 )
 
-const workerUsage = `usage: cirak worker add <worker> --repo <owner/repo> [--lifecycle DIR] [--git-name NAME] [--git-email ADDR] [--no-wait] [--no-restart] [--config PATH]
+const workerUsage = `usage: cirak worker add <worker> --repo <owner/repo> [--lifecycle DIR] [--git-name NAME] [--git-email ADDR] [--gh-from WORKER] [--json] [--no-wait] [--no-restart] [--config PATH]
        cirak worker remove <worker> [--delete-files] [--no-restart] [--config PATH]
 
 add     sets up one Claude worker (D85): clone, private directories, git identity, config, guided logins, worker checks, restart.
-        A rerun of a finished setup changes nothing.
+        A rerun of a finished setup changes nothing. The links of the missing logins are printed (--json: one JSON document on stdout) and the
+        command waits for them (up to 10 minutes, Ctrl-C safe, --no-wait to skip). --gh-from copies the GitHub login of an existing worker
+        after its token has been checked against the repository.
 remove  takes the worker out of harness.claude.worker_roots. The clone and the logins stay unless --delete-files is given and
         confirmed by typing the worker's name.
 `
@@ -88,6 +92,8 @@ type workerDeps struct {
 	ghPath string
 	// sleep waits dt for the login poll and reports false when the run was interrupted (Ctrl-C); nil waits for real.
 	sleep func(ctx context.Context, dt time.Duration) bool
+	// interrupt is cancelled by Ctrl-C or SIGTERM (nil: never).
+	interrupt context.Context
 }
 
 type workerOptions struct {
@@ -176,6 +182,10 @@ func workerChildEnv(d workerDeps, home string, p workerPaths) []string {
 }
 
 func runWorkerAdd(o workerOptions, d workerDeps) int {
+	jsonOut := io.Writer(nil)
+	if o.json { // the steps go to stderr, stdout is the one JSON document
+		jsonOut, d.stdout = d.stdout, d.stderr
+	}
 	st := workerStep{d.stdout}
 	fail := func(format string, a ...any) int {
 		st.say("FAILED", format, a...)
@@ -196,6 +206,12 @@ func runWorkerAdd(o workerOptions, d workerDeps) int {
 	if !gitEmailPattern.MatchString(email) || strings.TrimSpace(o.gitName) == "" || strings.ContainsAny(o.gitName, "\n\"\\") {
 		fmt.Fprintln(d.stderr, "worker: --git-name must be a plain name and --git-email an address")
 		return 2
+	}
+	if o.ghFrom != "" {
+		if err := validGHFrom(o.ghFrom, o.name); err != nil {
+			fmt.Fprintln(d.stderr, "worker:", err)
+			return 2
+		}
 	}
 	home, err := d.home()
 	if err != nil {
@@ -226,7 +242,11 @@ func runWorkerAdd(o workerOptions, d workerDeps) int {
 	}
 	url := "https://github.com/" + owner + "/" + repo + ".git"
 	st.say("ok", "worker %s: root %s, repository %s/%s, config %s", o.name, p.root, owner, repo, cv.path)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	parent := d.interrupt
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
 	env := workerChildEnv(d, home, p)
 
@@ -264,7 +284,7 @@ func runWorkerAdd(o workerOptions, d workerDeps) int {
 	}
 
 	// 5. the guided logins
-	if code := workerLogins(ctx, o, d, st, env, p, cv.get("CIRAK_CLAUDE_COMMAND")); code != 0 {
+	if code := workerLogins(ctx, o, d, st, env, p, cv.get("CIRAK_CLAUDE_COMMAND"), owner+"/"+repo, jsonOut); code != 0 {
 		return code
 	}
 	if cloneLater {
@@ -448,58 +468,6 @@ func ensureWorkerIdentity(ctx context.Context, d workerDeps, st workerStep, env 
 	}
 	st.say("ok", "%s holds the worker identity %q <%s> (kept as it is)", p.gitconfig, curName, curEmail)
 	return nil
-}
-
-// workerLogins prints the two login commands and checks them by exit code only. Logins that already pass are not asked for again.
-func workerLogins(ctx context.Context, o workerOptions, d workerDeps, st workerStep, env []string, p workerPaths, claudeCmd string) int {
-	if claudeCmd == "" {
-		claudeCmd = "claude"
-	}
-	check := func() (bool, bool) {
-		return d.status(ctx, env, claudeCmd, "auth", "status") == 0, d.status(ctx, env, "gh", "auth", "status", "--hostname", "github.com") == 0
-	}
-	cOK, gOK := check()
-	if cOK && gOK {
-		st.say("ok", "worker %s is logged in to Claude (CLAUDE_CONFIG_DIR=%s) and to GitHub (GH_CONFIG_DIR=%s): exit codes of the status commands only", o.name, p.cfg, p.gh)
-		return 0
-	}
-	fmt.Fprintf(d.stdout, "login steps (run them in another terminal as this user; nothing here reads or prints a secret):\n")
-	if !cOK {
-		fmt.Fprintf(d.stdout, "  Claude:  CLAUDE_CONFIG_DIR=%s %s auth login   (or start CLAUDE_CONFIG_DIR=%s %s and type /login)\n", shq(p.cfg), shq(claudeCmd), shq(p.cfg), shq(claudeCmd))
-	}
-	if !gOK {
-		fmt.Fprintf(d.stdout, "  GitHub:  GH_CONFIG_DIR=%s gh auth login --hostname github.com --git-protocol https --insecure-storage --with-token < TOKEN_FILE\n", shq(p.gh))
-		fmt.Fprintf(d.stdout, "           --insecure-storage keeps the token in hosts.yml of that directory: the worker sandbox cannot reach a keyring\n")
-		fmt.Fprintf(d.stdout, "           the token is fine-grained (D79): Contents RW, Pull requests RW, Metadata R; no Issues, Workflows or Administration; 30 to 90 days\n")
-	}
-	if !o.noWait {
-		fmt.Fprint(d.stdout, "Press Enter when the logins are done: ")
-		if _, err := bufio.NewReader(d.stdin).ReadString('\n'); err != nil && !errors.Is(err, io.EOF) {
-			st.say("FAILED", "cannot read the answer: %v", err)
-			return 1
-		}
-		fmt.Fprintln(d.stdout)
-		cOK, gOK = check()
-	}
-	result := "FAILED"
-	if o.noWait {
-		result = "pending"
-	}
-	for _, l := range []struct {
-		ok         bool
-		what, argv string
-	}{{cOK, "Claude", "CLAUDE_CONFIG_DIR=" + p.cfg + " " + claudeCmd + " auth status"}, {gOK, "GitHub", "GH_CONFIG_DIR=" + p.gh + " gh auth status"}} {
-		if l.ok {
-			st.say("ok", "worker %s is logged in to %s (%s exits 0)", o.name, l.what, l.argv)
-		} else {
-			st.say(result, "worker %s is not logged in to %s (%s does not exit 0)", o.name, l.what, l.argv)
-		}
-	}
-	if (!cOK || !gOK) && !o.noWait {
-		fmt.Fprintf(d.stdout, "nothing after this step was done; finish the login and run the same command again (finished steps are kept and skipped)\n")
-		return 1
-	}
-	return 0
 }
 
 // workerWriteConfig applies edit to the config file through the backup-and-atomic-replace, runs the config check on the result and
@@ -790,7 +758,9 @@ func runWorkerRemove(o workerOptions, d workerDeps) int {
 func productionWorker(args []string, getenv func(string) string) int {
 	home := processHome
 	uid := os.Geteuid()
-	d := workerDeps{sys: os.Getenv, home: home, uid: uid, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now, random: cryptorand.Reader,
+	ictx, istop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer istop()
+	d := workerDeps{interrupt: ictx, sys: os.Getenv, home: home, uid: uid, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now, random: cryptorand.Reader,
 		git: prodWorkerGit, status: prodWorkerStatus}
 	d.load = func(flagPath string) (workerConfigView, error) {
 		l, err := loadEffective(serveFlags{config: flagPath}, getenv, uint32(uid), home)

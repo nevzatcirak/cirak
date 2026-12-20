@@ -13,8 +13,6 @@ import (
 // WORKER-ADD-LINKS (#1448): `worker add` hands the links over, polls for the logins instead of "Press Enter", reuses a GitHub login with --gh-from, and prints a JSON
 // result with --json. Fake host as in worker_test.go: no network, no gh, no claude.
 
-const ghTokenPage = "https://github.com/settings/personal-access-tokens/new"
-
 // The token page link uses only the query parameters GitHub documents (docs.github.com, "Managing your personal access tokens", "Pre-filling fine-grained personal
 // access token details using URL parameters"): name (at most 40), description, target_name, expires_in and permission names. The repository cannot be prefilled, so the
 // output says which one to select.
@@ -283,7 +281,7 @@ func TestWorkerAddGhFromRefuses(t *testing.T) {
 	}
 }
 
-// An existing hosts.yml of the new worker is never overwritten.
+// An existing hosts.yml of the new worker is never overwritten, even a stale one: the refusal names the file and the source token is not even asked about.
 func TestWorkerAddGhFromNeverOverwritesALogin(t *testing.T) {
 	h := newWKHost(t)
 	h.apiOK, h.claudeLoggedIn = true, true
@@ -292,12 +290,19 @@ func TestWorkerAddGhFromNeverOverwritesALogin(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dst, []byte("github.com:\n  user: OTHER\n"), 0o600); err != nil {
+	if err := os.WriteFile(dst, []byte("github.com:\n  user: STALE\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// the worker's own login already works: --gh-from is not needed and nothing changes
-	h.run("add", "b", "--repo", "nevzatcirak/cirak", "--gh-from", "a")
-	if got, _ := os.ReadFile(dst); !strings.Contains(string(got), "OTHER") {
+	if code := h.run("add", "b", "--repo", "nevzatcirak/cirak", "--gh-from", "a"); code == 0 {
+		t.Fatalf("accepted\n%s", h.out.String())
+	}
+	if got, _ := os.ReadFile(dst); !strings.Contains(string(got), "STALE") || strings.Contains(string(got), "FAKE-USER") {
 		t.Errorf("the existing login was overwritten: %q", got)
+	}
+	if !strings.Contains(h.out.String(), "not overwritten") {
+		t.Errorf("output:\n%s", h.out.String())
+	}
+	if ents, _ := filepath.Glob(filepath.Join(filepath.Dir(dst), ".hosts.yml.tmp")); len(ents) != 0 {
+		t.Errorf("a temporary file was left: %v", ents)
 	}
 }
