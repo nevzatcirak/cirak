@@ -119,7 +119,8 @@ func fixTokenRotate() fixBlock {
 }
 
 // fixPrivateDir is the block for a worker directory that is not a private directory of the service user.
-func fixPrivateDir(dir, why string) fixBlock {
+func fixPrivateDir(dir, why, svcUser string) fixBlock {
+	_ = svcUser // RED stub (#1393): used by the next commit
 	d := fixq(dir)
 	switch {
 	case why == "does not exist":
@@ -167,7 +168,7 @@ func fixPrivateDirMode(path string, uid int) (before, after fs.FileMode, err err
 
 // dirBlock attaches the block of a worker directory problem; a directory whose ONLY problem is its mode is also offered to `doctor --fix`.
 func (r *report) dirBlock(dir, why string) {
-	r.block(fixPrivateDir(dir, why))
+	r.block(fixPrivateDir(dir, why, r.svcUser))
 	if strings.HasPrefix(why, "is mode") {
 		r.modeDirs = append(r.modeDirs, dir)
 	}

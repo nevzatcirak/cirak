@@ -139,7 +139,7 @@ func TestFixBlockWorkerDirectoryCases(t *testing.T) {
 		{"is a symbolic link", "the service user", "mv /srv/w/.gh /srv/w/.gh.moved"},
 	}
 	for _, c := range cases {
-		b := fixPrivateDir("/srv/w/.gh", c.why)
+		b := fixPrivateDir("/srv/w/.gh", c.why, "")
 		if b.RunAs != c.runAs || !strings.Contains(strings.Join(b.Cmds, "\n"), c.cmd) {
 			t.Errorf("%q: %+v", c.why, b)
 		}
@@ -226,4 +226,40 @@ func TestDoctorFixWorkerDirsChangesOnlyTheListedOwnDirectories(t *testing.T) {
 		t.Fatalf("modeDirs %v", rep.modeDirs)
 	}
 	_ = syscall.Getuid
+}
+
+// P3-ROLLUP (#1393), review #1326 P3-1: a C1 control (U+0080 to U+009F, among them CSI U+009B and NEL U+0085) is a terminal control too; it never reaches the output.
+func TestFixqReplacesC1Controls(t *testing.T) {
+	for in, want := range map[string]string{
+		"/srv/a\u009b2Jb": "'/srv/a?2Jb'",
+		"/srv/a\u0085b":   "'/srv/a?b'",
+		"/srv/a\u0080b":   "'/srv/a?b'",
+		"/srv/a\u009fb":   "'/srv/a?b'",
+		"/srv/a\u00a0b":   "'/srv/a\u00a0b'", // NBSP (U+00A0) is not a control: unchanged
+		"/srv/é":          "'/srv/é'",
+	} {
+		if got := fixq(in); got != want {
+			t.Errorf("fixq(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Review #1326 P3-6: when the doctor knows the service user, the chown line names it; with no known user the placeholder stays, and a name is quoted like any word.
+func TestFixPrivateDirNamesTheServiceUserWhenKnown(t *testing.T) {
+	for _, c := range []struct{ user, want string }{
+		{"hbclaude", "chown hbclaude /srv/w/.gh"},
+		{"", "chown SERVICEUSER /srv/w/.gh"},
+		{"odd user", "chown 'odd user' /srv/w/.gh"},
+	} {
+		b := fixPrivateDir("/srv/w/.gh", "is not owned by the service user (uid 1000)", c.user)
+		if !strings.Contains(strings.Join(b.Cmds, "\n"), c.want) {
+			t.Errorf("user %q: %v", c.user, b.Cmds)
+		}
+	}
+	var buf bytes.Buffer
+	rep := &report{out: &buf, svcUser: "hbclaude"}
+	rep.dirBlock("/srv/w/.gh", "is not owned by the service user (uid 1000)")
+	if !strings.Contains(buf.String(), "chown hbclaude /srv/w/.gh") || strings.Contains(buf.String(), "SERVICEUSER") {
+		t.Errorf("the block does not name the known service user:\n%s", buf.String())
+	}
 }
