@@ -235,6 +235,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if !ok {
 		return workspace.Workspace{}, invalid
 	}
+	if tpl.Image == "" { // a format 2 template whose toolchain source is not "image" has none until the resolver is wired (review #1329 P3-3): never ask for the image ""
+		return workspace.Workspace{}, invalid
+	}
 	if err := p.checkApps(tpl); err != nil { // VP1: before the daemon is touched
 		return workspace.Workspace{}, err
 	}

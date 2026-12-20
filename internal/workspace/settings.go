@@ -116,8 +116,12 @@ func CheckRootTemplates(s Settings, t *Templates, roots []RootTemplate) error {
 		if t == nil {
 			return errors.New("lifecycle root " + r.Path + " names a template but no templates file is loaded")
 		}
-		if _, ok := t.Lookup(r.Template); !ok {
+		tpl, ok := t.Lookup(r.Template)
+		if !ok {
 			return errors.New("lifecycle root " + r.Path + " names a template that is not in the templates file")
+		}
+		if tpl.Provider != "" && tpl.Provider != s.Provider { // A1 section 2: a template that names another provider is refused (one that names none fits any)
+			return errors.New("lifecycle root " + r.Path + " names the template " + r.Template + ", which is for the provider " + tpl.Provider + ", not " + s.Provider)
 		}
 	}
 	return nil

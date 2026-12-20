@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"go/ast"
@@ -10,6 +11,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -556,5 +558,38 @@ func TestContractsNamesTheDoctorsGitCommand(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("CONTRACTS lacks %q", want)
 		}
+	}
+}
+
+// P3 roll-up (#1393), review #1326 P3-2: the data flow of `doctor --fix` for the worker directories, from the prerequisite check's report to the chmod and the clean re-check:
+// a directory whose ONLY problem is its mode is listed in the report and is fixed; a missing one is not listed, so it is never touched.
+func TestWorkerPrereqModeProblemsReachFixWorkerDirs(t *testing.T) {
+	p := newPrereqFix(t)
+	open := filepath.Join(p.lifecycle, ".gh", "a")
+	missing := filepath.Join(p.lifecycle, ".gh", "b")
+	if err := os.Chmod(open, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(missing); err != nil {
+		t.Fatal(err)
+	}
+	rep, _ := p.run(false)
+	if !slices.Contains(rep.modeDirs, open) || slices.Contains(rep.modeDirs, missing) {
+		t.Fatalf("modeDirs %q: want %s listed and %s not", rep.modeDirs, open, missing)
+	}
+	var out bytes.Buffer
+	d := doctorDeps{stdout: &out, uid: os.Geteuid()}
+	if n := fixWorkerDirs(rep.modeDirs, doctorOptions{fix: true, yes: true}, d, bufio.NewReader(strings.NewReader(""))); n != 1 {
+		t.Fatalf("fixed %d, want 1\n%s", n, out.String())
+	}
+	if fi, err := os.Lstat(open); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("%s: %v %v", open, fi, err)
+	}
+	if _, err := os.Lstat(missing); err == nil {
+		t.Error("a missing directory was created by the fix")
+	}
+	rep2, _ := p.run(false)
+	if slices.Contains(rep2.modeDirs, open) {
+		t.Errorf("the re-check still lists %s", open)
 	}
 }
