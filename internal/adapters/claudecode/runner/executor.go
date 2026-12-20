@@ -666,7 +666,7 @@ func (e *Executor) workerPreflight(r *run, root, dir string) error {
 	defer r.mu.Unlock()
 	r.workerRoot, r.worker, r.runMax = root, &run, w.RunMax
 	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: dir, AllowedVersions: e.cfg.AllowedVersions,
-		Tools: claudecode.WorkerTools(), PermissionMode: "dontAsk", Extensions: ext})
+		Tools: claudecode.WorkerTools(), PermissionMode: "dontAsk", Extensions: ext, FailOnExtensionRefusal: true})
 	return nil
 }
 
