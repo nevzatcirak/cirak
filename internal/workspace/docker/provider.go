@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -31,8 +32,11 @@ type Config struct {
 	MaxWorkspaces int                                          // lifecycle `max_workspaces`
 	// SecretPath is W3's: the host path of a workspace's `opencode.password` once W3 has made it. Without it no secret is mounted.
 	SecretPath func(id workspace.ID) (string, bool)
-	FS         FS
-	Now        func() time.Time
+	// VP1: AppsDir is the host directory of Cirak's parts volume (the operator's, built like an image), AppsFS reads it (nil: the real directory). Empty AppsDir: no workspace gets apps.
+	AppsDir string
+	AppsFS  func(dir string) fs.FS
+	FS      FS
+	Now     func() time.Time
 	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
 	Peer func(net.Conn) (uint32, error)
 	// ClaudeRunMax is the run cap of a Claude run in a workspace (W4): the wrapper in the container stops the child at it, without the Bridge. Zero refuses the spawner.
@@ -47,12 +51,6 @@ type Config struct {
 	// Delete is slice W6's switch: nil (the default) means no workspace is ever deleted. It is set only when the operator turned delete on.
 	Delete *DeleteConfig
 }
-
-// DefaultWrapper and DefaultClaude are the image's fixed paths of the wrapper (ADR-038 U4 (a), cmd/cirak-ws-run) and of the Claude Code CLI (W4).
-const (
-	DefaultWrapper = "/usr/local/bin/cirak-ws-run"
-	DefaultClaude  = "/usr/local/bin/claude"
-)
 
 var (
 	bridgeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -100,6 +98,9 @@ func New(cfg Config) (*Provider, error) {
 			}
 		}
 		cfg.OpenCode = &oc
+	}
+	if err := checkAppsDir(cfg.FS, cfg.AppsDir, cfg.StateDir, cfg.BridgeUID); err != nil {
+		return nil, err
 	}
 	owner, err := checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
 	if err != nil {
@@ -221,6 +222,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if !ok {
 		return workspace.Workspace{}, invalid
 	}
+	if err := p.checkApps(tpl); err != nil { // VP1: before the daemon is touched
+		return workspace.Workspace{}, err
+	}
 	useOC := p.cfg.OpenCode != nil && hasHarness(tpl, "opencode")
 	if p.cfg.CheckRoot == nil || p.cfg.CheckRoot(ctx, spec.Root) != nil {
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonRootNotAdmitted}
@@ -322,7 +326,11 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if w, err, ok := makeNet(NetworkName(spec.ID), true); !ok {
 		return w, err
 	}
-	body := BuildBody(tpl, spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret)
+	appsDir := ""
+	if hasApps(tpl.Apps) {
+		appsDir = p.cfg.AppsDir
+	}
+	body := BuildBody(tpl, spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
 	if useOC {
 		if w, err, ok := makeNet(EgressNetworkName(spec.ID), false); !ok {
 			return w, err
@@ -376,6 +384,12 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template)); err != nil {
 		return err
 	}
+	tpl, haveTpl := p.cfg.Templates.Lookup(r.Template)
+	if haveTpl { // VP1: the volume must still be the pinned one before anything starts (a template that disappeared keeps the container it was created with)
+		if err := p.checkApps(tpl); err != nil {
+			return err
+		}
+	}
 	oc := p.openCodeFor(r.Template)
 	if oc {
 		if err := p.eng.StartContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
@@ -384,6 +398,11 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	}
 	if err := p.eng.StartContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
 		return fail(err)
+	}
+	if haveTpl && hasApps(tpl.Apps) { // VP1: an app that cannot run from the volume in this image refuses the start
+		if err := p.startApps(ctx, id, tpl); err != nil {
+			return err
+		}
 	}
 	if oc {
 		if err := p.ensureForwarder(id); err != nil {
