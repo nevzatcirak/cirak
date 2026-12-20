@@ -275,6 +275,11 @@ func validImage(s string) bool {
 	if strings.Contains(name, "..") || strings.Contains(name, "//") {
 		return false
 	}
+	for _, c := range strings.Split(name, "/") {
+		if c == "." { // a "." component is no repository name (a registry rejects it); ".." is refused above (review #1347 F3)
+			return false
+		}
+	}
 	last := name[strings.LastIndex(name, "/")+1:]
 	return !strings.Contains(last, ":") // a tag next to a digest is ambiguous: refused
 }
