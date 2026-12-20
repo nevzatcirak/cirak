@@ -38,7 +38,7 @@ func TestReleaseNotesHaveTheThreeReleasesNewestFirst(t *testing.T) {
 	if !(at[0] < at[1] && at[1] < at[2]) {
 		t.Errorf("the releases are not newest first: %v", at)
 	}
-	old := strings.Index(src, "\n## Unreleased (planned for v0.1.0-rc.6)")
+	old := strings.Index(src, "\n## Earlier notes (before v0.1.0-rc.13)")
 	if old < 0 || old < at[2] {
 		t.Errorf("the earlier notes must stay below the new sections (old at %d, rc.13 at %d)", old, at[2])
 	}
@@ -51,7 +51,7 @@ func TestEachReleaseNamesWhatItBrought(t *testing.T) {
 	want := map[string][]string{
 		"v0.1.0-rc.13": {"zero-touch", "cirak upgrade --channel", "--if-idle", "cirak autoupdate", "cirak worker add", "cirak worker remove", "cirak doctor --fix", "account extensions", "template file", "format 2"},
 		"v0.1.0-rc.14": {"console.extensions_socket", "/workers/<name>/extensions", "same user", "transcript", "run strip", "search", "on demand", "DISABLE_TELEMETRY", "registry_allow", "own_registries", "toolchain resolver"},
-		"v0.1.0-rc.15": {"right rail", "start evidence", "read-only volume", "build step", "Upcoming", "live follow", "refused worker start", "workspace agent", "container", "experimental"},
+		"v0.1.0-rc.15": {"right rail", "start evidence", "read-only volume", "build step", "Upcoming", "live follow", "failed and frees the session", "release-guard", "workspace agent", "experimental container", "not supported", "release assets", "snapshot", "code-server in the workspace", "S4 runbook"},
 	}
 	for h, words := range want {
 		s := notesSection(t, h)
@@ -101,21 +101,33 @@ func TestReleaseNotesHoldNoSecretAndNoPrivateHost(t *testing.T) {
 	}
 }
 
-// What is not merged is never described as shipped: the unmerged work is listed only under the upcoming heading.
+// What is not merged is never described as shipped: the unmerged work is listed only under the upcoming heading, and what is merged is not listed there
+// (review #1428 P2-1 and P2-2: #1395 and #1398 merged after the first draft).
 func TestUnmergedWorkIsOnlyEverUpcoming(t *testing.T) {
 	s := notesSection(t, "v0.1.0-rc.15")
-	i := strings.Index(s, "Upcoming")
+	i := strings.Index(s, "### Upcoming")
 	if i < 0 {
 		t.Fatal("no Upcoming entry")
 	}
-	before := strings.ToLower(s[:i])
-	for _, w := range []string{"live follow", "refused worker start", "workspace agent", "experimental container", "terminal-run"} {
+	before, after := strings.ToLower(s[:i]), strings.ToLower(s[i:])
+	for _, w := range []string{"live follow", "terminal-run", "workspace agent", "s4 runbook", "code-server in the workspace"} {
 		if strings.Contains(before, w) {
 			t.Errorf("%q is described before the Upcoming entry, as if it had shipped", w)
 		}
+		if !strings.Contains(after, w) {
+			t.Errorf("the open work %q is missing from the Upcoming entry", w)
+		}
 	}
-	for _, w := range []string{"may change", "not in this release"} {
-		if !strings.Contains(s[i:], w) {
+	for _, w := range []string{"refused worker start", "experimental container", "release-guard"} { // merged: #1395 (20b8a52), #1398 (82f704b)
+		if strings.Contains(after, w) {
+			t.Errorf("%q is merged and must not stay under Upcoming", w)
+		}
+		if !strings.Contains(before, w) {
+			t.Errorf("the merged work %q has no rc.15 entry before Upcoming", w)
+		}
+	}
+	for _, w := range []string{"may change", "not in this release", "snapshot", "rebuilt from the open pull request list"} {
+		if !strings.Contains(after, w) {
 			t.Errorf("the Upcoming entry lacks %q", w)
 		}
 	}
