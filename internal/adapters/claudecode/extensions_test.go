@@ -266,3 +266,61 @@ func TestExtensionsInitConnectorToolsAreNotAToolsMismatch(t *testing.T) {
 		t.Errorf("without an extension policy a connector tool must still be a mismatch: %q", v.InitDetail)
 	}
 }
+
+// Live S4 (rc.14): the refusal of the extension set is a definite failure for a run that asks for it (a worker start); every other refusal, and a run that does not
+// ask (a create bootstrap), keeps ADR-021 row 0: unknown, guard kept.
+func refusedWith(t *testing.T, fail bool, p *ExtensionPolicy, mods map[string]any) (Verdict, Action) {
+	t.Helper()
+	cfg := extCfg(p)
+	cfg.FailOnExtensionRefusal = fail
+	m := NewMachine(cfg)
+	act := m.Feed(line(initJSON(mods)))
+	return m.Verdict(), act
+}
+
+func TestAnExtensionOnlyRefusalFailsAndFreesTheGuardWhenAsked(t *testing.T) {
+	p := &ExtensionPolicy{Account: true}
+	for name, mods := range map[string]map[string]any{
+		"a new plugin":       {"plugins": plug(append(append([]string{}, BuiltinBaseline...), "new-one")...)},
+		"a new connector":    {"mcp_servers": srv("connected", "fresh")},
+		"a denied connector": {"mcp_servers": srv("connected", "CIRAK MCP")},
+	} {
+		v, act := refusedWith(t, true, p, mods)
+		if !v.Decided || v.Row != "0" || v.State != "failed" || v.Code != "EXTENSIONS_UNAPPROVED" || v.Reason != "EXTENSIONS_UNAPPROVED" || !v.GuardReleased {
+			t.Errorf("%s: verdict row %q state %q code %q reason %q released %v", name, v.Row, v.State, v.Code, v.Reason, v.GuardReleased)
+		}
+		if act.Interrupt != "latch" {
+			t.Errorf("%s: the child is not interrupted: %+v", name, act)
+		}
+		if v.InitDetail == "" {
+			t.Errorf("%s: the closed detail is lost", name)
+		}
+	}
+}
+
+func TestWithoutTheAskARefusalKeepsRowZeroUnknown(t *testing.T) {
+	v, _ := refusedWith(t, false, &ExtensionPolicy{Account: true}, map[string]any{"plugins": plug(append(append([]string{}, BuiltinBaseline...), "new-one")...)})
+	if v.State != "unknown" || v.Reason != "EXTENSIONS_UNAPPROVED" || v.GuardReleased || v.Code != "" {
+		t.Errorf("a create bootstrap changed: %+v", v)
+	}
+}
+
+// Only the extension violations are definite: with any other violation beside them the verdict is the identity one.
+func TestAnyOtherViolationBesideTheExtensionsKeepsRowZero(t *testing.T) {
+	p := &ExtensionPolicy{Account: true}
+	plugins := plug(append(append([]string{}, BuiltinBaseline...), "new-one")...)
+	for name, mods := range map[string]map[string]any{
+		"the wrong directory": {"plugins": plugins, "cwd": "/elsewhere"},
+		"the wrong session":   {"plugins": plugins, "session_id": "11111111-2222-4333-8444-555555555555"},
+		"the wrong mode":      {"plugins": plugins, "permissionMode": "bypassPermissions"},
+		"a login key":         {"plugins": plugins, "apiKeySource": "ANTHROPIC_API_KEY"},
+		"an unpinned version": {"plugins": plugins, "claude_code_version": "9.9.9"},
+		"extra tools":         {"plugins": plugins, "tools": []any{"Read", "Glob", "Grep", "Bash"}},
+		"unknown lists":       {"plugins": nil, "mcp_servers": nil},
+	} {
+		v, _ := refusedWith(t, true, p, mods)
+		if v.State != "unknown" || v.GuardReleased || v.Code != "" || v.Row != "0" {
+			t.Errorf("%s: state %q released %v code %q row %q", name, v.State, v.GuardReleased, v.Code, v.Row)
+		}
+	}
+}

@@ -298,3 +298,17 @@ func TestExtensionsPageApprovableFlagIsNotImpliedByTheDigest(t *testing.T) {
 		t.Errorf("a good digest with Approvable false offers the control: %s", body)
 	}
 }
+
+// Live S4 (rc.14): the builtin plugins are a row state of their own: shown as builtin, with a text label, never as new.
+func TestExtensionsPageShowsBuiltinRowsAsBuiltin(t *testing.T) {
+	m := approvableModel()
+	m.Rows = append(m.Rows, ExtensionsRow{Kind: "plugin", Name: "cc-plugin-privacy", State: "builtin"})
+	rec := extPage(t, &fakeExt{model: m}, "/workers/w1/extensions", "")
+	body := rec.Body.String()
+	if !strings.Contains(body, `<tr data-state="builtin"><td>plugin</td><td><code>cc-plugin-privacy</code></td><td><span class="chip chip--outline">builtin</span></td></tr>`) {
+		t.Errorf("the builtin row is missing or drawn as another state:\n%s", body)
+	}
+	if !strings.Contains(body, "A builtin plugin needs no approval") {
+		t.Errorf("the page does not say what builtin means:\n%s", body)
+	}
+}
