@@ -125,9 +125,9 @@ The `untrusted` template (A1 3.6) may name only a profile that holds **no secret
 | GitHub token setup | CLI prints the token page link (#1448, the CLI half) | HP1 (write-only form, 2.2) |
 | Extension approval | **Yes** (rc.14: `/workers/<name>/extensions`, needs `console.extensions_socket`) | built; HP1 moves the approved set into the profile |
 | Permission approval of a pending harness permission | No (ADR-040 part 1 is PROPOSED) | ADR-040 slices, not this record |
-| Transcript | **Yes** (ADR-041: run strip, filters, search, right rail, live follow) | built; the terminal-run tail is #1378, open |
-| Live terminal | Partial: the ADR-037 attach and the code-server terminal on the host | CS1 (code-server per workspace through the gate), TF2 for a console terminal view |
-| VS Code | **Yes** on the host (the "Open in VS Code" link, ADR-037); per workspace is CS1, open as #1419 | CS1 |
+| Transcript | **Yes** (ADR-041: run strip, filters, search, right rail, live follow, the terminal-run tail) | built |
+| Live terminal | Partial: the ADR-037 attach and the code-server terminal on the host; for a workspace the gate route of CS1 is built, the upstream and starting code-server in the container are not | the rest of CS1 (the upstream, the start), TF2 for a console terminal view |
+| VS Code | **Yes** on the host (the "Open in VS Code" link, ADR-037); per workspace the gate route of CS1 is merged (A1 as-built CS1), without the upstream | the rest of CS1 |
 | Profile and secret management | No (new) | HP1 |
 | Health and expiry (doctor lines) | CLI `cirak doctor` only | TF3 (a console health page with the expiry warnings of 2.4) |
 
@@ -178,7 +178,7 @@ Added to ADR-038 10.2 and 10.5 (the numbering of the rows there is not repeated 
 
 - **Claude Code authentication** (read-only fetch of https://code.claude.com/docs/en/authentication on 2026-12-20, output treated as data): the one-year token of `claude setup-token`, not saved anywhere, set as `CLAUDE_CODE_OAUTH_TOKEN`, for CI and scripts; the plan requirement; the seven-step precedence with this variable fifth; "can't establish Remote Control sessions"; the claude.ai connectors it can't fetch; Linux credentials in `~/.claude/.credentials.json` mode 0600 (under `CLAUDE_CONFIG_DIR` when set); `ANTHROPIC_API_KEY` handling. **Not on the page:** a statement about account plugins, a token expiry field, the words "scoped to inference only".
 - **Repository facts** (main `0bb2449`): `internal/adapters/claudecode/state.go` (the `api_key_source` init check, `i.APIKeySource != "none"`); ADR-035 3.4 and E28 (settings arrays merge across scopes) and E30 (`CLAUDE_CONFIG_DIR`), section 11 (D81 approved set); ADR-038 7.3 (the container flags, the read-only `settings.json` and `/run/secrets/opencode` mounts), 7.4, 14; A1 sections 1.1, 1.2, 2, 3.6, 4, 7 and the as-built notes VP1, CS1, CC1, AG1; `docs/deploy/CONSOLE.md` (the write sockets and the keys `console.projects_socket` and `console.extensions_socket`); `docs/runbooks/ADR-038-A1-docker-live-check.md`; ADR-031 invariant 1 and its amendments; ADR-040 3.3 (the write route) and its status PROPOSED; ADR-041 (the transcript view); rc.14 notes of the extension approval.
-- **Open pull requests at the time of writing** (not facts about `main`): #1448 and its pull request #1449 (worker add with links and reused logins; the console action waits for a decision), #1419 (CS1), #1378 (terminal-run tail), #1402 (AG1).
+- **Open at the time of writing** (not facts about `main`): #1448 and its pull request #1449 (worker add with links and reused logins; the console action waits for a decision). CS1 (#1419), AG1 (#1402) and the terminal-run tail (#1378) are merged on `main`; the A1 as-built notes are the reference for what each built and did not.
 - **D89 and D90** are quoted from the maintainer's decision on issue #117 of 2026-12-20 as given in the task; their reasons about Coder are not re-checked here.
 
 ## 9. Consequences and limitations
