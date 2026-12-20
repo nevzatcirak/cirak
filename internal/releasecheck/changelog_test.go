@@ -51,7 +51,7 @@ func TestEachReleaseNamesWhatItBrought(t *testing.T) {
 	want := map[string][]string{
 		"v0.1.0-rc.13": {"zero-touch", "cirak upgrade --channel", "--if-idle", "cirak autoupdate", "cirak worker add", "cirak worker remove", "cirak doctor --fix", "account extensions", "template file", "format 2"},
 		"v0.1.0-rc.14": {"console.extensions_socket", "/workers/<name>/extensions", "same user", "transcript", "run strip", "search", "on demand", "DISABLE_TELEMETRY", "registry_allow", "own_registries", "toolchain resolver"},
-		"v0.1.0-rc.15": {"right rail", "start evidence", "read-only volume", "build step", "Upcoming", "live follow", "failed and frees the session", "release-guard", "workspace agent", "experimental container", "not supported", "release assets", "snapshot", "code-server in the workspace", "S4 runbook"},
+		"v0.1.0-rc.15": {"right rail", "start evidence", "read-only volume", "build step", "Upcoming", "follows a transcript live", "failed and frees the session", "release-guard", "workspace agent", "experimental container", "not supported", "release assets", "snapshot", "code-server in the workspace", "terminal-run", "S4 runbook"},
 	}
 	for h, words := range want {
 		s := notesSection(t, h)
@@ -110,7 +110,7 @@ func TestUnmergedWorkIsOnlyEverUpcoming(t *testing.T) {
 		t.Fatal("no Upcoming entry")
 	}
 	before, after := strings.ToLower(s[:i]), strings.ToLower(s[i:])
-	for _, w := range []string{"live follow", "terminal-run", "workspace agent", "s4 runbook", "code-server in the workspace"} {
+	for _, w := range []string{"terminal-run", "workspace agent", "code-server in the workspace"} {
 		if strings.Contains(before, w) {
 			t.Errorf("%q is described before the Upcoming entry, as if it had shipped", w)
 		}
@@ -118,7 +118,7 @@ func TestUnmergedWorkIsOnlyEverUpcoming(t *testing.T) {
 			t.Errorf("the open work %q is missing from the Upcoming entry", w)
 		}
 	}
-	for _, w := range []string{"refused worker start", "experimental container", "release-guard"} { // merged: #1395 (20b8a52), #1398 (82f704b)
+	for _, w := range []string{"refused worker start", "experimental container", "release-guard", "live follow", "s4 runbook"} { // merged: #1395 (20b8a52), #1398 (82f704b), #1382 (bc0865b), #1399 (aa0fac9)
 		if strings.Contains(after, w) {
 			t.Errorf("%q is merged and must not stay under Upcoming", w)
 		}
