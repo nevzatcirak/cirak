@@ -198,7 +198,11 @@ func runWorkerAdd(o workerOptions, d workerDeps) int {
 		fmt.Fprintf(d.stderr, "worker: --repo must be a GitHub repository owner/repo (got %q)\n", o.repo)
 		return 2
 	}
-	repo = strings.TrimSuffix(repo, ".git")
+	if repo == "" || strings.EqualFold(repo, ".git") {
+		fmt.Fprintf(d.stderr, "worker: --repo must be a GitHub repository owner/repo (got %q)\n", o.repo)
+		return 2
+	}
+	repo = strings.TrimSuffix(repo, ".git") // not empty: the check above refused a repository that is only ".git"
 	email := o.gitEmail
 	if email == "" {
 		email = owner + "@users.noreply.github.com"
@@ -369,6 +373,12 @@ func workerRootState(ctx context.Context, d workerDeps, env []string, root, url 
 	if len(entries) == 0 {
 		return false, nil
 	}
+	// git finds a repository UPWARDS: a plain directory inside another clone would answer with that clone's origin. The root counts as a clone only when it holds its own .git
+	// (a directory, or the file of a linked worktree).
+	// Lstat: a link is neither a directory nor a regular file, so a .git link is refused too
+	if gi, e := os.Lstat(filepath.Join(root, ".git")); e != nil || !(gi.IsDir() || gi.Mode().IsRegular()) {
+		return false, fmt.Errorf("%s exists with other content (not a clone of %s): refusing to touch it; choose another worker name or move it away", root, url)
+	}
 	origin, err := d.git(ctx, root, env, "config", "--local", "--no-includes", "--get", "remote.origin.url")
 	if err == nil && sameGitHubRepo(strings.TrimSpace(origin), url) {
 		return true, nil
@@ -510,7 +520,8 @@ func workerWriteConfig(d workerDeps, st workerStep, path string, edit func([]byt
 	return 0, true
 }
 
-func workerRestart(o workerOptions, d workerDeps, st workerStep, cfgPath string, changed bool) {
+// workerRestart reports whether the Bridge may still be running with the old config: false only when a restart was needed and failed.
+func workerRestart(o workerOptions, d workerDeps, st workerStep, cfgPath string, changed bool) bool {
 	switch {
 	case o.noRestart:
 		st.say("skipped", "restart (--no-restart): run cirak restart to apply the config")
@@ -519,10 +530,11 @@ func workerRestart(o workerOptions, d workerDeps, st workerStep, cfgPath string,
 	default:
 		if err := d.restart(cfgPath); err != nil {
 			st.say("FAILED", "restart: %v (the config is written; run cirak restart)", err)
-			return
+			return false
 		}
 		st.say("done", "restarted the Bridge")
 	}
+	return true
 }
 
 // decodeConfigObject reads a config document as a JSON object, numbers kept as written.
@@ -704,12 +716,17 @@ func runWorkerRemove(o workerOptions, d workerDeps) int {
 	if !changed {
 		st.say("ok", "worker %s is not in harness.claude.worker_roots", o.name)
 	}
-	workerRestart(o, d, st, cv.path, changed)
+	restarted := workerRestart(o, d, st, cv.path, changed)
 	if !o.deleteFiles {
 		if root != "" {
 			fmt.Fprintf(d.stdout, "kept the clone %s and the worker's logins; --delete-files removes them after a typed confirmation\n", root)
 		}
 		return 0
+	}
+	if !restarted {
+		// the Bridge may still hold the old config and run in the clone: nothing is deleted under it (--no-restart is an explicit choice and stays allowed)
+		st.say("FAILED", "--delete-files: the restart did not succeed, so the clone and the logins of %s are not deleted; run cirak restart, then run the same command again", o.name)
+		return 1
 	}
 	if root == "" {
 		st.say("skipped", "--delete-files: the worker root of %s is unknown (it was not in harness.claude.worker_roots), so no file is deleted", o.name)

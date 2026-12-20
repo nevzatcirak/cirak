@@ -39,6 +39,12 @@ func TestGateAllowsTheTranscriptRoutesAndTheirQuery(t *testing.T) {
 		{tr + "?q=%22%3E%3Cimg", tr, ""},
 		{tr + "?q=a%25b", tr, ""},
 		{tr + "?q=a%00b", tr, ""},
+		// review #1331 F1 (P3 roll-up #1393): every other control byte is dropped too, below 0x20 and DEL
+		{tr + "?q=a%0Ab", tr, ""},
+		{tr + "?q=a%09b", tr, ""},
+		{tr + "?q=a%0Db", tr, ""},
+		{tr + "?q=a%1Fb", tr, ""},
+		{tr + "?q=a%7Fb", tr, ""},
 		{tr + "?q=%C3%A9", tr, ""},
 		{tr + "?q=a%zz", tr, ""},
 		{tr + "?q=", tr, ""},

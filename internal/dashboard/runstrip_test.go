@@ -373,3 +373,34 @@ func TestRunStripNonPositiveSeqFallsBackToPosition(t *testing.T) {
 		}
 	}
 }
+
+// P3 roll-up (#1393), review #1364 P3-1: the cap is the literal 20 of the task text, so a changed constant fails here.
+func TestRunStripCapIsTwenty(t *testing.T) {
+	if rsMaxBreaks != 20 {
+		t.Fatalf("rsMaxBreaks = %d, the task text says at most 20", rsMaxBreaks)
+	}
+}
+
+// Review #1364 P3-2: when the smallest gaps are NOT the leftmost ones, the merged segments keep their runs: every run of a merged segment lands at its own
+// proportional x (strictly increasing, none stacked at the clamp). Early gaps are 10 h, the last six are 20 min (over the 15 min break threshold, so each is a segment).
+func TestRunStripMergedSegmentsKeepTheirRuns(t *testing.T) {
+	var runs []StripRun
+	at := 0
+	for i := 1; i <= 30; i++ {
+		runs = append(runs, StripRun{Seq: i, Start: rsAt(at), End: rsAt(at + 60), Kind: RunDone})
+		if i < 24 {
+			at += 60 + 10*3600
+		} else {
+			at += 60 + 20*60
+		}
+	}
+	s := buildRunStrip(runs, StripTotals{})
+	if len(s.Bars) != 30 || len(s.Breaks) > rsMaxBreaks {
+		t.Fatalf("%d bars, %d breaks", len(s.Bars), len(s.Breaks))
+	}
+	for i := 24; i < len(s.Bars); i++ { // the merged tail
+		if s.Bars[i].X <= s.Bars[i-1].X {
+			t.Errorf("run %d at x=%d is not right of run %d at x=%d: the merged segment lost its runs", s.Bars[i].Seq, s.Bars[i].X, s.Bars[i-1].Seq, s.Bars[i-1].X)
+		}
+	}
+}

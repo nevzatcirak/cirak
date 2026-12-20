@@ -82,7 +82,7 @@ cirak worker add a --repo <owner>/<repo>          # --lifecycle <L> when there i
 2. Makes `<state>/claude-worker`, `<state>/claude-worker/<w>`, `<L>/.gh` and `<L>/.gh/<w>` as 0700 directories, and accepts
    existing ones only when they are real 0700 directories of `<SVC>` (it never changes a mode it did not set). Writes
    `<L>/.gh/<w>/gitconfig` (0600) with the D79 identity (`Cirak Worker`, `<owner>@users.noreply.github.com`; `--git-name`,
-   `--git-email`) and a credential helper that runs `gh auth git-credential` with the worker's `GH_CONFIG_DIR`. An existing
+   `--git-email`) and a credential helper that runs `gh auth git-credential` with the worker's `GH_CONFIG_DIR`. (UNVERIFIED: `gh auth git-credential` is the helper that `gh auth setup-git` writes, but it is not in the gh manual pages; check `gh auth setup-git --help` and `gh auth git-credential --help` on the installed gh before the run, review #1327 P3-4.) An existing
    gitconfig is kept; only a missing `user.name` or `user.email` is set. An identity equal to `<SVC>`'s own global git identity
    is refused.
 3. Clones `https://github.com/<owner>/<repo>.git` into `<L>/<w>` without a login. When that fails (a private repository), the

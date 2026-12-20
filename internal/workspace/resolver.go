@@ -164,22 +164,38 @@ func resolveDevcontainer(in ResolveInput, files map[string][]byte, dcPath string
 		return res, ErrDevcontainerBytes
 	}
 	var dc struct {
-		Image string `json:"image"`
-		Build struct {
-			Dockerfile string `json:"dockerfile"`
-		} `json:"build"`
+		Image    string                     `json:"image"`
+		Build    map[string]json.RawMessage `json:"build"`
 		Features map[string]json.RawMessage `json:"features"`
 	}
 	clean, err := stripJSONC(raw)
 	if err != nil {
 		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
 	}
-	if err := json.Unmarshal(clean, &dc); err != nil {
-		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
-	}
 	var all map[string]json.RawMessage
 	if err := json.Unmarshal(clean, &all); err != nil {
 		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
+	}
+	// The devcontainer spec reads exact keys, while json.Unmarshal into a struct matches them ignoring case: decode the struct from the exact keys only, so
+	// {"IMAGE": ...} is no image here, as it is none for the real tooling (review #1346 N1).
+	exact := map[string]json.RawMessage{}
+	for _, k := range []string{"image", "build", "features"} {
+		if v, ok := all[k]; ok {
+			exact[k] = v
+		}
+	}
+	exactJSON, err := json.Marshal(exact)
+	if err != nil {
+		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
+	}
+	if err := json.Unmarshal(exactJSON, &dc); err != nil {
+		return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
+	}
+	var buildDockerfile string // build.dockerfile, the exact key (the nested object is decoded as a map for the same reason)
+	if v, ok := dc.Build["dockerfile"]; ok {
+		if err := json.Unmarshal(v, &buildDockerfile); err != nil {
+			return res, fmt.Errorf("%w: %v", ErrDevcontainerJSON, err)
+		}
 	}
 	// Fail closed on a shape the resolver does not interpret: compose, the legacy dockerFile, or neither an image nor a build.dockerfile. Never "devcontainer, empty".
 	for _, k := range []string{"dockerComposeFile", "dockerFile"} {
@@ -187,7 +203,7 @@ func resolveDevcontainer(in ResolveInput, files map[string][]byte, dcPath string
 			return res, fmt.Errorf("%w: %s is not supported", ErrDevcontainerShape, k)
 		}
 	}
-	if dc.Image == "" && dc.Build.Dockerfile == "" {
+	if dc.Image == "" && buildDockerfile == "" {
 		return res, fmt.Errorf("%w: neither image nor build.dockerfile", ErrDevcontainerShape)
 	}
 	for _, k := range lifecycleKeys {
@@ -204,10 +220,10 @@ func resolveDevcontainer(in ResolveInput, files map[string][]byte, dcPath string
 	sort.Strings(res.Features)
 
 	var dockerfile []byte
-	if dc.Build.Dockerfile != "" {
+	if buildDockerfile != "" {
 		// Relative to the devcontainer.json's directory; it must stay inside the repository and be in the listing.
-		p := path.Clean(path.Join(path.Dir(dcPath), dc.Build.Dockerfile))
-		if path.IsAbs(dc.Build.Dockerfile) || p == ".." || strings.HasPrefix(p, "../") || p == "." {
+		p := path.Clean(path.Join(path.Dir(dcPath), buildDockerfile))
+		if path.IsAbs(buildDockerfile) || p == ".." || strings.HasPrefix(p, "../") || p == "." {
 			return res, fmt.Errorf("%w: path leaves the repository", ErrDockerfile)
 		}
 		data, ok := files[p]

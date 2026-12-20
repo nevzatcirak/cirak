@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -197,6 +198,11 @@ func (s *Store) MarkAsksAgain(ctx context.Context, id string, removed []string) 
 		r, ok := recs[id]
 		if !ok {
 			return false, fail(KindInvalidID, "no such workspace record", nil)
+		}
+		for _, o := range removed {
+			if !slices.Contains(r.Options, o) { // what an update removed is something the workspace had chosen (review #1329 P3-4)
+				return false, fail(KindInvalidID, "an option the workspace never chose cannot be marked to ask again", nil)
+			}
 		}
 		r.AsksAgain = removed
 		recs[id] = r

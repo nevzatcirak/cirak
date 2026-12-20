@@ -138,3 +138,24 @@ func TestARootsTemplateNeedsANonHostProviderAndAKnownTemplate(t *testing.T) {
 		t.Error("a template without a templates file accepted")
 	}
 }
+
+// P3 roll-up (#1393), review #1329 P3-1: a root's template that names another provider is refused when the roots are checked, not only by CheckProvider on its own.
+func TestARootsTemplateMustFitTheConfiguredProvider(t *testing.T) {
+	ts, err := ParseTemplates([]byte(`{"formatVersion":2,"templates":{` +
+		`"kube":{"version":1,"provider":"kubernetes","harnesses":["claudecode"],"toolchain":{"source":"detect"},"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20}},` +
+		`"any":{"version":1,"harnesses":["claudecode"],"toolchain":{"source":"detect"},"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dock := Settings{Provider: "docker"}
+	if err := CheckRootTemplates(dock, ts, []RootTemplate{{Path: "/srv/a", Template: "kube"}}); err == nil || !strings.Contains(err.Error(), "kubernetes") {
+		t.Errorf("a kubernetes template under the docker provider: %v", err)
+	}
+	if err := CheckRootTemplates(dock, ts, []RootTemplate{{Path: "/srv/a", Template: "any"}}); err != nil {
+		t.Errorf("a template that names no provider: %v", err)
+	}
+	// only the template the root names counts: another template of the file that names a different provider does not refuse this root
+	if err := CheckRootTemplates(dock, ts, []RootTemplate{{Path: "/srv/a", Template: "any"}, {Path: "/srv/b"}}); err != nil {
+		t.Errorf("an unrelated template refused a root: %v", err)
+	}
+}

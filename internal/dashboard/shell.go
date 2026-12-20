@@ -367,7 +367,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <form class="tr-search" method="get" action="{{.Base}}" role="search"><label for="tr-q">Search the shown text</label> <input id="tr-q" type="search" name="q" value="{{.Q}}" maxlength="64" pattern="[A-Za-z0-9 ._:/\-]{1,64}">{{if ne .View "all"}}<input type="hidden" name="view" value="{{.View}}">{{end}}{{if .RunValue}}<input type="hidden" name="run" value="{{.RunValue}}">{{end}} <button type="submit">Search</button></form>
 <p class="label">Note: search accepts letters, digits and . _ : / - up to 64 characters; it looks only at the masked text this page shows, never inside a masked value.</p>
 {{if .ProblemsNote}}<p class="label">{{.ProblemsNote}}</p>{{end}}{{if .NoProblems}}<p>{{.NoProblems}}</p>{{end}}{{if .NoMatch}}<p>{{.NoMatch}}</p>{{end}}
-<p class="label">{{.Note}}</p>{{if .Partial}}<p class="label">{{.Partial}}</p>{{end}}{{if .Older}}<p class="label">{{.Older}}</p>{{end}}
+<p class="label">{{.Note}}</p>{{if .Partial}}<p class="label">{{.Partial}}</p>{{end}}{{if .Trimmed}}<p class="label">{{.Trimmed}}</p>{{end}}{{if .Older}}<p class="label">{{.Older}}</p>{{end}}
 {{range .Runs}}{{if .Collapsed}}<p class="tr-run-line" id="{{.Anchor}}">Run {{.N}}: <span class="badge">{{.StateText}}</span>{{if .Denials}} <span class="badge">{{.Denials}}</span>{{end}} <time datetime="{{.StartedI}}">{{.Started}}</time>, {{.Duration}}{{if .OnlyHref}} <a href="{{.OnlyHref}}">Open run {{.N}}</a>{{end}}</p>
 {{else}}<section class="card tr-run" id="{{.Anchor}}" aria-labelledby="{{.Anchor}}-h">
 <h2 id="{{.Anchor}}-h">Run {{.N}}</h2>
@@ -406,7 +406,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <div class="card">
 <p class="label">{{.Note}}</p>
 {{if .Recorded}}<pre class="msg-text" id="tr-part-text">{{.Text}}</pre>
-{{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
+{{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.{{if not .Text}} It has no space or line break to cut at, so none of it is shown.{{end}}</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
 </div>
 </section>{{end}}
 {{if .BackHref}}<p><a href="{{.BackHref}}">Back to the session</a></p>{{end}}
