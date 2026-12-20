@@ -34,7 +34,16 @@ const MaxDeadline = 7 * 24 * 3600
 // Run is the wrapper. argv is `run --deadline-seconds N -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code: 0 when it reaped the child and
 // wrote its marker (the child's own code, 128+n for a signal, is in the marker), 125 for a command line it refuses (nothing started) or a child whose status it could not
 // read, 127 for a child that did not start.
+// VersionLine is what `cirak-ws-run version` prints: the provider runs it in a started workspace to prove the wrapper runs from the volume in that image (ADR-038 A1 VP1).
+const VersionLine = "cirak-ws-run 1"
+
 func Run(argv []string, o Options) int {
+	if len(argv) == 1 && argv[0] == "version" { // VP1: the start-time check that the wrapper itself runs from the volume in this image
+		if o.Stdout != nil {
+			_, _ = io.WriteString(o.Stdout, VersionLine+"\n")
+		}
+		return 0
+	}
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
 	}

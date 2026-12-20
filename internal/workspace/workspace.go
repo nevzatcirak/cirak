@@ -152,6 +152,8 @@ const (
 	// ADR-038 W2 (section 7): the Docker provider's closed reasons. The daemon's own text is never one of them.
 	ReasonDaemonSocket      = "daemon_socket"       // the socket is the rootful one, root's, the Bridge's own, a link, reachable by others (7.1)
 	ReasonDaemonNotRootless = "daemon_not_rootless" // the daemon does not report a rootless engine
+	ReasonAppsVolume        = "apps_volume"         // the volume of Cirak's parts is missing, is not the template's pin, is not a clean tree, or the template asks for an app it cannot have (VP1)
+	ReasonAppCannotRun      = "app_cannot_run"      // an app of the template does not run from the volume in this workspace's image: refused at start, nothing is installed into the image (VP1)
 	ReasonImage             = "workspace_image"     // the image is missing (the Bridge never pulls) or would run as root
 	ReasonOwnership         = "workspace_ownership" // the directories of a workspace are not as 7.1 pins them
 	ReasonSessionUnknown    = "session_unknown"     // no running workspace listed this session (4.3)
