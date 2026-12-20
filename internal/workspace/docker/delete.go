@@ -104,6 +104,8 @@ func (p *Provider) Delete(ctx context.Context, id workspace.ID, r workspace.Rece
 		// a permission or I/O error, a path that is not a directory: the directory's owner is not known, so nothing is deleted and nothing is recorded (review #1190 P2-1)
 		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 	}
+	p.closeForwarder(id) // no way in outlives the workspace: a container that stopped without the Bridge's Stop (OOM, an outside `docker stop`) left its listeners open (review #1426 P3-2)
+	p.closeCodeForwarder(id)
 	for _, n := range names {
 		if err := p.eng.DeleteContainer(ctx, n); err != nil && status(err) != http.StatusNotFound {
 			return fail(err)
