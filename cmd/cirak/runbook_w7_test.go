@@ -164,8 +164,15 @@ func TestW7RunbookByHandContainerHasTheProvidersFlagsAndNoEscapeHatch(t *testing
 	if len(runs) < 1 {
 		t.Fatalf("only %d docker run lines", len(runs))
 	}
+	control := 0
 	for _, r := range runs {
-		for _, want := range []string{"--cap-drop ALL", "--read-only", "--tmpfs /tmp:size=1g", "--restart no", "--network cirak-w7-"} {
+		// one run is the egress probe's positive control (review #1460 P2-2): the same flags, on Docker's default bridge instead of the internal network
+		network := "--network cirak-w7-"
+		if strings.Contains(r, "--name cirak-w7-control ") {
+			network = "--network bridge "
+			control++
+		}
+		for _, want := range []string{"--cap-drop ALL", "--read-only", "--tmpfs /tmp:size=1g", "--restart no", network} {
 			if !strings.Contains(r, want) {
 				t.Errorf("a docker run lacks %q: %s", want, r)
 			}
@@ -175,6 +182,9 @@ func TestW7RunbookByHandContainerHasTheProvidersFlagsAndNoEscapeHatch(t *testing
 				t.Errorf("a docker run carries %q, which the provider's body never does: %s", bad, r)
 			}
 		}
+	}
+	if control != 1 {
+		t.Errorf("want exactly one positive-control run for the egress probe, found %d", control)
 	}
 	if !strings.Contains(rb, "docker network create --internal") {
 		t.Error("the probe network is not internal, as the provider's is")
@@ -211,5 +221,59 @@ func TestW7RunbookStepsAreMarkedAndSafe(t *testing.T) {
 		if !strings.Contains(rb, want) {
 			t.Errorf("the runbook lacks %q", want)
 		}
+	}
+}
+
+// Review #1460 P3-1: the four steps A's mutants changed without a failing test (the daemon's socket, its restart, the egress probe's evidence, the
+// image removal) are pinned here.
+func TestW7RunbookDaemonSocketEgressAndCleanupArePinned(t *testing.T) {
+	rb := readW7(t)
+	steps := w7Steps(t, rb)
+	const sock = "/run/cirak-ws-sock/docker.sock"
+	if !strings.Contains(rb, "SOCK="+sock+" ") {
+		t.Errorf("the page's SOCK is not %s", sock)
+	}
+	// 1.4: the user unit's override makes the daemon listen on the dedicated socket only, then the running daemon is restarted onto it (P2-1)
+	d := steps["1.4"]
+	if !strings.Contains(d, "ExecStart=/usr/bin/dockerd-rootless.sh --host unix://"+sock+`\n`) {
+		t.Errorf("1.4's override does not put the daemon on unix://%s alone", sock)
+	}
+	if strings.Contains(d, "--host unix:///run/user") || strings.Count(d, "--host ") != 1 {
+		t.Error("1.4's override names another socket or a second --host")
+	}
+	reload := strings.Index(d, "systemctl --user --machine=cirak-ws@.host daemon-reload\n")
+	restart := strings.Index(d, "systemctl --user --machine=cirak-ws@.host restart docker\n")
+	enable := strings.Index(d, "systemctl --user --machine=cirak-ws@.host enable docker\n")
+	if reload < 0 || restart < reload || enable < restart {
+		t.Errorf("1.4 does not reload, then restart, then enable the daemon (positions %d %d %d)", reload, restart, enable)
+	}
+	if strings.Contains(d, "enable --now") {
+		t.Error("1.4 still relies on enable --now, which leaves a running daemon on its old socket")
+	}
+	// 4.2: the egress probe names the tool it ran, has no tool-less PASS, uses a plain IP (no DNS, no TLS) and has a positive control (P2-2)
+	e := steps["4.2"]
+	for _, want := range []string{"EGRESS='", "command -v nc", "command -v bash", "echo tool=none", "1.1.1.1", "CONNECTED", "cirak-w7-control", "tool=none` is not a PASS"} {
+		if !strings.Contains(e, want) && !strings.Contains(steps["4.1"], want) {
+			t.Errorf("the egress probe lacks %q", want)
+		}
+	}
+	if strings.Contains(e, "|| echo blocked") {
+		t.Error("the egress probe still prints blocked whenever its tool fails")
+	}
+	// Cleanup removes the image, measures the disk afterwards and lists what it leaves (P3-2)
+	c := rb[strings.Index(rb, "## Cleanup"):strings.Index(rb, "## The terminal-free table")]
+	for _, want := range []string{"ws docker image rm $IMG", "ws docker rm -f cirak-w7-control", "df -h / $SD", "ws docker system df", "Left in place on purpose"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("the cleanup lacks %q", want)
+		}
+	}
+	// the helpers set HOME (P3-4) and root does not read a file inside cirak's directory (P3-3)
+	for _, want := range []string{"env HOME=/var/lib/cirak-ws DOCKER_HOST=unix://$SOCK", "env HOME=\"$BRHOME\""} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("a helper lacks %q", want)
+		}
+	}
+	if strings.Contains(rb, "< $S/") {
+		t.Error("root still redirects a file inside cirak's directory")
 	}
 }
