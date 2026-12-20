@@ -86,6 +86,11 @@ type Options struct {
 	ExtensionsSocketPath string
 	// ExtensionsTransport is the round tripper of that template (a test seam).
 	ExtensionsTransport http.RoundTripper
+	// WorkersSocketPath is the Bridge's add-worker socket (console.workers_socket, D91 of task #1448). Setting it, or WorkersTransport, turns the fourth POST
+	// template on; it is never the projects, extensions or dashboard socket.
+	WorkersSocketPath string
+	// WorkersTransport is the round tripper of that template (a test seam).
+	WorkersTransport http.RoundTripper
 	// ProjectAudit receives one record per write-surface request (event project_register or project_onboard). Nil uses the process slog logger.
 	ProjectAudit func(ProjectAudit)
 	// Code turns the per-workspace code-server surface on (ADR-031 amendment, ADR-038 A1 CS1). nil leaves the gate as it was.
@@ -104,7 +109,9 @@ type Gate struct {
 	// writeRT is the projects socket's round tripper; nil means the write surface is off (ADR-033 S5).
 	writeRT http.RoundTripper
 	// extRT is the extensions socket's round tripper; nil means the approval template is off (D85 item 4).
-	extRT        http.RoundTripper
+	extRT http.RoundTripper
+	// workRT is the add-worker socket's round tripper; nil means the add template is off (D91, task #1448).
+	workRT       http.RoundTripper
 	projectAudit func(ProjectAudit)
 	// code is the per-workspace code-server surface (ADR-038 A1 CS1); nil means it is off.
 	code *codeSurface
@@ -179,7 +186,16 @@ func NewGate(o Options) (*Gate, error) {
 		}
 		g.extRT = socketTransport(o.ExtensionsSocketPath)
 	}
-	if g.writeRT != nil || g.extRT != nil {
+	switch {
+	case o.WorkersTransport != nil:
+		g.workRT = o.WorkersTransport
+	case o.WorkersSocketPath != "":
+		if !strings.HasPrefix(o.WorkersSocketPath, "/") {
+			return nil, errors.New("console.workers_socket must be an absolute path")
+		}
+		g.workRT = socketTransport(o.WorkersSocketPath)
+	}
+	if g.writeRT != nil || g.extRT != nil || g.workRT != nil {
 		g.projectAudit = o.ProjectAudit
 		if g.projectAudit == nil {
 			g.projectAudit = slogProjectAudit
@@ -559,10 +575,22 @@ const workersPrefix = "/workers/"
 
 const tmplWorkerExtensions = "/workers/{name}/extensions"
 
+// tmplWorkerAddPage and tmplWorkerAddJob are the two read routes of the add-worker page (D91): the page itself and the status of one add.
+const (
+	tmplWorkerAddPage = "/workers/add"
+	tmplWorkerAddJob  = "/workers/add/{name}"
+)
+
 var workerNamePattern = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
 
 // matchWorkerPath accepts exactly "<name>/extensions", the worker name in the closed shape of ADR-035 (1 to 8 of a-z0-9). The upstream path is built from it.
 func matchWorkerPath(rest string) (string, string, string, bool) {
+	if rest == "add" {
+		return "/workers/add", tmplWorkerAddPage, "", true
+	}
+	if job, ok := strings.CutPrefix(rest, "add/"); ok && workerNamePattern.MatchString(job) { // a worker named add keeps its /extensions page
+		return "/workers/add/" + job, tmplWorkerAddJob, "", true
+	}
 	name, tail, ok := strings.Cut(rest, "/")
 	if !ok || tail != "extensions" || !workerNamePattern.MatchString(name) {
 		return "", "", "", false
