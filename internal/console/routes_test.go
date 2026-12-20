@@ -82,7 +82,7 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 	if !equal(prefixes, wantPrefixes) {
 		t.Fatalf("prefix routes\n gate: %v\n want: %v", prefixes, wantPrefixes)
 	}
-	if !equal(aheadRoutes, []string{"/dashboard-transcript.js"}) {
+	if len(aheadRoutes) != 0 { // ADR-041 T5: the dashboard serves the transcript script, so nothing is named ahead of it any more
 		t.Fatalf("routes named ahead of the dashboard: %v", aheadRoutes)
 	}
 }

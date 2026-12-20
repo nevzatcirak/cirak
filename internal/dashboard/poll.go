@@ -669,6 +669,10 @@ func (d *dash) stateListHandler() http.Handler {
 func (d *dash) stateDetailHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, statePrefix), "/")
+		if len(parts) == 4 && parts[2] == transcriptSegment && parts[3] == trTailSegment && knownHarness[parts[0]] && idPattern.MatchString(parts[1]) {
+			d.transcriptTail(w, r, parts[0], parts[1]) // ADR-041 T5
+			return
+		}
 		if len(parts) != 2 || !knownHarness[parts[0]] || !idPattern.MatchString(parts[1]) {
 			writeJSONError(w, ErrNotFound)
 			return
