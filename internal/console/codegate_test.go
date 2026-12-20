@@ -69,7 +69,7 @@ func (c *codeUp) transport(socket string) http.RoundTripper {
 		if c.resp != nil {
 			return c.resp(r), nil
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"Set-Cookie": {"planted=1"}, "Server": {"code-server"}}, Body: io.NopCloser(strings.NewReader("editor")), Request: r}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{"Set-Cookie": {"planted=1"}, "Server": {"code-server"}, "Cache-Control": {"public, max-age=600"}, "Referrer-Policy": {"unsafe-url"}, "X-Content-Type-Options": {"sniff"}}, Body: io.NopCloser(strings.NewReader("editor")), Request: r}, nil
 	})
 }
 
@@ -163,6 +163,25 @@ func TestACodeRequestReachesOnlyTheSocketOfTheWorkspaceNamedByTheRecord(t *testi
 	}
 }
 
+func TestTheQueryIsBoundedAndPrintable(t *testing.T) {
+	r := newCodeRig(t)
+	for name, q := range map[string]string{"too long": strings.Repeat("a", maxCodeQuery+1), "escaped NUL": "a=%00", "escaped NUL upper": "a=%00x", "control byte": "a=\x01", "non-ASCII": "a=\xc3\xa9"} {
+		rq := creq("GET", "/w/"+wsAid+"/")
+		rq.URL.RawQuery = q
+		if w := serve(r.g, rq); w.Code != 404 {
+			t.Errorf("%s: status %d, want 404", name, w.Code)
+		}
+	}
+	if r.up.count() != 0 {
+		t.Errorf("a refused query reached code-server")
+	}
+	rq := creq("GET", "/w/"+wsAid+"/")
+	rq.URL.RawQuery = strings.Repeat("a", maxCodeQuery)
+	if w := serve(r.g, rq); w.Code != 200 {
+		t.Errorf("a query at the bound: status %d", w.Code)
+	}
+}
+
 func TestAWorkspaceTheRecordDoesNotKnowIsNotFoundAndNothingIsDialled(t *testing.T) {
 	r := newCodeRig(t)
 	other := "ws_" + strings.Repeat("c", 26)
@@ -217,7 +236,7 @@ func TestNoRequestValueNamesASocketOrAnotherWorkspace(t *testing.T) {
 	}
 	// the cases that name workspace B in the PATH are refused outright: B is never asked about, whoever is admitted
 	r2 := newCodeRig(t)
-	for _, target := range []string{"/w/" + wsAid + "/../" + wsBid + "/", "/w/" + wsAid + "/%2e%2e/" + wsBid + "/", "/w/" + wsAid + "%2f..%2f" + wsBid + "/", "/w//" + wsBid + "/"} {
+	for _, target := range []string{"/w/" + wsAid + "/x%2f..%2f..%2fy/", "/w/" + wsAid + "/x%5c..%5cy/", "/w/" + wsAid + "/x%2E%2E/", "/w/" + wsAid + "/x%252e/", "/w/" + wsAid + "/../" + wsBid + "/", "/w/" + wsAid + "/%2e%2e/" + wsBid + "/", "/w/" + wsAid + "%2f..%2f" + wsBid + "/", "/w//" + wsBid + "/"} {
 		if w := serve(r2.g, creq("GET", target)); w.Code != 404 {
 			t.Errorf("%s: status %d, want 404", target, w.Code)
 		}
@@ -278,6 +297,9 @@ func TestACodeWriteNeedsTheSameOriginAndAnUpgradeNeedsAnOrigin(t *testing.T) {
 	}
 	if w := serve(r.g, creq("POST", target+"x", body("payload"), origin("https://"+codeHost))); w.Code != 200 {
 		t.Fatalf("a same-origin POST: status %d", w.Code)
+	}
+	if o := r.up.last(t).Header.Get("Origin"); o != "https://"+codeHost {
+		t.Errorf("the validated Origin was not forwarded: %q", o)
 	}
 	got, _ := io.ReadAll(r.up.last(t).Body)
 	if string(got) != "payload" {
@@ -616,5 +638,22 @@ func TestTheWorkspaceDeepLinkIsBuiltFromAnAdmittedIdOnly(t *testing.T) {
 	}
 	if l, _ := c.BuildWorkspace([]string{wsAid}, wsAid); strings.Contains(l, sockA) || strings.Contains(l, "sock") || strings.Contains(l, testSecret) {
 		t.Errorf("the link carries a socket or a secret: %s", l)
+	}
+}
+
+// The same table is in internal/workspace/codeid_test.go against workspace.ValidID: the two shapes cannot drift apart.
+var idShapeCases = map[string]bool{
+	"ws_" + strings.Repeat("a", 26): true, "ws_" + strings.Repeat("z", 26): true, "ws_" + strings.Repeat("2", 26): true, "ws_" + strings.Repeat("7", 26): true,
+	"ws_" + strings.Repeat("a", 25): false, "ws_" + strings.Repeat("a", 27): false, "ws_" + strings.Repeat("1", 26): false, "ws_" + strings.Repeat("8", 26): false,
+	"ws_" + strings.Repeat("A", 26): false, "WS_" + strings.Repeat("a", 26): false, "xs_" + strings.Repeat("a", 26): false, "": false, "ws_": false,
+	"ws_" + strings.Repeat("a", 25) + "/": false, "ws_" + strings.Repeat("a", 25) + "\x00": false, "ws_" + strings.Repeat("a", 25) + " ": false, "../ws_" + strings.Repeat("a", 26): false,
+	"ws_" + strings.Repeat("a", 25) + "é": false,
+}
+
+func TestTheWorkspaceIDShapeIsTheProvidersShape(t *testing.T) {
+	for id, want := range idShapeCases {
+		if got := isWorkspaceID(id); got != want {
+			t.Errorf("isWorkspaceID(%q) = %v, want %v", id, got, want)
+		}
 	}
 }

@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
 // ADR-031 amendment for ADR-038 A1 slice CS1 (task #1391): code-server of ONE workspace at a time, through the gate, on its own host(s) (console.code_hosts, never a console host).
@@ -75,8 +73,19 @@ func newCodeSurface(o *CodeOptions, console map[string]bool) (*codeSurface, erro
 	return cs, nil
 }
 
-// isWorkspaceID is the shape of a workspace id, the one the provider makes.
-func isWorkspaceID(s string) bool { return workspace.ValidID(s) }
+// isWorkspaceID is the shape of a workspace id, the one the provider makes: "ws_" and 26 base32 characters (a-z, 2-7). It mirrors workspace.ValidID, which this package may not import
+// (internal/workspace's own test allows one importer); the two tests that carry the same table of ids, here and in internal/workspace/codeid_test.go, keep them equal.
+func isWorkspaceID(s string) bool {
+	if len(s) != 3+26 || !strings.HasPrefix(s, "ws_") {
+		return false
+	}
+	for _, c := range s[3:] {
+		if !(c >= 'a' && c <= 'z' || c >= '2' && c <= '7') {
+			return false
+		}
+	}
+	return true
+}
 
 func codeSocketTransport(socket string) http.RoundTripper {
 	return &http.Transport{

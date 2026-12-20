@@ -3,6 +3,7 @@
 package docker
 
 import (
+	"context"
 	"io"
 	"net"
 	"os"
@@ -49,5 +50,23 @@ func TestTheCodeForwarderCarriesBytesOnItsOwnSocketForTheBridgesUid(t *testing.T
 	if err == nil {
 		f2.Close()
 		t.Error("a directory of another owner was accepted")
+	}
+}
+
+// A forwarder may only be opened under one of the two known names, and never under a path.
+func TestOnlyTheTwoKnownSocketNamesAreForwarderNames(t *testing.T) {
+	for _, name := range []string{"", "x.sock", "../code.sock", "a/code.sock", "code.sock/", "CODE.SOCK", "code.socket", "opencode.sock.", ".code.sock", "/code.sock"} {
+		if f, err := ListenForwarderAs(privDir(t), name, me(), OSPeerUID, func(context.Context) (net.Conn, error) { return nil, nil }); err == nil {
+			f.Close()
+			t.Errorf("the name %q was accepted", name)
+		}
+	}
+	for _, name := range []string{CodeSocketName, OpenCodeSocketName} {
+		f, err := ListenForwarderAs(privDir(t), name, me(), OSPeerUID, func(context.Context) (net.Conn, error) { return nil, nil })
+		if err != nil {
+			t.Errorf("the name %q: %v", name, err)
+			continue
+		}
+		f.Close()
 	}
 }
