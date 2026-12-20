@@ -59,8 +59,9 @@ func NetworkName(id workspace.ID) string   { return "cirak-ws-" + string(id) }
 
 // BuildBody makes the body of 7.3 from the template's limits. user is the image's own numeric user (never root: the provider checked it); secret is the host path of the
 // workspace's `opencode.password` (W3 makes it) and is mounted read-only when it is not empty; the provider refuses a secret that is not SecretInside, so every bind source
-// is inside `<state_dir>/<id>/`.
-func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, secret string) ContainerBody {
+// is inside `<state_dir>/<id>/`. appsDir is the host directory of Cirak's parts volume (VP1; empty for a template without apps): it is the one bind source outside `<state_dir>`, and
+// it is always read-only.
+func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, secret, appsDir string) ContainerBody {
 	dir := filepath.Join(stateDir, string(id))
 	m := []mount{
 		{Type: "bind", Source: filepath.Join(dir, "work"), Target: "/work"},
@@ -70,6 +71,10 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 	}
 	if secret != "" {
 		m = append(m, mount{Type: "bind", Source: secret, Target: "/run/secrets/opencode", ReadOnly: true})
+	}
+	if appsDir != "" {
+		// VP1: Cirak's parts, read-only at a fixed path: a workspace can never write the volume, and any image works
+		m = append(m, mount{Type: "bind", Source: appsDir, Target: AppsMount, ReadOnly: true})
 	}
 	return ContainerBody{
 		Image:  t.Image,
