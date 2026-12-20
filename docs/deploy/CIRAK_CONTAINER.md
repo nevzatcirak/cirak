@@ -8,26 +8,37 @@ operator owns). Using these files before that is your own experiment.
 
 ## What the files say
 
-- **One daemon access: the rootless socket.** The compose file mounts exactly one host path, the directory that holds the rootless daemon's socket (`CIRAK_WS_SOCKET_DIR`, required),
-  and gives the container the numeric group that owns it (`CIRAK_WS_SOCKET_GID`, required). **The rootful socket (`/var/run/docker.sock`) is never mounted**: a Cirak that held it would hold a
-  root-equivalent credential (ADR-038 Q1, D67). No other daemon path, store or API is named.
+- **One daemon access: the rootless socket, in a dedicated directory.** The compose file mounts exactly one host path, **a dedicated directory that holds only the socket** of the rootless daemon
+  (`CIRAK_WS_SOCKET_DIR`, required), **read-only**, and gives the container the numeric group that owns the socket (`CIRAK_WS_SOCKET_GID`, required). **The rootful socket
+  (`/var/run/docker.sock`) is never mounted**: a Cirak that held it would hold a root-equivalent credential (ADR-038 Q1, D67). **Never mount the rootless default directory**
+  (`$XDG_RUNTIME_DIR`, that is `/run/user/<uid>`): it also holds the user's D-Bus (a way to run code as the daemon's user), rootlesskit's API and rootless containerd's sockets, which is
+  more daemon access than the socket. No other daemon path, store or API is named.
+- **The dedicated socket directory (host side, yours to create).** Start the rootless daemon with `--host unix:///run/cirak-ws-sock/docker.sock` and make `/run/cirak-ws-sock` a directory of
+  **only that socket**, owned by the daemon's user (`cirak-ws`), **mode `0750`**, group a dedicated group (the one in `CIRAK_WS_SOCKET_GID`), for example the systemd tmpfiles line
+  `d /run/cirak-ws-sock 0750 cirak-ws cirak-ws-sock -`. This is the shape the Bridge's own socket check accepts (`CheckSocket`: the socket owned by neither root nor the Bridge's user and with no
+  access for others; every ancestor directory owned by root or the socket's owner and not writable by group or others). The container's group reaches the socket through that directory and nothing else.
 - **Never root, never widened.** `user` is a numeric non-root uid:gid; `read_only: true` with a `/tmp` tmpfs; `cap_drop: ALL`; `no-new-privileges`; no `privileged`, host PID, IPC or network, no
   devices, no published port, no `cap_add`.
 - **No secret anywhere.** Nothing in the image or the compose file is a secret value. A secret is only ever a **path to a file** inside the config volume, as everywhere in Cirak
   (docs/deploy/CREDENTIAL_FILES.md). The environment holds paths and addresses only.
 - **The release is verified before it is unpacked**, as `install.sh` and `cirak upgrade` do: the sha256 of the archive against `checksums.txt`, and the cosign bundle of `checksums.txt` against
   `https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/<the tag you build>` and the GitHub Actions issuer. The tag is a required build argument with no default.
-- **Every base image is yours and pinned by digest.** `FETCH_IMAGE` (curl, tar, grep, sha256sum and cosign) and `RUNTIME_IMAGE` (a minimal image) have **no default**; the build stops when `FETCH_IMAGE` is not
-  `name@sha256:...`. The compose file takes the image you built through `CIRAK_IMAGE` (required). Nothing here names a digest because none was checked.
+- **Every base image is yours and pinned by digest.** `FETCH_IMAGE` (curl, tar, grep, sha256sum and cosign) and `RUNTIME_IMAGE` (a minimal image) have **no default**; the build stops when **either** is not
+  `name@sha256:...`. The compose file takes the image you built through `CIRAK_IMAGE` (required; the message says "an image you pinned by digest": compose cannot check it). Nothing here names a digest because none was checked.
+- **A state directory the numeric user can write.** A named volume on a path that is absent from the image is created root-owned, so the image creates `/var/lib/cirak` **owned by 65532:65532** (the numeric user), and the
+  state volume takes that ownership when it is first created empty.
 - **State on volumes.** `cirak-state` (read-write) and `cirak-config` (read-only, `CIRAK_CONFIG=/etc/cirak/config.json`) are named volumes; the build context is empty (`.dockerignore`).
 
 ## UNVERIFIED (settled by a live check, not here)
 
 1. **How a container user may use the rootless socket.** This file tries one shape (`group_add` with the numeric group that owns the socket). Whether the container can then connect, and **only** to that
    socket, is not shown. Other shapes (a mapped uid, a socket proxy) are not tried. **If no mount gives the container the rootless socket and no other daemon access, the Cirak container does not ship.**
-2. Whether `cirak serve` runs on a read-only root filesystem with `HOME=/var/lib/cirak` and `XDG_STATE_HOME=/var/lib/cirak/state`, and whether the guarded key `workspace.docker.host` is accepted from a
+2. **That the directory holds only the socket**: the directory holds only the socket, which is `ls -la` as root showing one entry, and that a **read-only bind mount** of that directory still lets the container connect (a read-only mount does not stop the use of a socket in
+   Docker's documentation; connecting through this mount is not shown here).
+3. That the **pre-created state directory** is what makes the state volume writable by 65532 on first use (the ownership of an empty named volume is copied from the image; not shown here).
+4. Whether `cirak serve` runs on a read-only root filesystem with `HOME=/var/lib/cirak` and `XDG_STATE_HOME=/var/lib/cirak/state`, and whether the guarded key `workspace.docker.host` is accepted from a
    container's environment (the config file in the config volume is the other way).
-3. How the config volume is filled (`cirak init` is interactive; nothing here designs it) and whether the cosign bundle, `curl` and the base images behave as described on your registry mirror.
+5. How the config volume is filled (`cirak init` is interactive; nothing here designs it) and whether the cosign bundle, `curl` and the base images behave as described on your registry mirror.
 
 ## Checking the files (no daemon, no build)
 

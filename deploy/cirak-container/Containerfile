@@ -17,11 +17,13 @@ ARG RUNTIME_IMAGE
 
 FROM ${FETCH_IMAGE} AS fetch
 ARG FETCH_IMAGE
+ARG RUNTIME_IMAGE
 ARG CIRAK_VERSION
 ARG TARGETARCH
 # no shell word of the release is trusted until it is verified: a tag-only base, an unpinned argument or a missing tag stops the build here
 RUN set -eu; \
     case "${FETCH_IMAGE}" in *@sha256:*) ;; *) echo "FETCH_IMAGE must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1;; esac; \
+    case "${RUNTIME_IMAGE}" in *@sha256:*) ;; *) echo "RUNTIME_IMAGE must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1;; esac; \
     case "${CIRAK_VERSION}" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "CIRAK_VERSION must be a release tag such as v0.3.0" >&2; exit 1;; esac; \
     case "${TARGETARCH}" in amd64|arm64) ;; *) echo "TARGETARCH must be amd64 or arm64" >&2; exit 1;; esac; \
     archive="cirak_linux_${TARGETARCH}.tar.gz"; \
@@ -37,10 +39,13 @@ RUN set -eu; \
     sha256sum -c want.txt; \
     tar -xzf "${archive}" cirak; \
     test -f cirak; test ! -L cirak; \
-    chmod 0555 cirak
+    chmod 0555 cirak; \
+    mkdir /skel /skel/cirak
 
 FROM ${RUNTIME_IMAGE}
 COPY --from=fetch --chmod=0555 /dl/cirak /usr/local/bin/cirak
+# a named volume on a path that is absent from the image is created root-owned, so the numeric user could not write the state volume: the directory exists, owned by that user
+COPY --from=fetch --chown=65532:65532 /skel/cirak /var/lib/cirak
 # a numeric non-root user and group: no passwd entry is needed, and root is never the user. Nothing else is installed; no secret, config or state is in the image.
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/cirak"]
