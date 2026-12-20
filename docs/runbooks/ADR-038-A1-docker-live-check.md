@@ -20,7 +20,7 @@ template for a small Go repo and see `go version` inside" cannot be done with th
 | Slice | State when this page was written | Effect on this sitting |
 |---|---|---|
 | TW1 (template format 2), T1 (resolver), RG1 (registries), T2 (build step), VP1 (read-only volume), CC1 (experimental Cirak container) | merged (PRs #1322, #1334, #1345, #1381, #1380, #1398) | parsing and validation are RUNNABLE (1.x, 2.x); resolver and build are not called by any command |
-| CS1 (code-server through the console gate) | **PR #1419, open, not on `main`** | 5.x is BLOCKED |
+| CS1 (code-server through the console gate) | merged (PR #1419); the gate, the provider's `CodeServer` and the forwarder are on `main`, but nothing starts code-server, no `Upstream` is built, and the `cirak console serve` keys for the code surface are not wired | 5.1 stays BLOCKED |
 | AG1 (the workspace agent's holder scan) | merged (PR #1402); `cmd/cirak-ws-agent` is on `main`, the Bridge does not call it yet | 6.1 is RUNNABLE by hand (the agent's own answer) and BLOCKED through the Bridge |
 | the wiring (the Bridge uses the provider; a way to create a workspace) | **not built** (W3 and W4 are "fake daemon only") | 4.x is BLOCKED |
 
@@ -297,7 +297,7 @@ Verdict line: `4.2: removal by the Bridge's uid of container-made files: PASS | 
 
 ### 5.1 No published port and one workspace per socket
 
-**BLOCKED**: PR #1419 is open and the Bridge does not start code-server (`Upstream` is not built, `CodeServerCommand()` runs nothing).
+**BLOCKED**: PR #1419 is merged, but the Bridge does not start code-server (`Upstream` is not built, `CodeServerCommand()` runs nothing), no code-server binary is on the volume and the console keys for the code surface are not wired.
 
 Who: `cirak` (the console gate runs as the Bridge's second process) and a browser of the operator.
 
@@ -307,7 +307,7 @@ UNVERIFIED claims this step would settle (the CS1 limits): **code-server behind 
 
 The part that can be checked now, by hand, is only the absence of a port, as in 4.1.
 
-Verdict line: `5.1: BLOCKED (PR #1419 open, no code-server binary)`.
+Verdict line: `5.1: BLOCKED (no Upstream, no code-server binary, console keys not wired)`.
 
 ## 6. The agent's holder scan: attach a terminal, a Claude start is refused (AG1)
 
