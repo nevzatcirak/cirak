@@ -260,6 +260,9 @@ func (c *copier) protectDir(dir string) error {
 
 var errProtectedWalk = errors.New("too many entries")
 
+// afterList is a test seam: called after a directory was listed and before its entries are visited (nil in production).
+var afterList func(rel string)
+
 // readDir lists the directory at rel (slash separated, "" is the root) THROUGH the root handle, so no component of the path is followed out of the source, and only if it is
 // still the directory the walk saw (want): a directory swapped for a link after it was listed is refused.
 func (c *copier) readDir(rel string, want os.FileInfo) ([]os.DirEntry, error) {
@@ -283,6 +286,9 @@ func (c *copier) walk(rel string, denied bool, want os.FileInfo) error {
 	es, err := c.readDir(rel, want)
 	if err != nil {
 		return fmt.Errorf("%w: a directory cannot be read", ErrContext)
+	}
+	if afterList != nil {
+		afterList(rel)
 	}
 	for _, e := range es {
 		name := e.Name()

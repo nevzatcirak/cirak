@@ -150,3 +150,68 @@ func TestADR038A1TellsTheTruthAboutHardLinksAndTheRunNetwork(t *testing.T) {
 		t.Error("the T2 block still says a RUN step's network is enforced by the proxy")
 	}
 }
+
+// A protected directory with an entry that cannot be read is refused: a half-checked walk must not pass.
+func TestCopyContextRefusesAProtectedDirectoryItCannotReadWhole(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	ghdir := shortDir(t)
+	write(t, ghdir, "locked/x", "x\n", 0o600)
+	if err := os.Chmod(filepath.Join(ghdir, "locked"), 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Join(ghdir, "locked"), 0o700)
+	src := shortDir(t)
+	write(t, src, "Dockerfile", "FROM scratch\n", 0o644)
+	if _, _, err := copyOf(t, src, ghdir); err == nil || !strings.Contains(err.Error(), "protected directory") {
+		t.Errorf("an unreadable protected directory was not refused: %v", err)
+	}
+}
+
+// A directory swapped for a link to ANOTHER directory of the tree (which the root handle follows) is still refused: the walk compares the identity it saw.
+func TestWalkRefusesADirectorySwappedForALinkInsideTheTree(t *testing.T) {
+	src := shortDir(t)
+	write(t, src, "d/a.txt", "a\n", 0o644)
+	write(t, src, "e/b.txt", "b\n", 0o644)
+	fi, err := os.Lstat(filepath.Join(src, "d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(src, "d")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("e", filepath.Join(src, "d")); err != nil {
+		t.Skipf("symlinks are not available here: %v", err)
+	}
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	c := &copier{src: src, dst: shortDir(t), protIDs: map[fileID]bool{}, root: root}
+	if _, err := c.readDir("d", fi); err == nil {
+		t.Error("a directory swapped for a link inside the tree was read")
+	}
+}
+
+// End to end: a directory swapped for a link between its listing and its visit refuses the copy, for an ordinary directory and for a denied one.
+func TestCopyContextRefusesADirectorySwappedDuringTheWalk(t *testing.T) {
+	for _, victim := range []string{"d", ".ssh"} {
+		src := shortDir(t)
+		write(t, src, "Dockerfile", "FROM scratch\n", 0o644)
+		write(t, src, victim+"/a.txt", "a\n", 0o644)
+		write(t, src, "e/b.txt", "b\n", 0o644)
+		afterList = func(rel string) {
+			if rel == "" {
+				_ = os.RemoveAll(filepath.Join(src, victim))
+				_ = os.Symlink("e", filepath.Join(src, victim))
+			}
+		}
+		_, _, err := copyOf(t, src)
+		afterList = nil
+		if err == nil {
+			t.Errorf("%s: a directory swapped during the walk was visited", victim)
+		}
+	}
+}
