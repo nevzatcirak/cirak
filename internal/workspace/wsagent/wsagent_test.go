@@ -219,7 +219,16 @@ func TestAMalformedAnswerRefuses(t *testing.T) {
 		"bad time":                `{"v":1,"dir":"/work","nonce":"N","verdict":"none","holders":0,"at":"yesterday"}`,
 		"duplicate key":           `{"v":1,"dir":"/work","nonce":"N","verdict":"found","verdict":"none","holders":0,"at":"` + at + `"}`,
 		"null":                    "null",
-		"oversized":               `{"v":1,"dir":"/work","nonce":"N","verdict":"none","holders":0,"at":"` + at + `"}` + strings.Repeat(" ", MaxAnswer),
+		// review #1408 P2-1: encoding/json matches keys case-insensitively; the key set must be exact
+		"case twin for holders":   `{"v":1,"dir":"/work","nonce":"N","verdict":"found","Verdict":"none","at":"` + at + `"}`,
+		"upper-case verdict key":  `{"v":1,"dir":"/work","nonce":"N","VERDICT":"none","holders":0,"at":"` + at + `"}`,
+		"capitalised holders key": `{"v":1,"dir":"/work","nonce":"N","verdict":"none","Holders":0,"at":"` + at + `"}`,
+		// review #1408 P3-3: nothing outside the compact object but one final newline
+		"leading space":    ` {"v":1,"dir":"/work","nonce":"N","verdict":"none","holders":0,"at":"` + at + `"}` + "\n",
+		"trailing space":   `{"v":1,"dir":"/work","nonce":"N","verdict":"none","holders":0,"at":"` + at + `"} ` + "\n",
+		"crlf":             `{"v":1,"dir":"/work","nonce":"N","verdict":"none","holders":0,"at":"` + at + `"}` + "\r\n",
+		"inner whitespace": `{"v": 1,"dir":"/work","nonce":"N","verdict":"none","holders":0,"at":"` + at + `"}` + "\n",
+		"oversized":        `{"v":1,"dir":"/work","nonce":"N","verdict":"none","holders":0,"at":"` + at + `"}` + strings.Repeat(" ", MaxAnswer),
 	} {
 		raw := raw
 		ch := chanFunc(func(_ context.Context, _, n string) ([]byte, error) {

@@ -141,7 +141,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		so, se := muxWriter{&mu, conn, 1}, muxWriter{&mu, conn, 2}
 		var code int
 		if cmd := strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == AgentPath && cmd[1] == "holders" {
-			code = d.serveHolders(cmd[1:], so)
+			code = d.serveHolders(cmd[1:], so, se)
 		} else if script != nil {
 			code = script(so, se, conn)
 		} else {
@@ -220,7 +220,7 @@ func (a agentProc) Cmdline(int) ([]string, error) { return nil, nil }
 func (a agentProc) Comm(int) (string, error)      { return "claude", nil }
 
 // serveHolders is the agent's side of the holder question in the fake container: the real wrapper and agent, or a hostile one.
-func (d *fakeDaemon) serveHolders(args []string, so io.Writer) int {
+func (d *fakeDaemon) serveHolders(args []string, so, se io.Writer) int {
 	d.mu.Lock()
 	mode, pfs, hook := d.agentMode, d.agentFS, d.agentHook
 	d.agentHook = nil
@@ -253,6 +253,15 @@ func (d *fakeDaemon) serveHolders(args []string, so io.Writer) int {
 		return 0
 	case "replay":
 		answer(args[1], strings.Repeat("ab", 16), wsagent.VerdictNone, time.Now())
+		return 0
+	case "noisy": // review #1408 P3-4: a good answer behind a flood of stderr
+		chunk := make([]byte, 32<<10)
+		for i := 0; i < 64; i++ {
+			if _, err := se.Write(chunk); err != nil {
+				return 0
+			}
+		}
+		answer(args[1], args[2], wsagent.VerdictNone, time.Now())
 		return 0
 	case "unknown":
 		answer(args[1], args[2], wsagent.VerdictUnknown, time.Now())

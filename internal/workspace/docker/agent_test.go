@@ -107,6 +107,7 @@ func TestAClaudeStartIsRefusedWithoutAFreshNone(t *testing.T) {
 		{"stale", nil, workspace.ReasonAgentAnswer},
 		{"replay", nil, workspace.ReasonAgentAnswer},
 		{"unknown", nil, workspace.ReasonAgentAnswer},
+		{"noisy", nil, workspace.ReasonAgentAnswer},                                                          // a stream over its total bound is no answer
 		{"", agentProc{77: {AppsMount + "/bin/claude", "/work"}}, workspace.ReasonSessionHeld},               // a human's claude --resume in a code-server terminal
 		{"", agentProc{77: {AppsMount + "/bin/claude", "/"}}, workspace.ReasonSessionHeld},                   // at an ancestor
 		{"", agentProc{77: {AppsMount + "/bin/claude", "/work/sub/deeper"}}, workspace.ReasonSessionHeld},    // below
