@@ -39,7 +39,7 @@
 <tr data-state="denied"><td>mcp</td><td><code>claude.ai Indeed</code></td><td><span class="chip chip--error">denied</span></td></tr>
 </tbody></table></div>
 
-<p class="label">A denied connector is listed and can never be approved. An approval writes exactly the names marked approved or new, and drops those marked removed.</p>
+<p class="label">A denied connector is listed and can never be approved. An approval writes exactly the names marked approved, builtin or new, and drops those marked removed. A builtin plugin needs no approval.</p>
 <p><button class="btn btn--primary" type="button" id="ext-approve" data-worker="w1" data-digest="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" hidden>Approve the observed set (2 new, 1 removed)</button>
 <span class="label" id="ext-result" role="status"></span></p>
 <noscript><p class="label">Approving from the console needs the page script. The host command <code>cirak claude extensions approve w1</code> does the same.</p></noscript>

@@ -1,0 +1,40 @@
+# Status: experimental, not supported, not shipped (ADR-038 A1 slice CC1, task #1394).
+# UNVERIFIED: how a container user is allowed to use the rootless cirak-ws daemon's socket (ADR-038 A1 1.2 item 4). This file tries ONE shape (a numeric supplementary
+# group that owns the socket, `group_add`); whether it works on a real host is not shown. The Cirak container does not ship without a mount that gives it that socket
+# and no other daemon access.
+#
+# The ONLY daemon access is ONE dedicated directory that holds only the socket of the rootless daemon (CIRAK_WS_SOCKET_DIR, required), mounted read-only. It is NEVER the
+# rootless default directory ($XDG_RUNTIME_DIR, that is /run/user/<uid>): that one also holds the user's D-Bus, rootlesskit's API and rootless containerd's sockets, which
+# would be more daemon access than the socket. Start the rootless daemon with `--host unix:///run/cirak-ws-sock/docker.sock` and give the directory to the group below.
+# The rootful socket (/var/run/docker.sock) is never mounted, nothing is privileged, nothing runs as root, no port is published and no secret is in this file: a secret is
+# only ever a path to a file inside the config volume.
+#
+# Required variables (the file refuses to start without them): CIRAK_IMAGE (the image you built, pinned by digest), CIRAK_WS_SOCKET_DIR (the dedicated, socket-only
+# directory of the rootless daemon on the host), CIRAK_WS_SOCKET_GID (the numeric group that owns that socket).
+name: cirak-experimental
+services:
+  cirak:
+    image: ${CIRAK_IMAGE:?set CIRAK_IMAGE to an image you pinned by digest}
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    group_add:
+      - ${CIRAK_WS_SOCKET_GID:?set CIRAK_WS_SOCKET_GID to the numeric group that owns the rootless socket}
+    environment:
+      - CIRAK_WORKSPACE_DOCKER_HOST=unix:///run/cirak-ws/docker.sock
+      - CIRAK_CONFIG=/etc/cirak/config.json
+      - HOME=/var/lib/cirak
+      - XDG_STATE_HOME=/var/lib/cirak/state
+    volumes:
+      - ${CIRAK_WS_SOCKET_DIR:?set CIRAK_WS_SOCKET_DIR to the dedicated directory that holds only the socket of the rootless daemon}:/run/cirak-ws:ro
+      - cirak-config:/etc/cirak:ro
+      - cirak-state:/var/lib/cirak
+    tmpfs:
+      - /tmp
+    restart: "no"
+volumes:
+  cirak-config:
+  cirak-state:

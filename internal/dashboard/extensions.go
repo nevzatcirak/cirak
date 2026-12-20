@@ -49,7 +49,7 @@ const (
 var (
 	workerNameRe = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
 	digestRe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	extStates    = map[string]string{"approved": "chip chip--ok", "new": "chip chip--warn", "denied": "chip chip--error", "removed": "chip chip--outline"}
+	extStates    = map[string]string{"approved": "chip chip--ok", "new": "chip chip--warn", "denied": "chip chip--error", "removed": "chip chip--outline", "builtin": "chip chip--outline"}
 )
 
 // blockedSentences are the closed reasons the page gives; an unknown word gets the owner_unknown sentence (fail closed).
@@ -111,7 +111,7 @@ var extensionsTemplate = template.Must(template.New("ext").Parse(`<!doctype html
 {{range .Rows}}<tr data-state="{{.State}}"><td>{{.Kind}}</td><td><code>{{.Name}}</code></td><td><span class="{{.Class}}">{{.State}}</span></td></tr>
 {{end}}</tbody></table></div>
 {{else}}<p>No plugin or MCP server is recorded.</p>{{end}}
-<p class="label">A denied connector is listed and can never be approved. An approval writes exactly the names marked approved or new, and drops those marked removed.</p>
+<p class="label">A denied connector is listed and can never be approved. An approval writes exactly the names marked approved, builtin or new, and drops those marked removed. A builtin plugin needs no approval.</p>
 {{if .BlockedText}}<p class="label">Approval from the console is off in this deployment: {{.BlockedText}}. Approve on the host with <code>cirak claude extensions approve {{.Worker}}</code>.</p>
 {{else if .Approvable}}<p><button class="btn btn--primary" type="button" id="ext-approve" data-worker="{{.Worker}}" data-digest="{{.Digest}}" hidden>Approve the observed set ({{.New}} new, {{.Removed}} removed)</button>
 <span class="label" id="ext-result" role="status"></span></p>
