@@ -349,7 +349,8 @@ func workerRootState(ctx context.Context, d workerDeps, env []string, root, url 
 	}
 	// git finds a repository UPWARDS: a plain directory inside another clone would answer with that clone's origin. The root counts as a clone only when it holds its own .git
 	// (a directory, or the file of a linked worktree).
-	if gi, e := os.Lstat(filepath.Join(root, ".git")); e != nil || gi.Mode()&fs.ModeSymlink != 0 || !(gi.IsDir() || gi.Mode().IsRegular()) {
+	// Lstat: a link is neither a directory nor a regular file, so a .git link is refused too
+	if gi, e := os.Lstat(filepath.Join(root, ".git")); e != nil || !(gi.IsDir() || gi.Mode().IsRegular()) {
 		return false, fmt.Errorf("%s exists with other content (not a clone of %s): refusing to touch it; choose another worker name or move it away", root, url)
 	}
 	origin, err := d.git(ctx, root, env, "config", "--local", "--no-includes", "--get", "remote.origin.url")
