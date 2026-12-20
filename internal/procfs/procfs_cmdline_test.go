@@ -1,4 +1,4 @@
-package claudewire
+package procfs
 
 import (
 	"context"
