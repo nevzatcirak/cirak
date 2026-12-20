@@ -183,3 +183,24 @@ func TestT7PartialHistoryReasonIsNotTheTerminalRunSentence(t *testing.T) {
 		t.Errorf("partial history page:\n%s", sec)
 	}
 }
+
+// The merge of T4 (the rail) and T7 (the tail): the tail page returns before the rail is built, so even a model that carries rail data shows no rail on it,
+// and the tail page does not say "Session at a glance" (task #1415, review #1405 N1).
+func TestT7TheTailPageHasNoRail(t *testing.T) {
+	m := tailModel(tailEntry("user", "text", "", "hello from the terminal"))
+	m.ToolCounts = []ToolCount{{Name: "Read", Count: 5}}
+	m.SubagentCalls = 3
+	m.Changes = []FileChange{{Path: "internal/x.go", Edits: 1, Added: 2, Removed: 1}}
+	code, body, _ := trGet(t, newTrSource(m), trPage)
+	if code != http.StatusOK {
+		t.Fatalf("code %d", code)
+	}
+	if !strings.Contains(body, "hello from the terminal") {
+		t.Fatalf("the tail is not on the page")
+	}
+	for _, bad := range []string{`class="tr-rail"`, "Session at a glance", "Read ×5", "internal/x.go"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the tail page shows rail content %q", bad)
+		}
+	}
+}

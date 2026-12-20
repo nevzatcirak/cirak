@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -72,8 +73,13 @@ func newExecRig(t *testing.T, mod func(*Config)) *execRig {
 		t.Skip("the wrapper runs real processes: Linux only")
 	}
 	dir := t.TempDir()
+	tree := goodTree() // VP1: the wrapper and the Claude CLI come from the read-only volume, pinned by the template
 	r := newRig(t, func(c *Config) {
 		c.StateDir = dir
+		c.Templates = appsTemplates(t, digestOf(t, tree), `"claude_cli":true`)
+		c.AppsDir = appsDir
+		c.AppsFS = func(string) fs.FS { return tree }
+		c.FS.(*fakeFS).dirTree(appsDir, FileInfo{Mode: os.ModeDir | 0o755, UID: 1000, GID: 1000})
 		c.ClaudeRunMax = 60 * time.Second
 		c.ClaudeReapWitness = func(context.Context, workspace.ID) (bool, error) { return true, nil } // a witness that sees nothing left (W4 fix #1173)
 		if mod != nil {
@@ -87,7 +93,7 @@ func newExecRig(t *testing.T, mod func(*Config)) *execRig {
 		}
 	}
 	ctx := context.Background()
-	if _, err := r.p.Create(ctx, workspace.Spec{ID: wsA, Template: "go-worker", Root: "/srv/work/proj"}); err != nil {
+	if _, err := r.p.Create(ctx, workspace.Spec{ID: wsA, Template: "claude-ws", Root: "/srv/work/proj"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.p.Start(ctx, wsA); err != nil {
@@ -113,6 +119,9 @@ func (r *execRig) execBodies() []map[string]any {
 		if strings.HasSuffix(rq.Path, "/exec") {
 			var b map[string]any
 			_ = json.Unmarshal(rq.Body, &b)
+			if c := strs(b["Cmd"]); len(c) == 2 && strings.HasPrefix(c[0], AppsMount+"/bin/") && (c[1] == "version" || c[1] == "--version") {
+				continue // VP1: the start-time probe of an app is not one of the run's execs
+			}
 			out = append(out, b)
 		}
 	}
@@ -164,7 +173,7 @@ func TestTheSpecMapsToTheExecBodyExactly(t *testing.T) {
 		t.Fatalf("exec bodies %d, want 1 (no sandbox probe for a profile that is not the worker's)", len(bodies))
 	}
 	wantEnv := []any{"PATH=/usr/bin:/bin", "HOME=/home/ws", "LANG=C.UTF-8", "TERM=dumb", "CLAUDE_CONFIG_DIR=/home/ws/.claude", "CW_UUID=" + uuidT}
-	cmd := []any{DefaultWrapper, "run", "--deadline-seconds", "60", "--", DefaultClaude}
+	cmd := []any{WrapperPath, "run", "--deadline-seconds", "60", "--", ClaudePath}
 	for _, a := range s.Argv {
 		cmd = append(cmd, a)
 	}
@@ -299,7 +308,7 @@ func TestTheRunCapStopsTheChildAndProvesItReaped(t *testing.T) {
 	if empty, _ := c.GroupEmpty(); !empty {
 		t.Fatal("the group")
 	}
-	if b := r.execBodies(); len(b) != 1 || !reflect.DeepEqual(strs(b[0]["Cmd"])[:4], []string{DefaultWrapper, "run", "--deadline-seconds", "1"}) {
+	if b := r.execBodies(); len(b) != 1 || !reflect.DeepEqual(strs(b[0]["Cmd"])[:4], []string{WrapperPath, "run", "--deadline-seconds", "1"}) {
 		t.Fatalf("the deadline is not the run cap: %v", b)
 	}
 }
@@ -358,7 +367,7 @@ func TestTheWorkerProfileRefusesToStartWhenTheSandboxIsNotActive(t *testing.T) {
 	if _, err := r.spawner(t).Start(worker); err == nil {
 		t.Fatal("the worker profile started without an active sandbox")
 	}
-	if b := r.execBodies(); len(b) != 1 || !reflect.DeepEqual(strs(b[0]["Cmd"]), []string{DefaultWrapper, "probe-sandbox"}) {
+	if b := r.execBodies(); len(b) != 1 || !reflect.DeepEqual(strs(b[0]["Cmd"]), []string{WrapperPath, "probe-sandbox"}) {
 		t.Fatalf("execs %v", b)
 	}
 	// an argv that does not say "--permission-mode default" (the single-user profile) is probed too: absent, twice, or another mode
