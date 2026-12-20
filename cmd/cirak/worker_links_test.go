@@ -219,7 +219,7 @@ func TestWorkerAddGhFromCopiesTheLoginWhenTheTokenCanReadTheRepository(t *testin
 	if m := wkMode(t, dst); m != 0o600 {
 		t.Errorf("mode %04o, want 0600", m)
 	}
-	if len(h.apiEnvs) != 1 || h.apiEnvs[0] != filepath.Dir(src)+"|api repos/nevzatcirak/cirak" {
+	if len(h.apiEnvs) != 2 || h.apiEnvs[0] != filepath.Dir(src)+"|api repos/nevzatcirak/cirak" { // the source first, then the copy under the new worker (F1449-FIX-D)
 		t.Errorf("the repository check %v", h.apiEnvs)
 	}
 	if len(h.sleeps) != 0 {
@@ -281,7 +281,7 @@ func TestWorkerAddGhFromRefuses(t *testing.T) {
 	}
 }
 
-// An existing hosts.yml of the new worker is never overwritten, even a stale one: the refusal names the file and the source token is not even asked about.
+// An existing hosts.yml of the new worker is never overwritten, even a stale one: the source token is asked once (the read check comes before the copy), then the link is refused, the refusal names the file, and no check runs under the new worker.
 func TestWorkerAddGhFromNeverOverwritesALogin(t *testing.T) {
 	h := newWKHost(t)
 	h.apiOK, h.claudeLoggedIn = true, true
@@ -298,6 +298,9 @@ func TestWorkerAddGhFromNeverOverwritesALogin(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(dst); !strings.Contains(string(got), "STALE") || strings.Contains(string(got), "FAKE-USER") {
 		t.Errorf("the existing login was overwritten: %q", got)
+	}
+	if len(h.apiEnvs) != 1 {
+		t.Errorf("repository checks %v: the source once, and none under the new worker after a refused copy", h.apiEnvs)
 	}
 	if !strings.Contains(h.out.String(), "not overwritten") {
 		t.Errorf("output:\n%s", h.out.String())

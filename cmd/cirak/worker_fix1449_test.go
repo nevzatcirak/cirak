@@ -113,7 +113,7 @@ func TestWorkerAddPollIsBoundedByTheClockEvenWhenEachCheckIsSlow(t *testing.T) {
 	if code := h.run("add", "b", "--repo", "nevzatcirak/cirak"); code != 1 {
 		t.Fatalf("code %d\n%s", code, h.out.String())
 	}
-	if h.elapsed > 10*time.Minute+2*h.checkCost+workerPollEvery {
+	if h.elapsed > 10*time.Minute+4*h.checkCost+workerPollEvery { // the first check before the poll and the last one that was started in time
 		t.Errorf("the poll ran %v for a 10 minute bound", h.elapsed)
 	}
 	if n := len(h.sleeps); n >= 200 || n < 5 {
@@ -319,5 +319,3 @@ func TestProdWorkerGitInterruptsBeforeItKills(t *testing.T) {
 		t.Error("git was killed without an interrupt first")
 	}
 }
-
-

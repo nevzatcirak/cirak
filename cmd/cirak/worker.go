@@ -39,9 +39,13 @@ const workerUsage = `usage: cirak worker add <worker> --repo <owner/repo> [--lif
        cirak worker remove <worker> [--delete-files] [--no-restart] [--config PATH]
 
 add     sets up one Claude worker (D85): clone, private directories, git identity, config, guided logins, worker checks, restart.
-        A rerun of a finished setup changes nothing. The links of the missing logins are printed (--json: one JSON document on stdout) and the
-        command waits for them (up to 10 minutes, Ctrl-C safe, --no-wait to skip). --gh-from copies the GitHub login of an existing worker
-        after its token has been checked against the repository.
+        A rerun of a finished setup changes nothing. The links of the missing logins are printed and the command waits for them (up to
+        10 minutes by the clock; Ctrl-C stops the wait and a running git, finished steps are kept; --no-wait checks once and goes on).
+        --json prints one JSON document on stdout (the steps go to stderr); no JSON on stdout means the command stopped earlier (before the
+        login step): read the exit code and stderr. For scripts and agents: scripts add --no-wait, or the default wait holds the document back.
+        --gh-from copies the GitHub login of an existing worker after its token can read the repository (GET only; write permissions are not checked),
+        checked under that worker and again under the new one. The two workers then share ONE token: its
+        expiry, revocation and repository scope are the source's (D79 says one token per worker and repository; this is a convenience).
 remove  takes the worker out of harness.claude.worker_roots. The clone and the logins stay unless --delete-files is given and
         confirmed by typing the worker's name.
 `
@@ -528,7 +532,7 @@ func workerRestart(o workerOptions, d workerDeps, st workerStep, cfgPath string,
 	case !changed:
 		st.say("skipped", "restart: the config did not change (if an earlier run stopped before its restart, run cirak restart)")
 	default:
-		if err := d.restart(cfgPath, io.Discard, io.Discard); err != nil { // RED stub: the real writers come with the fix
+		if err := d.restart(cfgPath, d.stdout, d.stderr); err != nil {
 			st.say("FAILED", "restart: %v (the config is written; run cirak restart)", err)
 			return false
 		}
@@ -775,7 +779,7 @@ func runWorkerRemove(o workerOptions, d workerDeps) int {
 func productionWorker(args []string, getenv func(string) string) int {
 	home := processHome
 	uid := os.Geteuid()
-	ictx, istop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ictx, istop := workerSignalContext(args)
 	defer istop()
 	d := workerDeps{interrupt: ictx, sys: os.Getenv, home: home, uid: uid, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now, random: cryptorand.Reader,
 		git: prodWorkerGit, status: prodWorkerStatus}
@@ -805,8 +809,10 @@ func productionWorker(args []string, getenv func(string) string) int {
 		prodWorkerDoctor(rep, getenv, cfgPath, uid, h)
 		return rep.refused
 	}
-	d.restart = func(cfgPath string, _, _ io.Writer) error {
-		if code := runService("restart", []string{"--config", cfgPath}, productionServiceDeps(getenv)); code != 0 {
+	d.restart = func(cfgPath string, stdout, stderr io.Writer) error {
+		sd := productionServiceDeps(getenv)
+		sd.stdout, sd.stderr, sd.runner = stdout, stderr, execServiceRunner{stdout: stdout, stderr: stderr}
+		if code := runService("restart", []string{"--config", cfgPath}, sd); code != 0 {
 			return fmt.Errorf("cirak restart exited %d", code)
 		}
 		return nil
@@ -869,7 +875,9 @@ func prodWorkerGit(ctx context.Context, dir string, env []string, args ...string
 	cmd.Dir, cmd.Env, cmd.Stdin = dir, env, nil
 	var out, errOut limitedBuffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
-	cmd.WaitDelay = 2 * time.Second
+	// a cancelled run gets SIGINT first, so git can remove a half-made clone; WaitDelay is the kill that follows
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Run(); err != nil {
 		last := strings.TrimSpace(errOut.String())
 		if i := strings.LastIndexByte(last, '\n'); i >= 0 {
@@ -904,5 +912,13 @@ func prodWorkerStatus(ctx context.Context, env []string, argv ...string) int {
 	return 0
 }
 
-// workerSignalContext is a RED stub (F1449-FIX-D).
-func workerSignalContext(args []string) (context.Context, func()) { return nil, func() {} }
+// workerSignalContext is the Ctrl-C and SIGTERM context of `cirak worker add` and of nothing else: `remove` keeps the default signal behaviour (its confirmation read
+// cannot be interrupted by a context, so a swallowed signal would leave it stuck). Once the first signal arrived the handler is removed, so a second Ctrl-C kills.
+func workerSignalContext(args []string) (context.Context, func()) {
+	if len(args) == 0 || args[0] != "add" {
+		return nil, func() {}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() { <-ctx.Done(); stop() }()
+	return ctx, stop
+}
