@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -317,5 +319,67 @@ func TestProdWorkerGitInterruptsBeforeItKills(t *testing.T) {
 	_, _ = prodWorkerGit(ctx, dir, []string{"PATH=/usr/bin:/bin"}, "clone", "x", "y")
 	if b, _ := os.ReadFile(marker); !strings.Contains(string(b), "INT") {
 		t.Error("git was killed without an interrupt first")
+	}
+}
+
+// The service runner writes to the writers it is given (the restart of `worker add --json` must not reach the process's own stdout).
+func TestExecServiceRunnerWritesToItsOwnWriters(t *testing.T) {
+	var out, errb bytes.Buffer
+	r := execServiceRunner{stdout: &out, stderr: &errb}
+	if err := r.Run(context.Background(), "sh", "-c", "echo to-out; echo to-err >&2"); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "to-out\n" || errb.String() != "to-err\n" {
+		t.Errorf("out %q err %q", out.String(), errb.String())
+	}
+}
+
+// C P3-2: a status check of the poll cannot outlive the poll's end: the context it gets has the deadline.
+func TestWorkerAddPollChecksCarryTheDeadline(t *testing.T) {
+	h := newWKHost(t)
+	deps := h.deps()
+	var late int
+	inner := deps.status
+	start := deps.now()
+	calls := 0
+	deps.status = func(ctx context.Context, env []string, argv ...string) int {
+		if calls++; calls <= 2 {
+			return inner(ctx, env, argv...) // the first check of both logins, before the poll
+		}
+		if dl, ok := ctx.Deadline(); !ok || dl.After(start.Add(10*time.Minute+time.Second)) {
+			late++
+		}
+		return inner(ctx, env, argv...)
+	}
+	h.out.Reset()
+	h.errOut.Reset()
+	if code := runWorker([]string{"add", "b", "--repo", "nevzatcirak/cirak"}, deps); code != 1 {
+		t.Fatalf("code %d", code)
+	}
+	if late != 0 {
+		t.Errorf("%d check(s) of the poll had no deadline or one past the bound", late)
+	}
+}
+
+// A P2-1: a second Ctrl-C kills `cirak worker add` (the handler is removed once the first signal arrived). Run in a child process, because the second signal kills it.
+func TestWorkerSignalContextSecondSignalKills(t *testing.T) {
+	if os.Getenv("CIRAK_TEST_SIGNAL_CHILD") == "1" {
+		ctx, _ := workerSignalContext([]string{"add", "b"})
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		<-ctx.Done()
+		time.Sleep(200 * time.Millisecond) // the handler is removed after the first signal
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		time.Sleep(5 * time.Second)
+		os.Exit(0) // not killed: the test fails
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWorkerSignalContextSecondSignalKills$")
+	cmd.Env = append(os.Environ(), "CIRAK_TEST_SIGNAL_CHILD=1")
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		t.Fatalf("the second Ctrl-C did not kill the process: %v", err)
+	}
+	if ws, ok := ee.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGINT {
+		t.Errorf("exit %v, want death by SIGINT", err)
 	}
 }
