@@ -103,6 +103,7 @@ type jsResult struct {
 		ReplaceState []string `json:"replaceState"`
 		Notes        []string `json:"notes"`
 		Reloads      int      `json:"reloads"`
+		Focus        int      `json:"focus"`
 		Copied       []string `json:"copied"`
 		Storage      []struct {
 			Op    string `json:"op"`
@@ -119,6 +120,7 @@ type jsResult struct {
 	} `json:"times"`
 	Live        string `json:"live"`
 	StatusInner string `json:"statusInner"`
+	Active      string `json:"active"` // ADR-041 T5: the id of the focused element ("body" for none)
 }
 
 func (r jsResult) step(t *testing.T, i int) (fetches int, pending []int64, aborted int) {
@@ -155,6 +157,8 @@ func scriptPathsFor(scenario map[string]any) []string {
 			names = append(names, scriptDetail)
 		case domHasID(dom, "audit-filter"):
 			names = append(names, scriptAudit)
+		case domHasID(dom, "tr-live"):
+			names = append(names, scriptTranscript)
 		}
 	}
 	out := make([]string, len(names))

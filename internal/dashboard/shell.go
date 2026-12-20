@@ -368,13 +368,15 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <h2 id="{{.Anchor}}-h">Run {{.N}}</h2>
 <p class="label"><span class="badge">{{.StateText}}</span>{{if .Denials}} <span class="badge">{{.Denials}}</span>{{end}} started <time datetime="{{.StartedI}}">{{.Started}}</time>, duration {{.Duration}}, cost {{.Cost}}</p>
 <div class="tr-prompt"><p class="label">Prompt, {{.Source}}</p><pre class="msg-text">{{.Prompt}}</pre></div>
-<ol class="tr-items">{{range .Items}}{{if .Prose}}<li class="tr-prose"><pre class="msg-text">{{.Text}}</pre></li>
+<ol class="tr-items"{{if .Live}} id="tr-live-items"{{end}}>{{range .Items}}{{if .Prose}}<li class="tr-prose"><pre class="msg-text">{{.Text}}</pre></li>
 {{else if .Tool}}<li class="tr-tool"><span class="badge">{{.Name}}</span>{{if .PathText}} <code>{{.PathText}}</code>{{end}}{{if .InputHref}} <a href="{{.InputHref}}">show input</a> <a href="{{.OutputHref}}">show output</a>{{end}}</li>
 {{else if .Label}}<li class="tr-note label">{{.Note}}</li>
 {{end}}{{end}}</ol>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 </section>
-{{end}}{{end}}{{with .Rail}}<aside class="tr-rail" aria-labelledby="rail-h">
+{{end}}{{end}}{{if .Follow}}<div id="tr-live-runs"></div>
+<div id="tr-live" hidden data-tail="{{.TailHref}}" data-after="{{.After}}"><p class="label">Following live: new entries are added below while you are at the end of the page.</p><p id="tr-live-say" class="label" aria-live="polite"></p></div>
+{{end}}{{with .Rail}}<aside class="tr-rail" aria-labelledby="rail-h">
 <div class="card">
 <h2 id="rail-h">Session at a glance</h2>
 <p>Tokens: not recorded</p>
