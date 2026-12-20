@@ -30,6 +30,8 @@ class El {
   walk(f) { f(this); this.children.forEach(function (c) { if (c.walk) { c.walk(f); } }); }
   querySelectorAll(sel) { const out = []; const self = this; this.walk(function (e) { if (e !== self && match(e, sel)) { out.push(e); } }); return out; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  get parentNode() { return this.parent; }
+  focus() { log.focus = (log.focus || 0) + 1; doc.activeElement = this; } // ADR-041 T5: a script that moves focus is seen
 }
 class Txt { constructor(t) { this.tagName = '#text'; this._t = String(t); this.parent = null; } get textContent() { return this._t; } }
 function match(e, sel) {
@@ -90,6 +92,13 @@ const win = {
 const htmlEl = new El('html');
 Object.keys(scenario.htmlAttrs || {}).forEach(function (k) { htmlEl.setAttribute(k, scenario.htmlAttrs[k]); });
 doc.documentElement = htmlEl;
+// ADR-041 T5: the scroll position (scenario.scroll: y, h the viewport height, sh the page height) and the focused element
+const scroll = Object.assign({ y: 0, h: 800, sh: 800 }, scenario.scroll || {});
+Object.defineProperty(htmlEl, 'scrollHeight', { get: function () { return scroll.sh; } });
+Object.defineProperty(win, 'scrollY', { get: function () { return scroll.y; } });
+Object.defineProperty(win, 'innerHeight', { get: function () { return scroll.h; } });
+doc.body = new El('body');
+doc.activeElement = doc.body;
 const store = Object.assign({}, scenario.stored || {});
 log.storage = [];
 if (scenario.storage === 'blocked') {
@@ -169,12 +178,15 @@ async function advance(ms) {
     if (step.release) { held.shift()(toResponse(step.release)); await flush(); }
     if (step.respond) { script.push.apply(script, step.respond); }
     if (step.mq !== undefined && win.__mq) { win.__mq.matches = step.mq; win.__mq.listeners.forEach(function (f) { f({ matches: step.mq }); }); }
+    if (step.focus) { doc.activeElement = step.focus === 'body' ? doc.body : ids[step.focus]; }
+    if (step.scroll) { Object.assign(scroll, step.scroll); win.fire('scroll', {}); await flush(); }
     if (step.input) { const el = ids[step.input.id]; el.value = step.input.value; el.fire('input'); el.fire('change'); }
     const snap = { fetches: log.fetches.length, pending: clock.timers.map(function (t) { return t.at - clock.now; }).sort(function (a, b) { return a - b; }), aborted: log.aborted, now: clock.now };
     (step.read || []).forEach(function (id) { const e = ids[id]; snap[id] = e ? { text: e.textContent, hidden: !!e.hidden, open: e.open, value: e.value, html: serialize(e) } : null; });
     out.steps.push(snap);
   }
   out.log = log;
+  out.active = doc.activeElement === doc.body ? 'body' : (doc.activeElement && doc.activeElement.getAttribute('id')) || '?';
   out.htmlAttrs = htmlEl.attrs;
   out.store = store;
   out.probes = (scenario.probes || []).map(function (src) { try { return vm.runInContext(src, ctx); } catch (e) { return 'ERR: ' + e.message; } });
