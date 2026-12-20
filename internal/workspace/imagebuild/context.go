@@ -365,3 +365,10 @@ func WriteTar(w io.Writer, dir string, m Manifest) error {
 	}
 	return tw.Close()
 }
+
+// RED stubs (F1381-FIX-D): replaced by the real bounded walk and the identity-checked directory read in the next commit.
+var maxProtectedWalk = 100000
+
+func (c *copier) readDir(rel string, _ os.FileInfo) ([]os.DirEntry, error) {
+	return os.ReadDir(filepath.Join(c.src, filepath.FromSlash(rel)))
+}
