@@ -40,7 +40,7 @@ func TestADR040RecordsTheAddWorkerAsBuiltAndItsLimits(t *testing.T) {
 			t.Errorf("section 12 lacks %q", want)
 		}
 	}
-	if !strings.Contains(adr, "`TestOnlyFourPostTemplatesExist`") {
+	if !strings.Contains(adr, "`TestOnlySixPostTemplatesExist`") {
 		t.Error("ADR-040 does not name the exact-set test of four templates")
 	}
 	doc := readDoc(t, "docs/deploy/CONSOLE.md")

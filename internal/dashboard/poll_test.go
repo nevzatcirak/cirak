@@ -275,7 +275,7 @@ func TestStateHeadHasHeadersAndNoBody(t *testing.T) {
 
 func TestNewRoutesAreGetAndHeadOnly(t *testing.T) {
 	want := map[string]bool{"/": false, "/session/": false, "/api/state": false, "/api/state/session/": false, "/api/session/": false, "/audit": false, "/api/audit": false, "/dashboard.css": false, "/dashboard.js": false,
-		"/dashboard-list.js": false, "/dashboard-detail.js": false, "/dashboard-audit.js": false, "/theme.js": false, "/workers/": false, "/dashboard-extensions.js": false, "/dashboard-transcript.js": false,
+		"/dashboard-list.js": false, "/dashboard-detail.js": false, "/dashboard-audit.js": false, "/theme.js": false, "/workers/": false, "/dashboard-extensions.js": false, "/profiles": false, "/profiles/": false, "/dashboard-transcript.js": false,
 		"/sessions": false, "/executions": false, "/catalog": false, "/health": false, "/api/state/executions": false, "/api/state/catalog": false, "/api/state/health": false, "/api/state/overview": false}
 	for _, r := range Routes(NullSource{}) {
 		if _, ok := want[r.Path]; !ok {

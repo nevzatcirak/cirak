@@ -41,7 +41,7 @@ func TestOtherDocsRecordTheApprovalAsBuiltAndItsLimits(t *testing.T) {
 			t.Errorf("the ADR-035 block lacks %q", want)
 		}
 	}
-	if !strings.Contains(readDoc(t, "docs/adr/ADR-040-console-permissions-and-live-view.md"), "TestOnlyThreePostTemplatesExist") {
+	if !strings.Contains(readDoc(t, "docs/adr/ADR-040-console-permissions-and-live-view.md"), "TestOnlySixPostTemplatesExist") {
 		t.Error("ADR-040 does not name the exact-set test")
 	}
 	adr40 := readDoc(t, "docs/adr/ADR-040-console-permissions-and-live-view.md")

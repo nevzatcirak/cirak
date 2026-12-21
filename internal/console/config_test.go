@@ -161,3 +161,48 @@ func TestExtensionsSocketKeyIsOptionalAbsoluteAndItsOwnSocket(t *testing.T) {
 		t.Error("the projects socket was accepted as the extensions socket")
 	}
 }
+
+// ADR-038 A2 HP1: console.profiles_socket is optional, absolute and clean, and is none of the other three sockets.
+func TestProfilesSocketKeyIsOptionalAbsoluteAndItsOwnSocket(t *testing.T) {
+	c, err := load(goodEnv())
+	if err != nil || c.ProfilesSocket != "" {
+		t.Fatalf("unset: %+v %v", c, err)
+	}
+	e := goodEnv()
+	e["CIRAK_CONSOLE_PROFILES_SOCKET"] = "/run/user/1000/cirak/profiles.sock"
+	e["CIRAK_CONSOLE_PROJECTS_SOCKET"] = "/run/user/1000/cirak/projects.sock"
+	e["CIRAK_CONSOLE_EXTENSIONS_SOCKET"] = "/run/user/1000/cirak/extensions.sock"
+	if c, err := load(e); err != nil || c.ProfilesSocket != "/run/user/1000/cirak/profiles.sock" {
+		t.Fatalf("all four sockets: %+v %v", c, err)
+	}
+	for name, v := range map[string]string{"relative": "profiles.sock", "unclean": "/run/x/../profiles.sock", "trailing slash": "/run/x/",
+		"the dashboard socket": "/run/user/1000/cirak/dashboard.sock", "the projects socket": "/run/user/1000/cirak/projects.sock", "the extensions socket": "/run/user/1000/cirak/extensions.sock"} {
+		e2 := goodEnv()
+		e2["CIRAK_CONSOLE_PROJECTS_SOCKET"] = "/run/user/1000/cirak/projects.sock"
+		e2["CIRAK_CONSOLE_EXTENSIONS_SOCKET"] = "/run/user/1000/cirak/extensions.sock"
+		e2["CIRAK_CONSOLE_PROFILES_SOCKET"] = v
+		if _, err := load(e2); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// Merge of ADR-038 A2 HP1 (profiles) and D91 (workers): the two sockets are two surfaces and never the same path, whichever is checked first.
+func TestTheProfilesAndWorkersSocketsAreNeverTheSamePath(t *testing.T) {
+	e := goodEnv()
+	e["CIRAK_CONSOLE_PROFILES_SOCKET"] = "/run/user/1000/cirak/profiles.sock"
+	e["CIRAK_CONSOLE_WORKERS_SOCKET"] = "/run/user/1000/cirak/workers.sock"
+	if c, err := load(e); err != nil || c.ProfilesSocket == "" || c.WorkersSocket == "" {
+		t.Fatalf("two different sockets: %+v %v", c, err)
+	}
+	same := goodEnv()
+	same["CIRAK_CONSOLE_PROFILES_SOCKET"] = "/run/user/1000/cirak/shared.sock"
+	same["CIRAK_CONSOLE_WORKERS_SOCKET"] = "/run/user/1000/cirak/shared.sock"
+	if _, err := load(same); err == nil {
+		t.Error("one path was accepted for the profiles and the workers socket")
+	}
+	// the clash is reported by the workers key (the check that carries the rule), so a removed check cannot hide behind the other one
+	if _, err := load(same); err == nil || !strings.Contains(err.Error(), "console.workers_socket") {
+		t.Errorf("the refusal does not come from the workers socket check: %v", err)
+	}
+}

@@ -125,6 +125,9 @@ type Options struct {
 	AgentWorkspaces []AgentWorkspace
 	// Extensions is the read-only reader of the worker extension page (D85 item 4). Nil: the page says it is not enabled. It carries no write method.
 	Extensions ExtensionsSource
+	// Profiles is the read-only reader of the harness profile pages (ADR-038 A2 HP1). Nil: the pages say they are not enabled. It carries no write method and
+	// no way to read a secret value.
+	Profiles ProfilesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
 	WorkerAdd WorkerAddSource
 }
@@ -146,6 +149,8 @@ func routes(src Source, opts Options) []Route {
 		{Path: "/api/state/catalog", Methods: getHead, Handler: d.catalogJSONHandler(), Data: true},
 		{Path: "/api/state/health", Methods: getHead, Handler: d.healthJSONHandler(), Data: true},
 		{Path: workersPrefix, Methods: getHead, Handler: d.extensionsHandler(), Prefix: true, Data: true},
+		{Path: profilesRoute, Methods: getHead, Handler: d.profilesHandler(false), Data: true},
+		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
 		{Path: "/audit", Methods: getHead, Handler: d.auditPageHandler()},
 		{Path: "/api/audit", Methods: getHead, Handler: d.auditJSONHandler()},
 		{Path: "/dashboard.css", Methods: getHead, Handler: assetHandler("assets/dashboard.css", "text/css; charset=utf-8")},

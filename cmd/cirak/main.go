@@ -279,6 +279,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer esock.Close()
+	// ADR-038 A2 HP1: the dedicated profiles socket for the console's two profile templates; inert unless console.profiles_socket is set.
+	prsock, err := openProfilesSocket(env, profilesServiceFromEnv(env), cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer prsock.Close()
 	// D91 (task #1448): the add-worker socket, and the end of an add whose restart brought this Bridge up.
 	wsvc := workerAddServiceFromEnv(env, cfg.readOnly)
 	wsock, err := openWorkersSocket(env, wsvc, cfg.readOnly)

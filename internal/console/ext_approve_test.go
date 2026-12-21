@@ -23,19 +23,23 @@ type extRig struct {
 	dash  *fakeUpstream
 	proj  *fakeProjects
 	ext   *fakeProjects
+	prof  *fakeProjects
+	work  *fakeProjects
 	audit []ProjectAudit
 	acc   []Access
 }
 
 func newExtGate(t *testing.T, projects, ext bool) *extRig {
 	t.Helper()
-	rig := &extRig{proj: &fakeProjects{}, ext: &fakeProjects{status: 200, body: `{"approved":true,"names":3}`}}
+	rig := &extRig{proj: &fakeProjects{}, ext: &fakeProjects{status: 200, body: `{"approved":true,"names":3}`}, prof: &fakeProjects{status: 200, body: `{"version":3,"fingerprint":"0a1b2c3d"}`}, work: &fakeProjects{status: 202, body: `{"accepted":true,"worker":"w1","restart":"pending"}`}}
 	g, up, _ := newGate(t, func(o *Options) {
 		if projects {
 			o.ProjectsTransport = rig.proj
 		}
 		if ext {
 			o.ExtensionsTransport = rig.ext
+			o.ProfilesTransport = rig.prof
+			o.WorkersTransport = rig.work
 		}
 		o.ProjectAudit = func(a ProjectAudit) { rig.audit = append(rig.audit, a) }
 		o.Journal = func(a Access) { rig.acc = append(rig.acc, a) }
@@ -247,15 +251,18 @@ func TestEachTemplateHasItsOwnSocketAndIsOffWithoutIt(t *testing.T) {
 	}
 }
 
-// Every path the gate knows, and a spread of neighbours, with every socket on: the paths that reach any socket with a POST are exactly the three templates.
-func TestExactlyThreePostPathsReachASocket(t *testing.T) {
+// Every path the gate knows, and a spread of neighbours, with every socket on (the profiles socket too, review #1486 P3-4): the paths that reach any socket
+// with a POST are exactly the six templates (the workers socket of D91 on as well).
+func TestExactlySixPostPathsReachASocket(t *testing.T) {
 	exact, prefixes := routeTemplates()
 	paths := append([]string{}, exact...)
 	for _, p := range prefixes {
 		paths = append(paths, p+"opencode/ses_1", p+"w1/extensions", p+"w1/extensions/approve", p+"x")
 	}
 	paths = append(paths, "/projects", "/projects/shyntr/onboard", "/workers/w1/extensions/approve", "/workers/w1/extensions/approve/", "/workers/w1/extensions/revoke",
-		"/workers/w1/approve", "/workers/w1", "/workers", "/api/workers/w1/extensions/approve", "/extensions/approve")
+		"/workers/w1/approve", "/workers/w1", "/workers", "/api/workers/w1/extensions/approve", "/extensions/approve",
+		"/profiles/default", "/profiles/default/secrets/tok", "/profiles", "/profiles/", "/profiles/default/", "/profiles/default/secrets", "/profiles/default/secrets/", "/profiles/default/secrets/tok/x",
+		"/profiles/Default", "/api/profiles/default", "/profiles/default/extensions/approve", "/workers/add", "/workers/add/", "/workers/add/w1", "/api/workers/add")
 	reaching := map[string]string{}
 	for _, p := range paths {
 		rig := newExtGate(t, true, true)
@@ -263,8 +270,14 @@ func TestExactlyThreePostPathsReachASocket(t *testing.T) {
 		switch {
 		case strings.HasSuffix(p, "/onboard"):
 			body = onbJSON
+		case p == "/workers/add":
+			body = addOK
 		case strings.Contains(p, "/workers/"):
 			body = approveOK
+		case strings.Contains(p, "/secrets/"):
+			body = pfSetBody
+		case strings.HasPrefix(p, "/profiles/"):
+			body = pfFields
 		}
 		serve(rig.g, wreq(p, body))
 		if rig.dash.count() != 0 {
@@ -276,8 +289,15 @@ func TestExactlyThreePostPathsReachASocket(t *testing.T) {
 		if rig.ext.count() > 0 {
 			reaching[p] = "extensions"
 		}
+		if rig.prof.count() > 0 {
+			reaching[p] = "profiles"
+		}
+		if rig.work.count() > 0 {
+			reaching[p] = "workers"
+		}
 	}
-	want := map[string]string{"/projects": "projects", "/projects/shyntr/onboard": "projects", "/workers/w1/extensions/approve": "extensions"}
+	want := map[string]string{"/projects": "projects", "/projects/shyntr/onboard": "projects", "/workers/w1/extensions/approve": "extensions",
+		"/profiles/default": "profiles", "/profiles/default/secrets/tok": "profiles", "/profiles/x": "profiles", "/workers/add": "workers"}
 	if len(reaching) != len(want) {
 		t.Fatalf("paths that reached a socket: %v, want %v", reaching, want)
 	}

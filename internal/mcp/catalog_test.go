@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -580,5 +582,77 @@ func TestCatalogOverTheMCPTransport(t *testing.T) {
 	sess := decode[Sessions](t, invoke(t, client, "list_sessions", EmptyInput{}, false))
 	if len(sess.Sessions) != 5 || sess.Sessions[0].SessionID != "opencode:ses_a" {
 		t.Fatalf("%+v", sess)
+	}
+}
+
+// ADR-038 A2 HP1 2.5: Chat lists profiles by name and description only; no tool accepts or returns a secret or a profile body.
+type fakeProfileList struct{ in []CatalogProfile }
+
+func (f fakeProfileList) ChatProfiles() []CatalogProfile { return f.in }
+
+func TestCatalogListsProfilesByNameAndDescriptionOnly(t *testing.T) {
+	e := newCatalogEnv(t, nil)
+	if c := e.mustCall(args{}); c.Profiles != nil {
+		t.Errorf("a catalog without a lister has profiles: %+v", c.Profiles)
+	} else if b, _ := json.Marshal(c); strings.Contains(string(b), "profiles") {
+		t.Errorf("the key is present without profiles: %s", b)
+	}
+	many := []CatalogProfile{{Name: "default", Description: "the default"}, {Name: "work"}}
+	for i := 0; i < 40; i++ {
+		many = append(many, CatalogProfile{Name: fmt.Sprintf("p%d", i)})
+	}
+	e.s.Catalog.Profiles = fakeProfileList{many}
+	c := e.mustCall(args{})
+	if len(c.Profiles) != maxCatalogProfiles || c.Profiles[0] != (CatalogProfile{Name: "default", Description: "the default"}) || c.Profiles[1].Description != "" {
+		t.Errorf("profiles: %+v", c.Profiles)
+	}
+	b, _ := json.Marshal(c)
+	var generic map[string]any
+	_ = json.Unmarshal(b, &generic)
+	for _, p := range generic["profiles"].([]any) {
+		for k := range p.(map[string]any) {
+			if k != "name" && k != "description" {
+				t.Errorf("a profile carries the key %q", k)
+			}
+		}
+	}
+	// the type has no field for anything else
+	ty := reflect.TypeOf(CatalogProfile{})
+	if ty.NumField() != 2 {
+		t.Errorf("CatalogProfile has %d fields", ty.NumField())
+	}
+	if lt := reflect.TypeOf((*ProfileLister)(nil)).Elem(); lt.NumMethod() != 1 || lt.Method(0).Name != "ChatProfiles" {
+		t.Errorf("the lister has a method beyond the list")
+	}
+}
+
+func TestNoToolTakesOrReturnsASecretOrAProfileBody(t *testing.T) {
+	e := newCatalogEnv(t, nil)
+	e.s.Token = strings.Repeat("t", 32)
+	ts := httptest.NewServer(e.s)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client, err := mcpclient.Connect(ctx, ts.URL, e.s.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	tools, err := client.ListTools(ctx, nil)
+	if err != nil || len(tools.Tools) == 0 {
+		t.Fatalf("%d %v", len(tools.Tools), err)
+	}
+	for _, tool := range tools.Tools {
+		in, _ := json.Marshal(tool.InputSchema)
+		out, _ := json.Marshal(tool.OutputSchema)
+		low := strings.ToLower(tool.Name + string(in) + string(out) + tool.Description)
+		for _, bad := range []string{"secret", "password", "credential", "oauth", "api_key", "apikey", "access_token", "profile_body", "git_email", "opencode_json", "setup-token"} {
+			if strings.Contains(low, bad) {
+				t.Errorf("tool %s mentions %q", tool.Name, bad)
+			}
+		}
+		if strings.Contains(tool.Name, "profile") {
+			t.Errorf("a tool named %s", tool.Name)
+		}
 	}
 }

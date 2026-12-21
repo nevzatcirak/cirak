@@ -1053,6 +1053,8 @@ existing rules stay: values set with `textContent`, no markup built from data, n
 
 **One write, one script (D85 item 4, task #1311).** `dashboard-extensions.js` is the only dashboard script that is not `GET` only: it carries one `POST` of `{"digest":...}` to `/workers/<name>/extensions/approve` on the console gate (never to the dashboard, which still refuses every method but `GET` and `HEAD`), with the custom header the gate requires, for a worker name and a digest of a closed shape. Only the worker extension page loads it, and only when an approval is offered. The scans of this section keep running on it with exactly one exception, the write-method scan, and a test pins that script to one `fetch`, one `POST`, one path and no other mutating word.
 
+**No profile script, and the 32 KiB sum (ADR-038 A2 HP1, task #1472).** The sum of the page scripts is 32 750 of 32 768 bytes, so any new page script exceeds D34. The profile pages (`/profiles`, `/profiles/{name}`) are therefore **read-only and carry no script**; the write forms wait for the maintainer's answer (DESIGN-QUESTION 1 of ADR-038 A2 section 10: raise the sum, name an exception, or shrink an existing script). D34 is not changed here.
+
 Forbidden by test in the shipped JS: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`,
 `new Function`, string arguments to `setTimeout`/`setInterval`, dynamic `import()`, any `http:`/`https:` literal,
 `localStorage` for anything but the theme key. No third-party code.

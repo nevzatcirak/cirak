@@ -1,0 +1,195 @@
+package dashboard
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// ADR-038 A2 HP1: the harness profile pages. The model has no field for a value; the forms hold none and the script empties the one field it reads.
+
+var pfNow = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+
+type fakeProfiles struct {
+	model ProfilesModel
+	err   error
+	calls int
+}
+
+func (f *fakeProfiles) Profiles(context.Context) (ProfilesModel, error) {
+	f.calls++
+	m := f.model
+	m.Now = pfNow
+	return m, f.err
+}
+
+func pfModel() ProfilesModel {
+	day := 24 * time.Hour
+	return ProfilesModel{Profiles: []ProfileRow{
+		{Name: "default", Description: "the default", Version: 4, Model: "claude-opus-5-5", GitName: "Cirak Worker", GitEmail: "w@users.noreply.github.com", Secrets: []ProfileSecretRow{
+			{Name: "github_token", Fingerprint: "0a1b2c3d", SetAt: pfNow.Add(-day), Expires: pfNow.Add(5 * day)},
+			{Name: "claude_oauth_token", Fingerprint: "11223344", SetAt: pfNow.Add(-2 * day), Expires: pfNow.Add(25 * day)},
+			{Name: "old_key", Fingerprint: "deadbeef", SetAt: pfNow.Add(-90 * day), Expires: pfNow.Add(-day)},
+			{Name: "no_expiry", Fingerprint: "99887766", SetAt: pfNow},
+			{Name: "far", Fingerprint: "55667788", SetAt: pfNow, Expires: pfNow.Add(200 * day)},
+		}},
+		{Name: "work", Description: "", Version: 1},
+	}}
+}
+
+func pfGet(t *testing.T, src ProfilesSource, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	h := NewHandlerOptions(NullSource{}, nil, Options{Profiles: src, Label: "box"})
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Header.Set(operatorHeader, "nevzat")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestProfilesSourceMethodSetIsOneRead(t *testing.T) {
+	typ := reflect.TypeOf((*ProfilesSource)(nil)).Elem()
+	if typ.NumMethod() != 1 || typ.Method(0).Name != "Profiles" {
+		t.Fatalf("method set: %d", typ.NumMethod())
+	}
+	for _, ty := range []reflect.Type{reflect.TypeOf(ProfilesModel{}), reflect.TypeOf(ProfileRow{}), reflect.TypeOf(ProfileSecretRow{})} {
+		for i := 0; i < ty.NumField(); i++ {
+			if n := strings.ToLower(ty.Field(i).Name); n == "value" || n == "secret" || n == "token" || n == "password" || n == "key" {
+				t.Errorf("%s has a field %s in which a value could travel", ty.Name(), ty.Field(i).Name)
+			}
+		}
+	}
+}
+
+func TestTheProfileListShowsNamesAndTheNextExpiryAndNoForm(t *testing.T) {
+	rec := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles")
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `<h1 id="h-main">Harness profiles</h1>`) {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	for _, want := range []string{`<a href="/profiles/default">default</a>`, `<a href="/profiles/work">work</a>`, "the default", "<td>4</td><td>5</td>", "expired 2026-12-20"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the list lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"<form", "<input", "profiles.js", "0a1b2c3d"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the list holds %q", bad)
+		}
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("cache-control %q", rec.Header().Get("Cache-Control"))
+	}
+}
+
+func TestOneProfilePageShowsFingerprintsAndExpiryAndNeverAValue(t *testing.T) {
+	rec := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/default")
+	body := rec.Body.String()
+	if rec.Code != 200 {
+		t.Fatalf("%d", rec.Code)
+	}
+	for _, want := range []string{
+		`<h1 id="h-main">Profile <code>default</code></h1>`, "version 4", "<dd>the default</dd>", "<code>claude-opus-5-5</code>", "<dd>Cirak Worker</dd>",
+		`<tr data-secret="github_token"><td><code>github_token</code></td><td><code>0a1b2c3d</code></td><td>2026-12-20 12:00 UTC</td><td><span class="chip chip--error">2026-12-26 (5 days)</span></td></tr>`,
+		`<span class="chip chip--warn">2027-01-15 (25 days)</span>`, `<span class="chip chip--error">expired 2026-12-20</span>`, "<td>none entered</td>", "<td>2027-07-09</td>",
+		"write-only", "is never shown", `id="pf-readonly"`, "read-only in this build", "DESIGN-QUESTION 1 of task #1487",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	// review #1486 P1-1: no form, no input and no script of this page (a script would break the D34 sum); nothing inline either
+	for _, bad := range []string{"<form", "<input", "<textarea", "profiles.js", " style=", " onclick=", "javascript:", "http://", "https://", "password"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the page holds %q", bad)
+		}
+	}
+	// the scripts of the dashboard are exactly the ones the D34 test counts: this task adds none
+	for _, name := range allScripts {
+		if strings.Contains(name, "profile") {
+			t.Errorf("a profile script %s is served", name)
+		}
+	}
+}
+
+// A blocked deployment says so on the page; an unknown word gets the fail-closed sentence.
+func TestABlockedDeploymentSaysSoOnTheProfilePage(t *testing.T) {
+	for word, sentence := range map[string]string{"same_user": "the same user as the Bridge", "owner_unknown": "could not be determined", "something_new": "could not be determined"} {
+		m := pfModel()
+		m.Blocked = word
+		body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
+		if !strings.Contains(body, "also off in this deployment") || !strings.Contains(body, sentence) {
+			t.Errorf("%s: the reason is missing", word)
+		}
+	}
+	if body := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/default").Body.String(); strings.Contains(body, "also off in this deployment") {
+		t.Error("an unblocked deployment says it is blocked")
+	}
+}
+
+func TestAHostileDescriptionIsEscaped(t *testing.T) {
+	m := pfModel()
+	m.Profiles[0].Description = `"><script>alert(1)</script><img src=x onerror=alert(1)>`
+	m.Profiles[0].GitName = `x" onfocus="alert(1)`
+	for _, target := range []string{"/profiles", "/profiles/default"} {
+		body := pfGet(t, &fakeProfiles{model: m}, target).Body.String()
+		for _, bad := range []string{"<script>alert", "<img src", `" onfocus="`} {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s holds %q", target, bad)
+			}
+		}
+	}
+}
+
+func TestProfilePageStates(t *testing.T) {
+	if rec := pfGet(t, nil, "/profiles"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "not enabled") || strings.Contains(rec.Body.String(), "<form") {
+		t.Errorf("no source: %d", rec.Code)
+	}
+	if rec := pfGet(t, nil, "/profiles/default"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "not enabled") || strings.Contains(rec.Body.String(), "dashboard-profiles.js") {
+		t.Errorf("no source, one profile: %d", rec.Code)
+	}
+	rec := pfGet(t, &fakeProfiles{err: errors.New("open /var/lib/cirak/ws/profiles/profiles.json: permission denied")}, "/profiles/default")
+	if rec.Code != 503 || strings.Contains(rec.Body.String(), "/var/lib") || strings.Contains(rec.Body.String(), "permission") || strings.Contains(rec.Body.String(), "<form") {
+		t.Errorf("an unreadable store: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/nope"); rec.Code != 404 {
+		t.Errorf("an unknown profile: %d", rec.Code)
+	}
+	for _, target := range []string{"/profiles/", "/profiles/Default", "/profiles/a.b", "/profiles/default/secrets/k", "/profiles/" + strings.Repeat("a", 33)} { // an escaped name is the gate's refusal (cleanPath), the handler sees it decoded
+		if rec := pfGet(t, &fakeProfiles{model: pfModel()}, target); rec.Code != 404 {
+			t.Errorf("%s: %d", target, rec.Code)
+		}
+	}
+}
+
+func TestTheProfilePagesRefuseEveryWriteMethod(t *testing.T) {
+	src := &fakeProfiles{model: pfModel()}
+	h := NewHandlerOptions(NullSource{}, nil, Options{Profiles: src})
+	for _, m := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		for _, target := range []string{"/profiles", "/profiles/default", "/profiles/default/secrets/k", "/dashboard-profiles.js"} {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(m, target, strings.NewReader(`{"action":"set","value":"v"}`)))
+			if rec.Code != 405 && rec.Code != 404 {
+				t.Errorf("%s %s: %d", m, target, rec.Code)
+			}
+		}
+	}
+	if src.calls != 0 {
+		t.Errorf("a refused method read the store")
+	}
+}
+
+// a fingerprint that is not 8 hex characters is never shown as it is (a damaged record or a source that put something else there)
+func TestAMalformedFingerprintIsShownAsUnknown(t *testing.T) {
+	m := pfModel()
+	m.Profiles[0].Secrets[0].Fingerprint = "<b>CANARY-not-a-fingerprint</b>"
+	body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
+	if strings.Contains(body, "CANARY") || strings.Contains(body, "<b>") || !strings.Contains(body, "<code>unknown</code>") {
+		t.Errorf("a malformed fingerprint was shown")
+	}
+}

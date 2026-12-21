@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/profiles"
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
@@ -32,6 +33,10 @@ const (
 	tmplApprove = "/workers/{name}/extensions/approve"
 	// tmplAddWorker is the fourth (D91, task #1448): add a worker, proxied ONLY to console.workers_socket.
 	tmplAddWorker = "/workers/add"
+	// tmplProfileFields and tmplProfileSecret are the fourth and fifth templates (ADR-038 A2 HP1): the non-secret fields of a profile and one of its secrets (set,
+	// replace, delete), proxied ONLY to console.profiles_socket. The secret value passes through the gate once, in the validated body, and is in no record.
+	tmplProfileFields = "/profiles/{name}"
+	tmplProfileSecret = "/profiles/{name}/secrets/{secret}"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -44,10 +49,10 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly four: the two project templates (projects
-// socket), the extension approval (extensions socket) and the add-worker template (workers socket, D91).
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly six: the two project templates (projects
+// socket), the extension approval (extensions socket), the add-worker template (workers socket, D91) and the two profile templates (profiles socket, ADR-038 A2 HP1).
 func WriteTemplates() []string {
-	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker}
+	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -58,6 +63,8 @@ type ProjectAudit struct {
 	Event, Operator, Route, Project, Outcome, Code, Reason string
 	// Worker is the validated worker name of the extension approval (empty for a project template).
 	Worker string
+	// Profile, Secret and Action are the validated names and the closed action of a profile change (never a value, a fingerprint or a body field).
+	Profile, Secret, Action string
 	// Names is the count of extension names the approval wrote (outcome accepted only; the Bridge's answer carries it).
 	Names int
 }
@@ -67,7 +74,7 @@ func slogProjectAudit(a ProjectAudit) {
 	if a.Event == "worker_extensions_approve" && a.Outcome == "accepted" {
 		attrs = append(attrs, "names", a.Names)
 	}
-	for _, kv := range [][2]string{{"project", a.Project}, {"worker", a.Worker}, {"error_code", a.Code}, {"reason", a.Reason}} {
+	for _, kv := range [][2]string{{"project", a.Project}, {"worker", a.Worker}, {"profile", a.Profile}, {"secret", a.Secret}, {"action", a.Action}, {"error_code", a.Code}, {"reason", a.Reason}} {
 		if kv[1] != "" {
 			attrs = append(attrs, kv[0], kv[1])
 		}
@@ -80,6 +87,8 @@ type writeTarget struct {
 	query                       bool
 	ext                         bool // the extension approval: its own socket, its own body
 	add                         bool // the add-worker action: its own socket, its own body
+	prof                        bool // a profile template: the profiles socket
+	secret                      string
 }
 
 // matchWrite matches the RAW request target against the two templates. The name of the onboard template is taken from the path only when it is a valid
@@ -90,6 +99,19 @@ func matchWrite(raw string) (writeTarget, bool) {
 	}
 	p, _, hasQuery := strings.Cut(raw, "?")
 	if !cleanPath(p) {
+		return writeTarget{}, false
+	}
+	if rest, ok := strings.CutPrefix(p, profilesPrefix); ok {
+		name, tail, hasTail := strings.Cut(rest, "/")
+		if !profiles.ValidName(name) {
+			return writeTarget{}, false
+		}
+		if !hasTail {
+			return writeTarget{path: profilesPrefix + name, template: tmplProfileFields, event: "profile_fields", name: name, query: hasQuery, prof: true}, true
+		}
+		if sec, ok := strings.CutPrefix(tail, "secrets/"); ok && profiles.ValidSecretName(sec) {
+			return writeTarget{path: profilesPrefix + name + "/secrets/" + sec, template: tmplProfileSecret, event: "profile_secret", name: name, secret: sec, query: hasQuery, prof: true}, true
+		}
 		return writeTarget{}, false
 	}
 	if p == "/projects" {
@@ -112,7 +134,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 }
 
 // writeOn reports whether any write template is on.
-func (g *Gate) writeOn() bool { return g.writeRT != nil || g.extRT != nil || g.workRT != nil }
+func (g *Gate) writeOn() bool {
+	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil
+}
 
 // rtFor is the round tripper of one template: the projects socket for the two project templates, the extensions socket for the approval; nil when that
 // template's socket is not configured.
@@ -122,6 +146,9 @@ func (g *Gate) rtFor(wt writeTarget) http.RoundTripper {
 	}
 	if wt.ext {
 		return g.extRT
+	}
+	if wt.prof {
+		return g.profRT
 	}
 	return g.writeRT
 }
@@ -145,6 +172,9 @@ func (g *Gate) serveOtherMethod(w http.ResponseWriter, r *http.Request, peer str
 	a := ProjectAudit{Event: "project_console"}
 	if wt, ok := matchWrite(r.RequestURI); ok {
 		a.Event, a.Route, a.Project = wt.event, wt.template, wt.name
+		if wt.prof {
+			a.Project, a.Profile, a.Secret = "", wt.name, wt.secret
+		}
 	}
 	g.refuseWrite(w, peer, http.StatusMethodNotAllowed, "method", false, target{}, a)
 }
@@ -178,6 +208,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	}
 	if wt.add {
 		a.Project = ""
+	}
+	if wt.prof {
+		a.Project, a.Profile, a.Secret = "", wt.name, wt.secret
 	}
 	// Gate 1: Host, then the exact Origin (required on a POST).
 	host, ok := g.checkHost(r)
@@ -241,7 +274,10 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	if wt.add {
 		a.Worker = name // the validated worker name; the repository and the login source never enter the gate's audit line
 	}
-	if name != "" && !wt.ext && !wt.add {
+	if wt.prof {
+		a.Action = profileAction(wt, buf.Bytes())
+	}
+	if name != "" && !wt.ext && !wt.add && !wt.prof {
 		a.Project = name
 	}
 	g.journal(Access{Operator: a.Operator, Route: wt.template, Outcome: "allowed"})
@@ -251,6 +287,22 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.prof {
+		if wt.template == tmplProfileFields {
+			req, ok := profiles.DecodeFields(raw)
+			if !ok {
+				return nil, "", false
+			}
+			b, err := profiles.EncodeFields(req)
+			return b, "", err == nil
+		}
+		req, ok := profiles.DecodeSecret(raw)
+		if !ok {
+			return nil, "", false
+		}
+		b, err := profiles.EncodeSecret(req)
+		return b, "", err == nil
+	}
 	if wt.add {
 		req, ok := DecodeWorkerAdd(raw)
 		if !ok {
@@ -285,6 +337,17 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 	}
 	b, err := json.Marshal(req)
 	return b, req.Name, err == nil
+}
+
+// profileAction is the closed action word of an already validated body: "update" for the fields route, set, replace or delete for a secret.
+func profileAction(wt writeTarget, raw []byte) string {
+	if wt.template == tmplProfileFields {
+		return "update"
+	}
+	if req, ok := profiles.DecodeSecret(raw); ok {
+		return string(req.Action)
+	}
+	return ""
 }
 
 var approveDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -357,6 +420,10 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 			}
 		}
 	}
+	if wt.prof {
+		// the answer of the profiles socket is rebuilt from its closed fields: nothing else the socket said reaches the browser or the audit
+		answer = cleanProfileAnswer(resp.StatusCode, answer)
+	}
 	if wt.ext && a.Outcome == "accepted" {
 		var ok struct {
 			Names int `json:"names"`
@@ -371,6 +438,37 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	w.Header().Set("Content-Length", strconv.Itoa(len(answer)))
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(answer)
+}
+
+var fingerprintShape = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+// cleanProfileAnswer keeps, of the answer of the profiles socket, only the closed fields: version and fingerprint for a success, error_code and reason for a refusal.
+func cleanProfileAnswer(status int, answer []byte) []byte {
+	var in struct {
+		Version     int    `json:"version"`
+		Fingerprint string `json:"fingerprint"`
+		Code        string `json:"error_code"`
+		Reason      string `json:"reason"`
+	}
+	_ = json.Unmarshal(answer, &in)
+	out := map[string]any{}
+	if status >= 200 && status < 300 {
+		if in.Version > 0 && in.Version < 1<<30 {
+			out["version"] = in.Version
+		}
+		if fingerprintShape.MatchString(in.Fingerprint) {
+			out["fingerprint"] = in.Fingerprint
+		}
+	} else {
+		if closedCode.MatchString(in.Code) {
+			out["error_code"] = in.Code
+		}
+		if closedReason.MatchString(in.Reason) {
+			out["reason"] = in.Reason
+		}
+	}
+	b, _ := json.Marshal(out)
+	return b
 }
 
 func (g *Gate) upstreamFailed(w http.ResponseWriter, a ProjectAudit) {
