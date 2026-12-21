@@ -254,6 +254,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkAgentWorkspaces(rep, env, uid)
 	checkConsolePaths(rep, env, uid)
 	checkExtensionsSocketOwner(rep, env, uid, extensionsProcNet)
+	checkProfiles(rep, env, uid, extensionsProcNet, time.Now())
 	checkDoctorAcknowledge(rep, env)
 	checkPermission(rep, env)
 	checkLiveness(rep, env)

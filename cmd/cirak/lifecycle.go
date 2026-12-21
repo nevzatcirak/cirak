@@ -114,7 +114,7 @@ func openLifecycle(env func(string) string, uid int, readOnly bool) (*lifecycleW
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle roots: %w", err)
 	}
-	w := &lifecycleWiring{catalog: &mcp.CatalogConfig{Roots: roots}, roots: len(cfg.Roots), readOnly: readOnly}
+	w := &lifecycleWiring{catalog: &mcp.CatalogConfig{Roots: roots, Profiles: profilesChat(env)}, roots: len(cfg.Roots), readOnly: readOnly}
 	fail := func(err error) (*lifecycleWiring, error) {
 		w.Close()
 		return nil, err

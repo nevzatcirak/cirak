@@ -161,3 +161,28 @@ func TestExtensionsSocketKeyIsOptionalAbsoluteAndItsOwnSocket(t *testing.T) {
 		t.Error("the projects socket was accepted as the extensions socket")
 	}
 }
+
+// ADR-038 A2 HP1: console.profiles_socket is optional, absolute and clean, and is none of the other three sockets.
+func TestProfilesSocketKeyIsOptionalAbsoluteAndItsOwnSocket(t *testing.T) {
+	c, err := load(goodEnv())
+	if err != nil || c.ProfilesSocket != "" {
+		t.Fatalf("unset: %+v %v", c, err)
+	}
+	e := goodEnv()
+	e["CIRAK_CONSOLE_PROFILES_SOCKET"] = "/run/user/1000/cirak/profiles.sock"
+	e["CIRAK_CONSOLE_PROJECTS_SOCKET"] = "/run/user/1000/cirak/projects.sock"
+	e["CIRAK_CONSOLE_EXTENSIONS_SOCKET"] = "/run/user/1000/cirak/extensions.sock"
+	if c, err := load(e); err != nil || c.ProfilesSocket != "/run/user/1000/cirak/profiles.sock" {
+		t.Fatalf("all four sockets: %+v %v", c, err)
+	}
+	for name, v := range map[string]string{"relative": "profiles.sock", "unclean": "/run/x/../profiles.sock", "trailing slash": "/run/x/",
+		"the dashboard socket": "/run/user/1000/cirak/dashboard.sock", "the projects socket": "/run/user/1000/cirak/projects.sock", "the extensions socket": "/run/user/1000/cirak/extensions.sock"} {
+		e2 := goodEnv()
+		e2["CIRAK_CONSOLE_PROJECTS_SOCKET"] = "/run/user/1000/cirak/projects.sock"
+		e2["CIRAK_CONSOLE_EXTENSIONS_SOCKET"] = "/run/user/1000/cirak/extensions.sock"
+		e2["CIRAK_CONSOLE_PROFILES_SOCKET"] = v
+		if _, err := load(e2); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -129,6 +129,7 @@ var Keys = []Key{
 	{Path: "console.socket", Env: "CIRAK_CONSOLE_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "console.projects_socket", Env: "CIRAK_CONSOLE_PROJECTS_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "console.extensions_socket", Env: "CIRAK_CONSOLE_EXTENSIONS_SOCKET", Guarded: true, AbsPath: true},
+	{Path: "console.profiles_socket", Env: "CIRAK_CONSOLE_PROFILES_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "console.hosts", Env: "CIRAK_CONSOLE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	{Path: "console.gate_secret_file", Env: "CIRAK_CONSOLE_GATE_SECRET_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "console.allowed_identities", Env: "CIRAK_CONSOLE_ALLOWED_IDENTITIES", Guarded: true},

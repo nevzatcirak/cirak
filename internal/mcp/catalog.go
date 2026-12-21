@@ -51,7 +51,24 @@ type CatalogConfig struct {
 	Roots *security.LifecycleRoots
 	// Overlay is read-only. Nil means EmptyArchiveOverlay.
 	Overlay ArchiveOverlay
+	// Profiles lists the harness profiles by name and description only (ADR-038 A2 HP1, 2.5). Nil: the catalog has no "profiles". It has no write method and the
+	// type it returns has no field in which a secret or a profile body could travel; no tool of this package creates, changes or reads a profile.
+	Profiles ProfileLister
 }
+
+// CatalogProfile is one profile as Chat sees it: a name and one short description, nothing else.
+type CatalogProfile struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// ProfileLister is the read-only source of the profile list.
+type ProfileLister interface {
+	ChatProfiles() []CatalogProfile
+}
+
+// maxCatalogProfiles bounds the list (the store holds at most 32).
+const maxCatalogProfiles = 32
 
 func (c *CatalogConfig) overlay() ArchiveOverlay {
 	if c == nil || c.Overlay == nil {
@@ -120,7 +137,9 @@ type CatalogAggregates struct {
 type Catalog struct {
 	// Harnesses are the harness kinds this catalog can list. A kind that is not here (Claude
 	// Code, which list_catalog does not list) is omitted, not guessed.
-	Harnesses  []string          `json:"harnesses"`
+	Harnesses []string `json:"harnesses"`
+	// Profiles are the harness profiles Chat may name, by name and description only (ADR-038 A2 HP1 2.5).
+	Profiles   []CatalogProfile  `json:"profiles,omitempty"`
 	Sessions   []CatalogEntry    `json:"sessions"`
 	NextOffset *int              `json:"next_offset,omitempty"`
 	Aggregates CatalogAggregates `json:"aggregates"`
@@ -262,6 +281,14 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 	}
 	page := matched[start:end]
 	out := Catalog{Harnesses: []string{"opencode"}, Sessions: nonnil(page)}
+	if s.Catalog.Profiles != nil {
+		for i, p := range s.Catalog.Profiles.ChatProfiles() {
+			if i >= maxCatalogProfiles {
+				break
+			}
+			out.Profiles = append(out.Profiles, CatalogProfile{Name: p.Name, Description: p.Description}) // rebuilt field by field
+		}
+	}
 	if end < len(matched) {
 		out.NextOffset = &end
 	}

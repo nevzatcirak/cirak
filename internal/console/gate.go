@@ -14,6 +14,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/profiles"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -86,6 +87,11 @@ type Options struct {
 	ExtensionsSocketPath string
 	// ExtensionsTransport is the round tripper of that template (a test seam).
 	ExtensionsTransport http.RoundTripper
+	// ProfilesSocketPath is the Bridge's harness profile socket (console.profiles_socket, ADR-038 A2 HP1). Setting it, or ProfilesTransport, turns the two profile POST
+	// templates on; it is never the projects, extensions or dashboard socket.
+	ProfilesSocketPath string
+	// ProfilesTransport is the round tripper of those templates (a test seam).
+	ProfilesTransport http.RoundTripper
 	// ProjectAudit receives one record per write-surface request (event project_register or project_onboard). Nil uses the process slog logger.
 	ProjectAudit func(ProjectAudit)
 	// Code turns the per-workspace code-server surface on (ADR-031 amendment, ADR-038 A1 CS1). nil leaves the gate as it was.
@@ -104,7 +110,9 @@ type Gate struct {
 	// writeRT is the projects socket's round tripper; nil means the write surface is off (ADR-033 S5).
 	writeRT http.RoundTripper
 	// extRT is the extensions socket's round tripper; nil means the approval template is off (D85 item 4).
-	extRT        http.RoundTripper
+	extRT http.RoundTripper
+	// profRT is the profiles socket's round tripper; nil means the two profile templates are off (ADR-038 A2 HP1).
+	profRT       http.RoundTripper
 	projectAudit func(ProjectAudit)
 	// code is the per-workspace code-server surface (ADR-038 A1 CS1); nil means it is off.
 	code *codeSurface
@@ -179,7 +187,16 @@ func NewGate(o Options) (*Gate, error) {
 		}
 		g.extRT = socketTransport(o.ExtensionsSocketPath)
 	}
-	if g.writeRT != nil || g.extRT != nil {
+	switch {
+	case o.ProfilesTransport != nil:
+		g.profRT = o.ProfilesTransport
+	case o.ProfilesSocketPath != "":
+		if !strings.HasPrefix(o.ProfilesSocketPath, "/") {
+			return nil, errors.New("console.profiles_socket must be an absolute path")
+		}
+		g.profRT = socketTransport(o.ProfilesSocketPath)
+	}
+	if g.writeRT != nil || g.extRT != nil || g.profRT != nil {
 		g.projectAudit = o.ProjectAudit
 		if g.projectAudit == nil {
 			g.projectAudit = slogProjectAudit
@@ -552,6 +569,20 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	"/api/session/":       matchAPISessionPath,
 	"/api/state/session/": matchStateSessionPath,
 	workersPrefix:         matchWorkerPath,
+	profilesPrefix:        matchProfilePath,
+}
+
+// profilesPrefix is the dashboard's profile route (ADR-038 A2 HP1); its page is GET /profiles/{name} (the list is the exact route /profiles).
+const profilesPrefix = "/profiles/"
+
+const tmplProfile = "/profiles/{name}"
+
+// matchProfilePath accepts exactly "<name>" with the profile name in its closed shape. The upstream path is built from it.
+func matchProfilePath(rest string) (string, string, string, bool) {
+	if !profiles.ValidName(rest) {
+		return "", "", "", false
+	}
+	return profilesPrefix + rest, tmplProfile, "", true
 }
 
 // workersPrefix is the dashboard's worker route (D85 item 4); its only page is GET /workers/{name}/extensions.
