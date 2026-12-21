@@ -18,6 +18,7 @@ const (
 	EnvSocket            = "CIRAK_CONSOLE_SOCKET"
 	EnvProjectsSocket    = "CIRAK_CONSOLE_PROJECTS_SOCKET"
 	EnvExtensionsSocket  = "CIRAK_CONSOLE_EXTENSIONS_SOCKET"
+	EnvWorkersSocket     = "CIRAK_CONSOLE_WORKERS_SOCKET"
 	EnvHosts             = "CIRAK_CONSOLE_HOSTS"
 	EnvGateSecretFile    = "CIRAK_CONSOLE_GATE_SECRET_FILE"
 	EnvAllowedIdentities = "CIRAK_CONSOLE_ALLOWED_IDENTITIES"
@@ -31,6 +32,7 @@ type Config struct {
 	Socket           string     // console.socket: the dashboard's Unix socket
 	ProjectsSocket   string     // console.projects_socket: the Bridge's projects socket (ADR-033 S5); empty means the gate is read-only
 	ExtensionsSocket string     // console.extensions_socket: the Bridge's worker-extension approval socket (D85 item 4); empty means that one template is off
+	WorkersSocket    string     // console.workers_socket: the Bridge's add-worker socket (D91, task #1448); empty means that one template is off
 	Hosts            []string   // console.hosts: lower-case DNS names
 	GateSecretFile   string     // console.gate_secret_file
 	Identities       []Identity // console.allowed_identities: exactly one entry in v1
@@ -39,7 +41,7 @@ type Config struct {
 // ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
 // It parses the structured value and lower-cases the hosts; Validate is the start refusal.
 func ConfigFromEnv(env func(string) string) (Config, error) {
-	c := Config{Listen: env(EnvListen), TLSCert: env(EnvTLSCert), TLSKey: env(EnvTLSKey), Socket: env(EnvSocket), ProjectsSocket: env(EnvProjectsSocket), ExtensionsSocket: env(EnvExtensionsSocket), GateSecretFile: env(EnvGateSecretFile)}
+	c := Config{Listen: env(EnvListen), TLSCert: env(EnvTLSCert), TLSKey: env(EnvTLSKey), Socket: env(EnvSocket), ProjectsSocket: env(EnvProjectsSocket), ExtensionsSocket: env(EnvExtensionsSocket), WorkersSocket: env(EnvWorkersSocket), GateSecretFile: env(EnvGateSecretFile)}
 	if h := env(EnvHosts); h != "" {
 		for _, e := range strings.Split(h, ",") {
 			c.Hosts = append(c.Hosts, strings.ToLower(strings.TrimSpace(e)))
@@ -89,6 +91,14 @@ func (c Config) Validate() error {
 		}
 		if c.ExtensionsSocket == c.Socket || c.ExtensionsSocket == c.ProjectsSocket {
 			return errors.New("console.extensions_socket must not be the dashboard socket (console.socket) or the projects socket (console.projects_socket): each write surface has its own socket")
+		}
+	}
+	if c.WorkersSocket != "" {
+		if !filepath.IsAbs(c.WorkersSocket) || filepath.Clean(c.WorkersSocket) != c.WorkersSocket {
+			return errors.New("console.workers_socket must be an absolute, clean path")
+		}
+		if c.WorkersSocket == c.Socket || c.WorkersSocket == c.ProjectsSocket || c.WorkersSocket == c.ExtensionsSocket {
+			return errors.New("console.workers_socket must not be the dashboard, projects or extensions socket: each write surface has its own socket")
 		}
 	}
 	if len(c.Hosts) == 0 {

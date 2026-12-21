@@ -415,6 +415,8 @@ type dash struct {
 	agents map[string]AgentWorkspace
 	// extensions is the worker extension page's reader (nil: not enabled).
 	extensions ExtensionsSource
+	// workerAdd is the add-worker page's reader (nil: not enabled).
+	workerAdd WorkerAddSource
 }
 
 func newDash(src Source, opts Options) *dash {
@@ -427,7 +429,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then

@@ -30,6 +30,8 @@ const (
 	tmplOnboard  = "/projects/{name}/onboard"
 	// tmplApprove is the third template (D85 item 4, ADR-040 "As built"): approve the observed extension set of one worker, proxied ONLY to console.extensions_socket.
 	tmplApprove = "/workers/{name}/extensions/approve"
+	// tmplAddWorker is the fourth (D91, task #1448): add a worker, proxied ONLY to console.workers_socket.
+	tmplAddWorker = "/workers/add"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -42,9 +44,11 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly three: the two project templates (projects
-// socket) and the extension approval (extensions socket).
-func WriteTemplates() []string { return []string{tmplRegister, tmplOnboard, tmplApprove} }
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly four: the two project templates (projects
+// socket), the extension approval (extensions socket) and the add-worker template (workers socket, D91).
+func WriteTemplates() []string {
+	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker}
+}
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
 // request that matched no template), the operator login (empty until the identity pair matched), the route template, the validated project name, the outcome
@@ -75,6 +79,7 @@ type writeTarget struct {
 	path, template, event, name string
 	query                       bool
 	ext                         bool // the extension approval: its own socket, its own body
+	add                         bool // the add-worker action: its own socket, its own body
 }
 
 // matchWrite matches the RAW request target against the two templates. The name of the onboard template is taken from the path only when it is a valid
@@ -90,6 +95,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 	if p == "/projects" {
 		return writeTarget{path: "/projects", template: tmplRegister, event: "project_register", query: hasQuery}, true
 	}
+	if p == "/workers/add" {
+		return writeTarget{path: "/workers/add", template: tmplAddWorker, event: "worker_add", query: hasQuery, add: true}, true
+	}
 	if rest, ok := strings.CutPrefix(p, workersPrefix); ok {
 		if name, ok := strings.CutSuffix(rest, "/extensions/approve"); ok && workerNamePattern.MatchString(name) {
 			return writeTarget{path: workersPrefix + name + "/extensions/approve", template: tmplApprove, event: "worker_extensions_approve", name: name, query: hasQuery, ext: true}, true
@@ -104,11 +112,14 @@ func matchWrite(raw string) (writeTarget, bool) {
 }
 
 // writeOn reports whether any write template is on.
-func (g *Gate) writeOn() bool { return g.writeRT != nil || g.extRT != nil }
+func (g *Gate) writeOn() bool { return g.writeRT != nil || g.extRT != nil || g.workRT != nil }
 
 // rtFor is the round tripper of one template: the projects socket for the two project templates, the extensions socket for the approval; nil when that
 // template's socket is not configured.
 func (g *Gate) rtFor(wt writeTarget) http.RoundTripper {
+	if wt.add {
+		return g.workRT
+	}
 	if wt.ext {
 		return g.extRT
 	}
@@ -164,6 +175,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	a := ProjectAudit{Event: wt.event, Route: wt.template, Project: wt.name}
 	if wt.ext {
 		a.Project, a.Worker = "", wt.name
+	}
+	if wt.add {
+		a.Project = ""
 	}
 	// Gate 1: Host, then the exact Origin (required on a POST).
 	host, ok := g.checkHost(r)
@@ -224,7 +238,10 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 		g.refuseWrite(w, peer, http.StatusBadRequest, "json", false, t, a)
 		return
 	}
-	if name != "" && !wt.ext {
+	if wt.add {
+		a.Worker = name // the validated worker name; the repository and the login source never enter the gate's audit line
+	}
+	if name != "" && !wt.ext && !wt.add {
 		a.Project = name
 	}
 	g.journal(Access{Operator: a.Operator, Route: wt.template, Outcome: "allowed"})
@@ -234,6 +251,14 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.add {
+		req, ok := DecodeWorkerAdd(raw)
+		if !ok {
+			return nil, "", false
+		}
+		b, err := json.Marshal(req)
+		return b, req.Name, err == nil
+	}
 	if wt.ext {
 		d, ok := decodeApprove(raw)
 		if !ok {

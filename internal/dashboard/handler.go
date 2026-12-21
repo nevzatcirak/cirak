@@ -125,6 +125,8 @@ type Options struct {
 	AgentWorkspaces []AgentWorkspace
 	// Extensions is the read-only reader of the worker extension page (D85 item 4). Nil: the page says it is not enabled. It carries no write method.
 	Extensions ExtensionsSource
+	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
+	WorkerAdd WorkerAddSource
 }
 
 func routes(src Source, opts Options) []Route {

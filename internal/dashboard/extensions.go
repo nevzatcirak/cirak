@@ -130,6 +130,14 @@ var extensionsTemplate = template.Must(template.New("ext").Parse(`<!doctype html
 func (d *dash) extensionsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, workersPrefix)
+		if rest == "add" {
+			d.workerAddHandler("").ServeHTTP(w, r)
+			return
+		}
+		if job, ok := strings.CutPrefix(rest, "add/"); ok && workerNameRe.MatchString(job) { // a worker named add keeps its /extensions page
+			d.workerAddHandler(job).ServeHTTP(w, r)
+			return
+		}
 		name, tail, ok := strings.Cut(rest, "/")
 		if !ok || tail != "extensions" || !workerNameRe.MatchString(name) {
 			http.NotFound(w, r)
