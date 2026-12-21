@@ -28,6 +28,10 @@ func (d *dashSource) TranscriptModel(ctx context.Context, harness, id string) (d
 	}
 	m := buildTranscriptModel(res.Records)
 	m.Partial = res.Partial // the read stopped at its byte bound: older history is not in Runs (the page says so)
+	// the create bootstrap is the FIRST run of the history and carries the fixed bootstrap prompt (runner/create.go); on a partial read the first run read is not the first run
+	if !m.Partial && len(m.Runs) > 0 && m.Runs[0].Prompt == claudecode.CirakBootstrapPrompt {
+		m.Runs[0].Bootstrap = true
+	}
 	if len(m.Runs) == 0 {
 		if len(res.Records) > 0 {
 			// the store holds records but no run start: a session Cirak ran whose start the read bound left out (or a store that begins mid-run). Not a terminal run, and no

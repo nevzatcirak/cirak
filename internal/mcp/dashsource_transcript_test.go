@@ -153,3 +153,32 @@ func TestTranscriptModelCarriesAPartialRead(t *testing.T) {
 		}
 	}
 }
+
+// Review #1471 P2-1 (task #1474): the create bootstrap is the FIRST run of the history and carries the fixed bootstrap prompt; the source marks it, and never on a partial read
+// (the first run read is then not the first run) nor on a run whose prompt only resembles it.
+func TestTranscriptModelMarksTheCreateBootstrapOnTheFirstRunOnly(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	two := []claudecode.Record{histTurnStart(1, "e1", claudecode.CirakBootstrapPrompt, t0), histTurnStart(2, "e2", claudecode.CirakBootstrapPrompt, t0.Add(time.Minute))}
+	for name, c := range map[string]struct {
+		recs    []claudecode.Record
+		partial bool
+		want    []bool
+	}{
+		"the first run with the bootstrap prompt": {two, false, []bool{true, false}},
+		"a partial read": {two, true, []bool{false, false}},
+		"another prompt": {[]claudecode.Record{histTurnStart(1, "e1", "do it", t0), histTurnStart(2, "e2", claudecode.CirakBootstrapPrompt, t0.Add(time.Minute))}, false, []bool{false, false}},
+		"a prompt that only resembles the bootstrap": {[]claudecode.Record{histTurnStart(1, "e1", claudecode.CirakBootstrapPrompt+" ", t0)}, false, []bool{false}},
+	} {
+		h := &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: c.recs, Partial: c.partial}}, calls: map[string]int{}}
+		d, _ := histSource(t, h)
+		m, err := d.TranscriptModel(context.Background(), "claudecode", claudeUUID)
+		if err != nil || len(m.Runs) != len(c.want) {
+			t.Fatalf("%s: %+v %v", name, m, err)
+		}
+		for i, w := range c.want {
+			if m.Runs[i].Bootstrap != w {
+				t.Errorf("%s: run %d Bootstrap = %v, want %v", name, i+1, m.Runs[i].Bootstrap, w)
+			}
+		}
+	}
+}
