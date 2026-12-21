@@ -19,6 +19,10 @@ type Record struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	Receipt   string
+	// ADR-038 A2 HP2: the profile the workspace was rendered from, its version then, and the names of the files bound into it under /run/secrets (never a value). Empty/zero: no profile was rendered.
+	Profile        string
+	ProfileVersion int
+	ProfileFiles   []string
 }
 
 // StateStore is the persistent store of records; internal/overlay's Store is the production one (wired by the first provider that creates workspaces).

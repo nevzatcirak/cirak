@@ -12,15 +12,15 @@ import (
 )
 
 // Review #1486 P2-1: "no function reads a secret file" (ADR-038 A2 2.2) is pinned over every non-test file of the package, by syntax, not by a few
-// substrings. Opening a file for reading is allowed in exactly one place: `load`, for profiles.json. Every other open is write-only, and no
-// whole-file reader (ReadFile, DirFS, ioutil) appears at all.
+// substrings. Opening a file for reading is allowed in exactly two places: `load`, for profiles.json, and `OpenSecret`, for one secret. Every other open is write-only, and no
+// whole-file reader (ReadFile, DirFS, ioutil) appears at all. HP2 adds exactly one more read-open: OpenSecret, the one reader of a secret file (O_NOFOLLOW).
 func TestNoCodeOfTheStoreOpensAFileForReadingButTheRecord(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatal("no source file")
 	}
 	fset := token.NewFileSet()
-	reads, writes := 0, 0
+	reads, secretReads, writes := 0, 0, 0
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -66,6 +66,8 @@ func TestNoCodeOfTheStoreOpensAFileForReadingButTheRecord(t *testing.T) {
 						writes++
 					case fn == "load" && name == "store.go" && strings.Contains(flags, "O_RDONLY") && strings.Contains(exprText(fset, call.Args[0]), "FileName"):
 						reads++
+					case fn == "OpenSecret" && name == "store.go" && strings.Contains(flags, "O_RDONLY") && strings.Contains(flags, "O_NOFOLLOW") && strings.Contains(exprText(fset, call.Args[0]), "SecretsDir"):
+						secretReads++ // ADR-038 A2 HP2: the one reader of a secret file
 					default:
 						t.Errorf("%s: unix.%s(%s) in %s is neither a write-only open nor the read of the record", pos, m, flags, fn)
 					}
@@ -82,8 +84,8 @@ func TestNoCodeOfTheStoreOpensAFileForReadingButTheRecord(t *testing.T) {
 			walk(fd.Name.Name, fd)
 		}
 	}
-	if reads != 1 || writes != 1 {
-		t.Errorf("the scan saw %d read-open and %d write-only open; want exactly one of each (it may be looking in the wrong place)", reads, writes)
+	if reads != 1 || secretReads != 1 || writes != 1 {
+		t.Errorf("the scan saw %d record read-open, %d secret read-open and %d write-only open; want exactly one of each (it may be looking in the wrong place)", reads, secretReads, writes)
 	}
 }
 
@@ -127,6 +129,10 @@ func TestEveryFunctionWorksWithTheSecretFilesUnreadable(t *testing.T) {
 			return err
 		},
 		"Delete": func() error { _, err := s.DeleteSecret("default", "beta"); return err },
+	}
+	// OpenSecret is the one function that reads: with the files unreadable it must fail closed (so the others, which all succeeded, do not read)
+	if _, err := s.OpenSecret("default", "alpha"); err == nil {
+		t.Error("OpenSecret opened an unreadable file")
 	}
 	for _, n := range []string{"List", "ListIfExist", "Get", "SetFields", "Replace", "Delete"} {
 		if err := steps[n](); err != nil {

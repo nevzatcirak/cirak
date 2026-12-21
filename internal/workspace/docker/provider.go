@@ -37,6 +37,8 @@ type Config struct {
 	AppsFS  func(dir string) fs.FS
 	FS      FS
 	Now     func() time.Time
+	// Profiles is the harness profile store (ADR-038 A2 HP2); nil: no profile, and a template that names one is refused profile_missing.
+	Profiles *ProfilesConfig
 	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
 	Peer func(net.Conn) (uint32, error)
 	// ClaudeRunMax is the run cap of a Claude run in a workspace (W4): the wrapper in the container stops the child at it, without the Bridge. Zero refuses the spawner.
@@ -101,6 +103,19 @@ func New(cfg Config) (*Provider, error) {
 			}
 		}
 		cfg.OpenCode = &oc
+	}
+	if cfg.Profiles != nil {
+		pc := *cfg.Profiles // a copy: the caller's value is never changed
+		if pc.Source == nil {
+			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
+		}
+		if pc.WriteFile == nil {
+			pc.WriteFile = OSWriteFile
+		}
+		if pc.ReadFile == nil {
+			pc.ReadFile = OSReadFile
+		}
+		cfg.Profiles = &pc
 	}
 	if cfg.CodeServer != nil {
 		cs := *cfg.CodeServer // a copy: the caller's value is never changed
@@ -266,6 +281,10 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if live >= p.cfg.MaxWorkspaces {
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
 	}
+	plan, err := p.planProfile(ctx, spec.Template, tpl) // HP2: every refusal of the profile comes before the daemon or the disk is touched
+	if err != nil {
+		return workspace.Workspace{}, err
+	}
 	if err := p.verify(ctx); err != nil {
 		return workspace.Workspace{}, err
 	}
@@ -294,6 +313,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	}
 	now := p.cfg.Now()
 	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now}
+	if plan != nil {
+		rec.Profile, rec.ProfileVersion, rec.ProfileFiles = plan.data.Name, plan.data.Version, plan.files
+	}
 	if err := p.cfg.Registry.Put(ctx, rec); err != nil {
 		return workspace.Workspace{}, fail(err)
 	}
@@ -301,6 +323,11 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	failed := func(err error) (workspace.Workspace, error) {
 		_, _ = p.put(ctx, rec, workspace.StatusFailed) // the record says so; nothing is deleted, the leftovers are reported by List
 		return workspace.Workspace{}, fail(err)
+	}
+	if plan != nil {
+		if err := p.renderProfile(ctx, spec.ID, plan); err != nil {
+			return failed(err)
+		}
 	}
 	var pxUser string
 	if useOC {
@@ -347,6 +374,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		appsDir = p.cfg.AppsDir
 	}
 	body := BuildBody(tpl, spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	if plan != nil {
+		body.HostConfig.Mounts = append(body.HostConfig.Mounts, profileMounts(p.cfg.StateDir, spec.ID, plan.files)...)
+	}
 	if useOC {
 		if w, err, ok := makeNet(EgressNetworkName(spec.ID), false); !ok {
 			return w, err
@@ -398,6 +428,9 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 		return err
 	}
 	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template)); err != nil {
+		return err
+	}
+	if err := p.refreshProfile(ctx, &r); err != nil { // HP2: a missing profile or an expired secret refuses the start before anything runs
 		return err
 	}
 	tpl, haveTpl := p.cfg.Templates.Lookup(r.Template)

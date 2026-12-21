@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -1287,7 +1288,7 @@ func TestARecheckThatWritesNoRecordStillForgetsThePendingExport(t *testing.T) {
 	if got := w.audit[len(w.audit)-1]; got != "result start failed health_failed_busy" {
 		t.Fatalf("outcome line %q", got)
 	}
-	if w.recs[wsA] != before {
+	if !reflect.DeepEqual(w.recs[wsA], before) { // DeepEqual: the record holds a list since HP2
 		t.Fatalf("the busy recheck wrote the record (%v), so the binding to the record would have caught the start", w.recs[wsA])
 	}
 	// the human works and stops it again

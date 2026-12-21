@@ -50,6 +50,8 @@ type Template struct {
 	Lifecycle          Lifecycle
 	ReadyPool          int
 	Questions          []Question
+	// Profile is the harness profile the template names (ADR-038 A2 HP2, D92.4); empty means the profile default (ProfileName).
+	Profile string
 }
 
 // Templates is a parsed templates file.
