@@ -440,7 +440,7 @@ func prodWorkerRestart(cfgPath string) error {
 func newWorkerAddService(env func(string) string, home string, uid int, readOnly bool) *workerAddService {
 	s := &workerAddService{
 		dir:      filepath.Join(claudeStateBase(os.Getenv, home), "cirak-worker-add"),
-		userGate: prodWorkerAddGate(env, uid, prodProcNet),
+		userGate: prodWorkerAddGate(env, uid, workerAddProcNet),
 		audit:    slogWorkerAddAudit, now: time.Now, run: func(f func()) { go f() }, rand: cryptorand.Reader,
 		restart:   prodWorkerRestart,
 		liveCheck: prodLiveLogins,
@@ -526,6 +526,9 @@ const workerLiveCacheFor = 5 * time.Second
 
 // workerUIDsOf returns the uids the configured Claude workers run as (a test seam). The production answer is prodWorkerUIDs.
 var workerUIDsOf = prodWorkerUIDs
+
+// workerAddProcNet reads the kernel's TCP tables for the listener half of the gate (a test seam).
+var workerAddProcNet = prodProcNet
 
 // prodWorkerUIDs: the only mode with a worker profile is harness.claude.mode single_user (ADR-035 D61; the worker keys are refused in two_user), and there the
 // Claude CLI of a worker is a child of the Bridge and runs under the Bridge's own uid. No other mode gives a worker a uid this process can read (container mode,

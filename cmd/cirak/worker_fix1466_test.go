@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -56,6 +57,7 @@ func TestWorkerAddGateNeedsAnotherUidThanTheListenerAndEveryWorker(t *testing.T)
 		"one worker the Bridge's":      {[]int{1003, ownerBridge}, nil, gateWorkersSameUser},
 		"the only worker the Bridge's": {[]int{ownerBridge}, nil, gateWorkersSameUser},
 		"unknown":                      {nil, errors.New("no way to tell"), gateOwnerUnknown},
+		"an error with uids":           {[]int{1003}, errors.New("half an answer"), gateOwnerUnknown},
 		"none listed":                  {nil, nil, gateOwnerUnknown},
 	} {
 		workerUIDsOf = func(func(string) string, int) ([]int, error) { return c.uids, c.err }
@@ -241,4 +243,38 @@ func TestTheScriptsRepoCheckIsNeverStricterThanTheServers(t *testing.T) {
 func decodeRepo(repo string) (string, bool) {
 	req, ok := console.DecodeWorkerAdd([]byte(`{"name":"b","repo":"` + repo + `"}`))
 	return req.Repo, ok
+}
+
+// A P3-4 (keyed): the cache holds one worker's answer; another worker's page asks again.
+func TestTheLiveLoginCacheIsPerWorker(t *testing.T) {
+	r := newWSRig(t)
+	wsPost(r.svc, wsBody)
+	c := r.job(t, "b")
+	c.Name = "c"
+	if err := r.svc.save(c); err != nil {
+		t.Fatal(err)
+	}
+	r.lives = 0
+	_, _ = r.svc.WorkerAdd(context.Background(), "b")
+	_, _ = r.svc.WorkerAdd(context.Background(), "c")
+	if r.lives != 2 {
+		t.Errorf("two workers, %d live checks, want 2", r.lives)
+	}
+}
+
+// The socket's own gate (the one newWorkerAddService builds, not a test's) refuses Claude workers that share the Bridge's uid, at every request and when the socket would open.
+func TestTheServiceTheBridgeBuildsAsksTheWorkersToo(t *testing.T) {
+	old := workerAddProcNet
+	defer func() { workerAddProcNet = old }()
+	workerAddProcNet = netFor(tcpLine(0, lo4, "0A", 1002), "") // the listener runs elsewhere
+	env := envMap(map[string]string{"CIRAK_CONSOLE_WORKERS_SOCKET": filepath.Join(sockDir(t), "w.sock"), "OPENCODE_URL": "http://127.0.0.1:4096", "CIRAK_CLAUDE_MODE": "single_user"})
+	svc := newWorkerAddService(env, t.TempDir(), ownerBridge, false)
+	if w, _ := svc.ownerGate(); w != gateWorkersSameUser {
+		t.Errorf("gate word %q, want %q", w, gateWorkersSameUser)
+	}
+	sock, err := openWorkersSocket(env, svc, false)
+	if sock != nil || err != nil {
+		sock.Close()
+		t.Errorf("the socket opened for Claude workers that run as the Bridge: %v %v", sock, err)
+	}
 }
