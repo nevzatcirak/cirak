@@ -36,7 +36,7 @@ func TestV2S1ScriptHygiene(t *testing.T) {
 		all.WriteString(code)
 		for _, bad := range forbiddenScriptAPIs {
 			re := bad.re
-			if (name == scriptExtensions || name == scriptProfiles) && bad.what == "a write method" {
+			if name == scriptExtensions && bad.what == "a write method" {
 				re = `method:\s*'(PUT|PATCH|DELETE)'` // D85 item 4: the one POST of the dashboard scripts, and no other write method (extensions_script_test.go)
 			}
 			if regexp.MustCompile(re).MatchString(code) {

@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-profiles.js assets/dashboard-transcript.js assets/theme.js
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/theme.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -34,7 +34,7 @@ var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 
 // allScripts is every script the server serves: the four above, then theme.js. Every route, every cap and every
 // scan of the scripts runs over this one table.
-var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptProfiles, scriptTranscript)
+var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"

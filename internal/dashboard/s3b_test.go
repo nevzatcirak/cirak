@@ -17,11 +17,6 @@ import (
 // maxThemeBytes is the cap of theme.js (A1.6 JS-2, D34): it is blocking in the head, so it stays tiny.
 const maxThemeBytes = 1 << 10
 
-// sumCapException names the scripts that are NOT counted in the 32 KiB sum of D34 (they keep the 16 KiB cap of one script). ADR-041 section 6 says to name an
-// exception rather than reach for a stream when the sum would be exceeded. The sum was 32 750 of 32 768 bytes before the profile page, so any new page script breaks
-// it. PROPOSED, not decided: DESIGN-QUESTION 1 of task #1472 asks the maintainer to raise the sum cap, to name this exception, or to merge the page scripts.
-var sumCapException = map[string]string{scriptProfiles: "ADR-038 A2 HP1 (task #1472, DESIGN-QUESTION 1)"}
-
 // scriptCapFailures returns what is wrong with a set of script sizes (bytes by file name): a dashboard*.js file over
 // 16 KiB, the dashboard*.js files together over 32 KiB, theme.js over 1 KiB (it has its own cap and is not part of
 // the 32 KiB). The caps are tested over this helper with boundary values, and the real files are run through it.
@@ -35,9 +30,7 @@ func scriptCapFailures(sizes map[string]int) []string {
 			}
 			continue
 		}
-		if _, named := sumCapException[name]; !named {
-			total += n
-		}
+		total += n
 		if n > maxScriptBytes {
 			out = append(out, name+" is over the 16 KiB cap of one script")
 		}
@@ -84,8 +77,8 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+4 || allScripts[len(allScripts)-4] != scriptTheme || allScripts[len(allScripts)-3] != scriptExtensions || allScripts[len(allScripts)-2] != scriptProfiles || allScripts[len(allScripts)-1] != scriptTranscript {
-		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the profile page's (ADR-038 A2 HP1) and the transcript's (ADR-041 T5)", allScripts)
+	if len(allScripts) != len(scriptFiles)+3 || allScripts[len(allScripts)-3] != scriptTheme || allScripts[len(allScripts)-2] != scriptExtensions || allScripts[len(allScripts)-1] != scriptTranscript {
+		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script and the transcript's (ADR-041 T5)", allScripts)
 	}
 	for _, n := range scriptFiles {
 		if n == scriptTheme {

@@ -18,7 +18,7 @@ func TestADR031AmendmentNamesTheProfileTemplatesAndTheirOwnSocket(t *testing.T) 
 		am = am[:j]
 	}
 	for _, want := range []string{"**two** `POST` templates", "`/profiles/{name}`", "`/profiles/{name}/secrets/{secret}`", "`console.profiles_socket`", "never carry them", "does not exist",
-		"**re-encoded by the gate**", "is in no gate record", "rebuilt from its closed fields", "`GET /profiles`", "`/dashboard-profiles.js`", "must not log bodies", "ADR-040 3.1", "DESIGN-QUESTION 5"} {
+		"**re-encoded by the gate**", "is in no gate record", "rebuilt from its closed fields", "`GET /profiles`", "no script", "must not log bodies", "ADR-040 3.1", "DESIGN-QUESTION 5"} {
 		if !strings.Contains(am, want) {
 			t.Errorf("the amendment lacks %q", want)
 		}
@@ -27,7 +27,7 @@ func TestADR031AmendmentNamesTheProfileTemplatesAndTheirOwnSocket(t *testing.T) 
 
 func TestDocsRecordTheProfileSocketAndTheSumCapException(t *testing.T) {
 	cons := readDoc(t, "docs/deploy/CONSOLE.md")
-	for _, want := range []string{"| `console.profiles_socket` | `CIRAK_CONSOLE_PROFILES_SOCKET` |", "write-only", "must not log request bodies", "none of the other three sockets"} {
+	for _, want := range []string{"| `console.profiles_socket` | `CIRAK_CONSOLE_PROFILES_SOCKET` |", "write-only", "must not log request bodies", "none of the other three sockets", "No request-body logging anywhere in front of the gate", "`$request_body`", "decline the browser"} {
 		if !strings.Contains(cons, want) {
 			t.Errorf("CONSOLE.md lacks %q", want)
 		}
@@ -37,12 +37,12 @@ func TestDocsRecordTheProfileSocketAndTheSumCapException(t *testing.T) {
 	if i < 0 {
 		t.Fatal("A2 lacks the HP1 as-built section")
 	}
-	for _, want := range []string{"No function of the package reads a secret file", "Nothing is rendered into a workspace", "The 32 KiB sum of the page scripts", "DESIGN-QUESTION 5 of this ADR is not yet answered", "needs its own security review", "PR #1466"} {
+	for _, want := range []string{"No function of the package reads a secret file", "Nothing is rendered into a workspace", "The 32 KiB sum of the page scripts", "DESIGN-QUESTION 5 of this ADR is not yet answered", "needs its own security review", "PR #1466", "claudeDenyList", "workersUIDGate", "A requirement of HP2"} {
 		if !strings.Contains(a2[i:], want) {
 			t.Errorf("A2 as-built lacks %q", want)
 		}
 	}
-	if !strings.Contains(readDoc(t, "docs/adr/ADR-023-dashboard.md"), "A second writing script, and the 32 KiB sum (ADR-038 A2 HP1, task #1472)") {
-		t.Error("ADR-023 does not record the exception")
+	if !strings.Contains(readDoc(t, "docs/adr/ADR-023-dashboard.md"), "No profile script, and the 32 KiB sum (ADR-038 A2 HP1, task #1472)") {
+		t.Error("ADR-023 does not record the decision")
 	}
 }

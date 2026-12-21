@@ -665,11 +665,16 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	for _, f := range []string{cfgPath, env("CIRAK_TOKEN_FILE"), env("CIRAK_TLS_CERT"), env("CIRAK_TLS_KEY"), env("OPENCODE_SERVER_PASSWORD_FILE"), env("CIRAK_CLAUDE_SESSIONS"), env("CIRAK_ADMIN_SOCKET"),
 		// R1349-REREVIEW-C P2-1 (task #1368, D81): the console extensions socket writes the same approved set the worker is denied (ExtensionsDir); in single_user the
 		// CLI has the Bridge's uid, so the socket's directory is denied like the admin socket's
-		env("CIRAK_CONSOLE_EXTENSIONS_SOCKET")} {
+		env("CIRAK_CONSOLE_EXTENSIONS_SOCKET"),
+		// R1482-SEC-D P2-1 (task #1487, ADR-038 A2 HP1): the console profiles socket changes the profile secrets, the same reach as the extensions socket
+		env("CIRAK_CONSOLE_PROFILES_SOCKET")} {
 		if f != "" {
 			add(filepath.Dir(f))
 		}
 	}
+	// the profile store itself: the secret files are 0600 under the Bridge's uid, which a single_user Claude CLI shares (the "write-only" secrets
+	// would be readable by it), so <workspace.state_dir>/profiles is denied whether or not the socket is configured
+	add(profilesStoreDir(env))
 	add(env("CIRAK_WRITER_LOCK_DIR"))
 	add(env("CIRAK_OVERLAY_DIR"))
 	// ADR-033 S2 (section 4): the token file of the projects service, named EXPLICITLY (the unit-secret scan below reads unit files and does not know this key).

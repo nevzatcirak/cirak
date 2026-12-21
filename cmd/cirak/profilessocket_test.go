@@ -368,11 +368,5 @@ func TestOnlyTheProfilesSocketWritesAProfile(t *testing.T) {
 	if seen == 0 {
 		t.Error("the scan found no writer call: it looks at the wrong places")
 	}
-	// the secrets are never read back: the package has no function that opens a secret file
-	b, _ := os.ReadFile("../../internal/profiles/store.go")
-	for _, bad := range []string{"os.ReadFile(s.path(SecretsDir", "os.Open(s.path(SecretsDir", "ReadSecret", "GetSecret", "SecretValue"} {
-		if strings.Contains(string(b), bad) {
-			t.Errorf("the store can read a secret: %s", bad)
-		}
-	}
+	// that no function of internal/profiles can read a secret file is pinned in that package (TestNoCodeOfTheStoreOpensAFileForReadingButTheRecord)
 }

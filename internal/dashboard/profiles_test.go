@@ -3,12 +3,9 @@ package dashboard
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -80,7 +77,7 @@ func TestTheProfileListShowsNamesAndTheNextExpiryAndNoForm(t *testing.T) {
 			t.Errorf("the list lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"<form", "<input", "dashboard-profiles.js", "0a1b2c3d"} {
+	for _, bad := range []string{"<form", "<input", "profiles.js", "0a1b2c3d"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the list holds %q", bad)
 		}
@@ -97,31 +94,41 @@ func TestOneProfilePageShowsFingerprintsAndExpiryAndNeverAValue(t *testing.T) {
 		t.Fatalf("%d", rec.Code)
 	}
 	for _, want := range []string{
-		`<h1 id="h-main">Profile <code>default</code></h1>`, "version 4", `data-version="4"`, `value="claude-opus-5-5"`, `value="Cirak Worker"`,
-		`<tr data-secret="github_token"><td><code>github_token</code></td><td><code>0a1b2c3d</code></td><td>2026-12-20 12:00 UTC</td><td><span class="chip chip--error">2026-12-26 (5 days)</span></td>`,
+		`<h1 id="h-main">Profile <code>default</code></h1>`, "version 4", "<dd>the default</dd>", "<code>claude-opus-5-5</code>", "<dd>Cirak Worker</dd>",
+		`<tr data-secret="github_token"><td><code>github_token</code></td><td><code>0a1b2c3d</code></td><td>2026-12-20 12:00 UTC</td><td><span class="chip chip--error">2026-12-26 (5 days)</span></td></tr>`,
 		`<span class="chip chip--warn">2027-01-15 (25 days)</span>`, `<span class="chip chip--error">expired 2026-12-20</span>`, "<td>none entered</td>", "<td>2027-07-09</td>",
-		`type="password"`, `autocomplete="new-password"`, `maxlength="1024"`, `id="pf-set"`, `id="pf-replace"`, `class="btn pf-del"`, `<script src="/dashboard-profiles.js"></script>`,
-		"write-only", "never shown again",
+		"write-only", "is never shown", `id="pf-readonly"`, "read-only in this build", "DESIGN-QUESTION 1 of task #1487",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	// no input of the page is pre-filled with a secret: the password field and the name field carry no value attribute
-	for _, id := range []string{"pf-svalue", "pf-sname", "pf-sexpires"} {
-		m := regexp.MustCompile(`<input[^>]*id="` + id + `"[^>]*>`).FindString(body)
-		if m == "" || strings.Contains(m, " value=") {
-			t.Errorf("input %s: %q", id, m)
-		}
-	}
-	// nothing inline: no script body, no style attribute, no event handler, no external URL
-	for _, bad := range []string{"<script>", " style=", " onclick=", " onsubmit=", "javascript:", "http://", "https://"} {
+	// review #1486 P1-1: no form, no input and no script of this page (a script would break the D34 sum); nothing inline either
+	for _, bad := range []string{"<form", "<input", "<textarea", "profiles.js", " style=", " onclick=", "javascript:", "http://", "https://", "password"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the page holds %q", bad)
 		}
 	}
-	if strings.Contains(body, `disabled`) {
-		t.Errorf("a writable page has a disabled control")
+	// the scripts of the dashboard are exactly the ones the D34 test counts: this task adds none
+	for _, name := range allScripts {
+		if strings.Contains(name, "profile") {
+			t.Errorf("a profile script %s is served", name)
+		}
+	}
+}
+
+// A blocked deployment says so on the page; an unknown word gets the fail-closed sentence.
+func TestABlockedDeploymentSaysSoOnTheProfilePage(t *testing.T) {
+	for word, sentence := range map[string]string{"same_user": "the same user as the Bridge", "owner_unknown": "could not be determined", "something_new": "could not be determined"} {
+		m := pfModel()
+		m.Blocked = word
+		body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
+		if !strings.Contains(body, "also off in this deployment") || !strings.Contains(body, sentence) {
+			t.Errorf("%s: the reason is missing", word)
+		}
+	}
+	if body := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/default").Body.String(); strings.Contains(body, "also off in this deployment") {
+		t.Error("an unblocked deployment says it is blocked")
 	}
 }
 
@@ -134,28 +141,6 @@ func TestAHostileDescriptionIsEscaped(t *testing.T) {
 		for _, bad := range []string{"<script>alert", "<img src", `" onfocus="`} {
 			if strings.Contains(body, bad) {
 				t.Errorf("%s holds %q", target, bad)
-			}
-		}
-	}
-}
-
-func TestABlockedDeploymentShowsTheFormsDisabledWithTheReason(t *testing.T) {
-	for word, sentence := range map[string]string{"same_user": "the same user as the Bridge", "owner_unknown": "could not be determined", "something_new": "could not be determined"} {
-		m := pfModel()
-		m.Blocked = word
-		body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
-		if !strings.Contains(body, `id="pf-blocked"`) || !strings.Contains(body, sentence) {
-			t.Errorf("%s: the reason is missing", word)
-		}
-		// every control is disabled: the fields, the secret form and every delete button
-		for _, id := range []string{"pf-description", "pf-model", "pf-git-name", "pf-git-email", "pf-save", "pf-sname", "pf-svalue", "pf-sexpires", "pf-set", "pf-replace"} {
-			if m := regexp.MustCompile(`<(input|button)[^>]*id="` + id + `"[^>]*>`).FindString(body); !strings.Contains(m, " disabled") {
-				t.Errorf("%s: %s is not disabled: %q", word, id, m)
-			}
-		}
-		for _, b := range regexp.MustCompile(`<button class="btn pf-del"[^>]*>`).FindAllString(body, -1) {
-			if !strings.Contains(b, " disabled") {
-				t.Errorf("%s: a delete button is enabled: %s", word, b)
 			}
 		}
 	}
@@ -196,90 +181,6 @@ func TestTheProfilePagesRefuseEveryWriteMethod(t *testing.T) {
 	}
 	if src.calls != 0 {
 		t.Errorf("a refused method read the store")
-	}
-}
-
-func TestTheProfileScriptIsOneGuardedPostPerFormAndEmptiesTheValue(t *testing.T) {
-	b, err := os.ReadFile("assets/" + scriptProfiles)
-	if err != nil {
-		t.Fatal(err)
-	}
-	js := string(b)
-	for _, bad := range []string{"'PUT'", "'PATCH'", "'DELETE'", "innerHTML", "document.write", "eval(", "localStorage", "sessionStorage", "http:", "https:", "location.href", "location.assign", "window.open",
-		"sendBeacon", "WebSocket", "EventSource", "XMLHttpRequest", "importScripts", "console.", "document.cookie", "indexedDB", "setInterval"} {
-		if strings.Contains(js, bad) {
-			t.Errorf("the script contains %q", bad)
-		}
-	}
-	if m := regexp.MustCompile(`method:\s*'(\w+)'`).FindAllStringSubmatch(js, -1); len(m) != 1 || m[0][1] != "POST" {
-		t.Errorf("methods: %v", m)
-	}
-	if n := strings.Count(js, "fetch("); n != 1 {
-		t.Errorf("%d fetch calls, want the one in post()", n)
-	}
-	for _, want := range []string{"'X-Cirak-Console-Action': '1'", "credentials: 'same-origin'", "redirect: 'error'", "'Content-Type': 'application/json'"} {
-		if !strings.Contains(js, want) {
-			t.Errorf("the script lacks %q", want)
-		}
-	}
-	// the value is read once, the field emptied BEFORE the request is sent, and it is never put in a URL, an attribute or the page text
-	i, j := strings.Index(js, "var body = { action: action, value: valueEl.value }"), strings.Index(js, "valueEl.value = ''")
-	k := strings.Index(js, "post('/profiles/' + profile + '/secrets/' + name, body")
-	if i < 0 || j < i || k < j {
-		t.Errorf("order: read %d, empty %d, post %d", i, j, k)
-	}
-	if strings.Count(js, "valueEl.value") != 2 {
-		t.Errorf("the value field is touched %d times, want 2 (read, empty)", strings.Count(js, "valueEl.value"))
-	}
-	for _, bad := range []string{"setAttribute('data-value", "textContent = body", "textContent = valueEl", "location.search", "location.hash", "history."} {
-		if strings.Contains(js, bad) {
-			t.Errorf("the script contains %q", bad)
-		}
-	}
-	// every name that reaches a URL is checked against its closed pattern first
-	for _, want := range []string{`/^[a-z0-9-]{1,32}$/.test(profile)`, `/^[a-z0-9_]{1,32}$/.test(name)`} {
-		if strings.Count(js, want) < 1 {
-			t.Errorf("the script lacks the check %q", want)
-		}
-	}
-	// no other page loads it
-	for target, body := range goldenPages(t) {
-		if strings.Contains(body, scriptProfiles) {
-			t.Errorf("%s loads the profile script", target)
-		}
-	}
-	if len(b) > 6<<10 {
-		t.Errorf("the script is %d bytes", len(b))
-	}
-}
-
-func TestAllNamesOfTheProfilePageAreEscapedInTheirAttributes(t *testing.T) {
-	m := pfModel()
-	m.Profiles[0].Secrets[0].Name = `a"b`
-	body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
-	if strings.Contains(body, `data-secret="a"b"`) {
-		t.Errorf("an attribute broke out")
-	}
-	_ = fmt.Sprint
-}
-
-// The named exception to the 32 KiB sum (DESIGN-QUESTION 1 of task #1472) is exactly one script, and it keeps the cap of one script.
-func TestTheSumCapExceptionIsTheProfileScriptAloneAndKeepsItsOwnCap(t *testing.T) {
-	if len(sumCapException) != 1 || sumCapException[scriptProfiles] == "" {
-		t.Fatalf("exceptions: %v", sumCapException)
-	}
-	for name, c := range map[string]struct {
-		sizes map[string]int
-		fails int
-	}{
-		"the profile script at its cap beside a full sum": {map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, scriptProfiles: 16384}, 0},
-		"the profile script over its cap":                 {map[string]int{"dashboard.js": 100, scriptProfiles: 16385}, 1},
-		"another script is still counted":                 {map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, scriptTranscript: 1}, 1},
-		"the extension script is still counted":           {map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, scriptExtensions: 1}, 1},
-	} {
-		if got := scriptCapFailures(c.sizes); len(got) != c.fails {
-			t.Errorf("%s: %v", name, got)
-		}
 	}
 }
 

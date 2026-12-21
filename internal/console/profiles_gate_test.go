@@ -269,7 +269,7 @@ func TestProfileAuditNamesTheProfileTheSecretAndTheActionOnly(t *testing.T) {
 // the read side: the list and one profile are GET pages of the dashboard through the gate; nothing near them is.
 func TestTheGateServesTheProfilePagesAndNothingNearThem(t *testing.T) {
 	g, up, _ := newGate(t)
-	for target, path := range map[string]string{"/profiles": "/profiles", "/profiles/default": "/profiles/default", "/profiles/a-b-1": "/profiles/a-b-1", "/dashboard-profiles.js": "/dashboard-profiles.js"} {
+	for target, path := range map[string]string{"/profiles": "/profiles", "/profiles/default": "/profiles/default", "/profiles/a-b-1": "/profiles/a-b-1"} {
 		before := up.count()
 		if w := serve(g, req("GET", target)); w.Code != 200 || up.count() != before+1 || up.last(t).URL.Path != path {
 			t.Errorf("%s: %d", target, w.Code)

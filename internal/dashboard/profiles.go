@@ -12,8 +12,8 @@ import (
 )
 
 // ADR-038 A2 HP1 (D90): the harness profile pages. The dashboard stays read-only: these pages READ the profiles through a separate read-only interface and carry
-// forms whose script POSTs to the console gate (never to this server, which refuses every method but GET and HEAD). A secret is WRITE-ONLY: the model carries only
-// its name, a fingerprint, the set-at time and the expiry; there is no field in which a value could travel, and no input of the page is ever pre-filled with one.
+// no form and no script in this build (review #1486 P1-1: the script would break the D34 sum of 32 KiB, a maintainer decision; DESIGN-QUESTION 1 of task #1487). A secret is
+// WRITE-ONLY: the model carries only its name, a fingerprint, the set-at time and the expiry; there is no field in which a value could travel.
 
 // ProfileSecretRow is one secret as the page shows it: never its value.
 type ProfileSecretRow struct {
@@ -36,7 +36,7 @@ type ProfileRow struct {
 type ProfilesModel struct {
 	Profiles []ProfileRow
 	Now      time.Time
-	// Blocked is a closed word (same_user, owner_unknown) when the Bridge refuses profile changes in this deployment: the forms are then shown disabled with the reason.
+	// Blocked is a closed word (same_user, owner_unknown) when the Bridge refuses profile changes in this deployment: the page says so.
 	Blocked string
 }
 
@@ -48,7 +48,6 @@ type ProfilesSource interface {
 const (
 	profilesRoute    = "/profiles"
 	profilesPrefix   = "/profiles/"
-	scriptProfiles   = "dashboard-profiles.js"
 	maxProfileRows   = 64
 	maxProfileSecret = 32
 )
@@ -64,7 +63,6 @@ type profView struct {
 	Title, Operator, Label string
 	Note                   string
 	BlockedText            string
-	Writable               bool
 	List                   []profListRow
 	One                    *profOne
 }
@@ -126,36 +124,28 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .One}}<h1 id="h-main">Profile <code>{{.One.Name}}</code></h1>
 <p class="label"><a href="/profiles">All profiles</a> · version {{.One.Version}}</p>
-{{if .BlockedText}}<div class="card"><p class="label" id="pf-blocked">Changes from the console are off in this deployment: {{.BlockedText}}. The forms below are disabled.</p></div>
-{{end}}<div class="card">
+<div class="card" id="pf-readonly"><p class="label">This page is read-only in this build: the form script is not shipped until the maintainer decides the dashboard script budget (D34, DESIGN-QUESTION 1 of task #1487).{{if .BlockedText}} Changes from the console are also off in this deployment: {{.BlockedText}}.{{end}}</p></div>
+<div class="card">
 <h2>Settings</h2>
-<form id="pf-fields" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" autocomplete="off">
-<p><label>Description <input type="text" id="pf-description" maxlength="200" value="{{.One.Description}}"{{if not .Writable}} disabled{{end}}></label></p>
-<p><label>Default Claude model <input type="text" id="pf-model" maxlength="64" value="{{.One.Model}}"{{if not .Writable}} disabled{{end}}></label></p>
-<p><label>Git user name <input type="text" id="pf-git-name" maxlength="100" value="{{.One.GitName}}"{{if not .Writable}} disabled{{end}}></label></p>
-<p><label>Git user email <input type="text" id="pf-git-email" maxlength="100" value="{{.One.GitEmail}}"{{if not .Writable}} disabled{{end}}></label></p>
-<p><button class="btn btn--primary" type="submit" id="pf-save"{{if not .Writable}} disabled{{end}}>Save settings</button> <span class="label" id="pf-fields-result" role="status"></span></p>
-</form>
+<dl>
+<dt>Description</dt><dd>{{if .One.Description}}{{.One.Description}}{{else}}none{{end}}</dd>
+<dt>Default Claude model</dt><dd>{{if .One.Model}}<code>{{.One.Model}}</code>{{else}}none{{end}}</dd>
+<dt>Git user name</dt><dd>{{if .One.GitName}}{{.One.GitName}}{{else}}none{{end}}</dd>
+<dt>Git user email</dt><dd>{{if .One.GitEmail}}{{.One.GitEmail}}{{else}}none{{end}}</dd>
+</dl>
 </div>
 <div class="card">
 <h2>Secrets</h2>
-<p class="label">A secret is write-only: it is set, replaced or deleted here and never shown again. Only a fingerprint, the time it was set and its expiry are shown.</p>
+<p class="label">A secret is write-only: it is never shown. Only a fingerprint, the time it was set and its expiry are shown.</p>
 {{if .One.Secrets}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pf-cap">
 <table class="sessions">
 <caption class="visually-hidden" id="pf-cap">Secrets of profile {{.One.Name}}</caption>
-<thead><tr><th scope="col">Name</th><th scope="col">Fingerprint</th><th scope="col">Set at</th><th scope="col">Expires</th><th scope="col">Actions</th></tr></thead>
+<thead><tr><th scope="col">Name</th><th scope="col">Fingerprint</th><th scope="col">Set at</th><th scope="col">Expires</th></tr></thead>
 <tbody>
-{{range .One.Secrets}}<tr data-secret="{{.Name}}"><td><code>{{.Name}}</code></td><td><code>{{.Fingerprint}}</code></td><td>{{.SetAt}}</td><td>{{if .Class}}<span class="{{.Class}}">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</td><td><button class="btn pf-del" type="button" data-secret="{{.Name}}"{{if not $.Writable}} disabled{{end}} hidden>Delete</button></td></tr>
+{{range .One.Secrets}}<tr data-secret="{{.Name}}"><td><code>{{.Name}}</code></td><td><code>{{.Fingerprint}}</code></td><td>{{.SetAt}}</td><td>{{if .Class}}<span class="{{.Class}}">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</td></tr>
 {{end}}</tbody></table></div>
 {{else}}<p>No secret is set.</p>{{end}}
-<form id="pf-secret" data-profile="{{.One.Name}}" autocomplete="off">
-<p><label>Secret name <input type="text" id="pf-sname" maxlength="32" pattern="[a-z0-9_]{1,32}" placeholder="github_token"{{if not .Writable}} disabled{{end}}></label></p>
-<p><label>Value <input type="password" id="pf-svalue" maxlength="1024" autocomplete="new-password" spellcheck="false"{{if not .Writable}} disabled{{end}}></label></p>
-<p><label>Expires (optional, a date) <input type="date" id="pf-sexpires"{{if not .Writable}} disabled{{end}}></label></p>
-<p><button class="btn btn--primary" type="submit" id="pf-set" data-action="set"{{if not .Writable}} disabled{{end}}>Set</button> <button class="btn" type="button" id="pf-replace" data-action="replace"{{if not .Writable}} disabled{{end}}>Replace</button> <span class="label" id="pf-secret-result" role="status"></span></p>
-</form>
 </div>
-<noscript><p class="label">Changing a profile from the console needs the page script.</p></noscript>
 {{else}}<h1 id="h-main">Harness profiles</h1>
 <div class="card">
 <p class="label">A profile is configured once here and applied to new workspaces (HP2 renders it; this page only stores it). Secrets are write-only.</p>
@@ -169,8 +159,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </div>
 {{end}}</section>
 </main>
-{{if .One}}<script src="/` + scriptProfiles + `"></script>
-{{end}}</body>
+</body>
 </html>
 `))
 
@@ -200,7 +189,6 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 					v.BlockedText = profileBlockedSentences["owner_unknown"]
 				}
 			}
-			v.Writable = m.Blocked == ""
 			now := m.Now
 			if now.IsZero() {
 				now = time.Now()

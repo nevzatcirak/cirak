@@ -129,7 +129,13 @@ func (s *Store) now() time.Time {
 func ValidName(name string) bool { return nameRe.MatchString(name) }
 
 // ValidSecretName reports whether name is a secret name.
-func ValidSecretName(name string) bool { return secretRe.MatchString(name) }
+// A name that holds a run of 16 or more hexadecimal characters looks like a key pasted into the wrong field: it would land in a URL, a proxy's access
+// log and the audit lines, so it is refused (review #1485 P3-3). A name is a label such as github_token.
+func ValidSecretName(name string) bool {
+	return secretRe.MatchString(name) && !hexRun.MatchString(name)
+}
+
+var hexRun = regexp.MustCompile(`[0-9a-f]{16}`)
 
 func cleanText(s string, max int) bool {
 	if len(s) > max || !utf8.ValidString(s) {
@@ -188,9 +194,28 @@ func ensureDir(dir string) error {
 	return nil
 }
 
+// checkDir is ensureDir without the creation: a read never makes a directory (review #1486 P3-1: a missing state_dir must not be created
+// with the wrong mode and group by a page view). A directory that does not exist is "nothing stored".
+func checkDir(dir string) (bool, error) {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
+		return false, ErrStore
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+		return false, ErrStore
+	}
+	return true, nil
+}
+
+// load reads the record and creates nothing.
 func (s *Store) load() (fileRec, error) {
-	if err := ensureDir(s.Dir); err != nil {
+	if ok, err := checkDir(s.Dir); err != nil {
 		return fileRec{}, err
+	} else if !ok {
+		return fileRec{Format: 1, Profiles: map[string]profileRec{}}, nil
 	}
 	fd, err := unix.Open(s.path(FileName), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
@@ -249,6 +274,11 @@ func (s *Store) load() (fileRec, error) {
 }
 
 // noDuplicateKeys refuses an object with a repeated key anywhere (the decoder would keep the last one).
+// randRead is crypto/rand.Read; a test replaces it to make a temporary name predictable.
+var randRead = rand.Read
+
+var keyRe = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+
 func noDuplicateKeys(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var walk func() error
@@ -269,6 +299,11 @@ func noDuplicateKeys(raw []byte) error {
 					return err
 				}
 				ks, _ := k.(string)
+				// Go's decoder matches a struct key case-insensitively ("Format" is "format", and the Kelvin sign folds to "k"): every key of this
+				// file is lower-case [a-z0-9_-], so any other byte in a key is refused (review #1486 P3-5).
+				if !keyRe.MatchString(ks) {
+					return errors.New("key")
+				}
 				if seen[ks] {
 					return errors.New("duplicate")
 				}
@@ -284,12 +319,38 @@ func noDuplicateKeys(raw []byte) error {
 	return walk()
 }
 
+// loadForWrite is load for a writer: the directory is made (0700) first.
+func (s *Store) loadForWrite() (fileRec, error) {
+	if err := ensureDir(s.Dir); err != nil {
+		return fileRec{}, err
+	}
+	return s.load()
+}
+
 // atomicWrite writes data to dir/name as a 0600 file made O_EXCL|O_NOFOLLOW under a temporary name and renamed over the target.
 func atomicWrite(dir, name string, data []byte) error {
+	tmp, err := writeTemp(dir, name, data)
+	if err != nil {
+		return err
+	}
+	return commitTemp(tmp, filepath.Join(dir, name))
+}
+
+// commitTemp renames a finished temporary file over its target; the temporary file is removed when that fails.
+func commitTemp(tmp, target string) error {
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		return ErrStore
+	}
+	return nil
+}
+
+// writeTemp writes data to a new 0600 temporary file of dir (O_EXCL|O_NOFOLLOW: a file or link already there is never followed or reused) and returns its path.
+func writeTemp(dir, name string, data []byte) (string, error) {
 	var tmp string
 	for i := 0; ; i++ {
 		var b [6]byte
-		_, _ = rand.Read(b[:])
+		_, _ = randRead(b[:])
 		tmp = filepath.Join(dir, "."+name+"."+hex.EncodeToString(b[:])+".tmp")
 		fd, err := unix.Open(tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 		if err == nil {
@@ -301,19 +362,14 @@ func atomicWrite(dir, name string, data []byte) error {
 			cerr := f.Close()
 			if werr != nil || cerr != nil {
 				_ = os.Remove(tmp)
-				return ErrStore
+				return "", ErrStore
 			}
-			break
+			return tmp, nil
 		}
 		if !errors.Is(err, unix.EEXIST) || i > 8 {
-			return ErrStore
+			return "", ErrStore
 		}
 	}
-	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
-		_ = os.Remove(tmp)
-		return ErrStore
-	}
-	return nil
 }
 
 func (s *Store) save(rec fileRec) error {
@@ -399,7 +455,7 @@ func (s *Store) SetFields(name string, expect int, f Fields) (Profile, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec, err := s.load()
+	rec, err := s.loadForWrite()
 	if err != nil {
 		return Profile{}, err
 	}
@@ -445,7 +501,7 @@ func (s *Store) PutSecret(profile, secret, value string, replace bool, expires t
 	switch {
 	case !nameRe.MatchString(profile):
 		return Profile{}, SecretMeta{}, ErrName
-	case !secretRe.MatchString(secret):
+	case !ValidSecretName(secret):
 		return Profile{}, SecretMeta{}, ErrSecret
 	case !ValidValue(value):
 		return Profile{}, SecretMeta{}, ErrValue
@@ -456,7 +512,7 @@ func (s *Store) PutSecret(profile, secret, value string, replace bool, expires t
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec, err := s.load()
+	rec, err := s.loadForWrite()
 	if err != nil {
 		return Profile{}, SecretMeta{}, err
 	}
@@ -490,7 +546,10 @@ func (s *Store) PutSecret(profile, secret, value string, replace bool, expires t
 	if err := ensureDir(dir); err != nil {
 		return Profile{}, SecretMeta{}, err
 	}
-	if err := atomicWrite(dir, secret, []byte(value)); err != nil {
+	// the value goes to a temporary file first, the record is saved, and only then is the file renamed into place: a save that fails
+	// leaves the old value and the old record together (review #1486 P3-2)
+	tmp, err := writeTemp(dir, secret, []byte(value))
+	if err != nil {
 		return Profile{}, SecretMeta{}, err
 	}
 	sr := secretRec{Fingerprint: s.fingerprint(rec.Salt, value), SetAt: now.Format(time.RFC3339)}
@@ -504,8 +563,21 @@ func (s *Store) PutSecret(profile, secret, value string, replace bool, expires t
 	}
 	next.Secrets[secret] = sr
 	next.Version = cur.Version + 1
+	old := rec.Profiles[profile]
+	hadProfile := exists && !(profile == DefaultName && old.Version == 0)
 	rec.Profiles[profile] = next
 	if err := s.save(rec); err != nil {
+		_ = os.Remove(tmp)
+		return Profile{}, SecretMeta{}, err
+	}
+	if err := commitTemp(tmp, filepath.Join(dir, secret)); err != nil {
+		// the record is ahead of the file: put the old record back (best effort) so the two agree
+		if hadProfile {
+			rec.Profiles[profile] = old
+		} else {
+			delete(rec.Profiles, profile)
+		}
+		_ = s.save(rec)
 		return Profile{}, SecretMeta{}, err
 	}
 	p := toProfile(profile, next)
@@ -522,12 +594,12 @@ func (s *Store) DeleteSecret(profile, secret string) (Profile, error) {
 	switch {
 	case !nameRe.MatchString(profile):
 		return Profile{}, ErrName
-	case !secretRe.MatchString(secret):
+	case !ValidSecretName(secret):
 		return Profile{}, ErrSecret
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec, err := s.load()
+	rec, err := s.loadForWrite()
 	if err != nil {
 		return Profile{}, err
 	}
@@ -547,10 +619,14 @@ func (s *Store) DeleteSecret(profile, secret string) (Profile, error) {
 	}
 	next.Version = cur.Version + 1
 	rec.Profiles[profile] = next
-	if err := s.save(rec); err != nil { // the record first: a file left behind is harmless, a record without its file is not
+	// the file first, and a failure other than "already gone" is an error: the console must never say "saved" while the value is still on disk
+	// (review #1485 P3-1). A save that fails after that leaves a record without its file, which a retry (the file is gone: fine) completes.
+	if err := os.Remove(s.path(SecretsDir, profile, secret)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Profile{}, ErrStore
+	}
+	if err := s.save(rec); err != nil {
 		return Profile{}, err
 	}
-	_ = os.Remove(s.path(SecretsDir, profile, secret))
 	return toProfile(profile, next), nil
 }
 

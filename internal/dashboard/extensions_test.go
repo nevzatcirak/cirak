@@ -237,7 +237,7 @@ func TestExtensionsScriptIsOnePinnedPost(t *testing.T) {
 	}
 	// no other script may POST
 	for _, name := range allScripts {
-		if name == scriptExtensions || name == scriptProfiles { // the profile page's script is the second writer (ADR-038 A2 HP1, profiles_test.go pins its shape)
+		if name == scriptExtensions {
 			continue
 		}
 		o, _ := os.ReadFile("assets/" + name)

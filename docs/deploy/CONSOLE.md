@@ -67,6 +67,14 @@ This is the change the desk prepares and the operator applies; the gate refuses 
 - Firewall instances `console` and `code`, the code-server unit, its certificate and password, the user unit for
   `cirak console serve` with its `0600` secret file, and DNS for the two hosts.
 
+- **No request-body logging anywhere in front of the gate** (ADR-038 A2 HP1, review #1485 P3-2): a profile secret travels once, in the body of a `POST` to
+  `/profiles/{name}/secrets/{secret}`, and TLS ends at the proxy. In **nginx** keep `$request_body` out of every `log_format` and `access_log`; in
+  **oauth2-proxy** leave request logging to the standard format (no `--request-logging-format` with a body, no debug mode in production); in **Traefik**
+  leave the access-log `fields` without request content and switch off debug logging; a **WAF or tracing sidecar** must not capture bodies of `POST /profiles/*`.
+  The gate and the Bridge never log a value; the proxy is the one place this repository cannot test. A profile page that carries write forms must also tell
+  the operator to **decline the browser's offer to save the password-type field** (`autocomplete="new-password"` does not stop every manager). The `description`
+  of a profile is shown to Chat in `list_catalog`: it is **not a secret field**, and the secret **name** is a label, not a value.
+
 No secret value belongs in this page, in the repository or in a worker's output: the gate secret file, the oauth2-proxy
 client secret and cookie secret, and code-server's `hashed-password` are set by the maintainer on the host.
 
