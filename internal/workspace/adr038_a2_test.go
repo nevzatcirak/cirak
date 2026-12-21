@@ -75,7 +75,7 @@ func TestADR038A2HasItsSectionsAndIsLinkedFromADR038AndA1(t *testing.T) {
 	}
 	var last int
 	for _, h := range []string{"## 0. Summary", "## 1. Container mode is the primary target (D89)", "## 2. Harness profiles (D90)", "### 2.1 The profile", "### 2.2 Secrets", "### 2.3 Claude authentication", "### 2.4 Applying a profile",
-		"### 2.5 Chat and MCP", "## 3. Terminal-free operation", "## 4. Resource targets", "## 5. Slices", "## 6. Threat model rows", "## 7. DESIGN-QUESTIONs", "## 8. Facts and their sources", "## 9. Consequences and limitations"} {
+		"### 2.5 Chat and MCP", "## 3. Terminal-free operation", "## 4. Resource targets", "## 5. Slices", "## 6. Threat model rows", "## 7. Decisions (D92)", "## 8. Facts and their sources", "## 9. Consequences and limitations"} {
 		i := strings.Index(s, "\n"+h)
 		if i < 0 {
 			t.Errorf("no heading %q", h)
@@ -134,7 +134,7 @@ func TestADR038A2ClaudeAuthSeparatesVerifiedFromUnverified(t *testing.T) {
 		c = c[:j]
 	}
 	a2Need(t, "section 2.3", c, "**VERIFIED**", "**UNVERIFIED**", "claude setup-token", "one-year", "CLAUDE_CODE_OAUTH_TOKEN", "can't establish Remote Control sessions", "claude.ai connectors",
-		"account plugin", "`api_key_source`", "internal/adapters/claudecode/state.go", "`claude_config_dir`", "refresh", "does not ship", "DESIGN-QUESTION 1")
+		"account plugin", "`api_key_source`", "internal/adapters/claudecode/state.go", "`claude_config_dir`", "refresh", "does not ship", "D92 item 1")
 }
 
 func TestADR038A2ApplyRulesAndTheTerminalFreeTable(t *testing.T) {
@@ -201,20 +201,54 @@ func TestADR038A2SlicesHaveAcceptanceAndADoesNotShipOutcome(t *testing.T) {
 	a2Need(t, "section 5", sec, "W7", "CC1", "gate", "docs/runbooks/ADR-038-A1-docker-live-check.md")
 }
 
-func TestADR038A2DesignQuestionsEachHaveARecommendation(t *testing.T) {
-	sec := a2Section(t, a2Text(t), "## 7. DESIGN-QUESTIONs")
+// D92 (2026-12-21): the six DESIGN-QUESTIONs are answered, all as recommended. Section 7 quotes the six decisions, and the record is ACCEPTED.
+func TestADR038A2IsAcceptedAndSection7QuotesD92(t *testing.T) {
+	s := a2Text(t)
+	head := s[:strings.Index(s, "## 0. Summary")]
+	a2Need(t, "the status", head, "**ACCEPTED**", "**D92**", "2026-12-21")
+	for _, bad := range []string{"PROPOSED", "until the maintainer answers"} {
+		if strings.Contains(head, bad) {
+			t.Errorf("the header still says %q", bad)
+		}
+	}
+	sec := a2Section(t, s, "## 7. Decisions (D92)")
+	if strings.Contains(sec, "*Recommendation:*") || strings.Contains(sec, "DESIGN-QUESTION") && !strings.Contains(sec, "were DESIGN-QUESTIONs") {
+		t.Error("section 7 still asks questions")
+	}
+	want := []string{
+		"`claude setup-token` token", "apiKeySource", "completed worker-profile run", "option B", "account plugins/connectors", "`default` carries no Claude auth",
+		"One GitHub credential per profile", "different profile named by a different template", "no per-workspace secret override",
+		"`untrusted` template may not use a profile with a secret", "enforced at create",
+		"`profile` is an optional key of template format 2",
+		"separate console write socket for profiles (`console.profiles_socket`)", "one socket per write surface",
+		"macOS and Windows stay host-binary only", "container mode is Linux-only", "document it once the gate is met"}
+	a2Need(t, "section 7", sec, want...)
+	for _, l := range strings.Split(sec, "\n") {
+		if strings.HasPrefix(l, "6. ") {
+			a2Need(t, "item 6 of section 7", l, "\"macOS and Windows stay host-binary only; container mode is Linux-only; document it once the gate is met.\"")
+		}
+	}
 	n := 0
 	for _, l := range strings.Split(sec, "\n") {
-		if regexp.MustCompile(`^[0-9]+\. \*\*`).MatchString(l) {
+		if m := regexp.MustCompile(`^([0-9]+)\. .*\(D92 item ([0-9]+)\)`).FindStringSubmatch(l); m != nil && m[1] == m[2] {
 			n++
 		}
 	}
-	if n < 5 {
-		t.Errorf("%d design questions, want at least 5", n)
+	if n != 6 {
+		t.Errorf("%d decisions marked with their D92 item, want 6", n)
 	}
-	if got := strings.Count(sec, "*Recommendation:*"); got != n {
-		t.Errorf("%d questions but %d recommendations", n, got)
+	// the other sections point at the decisions and no longer wait for an answer
+	for _, bad := range []string{"unless DESIGN-QUESTION 5", "Six DESIGN-QUESTIONs", "(section 7)."} {
+		if strings.Contains(s, bad) {
+			t.Errorf("the record still says %q", bad)
+		}
 	}
+	sum := a2Section(t, s, "## 0. Summary")
+	a2Need(t, "summary rows 5 and 9", sum, "the choice is D92 item 1", "Decided (D92)")
+	if strings.Contains(sec+sum, "DESIGN-QUESTION 5 of this ADR is not yet answered") || strings.Contains(a2Section(t, s, "## 10. As built: HP1 (task #1472)"), "is not yet answered") {
+		t.Error("HP1's as-built note still says DESIGN-QUESTION 5 is open")
+	}
+	a2Need(t, "HP1's as-built note", a2Section(t, s, "## 10. As built: HP1 (task #1472)"), "answered by D92 item 5", "`console.profiles_socket`", "D92 item 4")
 }
 
 func TestADR038A2NamesItsSourcesAndHoldsNoSecretOrPrivateHost(t *testing.T) {
@@ -270,18 +304,15 @@ func TestADR038A2WorkerAddIsConsoleViaD91(t *testing.T) {
 // P2-1: the write sockets are counted with D91's, and DESIGN-QUESTION 5 is a real choice.
 func TestADR038A2CountsTheWriteSocketsWithD91AndLeavesTheChoiceToTheMaintainer(t *testing.T) {
 	s := a2Text(t)
-	a2Need(t, "section 2.2", a2Section(t, s, "## 2. Harness profiles (D90)"), "HP1 adds a fourth", "`console.workers_socket`", "unless DESIGN-QUESTION 5")
+	a2Need(t, "section 2.2", a2Section(t, s, "## 2. Harness profiles (D90)"), "HP1 adds a fourth", "`console.workers_socket`", "D92 item 5")
 	for _, bad := range []string{"HP1 adds a third", "A third console write socket", "a third, dedicated"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("the record still counts the profiles socket as the third: %q", bad)
 		}
 	}
-	dq := a2Section(t, s, "## 7. DESIGN-QUESTIONs")
-	a2Need(t, "DESIGN-QUESTION 5", dq, "5. **A fourth console write socket, or profiles and worker add on one?**", "(a) one socket per surface", "(b) profiles and worker add share", "projects, extensions, workers and profiles")
-	a2Need(t, "section 6", a2Section(t, s, "## 6. Threat model rows"), "its own socket (DESIGN-QUESTION 5)")
-	if n := strings.Count(dq, "*Recommendation:*"); n < 6 {
-		t.Errorf("%d recommendations, want at least 6 (DESIGN-QUESTION 6 on macOS and Windows is new)", n)
-	}
+	dq := a2Section(t, s, "## 7. Decisions (D92)")
+	a2Need(t, "D92 item 5", dq, "5. **A fourth console write socket, or profiles and worker add on one?**", "(a) one socket per surface", "(b) profiles and worker add share", "projects, extensions, workers and profiles")
+	a2Need(t, "section 6", a2Section(t, s, "## 6. Threat model rows"), "its own socket (D92 item 5)")
 }
 
 // P2-2: whether the rootless container user can read a Bridge-owned secret file is UNVERIFIED and the slices that depend on it do not ship without an answer.
@@ -321,5 +352,5 @@ func TestADR038A2FollowsTheCitedPageAndPinsWhatTheReviewFound(t *testing.T) {
 	if r := rows["HP2"]; len(r) == 4 {
 		a2Need(t, "HP2's acceptance", r[2], "a stale marker")
 	}
-	a2Need(t, "section 7", a2Section(t, s, "## 7. DESIGN-QUESTIONs"), "6. **Does D89 change anything on macOS and Windows?**")
+	a2Need(t, "section 7", a2Section(t, s, "## 7. Decisions (D92)"), "6. **Does D89 change anything on macOS and Windows?**")
 }
