@@ -134,3 +134,28 @@ func TestTheOwnRunsDescendantsDoNotInterruptItUnlessTheyResumeTheSession(t *test
 		})
 	}
 }
+
+// The record keeps at most eight tripping processes (claudecode.MaxHolderPIDs); the log line receives them all.
+func TestTheInterruptRecordKeepsAtMostEightProcesses(t *testing.T) {
+	w := newWorkerWorld(t)
+	proc := newProcTable()
+	log := &cwLog{}
+	h := newD93Harness(t, w, proc, &clockBox{t: time.Now()}, log)
+	id, _ := startD93Run(t, h, "key-d93-cap-00001")
+	proc.mu.Lock() // all at once: a scan between two inserts would see only some
+	for i := 0; i < claudecode.MaxHolderPIDs+3; i++ {
+		e := holderAt(h.d)
+		e.ppid = 1
+		proc.procs[20000+i] = e
+	}
+	proc.mu.Unlock()
+	done := h.wait(id)
+	if done.StopReason != "concurrent_writer" || len(done.StopDetail) != claudecode.MaxHolderPIDs || done.StopDetail[0].PID != 20000 {
+		t.Fatalf("stop_reason %q detail %+v", done.StopReason, done.StopDetail)
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.hits) != 1 || len(log.hits[0]) != claudecode.MaxHolderPIDs+3 {
+		t.Errorf("log calls %d, hits %+v", len(log.hits), log.hits)
+	}
+}

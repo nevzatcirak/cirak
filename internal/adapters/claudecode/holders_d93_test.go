@@ -40,6 +40,15 @@ func TestHolderHitsNameEachCountedProcessWithItsCommAndReason(t *testing.T) {
 	}
 }
 
+// The comm is cut to the kernel's 15 bytes (a fake or a future /proc could hand more) after the surrounding space is dropped.
+func TestHolderHitsCutTheCommToFifteenBytes(t *testing.T) {
+	f := newFakeProc(map[int]fakeProcess{21: {uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: holderDir, comm: "  abcdefghijklmnopqrstu\n"}})
+	hits, err := scanOf(f).HolderHits(context.Background(), holderDir, nil, OwnRun{})
+	if err != nil || len(hits) != 1 || hits[0].Comm != "abcdefghijklmno" {
+		t.Errorf("hits %+v %v", hits, err)
+	}
+}
+
 // A comm that cannot be read leaves the name empty; it never changes whether the process counts (behaviour-neutral).
 func TestHolderHitsWithoutAReadableCommStillCount(t *testing.T) {
 	f := newFakeProc(map[int]fakeProcess{21: {uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: holderDir, commErr: errors.New("denied")}})
@@ -159,16 +168,16 @@ func TestTheDescendantExceptionFailsClosed(t *testing.T) {
 			t.Errorf("%s: %+v %v, want pid 500 to count", name, hits, err)
 		}
 	}
-	// just inside the bound is still a descendant
+	// exactly MaxDescentDepth parents up is still a descendant (MaxDescentDepth-1 processes between it and the run's child)
 	procs := d93Tree()
 	prev := 100
-	for i := 0; i < MaxDescentDepth-2; i++ {
+	for i := 0; i < MaxDescentDepth-1; i++ {
 		procs[1000+i] = fakeProcess{uid: 1000, exe: "/bin/sh", cwd: "/", ppid: prev, comm: "sh"}
 		prev = 1000 + i
 	}
 	procs[500] = fakeProcess{uid: 1000, exe: fam, cmdline: []string{fam}, cwd: holderDir, ppid: prev, comm: "claude"}
 	if hits, _ := scanOf(newFakeProc(procs)).HolderHits(context.Background(), holderDir, map[int]bool{100: true}, ownRun()); len(hits) != 0 {
-		t.Errorf("a deep descendant within the bound counted: %+v", hits)
+		t.Errorf("a descendant at the bound counted: %+v", hits)
 	}
 }
 

@@ -29,7 +29,7 @@ func TestOSProcFSReadsTheParentPidFromStat(t *testing.T) {
 			t.Errorf("ppid of %q: %d %v, want %d", body, got, err, want)
 		}
 	}
-	for _, bad := range []string{"4242 (claude S 17 1", "4242 (claude) S", "4242 (claude) S x 1", "4242 (claude) S -3 1", "", strings.Repeat("9", 8192)} {
+	for _, bad := range []string{"4242 (claude S 17 1", "4242 (claude) S", "4242 (claude) S x 1", "4242 (claude) S -3 1", "", "4242 (claude) S 17 1 " + strings.Repeat("0 ", maxStat)} {
 		if err := os.WriteFile(filepath.Join(pid, "stat"), []byte(bad), 0o644); err != nil {
 			t.Fatal(err)
 		}

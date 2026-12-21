@@ -59,6 +59,7 @@ func TestClaudeHolderFamiliesAreNeverAGeneralBinDirectory(t *testing.T) {
 	unscoped := f.file(t, "opt/n/lib/node_modules/claude-code/bin/cli.js", 0o755)
 	unscopedLink := f.link(t, "opt/n/bin/claude", unscoped)
 	plain := f.file(t, "usr/local/bin/claude", 0o755)
+	sbin := f.file(t, "usr/sbin/claude", 0o755)
 	for name, c := range map[string]struct {
 		cmd  string
 		want []string
@@ -68,6 +69,7 @@ func TestClaudeHolderFamiliesAreNeverAGeneralBinDirectory(t *testing.T) {
 		"scoped node package":              {scopedLink, []string{f.p("usr/lib/node_modules/@anthropic-ai/claude-code"), scopedLink}},
 		"unscoped node package, bin entry": {unscopedLink, []string{f.p("opt/n/lib/node_modules/claude-code"), unscopedLink}},
 		"a real binary in a bin directory": {plain, []string{plain}},
+		"a real binary in sbin":            {sbin, []string{sbin}},
 		"relative":                         {"claude", nil},
 		"empty":                            {"", nil},
 	} {
@@ -153,6 +155,15 @@ func TestConfigCheckWarnsWhenAFamilyDirectoryHoldsOtherBinaries(t *testing.T) {
 	if rep.warnings != 1 || !strings.Contains(buf.String(), "2 other executable") || !strings.Contains(buf.String(), f.p("v/claude/versions")) {
 		t.Errorf("want one warning naming the directory and the count:\n%s", buf.String())
 	}
+	// a node package directory whose only executable is the resolved entry point does not warn
+	cli := f.file(t, "n/lib/node_modules/@anthropic-ai/claude-code/cli.js", 0o755)
+	link := f.link(t, "n/bin/claude", cli)
+	buf.Reset()
+	rep = &report{out: &buf}
+	checkClaudeHolderFamilies(rep, link)
+	if rep.warnings != 0 || !strings.Contains(buf.String(), f.p("n/lib/node_modules/@anthropic-ai/claude-code")) {
+		t.Errorf("the resolved entry point counted as another executable:\n%s", buf.String())
+	}
 	// the warning is part of the single_user check (config check and doctor)
 	c := newCSCheck(t)
 	extra := filepath.Join(filepath.Dir(c.env["CIRAK_CLAUDE_COMMAND"]), "go")
@@ -162,5 +173,16 @@ func TestConfigCheckWarnsWhenAFamilyDirectoryHoldsOtherBinaries(t *testing.T) {
 	_, out := c.run()
 	if !strings.Contains(out, "holder scan") {
 		t.Errorf("the single_user check does not report the family:\n%s", out)
+	}
+}
+
+// The D74 session scan of plain single_user takes the narrowed families too (the field keeps its name; claudewire documents what it holds).
+func TestTheSingleUserSessionScanTakesTheNarrowedFamilies(t *testing.T) {
+	src, err := os.ReadFile("claude.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), `CommandDirs: claudeHolderFamilies(env("CIRAK_CLAUDE_COMMAND"))`) || strings.Contains(string(src), "claudeCommandDirs(") {
+		t.Error("claude.go does not hand the narrowed families to the D74 scan")
 	}
 }

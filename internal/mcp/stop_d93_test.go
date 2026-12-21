@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/execution"
 )
@@ -20,5 +21,18 @@ func TestStopTextNamesTheTrippingProcesses(t *testing.T) {
 		if got := stopText(c.in); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// The session detail carries the stop text into the console's execution row.
+func TestDetailCarriesTheStopText(t *testing.T) {
+	at := time.Date(2026, 12, 21, 17, 40, 0, 0, time.UTC)
+	v := dashView{bySession: map[string][]execution.Execution{"claudecode:s": {
+		{ID: "exec_2", State: "interrupted", Started: at, Updated: at, StopReason: "concurrent_writer", StopDetail: []execution.StopHolder{{PID: 7, Comm: "claude", Reason: "family_exe"}}},
+		{ID: "exec_1", State: "completed", Started: at.Add(-time.Hour), Updated: at},
+	}}}
+	d := detail(v, dashRow("exec_2"), "claudecode:s")
+	if len(d.Executions) != 2 || d.Executions[0].Stop != "concurrent_writer: pid 7 (claude, family_exe)" || d.Executions[1].Stop != "" {
+		t.Errorf("%+v", d.Executions)
 	}
 }
