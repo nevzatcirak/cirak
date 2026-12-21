@@ -3,7 +3,9 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -79,5 +81,56 @@ func TestTheConcurrentWriterInterruptNamesTheTrippingProcess(t *testing.T) {
 	defer log.mu.Unlock()
 	if len(log.calls) != 1 || log.calls[0] != done.SessionID+" "+id || len(log.hits[0]) != 1 || log.hits[0][0].PID != 7777 {
 		t.Errorf("log calls %v hits %+v", log.calls, log.hits)
+	}
+}
+
+// Item 2, through the runner: the go toolchain and a test binary below the run's own child are no concurrent writer; a descendant that resumes the
+// session is; a second claude that is not a descendant is.
+func TestTheOwnRunsDescendantsDoNotInterruptItUnlessTheyResumeTheSession(t *testing.T) {
+	for name, c := range map[string]struct {
+		add       func(child int) map[int]procEntry
+		interrupt bool
+	}{
+		"go children": {func(child int) map[int]procEntry {
+			return map[int]procEntry{
+				8001: {uid: uint32(os.Getuid()), exe: "/usr/local/go/bin/go", cwd: "", ppid: child},
+				8002: {uid: uint32(os.Getuid()), exeErr: syscall.EACCES, cmdline: []string{"/tmp/go-build1/b001/x.test"}, ppid: 8001},
+				8003: {uid: uint32(os.Getuid()), exe: holderExe, cmdline: []string{holderExe, "--version"}, ppid: 8002},
+			}
+		}, false},
+		"descendant claude --resume <same uuid>": {func(child int) map[int]procEntry {
+			return map[int]procEntry{8101: {uid: uint32(os.Getuid()), exe: holderExe, cmdline: []string{holderExe, "--resume", workerUUID}, ppid: child}}
+		}, true},
+		"non-descendant second claude": {func(int) map[int]procEntry {
+			return map[int]procEntry{8201: {uid: uint32(os.Getuid()), exe: holderExe, cmdline: []string{holderExe}, ppid: 1}}
+		}, true},
+	} {
+		t.Run(strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
+			w := newWorkerWorld(t)
+			proc := newProcTable()
+			h := newD93Harness(t, w, proc, &clockBox{t: time.Now()}, &cwLog{})
+			id, child := startD93Run(t, h, "key-d93-desc-0001")
+			for pid, e := range c.add(child.pid) {
+				if e.cwd == "" {
+					e.cwd = h.d
+				}
+				proc.set(pid, e)
+			}
+			if !c.interrupt {
+				time.Sleep(200 * time.Millisecond) // ten scan ticks
+				if st, _ := h.ex.Get(id); st.State == "interrupted" {
+					t.Fatalf("interrupted by its own descendants: %+v", st.StopDetail)
+				}
+				child.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"` + workerUUID + `","total_cost_usd":0,"permission_denials":[]}`)
+				child.finish(Exit{Code: 0})
+				if done := h.wait(id); done.StopReason != "" {
+					t.Fatalf("stop_reason %q", done.StopReason)
+				}
+				return
+			}
+			if done := h.wait(id); done.State != "interrupted" || done.StopReason != "concurrent_writer" {
+				t.Fatalf("state %q stop_reason %q", done.State, done.StopReason)
+			}
+		})
 	}
 }

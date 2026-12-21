@@ -29,6 +29,7 @@ type procEntry struct {
 	exe, cwd string
 	exeErr   error
 	cmdline  []string
+	ppid     int // D93 item 2
 }
 
 func newProcTable() *procTable { return &procTable{procs: map[int]procEntry{}} }
@@ -61,6 +62,7 @@ func (p *procTable) Exe(pid int) (string, error) {
 }
 func (p *procTable) Cwd(pid int) (string, error)  { e, err := p.get(pid); return e.cwd, err }
 func (p *procTable) Comm(pid int) (string, error) { _, err := p.get(pid); return "claude", err }
+func (p *procTable) PPid(pid int) (int, error)    { e, err := p.get(pid); return e.ppid, err }
 func (p *procTable) Cmdline(pid int) ([]string, error) {
 	e, err := p.get(pid)
 	return e.cmdline, err

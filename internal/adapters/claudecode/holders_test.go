@@ -26,6 +26,8 @@ type fakeProcess struct {
 	ownErr  error
 	comm    string // /proc/<pid>/comm
 	commErr error
+	ppid    int // /proc/<pid>/stat (D93 item 2)
+	ppidErr error
 }
 
 type fakeProc struct {
@@ -64,6 +66,15 @@ func (f *fakeProc) Cmdline(pid int) ([]string, error) {
 func (f *fakeProc) Comm(pid int) (string, error) {
 	f.calls = append(f.calls, "comm")
 	return f.procs[pid].comm, f.procs[pid].commErr
+}
+
+func (f *fakeProc) PPid(pid int) (int, error) {
+	f.calls = append(f.calls, "ppid")
+	p, ok := f.procs[pid]
+	if !ok {
+		return 0, fs.ErrNotExist
+	}
+	return p.ppid, p.ppidErr
 }
 
 func scanOf(f *fakeProc) HolderScan {
