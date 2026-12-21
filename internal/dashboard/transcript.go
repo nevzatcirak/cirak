@@ -67,10 +67,12 @@ type TranscriptRun struct {
 	CostUSD     float64   // 0: not reported
 	Denials     int       // permission_denials, the COUNT (the entry shape is UNVERIFIED in T0)
 	Prompt      string
-	Principal   string              // who sent it (the Bridge's principal word), never a key
-	Evidence    *StartEvidenceModel // the start evidence of the run, nil when none was recorded
-	KeyHash     string              // the idempotency-key hash PREFIX, never the key
-	Items       []TranscriptItem
+	// Bootstrap is set by the Source on the create bootstrap: the first run of the whole history, whose prompt is the fixed bootstrap prompt (never set on a partial read).
+	Bootstrap bool
+	Principal string              // who sent it (the Bridge's principal word), never a key
+	Evidence  *StartEvidenceModel // the start evidence of the run, nil when none was recorded
+	KeyHash   string              // the idempotency-key hash PREFIX, never the key
+	Items     []TranscriptItem
 }
 
 // StartEvidenceModel is the closed start evidence of one run (ADR-041 T4): words from a closed set and counts, never a name or any text the CLI reported. A run with none
@@ -304,7 +306,7 @@ func (d *dash) sessionHead(ctx context.Context, harness, id string) (*trHead, er
 	}
 	row := toRow(det.Session)
 	redactRow(d.red, &row)
-	title := row.Title
+	title := cleanTranscriptText(row.Title) // the title comes from the first prompt: the page's one text path (review #1471 P2-2)
 	if title == "" {
 		title = shortSessionID(id)
 	}
@@ -331,6 +333,17 @@ func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, i
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 	defer cancel()
+	// the listing first (review #1471 P3-3): the model of a session the Source does not list is never read
+	head, herr := d.sessionHead(ctx, harness, id)
+	switch {
+	case errors.Is(herr, ErrNotFound):
+		http.Error(w, notFoundText, http.StatusNotFound)
+		return
+	case herr != nil && strict:
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, unavailableText, http.StatusServiceUnavailable)
+		return
+	}
 	m, err := src.TranscriptModel(ctx, harness, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -346,15 +359,7 @@ func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, i
 		return
 	}
 	v := d.transcriptView(m, harness, id, only, transcriptFilterOf(r.URL.Query()))
-	switch head, herr := d.sessionHead(ctx, harness, id); {
-	case errors.Is(herr, ErrNotFound):
-		http.Error(w, notFoundText, http.StatusNotFound)
-		return
-	case herr != nil && strict:
-		w.Header().Set("Retry-After", "5")
-		http.Error(w, unavailableText, http.StatusServiceUnavailable)
-		return
-	case herr == nil:
+	if herr == nil {
 		v.Head = head
 	}
 	p := page{Title: "Transcript " + truncRunes(id, 128) + " - Cirak", Active: "sessions", Transcript: v}
@@ -767,7 +772,7 @@ func (d *dash) terminalTailView(v *trView, m TranscriptModel) *trView {
 
 // runStripOf draws the run strip of the page (ADR-041 T2, wired by task #1455): one StripRun per run read, numbered as the page numbers them (offset keeps the source's numbers),
 // the cost totalled over the runs that reported one, tokens never given (T0 observed none). Kinds: a run that ended on a denial is denied; a completed run is done; the create
-// bootstrap (the first run, which carries no prompt) is bootstrap; every other state, and a run with no end, is unresolved.
+// bootstrap (the run the Source marks, always the first) is bootstrap; every other state, and a run with no end, is unresolved.
 func runStripOf(runs []TranscriptRun, offset int) template.HTML {
 	var in []StripRun
 	var total float64
@@ -777,7 +782,7 @@ func runStripOf(runs []TranscriptRun, offset int) template.HTML {
 		switch {
 		case r.Denials > 0:
 			k = RunDenied
-		case r.Prompt == "" && n == 1:
+		case r.Bootstrap && n == 1: // the Source marks the create bootstrap; only the first run of the history can be it
 			k = RunBootstrap
 		case r.State != "" && normExecutionState(r.State) == "completed":
 			k = RunDone

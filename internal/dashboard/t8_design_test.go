@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
 
 // Task #1455 (TV-DESIGN-GAP): the transcript page matches the approved design (ADR-041 section 2): the run strip is on the page, the session URL is the transcript page, and the
@@ -59,7 +61,7 @@ func TestTheTranscriptPageDrawsTheRunStripWhenRunsExist(t *testing.T) {
 
 func TestTheRunStripKindsFollowTheRunsAndCostIsTotalled(t *testing.T) {
 	boot := trRunOf(1)
-	boot.Prompt = "" // the create bootstrap carries no prompt
+	boot.Bootstrap = true // the Source marks the create bootstrap (its prompt is the fixed bootstrap prompt)
 	open := trRunOf(3)
 	open.State, open.Ended = "", time.Time{}
 	failed := trRunOf(4)
@@ -227,7 +229,7 @@ func TestTheHeaderIsOnEveryStateOfTheSessionPage(t *testing.T) {
 // The golden page of the session URL (task #1455): a Claude session with a bootstrap, a done run with tool rows, and a denied run, over a fake model. UPDATE_GOLDEN=1 rewrites it.
 func TestTheSessionURLGolden(t *testing.T) {
 	boot := trRunOf(1)
-	boot.Prompt = ""
+	boot.Prompt, boot.Bootstrap = claudecode.CirakBootstrapPrompt, true
 	done := trRunOf(2, prose("Reading the file."), tool("Read", "/r/a.go"), tool("Bash", ""), TranscriptItem{Kind: ItemSubagent, Count: 2})
 	denied := trRunOf(3, tool("Edit", "/r/b.go"))
 	denied.Denials = 1
@@ -244,17 +246,6 @@ func TestTheSessionURLGolden(t *testing.T) {
 	}
 	if body != string(want) {
 		t.Errorf("the session page differs from %s (UPDATE_GOLDEN=1 rewrites it)", golden)
-	}
-}
-
-// Only the FIRST run without a prompt is the create bootstrap: a later run without one is an ordinary run.
-func TestOnlyTheFirstPromptlessRunIsTheBootstrap(t *testing.T) {
-	later := trRunOf(2)
-	later.Prompt = ""
-	body := t8Get(t, t8Model(trRunOf(1), later), "/session/claudecode/"+t8UUID)
-	strip := between(t, body, `class="run-strip"`, `</section>`)
-	if strings.Contains(strip, "bootstrap") {
-		t.Errorf("a later run without a prompt, or a run with one, is drawn as the bootstrap: %s", strip)
 	}
 }
 
