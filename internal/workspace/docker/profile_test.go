@@ -242,7 +242,7 @@ func TestTheGitIdentityIsARenderedReadOnlyFileOfTheDedicatedGroup(t *testing.T) 
 	}
 	p := state + "/" + string(wsA) + "/profile/gitconfig"
 	w, ok := pr.sink.files[p]
-	if !ok || !strings.Contains(string(w.data), "name = Cirak Worker") || !strings.Contains(string(w.data), "email = worker@users.noreply.github.com") || strings.Contains(string(w.data), canarySecret) {
+	if !ok || !strings.Contains(string(w.data), "name = \"Cirak Worker\"") || !strings.Contains(string(w.data), "email = \"worker@users.noreply.github.com\"") || strings.Contains(string(w.data), canarySecret) {
 		t.Fatalf("gitconfig: %q", w.data)
 	}
 	fi := pr.fs.files[p]
@@ -700,5 +700,94 @@ func TestARestartOfAnUntrustedWorkspaceWhoseProfileGainedASecretIsRefused(t *tes
 	wantErr(t, pr.p.Start(ctx, wsA), workspace.CodeForbidden, workspace.ReasonProfileUntrusted)
 	if pr.d.count("POST", "/start") != starts {
 		t.Error("the container was started")
+	}
+}
+
+// ---- review #1505 (B) ----------------------------------------------------------------------------------------------------------------------------------------
+
+const format1Templates = `{"formatVersion":1,"templates":{"go-worker":{"image":"` + image + `","harnesses":["opencode"],"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20}}}`
+
+// P2-1: a format 1 template has no profile at all, even when the provider has a profile store whose `default` holds a secret and an identity. The create is byte-identical to
+// one made by a provider with no store.
+func TestAFormat1TemplateGetsNoProfileEvenWithAConfiguredStore(t *testing.T) {
+	ts1, err := workspace.ParseTemplates([]byte(format1Templates))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := newRig(t, nil)
+	if _, err := ref.p.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	pr := newProfRig(t, nil)
+	pr.src.profiles["default"] = workspace.ProfileData{Name: "default", Version: 3, Model: "claude-opus-5-5", GitName: "Cirak Worker", GitEmail: "w@users.noreply.github.com",
+		Secrets: []workspace.ProfileSecret{{Name: "github_token"}}}
+	pr.src.values["default/github_token"] = canarySecret
+	pr.p.cfg.Templates = ts1
+	if _, err := pr.p.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	rec := pr.st.recs[wsA]
+	if rec.Profile != "" || rec.ProfileVersion != 0 || len(rec.ProfileFiles) != 0 {
+		t.Errorf("a format 1 workspace records a profile: %+v", rec)
+	}
+	if len(pr.sink.files) != 0 || len(pr.src.opens) != 0 {
+		t.Errorf("something was rendered or read: %v %v", pr.sink.files, pr.src.opens)
+	}
+	a, _ := json.Marshal(ref.d.containers["cirak-ws-"+string(wsA)].Body)
+	b, _ := json.Marshal(pr.d.containers["cirak-ws-"+string(wsA)].Body)
+	if !bytes.Equal(a, b) {
+		t.Errorf("the create body changed:\n%s\n%s", a, b)
+	}
+	// and its restart asks the store for nothing
+	if err := pr.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if len(pr.src.opens) != 0 {
+		t.Error("a restart opened a secret")
+	}
+	// a format 1 file that cannot hold a profile does not turn an untrusted rule on or off either: the profile is simply absent
+	if _, err := ref.p.Create(context.Background(), workspace.Spec{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Root: "/srv/work/proj", Template: "go-worker"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// P3-2: the identity is written as quoted values, so git keeps `;`, `#` and the spaces at either end.
+func TestTheGitIdentityIsQuotedSoACommentCharacterAndSpacesSurvive(t *testing.T) {
+	for _, name := range []string{"Op Name ; trailing # x", " leading and trailing ", "a;b", "#hash", "plain"} {
+		pr := newProfRig(t, nil)
+		p := teamA()
+		p.GitName = name
+		pr.src.profiles["team-a"] = p
+		if _, err := pr.create(t, "dev"); err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		got := string(pr.sink.files[state+"/"+string(wsA)+"/profile/gitconfig"].data)
+		if want := "\tname = \"" + name + "\"\n"; !strings.Contains(got, want) {
+			t.Errorf("%q: %q lacks %q", name, got, want)
+		}
+		if !strings.Contains(got, "\temail = \"worker@users.noreply.github.com\"\n") {
+			t.Errorf("%q: the email is not quoted: %q", name, got)
+		}
+	}
+}
+
+// P3-5: a restart of a workspace whose profile lost its identity rewrites the bound gitconfig as an empty file (the mount exists); it is not skipped.
+func TestARestartWritesAnEmptyGitconfigWhenTheIdentityWasRemoved(t *testing.T) {
+	pr := newProfRig(t, nil)
+	if _, err := pr.create(t, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	p := teamA()
+	p.Version, p.GitName, p.GitEmail = 5, "", ""
+	pr.src.profiles["team-a"] = p
+	if err := pr.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	w, ok := pr.sink.files[state+"/"+string(wsA)+"/profile/gitconfig"]
+	if !ok || len(w.data) != 0 {
+		t.Errorf("gitconfig %q %v", w.data, ok)
+	}
+	if rec := pr.st.recs[wsA]; rec.ProfileVersion != 4 {
+		t.Errorf("a changed file set cleared the marker: %+v", rec)
 	}
 }

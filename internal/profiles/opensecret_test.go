@@ -41,6 +41,7 @@ func TestOpenSecretRefusesWhatIsNotExactlyTheStoresOwnFile(t *testing.T) {
 		return s, putOne(t, s, "tok", canary)
 	}
 	cases := map[string]func(t *testing.T, s *Store, p string){
+		"owner exec": func(t *testing.T, s *Store, p string) { _ = os.Chmod(p, 0o700) },
 		"wide mode":  func(t *testing.T, s *Store, p string) { _ = os.Chmod(p, 0o640) },
 		"world mode": func(t *testing.T, s *Store, p string) { _ = os.Chmod(p, 0o604) },
 		"a link": func(t *testing.T, s *Store, p string) {

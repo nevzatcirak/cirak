@@ -112,10 +112,10 @@ func gitconfigText(d workspace.ProfileData) []byte {
 	var b strings.Builder
 	b.WriteString("[user]\n")
 	if d.GitName != "" {
-		b.WriteString("\tname = " + d.GitName + "\n")
+		b.WriteString("\tname = \"" + d.GitName + "\"\n")
 	}
 	if d.GitEmail != "" {
-		b.WriteString("\temail = " + d.GitEmail + "\n")
+		b.WriteString("\temail = \"" + d.GitEmail + "\"\n")
 	}
 	return []byte(b.String())
 }
@@ -145,8 +145,12 @@ type profilePlan struct {
 	files []string
 }
 
-// planProfile is every refusal of a create that names a profile, before the daemon or the disk is touched. nil, nil: the template uses no profile and the provider has no store.
+// planProfile is every refusal of a create that names a profile, before the daemon or the disk is touched. nil, nil: the template uses no profile. A template of a format 1
+// file has none at all, whatever the provider's store holds (A2: only a format 2 template without the field uses `default`; review #1505 P2-1).
 func (p *Provider) planProfile(ctx context.Context, tplName string, tpl workspace.Template) (*profilePlan, error) {
+	if p.cfg.Templates.FormatVersion() < 2 {
+		return nil, nil
+	}
 	if p.cfg.Profiles == nil {
 		if tpl.Profile == "" {
 			return nil, nil
@@ -228,7 +232,7 @@ func (p *Provider) groupShape(path string) error {
 	return nil
 }
 
-// renderFiles writes the named files of d into `<state>/<id>/profile/`: the git identity and the secrets' values. A name the profile does not have is skipped.
+// renderFiles writes the named files of d into `<state>/<id>/profile/`: the git identity and the secrets' values. The gitconfig of a profile that has no identity (any more) is written empty, because its mount exists; a secret the profile does not have is refused earlier (checkSecrets), never skipped here.
 func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace.ProfileData, names []string) error {
 	pc := p.cfg.Profiles
 	root := filepath.Join(p.cfg.StateDir, string(id), profileDirName)
