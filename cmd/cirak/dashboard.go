@@ -49,7 +49,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), previousStopRow(env)), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env)})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), startNotices), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env)})
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +129,10 @@ func extensionsSource(env func(string) string) dashboard.ExtensionsSource {
 	}
 	return nil
 }
+
+// startNotices are the Health rows made once when the Bridge starts (set by main before openDashboard; nil in every other process and in tests, so opening a dashboard
+// never runs systemctl or writes the run record).
+var startNotices []dashboard.DataNotice
 
 // previousStopRow is the console Health row about the stop before this run (task #1491): computed once, when the Bridge starts, from the run record and the user
 // manager's own stop record. A read-only Bridge process and one with no user manager write and show nothing.

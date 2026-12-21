@@ -287,7 +287,7 @@ logout). On macOS it writes a LaunchAgent with `KeepAlive` off and runs `launchc
 (WSL2 without systemd, a container) it says so and runs the Bridge in the foreground. Nothing else is run: every
 `systemctl --user`/`launchctl` call has a fixed argument list and is printed before it runs.
 
-**The Bridge is down.** `cirak status` and `cirak doctor` say why a stopped Bridge is stopped (a fail-closed firewall unit, a failure, a normal stop), read-only: see docs/runbooks/BRIDGE_DOWN.md.
+**The Bridge is down.** `cirak status` and `cirak doctor` say why a stopped Bridge is stopped (a fail-closed firewall unit, a failure, a normal stop), read-only: see docs/runbooks/bridge-down.md.
 
 **The restart guard.** `cirak stop`, `cirak uninstall` and `cirak token rotate --restart` end a Bridge, which loses every
 in-memory execution, idempotency and parent record (ADR-010). They therefore ask the running Bridge, over its admin

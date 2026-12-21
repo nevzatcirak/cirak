@@ -256,7 +256,7 @@ func (r *rotation) run(ctx context.Context) error {
 	if startOnly {
 		fmt.Fprintln(out, "Starting the user service (it was stopped, so there is no execution to protect):")
 		if err := s.start(ctx); err != nil {
-			return fmt.Errorf("the rotation is written but the service did not start: %w; run cirak start (a service a firewall unit stopped needs its firewall refresh to pass first, see docs/runbooks/BRIDGE_DOWN.md)", err)
+			return fmt.Errorf("the rotation is written but the service did not start: %w; run cirak start (a service a firewall unit stopped needs its firewall refresh to pass first, see docs/runbooks/bridge-down.md)", err)
 		}
 		fmt.Fprintln(out, "Started: the new token is in use. Remove the connector in claude.ai and add it again.")
 		return nil

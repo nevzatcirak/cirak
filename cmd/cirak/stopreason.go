@@ -34,7 +34,7 @@ const (
 	// stopShowProps is the one property list asked of cirak's own unit (the runbook quotes it; a test keeps the two equal)
 	stopShowProps = "ActiveState,Result,InactiveEnterTimestamp,ExecMainStatus"
 
-	runbookHint = "ix-deployment harness-bridge/FIREWALL_RUNBOOK.md section 4; docs/runbooks/BRIDGE_DOWN.md"
+	runbookHint = "ix-deployment harness-bridge/FIREWALL_RUNBOOK.md section 4; docs/runbooks/bridge-down.md"
 )
 
 var (

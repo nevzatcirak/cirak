@@ -42,7 +42,7 @@ func TestStatusSaysAFirewallFailedUnitStoppedTheBridge(t *testing.T) {
 	}
 	out := h.out.String()
 	for _, want := range []string{"running: no", "stopped by a fail-closed firewall unit", "hb-firewall-refresh-failed.service", "2026-12-21 01:17:41 UTC",
-		"firewall refresh must PASS before a start keeps running", "FIREWALL_RUNBOOK.md", "docs/runbooks/BRIDGE_DOWN.md"} {
+		"firewall refresh must PASS before a start keeps running", "FIREWALL_RUNBOOK.md", "docs/runbooks/bridge-down.md"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
@@ -106,11 +106,14 @@ func TestAStoppedServiceExplanationIsReadOnlyAndBounded(t *testing.T) {
 	h.stoppedAt("Mon 2026-12-21 01:17:41 UTC", "success", "0")
 	// a hostile list: many units, one with a name outside the closed shape, one with a very long line
 	var b strings.Builder
+	// the unusable names come FIRST: the cap on the number of units must not hide them from the name check
+	b.WriteString("evil;rm -firewall-failed.service loaded inactive dead\n")
+	b.WriteString("a;b-firewall-failed.service loaded inactive dead\n")
+	b.WriteString("../x-firewall-failed.service loaded inactive dead\n")
+	b.WriteString(strings.Repeat("f", 5000) + "\n")
 	for i := 0; i < 40; i++ {
 		b.WriteString("x" + strings.Repeat("a", i) + "-firewall-failed.service loaded inactive dead\n")
 	}
-	b.WriteString("evil;rm -firewall-failed.service loaded inactive dead\n")
-	b.WriteString(strings.Repeat("f", 5000) + "\n")
 	h.runner.output[fcListUnits] = b.String()
 	s := &service{d: h.deps(), cfg: h.cfg}
 	rep := s.stopReason(context.Background())
@@ -148,6 +151,14 @@ func TestNoExplanationForARunningServiceOrAnotherManager(t *testing.T) {
 	s := &service{d: h.deps(), cfg: h.cfg}
 	if rep := s.stopReason(context.Background()); rep.Text != "" {
 		t.Errorf("launchd got a systemd explanation: %+v", rep)
+	}
+	// a Linux host with no user manager (the foreground kind) has no unit to explain
+	h = fcHarness(t)
+	h.runner.errs["systemctl --user show-environment"] = context.DeadlineExceeded
+	h.stoppedAt("Mon 2026-12-21 08:00:00 UTC", "success", "0")
+	s = &service{d: h.deps(), cfg: h.cfg}
+	if rep := s.stopReason(context.Background()); rep.Text != "" {
+		t.Errorf("a foreground scope got a unit explanation: %+v", rep)
 	}
 }
 
@@ -279,7 +290,7 @@ func TestRotateRestartForAForegroundBridgeSaysTheOneCommand(t *testing.T) {
 
 // The operator runbook says what the code says: the property list, the four lines, the Health row and the one command it does not run (root).
 func TestTheBridgeDownRunbookMatchesTheCode(t *testing.T) {
-	b, err := os.ReadFile("../../docs/runbooks/BRIDGE_DOWN.md")
+	b, err := os.ReadFile("../../docs/runbooks/bridge-down.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,11 +302,11 @@ func TestTheBridgeDownRunbookMatchesTheCode(t *testing.T) {
 			t.Errorf("the runbook lacks %q", want)
 		}
 	}
-	if !strings.Contains(runbookHint, "docs/runbooks/BRIDGE_DOWN.md") || !strings.Contains(runbookHint, "FIREWALL_RUNBOOK.md section 4") {
+	if !strings.Contains(runbookHint, "docs/runbooks/bridge-down.md") || !strings.Contains(runbookHint, "FIREWALL_RUNBOOK.md section 4") {
 		t.Errorf("the hint in the status line does not name the runbooks: %q", runbookHint)
 	}
 	q, err := os.ReadFile("../../docs/QUICKSTART.md")
-	if err != nil || !strings.Contains(string(q), "docs/runbooks/BRIDGE_DOWN.md") {
+	if err != nil || !strings.Contains(string(q), "docs/runbooks/bridge-down.md") {
 		t.Errorf("QUICKSTART does not point at the runbook (%v)", err)
 	}
 }
