@@ -63,6 +63,65 @@ func claudeCommandDirs(cmd string) []string {
 	return out
 }
 
+// claudeHolderFamilies are the families of the ADR-035 section 4 holder scan and of the D74 session scan (D93 item 3): the directory of the resolved
+// binary (the native installer's versions directory, which holds every installed version) or, for a node install, its package directory below
+// node_modules; never a general bin or sbin directory: a resolved binary that sits in one is its own, one-file family. The command path as written is
+// a one-file family too, when it differs, because a node shebang puts that path, not the resolved one, in the process's command line. These are not
+// the persistence targets (claudeCommandDirs keeps the link's directory protected).
+func claudeHolderFamilies(cmd string) []string {
+	if cmd == "" || !filepath.IsAbs(cmd) {
+		return nil
+	}
+	written := filepath.Clean(cmd)
+	real, err := filepath.EvalSymlinks(written)
+	if err != nil {
+		real = written
+	}
+	out := []string{claudeFamilyOf(real)}
+	if written != real && out[0] != written {
+		out = append(out, written)
+	}
+	return out
+}
+
+// claudeFamilyOf is the family of one resolved binary (claudeHolderFamilies).
+func claudeFamilyOf(real string) string {
+	if pkg := nodePackageDir(real); pkg != "" {
+		return pkg
+	}
+	dir := filepath.Dir(real)
+	if generalBinDir(dir) {
+		return real
+	}
+	return dir
+}
+
+// nodePackageDir is the package directory of a file below node_modules (node_modules/<name> or node_modules/@scope/<name>, the last such element),
+// "" when the file is not below one.
+func nodePackageDir(real string) string {
+	parts := strings.Split(real, "/")
+	for i := len(parts) - 2; i >= 0; i-- {
+		if parts[i] != "node_modules" {
+			continue
+		}
+		j := i + 1
+		if strings.HasPrefix(parts[j], "@") {
+			j++
+		}
+		if j < len(parts)-1 {
+			return strings.Join(parts[:j+1], "/")
+		}
+		return ""
+	}
+	return ""
+}
+
+// generalBinDir reports a directory of many programs (a bin or sbin directory): never a holder family.
+func generalBinDir(dir string) bool {
+	b := filepath.Base(dir)
+	return b == "bin" || b == "sbin"
+}
+
 // claudeWorkerToolchain are the harness.claude.path entries below the home (the sandbox reads the home only through allowRead):
 // a .../bin entry contributes its installation directory.
 func claudeWorkerToolchain(env func(string) string, home string) []string {
@@ -191,7 +250,8 @@ func claudeWorkerConfig(env, sys func(string) string, home string, uid int, aclR
 	}
 	wc := &claudewire.WorkerConfig{AccountExtensions: account, MCPDeny: mcpDeny, ExtensionsDir: filepath.Join(state, "claude-worker-extensions"), Roots: roots, Lifecycle: lifecycleRoot, Egress: egress, ConfigBase: filepath.Join(state, "claude-worker"),
 		RecordDir: filepath.Join(state, "claude-worker-created"), OpenCode: opencode, CommandDirs: claudeCommandDirs(env("CIRAK_CLAUDE_COMMAND")),
-		Toolchain: claudeWorkerToolchain(env, home), MaxTurns: turns, RunMax: runMax, MaxBudgetUSD: budget, MinFree: minFree}
+		HolderFamilies: claudeHolderFamilies(env("CIRAK_CLAUDE_COMMAND")),
+		Toolchain:      claudeWorkerToolchain(env, home), MaxTurns: turns, RunMax: runMax, MaxBudgetUSD: budget, MinFree: minFree}
 	pol := claudeWorkerPolicy(home, deny, wc)
 	if err := pol.Check(); err != nil {
 		return nil, fmt.Errorf("harness.claude.worker_roots: %v", err)

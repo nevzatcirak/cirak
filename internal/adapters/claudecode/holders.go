@@ -294,7 +294,7 @@ func trimDeleted(exe string) string { return strings.TrimSuffix(exe, " (deleted)
 
 func underAny(p string, families []string) bool {
 	for _, f := range families {
-		if f != "" && strings.HasPrefix(p, strings.TrimSuffix(f, "/")+"/") {
+		if f != "" && (p == f || strings.HasPrefix(p, strings.TrimSuffix(f, "/")+"/")) { // D93 item 3: a family may be one file
 			return true
 		}
 	}

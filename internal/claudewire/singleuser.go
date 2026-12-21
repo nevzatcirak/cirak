@@ -31,8 +31,9 @@ type SingleUserConfig struct {
 	MaxBudgetUSD  string
 	ServiceUID    uint32
 
-	// CommandDirs are the directories of the claude command (as written and as resolved): the D74 session-id scan matches only a process that runs
-	// a binary below one of them. Empty leaves that scan unavailable (the console then reads "unknown").
+	// CommandDirs are the holder families of the claude command (D93 item 3: the resolved binary's own directory or package directory and the
+	// command path as written, never a general bin directory): the D74 session-id scan matches only a process that runs a binary at or below one of
+	// them. Empty leaves that scan unavailable (the console then reads "unknown").
 	CommandDirs []string
 	// Proc is the process table of the D74 scan (test seam; nil reads the real /proc).
 	Proc claudecode.ProcFS
@@ -55,8 +56,10 @@ type WorkerConfig struct {
 	ConfigBase  string   // the parent of every worker's CLAUDE_CONFIG_DIR (Q7 a)
 	RecordDir   string   // the creation record directory (Q9)
 	OpenCode    []string // the recorded OpenCode layout
-	CommandDirs []string // the directories of the claude command and its installed versions
-	Toolchain   []string
+	CommandDirs []string // the directories of the claude command and its installed versions (persistence targets P)
+	// HolderFamilies are the ADR-035 section 4 holder-scan families (D93 item 3: never a general bin directory); nil falls back to CommandDirs.
+	HolderFamilies []string
+	Toolchain      []string
 	// D81: harness.claude.worker_account_extensions, harness.claude.worker_mcp_deny and the directory of the approved-extension files.
 	AccountExtensions bool
 	MCPDeny           []string
@@ -113,7 +116,7 @@ func workerRuntime(cfg SingleUserConfig, tree claudecode.TreeFS) (*claudecode.Wo
 		},
 		MaxTurns: wc.MaxTurns, RunMax: wc.RunMax, MaxBudgetUSD: wc.MaxBudgetUSD, MinFree: wc.MinFree, SandboxFS: wc.SandboxFS,
 		// ADR-035 S3: the single-writer scan over the real /proc (Linux only), for the Bridge's own uid and every installed Claude Code binary.
-		Holders: &claudecode.HolderScan{FS: procFS(wc), UID: cfg.ServiceUID, Families: wc.CommandDirs}}
+		Holders: &claudecode.HolderScan{FS: procFS(wc), UID: cfg.ServiceUID, Families: holderFamilies(wc)}}
 	return rt, discs, nil
 }
 
@@ -335,4 +338,12 @@ func procFS(wc *WorkerConfig) claudecode.ProcFS {
 		return wc.Proc
 	}
 	return OSProcFS{}
+}
+
+// holderFamilies are the holder-scan families of a worker configuration: HolderFamilies, or CommandDirs (a superset, never fewer matches) when unset.
+func holderFamilies(wc *WorkerConfig) []string {
+	if len(wc.HolderFamilies) > 0 {
+		return wc.HolderFamilies
+	}
+	return wc.CommandDirs
 }
