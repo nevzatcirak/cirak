@@ -218,6 +218,7 @@ func (a agentProc) Exe(pid int) (string, error)   { return a[pid][0], nil }
 func (a agentProc) Cwd(pid int) (string, error)   { return a[pid][1], nil }
 func (a agentProc) Cmdline(int) ([]string, error) { return nil, nil }
 func (a agentProc) Comm(int) (string, error)      { return "claude", nil }
+func (a agentProc) PPid(int) (int, error)         { return 1, nil }
 
 // serveHolders is the agent's side of the holder question in the fake container: the real wrapper and agent, or a hostile one.
 func (d *fakeDaemon) serveHolders(args []string, so, se io.Writer) int {

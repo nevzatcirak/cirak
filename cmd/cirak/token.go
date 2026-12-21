@@ -201,10 +201,16 @@ func (r *rotation) run(ctx context.Context) error {
 		return err // --restart with a service state that cannot be read: nothing is written
 	}
 	restart := r.f.restart
+	startOnly := false
 	if restart && !active {
 		restart = false
-		if note == "" {
-			note = "the service is not running (nothing to restart): the new token is used the next time it starts"
+		if s.canStartStopped(ctx) {
+			// task #1491: a stopped service has no execution to lose, so there is no stop and no guard (ADR-029 E: the guard protects a Bridge that is about to end); the
+			// rotation ends with the same start `cirak start` makes
+			restart, startOnly = true, true
+			note = "the service was not running: it is started below, so the new token is in use at once"
+		} else if note == "" {
+			note = "the service is not running and cirak cannot start it here (no user service manager, or the unit is not cirak's): the new token is used the next time it starts; run cirak start"
 		}
 	}
 	if !restart && active && r.d.isTTY {
@@ -214,7 +220,7 @@ func (r *rotation) run(ctx context.Context) error {
 		}
 		restart = ok
 	}
-	if restart {
+	if restart && !startOnly {
 		if err := s.guard(ctx, r.f.force); err != nil {
 			return err
 		}
@@ -245,6 +251,14 @@ func (r *rotation) run(ctx context.Context) error {
 	}
 	if !restart {
 		fmt.Fprintln(out, "To use it now: cirak stop && cirak start (or run cirak token rotate --restart next time). Both go through the restart guard.")
+		return nil
+	}
+	if startOnly {
+		fmt.Fprintln(out, "Starting the user service (it was stopped, so there is no execution to protect):")
+		if err := s.start(ctx); err != nil {
+			return fmt.Errorf("the rotation is written but the service did not start: %w; run cirak start (a service a firewall unit stopped needs its firewall refresh to pass first, see docs/runbooks/bridge-down.md)", err)
+		}
+		fmt.Fprintln(out, "Started: the new token is in use. Remove the connector in claude.ai and add it again.")
 		return nil
 	}
 	fmt.Fprintln(out, "Restarting the user service through the restart guard:")
@@ -280,6 +294,17 @@ func (r *rotation) serviceActive(ctx context.Context, s *service) (bool, string,
 		return err == nil, "", nil
 	}
 	return false, "", nil
+}
+
+// canStartStopped reports whether cirak's own user or agent unit is installed and stopped, so that a start is the same thing `cirak start` does. A foreground
+// scope and a unit cirak did not write are not started here.
+func (s *service) canStartStopped(ctx context.Context) bool {
+	k := s.kind(ctx)
+	if k == serviceForeground {
+		return false
+	}
+	_, notOurs := s.notOurs(k)
+	return !notOurs
 }
 
 func (r *rotation) askRestart() (bool, error) {

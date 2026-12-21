@@ -43,6 +43,7 @@ func (f *fakeFS) Exe(pid int) (string, error)       { return read(f.p[pid].exe) 
 func (f *fakeFS) Cwd(pid int) (string, error)       { return read(f.p[pid].cwd) }
 func (f *fakeFS) Comm(pid int) (string, error)      { return read(f.p[pid].comm) }
 func (f *fakeFS) Cmdline(pid int) ([]string, error) { return f.p[pid].cmdline, nil }
+func (f *fakeFS) PPid(int) (int, error)             { return 1, nil }
 
 const (
 	uid    = 1000

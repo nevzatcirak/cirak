@@ -1,0 +1,44 @@
+# The Bridge is down: what Cirak can tell you, and what it cannot do
+
+Task #1491. On 2026-12-21 a root-owned firewall refresh failed twice (a competing firewall manager; a Traefik task being replaced). Its `...-failed` unit stopped the
+user's `cirak.service` and `cirak-console.service`, which then stayed down for about 16 hours with `Restart=no`, and nothing in Cirak said why. This page is the
+operator side of what Cirak now says. The firewall itself lives in ix-deployment and is not Cirak's: **Cirak never calls root, never edits or starts a root unit,
+and never decides that a firewall is safe.**
+
+## 1. Ask the Bridge why it is stopped (read-only, no root)
+
+```sh
+cirak status     # "running: no" is followed by "last stop: ..."
+cirak doctor     # a "service:" line with the same text
+```
+
+Both read only what the user manager already knows: `systemctl --user show -p ActiveState,Result,InactiveEnterTimestamp,ExecMainStatus cirak.service`, and
+`systemctl list-units` / `systemctl show` of system units named `*firewall*-failed.service`, which a normal user may read. The text is one of four:
+
+| The line says | It means | What to do |
+|---|---|---|
+| `stopped by a fail-closed firewall unit (<unit>) at <time>` | that unit ran within 10 minutes of the stop | the firewall refresh must **PASS** before a start keeps running: follow ix-deployment `harness-bridge/FIREWALL_RUNBOOK.md` section 4 (re-approve the source by hand if it is a new Traefik address), then `cirak start` |
+| `ended at <time> with result <r> (exit status <n>)` | the process failed, no firewall unit matches | `journalctl --user -u cirak.service`, then `cirak start` |
+| `stopped normally at <time>` | `systemctl stop`, `cirak stop` or a logout; no firewall unit near it | `cirak start` |
+| `never started in this user manager` | systemd has no stop record (a reboot since the last run, or never started) | `cirak start` |
+
+The firewall line is a correlation by time, not a proof: it says "that unit ran within 10 minutes of the stop". If it names the wrong unit, `systemctl status <unit>`
+and the journal are the evidence.
+
+## 2. The Bridge that comes back says it too
+
+The console Health page has a **Previous stop** row. It is made once, when the Bridge starts, from the Bridge's own run record (`<state>/cirak/last-run`: the start
+time, and the time of the last clean shutdown) and the user manager's stop time. It says whether the previous run ended with a clean shutdown, or "without a clean
+shutdown" (killed, crashed or the host lost power), and, when a fail-closed firewall unit ran at that moment, names it as in section 1. A first start has no row.
+
+## 3. Starting again
+
+- `cirak start` starts the user service. If a firewall unit stopped it, the start only keeps running once the firewall refresh passes: fix that first.
+- `cirak token rotate --restart` on a **stopped** service writes the new token and then starts the service. It does not stop anything and does not ask the restart guard
+  (there is no running Bridge and so no execution to lose; ADR-029 E). On a running service it behaves as before: stop through the guard, then start. With no user
+  service manager (foreground), or a unit cirak did not write, it writes the token and says to run `cirak start`.
+- The connector must be removed and added again in claude.ai after any rotation (ADR-019).
+
+## 4. The token expiry on Health
+
+Header and Health show the same deadline (the row "Connector token expires" is an absolute time and is never rewritten as "N s ago" by the page script).

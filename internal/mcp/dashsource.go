@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -753,7 +754,7 @@ func detail(v dashView, r dashboard.Session, qualified string) dashboard.Session
 	for _, e := range v.bySession[qualified] {
 		x := dashboard.Execution{ID: e.ID, State: e.State, Started: e.Started, Updated: e.Updated, Ended: e.Ended, Current: e.ID == r.CurrentExecution,
 			Liveness: dashLiveness(e.Liveness), Permission: dashPermission(e), UnavailableSince: copyTimePtr(e.UnavailableSince),
-			Model: e.Model, Agent: e.Agent}
+			Model: e.Model, Agent: e.Agent, Stop: stopText(e)}
 		// SessionID is carried by the /executions page only; the detail of one session does not need it
 		out.Executions = append(out.Executions, x)
 	}
@@ -1140,4 +1141,24 @@ func (d *dashSource) claudeReach() dashboard.Reachability {
 		r.State = "unavailable (error)"
 	}
 	return r
+}
+
+// stopText is the console's text of a run the Bridge itself stopped (D93 item 1): the closed stop reason and, for concurrent_writer, each tripping
+// process as "pid <n> (<comm>, <reason>)"; "" for a run the Bridge did not stop. The comm and the reason are closed or cleaned by the scan.
+func stopText(e execution.Execution) string {
+	if e.StopReason == "" {
+		return ""
+	}
+	var parts []string
+	for _, h := range e.StopDetail {
+		if h.Comm == "" {
+			parts = append(parts, fmt.Sprintf("pid %d (%s)", h.PID, h.Reason))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("pid %d (%s, %s)", h.PID, h.Comm, h.Reason))
+	}
+	if len(parts) == 0 {
+		return e.StopReason
+	}
+	return e.StopReason + ": " + strings.Join(parts, "; ")
 }

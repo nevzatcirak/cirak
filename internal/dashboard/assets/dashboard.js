@@ -72,8 +72,8 @@
     if (l.text) { node.appendChild(el('span', l.text, 'label')); }
   }
 
-  // The values of a page the SERVER filtered (rc.6, D68): a repository key and a state word; the address bar keeps what the server accepted, and a value
-  // outside these shapes is never echoed. serverStates is the server's list (stateFilterWords in filter.go; a test keeps the two equal).
+  // A SERVER-filtered page (rc.6, D68): the address bar keeps what the server accepted; a value outside these shapes is never echoed.
+  // serverStates is the server's list (stateFilterWords in filter.go; a test keeps the two equal).
   var serverStates = ['idle', 'running', 'waiting', 'waiting_for_permission', 'waiting_for_input', 'active', 'unknown', 'stalled'];
   var serverRepo = /^[0-9a-f]{12}$/.test(query.repo || '') ? query.repo : '';
   var serverState = serverStates.indexOf(query.state || '') >= 0 ? query.state : '';
@@ -96,7 +96,7 @@
     var ts = app.querySelectorAll('time');
     for (var i = 0; i < ts.length; i++) {
       var iso = ts[i].getAttribute('datetime');
-      if (iso) { ts[i].textContent = rel(iso); }
+      if (iso && ts[i].getAttribute('data-abs') === null) { ts[i].textContent = rel(iso); }
     }
   }
   function tick() {

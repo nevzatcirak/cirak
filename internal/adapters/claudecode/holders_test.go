@@ -26,6 +26,8 @@ type fakeProcess struct {
 	ownErr  error
 	comm    string // /proc/<pid>/comm
 	commErr error
+	ppid    int // /proc/<pid>/stat (D93 item 2)
+	ppidErr error
 }
 
 type fakeProc struct {
@@ -64,6 +66,15 @@ func (f *fakeProc) Cmdline(pid int) ([]string, error) {
 func (f *fakeProc) Comm(pid int) (string, error) {
 	f.calls = append(f.calls, "comm")
 	return f.procs[pid].comm, f.procs[pid].commErr
+}
+
+func (f *fakeProc) PPid(pid int) (int, error) {
+	f.calls = append(f.calls, "ppid")
+	p, ok := f.procs[pid]
+	if !ok {
+		return 0, fs.ErrNotExist
+	}
+	return p.ppid, p.ppidErr
 }
 
 func scanOf(f *fakeProc) HolderScan {
@@ -226,15 +237,20 @@ func TestHolderScanClassifiesAnUnreadableCandidateByComm(t *testing.T) {
 			t.Errorf("%s: holders=%d err=%v, want %d", name, n, err, tc.want)
 		}
 	}
-	// comm is read only for a candidate that could not be read otherwise, never for a readable one
-	f := newFakeProc(map[int]fakeProcess{1: claudeAt(holderDir), 2: {uid: 1000, exe: "/usr/bin/vim", cwd: holderDir}})
+	// comm is read for a candidate that could not be read otherwise and, since D93 item 1 (the diagnostic names each counted process), for a
+	// process that counts; never for a readable process that does not count
+	f := newFakeProc(map[int]fakeProcess{1: claudeAt(holderDir), 2: {uid: 1000, exe: "/usr/bin/vim", cwd: holderDir}, 3: {uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: "/elsewhere"}})
 	if _, err := scanOf(f).Holders(context.Background(), holderDir, nil); err != nil {
 		t.Fatal(err)
 	}
+	comms := 0
 	for _, c := range f.calls {
 		if c == "comm" {
-			t.Fatal("comm was read for a readable process")
+			comms++
 		}
+	}
+	if comms != 1 {
+		t.Fatalf("comm was read %d times, want once (for the one process that counts)", comms)
 	}
 }
 

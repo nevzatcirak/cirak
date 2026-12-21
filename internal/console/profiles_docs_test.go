@@ -37,7 +37,7 @@ func TestDocsRecordTheProfileSocketAndTheSumCapException(t *testing.T) {
 	if i < 0 {
 		t.Fatal("A2 lacks the HP1 as-built section")
 	}
-	for _, want := range []string{"No function of the package reads a secret file", "Nothing is rendered into a workspace", "The 32 KiB sum of the page scripts", "DESIGN-QUESTION 5 of this ADR is not yet answered", "needs its own security review", "PR #1466", "claudeDenyList", "workersUIDGate", "A requirement of HP2"} {
+	for _, want := range []string{"No function of the package reads a secret file", "Nothing is rendered into a workspace", "The 32 KiB sum of the page scripts", "DESIGN-QUESTION 5 of the first draft was answered by D92 item 5", "needs its own security review", "PR #1466", "claudeDenyList", "workersUIDGate", "A requirement of HP2"} {
 		if !strings.Contains(a2[i:], want) {
 			t.Errorf("A2 as-built lacks %q", want)
 		}

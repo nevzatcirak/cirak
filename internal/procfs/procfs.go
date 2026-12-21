@@ -175,6 +175,42 @@ func (p OSProcFS) Comm(pid int) (string, error) {
 	return strings.TrimRight(string(data), "\n"), nil
 }
 
+// maxStat bounds the /proc/<pid>/stat read (D93 item 2): the comm (at most 15 bytes in parentheses) and some fifty numeric fields are far below it; a
+// longer file is refused, never cut.
+const maxStat = 4096
+
+// errStat: /proc/<pid>/stat is not the kernel's "pid (comm) state ppid ..." line.
+var errStat = errors.New("procfs: a malformed stat line")
+
+// PPid is the parent pid of the process: the fourth field of /proc/<pid>/stat, read after the last ')' because the comm may hold spaces and
+// parentheses. A missing process is fs.ErrNotExist; never environ.
+func (p OSProcFS) PPid(pid int) (int, error) {
+	f, err := p.entry(pid, "stat")
+	if err != nil {
+		return 0, err
+	}
+	data, err := p.seams().ReadN(f, maxStat+1)
+	if err != nil {
+		return 0, err
+	}
+	if len(data) > maxStat {
+		return 0, errStat
+	}
+	i := strings.LastIndexByte(string(data), ')')
+	if i < 0 {
+		return 0, errStat
+	}
+	fields := strings.Fields(string(data[i+1:]))
+	if len(fields) < 2 {
+		return 0, errStat
+	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil || ppid < 0 {
+		return 0, errStat
+	}
+	return ppid, nil
+}
+
 // readN reads at most n bytes of a /proc file.
 func readN(name string, n int) ([]byte, error) {
 	f, err := os.Open(name)

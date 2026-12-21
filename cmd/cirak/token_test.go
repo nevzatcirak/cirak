@@ -432,7 +432,7 @@ func TestS5InteractiveAnswerDecidesTheRestart(t *testing.T) {
 	}
 }
 
-func TestS5InactiveServiceNeedsNoGuardAndNoRestart(t *testing.T) {
+func TestS5InactiveServiceNeedsNoGuardAndNoStop(t *testing.T) {
 	h := newRotHarness(t)
 	h.runner.output["systemctl --user show-environment"] = "A=b\n"
 	h.runner.output["systemctl --user is-active cirak.service"] = "inactive\n"
@@ -440,9 +440,10 @@ func TestS5InactiveServiceNeedsNoGuardAndNoRestart(t *testing.T) {
 	if code := h.rotate("--restart"); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.all())
 	}
+	// task #1491: --restart on a stopped service starts it (no stop, no guard: nothing is running); the old "nothing to restart" is gone
 	for _, c := range h.runner.calls {
-		if c.kind == "run" {
-			t.Errorf("a service command ran for an inactive service: %+v", c)
+		if c.kind == "run" && len(c.args) > 1 && c.args[1] == "stop" {
+			t.Errorf("a stop ran for an inactive service: %+v", c)
 		}
 	}
 	if !strings.Contains(h.out.String(), "not running") {
