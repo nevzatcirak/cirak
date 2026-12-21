@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"html/template"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -66,10 +67,12 @@ type TranscriptRun struct {
 	CostUSD     float64   // 0: not reported
 	Denials     int       // permission_denials, the COUNT (the entry shape is UNVERIFIED in T0)
 	Prompt      string
-	Principal   string              // who sent it (the Bridge's principal word), never a key
-	Evidence    *StartEvidenceModel // the start evidence of the run, nil when none was recorded
-	KeyHash     string              // the idempotency-key hash PREFIX, never the key
-	Items       []TranscriptItem
+	// Bootstrap is set by the Source on the create bootstrap: the first run of the whole history, whose prompt is the fixed bootstrap prompt (never set on a partial read).
+	Bootstrap bool
+	Principal string              // who sent it (the Bridge's principal word), never a key
+	Evidence  *StartEvidenceModel // the start evidence of the run, nil when none was recorded
+	KeyHash   string              // the idempotency-key hash PREFIX, never the key
+	Items     []TranscriptItem
 }
 
 // StartEvidenceModel is the closed start evidence of one run (ADR-041 T4): words from a closed set and counts, never a name or any text the CLI reported. A run with none
@@ -232,6 +235,11 @@ type trView struct {
 	TailNote, TailEmpty        string
 	Tail                       []trTailRow
 	Rail                       *trRail // ADR-041 T4
+	// Task #1455 (the approved design): the session header (nil when the Source gave none), the run strip with its totals and table (T2, "" without a run) and the number of
+	// problem runs the Problems filter shows.
+	Head         *trHead
+	Strip        template.HTML
+	ProblemCount int
 	// ADR-041 T3: the filter links, the search form's values and the lines of a filtered page.
 	Filters             []trFilterLink
 	Base                string // the form's action: the page without a query
@@ -259,7 +267,56 @@ func transcriptHref(harness, id string) string {
 	return h + "/transcript"
 }
 
-func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, id string) {
+// trHead is the header of the session page (the approved design, ADR-041 section 2.1): the breadcrumb, the title, the chips and the buttons. The facts the record does not carry
+// (worker profile, sandbox and egress, CLI version) are slots that say "not recorded": a DATA-GAP, never a guess.
+type trHead struct {
+	Title, ShortID, HarnessName  string
+	StateClass, StateLabel, Open string
+	TimelineHref, DetailsHref    string
+	Gaps                         []string
+}
+
+// detailsSegment is the path word of the session's own details page (the page the session URL showed before the transcript became its main view).
+const detailsSegment = "details"
+
+func detailsHref(harness, id string) string {
+	h := sessionHref(harness, id)
+	if h == "" {
+		return ""
+	}
+	return h + "/" + detailsSegment
+}
+
+// shortSessionID is the short id chip: the first group of a Claude session UUID, else the id cut to 12 runes.
+func shortSessionID(id string) string {
+	if strictClaudeID.MatchString(id) {
+		return id[:8]
+	}
+	return truncRunes(id, 12)
+}
+
+// sessionHead builds the header from the session the Source lists (its title and state are redacted like every row). ok is false when the Source cannot say.
+func (d *dash) sessionHead(ctx context.Context, harness, id string) (*trHead, error) {
+	det, err := d.src.SessionDetail(ctx, harness, id)
+	if err != nil {
+		return nil, err
+	}
+	if det.Harness != harness || det.ID != id {
+		return nil, ErrNotFound // never the header of another session
+	}
+	row := toRow(det.Session)
+	redactRow(d.red, &row)
+	title := cleanTranscriptText(row.Title) // the title comes from the first prompt: the page's one text path (review #1471 P2-2)
+	if title == "" {
+		title = shortSessionID(id)
+	}
+	return &trHead{Title: title, ShortID: shortSessionID(id), HarnessName: row.HarnessName, StateClass: row.StateClass, StateLabel: row.StateLabel, Open: row.State,
+		TimelineHref: timelineHref(harness, id), DetailsHref: detailsHref(harness, id),
+		Gaps: []string{"Worker profile: not recorded", "Sandbox: not recorded", "CLI version: not recorded"}}, nil
+}
+
+// transcriptPage serves the transcript. strict is the session URL: a session the Source does not list is 404 there, as before; the /transcript route keeps its header best effort.
+func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, id string, strict bool) {
 	src, ok := d.src.(TranscriptModelSource)
 	if !ok || harness != harnessClaudeCode {
 		http.Error(w, notFoundText, http.StatusNotFound)
@@ -276,6 +333,17 @@ func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, i
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 	defer cancel()
+	// the listing first (review #1471 P3-3): the model of a session the Source does not list is never read
+	head, herr := d.sessionHead(ctx, harness, id)
+	switch {
+	case errors.Is(herr, ErrNotFound):
+		http.Error(w, notFoundText, http.StatusNotFound)
+		return
+	case herr != nil && strict:
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, unavailableText, http.StatusServiceUnavailable)
+		return
+	}
 	m, err := src.TranscriptModel(ctx, harness, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -291,6 +359,9 @@ func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, i
 		return
 	}
 	v := d.transcriptView(m, harness, id, only, transcriptFilterOf(r.URL.Query()))
+	if herr == nil {
+		v.Head = head
+	}
 	p := page{Title: "Transcript " + truncRunes(id, 128) + " - Cirak", Active: "sessions", Transcript: v}
 	d.render(ctx, w, http.StatusOK, p)
 }
@@ -334,7 +405,13 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 		v.Single = true
 		v.AllHref = base
 	}
+	for _, r := range runs {
+		if problemRun(r) {
+			v.ProblemCount++
+		}
+	}
 	d.filterControls(v, base, only, f)
+	v.Strip = runStripOf(runs, offset)
 	for i, r := range runs {
 		n := offset + i + 1
 		if only > 0 && only != n {
@@ -613,7 +690,11 @@ func (d *dash) filterControls(v *trView, base string, only int, f trFilter) {
 		if e := q.Encode(); e != "" {
 			href += "?" + e
 		}
-		v.Filters = append(v.Filters, trFilterLink{Label: w.label, Href: href, Current: w.word == f.View})
+		label := w.label
+		if w.word == trViewProblems && v.ProblemCount > 0 {
+			label += " " + strconv.Itoa(v.ProblemCount) // the design's count on the Problems segment
+		}
+		v.Filters = append(v.Filters, trFilterLink{Label: label, Href: href, Current: w.word == f.View})
 	}
 	if v.Problems {
 		v.ProblemsNote = "Problems lists the runs that ended on a denial or failed, were interrupted or are unknown; tool outcomes are not recorded, so a failing tool call inside a completed run is not listed."
@@ -687,4 +768,35 @@ func (d *dash) terminalTailView(v *trView, m TranscriptModel) *trView {
 		v.TailEmpty = "There is no recent conversation text in this session's transcript."
 	}
 	return v
+}
+
+// runStripOf draws the run strip of the page (ADR-041 T2, wired by task #1455): one StripRun per run read, numbered as the page numbers them (offset keeps the source's numbers),
+// the cost totalled over the runs that reported one, tokens never given (T0 observed none). Kinds: a run that ended on a denial is denied; a completed run is done; the create
+// bootstrap (the run the Source marks, always the first) is bootstrap; every other state, and a run with no end, is unresolved.
+func runStripOf(runs []TranscriptRun, offset int) template.HTML {
+	var in []StripRun
+	var total float64
+	for i, r := range runs {
+		n := offset + i + 1
+		k := RunUnresolved
+		switch {
+		case r.Denials > 0:
+			k = RunDenied
+		case r.Bootstrap && n == 1: // the Source marks the create bootstrap; only the first run of the history can be it
+			k = RunBootstrap
+		case r.State != "" && normExecutionState(r.State) == "completed":
+			k = RunDone
+		}
+		sr := StripRun{Seq: n, Start: r.Started, End: r.Ended, Kind: k, Denials: r.Denials}
+		if r.CostUSD > 0 {
+			sr.Cost = "$" + strconv.FormatFloat(r.CostUSD, 'f', 4, 64)
+			total += r.CostUSD
+		}
+		in = append(in, sr)
+	}
+	var t StripTotals
+	if total > 0 {
+		t.Cost = "$" + strconv.FormatFloat(total, 'f', 4, 64)
+	}
+	return RenderRunStrip(in, t)
 }

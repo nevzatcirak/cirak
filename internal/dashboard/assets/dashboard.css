@@ -414,3 +414,29 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 .rs-stripe-line { stroke: var(--error); stroke-width: 2; }
 .rs-dot-mark { fill: var(--warn); }
 .rs-table { margin-top: var(--space-3); }
+
+/* Task #1455: the transcript page (the design's Main page); rail beside it from 75rem. */
+.breadcrumb { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-2); color: var(--text-muted); }
+.tr-head { display: grid; gap: var(--space-2); margin: 0 0 var(--space-4); }
+.tr-head h1 { margin: 0; overflow-wrap: anywhere; }
+.tr-head-chips, .tr-head-actions, .tr-run-head, .tr-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; }
+.tr-controls { justify-content: space-between; margin-bottom: var(--space-3); }
+.tr-seg, .tr-pill { display: inline-flex; align-items: center; border: 1px solid var(--input-border); border-radius: var(--radius-pill); overflow: hidden; }
+.tr-seg .tr-filter { display: inline-flex; align-items: center; min-height: var(--ctl-h); padding: 0 var(--space-4); color: var(--text); text-decoration: none; }
+.tr-seg .tr-filter + .tr-filter { border-inline-start: 1px solid var(--input-border); }
+.tr-seg .tr-filter[aria-current="page"] { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.tr-pill { padding-inline: var(--space-4) var(--space-2); background: var(--surface); }
+.tr-pill input, .tr-pill button { min-height: var(--ctl-h); border: 0; background: transparent; color: var(--primary); font: inherit; }
+.tr-pill input { min-width: 12rem; color: var(--text); }
+.tr-layout { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.tr-main { min-width: 0; display: grid; gap: var(--space-3); }
+.tr-run-head h2 { margin: 0; font-size: var(--fs-2); }
+.tr-run-meta { margin-inline-start: auto; color: var(--text-muted); font-size: var(--fs-1); }
+.tr-denied { padding: var(--space-2) var(--space-3); border-inline-start: 4px solid var(--error); background: var(--tint-error); }
+.tr-items { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.tr-tool { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; padding: var(--space-1) var(--space-2); background: var(--surface-low); }
+.tr-outcome { margin-inline-start: auto; }
+@media (min-width: 75rem) {
+  .tr-layout { grid-template-columns: minmax(0, 1fr) 20rem; align-items: start; }
+  .tr-rail { position: sticky; top: calc(var(--topbar-h) + var(--space-3)); }
+}
