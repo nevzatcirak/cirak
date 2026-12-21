@@ -34,7 +34,8 @@ func TestADR040RecordsTheAddWorkerAsBuiltAndItsLimits(t *testing.T) {
 	blk := adr[i:]
 	for _, want := range []string{"enabled only where the Bridge runs as another uid", "`extensionsOwnerGate`", "on **every request**", "`checkWorkersSocketOwner`", "`same_user`", "`owner_unknown`", "`claudeDenyList`",
 		"`console.DecodeWorkerAdd`", "`exists`", "`busy`", "No restart inside the request", "`restart_pending`", "`rolled_back`", "holds no token", "systemd-run --user", "`Resume`", "30 minutes",
-		"`rollback_failed`", "Limit:", "never comes back", "Never the repository", "`dashboard-extensions.js`", "32 KiB", "ADR-038 A2 (#1450)", "container mode, D89"} {
+		"`rollback_failed`", "Limit:", "never comes back", "Never the repository", "`dashboard-extensions.js`", "32 KiB", "ADR-038 A2 (#1450)", "container mode, D89",
+		"`workers_same_user`", "`workerUIDsOf`", "every Claude worker", "starts busy", "take no lock", "no restart path yet"} {
 		if !strings.Contains(blk, want) {
 			t.Errorf("section 12 lacks %q", want)
 		}
@@ -43,7 +44,7 @@ func TestADR040RecordsTheAddWorkerAsBuiltAndItsLimits(t *testing.T) {
 		t.Error("ADR-040 does not name the exact-set test of four templates")
 	}
 	doc := readDoc(t, "docs/deploy/CONSOLE.md")
-	for _, want := range []string{"`console.workers_socket`", "`CIRAK_CONSOLE_WORKERS_SOCKET`", "Add a worker from the console", "you select the repository yourself", "container mode", "rolled_back"} {
+	for _, want := range []string{"`console.workers_socket`", "`CIRAK_CONSOLE_WORKERS_SOCKET`", "Add a worker from the console", "you select the repository yourself", "container mode", "rolled_back", "ONE token", "one writer"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("CONSOLE.md lacks %q", want)
 		}
