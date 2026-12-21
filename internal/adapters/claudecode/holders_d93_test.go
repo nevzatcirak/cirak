@@ -189,3 +189,22 @@ func TestANonDescendantSecondClaudeStillCounts(t *testing.T) {
 		t.Errorf("hits %v %v, want 600 601 701", pids, err)
 	}
 }
+
+// D93 item 3: a family may be one file (a binary that sits in a general bin directory, or the command path a node shebang puts in argv): it matches
+// that exact path, never a look-alike and never a sibling.
+func TestAOneFileFamilyMatchesOnlyThatFile(t *testing.T) {
+	fam := []string{"/usr/local/bin/claude"}
+	f := newFakeProc(map[int]fakeProcess{
+		1: {uid: 1000, exe: "/usr/local/bin/claude", cwd: holderDir, comm: "claude"},
+		2: {uid: 1000, exe: "/usr/local/bin/claude (deleted)", cwd: holderDir, comm: "claude"},
+		3: {uid: 1000, exe: "/usr/bin/node", cmdline: []string{"node", "/usr/local/bin/claude", "-p"}, cwd: holderDir, comm: "node"},
+		4: {uid: 1000, exe: "/usr/local/bin/go", cwd: holderDir, comm: "go"},
+		5: {uid: 1000, exe: "/usr/local/bin/claude2", cwd: holderDir, comm: "claude2"},
+		6: {uid: 1000, exe: "/usr/bin/node", cmdline: []string{"node", "/usr/local/bin/claudex"}, cwd: holderDir, comm: "node"},
+	})
+	s := HolderScan{FS: f, UID: 1000, Families: fam}
+	pids, err := s.HolderPIDs(context.Background(), holderDir, nil)
+	if err != nil || !reflect.DeepEqual(pids, []int{1, 2, 3}) {
+		t.Errorf("pids %v %v, want 1 2 3", pids, err)
+	}
+}
