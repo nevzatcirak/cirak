@@ -216,13 +216,18 @@ func TestADR038A2IsAcceptedAndSection7QuotesD92(t *testing.T) {
 		t.Error("section 7 still asks questions")
 	}
 	want := []string{
-		"`claude setup-token` token", "apiKeySource", "completed worker-profile run", "option B", "account plugins or connectors", "`default` carries no Claude auth",
+		"`claude setup-token` token", "apiKeySource", "completed worker-profile run", "option B", "account plugins/connectors", "`default` carries no Claude auth",
 		"One GitHub credential per profile", "different profile named by a different template", "no per-workspace secret override",
 		"`untrusted` template may not use a profile with a secret", "enforced at create",
 		"`profile` is an optional key of template format 2",
 		"separate console write socket for profiles (`console.profiles_socket`)", "one socket per write surface",
 		"macOS and Windows stay host-binary only", "container mode is Linux-only", "document it once the gate is met"}
 	a2Need(t, "section 7", sec, want...)
+	for _, l := range strings.Split(sec, "\n") {
+		if strings.HasPrefix(l, "6. ") {
+			a2Need(t, "item 6 of section 7", l, "\"macOS and Windows stay host-binary only; container mode is Linux-only; document it once the gate is met.\"")
+		}
+	}
 	n := 0
 	for _, l := range strings.Split(sec, "\n") {
 		if m := regexp.MustCompile(`^([0-9]+)\. .*\(D92 item ([0-9]+)\)`).FindStringSubmatch(l); m != nil && m[1] == m[2] {
