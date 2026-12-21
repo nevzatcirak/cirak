@@ -62,11 +62,19 @@ type serviceRunner interface {
 	Output(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
-type execServiceRunner struct{}
+// execServiceRunner runs the commands of the service; its output goes to stdout and stderr, or to the process's own when they are nil (a caller that must keep the
+// process's stdout clean, such as `worker add --json`, gives its own writers).
+type execServiceRunner struct{ stdout, stderr io.Writer }
 
-func (execServiceRunner) Run(ctx context.Context, name string, args ...string) error {
+func (r execServiceRunner) Run(ctx context.Context, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if r.stdout != nil {
+		cmd.Stdout = r.stdout
+	}
+	if r.stderr != nil {
+		cmd.Stderr = r.stderr
+	}
 	return cmd.Run()
 }
 
