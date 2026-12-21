@@ -107,8 +107,8 @@ func (c Config) Validate() error {
 		if !filepath.IsAbs(c.ProfilesSocket) || filepath.Clean(c.ProfilesSocket) != c.ProfilesSocket {
 			return errors.New("console.profiles_socket must be an absolute, clean path")
 		}
-		if c.ProfilesSocket == c.Socket || c.ProfilesSocket == c.ProjectsSocket || c.ProfilesSocket == c.ExtensionsSocket || c.ProfilesSocket == c.WorkersSocket {
-			return errors.New("console.profiles_socket must not be the dashboard, projects, extensions or workers socket: each write surface has its own socket")
+		if c.ProfilesSocket == c.Socket || c.ProfilesSocket == c.ProjectsSocket || c.ProfilesSocket == c.ExtensionsSocket { // the workers socket's check above already refuses the same path both ways
+			return errors.New("console.profiles_socket must not be the dashboard, projects or extensions socket (nor the workers socket): each write surface has its own socket")
 		}
 	}
 	if len(c.Hosts) == 0 {
