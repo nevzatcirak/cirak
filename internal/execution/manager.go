@@ -120,6 +120,17 @@ type Execution struct {
 	// StopReason names why the Bridge itself ended the run, when it did (ADR-035 S3: concurrent_writer, an interactive claude appeared on the
 	// session during the run). Claude Code harness only; omitted otherwise.
 	StopReason string `json:"stop_reason,omitempty"`
+	// StopDetail names, for a concurrent_writer stop, the processes that tripped it (D93 item 1): pid, comm and the closed reason, at most eight. It
+	// carries no path, no command line and nothing of environ.
+	StopDetail []StopHolder `json:"stop_detail,omitempty"`
+}
+
+// StopHolder is one process that tripped a concurrent_writer stop: its pid, its comm (at most 15 printable ASCII bytes, empty when unreadable) and the
+// reason it counted (family_exe, node_claude or unreadable).
+type StopHolder struct {
+	PID    int    `json:"pid"`
+	Comm   string `json:"comm,omitempty"`
+	Reason string `json:"reason"`
 }
 
 // PermissionDenial is one entry of a Claude result's permission_denials, reduced to the

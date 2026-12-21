@@ -72,6 +72,36 @@ func (s HolderScan) Holders(ctx context.Context, d string, own map[int]bool) (in
 // HolderPIDs is Holders naming the processes: the sorted pids of every candidate it counts (an unreadable candidate included), so that a console can
 // show which process holds the session (D74). The count of Holders is its length.
 func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) ([]int, error) {
+	hits, err := s.HolderHits(ctx, d, "", own)
+	if err != nil {
+		return nil, err
+	}
+	pids := make([]int, 0, len(hits))
+	for _, h := range hits {
+		pids = append(pids, h.PID)
+	}
+	return pids, nil
+}
+
+// The reasons a process counts (D93 item 1): its exe is in a family directory, it is node running a family file, or one of its owner, exe, cwd or
+// node command line could not be read and the D82 rule counts it.
+const (
+	HolderReasonFamilyExe  = "family_exe"
+	HolderReasonNodeClaude = "node_claude"
+	HolderReasonUnreadable = "unreadable"
+)
+
+// HolderHit is one counted process: its pid, its comm (the 15-byte /proc/<pid>/comm cleaned to printable ASCII, empty when it cannot be read) and the
+// reason it counted. It carries no path, no command line and nothing of environ.
+type HolderHit struct {
+	PID    int
+	Comm   string
+	Reason string
+}
+
+// HolderHits is HolderPIDs with the comm and the reason of each counted process, sorted by pid (D93 item 1: a concurrent_writer decision says which
+// process tripped it). uuid is the session the caller protects ("" when it has none).
+func (s HolderScan) HolderHits(ctx context.Context, d, uuid string, own map[int]bool) ([]HolderHit, error) {
 	if s.FS == nil {
 		return nil, ErrScanUnavailable
 	}
@@ -92,7 +122,10 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 	if len(pids) > maxPIDs {
 		return nil, ErrScanIncomplete
 	}
-	var found []int
+	var found []HolderHit
+	hit := func(pid int, reason string) {
+		found = append(found, HolderHit{PID: pid, Comm: s.commOf(pid), Reason: reason})
+	}
 	for _, pid := range pids {
 		if ctx.Err() != nil {
 			return nil, ErrScanIncomplete
@@ -105,7 +138,7 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			found = append(found, pid) // an owner that cannot be read is a possible holder (D82: the owner rule is unchanged)
+			hit(pid, HolderReasonUnreadable) // an owner that cannot be read is a possible holder (D82: the owner rule is unchanged)
 			continue
 		case uid != s.UID:
 			continue
@@ -116,16 +149,19 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 			continue
 		case err != nil:
 			if s.unreadableCounts(pid) {
-				found = append(found, pid)
+				hit(pid, HolderReasonUnreadable)
 			}
 			continue
 		}
-		match, unreadable := s.isClaude(pid, exe)
-		if !match && !unreadable {
+		reason, unreadable := s.claudeReason(pid, exe)
+		if reason == "" && !unreadable {
 			continue
 		}
-		if unreadable && !s.unreadableCounts(pid) {
-			continue // a node whose command line cannot be read, by comm not a claude (or vanished)
+		if unreadable {
+			if !s.unreadableCounts(pid) {
+				continue // a node whose command line cannot be read, by comm not a claude (or vanished)
+			}
+			reason = HolderReasonUnreadable
 		}
 		cwd, err := s.FS.Cwd(pid)
 		switch {
@@ -133,16 +169,36 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 			continue
 		case err != nil:
 			if s.unreadableCounts(pid) {
-				found = append(found, pid)
+				hit(pid, HolderReasonUnreadable)
 			}
 			continue
 		}
 		if CwdRelated(cwd, d) {
-			found = append(found, pid)
+			hit(pid, reason)
 		}
 	}
-	sort.Ints(found)
+	sort.Slice(found, func(i, j int) bool { return found[i].PID < found[j].PID })
 	return found, nil
+}
+
+// commOf is the cleaned comm of pid for a hit: at most 15 bytes, every byte that is not printable ASCII replaced by '?', surrounding space dropped;
+// empty when it cannot be read. It never decides whether the process counts.
+func (s HolderScan) commOf(pid int) string {
+	c, err := s.FS.Comm(pid)
+	if err != nil {
+		return ""
+	}
+	c = strings.TrimSpace(c)
+	if len(c) > 15 {
+		c = c[:15]
+	}
+	b := []byte(c)
+	for i := range b {
+		if b[i] < 0x20 || b[i] > 0x7e {
+			b[i] = '?'
+		}
+	}
+	return string(b)
 }
 
 // versionComm is the comm of an installed Claude Code binary named by its version (digits and dots).
@@ -163,29 +219,30 @@ func (s HolderScan) unreadableCounts(pid int) bool {
 	return comm == "claude" || comm == "node" || versionComm.MatchString(comm)
 }
 
-// isClaude reports whether the process runs an installed Claude Code: its exe lies in a family directory, or it is node with a command-line element
-// that does. unreadable is true for a node process whose command line cannot be read (it might be claude). The command line is read for node only.
-func (s HolderScan) isClaude(pid int, exe string) (match, unreadable bool) {
+// claudeReason reports why the process runs an installed Claude Code: its exe lies in a family directory (family_exe), or it is node with a
+// command-line element that does (node_claude); "" when it does not. unreadable is true for a node process whose command line cannot be read (it
+// might be claude). The command line is read for node only.
+func (s HolderScan) claudeReason(pid int, exe string) (reason string, unreadable bool) {
 	exe = trimDeleted(exe)
 	if underAny(exe, s.Families) {
-		return true, false
+		return HolderReasonFamilyExe, false
 	}
 	if path.Base(exe) != "node" {
-		return false, false
+		return "", false
 	}
 	args, err := s.FS.Cmdline(pid)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, false // vanished
+		return "", false // vanished
 	}
 	if err != nil {
-		return false, true
+		return "", true
 	}
 	for _, a := range args {
 		if path.IsAbs(a) && underAny(path.Clean(a), s.Families) {
-			return true, false
+			return HolderReasonNodeClaude, false
 		}
 	}
-	return false, false
+	return "", false
 }
 
 // trimDeleted drops the kernel's spelling of a binary replaced by an update ("<path> (deleted)").

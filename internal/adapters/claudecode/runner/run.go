@@ -600,18 +600,31 @@ func (r *run) holderTick() {
 	dir := r.root
 	r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), claudecode.DefaultScanBound+time.Second)
-	n, err := w.Holders.Holders(ctx, dir, r.e.ownPIDs())
+	hits, err := w.Holders.HolderHits(ctx, dir, r.uuid, r.e.ownPIDs())
 	cancel()
+	var tripped []claudecode.HolderHit
+	defer func() { // after mu is released: the one log line of a concurrent_writer decision (D93 item 1)
+		if tripped != nil && r.e.cfg.OnConcurrentWriter != nil {
+			r.e.cfg.OnConcurrentWriter(r.session, r.id, tripped)
+		}
+	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.decided || r.exited || r.shut {
 		return
 	}
-	if err == nil && n > 0 {
+	if err == nil && len(hits) > 0 {
 		if r.m.Verdict().Decided {
 			return
 		}
 		r.view.StopReason = "concurrent_writer"
+		tripped = hits
+		for i, h := range hits {
+			if i == claudecode.MaxHolderPIDs {
+				break
+			}
+			r.view.StopDetail = append(r.view.StopDetail, execution.StopHolder{PID: h.PID, Comm: h.Comm, Reason: h.Reason})
+		}
 		r.after(r.m.Feed(claudecode.Step{Kind: claudecode.StepUserInterrupt}))
 		r.interrupt()
 		return

@@ -226,15 +226,20 @@ func TestHolderScanClassifiesAnUnreadableCandidateByComm(t *testing.T) {
 			t.Errorf("%s: holders=%d err=%v, want %d", name, n, err, tc.want)
 		}
 	}
-	// comm is read only for a candidate that could not be read otherwise, never for a readable one
-	f := newFakeProc(map[int]fakeProcess{1: claudeAt(holderDir), 2: {uid: 1000, exe: "/usr/bin/vim", cwd: holderDir}})
+	// comm is read for a candidate that could not be read otherwise and, since D93 item 1 (the diagnostic names each counted process), for a
+	// process that counts; never for a readable process that does not count
+	f := newFakeProc(map[int]fakeProcess{1: claudeAt(holderDir), 2: {uid: 1000, exe: "/usr/bin/vim", cwd: holderDir}, 3: {uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: "/elsewhere"}})
 	if _, err := scanOf(f).Holders(context.Background(), holderDir, nil); err != nil {
 		t.Fatal(err)
 	}
+	comms := 0
 	for _, c := range f.calls {
 		if c == "comm" {
-			t.Fatal("comm was read for a readable process")
+			comms++
 		}
+	}
+	if comms != 1 {
+		t.Fatalf("comm was read %d times, want once (for the one process that counts)", comms)
 	}
 }
 

@@ -118,7 +118,7 @@ func (d *dashSource) SessionTimeline(ctx context.Context, harness, id string, pa
 				continue
 			}
 			x := dashboard.Execution{ID: e.ID, State: e.State, Started: e.Started, Updated: e.Updated, Ended: e.Ended,
-				Liveness: dashLiveness(e.Liveness), Permission: dashPermission(e), UnavailableSince: copyTimePtr(e.UnavailableSince)}
+				Liveness: dashLiveness(e.Liveness), Permission: dashPermission(e), UnavailableSince: copyTimePtr(e.UnavailableSince), Stop: stopText(e)}
 			in.Executions = append(in.Executions, dashboard.ExecutionPos{Index: snap.Index[e.ID], Execution: x})
 		}
 	}

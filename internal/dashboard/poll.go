@@ -348,6 +348,7 @@ func execRows(execs []Execution, red *Redactor) (out []execRow, truncated string
 		if u := e.Usage.sanitized(); u != nil {
 			row.TokensText, row.CostText = declaredText(tokensText(u)), declaredText(costText(u))
 		}
+		row.StopText = displayText(red, e.Stop, maxStopRunes)
 		if e.Current {
 			row.Report = buildReport(e.Liveness, e.UnavailableSince)
 			row.Perm = permissionRow(e.Permission)
@@ -699,3 +700,6 @@ func (d *dash) auditJSONHandler() http.Handler {
 		writeModel(w, r, m)
 	})
 }
+
+// maxStopRunes caps the stop text of an execution row (D93 item 1: a reason and at most eight processes).
+const maxStopRunes = 400

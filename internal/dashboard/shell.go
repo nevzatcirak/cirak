@@ -238,7 +238,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <tbody>
 {{range $.Executions}}<tr id="{{.Anchor}}">
 <td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span>{{if .Current}} <span class="label">current</span>{{end}}</td>
-<td><code>{{.ID}}</code>{{if .CostText}}<br><span class="label">Cost {{.CostText}}</span>{{end}}{{if .TokensText}}<br><span class="label">Tokens {{.TokensText}}</span>{{end}}</td>
+<td><code>{{.ID}}</code>{{if .CostText}}<br><span class="label">Cost {{.CostText}}</span>{{end}}{{if .TokensText}}<br><span class="label">Tokens {{.TokensText}}</span>{{end}}{{if .StopText}}<br><span class="label">Stopped by the Bridge: {{.StopText}}</span>{{end}}</td>
 <td>{{if .StartedISO}}<time datetime="{{.StartedISO}}" title="{{.Started}}">{{.StartedRel}}</time>, {{.Started}}{{else}}-{{end}}</td>
 <td class="num">{{.Duration}}</td>
 <td data-live="{{.ID}}">{{template "live" .Live}}</td>

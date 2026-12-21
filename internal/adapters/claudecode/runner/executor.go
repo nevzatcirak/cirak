@@ -69,6 +69,9 @@ type Config struct {
 	// OnCreateRelease receives the outcome of that automatic release (the runner has no logger of its own): the session, the execution, the release evidence and the error
 	// (nil: released). Nil: nothing is reported.
 	OnCreateRelease func(session, execution string, ev ReleaseEvidence, err error)
+	// OnConcurrentWriter receives every concurrent_writer decision of a worker run (D93 item 1; the runner has no logger of its own): the session,
+	// the execution and the processes that tripped it (pid, comm, reason; never a path, a command line or environ). nil logs nothing.
+	OnConcurrentWriter func(session, execution string, hits []claudecode.HolderHit)
 	// NewUUID draws the uuid of a new session (default NewSessionUUID); a test seam only.
 	NewUUID func() (string, error)
 	// NoProgressS and ToolLongS are the ADR-017 A2 S4 liveness thresholds
@@ -284,6 +287,9 @@ func clone(x execution.Execution) execution.Execution {
 	if x.UnavailableSince != nil {
 		t := *x.UnavailableSince
 		x.UnavailableSince = &t
+	}
+	if x.StopDetail != nil {
+		x.StopDetail = append([]execution.StopHolder(nil), x.StopDetail...)
 	}
 	x.Liveness = execution.CloneLiveness(x.Liveness)
 	return x

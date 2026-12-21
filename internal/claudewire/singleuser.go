@@ -173,6 +173,9 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 	if rc.OnCreateRelease == nil {
 		rc.OnCreateRelease = logCreateRelease
 	}
+	if rc.OnConcurrentWriter == nil {
+		rc.OnConcurrentWriter = logConcurrentWriter
+	}
 	rc.Wrapper, rc.FS = cfg.Command, fsys
 	rc.Env = claudecode.EnvConfig{Home: cfg.Home, Lang: orDefault(cfg.Lang, "C.UTF-8")}
 	rc.Model, rc.AllowedModels, rc.MaxTurns, rc.MaxBudgetUSD = cfg.Model, cfg.AllowedModels, cfg.MaxTurns, cfg.MaxBudgetUSD
