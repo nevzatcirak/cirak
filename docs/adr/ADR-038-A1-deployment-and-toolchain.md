@@ -1,5 +1,7 @@
 # ADR-038 Amendment A1: where Cirak runs, templates and the toolchain (D83, D84)
 
+> **Amended by [ADR-038 A2](ADR-038-A2-container-primary-and-harness-profiles.md) (D89, D90, 2026-12-20):** container mode becomes the primary deployment target, superseding section 1.1's "the host binary is the default" and the order of the summary table once the section 1.2 preconditions (unchanged) are met; harness profiles; the terminal-free rule. The text below is as written on 2026-12-18.
+
 Date: 2026-12-18. Status: **ACCEPTED** by **D83** (where Cirak itself runs; Agent Substrate not planned) and **D84** (toolchain from the repository, our own registry, presets), both of
 the maintainer, 2026-12-18, issue #117 (D84 item 4 was corrected by the maintainer the same day; this record follows the corrected text). This amendment amends ADR-038 sections 3, 5, 8
 and 11 and adds slices (section 7). It writes no code and changes no default: the host binary stays the default, host mode stays the only mode until the W slices of ADR-038 are merged,
