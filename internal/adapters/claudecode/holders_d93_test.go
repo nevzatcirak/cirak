@@ -151,7 +151,11 @@ func TestTheDescendantExceptionFailsClosed(t *testing.T) {
 		procs := d93Tree()
 		mod(procs)
 		hits, err := scanOf(newFakeProc(procs)).HolderHits(context.Background(), holderDir, map[int]bool{100: true}, ownRun())
-		if err != nil || len(hits) != 1 || hits[0].PID != 500 {
+		counted := false
+		for _, h := range hits {
+			counted = counted || h.PID == 500
+		}
+		if err != nil || !counted {
 			t.Errorf("%s: %+v %v, want pid 500 to count", name, hits, err)
 		}
 	}

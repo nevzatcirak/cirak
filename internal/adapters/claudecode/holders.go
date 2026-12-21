@@ -44,6 +44,8 @@ type ProcFS interface {
 	// Comm is the short process name (/proc/<pid>/comm, at most 15 bytes, world-readable even for a non-dumpable process). D82: it classifies a same-uid
 	// process whose exe, cwd or command line cannot be read.
 	Comm(pid int) (string, error)
+	// PPid is the parent pid (/proc/<pid>/stat, world-readable). D93 item 2: it tells a descendant of the run's own claude.
+	PPid(pid int) (int, error)
 }
 
 // HolderScan is the single-writer process scan of one Bridge.
@@ -72,7 +74,7 @@ func (s HolderScan) Holders(ctx context.Context, d string, own map[int]bool) (in
 // HolderPIDs is Holders naming the processes: the sorted pids of every candidate it counts (an unreadable candidate included), so that a console can
 // show which process holds the session (D74). The count of Holders is its length.
 func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) ([]int, error) {
-	hits, err := s.HolderHits(ctx, d, "", own)
+	hits, err := s.HolderHits(ctx, d, own, OwnRun{})
 	if err != nil {
 		return nil, err
 	}
@@ -99,9 +101,21 @@ type HolderHit struct {
 	Reason string
 }
 
+// OwnRun is the run a mid-run scan protects (D93 item 2): the pid of its own child and its session uuid. The zero value (the start check, the console)
+// exempts nothing.
+type OwnRun struct {
+	PID  int
+	UUID string
+}
+
+// MaxDescentDepth bounds the parent walk of the descendant check: a process more than this many parents below the run's child is not taken for its
+// descendant (it counts).
+const MaxDescentDepth = 64
+
 // HolderHits is HolderPIDs with the comm and the reason of each counted process, sorted by pid (D93 item 1: a concurrent_writer decision says which
-// process tripped it). uuid is the session the caller protects ("" when it has none).
-func (s HolderScan) HolderHits(ctx context.Context, d, uuid string, own map[int]bool) ([]HolderHit, error) {
+// process tripped it). D93 item 2: with run set, a process that would count but descends from run.PID is no concurrent writer unless its command line
+// names run.UUID (namesSession, D74); a descendant whose ancestry or command line cannot be read still counts.
+func (s HolderScan) HolderHits(ctx context.Context, d string, own map[int]bool, run OwnRun) ([]HolderHit, error) {
 	if s.FS == nil {
 		return nil, ErrScanUnavailable
 	}
@@ -124,6 +138,9 @@ func (s HolderScan) HolderHits(ctx context.Context, d, uuid string, own map[int]
 	}
 	var found []HolderHit
 	hit := func(pid int, reason string) {
+		if s.ownDescendant(pid, run) {
+			return
+		}
 		found = append(found, HolderHit{PID: pid, Comm: s.commOf(pid), Reason: reason})
 	}
 	for _, pid := range pids {
@@ -179,6 +196,33 @@ func (s HolderScan) HolderHits(ctx context.Context, d, uuid string, own map[int]
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].PID < found[j].PID })
 	return found, nil
+}
+
+// ownDescendant reports whether pid descends from the run's own child and its command line does not name the run's session (D93 item 2). Whatever
+// cannot be read answers false: the process counts.
+func (s HolderScan) ownDescendant(pid int, run OwnRun) bool {
+	if run.PID <= 0 || !ValidUUID(run.UUID) {
+		return false
+	}
+	cur := pid
+	for i := 0; ; i++ {
+		if i == MaxDescentDepth {
+			return false
+		}
+		pp, err := s.FS.PPid(cur)
+		if err != nil || pp <= 0 {
+			return false
+		}
+		if pp == run.PID {
+			break
+		}
+		cur = pp
+	}
+	args, err := s.FS.Cmdline(pid)
+	if err != nil {
+		return false
+	}
+	return !namesSession(args, run.UUID)
 }
 
 // commOf is the cleaned comm of pid for a hit: at most 15 bytes, every byte that is not printable ASCII replaced by '?', surrounding space dropped;
