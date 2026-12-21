@@ -319,7 +319,7 @@ func TestV2S2TheSourceTypesCarryNoPatternAndNoNativeText(t *testing.T) {
 		{Liveness{}, "CauseHint CauseSource DegradationReason Degraded Explanation LastNativeProgressAt NativeStatus ObservedAt ProgressSource RetryAttempt RetryMax RetryNextAt RetryOverdue StallReason StallSuspected Thresholds Tool"},
 		{LivenessTool{}, "Name RunningSince"},
 		{LivenessThresholds{}, "NoProgressS ToolLongS"},
-		{Execution{}, "Agent Current Ended ID Liveness Model Permission SessionID Started State UnavailableSince Updated Usage"}, // ADR-023 A2 S2: Model and Agent are the execution's own per-prompt selection (closed length, redacted by the page), not native text
+		{Execution{}, "Agent Current Ended ID Liveness Model Permission SessionID Started State Stop UnavailableSince Updated Usage"}, // ADR-023 A2 S2: Model and Agent are the execution's own per-prompt selection (closed length, redacted by the page), not native text; D93: Stop is the Bridge's own stop reason with pids, cleaned comms and closed reasons (redacted and capped by the page)
 		// S3a: the process facts carry a version, a build, a timestamp and flags: never the token, the Host or the origin
 		{Health{}, "Build Features Reach TokenExpires Version"},
 		{Feature{}, "Name On"},

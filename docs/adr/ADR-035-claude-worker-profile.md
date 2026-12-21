@@ -497,7 +497,14 @@ two processes on one transcript lose messages (E4). During the D59 interim A and
    whose pids the runner records. A holder is a process whose `exe` link resolves to **any installed Claude Code
    binary**, not only the pinned `harness.claude.command`:
    - the native installer keeps several versions side by side, so a tmux worker may run another version than the pin;
-   - the match is the binary's directory family, decided in S3 from the binary check of A1 2.5 item 9;
+   - the match is the binary's directory family, decided in S3 from the binary check of A1 2.5 item 9. **D93 narrows it**
+     (task #1497): a family is only the resolved binary's own directory (the native installer's versions directory, which
+     holds every installed version) or, for a Node install, its package directory below `node_modules`. A general `bin` or
+     `sbin` directory (`~/.local/bin`, `/usr/bin`, `/usr/local/bin`) is **never** a family: a resolved binary that sits in
+     one is a one-file family (that exact path). The command path as written is a one-file family too when it differs,
+     because a Node shebang puts that path in the process's `cmdline`. The persistence targets P (3.4) are not narrowed:
+     the link's directory stays protected. `config check` and `doctor` print the families and warn when a family
+     directory holds another executable file;
    - for a Node launcher, the match is the `node` binary with an argv element that resolves to any CLI entry point.
    Such a process is a holder when its `cwd` link is related to `d`:
    - it equals `d` or lies below it; or
@@ -508,6 +515,15 @@ two processes on one transcript lose messages (E4). During the D59 interim A and
    The Bridge reads `exe`, `cwd` and, for the Node form only, `cmdline`. It **never** reads `environ` (secrets, A1 2.2), and `/proc` stays denied to the child. A read error on a candidate pid counts as "possibly a holder" (an unreadable owner), **except** that D82 classifies a same-uid process whose `exe`, `cwd` or Node `cmdline` cannot be read by its `comm` (section 11.7),
    and an incomplete scan (the bound exceeded) refuses (fail closed). On non-Linux the scan is unavailable, so the worker
    profile is Linux-only, as `ownership_linux.go` already is.
+
+   **Descendants of the run's own claude (D93).** During a run, a process that would count but descends from the run's own
+   recorded child (its `PPid` chain, read from `/proc/<pid>/stat`, reaches that child within 64 parents) is **not** a
+   concurrent writer: the go toolchain, a test binary, a helper `claude` or a Node MCP server that the run itself started.
+   The exception does not apply when the descendant's command line names the run's session (`namesSession`, D74:
+   `--resume`, `-r` or `--session-id` with the uuid, or `--resume=<uuid>` / `--session-id=<uuid>`), and it fails closed:
+   a parent or a command line that cannot be read, a chain that breaks, loops or exceeds the bound all leave the process
+   counted. A second claude that is not a descendant counts as before (D82 unchanged). The start check and the console's
+   holder question have no own run and exempt nothing.
 2. **Quiet transcript.** `lstat` of the admitted transcript: if its mtime is later than the end of the Bridge's last run on
    this session and within the last 120 s, something else is writing. The result is `SESSION_BUSY`, reason
    `transcript_active`.
@@ -516,7 +532,11 @@ two processes on one transcript lose messages (E4). During the D59 interim A and
 
 A hit before start gives `SESSION_BUSY` (retryable) with reason `interactive_holder`, and the audit line names the pid
 count only. A hit during a run makes the Bridge **interrupt its own child** (the existing interrupt path). The run ends
-`interrupted` with `stop_reason: concurrent_writer`, and the guard is released normally (Q4). The Bridge cannot stop the
+`interrupted` with `stop_reason: concurrent_writer`, and the guard is released normally (Q4). **D93:** the execution also
+records `stop_detail`, the tripping processes (at most eight) as pid, `comm` (15 printable ASCII bytes, empty when
+unreadable) and the reason they counted (`family_exe`, `node_claude` or `unreadable`); the console's execution row shows
+it and the Bridge writes one `event=concurrent_writer` log line with the same list. Neither carries a path, a command line
+or anything of `environ`. The Bridge cannot stop the
 other process and does not try: a SIGINT to a process it did not start would be a native-client action outside its mandate.
 
 **Long runs (hours).** Nothing new: the guard (`busy[session]`) is held for the whole run, so a second `send_prompt` gets
@@ -1055,6 +1075,18 @@ never reaches the terminal. **Limits:** the doctor reads the file sources only; 
 (`com.anthropic.claudecode`) and the **Windows registry** (`HKLM\SOFTWARE\Policies\ClaudeCode`) is not read
 (https://code.claude.com/docs/en/managed-settings), so "no managed settings file" says nothing about those. **`cirak config check` and the Bridge start
 do not run this check**: a host with the key starts, and its workers are denied at run time; a start-time line is a follow-up for the maintainer.
+
+### 11.9 D93 as built: the holder scan's diagnostic, descendants and families (task #1497)
+
+Live S4 probe k interrupted worker runs with `concurrent_writer` while no second claude was open. **D93 amends section 4**
+(the text there is updated): (1) every `concurrent_writer` decision names its tripping processes in `stop_detail` and one
+log line (`HolderScan.HolderHits`; the tool contract gains `stop_detail`, additively); (2) `ProcFS` gains `PPid`
+(`/proc/<pid>/stat`, parsed after the last `)`, bounded to 4 KiB), and a descendant of the run's own child is exempt unless
+its command line names the session; (3) the families are narrowed (`claudeHolderFamilies`, `cmd/cirak`) and a family may be
+one file (`underAny` matches the exact path). Limits: a process re-parented to init or a subreaper (its parent exited) is
+no longer a descendant and counts; a claude reached through another symlink than the configured command, started by
+`node <that link>`, is not matched by the narrowed families; the workspace agent's family (`/opt/cirak/bin`, in the
+container) is unchanged; the warning lists only the family directory's top level.
 
 ### 11.6 As built (task #1251)
 

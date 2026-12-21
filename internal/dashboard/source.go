@@ -20,7 +20,9 @@ type Guard struct {
 
 // Execution is one execution of a session as the detail view shows it.
 type Execution struct {
-	ID      string
+	ID string
+	// Stop is the Source's text of a run the Bridge itself stopped (D93 item 1: the stop reason and the processes that tripped it); "" otherwise.
+	Stop    string
 	State   string
 	Started time.Time
 	Updated time.Time

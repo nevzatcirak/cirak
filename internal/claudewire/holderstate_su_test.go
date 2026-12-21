@@ -39,6 +39,7 @@ func (p suProc) Exe(pid int) (string, error)       { e, err := p.get(pid); retur
 func (p suProc) Comm(pid int) (string, error)      { _, err := p.get(pid); return "claude", err }
 func (p suProc) Cwd(int) (string, error)           { return "/", nil }
 func (p suProc) Cmdline(pid int) ([]string, error) { e, err := p.get(pid); return e.args, err }
+func (p suProc) PPid(pid int) (int, error)         { _, err := p.get(pid); return 1, err }
 
 var _ claudecode.ProcFS = suProc{}
 
