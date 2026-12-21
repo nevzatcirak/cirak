@@ -1,6 +1,5 @@
-// Cirak dashboard core script (ADR-023 A1.6, D34). Every page loads it; the per-page scripts (dashboard-list.js,
-// dashboard-detail.js, dashboard-audit.js) load after it and use window.cirakDash. GET only; server values go in
-// through textContent or setAttribute; no markup is built from data; nothing is evaluated. Every page works without it.
+// Cirak dashboard core script (ADR-023 A1.6, D34). Every page loads it; the page scripts load after it and use window.cirakDash. GET only;
+// server values go in through textContent or setAttribute; no markup from data; nothing is evaluated. Every page works without it.
 (function () {
   'use strict';
   var doc = document;
@@ -73,9 +72,8 @@
     if (l.text) { node.appendChild(el('span', l.text, 'label')); }
   }
 
-  // The values of a page the SERVER filtered (rc.6 hotfix, D68): a repository key and a state word. The state select has no option for the words
-  // `stalled` and `waiting`, and none for the key, so the address bar keeps what the server accepted; a value outside these shapes is never echoed.
-  // serverStates is the server's own list (stateFilterWords in filter.go; a test keeps the two equal).
+  // The values of a page the SERVER filtered (rc.6, D68): a repository key and a state word; the address bar keeps what the server accepted, and a value
+  // outside these shapes is never echoed. serverStates is the server's list (stateFilterWords in filter.go; a test keeps the two equal).
   var serverStates = ['idle', 'running', 'waiting', 'waiting_for_permission', 'waiting_for_input', 'active', 'unknown', 'stalled'];
   var serverRepo = /^[0-9a-f]{12}$/.test(query.repo || '') ? query.repo : '';
   var serverState = serverStates.indexOf(query.state || '') >= 0 ? query.state : '';

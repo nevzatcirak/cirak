@@ -128,6 +128,8 @@ type Options struct {
 	// Profiles is the read-only reader of the harness profile pages (ADR-038 A2 HP1). Nil: the pages say they are not enabled. It carries no write method and
 	// no way to read a secret value.
 	Profiles ProfilesSource
+	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
+	WorkerAdd WorkerAddSource
 }
 
 func routes(src Source, opts Options) []Route {

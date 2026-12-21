@@ -17,7 +17,7 @@ func TestADR031AmendmentNamesTheProfileTemplatesAndTheirOwnSocket(t *testing.T) 
 	if j := strings.Index(am, "\n\n"); j >= 0 {
 		am = am[:j]
 	}
-	for _, want := range []string{"**two** `POST` templates", "`/profiles/{name}`", "`/profiles/{name}/secrets/{secret}`", "`console.profiles_socket`", "never carry them", "does not exist",
+	for _, want := range []string{"**two more** `POST` templates", "`/profiles/{name}`", "`/profiles/{name}/secrets/{secret}`", "`console.profiles_socket`", "never carry them", "does not exist",
 		"**re-encoded by the gate**", "is in no gate record", "rebuilt from its closed fields", "`GET /profiles`", "no script", "must not log bodies", "ADR-040 3.1", "DESIGN-QUESTION 5"} {
 		if !strings.Contains(am, want) {
 			t.Errorf("the amendment lacks %q", want)
@@ -27,7 +27,7 @@ func TestADR031AmendmentNamesTheProfileTemplatesAndTheirOwnSocket(t *testing.T) 
 
 func TestDocsRecordTheProfileSocketAndTheSumCapException(t *testing.T) {
 	cons := readDoc(t, "docs/deploy/CONSOLE.md")
-	for _, want := range []string{"| `console.profiles_socket` | `CIRAK_CONSOLE_PROFILES_SOCKET` |", "write-only", "must not log request bodies", "none of the other three sockets", "No request-body logging anywhere in front of the gate", "`$request_body`", "decline the browser"} {
+	for _, want := range []string{"| `console.profiles_socket` | `CIRAK_CONSOLE_PROFILES_SOCKET` |", "write-only", "must not log request bodies", "none of the other four sockets", "No request-body logging anywhere in front of the gate", "`$request_body`", "decline the browser"} {
 		if !strings.Contains(cons, want) {
 			t.Errorf("CONSOLE.md lacks %q", want)
 		}

@@ -777,11 +777,16 @@ func runWorkerRemove(o workerOptions, d workerDeps) int {
 // --- production wiring ---
 
 func productionWorker(args []string, getenv func(string) string) int {
-	home := processHome
-	uid := os.Geteuid()
 	ictx, istop := workerSignalContext(args)
 	defer istop()
-	d := workerDeps{interrupt: ictx, sys: os.Getenv, home: home, uid: uid, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now, random: cryptorand.Reader,
+	return runWorker(args, prodWorkerDeps(getenv, ictx))
+}
+
+// prodWorkerDeps is the production wiring of the worker command, for the CLI and for the console's add-worker socket (D91). interrupt ends a run (Ctrl-C for the CLI).
+func prodWorkerDeps(getenv func(string) string, interrupt context.Context) workerDeps {
+	home := processHome
+	uid := os.Geteuid()
+	d := workerDeps{interrupt: interrupt, sys: os.Getenv, home: home, uid: uid, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now, random: cryptorand.Reader,
 		git: prodWorkerGit, status: prodWorkerStatus}
 	d.load = func(flagPath string) (workerConfigView, error) {
 		l, err := loadEffective(serveFlags{config: flagPath}, getenv, uint32(uid), home)
@@ -817,7 +822,7 @@ func productionWorker(args []string, getenv func(string) string) int {
 		}
 		return nil
 	}
-	return runWorker(args, d)
+	return d
 }
 
 // prodWorkerDoctor is the worker part of `cirak doctor`: the worker profile resolved as the start resolves it, the managed settings

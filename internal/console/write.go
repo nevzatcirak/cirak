@@ -31,6 +31,8 @@ const (
 	tmplOnboard  = "/projects/{name}/onboard"
 	// tmplApprove is the third template (D85 item 4, ADR-040 "As built"): approve the observed extension set of one worker, proxied ONLY to console.extensions_socket.
 	tmplApprove = "/workers/{name}/extensions/approve"
+	// tmplAddWorker is the fourth (D91, task #1448): add a worker, proxied ONLY to console.workers_socket.
+	tmplAddWorker = "/workers/add"
 	// tmplProfileFields and tmplProfileSecret are the fourth and fifth templates (ADR-038 A2 HP1): the non-secret fields of a profile and one of its secrets (set,
 	// replace, delete), proxied ONLY to console.profiles_socket. The secret value passes through the gate once, in the validated body, and is in no record.
 	tmplProfileFields = "/profiles/{name}"
@@ -47,10 +49,10 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly three: the two project templates (projects
-// socket) and the extension approval (extensions socket).
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly six: the two project templates (projects
+// socket), the extension approval (extensions socket), the add-worker template (workers socket, D91) and the two profile templates (profiles socket, ADR-038 A2 HP1).
 func WriteTemplates() []string {
-	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplProfileFields, tmplProfileSecret}
+	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -84,6 +86,7 @@ type writeTarget struct {
 	path, template, event, name string
 	query                       bool
 	ext                         bool // the extension approval: its own socket, its own body
+	add                         bool // the add-worker action: its own socket, its own body
 	prof                        bool // a profile template: the profiles socket
 	secret                      string
 }
@@ -114,6 +117,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 	if p == "/projects" {
 		return writeTarget{path: "/projects", template: tmplRegister, event: "project_register", query: hasQuery}, true
 	}
+	if p == "/workers/add" {
+		return writeTarget{path: "/workers/add", template: tmplAddWorker, event: "worker_add", query: hasQuery, add: true}, true
+	}
 	if rest, ok := strings.CutPrefix(p, workersPrefix); ok {
 		if name, ok := strings.CutSuffix(rest, "/extensions/approve"); ok && workerNamePattern.MatchString(name) {
 			return writeTarget{path: workersPrefix + name + "/extensions/approve", template: tmplApprove, event: "worker_extensions_approve", name: name, query: hasQuery, ext: true}, true
@@ -128,11 +134,16 @@ func matchWrite(raw string) (writeTarget, bool) {
 }
 
 // writeOn reports whether any write template is on.
-func (g *Gate) writeOn() bool { return g.writeRT != nil || g.extRT != nil || g.profRT != nil }
+func (g *Gate) writeOn() bool {
+	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil
+}
 
 // rtFor is the round tripper of one template: the projects socket for the two project templates, the extensions socket for the approval; nil when that
 // template's socket is not configured.
 func (g *Gate) rtFor(wt writeTarget) http.RoundTripper {
+	if wt.add {
+		return g.workRT
+	}
 	if wt.ext {
 		return g.extRT
 	}
@@ -194,6 +205,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	a := ProjectAudit{Event: wt.event, Route: wt.template, Project: wt.name}
 	if wt.ext {
 		a.Project, a.Worker = "", wt.name
+	}
+	if wt.add {
+		a.Project = ""
 	}
 	if wt.prof {
 		a.Project, a.Profile, a.Secret = "", wt.name, wt.secret
@@ -257,10 +271,13 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 		g.refuseWrite(w, peer, http.StatusBadRequest, "json", false, t, a)
 		return
 	}
+	if wt.add {
+		a.Worker = name // the validated worker name; the repository and the login source never enter the gate's audit line
+	}
 	if wt.prof {
 		a.Action = profileAction(wt, buf.Bytes())
 	}
-	if name != "" && !wt.ext && !wt.prof {
+	if name != "" && !wt.ext && !wt.add && !wt.prof {
 		a.Project = name
 	}
 	g.journal(Access{Operator: a.Operator, Route: wt.template, Outcome: "allowed"})
@@ -285,6 +302,14 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 		}
 		b, err := profiles.EncodeSecret(req)
 		return b, "", err == nil
+	}
+	if wt.add {
+		req, ok := DecodeWorkerAdd(raw)
+		if !ok {
+			return nil, "", false
+		}
+		b, err := json.Marshal(req)
+		return b, req.Name, err == nil
 	}
 	if wt.ext {
 		d, ok := decodeApprove(raw)

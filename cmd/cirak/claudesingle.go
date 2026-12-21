@@ -667,7 +667,9 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 		// CLI has the Bridge's uid, so the socket's directory is denied like the admin socket's
 		env("CIRAK_CONSOLE_EXTENSIONS_SOCKET"),
 		// R1482-SEC-D P2-1 (task #1487, ADR-038 A2 HP1): the console profiles socket changes the profile secrets, the same reach as the extensions socket
-		env("CIRAK_CONSOLE_PROFILES_SOCKET")} {
+		env("CIRAK_CONSOLE_PROFILES_SOCKET"),
+		// #1448 (D91): the workers socket adds a worker and edits the config, so its directory is denied like the other write sockets'
+		env("CIRAK_CONSOLE_WORKERS_SOCKET")} {
 		if f != "" {
 			add(filepath.Dir(f))
 		}
