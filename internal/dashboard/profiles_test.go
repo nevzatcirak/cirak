@@ -282,3 +282,13 @@ func TestTheSumCapExceptionIsTheProfileScriptAloneAndKeepsItsOwnCap(t *testing.T
 		}
 	}
 }
+
+// a fingerprint that is not 8 hex characters is never shown as it is (a damaged record or a source that put something else there)
+func TestAMalformedFingerprintIsShownAsUnknown(t *testing.T) {
+	m := pfModel()
+	m.Profiles[0].Secrets[0].Fingerprint = "<b>CANARY-not-a-fingerprint</b>"
+	body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
+	if strings.Contains(body, "CANARY") || strings.Contains(body, "<b>") || !strings.Contains(body, "<code>unknown</code>") {
+		t.Errorf("a malformed fingerprint was shown")
+	}
+}
