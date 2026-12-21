@@ -478,12 +478,14 @@ func validItem(v string) bool {
 // expand page, and (ADR-041 G0) the transcript page and its per-item input or output route. Their templates are the journal's
 // route names.
 const (
-	tmplSession        = "/session/{harness}/{id}"
-	tmplTurn           = "/session/{harness}/{id}/turn/{message}"
-	tmplTimeline       = "/session/{harness}/{id}/timeline"
-	tmplItem           = "/session/{harness}/{id}/timeline/item/{item}"
-	tmplTimelineJ      = "/api/session/{harness}/{id}/timeline"
-	tmplTranscript     = "/session/{harness}/{id}/transcript"
+	tmplSession    = "/session/{harness}/{id}"
+	tmplTurn       = "/session/{harness}/{id}/turn/{message}"
+	tmplTimeline   = "/session/{harness}/{id}/timeline"
+	tmplItem       = "/session/{harness}/{id}/timeline/item/{item}"
+	tmplTimelineJ  = "/api/session/{harness}/{id}/timeline"
+	tmplTranscript = "/session/{harness}/{id}/transcript"
+	// tmplDetails is the session's own details page (task #1474, review #1471 P1-1): the page the session URL showed before the transcript became a Claude session's main view.
+	tmplDetails        = "/session/{harness}/{id}/details"
 	tmplTranscriptItem = "/session/{harness}/{id}/transcript/output/{item}/{part}"
 	// tmplTranscriptTail is the transcript's JSON tail (ADR-041 T5, in the shape of ADR-040 section 4.2, whose S1 is not accepted): the rows of the
 	// latest run after the one query value `after`.
@@ -531,6 +533,8 @@ func matchSessionPath(rest string) (string, string, string, bool) {
 		return base + "/timeline/item/" + parts[4], tmplItem, session, true
 	case len(parts) == 3 && parts[2] == "transcript":
 		return base + "/transcript", tmplTranscript, session, true
+	case len(parts) == 3 && parts[2] == "details":
+		return base + "/details", tmplDetails, session, true
 	case len(parts) == 6 && parts[2] == "transcript" && parts[3] == "output" && validTranscriptItem(parts[4]) && transcriptParts[parts[5]]:
 		return base + "/transcript/output/" + parts[4] + "/" + parts[5], tmplTranscriptItem, session, true
 	}

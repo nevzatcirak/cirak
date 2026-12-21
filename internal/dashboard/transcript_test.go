@@ -72,18 +72,17 @@ func TestTranscriptPageOKGolden(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET = %d", code)
 	}
-	sec := between(t, body, `<section class="transcript cards"`, `</section>
-`)
+	sec := between(t, body, `<section class="transcript cards"`, `</aside>`)
 	for _, want := range []string{
-		`<h1 id="h-main">Transcript <code>` + trSession + `</code></h1>`,
+		`<h1 id="h-main">Docs</h1>`,
 		`<h2 id="run-1-h">Run 1</h2>`,
 		`<span class="badge">completed</span>`,
 		`duration 41 s`, `cost $0.0123`,
 		`Prompt, sent by operator, key hash ab12cd34`,
 		`<pre class="msg-text">prompt 1</pre>`,
 		`<pre class="msg-text">hello **there**</pre>`,
-		`<li class="tr-tool"><span class="badge">Read</span> <code>/r/a.go</code></li>`,
-		`<li class="tr-tool"><span class="badge">Bash</span></li>`,
+		`<li class="tr-tool"><span class="badge">Read</span> <code>/r/a.go</code> <span class="tr-outcome label">outcome not recorded</span></li>`,
+		`<li class="tr-tool"><span class="badge">Bash</span> <span class="tr-outcome label">outcome not recorded</span></li>`,
 		`subagent thread collapsed: 3 entries not shown`,
 		`unknown thread: 2 tool calls recorded before the thread was kept, not shown`,
 		`Commands and tool output are not in this page.`,
@@ -141,8 +140,7 @@ func TestTranscriptHostileStrings(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET = %d", code)
 	}
-	sec := between(t, body, `<section class="transcript cards"`, `</section>
-`)
+	sec := between(t, body, `<section class="transcript cards"`, `</aside>`)
 	for _, bad := range []string{"<script>alert", `"><img`, "<img src=x", "\u202e", "\u202c", "\x00", "\x07", "\x1b", strings.Repeat("A", trMaxProse+10), "<script>"} {
 		if strings.Contains(sec, bad) {
 			t.Errorf("the page holds %q", bad)
@@ -156,8 +154,10 @@ func TestTranscriptHostileStrings(t *testing.T) {
 	if strings.Contains(sec, "href=\"javascript") {
 		t.Errorf("a text became a link")
 	}
-	// the page's own links: back, timeline, all runs, and (ADR-041 T3) the four filter links; no transcript text is ever a link
-	if n := strings.Count(strings.ToLower(sec), "<a ") - strings.Count(sec, `<a class="tr-filter"`); n > 3 {
+	// the page's own links (the header, the run strip and the four filter links) are outside the transcript column; no transcript text is ever a link
+	col := sec[strings.Index(sec, `<div class="tr-main">`):]
+	col = col[:strings.Index(col, `<aside`)]
+	if n := strings.Count(strings.ToLower(col), "<a ") - strings.Count(col, `<a class="tr-filter"`); n > 0 {
 		t.Errorf("more links than the page's own: %d", n)
 	}
 }
@@ -311,8 +311,7 @@ func TestTranscriptResponseHeadersAndNoStyleOrScript(t *testing.T) {
 	if h.Get("Content-Security-Policy") != contentSecurityPolicy || h.Get("Cache-Control") != "no-store" || h.Get("X-Frame-Options") != "DENY" || h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("headers: %v", h)
 	}
-	sec := between(t, body, `<section class="transcript cards"`, `</section>
-`)
+	sec := between(t, body, `<section class="transcript cards"`, `</aside>`)
 	if styleAttr.MatchString(sec) || onAttr.MatchString(sec) || strings.Contains(sec, "<script") || strings.Contains(sec, "http://") || strings.Contains(sec, "https://") {
 		t.Errorf("style attribute, handler, script or external URL in the transcript section:\n%s", sec)
 	}
@@ -326,7 +325,7 @@ func TestTranscriptResponseHeadersAndNoStyleOrScript(t *testing.T) {
 
 // The detail page links to the transcript only when the source can serve it.
 func TestDetailPageLinksToTheTranscriptOnlyWithTheCapability(t *testing.T) {
-	_, with, _ := trGet(t, newTrSource(TranscriptModel{}), "/session/claudecode/"+trSession)
+	_, with, _ := trGet(t, newTrSource(TranscriptModel{}), "/session/claudecode/"+trSession+"/details") // task #1455: the session URL IS the transcript page; the details page links to it
 	if !strings.Contains(with, `href="/session/claudecode/`+trSession+`/transcript">Transcript</a>`) {
 		t.Errorf("no transcript link")
 	}
