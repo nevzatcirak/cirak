@@ -23,6 +23,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nevzatcirak/cirak/internal/ocrender"
 )
 
 // The bounds of ADR-038 A2 section 2.1 and 2.2.
@@ -60,11 +62,12 @@ var (
 	ErrTooMany   = errors.New("too_many")
 	ErrStore     = errors.New("store_unusable")
 	ErrNoSuchSec = errors.New("no_such_secret")
+	ErrOpenCode  = errors.New("opencode_invalid")
 )
 
 // Reason is the closed word of an error of this package.
 func Reason(err error) string {
-	for _, e := range []error{ErrName, ErrSecret, ErrField, ErrValue, ErrExpiry, ErrNotFound, ErrExists, ErrStale, ErrTooMany, ErrNoSuchSec} {
+	for _, e := range []error{ErrName, ErrSecret, ErrField, ErrValue, ErrExpiry, ErrNotFound, ErrExists, ErrStale, ErrTooMany, ErrNoSuchSec, ErrOpenCode} {
 		if errors.Is(err, e) {
 			return e.Error()
 		}
@@ -85,6 +88,7 @@ type Profile struct {
 	Name, Description string
 	Version           int
 	Model             string // the default Claude model (the one key of the closed list)
+	OpenCode          string // the canonical OpenCode body (HP4): secret references, never a value; empty: none
 	GitName, GitEmail string
 	Secrets           []SecretMeta // sorted by name
 }
@@ -103,6 +107,7 @@ type profileRec struct {
 	Model       string               `json:"model"`
 	GitName     string               `json:"git_name"`
 	GitEmail    string               `json:"git_email"`
+	OpenCode    string               `json:"opencode,omitempty"`
 	Secrets     map[string]secretRec `json:"secrets"`
 }
 type fileRec struct {
@@ -250,6 +255,12 @@ func (s *Store) load() (fileRec, error) {
 		return fileRec{}, ErrStore
 	}
 	for n, p := range rec.Profiles {
+		if p.OpenCode != "" {
+			// the body is kept in its canonical form and nothing else: a widening key, a literal key or a hand-made layout is refused at load
+			if c, err := ocrender.Canonical([]byte(p.OpenCode)); err != nil || string(c) != p.OpenCode {
+				return fileRec{}, ErrStore
+			}
+		}
 		if !nameRe.MatchString(n) || p.Version < 1 || len(p.Secrets) > MaxSecrets || (Fields{p.Description, p.Model, p.GitName, p.GitEmail}).Validate() != nil {
 			return fileRec{}, ErrStore
 		}
@@ -388,7 +399,7 @@ func (s *Store) save(rec fileRec) error {
 }
 
 func toProfile(name string, r profileRec) Profile {
-	p := Profile{Name: name, Description: r.Description, Version: r.Version, Model: r.Model, GitName: r.GitName, GitEmail: r.GitEmail}
+	p := Profile{Name: name, Description: r.Description, Version: r.Version, Model: r.Model, GitName: r.GitName, GitEmail: r.GitEmail, OpenCode: r.OpenCode}
 	for sn, sr := range r.Secrets {
 		m := SecretMeta{Name: sn, Fingerprint: sr.Fingerprint}
 		m.SetAt, _ = time.Parse(time.RFC3339, sr.SetAt)
@@ -674,4 +685,65 @@ func (n ExpiryNote) Line() string {
 		return fmt.Sprintf("profile %s: secret %s expired", n.Profile, n.Secret)
 	}
 	return fmt.Sprintf("profile %s: secret %s expires in %d day(s)", n.Profile, n.Secret, n.Days)
+}
+
+// SetOpenCode replaces the OpenCode body of a profile (ADR-038 A2 HP4). raw is the body as the console sent it; it is kept in its canonical form (references to
+// secrets of this profile, never a value). A key outside the closed schema, a key given as a literal and a reference to a secret the profile does not hold are
+// refused and nothing changes; an empty raw clears the body. Like every change it is guarded by the profile's version and raises it. The profile must exist
+// (default always does).
+func (s *Store) SetOpenCode(name string, expect int, raw []byte) (Profile, error) {
+	if !nameRe.MatchString(name) {
+		return Profile{}, ErrName
+	}
+	canon := ""
+	var body *ocrender.Body
+	if len(raw) > 0 {
+		b, err := ocrender.Decode(raw)
+		if err != nil {
+			return Profile{}, ErrOpenCode
+		}
+		c, err := b.Canonical()
+		if err != nil {
+			return Profile{}, ErrOpenCode
+		}
+		canon, body = string(c), b
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.loadForWrite()
+	if err != nil {
+		return Profile{}, err
+	}
+	cur, exists := rec.Profiles[name]
+	if !exists && name == DefaultName {
+		cur, exists = profileRec{Version: 1}, true
+		if expect == 0 {
+			expect = 1
+		}
+	}
+	switch {
+	case !exists:
+		return Profile{}, ErrNotFound
+	case cur.Version != expect:
+		return Profile{}, ErrStale
+	}
+	if body != nil {
+		if err := body.Validate(func(n string) bool { _, ok := cur.Secrets[n]; return ok }); err != nil {
+			return Profile{}, ErrNoSuchSec
+		}
+	}
+	next := cur
+	next.OpenCode = canon
+	next.Version = cur.Version + 1
+	if next.Secrets == nil {
+		next.Secrets = map[string]secretRec{}
+	}
+	rec.Profiles[name] = next
+	if enc, err := json.MarshalIndent(rec, "", " "); err != nil || len(enc) >= maxFileBytes {
+		return Profile{}, ErrTooMany
+	}
+	if err := s.save(rec); err != nil {
+		return Profile{}, err
+	}
+	return toProfile(name, next), nil
 }
