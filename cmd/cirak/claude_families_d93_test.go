@@ -60,6 +60,7 @@ func TestClaudeHolderFamiliesAreNeverAGeneralBinDirectory(t *testing.T) {
 	unscopedLink := f.link(t, "opt/n/bin/claude", unscoped)
 	plain := f.file(t, "usr/local/bin/claude", 0o755)
 	sbin := f.file(t, "usr/sbin/claude", 0o755)
+	nested := f.file(t, "w/node_modules/tool/node_modules/@anthropic-ai/claude-code/cli.js", 0o755)
 	for name, c := range map[string]struct {
 		cmd  string
 		want []string
@@ -70,6 +71,7 @@ func TestClaudeHolderFamiliesAreNeverAGeneralBinDirectory(t *testing.T) {
 		"unscoped node package, bin entry": {unscopedLink, []string{f.p("opt/n/lib/node_modules/claude-code"), unscopedLink}},
 		"a real binary in a bin directory": {plain, []string{plain}},
 		"a real binary in sbin":            {sbin, []string{sbin}},
+		"nested node_modules (the last)":   {nested, []string{f.p("w/node_modules/tool/node_modules/@anthropic-ai/claude-code")}},
 		"relative":                         {"claude", nil},
 		"empty":                            {"", nil},
 	} {
@@ -145,6 +147,12 @@ func TestConfigCheckWarnsWhenAFamilyDirectoryHoldsOtherBinaries(t *testing.T) {
 		t.Fatalf("a clean versions directory warned:\n%s", buf.String())
 	}
 	f.file(t, "v/claude/versions/rg", 0o755)
+	buf.Reset()
+	rep = &report{out: &buf}
+	checkClaudeHolderFamilies(rep, native)
+	if rep.warnings != 1 || !strings.Contains(buf.String(), "1 other executable") {
+		t.Errorf("one other executable did not warn:\n%s", buf.String())
+	}
 	f.file(t, "v/claude/versions/helper", 0o700)
 	if err := os.MkdirAll(f.p("v/claude/versions/sub"), 0o755); err != nil {
 		t.Fatal(err)

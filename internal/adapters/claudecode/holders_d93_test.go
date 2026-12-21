@@ -47,6 +47,10 @@ func TestHolderHitsCutTheCommToFifteenBytes(t *testing.T) {
 	if err != nil || len(hits) != 1 || hits[0].Comm != "abcdefghijklmno" {
 		t.Errorf("hits %+v %v", hits, err)
 	}
+	f = newFakeProc(map[int]fakeProcess{21: {uid: 1000, exe: "/home/u/.local/share/claude/versions/2.1.333", cwd: holderDir, comm: "abcdefghijklmnop"}})
+	if hits, _ := scanOf(f).HolderHits(context.Background(), holderDir, nil, OwnRun{}); len(hits) != 1 || hits[0].Comm != "abcdefghijklmno" {
+		t.Errorf("a 16-byte comm: %+v", hits)
+	}
 }
 
 // A comm that cannot be read leaves the name empty; it never changes whether the process counts (behaviour-neutral).

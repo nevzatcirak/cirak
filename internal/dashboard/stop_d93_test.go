@@ -21,6 +21,12 @@ func TestTheExecutionRowSaysWhyTheBridgeStoppedTheRun(t *testing.T) {
 	if !strings.Contains(body, `<span class="label">Stopped by the Bridge: concurrent_writer: pid 7777 (claude, family_exe) &lt;b&gt;</span>`) {
 		t.Errorf("the execution row does not say why the Bridge stopped the run:\n%s", body)
 	}
+	long := x
+	long.Stop = "concurrent_writer: " + strings.Repeat("pid 1 (claude, family_exe); ", 40)
+	src.details["claudecode/"+id] = SessionDetail{Session: s, Executions: []Execution{long}}
+	if _, body, _ := v2Get(t, v2Handler(src), "/session/claudecode/"+id+"/details"); strings.Contains(body, long.Stop) || !strings.Contains(body, "Stopped by the Bridge: concurrent_writer: pid 1") {
+		t.Error("the stop text is not capped")
+	}
 	src.details["claudecode/"+id] = SessionDetail{Session: s, Executions: []Execution{{ID: "exec-plain", State: "completed", Started: v2Now.Add(-2 * time.Minute)}}}
 	if _, body, _ := v2Get(t, v2Handler(src), "/session/claudecode/"+id+"/details"); strings.Contains(body, "Stopped by the Bridge") {
 		t.Error("a run the Bridge did not stop says it did")
