@@ -174,8 +174,8 @@ func TestWorkerAddJobPageNeverRendersWhatTheBridgeDidNotBuild(t *testing.T) {
 	}
 	j = goodJob("done")
 	j.ClaudeCommand = "<img src=x onerror=1>"
-	if body := addPage(t, &fakeAdd{model: WorkerAddModel{Job: j}}, "/workers/add/b").Body.String(); strings.Contains(body, "<img") || !strings.Contains(body, "&lt;img") {
-		t.Error("the command was not escaped")
+	if body := addPage(t, &fakeAdd{model: WorkerAddModel{Job: j}}, "/workers/add/b").Body.String(); strings.Contains(body, "<img") || strings.Contains(body, "onerror") {
+		t.Error("a command of another shape was shown")
 	}
 	j = goodJob("done")
 	j.ClaudeCommand = strings.Repeat("a", 513)

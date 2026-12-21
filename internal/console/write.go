@@ -44,8 +44,8 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly three: the two project templates (projects
-// socket) and the extension approval (extensions socket).
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly four: the two project templates (projects
+// socket), the extension approval (extensions socket) and the add-worker template (workers socket, D91).
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker}
 }

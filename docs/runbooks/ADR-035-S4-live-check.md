@@ -121,7 +121,7 @@ runs this same command in the background, answers "restart pending", then asks t
 and the Bridge that starts checks the worker and puts the config back if the checks refuse. **Not run against a real service manager by the task that built it**: in
 the first sitting where the key is on, check (1) `systemd-run --user --collect --quiet --on-active=3s --unit=cirak-worker-add-restart -- cirak restart --config <cfg>`
 restarts the Bridge once and the transient unit is gone afterwards, (2) `/workers/add/<name>` ends in `done`, (3) with a deliberately broken worker (a doctor refusal)
-it ends in `rolled_back` and `worker_roots` no longer holds the worker, (4) the audit lines `event=worker_add` name the five steps and never the repository.
+it ends in `rolled_back` and `worker_roots` no longer holds the worker, (4) the audit lines `event=worker_add` name the five steps and never the repository, (5) **`systemd-run --user` from a system unit is UNVERIFIED:** it needs a user manager for the Bridge's uid (`loginctl enable-linger <svc>` and `XDG_RUNTIME_DIR`/`DBUS_SESSION_BUS_ADDRESS` in the unit); when the Bridge runs as a **system** service without them the restart cannot be requested and every add ends `rolled_back` with `restart_failed` (safe, but the feature would never work): try the command of (1) from the unit's own environment first and write down the unit type; (6) a Bridge that does not come back has no watchdog: `cirak doctor` does not yet flag a job stuck in `restarting` for more than 30 minutes (C P3-5, documented limit).
 
 ## 2. Per-worker `CLAUDE_CONFIG_DIR` and the one-time login (Q7 a)
 

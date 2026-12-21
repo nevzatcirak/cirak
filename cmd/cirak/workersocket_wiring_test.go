@@ -22,6 +22,10 @@ func TestConfigCheckRefusesTheWorkersSocketInASameUserDeployment(t *testing.T) {
 	if rep.refused != 1 || !strings.Contains(out, "console.workers_socket") || !strings.Contains(out, "same user") {
 		t.Errorf("same user: refused %d %q", rep.refused, out)
 	}
+	// the listener elsewhere is not enough: D91 asks for every Claude worker too (#1481); here a seam says they run as another uid
+	old := workerUIDsOf
+	defer func() { workerUIDsOf = old }()
+	workerUIDsOf = func(func(string) string, int) ([]int, error) { return []int{1003}, nil }
 	rep, out = run(sock, netFor(tcpLine(0, lo4, "0A", 1002), ""))
 	if rep.refused != 0 || rep.warnings != 0 || !strings.Contains(out, "another user") {
 		t.Errorf("another user: refused %d warnings %d %q", rep.refused, rep.warnings, out)

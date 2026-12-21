@@ -740,18 +740,20 @@ func checkExtensionsSocketOwner(rep *report, env func(string) string, uid int, r
 	}
 }
 
-// checkWorkersSocketOwner is the same rule for console.workers_socket (D91, task #1448): with the key set, the harness listener must run under another user than
+// checkWorkersSocketOwner is the same rule for console.workers_socket (D91, task #1448, #1481): with the key set, the harness listener AND every Claude worker must run under another user than
 // the Bridge, else the console could not add a worker (the socket is not opened and the page says why) and the setting is refused as misleading. Unset: no line.
 func checkWorkersSocketOwner(rep *report, env func(string) string, uid int, read func(string) ([]byte, error)) {
 	if env("CIRAK_CONSOLE_WORKERS_SOCKET") == "" {
 		return
 	}
-	word, detail := prodExtensionsGate(env, uid, read)()
+	word, detail := prodWorkerAddGate(env, uid, read)()
 	switch word {
 	case extensionsGateOK:
-		rep.ok("console.workers_socket: the harness listener runs under another user than the Bridge")
+		rep.ok("console.workers_socket: the harness listener and the Claude workers run under another user than the Bridge")
 	case gateSameUser:
 		rep.refuse("console.workers_socket: %s (same user, ADR-040 3.1)", detail)
+	case gateWorkersSameUser:
+		rep.refuse("console.workers_socket: %s (same user, D91)", detail)
 	default:
 		rep.refuse("console.workers_socket: %s", detail)
 	}

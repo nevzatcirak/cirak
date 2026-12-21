@@ -22,7 +22,7 @@ type WorkerAddJob struct {
 	GitHubURL, ClaudeCommand  string
 }
 
-// WorkerAddModel is what a source returns for the page. Blocked is a closed word (same_user, owner_unknown, not_enabled) when the Bridge refuses the console
+// WorkerAddModel is what a source returns for the page. Blocked is a closed word (same_user, workers_same_user, owner_unknown, not_enabled) when the Bridge refuses the console
 // action in this deployment; the page then offers no control.
 type WorkerAddModel struct {
 	Blocked string
@@ -43,9 +43,10 @@ const genericTokenURL = tokenPrefix + "name=cirak-worker&description=Cirak+worke
 
 var (
 	workerAddBlocked = map[string]string{
-		"same_user":     blockedSentences["same_user"],
-		"owner_unknown": blockedSentences["owner_unknown"],
-		"not_enabled":   "console.workers_socket is not set on this Bridge, or this Bridge is read-only",
+		"same_user":         blockedSentences["same_user"],
+		"workers_same_user": "the Claude workers run as the same user as the Bridge, so a process of that user could answer the request itself",
+		"owner_unknown":     blockedSentences["owner_unknown"],
+		"not_enabled":       "console.workers_socket is not set on this Bridge, or this Bridge is read-only",
 	}
 	workerAddPhases = map[string]string{
 		"running":         "Adding the worker: the clone, the directories and the config.",
@@ -128,6 +129,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html
 <p><label>Worker name <input id="wk-name" name="name" maxlength="8" size="10" required pattern="[a-z0-9]{1,8}" autocomplete="off"></label></p>
 <p><label>Repository <input id="wk-repo" name="repo" maxlength="140" size="30" required placeholder="owner/repo" autocomplete="off"></label></p>
 <p><label>Reuse the GitHub login of worker (optional) <input id="wk-from" name="from" maxlength="8" size="10" pattern="[a-z0-9]{1,8}" autocomplete="off"></label></p>
+<p class="label">Reusing a login means both workers share ONE token: its expiry, revocation and repository scope are the source's (D79 says one token per worker and repository).</p>
 <p><button class="btn btn--primary" type="button" id="wk-add" hidden>Add the worker</button> <span class="label" id="wk-result" role="status"></span></p>
 </form>
 <noscript><p class="label">Adding from the console needs the page script. The host command <code>cirak worker add NAME --repo OWNER/REPO</code> does the same.</p></noscript>
@@ -167,9 +169,7 @@ func (d *dash) workerAddHandler(name string) http.Handler {
 					if tokenURLRe.MatchString(j.GitHubURL) {
 						jv.GitHubURL = j.GitHubURL
 					}
-					if cmd := j.ClaudeCommand; len(cmd) <= 512 && !strings.ContainsAny(cmd, "\n\r") {
-						jv.ClaudeCommand = cmd
-					}
+					jv.ClaudeCommand = elideClaudeCommand(j.ClaudeCommand)
 					v.Job = jv
 					v.Refresh = j.Phase == "running" || j.Phase == "restart_pending" || j.Phase == "restarting"
 				}
@@ -187,4 +187,24 @@ func (d *dash) workerAddHandler(name string) http.Handler {
 		w.WriteHeader(status)
 		_, _ = w.Write(buf.Bytes())
 	})
+}
+
+// claudeCommandRe is the one shape the Bridge builds (shq quotes a word only when it needs it): CLAUDE_CONFIG_DIR=<dir> <claude> auth login.
+var claudeCommandRe = regexp.MustCompile(`^CLAUDE_CONFIG_DIR=(?:'[^'\n\r]{1,400}'|[^\s']{1,400}) (?:'([^'\n\r]{1,400})'|([^\s']{1,400})) auth login$`)
+
+// elideClaudeCommand is the login command without the host paths (C P3-6): the worker's directory becomes a word and the claude binary its base name. A command of any
+// other shape is not shown at all.
+func elideClaudeCommand(cmd string) string {
+	m := claudeCommandRe.FindStringSubmatch(cmd)
+	if m == nil {
+		return ""
+	}
+	bin := m[1] + m[2]
+	if i := strings.LastIndexByte(bin, '/'); i >= 0 {
+		bin = bin[i+1:]
+	}
+	if bin == "" || !regexp.MustCompile(`^[A-Za-z0-9._-]+$`).MatchString(bin) {
+		return ""
+	}
+	return "CLAUDE_CONFIG_DIR=<worker directory> " + bin + " auth login"
 }

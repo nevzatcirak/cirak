@@ -12,6 +12,7 @@ import (
 	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -76,7 +77,7 @@ type workerAddJob struct {
 }
 
 type workerAddService struct {
-	dir       string                                                                            // <state>/cirak/worker-add, 0700
+	dir       string                                                                            // <state>/cirak-worker-add, 0700
 	userGate  func() (word, detail string)                                                      // ADR-040 3.1, asked on every request
 	audit     func(workerAddAudit)                                                              //
 	newDeps   func(ctx context.Context, stdout, stderr io.Writer) workerDeps                    // the worker command's wiring (fakes in tests)
@@ -88,6 +89,10 @@ type workerAddService struct {
 	mu        sync.Mutex                                                                        //
 	busy      bool                                                                              // one add at a time: the config is one file
 	liveCheck func(ctx context.Context, d workerDeps, name string) (claude, gh bool, err error) // the live login state of the page (a seam)
+	liveName  string                                                                            // the cache of the last live check (guarded by mu)
+	liveAt    time.Time                                                                         //
+	liveC     bool                                                                              //
+	liveG     bool                                                                              //
 }
 
 var (
@@ -306,6 +311,7 @@ func (s *workerAddService) rollback(d workerDeps, j *workerAddJob, reason string
 // Resume runs once when a Bridge starts: a job whose restart was requested is finished here. The worker checks of the doctor decide; a refusal restores the config
 // and asks for one more restart. A job older than workerJobMaxAge is only marked failed.
 func (s *workerAddService) Resume() {
+	defer s.release()
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return
@@ -367,10 +373,23 @@ func (s *workerAddService) WorkerAdd(ctx context.Context, name string) (dashboar
 	job := &dashboard.WorkerAddJob{Name: j.Name, Repo: j.Repo, Phase: j.Phase, Reason: j.Reason, Started: j.Started, Updated: j.Updated,
 		ClaudeOK: j.ClaudeOK, GitHubOK: j.GitHubOK, GitHubURL: j.GitHubURL, ClaudeCommand: j.ClaudeCommand}
 	if (j.Phase == phaseRestarting || j.Phase == phaseDone || j.Phase == phaseRestartPending) && s.liveCheck != nil {
-		d := s.newDeps(ctx, io.Discard, io.Discard)
-		if c, g, err := s.liveCheck(ctx, d, name); err == nil {
-			job.ClaudeOK, job.GitHubOK = c, g
+		s.mu.Lock()
+		cached := s.liveName == name && !s.liveAt.IsZero() && s.now().Sub(s.liveAt) < workerLiveCacheFor && s.now().Sub(s.liveAt) >= 0
+		c, g := s.liveC, s.liveG
+		s.mu.Unlock()
+		if !cached {
+			d := s.newDeps(ctx, io.Discard, io.Discard)
+			cc, gg, err := s.liveCheck(ctx, d, name)
+			if err != nil {
+				cc, gg = job.ClaudeOK, job.GitHubOK
+			} else {
+				s.mu.Lock()
+				s.liveName, s.liveAt, s.liveC, s.liveG = name, s.now(), cc, gg
+				s.mu.Unlock()
+			}
+			c, g = cc, gg
 		}
+		job.ClaudeOK, job.GitHubOK = c, g
 	}
 	m.Job = job
 	return m, nil
@@ -410,6 +429,7 @@ func prodWorkerRestart(cfgPath string) error {
 	if err != nil {
 		return err
 	}
+	exe = cleanExecutablePath(exe)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, run, "--user", "--collect", "--quiet", "--on-active=3s", "--unit=cirak-worker-add-restart", "--", exe, "restart", "--config", cfgPath)
@@ -420,12 +440,14 @@ func prodWorkerRestart(cfgPath string) error {
 func newWorkerAddService(env func(string) string, home string, uid int, readOnly bool) *workerAddService {
 	s := &workerAddService{
 		dir:      filepath.Join(claudeStateBase(os.Getenv, home), "cirak-worker-add"),
-		userGate: prodExtensionsGate(env, uid, prodProcNet),
+		userGate: prodWorkerAddGate(env, uid, prodProcNet),
 		audit:    slogWorkerAddAudit, now: time.Now, run: func(f func()) { go f() }, rand: cryptorand.Reader,
 		restart:   prodWorkerRestart,
 		liveCheck: prodLiveLogins,
 		socketOn:  env(console.EnvWorkersSocket) != "" && !readOnly,
 	}
+	// single writer (C P2-1, A P3-2): the service starts busy and Resume, which runs once after the socket is open, releases it, so no request can interleave with it
+	s.busy = s.socketOn
 	s.newDeps = func(ctx context.Context, stdout, stderr io.Writer) workerDeps {
 		d := prodWorkerDeps(env, ctx)
 		d.stdout, d.stderr, d.stdin = stdout, stderr, strings.NewReader("")
@@ -494,13 +516,61 @@ func workerAddServiceFromEnv(env func(string) string, readOnly bool) *workerAddS
 	return newWorkerAddService(env, home, os.Geteuid(), readOnly)
 }
 
-// RED stubs (F1466-FIX-D): the real ones come with the fix.
+// gateWorkersSameUser is the closed word for D91's literal rule (A P2-1, C P2-2): "enabled only where the Bridge runs as a different uid than the workers". The
+// harness listener's uid (extensionsOwnerGate, ADR-040 3.1) is one half of it; the Claude workers the add creates are the other: every worker of a deployment must
+// run under another uid than the Bridge.
 const gateWorkersSameUser = "workers_same_user"
+
+// workerLiveCacheFor is how long the job page reuses the two login status commands (a page refreshes every few seconds in every open tab).
 const workerLiveCacheFor = 5 * time.Second
 
-var workerUIDsOf = func(func(string) string, int) ([]int, error) { return nil, errors.New("stub") }
+// workerUIDsOf returns the uids the configured Claude workers run as (a test seam). The production answer is prodWorkerUIDs.
+var workerUIDsOf = prodWorkerUIDs
 
-func prodWorkerAddGate(env func(string) string, uid int, read func(string) ([]byte, error)) func() (string, string) {
-	return prodExtensionsGate(env, uid, read)
+// prodWorkerUIDs: the only mode with a worker profile is harness.claude.mode single_user (ADR-035 D61; the worker keys are refused in two_user), and there the
+// Claude CLI of a worker is a child of the Bridge and runs under the Bridge's own uid. No other mode gives a worker a uid this process can read (container mode,
+// D89, has no setting for it yet: DESIGN-QUESTION of task #1481), so every other case is undeterminable and the gate fails closed.
+func prodWorkerUIDs(env func(string) string, bridge int) ([]int, error) {
+	mode, err := claudeModeOf(env)
+	if err != nil {
+		return nil, err
+	}
+	if mode == claudeModeSingleUser {
+		return []int{bridge}, nil
+	}
+	return nil, errors.New("harness.claude.mode is " + mode + ": no worker profile exists there and no setting says which user a worker would run as")
 }
-func cleanExecutablePath(p string) string { return p }
+
+// workersUIDGate answers the closed word for the workers: "" when every worker runs under another uid than the Bridge, gateWorkersSameUser when one runs as the
+// Bridge, gateOwnerUnknown when it cannot be determined.
+func workersUIDGate(env func(string) string, bridge int) (string, string) {
+	uids, err := workerUIDsOf(env, bridge)
+	if err != nil || len(uids) == 0 {
+		why := "no worker uid is listed"
+		if err != nil {
+			why = err.Error()
+		}
+		return gateOwnerUnknown, "the user the Claude workers run as could not be determined, so adding one from the console is refused (fail closed): " + why
+	}
+	for _, u := range uids {
+		if u == bridge {
+			return gateWorkersSameUser, fmt.Sprintf("the Claude workers run as the Bridge's own user (uid %d, harness.claude.mode single_user): a process of that user could dial the workers socket, so adding a worker from the console is refused; add it with `cirak worker add NAME --repo OWNER/REPO` on the host", bridge)
+		}
+	}
+	return "", ""
+}
+
+// prodWorkerAddGate is the whole D91 rule: the OpenCode listener's uid (ADR-040 3.1) and then the uid of every Claude worker must differ from the Bridge's. It is asked on
+// every request and again when the socket would open.
+func prodWorkerAddGate(env func(string) string, uid int, read func(string) ([]byte, error)) func() (string, string) {
+	listener := prodExtensionsGate(env, uid, read)
+	return func() (string, string) {
+		if word, detail := listener(); word != "" {
+			return word, detail
+		}
+		return workersUIDGate(env, uid)
+	}
+}
+
+// cleanExecutablePath drops the " (deleted)" suffix that os.Executable gives after an in-place upgrade replaced the binary.
+func cleanExecutablePath(p string) string { return strings.TrimSuffix(p, " (deleted)") }
