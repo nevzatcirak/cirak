@@ -687,6 +687,52 @@ func (n ExpiryNote) Line() string {
 	return fmt.Sprintf("profile %s: secret %s expires in %d day(s)", n.Profile, n.Secret, n.Days)
 }
 
+// OpenSecret is the ONE reader of a secret file (ADR-038 A2 HP2; review #1485 P3-5): the workspace render copies the value from it into the workspace's private
+// directory and closes it. It fails closed with ErrStore, never the path or a byte of the value: the names are checked, the record must list the secret, the store
+// directory, `secrets/` and `secrets/<profile>` are directories of this user with no group or other bit (a link or a wide mode refuses), and the file is opened
+// O_NOFOLLOW as a regular file of this user, 0600, with exactly one name and 1 to MaxSecretLen bytes. It creates nothing.
+func (s *Store) OpenSecret(profile, secret string) (io.ReadCloser, error) {
+	switch {
+	case !nameRe.MatchString(profile):
+		return nil, ErrName
+	case !ValidSecretName(secret):
+		return nil, ErrSecret
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	p, ok := rec.Profiles[profile]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if _, ok := p.Secrets[secret]; !ok {
+		return nil, ErrNoSuchSec
+	}
+	for _, d := range []string{s.path(SecretsDir), s.path(SecretsDir, profile)} {
+		if ok, err := checkDir(d); err != nil || !ok {
+			return nil, ErrStore
+		}
+	}
+	fd, err := unix.Open(s.path(SecretsDir, profile, secret), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, ErrStore
+	}
+	f := os.NewFile(uintptr(fd), "secret")
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o177 != 0 || fi.Size() < 1 || fi.Size() > MaxSecretLen {
+		f.Close()
+		return nil, ErrStore
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() || st.Nlink != 1 {
+		f.Close()
+		return nil, ErrStore
+	}
+	return f, nil
+}
+
 // SetOpenCode replaces the OpenCode body of a profile (ADR-038 A2 HP4). raw is the body as the console sent it; it is kept in its canonical form (references to
 // secrets of this profile, never a value). A key outside the closed schema, a key given as a literal and a reference to a secret the profile does not hold are
 // refused and nothing changes; an empty raw clears the body. Like every change it is guarded by the profile's version and raises it. The profile must exist

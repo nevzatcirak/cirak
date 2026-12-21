@@ -154,6 +154,12 @@ const (
 	ReasonDaemonNotRootless = "daemon_not_rootless" // the daemon does not report a rootless engine
 	ReasonAppsVolume        = "apps_volume"         // the volume of Cirak's parts is missing, is not the template's pin, is not a clean tree, or the template asks for an app it cannot have (VP1)
 	ReasonAppCannotRun      = "app_cannot_run"      // an app of the template does not run from the volume in this workspace's image: refused at start, nothing is installed into the image (VP1)
+	ReasonProfileMissing    = "profile_missing"     // the template names a profile that does not exist (HP2), or the provider has no profile store
+	ReasonProfileUntrusted  = "profile_untrusted"   // the untrusted template and a profile that holds a secret (D92.3)
+	ReasonSecretExpired     = "secret_expired"      // a secret of the profile is past its expiry (A2 2.4): a closed refusal, never a half-start
+	ReasonProfileSecrets    = "profile_secrets"     // a profile with a secret and the gate of A2 section 5 not open (the probes of the W7 runbook are not shown)
+	ReasonProfileInvalid    = "profile_invalid"     // a field of the profile is outside what the render accepts
+	ReasonSecretMissing     = "secret_missing"      // a secret the workspace was rendered with is no longer in its profile (restart, HP2)
 	ReasonImage             = "workspace_image"     // the image is missing (the Bridge never pulls) or would run as root
 	ReasonOwnership         = "workspace_ownership" // the directories of a workspace are not as 7.1 pins them
 	ReasonSessionUnknown    = "session_unknown"     // no running workspace listed this session (4.3)

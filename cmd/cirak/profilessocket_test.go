@@ -370,3 +370,6 @@ func TestOnlyTheProfilesSocketWritesAProfile(t *testing.T) {
 	}
 	// that no function of internal/profiles can read a secret file is pinned in that package (TestNoCodeOfTheStoreOpensAFileForReadingButTheRecord)
 }
+
+func sprintv(v any) string  { return fmt.Sprintf("%+v", v) }
+func sprintsv(v any) string { return fmt.Sprintf("%#v", v) }

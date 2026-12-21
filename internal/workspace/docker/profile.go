@@ -1,0 +1,411 @@
+package docker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// ADR-038 A2 HP2 (D90, D92): the harness profile render at workspace create and at restart. The values of a profile's secrets are copied from the store's one reader into
+// 0600 files of the workspace's own private directory `<state>/<id>/profile/` and reach the container only as read-only binds under /run/secrets/<name>. They are never in
+// the create body's environment, command or labels, never in an exec, an argument, a log line or the Bridge's own environment. The template can only NAME a profile; a
+// workspace has no override of its own (D92.2).
+
+// ProfilesConfig is the provider's profile store and the switches of A2 section 5. A nil Config.Profiles means no profile: a template that names one is refused.
+type ProfilesConfig struct {
+	Source workspace.ProfileSource
+	// SecretsGate must be true for a profile with a secret to be rendered at all: it stays false until the two probes of the W7 runbook (can the rootless container user read a
+	// Bridge-owned file; what is the bind source when Cirak is itself a container) are answered. A profile with no secret is not affected.
+	SecretsGate bool
+	// SecretGroup picks the shape of a secret file: false is 0600 Bridge-owned, true is 0640 with the workspace group. Neither is assumed to work: the W7 probe decides.
+	SecretGroup bool
+	WriteFile   func(path string, data []byte, perm os.FileMode) error // default OSWriteFile
+	ReadFile    func(path string) ([]byte, error)                      // default OSReadFile
+}
+
+const (
+	profileDirName  = "profile"
+	gitconfigName   = "gitconfig"
+	gitconfigTarget = "/home/ws/.gitconfig"
+	secretsTarget   = "/run/secrets/"
+	maxSecretBytes  = 64 << 10
+	maxProfileFiles = 16 // the overlay record's bound: gitconfig and the secrets together
+)
+
+var (
+	profModelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$`)
+	profSecretRe = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+	profEmailRe  = regexp.MustCompile(`^[^\s@"\\]{1,64}@[^\s@"\\]{1,190}$`)
+)
+
+func profileRefusal(reason string) error {
+	return &workspace.Error{Code: workspace.CodeForbidden, Reason: reason}
+}
+func profileInvalid() error {
+	return &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonProfileInvalid}
+}
+
+// identityText accepts a git name: printable, no quote, no backslash, no control character, no line break, 1 to 100 bytes.
+func identityText(s string) bool {
+	if s == "" || len(s) > 100 {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || r == '"' || r == '\\' || r == 0x2028 || r == 0x2029 || r == 0x85 {
+			return false
+		}
+	}
+	return true
+}
+
+// checkProfile is what the render accepts of a profile; it re-validates what the store validated, because the render writes these fields into files a harness reads.
+func checkProfile(d workspace.ProfileData) error {
+	if d.Version < 1 || d.Version > 1<<30 {
+		return profileInvalid()
+	}
+	if d.Model != "" && !profModelRe.MatchString(d.Model) {
+		return profileInvalid()
+	}
+	if d.GitName != "" && !identityText(d.GitName) {
+		return profileInvalid()
+	}
+	if d.GitEmail != "" && !profEmailRe.MatchString(d.GitEmail) {
+		return profileInvalid()
+	}
+	if len(d.Secrets) > maxProfileFiles-1 {
+		return profileInvalid()
+	}
+	for i, s := range d.Secrets {
+		if !profSecretRe.MatchString(s.Name) || s.Name == "opencode" || s.Name == gitconfigName || (i > 0 && d.Secrets[i-1].Name >= s.Name) {
+			return profileInvalid()
+		}
+	}
+	return nil
+}
+
+// profileFiles are the names of the files the profile renders, sorted: gitconfig when there is an identity, and one per secret.
+func profileFiles(d workspace.ProfileData) []string {
+	var out []string
+	if d.GitName != "" || d.GitEmail != "" {
+		out = append(out, gitconfigName)
+	}
+	for _, s := range d.Secrets {
+		out = append(out, s.Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func gitconfigText(d workspace.ProfileData) []byte {
+	if d.GitName == "" && d.GitEmail == "" {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("[user]\n")
+	if d.GitName != "" {
+		b.WriteString("\tname = \"" + d.GitName + "\"\n")
+	}
+	if d.GitEmail != "" {
+		b.WriteString("\temail = \"" + d.GitEmail + "\"\n")
+	}
+	return []byte(b.String())
+}
+
+func expired(now time.Time, s workspace.ProfileSecret) bool {
+	return !s.Expires.IsZero() && !now.Before(s.Expires)
+}
+
+// resolveProfile reads a profile; the default profile that the store has not made yet is the empty one.
+func (p *Provider) resolveProfile(ctx context.Context, name string) (workspace.ProfileData, error) {
+	d, err := p.cfg.Profiles.Source.Profile(ctx, name)
+	switch {
+	case errors.Is(err, workspace.ErrProfileNotFound):
+		if name == workspace.DefaultProfile {
+			return workspace.ProfileData{Name: name, Version: 1}, nil
+		}
+		return workspace.ProfileData{}, profileRefusal(workspace.ReasonProfileMissing)
+	case err != nil:
+		return workspace.ProfileData{}, fail(err)
+	}
+	return d, checkProfile(d)
+}
+
+// profilePlan is a profile that passed every check of create: nothing has been written yet.
+type profilePlan struct {
+	data  workspace.ProfileData
+	files []string
+}
+
+// planProfile is every refusal of a create that names a profile, before the daemon or the disk is touched. nil, nil: the template uses no profile. A template of a format 1
+// file has none at all, whatever the provider's store holds (A2: only a format 2 template without the field uses `default`; review #1505 P2-1).
+func (p *Provider) planProfile(ctx context.Context, tplName string, tpl workspace.Template) (*profilePlan, error) {
+	if p.cfg.Templates.FormatVersion() < 2 {
+		return nil, nil
+	}
+	if p.cfg.Profiles == nil {
+		if tpl.Profile == "" {
+			return nil, nil
+		}
+		return nil, profileRefusal(workspace.ReasonProfileMissing)
+	}
+	d, err := p.resolveProfile(ctx, tpl.ProfileName())
+	if err != nil {
+		return nil, err
+	}
+	if err := p.checkSecrets(tplName, d, nil); err != nil {
+		return nil, err
+	}
+	return &profilePlan{data: d, files: profileFiles(d)}, nil
+}
+
+// checkSecrets: the untrusted template never holds a profile with a secret (D92.3), a secret needs the gate, and a secret past its expiry is a closed refusal. bound is the
+// set of secret names a restart needs (nil: every secret of the profile); a name in it that the profile no longer has is refused as missing.
+func (p *Provider) checkSecrets(tplName string, d workspace.ProfileData, bound []string) error {
+	if workspace.IsUntrusted(tplName) && len(d.Secrets) > 0 {
+		return profileRefusal(workspace.ReasonProfileUntrusted)
+	}
+	need := d.Secrets
+	if bound != nil {
+		need = nil
+		for _, n := range bound {
+			var found *workspace.ProfileSecret
+			for i := range d.Secrets {
+				if d.Secrets[i].Name == n {
+					found = &d.Secrets[i]
+				}
+			}
+			if found == nil {
+				return profileRefusal(workspace.ReasonSecretMissing)
+			}
+			need = append(need, *found)
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	if !p.cfg.Profiles.SecretsGate {
+		return profileRefusal(workspace.ReasonProfileSecrets)
+	}
+	now := p.cfg.Now()
+	for _, s := range need {
+		if expired(now, s) {
+			return profileRefusal(workspace.ReasonSecretExpired)
+		}
+	}
+	return nil
+}
+
+// privateDir makes (or verifies) a directory of the Bridge: 0700, its own, never a link.
+func (p *Provider) privateDir(path string) error {
+	fs := p.cfg.FS
+	i, err := fs.Lstat(path)
+	if err != nil {
+		if fs.Mkdir(path, 0o700) != nil {
+			return refuseOwnership()
+		}
+		return nil
+	}
+	if i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.Mode.Perm() != 0o700 || i.UID != p.cfg.BridgeUID {
+		return refuseOwnership()
+	}
+	return nil
+}
+
+// groupShape gives a file the dedicated group and 0640.
+func (p *Provider) groupShape(path string) error {
+	gid, err := p.cfg.FS.LookupGroup(p.cfg.Group)
+	if err != nil || gid == p.cfg.BridgeGID || gid == 0 {
+		return refuseOwnership()
+	}
+	if p.cfg.FS.Chown(path, -1, int(gid)) != nil || p.cfg.FS.Chmod(path, 0o640) != nil {
+		return refuseOwnership()
+	}
+	return nil
+}
+
+// renderFiles writes the named files of d into `<state>/<id>/profile/`: the git identity and the secrets' values. The gitconfig of a profile that has no identity (any more) is written empty, because its mount exists; a secret the profile does not have is refused earlier (checkSecrets), never skipped here.
+func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace.ProfileData, names []string) error {
+	pc := p.cfg.Profiles
+	root := filepath.Join(p.cfg.StateDir, string(id), profileDirName)
+	if len(names) == 0 {
+		return nil
+	}
+	if err := p.privateDir(root); err != nil {
+		return err
+	}
+	sdir := filepath.Join(root, "secrets")
+	for _, n := range names {
+		path := filepath.Join(sdir, n)
+		if n == gitconfigName {
+			path = filepath.Join(root, gitconfigName)
+			if pc.WriteFile(path, gitconfigText(d), 0o600) != nil {
+				return unavailable()
+			}
+			if err := p.groupShape(path); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := p.privateDir(sdir); err != nil {
+			return err
+		}
+		val, err := p.readSecret(ctx, d.Name, n)
+		if err != nil {
+			return err
+		}
+		werr := pc.WriteFile(path, val, 0o600)
+		clear(val)
+		if werr != nil {
+			return unavailable()
+		}
+		if pc.SecretGroup {
+			if err := p.groupShape(path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// readSecret is the one place the provider takes a secret's value out of the store.
+func (p *Provider) readSecret(ctx context.Context, profile, name string) ([]byte, error) {
+	rc, err := p.cfg.Profiles.Source.OpenSecret(ctx, profile, name)
+	if err != nil {
+		return nil, unavailable()
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, maxSecretBytes+1))
+	if err != nil || len(b) == 0 || len(b) > maxSecretBytes {
+		clear(b)
+		return nil, unavailable()
+	}
+	return b, nil
+}
+
+// ensureModel puts the profile's model into the pinned settings.json when the file has none, and returns the model the file has afterwards. A key the file already has wins:
+// the pinned value is never changed, and no other key is added or removed. A file that is not a JSON object is refused and left as it is.
+func (p *Provider) ensureModel(id workspace.ID, model string) (string, error) {
+	pc := p.cfg.Profiles
+	path := filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json")
+	raw, err := pc.ReadFile(path)
+	if err != nil {
+		return "", unavailable()
+	}
+	doc := map[string]json.RawMessage{}
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		if json.Unmarshal(raw, &doc) != nil || doc == nil {
+			return "", profileInvalid()
+		}
+	}
+	if cur, ok := doc["model"]; ok {
+		var s string
+		if json.Unmarshal(cur, &s) != nil {
+			return "", nil
+		}
+		return s, nil
+	}
+	m, _ := json.Marshal(model)
+	doc["model"] = m
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return "", unavailable()
+	}
+	if pc.WriteFile(path, append(out, '\n'), 0o640) != nil {
+		return "", unavailable()
+	}
+	if err := p.groupShape(path); err != nil {
+		return "", err
+	}
+	return model, nil
+}
+
+// renderProfile is the render of a create: the files, then the model.
+func (p *Provider) renderProfile(ctx context.Context, id workspace.ID, plan *profilePlan) error {
+	if err := p.renderFiles(ctx, id, plan.data, plan.files); err != nil {
+		return err
+	}
+	if plan.data.Model != "" {
+		if _, err := p.ensureModel(id, plan.data.Model); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// profileMounts are the read-only binds of the rendered files; every source is inside the workspace's directory and none is in work/ or claude/.
+func profileMounts(stateDir string, id workspace.ID, files []string) []mount {
+	root := filepath.Join(stateDir, string(id), profileDirName)
+	var m []mount
+	for _, n := range files {
+		if n == gitconfigName {
+			m = append(m, mount{Type: "bind", Source: filepath.Join(root, gitconfigName), Target: gitconfigTarget, ReadOnly: true})
+			continue
+		}
+		m = append(m, mount{Type: "bind", Source: filepath.Join(root, "secrets", n), Target: secretsTarget + n, ReadOnly: true})
+	}
+	return m
+}
+
+// refreshProfile is the render of a restart: the files the container was created with get the profile's current content, and the recorded version moves up only when the
+// whole profile is applied (the same file names, and the model in the settings). A profile that is gone, a secret that is gone or expired, or a profile that now breaks the
+// untrusted rule refuses the start before anything runs.
+func (p *Provider) refreshProfile(ctx context.Context, r *workspace.Record) error {
+	if r.Profile == "" {
+		return nil
+	}
+	if p.cfg.Profiles == nil {
+		return profileRefusal(workspace.ReasonProfileMissing)
+	}
+	d, err := p.resolveProfile(ctx, r.Profile)
+	if err != nil {
+		return err
+	}
+	var bound []string
+	for _, n := range r.ProfileFiles {
+		if n != gitconfigName {
+			bound = append(bound, n)
+		}
+	}
+	if bound == nil {
+		bound = []string{}
+	}
+	if err := p.checkSecrets(r.Template, d, bound); err != nil {
+		return err
+	}
+	if err := p.renderFiles(ctx, r.ID, d, r.ProfileFiles); err != nil {
+		return err
+	}
+	modelOK := true
+	if d.Model != "" {
+		got, err := p.ensureModel(r.ID, d.Model)
+		if err != nil {
+			return err
+		}
+		modelOK = got == d.Model
+	}
+	if equalStrings(profileFiles(d), r.ProfileFiles) && modelOK {
+		r.ProfileVersion = d.Version
+	}
+	return nil
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

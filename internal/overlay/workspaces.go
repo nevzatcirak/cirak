@@ -49,6 +49,11 @@ type WorkspaceRecord struct {
 	TemplateVersion int
 	Options         []string
 	AsksAgain       []string
+	// ADR-038 A2 HP2: the profile the workspace was rendered from, its version then (the stale marker compares it with the current one) and the names of the files bound
+	// into the workspace under /run/secrets (sorted, distinct; never a value). Empty: no profile was rendered, which is every earlier file.
+	Profile        string
+	ProfileVersion int
+	ProfileFiles   []string
 }
 
 // EffectiveTemplateVersion is the recorded template version, 1 for a record that never stored one.
@@ -72,6 +77,10 @@ type workspaceEntry struct {
 	TemplateVersion int      `json:"template_version,omitempty"`
 	Options         []string `json:"options,omitempty"`
 	AsksAgain       []string `json:"asks_again,omitempty"`
+	// the profile state is written only when there is some, so a record without it is byte-identical to every earlier file
+	Profile        string   `json:"profile,omitempty"`
+	ProfileVersion int      `json:"profile_version,omitempty"`
+	ProfileFiles   []string `json:"profile_files,omitempty"`
 }
 
 type workspacesFile struct {
@@ -84,6 +93,8 @@ var (
 	wsTemplatePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	wsReceiptPattern  = regexp.MustCompile(`^[A-Za-z0-9._:/+=-]{0,256}$`)
 	wsOptionPattern   = regexp.MustCompile(`^[a-z]+(:[a-z0-9._/-]+)+$`)
+	wsProfilePattern  = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+	wsProfileFilePat  = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 	wsStates          = map[string]bool{"creating": true, "running": true, "stopped": true, "dormant": true, "deleted": true, "failed": true}
 )
 
@@ -106,11 +117,33 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 	case r.TemplateVersion < 0 || r.TemplateVersion > MaxTemplateVersion:
 		return errors.New("bad template version")
 	}
+	if err := validProfileState(r); err != nil {
+		return err
+	}
 	if err := validOptionSet(r.Options); err != nil {
 		return errors.New("options: " + err.Error())
 	}
 	if err := validOptionSet(r.AsksAgain); err != nil {
 		return errors.New("asks_again: " + err.Error())
+	}
+	return nil
+}
+
+// validProfileState accepts no profile at all, or a profile name with a version from 1 and a sorted, distinct list of at most 16 file names.
+func validProfileState(r WorkspaceRecord) error {
+	if r.Profile == "" {
+		if r.ProfileVersion != 0 || len(r.ProfileFiles) != 0 {
+			return errors.New("profile state without a profile")
+		}
+		return nil
+	}
+	if !wsProfilePattern.MatchString(r.Profile) || r.ProfileVersion < 1 || r.ProfileVersion > 1<<30 || len(r.ProfileFiles) > 16 {
+		return errors.New("bad profile state")
+	}
+	for i, n := range r.ProfileFiles {
+		if !wsProfileFilePat.MatchString(n) || (i > 0 && r.ProfileFiles[i-1] >= n) {
+			return errors.New("bad profile file list")
+		}
 	}
 	return nil
 }
@@ -333,7 +366,7 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 		c, err1 := time.Parse(timeLayout, e.CreatedAt)
 		u, err2 := time.Parse(timeLayout, e.UpdatedAt)
 		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt,
-			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain}
+			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain, Profile: e.Profile, ProfileVersion: e.ProfileVersion, ProfileFiles: e.ProfileFiles}
 		if err1 != nil || err2 != nil || validWorkspaceRecord(r) != nil {
 			return errors.New("bad entry")
 		}
@@ -350,7 +383,7 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 	for _, r := range sortedWorkspaces(recs) {
 		out.Workspaces = append(out.Workspaces, workspaceEntry{ID: r.ID, Template: r.Template, Root: r.Root, Worker: r.Worker, State: r.State,
 			CreatedAt: r.CreatedAt.UTC().Format(timeLayout), UpdatedAt: r.UpdatedAt.UTC().Format(timeLayout), Receipt: r.Receipt,
-			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain})
+			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles})
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

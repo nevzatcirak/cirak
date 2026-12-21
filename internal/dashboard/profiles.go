@@ -23,6 +23,12 @@ type ProfileSecretRow struct {
 	Expires     time.Time // zero: none entered
 }
 
+// ProfileWorkspaceRow is one workspace rendered from a profile (ADR-038 A2 HP2): its ID and the profile version it was rendered with. Never a value.
+type ProfileWorkspaceRow struct {
+	ID      string
+	Version int
+}
+
 // ProfileRow is one profile.
 type ProfileRow struct {
 	Name, Description string
@@ -30,6 +36,7 @@ type ProfileRow struct {
 	Model             string
 	GitName, GitEmail string
 	Secrets           []ProfileSecretRow
+	Workspaces        []ProfileWorkspaceRow // the workspaces rendered from it (HP2), with the version each has
 }
 
 // ProfilesModel is what a source of the pages returns.
@@ -46,13 +53,15 @@ type ProfilesSource interface {
 }
 
 const (
-	profilesRoute    = "/profiles"
-	profilesPrefix   = "/profiles/"
-	maxProfileRows   = 64
-	maxProfileSecret = 32
+	profilesRoute        = "/profiles"
+	profilesPrefix       = "/profiles/"
+	maxProfileRows       = 64
+	maxProfileSecret     = 32
+	maxProfileWorkspaces = 100
 )
 
 var profileNameRe = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+var profileWorkspaceRe = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
 
 var profileBlockedSentences = map[string]string{
 	"same_user":     "the harness server runs as the same user as the Bridge, so a process of that user could read the secret files",
@@ -75,6 +84,12 @@ type profOne struct {
 	Name, Description, Model, GitName, GitEmail string
 	Version                                     int
 	Secrets                                     []profSecretRow
+	Workspaces                                  []profWorkspaceRow
+}
+type profWorkspaceRow struct {
+	ID            string
+	Used, Current int
+	Stale         bool
 }
 type profSecretRow struct{ Name, Fingerprint, SetAt, Expires, Class string }
 
@@ -146,6 +161,17 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}</tbody></table></div>
 {{else}}<p>No secret is set.</p>{{end}}
 </div>
+<div class="card">
+<h2>Workspaces</h2>
+{{if .One.Workspaces}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pw-cap">
+<table class="sessions">
+<caption class="visually-hidden" id="pw-cap">Workspaces rendered from profile {{.One.Name}}</caption>
+<thead><tr><th scope="col">Workspace</th><th scope="col">Version in use</th><th scope="col">Current</th><th scope="col">State</th></tr></thead>
+<tbody>
+{{range .One.Workspaces}}<tr data-workspace="{{.ID}}"><td><code>{{.ID}}</code></td><td>{{.Used}}</td><td>{{.Current}}</td><td>{{if .Stale}}<span class="chip chip--warn">stale: restart to apply</span>{{else}}current{{end}}</td></tr>
+{{end}}</tbody></table></div>
+{{else}}<p>No workspace uses this profile.</p>{{end}}
+</div>
 {{else}}<h1 id="h-main">Harness profiles</h1>
 <div class="card">
 <p class="label">A profile is configured once here and applied to new workspaces (HP2 renders it; this page only stores it). Secrets are write-only.</p>
@@ -213,6 +239,15 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 							fp = "unknown"
 						}
 						o.Secrets = append(o.Secrets, profSecretRow{Name: s.Name, Fingerprint: fp, SetAt: s.SetAt.UTC().Format("2006-01-02 15:04 UTC"), Expires: exp, Class: cls})
+					}
+					for _, w := range p.Workspaces {
+						if len(o.Workspaces) >= maxProfileWorkspaces {
+							break
+						}
+						if !profileWorkspaceRe.MatchString(w.ID) || w.Version < 1 {
+							continue
+						}
+						o.Workspaces = append(o.Workspaces, profWorkspaceRow{ID: w.ID, Used: w.Version, Current: p.Version, Stale: p.Version > w.Version})
 					}
 					v.One, v.Title = o, "Profile "+p.Name+" - Cirak"
 				}

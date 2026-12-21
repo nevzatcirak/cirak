@@ -23,6 +23,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/profiles"
 )
 
@@ -31,6 +32,9 @@ type profilesService struct {
 	store    *profiles.Store
 	audit    func(profilesAudit)
 	userGate func() (word, detail string)
+	// workspaces reads the workspace records for the console's "Workspaces" table of a profile (ADR-038 A2 HP2). nil: none are shown. The docker provider is not wired
+	// into a Bridge yet, so production leaves it nil; the table fills when the records exist.
+	workspaces func() ([]overlay.WorkspaceRecord, error)
 }
 
 // profilesAudit is one AUDIT line of a change (ADR-033 section 2 shape): who, which profile and secret, the closed action, the outcome and, for a secret written, its
@@ -95,10 +99,19 @@ func (s *profilesService) Profiles(_ context.Context) (dashboard.ProfilesModel, 
 	if word, _ := s.ownerGate(); word != "" {
 		m.Blocked = word
 	}
+	var recs []overlay.WorkspaceRecord
+	if s.workspaces != nil {
+		recs, _ = s.workspaces() // the profiles are shown even when the workspaces cannot be read
+	}
 	for _, p := range ps {
 		row := dashboard.ProfileRow{Name: p.Name, Description: p.Description, Version: p.Version, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail}
 		for _, sec := range p.Secrets {
 			row.Secrets = append(row.Secrets, dashboard.ProfileSecretRow{Name: sec.Name, Fingerprint: sec.Fingerprint, SetAt: sec.SetAt, Expires: sec.Expires})
+		}
+		for _, w := range recs {
+			if w.Profile == p.Name && w.ProfileVersion > 0 {
+				row.Workspaces = append(row.Workspaces, dashboard.ProfileWorkspaceRow{ID: w.ID, Version: w.ProfileVersion})
+			}
 		}
 		m.Profiles = append(m.Profiles, row)
 	}
