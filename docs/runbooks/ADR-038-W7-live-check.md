@@ -212,14 +212,41 @@ which no command calls). Replace the **all-zero digest** with `$IMG` of 2.1: an 
 }
 ```
 
-`"secrets": {}` names no secret directory: W7 needs none. The file is written **as `cirak`** from what you paste (root never reads or writes a file inside `cirak`'s `$S`):
+`"secrets": {}` names no secret directory: W7 needs none. The file is written **as `cirak`** by a here-document that holds the example above with the digest
+already replaced by `$IMG` (root never reads or writes a file inside `cirak`'s `$S`). The here-document is unquoted so that your shell expands `$IMG`, the only expansion in it;
+paste the whole block at once: the shell takes every line up to `JSON` as the file, so nothing after it is swallowed. An unset `IMG` stops the block before the file is written:
 
 ```
 # root starts; runs as cirak
 install -d -o cirak -g cirak-wsx -m 2770 $SD $SD-artifacts
 install -d -o cirak -g cirak -m 0700 $S
-br sh -c "umask 077; cat > $S/templates.json"
-#   paste the block above with the digest replaced by $IMG, then press Ctrl-D
+: "${IMG:?set IMG as in 2.1}"
+br sh -c "umask 077; cat > $S/templates.json" <<JSON
+{
+  "formatVersion": 2,
+  "templates": {
+    "w7-claude": {
+      "version": 1,
+      "image": "$IMG",
+      "toolchain": { "source": "image" },
+      "harnesses": ["claudecode"],
+      "limits": { "cpus": 1, "memory_mib": 1024, "pids": 256, "disk_gib": 5 },
+      "egress": ["github.com", "api.github.com"],
+      "secrets": {},
+      "lifecycle": { "idle_stop_minutes": 10 }
+    },
+    "w7-opencode": {
+      "version": 1,
+      "image": "$IMG",
+      "toolchain": { "source": "image" },
+      "harnesses": ["opencode"],
+      "limits": { "cpus": 1, "memory_mib": 1024, "pids": 256, "disk_gib": 5 },
+      "egress": ["github.com", "api.github.com"],
+      "secrets": {}
+    }
+  }
+}
+JSON
 stat -c '%a %U:%G %n' $SD $SD-artifacts $S/templates.json
 ```
 
@@ -329,7 +356,7 @@ ws docker exec cirak-w7-probe sh -c 'touch /x 2>&1; touch /tmp/x && echo tmp-ok'
 ws docker exec cirak-w7-probe sh -c 'id; grep -E "^Cap(Eff|Bnd)" /proc/self/status'
 ws docker exec cirak-w7-probe sh -c 'echo x > /work/u1 && echo work-ok || echo work-denied'
 # the egress probe: one script, run in the probe and in its positive control; it names the tool it ran and connects to a plain IP (no DNS, no TLS)
-EGRESS='if command -v nc >/dev/null 2>&1; then echo tool=nc; nc -z -w 5 1.1.1.1 80 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v bash >/dev/null 2>&1; then echo tool=bash; bash -c "exec 3<>/dev/tcp/1.1.1.1/80" 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v wget >/dev/null 2>&1; then echo tool=wget; wget -q -T 5 -O /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v curl >/dev/null 2>&1; then echo tool=curl; curl -sS -m 5 -o /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; else echo tool=none; fi'
+EGRESS='if command -v nc >/dev/null 2>&1; then echo tool=nc; nc -z -w 5 1.1.1.1 80 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v bash >/dev/null 2>&1; then echo tool=bash; bash -c "exec 3<>/dev/tcp/1.1.1.1/80" 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v wget >/dev/null 2>&1; then echo tool=wget; wget -T 5 -O /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v curl >/dev/null 2>&1; then echo tool=curl; curl -sS -m 5 -o /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; else echo tool=none; fi'
 ws docker exec cirak-w7-probe sh -c "$EGRESS"
 # the positive control: the same image, flags and script on Docker's default bridge network (which has a route out)
 ws docker run --rm --name cirak-w7-control --network bridge --cap-drop ALL --read-only --tmpfs /tmp:size=1g \
@@ -344,7 +371,9 @@ PASS: probe by probe,
 | host paths absent | `No such file or directory` for every host path (the image's **own** `/home/<user>` may be listed: record it); PID 1 is `sleep infinity`, not the host's init |
 | read-only root | `Read-only file system` for `/x`; `tmp-ok` |
 | no privilege | the image's numeric non-root uid; `CapEff` and `CapBnd` `0000000000000000` |
-| egress off the list | the probe prints `tool=<name>` and **no** `CONNECTED`, and the tool's error is a network error (`Network is unreachable`, `No route to host`, `timed out`, `Connection timed out`); **and** the control prints the **same** `tool=<name>` and `CONNECTED` (for `wget` or `curl` any HTTP answer, a redirect included, also shows it connected). `CONNECTED` in the probe is a FAIL. `tool=none` is not a PASS: record the egress probe as INCONCLUSIVE (the image has no client); a control that does not connect also makes it INCONCLUSIVE (the host gives containers no route out, or rootless networking failed). The **allowed** half (on the list, through the proxy) is BLOCKED: no proxy is built |
+| egress off the list | the probe prints `tool=<name>` and **no** `CONNECTED`, and the tool's error is `Network is unreachable` or `No route to host` (an `--internal` network has no route, so the answer is immediate); **and** the control prints the **same** `tool=<name>` and `CONNECTED` (for `wget` or `curl` any HTTP answer, a redirect included, also shows it connected). `CONNECTED` in the probe is a FAIL. A timeout (`timed out`, `Connection timed out`) is INCONCLUSIVE: it means a route exists and something else (a host firewall)
+dropped the packets, which blocks egress but is not Docker's isolation; record it with that note. BusyBox `nc` and `wget` often fail here (BusyBox `nc` has no `-z`: usage text
+and `rc=1` in both probe and control, so INCONCLUSIVE): install `nc` (OpenBSD) in the image or use one that has `bash`. `tool=none` is not a PASS: record the egress probe as INCONCLUSIVE (the image has no client); a control that does not connect also makes it INCONCLUSIVE (the host gives containers no route out, or rootless networking failed). The **allowed** half (on the list, through the proxy) is BLOCKED: no proxy is built |
 | `/work` (U1 uid mapping, recorded, not pass/fail) | `work-ok` or `work-denied`. The image's user maps to a subordinate uid of `cirak-ws` (Docker's rootless uid mapping page), which is not in `cirak-wsx`, so `work-denied` is the expected answer for a 2770 directory: that is the open U1/W6 question, record it |
 
 Verdict line: two lines,
@@ -441,7 +470,8 @@ br rm -rf $SD/w7-probe $S/w7-config.json
 df -h / $SD; ws docker system df
 ```
 
-PASS: no `cirak-w7-*` container or network is left (`ws docker ps -a`, `ws docker network ls`), and the free space of `/` is back within the image size of 2.1 of the value of 1.1.
+PASS: no `cirak-w7-*` container or network is left (`ws docker ps -a`, `ws docker network ls`), and the free space of `/`, excluding the daemon's own data (`/var/lib/cirak-ws/.local/share/docker`, left in place below), is back within the image size of 2.1
+of the value of 1.1.
 
 **Left in place on purpose** (remove them with the rollback below when the wiring slice does not follow): `$S/templates.json` and `$S` itself, `$SD` and `$SD-artifacts`,
 `/run/cirak-ws-sock` and `/etc/tmpfiles.d/cirak-ws-sock.conf`, `/etc/systemd/system/user@.service.d/delegate.conf`, the user unit's override under
