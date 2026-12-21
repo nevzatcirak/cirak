@@ -676,6 +676,9 @@ func (s *service) status(ctx context.Context) error {
 	}
 	running := s.runningLine(ctx)
 	fmt.Fprintln(s.d.stdout, running)
+	if strings.HasPrefix(running, "running: no") {
+		s.printStopReason(ctx) // task #1491: why it is stopped, from what the user manager says (read-only)
+	}
 	if strings.HasPrefix(running, "running: yes") {
 		for _, l := range s.applyLines(ctx) {
 			fmt.Fprintln(s.d.stdout, l)

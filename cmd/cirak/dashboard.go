@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"sync"
@@ -48,7 +49,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env)})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), previousStopRow(env)), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env)})
 	if err != nil {
 		return nil, err
 	}
@@ -127,4 +128,42 @@ func extensionsSource(env func(string) string) dashboard.ExtensionsSource {
 		return svc
 	}
 	return nil
+}
+
+// previousStopRow is the console Health row about the stop before this run (task #1491): computed once, when the Bridge starts, from the run record and the user
+// manager's own stop record. A read-only Bridge process and one with no user manager write and show nothing.
+func previousStopRow(env func(string) string) []dashboard.DataNotice {
+	if env("CIRAK_READ_ONLY") == "1" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s := &service{d: productionServiceDeps(env)}
+	if n := s.previousStopNotice(ctx, time.Now()); n.Text != "" {
+		return []dashboard.DataNotice{n}
+	}
+	return nil
+}
+
+// withPreviousStop adds the rows of the start to the notices of the host checks.
+func withPreviousStop(f func() []dashboard.DataNotice, extra []dashboard.DataNotice) func() []dashboard.DataNotice {
+	if len(extra) == 0 {
+		return f
+	}
+	return func() []dashboard.DataNotice {
+		var out []dashboard.DataNotice
+		if f != nil {
+			out = append(out, f()...)
+		}
+		return append(out, extra...)
+	}
+}
+
+// recordCleanShutdown notes the clean end of this run in the run record (task #1491).
+func recordCleanShutdown(env func(string) string) {
+	if env("CIRAK_READ_ONLY") == "1" {
+		return
+	}
+	s := &service{d: productionServiceDeps(env)}
+	s.recordCleanStop(time.Now())
 }

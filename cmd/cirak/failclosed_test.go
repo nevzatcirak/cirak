@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -273,5 +274,28 @@ func TestRotateRestartForAForegroundBridgeSaysTheOneCommand(t *testing.T) {
 		if c.kind == "run" {
 			t.Errorf("a command ran with no manager: %+v", c)
 		}
+	}
+}
+
+// The operator runbook says what the code says: the property list, the four lines, the Health row and the one command it does not run (root).
+func TestTheBridgeDownRunbookMatchesTheCode(t *testing.T) {
+	b, err := os.ReadFile("../../docs/runbooks/BRIDGE_DOWN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	for _, want := range []string{"systemctl --user show -p " + stopShowProps + " cirak.service", "*firewall*-failed.service", "stopped by a fail-closed firewall unit", "ended at <time> with result",
+		"stopped normally at", "never started in this user manager", "FIREWALL_RUNBOOK.md", "section 4", "PASS", "Previous stop", "last-run", "never calls root", "cirak token rotate --restart",
+		"does not ask the restart guard", "ADR-029 E"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("the runbook lacks %q", want)
+		}
+	}
+	if !strings.Contains(runbookHint, "docs/runbooks/BRIDGE_DOWN.md") || !strings.Contains(runbookHint, "FIREWALL_RUNBOOK.md section 4") {
+		t.Errorf("the hint in the status line does not name the runbooks: %q", runbookHint)
+	}
+	q, err := os.ReadFile("../../docs/QUICKSTART.md")
+	if err != nil || !strings.Contains(string(q), "docs/runbooks/BRIDGE_DOWN.md") {
+		t.Errorf("QUICKSTART does not point at the runbook (%v)", err)
 	}
 }

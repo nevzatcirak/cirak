@@ -287,6 +287,8 @@ logout). On macOS it writes a LaunchAgent with `KeepAlive` off and runs `launchc
 (WSL2 without systemd, a container) it says so and runs the Bridge in the foreground. Nothing else is run: every
 `systemctl --user`/`launchctl` call has a fixed argument list and is printed before it runs.
 
+**The Bridge is down.** `cirak status` and `cirak doctor` say why a stopped Bridge is stopped (a fail-closed firewall unit, a failure, a normal stop), read-only: see docs/runbooks/BRIDGE_DOWN.md.
+
 **The restart guard.** `cirak stop`, `cirak uninstall` and `cirak token rotate --restart` end a Bridge, which loses every
 in-memory execution, idempotency and parent record (ADR-010). They therefore ask the running Bridge, over its admin
 socket, whether an execution is in flight and **refuse** if one is, or if the answer cannot be obtained, unless you pass
@@ -506,7 +508,7 @@ expiry at every request. One command does the rotation (ADR-029 D):
 
 ```sh
 cirak token rotate               # writes the new token and points the config at it; does not restart
-cirak token rotate --restart     # also stops and starts the user service, through the restart guard
+cirak token rotate --restart     # also stops and starts the user service, through the restart guard (a stopped service is just started)
 cirak token rotate --valid-for 336h   # a deadline other than the default 168h (see below)
 ```
 
