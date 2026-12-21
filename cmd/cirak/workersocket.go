@@ -493,3 +493,14 @@ func workerAddServiceFromEnv(env func(string) string, readOnly bool) *workerAddS
 	}
 	return newWorkerAddService(env, home, os.Geteuid(), readOnly)
 }
+
+// RED stubs (F1466-FIX-D): the real ones come with the fix.
+const gateWorkersSameUser = "workers_same_user"
+const workerLiveCacheFor = 5 * time.Second
+
+var workerUIDsOf = func(func(string) string, int) ([]int, error) { return nil, errors.New("stub") }
+
+func prodWorkerAddGate(env func(string) string, uid int, read func(string) ([]byte, error)) func() (string, string) {
+	return prodExtensionsGate(env, uid, read)
+}
+func cleanExecutablePath(p string) string { return p }

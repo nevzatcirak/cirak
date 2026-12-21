@@ -79,7 +79,7 @@ func TestWorkerAddPageEnabledOffersTheFormAndTheScript(t *testing.T) {
 
 func TestWorkerAddPageBlockedGivesTheReasonAndTheFallbackAndNoControl(t *testing.T) {
 	for word, sentence := range map[string]string{
-		"same_user": "runs as the same user", "owner_unknown": "could not be determined", "not_enabled": "console.workers_socket is not set", "a_new_word": "could not be determined",
+		"same_user": "runs as the same user", "workers_same_user": "Claude workers run as the same user as the Bridge", "owner_unknown": "could not be determined", "not_enabled": "console.workers_socket is not set", "a_new_word": "could not be determined",
 	} {
 		rec := addPage(t, &fakeAdd{model: WorkerAddModel{Blocked: word}}, "/workers/add")
 		body := rec.Body.String()
@@ -356,3 +356,39 @@ func TestAddWorkerScriptSendsNothingForABadFormAndReenablesOnRefusal(t *testing.
 
 // attrEscape is how html/template writes a URL into an href: "&" and "+" as entities.
 func attrEscape(u string) string { return strings.NewReplacer("&", "&amp;", "+", "&#43;").Replace(u) }
+
+// F1466-FIX-D (C P3-6): the job page shows the login command without the host path of the worker's CLAUDE_CONFIG_DIR (or of the claude binary).
+func TestWorkerAddJobPageElidesTheHostPathsOfTheClaudeCommand(t *testing.T) {
+	for in, want := range map[string]string{
+		"CLAUDE_CONFIG_DIR='/x/b' 'claude' auth login":                        "CLAUDE_CONFIG_DIR=&lt;worker directory&gt; claude auth login",
+		"CLAUDE_CONFIG_DIR=/srv/w/b/.claude /usr/local/bin/claude auth login": "CLAUDE_CONFIG_DIR=&lt;worker directory&gt; claude auth login",
+	} {
+		j := goodJob("restarting")
+		j.ClaudeCommand = in
+		body := addPage(t, &fakeAdd{model: WorkerAddModel{Job: j}}, "/workers/add/b").Body.String()
+		if !strings.Contains(body, "<code>"+want+"</code>") {
+			t.Errorf("%q: the page lacks %q", in, want)
+		}
+		for _, leak := range []string{"/x/b", "/srv/w", "/usr/local"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("%q: the page shows the path %q", in, leak)
+			}
+		}
+	}
+	// a command of another shape is not shown at all
+	j := goodJob("restarting")
+	j.ClaudeCommand = "rm -rf / ; claude auth login"
+	if body := addPage(t, &fakeAdd{model: WorkerAddModel{Job: j}}, "/workers/add/b").Body.String(); strings.Contains(body, "rm -rf") {
+		t.Error("a command of an unknown shape is shown")
+	}
+}
+
+// A P3-3: next to the field that reuses a login the page says that both workers then share ONE token.
+func TestWorkerAddFormSaysTheReusedLoginIsOneSharedToken(t *testing.T) {
+	body := addPage(t, &fakeAdd{}, "/workers/add").Body.String()
+	for _, want := range []string{"share ONE token", "expiry, revocation and repository scope are the source's"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the form lacks %q", want)
+		}
+	}
+}
