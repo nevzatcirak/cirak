@@ -365,9 +365,11 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 				return unavailable()
 			}
 			if pc.SecretGroup { // the CLI in the container may write it: the workspace group, 0660 (UNVERIFIED shape, the W7 probe)
-				return p.groupMode(seedPath, 0o660)
+				if err := p.groupMode(seedPath, 0o660); err != nil {
+					return err
+				}
 			}
-			continue
+			continue // never return here: the files that sort after the seed are rendered too
 		}
 		if err := p.privateDir(sdir); err != nil {
 			return err
