@@ -66,6 +66,15 @@ func helper(mode string) int {
 	case "quick":
 		time.Sleep(300 * time.Millisecond)
 		return 0
+	case "tokenenv": // prints what the child sees of the Claude token (ADR-038 A2 HP3)
+		n := 0
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "CLAUDE_CODE_OAUTH_TOKEN=") {
+				n++
+			}
+		}
+		_, _ = os.Stdout.WriteString("tok=" + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + "\nn=" + string(rune('0'+n)) + "\n")
+		return 0
 	case "true":
 		return 0
 	case "false":
