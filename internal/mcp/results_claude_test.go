@@ -151,6 +151,8 @@ func TestTheFinalTextOfAClaudeRunIsTheMainAgentsAndAnOversizeAnswerIsSaid(t *tes
 			"Main answer.", "rec_2", ""},
 		"a late sub-agent block after the main answer": {[]claudecode.Record{claudeTurnStart(1, id), claudeMainText(2, id, "MAIN: final answer."), claudeSubText(3, id, "late SUBAGENT TEXT"), claudeTurnEnd(4, id, "completed")},
 			"MAIN: final answer.", "rec_2", ""},
+		"a sub-agent block just before the main answer is not part of it": {[]claudecode.Record{claudeTurnStart(1, id), claudeSubText(2, id, "SUBAGENT TEXT"), claudeMainText(3, id, "Main answer."), claudeTurnEnd(4, id, "completed")},
+			"Main answer.", "rec_3", ""},
 		"a record without a thread counts as the main agent's": {[]claudecode.Record{claudeTurnStart(1, id), claudeText(2, id, "Old record."), claudeTurnEnd(3, id, "completed")},
 			"Old record.", "rec_2", ""},
 		"only a sub-agent wrote text": {[]claudecode.Record{claudeTurnStart(1, id), claudeToolUse(2, id), claudeSubText(3, id, "SUBAGENT TEXT"), claudeTurnEnd(4, id, "completed")},
