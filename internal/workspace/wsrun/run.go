@@ -3,6 +3,7 @@ package wsrun
 import (
 	"fmt"
 	"io"
+	"net"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -26,6 +27,11 @@ type Options struct {
 	// Bwrap, Socat and ProbeCmd are the sandbox probe's tools (ADR-038 U6): bubblewrap, socat and the command run inside the probe sandbox.
 	Bwrap, Socat string
 	ProbeCmd     []string
+	// Dial is how `relay` reaches its port (ADR-038 A3 UP1); nil means the real dial. The relay asks it for exactly "tcp" and 127.0.0.1:<port> of the closed list, nothing else:
+	// it is the seam for tests, which answer that one address with a listener of their own.
+	Dial func(network, addr string) (net.Conn, error)
+	// RelayIdle ends a relay in which nothing crossed either way for this long. Zero means DefaultRelayIdle.
+	RelayIdle time.Duration
 }
 
 // MaxDeadline bounds the run cap the wrapper accepts (seconds).
@@ -46,6 +52,9 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
+	}
+	if len(argv) > 0 && argv[0] == "relay" { // ADR-038 A3 UP1: relay <port>, the port from the closed list, nothing else
+		return relay(argv, o)
 	}
 	if len(argv) < 5 || argv[0] != "run" || argv[1] != "--deadline-seconds" || argv[3] != "--" || !filepath.IsAbs(argv[4]) {
 		return refuse(o)

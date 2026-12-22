@@ -38,7 +38,20 @@ func (l *relayDialLog) calls() []string {
 	return append([]string(nil), l.asked...)
 }
 
-func (r *execRig) relayExec(t *testing.T, cmd ...string) (net.Conn, func() (stdout []byte, maxFrame int), string) {
+// relayOut is what the exec's stream carried out: stdout bytes and the largest stdout frame.
+type relayOut struct {
+	mu  sync.Mutex
+	out bytes.Buffer
+	max int
+}
+
+func (o *relayOut) stdout() ([]byte, int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]byte(nil), o.out.Bytes()...), o.max
+}
+
+func (r *execRig) relayExec(t *testing.T, cmd ...string) (net.Conn, *relayOut, string) {
 	t.Helper()
 	ctx := context.Background()
 	id, err := r.p.eng.CreateExec(ctx, ContainerName(wsA), ExecBody{AttachStdin: true, AttachStdout: true, AttachStderr: true, WorkingDir: "/home/ws", Cmd: cmd})
@@ -50,40 +63,22 @@ func (r *execRig) relayExec(t *testing.T, cmd ...string) (net.Conn, func() (stdo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	var mu sync.Mutex
-	var out bytes.Buffer
-	var stderr bytes.Buffer
-	max := 0
-	done := make(chan struct{})
+	o := &relayOut{}
 	go func() {
-		defer close(done)
 		_ = demux(br, func(stream byte, p []byte) error {
-			mu.Lock()
-			defer mu.Unlock()
-			if stream == 1 {
-				if len(p) > max {
-					max = len(p)
-				}
-				out.Write(p)
-			} else {
-				stderr.Write(p)
+			if stream != 1 {
+				return nil
 			}
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if len(p) > o.max {
+				o.max = len(p)
+			}
+			o.out.Write(p)
 			return nil
 		})
 	}()
-	read := func() ([]byte, int) {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]byte(nil), out.Bytes()...), max
-	}
-	_ = stderr
-	return conn, func() ([]byte, int) {
-		select {
-		case <-done:
-		case <-time.After(1 * time.Millisecond):
-		}
-		return read()
-	}, id
+	return conn, o, id
 }
 
 func TestARelayExecCarriesAMebibyteBothWaysThroughTheFakeDaemon(t *testing.T) {
@@ -116,7 +111,7 @@ func TestARelayExecCarriesAMebibyteBothWaysThroughTheFakeDaemon(t *testing.T) {
 		}
 		got <- b
 	}()
-	conn, read, id := r.relayExec(t, WrapperPath, "relay", "4096")
+	conn, o, id := r.relayExec(t, WrapperPath, "relay", "4096")
 	go func() { _, _ = conn.Write(up) }()
 	select {
 	case b := <-got:
@@ -127,14 +122,14 @@ func TestARelayExecCarriesAMebibyteBothWaysThroughTheFakeDaemon(t *testing.T) {
 		t.Fatal("the server did not get 1 MiB")
 	}
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if b, _ := read(); len(b) >= len(down) {
+		if b, _ := o.stdout(); len(b) >= len(down) {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the stream did not carry 1 MiB out")
 		}
 	}
-	b, max := read()
+	b, max := o.stdout()
 	if !bytes.Equal(b, down) {
 		t.Error("the stdout frames are not the bytes the server sent")
 	}
