@@ -183,7 +183,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <legend>Set or replace a secret</legend>
 <p class="label">The value is sent once and never shown again; this page clears it as soon as you save. A name that is already set is replaced.</p>
 <p><label for="pf-sname">Secret name</label> <input id="pf-sname" name="secret" maxlength="32" pattern="[a-z0-9_]{1,32}" required autocomplete="off" spellcheck="false" class="input"></p>
-<p><label for="pf-svalue">Value</label> <input id="pf-svalue" name="value" type="password" autocomplete="new-password" maxlength="1024" required spellcheck="false" class="input"></p>
+<p><label for="pf-svalue">Value</label> <input id="pf-svalue" name="value" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" maxlength="1024" required spellcheck="false" class="input"></p>
 <p><label for="pf-sexp">Expires (optional)</label> <input id="pf-sexp" name="expires" type="date" class="input"></p>
 <p><button class="btn btn--primary" type="submit" id="pf-secret-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Save the secret</button></p>
 </fieldset>
