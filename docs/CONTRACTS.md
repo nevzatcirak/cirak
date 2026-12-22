@@ -2067,13 +2067,15 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 - **Per-page scripts (ADR-023 A1.17, D34).** The dashboard script is a core, `dashboard.js`, that every page loads, and
   one script per page kind loaded after it: `dashboard-list.js` (sessions), `dashboard-detail.js` (session) and
   `dashboard-audit.js` (audit, only when the page has a filter and rows). Each file is at most 16 KiB and all of them at
-  most 32 KiB; the pages that need nothing more (executions, catalog, health, the turn page) load the core alone. The
+  most 40 KiB (D94, 2026-12-22, raised the sum from 32 KiB; still pinned at 40 960 bytes). The harness profile pages
+  `/profiles` and `/profiles/{name}` load `dashboard-profiles.js` (task #1529), the forms that POST to the console gate's two
+  profile templates; a deployment the Bridge refuses shows those forms disabled and loads no script; the pages that need nothing more (executions, catalog, health, the turn page) load the core alone. The
   page scripts use only `window.cirakDash`, which the core exports. CSP, the no-inline-script rule, GET only and the
   forbidden-API scan are unchanged and apply to every script.
 - **Light theme and the toggle (ADR-023 A1.6 JS-2, A1.9 S3b).** The stylesheet carries the dark tokens (the default) and
   the light tokens twice, identical: in a `prefers-color-scheme: light` block (unless the dark choice is made) and in the
   `:root[data-theme="light"]` block of the toggle's explicit choice; `:root[data-theme="dark"]` sets `color-scheme: dark`.
-  `theme.js` (at most 1 KiB, its own file, outside the 32 KiB of the dashboard scripts) is a blocking
+  `theme.js` (at most 1 KiB, its own file, outside the 40 KiB of the dashboard scripts) is a blocking
   `<script src="/theme.js">` in the head of every page. It sets `data-theme` from `localStorage` key `cirak-theme`
   before first paint **only when the stored value is `dark` or `light`** (anything else is ignored and removed), and shows
   the toggle, a button in the top bar that is `hidden` in the markup and so absent without script; a click switches the

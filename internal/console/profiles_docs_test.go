@@ -46,3 +46,22 @@ func TestDocsRecordTheProfileSocketAndTheSumCapException(t *testing.T) {
 		t.Error("ADR-023 does not record the decision")
 	}
 }
+
+// Task #1529, D94: the docs record the raised sum, the forms and the version-0 create, and keep the record of the read-only first build.
+func TestDocsRecordD94AndTheProfileForms(t *testing.T) {
+	if adr := readDoc(t, "docs/adr/ADR-023-dashboard.md"); !strings.Contains(adr, "**D94 (maintainer, 2026-12-22): the sum is 40 KiB; the profile forms ship (task #1529).**") || !strings.Contains(adr, "40 960 bytes") {
+		t.Error("ADR-023 does not record D94")
+	}
+	if adr := readDoc(t, "docs/adr/ADR-031-remote-operator-console.md"); !strings.Contains(adr, "**Amendment (task #1529, D94).**") || !strings.Contains(adr, "**No template, route or socket is added:**") || !strings.Contains(adr, "`\"version\":0`") {
+		t.Error("ADR-031 does not record the forms")
+	}
+	a2 := readDoc(t, "docs/adr/ADR-038-A2-container-primary-and-harness-profiles.md")
+	for _, want := range []string{"task #1529 ships the forms", "**Answered by D94 (2026-12-22):**"} {
+		if !strings.Contains(a2, want) {
+			t.Errorf("A2 lacks %q", want)
+		}
+	}
+	if c := readDoc(t, "docs/CONTRACTS.md"); !strings.Contains(c, "most 40 KiB (D94") || !strings.Contains(c, "`dashboard-profiles.js` (task #1529)") {
+		t.Error("CONTRACTS does not record D94")
+	}
+}
