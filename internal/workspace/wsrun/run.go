@@ -3,9 +3,13 @@ package wsrun
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -26,6 +30,38 @@ type Options struct {
 	// Bwrap, Socat and ProbeCmd are the sandbox probe's tools (ADR-038 U6): bubblewrap, socat and the command run inside the probe sandbox.
 	Bwrap, Socat string
 	ProbeCmd     []string
+	// TokenFile is where this process reads the token file (ADR-038 A2 HP3, option A); empty means ClaudeTokenFile, the only path the command line may name. Tests give their own.
+	TokenFile string
+}
+
+// ClaudeTokenFile is where a profile's Claude token is bound read-only in the container (A2 section 2.2). ClaudeTokenEnv is the one variable the wrapper sets from it.
+const (
+	ClaudeTokenFile = "/run/secrets/claude_oauth_token"
+	ClaudeTokenEnv  = "CLAUDE_CODE_OAUTH_TOKEN"
+)
+
+var tokenShape = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]+$`)
+
+// readToken reads the token file: a regular file (never through a link), 8 to 4096 bytes of a closed character set after one trailing newline is dropped (at most 4098 bytes are read). It returns the value; no error holds it.
+func readToken(path string) (string, bool) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 4098))
+	if err != nil {
+		return "", false
+	}
+	v := strings.TrimSuffix(string(b), "\n")
+	if len(v) < 8 || len(v) > 4096 || !tokenShape.MatchString(v) {
+		return "", false
+	}
+	return v, true
 }
 
 // MaxDeadline bounds the run cap the wrapper accepts (seconds).
@@ -47,7 +83,15 @@ func Run(argv []string, o Options) int {
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
 	}
-	if len(argv) < 5 || argv[0] != "run" || argv[1] != "--deadline-seconds" || argv[3] != "--" || !filepath.IsAbs(argv[4]) {
+	if len(argv) < 5 || argv[0] != "run" || argv[1] != "--deadline-seconds" {
+		return refuse(o)
+	}
+	rest := argv[3:]
+	tokenPath := ""
+	if len(rest) >= 2 && rest[0] == "--claude-token-file" { // HP3: at most once, before the dashes, and only the one allowed path
+		tokenPath, rest = rest[1], rest[2:]
+	}
+	if len(rest) < 2 || rest[0] != "--" || !filepath.IsAbs(rest[1]) {
 		return refuse(o)
 	}
 	n, err := strconv.Atoi(argv[2])
@@ -60,7 +104,26 @@ func Run(argv []string, o Options) int {
 	if o.GroupWait <= 0 {
 		o.GroupWait = 5 * time.Second
 	}
-	return run(time.Duration(n)*time.Second, argv[4], argv[5:], o)
+	if tokenPath != "" {
+		if tokenPath != ClaudeTokenFile { // the command line names the one path; where the file really is in this process is the Options' business (tests)
+			return refuse(o)
+		}
+		readFrom := o.TokenFile
+		if readFrom == "" {
+			readFrom = ClaudeTokenFile
+		}
+		for _, kv := range o.Env {
+			if strings.HasPrefix(kv, ClaudeTokenEnv+"=") { // the Bridge never sets it; a value it sent is refused, not overridden
+				return refuse(o)
+			}
+		}
+		v, ok := readToken(readFrom)
+		if !ok {
+			return refuse(o)
+		}
+		o.Env = append(append([]string(nil), o.Env...), ClaudeTokenEnv+"="+v) // the child's environment only
+	}
+	return run(time.Duration(n)*time.Second, rest[1], rest[2:], o)
 }
 
 func refuse(o Options) int {

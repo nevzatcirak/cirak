@@ -44,6 +44,16 @@ func dockerHelper(mode string) int {
 		}
 		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success"}` + "\n")
 		return 0
+	case "claude-token": // ADR-038 A2 HP3: reports what the child sees of the Claude token (one stream-json line), never writes it anywhere else
+		_, _ = io.ReadAll(os.Stdin)
+		n := 0
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "CLAUDE_CODE_OAUTH_TOKEN=") {
+				n++
+			}
+		}
+		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","seen":"` + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + `","n":` + string(rune('0'+n)) + "}\n")
+		return 0
 	case "sleep":
 		time.Sleep(60 * time.Second)
 		return 0
