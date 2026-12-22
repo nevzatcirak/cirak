@@ -129,6 +129,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		}
 		e.Started, e.Running = true, true
 		script, claudeMode, probeMode := d.execScript, d.claudeMode, d.probeMode
+		relayDial := d.relayDial
 		d.mu.Unlock()
 		conn, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
@@ -165,6 +166,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 			} else {
 				args := append([]string(nil), cmd[1:]...)
 				o := wsrun.Options{Stdin: rw, Stdout: so, Stderr: se, Grace: 300 * time.Millisecond, GroupWait: 2 * time.Second, Dir: mapPath(c, e.Body["WorkingDir"].(string))}
+				o.Dial = relayDial
 				mode := claudeMode
 				for i, a := range args {
 					if a == "--" && i+1 < len(args) && args[i+1] == ClaudePath {
@@ -189,6 +191,23 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		return true
 	}
 	return false
+}
+
+// relayExecs are the bodies of the execs whose command is the wrapper's relay.
+func (d *fakeDaemon) relayExecs() []map[string]any {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []map[string]any
+	for _, rq := range d.reqs {
+		if strings.HasSuffix(rq.Path, "/exec") {
+			var b map[string]any
+			_ = json.Unmarshal(rq.Body, &b)
+			if c := strs(b["Cmd"]); len(c) >= 2 && c[0] == WrapperPath && c[1] == "relay" {
+				out = append(out, b)
+			}
+		}
+	}
+	return out
 }
 
 func (d *fakeDaemon) appExitOf(path string) int {
