@@ -1782,7 +1782,7 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
 - **Keys** (config file; absent means the host provider and changes nothing): `workspace.provider` (`host`, the default; `docker`; `kubernetes` is refused until K1 exists),
   `workspace.templates_file`, `workspace.state_dir`, `workspace.artifact_dir` (absolute clean paths), `workspace.docker.host` (`unix://` and an absolute clean socket path, never
   `/var/run/docker.sock` or `/run/docker.sock`, and only with `docker`). `docker` needs the other four. A key that is set is checked whatever the provider. **The Docker provider
-  does not exist yet (W2): a complete `docker` configuration is refused at startup and by `cirak config check`** (after its keys, templates file and roots are checked).
+  did not exist at W1 (a complete `docker` configuration is refused at startup and by `cirak config check` as built at W1); since WIRE-1a (task #1508) one that passes every check is accepted** (see the WIRE-1a note below).
 - **Registry keys (ADR-038 A1 RG1, task #1344; validation only, docker provider only):** `workspace.registry_allow` (comma list of lower-case `host[:port]`, at most 32; absent means no restriction) and `workspace.own_registries` (JSON array of 1 to 8 `{"host", "credential_file"}`; the credential is only an absolute file reference, never a value; mode 0600 or 0400, the process user, never opened by the check; TLS required, no insecure switch). A template's `registries.own` entries must name a configured own host; every image is `name@sha256:<64 hex>` and must come from a registry the template reaches. See ADR-038 A1 "As built: RG1".
 - **Templates file** (section 5): strict JSON (the config file's rules: at most 1 MiB, mode 0600, the process user, no symlink; no unknown, duplicate or miscased key, no null).
   `image` is `name@sha256:<64 lower-case hex>` (a tag, or a tag next to a digest, is refused); `harnesses` a non-empty set of `claudecode` and `opencode`; `cpus`, `memory_mib`, `pids`,
@@ -1795,6 +1795,12 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   fsync; at most 256 records and 256 KiB (a put past the count is a refusal, never a drop; known limit: it reads its keys case-insensitively, as `deleted.json` does, see ADR-038 "Review roll-up"). An invalid file is an error, never an empty state: the workspace operations that depend on
   it refuse (`UPSTREAM_FAILURE workspace_unavailable`), a host root never reads it. An older binary ignores the file.
 - Live behaviour: none exists yet (UNVERIFIED by definition); fakes and temporary directories only.
+
+### ADR-038 WIRE-1a (task #1508): the Bridge builds the Docker provider for Claude Code
+
+- **Key:** `workspace.apps_dir` (`CIRAK_WORKSPACE_APPS_DIR`, an absolute clean path, docker only, optional): the host directory of Cirak's parts (A1 VP1). Without it a Claude run in a workspace is refused with `apps_volume`.
+- **Accepted:** a docker configuration that passes the keys, the templates file, the roots' templates, the registry checks, the socket, state_dir against the overlay directory and H1. `serve` then builds the provider over a registry in `state_dir` (`workspaces.json`), the identity `state_dir/bridge-id` (0600, made once, kept), `MaxWorkspaces` from the lifecycle config and the run cap `CIRAK_CLAUDE_RUN_MAX` (15m default). Host stays the default and changes nothing.
+- **Claude:** the single-user runner's spawner is a router: a run in `<state_dir>/<id>/work` (or below) goes to that workspace's container; any other path to the host; any other path inside `state_dir` is refused (`workspace_path`). OpenCode in a docker workspace stays refused; secrets, delete and the reap witness stay off. **Nothing creates a workspace yet** (DESIGN-QUESTION DQ-1 on #1508).
 
 ### ADR-038 W2: the Docker provider (a fake daemon only; the Bridge does not use it yet)
 

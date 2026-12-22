@@ -176,6 +176,8 @@ const (
 	ReasonStorage             = "workspace_storage"               // the workspace directory could not be removed
 	ReasonSessionsNotArchived = "workspace_sessions_not_archived" // a session of the workspace is not archived (6.2)
 	ReasonBusy                = "workspace_busy"                  // an execution, a guard, an attached human or unreadable evidence holds the workspace (6.1)
+	// WIRE-1a (task #1508): a run whose directory is inside the state directory but is not a workspace's work directory is never started on the host
+	ReasonPath = "workspace_path"
 )
 
 // Error is a provider error: a code and a closed reason.

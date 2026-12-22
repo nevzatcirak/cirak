@@ -226,9 +226,9 @@ func TestDockerStartupRefusesAStateDirectoryThatIsTheOverlayOrNestedWithIt(t *te
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// two different siblings are fine (the error left is the later one)
+	// two different siblings are fine
 	env, sock := dockerStartupEnv(t, filepath.Join(base, "a"), filepath.Join(base, "b"))
-	if _, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err == nil || strings.Contains(err.Error(), "overlay") {
+	if _, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err != nil {
 		t.Errorf("siblings: %v", err)
 	}
 }
@@ -281,7 +281,7 @@ func TestDockerStartupResolvesLinksBeforeComparingTheStateAndOverlayDirectories(
 	}
 	// two directories that only look alike through links are two directories
 	env, sock := dockerStartupEnv(t, otherLink, ov)
-	if _, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err == nil || strings.Contains(err.Error(), "overlay directory") {
+	if _, err := workspaceStartupWith(env, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err != nil {
 		t.Errorf("a link to a different directory: %v", err)
 	}
 }

@@ -175,16 +175,22 @@ func TestTheStoreAdapterKeepsWhatTheProviderDoesNotKnow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the template state (TW1) is written by another part and is never wiped by a status change of the provider
-	if err := rt.setTemplateState(ctx, rec.ID, 3, []string{"opt"}, []string{"ask"}); err != nil {
+	recs, err := rt.store.WorkspaceRecords()
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("%v %v", recs, err)
+	}
+	r := recs[0]
+	r.TemplateVersion, r.Options, r.AsksAgain = 3, []string{"tool:a"}, []string{"tool:b"}
+	if err := rt.store.PutWorkspace(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	rec.Status, rec.UpdatedAt = workspace.StatusStopped, rec.UpdatedAt.Add(1)
+	rec.Status, rec.UpdatedAt = workspace.StatusStopped, rec.UpdatedAt.Add(time.Minute)
 	if err := rt.Registry().Put(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
-	v, o, a, err := rt.templateState(ctx, rec.ID)
-	if err != nil || v != 3 || len(o) != 1 || len(a) != 1 {
-		t.Fatalf("template state after a status change: %d %v %v %v", v, o, a, err)
+	recs, _ = rt.store.WorkspaceRecords()
+	if len(recs) != 1 || recs[0].TemplateVersion != 3 || len(recs[0].Options) != 1 || len(recs[0].AsksAgain) != 1 || recs[0].State != "stopped" {
+		t.Fatalf("template state after a status change: %+v", recs)
 	}
 	got, _ := rt.Registry().Get(ctx, rec.ID)
 	if got.Profile != "default" || got.ProfileVersion != 2 || len(got.ProfileFiles) != 1 {

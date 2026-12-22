@@ -15,6 +15,8 @@ const (
 	EnvStateDir      = "CIRAK_WORKSPACE_STATE_DIR"
 	EnvArtifactDir   = "CIRAK_WORKSPACE_ARTIFACT_DIR"
 	EnvDockerHost    = "CIRAK_WORKSPACE_DOCKER_HOST"
+	// EnvAppsDir (WIRE-1a, task #1508) is the sixth key: the operator's directory of Cirak's parts (ADR-038 A1 VP1), optional with the docker provider.
+	EnvAppsDir = "CIRAK_WORKSPACE_APPS_DIR"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -24,6 +26,9 @@ type Settings struct {
 	StateDir      string
 	ArtifactDir   string
 	DockerHost    string
+	// AppsDir is the host directory of Cirak's parts volume (VP1): bin/cirak-ws-run, bin/claude and the other apps, pinned by digest in the template. Empty: no workspace
+	// gets apps, and a Claude run in a workspace is refused with the closed reason apps_volume.
+	AppsDir string
 	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
 	RegistryAllow []string
 	OwnRegistries []OwnRegistry
@@ -35,7 +40,7 @@ var dockerSocketPath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]+$`)
 // exists; workspace.docker.host is the unix:// socket of the rootless daemon (never the rootful /var/run/docker.sock), and only with the docker provider.
 // The socket's owner is W2's check.
 func SettingsFromEnv(env func(string) string) (Settings, error) {
-	s := Settings{Provider: env(EnvProvider), TemplatesFile: env(EnvTemplatesFile), StateDir: env(EnvStateDir), ArtifactDir: env(EnvArtifactDir), DockerHost: env(EnvDockerHost)}
+	s := Settings{Provider: env(EnvProvider), TemplatesFile: env(EnvTemplatesFile), StateDir: env(EnvStateDir), ArtifactDir: env(EnvArtifactDir), DockerHost: env(EnvDockerHost), AppsDir: env(EnvAppsDir)}
 	switch s.Provider {
 	case "":
 		s.Provider = DefaultKind
@@ -45,7 +50,7 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 	default:
 		return Settings{}, errors.New("workspace.provider must be host or docker")
 	}
-	for _, p := range []struct{ key, v string }{{"workspace.templates_file", s.TemplatesFile}, {"workspace.state_dir", s.StateDir}, {"workspace.artifact_dir", s.ArtifactDir}} {
+	for _, p := range []struct{ key, v string }{{"workspace.templates_file", s.TemplatesFile}, {"workspace.state_dir", s.StateDir}, {"workspace.artifact_dir", s.ArtifactDir}, {"workspace.apps_dir", s.AppsDir}} {
 		if p.v != "" && !cleanAbs(p.v) {
 			return Settings{}, errors.New(p.key + " must be an absolute, clean path")
 		}
@@ -59,6 +64,9 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 	}
 	if err := checkRegistrySettings(s); err != nil {
 		return Settings{}, err
+	}
+	if s.AppsDir != "" && s.Provider != "docker" {
+		return Settings{}, errors.New("workspace.apps_dir is only for workspace.provider docker")
 	}
 	if s.DockerHost != "" {
 		if s.Provider != "docker" {

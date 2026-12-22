@@ -18,7 +18,7 @@ end to end" step cannot be done with the shipped binary and is recorded as BLOCK
   - the image (digest and user);
   - the escape probes, against a container made **by hand with a subset of the provider's create body** (`internal/workspace/docker/body.go:57-77`; the differences are listed in 3.5). That is not the provider's own create, and the verdict says so.
 - **Cannot be checked:** a worker run end to end through Cirak.
-  - `cmd/cirak/workspace.go:69` refuses every complete Docker configuration ("the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet"), and CONTRACTS says the same (`docs/CONTRACTS.md:1744`).
+  - (historical, before WIRE-1a, task #1508) `cmd/cirak/workspace.go` refused every complete Docker configuration ("the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet"); it now accepts one and builds the provider (see `docs/runbooks/ADR-038-W7-live-check.md`, section 0).
   - Nothing wires `docker.New`, `wslife` or `wsrun` into the Bridge: `grep -rn 'docker.New(' cmd/` finds nothing.
   - These maintainer questions are also still open:
     - how bytes reach the container's OpenCode (`Upstream`, ADR-038 W3 DESIGN-QUESTION 1, `docs/adr/ADR-038-workspace-providers.md:258`);

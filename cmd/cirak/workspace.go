@@ -22,22 +22,29 @@ func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(),
 // ADR-038 W1 and W2: the workspace settings are validated before any listener opens, and by `cirak config check`, by this one function. The host provider is the
 // default and changes nothing. A complete docker configuration is checked in this order: the keys, the templates file, the roots' templates, the daemon's socket (7.1:
 // not root's, not the Bridge's own, not reachable by others), the state directory against the overlay directory (review #1146 P3-2: they must be two directories, neither
-// inside the other) and the H1 check (a non-host provider is refused while the OpenCode server runs as the Bridge's own uid). What is left is that the Bridge does not
-// use a Docker provider yet: OpenCode per workspace is W3 and Claude W4.
+// inside the other) and the H1 check (a non-host provider is refused while the OpenCode server runs as the Bridge's own uid). A configuration that passes every one is
+// accepted (WIRE-1a, task #1508): the Bridge builds the Docker provider from it (workspaceruntime.go) and routes the Claude runs of a workspace's directory to its
+// container (workspacerouter.go); OpenCode per workspace stays refused until its Upstream is decided (WIRE-2).
 func workspaceStartup(env func(string) string, uid int) (workspace.Settings, error) {
 	return workspaceStartupWith(env, uid, prodWorkspaceDeps())
 }
 
 func workspaceStartupWith(env func(string) string, uid int, d workspaceDeps) (workspace.Settings, error) {
+	s, _, err := workspaceStartupFull(env, uid, d)
+	return s, err
+}
+
+// workspaceStartupFull is the whole validation; it hands on the loaded templates, which the runtime is built with.
+func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (workspace.Settings, *workspace.Templates, error) {
 	s, err := workspace.SettingsFromEnv(env)
 	if err != nil {
-		return workspace.Settings{}, err
+		return workspace.Settings{}, nil, err
 	}
 	var ts *workspace.Templates
 	if s.TemplatesFile != "" {
 		ts, err = workspace.LoadTemplates(s.TemplatesFile, uint32(uid))
 		if err != nil {
-			return workspace.Settings{}, fmt.Errorf("workspace.templates_file: %w", err)
+			return workspace.Settings{}, nil, fmt.Errorf("workspace.templates_file: %w", err)
 		}
 	}
 	// The lifecycle file's own refusals are reported by the lifecycle check; here only a readable one is cross-checked.
@@ -47,33 +54,33 @@ func workspaceStartupWith(env func(string) string, uid int, d workspaceDeps) (wo
 			roots = append(roots, workspace.RootTemplate{Path: r.Path, Template: r.Template})
 		}
 		if err := workspace.CheckRootTemplates(s, ts, roots); err != nil {
-			return workspace.Settings{}, err
+			return workspace.Settings{}, nil, err
 		}
 	}
 	if s.Provider == workspace.DefaultKind {
-		return s, nil
+		return s, ts, nil
 	}
 	// ADR-038 A1 RG1: validation only (no pull, no network): each template against the registry keys, and the credential file references by mode and owner (never opened).
 	if err := workspace.CheckTemplateRegistries(s, ts); err != nil {
-		return workspace.Settings{}, fmt.Errorf("workspace.templates_file: %w", err)
+		return workspace.Settings{}, nil, fmt.Errorf("workspace.templates_file: %w", err)
 	}
 	if err := workspace.CheckOwnRegistryCredentials(s, uint32(uid), ownerUID); err != nil {
-		return workspace.Settings{}, err
+		return workspace.Settings{}, nil, err
 	}
 	if err := docker.CheckSocket(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid)); err != nil {
-		return workspace.Settings{}, fmt.Errorf("workspace.docker.host: %w", err)
+		return workspace.Settings{}, nil, fmt.Errorf("workspace.docker.host: %w", err)
 	}
 	if ov := env(envOverlayDir); ov != "" && nestedOrSame(s.StateDir, ov) {
-		return workspace.Settings{}, errors.New("workspace.state_dir must be a directory of its own: it is the overlay directory (" + envOverlayDir + "), or one of them is inside the other, and both take overlay.lock")
+		return workspace.Settings{}, nil, errors.New("workspace.state_dir must be a directory of its own: it is the overlay directory (" + envOverlayDir + "), or one of them is inside the other, and both take overlay.lock")
 	}
 	base := env("OPENCODE_URL")
 	if base == "" {
 		base = defaultOpenCode
 	}
 	if level, msg := openCodeUserFinding(base, uid, d.procNet); level == "warn" {
-		return workspace.Settings{}, errors.New("workspace.provider " + s.Provider + " is refused while the OpenCode server runs as the Bridge's own user (ADR-038 H1, docs/deploy/OPENCODE-SEPARATE-USER.md): " + msg)
+		return workspace.Settings{}, nil, errors.New("workspace.provider " + s.Provider + " is refused while the OpenCode server runs as the Bridge's own user (ADR-038 H1, docs/deploy/OPENCODE-SEPARATE-USER.md): " + msg)
 	}
-	return workspace.Settings{}, errors.New("workspace.provider " + s.Provider + ": the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet: OpenCode per workspace is W3 and Claude W4")
+	return s, ts, nil
 }
 
 // resolveExisting resolves the links of the longest existing prefix of p and keeps the rest as written (review #1162 F6): a directory that does not exist yet is compared by where it
@@ -102,9 +109,17 @@ func nestedOrSame(a, b string) bool {
 }
 
 func checkWorkspace(rep *report, env func(string) string, uid int) {
-	s, err := workspaceStartup(env, uid)
+	checkWorkspaceWith(rep, env, uid, prodWorkspaceDeps())
+}
+
+func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspaceDeps) {
+	s, err := workspaceStartupWith(env, uid, d)
 	if err != nil {
 		rep.refuse("workspace: %v", err)
+		return
+	}
+	if s.Provider == "docker" {
+		rep.ok("workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)")
 		return
 	}
 	if s.TemplatesFile != "" {
