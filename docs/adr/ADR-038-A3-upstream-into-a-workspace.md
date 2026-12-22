@@ -26,6 +26,7 @@ code-server. Every claim about the daemon, the kernel or the two servers that no
   `reExecStart` and `reExecJSON`. `ExecBody` has no field for a user or a privilege (its `Tty` is never set), so an exec runs as the container's own user. `StartExec` upgrades the connection to a raw
   stream whose output is multiplexed in 8-byte-header frames (`demux`, `internal/workspace/docker/claude.go`, frames up to 1 MiB). Three users of it exist: the Claude spawner
   (`internal/workspace/docker/claude.go:101`), the sandbox probe, and the agent's holder question (`internal/workspace/docker/agent.go`).
+- **This supersedes the older remark.** ADR-038 W3 (DESIGN-QUESTION 1) and A1 CS1 (DESIGN-QUESTION 1) say that an exec-attach stream needs "an allowlist change". That was written before the exec calls existed in the allowlist: W4 added the three (and AG1 uses them), so A3 supersedes the older remark and option A needs none.
 - **The wrapper is in every apps workspace.** `cirak-ws-run` (`cmd/cirak-ws-run/main.go`, `internal/workspace/wsrun/run.go`) comes from the pinned read-only volume mounted at `/opt/cirak` for any
   template that enables an app, and its `version` is run at start (`internal/workspace/docker/apps.go:202`). A template with **no** app has no volume and no wrapper.
 - **Exec counts as a human.** `Attached` (`internal/workspace/docker/attached.go`) counts the exec instances of the container that the runner did not start and that still run as an attached human; an
@@ -64,6 +65,7 @@ The server in the container listens on a socket file in a directory bind-mounted
 
 Findings that are not in the table:
 
+- **A and the container's own limits.** A relay exec is a process in the workspace's cgroup, so it counts against the template's `PidsLimit` and its memory limit (`internal/workspace/docker/body.go`): 64 concurrent relays next to a busy workspace could be refused by the container's own limits, and the page's own processes could starve the relays. UNVERIFIED (W7 step 3).
 - **A and `Attached`.** A relay exec is a foreign exec to `Attached` unless it is in the runner's own set, and a finished one leaves the set (`ownDrop`) and becomes a foreign id: with many relays
   `len(foreign) > maxExecInspects` would make the human count unreliable (the idle stop and the Claude start read it). Whether the daemon keeps finished exec ids in the container's `ExecIDs` is
   UNVERIFIED (W7 step 3); the existing agent question has the same shape and was never measured at volume. A needs a bounded set of relay ids that stays out of the count after they finish.
@@ -101,7 +103,7 @@ Steps to add to `docs/runbooks/ADR-038-W7-live-check.md` (**not edited here**: t
 
 1. **The relay round trip.** In a probe workspace with the wrapper from the volume, `cirak-ws-run relay 4096` reaches `opencode serve` and `relay 8080` reaches code-server; 1 MiB of random bytes crosses both ways unchanged; the exec's `id -u` is the container user; the relay is not reachable from another workspace's container.
 2. **The half-close and the end.** Closing the Bridge's side ends the relay and the exec; a server that closes first ends the Bridge's side; record whether closing only the Bridge's write side delivers EOF to the exec's stdin (the design must not need it).
-3. **Cost and `ExecIDs`.** Open 200 relay connections one after the other: record the exec create, start and end latency, the daemon's memory, **whether the container's `ExecIDs` keeps the finished ids** and what `Attached` then answers; one page load of code-server through the gate with `DisableKeepAlives`: the number of execs and the time.
+3. **Cost and `ExecIDs`.** Open 200 relay connections one after the other: record the exec create, start and end latency, the daemon's memory, **whether the container's `ExecIDs` keeps the finished ids** and what `Attached` then answers; one page load of code-server through the gate with `DisableKeepAlives`: the number of execs and the time; the pids and memory used by 64 concurrent relays against the template's `PidsLimit` and memory limit (a relay refused by the container's own limits is the expected failure, and it must end as a closed connection, not a hang).
 4. **Restart.** On a restart (stop, then start) of the workspace with a connection open: the Bridge sees the end, a new connection works, nothing is left to repair.
 5. **The allowlist.** After steps 1 to 4, `Engine.Refused()` is 0 and no other call than the three exec calls was added.
 6. **If the maintainer picks B or C instead:** a socket in a bind-mounted directory, made by the Bridge (for B) or by the container user (for C), tried from the container user and from the Bridge, with the mode and group recorded; and a planted symlink at the socket path.

@@ -180,7 +180,7 @@ func TestADR038A3IsLinkedFromTheRecordsThatLeftTheQuestionOpen(t *testing.T) {
 // Review #1519 F1: A3 says the allowlist needs no change, and the W3 and A1 CS1 remarks (an allowlist change) are older: A3 says so, and the two links say so too.
 func TestADR038A3SupersedesTheOlderAllowlistRemark(t *testing.T) {
 	s := a3Text(t)
-	a3Need(t, "section 1", a3Section(t, s, "## 1. What exists"), "supersedes the older remark", "ADR-038 W3", "A1 CS1", "W4", "AG1", "an allowlist change")
+	a3Need(t, "section 1", a3Section(t, s, "## 1. What exists"), "**This supersedes the older remark.**", "so A3 supersedes the older remark", "ADR-038 W3", "A1 CS1", "W4", "AG1", "an allowlist change")
 	for _, f := range []string{"docs/adr/ADR-038-workspace-providers.md", "docs/adr/ADR-038-A1-deployment-and-toolchain.md"} {
 		b, err := os.ReadFile("../../" + f)
 		if err != nil {
