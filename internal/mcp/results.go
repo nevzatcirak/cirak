@@ -374,7 +374,7 @@ func shrink(v ResultView, limit int) ResultView {
 			v.Truncated = true
 		default:
 			// nothing optional is left; if the response is still over the limit, the execution object itself is (it is bounded: its error string is capped), so stop
-			v.Summary = &ResultSummary{MessageCount: sum.MessageCount, FinalTextAbsent: sum.FinalTextAbsent}
+			v.Summary = &ResultSummary{MessageCount: sum.MessageCount}
 			v.Truncated = true
 			minimal = true
 		}

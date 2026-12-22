@@ -50,6 +50,9 @@ func TestTheFinalTextOfAClaudeRunIsItsLastAssistantText(t *testing.T) {
 			"Working on it.", "rec_2", false},
 		"interrupted after a text": {[]claudecode.Record{claudeTurnStart(1, id), claudeText(2, id, "Partial answer"), claudeTurnEnd(3, id, "interrupted")},
 			"Partial answer", "rec_2", false},
+		"a non-text block that carries text is not the answer": {[]claudecode.Record{claudeTurnStart(1, id), claudeText(2, id, "The answer."),
+			{Seq: 3, ExecutionID: id, Kind: claudecode.KindAssistantBlock, Block: &claudecode.Block{Type: "thinking", Text: "not for the result"}, At: time.Unix(1700000003, 0)}},
+			"The answer.", "rec_2", false},
 		"no assistant text at all": {[]claudecode.Record{claudeTurnStart(1, id), claudeToolUse(2, id), claudeToolResult(3, id), claudeTurnEnd(4, id, "completed")},
 			"", "", true},
 	} {
