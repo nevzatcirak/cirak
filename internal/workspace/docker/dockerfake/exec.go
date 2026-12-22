@@ -1,4 +1,4 @@
-package docker
+package dockerfake
 
 import (
 	"crypto/rand"
@@ -28,7 +28,7 @@ func newExecID() string {
 }
 
 // mapPath maps a container path to the host through the container's bind mounts (the longest target wins); a path under no mount is returned unchanged.
-func mapPath(c *fakeContainer, p string) string {
+func mapPath(c *Container, p string) string {
 	best, src := "", ""
 	if hc, ok := c.Body["HostConfig"].(map[string]any); ok {
 		ms, _ := hc["Mounts"].([]any)
@@ -48,14 +48,14 @@ func mapPath(c *fakeContainer, p string) string {
 }
 
 type muxWriter struct {
-	mu     *sync.Mutex
+	Mu     *sync.Mutex
 	w      io.Writer
 	stream byte
 }
 
 func (m muxWriter) Write(p []byte) (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
 	var h [8]byte
 	h[0] = m.stream
 	binary.BigEndian.PutUint32(h[4:], uint32(len(p)))
@@ -65,7 +65,7 @@ func (m muxWriter) Write(p []byte) (int, error) {
 	return m.w.Write(p)
 }
 
-func strs(v any) []string {
+func Strs(v any) []string {
 	a, _ := v.([]any)
 	out := make([]string, 0, len(a))
 	for _, x := range a {
@@ -75,13 +75,13 @@ func strs(v any) []string {
 	return out
 }
 
-func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string, body []byte) bool {
+func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, body []byte) bool {
 	switch {
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/exec"):
-		d.mu.Lock()
-		defer d.mu.Unlock()
+		d.Mu.Lock()
+		defer d.Mu.Unlock()
 		name := strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/exec")
-		c := d.containers[name]
+		c := d.Containers[name]
 		if c == nil {
 			writeJSON(w, 404, map[string]string{"message": "no such container"})
 			return true
@@ -93,44 +93,44 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		var b map[string]any
 		_ = json.Unmarshal(body, &b)
 		id := newExecID()
-		d.execs[id] = &fakeExec{Container: name, Body: b}
+		d.Execs[id] = &Exec{Container: name, Body: b}
 		writeJSON(w, 201, map[string]string{"Id": id})
 		return true
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/json"):
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		e := d.execs[strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/json")]
+		d.Mu.Lock()
+		defer d.Mu.Unlock()
+		e := d.Execs[strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/json")]
 		if e == nil {
 			writeJSON(w, 404, map[string]string{"message": "no such exec"})
 			return true
 		}
 		question := false // AG1: execRunning is about the run's exec, not the holder question before it
-		if c := strs(e.Body["Cmd"]); len(c) >= 2 && c[0] == AgentPath && c[1] == "holders" {
+		if c := Strs(e.Body["Cmd"]); len(c) >= 2 && c[0] == d.P.AgentPath && c[1] == "holders" {
 			question = true
 		}
-		writeJSON(w, 200, map[string]any{"Running": e.Running || d.execRunning && !question, "ExitCode": e.Exit, "Pid": 4242})
+		writeJSON(w, 200, map[string]any{"Running": e.Running || d.ExecRunning && !question, "ExitCode": e.Exit, "Pid": 4242})
 		return true
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/start"):
-		d.mu.Lock()
-		e := d.execs[strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/start")]
-		var c *fakeContainer
+		d.Mu.Lock()
+		e := d.Execs[strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/start")]
+		var c *Container
 		if e != nil {
-			c = d.containers[e.Container]
+			c = d.Containers[e.Container]
 		}
 		if e == nil || c == nil || e.Started {
-			d.mu.Unlock()
+			d.Mu.Unlock()
 			writeJSON(w, 404, map[string]string{"message": "no such exec"})
 			return true
 		}
-		if d.failExecStart {
-			d.mu.Unlock()
+		if d.FailExecStart {
+			d.Mu.Unlock()
 			writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET"})
 			return true
 		}
 		e.Started, e.Running = true, true
-		script, claudeMode, probeMode := d.execScript, d.claudeMode, d.probeMode
-		relayDial := d.relayDial
-		d.mu.Unlock()
+		script, claudeMode, probeMode := d.ExecScript, d.ClaudeMode, d.ProbeMode
+		relayDial := d.RelayDial
+		d.Mu.Unlock()
 		conn, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			return true
@@ -141,27 +141,27 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 		var mu sync.Mutex
 		so, se := muxWriter{&mu, conn, 1}, muxWriter{&mu, conn, 2}
 		var code int
-		if cmd := strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == AgentPath && cmd[1] == "holders" {
-			code = d.serveHolders(cmd[1:], so, se)
+		if cmd := Strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == d.P.AgentPath && cmd[1] == "holders" {
+			code = d.ServeHolders(cmd[1:], so, se)
 		} else if script != nil {
 			code = script(so, se, conn)
 		} else {
-			cmd := strs(e.Body["Cmd"])
-			if len(cmd) == 2 && cmd[0] != WrapperPath && strings.HasPrefix(cmd[0], AppsMount+"/bin/") && cmd[1] == "--version" { // VP1: an app's probe
-				d.mu.Lock()
-				code = d.appExit[cmd[0]]
-				d.mu.Unlock()
+			cmd := Strs(e.Body["Cmd"])
+			if len(cmd) == 2 && cmd[0] != d.P.WrapperPath && strings.HasPrefix(cmd[0], d.P.AppsMount+"/bin/") && cmd[1] == "--version" { // VP1: an app's probe
+				d.Mu.Lock()
+				code = d.AppExit[cmd[0]]
+				d.Mu.Unlock()
 				if code != 0 {
 					_, _ = se.Write([]byte("DAEMONSECRET"))
-				} else if d.appBigOf(cmd[0]) {
+				} else if d.AppBigOf(cmd[0]) {
 					_, _ = so.Write(make([]byte, 5000))
 				} else {
 					_, _ = so.Write([]byte("app 1.0\n"))
 				}
-			} else if len(cmd) == 0 || cmd[0] != WrapperPath {
+			} else if len(cmd) == 0 || cmd[0] != d.P.WrapperPath {
 				code = 126
-			} else if len(cmd) == 2 && cmd[1] == "version" && d.appExitOf(cmd[0]) != 0 { // VP1: the wrapper itself that cannot run
-				code = d.appExitOf(cmd[0])
+			} else if len(cmd) == 2 && cmd[1] == "version" && d.AppExitOf(cmd[0]) != 0 { // VP1: the wrapper itself that cannot run
+				code = d.AppExitOf(cmd[0])
 				_, _ = se.Write([]byte("DAEMONSECRET"))
 			} else {
 				args := append([]string(nil), cmd[1:]...)
@@ -169,7 +169,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 				o.Dial = relayDial
 				mode := claudeMode
 				for i, a := range args {
-					if a == "--" && i+1 < len(args) && args[i+1] == ClaudePath {
+					if a == "--" && i+1 < len(args) && args[i+1] == d.P.ClaudePath {
 						args[i+1] = os.Args[0]
 					}
 				}
@@ -177,7 +177,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 					mode = probeMode
 					o.Bwrap, o.Socat, o.ProbeCmd = os.Args[0], os.Args[0], []string{"/bin/true"}
 				}
-				for _, kv := range strs(e.Body["Env"]) {
+				for _, kv := range Strs(e.Body["Env"]) {
 					k, v, _ := strings.Cut(kv, "=")
 					o.Env = append(o.Env, k+"="+mapPath(c, v))
 				}
@@ -185,24 +185,24 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 				code = wsrun.Run(args, o)
 			}
 		}
-		d.mu.Lock()
+		d.Mu.Lock()
 		e.Running, e.Exit = false, code
-		d.mu.Unlock()
+		d.Mu.Unlock()
 		return true
 	}
 	return false
 }
 
 // relayExecs are the bodies of the execs whose command is the wrapper's relay.
-func (d *fakeDaemon) relayExecs() []map[string]any {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+func (d *Daemon) RelayExecs() []map[string]any {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 	var out []map[string]any
-	for _, rq := range d.reqs {
+	for _, rq := range d.Reqs {
 		if strings.HasSuffix(rq.Path, "/exec") {
 			var b map[string]any
 			_ = json.Unmarshal(rq.Body, &b)
-			if c := strs(b["Cmd"]); len(c) >= 2 && c[0] == WrapperPath && c[1] == "relay" {
+			if c := Strs(b["Cmd"]); len(c) >= 2 && c[0] == d.P.WrapperPath && c[1] == "relay" {
 				out = append(out, b)
 			}
 		}
@@ -210,48 +210,48 @@ func (d *fakeDaemon) relayExecs() []map[string]any {
 	return out
 }
 
-func (d *fakeDaemon) appExitOf(path string) int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.appExit[path]
+func (d *Daemon) AppExitOf(path string) int {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	return d.AppExit[path]
 }
 
-func (d *fakeDaemon) appBigOf(path string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.appBig[path]
+func (d *Daemon) AppBigOf(path string) bool {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	return d.AppBig[path]
 }
 
-// agentProc is a fake /proc of a workspace for the real agent: pid -> exe, cwd (uid 1000, comm claude).
-type agentProc map[int][2]string
+// AgentProc is a fake /proc of a workspace for the real agent: pid -> exe, cwd (uid 1000, comm claude).
+type AgentProc map[int][2]string
 
-func (a agentProc) PIDs() ([]int, error) {
+func (a AgentProc) PIDs() ([]int, error) {
 	var out []int
 	for pid := range a {
 		out = append(out, pid)
 	}
 	return out, nil
 }
-func (a agentProc) Owner(int) (uint32, error)     { return 1000, nil }
-func (a agentProc) Exe(pid int) (string, error)   { return a[pid][0], nil }
-func (a agentProc) Cwd(pid int) (string, error)   { return a[pid][1], nil }
-func (a agentProc) Cmdline(int) ([]string, error) { return nil, nil }
-func (a agentProc) Comm(int) (string, error)      { return "claude", nil }
-func (a agentProc) PPid(int) (int, error)         { return 1, nil }
+func (a AgentProc) Owner(int) (uint32, error)     { return 1000, nil }
+func (a AgentProc) Exe(pid int) (string, error)   { return a[pid][0], nil }
+func (a AgentProc) Cwd(pid int) (string, error)   { return a[pid][1], nil }
+func (a AgentProc) Cmdline(int) ([]string, error) { return nil, nil }
+func (a AgentProc) Comm(int) (string, error)      { return "claude", nil }
+func (a AgentProc) PPid(int) (int, error)         { return 1, nil }
 
 // serveHolders is the agent's side of the holder question in the fake container: the real wrapper and agent, or a hostile one.
-func (d *fakeDaemon) serveHolders(args []string, so, se io.Writer) int {
-	d.mu.Lock()
-	mode, pfs, hook := d.agentMode, d.agentFS, d.agentHook
-	d.agentHook = nil
-	d.mu.Unlock()
+func (d *Daemon) ServeHolders(args []string, so, se io.Writer) int {
+	d.Mu.Lock()
+	mode, pfs, hook := d.AgentMode, d.AgentFS, d.AgentHook
+	d.AgentHook = nil
+	d.Mu.Unlock()
 	if hook != nil {
 		hook()
 	}
 	if pfs == nil {
-		pfs = agentProc{}
+		pfs = AgentProc{}
 	}
-	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: []string{AppsMount + "/bin"}}, Self: 1, Now: time.Now}
+	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: []string{d.P.AppsMount + "/bin"}}, Self: 1, Now: time.Now}
 	answer := func(dir, nonce, verdict string, at time.Time) {
 		b, _ := json.Marshal(wsagent.Answer{V: wsagent.Version, Dir: dir, Nonce: nonce, Verdict: verdict, At: at.UTC().Format(time.RFC3339Nano)})
 		_, _ = so.Write(append(b, '\n'))

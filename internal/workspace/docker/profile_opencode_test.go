@@ -52,12 +52,12 @@ func TestTheOpenCodeBodyIsRenderedIntoAPrivateFileAndBoundReadOnly(t *testing.T)
 		t.Errorf("the mount: %v", m)
 	}
 	// the key reaches the daemon in no body, path, Env, Cmd or label, and the record holds the file's name and no value
-	for _, q := range pr.d.requests() {
+	for _, q := range pr.d.Requests() {
 		if bytes.Contains(q.Body, []byte(ocKey)) || strings.Contains(q.Path+q.Query, ocKey) {
 			t.Fatalf("a request to the daemon carries the key: %s %s", q.Method, q.Path)
 		}
 	}
-	c := pr.d.containers["cirak-ws-"+string(wsA)]
+	c := pr.d.Containers["cirak-ws-"+string(wsA)]
 	if raw, _ := json.Marshal(c); bytes.Contains(raw, []byte(ocKey)) {
 		t.Error("the container as the daemon holds it carries the key")
 	}
@@ -65,7 +65,7 @@ func TestTheOpenCodeBodyIsRenderedIntoAPrivateFileAndBoundReadOnly(t *testing.T)
 	if raw, _ := json.Marshal(rec); bytes.Contains(raw, []byte(ocKey)) || rec.Profile != "oc" || rec.ProfileVersion != 6 || !contains(rec.ProfileFiles, "opencode") {
 		t.Errorf("record %+v", rec)
 	}
-	if pr.d.count("POST", "/exec") != 0 {
+	if pr.d.Count("POST", "/exec") != 0 {
 		t.Error("an exec was created")
 	}
 }
@@ -100,8 +100,8 @@ func TestABodyWithAKeyIsRefusedWhileTheGateIsClosedAndNothingIsWritten(t *testin
 	pr := newProfRig(t, func(c *ProfilesConfig) { c.SecretsGate = false })
 	_, err := pr.create(t, "ocdev")
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonProfileSecrets)
-	if len(pr.d.requests()) != 0 || len(pr.sink.files) != 0 || len(pr.src.opens) != 0 {
-		t.Errorf("a half-start: %d requests, %d files, %v", len(pr.d.requests()), len(pr.sink.files), pr.src.opens)
+	if len(pr.d.Requests()) != 0 || len(pr.sink.files) != 0 || len(pr.src.opens) != 0 {
+		t.Errorf("a half-start: %d requests, %d files, %v", len(pr.d.Requests()), len(pr.sink.files), pr.src.opens)
 	}
 }
 
@@ -109,7 +109,7 @@ func TestABodyOutsideTheSchemaIsRefusedAtRenderBeforeTheDaemon(t *testing.T) {
 	pr := newProfRig(t, nil)
 	_, err := pr.create(t, "ocbad")
 	wantErr(t, err, workspace.CodeInvalid, workspace.ReasonProfileInvalid)
-	if len(pr.d.requests()) != 0 || len(pr.sink.files) != 0 {
+	if len(pr.d.Requests()) != 0 || len(pr.sink.files) != 0 {
 		t.Error("a half-start")
 	}
 	// a body that is valid but not in the canonical form the store keeps is refused too: a render never trusts a hand-made string
@@ -124,7 +124,7 @@ func TestAReferenceToASecretTheProfileNoLongerHoldsIsARefusalBeforeTheDaemon(t *
 	pr := newProfRig(t, nil)
 	_, err := pr.create(t, "ocmissing")
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonSecretMissing)
-	if len(pr.d.requests()) != 0 || len(pr.sink.files) != 0 {
+	if len(pr.d.Requests()) != 0 || len(pr.sink.files) != 0 {
 		t.Error("a half-start")
 	}
 }
@@ -157,7 +157,7 @@ func TestAFailedKeyReadLeavesNoFileOfTheBody(t *testing.T) {
 	if _, ok := pr.sink.files[ocDir()+"/opencode.json"]; ok {
 		t.Error("a file of the body exists")
 	}
-	if pr.d.containers["cirak-ws-"+string(wsA)] != nil {
+	if pr.d.Containers["cirak-ws-"+string(wsA)] != nil {
 		t.Error("a container was created after a failed render")
 	}
 }

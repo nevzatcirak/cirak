@@ -156,7 +156,7 @@ func (pr *profRig) create(t *testing.T, tpl string) (workspace.Workspace, error)
 
 func mountsOf(t *testing.T, r *rig) []map[string]any {
 	t.Helper()
-	c := r.d.containers["cirak-ws-"+string(wsA)]
+	c := r.d.Containers["cirak-ws-"+string(wsA)]
 	if c == nil {
 		t.Fatal("no container")
 	}
@@ -211,12 +211,12 @@ func TestAProfileWithSecretsIsBoundReadOnlyAndNeverReachesTheDaemonAsAValue(t *t
 	if w := pr.sink.files[dir+"/secrets/github_token"]; string(w.data) != canarySecret || w.perm != 0o600 {
 		t.Errorf("the secret file: %q %v", w.data, w.perm)
 	}
-	for _, q := range pr.d.requests() {
+	for _, q := range pr.d.Requests() {
 		if bytes.Contains(q.Body, []byte(canarySecret)) || strings.Contains(q.Path+q.Query, canarySecret) || bytes.Contains(q.Body, []byte("second-value-777")) {
 			t.Fatalf("a request to the daemon carries a value: %s %s", q.Method, q.Path)
 		}
 	}
-	c := pr.d.containers["cirak-ws-"+string(wsA)]
+	c := pr.d.Containers["cirak-ws-"+string(wsA)]
 	raw, _ := json.Marshal(c)
 	if bytes.Contains(raw, []byte(canarySecret)) {
 		t.Error("the container as the daemon holds it carries a value")
@@ -238,7 +238,7 @@ func TestAProfileWithSecretsIsBoundReadOnlyAndNeverReachesTheDaemonAsAValue(t *t
 			t.Fatal("the Bridge's environment holds a value")
 		}
 	}
-	if pr.d.count("POST", "/exec") != 0 {
+	if pr.d.Count("POST", "/exec") != 0 {
 		t.Error("an exec was created at create")
 	}
 }
@@ -339,7 +339,7 @@ func TestAnUntrustedTemplateIsRefusedAProfileWithASecret(t *testing.T) {
 	pr := newProfRig(t, nil)
 	_, err := pr.create(t, "untrusted")
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonProfileUntrusted)
-	if n := len(pr.d.requests()); n != 0 {
+	if n := len(pr.d.Requests()); n != 0 {
 		t.Errorf("the daemon was touched %d times", n)
 	}
 	if len(pr.st.recs) != 0 || len(pr.sink.files) != 0 || len(pr.src.opens) != 0 {
@@ -361,7 +361,7 @@ func TestAMissingProfileIsAClosedRefusalBeforeTheDaemon(t *testing.T) {
 	pr := newProfRig(t, nil)
 	_, err := pr.create(t, "ghost")
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonProfileMissing)
-	if len(pr.d.requests()) != 0 || len(pr.st.recs) != 0 {
+	if len(pr.d.Requests()) != 0 || len(pr.st.recs) != 0 {
 		t.Error("a half-start")
 	}
 	// no profile store at all: a named profile cannot exist
@@ -371,7 +371,7 @@ func TestAMissingProfileIsAClosedRefusalBeforeTheDaemon(t *testing.T) {
 	})
 	_, err = r.p.Create(context.Background(), workspace.Spec{ID: wsA, Root: "/srv/work/proj", Template: "dev"})
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonProfileMissing)
-	if len(r.d.requests()) != 0 {
+	if len(r.d.Requests()) != 0 {
 		t.Error("the daemon was touched")
 	}
 }
@@ -383,7 +383,7 @@ func TestAnExpiredSecretIsAClosedRefusal(t *testing.T) {
 	pr.src.profiles["team-a"] = p
 	_, err := pr.create(t, "dev")
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonSecretExpired)
-	if len(pr.d.requests()) != 0 || len(pr.sink.files) != 0 {
+	if len(pr.d.Requests()) != 0 || len(pr.sink.files) != 0 {
 		t.Error("something was made")
 	}
 	p.Secrets[0].Expires = time.Date(2026, 12, 21, 12, 0, 1, 0, time.UTC)
@@ -397,7 +397,7 @@ func TestAProfileWithASecretIsRefusedWhileTheGateOfTheRecordIsClosed(t *testing.
 	pr := newProfRig(t, func(c *ProfilesConfig) { c.SecretsGate = false })
 	_, err := pr.create(t, "dev")
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonProfileSecrets)
-	if len(pr.d.requests()) != 0 || len(pr.src.opens) != 0 {
+	if len(pr.d.Requests()) != 0 || len(pr.src.opens) != 0 {
 		t.Error("something was made or read")
 	}
 	// a profile with no secret is unaffected by the gate
@@ -435,7 +435,7 @@ func TestWhatTheRenderDoesNotAcceptIsRefusedBeforeTheDaemon(t *testing.T) {
 		if !errors.As(err, &we) || we.Reason != workspace.ReasonProfileInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
-		if len(pr.d.requests()) != 0 || len(pr.sink.files) != 0 {
+		if len(pr.d.Requests()) != 0 || len(pr.sink.files) != 0 {
 			t.Errorf("%s: something was made", name)
 		}
 	}
@@ -459,7 +459,7 @@ func TestAFailedWriteLeavesAFailedRecordAndNoMount(t *testing.T) {
 	if rec := pr.st.recs[wsA]; rec.Status != workspace.StatusFailed {
 		t.Errorf("record %+v", rec)
 	}
-	if pr.d.count("POST", "/containers/create") != 0 {
+	if pr.d.Count("POST", "/containers/create") != 0 {
 		t.Error("a container was made from a half render")
 	}
 }
@@ -479,16 +479,16 @@ func TestARenderWithNoSecretIsByteIdenticalToToday(t *testing.T) {
 		if _, err := pr.create(t, tpl); err != nil {
 			t.Fatalf("%s: %v", tpl, err)
 		}
-		a, _ := json.Marshal(plain.d.containers["cirak-ws-"+string(wsA)].Body)
-		b, _ := json.Marshal(pr.d.containers["cirak-ws-"+string(wsA)].Body)
+		a, _ := json.Marshal(plain.d.Containers["cirak-ws-"+string(wsA)].Body)
+		b, _ := json.Marshal(pr.d.Containers["cirak-ws-"+string(wsA)].Body)
 		if !bytes.Equal(a, b) {
 			t.Errorf("%s: the create body changed:\n%s\n%s", tpl, a, b)
 		}
 		var sa, sb []string
-		for _, q := range plain.d.requests() {
+		for _, q := range plain.d.Requests() {
 			sa = append(sa, q.Method+" "+q.Path)
 		}
-		for _, q := range pr.d.requests() {
+		for _, q := range pr.d.Requests() {
 			sb = append(sb, q.Method+" "+q.Path)
 		}
 		if !reflect.DeepEqual(sa, sb) {
@@ -549,7 +549,7 @@ func TestARestartRendersTheCurrentValuesAndClearsTheStaleMarker(t *testing.T) {
 	if rec := pr.st.recs[wsA]; rec.ProfileVersion != 5 || workspace.ProfileStale(rec.ProfileVersion, 5) {
 		t.Errorf("record after the restart %+v", rec)
 	}
-	for _, q := range pr.d.requests() {
+	for _, q := range pr.d.Requests() {
 		if bytes.Contains(q.Body, []byte(canarySecret)) {
 			t.Fatalf("a request holds a value: %s %s", q.Method, q.Path)
 		}
@@ -606,13 +606,13 @@ func TestARestartIsRefusedWhenASecretItNeedsIsExpiredOrGone(t *testing.T) {
 		p.Version = 5
 		mod(&p)
 		pr.src.profiles["team-a"] = p
-		starts := pr.d.count("POST", "/start")
+		starts := pr.d.Count("POST", "/start")
 		err := pr.p.Start(ctx, wsA)
 		var we *workspace.Error
 		if !errors.As(err, &we) || (we.Reason != workspace.ReasonSecretExpired && we.Reason != workspace.ReasonSecretMissing) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if pr.d.count("POST", "/start") != starts {
+		if pr.d.Count("POST", "/start") != starts {
 			t.Errorf("%s: the container was started", name)
 		}
 		if rec := pr.st.recs[wsA]; rec.Status == workspace.StatusRunning {
@@ -687,7 +687,7 @@ func TestAProfileDirectoryThatIsNotThePrivateOneOfTheBridgeIsRefused(t *testing.
 		if len(pr.sink.files) != 0 {
 			t.Errorf("%s: a file was written into it", name)
 		}
-		if pr.d.count("POST", "/containers/create") != 0 {
+		if pr.d.Count("POST", "/containers/create") != 0 {
 			t.Errorf("%s: a container was made", name)
 		}
 	}
@@ -701,12 +701,12 @@ func TestARestartOfAnUntrustedWorkspaceWhoseProfileGainedASecretIsRefused(t *tes
 	if _, err := pr.create(t, "untrusted"); err != nil {
 		t.Fatal(err)
 	}
-	starts := pr.d.count("POST", "/start")
+	starts := pr.d.Count("POST", "/start")
 	p := teamA()
 	p.Version = 3
 	pr.src.profiles["team-a"] = p
 	wantErr(t, pr.p.Start(ctx, wsA), workspace.CodeForbidden, workspace.ReasonProfileUntrusted)
-	if pr.d.count("POST", "/start") != starts {
+	if pr.d.Count("POST", "/start") != starts {
 		t.Error("the container was started")
 	}
 }
@@ -741,8 +741,8 @@ func TestAFormat1TemplateGetsNoProfileEvenWithAConfiguredStore(t *testing.T) {
 	if len(pr.sink.files) != 0 || len(pr.src.opens) != 0 {
 		t.Errorf("something was rendered or read: %v %v", pr.sink.files, pr.src.opens)
 	}
-	a, _ := json.Marshal(ref.d.containers["cirak-ws-"+string(wsA)].Body)
-	b, _ := json.Marshal(pr.d.containers["cirak-ws-"+string(wsA)].Body)
+	a, _ := json.Marshal(ref.d.Containers["cirak-ws-"+string(wsA)].Body)
+	b, _ := json.Marshal(pr.d.Containers["cirak-ws-"+string(wsA)].Body)
 	if !bytes.Equal(a, b) {
 		t.Errorf("the create body changed:\n%s\n%s", a, b)
 	}

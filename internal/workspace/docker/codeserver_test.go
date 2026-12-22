@@ -92,10 +92,10 @@ func TestCodeServerIsTheWorkspacesOwnSocketForARunningWorkspaceAndNothingElse(t 
 		}
 	}
 	// the daemon is the truth: a container that stopped behind the record's back has no endpoint
-	r.d.setState(ContainerName(wsA), "exited")
+	r.d.SetState(ContainerName(wsA), "exited")
 	_, err = r.p.CodeServer(ctx, wsA)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
-	r.d.setState(ContainerName(wsA), "running")
+	r.d.SetState(ContainerName(wsA), "running")
 	if _, err := r.p.CodeServer(ctx, wsA); err != nil {
 		t.Fatalf("running again: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestNoPortIsPublishedForACodeServerWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := 0
-	for _, q := range r.d.requests() {
+	for _, q := range r.d.Requests() {
 		if len(q.Body) == 0 {
 			continue
 		}
@@ -320,7 +320,7 @@ func TestACodeForwarderOpenedWhileStopIsStoppingDoesNotOutliveTheStop(t *testing
 	r := newCSRig(t, nil)
 	r.running(t)
 	ctx := context.Background()
-	r.d.onStop = func() {
+	r.d.OnStop = func() {
 		if _, err := r.p.CodeServer(ctx, wsA); err != nil {
 			t.Errorf("the interleaved CodeServer: %v", err)
 		}

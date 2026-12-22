@@ -89,9 +89,9 @@ func TestARelayExecCarriesAMebibyteBothWaysThroughTheFakeDaemon(t *testing.T) {
 	}
 	defer ln.Close()
 	dl := &relayDialLog{to: ln.Addr().String()}
-	r.d.mu.Lock()
-	r.d.relayDial = dl.dial
-	r.d.mu.Unlock()
+	r.d.Mu.Lock()
+	r.d.RelayDial = dl.dial
+	r.d.Mu.Unlock()
 	up, down := make([]byte, 1<<20), make([]byte, 1<<20)
 	_, _ = rand.Read(up)
 	_, _ = rand.Read(down)
@@ -141,7 +141,7 @@ func TestARelayExecCarriesAMebibyteBothWaysThroughTheFakeDaemon(t *testing.T) {
 	if c := dl.calls(); len(c) != 1 || c[0] != "tcp 127.0.0.1:4096" {
 		t.Errorf("dialled %v", c)
 	}
-	if a := r.d.relayExecs(); len(a) != 1 {
+	if a := r.d.RelayExecs(); len(a) != 1 {
 		t.Errorf("relay execs %v", a)
 	}
 	_ = conn.Close() // the client ends: the relay ends and the exec is over
@@ -160,9 +160,9 @@ func TestARelayExecCarriesAMebibyteBothWaysThroughTheFakeDaemon(t *testing.T) {
 func TestARelayExecWithAnotherPortOrArgumentIsRefusedThroughTheFakeDaemon(t *testing.T) {
 	r := newExecRig(t, nil)
 	dl := &relayDialLog{to: "127.0.0.1:1"}
-	r.d.mu.Lock()
-	r.d.relayDial = dl.dial
-	r.d.mu.Unlock()
+	r.d.Mu.Lock()
+	r.d.RelayDial = dl.dial
+	r.d.Mu.Unlock()
 	for _, cmd := range [][]string{
 		{WrapperPath, "relay", "22"}, {WrapperPath, "relay", "4096", "x"}, {WrapperPath, "relay", "127.0.0.1:4096"}, {WrapperPath, "relay"}, {WrapperPath, "relay", "localhost"},
 	} {
