@@ -12,9 +12,10 @@ import (
 	"unicode/utf8"
 )
 
-// ADR-038 A2 HP1 (D90): the harness profile pages. The dashboard stays read-only: these pages READ the profiles through a separate read-only interface and carry
-// no form and no script in this build (review #1486 P1-1: the script would break the D34 sum of 32 KiB, a maintainer decision; DESIGN-QUESTION 1 of task #1487). A secret is
-// WRITE-ONLY: the model carries only its name, a fingerprint, the set-at time and the expiry; there is no field in which a value could travel.
+// ADR-038 A2 HP1 (D90): the harness profile pages. The dashboard READS the profiles through a separate read-only interface; a change is the page script's POST
+// to the console gate (task #1529, after D94 raised the D34 sum to 40 KiB), which forwards it to the Bridge's profiles socket. A secret is WRITE-ONLY: the model
+// carries only its name, a fingerprint, the set-at time and the expiry; there is no field in which a value could travel, and the value field of the form is
+// never filled by the page.
 
 // ProfileSecretRow is one secret as the page shows it: never its value.
 type ProfileSecretRow struct {
@@ -76,6 +77,9 @@ type profView struct {
 	BlockedText            string
 	List                   []profListRow
 	One                    *profOne
+	// Forms is true when the page carries the forms (every page that read the store); Script when it also loads their script (not in a deployment the
+	// Bridge refuses: the forms are then shown disabled with the reason, D91's rule).
+	Forms, Script bool
 }
 type profListRow struct {
 	Name, Description, Href string
@@ -88,6 +92,7 @@ type profOne struct {
 	Version                                     int
 	Secrets                                     []profSecretRow
 	Workspaces                                  []profWorkspaceRow
+	SecretNames                                 string // the names, space separated: a name in the list is a replace
 }
 type profWorkspaceRow struct {
 	ID            string
@@ -111,6 +116,12 @@ func expiryText(now, exp time.Time) (string, string) {
 	}
 	return exp.UTC().Format("2006-01-02"), ""
 }
+
+// profFieldInputs are the four non-secret fields of a profile, the same in the edit and the create form; the limits are the store's (internal/profiles).
+const profFieldInputs = `<p><label for="pf-description">Description</label> <input id="pf-description" name="description" maxlength="200" value="{{with .One}}{{.Description}}{{end}}" autocomplete="off" class="input"></p>
+<p><label for="pf-model">Default Claude model</label> <input id="pf-model" name="model" maxlength="64" value="{{with .One}}{{.Model}}{{end}}" autocomplete="off" spellcheck="false" class="input"></p>
+<p><label for="pf-git-name">Git user name</label> <input id="pf-git-name" name="git_name" maxlength="100" value="{{with .One}}{{.GitName}}{{end}}" autocomplete="off" class="input"></p>
+<p><label for="pf-git-email">Git user email</label> <input id="pf-git-email" name="git_email" type="email" maxlength="100" value="{{with .One}}{{.GitEmail}}{{end}}" autocomplete="off" spellcheck="false" class="input"></p>`
 
 var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <html lang="en">
@@ -142,8 +153,8 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .One}}<h1 id="h-main">Profile <code>{{.One.Name}}</code></h1>
 <p class="label"><a href="/profiles">All profiles</a> · version {{.One.Version}}</p>
-<div class="card" id="pf-readonly"><p class="label">This page is read-only in this build: the form script is not shipped until the maintainer decides the dashboard script budget (D34, DESIGN-QUESTION 1 of task #1487).{{if .BlockedText}} Changes from the console are also off in this deployment: {{.BlockedText}}.{{end}}</p></div>
-<div class="card">
+{{if .BlockedText}}<div class="card" id="pf-blocked"><p class="label">Changes from the console are off in this deployment: {{.BlockedText}}.</p></div>
+{{end}}<div class="card">
 <h2>Settings</h2>
 <dl>
 <dt>Description</dt><dd>{{if .One.Description}}{{.One.Description}}{{else}}none{{end}}</dd>
@@ -151,7 +162,14 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <dt>Git user name</dt><dd>{{if .One.GitName}}{{.One.GitName}}{{else}}none{{end}}</dd>
 <dt>Git user email</dt><dd>{{if .One.GitEmail}}{{.One.GitEmail}}{{else}}none{{end}}</dd>
 </dl>
-</div>
+{{if .Forms}}<form id="pf-fields" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" action="/profiles/{{.One.Name}}" method="post">
+<fieldset{{if .BlockedText}} disabled{{end}}>
+<legend>Change the settings</legend>
+` + profFieldInputs + `
+<p><button class="btn btn--primary" type="submit" id="pf-fields-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Save the settings</button></p>
+</fieldset>
+</form>
+{{end}}</div>
 <div class="card" id="pf-opencode">
 <h2>OpenCode</h2>
 <p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. A key reference cannot name a secret that holds a harness login (<code>claude_oauth_token</code>, <code>claude_credentials</code>). The rendered file is never shown. A body set or changed after a workspace was created reaches only a new workspace (a restart keeps what the workspace was created with). It is set through <code>POST /profiles/{{.One.Name}}/opencode</code> (no form in this build).</p>
@@ -163,12 +181,22 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{if .One.Secrets}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pf-cap">
 <table class="sessions">
 <caption class="visually-hidden" id="pf-cap">Secrets of profile {{.One.Name}}</caption>
-<thead><tr><th scope="col">Name</th><th scope="col">Fingerprint</th><th scope="col">Set at</th><th scope="col">Expires</th></tr></thead>
+<thead><tr><th scope="col">Name</th><th scope="col">Fingerprint</th><th scope="col">Set at</th><th scope="col">Expires</th>{{if .Script}}<th scope="col">Change</th>{{end}}</tr></thead>
 <tbody>
-{{range .One.Secrets}}<tr data-secret="{{.Name}}"><td><code>{{.Name}}</code></td><td><code>{{.Fingerprint}}</code></td><td>{{.SetAt}}</td><td>{{if .Class}}<span class="{{.Class}}">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</td></tr>
+{{range .One.Secrets}}<tr data-secret="{{.Name}}"><td><code>{{.Name}}</code></td><td><code>{{.Fingerprint}}</code></td><td>{{.SetAt}}</td><td>{{if .Class}}<span class="{{.Class}}">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</td>{{if $.Script}}<td><button class="btn" type="button" data-delete="{{.Name}}" aria-label="Delete the secret {{.Name}}" hidden>Delete</button></td>{{end}}</tr>
 {{end}}</tbody></table></div>
 {{else}}<p>No secret is set.</p>{{end}}
-</div>
+{{if .Forms}}<form id="pf-secret" data-profile="{{.One.Name}}" data-secrets="{{.One.SecretNames}}" action="/profiles/{{.One.Name}}" method="post">
+<fieldset{{if .BlockedText}} disabled{{end}}>
+<legend>Set or replace a secret</legend>
+<p class="label">The value is sent once and never shown again; this page clears it as soon as you save. A name that is already set is replaced.</p>
+<p><label for="pf-sname">Secret name</label> <input id="pf-sname" name="secret" maxlength="32" pattern="[a-z0-9_]{1,32}" required autocomplete="off" spellcheck="false" class="input"></p>
+<p><label for="pf-svalue">Value</label> <input id="pf-svalue" name="value" type="password" autocomplete="new-password" maxlength="1024" required spellcheck="false" class="input"></p>
+<p><label for="pf-sexp">Expires (optional)</label> <input id="pf-sexp" name="expires" type="date" class="input"></p>
+<p><button class="btn btn--primary" type="submit" id="pf-secret-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Save the secret</button></p>
+</fieldset>
+</form>
+{{end}}</div>
 <div class="card">
 <h2>Workspaces</h2>
 {{if .One.Workspaces}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pw-cap">
@@ -191,9 +219,23 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{range .List}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td>{{.Description}}</td><td>{{.Version}}</td><td>{{.Secrets}}</td><td>{{.Soonest}}</td></tr>
 {{end}}</tbody></table></div>
 </div>
-{{end}}</section>
+{{if .BlockedText}}<div class="card" id="pf-blocked"><p class="label">Changes from the console are off in this deployment: {{.BlockedText}}.</p></div>
+{{end}}{{if .Forms}}<div class="card">
+<form id="pf-create" data-version="0" action="/profiles" method="post">
+<fieldset{{if .BlockedText}} disabled{{end}}>
+<legend>Create a profile</legend>
+<p><label for="pf-name">Name</label> <input id="pf-name" name="name" maxlength="32" pattern="[a-z0-9-]{1,32}" required autocomplete="off" spellcheck="false" class="input"> <span class="label">a-z, 0-9 and -; <code>default</code> is the profile a template without a <code>profile</code> field gets</span></p>
+` + profFieldInputs + `
+<p><button class="btn btn--primary" type="submit" id="pf-create-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Create the profile</button></p>
+</fieldset>
+</form>
+</div>
+{{end}}{{end}}{{if .Forms}}<p class="label" id="pf-result" role="status" aria-live="polite"></p>
+{{if .Script}}<noscript><p class="label">The forms need the page script.</p></noscript>
+{{end}}{{end}}</section>
 </main>
-</body>
+{{if .Script}}<script src="/` + scriptProfiles + `"></script>
+{{end}}</body>
 </html>
 `))
 
@@ -223,6 +265,7 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 					v.BlockedText = profileBlockedSentences["owner_unknown"]
 				}
 			}
+			v.Forms, v.Script = true, v.BlockedText == ""
 			now := m.Now
 			if now.IsZero() {
 				now = time.Now()
@@ -247,6 +290,10 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 							fp = "unknown"
 						}
 						o.Secrets = append(o.Secrets, profSecretRow{Name: s.Name, Fingerprint: fp, SetAt: s.SetAt.UTC().Format("2006-01-02 15:04 UTC"), Expires: exp, Class: cls})
+						if o.SecretNames != "" {
+							o.SecretNames += " "
+						}
+						o.SecretNames += s.Name
 					}
 					for _, w := range p.Workspaces {
 						if len(o.Workspaces) >= maxProfileWorkspaces {

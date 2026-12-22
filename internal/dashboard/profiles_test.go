@@ -67,7 +67,7 @@ func TestProfilesSourceMethodSetIsOneRead(t *testing.T) {
 	}
 }
 
-func TestTheProfileListShowsNamesAndTheNextExpiryAndNoForm(t *testing.T) {
+func TestTheProfileListShowsNamesAndTheNextExpiryAndNoValue(t *testing.T) {
 	rec := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles")
 	body := rec.Body.String()
 	if rec.Code != 200 || !strings.Contains(body, `<h1 id="h-main">Harness profiles</h1>`) {
@@ -78,7 +78,8 @@ func TestTheProfileListShowsNamesAndTheNextExpiryAndNoForm(t *testing.T) {
 			t.Errorf("the list lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"<form", "<input", "profiles.js", "0a1b2c3d"} {
+	// task #1529: the list carries the create form (profiles_form_test.go), never a fingerprint or a secret field
+	for _, bad := range []string{"0a1b2c3d", "type=\"password\""} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the list holds %q", bad)
 		}
@@ -96,24 +97,18 @@ func TestOneProfilePageShowsFingerprintsAndExpiryAndNeverAValue(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<h1 id="h-main">Profile <code>default</code></h1>`, "version 4", "<dd>the default</dd>", "<code>claude-opus-5-5</code>", "<dd>Cirak Worker</dd>",
-		`<tr data-secret="github_token"><td><code>github_token</code></td><td><code>0a1b2c3d</code></td><td>2026-12-20 12:00 UTC</td><td><span class="chip chip--error">2026-12-26 (5 days)</span></td></tr>`,
+		`<tr data-secret="github_token"><td><code>github_token</code></td><td><code>0a1b2c3d</code></td><td>2026-12-20 12:00 UTC</td><td><span class="chip chip--error">2026-12-26 (5 days)</span></td><td><button class="btn" type="button" data-delete="github_token" aria-label="Delete the secret github_token" hidden>Delete</button></td></tr>`,
 		`<span class="chip chip--warn">2027-01-15 (25 days)</span>`, `<span class="chip chip--error">expired 2026-12-20</span>`, "<td>none entered</td>", "<td>2027-07-09</td>",
-		"write-only", "is never shown", `id="pf-readonly"`, "read-only in this build", "DESIGN-QUESTION 1 of task #1487",
+		"write-only", "is never shown",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	// review #1486 P1-1: no form, no input and no script of this page (a script would break the D34 sum); nothing inline either
-	for _, bad := range []string{"<form", "<input", "<textarea", "profiles.js", " style=", " onclick=", "javascript:", "http://", "https://", "password"} {
+	// nothing inline; the forms (task #1529, D94) are pinned in profiles_form_test.go, and the value field is never filled
+	for _, bad := range []string{"<textarea", " style=", " onclick=", "javascript:", "http://", "https://", `type="password" autocomplete="new-password" maxlength="1024" required spellcheck="false" value=`} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the page holds %q", bad)
-		}
-	}
-	// the scripts of the dashboard are exactly the ones the D34 test counts: this task adds none
-	for _, name := range allScripts {
-		if strings.Contains(name, "profile") {
-			t.Errorf("a profile script %s is served", name)
 		}
 	}
 }
@@ -124,11 +119,11 @@ func TestABlockedDeploymentSaysSoOnTheProfilePage(t *testing.T) {
 		m := pfModel()
 		m.Blocked = word
 		body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
-		if !strings.Contains(body, "also off in this deployment") || !strings.Contains(body, sentence) {
+		if !strings.Contains(body, "Changes from the console are off in this deployment") || !strings.Contains(body, sentence) {
 			t.Errorf("%s: the reason is missing", word)
 		}
 	}
-	if body := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/default").Body.String(); strings.Contains(body, "also off in this deployment") {
+	if body := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/default").Body.String(); strings.Contains(body, "Changes from the console are off in this deployment") {
 		t.Error("an unblocked deployment says it is blocked")
 	}
 }
@@ -204,7 +199,12 @@ func TestTheProfilePageShowsTheOpenCodeBodyReadOnlyAndEscaped(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(body, `id="pf-opencode"`) || strings.Contains(body, "<script>alert") || !strings.Contains(body, "&lt;/pre&gt;&lt;script&gt;") {
 		t.Fatalf("%d\n%s", rec.Code, body)
 	}
-	if strings.Contains(body, "<form") || strings.Contains(body, "<textarea") || strings.Contains(body, "<input") {
+	// the card itself has no control (the other cards of the page carry the forms of #1535; the editor is task #1545)
+	card := body[strings.Index(body, `id="pf-opencode"`):]
+	if end := strings.Index(card, "</div>"); end > 0 {
+		card = card[:end]
+	}
+	if strings.Contains(card, "<form") || strings.Contains(card, "<textarea") || strings.Contains(card, "<input") || strings.Contains(card, "<button") {
 		t.Error("the OpenCode card has a control")
 	}
 	// a profile with no body says so

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -306,5 +307,30 @@ func TestABodyThatNamesAReservedSecretIsRefusedAtPlanAndAtRestart(t *testing.T) 
 		if w, ok := pr2.sink.files[ocDir()+"/opencode.json"]; ok && bytes.Contains(w.data, []byte(ocKey)) {
 			t.Errorf("%s: the key was rendered at restart", n)
 		}
+	}
+}
+
+// Review #1532 P3-3 and #1533 (task #1547): the two secret names of HP3's Claude authentication are in the list an OpenCode body may never refer to; if either
+// constant or the list changes without the other, an OpenCode body could inline a Claude login into a file every process of the container reads.
+func TestTheClaudeLoginNamesOfHP3AreReservedAgainstOpenCodeBodies(t *testing.T) {
+	for _, n := range []string{claudeTokenName, claudeCredsName} {
+		if !ocrender.IsReservedSecret(n) {
+			t.Errorf("%q is a Claude login secret of HP3 but a body may refer to it as a key", n)
+		}
+		found := false
+		for _, r := range ocrender.ReservedSecretNames {
+			found = found || r == n
+		}
+		if !found {
+			t.Errorf("%q is not in ocrender.ReservedSecretNames", n)
+		}
+		// and Decode refuses it, whichever way the body names it
+		body := `{"provider":{"acme":{"options":{"apiKey":{"secret":"` + n + `"}}}}}`
+		if _, err := ocrender.Decode([]byte(body)); !errors.Is(err, ocrender.ErrReserved) {
+			t.Errorf("%q: decode %v", n, err)
+		}
+	}
+	if claudeTokenName == claudeCredsName {
+		t.Error("the two names must differ")
 	}
 }
