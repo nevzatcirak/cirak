@@ -160,7 +160,10 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 
 // ensureBridgeID reads the bridge identity file of the state directory, or makes it: 16 random bytes in hex, mode 0600, never through a link. It is written to a temporary
 // file and linked into place, so the identity file is never seen empty or half written and a crash leaves no zero-byte file to refuse (review #1518 P3-2). A file that is
-// not exactly that is refused. Recovery for a bad file: stop the Bridge, remove `bridge-id` only when no workspace container carries the old `cirak.bridge` label, start again.
+// not exactly that is refused. A start that ended between the link and the removal of its temporary name left the identity with a second name, `.bridge-id.<12 hex>.tmp`:
+// that stale name is removed here and the identity is kept (review #1542 P3-2, #1553 P3-3), since a new identity changes every workspace ID and orphans the containers that
+// carry the old `cirak.bridge` label. Recovery for a bad file (not 32 hex digits, not 0600, a link, another hard link): stop the Bridge, remove `bridge-id` only when no workspace
+// container carries the old label, start again.
 func ensureBridgeID(stateDir string) (string, error) {
 	path := filepath.Join(stateDir, bridgeIDFile)
 	for tries := 0; tries < 8; tries++ {
@@ -170,7 +173,11 @@ func ensureBridgeID(stateDir string) (string, error) {
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			if errors.Is(err, errBridgeIDBusy) {
-				time.Sleep(20 * time.Millisecond) // another Bridge process is linking it into place right now
+				// the second name is a temporary name of the identity: another Bridge process is between its link and its remove right now, or one crashed there. Removing that name
+				// is what the other process does next (it ignores the error), so removing it here is safe either way and keeps the identity.
+				if removeStaleIDNames(stateDir, path) == 0 {
+					time.Sleep(20 * time.Millisecond)
+				}
 				continue
 			}
 			return "", err
@@ -198,10 +205,40 @@ func ensureBridgeID(stateDir string) (string, error) {
 			return "", errors.New(bridgeIDFile + " cannot be made")
 		}
 	}
+	if _, err := readBridgeID(path); errors.Is(err, errBridgeIDBusy) {
+		return "", errors.New(bridgeIDFile + " has another name that is not a stale ." + bridgeIDFile + ".<12 hex>.tmp of an interrupted start (those are removed by themselves): remove that other hard link by hand")
+	}
 	return "", errors.New(bridgeIDFile + " cannot be made")
 }
 
-// errBridgeIDBusy marks a file that is only momentarily not in its final shape (a second link while the temporary name is being removed).
+var staleIDName = regexp.MustCompile(`^\.` + bridgeIDFile + `\.[0-9a-f]{12}\.tmp$`)
+
+// removeStaleIDNames removes every temporary name of the state directory that is a hard link of the identity file itself (the same file, not a copy), and returns how many it
+// removed. A temporary file that is another file (a crash before the link) is not touched: it may be another process's file being written.
+func removeStaleIDNames(stateDir, path string) int {
+	id, err := os.Lstat(path)
+	if err != nil || !id.Mode().IsRegular() {
+		return 0
+	}
+	ents, err := os.ReadDir(stateDir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range ents {
+		if !staleIDName.MatchString(e.Name()) {
+			continue
+		}
+		p := filepath.Join(stateDir, e.Name())
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && os.SameFile(fi, id) && os.Remove(p) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// errBridgeIDBusy marks an identity file with more than one name: momentarily while a start removes its temporary name, for good when a start crashed there (removed by
+// ensureBridgeID) or when an operator linked it (refused).
 var errBridgeIDBusy = errors.New("bridge identity file is being made")
 
 func readBridgeID(path string) (string, error) {
@@ -222,10 +259,7 @@ func readBridgeID(path string) (string, error) {
 		return "", errors.New(bridgeIDFile + " is not this user's file")
 	}
 	if st.Nlink != 1 {
-		if st.Nlink == 2 {
-			return "", errBridgeIDBusy
-		}
-		return "", errors.New(bridgeIDFile + " has several links")
+		return "", errBridgeIDBusy // a second name: a temporary name of a start in progress or of an interrupted one, or an operator's link (ensureBridgeID tells them apart)
 	}
 	b, rerr := io.ReadAll(io.LimitReader(f, 33))
 	if rerr != nil || !bridgeIDPattern.Match(b) {

@@ -17,9 +17,11 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   workspace's container, every other path to the host as before, and a path inside the state directory that is not a work directory is refused. `serve` still checks before any
   listener and exits on any refusal. **Still never point the live Bridge at docker until 3.1 has a creating path:** with the provider on, no workspace exists to run in.
 - **Fail-closed rules added by the review of #1516 (task #1523):** `workspace.provider docker` is refused with `harness.claude` on in the two-user mode (only `single_user` takes the router; D95 item 4: the first live run uses `single_user` in the container);
-  `workspace.state_dir` must not be `/`; the state directory is resolved once at start (a link is followed once, and a path under the link's own spelling is refused, never run on the host);
-  a read-only ingress validates and builds nothing (no `bridge-id`, no lock). **Recovery for a bad `state_dir/bridge-id`** (not 32 hex digits, not mode 0600, a link): stop the Bridge, remove only that
-  file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`), start again; a new identity otherwise orphans the labelled containers.
+  `workspace.state_dir` must not be `/`, also once its links are followed (task #1556: a link to `/` is refused at start, and a router over `/` starts nothing); the state directory is resolved once at start (a link is followed once, and a path under the link's own spelling is refused, never run on the host);
+  a read-only ingress validates and builds nothing (no `bridge-id`, no lock). **A stale `.bridge-id.<12 hex>.tmp`** next to it (a start that ended between linking the identity into place and
+  removing its temporary name) needs nothing: the next start removes that name and keeps the identity (task #1556). **Recovery for a bad `state_dir/bridge-id`** (not 32 hex digits, not mode 0600, a link,
+  another hard link that is not such a temporary name): stop the Bridge, remove only that file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`),
+  start again. A new identity changes the ID of every workspace (the ID is derived from the identity and the root) and orphans the labelled containers and their workspaces.
 - **Nothing creates a workspace through a tool yet (WIRE-1b, task #1528).** `create_session` on a templated root is refused with `workspace_create_not_wired`; OpenCode in a docker workspace answers `workspace_opencode_not_wired`. There is no `cirak` subcommand and no MCP tool that makes one: D95 item 1 decided the directory (`<state_dir>/<id>/work[/<subdir>]`) and the lazy ensurer exists, but `create_session` does not call it yet (the
   later WIRE slices; DQ-5 to DQ-9 of #1528 are the maintainer's). OpenCode in a docker workspace answers `workspace_opencode_not_wired` until its upstream is built (A3 UP2). `wslife` has no caller yet. **3.1 to 3.3 stay BLOCKED**; the probes, the
   lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body
@@ -515,10 +517,9 @@ Every step, and whether a console path should replace the terminal for it once t
 
 ## DESIGN-QUESTIONs (the maintainer's; none is decided here)
 
-- **DQ-1, no way to create a workspace.** W7 asks for "one worker run end to end", and `main` has no path to one: since WIRE-1a the Bridge accepts `workspace.provider docker` and builds the provider, and D95 item 1 decided
-  where a templated root's session lives, but no command or MCP tool creates a workspace yet (`create_session` refuses a templated root), and W3 (OpenCode) and W4 (Claude) are "fake daemon only". Until the
-  create path is wired and a creating command or tool exists, 3.x stays
-  BLOCKED and the isolation is shown only on a by-hand container (the same question as W7-1 of `docs/evidence/ADR038_W7_RUNBOOK.md` and DQ-1 of the A1 runbook).
+- **DQ-1 (decided by D95 item 1; the open part is #1528's).** Where a templated root's session lives is decided, and WIRE-1a and WIRE-1b built the provider and the lazy ensurer. What stays open is #1528's:
+  `create_session` refuses a templated root until the later WIRE slices (DQ-5 to DQ-9 of #1528, the maintainer's) wire the create path, and W3 (OpenCode) and W4 (Claude) are "fake daemon only". Until then 3.x stays
+  BLOCKED and the isolation is shown only on a by-hand container (W7-1 of `docs/evidence/ADR038_W7_RUNBOOK.md` and DQ-1 of the A1 runbook ask the same).
 - **DQ-2, the socket's group under rootless.** The dedicated directory of CC1 is used with the setgid bit so that the socket inherits `cirak-ws-sock`; Docker's rootless pages do not
   document moving the socket or setting its group, and whether rootlesskit's copied-up `/run` puts the socket on the host is not shown. If 1.4 shows a `600` socket or no socket on
   the host, record it: the alternatives are a socket-activated forwarder owned by `cirak-ws` or a different check in the Bridge (W7-2 of the older runbook).

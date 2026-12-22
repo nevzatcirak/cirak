@@ -107,3 +107,24 @@ func TestTheEnsurerRefusesARootThatIsNotAbsoluteAndClean(t *testing.T) {
 		}
 	}
 }
+
+// The recovery text says what the code does: a stale temporary name needs nothing, a new identity changes every workspace ID; DQ-1 points at #1528 only (#1553 P3-4).
+func TestTheRecoveryTextMatchesTheIdentityCode(t *testing.T) {
+	for _, f := range []string{w7Runbook, "../../docs/CONTRACTS.md"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := strings.Join(strings.Fields(string(b)), " ")
+		for _, want := range []string{"`.bridge-id.<12 hex>.tmp`", "changes the ID of every", "a router over `/` starts nothing"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("%s lacks %q", f, want)
+			}
+		}
+	}
+	b, _ := os.ReadFile(w7Runbook)
+	s := strings.Join(strings.Fields(string(b)), " ")
+	if strings.Contains(s, "DQ-1, no way to create a workspace") || !strings.Contains(s, "DQ-1 (decided by D95 item 1; the open part is #1528's)") {
+		t.Error("the runbook's DQ-1 still reads as an open question of its own")
+	}
+}
