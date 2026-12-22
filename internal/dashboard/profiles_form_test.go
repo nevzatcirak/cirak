@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func TestTheProfilePageCarriesTheFormsAndItsScript(t *testing.T) {
 		`id="pf-git-email" name="git_email" type="email" maxlength="100" value="w@users.noreply.github.com"`,
 		`<form id="pf-secret" data-profile="default" data-secrets="github_token claude_oauth_token old_key no_expiry far"`,
 		`id="pf-svalue" name="value" type="password" autocomplete="new-password"`, `id="pf-sexp" name="expires" type="date"`,
-		`<button class="btn" type="button" data-delete="github_token" hidden>Delete</button>`, `id="pf-result" role="status"`,
+		`<button class="btn" type="button" data-delete="github_token" aria-label="Delete the secret github_token" hidden>Delete</button>`, `id="pf-result" role="status"`,
 		`<script src="/dashboard-profiles.js"></script>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -285,3 +286,36 @@ func TestARefusalOfTheDeploymentIsSaid(t *testing.T) {
 
 var _ = httptest.NewRecorder
 var _ = http.MethodGet
+
+// The profile forms' script is the second writing script of the dashboard: one fetch, POST only, the gate's header, the two profile templates and nothing else.
+func TestTheProfileScriptIsOnePinnedPostSite(t *testing.T) {
+	raw, err := os.ReadFile("assets/" + scriptProfiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(raw)
+	if n := strings.Count(js, "fetch("); n != 1 {
+		t.Errorf("%d fetch calls", n)
+	}
+	for _, want := range []string{"method: 'POST'", "'X-Cirak-Console-Action': '1'", "'Content-Type': 'application/json'", "credentials: 'same-origin'", "redirect: 'error'",
+		"'/profiles/' + p", "'/profiles/' + prof + '/secrets/' + n", "field.value = ''"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"innerHTML", "document.write", "eval(", "localStorage", "sessionStorage", "http:", "https:", "location.href", "location.assign", "window.open",
+		"sendBeacon", "WebSocket", "EventSource", "XMLHttpRequest", "console.log", "console.error", "console.warn", "history.", "URLSearchParams"} {
+		if strings.Contains(js, bad) {
+			t.Errorf("the script contains %q", bad)
+		}
+	}
+	if m := regexp.MustCompile(`\?[a-z_]+=`).FindString(js); m != "" {
+		t.Errorf("the script builds a query string: %q", m)
+	}
+	// and only the profile pages load it
+	for target, body := range goldenPages(t) {
+		if strings.Contains(body, scriptProfiles) {
+			t.Errorf("%s loads the profile script", target)
+		}
+	}
+}

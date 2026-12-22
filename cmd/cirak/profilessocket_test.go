@@ -70,8 +70,8 @@ func TestProfileFieldsAreVersionedThroughTheSocket(t *testing.T) {
 	if w := rig.post("/profiles/default", fields(1)); w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"stale"`) {
 		t.Errorf("a stale version: %d %q", w.Code, w.Body.String())
 	}
-	if w := rig.post("/profiles/work", fields(0)); w.Code != 400 {
-		t.Errorf("version 0: %d", w.Code)
+	if w := rig.post("/profiles/work", fields(-1)); w.Code != 400 {
+		t.Errorf("version -1: %d", w.Code) // version 0 is a create (task #1529, profilesform_test.go)
 	}
 	if w := rig.post("/profiles/nope", fields(5)); w.Code != 404 || !strings.Contains(w.Body.String(), "not_found") {
 		t.Errorf("an unknown profile: %d %q", w.Code, w.Body.String())
