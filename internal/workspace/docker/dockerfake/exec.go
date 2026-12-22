@@ -100,7 +100,7 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 		d.Mu.Lock()
 		defer d.Mu.Unlock()
 		e := d.Execs[strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/json")]
-		if e == nil {
+		if e == nil || d.ForgetFinished && e.Started && !e.Running {
 			writeJSON(w, 404, map[string]string{"message": "no such exec"})
 			return true
 		}
