@@ -1,0 +1,115 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// W7-RUNBOOK-2 (task #1567): the runbook after WIRE-1a, WIRE-1b slice 1, HP2 to HP4 and UP1. It is still steps nobody has run, so the test pins what the page
+// promises: the root-only host preparation comes first and alone, each of its changes says how to undo it and what it costs in disk; the live config keeps
+// workspace.provider host and the page says which step needs the live Bridge restarted; the six live steps of ADR-038 A3 section 5 and the probes of A2 sections
+// 11 to 13 are steps of their own; every BLOCKED step names what it waits for; and no line quotes a refusal the code does not have.
+
+func TestW7RunbookHostPreparationComesFirstWithUndoAndDisk(t *testing.T) {
+	rb := readW7(t)
+	a := strings.Index(rb, "## Part A. Host preparation (root only, can be done on an earlier day)")
+	b := strings.Index(rb, "## Part B. The sitting")
+	one := strings.Index(rb, "## 1. The host and the rootless daemon")
+	two := strings.Index(rb, "## 2. The image and the configuration")
+	if a < 0 || b < 0 || !(a < one && one < b && b < two) {
+		t.Fatalf("Part A (%d) does not hold section 1 (%d) alone before Part B (%d) and section 2 (%d)", a, one, b, two)
+	}
+	part := rb[a:b]
+	for _, want := range []string{"| Step | What it changes on the host | How to undo it | Disk |", "19 GB were free on 2026-12-22 09:14Z", "max(10 GiB, 2 × `disk_gib`)"} {
+		if !strings.Contains(part, want) {
+			t.Errorf("Part A lacks %q", want)
+		}
+	}
+	steps := w7Steps(t, rb)
+	for _, id := range []string{"1.2", "1.4"} {
+		for _, want := range []string{"Changes on the host:", "Undo:", "Disk:"} {
+			if !strings.Contains(steps[id], want) {
+				t.Errorf("step %s lacks %q", id, want)
+			}
+		}
+	}
+}
+
+func TestW7RunbookKeepsTheLiveConfigOnHostAndSaysWhatRestarts(t *testing.T) {
+	rb := readW7(t)
+	for _, want := range []string{
+		"The live config keeps `workspace.provider` `host` until section 3 passes on a scratch config",
+		"No step of this page restarts the live Bridge",
+		"names a template, which needs a non-host workspace.provider",
+	} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks %q", want)
+		}
+	}
+	if !strings.Contains(readSource(t, "../../internal/workspace/settings.go"), "names a template, which needs a non-host workspace.provider") {
+		t.Error("the host-provider refusal of a templated root is no longer in settings.go: re-read the rollback")
+	}
+	// a refusal word the code does not have (it was written before the create path) is gone
+	if strings.Contains(rb, "workspace_provider_off") {
+		t.Error("the runbook quotes workspace_provider_off, which no code returns")
+	}
+}
+
+func TestW7RunbookHasTheA3RelayStepsAndTheA2Probes(t *testing.T) {
+	rb := readW7(t)
+	steps := w7Steps(t, rb)
+	want := map[string][]string{
+		"7.1": {"relay 4096", "id -u", "1 MiB"},
+		"7.2": {"half-close", "EOF"},
+		"7.3": {"ExecIDs", "200", "64", "PidsLimit"},
+		"7.4": {"docker restart"},
+		"7.5": {"Engine.Refused()"},
+		"7.6": {"D96"},
+		"8.1": {"/run/secrets/", "0640", "cirak-wsx"},
+		"8.2": {"apiKeySource", "claude_oauth_token", "--claude-token-file"},
+		"8.3": {".config/opencode/opencode.json", "ocrender"},
+	}
+	for id, words := range want {
+		s, ok := steps[id]
+		if !ok {
+			t.Errorf("no step %s", id)
+			continue
+		}
+		for _, w := range words {
+			if !strings.Contains(s, w) {
+				t.Errorf("step %s lacks %q", id, w)
+			}
+		}
+		if !strings.Contains(s, "Recorded in:") {
+			t.Errorf("step %s does not say where its result is recorded", id)
+		}
+	}
+	if !strings.Contains(rb, "## 7. The exec relay (ADR-038 A3 section 5)") || !strings.Contains(rb, "## 8. Profile and credential probes (ADR-038 A2 sections 11 to 13)") {
+		t.Error("the A3 and A2 sections are not headed as such")
+	}
+	// the relay's binary path is the provider's own
+	if !strings.Contains(rb, "/opt/cirak/bin/cirak-ws-run relay 4096") || !strings.Contains(readSource(t, "../../internal/workspace/docker/apps.go"), `WrapperPath    = AppsMount + "/bin/cirak-ws-run"`) {
+		t.Error("the relay steps do not run the wrapper at the provider's WrapperPath")
+	}
+	// a token is only ever typed by the maintainer on the host, never written into the page
+	if !strings.Contains(steps["8.2"], "typed by the maintainer") || regexp.MustCompile(`(?i)CLAUDE_CODE_OAUTH_TOKEN=\S`).MatchString(rb) {
+		t.Error("step 8.2 does not leave the token to the maintainer, or the page sets it")
+	}
+}
+
+// Every BLOCKED step names the task (or the decision) it waits for.
+func TestW7RunbookEveryBlockedStepNamesWhatItWaitsFor(t *testing.T) {
+	rb := readW7(t)
+	for id, s := range w7Steps(t, rb) {
+		if !strings.Contains(s, "**BLOCKED**") {
+			continue
+		}
+		if !regexp.MustCompile(`Waits for: [^\n]*(#\d+|D\d+|DQ-\d+)`).MatchString(s) {
+			t.Errorf("BLOCKED step %s does not say what it waits for (a task number, a D-item or a DESIGN-QUESTION)", id)
+		}
+	}
+	if !strings.Contains(rb, "`main` (`1af2255`)") {
+		t.Error("the page does not name the main it was checked against")
+	}
+}
