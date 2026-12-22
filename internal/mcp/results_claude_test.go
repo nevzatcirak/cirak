@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -158,6 +159,9 @@ func TestTheFinalTextOfAClaudeRunIsTheMainAgentsAndAnOversizeAnswerIsSaid(t *tes
 			"", "", FinalTextAssistantTextTruncated},
 		"the only assistant output is a marker": {[]claudecode.Record{claudeTurnStart(1, id), claudeTruncatedBlock(2, id), claudeTurnEnd(3, id, "completed")},
 			"", "", FinalTextAssistantTextTruncated},
+		"a cut tool result after the text does not hide the answer": {[]claudecode.Record{claudeTurnStart(1, id), claudeText(2, id, "The answer."),
+			{Seq: 3, ExecutionID: id, Kind: claudecode.KindTruncated, OriginalKind: claudecode.KindToolResult, OriginalSize: 70000, At: time.Unix(1700000003, 0)}},
+			"The answer.", "rec_2", ""},
 		"a text after a cut block is the answer": {[]claudecode.Record{claudeTurnStart(1, id), claudeTruncatedBlock(2, id), claudeText(3, id, "The answer."), claudeTurnEnd(4, id, "completed")},
 			"The answer.", "rec_3", ""},
 	} {
@@ -192,5 +196,17 @@ func TestTheToolContractNamesTheClosedWordsOfFinalTextAbsent(t *testing.T) {
 		if !strings.Contains(string(b), w) {
 			t.Errorf("the tool contract does not name %q", w)
 		}
+	}
+}
+
+// The threads stay beside their messages when a history page keeps only the newest records.
+func TestAClaudeHistoryPageKeepsEachThreadBesideItsMessage(t *testing.T) {
+	_, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	const e = "00000000000000000000000000000009"
+	f.history = claudecode.ReadResult{Records: []claudecode.Record{claudeTurnStart(1, e), claudeSubText(2, e, "sub"), claudeMainText(3, e, "a"), claudeText(4, e, "b")}}
+	h, err := bridge.claudeHistory(context.Background(), nil, claudeGlobal, args{Limit: 2}, "")
+	if err != nil || len(h.Messages) != 2 || len(h.threads) != 2 || h.threads[0] != claudecode.ThreadMain || h.threads[1] != "" {
+		t.Fatalf("page: %d messages, threads %q, %v", len(h.Messages), h.threads, err)
 	}
 }
