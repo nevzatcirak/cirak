@@ -26,7 +26,7 @@ func (s storeProfileSource) Profile(_ context.Context, name string) (workspace.P
 	case err != nil:
 		return workspace.ProfileData{}, err
 	}
-	d := workspace.ProfileData{Name: p.Name, Version: p.Version, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail}
+	d := workspace.ProfileData{Name: p.Name, Version: p.Version, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail, OpenCode: p.OpenCode}
 	for _, sec := range p.Secrets {
 		d.Secrets = append(d.Secrets, workspace.ProfileSecret{Name: sec.Name, Expires: sec.Expires})
 	}

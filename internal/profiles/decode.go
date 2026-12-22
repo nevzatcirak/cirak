@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/ocrender"
 )
 
 // The strict decoders of the two console bodies (the gate re-encodes what these accept; the Bridge decodes it again). A body is exactly one JSON object whose keys are
@@ -162,4 +164,87 @@ func EncodeSecret(r SecretRequest) ([]byte, error) {
 		Value   string `json:"value"`
 		Expires string `json:"expires,omitempty"`
 	}{string(r.Action), r.Value, exp})
+}
+
+// MaxOpenCodeRequest is the largest request of the OpenCode route: the body's own bound (ocrender.MaxBodyBytes) and a small envelope. The other two bodies stay at 8 KiB.
+const MaxOpenCodeRequest = ocrender.MaxBodyBytes + 1<<10
+
+// OpenCodeRequest is the body of POST /profiles/{name}/opencode (ADR-038 A2 HP4): the version the page was rendered from and the OpenCode body in its canonical form
+// (references to secrets, never a value); a nil Body clears the profile's body.
+type OpenCodeRequest struct {
+	Version int
+	Body    []byte
+}
+
+// DecodeOpenCode decodes {"version":N,"body":{...}} or {"version":N,"body":null}: exactly those two keys (byte for byte), each once, nothing after the object, and a
+// body that passes ocrender's closed schema (a key outside the list, a literal key, a duplicate key, more than 16 KiB are refused). The body's keys are camelCase, so the
+// profile record's own key rule does not apply to it; ocrender checks it.
+func DecodeOpenCode(raw []byte) (OpenCodeRequest, bool) {
+	if len(raw) == 0 || len(raw) > MaxOpenCodeRequest {
+		return OpenCodeRequest{}, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return OpenCodeRequest{}, false
+	}
+	var ver, body json.RawMessage
+	seen := map[string]bool{}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return OpenCodeRequest{}, false
+		}
+		k, _ := kt.(string)
+		if (k != "version" && k != "body") || seen[k] {
+			return OpenCodeRequest{}, false
+		}
+		seen[k] = true
+		var v json.RawMessage
+		if dec.Decode(&v) != nil {
+			return OpenCodeRequest{}, false
+		}
+		if k == "version" {
+			ver = v
+		} else {
+			body = v
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return OpenCodeRequest{}, false
+	}
+	if _, err := dec.Token(); err != io.EOF || len(seen) != 2 {
+		return OpenCodeRequest{}, false
+	}
+	var req OpenCodeRequest
+	if json.Unmarshal(ver, &req.Version) != nil || req.Version < 1 || req.Version > 1<<30 || string(bytes.TrimSpace(ver)) != itoa(req.Version) {
+		return OpenCodeRequest{}, false
+	}
+	body = bytes.TrimSpace(body)
+	if string(body) == "null" {
+		return req, true
+	}
+	if len(body) == 0 || body[0] != '{' {
+		return OpenCodeRequest{}, false
+	}
+	c, err := ocrender.Canonical(body)
+	if err != nil {
+		return OpenCodeRequest{}, false
+	}
+	req.Body = c
+	return req, true
+}
+
+// EncodeOpenCode is the canonical request the gate forwards: the version, then the body in its canonical form on one line (or null).
+func EncodeOpenCode(r OpenCodeRequest) ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteString(`{"version":`)
+	b.WriteString(itoa(r.Version))
+	b.WriteString(`,"body":`)
+	if r.Body == nil {
+		b.WriteString("null")
+	} else if err := json.Compact(&b, r.Body); err != nil {
+		return nil, err
+	}
+	b.WriteString("}")
+	return b.Bytes(), nil
 }

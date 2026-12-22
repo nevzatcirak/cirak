@@ -104,7 +104,7 @@ func (s *profilesService) Profiles(_ context.Context) (dashboard.ProfilesModel, 
 		recs, _ = s.workspaces() // the profiles are shown even when the workspaces cannot be read
 	}
 	for _, p := range ps {
-		row := dashboard.ProfileRow{Name: p.Name, Description: p.Description, Version: p.Version, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail}
+		row := dashboard.ProfileRow{Name: p.Name, Description: p.Description, Version: p.Version, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail, OpenCode: p.OpenCode}
 		for _, sec := range p.Secrets {
 			row.Secrets = append(row.Secrets, dashboard.ProfileSecretRow{Name: sec.Name, Fingerprint: sec.Fingerprint, SetAt: sec.SetAt, Expires: sec.Expires})
 		}
@@ -120,10 +120,14 @@ func (s *profilesService) Profiles(_ context.Context) (dashboard.ProfilesModel, 
 
 var (
 	profOperatorShape = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
-	profPath          = regexp.MustCompile(`^/profiles/([a-z0-9-]{1,32})(?:/secrets/([a-z0-9_]{1,32}))?$`)
+	profPath          = regexp.MustCompile(`^/profiles/([a-z0-9-]{1,32})(?:/secrets/([a-z0-9_]{1,32})|/(opencode))?$`)
 )
 
-const profBodyMax = 4 << 10
+const (
+	profBodyMax = 4 << 10
+	// profOpenCodeBodyMax is the bound of the OpenCode route alone (the schema allows 16 KiB of body); it equals the gate's.
+	profOpenCodeBodyMax = 20 << 10
+)
 
 // ServeHTTP is the whole socket: every check before the store is touched.
 func (s *profilesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +148,7 @@ func (s *profilesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Profile, a.Secret = m[1], m[2]
+	isOpenCode := m[3] != ""
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		refuse(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method")
@@ -163,9 +168,17 @@ func (s *profilesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "content_type")
 		return
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, profBodyMax))
+	limit := int64(profBodyMax)
+	if isOpenCode {
+		limit = profOpenCodeBodyMax
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
+		return
+	}
+	if isOpenCode {
+		s.serveOpenCode(w, a, raw, refuse)
 		return
 	}
 	if a.Secret == "" {
@@ -185,6 +198,32 @@ func (s *profilesService) serveFields(w http.ResponseWriter, a profilesAudit, ra
 	p, err := s.store.SetFields(a.Profile, req.Version, req.Fields)
 	if err != nil {
 		e := profilesErrorAnswer(err)
+		refuse(e.status, e.code, e.reason)
+		return
+	}
+	a.Outcome, a.Version = "accepted", p.Version
+	s.audit(a)
+	writeExtJSON(w, http.StatusOK, map[string]any{"version": p.Version})
+}
+
+// serveOpenCode sets or clears the profile's OpenCode body (ADR-038 A2 HP4). The body was validated by the gate and is validated again here against the closed schema; a
+// reference to a secret the profile does not hold is refused. The audit line names the profile and the action and never the body.
+func (s *profilesService) serveOpenCode(w http.ResponseWriter, a profilesAudit, raw []byte, refuse func(int, string, string)) {
+	a.Action = "opencode"
+	req, ok := profiles.DecodeOpenCode(raw)
+	if !ok {
+		refuse(http.StatusBadRequest, "INVALID_INPUT", "json")
+		return
+	}
+	if req.Body == nil {
+		a.Action = "opencode_clear"
+	}
+	p, err := s.store.SetOpenCode(a.Profile, req.Version, req.Body)
+	if err != nil {
+		e := profilesErrorAnswer(err)
+		if profiles.Reason(err) == "no_such_secret" {
+			e = extAnswer{http.StatusBadRequest, "INVALID_INPUT", "no_such_secret"} // a reference the profile does not hold is a bad body, not a missing route
+		}
 		refuse(e.status, e.code, e.reason)
 		return
 	}
@@ -232,7 +271,7 @@ func profilesErrorAnswer(err error) extAnswer {
 		return extAnswer{http.StatusConflict, "CONFLICT", reason}
 	case "not_found", "no_such_secret":
 		return extAnswer{http.StatusNotFound, "NOT_FOUND", reason}
-	case "name", "secret_name", "field", "value", "expiry":
+	case "name", "secret_name", "field", "value", "expiry", "opencode_invalid":
 		return extAnswer{http.StatusBadRequest, "INVALID_INPUT", reason}
 	}
 	return extAnswer{http.StatusInternalServerError, "INTERNAL", "store_unusable"}

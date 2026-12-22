@@ -35,6 +35,7 @@ type ProfileRow struct {
 	Version           int
 	Model             string
 	GitName, GitEmail string
+	OpenCode          string // the canonical OpenCode body (ADR-038 A2 HP4): references to secrets, never a value; empty: none
 	Secrets           []ProfileSecretRow
 	Workspaces        []ProfileWorkspaceRow // the workspaces rendered from it (HP2), with the version each has
 }
@@ -82,6 +83,7 @@ type profListRow struct {
 }
 type profOne struct {
 	Name, Description, Model, GitName, GitEmail string
+	OpenCode                                    string
 	Version                                     int
 	Secrets                                     []profSecretRow
 	Workspaces                                  []profWorkspaceRow
@@ -148,6 +150,11 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <dt>Git user name</dt><dd>{{if .One.GitName}}{{.One.GitName}}{{else}}none{{end}}</dd>
 <dt>Git user email</dt><dd>{{if .One.GitEmail}}{{.One.GitEmail}}{{else}}none{{end}}</dd>
 </dl>
+</div>
+<div class="card" id="pf-opencode">
+<h2>OpenCode</h2>
+<p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. The rendered file is never shown. It is set through <code>POST /profiles/{{.One.Name}}/opencode</code> (no form in this build).</p>
+{{if .One.OpenCode}}<pre class="code">{{.One.OpenCode}}</pre>{{else}}<p>No OpenCode body is set.</p>{{end}}
 </div>
 <div class="card">
 <h2>Secrets</h2>
@@ -228,7 +235,7 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 					if p.Name != name {
 						continue
 					}
-					o := &profOne{Name: p.Name, Description: p.Description, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail, Version: p.Version}
+					o := &profOne{Name: p.Name, Description: p.Description, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail, OpenCode: capText(p.OpenCode, 24<<10), Version: p.Version}
 					for i, s := range p.Secrets {
 						if i >= maxProfileSecret {
 							break
@@ -281,4 +288,12 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 		w.WriteHeader(status)
 		_, _ = w.Write(buf.Bytes())
 	})
+}
+
+// capText bounds what the page prints of a string the source gave it.
+func capText(s string, max int) string {
+	if len(s) > max {
+		return s[:max]
+	}
+	return s
 }

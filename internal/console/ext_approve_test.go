@@ -252,7 +252,7 @@ func TestEachTemplateHasItsOwnSocketAndIsOffWithoutIt(t *testing.T) {
 }
 
 // Every path the gate knows, and a spread of neighbours, with every socket on (the profiles socket too, review #1486 P3-4): the paths that reach any socket
-// with a POST are exactly the six templates (the workers socket of D91 on as well).
+// with a POST are exactly the seven templates (the workers socket of D91 on as well).
 func TestExactlySixPostPathsReachASocket(t *testing.T) {
 	exact, prefixes := routeTemplates()
 	paths := append([]string{}, exact...)

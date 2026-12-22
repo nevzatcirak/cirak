@@ -193,3 +193,35 @@ func TestAMalformedFingerprintIsShownAsUnknown(t *testing.T) {
 		t.Errorf("a malformed fingerprint was shown")
 	}
 }
+
+// ADR-038 A2 HP4: the page shows the profile's canonical OpenCode body, read-only: references, never a value, and a hostile string in it is escaped.
+func TestTheProfilePageShowsTheOpenCodeBodyReadOnlyAndEscaped(t *testing.T) {
+	m := pfModel()
+	m.Profiles[1].OpenCode = "{\n  \"agent\": {\n    \"a\": {\n      \"description\": \"</pre><script>alert(1)</script>\",\n      \"prompt\": \"x\"\n    }\n  }\n}\n"
+	rec := pfGet(t, &fakeProfiles{model: m}, "/profiles/work")
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `id="pf-opencode"`) || strings.Contains(body, "<script>alert") || !strings.Contains(body, "&lt;/pre&gt;&lt;script&gt;") {
+		t.Fatalf("%d\n%s", rec.Code, body)
+	}
+	if strings.Contains(body, "<form") || strings.Contains(body, "<textarea") || strings.Contains(body, "<input") {
+		t.Error("the OpenCode card has a control")
+	}
+	// a profile with no body says so
+	rec = pfGet(t, &fakeProfiles{model: m}, "/profiles/default")
+	if !strings.Contains(rec.Body.String(), "No OpenCode body is set.") {
+		t.Errorf("%s", rec.Body.String())
+	}
+	// the list page carries no body
+	if list := pfGet(t, &fakeProfiles{model: m}, "/profiles").Body.String(); strings.Contains(list, "alert(1)") {
+		t.Error("the list shows a body")
+	}
+}
+
+func TestAnOversizeOpenCodeBodyIsCutBeforeItIsPrinted(t *testing.T) {
+	m := pfModel()
+	m.Profiles[1].OpenCode = strings.Repeat("a", 100<<10)
+	rec := pfGet(t, &fakeProfiles{model: m}, "/profiles/work")
+	if rec.Code != 200 || rec.Body.Len() > 80<<10 {
+		t.Errorf("%d, %d bytes", rec.Code, rec.Body.Len())
+	}
+}
