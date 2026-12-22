@@ -75,18 +75,21 @@ type ResultView struct {
 // ResultSummary is derived from the run's own captured messages and execution record; nothing in it is invented or estimated, and what is unknown is
 // omitted (never zero).
 type ResultSummary struct {
-	State        string          `json:"state,omitempty"`
-	StartedAt    *time.Time      `json:"started_at,omitempty"`
-	UpdatedAt    *time.Time      `json:"updated_at,omitempty"`
-	EndedAt      *time.Time      `json:"ended_at,omitempty"`
-	Error        string          `json:"error,omitempty"`
-	FinalText    *ResultText     `json:"final_text,omitempty"`
-	DiffStat     *ResultDiffStat `json:"diff_stat,omitempty"`
-	ToolCalls    []ResultTool    `json:"tool_calls,omitempty"`
-	ToolCallMore int             `json:"tool_calls_more,omitempty"`
-	Errors       *ResultErrors   `json:"errors,omitempty"`
-	Cost         *ResultCost     `json:"cost,omitempty"`
-	MessageCount int             `json:"message_count"`
+	State     string      `json:"state,omitempty"`
+	StartedAt *time.Time  `json:"started_at,omitempty"`
+	UpdatedAt *time.Time  `json:"updated_at,omitempty"`
+	EndedAt   *time.Time  `json:"ended_at,omitempty"`
+	Error     string      `json:"error,omitempty"`
+	FinalText *ResultText `json:"final_text,omitempty"`
+	// FinalTextAbsent says why there is no final text when the harness can tell (task #1512): no_assistant_text for a Claude Code run whose records
+	// hold no assistant text. Omitted otherwise (an OpenCode result is unchanged).
+	FinalTextAbsent string          `json:"final_text_absent,omitempty"`
+	DiffStat        *ResultDiffStat `json:"diff_stat,omitempty"`
+	ToolCalls       []ResultTool    `json:"tool_calls,omitempty"`
+	ToolCallMore    int             `json:"tool_calls_more,omitempty"`
+	Errors          *ResultErrors   `json:"errors,omitempty"`
+	Cost            *ResultCost     `json:"cost,omitempty"`
+	MessageCount    int             `json:"message_count"`
 }
 
 // ResultText is the text of the last completed assistant message, cut on a character boundary; DroppedBytes counts what the cut removed.
@@ -222,22 +225,41 @@ func normalizeResultInput(a args) (view string, maxBytes int, err error) {
 // resultView builds the get_execution_result response for an execution and its captured messages. The size of the marshaled response is measured here,
 // before any transport.
 func (s *Server) resultView(a args, x execution.Execution, msgs []opencode.Message) (ResultView, error) {
+	return s.resultViewWith(a, x, msgs, nil)
+}
+
+// resultViewWith is resultView with the harness's own final-text extractor (nil: the OpenCode message shape).
+func (s *Server) resultViewWith(a args, x execution.Execution, msgs []opencode.Message, ft finalTextFunc) (ResultView, error) {
 	view, maxBytes, err := normalizeResultInput(a)
 	if err != nil {
 		return ResultView{}, err
 	}
-	return buildResultView(view, maxBytes, a.Cursor, x, msgs)
+	return buildResultViewWith(view, maxBytes, a.Cursor, x, msgs, ft)
+}
+
+// finalTextFunc extracts the final text of a run's messages within limit bytes, or nil and, when the harness can tell, why there is none.
+type finalTextFunc func(msgs []opencode.Message, limit int) (*ResultText, string)
+
+func openCodeFinalText(msgs []opencode.Message, limit int) (*ResultText, string) {
+	return finalText(msgs, limit), ""
 }
 
 func buildResultView(view string, maxBytes int, cursor string, x execution.Execution, msgs []opencode.Message) (ResultView, error) {
+	return buildResultViewWith(view, maxBytes, cursor, x, msgs, nil)
+}
+
+func buildResultViewWith(view string, maxBytes int, cursor string, x execution.Execution, msgs []opencode.Message, ft finalTextFunc) (ResultView, error) {
 	x = boundedExecution(x)
+	if ft == nil {
+		ft = openCodeFinalText
+	}
 	switch view {
 	case ResultViewFull:
 		return fullResult(x, maxBytes, cursor, msgs)
 	case ResultViewFinalText:
-		return compactResult(ResultViewFinalText, minInt(resultSummaryCap, maxBytes), resultSummaryCap, x, msgs), nil
+		return compactResult(ResultViewFinalText, minInt(resultSummaryCap, maxBytes), resultSummaryCap, x, msgs, ft), nil
 	default:
-		return compactResult(ResultViewSummary, minInt(resultSummaryCap, maxBytes), resultSummaryFinalText, x, msgs), nil
+		return compactResult(ResultViewSummary, minInt(resultSummaryCap, maxBytes), resultSummaryFinalText, x, msgs, ft), nil
 	}
 }
 
@@ -292,15 +314,15 @@ func cleanName(s string, n int) string {
 
 // compactResult builds the summary or final_text view and shrinks it, in the ADR's order, until its marshaled size is within limit: tool_calls entries first, then
 // the final text; the cap is always satisfiable.
-func compactResult(view string, limit, finalTextCap int, x execution.Execution, msgs []opencode.Message) ResultView {
+func compactResult(view string, limit, finalTextCap int, x execution.Execution, msgs []opencode.Message, ft finalTextFunc) ResultView {
 	out := ResultView{Execution: x, View: view, Messages: []opencode.Message{}, MessagesOmitted: true, Untrusted: true}
-	final := finalText(msgs, finalTextCap)
+	final, absent := ft(msgs, finalTextCap)
 	if view == ResultViewFinalText {
 		out.Execution = execution.Execution{ID: x.ID, SessionID: x.SessionID, MessageID: x.MessageID, Model: x.Model, Agent: x.Agent, State: x.State, Started: x.Started, Updated: x.Updated, Ended: x.Ended}
-		out.Summary = &ResultSummary{FinalText: final, MessageCount: len(msgs)}
+		out.Summary = &ResultSummary{FinalText: final, FinalTextAbsent: absent, MessageCount: len(msgs)}
 		return shrink(out, limit)
 	}
-	sum := &ResultSummary{State: x.State, Error: x.Error, MessageCount: len(msgs), FinalText: final}
+	sum := &ResultSummary{State: x.State, Error: x.Error, MessageCount: len(msgs), FinalText: final, FinalTextAbsent: absent}
 	started, updated := x.Started, x.Updated
 	sum.StartedAt, sum.UpdatedAt, sum.EndedAt = &started, &updated, x.Ended
 	sum.DiffStat = diffStat(msgs, x.MessageID)
@@ -352,7 +374,7 @@ func shrink(v ResultView, limit int) ResultView {
 			v.Truncated = true
 		default:
 			// nothing optional is left; if the response is still over the limit, the execution object itself is (it is bounded: its error string is capped), so stop
-			v.Summary = &ResultSummary{MessageCount: sum.MessageCount}
+			v.Summary = &ResultSummary{MessageCount: sum.MessageCount, FinalTextAbsent: sum.FinalTextAbsent}
 			v.Truncated = true
 			minimal = true
 		}
@@ -375,8 +397,7 @@ func finalText(msgs []opencode.Message, limit int) *ResultText {
 	if last == nil {
 		return nil
 	}
-	var kept []string
-	total, original, keptBytes := 0, 0, 0
+	var texts []string
 	for _, raw := range last.Parts {
 		var p struct {
 			Type string `json:"type"`
@@ -385,8 +406,19 @@ func finalText(msgs []opencode.Message, limit int) *ResultText {
 		if json.Unmarshal(raw, &p) != nil || p.Type != "text" || p.Text == "" {
 			continue
 		}
-		original += len(p.Text)
-		text := cutUTF8(p.Text, resultPartCap)
+		texts = append(texts, p.Text)
+	}
+	return cappedText(last.Info.ID, texts, limit)
+}
+
+// cappedText joins the text parts of one final message by newlines: each part capped at resultPartCap, the whole at limit, with the exact count of what the
+// cut removed (the newline between parts is not counted).
+func cappedText(messageID string, texts []string, limit int) *ResultText {
+	var kept []string
+	total, original, keptBytes := 0, 0, 0
+	for _, t := range texts {
+		original += len(t)
+		text := cutUTF8(t, resultPartCap)
 		sep := 0
 		if len(kept) > 0 {
 			sep = 1
@@ -404,7 +436,7 @@ func finalText(msgs []opencode.Message, limit int) *ResultText {
 		keptBytes += len(text)
 	}
 	dropped := original - keptBytes
-	return &ResultText{MessageID: last.Info.ID, Text: strings.Join(kept, "\n"), Truncated: dropped > 0, DroppedBytes: dropped}
+	return &ResultText{MessageID: messageID, Text: strings.Join(kept, "\n"), Truncated: dropped > 0, DroppedBytes: dropped}
 }
 
 // diffStat reads the user prompt message of this execution: counts from info.summary.diffs, never a patch.

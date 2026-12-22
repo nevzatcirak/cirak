@@ -99,3 +99,16 @@ func TestTheFinalTextOfAClaudeRunKeepsTheCaps(t *testing.T) {
 		}
 	}
 }
+
+// An OpenCode result is unchanged: its final text comes from the completed assistant message, and it never carries final_text_absent.
+func TestAnOpenCodeResultNeverSaysFinalTextAbsent(t *testing.T) {
+	for _, view := range []string{ResultViewSummary, ResultViewFinalText} {
+		v, err := buildResultView(view, resultDefaultBytes, "", resExec(), nil)
+		if err != nil || v.Summary == nil || v.Summary.FinalText != nil || v.Summary.FinalTextAbsent != "" {
+			t.Errorf("%s: %+v %v", view, v.Summary, err)
+		}
+	}
+	if ft, why := claudeFinalText(nil, resultSummaryCap); ft != nil || why != FinalTextNoAssistantText {
+		t.Errorf("an empty Claude run: %+v %q", ft, why)
+	}
+}

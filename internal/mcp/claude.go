@@ -348,7 +348,57 @@ func (s *Server) claudeExecutionCall(ctx context.Context, name string, a args) (
 	if e != nil {
 		return nil, e
 	}
-	return s.resultView(a, x, h.Messages)
+	return s.resultViewWith(a, x, h.Messages, claudeFinalText)
+}
+
+// FinalTextNoAssistantText is the closed reason of a Claude Code result without a final text: the run's records hold no assistant text.
+const FinalTextNoAssistantText = "no_assistant_text"
+
+// claudeAssistantText is the text of one Claude record message when it is an assistant text block with some text.
+func claudeAssistantText(m opencode.Message) (string, bool) {
+	if m.Info.Role != "assistant" || len(m.Parts) != 1 {
+		return "", false
+	}
+	var r struct {
+		Kind  string `json:"kind"`
+		Block *struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"block"`
+	}
+	if json.Unmarshal(m.Parts[0], &r) != nil || r.Kind != claudecode.KindAssistantBlock || r.Block == nil || r.Block.Type != "text" || r.Block.Text == "" {
+		return "", false
+	}
+	return r.Block.Text, true
+}
+
+// claudeFinalText is the final text of a Claude Code run (task #1512): the last assistant text block of the run's records, with the text blocks that
+// directly precede it (one answer the CLI wrote as several blocks), whatever followed it (a tool call, a tool result, an interrupt or the turn's end).
+// The records are the store's, already redacted; the caps are the OpenCode view's. A run with no assistant text says so.
+func claudeFinalText(msgs []opencode.Message, limit int) (*ResultText, string) {
+	last := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if _, ok := claudeAssistantText(msgs[i]); ok {
+			last = i
+			break
+		}
+	}
+	if last < 0 {
+		return nil, FinalTextNoAssistantText
+	}
+	first := last
+	for first > 0 {
+		if _, ok := claudeAssistantText(msgs[first-1]); !ok {
+			break
+		}
+		first--
+	}
+	var texts []string
+	for i := first; i <= last; i++ {
+		t, _ := claudeAssistantText(msgs[i])
+		texts = append(texts, t)
+	}
+	return cappedText(msgs[last].Info.ID, texts, limit), ""
 }
 
 // ClaudeCapabilities is the per-harness block of ADR-021 §9. Every fact is declared by the

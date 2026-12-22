@@ -1378,6 +1378,9 @@
                     "object"
                   ]
                 },
+                "final_text_absent": {
+                  "type": "string"
+                },
                 "message_count": {
                   "type": "integer"
                 },
