@@ -32,12 +32,16 @@ type ProfilesConfig struct {
 	// so it stays false; every other profile may carry it.
 	ClaudeAuthDefault bool
 	WriteFile         func(path string, data []byte, perm os.FileMode) error // default OSWriteFile
+	CreateFile        func(path string, data []byte, perm os.FileMode) error // default OSCreateFile: the Claude login seed is made only where no file is
 	ReadFile          func(path string) ([]byte, error)                      // default OSReadFile
 }
 
 const (
-	profileDirName  = "profile"
-	gitconfigName   = "gitconfig"
+	profileDirName = "profile"
+	gitconfigName  = "gitconfig"
+	// DESIGN-QUESTION (C #1520 finding 4, for #1517 HP4 and its fix F1517-FIX-D): an OpenCode body must not name claude_oauth_token or claude_credentials as a provider key
+	// reference, or the value would be inlined into a mounted file any process of the container reads. HP3 holds the names here; once #1517 merges, its reserved-name
+	// constants are the one list and these two should be taken from it (not done: #1517 has not merged).
 	claudeTokenName = "claude_oauth_token" // option A (A2 2.3): bound read-only; the wrapper in the container reads it
 	claudeCredsName = "claude_credentials" // option B: seeds the workspace's claude directory; never bound
 	gitconfigTarget = "/home/ws/.gitconfig"
@@ -290,7 +294,7 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 				return err
 			}
 			seedPath := filepath.Join(p.cfg.StateDir, string(id), "claude", ".credentials.json")
-			werr := pc.WriteFile(seedPath, val, 0o600)
+			werr := pc.CreateFile(seedPath, val, 0o600)
 			clear(val)
 			if werr != nil {
 				return unavailable()

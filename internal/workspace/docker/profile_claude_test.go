@@ -356,3 +356,34 @@ func TestARestartIsRefusedWhenTheProfileNowHoldsBothClaudeCredentials(t *testing
 		t.Errorf("%v", err)
 	}
 }
+
+// C P3-3: the seed is made only where no file is: a file (or a link, or a second name of a file) already at the path is refused, never truncated and kept at its old mode or owner.
+func TestOptionBRefusesToSeedOverAFileThatIsAlreadyThere(t *testing.T) {
+	c := newClaudeRig(t, nil, nil)
+	path := filepath.Join(c.dir, string(wsA), "claude", ".credentials.json")
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, []byte("not-the-seed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, setup := range map[string]func() error{
+		"a file with a loose mode": func() error { return os.WriteFile(path, []byte("old"), 0o644) },
+		"a link":                   func() error { return os.Symlink(other, path) },
+		"a second name":            func() error { return os.Link(other, path) },
+	} {
+		_ = os.Remove(path)
+		if err := setup(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var we *workspace.Error
+		if err := c.create("claude-ctok"); !errors.As(err, &we) {
+			t.Errorf("%s: create answered %v", name, err)
+		}
+		if b, _ := os.ReadFile(other); string(b) != "not-the-seed" {
+			t.Errorf("%s: the other name was written: %q", name, b)
+		}
+		if b, err := os.ReadFile(path); err == nil && strings.Contains(string(b), claudeTok) {
+			t.Errorf("%s: the login was written over what was there", name)
+		}
+		delete(c.st.recs, wsA)
+	}
+}

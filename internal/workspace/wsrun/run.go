@@ -87,9 +87,9 @@ func Run(argv []string, o Options) int {
 		return refuse(o)
 	}
 	rest := argv[3:]
-	tokenPath := ""
+	tokenPath, flagSeen := "", false
 	if len(rest) >= 2 && rest[0] == "--claude-token-file" { // HP3: at most once, before the dashes, and only the one allowed path
-		tokenPath, rest = rest[1], rest[2:]
+		tokenPath, rest, flagSeen = rest[1], rest[2:], true
 	}
 	if len(rest) < 2 || rest[0] != "--" || !filepath.IsAbs(rest[1]) {
 		return refuse(o)
@@ -104,7 +104,7 @@ func Run(argv []string, o Options) int {
 	if o.GroupWait <= 0 {
 		o.GroupWait = 5 * time.Second
 	}
-	if tokenPath != "" {
+	if flagSeen { // the flag, not its value, decides: an empty value is a refusal, never a run without the token
 		if tokenPath != ClaudeTokenFile { // the command line names the one path; where the file really is in this process is the Options' business (tests)
 			return refuse(o)
 		}

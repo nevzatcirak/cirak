@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -99,6 +100,7 @@ func TestAnUnusableTokenFileRefusesTheRunBeforeAnythingStarts(t *testing.T) {
 		"a control char":  tf("sk-ant-oat01-\x01-0123456789abcdef"),
 		"not the allowed": {[]string{"run", "--deadline-seconds", "60", "--claude-token-file", good, "--", os.Args[0]}, Options{TokenFile: good}},
 		"given twice":     {[]string{"run", "--deadline-seconds", "60", "--claude-token-file", ClaudeTokenFile, "--claude-token-file", ClaudeTokenFile, "--", os.Args[0]}, Options{TokenFile: good}},
+		"empty value":     {[]string{"run", "--deadline-seconds", "60", "--claude-token-file", "", "--", os.Args[0]}, Options{TokenFile: good}},
 		"no path":         {[]string{"run", "--deadline-seconds", "60", "--claude-token-file", "--", os.Args[0]}, Options{TokenFile: good}},
 		"already in env":  {tokArgv(""), Options{TokenFile: good, Env: []string{"CLAUDE_CODE_OAUTH_TOKEN=other"}}},
 	}
@@ -137,5 +139,33 @@ func TestTheDefaultTokenPathIsTheSecretsFileOfA2(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("no exit")
+	}
+}
+
+// A named pipe at the token path that holds a well-formed token is still refused: only a regular file is a token file (C P3-2: kills the removed IsRegular check).
+func TestAPipeAtTheTokenPathIsRefusedEvenWithAWellFormedTokenInIt(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "tok")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skip("no fifo here:", err)
+	}
+	w, err := os.OpenFile(fifo, os.O_RDWR|syscall.O_NONBLOCK, 0) // the test holds the pipe open and fills it, so a reader finds the token
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.WriteString(tokCanary + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	r := startArgv(t, "tokenenv", tokArgv(""), Options{TokenFile: fifo})
+	select {
+	case code := <-r.code:
+		if code != 125 {
+			t.Errorf("exit %d", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wrapper did not exit")
+	}
+	if r.stdout.String() != "" || strings.Contains(r.stderr.String(), tokCanary) {
+		t.Errorf("stdout %q stderr %q", r.stdout.String(), r.stderr.String())
 	}
 }
