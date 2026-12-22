@@ -179,17 +179,28 @@ func TestTheRelayCarriesAMebibyteBothWaysUnchanged(t *testing.T) {
 			}()
 			r := startRelay(t, []string{"relay", port}, d, nil)
 			go func() { _, _ = r.in.Write(up) }()
+			ended := -1 // the relay ended by itself before the transfer was over: a failure, at once
 			select {
 			case b := <-got:
 				if !bytes.Equal(b, up) {
 					t.Error("the bytes the server got are not the bytes sent in")
 				}
+			case ended = <-r.code:
+				t.Fatalf("the relay ended with %d before 1 MiB crossed (dialled %v)", ended, d.calls())
 			case <-time.After(20 * time.Second):
 				t.Fatal("the server did not get 1 MiB")
 			}
 			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 				if b, _ := r.out.snapshot(); len(b) >= len(down) {
 					break
+				}
+				select {
+				case ended = <-r.code: // the server closes once it has read 1 MiB, which ends the relay: all the output must be out by then
+					if b, _ := r.out.snapshot(); len(b) < len(down) {
+						t.Fatalf("the relay ended with %d after %d of %d bytes came out", ended, len(b), len(down))
+					}
+					r.code <- ended
+				default:
 				}
 				if time.Now().After(deadline) {
 					t.Fatal("stdout did not get 1 MiB")

@@ -120,6 +120,8 @@ func TestARelayExecCarriesAMebibyteBothWaysThroughTheFakeDaemon(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the server did not get 1 MiB")
+	case <-r.exited(id):
+		t.Fatal("the exec ended before 1 MiB crossed")
 	}
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		if b, _ := o.stdout(); len(b) >= len(down) {
@@ -182,4 +184,20 @@ func TestARelayExecWithAnotherPortOrArgumentIsRefusedThroughTheFakeDaemon(t *tes
 	if c := dl.calls(); len(c) != 0 {
 		t.Errorf("dialled %v", c)
 	}
+}
+
+// exited is closed when the exec is no longer running.
+func (r *execRig) exited(id string) <-chan struct{} {
+	c := make(chan struct{})
+	go func() {
+		defer close(c)
+		for {
+			i, err := r.p.eng.InspectExec(context.Background(), id)
+			if err != nil || !i.Running {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	return c
 }
