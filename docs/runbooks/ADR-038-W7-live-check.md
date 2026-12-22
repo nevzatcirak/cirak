@@ -10,13 +10,19 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
 
 ## 0. Read first: what `main` can and cannot do
 
-- **The Bridge refuses `workspace.provider docker`.** A complete Docker configuration ends in
-  `the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet: OpenCode per workspace is W3 and Claude W4` (`cmd/cirak/workspace.go`, `workspaceStartupWith`).
-  `cirak config check` prints it as a `REFUSED  workspace: ...` line, and **`serve` calls the same check before any listener and exits** (`cmd/cirak/main.go`, `log.Fatal`).
-  So: **never set `workspace.provider` to `docker` in the live Bridge's configuration**: the Bridge would not start. Every check below uses a **scratch copy** of the config.
-- **Nothing creates a workspace.** There is no `cirak` subcommand and no MCP tool that makes one (the tools are `create_session`, `send_prompt`, `get_session`, ... and none of them
-  reaches a provider while the Bridge refuses it), and `docker.New`, `wslife` and `wsrun` have no caller in `cmd/cirak`. **The workspace, the Claude Code run and the OpenCode run
-  (3.x) are BLOCKED** (DQ-1); the probes, the lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body
+- **The Bridge accepts a complete `workspace.provider docker` (WIRE-1a, task #1508).** After the keys, the templates file, the roots' templates, the socket, `state_dir` against
+  the overlay directory and H1 all pass, `cirak config check` prints `ok       workspace provider docker (every check passed; ...)` and **`serve` builds the Docker provider**
+  (`cmd/cirak/workspaceruntime.go`): a registry in `workspace.state_dir` (`workspaces.json`), the Bridge's identity (`state_dir/bridge-id`, 0600, made once and kept), the per-workspace
+  run cap (`CIRAK_CLAUDE_RUN_MAX`, 15m by default), and the Claude spawner router (`workspacerouter.go`): a Claude run whose directory is `<state_dir>/<id>/work` goes to that
+  workspace's container, every other path to the host as before, and a path inside the state directory that is not a work directory is refused. `serve` still checks before any
+  listener and exits on any refusal. **Still never point the live Bridge at docker until 3.1 has a creating path:** with the provider on, no workspace exists to run in.
+- **Fail-closed rules added by the review of #1516 (task #1523):** `workspace.provider docker` is refused with `harness.claude` on in the two-user mode (only `single_user` takes the router; DQ-4);
+  `workspace.state_dir` must not be `/`; the state directory is resolved once at start (a link is followed once, and a path under the link's own spelling is refused, never run on the host);
+  a read-only ingress validates and builds nothing (no `bridge-id`, no lock). **Recovery for a bad `state_dir/bridge-id`** (not 32 hex digits, not mode 0600, a link): stop the Bridge, remove only that
+  file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`), start again; a new identity otherwise orphans the labelled containers.
+- **Nothing creates a workspace yet.** There is no `cirak` subcommand and no MCP tool that makes one: which directory a session of a templated root gets is **DESIGN-QUESTION DQ-1** of
+  the report on #1508 (not decided, so not built). OpenCode in a docker workspace is refused (WIRE-2). `wslife` has no caller yet. **3.1 to 3.3 stay BLOCKED**; the probes, the
+  lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body
   (`internal/workspace/docker/body.go`, `BuildBody`). A by-hand container is **not** the provider's own create, and every verdict line says so.
 - **RUNNABLE** marks a step that uses only commands that exist (`cirak config check`, `cirak doctor`, `cirak status`, `cirak version`, the rootless `docker` CLI, coreutils);
   **BLOCKED** marks a step that needs a slice not on `main`: it gives the PASS criterion and what is missing, and **no command is invented for it**.
@@ -269,10 +275,11 @@ br sh -c "umask 077; python3 -c 'import json,sys; c=json.load(open(sys.argv[1]))
 br cirak config check --config $S/w7-config.json --from-unit $UNIT; echo "exit=$?"
 ```
 
-PASS: exit `2` and the line
-`REFUSED  workspace: workspace.provider docker: the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet: OpenCode per workspace is W3 and Claude W4`.
-It is reached only after the keys, the templates file, the roots' templates, the socket (as `cirak`), `state_dir` against the overlay directory and H1 all passed, so **reaching it is
-the PASS**: it does **not** mean W7 passed. Any other `REFUSED  workspace:` line is a FAIL of the step it names:
+PASS: exit `0` and the line
+`ok       workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)`.
+It is printed only after the keys, the templates file, the roots' templates, the socket (as `cirak`), `state_dir` against the overlay directory and H1 all passed: it does **not**
+mean W7 passed. The optional key `workspace.apps_dir` (`CIRAK_WORKSPACE_APPS_DIR`, the host directory of Cirak's parts, ADR-038 A1 VP1) is set for a Claude run; without it a run is
+refused with `apps_volume`. Any `REFUSED  workspace:` line is a FAIL of the step it names:
 
 | The line contains | What failed |
 |---|---|
@@ -281,13 +288,13 @@ the PASS**: it does **not** mean W7 passed. Any other `REFUSED  workspace:` line
 | `workspace.state_dir must be a directory of its own` | `state_dir` against the overlay directory (2.2) |
 | `workspace.templates_file: ` | the templates file (2.2) |
 
-Verdict line: `2.3: reached the wiring stop | FAIL (<line>)`.
+Verdict line: `2.3: docker configuration accepted | FAIL (<line>)`.
 
 ## 3. One workspace and two runs through Cirak (the goal of W7)
 
 ### 3.1 Create one workspace
 
-**BLOCKED** (DQ-1): the Bridge refuses `workspace.provider docker` (2.3) and no command or tool creates a workspace.
+**BLOCKED** (DQ-1 of #1508): the Bridge accepts `workspace.provider docker` (2.3) but no command or tool creates a workspace: the directory of a templated root's session is undecided.
 
 Who: `cirak` (the Bridge) once the wiring exists. Console: yes (creating, listing and stopping a workspace is the first row of the A2 table).
 
@@ -295,11 +302,11 @@ PASS: once it exists (ADR-038 section 11 steps 3 and 5, 7.3): a new lifecycle ro
 shows one container labelled `cirak.workspace` on its own `--internal` network, with no published port; existing host roots and sessions are untouched; `workspace.provider host`
 afterwards makes the templated root refuse `create_session` with `FORBIDDEN workspace_provider_off` and deletes nothing.
 
-Verdict line: `3.1: BLOCKED (no wiring, no creating command)`.
+Verdict line: `3.1: BLOCKED (no creating path, DQ-1)`.
 
 ### 3.2 One Claude Code worker run end to end in the workspace
 
-**BLOCKED** (DQ-1; W4 is "fake daemon only").
+**BLOCKED** (DQ-1: no workspace to run in; the spawner router is wired, the reap witness is DQ-2).
 
 Who: `cirak` through MCP (`create_session`, `send_prompt`, `wait_execution`, `get_execution_result`) once 3.1 exists. Console: yes (a run is started and watched from the console).
 
@@ -307,7 +314,7 @@ PASS: once it exists (W4 row): the run's `Spec` becomes one exec in the containe
 stop the child and prove it reaped; `settings.json` is read-only inside; the worker profile refuses to start when the sandbox is not active. `docs/runbooks/ADR-035-S4-live-check.md`
 is the host-mode Claude check and is **not** this step.
 
-Verdict line: `3.2: BLOCKED (W4 not wired)`.
+Verdict line: `3.2: BLOCKED (no workspace, DQ-1)`.
 
 ### 3.3 One OpenCode run in the workspace
 
@@ -523,4 +530,4 @@ Every step, and whether a console path should replace the terminal for it once t
 - The by-hand container carries `BuildBody`'s flags but not the `claude/` bind, the labels or the egress proxy, so a PASS in section 4 is "these flags isolate on this host", not
   "the provider works".
 - Docker flags, the user-unit override and the setgid behaviour come from Docker's and systemd's documentation, not from a run on the installed versions.
-- Once a wiring slice lands, 2.3's expected line disappears and 3.x become RUNNABLE: re-read the code, replace the BLOCKED text by their commands and keep the PASS criteria.
+- WIRE-1a made 2.3 pass on a complete configuration. 3.x become RUNNABLE only when the create path (DQ-1 of #1508) lands: re-read the code, replace the BLOCKED text by their commands and keep the PASS criteria.

@@ -1,0 +1,87 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// WIRE-1a (task #1508, ADR-038 4.3): the Claude runner has one Spawner. The router is that Spawner when the Docker provider is on. A run whose directory is a workspace's
+// work directory (`<state_dir>/<id>/work`, or below it) goes to that workspace's container through the provider's own spawner; every other path goes to the host spawner
+// as before. The one rule that matters: a path INSIDE the state directory that is not exactly a workspace's work directory (the workspace's claude directory, the registry,
+// another workspace's files, an unclean spelling of any of them) is refused and is never started on the host: a host run in a workspace's tree would be the escape the
+// container exists to prevent.
+
+var errRouterRefused = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonPath}
+
+type workspaceRouter struct {
+	state string
+	// aliases are other spellings of the state directory (the configured one when it is a link): a path under one is refused, never started on the host
+	aliases []string
+	host    runner.Spawner
+	// forWorkspace is the provider's ClaudeSpawner of one workspace; its closed refusal (a workspace the provider does not know, an apps volume that is not the pin, a template
+	// without the Claude CLI) is handed on as it is.
+	forWorkspace func(workspace.ID) (runner.Spawner, error)
+}
+
+func newWorkspaceRouter(state string, host runner.Spawner, forWorkspace func(workspace.ID) (runner.Spawner, error), aliases ...string) *workspaceRouter {
+	r := &workspaceRouter{state: filepath.Clean(state), host: host, forWorkspace: forWorkspace}
+	for _, a := range aliases {
+		if a = filepath.Clean(a); a != r.state {
+			r.aliases = append(r.aliases, a)
+		}
+	}
+	return r
+}
+
+func (r *workspaceRouter) inside(p string) bool { return under(p, r.state) }
+
+func under(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
+
+func (r *workspaceRouter) insideAlias(p string) bool {
+	for _, a := range r.aliases {
+		if under(p, a) {
+			return true
+		}
+	}
+	return false
+}
+
+// Start implements runner.Spawner.
+func (r *workspaceRouter) Start(sp runner.Spec) (runner.Child, error) {
+	// an empty or relative directory is no host root: refused, never started on the host (review #1518 P3-1)
+	if !filepath.IsAbs(sp.Dir) {
+		return nil, errRouterRefused
+	}
+	clean := filepath.Clean(sp.Dir)
+	if r.insideAlias(sp.Dir) || r.insideAlias(clean) {
+		return nil, errRouterRefused
+	}
+	if !r.inside(sp.Dir) && !r.inside(clean) {
+		return r.host.Start(sp)
+	}
+	id, ok := r.workDirOf(sp.Dir, clean)
+	if !ok {
+		return nil, errRouterRefused
+	}
+	s, err := r.forWorkspace(id)
+	if err != nil {
+		return nil, err
+	}
+	return s.Start(sp)
+}
+
+// workDirOf reports the workspace whose work directory dir is, or is below. dir must be clean and absolute, and the first component below the state directory must be a
+// workspace ID, the second exactly "work".
+func (r *workspaceRouter) workDirOf(dir, clean string) (workspace.ID, bool) {
+	if dir != clean || !filepath.IsAbs(dir) || !r.inside(dir) || dir == r.state {
+		return "", false
+	}
+	parts := strings.SplitN(dir[len(r.state)+1:], "/", 3)
+	if len(parts) < 2 || parts[1] != "work" || !workspace.ValidID(parts[0]) {
+		return "", false
+	}
+	return workspace.ID(parts[0]), true
+}
