@@ -274,6 +274,20 @@ func TestRealCapAndReap(t *testing.T) {
 	})
 }
 
+// A test process started by a background job, nohup, cron or a CI wrapper inherits SIGINT as ignored, and a Go child keeps it ignored: the "hang" fake then never
+// ended on the cap's SIGINT and TestRealCapAndReap failed with "context deadline exceeded" (#1527). The test must not depend on how it was started: it runs
+// the first subtest again in a process that ignores SIGINT, as such a launcher does.
+func TestRealCapHoldsWhenTheTestProcessInheritedIgnoredSigint(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", `trap '' INT; exec "$0" -test.run '^TestRealCapAndReap$/^SIGINT_ends_a_hanging_child$' -test.count 1`, bin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the cap's SIGINT did not end the hanging child in a process that inherited SIGINT ignored: %v\n%s", err, out)
+	}
+}
+
 func atoi(s string) int {
 	n := 0
 	for _, c := range s {

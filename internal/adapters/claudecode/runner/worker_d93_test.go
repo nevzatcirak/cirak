@@ -19,9 +19,11 @@ type cwLog struct {
 	mu    sync.Mutex
 	calls []string
 	hits  [][]claudecode.HolderHit
+	delay time.Duration // a log line that lags behind the decision, as it may under load
 }
 
 func (l *cwLog) record(session, exec string, hits []claudecode.HolderHit) {
+	time.Sleep(l.delay)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls = append(l.calls, session+" "+exec)
@@ -63,9 +65,19 @@ func startD93Run(t *testing.T, h *s3Harness, key string) (string, *fakeChild) {
 
 // Item 1: the interrupt record names the tripping process (pid, comm, reason) and the runner hands the same list to its one log line.
 func TestTheConcurrentWriterInterruptNamesTheTrippingProcess(t *testing.T) {
+	concurrentWriterNamesTheTrippingProcess(t, 0)
+}
+
+// #1527: the runner calls the log hook after the decision is visible and its lock is released, so the final view can be read before the one log line is written.
+// The test must not read the log at the moment the run ends (it failed with "log calls [] hits []" under load): it is run here with a log that lags.
+func TestTheConcurrentWriterLogLineMayLagTheFinalView(t *testing.T) {
+	concurrentWriterNamesTheTrippingProcess(t, 300*time.Millisecond)
+}
+
+func concurrentWriterNamesTheTrippingProcess(t *testing.T, lag time.Duration) {
 	w := newWorkerWorld(t)
 	proc := newProcTable()
-	log := &cwLog{}
+	log := &cwLog{delay: lag}
 	h := newD93Harness(t, w, proc, &clockBox{t: time.Now()}, log)
 	id, _ := startD93Run(t, h, "key-d93-diag-0001")
 	proc.set(7777, holderAt(filepath.Join(h.d, "sub")))
