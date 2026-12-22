@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,14 +114,35 @@ type relayStack struct {
 	// serve, when set, answers a native request before the default handler (guarded by mu).
 	serve func(w http.ResponseWriter, r *http.Request) bool
 	url   string
+	// inflight counts the native requests being served (a cycle of the previous source may still be running when a source is swapped).
+	inflight atomic.Int64
 }
 
 // useSource replaces the production source by a fake and lets a background read that was already in
 // flight finish, so a later count of native calls sees only what the call under test made. (The
 // production source reads natively on the manager's own reconcile cadence while a request waits.)
+// countedSource counts the asks it has answered.
+type countedSource struct {
+	execution.PermissionSource
+	asked atomic.Int64
+}
+
+func (c *countedSource) PermissionView(ctx context.Context, session string) (opencode.PermissionObservationBatch, error) {
+	c.asked.Add(1)
+	return c.PermissionSource.PermissionView(ctx, session)
+}
+
+// useSource installs src and returns once the execution has asked it (so a cycle of the source it replaced has ended: the execution asks one source at a time) and no native
+// request is on the wire. It used to sleep 60 ms, and under load a cycle of the old source still read the native server after it.
 func (s *relayStack) useSource(src execution.PermissionSource) {
-	s.runs.SetPermissionSource(src)
-	time.Sleep(60 * time.Millisecond)
+	s.t.Helper()
+	c := &countedSource{PermissionSource: src}
+	s.runs.SetPermissionSource(c)
+	for deadline := time.Now().Add(10 * time.Second); c.asked.Load() == 0 || s.inflight.Load() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			s.t.Fatal("the execution never asked the new permission source")
+		}
+	}
 }
 
 func (s *relayStack) nativeURL() string { return s.url }
@@ -154,6 +176,8 @@ func newRelayStackWith(t *testing.T, mode string, readOnly bool, inc execution.N
 	root := t.TempDir()
 	st := &relayStack{t: t}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st.inflight.Add(1)
+		defer st.inflight.Add(-1)
 		b, _ := io.ReadAll(r.Body)
 		st.mu.Lock()
 		st.reqs = append(st.reqs, nativeRequest{r.Method, r.URL.Path, r.URL.Query().Get("directory"), string(b)})
@@ -500,5 +524,51 @@ func TestProductionWiringHasNoIncarnationEvidence(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "phase=attempt") {
 		t.Fatalf("journal:\n%s", buf.String())
+	}
+}
+
+// slowOldSource is the production source of a stack that is still in the middle of one cycle when the test swaps it: the cycle reads the native server after the swap.
+type slowOldSource struct {
+	url     string
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *slowOldSource) PermissionView(ctx context.Context, session string) (opencode.PermissionObservationBatch, error) {
+	select {
+	case s.entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return opencode.PermissionObservationBatch{}, ctx.Err()
+	}
+	if req, err := http.NewRequestWithContext(ctx, "GET", s.url+"/session/ses_a", nil); err == nil {
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+	return opencode.PermissionObservationBatch{}, nil
+}
+
+// #1527: TestProductionWiringRefusalsMakeNoNativeCall failed with "native calls 23 -> 24" for GET /session/ses_a on a refused call: a cycle of the stack's own source that began
+// before useSource and ended after it (a 60 ms sleep was the only wait). useSource must return only when no cycle of the old source is still on the wire.
+func TestUseSourceReturnsOnlyWhenTheOldSourceIsQuiet(t *testing.T) {
+	journal(t)
+	st := newRelayStack(t, "reject_only", false)
+	old := &slowOldSource{url: st.nativeURL(), entered: make(chan struct{}, 1), release: make(chan struct{})}
+	st.runs.SetPermissionSource(old)
+	select {
+	case <-old.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old source was never asked")
+	}
+	go func() { time.Sleep(150 * time.Millisecond); close(old.release) }() // the cycle ends 150 ms after the swap
+	st.useSource(relaySource{st.execID})
+	before := len(st.native())
+	time.Sleep(400 * time.Millisecond) // the observation window of this test only: the old cycle must already be over
+	if got := len(st.native()); got != before {
+		t.Fatalf("a request of the old source landed after useSource returned: %d -> %d: %+v", before, got, st.native()[before:])
 	}
 }
