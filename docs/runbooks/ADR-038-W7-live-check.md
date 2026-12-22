@@ -20,8 +20,8 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   `workspace.state_dir` must not be `/`; the state directory is resolved once at start (a link is followed once, and a path under the link's own spelling is refused, never run on the host);
   a read-only ingress validates and builds nothing (no `bridge-id`, no lock). **Recovery for a bad `state_dir/bridge-id`** (not 32 hex digits, not mode 0600, a link): stop the Bridge, remove only that
   file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`), start again; a new identity otherwise orphans the labelled containers.
-- **Nothing creates a workspace through a tool yet (WIRE-1b, task #1528).** `create_session` on a templated root is refused with `workspace_create_not_wired`; OpenCode in a docker workspace answers `workspace_opencode_not_wired`. There is no `cirak` subcommand and no MCP tool that makes one: which directory a session of a templated root gets is **DESIGN-QUESTION DQ-1** of
-  the report on #1508 (not decided, so not built). OpenCode in a docker workspace is refused (WIRE-2). `wslife` has no caller yet. **3.1 to 3.3 stay BLOCKED**; the probes, the
+- **Nothing creates a workspace through a tool yet (WIRE-1b, task #1528).** `create_session` on a templated root is refused with `workspace_create_not_wired`; OpenCode in a docker workspace answers `workspace_opencode_not_wired`. There is no `cirak` subcommand and no MCP tool that makes one: D95 item 1 decided the directory (`<state_dir>/<id>/work[/<subdir>]`) and the lazy ensurer exists, but `create_session` does not call it yet (the
+  later WIRE slices; DQ-5 to DQ-9 of #1528 are the maintainer's). OpenCode in a docker workspace answers `workspace_opencode_not_wired` until its upstream is built (A3 UP2). `wslife` has no caller yet. **3.1 to 3.3 stay BLOCKED**; the probes, the
   lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body
   (`internal/workspace/docker/body.go`, `BuildBody`). A by-hand container is **not** the provider's own create, and every verdict line says so.
 - **RUNNABLE** marks a step that uses only commands that exist (`cirak config check`, `cirak doctor`, `cirak status`, `cirak version`, the rootless `docker` CLI, coreutils);
@@ -306,7 +306,7 @@ Verdict line: `3.1: BLOCKED (create_session refuses a templated root: workspace_
 
 ### 3.2 One Claude Code worker run end to end in the workspace
 
-**BLOCKED** (DQ-1: no workspace to run in; the spawner router is wired, the reap witness is DQ-2).
+**BLOCKED** (no workspace session can be created yet: the spawner router is wired; the reap witness stays nil per D95 item 2).
 
 Who: `cirak` through MCP (`create_session`, `send_prompt`, `wait_execution`, `get_execution_result`) once 3.1 exists. Console: yes (a run is started and watched from the console).
 
@@ -318,7 +318,7 @@ Verdict line: `3.2: BLOCKED (no workspace session can be created yet)`.
 
 ### 3.3 One OpenCode run in the workspace
 
-**BLOCKED** (DQ-1; W3 is "fake daemon only"; how bytes reach the container's OpenCode, `Upstream`, is an open ADR-038 W3 question).
+**BLOCKED** (no workspace to run in; W3 is "fake daemon only"; how bytes reach the container's OpenCode is decided by D96 (A3 option A, the exec-attach relay) and built by UP1 and UP2, not yet wired).
 
 Who: `cirak` through MCP once 3.1 exists. Console: yes.
 
@@ -515,8 +515,9 @@ Every step, and whether a console path should replace the terminal for it once t
 
 ## DESIGN-QUESTIONs (the maintainer's; none is decided here)
 
-- **DQ-1, no way to create a workspace.** W7 asks for "one worker run end to end", and `main` has no path to one: the Bridge refuses `workspace.provider docker` (and `serve` exits on
-  it), no command or MCP tool creates a workspace, W3 (OpenCode) and W4 (Claude) are "fake daemon only". Until the wiring slice and a creating command or tool exist, 3.x stays
+- **DQ-1, no way to create a workspace.** W7 asks for "one worker run end to end", and `main` has no path to one: since WIRE-1a the Bridge accepts `workspace.provider docker` and builds the provider, and D95 item 1 decided
+  where a templated root's session lives, but no command or MCP tool creates a workspace yet (`create_session` refuses a templated root), and W3 (OpenCode) and W4 (Claude) are "fake daemon only". Until the
+  create path is wired and a creating command or tool exists, 3.x stays
   BLOCKED and the isolation is shown only on a by-hand container (the same question as W7-1 of `docs/evidence/ADR038_W7_RUNBOOK.md` and DQ-1 of the A1 runbook).
 - **DQ-2, the socket's group under rootless.** The dedicated directory of CC1 is used with the setgid bit so that the socket inherits `cirak-ws-sock`; Docker's rootless pages do not
   document moving the socket or setting its group, and whether rootlesskit's copied-up `/run` puts the socket on the host is not shown. If 1.4 shows a `600` socket or no socket on
@@ -530,4 +531,4 @@ Every step, and whether a console path should replace the terminal for it once t
 - The by-hand container carries `BuildBody`'s flags but not the `claude/` bind, the labels or the egress proxy, so a PASS in section 4 is "these flags isolate on this host", not
   "the provider works".
 - Docker flags, the user-unit override and the setgid behaviour come from Docker's and systemd's documentation, not from a run on the installed versions.
-- WIRE-1a made 2.3 pass on a complete configuration. 3.x become RUNNABLE only when the create path (DQ-1 of #1508) lands: re-read the code, replace the BLOCKED text by their commands and keep the PASS criteria.
+- WIRE-1a made 2.3 pass on a complete configuration. 3.x become RUNNABLE only when the create path (the later WIRE slices of #1528) lands: re-read the code, replace the BLOCKED text by their commands and keep the PASS criteria.
