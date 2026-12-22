@@ -51,8 +51,8 @@ func TestADeploymentTheBridgeRefusesShowsTheFormsDisabledWithTheReason(t *testin
 			if strings.Contains(body, "dashboard-profiles.js") || strings.Contains(body, " hidden>Delete") {
 				t.Errorf("%s %s: a disabled page loads the script or offers a control", word, target)
 			}
-			if !strings.Contains(body, "<fieldset disabled>") {
-				t.Errorf("%s %s: no disabled form", word, target)
+			if forms, off := strings.Count(body, "<fieldset"), strings.Count(body, "<fieldset disabled>"); forms == 0 || off != forms {
+				t.Errorf("%s %s: %d of %d forms disabled", word, target, off, forms)
 			}
 		}
 	}
