@@ -80,8 +80,9 @@ func TestWorkspaceStartupRefusesARootTemplateUnderTheHostProvider(t *testing.T) 
 	}
 }
 
-// docker: the keys, the templates file and the roots are checked first; what is left (W2 built the provider) is that the Bridge does not use it yet (W3, W4).
-func TestWorkspaceStartupRefusesDockerBecauseTheBridgeDoesNotUseItYet(t *testing.T) {
+// docker: the keys, the templates file and the roots are checked first; a complete configuration that passes every check is accepted (WIRE-1a: the Bridge builds the
+// provider; before it the last refusal was "does not use it yet").
+func TestWorkspaceStartupAcceptsACompleteDockerConfigurationAfterEveryCheck(t *testing.T) {
 	work := realDir(t)
 	dockerKeys := map[string]string{
 		"CIRAK_WORKSPACE_PROVIDER":     "docker",
@@ -90,9 +91,9 @@ func TestWorkspaceStartupRefusesDockerBecauseTheBridgeDoesNotUseItYet(t *testing
 		"CIRAK_WORKSPACE_DOCKER_HOST":  "unix:///run/user/1005/docker.sock",
 	}
 	deps := workspaceDeps{fs: goodSocketFS("/run/user/1005/docker.sock", 1005), procNet: netFor("", "")}
-	_, err := workspaceStartupWith(wsEnv(t, wsTplFile, "go-worker", dockerKeys), os.Geteuid(), deps)
-	if err == nil || !strings.Contains(err.Error(), "does not use it yet") || !strings.Contains(err.Error(), "W3") {
-		t.Fatalf("a complete docker configuration: %v", err)
+	s, err := workspaceStartupWith(wsEnv(t, wsTplFile, "go-worker", dockerKeys), os.Geteuid(), deps)
+	if err != nil || s.Provider != "docker" {
+		t.Fatalf("a complete docker configuration: %+v %v", s, err)
 	}
 	// an unknown template on a root is reported as that, before the provider is
 	_, err = workspaceStartupWith(wsEnv(t, wsTplFile, "nope", dockerKeys), os.Geteuid(), deps)
@@ -194,10 +195,9 @@ func TestDockerStartupChecksTheSocketThenTheDirectoriesThenH1(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "daemon_socket") {
 		t.Fatalf("a socket of the Bridge's own user: %v", err)
 	}
-	// a good socket and nothing seen of OpenCode: only "not used by the Bridge yet" is left
-	_, err = workspaceStartupWith(env, uid, deps(goodSocketFS(sock, 1005), none))
-	if err == nil || !strings.Contains(err.Error(), "W3") || strings.Contains(err.Error(), "own user") {
-		t.Fatalf("a good docker configuration: %v", err)
+	// a good socket and nothing seen of OpenCode: accepted
+	if s, err := workspaceStartupWith(env, uid, deps(goodSocketFS(sock, 1005), none)); err != nil || s.Provider != "docker" {
+		t.Fatalf("a good docker configuration: %+v %v", s, err)
 	}
 	// H1: the OpenCode server runs as the Bridge's own uid: a non-host provider is REFUSED, and says why
 	bridgeUser := netFor(tcpLine(0, lo4, "0A", uint32(uid)), "")
@@ -207,9 +207,8 @@ func TestDockerStartupChecksTheSocketThenTheDirectoriesThenH1(t *testing.T) {
 	}
 	// another uid: the H1 check passes
 	other := netFor(tcpLine(0, lo4, "0A", uint32(uid)+1), "")
-	_, err = workspaceStartupWith(env, uid, deps(goodSocketFS(sock, 1005), other))
-	if err == nil || strings.Contains(err.Error(), "own user") || !strings.Contains(err.Error(), "W3") {
-		t.Fatalf("a separate OpenCode user: %v", err)
+	if s, err := workspaceStartupWith(env, uid, deps(goodSocketFS(sock, 1005), other)); err != nil || s.Provider != "docker" {
+		t.Fatalf("a separate OpenCode user: %+v %v", s, err)
 	}
 }
 

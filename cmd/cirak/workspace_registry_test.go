@@ -8,7 +8,7 @@ import (
 )
 
 // ADR-038 A1 RG1 (task #1344): the registry keys are checked at startup and by `cirak config check`, validation only: the templates against the allowlist, and the
-// credential file references by mode and owner. A docker configuration that passes both is then refused for the old reason only (the Bridge does not use it yet).
+// credential file references by mode and owner. A docker configuration that passes both is then accepted (WIRE-1a).
 func TestDockerStartupChecksTheRegistryKeys(t *testing.T) {
 	uid := os.Geteuid()
 	deps := workspaceDeps{fs: goodSocketFS("/run/user/1005/docker.sock", 1005), procNet: netFor("", "")}
@@ -27,9 +27,8 @@ func TestDockerStartupChecksTheRegistryKeys(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `template "go-worker"`) || !strings.Contains(err.Error(), "workspace.registry_allow") {
 		t.Fatalf("an allowlist without the image's registry: %v", err)
 	}
-	// with it listed the registry checks pass, and only the old W3 refusal is left
-	_, err = workspaceStartupWith(with(map[string]string{"CIRAK_WORKSPACE_REGISTRY_ALLOW": "ghcr.io,registry.example"}), uid, deps)
-	if err == nil || !strings.Contains(err.Error(), "W3") {
+	// with it listed the registry checks pass, and the configuration is accepted
+	if _, err = workspaceStartupWith(with(map[string]string{"CIRAK_WORKSPACE_REGISTRY_ALLOW": "ghcr.io,registry.example"}), uid, deps); err != nil {
 		t.Fatalf("an allowlist with it: %v", err)
 	}
 	// an own registry whose credential file is group readable is refused, and the refusal never carries the content
@@ -49,8 +48,7 @@ func TestDockerStartupChecksTheRegistryKeys(t *testing.T) {
 	if err := os.Chmod(cred, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = workspaceStartupWith(with(map[string]string{"CIRAK_WORKSPACE_OWN_REGISTRIES": ownKey}), uid, deps)
-	if err == nil || !strings.Contains(err.Error(), "W3") {
+	if _, err = workspaceStartupWith(with(map[string]string{"CIRAK_WORKSPACE_OWN_REGISTRIES": ownKey}), uid, deps); err != nil {
 		t.Fatalf("a 0600 credential file: %v", err)
 	}
 	// the host provider refuses the keys instead of ignoring them
