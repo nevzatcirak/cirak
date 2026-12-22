@@ -575,7 +575,7 @@ func TestWithoutAnUpstreamTheEndpointIsNotBuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := r.p.OpenCode(ctx, wsA)
-	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
+	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOpenCodeNotWired)
 	if r.listens != 0 {
 		t.Fatalf("a forwarder was opened with no upstream: %d", r.listens)
 	}
@@ -585,7 +585,7 @@ func TestWithoutAnUpstreamTheEndpointIsNotBuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = r2.p.OpenCode(ctx, wsA)
-	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
+	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOpenCodeNotWired)
 	if r2.d.containers["cirak-px-"+string(wsA)] != nil || r2.d.networks["cirak-eg-"+string(wsA)] != nil {
 		t.Fatal("W2 behaviour changed: a proxy was made without the configuration")
 	}

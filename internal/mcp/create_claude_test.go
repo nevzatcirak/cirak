@@ -314,3 +314,22 @@ func TestClaudeCreateExtensionsUnapprovedIsItsOwnMessage(t *testing.T) {
 		t.Fatalf("replay: %v, %d creates", err, f.n())
 	}
 }
+
+// WIRE-1b (task #1528): a templated root (ADR-038 section 6.6) is a workspace root. Until the create path makes its workspace and its session directory, create_session on it
+// is refused before anything is reserved or started: it must never create a session in the host directory of a root that is meant to run in a container.
+func TestCreateOnATemplatedRootIsRefusedBeforeAnythingStartsForBothHarnesses(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, func(c *lifecycle.Config) { c.Roots[0].Template = "go-worker" })
+	for _, h := range []string{"claudecode", "opencode", ""} {
+		_, err := e.create(args{Harness: h, Root: e.rootA, IdempotencyKey: "key-tpl-" + h + "00001"})
+		if codeOf(err) != "FORBIDDEN" || !strings.Contains(err.Error(), "workspace_create_not_wired") {
+			t.Errorf("harness %q: %v", h, err)
+		}
+	}
+	if f.n() != 0 || e.count("POST") != 0 {
+		t.Errorf("something started: %d Claude creates, %d POSTs", f.n(), e.count("POST"))
+	}
+	// the other root is a host root and still creates; the refused keys were never reserved
+	if _, err := e.create(args{Harness: "claudecode", Root: e.rootB, IdempotencyKey: "key-tpl-claudecode00001"}); err != nil {
+		t.Errorf("a host root: %v", err)
+	}
+}
