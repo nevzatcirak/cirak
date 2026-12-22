@@ -119,10 +119,10 @@ func (r *ocRig) wsDir(id workspace.ID) string { return state + "/" + string(id) 
 // everything the daemon, the records and an error say, as one text
 func (r *ocRig) everything(errs ...error) string {
 	var b strings.Builder
-	for _, q := range r.d.requests() {
+	for _, q := range r.d.Requests() {
 		b.WriteString(q.Method + " " + q.Path + " " + q.Query + " " + string(q.Body) + "\n")
 	}
-	for _, c := range r.d.containers {
+	for _, c := range r.d.Containers {
 		j, _ := json.Marshal(c)
 		b.Write(j)
 	}
@@ -179,7 +179,7 @@ func TestCreateMakesThePasswordFileAndKeepsTheSecretOutOfEverythingElse(t *testi
 		t.Fatalf("the password file is %+v: it must be a regular file, 0600, the Bridge's", i)
 	}
 	// it is mounted read-only at /run/secrets/opencode, and that is the only place it goes
-	c := r.d.containers["cirak-ws-"+string(wsA)]
+	c := r.d.Containers["cirak-ws-"+string(wsA)]
 	mounts := c.Body["HostConfig"].(map[string]any)["Mounts"].([]any)
 	found := false
 	for _, m := range mounts {
@@ -220,7 +220,7 @@ func TestAPasswordFileThatIsNotTheBridgesPrivateRegularFileRefusesTheCreate(t *t
 		r.fs.files[file] = fi
 		_, err := r.p.Create(context.Background(), spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
-		if r.d.count("POST", "/containers/create") != 0 || len(r.o.writes) != 0 {
+		if r.d.Count("POST", "/containers/create") != 0 || len(r.o.writes) != 0 {
 			t.Errorf("%s: a container was made or a file written", name)
 		}
 	}
@@ -238,7 +238,7 @@ func TestAFailureAtEachStepNeverCarriesThePasswordAndDeletesNothing(t *testing.T
 	steps := []string{"POST /networks/create", "POST /containers/create", "POST /networks/cirak-eg-" + string(wsA) + "/connect", "GET /images/" + proxyImage + "/json"}
 	for _, step := range steps {
 		r := newOCRig(t, nil)
-		r.d.failOn = step
+		r.d.FailOn = step
 		_, err := r.p.Create(context.Background(), spec)
 		if err == nil {
 			t.Errorf("%s: the create went through", step)
@@ -247,7 +247,7 @@ func TestAFailureAtEachStepNeverCarriesThePasswordAndDeletesNothing(t *testing.T
 		if strings.Contains(r.everything(err), pw) || strings.Contains(err.Error(), "DAEMONSECRET") {
 			t.Errorf("%s: the password or the daemon's text leaked", step)
 		}
-		if r.d.count("DELETE", "") != 0 || r.d.count("POST", "prune") != 0 || r.d.count("POST", "/kill") != 0 {
+		if r.d.Count("DELETE", "") != 0 || r.d.Count("POST", "prune") != 0 || r.d.Count("POST", "/kill") != 0 {
 			t.Errorf("%s: a delete, a prune or a kill was sent", step)
 		}
 		if rec := r.st.recs[wsA]; rec.Status != workspace.StatusFailed {
@@ -269,9 +269,9 @@ func TestEachWorkspaceGetsItsOwnProxyWithTheHardeningOf73(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []workspace.ID{wsA, wsB} {
-		px := r.d.containers["cirak-px-"+string(id)]
+		px := r.d.Containers["cirak-px-"+string(id)]
 		if px == nil {
-			t.Fatalf("no proxy for %s: %v", id, r.d.containers)
+			t.Fatalf("no proxy for %s: %v", id, r.d.Containers)
 		}
 		if px.Image != proxyImage || px.Labels["cirak.workspace"] != string(id) || px.Labels["cirak.bridge"] != bridg || px.Labels["cirak.role"] != "egress-proxy" {
 			t.Fatalf("proxy %+v", px)
@@ -302,26 +302,26 @@ func TestEachWorkspaceGetsItsOwnProxyWithTheHardeningOf73(t *testing.T) {
 			t.Errorf("proxy mount %v", m)
 		}
 		// the egress network is its own, not internal, and only the proxy is connected to it
-		eg := r.d.networks["cirak-eg-"+string(id)]
+		eg := r.d.Networks["cirak-eg-"+string(id)]
 		if eg == nil || eg["Internal"] == true || eg["Name"] != "cirak-eg-"+string(id) {
 			t.Errorf("egress network %v", eg)
 		}
-		if got := r.d.connected["cirak-eg-"+string(id)]; len(got) != 1 || got[0] != "cirak-px-"+string(id) {
+		if got := r.d.Connected["cirak-eg-"+string(id)]; len(got) != 1 || got[0] != "cirak-px-"+string(id) {
 			t.Errorf("connected to the egress network: %v", got)
 		}
-		if n := r.d.networks["cirak-ws-"+string(id)]; n["Internal"] != true {
+		if n := r.d.Networks["cirak-ws-"+string(id)]; n["Internal"] != true {
 			t.Errorf("the workspace network must stay internal: %v", n)
 		}
 	}
 	// a proxy serves one workspace: the two proxies, networks and configurations are different
-	if r.d.containers["cirak-px-"+string(wsA)] == r.d.containers["cirak-px-"+string(wsB)] {
+	if r.d.Containers["cirak-px-"+string(wsA)] == r.d.Containers["cirak-px-"+string(wsB)] {
 		t.Fatal("one proxy for two workspaces")
 	}
 	// the harness is never on the egress network
-	for _, c := range r.d.connected {
+	for _, c := range r.d.Connected {
 		for _, n := range c {
 			if strings.HasPrefix(n, "cirak-ws-") {
-				t.Errorf("a harness container was connected to an egress network: %v", r.d.connected)
+				t.Errorf("a harness container was connected to an egress network: %v", r.d.Connected)
 			}
 		}
 	}
@@ -369,10 +369,10 @@ func TestTheHarnessGetsTheProxyAndNoPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"cirak-ws-" + string(wsA), "cirak-px-" + string(wsA)} {
-		if r.d.containers[name] == nil {
+		if r.d.Containers[name] == nil {
 			t.Fatalf("no container %s", name)
 		}
-		raw, _ := json.Marshal(r.d.containers[name].Body)
+		raw, _ := json.Marshal(r.d.Containers[name].Body)
 		if err := CheckNoPorts(raw); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -382,11 +382,11 @@ func TestTheHarnessGetsTheProxyAndNoPort(t *testing.T) {
 				t.Errorf("%s: the body mentions %q", name, bad)
 			}
 		}
-		if nm := r.d.containers[name].Body["HostConfig"].(map[string]any)["NetworkMode"]; nm != "cirak-ws-"+string(wsA) {
+		if nm := r.d.Containers[name].Body["HostConfig"].(map[string]any)["NetworkMode"]; nm != "cirak-ws-"+string(wsA) {
 			t.Errorf("%s: network mode %v", name, nm)
 		}
 	}
-	c := r.d.containers["cirak-ws-"+string(wsA)].Body
+	c := r.d.Containers["cirak-ws-"+string(wsA)].Body
 	env, _ := c["Env"].([]any)
 	want := "HTTPS_PROXY=http://cirak-px-" + string(wsA) + ":3128"
 	hasProxy := false
@@ -462,8 +462,8 @@ func TestTheEngineRefusesACreateBodyWithAPortBeforeItIsSent(t *testing.T) {
 			t.Fatalf("a body with a port was sent: %v", body)
 		}
 	}
-	if len(r.d.requests()) != 0 {
-		t.Fatalf("a refused body reached the daemon: %v", r.d.requests())
+	if len(r.d.Requests()) != 0 {
+		t.Fatalf("a refused body reached the daemon: %v", r.d.Requests())
 	}
 	if got := r.p.RefusedCalls(); got != n {
 		t.Fatalf("refused %d, want %d", got, n)
@@ -475,7 +475,7 @@ func TestTheEngineRefusesACreateBodyWithAPortBeforeItIsSent(t *testing.T) {
 
 func order(r *ocRig, method, suffix string) []string {
 	var out []string
-	for _, q := range r.d.requests() {
+	for _, q := range r.d.Requests() {
 		if q.Method == method && strings.HasSuffix(q.Path, suffix) {
 			out = append(out, strings.TrimPrefix(strings.TrimSuffix(q.Path, suffix), "/"+APIVersion+"/containers/"))
 		}
@@ -547,10 +547,10 @@ func TestOpenCodeIsAnEndpointOfTheForwarderForARunningWorkspaceAndNothingElse(t 
 		t.Fatalf("endpoint text %q", ep.String())
 	}
 	// the container stopped behind the record's back (the daemon is the truth): no endpoint
-	r.d.setState("cirak-ws-"+string(wsA), "exited")
+	r.d.SetState("cirak-ws-"+string(wsA), "exited")
 	_, err = r.p.OpenCode(ctx, wsA)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
-	r.d.setState("cirak-ws-"+string(wsA), "running")
+	r.d.SetState("cirak-ws-"+string(wsA), "running")
 	if _, err := r.p.OpenCode(ctx, wsA); err != nil {
 		t.Fatalf("running again: %v", err)
 	}
@@ -586,7 +586,7 @@ func TestWithoutAnUpstreamTheEndpointIsNotBuilt(t *testing.T) {
 	}
 	_, err = r2.p.OpenCode(ctx, wsA)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOpenCodeNotWired)
-	if r2.d.containers["cirak-px-"+string(wsA)] != nil || r2.d.networks["cirak-eg-"+string(wsA)] != nil {
+	if r2.d.Containers["cirak-px-"+string(wsA)] != nil || r2.d.Networks["cirak-eg-"+string(wsA)] != nil {
 		t.Fatal("W2 behaviour changed: a proxy was made without the configuration")
 	}
 }
@@ -598,7 +598,7 @@ func TestAnExistingEgressNetworkIsUsedOnlyWhenItIsNotInternalAndThisBridgesOwn(t
 	ours := map[string]string{"cirak.workspace": string(wsA), "cirak.bridge": bridg}
 	name := "cirak-eg-" + string(wsA)
 	r := newOCRig(t, nil)
-	r.d.plantNetwork(name, false, ours)
+	r.d.PlantNetwork(name, false, ours)
 	if _, err := r.p.Create(ctx, spec); err != nil {
 		t.Fatalf("a leftover egress network of ours: %v", err)
 	}
@@ -612,10 +612,10 @@ func TestAnExistingEgressNetworkIsUsedOnlyWhenItIsNotInternalAndThisBridgesOwn(t
 		"without labels":      {false, nil},
 	} {
 		x := newOCRig(t, nil)
-		x.d.plantNetwork(name, c.internal, c.labels)
+		x.d.PlantNetwork(name, c.internal, c.labels)
 		_, err := x.p.Create(ctx, spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
-		if x.d.count("POST", "/containers/create") > 1 || x.d.count("DELETE", "") != 0 {
+		if x.d.Count("POST", "/containers/create") > 1 || x.d.Count("DELETE", "") != 0 {
 			t.Errorf("%s: containers were made or something was deleted", what)
 		}
 	}
@@ -635,7 +635,7 @@ func TestListJoinsTheHarnessAndLeavesItsProxyAlone(t *testing.T) {
 		t.Fatalf("list %+v %v", got, err)
 	}
 	// a proxy whose workspace is not in the records is an orphan, reported by its name and never touched
-	r.d.plantProxy("cirak-px-"+string(wsB), string(wsB), bridg, "running")
+	r.d.PlantProxy("cirak-px-"+string(wsB), string(wsB), bridg, "running")
 	got, err = r.p.List(ctx)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("list %+v %v", got, err)
@@ -649,7 +649,7 @@ func TestListJoinsTheHarnessAndLeavesItsProxyAlone(t *testing.T) {
 	if orphan == nil || orphan.Status != workspace.StatusUnknown || string(orphan.ID) != "cirak-px-"+string(wsB) {
 		t.Fatalf("orphan %+v", orphan)
 	}
-	if r.d.count("DELETE", "") != 0 || r.d.count("POST", "/stop") != 0 {
+	if r.d.Count("DELETE", "") != 0 || r.d.Count("POST", "/stop") != 0 {
 		t.Fatal("an orphan was touched")
 	}
 }
@@ -758,8 +758,8 @@ func TestCheckNoPortsRefusesWhatTheDaemonFoldsIntoAPortKey(t *testing.T) {
 			t.Fatalf("a folded port key was sent: %v", body)
 		}
 	}
-	if len(r.d.requests()) != 0 || r.p.RefusedCalls() != n {
-		t.Fatalf("requests %v refused %d want %d", r.d.requests(), r.p.RefusedCalls(), n)
+	if len(r.d.Requests()) != 0 || r.p.RefusedCalls() != n {
+		t.Fatalf("requests %v refused %d want %d", r.d.Requests(), r.p.RefusedCalls(), n)
 	}
 	r.refusedWant = n
 }
@@ -771,10 +771,10 @@ func TestTheConnectBodyMustNameTheSameWorkspacesProxyAndNothingElse(t *testing.T
 	if _, err := r.p.Create(ctx, spec); err != nil { // the real flow connects its own proxy to its own egress network
 		t.Fatal(err)
 	}
-	if got := r.d.connected["cirak-eg-"+string(wsA)]; len(got) != 1 || got[0] != "cirak-px-"+string(wsA) {
+	if got := r.d.Connected["cirak-eg-"+string(wsA)]; len(got) != 1 || got[0] != "cirak-px-"+string(wsA) {
 		t.Fatalf("connected %v", got)
 	}
-	before := len(r.d.requests())
+	before := len(r.d.Requests())
 	path := "/networks/cirak-eg-" + string(wsA) + "/connect"
 	n := int64(0)
 	for name, body := range map[string]any{
@@ -789,14 +789,14 @@ func TestTheConnectBodyMustNameTheSameWorkspacesProxyAndNothingElse(t *testing.T
 		"a name with a suffix":             map[string]string{"Container": "cirak-px-" + string(wsA) + "x"},
 	} {
 		n++
-		sent := len(r.d.requests())
+		sent := len(r.d.Requests())
 		err := r.p.eng.call(ctx, "POST", path, nil, body, nil)
-		if err == nil || len(r.d.requests()) != sent {
+		if err == nil || len(r.d.Requests()) != sent {
 			t.Errorf("%s: the connect was sent (%v)", name, err)
 		}
 	}
-	if len(r.d.requests()) != before || r.p.RefusedCalls() != n {
-		t.Fatalf("a refused connect reached the daemon (%d -> %d requests) or was not counted (%d, want %d)", before, len(r.d.requests()), r.p.RefusedCalls(), n)
+	if len(r.d.Requests()) != before || r.p.RefusedCalls() != n {
+		t.Fatalf("a refused connect reached the daemon (%d -> %d requests) or was not counted (%d, want %d)", before, len(r.d.Requests()), r.p.RefusedCalls(), n)
 	}
 	r.refusedWant = n
 	// the right one is sent
@@ -816,7 +816,7 @@ func TestAForwarderOpenedWhileStopIsStoppingDoesNotOutliveTheStop(t *testing.T) 
 		t.Fatal(err)
 	}
 	// Stop closes the first forwarder, then stops the harness: an OpenCode call that lands in between still sees a running container and opens another forwarder
-	r.d.onStop = func() {
+	r.d.OnStop = func() {
 		if _, err := r.p.OpenCode(ctx, wsA); err != nil {
 			t.Errorf("the interleaved OpenCode: %v", err)
 		}
@@ -845,7 +845,7 @@ func TestAnExistingPasswordFileWithAnotherHardLinkRefusesTheCreate(t *testing.T)
 		r.fs.files[file] = FileInfo{Mode: 0o600, UID: 1000, GID: 1000, Nlink: n}
 		_, err := r.p.Create(context.Background(), spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
-		if r.d.count("POST", "/containers/create") != 0 {
+		if r.d.Count("POST", "/containers/create") != 0 {
 			t.Errorf("%s: a container was made", name)
 		}
 	}

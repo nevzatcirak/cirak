@@ -104,7 +104,7 @@ func (c *claudeRig) mustStart(t *testing.T, tpl string) {
 // run runs the helper claude through the spawner and returns the one stream-json line it printed.
 func (c *claudeRig) run(t *testing.T) map[string]any {
 	t.Helper()
-	c.d.claudeMode = "claude-token"
+	c.d.ClaudeMode = "claude-token"
 	ch, err := c.spawner(t).Start(c.spec())
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -122,12 +122,12 @@ func (c *claudeRig) run(t *testing.T) map[string]any {
 
 func (c *claudeRig) noValueAnywhere(t *testing.T) {
 	t.Helper()
-	for _, q := range c.d.requests() {
+	for _, q := range c.d.Requests() {
 		if bytes.Contains(q.Body, []byte(claudeTok)) || strings.Contains(q.Path+q.Query, claudeTok) {
 			t.Fatalf("a request to the daemon carries the token: %s %s", q.Method, q.Path)
 		}
 	}
-	raw, _ := json.Marshal(c.d.containers)
+	raw, _ := json.Marshal(c.d.Containers)
 	if bytes.Contains(raw, []byte(claudeTok)) {
 		t.Error("a container as the daemon holds it carries the token")
 	}
@@ -236,7 +236,7 @@ func TestTheDefaultProfileCarriesNoClaudeAuthUntilTheSwitchIsOn(t *testing.T) {
 		}
 		c := newClaudeRig(t, nil, pre)
 		wantErr(t, c.create("claude-d"), workspace.CodeForbidden, workspace.ReasonClaudeAuthDefault)
-		if len(c.d.requests()) != 0 || len(c.st.recs) != 0 {
+		if len(c.d.Requests()) != 0 || len(c.st.recs) != 0 {
 			t.Errorf("%s: something was made", secret)
 		}
 		on := newClaudeRig(t, func(pc *ProfilesConfig) { pc.ClaudeAuthDefault = true }, pre)
@@ -257,7 +257,7 @@ func TestBothClaudeCredentialsInOneProfileAreRefused(t *testing.T) {
 	if err := c.create("claude-ws"); !errors.As(err, &we) || we.Reason != workspace.ReasonProfileInvalid {
 		t.Errorf("%v", err)
 	}
-	if len(c.d.requests()) != 0 {
+	if len(c.d.Requests()) != 0 {
 		t.Error("the daemon was touched")
 	}
 }

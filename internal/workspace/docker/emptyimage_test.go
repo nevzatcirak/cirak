@@ -17,13 +17,13 @@ func TestCreateRefusesATemplateWithNoImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newRig(t, func(c *Config) { c.Templates = ts })
-	before := len(r.d.requests())
+	before := len(r.d.Requests())
 	_, err = r.p.Create(context.Background(), spec)
 	var we *workspace.Error
 	if err == nil || !errors.As(err, &we) || we.Code != workspace.CodeInvalid {
 		t.Fatalf("Create with no image: %v", err)
 	}
-	if got := len(r.d.requests()); got != before {
+	if got := len(r.d.Requests()); got != before {
 		t.Errorf("the daemon was asked %d calls for a template with no image", got-before)
 	}
 }

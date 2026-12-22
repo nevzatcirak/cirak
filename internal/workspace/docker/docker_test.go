@@ -460,7 +460,7 @@ func TestCreateMakesTheNetworkAndTheContainerAndStartsNothing(t *testing.T) {
 	}
 	// in this order: the daemon is checked, the image is inspected (never pulled), the internal network, the container
 	var seq []string
-	for _, q := range r.d.requests() {
+	for _, q := range r.d.Requests() {
 		seq = append(seq, q.Method+" "+strings.TrimPrefix(strings.SplitN(q.Path, "/images/", 2)[0], "/"+APIVersion))
 	}
 	want := []string{"GET /info", "GET ", "POST /networks/create", "POST /containers/create"}
@@ -472,14 +472,14 @@ func TestCreateMakesTheNetworkAndTheContainerAndStartsNothing(t *testing.T) {
 			t.Errorf("request %d is %q, want %q", i, seq[i], want[i])
 		}
 	}
-	if r.d.count("POST", "/start") != 0 || r.d.count("DELETE", "") != 0 || r.d.count("POST", "/images/create") != 0 {
-		t.Fatalf("a start, a delete or a pull was sent: %v", r.d.requests())
+	if r.d.Count("POST", "/start") != 0 || r.d.Count("DELETE", "") != 0 || r.d.Count("POST", "/images/create") != 0 {
+		t.Fatalf("a start, a delete or a pull was sent: %v", r.d.Requests())
 	}
-	net := r.d.networks["cirak-ws-"+string(wsA)]
+	net := r.d.Networks["cirak-ws-"+string(wsA)]
 	if net == nil || net["Internal"] != true || net["CheckDuplicate"] != true {
 		t.Fatalf("the network %v: it must be internal", net)
 	}
-	c := r.d.containers["cirak-ws-"+string(wsA)]
+	c := r.d.Containers["cirak-ws-"+string(wsA)]
 	if c == nil || c.Labels["cirak.workspace"] != string(wsA) || c.Labels["cirak.bridge"] != bridg || c.State != "created" {
 		t.Fatalf("container %+v", c)
 	}
@@ -502,13 +502,13 @@ func TestCreateIsIdempotentAndRefusesAConflictingSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := len(r.d.requests())
+	n := len(r.d.Requests())
 	again, err := r.p.Create(ctx, spec)
 	if err != nil || again != first {
 		t.Fatalf("a second create: %+v %v", again, err)
 	}
-	if len(r.d.requests()) != n {
-		t.Fatalf("an idempotent create called the daemon again: %d requests more", len(r.d.requests())-n)
+	if len(r.d.Requests()) != n {
+		t.Fatalf("an idempotent create called the daemon again: %d requests more", len(r.d.Requests())-n)
 	}
 	other := spec
 	other.Worker = "w9"
@@ -528,7 +528,7 @@ func TestCreateRefusesWhatIsNotAnAdmittedDockerSpec(t *testing.T) {
 		if _, err := r.p.Create(ctx, s); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
-		if len(r.d.requests()) != 0 || len(r.st.recs) != 0 {
+		if len(r.d.Requests()) != 0 || len(r.st.recs) != 0 {
 			t.Errorf("%s: the daemon was called or a record was written", name)
 		}
 	}
@@ -543,18 +543,18 @@ func TestCreateRefusesWhatIsNotAnAdmittedDockerSpec(t *testing.T) {
 func TestCreateRefusesADaemonThatIsNotRootlessAndAnImageThatCannotRun(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, nil)
-	r.d.rootless = false
+	r.d.Rootless = false
 	_, err := r.p.Create(ctx, spec)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonDaemonNotRootless)
-	if r.d.count("POST", "/containers/create") != 0 || r.d.count("POST", "/networks/create") != 0 || len(r.st.recs) != 0 {
+	if r.d.Count("POST", "/containers/create") != 0 || r.d.Count("POST", "/networks/create") != 0 || len(r.st.recs) != 0 {
 		t.Fatal("a rootful daemon was used")
 	}
 	// the Bridge never pulls: a missing image is a closed reason, and no pull is sent
 	m := newRig(t, nil)
-	m.d.noImage = true
+	m.d.NoImage = true
 	_, err = m.p.Create(ctx, spec)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImage)
-	if m.d.count("POST", "/images/create") != 0 || m.d.count("POST", "/containers/create") != 0 {
+	if m.d.Count("POST", "/images/create") != 0 || m.d.Count("POST", "/containers/create") != 0 {
 		t.Fatal("a pull or a create was sent for a missing image")
 	}
 	if strings.Contains(err.Error(), "SECRETREF") {
@@ -563,27 +563,27 @@ func TestCreateRefusesADaemonThatIsNotRootlessAndAnImageThatCannotRun(t *testing
 	// an image that would run as root, or as no declared user, or as a name, is refused
 	for _, u := range []string{"", "0", "root", "0:0", "1000:0x", "ws", "-1"} {
 		x := newRig(t, nil)
-		x.d.imageUser = u
+		x.d.ImageUser = u
 		_, err := x.p.Create(ctx, spec)
 		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImage)
-		if x.d.count("POST", "/containers/create") != 0 {
+		if x.d.Count("POST", "/containers/create") != 0 {
 			t.Errorf("user %q: a container was created", u)
 		}
 	}
 	// a numeric uid, with or without a group, is the user of the container
 	y := newRig(t, nil)
-	y.d.imageUser = "10001:10001"
+	y.d.ImageUser = "10001:10001"
 	if _, err := y.p.Create(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	if got := y.d.containers["cirak-ws-"+string(wsA)].Body["User"]; got != "10001:10001" {
+	if got := y.d.Containers["cirak-ws-"+string(wsA)].Body["User"]; got != "10001:10001" {
 		t.Fatalf("user %v", got)
 	}
 }
 
 func TestADaemonThatFailsGivesAClosedReasonAndNeverItsText(t *testing.T) {
 	r := newRig(t, nil)
-	r.d.failAll = true
+	r.d.FailAll = true
 	_, err := r.p.Create(context.Background(), spec)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
 	if strings.Contains(err.Error(), "DAEMONSECRET") || strings.Contains(err.Error(), "overlay2") {
@@ -601,12 +601,12 @@ func TestCreateWithACorruptStateFileRefusesBeforeTheDaemonIsTouched(t *testing.T
 	r.st.err = errors.New("workspaces.json is invalid")
 	_, err := r.p.Create(context.Background(), spec)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
-	if r.d.count("POST", "/containers/create") != 0 || r.d.count("POST", "/networks/create") != 0 {
+	if r.d.Count("POST", "/containers/create") != 0 || r.d.Count("POST", "/networks/create") != 0 {
 		t.Fatal("a container or network was made without a readable state file")
 	}
 	// before the daemon is touched, and before the host is: no request at all, and no directory made
-	if len(r.d.requests()) != 0 || len(r.fs.mkdirs) != 0 {
-		t.Fatalf("a corrupt state file did not stop the create at once: %d requests, %d directories", len(r.d.requests()), len(r.fs.mkdirs))
+	if len(r.d.Requests()) != 0 || len(r.fs.mkdirs) != 0 {
+		t.Fatalf("a corrupt state file did not stop the create at once: %d requests, %d directories", len(r.d.Requests()), len(r.fs.mkdirs))
 	}
 }
 
@@ -619,14 +619,14 @@ func TestCreateStopsAtTheWorkspaceCapAndAtTheDiskWatermark(t *testing.T) {
 	second := workspace.Spec{ID: wsB, Root: "/srv/work/proj", Template: "go-worker"}
 	_, err := r.p.Create(ctx, second)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonQuota)
-	if r.d.containers["cirak-ws-"+string(wsB)] != nil {
+	if r.d.Containers["cirak-ws-"+string(wsB)] != nil {
 		t.Fatal("a container was created past the cap")
 	}
 	w := newRig(t, nil)
 	w.fs.fstype, w.fs.options, w.fs.free = "ext4", []string{"rw"}, 30<<30 // 20 GiB template: needs 40 GiB free
 	_, err = w.p.Create(ctx, spec)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonQuota)
-	if w.d.count("POST", "/containers/create") != 0 || len(w.st.recs) != 0 {
+	if w.d.Count("POST", "/containers/create") != 0 || len(w.st.recs) != 0 {
 		t.Fatal("a workspace was made on a file system under the watermark")
 	}
 }
@@ -655,7 +655,7 @@ func TestStartAndStopDriveTheContainerAndTheRecord(t *testing.T) {
 	if err := r.p.Stop(ctx, wsA); err != nil {
 		t.Fatalf("a second stop: %v", err)
 	}
-	if r.d.count("DELETE", "") != 0 {
+	if r.d.Count("DELETE", "") != 0 {
 		t.Fatal("a delete was sent")
 	}
 	// the watermark also guards Start
@@ -673,8 +673,8 @@ func TestAnActingProviderRefusesAnUnknownID(t *testing.T) {
 	if st, err := r.p.Status(ctx, wsB); err != nil || st != workspace.StatusUnknown {
 		t.Fatalf("status of an unknown ID: %s %v", st, err)
 	}
-	if len(r.d.requests()) != 0 {
-		t.Fatalf("the daemon was called for an unknown ID: %v", r.d.requests())
+	if len(r.d.Requests()) != 0 {
+		t.Fatalf("the daemon was called for an unknown ID: %v", r.d.Requests())
 	}
 }
 
@@ -686,12 +686,12 @@ func TestStatusReadsTheContainerAndNeverBelievesAStaleRecord(t *testing.T) {
 	}
 	name := "cirak-ws-" + string(wsA)
 	for state, want := range map[string]workspace.Status{"created": workspace.StatusStopped, "running": workspace.StatusRunning, "restarting": workspace.StatusRunning, "paused": workspace.StatusRunning, "exited": workspace.StatusStopped, "dead": workspace.StatusFailed, "removing": workspace.StatusFailed, "weird": workspace.StatusUnknown} {
-		r.d.setState(name, state)
+		r.d.SetState(name, state)
 		if got, err := r.p.Status(ctx, wsA); err != nil || got != want {
 			t.Errorf("container %s: %s %v, want %s", state, got, err, want)
 		}
 	}
-	delete(r.d.containers, name)
+	delete(r.d.Containers, name)
 	if got, err := r.p.Status(ctx, wsA); err != nil || got != workspace.StatusFailed {
 		t.Errorf("a container that vanished: %s %v", got, err)
 	}
@@ -704,9 +704,9 @@ func TestListFiltersByLabelsAndReportsAnOrphanWithoutDeletingIt(t *testing.T) {
 	if _, err := r.p.Create(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	r.d.plant("cirak-ws-"+string(wsB), string(wsB), bridg, "running")                                                 // ours, unknown to workspaces.json: an orphan
-	r.d.plant("cirak-ws-ws_cccccccccccccccccccccccccc", "ws_cccccccccccccccccccccccccc", "another-bridge", "running") // another Bridge's
-	r.d.plant("somebody-elses", "", "", "running")                                                                    // not ours at all
+	r.d.Plant("cirak-ws-"+string(wsB), string(wsB), bridg, "running")                                                 // ours, unknown to workspaces.json: an orphan
+	r.d.Plant("cirak-ws-ws_cccccccccccccccccccccccccc", "ws_cccccccccccccccccccccccccc", "another-bridge", "running") // another Bridge's
+	r.d.Plant("somebody-elses", "", "", "running")                                                                    // not ours at all
 	got, err := r.p.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -722,7 +722,7 @@ func TestListFiltersByLabelsAndReportsAnOrphanWithoutDeletingIt(t *testing.T) {
 	}
 	// the daemon was asked with the bridge label as a filter, and nothing was deleted or stopped
 	var q string
-	for _, x := range r.d.requests() {
+	for _, x := range r.d.Requests() {
 		if x.Method == "GET" && strings.HasSuffix(x.Path, "/containers/json") {
 			q = x.Query
 		}
@@ -730,7 +730,7 @@ func TestListFiltersByLabelsAndReportsAnOrphanWithoutDeletingIt(t *testing.T) {
 	if !strings.Contains(q, "cirak.bridge%3Dbridge-1") && !strings.Contains(q, "cirak.bridge=bridge-1") {
 		t.Fatalf("the list query has no bridge label filter: %q", q)
 	}
-	if r.d.count("DELETE", "") != 0 || r.d.count("POST", "/stop") != 0 || r.d.containers["cirak-ws-"+string(wsB)] == nil {
+	if r.d.Count("DELETE", "") != 0 || r.d.Count("POST", "/stop") != 0 || r.d.Containers["cirak-ws-"+string(wsB)] == nil {
 		t.Fatal("an orphan was touched")
 	}
 }
@@ -752,8 +752,8 @@ func TestWhatLaterSlicesBuildIsRefused(t *testing.T) {
 	if r.p.Kind() != "docker" {
 		t.Fatal(r.p.Kind())
 	}
-	if len(r.d.requests()) != 0 {
-		t.Fatalf("the daemon was called: %v", r.d.requests())
+	if len(r.d.Requests()) != 0 {
+		t.Fatalf("the daemon was called: %v", r.d.Requests())
 	}
 }
 
@@ -772,7 +772,7 @@ func TestEveryCallStopsOnAnEndedContext(t *testing.T) {
 	if _, err := r.p.List(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("list: %v", err)
 	}
-	if len(r.d.requests()) != 0 {
+	if len(r.d.Requests()) != 0 {
 		t.Fatal("the daemon was called")
 	}
 }
@@ -946,8 +946,8 @@ func TestACallOffTheAllowlistIsRefusedBeforeAnythingIsSent(t *testing.T) {
 			t.Errorf("%s %s was sent", c.m, c.p)
 		}
 	}
-	if len(r.d.requests()) != 0 {
-		t.Fatalf("a refused call reached the daemon: %v", r.d.requests())
+	if len(r.d.Requests()) != 0 {
+		t.Fatalf("a refused call reached the daemon: %v", r.d.Requests())
 	}
 	if got := r.p.RefusedCalls(); got != n {
 		t.Fatalf("refused %d, want %d", got, n)
@@ -959,19 +959,19 @@ func TestACallOffTheAllowlistIsRefusedBeforeAnythingIsSent(t *testing.T) {
 func TestCreateFailingAtEachStepDeletesAndPrunesNothing(t *testing.T) {
 	for _, step := range []string{"POST /containers/create", "POST /networks/create", "GET /images/" + image + "/json"} {
 		r := newRig(t, nil)
-		r.d.failOn = step
+		r.d.FailOn = step
 		_, err := r.p.Create(context.Background(), spec)
 		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
 		if strings.Contains(err.Error(), "DAEMONSECRET") {
 			t.Errorf("%s: the daemon's text leaked", step)
 		}
-		if r.d.count("DELETE", "") != 0 || r.d.count("POST", "prune") != 0 || r.d.count("POST", "/kill") != 0 {
-			t.Errorf("%s: a delete, a prune or a kill was sent: %v", step, r.d.requests())
+		if r.d.Count("DELETE", "") != 0 || r.d.Count("POST", "prune") != 0 || r.d.Count("POST", "/kill") != 0 {
+			t.Errorf("%s: a delete, a prune or a kill was sent: %v", step, r.d.Requests())
 		}
 	}
 	// after the record exists, the failure is written down
 	r := newRig(t, nil)
-	r.d.failOn = "POST /containers/create"
+	r.d.FailOn = "POST /containers/create"
 	_, _ = r.p.Create(context.Background(), spec)
 	if rec := r.st.recs[wsA]; rec.Status != workspace.StatusFailed {
 		t.Fatalf("record %+v", rec)
@@ -992,7 +992,7 @@ func TestEveryNewConnectionHasThePeerOfTheSocketsOwner(t *testing.T) {
 		r := newRig(t, func(c *Config) { c.Peer = peer })
 		_, err := r.p.Create(ctx, spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonDaemonSocket)
-		if len(r.d.requests()) != 0 {
+		if len(r.d.Requests()) != 0 {
 			t.Errorf("%s: a request was sent over a connection whose peer is wrong", name)
 		}
 		if len(r.st.recs) != 0 || len(r.fs.mkdirs) != 0 {
@@ -1069,7 +1069,7 @@ func TestASecretMountSourceMustBeInsideTheWorkspaceDirectory(t *testing.T) {
 		r := newRig(t, func(c *Config) { c.SecretPath = func(workspace.ID) (string, bool) { return src, true } })
 		_, err := r.p.Create(ctx, spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
-		if r.d.count("POST", "/containers/create") != 0 || r.d.count("POST", "/networks/create") != 0 {
+		if r.d.Count("POST", "/containers/create") != 0 || r.d.Count("POST", "/networks/create") != 0 {
 			t.Errorf("%s: a container or network was made", name)
 		}
 	}
@@ -1077,7 +1077,7 @@ func TestASecretMountSourceMustBeInsideTheWorkspaceDirectory(t *testing.T) {
 	if _, err := r.p.Create(ctx, spec); err != nil {
 		t.Fatalf("a secret inside the directory: %v", err)
 	}
-	mounts := r.d.containers["cirak-ws-"+string(wsA)].Body["HostConfig"].(map[string]any)["Mounts"].([]any)
+	mounts := r.d.Containers["cirak-ws-"+string(wsA)].Body["HostConfig"].(map[string]any)["Mounts"].([]any)
 	if len(mounts) != 4 {
 		t.Fatalf("mounts %d", len(mounts))
 	}
@@ -1090,12 +1090,12 @@ func TestAnExistingNetworkIsUsedOnlyWhenItIsInternalAndThisBridgesOwn(t *testing
 	name := "cirak-ws-" + string(wsA)
 	ours := map[string]string{"cirak.workspace": string(wsA), "cirak.bridge": bridg}
 	r := newRig(t, nil)
-	r.d.plantNetwork(name, true, ours)
+	r.d.PlantNetwork(name, true, ours)
 	if _, err := r.p.Create(ctx, spec); err != nil {
 		t.Fatalf("a leftover network of ours: %v", err)
 	}
-	if r.d.count("GET", "/networks/") != 1 {
-		t.Fatalf("the existing network was not inspected: %v", r.d.requests())
+	if r.d.Count("GET", "/networks/") != 1 {
+		t.Fatalf("the existing network was not inspected: %v", r.d.Requests())
 	}
 	for what, c := range map[string]struct {
 		internal bool
@@ -1108,10 +1108,10 @@ func TestAnExistingNetworkIsUsedOnlyWhenItIsInternalAndThisBridgesOwn(t *testing
 		"not internal and foreign": {false, nil},
 	} {
 		x := newRig(t, nil)
-		x.d.plantNetwork(name, c.internal, c.labels)
+		x.d.PlantNetwork(name, c.internal, c.labels)
 		_, err := x.p.Create(ctx, spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
-		if x.d.count("POST", "/containers/create") != 0 || x.d.count("DELETE", "") != 0 {
+		if x.d.Count("POST", "/containers/create") != 0 || x.d.Count("DELETE", "") != 0 {
 			t.Errorf("%s: a container was made or something was deleted", what)
 		}
 	}
@@ -1125,9 +1125,9 @@ func TestAContainerWithThisBridgesLabelAndABadWorkspaceLabelIsAnOrphanByName(t *
 	if _, err := r.p.Create(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	r.d.plant("weird-label", "ws_x", bridg, "running")
-	r.d.plant("no-workspace-label", "", bridg, "exited")
-	r.d.plant("bad name \n with controls", "", bridg, "running")
+	r.d.Plant("weird-label", "ws_x", bridg, "running")
+	r.d.Plant("no-workspace-label", "", bridg, "exited")
+	r.d.Plant("bad name \n with controls", "", bridg, "running")
 	got, err := r.p.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -1153,7 +1153,7 @@ func TestAContainerWithThisBridgesLabelAndABadWorkspaceLabelIsAnOrphanByName(t *
 	if len(got) != 4 {
 		t.Fatalf("list %+v", got)
 	}
-	if r.d.count("DELETE", "") != 0 || r.d.count("POST", "/stop") != 0 {
+	if r.d.Count("DELETE", "") != 0 || r.d.Count("POST", "/stop") != 0 {
 		t.Fatal("an orphan was touched")
 	}
 }
