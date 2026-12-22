@@ -286,9 +286,14 @@ func TestRealCapHoldsWhenTheTestProcessInheritedIgnoredSigint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("/bin/sh", "-c", `trap '' INT; exec "$0" -test.run '^TestRealCapAndReap$/^SIGINT_ends_a_hanging_child$' -test.count 1`, bin)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	cmd := exec.Command("/bin/sh", "-c", `trap '' INT; exec "$0" -test.run '^TestRealCapAndReap$/^SIGINT_ends_a_hanging_child$' -test.count 1 -test.v`, bin)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("the cap's SIGINT did not end the hanging child in a process that inherited SIGINT ignored: %v\n%s", err, out)
+	}
+	// review #1540 F1: a renamed or missing subtest is "no tests to run" and exit 0; only the subtest's own PASS line proves it ran
+	if !strings.Contains(string(out), "--- PASS: TestRealCapAndReap/SIGINT_ends_a_hanging_child") {
+		t.Fatalf("the subtest did not run in the process that inherited SIGINT ignored:\n%s", out)
 	}
 }
 

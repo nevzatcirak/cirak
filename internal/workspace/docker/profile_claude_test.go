@@ -387,3 +387,30 @@ func TestOptionBRefusesToSeedOverAFileThatIsAlreadyThere(t *testing.T) {
 		delete(c.st.recs, wsA)
 	}
 }
+
+// F-RENDERFILES (review #1548 P2-1): with the group shape the seed branch of renderFiles used to return after the seed, so a secret that sorts after claude_credentials was never
+// written while its mount was planned. Every file of the profile is rendered, whatever sorts after the seed.
+func TestOptionBWithTheGroupShapeStillRendersTheSecretsThatSortAfterTheSeed(t *testing.T) {
+	c := newClaudeRig(t, func(pc *ProfilesConfig) { pc.SecretGroup = true }, func(s *fakeProfiles) {
+		s.profiles["cred-p"] = workspace.ProfileData{Name: "cred-p", Version: 1, Secrets: []workspace.ProfileSecret{{Name: "claude_credentials"}, {Name: "zz_other"}}}
+		s.values["cred-p/zz_other"] = "other-value-12345"
+	})
+	c.fs.groups = map[string]uint32{"cirak-wsx": 2000}
+	if err := c.create("claude-ctok"); err != nil {
+		t.Fatal(err)
+	}
+	seed := filepath.Join(c.dir, string(wsA), "claude", ".credentials.json")
+	if fi := c.fs.files[seed]; fi.Mode.Perm() != 0o660 || fi.GID != 2000 {
+		t.Errorf("the seed: %v %d", fi.Mode.Perm(), fi.GID)
+	}
+	later := filepath.Join(c.dir, string(wsA), "profile", "secrets", "zz_other")
+	if b, err := os.ReadFile(later); err != nil || string(b) != "other-value-12345" {
+		t.Fatalf("the secret after the seed was not rendered: %q %v", b, err)
+	}
+	if fi := c.fs.files[later]; fi.Mode.Perm() != 0o640 || fi.GID != 2000 {
+		t.Errorf("the later secret's shape: %v %d", fi.Mode.Perm(), fi.GID)
+	}
+	if got := c.st.recs[wsA].ProfileFiles; len(got) != 2 || got[0] != "claude_credentials" || got[1] != "zz_other" {
+		t.Errorf("record files %v", got)
+	}
+}

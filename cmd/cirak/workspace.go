@@ -67,8 +67,9 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if err := workspace.CheckOwnRegistryCredentials(s, uint32(uid), ownerUID); err != nil {
 		return workspace.Settings{}, nil, err
 	}
-	// review #1518 P3-1: the root directory is no state directory (everything on the host would be "inside" it)
-	if s.StateDir == "/" {
+	// review #1518 P3-1: the root directory is no state directory (everything on the host would be "inside" it). Review #1542 P3-1: checked on the resolved path too,
+	// so a link to / (or a path that only becomes / once its links are followed) is refused here, not only later by what cannot be written there.
+	if s.StateDir == "/" || resolveExisting(s.StateDir) == "/" {
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir must not be /")
 	}
 	// review #1518 P2-2: only the single-user Claude mode takes the workspace router; a two-user Claude run would start on the host while the Bridge believes it is in a

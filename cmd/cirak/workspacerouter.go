@@ -38,6 +38,17 @@ func newWorkspaceRouter(state string, host runner.Spawner, forWorkspace func(wor
 
 func (r *workspaceRouter) inside(p string) bool { return under(p, r.state) }
 
+// sound reports whether the state directory and every alias are absolute and not the root: `under` is false for every path below "/" ("/"+"/" is the prefix), so a
+// root state would make every directory, a workspace's included, look like the host's.
+func (r *workspaceRouter) sound() bool {
+	for _, d := range append([]string{r.state}, r.aliases...) {
+		if !filepath.IsAbs(d) || d == "/" {
+			return false
+		}
+	}
+	return true
+}
+
 func under(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
 
 func (r *workspaceRouter) insideAlias(p string) bool {
@@ -53,6 +64,10 @@ func (r *workspaceRouter) insideAlias(p string) bool {
 func (r *workspaceRouter) Start(sp runner.Spec) (runner.Child, error) {
 	// an empty or relative directory is no host root: refused, never started on the host (review #1518 P3-1)
 	if !filepath.IsAbs(sp.Dir) {
+		return nil, errRouterRefused
+	}
+	// a router over the root (or no absolute state directory at all) cannot tell a workspace's directory from the host's: it starts nothing (review #1542 P3-1)
+	if !r.sound() {
 		return nil, errRouterRefused
 	}
 	clean := filepath.Clean(sp.Dir)
