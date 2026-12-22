@@ -24,7 +24,7 @@ func TestDecodeFieldsIsStrict(t *testing.T) {
 		"duplicate":   `{"version":3,"version":4,"description":"","model":"","git_name":"","git_email":""}`,
 		"escaped dup": `{"version":3,"vers\u0069on":4,"description":"","model":"","git_name":"","git_email":""}`,
 		"trailing":    ok + `{}`, "two objects": ok + ok,
-		"version 0": strings.Replace(ok, `"version":3`, `"version":0`, 1), "version str": strings.Replace(ok, `"version":3`, `"version":"3"`, 1),
+		"version -1": strings.Replace(ok, `"version":3`, `"version":-1`, 1), "version str": strings.Replace(ok, `"version":3`, `"version":"3"`, 1),
 		"version frac": strings.Replace(ok, `"version":3`, `"version":3.0`, 1), "version huge": strings.Replace(ok, `"version":3`, `"version":99999999999`, 1),
 		"field number": strings.Replace(ok, `"description":"d"`, `"description":5`, 1), "bad model": strings.Replace(ok, "claude-opus-5-5", "a b", 1),
 		"control": strings.Replace(ok, `"d"`, `"a\nb"`, 1), "huge": `{"version":1,"description":"` + strings.Repeat("a", 9<<10) + `"}`,
@@ -75,5 +75,17 @@ func TestDecodeSecretIsStrictAndNeverPrintsTheValue(t *testing.T) {
 	// an empty expires means none
 	if r, ok := DecodeSecret([]byte(`{"action":"set","value":"v","expires":""}`)); !ok || !r.Expires.IsZero() {
 		t.Errorf("%+v %v", r, ok)
+	}
+}
+
+// Task #1529: version 0 is a create (the store refuses it for a profile that exists).
+func TestDecodeFieldsAcceptsVersionZeroForACreate(t *testing.T) {
+	r, ok := DecodeFields([]byte(`{"version":0,"description":"","model":"","git_name":"","git_email":""}`))
+	if !ok || r.Version != 0 {
+		t.Errorf("%+v %v", r, ok)
+	}
+	b, _ := EncodeFields(r)
+	if string(b) != `{"version":0,"description":"","model":"","git_name":"","git_email":""}` {
+		t.Errorf("canonical %s", b)
 	}
 }

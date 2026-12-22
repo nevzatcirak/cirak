@@ -1,0 +1,287 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// ADR-038 A2 HP1/HP4, D90, D94 (task #1529): the profile pages carry the forms and their one script. The pages hold no secret value; the script sends a value only
+// in the body of its one POST and clears the field at once; a stale version is a 409 with a "reload" message; a deployment the Bridge refuses shows the forms
+// disabled with the reason and loads no script.
+
+const pfFormCanary = "CANARY-pf-form-value-7c1d"
+
+func TestTheProfilePageCarriesTheFormsAndItsScript(t *testing.T) {
+	body := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/default").Body.String()
+	for _, want := range []string{
+		`<form id="pf-fields" data-profile="default" data-version="4"`, `id="pf-description" name="description" maxlength="200" value="the default"`,
+		`id="pf-model" name="model" maxlength="64" value="claude-opus-5-5"`, `id="pf-git-name" name="git_name" maxlength="100" value="Cirak Worker"`,
+		`id="pf-git-email" name="git_email" type="email" maxlength="100" value="w@users.noreply.github.com"`,
+		`<form id="pf-secret" data-profile="default" data-secrets="github_token claude_oauth_token old_key no_expiry far"`,
+		`id="pf-svalue" name="value" type="password" autocomplete="new-password"`, `id="pf-sexp" name="expires" type="date"`,
+		`<button class="btn" type="button" data-delete="github_token" hidden>Delete</button>`, `id="pf-result" role="status"`,
+		`<script src="/dashboard-profiles.js"></script>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"read-only in this build", " disabled", " style=", " onclick=", " onsubmit=", "javascript:", "0a1b2c3d\""} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the page holds %q", bad)
+		}
+	}
+}
+
+func TestADeploymentTheBridgeRefusesShowsTheFormsDisabledWithTheReason(t *testing.T) {
+	for word, sentence := range map[string]string{"same_user": "the same user as the Bridge", "owner_unknown": "could not be determined"} {
+		m := pfModel()
+		m.Blocked = word
+		for _, target := range []string{"/profiles/default", "/profiles"} {
+			body := pfGet(t, &fakeProfiles{model: m}, target).Body.String()
+			if !strings.Contains(body, "Changes from the console are off in this deployment") || !strings.Contains(body, sentence) {
+				t.Errorf("%s %s: the reason is missing", word, target)
+			}
+			if strings.Contains(body, "dashboard-profiles.js") || strings.Contains(body, " hidden>Delete") {
+				t.Errorf("%s %s: a disabled page loads the script or offers a control", word, target)
+			}
+			if !strings.Contains(body, "<fieldset disabled>") {
+				t.Errorf("%s %s: no disabled form", word, target)
+			}
+		}
+	}
+}
+
+func TestTheProfileListOffersToCreateAProfile(t *testing.T) {
+	body := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles").Body.String()
+	for _, want := range []string{`<form id="pf-create" data-version="0"`, `id="pf-name" name="name" maxlength="32" pattern="[a-z0-9-]{1,32}" required`, `<script src="/dashboard-profiles.js"></script>`, `id="pf-result" role="status"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the list lacks %q", want)
+		}
+	}
+}
+
+func TestTheProfileScriptIsServedAndInTheTable(t *testing.T) {
+	found := false
+	for _, n := range allScripts {
+		found = found || n == "dashboard-profiles.js"
+	}
+	if !found {
+		t.Fatal("dashboard-profiles.js is not in the script table")
+	}
+	rec := pfGet(t, &fakeProfiles{model: pfModel()}, "/dashboard-profiles.js")
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "javascript") {
+		t.Errorf("%d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+// D94 (2026-12-22): the sum of the page scripts is 40 KiB (40 960 bytes), still pinned.
+func TestD94TheScriptSumIs40KiB(t *testing.T) {
+	if got := scriptCapFailures(map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, "dashboard-detail.js": 8192}); len(got) != 0 {
+		t.Errorf("40 960 bytes: %v", got)
+	}
+	if got := scriptCapFailures(map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, "dashboard-detail.js": 8193}); len(got) != 1 {
+		t.Errorf("40 961 bytes: %v", got)
+	}
+}
+
+// ---- the script, run unmodified in node with a fake DOM ----
+
+const pfNodeHarness = `
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const cfg = JSON.parse(process.argv[3]);
+const calls = []; let reloads = 0;
+function el(id, attrs, value) {
+  return { id, attrs: attrs || {}, value: value === undefined ? '' : value, hidden: !!(attrs && attrs.hidden), disabled: false, textContent: '', handlers: {},
+    getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; }, addEventListener(e, f) { this.handlers[e] = f; } };
+}
+const els = {};
+for (const id of Object.keys(cfg.els)) { els[id] = el(id, cfg.els[id].attrs, cfg.els[id].value); }
+const dels = (cfg.deletes || []).map(n => el('del-' + n, { 'data-delete': n, hidden: true }));
+const document = { getElementById(id) { return els[id] || null; }, querySelectorAll(sel) { return sel === 'button[data-delete]' ? dels : []; } };
+const window = { location: { reload() { reloads++; } }, confirm() { return cfg.confirm !== false; } };
+function fetch(url, opts) {
+  calls.push({ url, opts });
+  if (cfg.network) { return Promise.reject(new Error('down')); }
+  return Promise.resolve({ ok: cfg.status < 300, status: cfg.status, text() { return Promise.resolve(cfg.body); } });
+}
+const logged = [];
+const console2 = { log(...a) { logged.push(a.join(' ')); }, error(...a) { logged.push(a.join(' ')); }, warn(...a) { logged.push(a.join(' ')); } };
+new Function('document', 'window', 'fetch', 'console', src)(document, window, fetch, console2);
+(async () => {
+  const ev = { prevented: false, preventDefault() { this.prevented = true; } };
+  const t = cfg.target ? (cfg.target.startsWith('del-') ? dels.find(d => d.id === cfg.target) : els[cfg.target]) : null;
+  const h = t && t.handlers[cfg.event || 'submit'];
+  if (h) { h(ev); }
+  await new Promise(r => setTimeout(r, 20));
+  const snap = {};
+  for (const id of Object.keys(els)) { snap[id] = { value: els[id].value, text: els[id].textContent, hidden: els[id].hidden, disabled: els[id].disabled }; }
+  for (const d of dels) { snap[d.id] = { value: '', text: '', hidden: d.hidden, disabled: d.disabled }; }
+  console.log(JSON.stringify({ calls, reloads, prevented: ev.prevented, handled: !!h, els: snap, logged }));
+})();
+`
+
+type pfRun struct {
+	Calls []struct {
+		URL  string
+		Opts struct {
+			Method, Body, Credentials, Redirect string
+			Headers                             map[string]string
+		}
+	}
+	Reloads            int
+	Prevented, Handled bool
+	Els                map[string]struct {
+		Value, Text      string
+		Hidden, Disabled bool
+	}
+	Logged []string
+	raw    string
+}
+
+func runProfileScript(t *testing.T, cfg map[string]any) pfRun {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("node is not installed on this CI runner: the behaviour of the profile script would go unpinned")
+		}
+		t.Skip("node is not installed (CI has it, and fails instead of skipping)")
+	}
+	h := t.TempDir() + "/h.js"
+	if err := os.WriteFile(h, []byte(pfNodeHarness), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cj, _ := json.Marshal(cfg)
+	out, err := exec.Command(node, h, "assets/dashboard-profiles.js", string(cj)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	var r pfRun
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &r); err != nil {
+		t.Fatalf("output %q: %v", out, err)
+	}
+	r.raw = string(out)
+	return r
+}
+
+type pfEl struct {
+	Attrs map[string]any `json:"attrs,omitempty"`
+	Value string         `json:"value"`
+}
+
+func fieldsEls(form string, attrs map[string]any) map[string]pfEl {
+	return map[string]pfEl{form: {Attrs: attrs}, form + "-go": {Attrs: map[string]any{"hidden": true}}, "pf-result": {}, "pf-name": {Value: "work2"},
+		"pf-description": {Value: "d"}, "pf-model": {Value: "claude-opus-5-5"}, "pf-git-name": {Value: "N"}, "pf-git-email": {Value: "n@e.example"}}
+}
+
+func secretEls(name, value, exp string) map[string]pfEl {
+	return map[string]pfEl{"pf-secret": {Attrs: map[string]any{"data-profile": "default", "data-secrets": "github_token old_key"}}, "pf-secret-go": {Attrs: map[string]any{"hidden": true}},
+		"pf-result": {}, "pf-sname": {Value: name}, "pf-svalue": {Value: value}, "pf-sexp": {Value: exp}}
+}
+
+func pinnedPost(t *testing.T, r pfRun, url, body string) {
+	t.Helper()
+	if len(r.Calls) != 1 {
+		t.Fatalf("%d calls: %s", len(r.Calls), r.raw)
+	}
+	c := r.Calls[0]
+	if c.URL != url || c.Opts.Method != "POST" || c.Opts.Body != body || c.Opts.Headers["X-Cirak-Console-Action"] != "1" || c.Opts.Headers["Content-Type"] != "application/json" ||
+		c.Opts.Credentials != "same-origin" || c.Opts.Redirect != "error" {
+		t.Errorf("request %+v, want %s %s", c, url, body)
+	}
+}
+
+func TestTheProfileScriptSavesTheFieldsWithTheVersion(t *testing.T) {
+	r := runProfileScript(t, map[string]any{"els": fieldsEls("pf-fields", map[string]any{"data-profile": "default", "data-version": "4"}), "target": "pf-fields", "status": 200, "body": `{"version":5}`})
+	pinnedPost(t, r, "/profiles/default", `{"version":4,"description":"d","model":"claude-opus-5-5","git_name":"N","git_email":"n@e.example"}`)
+	if !r.Prevented || r.Reloads != 1 || r.Els["pf-fields-go"].Hidden {
+		t.Errorf("run %s", r.raw)
+	}
+}
+
+func TestTheProfileScriptCreatesAProfileWithVersionZero(t *testing.T) {
+	r := runProfileScript(t, map[string]any{"els": fieldsEls("pf-create", map[string]any{"data-version": "0"}), "target": "pf-create", "status": 200, "body": `{"version":1}`})
+	pinnedPost(t, r, "/profiles/work2", `{"version":0,"description":"d","model":"claude-opus-5-5","git_name":"N","git_email":"n@e.example"}`)
+	for _, bad := range []string{"Work", "a/b", "", "a.b", strings.Repeat("a", 33)} {
+		els := fieldsEls("pf-create", map[string]any{"data-version": "0"})
+		els["pf-name"] = pfEl{Value: bad}
+		if r := runProfileScript(t, map[string]any{"els": els, "target": "pf-create", "status": 200, "body": `{}`}); len(r.Calls) != 0 || r.Els["pf-result"].Text == "" {
+			t.Errorf("name %q: %s", bad, r.raw)
+		}
+	}
+}
+
+func TestAStaleVersionSaysReloadAndSavesNothing(t *testing.T) {
+	r := runProfileScript(t, map[string]any{"els": fieldsEls("pf-fields", map[string]any{"data-profile": "default", "data-version": "4"}), "target": "pf-fields", "status": 409, "body": `{"error_code":"CONFLICT","reason":"stale"}`})
+	if len(r.Calls) != 1 || r.Reloads != 0 || !strings.Contains(r.Els["pf-result"].Text, "Reload the page") || r.Els["pf-fields-go"].Disabled {
+		t.Errorf("run %s", r.raw)
+	}
+}
+
+func TestASecretValueIsSentOnlyInTheBodyAndClearedAtOnce(t *testing.T) {
+	for _, status := range []int{200, 409, 400, 500, 0} {
+		cfg := map[string]any{"els": secretEls("claude_key", pfFormCanary, "2027-03-04"), "target": "pf-secret", "status": status, "body": `{"error_code":"X","reason":"value"}`}
+		if status == 0 {
+			cfg["network"] = true
+		}
+		r := runProfileScript(t, cfg)
+		pinnedPost(t, r, "/profiles/default/secrets/claude_key", `{"action":"set","value":"`+pfFormCanary+`","expires":"2027-03-04"}`)
+		if r.Els["pf-svalue"].Value != "" {
+			t.Errorf("%d: the value stays in the field", status)
+		}
+		snap, _ := json.Marshal(struct {
+			E any
+			L []string
+			U string
+		}{r.Els, r.Logged, r.Calls[0].URL})
+		if strings.Contains(string(snap), pfFormCanary) {
+			t.Errorf("%d: the value is outside the request body: %s", status, snap)
+		}
+	}
+	// an existing name is a replace; no expiry is no key
+	r := runProfileScript(t, map[string]any{"els": secretEls("github_token", "v2", ""), "target": "pf-secret", "status": 200, "body": `{}`})
+	pinnedPost(t, r, "/profiles/default/secrets/github_token", `{"action":"replace","value":"v2"}`)
+}
+
+func TestABadSecretFormSendsNothingAndClearsTheValue(t *testing.T) {
+	for name, c := range map[string][3]string{"bad name": {"Key", "v", ""}, "hex run": {"k0123456789abcdef", "v", ""}, "no value": {"k", "", ""}, "space in value": {"k", "a b", ""}, "bad date": {"k", "v", "2027-3-4"}} {
+		r := runProfileScript(t, map[string]any{"els": secretEls(c[0], c[1], c[2]), "target": "pf-secret", "status": 200, "body": `{}`})
+		if len(r.Calls) != 0 || r.Els["pf-result"].Text == "" || r.Els["pf-svalue"].Value != "" {
+			t.Errorf("%s: %s", name, r.raw)
+		}
+	}
+}
+
+func TestDeletingASecretAsksFirst(t *testing.T) {
+	els := map[string]pfEl{"pf-secret": {Attrs: map[string]any{"data-profile": "default", "data-secrets": "github_token"}}, "pf-result": {}}
+	r := runProfileScript(t, map[string]any{"els": els, "deletes": []string{"github_token"}, "target": "del-github_token", "event": "click", "status": 200, "body": `{}`})
+	pinnedPost(t, r, "/profiles/default/secrets/github_token", `{"action":"delete"}`)
+	if r.Els["del-github_token"].Hidden || r.Reloads != 1 {
+		t.Errorf("run %s", r.raw)
+	}
+	r = runProfileScript(t, map[string]any{"els": els, "deletes": []string{"github_token"}, "target": "del-github_token", "event": "click", "confirm": false, "status": 200, "body": `{}`})
+	if len(r.Calls) != 0 {
+		t.Errorf("a declined delete was sent: %s", r.raw)
+	}
+}
+
+func TestARefusalOfTheDeploymentIsSaid(t *testing.T) {
+	r := runProfileScript(t, map[string]any{"els": fieldsEls("pf-fields", map[string]any{"data-profile": "default", "data-version": "4"}), "target": "pf-fields", "status": 403, "body": `{"error_code":"FORBIDDEN","reason":"same_user"}`})
+	if !strings.Contains(r.Els["pf-result"].Text, "off in this deployment") || r.Reloads != 0 {
+		t.Errorf("run %s", r.raw)
+	}
+	r = runProfileScript(t, map[string]any{"els": fieldsEls("pf-fields", map[string]any{"data-profile": "default", "data-version": "4"}), "target": "pf-fields", "status": 403, "body": `{"error_code":"FORBIDDEN","reason":"csrf"}`})
+	if !strings.Contains(r.Els["pf-result"].Text, "Refused (403)") {
+		t.Errorf("run %s", r.raw)
+	}
+}
+
+var _ = httptest.NewRecorder
+var _ = http.MethodGet
