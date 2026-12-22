@@ -423,9 +423,9 @@ func TestTheRouterRefusesAnEmptyOrRelativeDirectoryAndStartupRefusesARootStateDi
 			t.Errorf("Dir %q: %v", dir, err)
 		}
 	}
-	env, _, sock := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_STATE_DIR": "/"})
+	env, _, sock := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_STATE_DIR": "/", "CIRAK_OVERLAY_DIR": ""})
 	_, err := workspaceStartupWith(env, os.Geteuid(), workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")})
-	if err == nil || !strings.Contains(err.Error(), "state_dir") {
+	if err == nil || !strings.Contains(err.Error(), "must not be /") {
 		t.Errorf("state_dir /: %v", err)
 	}
 }
@@ -473,5 +473,19 @@ func TestAnIdentityFileThatIsALinkToAGoodFileIsRefused(t *testing.T) {
 	}
 	if _, err := ensureBridgeID(dir); err == nil {
 		t.Error("a link to a good identity file is followed")
+	}
+}
+
+// the identity file is the only name of its inode: a second hard link (the file shared with another place) is refused
+func TestAnIdentityFileWithAnotherHardLinkIsRefused(t *testing.T) {
+	dir := realDir(t)
+	if _, err := ensureBridgeID(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, bridgeIDFile), filepath.Join(dir, "other")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureBridgeID(dir); err == nil {
+		t.Error("an identity file with two names is accepted")
 	}
 }
