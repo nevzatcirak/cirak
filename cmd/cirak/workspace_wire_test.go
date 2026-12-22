@@ -118,6 +118,10 @@ func TestTheRuntimeIsTheDockerProviderOverARegistryInTheStateDirectory(t *testin
 	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("%s: %v %v", bridgeIDFile, fi, err)
 	}
+	// a run in a container is capped: the runner's default without CIRAK_CLAUDE_RUN_MAX
+	if rt.RunMax() != 15*time.Minute {
+		t.Errorf("run cap %v", rt.RunMax())
+	}
 	// OpenCode per workspace stays refused with a closed reason (WIRE-2): the provider was built without it
 	if _, err := rt.Provider().OpenCode(context.Background(), "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"); err == nil {
 		t.Error("OpenCode in a docker workspace is not refused")
@@ -233,7 +237,7 @@ func TestTheRouterSendsAWorkspaceDirectoryToItsContainerAndNothingElseInTheState
 	}
 	// inside the state directory but not a workspace's work directory: never the host
 	for _, dir := range []string{state, state + "/", state + "/" + id, state + "/" + id + "/claude", state + "/" + id + "/claude/projects", state + "/" + id + "/workX",
-		state + "/junk/work", state + "/ws_short/work", state + "/" + id + "/work/../claude", state + "/x/../" + id + "/work", state + "//" + id + "/work", state + "/workspaces.json", "/srv/../var/lib/cirak/ws-state/" + id + "/work", "/var/lib/cirak/./ws-state/" + id + "/work"} {
+		state + "/junk/work", state + "/ws_short/work", state + "/" + id + "/work/../claude", state + "/x/../" + id + "/work", state + "//" + id + "/work", state + "/workspaces.json", state + "/../escape/work", state + "/../ws-state/" + id + "/work/../../../x", "/srv/../var/lib/cirak/ws-state/" + id + "/work", "/var/lib/cirak/./ws-state/" + id + "/work"} {
 		if w := which(dir); w != errRouterRefused.Error() {
 			t.Errorf("%q went to %q, want the refusal", dir, w)
 		}
@@ -265,3 +269,35 @@ func TestTheRouterIsOffForTheHostProvider(t *testing.T) {
 }
 
 func nowForTest() time.Time { return time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC) }
+
+func TestTheBridgeIdentityFileIsReadOnlyWhenItIsExactlyAPrivateFileOfThisUser(t *testing.T) {
+	dir := realDir(t)
+	id, err := ensureBridgeID(dir)
+	if err != nil || !bridgeIDPattern.MatchString(id) {
+		t.Fatalf("made: %q %v", id, err)
+	}
+	if again, err := ensureBridgeID(dir); err != nil || again != id {
+		t.Fatalf("read back: %q %v", again, err)
+	}
+	p := filepath.Join(dir, bridgeIDFile)
+	if err := os.Chmod(p, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureBridgeID(dir); err == nil {
+		t.Error("a group-readable identity file is accepted")
+	}
+	_ = os.Remove(p)
+	if err := os.WriteFile(p, []byte("not hex, not 32 bytes at all......"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureBridgeID(dir); err == nil {
+		t.Error("a malformed identity file is accepted")
+	}
+	_ = os.Remove(p)
+	if err := os.Symlink("/etc/hostname", p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureBridgeID(dir); err == nil {
+		t.Error("a linked identity file is followed")
+	}
+}

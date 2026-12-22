@@ -45,12 +45,14 @@ type workspaceRuntime struct {
 	store    *overlay.Store
 	bridgeID string
 	state    string
+	runMax   time.Duration
 	once     sync.Once
 }
 
 func (r *workspaceRuntime) Provider() *docker.Provider    { return r.provider }
 func (r *workspaceRuntime) Registry() *workspace.Registry { return r.registry }
 func (r *workspaceRuntime) BridgeID() string              { return r.bridgeID }
+func (r *workspaceRuntime) RunMax() time.Duration         { return r.runMax }
 
 // Close releases the registry's lock. It stops no workspace: a Bridge that restarts finds them as it left them. Safe to call twice and on nil.
 func (r *workspaceRuntime) Close() {
@@ -135,7 +137,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		store.Close()
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir}, nil
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, runMax: runMax}, nil
 }
 
 // ensureBridgeID reads the bridge identity file of the state directory, or makes it: 16 random bytes in hex, mode 0600, created exclusively and never through a link. A
