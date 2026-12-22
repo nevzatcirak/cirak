@@ -176,3 +176,36 @@ func TestADR038A3IsLinkedFromTheRecordsThatLeftTheQuestionOpen(t *testing.T) {
 		}
 	}
 }
+
+// Review #1519 F1: A3 says the allowlist needs no change, and the W3 and A1 CS1 remarks (an allowlist change) are older: A3 says so, and the two links say so too.
+func TestADR038A3SupersedesTheOlderAllowlistRemark(t *testing.T) {
+	s := a3Text(t)
+	a3Need(t, "section 1", a3Section(t, s, "## 1. What exists"), "supersedes the older remark", "ADR-038 W3", "A1 CS1", "W4", "AG1", "an allowlist change")
+	for _, f := range []string{"docs/adr/ADR-038-workspace-providers.md", "docs/adr/ADR-038-A1-deployment-and-toolchain.md"} {
+		b, err := os.ReadFile("../../" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := strings.Index(string(b), "ADR-038-A3-upstream-into-a-workspace.md")
+		if i < 0 || !strings.Contains(string(b)[i:min(len(b), i+400)], "supersedes the allowlist remark") {
+			t.Errorf("the link to A3 in %s does not say that it supersedes the allowlist remark", f)
+		}
+	}
+}
+
+// Review #1519 F2: a relay exec is a process in the workspace's cgroup, so it counts against the template's PidsLimit and memory; the cost is named and W7 step 3 measures it.
+func TestADR038A3NamesThePidsAndMemoryCostOfARelayExec(t *testing.T) {
+	s := a3Text(t)
+	a3Need(t, "section 2", a3Section(t, s, "## 2. The three options"), "`PidsLimit`", "memory", "64 concurrent relays")
+	a3Need(t, "W7 step 3", a3Section(t, s, "## 5. What W7 must show live"), "`PidsLimit`", "refused by the container's own limits")
+}
+
+// Review #1519 F3: the sentences the options rest on are pinned, so a flipped fact fails the test (the mutants of the review survived).
+func TestADR038A3PinsTheFactualSentences(t *testing.T) {
+	s := a3Text(t)
+	a3Need(t, "A3", s,
+		"The code gate sets `DisableKeepAlives` (true)",
+		"more than `maxExecInspects` (64) foreign instance ids are not inspected and all counted",
+		"which the Kubernetes Role of ADR-038 section 8 deliberately leaves out",
+		"`reExecNew`", "`reExecStart`", "`reExecJSON`")
+}
