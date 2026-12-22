@@ -112,7 +112,7 @@ func TestW7RunbookNamesOnlyRealCommandsKeysAndEnvNames(t *testing.T) {
 func TestW7RunbookQuotesCiraksOwnOutput(t *testing.T) {
 	rb := readW7(t)
 	quotes := []struct{ text, file string }{
-		{"the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet: OpenCode per workspace is W3 and Claude W4", "workspace.go"},
+		{"workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)", "workspace.go"},
 		{"is refused while the OpenCode server runs as the Bridge's own user", "workspace.go"},
 		{"workspace.state_dir must be a directory of its own", "workspace.go"},
 		{"workspace.templates_file: ", "workspace.go"},
@@ -131,23 +131,22 @@ func TestW7RunbookQuotesCiraksOwnOutput(t *testing.T) {
 			t.Errorf("%q is no longer in %s: the runbook quotes a line the code does not print", q.text, q.file)
 		}
 	}
-	// the line the operator compares in 2.3 is the whole refusal as config check prints it: "REFUSED  " + "workspace: " + the error of workspaceStartupWith
-	full := "`REFUSED  workspace: workspace.provider docker: " + quotes[0].text + "`"
-	if !strings.Contains(readSource(t, "workspace.go"), `rep.refuse("workspace: %v", err)`) || !strings.Contains(readSource(t, "workspace.go"), `"workspace.provider " + s.Provider + ": `+quotes[0].text) {
-		t.Error("the wiring stop is no longer printed as REFUSED  workspace: workspace.provider docker: ...")
+	// the line the operator compares in 2.3 is the one `config check` prints for an accepted docker configuration
+	if !strings.Contains(readSource(t, "workspace.go"), `rep.ok("`+quotes[0].text) {
+		t.Error("the accepted docker configuration is no longer printed as ok  workspace provider docker ...")
 	}
-	if !strings.Contains(rb, "PASS: exit `2` and the line\n"+full) {
-		t.Errorf("step 2.3 does not expect exactly %s", full)
+	if !strings.Contains(rb, "PASS: exit `0` and the line\n`ok       "+quotes[0].text+"`") {
+		t.Errorf("step 2.3 does not expect exactly the ok line")
 	}
 	if !strings.Contains(rb, "`"+docker.APIVersion+"`") {
 		t.Errorf("the runbook does not name the provider's pinned API version %s", docker.APIVersion)
 	}
-	// serve exits on a Docker configuration before any listener: the page must say the live unit never gets it
-	if !strings.Contains(readSource(t, "main.go"), "workspaceStartup(env, os.Geteuid()); err != nil {\n\t\tlog.Fatal(err)") {
+	// serve exits on a refused workspace configuration before any listener
+	if !strings.Contains(readSource(t, "main.go"), "startWorkspaces(env, os.Geteuid(), prodWorkspaceDeps(), cfg.readOnly)\n\tif err != nil {\n\t\tlog.Fatal(err)") {
 		t.Fatal("serve no longer exits on a refused workspace configuration: re-read section 0 of the runbook")
 	}
-	if !strings.Contains(rb, "never set `workspace.provider` to `docker` in the live Bridge's configuration") {
-		t.Error("the runbook does not warn that the live Bridge would not start with workspace.provider docker")
+	if !strings.Contains(rb, "Still never point the live Bridge at docker until 3.1 has a creating path") {
+		t.Error("the runbook does not warn that the live Bridge has no creating path yet")
 	}
 }
 

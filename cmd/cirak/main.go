@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
@@ -175,6 +176,16 @@ func main() {
 			defer owner.Close()
 		}
 	}
+	// ADR-038 W1/WIRE-1a: the workspace settings (host by default) are checked before any listener opens; a docker configuration that passes builds the provider, and the
+	// Claude runs of a workspace's directory go to its container. The host provider builds nothing and changes nothing.
+	wsrt, err := startWorkspaces(env, os.Geteuid(), prodWorkspaceDeps(), cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer wsrt.Close()
+	if wsrt != nil {
+		claudeSpawnerOverride = wsrt.Spawner(runner.ExecSpawner{})
+	}
 	claude, err := openClaudeAt(env, nil, splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), allSessions, cfg.readOnly, cfgLoaded.path)
 	if err != nil {
 		log.Fatal(err)
@@ -189,10 +200,6 @@ func main() {
 	defer runs.Close()
 	// ADR-022/ADR-025 lifecycle surface (D22): enabled by default, inert until CIRAK_LIFECYCLE_CONFIG
 	// (and, for archive, CIRAK_OVERLAY_DIR) is set; an invalid value refuses to start.
-	// ADR-038 W1: the workspace settings (host by default) are checked before any listener opens; a provider that is not built is refused.
-	if _, err := workspaceStartup(env, os.Geteuid()); err != nil {
-		log.Fatal(err)
-	}
 	lc, err := openLifecycle(env, os.Geteuid(), cfg.readOnly)
 	if err != nil {
 		log.Fatal(err)
