@@ -121,9 +121,28 @@ type relayStack struct {
 // useSource replaces the production source by a fake and lets a background read that was already in
 // flight finish, so a later count of native calls sees only what the call under test made. (The
 // production source reads natively on the manager's own reconcile cadence while a request waits.)
+// countedSource counts the asks it has answered.
+type countedSource struct {
+	execution.PermissionSource
+	asked atomic.Int64
+}
+
+func (c *countedSource) PermissionView(ctx context.Context, session string) (opencode.PermissionObservationBatch, error) {
+	c.asked.Add(1)
+	return c.PermissionSource.PermissionView(ctx, session)
+}
+
+// useSource installs src and returns once the execution has asked it (so a cycle of the source it replaced has ended: the execution asks one source at a time) and no native
+// request is on the wire. It used to sleep 60 ms, and under load a cycle of the old source still read the native server after it.
 func (s *relayStack) useSource(src execution.PermissionSource) {
-	s.runs.SetPermissionSource(src)
-	time.Sleep(60 * time.Millisecond)
+	s.t.Helper()
+	c := &countedSource{PermissionSource: src}
+	s.runs.SetPermissionSource(c)
+	for deadline := time.Now().Add(10 * time.Second); c.asked.Load() == 0 || s.inflight.Load() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			s.t.Fatal("the execution never asked the new permission source")
+		}
+	}
 }
 
 func (s *relayStack) nativeURL() string { return s.url }
