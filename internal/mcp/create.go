@@ -365,6 +365,11 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	if root == nil {
 		return nil, execution.Fail("FORBIDDEN", "root is not a configured lifecycle root")
 	}
+	// WIRE-1b (task #1528): a templated root is a workspace root (ADR-038 6.6). The create path that makes its workspace and its session directory is not wired in this
+	// build, and this tool must never create a session in the host directory of such a root: refused before the key is reserved or anything is started.
+	if root.Template != "" {
+		return nil, execution.Fail("FORBIDDEN", "workspace_create_not_wired: the root runs in a workspace (template "+root.Template+") and creating a session in a workspace is not available yet")
+	}
 	if depth > root.MaxDepth {
 		return nil, execution.Fail("FORBIDDEN", fmt.Sprintf("subdirectory is deeper than max_depth %d of the root", root.MaxDepth))
 	}
