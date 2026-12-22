@@ -252,6 +252,7 @@ func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, c
 		cfg.Runner = runner.Config{RunMax: runMax}
 	}
 	cfg.Runner.NoProgressS, cfg.Runner.ToolLongS = lc.NoProgressS, lc.ToolLongS
+	cfg.Spawner = claudeSpawnerOverride // WIRE-1a: the workspace router with the docker provider, nil (the host spawner) otherwise
 	wc, err := claudeWorkerConfig(env, sys, home, uid, roots, rt.Deny)
 	if err != nil {
 		return nil, fmt.Errorf("harness.claude (single_user): %w", err)
@@ -290,3 +291,7 @@ func claudeHistoryDir(env func(string) string, home string) (string, error) {
 	}
 	return d, nil
 }
+
+// claudeSpawnerOverride is set by main before the Claude harness is opened when workspace.provider is docker (WIRE-1a, task #1508); nil in every other process and in tests,
+// so the harness uses the host spawner as before. Only the single-user mode takes it: the two-user and worker modes never run in a workspace.
+var claudeSpawnerOverride runner.Spawner

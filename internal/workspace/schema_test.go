@@ -14,6 +14,7 @@ func TestTheEnvironmentNamesAreTheSchemasNames(t *testing.T) {
 		"workspace.state_dir":      EnvStateDir,
 		"workspace.artifact_dir":   EnvArtifactDir,
 		"workspace.docker.host":    EnvDockerHost,
+		"workspace.apps_dir":       EnvAppsDir,
 	} {
 		k, ok := config.Lookup(path)
 		if !ok || k.Env != env || !k.Guarded {

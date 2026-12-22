@@ -159,3 +159,26 @@ func TestARootsTemplateMustFitTheConfiguredProvider(t *testing.T) {
 		t.Errorf("an unrelated template refused a root: %v", err)
 	}
 }
+
+// WIRE-1a (task #1508): workspace.apps_dir is the operator's directory of Cirak's parts (ADR-038 A1 VP1), the one setting a Claude run in a workspace needs and had no
+// key. Optional with the docker provider (without it no workspace gets apps and a Claude run is refused with the closed reason apps_volume); an absolute, clean path;
+// refused with the host provider like workspace.docker.host.
+func TestAppsDirIsAnOptionalAbsoluteCleanPathOfTheDockerProvider(t *testing.T) {
+	e := dockerEnv()
+	if s, err := SettingsFromEnv(envOf(e)); err != nil || s.AppsDir != "" {
+		t.Fatalf("without the key: %+v %v", s, err)
+	}
+	e[EnvAppsDir] = "/opt/cirak/apps"
+	if s, err := SettingsFromEnv(envOf(e)); err != nil || s.AppsDir != "/opt/cirak/apps" {
+		t.Fatalf("with the key: %+v %v", s, err)
+	}
+	for _, bad := range []string{"apps", "/opt/cirak/../apps", "/opt/cirak/apps/", "/opt/cirak//apps"} {
+		e[EnvAppsDir] = bad
+		if _, err := SettingsFromEnv(envOf(e)); err == nil {
+			t.Errorf("apps dir %q accepted", bad)
+		}
+	}
+	if _, err := SettingsFromEnv(envOf(map[string]string{EnvAppsDir: "/opt/cirak/apps"})); err == nil || !strings.Contains(err.Error(), "only for workspace.provider docker") {
+		t.Errorf("workspace.apps_dir with the host provider: %v", err)
+	}
+}

@@ -404,13 +404,17 @@ func TestOnlyTheStartupValidationImportsTheWorkspacePackage(t *testing.T) {
 		}
 		return nil
 	})
-	if len(hits) != 1 || filepath.ToSlash(hits[0]) != "../../cmd/cirak/workspace.go" {
-		t.Fatalf("imported by %v", hits)
+	// WIRE-1a (task #1508): the Bridge builds the Docker provider, so the runtime and the router import the package too; the startup validation itself still builds nothing
+	want := map[string]bool{"../../cmd/cirak/workspace.go": true, "../../cmd/cirak/workspaceruntime.go": true, "../../cmd/cirak/workspacerouter.go": true, "../../cmd/cirak/workspace_wire_test.go": true}
+	for _, h := range hits {
+		if !want[filepath.ToSlash(h)] && !strings.HasSuffix(h, "_test.go") {
+			t.Fatalf("imported by %v", hits)
+		}
 	}
-	b, _ := os.ReadFile(hits[0])
-	for _, w := range []string{"workspace.New(", ".Create(", "NewRegistry("} {
+	b, _ := os.ReadFile("../../cmd/cirak/workspace.go")
+	for _, w := range []string{"workspace.New(", ".Create(", "NewRegistry(", "docker.New("} {
 		if strings.Contains(string(b), w) {
-			t.Errorf("the startup validation uses %s: a provider is being built before W2", w)
+			t.Errorf("the startup validation uses %s: it only validates", w)
 		}
 	}
 }

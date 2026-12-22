@@ -1,0 +1,268 @@
+package main
+
+import (
+	"context"
+	cryptorand "crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/overlay"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+)
+
+// WIRE-1a (task #1508, ADR-038 W7 DQ-1, D89): what the Bridge builds when workspace.provider is docker and every startup check passed. The runtime is the Docker provider
+// over a registry in the state directory (workspaces.json, the overlay store's own lock), the Bridge's identity label, and the Claude spawner router. It contacts nothing at
+// construction (docker.New does not); the daemon is first asked at the first call. It creates no workspace and starts no run by itself: the create path (which directory a
+// session of a templated root gets) is DESIGN-QUESTION 1 of the report on #1508. Default stays the host provider: with it startWorkspaces returns nil and nothing changes.
+
+const (
+	// bridgeIDFile holds the value of the `cirak.bridge` label: a random identity made once and kept, so a restarted Bridge finds the containers it labelled (List matches only
+	// containers with it).
+	bridgeIDFile = "bridge-id"
+	// workspaceGroup is the dedicated group of ADR-038 7.1; its members are the Bridge's user and the daemon's, no one else.
+	workspaceGroup = "cirak-wsx"
+	// defaultClaudeRunMax is the runner's own default (executor.go): a run in a container is never uncapped, so the provider is given the cap the host run would have.
+	defaultClaudeRunMax = 15 * time.Minute
+)
+
+var bridgeIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+type workspaceRuntime struct {
+	provider   *docker.Provider
+	registry   *workspace.Registry
+	store      *overlay.Store
+	bridgeID   string
+	state      string
+	configured string
+	runMax     time.Duration
+	once       sync.Once
+}
+
+func (r *workspaceRuntime) Provider() *docker.Provider    { return r.provider }
+func (r *workspaceRuntime) Registry() *workspace.Registry { return r.registry }
+func (r *workspaceRuntime) BridgeID() string              { return r.bridgeID }
+
+// StateDir is the state directory as the runtime uses it: resolved once at construction (no link in it), the spelling the router and the provider share.
+func (r *workspaceRuntime) StateDir() string      { return r.state }
+func (r *workspaceRuntime) RunMax() time.Duration { return r.runMax }
+
+// Close releases the registry's lock. It stops no workspace: a Bridge that restarts finds them as it left them. Safe to call twice and on nil.
+func (r *workspaceRuntime) Close() {
+	if r == nil {
+		return
+	}
+	r.once.Do(func() { r.store.Close() })
+}
+
+// Spawner is the Claude spawner of the Bridge: the router over the provider, with host as the spawner of every other path. Without a runtime it is host as it is.
+func (r *workspaceRuntime) Spawner(host runner.Spawner) runner.Spawner {
+	if r == nil {
+		return host
+	}
+	return newWorkspaceRouter(r.state, host, r.provider.ClaudeSpawner, r.configured)
+}
+
+// workspaceSpawnerFor is the one place the harness takes its spawner from: the router with a runtime, the host spawner as it is without.
+func workspaceSpawnerFor(r *workspaceRuntime, host runner.Spawner) runner.Spawner {
+	return r.Spawner(host)
+}
+
+// startWorkspaces validates the workspace settings (the same function as `cirak config check`) and, for the docker provider, builds the runtime. The host provider returns nil.
+//
+// A read-only ingress (review #1518 P2-1) validates only: it makes no file and takes no lock, so it cannot demote the writer that owns the state directory.
+func startWorkspaces(env func(string) string, uid int, d workspaceDeps, readOnly bool) (*workspaceRuntime, error) {
+	s, ts, err := workspaceStartupFull(env, uid, d)
+	if err != nil {
+		return nil, err
+	}
+	if s.Provider != "docker" || readOnly {
+		return nil, nil
+	}
+	return openWorkspaceRuntime(env, uid, s, ts, d)
+}
+
+func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings, ts *workspace.Templates, d workspaceDeps) (*workspaceRuntime, error) {
+	if s.Provider != "docker" || ts == nil {
+		return nil, errors.New("workspace runtime: only for workspace.provider docker with a templates file")
+	}
+	// Resolve the state directory ONCE (review #1518 P1-1): the single-user runner hands the spawner resolved run directories, so the router and the provider must
+	// share that spelling, or a state_dir that is a link would make a workspace's own directories look like host paths.
+	configured := s.StateDir
+	real, err := filepath.EvalSymlinks(s.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("workspace.state_dir: %w", err)
+	}
+	s.StateDir = real
+	id, err := ensureBridgeID(s.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("workspace.state_dir: %w", err)
+	}
+	store, err := overlay.Open(s.StateDir, overlay.Options{Writer: true})
+	if err != nil {
+		return nil, fmt.Errorf("workspace.state_dir: %v", err)
+	}
+	reg := workspace.NewRegistry(wsStateStore{store})
+	maxWS, roots := lifecycle.DefaultMaxWorkspaces, map[string]string{}
+	if cfg, _, lerr := lifecycleConfig(env, uid); lerr == nil && cfg != nil {
+		maxWS = cfg.MaxWorkspaces
+		for _, r := range cfg.Roots {
+			if r.Template != "" {
+				roots[r.Path] = r.Template
+			}
+		}
+	}
+	_, runMax, lerr := claudeLimits(env)
+	if lerr != nil {
+		store.Close()
+		return nil, lerr
+	}
+	if runMax <= 0 {
+		runMax = defaultClaudeRunMax
+	}
+	p, err := docker.New(docker.Config{
+		Socket: strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, Group: workspaceGroup, BridgeUID: uint32(uid), BridgeGID: uint32(os.Getegid()),
+		Templates: ts, Registry: reg, MaxWorkspaces: maxWS, AppsDir: s.AppsDir, FS: d.fs, ClaudeRunMax: runMax,
+		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
+		CheckRoot: func(_ context.Context, root string) error {
+			if roots[root] == "" {
+				return errors.New("not a templated lifecycle root")
+			}
+			if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+				return errors.New("not a directory")
+			}
+			return nil
+		},
+		// no OpenCode (WIRE-2), no code-server (CS1's upstream), no delete (W6 stays off), no profile store (HP2 is wired separately), no reap witness (#1173: a run is then never
+		// proven reaped, its execution ends unknown and its guard stays held, which is the closed answer)
+	})
+	if err != nil {
+		store.Close()
+		return nil, fmt.Errorf("workspace.provider docker: %v", err)
+	}
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax}, nil
+}
+
+// ensureBridgeID reads the bridge identity file of the state directory, or makes it: 16 random bytes in hex, mode 0600, never through a link. It is written to a temporary
+// file and linked into place, so the identity file is never seen empty or half written and a crash leaves no zero-byte file to refuse (review #1518 P3-2). A file that is
+// not exactly that is refused. Recovery for a bad file: stop the Bridge, remove `bridge-id` only when no workspace container carries the old `cirak.bridge` label, start again.
+func ensureBridgeID(stateDir string) (string, error) {
+	path := filepath.Join(stateDir, bridgeIDFile)
+	for tries := 0; tries < 8; tries++ {
+		id, err := readBridgeID(path)
+		if err == nil {
+			return id, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			if errors.Is(err, errBridgeIDBusy) {
+				time.Sleep(20 * time.Millisecond) // another Bridge process is linking it into place right now
+				continue
+			}
+			return "", err
+		}
+		var raw [16]byte
+		if _, rerr := io.ReadFull(cryptorand.Reader, raw[:]); rerr != nil {
+			return "", errors.New("no random source for " + bridgeIDFile)
+		}
+		var suffix [6]byte
+		_, _ = io.ReadFull(cryptorand.Reader, suffix[:])
+		tmp := filepath.Join(stateDir, "."+bridgeIDFile+"."+hex.EncodeToString(suffix[:])+".tmp")
+		w, werr := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		if werr != nil {
+			return "", errors.New(bridgeIDFile + " cannot be written")
+		}
+		_, e1 := w.WriteString(hex.EncodeToString(raw[:]))
+		e2 := w.Sync()
+		if e := errors.Join(e1, e2, w.Close()); e != nil {
+			_ = os.Remove(tmp)
+			return "", errors.New(bridgeIDFile + " cannot be written")
+		}
+		lerr := os.Link(tmp, path) // fails when the file exists: whoever got there first wins and is read below
+		_ = os.Remove(tmp)
+		if lerr != nil && !errors.Is(lerr, os.ErrExist) {
+			return "", errors.New(bridgeIDFile + " cannot be made")
+		}
+	}
+	return "", errors.New(bridgeIDFile + " cannot be made")
+}
+
+// errBridgeIDBusy marks a file that is only momentarily not in its final shape (a second link while the temporary name is being removed).
+var errBridgeIDBusy = errors.New("bridge identity file is being made")
+
+func readBridgeID(path string) (string, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return "", errors.New(bridgeIDFile + " cannot be opened")
+	}
+	defer f.Close()
+	fi, serr := f.Stat()
+	if serr != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || fi.Size() != 32 {
+		return "", errors.New(bridgeIDFile + " is not a private regular file of 32 hex digits")
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Geteuid() {
+		return "", errors.New(bridgeIDFile + " is not this user's file")
+	}
+	if st.Nlink != 1 {
+		if st.Nlink == 2 {
+			return "", errBridgeIDBusy
+		}
+		return "", errors.New(bridgeIDFile + " has several links")
+	}
+	b, rerr := io.ReadAll(io.LimitReader(f, 33))
+	if rerr != nil || !bridgeIDPattern.Match(b) {
+		return "", errors.New(bridgeIDFile + " is not 32 hex digits")
+	}
+	return string(b), nil
+}
+
+// wsStateStore is workspace.StateStore over the overlay store: the provider's Record and the store's WorkspaceRecord. The template state the store keeps and the provider
+// does not know (the recorded template version, the options, the options to ask again) is carried over when a record is replaced, so a status change never wipes it.
+type wsStateStore struct{ s *overlay.Store }
+
+func (w wsStateStore) Records(ctx context.Context) ([]workspace.Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	rs, err := w.s.WorkspaceRecords()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]workspace.Record, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, workspace.Record{ID: workspace.ID(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, Status: workspace.Status(r.State), CreatedAt: r.CreatedAt,
+			UpdatedAt: r.UpdatedAt, Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles})
+	}
+	return out, nil
+}
+
+func (w wsStateStore) Put(ctx context.Context, r workspace.Record) error {
+	rec := overlay.WorkspaceRecord{ID: string(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, State: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles}
+	if old, err := w.s.WorkspaceRecords(); err == nil {
+		for _, o := range old {
+			if o.ID == rec.ID {
+				rec.TemplateVersion, rec.Options, rec.AsksAgain = o.TemplateVersion, o.Options, o.AsksAgain
+			}
+		}
+	}
+	return w.s.PutWorkspace(ctx, rec)
+}
+
+func (w wsStateStore) Remove(ctx context.Context, id workspace.ID) error {
+	return w.s.RemoveWorkspace(ctx, string(id))
+}
