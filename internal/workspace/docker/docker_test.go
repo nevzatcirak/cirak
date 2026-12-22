@@ -744,7 +744,7 @@ func TestWhatLaterSlicesBuildIsRefused(t *testing.T) {
 	}
 	wantErr(t, r.p.Delete(ctx, wsA, workspace.Receipt{ID: wsA}), workspace.CodeForbidden, workspace.ReasonDeleteOff) // W6: delete is built and off unless the operator turned it on
 	_, err := r.p.OpenCode(ctx, wsA)
-	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNotBuilt)
+	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOpenCodeNotWired)
 	// W4 builds the spawner: for a workspace the registry does not know it is refused (TestTheSpawnerIsRefusedWithoutARunCap: and without a run cap)
 	_, err = r.p.ClaudeSpawner(wsA)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonUnknown)
