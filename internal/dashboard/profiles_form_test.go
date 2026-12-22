@@ -99,11 +99,13 @@ const src = fs.readFileSync(process.argv[2], 'utf8');
 const cfg = JSON.parse(process.argv[3]);
 const calls = []; let reloads = 0;
 function el(id, attrs, value) {
-  return { id, attrs: attrs || {}, value: value === undefined ? '' : value, hidden: !!(attrs && attrs.hidden), disabled: false, textContent: '', handlers: {},
+  return { id, attrs: attrs || {}, value: value === undefined ? '' : value, hidden: !!(attrs && attrs.hidden), disabled: false, textContent: '', handlers: {}, selectionStart: 0, selectionEnd: 0,
+    setRangeText(t, s0, e0) { this.value = this.value.slice(0, s0) + t + this.value.slice(e0); },
     getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; }, addEventListener(e, f) { this.handlers[e] = f; } };
 }
 const els = {};
 for (const id of Object.keys(cfg.els)) { els[id] = el(id, cfg.els[id].attrs, cfg.els[id].value); }
+for (const id of Object.keys(cfg.caret || {})) { els[id].selectionStart = els[id].selectionEnd = cfg.caret[id]; }
 const dels = (cfg.deletes || []).map(n => el('del-' + n, { 'data-delete': n, hidden: true }));
 const document = { getElementById(id) { return els[id] || null; }, querySelectorAll(sel) { return sel === 'button[data-delete]' ? dels : []; } };
 const window = { location: { reload() { reloads++; } }, confirm() { return cfg.confirm !== false; } };
@@ -298,7 +300,7 @@ func TestTheProfileScriptIsOnePinnedPostSite(t *testing.T) {
 		t.Errorf("%d fetch calls", n)
 	}
 	for _, want := range []string{"method: 'POST'", "'X-Cirak-Console-Action': '1'", "'Content-Type': 'application/json'", "credentials: 'same-origin'", "redirect: 'error'",
-		"'/profiles/' + p", "'/profiles/' + prof + '/secrets/' + n", "field.value = ''"} {
+		"'/profiles/' + p", "'/profiles/' + prof + '/secrets/' + n", "'/profiles/' + op + '/opencode'", "field.value = ''"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the script lacks %q", want)
 		}
@@ -317,5 +319,143 @@ func TestTheProfileScriptIsOnePinnedPostSite(t *testing.T) {
 		if strings.Contains(body, scriptProfiles) {
 			t.Errorf("%s loads the profile script", target)
 		}
+	}
+}
+
+// ---- task #1545: the OpenCode body editor on the profile page ----
+
+const ocEditorCanary = "sk-CANARY-1545-editor-literal-key-NEVER-SHOWN"
+
+func ocEls(text string) map[string]pfEl {
+	return map[string]pfEl{"pf-oc": {Attrs: map[string]any{"data-profile": "default", "data-version": "4"}}, "pf-ocbody": {Value: text}, "pf-ocmsg": {}, "pf-result": {},
+		"pf-oc-go": {Attrs: map[string]any{"hidden": true}}, "pf-occlear": {Attrs: map[string]any{"hidden": true}}, "pf-ocins": {Attrs: map[string]any{"hidden": true}}, "pf-ocref": {Value: "acme_key"}}
+}
+
+const ocGoodBody = `{"provider":{"acme":{"options":{"apiKey":{"secret":"acme_key"}},"models":{"m":{}}}}}`
+
+func TestTheProfilePageCarriesTheOpenCodeEditorAndOffersTheSecretNames(t *testing.T) {
+	m := pfModel()
+	m.Profiles[0].OpenCode = "{\n  \"agent\": {\n    \"a\": {\n      \"description\": \"</textarea><script>alert(1)</script>\"\n    }\n  }\n}\n"
+	body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
+	card := body[strings.Index(body, `id="pf-opencode"`):]
+	card = card[:strings.Index(card, "</form>")]
+	for _, want := range []string{`<form id="pf-oc" data-profile="default" data-version="4"`, `<legend>Edit the OpenCode body</legend>`, `<label for="pf-ocbody">`, `<textarea id="pf-ocbody"`,
+		`aria-describedby="pf-ocmsg"`, `&lt;/textarea&gt;&lt;script&gt;`, `<label for="pf-ocref">`, `<select id="pf-ocref"`, `<option>github_token</option>`, `<option>old_key</option>`,
+		`type="button" id="pf-ocins" hidden`, `type="submit" id="pf-oc-go" hidden`, `type="button" id="pf-occlear" hidden`, `id="pf-ocmsg" aria-live="polite"`} {
+		if !strings.Contains(card, want) {
+			t.Errorf("the editor lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"<script>alert", "<pre", " style=", " onclick=", " onsubmit=", "<option>claude_oauth_token", "<option>claude_credentials"} {
+		if strings.Contains(card, bad) {
+			t.Errorf("the editor holds %q", bad)
+		}
+	}
+	if strings.Count(body, `role="status"`) != 1 {
+		t.Errorf("%d status regions, want one", strings.Count(body, `role="status"`))
+	}
+	// no body: the field is empty and says so; the page still holds no secret value
+	body = pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/work").Body.String()
+	if !strings.Contains(body, `<textarea id="pf-ocbody"`) || strings.Contains(body, "0a1b2c3d\"") {
+		t.Error("the empty editor")
+	}
+}
+
+func TestADeploymentTheBridgeRefusesShowsTheOpenCodeEditorDisabled(t *testing.T) {
+	m := pfModel()
+	m.Blocked = "same_user"
+	body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
+	i := strings.Index(body, `<form id="pf-oc"`)
+	if i < 0 || !strings.Contains(body[i:i+220], "<fieldset disabled>") || strings.Contains(body, "dashboard-profiles.js") || strings.Contains(body[i:], "pf-ocins\" hidden") {
+		t.Errorf("the editor of a refused deployment: %.200s", body[max(i, 0):])
+	}
+}
+
+func TestTheEditorSavesTheBodyWithTheVersionAndEmbedsItVerbatim(t *testing.T) {
+	r := runProfileScript(t, map[string]any{"els": ocEls(" \n" + ocGoodBody + "\n"), "target": "pf-oc", "status": 200, "body": `{"version":5}`})
+	pinnedPost(t, r, "/profiles/default/opencode", `{"version":4,"body":`+ocGoodBody+`}`)
+	if !r.Prevented || r.Reloads != 1 {
+		t.Errorf("run %s", r.raw)
+	}
+	// an empty field clears the body
+	r = runProfileScript(t, map[string]any{"els": ocEls("  "), "target": "pf-oc", "status": 200, "body": `{"version":5}`})
+	pinnedPost(t, r, "/profiles/default/opencode", `{"version":4,"body":null}`)
+	// the clear button asks first and sends null; declining sends nothing
+	r = runProfileScript(t, map[string]any{"els": ocEls(ocGoodBody), "target": "pf-occlear", "event": "click", "status": 200, "body": `{}`})
+	pinnedPost(t, r, "/profiles/default/opencode", `{"version":4,"body":null}`)
+	r = runProfileScript(t, map[string]any{"els": ocEls(ocGoodBody), "target": "pf-occlear", "event": "click", "confirm": false, "status": 200, "body": `{}`})
+	if len(r.Calls) != 0 {
+		t.Errorf("a declined clear sent a request: %s", r.raw)
+	}
+	// a body that is not JSON sends nothing and says so next to the field
+	r = runProfileScript(t, map[string]any{"els": ocEls(`{"model": `), "target": "pf-oc", "status": 200, "body": `{}`})
+	if len(r.Calls) != 0 || !strings.Contains(r.Els["pf-ocmsg"].Text, "not valid JSON") || r.Els["pf-ocbody"].Value != `{"model": ` {
+		t.Errorf("run %s", r.raw)
+	}
+}
+
+func TestALiteralKeyIsRefusedBeforeAnyRequestAndRemovedFromTheField(t *testing.T) {
+	for name, text := range map[string]string{
+		"plain":  `{"provider":{"acme":{"options":{"apiKey":"` + ocEditorCanary + `"}}}}`,
+		"spaced": "{\"provider\":{\"acme\":{\"options\":{\"apiKey\" :\n \"" + ocEditorCanary + "\"}}}}",
+	} {
+		r := runProfileScript(t, map[string]any{"els": ocEls(text), "target": "pf-oc", "status": 200, "body": `{}`})
+		snap, _ := json.Marshal(struct {
+			E any
+			L []string
+			C any
+		}{r.Els, r.Logged, r.Calls})
+		if len(r.Calls) != 0 || strings.Contains(string(snap), ocEditorCanary) || !strings.Contains(r.Els["pf-ocmsg"].Text, "never typed here") ||
+			!strings.Contains(r.Els["pf-ocbody"].Value, `"apiKey"`) || !strings.Contains(r.Els["pf-ocbody"].Value, `{"secret":""}`) {
+			t.Errorf("%s: %s", name, r.raw)
+		}
+	}
+}
+
+func TestAReservedSecretNameIsRefusedBeforeAnyRequest(t *testing.T) {
+	for _, n := range []string{"claude_oauth_token", "claude_credentials"} {
+		r := runProfileScript(t, map[string]any{"els": ocEls(`{"provider":{"acme":{"options":{"apiKey":{"secret": "` + n + `"}}}}}`), "target": "pf-oc", "status": 200, "body": `{}`})
+		if len(r.Calls) != 0 || !strings.Contains(r.Els["pf-ocmsg"].Text, "harness login") {
+			t.Errorf("%s: %s", n, r.raw)
+		}
+	}
+}
+
+func TestTheEditorSaysEachRefusalNextToTheFieldInPlainWords(t *testing.T) {
+	for _, c := range []struct {
+		status        int
+		body, want    string
+		reloads       int
+		unsavedNotice bool
+	}{
+		{409, `{"error_code":"CONFLICT","reason":"stale"}`, "Reload the page", 0, true},
+		{404, `{"error_code":"NOT_FOUND","reason":"no_such_secret"}`, "not held by this profile", 0, true},
+		{400, "bad request", "closed shape", 0, true},
+		{400, `{"error_code":"INVALID_INPUT","reason":"opencode_invalid"}`, "closed shape", 0, true},
+		{403, `{"error_code":"FORBIDDEN","reason":"same_user"}`, "off in this deployment", 0, true},
+		{500, `{"error_code":"INTERNAL","reason":"store_unusable"}`, "Refused (500)", 0, true},
+	} {
+		r := runProfileScript(t, map[string]any{"els": ocEls(ocGoodBody), "target": "pf-oc", "status": c.status, "body": c.body})
+		if len(r.Calls) != 1 || r.Reloads != c.reloads || !strings.Contains(r.Els["pf-ocmsg"].Text, c.want) || !strings.Contains(r.Els["pf-ocmsg"].Text, "Nothing was saved") ||
+			r.Els["pf-result"].Text != "" || r.Els["pf-ocbody"].Value != ocGoodBody || r.Els["pf-oc-go"].Disabled {
+			t.Errorf("%d %s: %s", c.status, c.body, r.raw)
+		}
+	}
+	r := runProfileScript(t, map[string]any{"els": ocEls(ocGoodBody), "target": "pf-oc", "network": true, "status": 0})
+	if !strings.Contains(r.Els["pf-ocmsg"].Text, "did not answer") || r.Reloads != 0 {
+		t.Errorf("network: %s", r.raw)
+	}
+}
+
+func TestTheEditorInsertsAReferenceToTheChosenSecretAtTheCursor(t *testing.T) {
+	els := ocEls(`{"provider":{"acme":{"options":{"apiKey":}}}}`)
+	for k, v := range map[string]string{"pf-ocref": "github_token"} {
+		e := els[k]
+		e.Value = v
+		els[k] = e
+	}
+	r := runProfileScript(t, map[string]any{"els": els, "target": "pf-ocins", "event": "click", "status": 200, "body": `{}`, "caret": map[string]any{"pf-ocbody": 41}})
+	if len(r.Calls) != 0 || r.Els["pf-ocbody"].Value != `{"provider":{"acme":{"options":{"apiKey":{"secret":"github_token"}}}}}` {
+		t.Errorf("run %s", r.raw)
 	}
 }

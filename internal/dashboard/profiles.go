@@ -63,6 +63,10 @@ const (
 	maxProfileWorkspaces = 100
 )
 
+// ocReservedRefs are the secret names the editor never offers as a key reference: they hold a harness login (ADR-038 A2, review #1520 P2-4). The list is
+// ocrender.ReservedSecretNames, which this package may not import (internal/ocrender/pin_test.go pins that the two agree).
+var ocReservedRefs = map[string]bool{"claude_oauth_token": true, "claude_credentials": true}
+
 var profileNameRe = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 var profileWorkspaceRe = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
 
@@ -92,7 +96,8 @@ type profOne struct {
 	Version                                     int
 	Secrets                                     []profSecretRow
 	Workspaces                                  []profWorkspaceRow
-	SecretNames                                 string // the names, space separated: a name in the list is a replace
+	SecretNames                                 string   // the names, space separated: a name in the list is a replace
+	RefNames                                    []string // the secret names an OpenCode body may refer to: every one but the harness logins
 }
 type profWorkspaceRow struct {
 	ID            string
@@ -172,8 +177,19 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}</div>
 <div class="card" id="pf-opencode">
 <h2>OpenCode</h2>
-<p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. A key reference cannot name a secret that holds a harness login (<code>claude_oauth_token</code>, <code>claude_credentials</code>). The rendered file is never shown. A body set or changed after a workspace was created reaches only a new workspace (a restart keeps what the workspace was created with). It is set through <code>POST /profiles/{{.One.Name}}/opencode</code> (no form in this build).</p>
-{{if .One.OpenCode}}<pre class="code">{{.One.OpenCode}}</pre>{{else}}<p>No OpenCode body is set.</p>{{end}}
+<p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. A key reference cannot name a secret that holds a harness login (<code>claude_oauth_token</code>, <code>claude_credentials</code>). The rendered file is never shown. A body set or changed after a workspace was created reaches only a new workspace (a restart keeps what the workspace was created with).</p>
+{{if .Forms}}<form id="pf-oc" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" action="/profiles/{{.One.Name}}/opencode" method="post">
+<fieldset{{if .BlockedText}} disabled{{end}}>
+<legend>Edit the OpenCode body</legend>
+<p class="label">One JSON object of the closed shape. A key is a reference, <code>{"secret":"name"}</code>, never the key itself. An empty field clears the body.</p>
+<p><label for="pf-ocbody">OpenCode body</label></p>
+<p><textarea id="pf-ocbody" name="body" rows="16" maxlength="16384" spellcheck="false" autocomplete="off" aria-describedby="pf-ocmsg" class="input">{{.One.OpenCode}}</textarea></p>
+<p class="label" id="pf-ocmsg" aria-live="polite"></p>
+{{if .One.RefNames}}<p><label for="pf-ocref">Secret to refer to</label> <select id="pf-ocref" class="input">{{range .One.RefNames}}<option>{{.}}</option>{{end}}</select> <button class="btn" type="button" id="pf-ocins"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Insert the reference</button></p>
+{{end}}<p><button class="btn btn--primary" type="submit" id="pf-oc-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Save the body</button> <button class="btn" type="button" id="pf-occlear"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Clear the body</button></p>
+</fieldset>
+</form>
+{{else}}{{if .One.OpenCode}}<pre class="code">{{.One.OpenCode}}</pre>{{else}}<p>No OpenCode body is set.</p>{{end}}{{end}}
 </div>
 <div class="card">
 <h2>Secrets</h2>
@@ -290,6 +306,9 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 							fp = "unknown"
 						}
 						o.Secrets = append(o.Secrets, profSecretRow{Name: s.Name, Fingerprint: fp, SetAt: s.SetAt.UTC().Format("2006-01-02 15:04 UTC"), Expires: exp, Class: cls})
+						if !ocReservedRefs[s.Name] {
+							o.RefNames = append(o.RefNames, s.Name)
+						}
 						if o.SecretNames != "" {
 							o.SecretNames += " "
 						}
