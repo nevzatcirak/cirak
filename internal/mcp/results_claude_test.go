@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -113,5 +114,83 @@ func TestAnOpenCodeResultNeverSaysFinalTextAbsent(t *testing.T) {
 	}
 	if ft, why := claudeFinalText(nil, resultSummaryCap); ft != nil || why != FinalTextNoAssistantText {
 		t.Errorf("an empty Claude run: %+v %q", ft, why)
+	}
+}
+
+func claudeSubText(seq int64, id, text string) claudecode.Record {
+	r := claudeText(seq, id, text)
+	r.Thread = "sub:toolu_9"
+	return r
+}
+
+func claudeMainText(seq int64, id, text string) claudecode.Record {
+	r := claudeText(seq, id, text)
+	r.Thread = claudecode.ThreadMain
+	return r
+}
+
+func claudeTruncatedBlock(seq int64, id string) claudecode.Record {
+	return claudecode.Record{Seq: seq, ExecutionID: id, Kind: claudecode.KindTruncated, OriginalKind: claudecode.KindAssistantBlock, OriginalSize: 70000, At: time.Unix(1700000000+seq, 0)}
+}
+
+// Review #1522 (task #1524): the final text is the main agent's (a sub-agent's text is never the answer), and an answer the store had to cut to a truncated marker is
+// said to be cut, never replaced by an earlier block or by no_assistant_text.
+func TestTheFinalTextOfAClaudeRunIsTheMainAgentsAndAnOversizeAnswerIsSaid(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	x := structured(t, invoke(t, client, "send_prompt", map[string]any{"session_id": claudeGlobal, "prompt": "list the files", "idempotency_key": "claude-key-1524"}, false))
+	id := x["execution_id"].(string)
+	for name, c := range map[string]struct {
+		recs   []claudecode.Record
+		want   string
+		wantID string
+		absent string
+	}{
+		"the run ends inside a sub-agent": {[]claudecode.Record{claudeTurnStart(1, id), claudeMainText(2, id, "Main answer."), claudeToolUse(3, id), claudeSubText(4, id, "SUBAGENT TEXT")},
+			"Main answer.", "rec_2", ""},
+		"a late sub-agent block after the main answer": {[]claudecode.Record{claudeTurnStart(1, id), claudeMainText(2, id, "MAIN: final answer."), claudeSubText(3, id, "late SUBAGENT TEXT"), claudeTurnEnd(4, id, "completed")},
+			"MAIN: final answer.", "rec_2", ""},
+		"a record without a thread counts as the main agent's": {[]claudecode.Record{claudeTurnStart(1, id), claudeText(2, id, "Old record."), claudeTurnEnd(3, id, "completed")},
+			"Old record.", "rec_2", ""},
+		"only a sub-agent wrote text": {[]claudecode.Record{claudeTurnStart(1, id), claudeToolUse(2, id), claudeSubText(3, id, "SUBAGENT TEXT"), claudeTurnEnd(4, id, "completed")},
+			"", "", FinalTextNoAssistantText},
+		"the answer was cut to a marker after an earlier text": {[]claudecode.Record{claudeTurnStart(1, id), claudeText(2, id, "earlier"), claudeToolUse(3, id), claudeToolResult(4, id), claudeTruncatedBlock(5, id)},
+			"", "", "assistant_text_truncated"},
+		"the only assistant output is a marker": {[]claudecode.Record{claudeTurnStart(1, id), claudeTruncatedBlock(2, id), claudeTurnEnd(3, id, "completed")},
+			"", "", "assistant_text_truncated"},
+		"a text after a cut block is the answer": {[]claudecode.Record{claudeTurnStart(1, id), claudeTruncatedBlock(2, id), claudeText(3, id, "The answer."), claudeTurnEnd(4, id, "completed")},
+			"The answer.", "rec_3", ""},
+	} {
+		f.history = claudecode.ReadResult{Records: c.recs}
+		for _, view := range []string{"final_text", "summary"} {
+			res := structured(t, invoke(t, client, "get_execution_result", map[string]any{"execution_id": id, "view": view}, false))
+			sum, _ := res["summary"].(map[string]any)
+			if sum == nil {
+				t.Fatalf("%s/%s: no summary: %v", name, view, res)
+			}
+			ft, _ := sum["final_text"].(map[string]any)
+			if c.absent != "" {
+				if ft != nil || sum["final_text_absent"] != c.absent {
+					t.Errorf("%s/%s: want final_text_absent %q, got final_text %v absent %v", name, view, c.absent, ft, sum["final_text_absent"])
+				}
+				continue
+			}
+			if ft == nil || ft["text"] != c.want || ft["message_id"] != c.wantID || sum["final_text_absent"] != nil {
+				t.Errorf("%s/%s: final_text %v absent %v, want %q (%s)", name, view, ft, sum["final_text_absent"], c.want, c.wantID)
+			}
+		}
+	}
+}
+
+// The closed words of final_text_absent are part of the tool contract: the golden describes both.
+func TestTheToolContractNamesTheClosedWordsOfFinalTextAbsent(t *testing.T) {
+	b, err := os.ReadFile("testdata/tool_contract.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"no_assistant_text", "assistant_text_truncated"} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("the tool contract does not name %q", w)
+		}
 	}
 }
