@@ -91,14 +91,14 @@ func (f *fakeWS) List(ctx context.Context) ([]workspace.Workspace, error) {
 	if f.listHook != nil {
 		f.listHook(ctx)
 	}
-	if f.barrier != nil {
-		f.barrier.arrive()
-	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	var out []workspace.Workspace
 	for _, w := range f.byID {
 		out = append(out, w)
+	}
+	f.mu.Unlock()
+	if f.barrier != nil {
+		f.barrier.arrive() // the snapshot is taken BEFORE the wait: a second caller then holds an equally stale (empty) list, and both would Create
 	}
 	return out, nil
 }
