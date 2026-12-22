@@ -82,8 +82,12 @@ func fakeCLI(i int) {
 		emit()
 		_ = syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
 		time.Sleep(time.Hour)
-	case "hang":
+	case "hang": // ends on SIGINT whatever disposition the test process inherited (a launcher may have left it ignored, and a Go child keeps that)
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGINT)
 		emit()
+		<-ch
+		_ = syscall.Kill(syscall.Getpid(), syscall.SIGKILL)
 		time.Sleep(time.Hour)
 	case "ignoreint":
 		signal.Ignore(syscall.SIGINT)

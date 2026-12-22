@@ -20,6 +20,18 @@ type cwLog struct {
 	calls []string
 	hits  [][]claudecode.HolderHit
 	delay time.Duration // a log line that lags behind the decision, as it may under load
+	seen  chan struct{} // closed by the first call
+	once  sync.Once
+}
+
+// wait returns when the log line has been written, or fails the test when it never is (the line is the contract; its timing is not).
+func (l *cwLog) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case <-l.seen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner never wrote its log line for the concurrent writer")
+	}
 }
 
 func (l *cwLog) record(session, exec string, hits []claudecode.HolderHit) {
@@ -28,6 +40,9 @@ func (l *cwLog) record(session, exec string, hits []claudecode.HolderHit) {
 	defer l.mu.Unlock()
 	l.calls = append(l.calls, session+" "+exec)
 	l.hits = append(l.hits, append([]claudecode.HolderHit(nil), hits...))
+	if l.seen != nil {
+		l.once.Do(func() { close(l.seen) })
+	}
 }
 
 func newD93Harness(t *testing.T, w *workerWorld, proc *procTable, clk *clockBox, log *cwLog) *s3Harness {
@@ -77,7 +92,7 @@ func TestTheConcurrentWriterLogLineMayLagTheFinalView(t *testing.T) {
 func concurrentWriterNamesTheTrippingProcess(t *testing.T, lag time.Duration) {
 	w := newWorkerWorld(t)
 	proc := newProcTable()
-	log := &cwLog{delay: lag}
+	log := &cwLog{delay: lag, seen: make(chan struct{})}
 	h := newD93Harness(t, w, proc, &clockBox{t: time.Now()}, log)
 	id, _ := startD93Run(t, h, "key-d93-diag-0001")
 	proc.set(7777, holderAt(filepath.Join(h.d, "sub")))
@@ -89,6 +104,7 @@ func concurrentWriterNamesTheTrippingProcess(t *testing.T, lag time.Duration) {
 	if len(done.StopDetail) != 1 || done.StopDetail[0] != want[0] {
 		t.Errorf("stop_detail %+v, want %+v", done.StopDetail, want)
 	}
+	log.wait(t)
 	log.mu.Lock()
 	defer log.mu.Unlock()
 	if len(log.calls) != 1 || log.calls[0] != done.SessionID+" "+id || len(log.hits[0]) != 1 || log.hits[0][0].PID != 7777 {
