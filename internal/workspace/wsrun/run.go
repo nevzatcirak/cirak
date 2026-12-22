@@ -3,6 +3,7 @@ package wsrun
 import (
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,6 +33,11 @@ type Options struct {
 	ProbeCmd     []string
 	// TokenFile is where this process reads the token file (ADR-038 A2 HP3, option A); empty means ClaudeTokenFile, the only path the command line may name. Tests give their own.
 	TokenFile string
+	// Dial is how `relay` reaches its port (ADR-038 A3 UP1); nil means the real dial. The relay asks it for exactly "tcp" and 127.0.0.1:<port> of the closed list, nothing else:
+	// it is the seam for tests, which answer that one address with a listener of their own.
+	Dial func(network, addr string) (net.Conn, error)
+	// RelayIdle ends a relay in which nothing crossed either way for this long. Zero means DefaultRelayIdle.
+	RelayIdle time.Duration
 }
 
 // ClaudeTokenFile is where a profile's Claude token is bound read-only in the container (A2 section 2.2). ClaudeTokenEnv is the one variable the wrapper sets from it.
@@ -82,6 +88,9 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
+	}
+	if len(argv) > 0 && argv[0] == "relay" { // ADR-038 A3 UP1: relay <port>, the port from the closed list, nothing else
+		return relay(argv, o)
 	}
 	if len(argv) < 5 || argv[0] != "run" || argv[1] != "--deadline-seconds" {
 		return refuse(o)

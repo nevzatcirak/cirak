@@ -45,11 +45,12 @@ type fakeDaemon struct {
 	imageUser     string
 	noImage       bool
 	failAll       bool
-	failOn        string // "METHOD /path-suffix": answer 500 to that request
-	failExecStart bool   // the start of every exec answers 500
-	noExecIDs     bool   // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
-	afterInspect  func() // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale
-	onStop        func() // called when a workspace container's stop arrives, before the container changes state
+	failOn        string                                       // "METHOD /path-suffix": answer 500 to that request
+	failExecStart bool                                         // the start of every exec answers 500
+	relayDial     func(network, addr string) (net.Conn, error) // UP1: what the relay of an exec dials (the container's own loopback port, answered by a listener of the test)
+	noExecIDs     bool                                         // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
+	afterInspect  func()                                       // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale
+	onStop        func()                                       // called when a workspace container's stop arrives, before the container changes state
 	backingFS     string
 	srv           *http.Server
 	// W4: exec. execs are the exec instances; claudeMode and probeMode are the helper's behaviour for the claude child and for bubblewrap; execScript, when set,
