@@ -19,10 +19,10 @@ var reNonce = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // holderBodies are the bodies of the holder questions sent, in order.
 func (r *rig) holderBodies() []map[string]any {
-	r.d.mu.Lock()
-	defer r.d.mu.Unlock()
+	r.d.Mu.Lock()
+	defer r.d.Mu.Unlock()
 	var out []map[string]any
-	for _, rq := range r.d.reqs {
+	for _, rq := range r.d.Reqs {
 		if strings.HasSuffix(rq.Path, "/exec") {
 			var b map[string]any
 			_ = json.Unmarshal(rq.Body, &b)
@@ -35,11 +35,11 @@ func (r *rig) holderBodies() []map[string]any {
 }
 
 func (r *execRig) setAgent(mode string, pfs agentProc) {
-	r.d.mu.Lock()
-	defer r.d.mu.Unlock()
-	r.d.agentMode = mode
+	r.d.Mu.Lock()
+	defer r.d.Mu.Unlock()
+	r.d.AgentMode = mode
 	if pfs != nil {
-		r.d.agentFS = pfs
+		r.d.AgentFS = pfs
 	}
 }
 
@@ -66,9 +66,9 @@ func TestAClaudeStartAsksTheAgentFirstAndStartsOnAFreshNone(t *testing.T) {
 		t.Fatalf("question body %v", hb[0])
 	}
 	// The question comes before the run's exec.
-	r.d.mu.Lock()
+	r.d.Mu.Lock()
 	first := ""
-	for _, rq := range r.d.reqs {
+	for _, rq := range r.d.Reqs {
 		if strings.HasSuffix(rq.Path, "/exec") {
 			var b map[string]any
 			_ = json.Unmarshal(rq.Body, &b)
@@ -78,7 +78,7 @@ func TestAClaudeStartAsksTheAgentFirstAndStartsOnAFreshNone(t *testing.T) {
 			}
 		}
 	}
-	r.d.mu.Unlock()
+	r.d.Mu.Unlock()
 	if first != "holders" {
 		t.Fatalf("first exec: %q", first)
 	}
@@ -194,9 +194,9 @@ func TestAQuestionThatIsRunningIsNotAnAttachedHuman(t *testing.T) {
 	var n int
 	var ok bool
 	var err error
-	r.d.mu.Lock()
-	r.d.agentHook = func() { n, ok, err = r.p.Attached(context.Background(), wsA) }
-	r.d.mu.Unlock()
+	r.d.Mu.Lock()
+	r.d.AgentHook = func() { n, ok, err = r.p.Attached(context.Background(), wsA) }
+	r.d.Mu.Unlock()
 	c, serr := r.spawner(t).Start(r.spec())
 	if serr != nil {
 		t.Fatal(serr)

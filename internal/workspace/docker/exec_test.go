@@ -122,10 +122,10 @@ func (r *execRig) spec(extraEnv ...string) runner.Spec {
 }
 
 func (r *execRig) execBodies() []map[string]any {
-	r.d.mu.Lock()
-	defer r.d.mu.Unlock()
+	r.d.Mu.Lock()
+	defer r.d.Mu.Unlock()
 	var out []map[string]any
-	for _, rq := range r.d.reqs {
+	for _, rq := range r.d.Reqs {
 		if strings.HasSuffix(rq.Path, "/exec") {
 			var b map[string]any
 			_ = json.Unmarshal(rq.Body, &b)
@@ -256,7 +256,7 @@ func TestTheTranscriptAppearsInTheHostPath(t *testing.T) {
 // W4 row 4 (U4): an interrupt stops the child, and the wrapper's marker proves it was reaped; only then is the group empty and a signal refused.
 func TestAnInterruptStopsTheChildAndProvesItReaped(t *testing.T) {
 	r := newExecRig(t, nil)
-	r.d.claudeMode = "sleep"
+	r.d.ClaudeMode = "sleep"
 	c, err := r.spawner(t).Start(r.spec())
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +287,7 @@ func TestAnInterruptStopsTheChildAndProvesItReaped(t *testing.T) {
 // U4: the second step (SIGTERM) ends a child that ignores the interrupt; no other signal can be asked for.
 func TestTheTermStepEndsAChildThatIgnoresTheInterrupt(t *testing.T) {
 	r := newExecRig(t, nil)
-	r.d.claudeMode = "ignore-int"
+	r.d.ClaudeMode = "ignore-int"
 	c, err := r.spawner(t).Start(r.spec())
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +308,7 @@ func TestTheTermStepEndsAChildThatIgnoresTheInterrupt(t *testing.T) {
 // W4 row 4 (U4): the run cap stops the child without the Bridge (the wrapper's own deadline), and the reap is proved.
 func TestTheRunCapStopsTheChildAndProvesItReaped(t *testing.T) {
 	r := newExecRig(t, func(c *Config) { c.ClaudeRunMax = time.Second })
-	r.d.claudeMode = "sleep"
+	r.d.ClaudeMode = "sleep"
 	c, err := r.spawner(t).Start(r.spec())
 	if err != nil {
 		t.Fatal(err)
@@ -331,26 +331,26 @@ func TestTheRunCapStopsTheChildAndProvesItReaped(t *testing.T) {
 func TestNoProofOfReapMeansUnknownAndANonEmptyGroup(t *testing.T) {
 	for name, set := range map[string]func(*fakeDaemon){
 		"no marker": func(d *fakeDaemon) {
-			d.execScript = func(so, se, _ io.Writer) int { _, _ = so.Write([]byte("partial\n")); return 0 }
+			d.ExecScript = func(so, se, _ io.Writer) int { _, _ = so.Write([]byte("partial\n")); return 0 }
 		},
 		"a marker the child could have written (no separator)": func(d *fakeDaemon) {
-			d.execScript = func(so, se, _ io.Writer) int {
+			d.ExecScript = func(so, se, _ io.Writer) int {
 				_, _ = se.Write([]byte("cirak-ws-run reaped exit=0 signal=0 group=empty\n"))
 				return 0
 			}
 		},
 		"a busy group": func(d *fakeDaemon) {
-			d.execScript = func(so, se, _ io.Writer) int {
+			d.ExecScript = func(so, se, _ io.Writer) int {
 				_, _ = se.Write([]byte(wsrun.Marker(wsrun.Result{Code: 0, GroupEmpty: false})))
 				return 0
 			}
 		},
 		"the exec still runs": func(d *fakeDaemon) {
-			d.execScript = func(so, se, _ io.Writer) int {
+			d.ExecScript = func(so, se, _ io.Writer) int {
 				_, _ = se.Write([]byte(wsrun.Marker(wsrun.Result{Code: 0, GroupEmpty: true})))
 				return 0
 			}
-			d.execRunning = true
+			d.ExecRunning = true
 		},
 	} {
 		r := newExecRig(t, nil)
@@ -374,7 +374,7 @@ func TestNoProofOfReapMeansUnknownAndANonEmptyGroup(t *testing.T) {
 // W4 row 6 (U6): the worker profile does not start when the sandbox probe does not report an active sandbox inside the container; the probe is the only exec then.
 func TestTheWorkerProfileRefusesToStartWhenTheSandboxIsNotActive(t *testing.T) {
 	r := newExecRig(t, nil)
-	r.d.probeMode = "false"
+	r.d.ProbeMode = "false"
 	worker := r.spec()
 	worker.Argv[2] = "dontAsk" // the worker profile (and its create) run in dontAsk
 	if _, err := r.spawner(t).Start(worker); err == nil {
@@ -497,7 +497,7 @@ func TestTheSpawnerIsRefusedWithoutARunCap(t *testing.T) {
 func runScript(t *testing.T, witness func(context.Context, workspace.ID) (bool, error), script func(so, se, raw io.Writer) int) (runner.Exit, bool) {
 	t.Helper()
 	r := newExecRig(t, func(c *Config) { c.ClaudeReapWitness = witness })
-	r.d.execScript = script
+	r.d.ExecScript = script
 	c, err := r.spawner(t).Start(r.spec())
 	if err != nil {
 		t.Fatal(err)
@@ -586,9 +586,9 @@ func TestEveryConditionOfTheProofIsNeeded(t *testing.T) {
 // F7: the spawner asserts the rootless daemon (/info) before its first exec, like every other call.
 func TestTheSpawnerAssertsTheRootlessDaemonFirst(t *testing.T) {
 	r := newExecRig(t, nil)
-	r.d.mu.Lock()
-	r.d.rootless = false
-	r.d.mu.Unlock()
+	r.d.Mu.Lock()
+	r.d.Rootless = false
+	r.d.Mu.Unlock()
 	p2, err := New(r.p.cfg) // a fresh provider: it has not asked the daemon yet
 	if err != nil {
 		t.Fatal(err)

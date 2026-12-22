@@ -19,14 +19,6 @@ var _ wslife.Humans = (*Provider)(nil)
 
 func execID(n int) string { return fmt.Sprintf("%064x", n+1) }
 
-func (d *fakeDaemon) plantExec(container string, n int, running bool) string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	id := execID(n)
-	d.execs[id] = &fakeExec{Container: container, Running: running, Started: true}
-	return id
-}
-
 func startedRig(t *testing.T) *rig {
 	t.Helper()
 	r := newRig(t, nil)
@@ -51,25 +43,25 @@ func TestNoExecInstancesMeansNobodyIsAttached(t *testing.T) {
 func TestAnExecTheRunnerDidNotStartThatRunsIsAnAttachedHuman(t *testing.T) {
 	r := startedRig(t)
 	name := "cirak-ws-" + string(wsA)
-	r.d.plantExec(name, 1, true)
+	r.d.PlantExec(name, 1, true)
 	if n, ok, err := r.p.Attached(context.Background(), wsA); n != 1 || !ok || err != nil {
 		t.Fatalf("one human: %d %v %v", n, ok, err)
 	}
-	r.d.plantExec(name, 2, true)
+	r.d.PlantExec(name, 2, true)
 	if n, _, _ := r.p.Attached(context.Background(), wsA); n != 2 {
 		t.Fatalf("two humans: %d", n)
 	}
 	// a foreign exec that already finished attaches nobody
 	r2 := startedRig(t)
-	r2.d.plantExec("cirak-ws-"+string(wsA), 3, false)
+	r2.d.PlantExec("cirak-ws-"+string(wsA), 3, false)
 	if n, ok, err := r2.p.Attached(context.Background(), wsA); n != 0 || !ok || err != nil {
 		t.Fatalf("a finished foreign exec: %d %v %v", n, ok, err)
 	}
 	// an exec that cannot be inspected is assumed to be a human
 	r3 := startedRig(t)
-	r3.d.mu.Lock()
-	r3.d.execs[execID(9)] = nil // listed by the container, unknown to the exec inspect: the fake answers 404
-	r3.d.mu.Unlock()
+	r3.d.Mu.Lock()
+	r3.d.Execs[execID(9)] = nil // listed by the container, unknown to the exec inspect: the fake answers 404
+	r3.d.Mu.Unlock()
 	if n, _, _ := r3.p.Attached(context.Background(), wsA); n != 1 {
 		t.Fatalf("an uninspectable exec: %d", n)
 	}
@@ -85,7 +77,7 @@ func TestTheRunnersOwnExecIsNotAHumanWhileItRunsAndIsForgottenAfterIt(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.d.claudeMode = "sleep"
+	r.d.ClaudeMode = "sleep"
 	c, err := sp.Start(r.spec())
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +87,7 @@ func TestTheRunnersOwnExecIsNotAHumanWhileItRunsAndIsForgottenAfterIt(t *testing
 		t.Fatalf("while the runner's own exec runs: %d %v %v", n, ok, err)
 	}
 	// a human attaches while it runs: only that one counts
-	r.d.plantExec("cirak-ws-"+string(wsA), 7, true)
+	r.d.PlantExec("cirak-ws-"+string(wsA), 7, true)
 	if n, _, _ := r.p.Attached(ctx, wsA); n != 1 {
 		t.Fatalf("a human beside the runner: %d", n)
 	}
@@ -118,7 +110,7 @@ func TestTheRunnersOwnExecIsNotAHumanWhileItRunsAndIsForgottenAfterIt(t *testing
 
 func TestAnExecThatDidNotStartIsForgottenToo(t *testing.T) {
 	r := newExecRig(t, nil)
-	r.d.failExecStart = true
+	r.d.FailExecStart = true
 	sp, err := r.p.ClaudeSpawner(wsA)
 	if err != nil {
 		t.Fatal(err)
@@ -136,15 +128,15 @@ func TestAnExecThatDidNotStartIsForgottenToo(t *testing.T) {
 
 func TestTheListingIsUnreliableWhenTheDaemonDoesNotListExecsAndEmptyWhenTheContainerIsDown(t *testing.T) {
 	r := startedRig(t)
-	r.d.noExecIDs = true
+	r.d.NoExecIDs = true
 	if _, ok, err := r.p.Attached(context.Background(), wsA); ok || err != nil {
 		t.Fatalf("a daemon that cannot list: reliable=%v err=%v", ok, err)
 	}
-	r.d.noExecIDs = false
+	r.d.NoExecIDs = false
 	if err := r.p.Stop(context.Background(), wsA); err != nil {
 		t.Fatal(err)
 	}
-	before := len(r.d.requests())
+	before := len(r.d.Requests())
 	if n, ok, err := r.p.Attached(context.Background(), wsA); n != 0 || !ok || err != nil {
 		t.Fatalf("a stopped container: %d %v %v", n, ok, err)
 	}
@@ -154,13 +146,13 @@ func TestTheListingIsUnreliableWhenTheDaemonDoesNotListExecsAndEmptyWhenTheConta
 func TestTooManyExecInstancesAreNeverInspectedOneByOneAndStillBlock(t *testing.T) {
 	r := startedRig(t)
 	for i := 0; i < 80; i++ {
-		r.d.plantExec("cirak-ws-"+string(wsA), 100+i, false)
+		r.d.PlantExec("cirak-ws-"+string(wsA), 100+i, false)
 	}
 	n, ok, err := r.p.Attached(context.Background(), wsA)
 	if n == 0 || !ok || err != nil {
 		t.Fatalf("%d %v %v: a pile of exec instances must block", n, ok, err)
 	}
-	inspects := r.d.count("GET", "/exec/")
+	inspects := r.d.Count("GET", "/exec/")
 	if inspects > 65 {
 		t.Fatalf("%d exec inspects for 80 instances", inspects)
 	}
@@ -172,7 +164,7 @@ func TestAttachedRefusesWhatItCannotAnswer(t *testing.T) {
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonUnknown)
 	_, _, err = r.p.Attached(context.Background(), "ws_x")
 	wantErr(t, err, workspace.CodeInvalid, workspace.ReasonInvalidSpec)
-	r.d.failAll = true
+	r.d.FailAll = true
 	_, _, err = r.p.Attached(context.Background(), wsA)
 	if err == nil || strings.Contains(err.Error(), "DAEMONSECRET") {
 		t.Fatalf("err %v", err)
