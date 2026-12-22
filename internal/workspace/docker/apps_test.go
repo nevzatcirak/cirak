@@ -206,9 +206,9 @@ var claudeSpec = workspace.Spec{ID: wsA, Root: "/srv/work/proj", Template: "clau
 
 func containerMounts(t *testing.T, r *rig) []map[string]any {
 	t.Helper()
-	r.d.mu.Lock()
-	defer r.d.mu.Unlock()
-	c := r.d.containers[ContainerName(wsA)]
+	r.d.Mu.Lock()
+	defer r.d.Mu.Unlock()
+	c := r.d.Containers[ContainerName(wsA)]
 	if c == nil {
 		t.Fatal("no container was created")
 	}
@@ -337,7 +337,7 @@ func TestCreateRefusesATemplateWithAppsAndNoPinOrNoVolume(t *testing.T) {
 		r := newAppsRig(t, allAppsJSON, mod)
 		_, err := r.p.Create(context.Background(), claudeSpec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonAppsVolume)
-		if r.d.hasContainer(ContainerName(wsA)) {
+		if r.d.HasContainer(ContainerName(wsA)) {
 			t.Errorf("%s: a container was created", name)
 		}
 		_ = name
@@ -353,7 +353,7 @@ func TestStartRefusesAVolumeThatChangedSinceItWasPinned(t *testing.T) {
 	r.tree["bin/claude"] = mf("evil", 0o755) // the operator's directory changed under the pin
 	err := r.p.Start(ctx, wsA)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonAppsVolume)
-	if r.d.started(ContainerName(wsA)) {
+	if r.d.Started(ContainerName(wsA)) {
 		t.Error("the container was started on a volume that is not the pinned one")
 	}
 }
@@ -386,7 +386,7 @@ func TestStartRunsEveryEnabledAppFromTheVolumeAndOnlyThose(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		var got [][]string
-		for _, b := range r.d.execCmds() {
+		for _, b := range r.d.ExecCmds() {
 			got = append(got, b)
 		}
 		if len(got) != len(c.want) {
@@ -410,24 +410,24 @@ func TestAnAppThatCannotRunRefusesTheStartWithTheReasonAndStopsTheContainer(t *t
 		if _, err := r.p.Create(ctx, claudeSpec); err != nil {
 			t.Fatal(err)
 		}
-		r.d.mu.Lock()
-		r.d.appExit = map[string]int{bad: 127}
-		r.d.mu.Unlock()
+		r.d.Mu.Lock()
+		r.d.AppExit = map[string]int{bad: 127}
+		r.d.Mu.Unlock()
 		err := r.p.Start(ctx, wsA)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonAppCannotRun)
 		if strings.Contains(err.Error(), "DAEMONSECRET") || strings.Contains(err.Error(), bad) {
 			t.Errorf("%s: the refusal carries the program's output or a path: %v", bad, err)
 		}
-		if r.d.running(ContainerName(wsA)) {
+		if r.d.Running(ContainerName(wsA)) {
 			t.Errorf("%s: the container still runs after the refusal", bad)
 		}
 		if s, _ := r.p.Status(ctx, wsA); s == workspace.StatusRunning {
 			t.Errorf("%s: the workspace is reported running", bad)
 		}
 		// the image cannot run this app: nothing is installed into it, and a second start asks again
-		r.d.mu.Lock()
-		r.d.appExit = nil
-		r.d.mu.Unlock()
+		r.d.Mu.Lock()
+		r.d.AppExit = nil
+		r.d.Mu.Unlock()
 		if err := r.p.Start(ctx, wsA); err != nil {
 			t.Errorf("%s: a start after the app runs again failed: %v", bad, err)
 		}
@@ -440,12 +440,12 @@ func TestAnAppProbeThatTheDaemonCannotRunIsUnavailableNotTheAppsFault(t *testing
 	if _, err := r.p.Create(ctx, claudeSpec); err != nil {
 		t.Fatal(err)
 	}
-	r.d.mu.Lock()
-	r.d.failExecStart = true
-	r.d.mu.Unlock()
+	r.d.Mu.Lock()
+	r.d.FailExecStart = true
+	r.d.Mu.Unlock()
 	err := r.p.Start(ctx, wsA)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
-	if r.d.running(ContainerName(wsA)) {
+	if r.d.Running(ContainerName(wsA)) {
 		t.Error("the container still runs after a failed probe")
 	}
 }
@@ -459,7 +459,7 @@ func TestATemplateWithoutAppsIsStartedWithoutAProbe(t *testing.T) {
 	if err := r.p.Start(ctx, wsA); err != nil {
 		t.Fatal(err)
 	}
-	if c := r.d.execCmds(); len(c) != 0 {
+	if c := r.d.ExecCmds(); len(c) != 0 {
 		t.Errorf("a template without apps ran probes: %v", c)
 	}
 }
@@ -482,7 +482,7 @@ func TestTheWrapperAndTheClaudeCLIRunFromTheVolumeNeverFromTheImage(t *testing.T
 	if cmd[0] != "/opt/cirak/bin/cirak-ws-run" || cmd[5] != "/opt/cirak/bin/claude" {
 		t.Errorf("the run is %v: the wrapper and claude must be the volume's", cmd[:6])
 	}
-	for _, q := range r.d.execCmds() {
+	for _, q := range r.d.ExecCmds() {
 		for _, a := range q[:1] {
 			if strings.HasPrefix(a, "/usr/") {
 				t.Errorf("an exec runs %s from the image", a)
@@ -569,11 +569,11 @@ func TestAnAppProbeThatPrintsTooMuchCannotRun(t *testing.T) {
 	if _, err := r.p.Create(ctx, claudeSpec); err != nil {
 		t.Fatal(err)
 	}
-	r.d.mu.Lock()
-	r.d.appBig = map[string]bool{ClaudePath: true}
-	r.d.mu.Unlock()
+	r.d.Mu.Lock()
+	r.d.AppBig = map[string]bool{ClaudePath: true}
+	r.d.Mu.Unlock()
 	wantErr(t, r.p.Start(ctx, wsA), workspace.CodeForbidden, workspace.ReasonAppCannotRun)
-	if r.d.running(ContainerName(wsA)) {
+	if r.d.Running(ContainerName(wsA)) {
 		t.Error("the container still runs")
 	}
 }

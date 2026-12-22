@@ -87,7 +87,7 @@ func newDelRigWith(t *testing.T, on bool, stashes int, mod func(*Config)) *delRi
 
 func (d *delRig) deletes() []string {
 	var out []string
-	for _, q := range d.d.requests() {
+	for _, q := range d.d.Requests() {
 		if q.Method == "DELETE" {
 			out = append(out, strings.TrimPrefix(q.Path, "/"+APIVersion))
 		}
@@ -113,9 +113,9 @@ func (d *delRig) untouched(t *testing.T, what string) {
 
 func TestDeleteIsOffByDefaultAndNothingIsSentOrRemoved(t *testing.T) {
 	d := newDelRig(t, false, 0)
-	before := len(d.d.requests())
+	before := len(d.d.Requests())
 	wantErr(t, d.p.Delete(context.Background(), wsA, d.rcpt), workspace.CodeForbidden, workspace.ReasonDeleteOff)
-	if len(d.d.requests()) != before {
+	if len(d.d.Requests()) != before {
 		t.Errorf("a request was sent while delete is off")
 	}
 	d.untouched(t, "off")
@@ -189,7 +189,7 @@ func TestOnlyADormantWorkspaceWhoseComputeIsDownIsDeleted(t *testing.T) {
 	}
 	// a dormant record whose container the daemon says runs
 	d := newDelRig(t, true, 0)
-	d.d.setState("cirak-ws-"+string(wsA), "running")
+	d.d.SetState("cirak-ws-"+string(wsA), "running")
 	wantErr(t, d.p.Delete(context.Background(), wsA, d.rcpt), workspace.CodeForbidden, workspace.ReasonNotDormant)
 	d.untouched(t, "a running container")
 	// an unknown workspace
@@ -199,12 +199,12 @@ func TestOnlyADormantWorkspaceWhoseComputeIsDownIsDeleted(t *testing.T) {
 
 func TestDeleteRemovesTheComputeThenTheNetworksThenTheStorageAndKeepsTheExport(t *testing.T) {
 	d := newDelRig(t, true, 0)
-	before := len(d.d.requests())
+	before := len(d.d.Requests())
 	if err := d.p.Delete(context.Background(), wsA, d.rcpt); err != nil {
 		t.Fatal(err)
 	}
 	var dels []string
-	for _, q := range d.d.requests()[before:] {
+	for _, q := range d.d.Requests()[before:] {
 		if q.Method == "DELETE" {
 			dels = append(dels, strings.TrimPrefix(q.Path, "/"+APIVersion))
 			if q.Query != "" || len(q.Body) != 0 {
@@ -226,11 +226,11 @@ func TestDeleteRemovesTheComputeThenTheNetworksThenTheStorageAndKeepsTheExport(t
 	if _, err := wslife.Verify(d.exp.Dir, d.exp.Manifest); err != nil {
 		t.Fatalf("the export is not intact after the delete: %v", err)
 	}
-	if d.d.containers["cirak-ws-"+string(wsA)] != nil || d.d.containers["cirak-px-"+string(wsA)] != nil || d.d.networks["cirak-ws-"+string(wsA)] != nil || d.d.networks["cirak-eg-"+string(wsA)] != nil {
+	if d.d.Containers["cirak-ws-"+string(wsA)] != nil || d.d.Containers["cirak-px-"+string(wsA)] != nil || d.d.Networks["cirak-ws-"+string(wsA)] != nil || d.d.Networks["cirak-eg-"+string(wsA)] != nil {
 		t.Fatal("something of the workspace is left in the daemon")
 	}
 	// never a forced removal, never another workspace's
-	for _, q := range d.d.requests() {
+	for _, q := range d.d.Requests() {
 		if q.Method == "DELETE" && strings.Contains(q.Path, string(wsB)) {
 			t.Fatal("another workspace's object was deleted")
 		}
@@ -241,8 +241,8 @@ func TestADeleteThatWasHalfDoneCanBeRepeated(t *testing.T) {
 	d := newDelRig(t, true, 0)
 	ctx := context.Background()
 	// the proxy and the harness are already gone (a first attempt removed them and then failed on the storage)
-	_ = d.d.srvDelete("cirak-px-" + string(wsA))
-	_ = d.d.srvDelete("cirak-ws-" + string(wsA))
+	_ = d.d.SrvDelete("cirak-px-" + string(wsA))
+	_ = d.d.SrvDelete("cirak-ws-" + string(wsA))
 	d.fs.removeErr = errors.New("permission denied: /secret/path")
 	err := d.p.Delete(ctx, wsA, d.rcpt)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonStorage)
@@ -263,7 +263,7 @@ func TestADeleteThatWasHalfDoneCanBeRepeated(t *testing.T) {
 
 func TestADaemonThatFailsLeavesTheStorageAndTheRecordAlone(t *testing.T) {
 	d := newDelRig(t, true, 0)
-	d.d.failOn = "DELETE /containers/cirak-ws-" + string(wsA)
+	d.d.FailOn = "DELETE /containers/cirak-ws-" + string(wsA)
 	err := d.p.Delete(context.Background(), wsA, d.rcpt)
 	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
 	if strings.Contains(err.Error(), "DAEMONSECRET") {
@@ -310,7 +310,7 @@ func TestADeleteWithoutOpenCodeHasNoProxyToRemove(t *testing.T) {
 	if err := r.p.Delete(ctx, wsA, workspace.Receipt{ID: wsA, Kind: "docker", Exported: true, Ref: rec.Receipt}); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range r.d.requests() {
+	for _, q := range r.d.Requests() {
 		if q.Method == "DELETE" && (strings.Contains(q.Path, "cirak-px-") || strings.Contains(q.Path, "cirak-eg-")) {
 			t.Fatalf("a request for a proxy this workspace never had: %s", q.Path)
 		}
@@ -432,7 +432,7 @@ func TestAnLstatErrorThatIsNotDoesNotExistRefusesBeforeAnyDelete(t *testing.T) {
 	} {
 		d := newDelRig(t, true, 0)
 		d.fs.lstatErr = map[string]error{state + "/" + string(wsA): e}
-		before := len(d.d.requests())
+		before := len(d.d.Requests())
 		err := d.p.Delete(context.Background(), wsA, d.rcpt)
 		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonStorage)
 		if strings.Contains(err.Error(), "secret") {
@@ -441,7 +441,7 @@ func TestAnLstatErrorThatIsNotDoesNotExistRefusesBeforeAnyDelete(t *testing.T) {
 		if n := d.deletes(); len(n) != 0 || len(d.fs.removed) != 0 {
 			t.Errorf("%s: deletes %v removed %v", name, n, d.fs.removed)
 		}
-		for _, q := range d.d.requests()[before:] {
+		for _, q := range d.d.Requests()[before:] {
 			if q.Method == "DELETE" {
 				t.Errorf("%s: a DELETE was sent", name)
 			}
@@ -480,8 +480,8 @@ func TestTheEngineRefusesADeleteWithAQueryBeforeItIsSent(t *testing.T) {
 			}
 		}
 	}
-	if len(r.d.requests()) != 0 {
-		t.Fatalf("a refused DELETE reached the daemon: %v", r.d.requests())
+	if len(r.d.Requests()) != 0 {
+		t.Fatalf("a refused DELETE reached the daemon: %v", r.d.Requests())
 	}
 	if got := r.p.RefusedCalls(); got != n {
 		t.Fatalf("refused %d, want %d", got, n)

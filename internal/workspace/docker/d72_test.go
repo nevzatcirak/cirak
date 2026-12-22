@@ -49,7 +49,7 @@ func TestACreateWhoseSecretIsInTheContainerWritableDirectoriesIsRefused(t *testi
 		r := newRig(t, func(c *Config) { c.SecretPath = func(workspace.ID) (string, bool) { return src, true } })
 		_, err := r.p.Create(context.Background(), spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
-		if r.d.count("POST", "/containers/create") != 0 || r.d.count("POST", "/networks/create") != 0 || len(r.st.recs) != 0 {
+		if r.d.Count("POST", "/containers/create") != 0 || r.d.Count("POST", "/networks/create") != 0 || len(r.st.recs) != 0 {
 			t.Errorf("%s: something was made", sub)
 		}
 	}
@@ -64,12 +64,12 @@ func TestANamelessOrphanThatLooksLikeAWorkspaceIDIsNotReportedAsOne(t *testing.T
 		t.Fatal(err)
 	}
 	look := string(wsA) // the real workspace's own ID, as a container's name
-	r.d.plant(look, "not-a-workspace-id", bridg, "running")
+	r.d.Plant(look, "not-a-workspace-id", bridg, "running")
 	other := "ws_zzzzzzzzzzzzzzzzzzzzzzzzzz" // an ID-shaped name that belongs to no record
-	r.d.plant(other, "", bridg, "exited")
+	r.d.Plant(other, "", bridg, "exited")
 	// an egress proxy with no record is reported by its name too (the other branch): its name can look like an ID as well
 	third := "ws_yyyyyyyyyyyyyyyyyyyyyyyyyy"
-	r.d.plantProxy(third, "ws_xxxxxxxxxxxxxxxxxxxxxxxxxx", bridg, "running")
+	r.d.PlantProxy(third, "ws_xxxxxxxxxxxxxxxxxxxxxxxxxx", bridg, "running")
 	got, err := r.p.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestANamelessOrphanThatLooksLikeAWorkspaceIDIsNotReportedAsOne(t *testing.T
 		t.Errorf("the workspace itself: %+v", w)
 	}
 	// nothing was touched
-	if r.d.count("DELETE", "") != 0 || r.d.count("POST", "/stop") != 0 {
+	if r.d.Count("DELETE", "") != 0 || r.d.Count("POST", "/stop") != 0 {
 		t.Fatal("an orphan was touched")
 	}
 }
@@ -138,12 +138,12 @@ func TestAForwarderOpenedAfterTheStopRaceIsFailClosedAndTheNextStopClosesIt(t *t
 	}
 	// the inspect of OpenCode reads "running"; before it is answered the workspace is stopped (a whole Stop), so the answer is stale
 	fired := false
-	r.d.afterInspect = func() {
+	r.d.AfterInspect = func() {
 		if fired {
 			return
 		}
 		fired = true
-		r.d.afterInspect = nil
+		r.d.AfterInspect = nil
 		if err := r.p.Stop(ctx, wsA); err != nil {
 			t.Errorf("the interleaved Stop: %v", err)
 		}
