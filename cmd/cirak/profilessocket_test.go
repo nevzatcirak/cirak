@@ -469,7 +469,11 @@ func TestTheOpenCodeRouteTakesBodiesPastFourKiBAndTheOthersDoNot(t *testing.T) {
 	if w := rig.post("/profiles/default/opencode", hpOCReq(p.Version+1, `{"agent":{"a":{"description":"d","prompt":"`+strings.Repeat("a", 21<<10)+`"}}}`)); w.Code != 400 {
 		t.Errorf("over the route bound: %d", w.Code)
 	}
-	if w := rig.post("/profiles/default", `{"version":1,"description":"`+strings.Repeat("a", 5000)+`","model":"","git_name":"","git_email":""}`); w.Code != 400 {
-		t.Errorf("fields over 4 KiB: %d", w.Code)
+	// review #1521 P3-1: the 4 KiB bound of the two older routes is the Bridge's own, with the reason word "body" (a 20 KiB bound would answer another reason)
+	if w := rig.post("/profiles/default", `{"version":1,"description":"`+strings.Repeat("a", 5000)+`","model":"","git_name":"","git_email":""}`); w.Code != 400 || !strings.Contains(w.Body.String(), `"reason":"body"`) {
+		t.Errorf("fields over 4 KiB: %d %s", w.Code, w.Body.String())
+	}
+	if w := rig.post("/profiles/default/secrets/k", `{"action":"set","value":"`+strings.Repeat("a", 5000)+`"}`); w.Code != 400 || !strings.Contains(w.Body.String(), `"reason":"body"`) {
+		t.Errorf("a secret request over 4 KiB: %d %s", w.Code, w.Body.String())
 	}
 }

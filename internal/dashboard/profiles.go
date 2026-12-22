@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ADR-038 A2 HP1 (D90): the harness profile pages. The dashboard stays read-only: these pages READ the profiles through a separate read-only interface and carry
@@ -153,7 +154,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </div>
 <div class="card" id="pf-opencode">
 <h2>OpenCode</h2>
-<p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. The rendered file is never shown. It is set through <code>POST /profiles/{{.One.Name}}/opencode</code> (no form in this build).</p>
+<p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. A key reference cannot name a secret that holds a harness login (<code>claude_oauth_token</code>, <code>claude_credentials</code>). The rendered file is never shown. A body set or changed after a workspace was created reaches only a new workspace (a restart keeps what the workspace was created with). It is set through <code>POST /profiles/{{.One.Name}}/opencode</code> (no form in this build).</p>
 {{if .One.OpenCode}}<pre class="code">{{.One.OpenCode}}</pre>{{else}}<p>No OpenCode body is set.</p>{{end}}
 </div>
 <div class="card">
@@ -293,6 +294,9 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 // capText bounds what the page prints of a string the source gave it.
 func capText(s string, max int) string {
 	if len(s) > max {
+		for max > 0 && !utf8.RuneStart(s[max]) {
+			max-- // never in the middle of a character
+		}
 		return s[:max]
 	}
 	return s

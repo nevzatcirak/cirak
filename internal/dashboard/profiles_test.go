@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // ADR-038 A2 HP1: the harness profile pages. The model has no field for a value; the forms hold none and the script empties the one field it reads.
@@ -223,5 +224,26 @@ func TestAnOversizeOpenCodeBodyIsCutBeforeItIsPrinted(t *testing.T) {
 	rec := pfGet(t, &fakeProfiles{model: m}, "/profiles/work")
 	if rec.Code != 200 || rec.Body.Len() > 80<<10 {
 		t.Errorf("%d, %d bytes", rec.Code, rec.Body.Len())
+	}
+}
+
+// review #1521 P3-2: the cut of a long string never splits a character.
+func TestCapTextCutsOnACharacterBoundary(t *testing.T) {
+	s := strings.Repeat("a", 9) + "\u00e9\u00e9" // 9 + 2*2 bytes
+	for max := 0; max <= len(s); max++ {
+		if got := capText(s, max); !utf8.ValidString(got) || len(got) > max {
+			t.Errorf("max %d: %q", max, got)
+		}
+	}
+	if got := capText(s, 10); got != strings.Repeat("a", 9) {
+		t.Errorf("%q", got)
+	}
+}
+
+// review #1521 P3-3 and #1520 P2-4: the card says that a body reaches new workspaces only and names the reserved secrets.
+func TestTheOpenCodeCardSaysWhenABodyTakesEffectAndWhichSecretsAreReserved(t *testing.T) {
+	body := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/work").Body.String()
+	if !strings.Contains(body, "reaches only a new workspace") || !strings.Contains(body, "claude_oauth_token") || !strings.Contains(body, "claude_credentials") {
+		t.Error("the card text")
 	}
 }

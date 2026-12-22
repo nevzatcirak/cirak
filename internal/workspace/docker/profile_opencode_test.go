@@ -278,3 +278,33 @@ func TestAKeyThatCannotBeReadIsASecretMissingRefusalAtRestart(t *testing.T) {
 	err := pr.p.Start(context.Background(), wsA) // the store has no value for it
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonSecretMissing)
 }
+
+// Review #1520 P2-4 (task #1525): the body of a profile that refers to a reserved name (the login of HP3) is refused at plan and at restart, closed, and nothing is rendered.
+func TestABodyThatNamesAReservedSecretIsRefusedAtPlanAndAtRestart(t *testing.T) {
+	for _, n := range ocrender.ReservedSecretNames {
+		// the body is the canonical form of one that names the reserved secret; it is made by hand because Decode (rightly) refuses it
+		body := strings.Replace(ocBodyWithKey, "acme_key", n, 1)
+		bad := workspace.ProfileData{Name: "oc-nokey", Version: 4, OpenCode: body, Secrets: []workspace.ProfileSecret{{Name: n}}}
+
+		pr := newProfRig(t, nil)
+		pr.src.profiles["oc-nokey"] = bad
+		pr.src.values["oc-nokey/"+n] = ocKey
+		_, err := pr.create(t, "ocnokey")
+		wantErr(t, err, workspace.CodeInvalid, workspace.ReasonProfileInvalid)
+		if w, ok := pr.sink.files[ocDir()+"/opencode.json"]; ok && bytes.Contains(w.data, []byte(ocKey)) {
+			t.Errorf("%s: the key was rendered at create", n)
+		}
+
+		// restart: a profile that was fine at create and now names it
+		pr2 := newProfRig(t, nil)
+		if _, err := pr2.create(t, "ocnokey"); err != nil {
+			t.Fatal(err)
+		}
+		pr2.src.profiles["oc-nokey"] = bad
+		pr2.src.values["oc-nokey/"+n] = ocKey
+		wantErr(t, pr2.p.Start(context.Background(), wsA), workspace.CodeInvalid, workspace.ReasonProfileInvalid)
+		if w, ok := pr2.sink.files[ocDir()+"/opencode.json"]; ok && bytes.Contains(w.data, []byte(ocKey)) {
+			t.Errorf("%s: the key was rendered at restart", n)
+		}
+	}
+}

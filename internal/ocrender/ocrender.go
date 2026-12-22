@@ -49,9 +49,26 @@ var (
 	ErrLiteral       = errors.New("literal_key")      // a key given as a value instead of a reference
 	ErrMissingSecret = errors.New("secret_missing")   // a reference to a secret the profile does not hold, or one that could not be read
 	ErrValue         = errors.New("secret_unusable")  // a resolved value that cannot be a key
+	ErrReserved      = errors.New("secret_reserved")  // a reference to a name reserved for another use (a harness login), never a provider key
 	ErrDir           = errors.New("directory_unsafe") // the target directory is not a private directory of this user
 	ErrWrite         = errors.New("write_failed")
 )
+
+// ReservedSecretNames are the profile secret names that a body must never refer to (review #1520 P2-4, task #1525): they hold a Claude Code login (ADR-038 A2 HP3,
+// PR #1515), and a body reference is inlined into opencode.json, a file every process of the container can read, which would defeat "the login is never bound
+// where a process can read it". PR #1515 (HP3) must use these same names and this list when it merges; there is one list, here, and the refusal is made at Decode
+// (so the gate, the Bridge, the store and the render all refuse it) and again at Render.
+var ReservedSecretNames = []string{"claude_oauth_token", "claude_credentials"}
+
+// IsReservedSecret reports whether name is one of ReservedSecretNames.
+func IsReservedSecret(name string) bool {
+	for _, r := range ReservedSecretNames {
+		if name == r {
+			return true
+		}
+	}
+	return false
+}
 
 var (
 	providerRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
@@ -335,6 +352,9 @@ func decodeProvider(v any) (Provider, error) {
 			if !ok || !secretRe.MatchString(ref) {
 				return p, ErrLiteral
 			}
+			if IsReservedSecret(ref) {
+				return p, ErrReserved
+			}
 			p.KeyRef = ref
 		}
 		if u, ok := om["baseURL"]; ok {
@@ -509,6 +529,11 @@ func validKey(v string) bool {
 func Render(b *Body, resolve func(name string) (string, error)) ([]byte, error) {
 	if b == nil || resolve == nil {
 		return nil, ErrMissingSecret
+	}
+	for _, n := range b.SecretRefs() {
+		if IsReservedSecret(n) {
+			return nil, ErrReserved // a Body made by hand, not by Decode, is held to the same rule
+		}
 	}
 	return b.emit(func(ref string) (any, error) {
 		v, err := resolve(ref)
