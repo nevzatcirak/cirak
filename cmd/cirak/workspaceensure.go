@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -26,15 +27,25 @@ type workspaceEnsurer struct {
 	bridge string
 	state  string
 	roots  map[string]string // templated lifecycle root path -> template name
-	mu     sync.Mutex        // one ensure at a time: the provider's create is idempotent by ID, but two concurrent first creates must not race inside it
+	// timeout bounds the provider calls of one ensure, whatever the caller's context is (a Docker call that hangs must not hold a root's lock for ever).
+	timeout time.Duration
+	// locks: one per templated root, made at construction (the root set is fixed). The provider's create is idempotent by ID, but two concurrent first creates of the
+	// SAME root must not race inside it; another root's ensure does not wait for this one (review #1539 P3-1).
+	locks map[string]*sync.Mutex
 }
+
+const ensureTimeout = 2 * time.Minute
 
 func newWorkspaceEnsurer(p workspaceCreator, bridgeID, stateDir string, roots map[string]string) *workspaceEnsurer {
 	cp := make(map[string]string, len(roots))
 	for k, v := range roots {
 		cp[k] = v
 	}
-	return &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp}
+	locks := make(map[string]*sync.Mutex, len(cp))
+	for k := range cp {
+		locks[k] = &sync.Mutex{}
+	}
+	return &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, locks: locks}
 }
 
 var idEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -47,6 +58,9 @@ func workspaceIDFor(bridgeID, root string) workspace.ID {
 
 var errEnsureRefused = &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 
+// The subdirectory's depth against the root's max_depth is NOT checked here: create_session checks it first (internal/mcp/create.go), and the call from create_session to this
+// ensurer (WIRE-1e) must keep that order or pass MaxDepth (review #1539 P3-3).
+//
 // WorkDir makes sure the root's workspace exists and runs, and returns the host path of the session directory in it, with the workspace ID. The workspace is found in the
 // provider's own list first (a lost answer never makes a second one) and created only when it is not there; a stopped one is started.
 func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (string, workspace.ID, error) {
@@ -55,8 +69,11 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		return "", "", errEnsureRefused
 	}
 	id := workspaceIDFor(e.bridge, root)
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	l := e.locks[root]
+	l.Lock()
+	defer l.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, e.timeout)
+	defer cancel()
 	list, err := e.p.List(ctx)
 	if err != nil {
 		return "", "", err
@@ -66,6 +83,10 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		if list[i].ID == id {
 			have = &list[i]
 		}
+	}
+	if have != nil && (have.Root != root || have.Template != tpl) {
+		// the fixed ID names this root's workspace; another root or template under it is not this workspace's: fail closed, never started or used (review #1539 P3-2)
+		return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 	}
 	if have == nil {
 		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl})
