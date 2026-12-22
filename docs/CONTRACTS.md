@@ -97,6 +97,9 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
   estimated) and `message_count`. If the response would exceed the cap, `tool_calls` entries are dropped first, then the final text is truncated, then the optional detail; `truncated` says so. `messages` is
   `[]` and `messages_omitted` is `true`, so an empty list is never read as "no output".
 - `final_text`: only the final text (up to 16 KiB, the same part cut) and the execution identity.
+- Claude Code (tasks #1512, #1524): the final text is the main agent's last assistant text block with the text blocks directly before it (a sub-agent's text is
+  never the answer). Without one, `summary.final_text_absent` says why, a closed word: `no_assistant_text` (the run's records hold no assistant text of the main
+  agent) or `assistant_text_truncated` (the last assistant block was over the record cap and only its truncated marker is kept). It is omitted for OpenCode.
 - `full`: the captured messages (the previous behaviour of this tool) in pages whose marshaled size is at most `max_bytes`. A message is atomic: a message too large for any page is replaced by a marker part
   (`{"type":"omitted","reason":"message_too_large","bytes":N}`) so the cursor always advances. `next_cursor` is opaque (at most 512 bytes), bound to the execution, the message offset, the request's `max_bytes` and a
   per-process generation; a malformed, foreign or other-process cursor, one issued for a different `max_bytes`, or one beyond the stored list is `INVALID_INPUT` (pass the same `max_bytes` to continue), and a

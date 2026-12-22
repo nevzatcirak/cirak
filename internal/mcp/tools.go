@@ -117,6 +117,9 @@ type History struct {
 	HistoryComplete  *bool      `json:"history_complete,omitempty"`
 	FirstRecordedAt  *time.Time `json:"first_recorded_at,omitempty"`
 	HistoryTruncated *bool      `json:"history_truncated,omitempty"`
+	// threads is the thread of each Claude record message (ADR-041 T1), in the order of Messages; never serialized. The record projection leaves Thread out, so
+	// the final-text extractor gets it here (review #1522 P2-1).
+	threads []string
 }
 
 // WaitingInput is the D70 block of a Claude session that is waiting for an answer: the question its native transcript ends with (redacted, capped), when it was asked and
