@@ -294,6 +294,6 @@ The maintainer answered the six DESIGN-QUESTIONs of the first draft on issue #11
 
 **Refusals, in plain words next to the field** (a live region of its own, `aria-describedby` on the field; the one `role="status"` line of the page is unchanged): not valid JSON; a provider key typed as a value ("never typed here": the literal is **removed from the field in the page, nothing is sent**, and it never reaches a URL, a log or an answer); a reference to a harness-login secret; a reference to a secret the profile does not hold (`404 no_such_secret`); and for every other refusal of the closed schema one sentence that lists what the body may hold (the gate answers a refused body with the status text only, ADR-031 section 3, so it cannot say which key was the cause; a per-reason word would be an amendment of that rule and is a maintainer's choice).
 
-**Size.** `dashboard-profiles.js` is 7 255 bytes; the sum of the page scripts is 40 001 of 40 960 (D94), pinned by the cap test.
+**Size.** `dashboard-profiles.js` is 7 375 bytes; the sum of the page scripts is 40 121 of 40 960 (D94), pinned by the cap test.
 
 **Not done and UNVERIFIED.** No browser was available, so there are no screenshots (1440 and 390 px) and layout, keyboard and screen-reader behaviour are unchecked; the script ran in Node with a fake DOM. The path and keys the pinned OpenCode reads stay UNVERIFIED (W7, section 14).

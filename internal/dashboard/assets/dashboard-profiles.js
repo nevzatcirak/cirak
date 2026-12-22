@@ -23,8 +23,8 @@
   };
   var busy = false;
   function val(id) { var e = document.getElementById(id); return e ? String(e.value || '') : ''; }
-  function say(t) { out.textContent = t + ' Nothing was saved.'; }
-  function send(url, body, b) {
+  function say(t, cleared) { out.textContent = t + ' Nothing was saved.' + (cleared ? ' The value was cleared: type it again.' : ''); }
+  function send(url, body, b, cleared) {
     if (busy) { return; }
     busy = true;
     if (b) { b.disabled = true; }
@@ -44,9 +44,9 @@
       var reason = '';
       try { reason = String(JSON.parse(res.text).reason || ''); } catch (e) { reason = ''; }
       if ((!reason || reason === 'opencode_invalid') && res.status === 400 && out !== R) { reason = 'json'; }
-      say(words[reason] || ('Refused (' + res.status + ').'));
+      say(words[reason] || ('Refused (' + res.status + ').'), cleared);
     }).catch(function () {
-      say('The console did not answer.');
+      say('The console did not answer.', cleared);
     }).then(function () {
       busy = false;
       if (b) { b.disabled = false; }
@@ -114,13 +114,13 @@
     var v = field ? String(field.value || '') : '';
     if (field) { field.value = ''; }
     var n = val('pf-sname'), exp = val('pf-sexp');
-    if (!/^[a-z0-9_]{1,32}$/.test(n) || /[0-9a-f]{16}/.test(n)) { say(words.secret_name); return; }
-    if (!/^[\x21-\x7e]{1,1024}$/.test(v)) { say(words.value); return; }
-    if (exp !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(exp)) { say(words.expiry); return; }
+    if (!/^[a-z0-9_]{1,32}$/.test(n) || /[0-9a-f]{16}/.test(n)) { say(words.secret_name, true); return; }
+    if (!/^[\x21-\x7e]{1,1024}$/.test(v)) { say(words.value, true); return; }
+    if (exp !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(exp)) { say(words.expiry, true); return; }
     var body = { action: have.indexOf(n) >= 0 ? 'replace' : 'set', value: v };
     v = '';
     if (exp !== '') { body.expires = exp; }
-    send('/profiles/' + prof + '/secrets/' + n, body, sb);
+    send('/profiles/' + prof + '/secrets/' + n, body, sb, true);
   });
   var dels = document.querySelectorAll('button[data-delete]');
   for (var i = 0; i < dels.length; i++) {
