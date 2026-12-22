@@ -57,7 +57,7 @@ type Daemon struct {
 	FailAll        bool
 	FailOn         string                                       // "METHOD /path-suffix": answer 500 to that request
 	FailExecStart  bool                                         // the start of every exec answers 500
-	ForgetFinished bool                                         // UP2: an exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
+	ForgetFinished bool                                         // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
 	RelayDial      func(network, addr string) (net.Conn, error) // UP1: what the relay of an exec dials (the container's own loopback port, answered by a listener of the test)
 	NoExecIDs      bool                                         // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
 	AfterInspect   func()                                       // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale

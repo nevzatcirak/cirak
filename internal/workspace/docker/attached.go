@@ -91,6 +91,11 @@ func (p *Provider) ownSnapshot() map[string]struct{} {
 	for k := range p.own {
 		out[k] = struct{}{}
 	}
+	p.relayMu.Lock()
+	defer p.relayMu.Unlock()
+	for k := range p.relaySet { // A3 UP2: a relay exec stays ours after it ended, so a daemon that forgot it never makes it a human
+		out[k] = struct{}{}
+	}
 	return out
 }
 

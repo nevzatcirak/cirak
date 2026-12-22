@@ -30,6 +30,8 @@ type CodeServerConfig struct {
 	Upstream func(ctx context.Context, id workspace.ID) (net.Conn, error)
 	// Listen opens a named forwarder in a workspace's directory; nil is ListenForwarderAs as the Bridge's uid.
 	Listen func(dir, name string, dial func(context.Context) (net.Conn, error)) (Forwarder, error)
+	// ExecRelay (ADR-038 A3 UP2): the Upstream is the exec relay, `relay 8080`; refused together with an Upstream of the caller's own; nothing in production sets it.
+	ExecRelay bool
 }
 
 // CodeServerCommand is the command line that serves code-server inside the container: from the volume, on the container's loopback only, no telemetry, no downloads, its data in

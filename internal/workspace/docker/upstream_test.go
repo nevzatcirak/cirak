@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -357,4 +356,38 @@ func TestExecRelayIsOffByDefaultAndCannotBeBothWays(t *testing.T) {
 	}
 }
 
-var _ sync.Mutex
+// The closed list of ports is the wrapper's own: an Upstream for any other port refuses and makes no exec.
+func TestAnUpstreamForAnotherPortRefusesAndMakesNoExec(t *testing.T) {
+	r := newUpRig(t, nil)
+	for _, port := range []int{0, 22, 80, 3128, 4097, 8081, 65535} {
+		_, err := r.p.relayUpstream(port)(context.Background(), wsA)
+		if reasonOf(err) != workspace.ReasonNotBuilt {
+			t.Errorf("port %d: %v", port, err)
+		}
+	}
+	if n := len(r.d.RelayExecs()); n != 0 {
+		t.Errorf("%d relay execs for ports that are not in the list", n)
+	}
+}
+
+// What the relay writes on stderr (a refused command line) is never part of the connection's bytes.
+func TestTheRelaysStderrIsNeverPartOfTheConnection(t *testing.T) {
+	r := newUpRig(t, nil)
+	r.d.Mu.Lock()
+	r.d.ExecScript = func(so, se io.Writer, raw io.Writer) int {
+		_, _ = se.Write([]byte("STDERRTEXT"))
+		_, _ = so.Write([]byte("stdout-bytes"))
+		return 0
+	}
+	r.d.Mu.Unlock()
+	c, err := r.p.relayUpstream(OpenCodePort)(context.Background(), wsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	b, err := io.ReadAll(c) // the relay's end of stream: EOF, with every byte taken off the stream readable first
+	if err != nil || string(b) != "stdout-bytes" {
+		t.Errorf("read %q %v", b, err)
+	}
+}
