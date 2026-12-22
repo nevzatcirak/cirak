@@ -37,22 +37,26 @@ const (
 	// replace, delete), proxied ONLY to console.profiles_socket. The secret value passes through the gate once, in the validated body, and is in no record.
 	tmplProfileFields = "/profiles/{name}"
 	tmplProfileSecret = "/profiles/{name}/secrets/{secret}"
+	// tmplProfileOpenCode is the seventh (ADR-038 A2 HP4): set or clear the profile's OpenCode body (references to secrets, never a value), proxied ONLY to console.profiles_socket.
+	tmplProfileOpenCode = "/profiles/{name}/opencode"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
 
 	// writeBodyMax is the largest body the gate reads (the same 4 KiB the Bridge's handler enforces).
 	writeBodyMax = 4 << 10
+	// openCodeBodyMax is the larger bound of the one route whose body is a configuration (the schema allows 16 KiB of it); every other template keeps writeBodyMax.
+	openCodeBodyMax = 20 << 10
 	// answerMax bounds what the gate reads back from the projects socket.
 	answerMax = 64 << 10
 
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly six: the two project templates (projects
-// socket), the extension approval (extensions socket), the add-worker template (workers socket, D91) and the two profile templates (profiles socket, ADR-038 A2 HP1).
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly seven: the two project templates (projects
+// socket), the extension approval (extensions socket), the add-worker template (workers socket, D91) and the three profile templates (profiles socket, ADR-038 A2 HP1 and HP4).
 func WriteTemplates() []string {
-	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret}
+	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -108,6 +112,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 		}
 		if !hasTail {
 			return writeTarget{path: profilesPrefix + name, template: tmplProfileFields, event: "profile_fields", name: name, query: hasQuery, prof: true}, true
+		}
+		if tail == "opencode" {
+			return writeTarget{path: profilesPrefix + name + "/opencode", template: tmplProfileOpenCode, event: "profile_opencode", name: name, query: hasQuery, prof: true}, true
 		}
 		if sec, ok := strings.CutPrefix(tail, "secrets/"); ok && profiles.ValidSecretName(sec) {
 			return writeTarget{path: profilesPrefix + name + "/secrets/" + sec, template: tmplProfileSecret, event: "profile_secret", name: name, secret: sec, query: hasQuery, prof: true}, true
@@ -250,13 +257,17 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 		g.refuseWrite(w, peer, http.StatusUnsupportedMediaType, "content_type", false, t, a)
 		return
 	}
-	if r.ContentLength > writeBodyMax {
+	limit := int64(writeBodyMax)
+	if wt.template == tmplProfileOpenCode {
+		limit = openCodeBodyMax
+	}
+	if r.ContentLength > limit {
 		g.refuseWrite(w, peer, http.StatusRequestEntityTooLarge, "body", false, t, a)
 		return
 	}
 	var buf bytes.Buffer
 	if r.Body != nil {
-		if _, err := buf.ReadFrom(http.MaxBytesReader(w, r.Body, writeBodyMax)); err != nil {
+		if _, err := buf.ReadFrom(http.MaxBytesReader(w, r.Body, limit)); err != nil {
 			status := http.StatusBadRequest
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
@@ -294,6 +305,14 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 				return nil, "", false
 			}
 			b, err := profiles.EncodeFields(req)
+			return b, "", err == nil
+		}
+		if wt.template == tmplProfileOpenCode {
+			req, ok := profiles.DecodeOpenCode(raw)
+			if !ok {
+				return nil, "", false
+			}
+			b, err := profiles.EncodeOpenCode(req)
 			return b, "", err == nil
 		}
 		req, ok := profiles.DecodeSecret(raw)
@@ -343,6 +362,12 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 func profileAction(wt writeTarget, raw []byte) string {
 	if wt.template == tmplProfileFields {
 		return "update"
+	}
+	if wt.template == tmplProfileOpenCode {
+		if req, ok := profiles.DecodeOpenCode(raw); ok && req.Body == nil {
+			return "opencode_clear"
+		}
+		return "opencode"
 	}
 	if req, ok := profiles.DecodeSecret(raw); ok {
 		return string(req.Action)

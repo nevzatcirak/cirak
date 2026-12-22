@@ -373,3 +373,107 @@ func TestOnlyTheProfilesSocketWritesAProfile(t *testing.T) {
 
 func sprintv(v any) string  { return fmt.Sprintf("%+v", v) }
 func sprintsv(v any) string { return fmt.Sprintf("%#v", v) }
+
+// ---- HP4: the OpenCode body ---------------------------------------------------------------------------------------------------------------------------------
+
+const hpOCBody = `{"model":"acme/big-1","provider":{"acme":{"options":{"apiKey":{"secret":"acme_key"}},"models":{"big-1":{}}}}}`
+
+func hpOCReq(v int, body string) string { return fmt.Sprintf(`{"version":%d,"body":%s}`, v, body) }
+
+func TestAnOpenCodeBodyIsSetThroughTheSocketKeptCanonicalAndAuditedWithoutIt(t *testing.T) {
+	rig := newHPRig(t, "")
+	if w := rig.post("/profiles/default/secrets/acme_key", `{"action":"set","value":"`+hpCanary+`"}`); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	p, _ := rig.svc.store.Get("default")
+	if w := rig.post("/profiles/default/opencode", hpOCReq(p.Version, hpOCBody)); w.Code != 200 || w.Body.String() != fmt.Sprintf(`{"version":%d}`, p.Version+1) {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+	got, _ := rig.svc.store.Get("default")
+	if !strings.Contains(got.OpenCode, `"secret": "acme_key"`) || strings.Contains(got.OpenCode, hpCanary) {
+		t.Errorf("stored body %q", got.OpenCode)
+	}
+	// the page model carries the canonical body (references only)
+	m, err := rig.svc.Profiles(context.Background())
+	if err != nil || len(m.Profiles) == 0 || m.Profiles[0].OpenCode != got.OpenCode {
+		t.Errorf("model %+v %v", m, err)
+	}
+	last := rig.audit[len(rig.audit)-1]
+	if last != (profilesAudit{Operator: "nevzatcirak", Profile: "default", Action: "opencode", Outcome: "accepted", Version: got.Version}) {
+		t.Errorf("audit %+v", last)
+	}
+	if w := rig.post("/profiles/default/opencode", hpOCReq(got.Version, "null")); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if c, _ := rig.svc.store.Get("default"); c.OpenCode != "" {
+		t.Errorf("not cleared: %q", c.OpenCode)
+	}
+	if last := rig.audit[len(rig.audit)-1]; last.Action != "opencode_clear" {
+		t.Errorf("audit %+v", last)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", rig.audit), "acme/big-1") {
+		t.Errorf("the audit holds the body: %+v", rig.audit)
+	}
+}
+
+func TestTheOpenCodeRouteRefusesWithClosedWordsAndChangesNothing(t *testing.T) {
+	rig := newHPRig(t, "")
+	p, _ := rig.svc.store.Get("default")
+	for name, c := range map[string]struct {
+		body   string
+		status int
+		reason string
+	}{
+		"missing secret": {hpOCReq(p.Version, hpOCBody), 400, "no_such_secret"},
+		"widening key":   {hpOCReq(p.Version, `{"permission":{"bash":"allow"}}`), 400, "json"},
+		"literal key":    {hpOCReq(p.Version, `{"provider":{"a":{"options":{"apiKey":"`+hpCanary+`"},"models":{"m":{}}}}}`), 400, "json"},
+		"stale":          {hpOCReq(p.Version+5, "null"), 409, "stale"},
+		"not json":       {`nope`, 400, "json"},
+	} {
+		w := rig.post("/profiles/default/opencode", c.body)
+		if w.Code != c.status || !strings.Contains(w.Body.String(), `"reason":"`+c.reason+`"`) || strings.Contains(w.Body.String(), "CANARY") {
+			t.Errorf("%s: %d %q", name, w.Code, w.Body.String())
+		}
+	}
+	if got, _ := rig.svc.store.Get("default"); got.Version != p.Version || got.OpenCode != "" {
+		t.Errorf("a refused request changed the profile: %+v", got)
+	}
+	for _, a := range rig.audit {
+		if a.Outcome != "refused" || strings.Contains(fmt.Sprintf("%+v", a), "CANARY") {
+			t.Errorf("audit %+v", a)
+		}
+	}
+	// the same-user rule and the shape checks apply as on the other routes
+	rig2 := newHPRig(t, "workers_same_user")
+	if w := rig2.post("/profiles/default/opencode", hpOCReq(1, "null")); w.Code != 403 {
+		t.Errorf("same-user: %d", w.Code)
+	}
+	if w := newHPRig(t, "").post("/profiles/default/opencode", hpOCReq(1, "null"), func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }); w.Code != 400 {
+		t.Errorf("content type: %d", w.Code)
+	}
+	if w := newHPRig(t, "").post("/profiles/default/opencode", hpOCReq(1, "null"), func(r *http.Request) { r.Header.Del("X-Cirak-Operator") }); w.Code != 403 {
+		t.Errorf("operator: %d", w.Code)
+	}
+	if w := newHPRig(t, "").post("/profiles/default/opencode?x=1", hpOCReq(1, "null")); w.Code != 404 {
+		t.Errorf("query: %d", w.Code)
+	}
+}
+
+func TestTheOpenCodeRouteTakesBodiesPastFourKiBAndTheOthersDoNot(t *testing.T) {
+	rig := newHPRig(t, "")
+	p, _ := rig.svc.store.Get("default")
+	big := `{"agent":{"a":{"description":"d","prompt":"` + strings.Repeat("a", 4000) + `"},"b":{"description":"d","prompt":"` + strings.Repeat("b", 1500) + `"}}}`
+	if w := rig.post("/profiles/default/opencode", hpOCReq(p.Version, big)); w.Code != 200 {
+		t.Errorf("opencode body over 4 KiB: %d %s", w.Code, w.Body.String())
+	}
+	if w := rig.post("/profiles/default/opencode", hpOCReq(p.Version+1, `{"agent":{"a":{"description":"d","prompt":"`+strings.Repeat("a", 21<<10)+`"}}}`)); w.Code != 400 {
+		t.Errorf("over the route bound: %d", w.Code)
+	}
+	// review #1521 P3-1: the 4 KiB bound of the two older routes is the Bridge's own, with the reason word "body" (a 20 KiB bound would answer another reason)
+	if w := rig.post("/profiles/default", `{"version":1,"description":"`+strings.Repeat("a", 5000)+`","model":"","git_name":"","git_email":""}`); w.Code != 400 || !strings.Contains(w.Body.String(), `"reason":"body"`) {
+		t.Errorf("fields over 4 KiB: %d %s", w.Code, w.Body.String())
+	}
+	if w := rig.post("/profiles/default/secrets/k", `{"action":"set","value":"`+strings.Repeat("a", 5000)+`"}`); w.Code != 400 || !strings.Contains(w.Body.String(), `"reason":"body"`) {
+		t.Errorf("a secret request over 4 KiB: %d %s", w.Code, w.Body.String())
+	}
+}

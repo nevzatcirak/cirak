@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // ADR-038 A2 HP1: the harness profile pages. The model has no field for a value; the forms hold none and the script empties the one field it reads.
@@ -186,5 +187,63 @@ func TestAMalformedFingerprintIsShownAsUnknown(t *testing.T) {
 	body := pfGet(t, &fakeProfiles{model: m}, "/profiles/default").Body.String()
 	if strings.Contains(body, "CANARY") || strings.Contains(body, "<b>") || !strings.Contains(body, "<code>unknown</code>") {
 		t.Errorf("a malformed fingerprint was shown")
+	}
+}
+
+// ADR-038 A2 HP4: the page shows the profile's canonical OpenCode body, read-only: references, never a value, and a hostile string in it is escaped.
+func TestTheProfilePageShowsTheOpenCodeBodyReadOnlyAndEscaped(t *testing.T) {
+	m := pfModel()
+	m.Profiles[1].OpenCode = "{\n  \"agent\": {\n    \"a\": {\n      \"description\": \"</pre><script>alert(1)</script>\",\n      \"prompt\": \"x\"\n    }\n  }\n}\n"
+	rec := pfGet(t, &fakeProfiles{model: m}, "/profiles/work")
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `id="pf-opencode"`) || strings.Contains(body, "<script>alert") || !strings.Contains(body, "&lt;/pre&gt;&lt;script&gt;") {
+		t.Fatalf("%d\n%s", rec.Code, body)
+	}
+	// the card itself has no control (the other cards of the page carry the forms of #1535; the editor is task #1545)
+	card := body[strings.Index(body, `id="pf-opencode"`):]
+	if end := strings.Index(card, "</div>"); end > 0 {
+		card = card[:end]
+	}
+	if strings.Contains(card, "<form") || strings.Contains(card, "<textarea") || strings.Contains(card, "<input") || strings.Contains(card, "<button") {
+		t.Error("the OpenCode card has a control")
+	}
+	// a profile with no body says so
+	rec = pfGet(t, &fakeProfiles{model: m}, "/profiles/default")
+	if !strings.Contains(rec.Body.String(), "No OpenCode body is set.") {
+		t.Errorf("%s", rec.Body.String())
+	}
+	// the list page carries no body
+	if list := pfGet(t, &fakeProfiles{model: m}, "/profiles").Body.String(); strings.Contains(list, "alert(1)") {
+		t.Error("the list shows a body")
+	}
+}
+
+func TestAnOversizeOpenCodeBodyIsCutBeforeItIsPrinted(t *testing.T) {
+	m := pfModel()
+	m.Profiles[1].OpenCode = strings.Repeat("a", 100<<10)
+	rec := pfGet(t, &fakeProfiles{model: m}, "/profiles/work")
+	if rec.Code != 200 || rec.Body.Len() > 80<<10 {
+		t.Errorf("%d, %d bytes", rec.Code, rec.Body.Len())
+	}
+}
+
+// review #1521 P3-2: the cut of a long string never splits a character.
+func TestCapTextCutsOnACharacterBoundary(t *testing.T) {
+	s := strings.Repeat("a", 9) + "\u00e9\u00e9" // 9 + 2*2 bytes
+	for max := 0; max <= len(s); max++ {
+		if got := capText(s, max); !utf8.ValidString(got) || len(got) > max {
+			t.Errorf("max %d: %q", max, got)
+		}
+	}
+	if got := capText(s, 10); got != strings.Repeat("a", 9) {
+		t.Errorf("%q", got)
+	}
+}
+
+// review #1521 P3-3 and #1520 P2-4: the card says that a body reaches new workspaces only and names the reserved secrets.
+func TestTheOpenCodeCardSaysWhenABodyTakesEffectAndWhichSecretsAreReserved(t *testing.T) {
+	body := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles/work").Body.String()
+	if !strings.Contains(body, "reaches only a new workspace") || !strings.Contains(body, "claude_oauth_token") || !strings.Contains(body, "claude_credentials") {
+		t.Error("the card text")
 	}
 }

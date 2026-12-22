@@ -168,3 +168,21 @@ func TestTheBodiesOfAllProfilesStayWithinTheFileBound(t *testing.T) {
 		t.Log("the bound was not reached")
 	}
 }
+
+// Review #1520 P2-4 (task #1525): the profile may hold a secret under a reserved name (the login of HP3), but no body may refer to it as a key; nothing changes.
+func TestABodyNeverReferstoAReservedSecret(t *testing.T) {
+	for _, n := range []string{"claude_oauth_token", "claude_credentials"} {
+		s := newStore(t)
+		if _, _, err := s.PutSecret("default", n, canary, false, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		cur, _ := s.Get("default")
+		body := `{"provider":{"acme":{"options":{"apiKey":{"secret":"` + n + `"}}}}}`
+		if _, err := s.SetOpenCode("default", cur.Version, []byte(body)); !errors.Is(err, ErrOpenCode) {
+			t.Errorf("%s: %v", n, err)
+		}
+		if got, _ := s.Get("default"); got.Version != cur.Version || got.OpenCode != "" {
+			t.Errorf("%s changed: %+v", n, got)
+		}
+	}
+}

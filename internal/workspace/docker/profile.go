@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/ocrender"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -39,15 +40,20 @@ type ProfilesConfig struct {
 const (
 	profileDirName = "profile"
 	gitconfigName  = "gitconfig"
-	// DESIGN-QUESTION (C #1520 finding 4, for #1517 HP4 and its fix F1517-FIX-D): an OpenCode body must not name claude_oauth_token or claude_credentials as a provider key
-	// reference, or the value would be inlined into a mounted file any process of the container reads. HP3 holds the names here; once #1517 merges, its reserved-name
-	// constants are the one list and these two should be taken from it (not done: #1517 has not merged).
+	// C #1520 finding 4: an OpenCode body must not name claude_oauth_token or claude_credentials as a provider key reference, or the value would be inlined into a
+	// mounted file any process of the container reads. ocrender.ReservedSecretNames is the list that refuses it; TestTheClaudeLoginNamesOfHP3AreReservedAgainstOpenCodeBodies
+	// pins that these two constants are in it (change both together).
 	claudeTokenName = "claude_oauth_token" // option A (A2 2.3): bound read-only; the wrapper in the container reads it
 	claudeCredsName = "claude_credentials" // option B: seeds the workspace's claude directory; never bound
 	gitconfigTarget = "/home/ws/.gitconfig"
-	secretsTarget   = "/run/secrets/"
-	maxSecretBytes  = 64 << 10
-	maxProfileFiles = 16 // the overlay record's bound: gitconfig and the secrets together
+	// ADR-038 A2 HP4: the rendered OpenCode configuration. The name `opencode` in the file list stands for opencode.json of the profile directory; it can never be a secret's
+	// name (checkProfile). UNVERIFIED: the path the pinned OpenCode reads its configuration from (W7); HP4 does not ship before it is shown.
+	profOpenCodeName   = "opencode"
+	profOpenCodeFile   = "opencode.json"
+	profOpenCodeTarget = "/home/ws/.config/opencode/opencode.json"
+	secretsTarget      = "/run/secrets/"
+	maxSecretBytes     = 64 << 10
+	maxProfileFiles    = 16 // the overlay record's bound: gitconfig and the secrets together
 )
 
 var (
@@ -94,8 +100,55 @@ func checkProfile(d workspace.ProfileData) error {
 		return profileInvalid()
 	}
 	for i, s := range d.Secrets {
-		if !profSecretRe.MatchString(s.Name) || s.Name == "opencode" || s.Name == gitconfigName || (i > 0 && d.Secrets[i-1].Name >= s.Name) {
+		if !profSecretRe.MatchString(s.Name) || s.Name == profOpenCodeName || s.Name == gitconfigName || (i > 0 && d.Secrets[i-1].Name >= s.Name) {
 			return profileInvalid()
+		}
+	}
+	if d.OpenCode != "" {
+		if _, err := profileBody(d); err != nil {
+			return profileInvalid()
+		}
+	}
+	return nil
+}
+
+// openCodeBody is the body of a profile as the render takes it: it must be exactly the canonical form of a body that passes the closed schema (a render never trusts a
+// hand-made string, whatever store it came from).
+func profileBody(d workspace.ProfileData) (*ocrender.Body, error) {
+	b, err := ocrender.Decode([]byte(d.OpenCode))
+	if err != nil {
+		return nil, err
+	}
+	c, err := b.Canonical()
+	if err != nil || string(c) != d.OpenCode {
+		return nil, ocrender.ErrSchema
+	}
+	return b, nil
+}
+
+// bodyRefs are the names of the secrets the profile's body refers to (none without a body; a body that fails the check has been refused by checkProfile before).
+func bodyRefs(d workspace.ProfileData) []string {
+	if d.OpenCode == "" {
+		return nil
+	}
+	b, err := profileBody(d)
+	if err != nil {
+		return nil
+	}
+	return b.SecretRefs()
+}
+
+// checkBodyRefs refuses a body that refers to a secret the profile does not hold.
+func checkBodyRefs(d workspace.ProfileData) error {
+	for _, ref := range bodyRefs(d) {
+		found := false
+		for _, s := range d.Secrets {
+			if s.Name == ref {
+				found = true
+			}
+		}
+		if !found {
+			return profileRefusal(workspace.ReasonSecretMissing)
 		}
 	}
 	return nil
@@ -106,6 +159,9 @@ func profileFiles(d workspace.ProfileData) []string {
 	var out []string
 	if d.GitName != "" || d.GitEmail != "" {
 		out = append(out, gitconfigName)
+	}
+	if d.OpenCode != "" {
+		out = append(out, profOpenCodeName)
 	}
 	for _, s := range d.Secrets {
 		out = append(out, s.Name)
@@ -184,6 +240,9 @@ func (p *Provider) planProfile(ctx context.Context, tplName string, tpl workspac
 	}
 	d, err := p.resolveProfile(ctx, tpl.ProfileName())
 	if err != nil {
+		return nil, err
+	}
+	if err := checkBodyRefs(d); err != nil {
 		return nil, err
 	}
 	if err := p.checkClaude(d); err != nil {
@@ -285,6 +344,12 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 			}
 			continue
 		}
+		if n == profOpenCodeName {
+			if err := p.renderOpenCode(ctx, filepath.Join(root, profOpenCodeFile), d); err != nil {
+				return err
+			}
+			continue
+		}
 		if n == claudeCredsName { // option B: seed the workspace's claude directory once, at create (the CLI may refresh it; a restart never writes it again)
 			if !seed {
 				continue
@@ -321,6 +386,44 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// renderOpenCode writes the profile's OpenCode configuration: the body with each reference replaced by the value the one reader gives, into a 0600 file of the workspace's
+// private directory (the same shape as a secret file). A profile that has no body any more gets an empty configuration, because its mount exists. The rendered bytes are the
+// only place a key is inlined; they are cleared after the write.
+func (p *Provider) renderOpenCode(ctx context.Context, path string, d workspace.ProfileData) error {
+	pc := p.cfg.Profiles
+	data := []byte("{}\n")
+	if d.OpenCode != "" {
+		b, err := profileBody(d)
+		if err != nil {
+			return profileInvalid()
+		}
+		data, err = ocrender.Render(b, func(ref string) (string, error) {
+			v, err := p.readSecret(ctx, d.Name, ref)
+			if err != nil {
+				return "", err
+			}
+			s := string(v)
+			clear(v)
+			return s, nil
+		})
+		switch {
+		case errors.Is(err, ocrender.ErrMissingSecret):
+			return profileRefusal(workspace.ReasonSecretMissing)
+		case err != nil:
+			return profileInvalid()
+		}
+	}
+	werr := pc.WriteFile(path, data, 0o600)
+	clear(data)
+	if werr != nil {
+		return unavailable()
+	}
+	if pc.SecretGroup {
+		return p.groupShape(path)
 	}
 	return nil
 }
@@ -402,6 +505,10 @@ func profileMounts(stateDir string, id workspace.ID, files []string) []mount {
 			m = append(m, mount{Type: "bind", Source: filepath.Join(root, gitconfigName), Target: gitconfigTarget, ReadOnly: true})
 			continue
 		}
+		if n == profOpenCodeName {
+			m = append(m, mount{Type: "bind", Source: filepath.Join(root, profOpenCodeFile), Target: profOpenCodeTarget, ReadOnly: true})
+			continue
+		}
 		m = append(m, mount{Type: "bind", Source: filepath.Join(root, "secrets", n), Target: secretsTarget + n, ReadOnly: true})
 	}
 	return m
@@ -425,10 +532,24 @@ func (p *Provider) refreshProfile(ctx context.Context, r *workspace.Record) erro
 		return err
 	}
 	var bound []string
+	hasBody := false
 	for _, n := range r.ProfileFiles {
-		if n != gitconfigName {
+		switch n {
+		case gitconfigName:
+		case profOpenCodeName:
+			hasBody = true
+		default:
 			bound = append(bound, n)
 		}
+	}
+	if hasBody {
+		// the keys the body refers to are needed too, and held to the same refusals (gone, expired, the gate, untrusted)
+		for _, ref := range bodyRefs(d) {
+			if !containsString(bound, ref) {
+				bound = append(bound, ref)
+			}
+		}
+		sort.Strings(bound)
 	}
 	if bound == nil {
 		bound = []string{}
@@ -451,6 +572,15 @@ func (p *Provider) refreshProfile(ctx context.Context, r *workspace.Record) erro
 		r.ProfileVersion = d.Version
 	}
 	return nil
+}
+
+func containsString(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 func equalStrings(a, b []string) bool {

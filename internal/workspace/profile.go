@@ -50,12 +50,13 @@ type ProfileData struct {
 	Version           int
 	Model             string // the default Claude model: the one key of the closed list
 	GitName, GitEmail string
+	OpenCode          string          // the canonical OpenCode body (ADR-038 A2 HP4): references to secrets of this profile, never a value; empty: none
 	Secrets           []ProfileSecret // sorted by name
 }
 
-// Empty reports whether rendering this profile adds nothing (the default of a fresh store): no model, no identity, no secret.
+// Empty reports whether rendering this profile adds nothing (the default of a fresh store): no model, no identity, no OpenCode body, no secret.
 func (p ProfileData) Empty() bool {
-	return p.Model == "" && p.GitName == "" && p.GitEmail == "" && len(p.Secrets) == 0
+	return p.Model == "" && p.GitName == "" && p.GitEmail == "" && p.OpenCode == "" && len(p.Secrets) == 0
 }
 
 // ProfileSource reads profiles for the provider. Profile returns ErrProfileNotFound for a name that does not exist. OpenSecret opens one secret's file for reading: it is the

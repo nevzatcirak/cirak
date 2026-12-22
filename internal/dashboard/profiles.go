@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ADR-038 A2 HP1 (D90): the harness profile pages. The dashboard READS the profiles through a separate read-only interface; a change is the page script's POST
@@ -36,6 +37,7 @@ type ProfileRow struct {
 	Version           int
 	Model             string
 	GitName, GitEmail string
+	OpenCode          string // the canonical OpenCode body (ADR-038 A2 HP4): references to secrets, never a value; empty: none
 	Secrets           []ProfileSecretRow
 	Workspaces        []ProfileWorkspaceRow // the workspaces rendered from it (HP2), with the version each has
 }
@@ -86,6 +88,7 @@ type profListRow struct {
 }
 type profOne struct {
 	Name, Description, Model, GitName, GitEmail string
+	OpenCode                                    string
 	Version                                     int
 	Secrets                                     []profSecretRow
 	Workspaces                                  []profWorkspaceRow
@@ -167,6 +170,11 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </fieldset>
 </form>
 {{end}}</div>
+<div class="card" id="pf-opencode">
+<h2>OpenCode</h2>
+<p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. A key reference cannot name a secret that holds a harness login (<code>claude_oauth_token</code>, <code>claude_credentials</code>). The rendered file is never shown. A body set or changed after a workspace was created reaches only a new workspace (a restart keeps what the workspace was created with). It is set through <code>POST /profiles/{{.One.Name}}/opencode</code> (no form in this build).</p>
+{{if .One.OpenCode}}<pre class="code">{{.One.OpenCode}}</pre>{{else}}<p>No OpenCode body is set.</p>{{end}}
+</div>
 <div class="card">
 <h2>Secrets</h2>
 <p class="label">A secret is write-only: it is never shown. Only a fingerprint, the time it was set and its expiry are shown.</p>
@@ -271,7 +279,7 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 					if p.Name != name {
 						continue
 					}
-					o := &profOne{Name: p.Name, Description: p.Description, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail, Version: p.Version}
+					o := &profOne{Name: p.Name, Description: p.Description, Model: p.Model, GitName: p.GitName, GitEmail: p.GitEmail, OpenCode: capText(p.OpenCode, 24<<10), Version: p.Version}
 					for i, s := range p.Secrets {
 						if i >= maxProfileSecret {
 							break
@@ -328,4 +336,15 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 		w.WriteHeader(status)
 		_, _ = w.Write(buf.Bytes())
 	})
+}
+
+// capText bounds what the page prints of a string the source gave it.
+func capText(s string, max int) string {
+	if len(s) > max {
+		for max > 0 && !utf8.RuneStart(s[max]) {
+			max-- // never in the middle of a character
+		}
+		return s[:max]
+	}
+	return s
 }

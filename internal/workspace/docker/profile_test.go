@@ -98,7 +98,11 @@ var profTemplates = `{"formatVersion":2,"templates":{
 "untrusted":{` + tplHead + `,"profile":"team-a"},
 "ghost":{` + tplHead + `,"profile":"nope"},
 "nosecret":{` + tplHead + `,"profile":"ident"},
-"emptyp":{` + tplHead + `,"profile":"empty-p"}}}`
+"emptyp":{` + tplHead + `,"profile":"empty-p"},
+"ocdev":{` + tplHead + `,"profile":"oc"},
+"ocnokey":{` + tplHead + `,"profile":"oc-nokey"},
+"ocbad":{` + tplHead + `,"profile":"oc-bad"},
+"ocmissing":{` + tplHead + `,"profile":"oc-missing"}}}`
 
 type profRig struct {
 	*rig
@@ -115,11 +119,15 @@ func teamA() workspace.ProfileData {
 func newProfRig(t *testing.T, mod func(*ProfilesConfig)) *profRig {
 	t.Helper()
 	src := &fakeProfiles{profiles: map[string]workspace.ProfileData{
-		"default": {Name: "default", Version: 1},
-		"team-a":  teamA(),
-		"ident":   {Name: "ident", Version: 2, GitName: "Cirak Worker", GitEmail: "worker@users.noreply.github.com"},
-		"empty-p": {Name: "empty-p", Version: 1},
-	}, values: map[string]string{"team-a/github_token": canarySecret, "team-a/other_key": "second-value-777"}}
+		"default":    {Name: "default", Version: 1},
+		"team-a":     teamA(),
+		"ident":      {Name: "ident", Version: 2, GitName: "Cirak Worker", GitEmail: "worker@users.noreply.github.com"},
+		"empty-p":    {Name: "empty-p", Version: 1},
+		"oc":         ocProfile(),
+		"oc-nokey":   {Name: "oc-nokey", Version: 3, OpenCode: ocBodyNoKey},
+		"oc-bad":     {Name: "oc-bad", Version: 2, OpenCode: `{"permission":{"bash":"allow"}}`},
+		"oc-missing": {Name: "oc-missing", Version: 2, OpenCode: ocBodyWithKey, Secrets: []workspace.ProfileSecret{{Name: "other_key"}}},
+	}, values: map[string]string{"team-a/github_token": canarySecret, "team-a/other_key": "second-value-777", "oc/acme_key": ocKey, "oc-missing/other_key": "x-1"}}
 	pr := &profRig{src: src}
 	pr.pc = &ProfilesConfig{Source: src, SecretsGate: true}
 	if mod != nil {

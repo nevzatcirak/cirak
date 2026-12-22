@@ -51,3 +51,20 @@ func TestTheStoreIsAProfileSourceThatReturnsNamesAndOnlyOpensAValue(t *testing.T
 		t.Error("opened a secret the record does not list")
 	}
 }
+
+// ADR-038 A2 HP4: the store's canonical OpenCode body reaches the render as the same string, and holds a reference, never the value.
+func TestTheOpenCodeBodyReachesTheRenderAsTheStoreKeepsIt(t *testing.T) {
+	st := &profiles.Store{Dir: t.TempDir() + "/profiles"}
+	if _, _, err := st.PutSecret("default", "acme_key", canary, false, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := st.Get("default")
+	p, err := st.SetOpenCode("default", cur.Version, []byte(`{"model":"acme/big-1","provider":{"acme":{"options":{"apiKey":{"secret":"acme_key"}},"models":{"big-1":{}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(st).Profile(context.Background(), "default")
+	if err != nil || d.OpenCode == "" || d.OpenCode != p.OpenCode || d.Version != p.Version || strings.Contains(d.OpenCode, canary) || !strings.Contains(d.OpenCode, "acme_key") {
+		t.Fatalf("%+v %v", d, err)
+	}
+}

@@ -395,3 +395,31 @@ func TestTheTemporaryFileIsCreatedExclusively(t *testing.T) {
 		t.Errorf("a target was written")
 	}
 }
+
+// Review #1520 P2-4 (task #1525): a key reference never names a secret that holds a harness login; the refusal is made at Decode and again at Render.
+func TestAKeyReferenceNeverNamesAReservedSecret(t *testing.T) {
+	if len(ReservedSecretNames) != 2 || ReservedSecretNames[0] != "claude_oauth_token" || ReservedSecretNames[1] != "claude_credentials" {
+		t.Fatalf("the reserved names changed: %v (PR #1515 uses the same ones)", ReservedSecretNames)
+	}
+	for _, n := range ReservedSecretNames {
+		body := `{"provider":{"acme":{"options":{"apiKey":{"secret":"` + n + `"}}}}}`
+		if _, err := Decode([]byte(body)); !errors.Is(err, ErrReserved) {
+			t.Errorf("%s: decode %v", n, err)
+		}
+		// a Body made by hand, not by Decode, is refused by Render, and the resolver is never asked
+		asked := false
+		_, err := Render(&Body{Providers: map[string]Provider{"acme": {Name: "acme", KeyRef: n}}}, func(string) (string, error) { asked = true; return canary, nil })
+		if !errors.Is(err, ErrReserved) || asked {
+			t.Errorf("%s: render %v asked=%v", n, err, asked)
+		}
+	}
+	// a name that only starts like a reserved one is an ordinary key
+	for _, n := range []string{"claude_oauth_token2", "my_claude_credentials", "claude_oauth_toke"} {
+		if _, err := Decode([]byte(`{"provider":{"acme":{"options":{"apiKey":{"secret":"` + n + `"}}}}}`)); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+	if ErrReserved.Error() != "secret_reserved" {
+		t.Errorf("the closed word: %v", ErrReserved)
+	}
+}
