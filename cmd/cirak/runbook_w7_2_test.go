@@ -92,6 +92,23 @@ func TestW7RunbookHasTheA3RelayStepsAndTheA2Probes(t *testing.T) {
 	if !strings.Contains(rb, "/opt/cirak/bin/cirak-ws-run relay 4096") || !strings.Contains(readSource(t, "../../internal/workspace/docker/apps.go"), `WrapperPath    = AppsMount + "/bin/cirak-ws-run"`) {
 		t.Error("the relay steps do not run the wrapper at the provider's WrapperPath")
 	}
+	// every relay is the wrapper at that path (a bare name would run whatever the image's PATH finds)
+	if n, m := strings.Count(rb, "cirak-ws-run relay "), strings.Count(rb, "/opt/cirak/bin/cirak-ws-run relay "); n < 10 || n != m+strings.Count(rb, "`cirak-ws-run relay ") {
+		t.Errorf("a relay is not run as /opt/cirak/bin/cirak-ws-run (%d relays, %d at the path)", n, m)
+	}
+	// A3 asks whether the daemon keeps the finished exec ids: 7.3 reads their count after the 200
+	if !strings.Contains(steps["7.3"], "ws docker inspect --format '{{len .ExecIDs}}' cirak-w7-relay") {
+		t.Error("step 7.3 does not read the container's ExecIDs")
+	}
+	// option B or C waits for the decision that chose A
+	if !strings.Contains(steps["7.6"], "Waits for: D96 ") {
+		t.Error("step 7.6 does not wait for D96")
+	}
+	// 8.3 names the target the provider binds the rendered file at
+	if !strings.Contains(steps["8.3"], "`/home/ws/.config/opencode/opencode.json` (`profOpenCodeTarget`") ||
+		!strings.Contains(readSource(t, "../../internal/workspace/docker/profile.go"), `profOpenCodeTarget = "/home/ws/.config/opencode/opencode.json"`) {
+		t.Error("step 8.3 does not name the provider's profOpenCodeTarget")
+	}
 	// a token is only ever typed by the maintainer on the host, never written into the page
 	if !strings.Contains(steps["8.2"], "typed by the maintainer") || regexp.MustCompile(`(?i)CLAUDE_CODE_OAUTH_TOKEN=\S`).MatchString(rb) {
 		t.Error("step 8.2 does not leave the token to the maintainer, or the page sets it")
