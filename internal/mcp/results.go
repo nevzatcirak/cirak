@@ -83,7 +83,7 @@ type ResultSummary struct {
 	FinalText *ResultText `json:"final_text,omitempty"`
 	// FinalTextAbsent says why there is no final text when the harness can tell (task #1512): no_assistant_text for a Claude Code run whose records
 	// hold no assistant text. Omitted otherwise (an OpenCode result is unchanged).
-	FinalTextAbsent string          `json:"final_text_absent,omitempty"`
+	FinalTextAbsent string          `json:"final_text_absent,omitempty" jsonschema:"why final_text is absent when the harness can tell (Claude Code only): no_assistant_text (the run holds no assistant text of the main agent) or assistant_text_truncated (the last assistant block was too large to keep); omitted otherwise"`
 	DiffStat        *ResultDiffStat `json:"diff_stat,omitempty"`
 	ToolCalls       []ResultTool    `json:"tool_calls,omitempty"`
 	ToolCallMore    int             `json:"tool_calls_more,omitempty"`

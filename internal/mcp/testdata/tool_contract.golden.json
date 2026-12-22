@@ -1379,6 +1379,7 @@
                   ]
                 },
                 "final_text_absent": {
+                  "description": "why final_text is absent when the harness can tell (Claude Code only): no_assistant_text (the run holds no assistant text of the main agent) or assistant_text_truncated (the last assistant block was too large to keep); omitted otherwise",
                   "type": "string"
                 },
                 "message_count": {

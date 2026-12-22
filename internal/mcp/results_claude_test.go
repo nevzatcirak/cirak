@@ -112,7 +112,7 @@ func TestAnOpenCodeResultNeverSaysFinalTextAbsent(t *testing.T) {
 			t.Errorf("%s: %+v %v", view, v.Summary, err)
 		}
 	}
-	if ft, why := claudeFinalText(nil, resultSummaryCap); ft != nil || why != FinalTextNoAssistantText {
+	if ft, why := claudeFinalText(nil, nil, resultSummaryCap); ft != nil || why != FinalTextNoAssistantText {
 		t.Errorf("an empty Claude run: %+v %q", ft, why)
 	}
 }
@@ -155,9 +155,9 @@ func TestTheFinalTextOfAClaudeRunIsTheMainAgentsAndAnOversizeAnswerIsSaid(t *tes
 		"only a sub-agent wrote text": {[]claudecode.Record{claudeTurnStart(1, id), claudeToolUse(2, id), claudeSubText(3, id, "SUBAGENT TEXT"), claudeTurnEnd(4, id, "completed")},
 			"", "", FinalTextNoAssistantText},
 		"the answer was cut to a marker after an earlier text": {[]claudecode.Record{claudeTurnStart(1, id), claudeText(2, id, "earlier"), claudeToolUse(3, id), claudeToolResult(4, id), claudeTruncatedBlock(5, id)},
-			"", "", "assistant_text_truncated"},
+			"", "", FinalTextAssistantTextTruncated},
 		"the only assistant output is a marker": {[]claudecode.Record{claudeTurnStart(1, id), claudeTruncatedBlock(2, id), claudeTurnEnd(3, id, "completed")},
-			"", "", "assistant_text_truncated"},
+			"", "", FinalTextAssistantTextTruncated},
 		"a text after a cut block is the answer": {[]claudecode.Record{claudeTurnStart(1, id), claudeTruncatedBlock(2, id), claudeText(3, id, "The answer."), claudeTurnEnd(4, id, "completed")},
 			"The answer.", "rec_3", ""},
 	} {

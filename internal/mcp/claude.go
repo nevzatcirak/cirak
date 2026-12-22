@@ -277,15 +277,16 @@ func (s *Server) claudeHistory(ctx context.Context, sess *claudecode.Session, id
 	if onlyExecution == "" {
 		limit, textOnly = historyLimit(a), historyTextOnly(a)
 	}
-	msgs := []opencode.Message{}
+	msgs, threads := []opencode.Message{}, []string{}
 	for _, r := range res.Records {
 		if onlyExecution != "" && r.ExecutionID != onlyExecution {
 			continue
 		}
 		msgs = append(msgs, claudeMessage(id, r, textOnly))
+		threads = append(threads, r.Thread)
 	}
 	if limit > 0 && len(msgs) > limit {
-		msgs = msgs[len(msgs)-limit:]
+		msgs, threads = msgs[len(msgs)-limit:], threads[len(threads)-limit:]
 	}
 	// D70: a session this Bridge never ran has no record of its own. Its native transcript (read-only, bounded, redacted) answers instead, labelled as such and never
 	// complete; a read that cannot be done leaves the empty Bridge answer, and the Bridge's own record always wins when it has one.
@@ -295,7 +296,7 @@ func (s *Server) claudeHistory(ctx context.Context, sess *claudecode.Session, id
 		}
 	}
 	complete, truncated := !res.Partial && !res.Corrupt, res.Partial
-	h := History{Messages: msgs, Source: "bridge_record", HistoryComplete: &complete, HistoryTruncated: &truncated}
+	h := History{Messages: msgs, Source: "bridge_record", HistoryComplete: &complete, HistoryTruncated: &truncated, threads: threads}
 	if len(res.Records) > 0 {
 		t := res.Records[0].At.UTC()
 		h.FirstRecordedAt = &t
@@ -348,11 +349,32 @@ func (s *Server) claudeExecutionCall(ctx context.Context, name string, a args) (
 	if e != nil {
 		return nil, e
 	}
-	return s.resultViewWith(a, x, h.Messages, claudeFinalText)
+	threads := h.threads
+	return s.resultViewWith(a, x, h.Messages, func(msgs []opencode.Message, limit int) (*ResultText, string) {
+		return claudeFinalText(msgs, threads, limit)
+	})
 }
 
-// FinalTextNoAssistantText is the closed reason of a Claude Code result without a final text: the run's records hold no assistant text.
-const FinalTextNoAssistantText = "no_assistant_text"
+// The closed reasons of a Claude Code result without a final text.
+const (
+	// FinalTextNoAssistantText: the run's records hold no assistant text of the main agent.
+	FinalTextNoAssistantText = "no_assistant_text"
+	// FinalTextAssistantTextTruncated (review #1522 P2-2): the last assistant output of the run is a block the store had to replace by a truncated marker (over its
+	// record cap), so the answer is not kept; an earlier block is never presented in its place.
+	FinalTextAssistantTextTruncated = "assistant_text_truncated"
+)
+
+// claudeCutAssistantBlock reports a truncated marker that stands for an assistant block. The marker keeps no thread, so a cut block is taken to be the main agent's.
+func claudeCutAssistantBlock(m opencode.Message) bool {
+	if len(m.Parts) != 1 {
+		return false
+	}
+	var r struct {
+		Kind         string `json:"kind"`
+		OriginalKind string `json:"original_kind"`
+	}
+	return json.Unmarshal(m.Parts[0], &r) == nil && r.Kind == claudecode.KindTruncated && r.OriginalKind == claudecode.KindAssistantBlock
+}
 
 // claudeAssistantText is the text of one Claude record message when it is an assistant text block with some text.
 func claudeAssistantText(m opencode.Message) (string, bool) {
@@ -372,15 +394,28 @@ func claudeAssistantText(m opencode.Message) (string, bool) {
 	return r.Block.Text, true
 }
 
-// claudeFinalText is the final text of a Claude Code run (task #1512): the last assistant text block of the run's records, with the text blocks that
-// directly precede it (one answer the CLI wrote as several blocks), whatever followed it (a tool call, a tool result, an interrupt or the turn's end).
+// claudeFinalText is the final text of a Claude Code run (task #1512): the last assistant text block of the main agent in the run's records, with the main
+// agent's text blocks that directly precede it (one answer the CLI wrote as several blocks), whatever followed it (a tool call, a tool result, a sub-agent's
+// records, an interrupt or the turn's end). threads is the thread of each message (nil or of another length: every record is taken as the main agent's, as a
+// record written before ADR-041 T1 is). A sub-agent's text (thread sub:<id>) is never the answer (review #1522 P2-1). A cut assistant block after the last text
+// means the answer was not kept: assistant_text_truncated, never the earlier block (P2-2). Any other record between two text blocks (a thinking block, a tool
+// call) ends the answer: the CLI writes one answer as consecutive text blocks, and text before a tool call is a step, not part of the reply (P3-1).
 // The records are the store's, already redacted; the caps are the OpenCode view's. A run with no assistant text says so.
-func claudeFinalText(msgs []opencode.Message, limit int) (*ResultText, string) {
+func claudeFinalText(msgs []opencode.Message, threads []string, limit int) (*ResultText, string) {
+	answer := func(i int) (string, bool) {
+		if len(threads) == len(msgs) && threads[i] != "" && threads[i] != claudecode.ThreadMain {
+			return "", false
+		}
+		return claudeAssistantText(msgs[i])
+	}
 	last := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if _, ok := claudeAssistantText(msgs[i]); ok {
+		if _, ok := answer(i); ok {
 			last = i
 			break
+		}
+		if claudeCutAssistantBlock(msgs[i]) {
+			return nil, FinalTextAssistantTextTruncated
 		}
 	}
 	if last < 0 {
@@ -388,14 +423,14 @@ func claudeFinalText(msgs []opencode.Message, limit int) (*ResultText, string) {
 	}
 	first := last
 	for first > 0 {
-		if _, ok := claudeAssistantText(msgs[first-1]); !ok {
+		if _, ok := answer(first - 1); !ok {
 			break
 		}
 		first--
 	}
 	var texts []string
 	for i := first; i <= last; i++ {
-		t, _ := claudeAssistantText(msgs[i])
+		t, _ := answer(i)
 		texts = append(texts, t)
 	}
 	return cappedText(msgs[last].Info.ID, texts, limit), ""
