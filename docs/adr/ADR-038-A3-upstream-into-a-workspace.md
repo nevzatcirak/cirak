@@ -1,7 +1,7 @@
 # ADR-038 Amendment A3: the Upstream into a workspace (how the Bridge reaches OpenCode and code-server in a container)
 
-Date: 2026-12-22. Status: **PROPOSED**. This amendment answers, as a proposal, the open question that ADR-038 W3 (DESIGN-QUESTION 1) and A1 CS1 (DESIGN-QUESTION 1) left: how bytes get from the Bridge to a
-port inside a workspace's container on a rootless daemon. It writes no code, changes no default, and changes no D-item; it is for the maintainer to accept, change or refuse (task #1509).
+Date: 2026-12-22. Status: **ACCEPTED (D96, 2026-12-22)**: option A, the exec-attach relay, no port published; the three DESIGN-QUESTIONs of section 6 are answered there. The slice UP1 is built (section 9, task #1530); UP2 and UP3 are not. This amendment answers, as a proposal, the open question that ADR-038 W3 (DESIGN-QUESTION 1) and A1 CS1 (DESIGN-QUESTION 1) left: how bytes get from the Bridge to a
+port inside a workspace's container on a rootless daemon. As written (task #1509) it wrote no code, changed no default and changed no D-item; the maintainer accepted it as D96.
 
 **Why now.** Two surfaces wait for it: OpenCode runs in a workspace (W3: `OpenCode` answers `provider_not_built` without an `Upstream`) and "Open in VS Code" (CS1: `CodeServer` answers
 `provider_not_built` without one). Both providers already open a Bridge-owned Unix socket per workspace; what is missing is the other half of the pipe.
@@ -108,11 +108,11 @@ Steps to add to `docs/runbooks/ADR-038-W7-live-check.md` (**not edited here**: t
 5. **The allowlist.** After steps 1 to 4, `Engine.Refused()` is 0 and no other call than the three exec calls was added.
 6. **If the maintainer picks B or C instead:** a socket in a bind-mounted directory, made by the Bridge (for B) or by the container user (for C), tried from the container user and from the Bridge, with the mode and group recorded; and a planted symlink at the socket path.
 
-## 6. DESIGN-QUESTIONs
+## 6. DESIGN-QUESTIONs and their answers (D96, 2026-12-22)
 
-1. **One exec per request through the console gate, or keep-alive on that hop?** CS1 chose `DisableKeepAlives` so nothing idle is kept for a workspace that may stop. With A each request is an exec. *Recommendation:* decide after W7 step 3; if the page load is slow, allow keep-alive on the gate's hop to the forwarder with a short idle limit, which keeps the "nothing idle for long" rule; the forwarder's one-connection-per-dial rule is unchanged.
-2. **Does Kubernetes take the dial-back (A1 1.3) or a direct pod dial?** *Recommendation:* leave it to KS1, which is not scheduled; this record only fixes the `Upstream` signature as the seam.
-3. **Must a template that names the `opencode` harness enable an app and pin `apps.volume`?** A needs the wrapper, which only the volume supplies, and a template with no app has neither. *Recommendation:* yes: the volume is already the one place Cirak's own binaries come from (VP1), and nothing is ever installed into the image; the alternative (the relay in the image) breaks that rule.
+1. **One exec per request through the console gate, or keep-alive on that hop?** *D96:* decided after the W7 step 3 measurement; **off until then** (UP3 carries the counter and, if the maintainer allows it, a short idle keep-alive).
+2. **Does Kubernetes take the dial-back (A1 1.3) or a direct pod dial?** *D96:* left to KS1, which is not scheduled; this record only fixes the `Upstream` signature as the seam.
+3. **Must a template that names the `opencode` harness enable an app and pin `apps.volume`?** *D96:* **yes**: the wrapper only comes from the volume (UP2 refuses a template that names the harness without it).
 
 ## 7. Facts and their sources
 
@@ -124,4 +124,12 @@ Steps to add to `docs/runbooks/ADR-038-W7-live-check.md` (**not edited here**: t
 
 - A adds one subcommand to a binary that already runs in every apps workspace and no new endpoint to the container; its price is one exec per connection and the template rule of DESIGN-QUESTION 3.
 - The recommendation rests on the cost measurement of W7 step 3; if that shows the exec rate is unacceptable, B (with its credential and its supervision) is the fallback, and C only with the symlink rule of its row.
-- This record does not edit the W7 runbook, the templates schema, the ADR-031 gate or any code.
+- This record does not edit the W7 runbook, the templates schema or the ADR-031 gate; the only code it describes is UP1 (section 9).
+
+## 9. As built: UP1 (task #1530)
+
+**What exists.** `cirak-ws-run relay <port>` (`internal/workspace/wsrun/relay.go`, dispatched from `Run`): the argv is exactly `relay` and one port, and the port is the exact decimal text `4096` or `8080` (`RelayPorts`); anything else (no port, another port, a leading zero, a sign, a space, a host, a name, a flag, an extra argument) is refused with the existing "refused command line" line and exit **125**, before anything is dialled. It dials `tcp` `127.0.0.1:<port>` only (`RelayHost`: the container's own loopback; OpenCode's `0.0.0.0` and code-server's `127.0.0.1` both answer there), never a name; when the dial fails it prints one fixed line (`relay: cannot reach the port`, nothing of the error or the address) and exits **1**. Then it copies stdin to the connection and the connection to stdout until either side ends, in reads of at most `RelayChunk` (32 KiB, far under the 1 MiB frame the engine accepts), closes both, and exits **0**. It also ends, closing the connection, when nothing crossed either way for the idle time (`DefaultRelayIdle`, 5 minutes: a first value for W7 step 3 to measure, not a decision). It reads no file and never reads or prints the environment; stdout carries only relayed bytes, stderr only the two fixed lines. `Options.Dial` and `Options.RelayIdle` are the seams of the tests; the real binary sets neither.
+
+**Tests.** Unit tests in `wsrun` give the wrapper a dialer of their own that records every address and answers the two permitted ones with a local listener: 25 refused command lines dial nothing, 1 MiB of random bytes crosses both ways unchanged to each port (no write above the bound), either side ending ends the relay and closes the other, the idle end and its reset by traffic, a failed dial's closed text, a canary in the environment never reaching a stream. Through the fake daemon (`docker`, the exec of the fake runs the real wrapper in-process on the upgraded, multiplexed stream) 1 MiB crosses both ways in a relay exec of the fixed body shape, the exec ends with 0 when the client closes, and five other command lines end with 125 and nothing dialled. Mutants killed: a widened port list, a name or `0.0.0.0` instead of `127.0.0.1`, the environment printed, no idle limit, an unbounded read, extra arguments accepted, leading zeros accepted, the dial error printed, the connection left open at an idle end, the idle time not reset by traffic.
+
+**Not done (the slices after it, and what is UNVERIFIED).** Nothing selects the relay for a workspace: no `Upstream`, no `ExecBody` of the Bridge's, no change to the engine allowlist, no published port, no change to the container body, keep-alive off (UP2, UP3). Whether a real daemon streams an exec's stdin and stdout this way, delivers the end of the Bridge's side, and how many relay execs a page load makes stay the probes of section 5.

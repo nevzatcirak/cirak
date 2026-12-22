@@ -45,15 +45,18 @@ func a3Need(t *testing.T, where, s string, words ...string) {
 	}
 }
 
-func TestADR038A3HasItsSectionsAndIsProposed(t *testing.T) {
+func TestADR038A3HasItsSectionsAndIsAccepted(t *testing.T) {
 	s := a3Text(t)
 	if !strings.HasPrefix(s, "# ADR-038 Amendment A3: the Upstream into a workspace") {
 		t.Error("the title is not the amendment's")
 	}
 	head := s[:strings.Index(s, "## 1.")]
-	a3Need(t, "the status", head, "**PROPOSED**", "task #1509", "changes no D-item", "writes no code")
+	a3Need(t, "the status", head, "**ACCEPTED (D96, 2026-12-22)**", "task #1509", "task #1530", "no port published", "the maintainer accepted it as D96")
+	if strings.Contains(head, "**PROPOSED**") {
+		t.Error("the status still says PROPOSED")
+	}
 	last := -1
-	for _, h := range []string{"## 1. What exists", "## 2. The three options", "## 3. Recommendation", "## 4. Slices", "## 5. What W7 must show live", "## 6. DESIGN-QUESTIONs", "## 7. Facts and their sources", "## 8. Consequences and limitations"} {
+	for _, h := range []string{"## 1. What exists", "## 2. The three options", "## 3. Recommendation", "## 4. Slices", "## 5. What W7 must show live", "## 6. DESIGN-QUESTIONs and their answers (D96", "## 7. Facts and their sources", "## 8. Consequences and limitations", "## 9. As built: UP1 (task #1530)"} {
 		i := strings.Index(s, "\n"+h)
 		if i < 0 {
 			t.Errorf("no heading %q", h)
@@ -125,7 +128,7 @@ func TestADR038A3W7AndTheDesignQuestionsAreBounded(t *testing.T) {
 	s := a3Text(t)
 	w7 := a3Section(t, s, "## 5. What W7 must show live")
 	a3Need(t, "section 5", w7, "docs/runbooks/ADR-038-W7-live-check.md", "not edited here", "throwaway", "ExecIDs", "half-close", "restart", "`Engine.Refused()`")
-	dq := a3Section(t, s, "## 6. DESIGN-QUESTIONs")
+	dq := a3Section(t, s, "## 6. DESIGN-QUESTIONs and their answers (D96")
 	n := 0
 	for _, l := range strings.Split(dq, "\n") {
 		if regexp.MustCompile(`^[0-9]+\. \*\*`).MatchString(l) {
@@ -135,9 +138,13 @@ func TestADR038A3W7AndTheDesignQuestionsAreBounded(t *testing.T) {
 	if n < 1 || n > 3 {
 		t.Errorf("%d DESIGN-QUESTIONs, want 1 to 3", n)
 	}
-	if got := strings.Count(dq, "*Recommendation:*"); got != n {
-		t.Errorf("%d questions but %d recommendations", n, got)
+	if got := strings.Count(dq, "*D96:*"); got != n {
+		t.Errorf("%d questions but %d answers of D96", n, got)
 	}
+	if strings.Contains(dq, "*Recommendation:*") {
+		t.Error("a question of an accepted record still carries a recommendation instead of the decision")
+	}
+	a3Need(t, "section 6", dq, "off until then", "left to KS1", "**yes**")
 }
 
 func TestADR038A3LabelsWhatItDidNotVerifyAndCitesRealCode(t *testing.T) {
@@ -174,6 +181,9 @@ func TestADR038A3IsLinkedFromTheRecordsThatLeftTheQuestionOpen(t *testing.T) {
 		if !strings.Contains(string(b), "ADR-038-A3-upstream-into-a-workspace.md") {
 			t.Errorf("%s does not point at A3", f)
 		}
+		if !strings.Contains(string(b), "(**ACCEPTED, D96**: option A, the exec-attach relay") || strings.Contains(string(b), "taken up, as a proposal, by [ADR-038 A3]") {
+			t.Errorf("%s still presents A3 as a proposal", f)
+		}
 	}
 }
 
@@ -208,4 +218,17 @@ func TestADR038A3PinsTheFactualSentences(t *testing.T) {
 		"more than `maxExecInspects` (64) foreign instance ids are not inspected and all counted",
 		"which the Kubernetes Role of ADR-038 section 8 deliberately leaves out",
 		"`reExecNew`", "`reExecStart`", "`reExecJSON`")
+}
+
+// UP1 (task #1530): section 9 states what the code does; its numbers are the code's constants, so a changed constant or a changed sentence fails here.
+func TestADR038A3Section9MatchesTheRelayCode(t *testing.T) {
+	s := a3Text(t)
+	sec := a3Section(t, s, "## 9. As built: UP1 (task #1530)")
+	a3Need(t, "section 9", sec, "`cirak-ws-run relay <port>`", "`RelayPorts`", "`4096` or `8080`", "exit **125**", "exits **1**", "exits **0**", "`127.0.0.1:<port>`", "`RelayChunk` (32 KiB", "`DefaultRelayIdle`, 5 minutes",
+		"never reads or prints the environment", "Nothing selects the relay for a workspace", "no change to the engine allowlist", "no published port", "keep-alive off")
+	b, err := os.ReadFile("../../internal/workspace/wsrun/relay.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a3Need(t, "relay.go", string(b), `var RelayPorts = [...]string{"4096", "8080"}`, `RelayHost = "127.0.0.1"`, "RelayChunk = 32 << 10", "DefaultRelayIdle = 5 * time.Minute", "return refuse(o)")
 }
