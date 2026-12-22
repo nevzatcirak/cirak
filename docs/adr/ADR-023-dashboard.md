@@ -1055,6 +1055,8 @@ existing rules stay: values set with `textContent`, no markup built from data, n
 
 **No profile script, and the 32 KiB sum (ADR-038 A2 HP1, task #1472).** The sum of the page scripts is 32 750 of 32 768 bytes, so any new page script exceeds D34. The profile pages (`/profiles`, `/profiles/{name}`) are therefore **read-only and carry no script**; the write forms wait for the maintainer's answer (DESIGN-QUESTION 1 of ADR-038 A2 section 10: raise the sum, name an exception, or shrink an existing script). D34 is not changed here.
 
+**D94 (maintainer, 2026-12-22): the sum is 40 KiB; the profile forms ship (task #1529).** D94 amends D34 explicitly: the sum of the page scripts is raised from 32 KiB to **40 KiB (40 960 bytes)**, still pinned by the cap test (`maxScriptsTotalBytes`, with the boundary cases 40 960 passes and 40 961 fails); the 16 KiB cap of one script and the 1 KiB cap of `theme.js` are unchanged, and there is no named exception. The profile pages now load one more page script, `dashboard-profiles.js` (4 894 bytes; the sum is 37 640), which carries the create, edit and secret forms and is loaded by those two pages only. It is the dashboard's second writing script after `dashboard-extensions.js` (D85 item 4): one `fetch`, `POST` only, with the gate's `X-Cirak-Console-Action` header, to the two profile templates of ADR-031's HP1 amendment and nowhere else. The CSP is unchanged (`script-src 'self'`, `form-action 'none'`: a form is never submitted natively; the script sends it). The paragraph above records the state before D94.
+
 Forbidden by test in the shipped JS: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`,
 `new Function`, string arguments to `setTimeout`/`setInterval`, dynamic `import()`, any `http:`/`https:` literal,
 `localStorage` for anything but the theme key. No third-party code.
@@ -1426,6 +1428,7 @@ JS-6 behaviours, the A1.7 pause-on-hidden polling, the textContent-only rule, GE
   1 KiB.
 - **Caps (replacing "one script, 16 KiB").** Each script is at most **16 KiB** and all the `dashboard*.js` files together
   at most **32 KiB**; at this change they are 8,186 + 5,785 + 3,416 + 747 = 18,134 bytes. `theme.js` keeps its own cap.
+  (D94, 2026-12-22, raised this sum to **40 KiB**; see "D94" under the JavaScript inventory.)
 - **What does not change.** The CSP is still `script-src 'self'` with no inline script and no external fetch; every
   script is an empty `<script src="/dashboard*.js"></script>`; the A1.6 forbidden-API scan runs on every script; the
   only request site is the core's poll (GET, `If-None-Match`). The new files are routes of the same table: `GET`/`HEAD`

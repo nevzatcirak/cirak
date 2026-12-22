@@ -36,7 +36,7 @@ func scriptCapFailures(sizes map[string]int) []string {
 		}
 	}
 	if total > maxScriptsTotalBytes {
-		out = append(out, "the dashboard scripts are over the 32 KiB cap of all of them")
+		out = append(out, "the dashboard scripts are over the 40 KiB cap of all of them (D94)")
 	}
 	return out
 }
@@ -51,10 +51,11 @@ func TestS3bScriptCapBoundaries(t *testing.T) {
 		{"one script at 16384", map[string]int{"dashboard.js": 16384}, 0},
 		{"one script at 16385", map[string]int{"dashboard.js": 16385}, 1},
 		{"two scripts, total 32768", map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384}, 0},
-		{"four scripts, total 32769 with no file over its cap", map[string]int{"dashboard.js": 8192, "dashboard-list.js": 8192, "dashboard-detail.js": 8192, "dashboard-audit.js": 8193}, 1},
+		{"five scripts, total 40960 (D94)", map[string]int{"dashboard.js": 8192, "dashboard-list.js": 8192, "dashboard-detail.js": 8192, "dashboard-audit.js": 8192, "dashboard-profiles.js": 8192}, 0},
+		{"five scripts, total 40961 with no file over its cap", map[string]int{"dashboard.js": 8192, "dashboard-list.js": 8192, "dashboard-detail.js": 8192, "dashboard-audit.js": 8192, "dashboard-profiles.js": 8193}, 1},
 		{"theme.js at 1024", map[string]int{scriptTheme: 1024}, 0},
 		{"theme.js at 1025", map[string]int{scriptTheme: 1025}, 1},
-		{"theme.js is not part of the 32 KiB", map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, scriptTheme: 1024}, 0},
+		{"theme.js is not part of the 40 KiB", map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, "dashboard-detail.js": 8192, scriptTheme: 1024}, 0},
 		{"theme.js over its cap does not hide behind a small total", map[string]int{"dashboard.js": 100, scriptTheme: 4096}, 1},
 	}
 	for _, c := range cases {
@@ -77,8 +78,8 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+3 || allScripts[len(allScripts)-3] != scriptTheme || allScripts[len(allScripts)-2] != scriptExtensions || allScripts[len(allScripts)-1] != scriptTranscript {
-		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script and the transcript's (ADR-041 T5)", allScripts)
+	if len(allScripts) != len(scriptFiles)+4 || allScripts[len(allScripts)-4] != scriptTheme || allScripts[len(allScripts)-3] != scriptExtensions || allScripts[len(allScripts)-2] != scriptTranscript || allScripts[len(allScripts)-1] != scriptProfiles {
+		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5) and the profile forms' (task #1529)", allScripts)
 	}
 	for _, n := range scriptFiles {
 		if n == scriptTheme {

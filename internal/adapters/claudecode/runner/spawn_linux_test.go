@@ -82,8 +82,12 @@ func fakeCLI(i int) {
 		emit()
 		_ = syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
 		time.Sleep(time.Hour)
-	case "hang":
+	case "hang": // ends on SIGINT whatever disposition the test process inherited (a launcher may have left it ignored, and a Go child keeps that)
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGINT)
 		emit()
+		<-ch
+		_ = syscall.Kill(syscall.Getpid(), syscall.SIGKILL)
 		time.Sleep(time.Hour)
 	case "ignoreint":
 		signal.Ignore(syscall.SIGINT)
@@ -272,6 +276,20 @@ func TestRealCapAndReap(t *testing.T) {
 			t.Fatalf("the run did not end after the operator removed the child: %v", err)
 		}
 	})
+}
+
+// A test process started by a background job, nohup, cron or a CI wrapper inherits SIGINT as ignored, and a Go child keeps it ignored: the "hang" fake then never
+// ended on the cap's SIGINT and TestRealCapAndReap failed with "context deadline exceeded" (#1527). The test must not depend on how it was started: it runs
+// the first subtest again in a process that ignores SIGINT, as such a launcher does.
+func TestRealCapHoldsWhenTheTestProcessInheritedIgnoredSigint(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", `trap '' INT; exec "$0" -test.run '^TestRealCapAndReap$/^SIGINT_ends_a_hanging_child$' -test.count 1`, bin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the cap's SIGINT did not end the hanging child in a process that inherited SIGINT ignored: %v\n%s", err, out)
+	}
 }
 
 func atoi(s string) int {

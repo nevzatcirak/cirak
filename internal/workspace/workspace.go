@@ -158,6 +158,7 @@ const (
 	ReasonProfileUntrusted  = "profile_untrusted"   // the untrusted template and a profile that holds a secret (D92.3)
 	ReasonSecretExpired     = "secret_expired"      // a secret of the profile is past its expiry (A2 2.4): a closed refusal, never a half-start
 	ReasonProfileSecrets    = "profile_secrets"     // a profile with a secret and the gate of A2 section 5 not open (the probes of the W7 runbook are not shown)
+	ReasonClaudeAuthDefault = "claude_auth_default" // the default profile with Claude authentication before the live checks (D92 item 1, HP3)
 	ReasonProfileInvalid    = "profile_invalid"     // a field of the profile is outside what the render accepts
 	ReasonSecretMissing     = "secret_missing"      // a secret the workspace was rendered with is no longer in its profile (restart, HP2)
 	ReasonImage             = "workspace_image"     // the image is missing (the Bridge never pulls) or would run as root

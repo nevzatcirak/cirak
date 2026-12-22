@@ -58,8 +58,12 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 	if secs > wsrun.MaxDeadline {
 		return nil, notBuilt()
 	}
+	token, err := p.claudeToken(ctx, r) // HP3: an expired or gone token, or a gone profile, refuses before any exec exists
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
-	return &spawner{p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness}, nil
+	return &spawner{token: token, p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness}, nil
 }
 
 type spawner struct {
@@ -68,6 +72,7 @@ type spawner struct {
 	id           workspace.ID
 	work, claude string // host paths of the workspace's bind sources
 	deadline     int
+	token        bool // HP3 option A: the workspace was created with the profile's Claude token bound; the wrapper is told the PATH of the file, never the value
 	witness      func(context.Context, workspace.ID) (bool, error)
 }
 
@@ -90,6 +95,9 @@ func (s *spawner) mapSpec(sp runner.Spec) (ExecBody, error) {
 			return ExecBody{}, errUnmappable
 		}
 		seen[k] = true
+		if k == wsrun.ClaudeTokenEnv { // the Bridge never sets it: only the wrapper does, in the child, from the bound file
+			return ExecBody{}, errUnmappable
+		}
 		if k == "CLAUDE_CONFIG_DIR" {
 			if v != s.claude {
 				return ExecBody{}, errUnmappable
@@ -98,7 +106,11 @@ func (s *spawner) mapSpec(sp runner.Spec) (ExecBody, error) {
 		}
 		env = append(env, k+"="+v)
 	}
-	cmd := append([]string{WrapperPath, "run", "--deadline-seconds", strconv.Itoa(s.deadline), "--", ClaudePath}, sp.Argv...)
+	pre := []string{WrapperPath, "run", "--deadline-seconds", strconv.Itoa(s.deadline)}
+	if s.token {
+		pre = append(pre, "--claude-token-file", wsrun.ClaudeTokenFile)
+	}
+	cmd := append(append(pre, "--", ClaudePath), sp.Argv...)
 	return ExecBody{AttachStdin: true, AttachStdout: true, AttachStderr: true, Env: env, WorkingDir: wd, Cmd: cmd}, nil
 }
 
@@ -413,4 +425,27 @@ func (c *execChild) GroupEmpty() (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.reaped, nil
+}
+
+// claudeToken reports whether a run of this workspace uses the profile's Claude token (option A), and refuses a run whose profile, token or expiry is no longer good.
+// Only the NAME of the bound file is read from the record; the value is never read here (the wrapper in the container reads the file).
+func (p *Provider) claudeToken(ctx context.Context, r workspace.Record) (bool, error) {
+	bound := false
+	for _, n := range r.ProfileFiles {
+		bound = bound || n == claudeTokenName
+	}
+	if !bound {
+		return false, nil
+	}
+	if p.cfg.Profiles == nil {
+		return false, profileRefusal(workspace.ReasonProfileMissing)
+	}
+	d, err := p.resolveProfile(ctx, r.Profile)
+	if err != nil {
+		return false, err
+	}
+	if err := p.checkSecrets(r.Template, d, []string{claudeTokenName}); err != nil {
+		return false, err
+	}
+	return true, nil
 }

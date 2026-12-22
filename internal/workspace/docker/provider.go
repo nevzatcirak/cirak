@@ -109,6 +109,9 @@ func New(cfg Config) (*Provider, error) {
 		if pc.Source == nil {
 			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 		}
+		if pc.CreateFile == nil {
+			pc.CreateFile = OSCreateFile
+		}
 		if pc.WriteFile == nil {
 			pc.WriteFile = OSWriteFile
 		}
