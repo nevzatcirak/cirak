@@ -405,7 +405,7 @@ func TestDockerWithTheTwoUserClaudeModeIsRefused(t *testing.T) {
 		if tc.refused != (err != nil) {
 			t.Errorf("%s: refused=%v err=%v", name, tc.refused, err)
 		}
-		if tc.refused && (!strings.Contains(err.Error(), "single_user") || !strings.Contains(err.Error(), "DQ-4")) {
+		if tc.refused && (!strings.Contains(err.Error(), "single_user") || !strings.Contains(err.Error(), "D95 item 4") || strings.Contains(err.Error(), "DQ-4")) {
 			t.Errorf("%s: the refusal does not say why: %v", name, err)
 		}
 	}

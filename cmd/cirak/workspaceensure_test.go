@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -21,11 +22,44 @@ type fakeWS struct {
 	starts   int32
 	failNext error // the next Create creates the workspace and then answers this error (a lost response)
 	quota    bool
+	// barrier, when set, makes a List wait until a second List is in flight (or a timeout): without a lock around list-then-create, two callers are then both past
+	// List before either Create, which is the interleaving the lock exists to prevent (review #1539 P2-1).
+	barrier *listBarrier
+	// createHook runs inside Create before the workspace is made (used to hold one root's create while another root is ensured).
+	createHook func(workspace.Spec)
+	listHook   func(context.Context)
+}
+
+type listBarrier struct {
+	mu      sync.Mutex
+	n       int
+	ch      chan struct{}
+	timeout time.Duration
+}
+
+func newListBarrier() *listBarrier {
+	return &listBarrier{ch: make(chan struct{}), timeout: 150 * time.Millisecond}
+}
+
+func (b *listBarrier) arrive() {
+	b.mu.Lock()
+	b.n++
+	if b.n == 2 {
+		close(b.ch)
+	}
+	b.mu.Unlock()
+	select {
+	case <-b.ch:
+	case <-time.After(b.timeout):
+	}
 }
 
 func newFakeWS() *fakeWS { return &fakeWS{byID: map[workspace.ID]workspace.Workspace{}} }
 
 func (f *fakeWS) Create(_ context.Context, s workspace.Spec) (workspace.Workspace, error) {
+	if f.createHook != nil {
+		f.createHook(s)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	atomic.AddInt32(&f.creates, 1)
@@ -53,7 +87,13 @@ func (f *fakeWS) Start(_ context.Context, id workspace.ID) error {
 	f.byID[id] = w
 	return nil
 }
-func (f *fakeWS) List(context.Context) ([]workspace.Workspace, error) {
+func (f *fakeWS) List(ctx context.Context) ([]workspace.Workspace, error) {
+	if f.listHook != nil {
+		f.listHook(ctx)
+	}
+	if f.barrier != nil {
+		f.barrier.arrive()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []workspace.Workspace
@@ -104,6 +144,7 @@ func TestTheFirstCreateMakesTheWorkspaceAndLaterOnesFindIt(t *testing.T) {
 
 func TestConcurrentFirstCreatesMakeOneWorkspace(t *testing.T) {
 	f := newFakeWS()
+	f.barrier = newListBarrier()
 	e := newEnsurer(f, "b1")
 	var wg sync.WaitGroup
 	dirs := make(chan string, 32)
@@ -175,5 +216,77 @@ func TestOnlyATemplatedRootAndACleanRelativeSubdirectoryHaveAWorkDirectory(t *te
 	}
 	if f.creates != 0 {
 		t.Errorf("a refused request made a workspace (%d)", f.creates)
+	}
+}
+
+// Review #1539 P3-1: the lock is per root. A slow create of one root's workspace does not hold the ensure of another root.
+func TestASlowCreateOfOneRootDoesNotHoldAnotherRoot(t *testing.T) {
+	f := newFakeWS()
+	hold, entered := make(chan struct{}), make(chan struct{}, 1)
+	f.createHook = func(s workspace.Spec) {
+		if s.Root == "/srv/go" {
+			entered <- struct{}{}
+			<-hold
+		}
+	}
+	e := newEnsurer(f, "b1")
+	done := make(chan error, 1)
+	go func() { _, _, err := e.WorkDir(context.Background(), "/srv/go", ""); done <- err }()
+	<-entered
+	other := make(chan error, 1)
+	go func() { _, _, err := e.WorkDir(context.Background(), "/srv/py", ""); other <- err }()
+	select {
+	case err := <-other:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the ensure of another root waited for a create that holds only its own root")
+	}
+	close(hold)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Review #1539 P3-1: the provider calls of one ensure are bounded by a deadline of the ensurer's own, whatever the caller's context is.
+func TestAnEnsureHasADeadlineOfItsOwn(t *testing.T) {
+	f := newFakeWS()
+	var got time.Time
+	f.createHook = func(workspace.Spec) {}
+	e := newEnsurer(f, "b1")
+	e.timeout = 50 * time.Millisecond
+	f.listHook = func(ctx context.Context) {
+		d, ok := ctx.Deadline()
+		if !ok {
+			t.Error("the provider was called with a context that has no deadline")
+		}
+		got = d
+	}
+	if _, _, err := e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got.IsZero() || time.Until(got) > time.Second {
+		t.Errorf("deadline %v", got)
+	}
+}
+
+// Review #1539 P3-2: a workspace found under the fixed ID must be the root's own: another root or template there is refused, never used.
+func TestAFoundWorkspaceOfAnotherRootOrTemplateIsRefused(t *testing.T) {
+	for name, w := range map[string]workspace.Workspace{
+		"another root":     {Root: "/srv/elsewhere", Template: "go-worker", Status: workspace.StatusRunning},
+		"another template": {Root: "/srv/go", Template: "py-worker", Status: workspace.StatusRunning},
+	} {
+		f := newFakeWS()
+		w.ID = workspaceIDFor("b1", "/srv/go")
+		f.byID[w.ID] = w
+		_, _, err := newEnsurer(f, "b1").WorkDir(context.Background(), "/srv/go", "")
+		var we *workspace.Error
+		if !errors.As(err, &we) || we.Reason != workspace.ReasonSpecConflict {
+			t.Errorf("%s: %v", name, err)
+		}
+		if f.starts != 0 {
+			t.Errorf("%s: a mismatched workspace was started", name)
+		}
 	}
 }
