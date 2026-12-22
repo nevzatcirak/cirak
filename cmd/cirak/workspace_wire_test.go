@@ -301,3 +301,177 @@ func TestTheBridgeIdentityFileIsReadOnlyWhenItIsExactlyAPrivateFileOfThisUser(t 
 		t.Error("a linked identity file is followed")
 	}
 }
+
+// ---- F1516-FIX-A (task #1523, review #1518 of PR #1516) ----
+
+// P1-1: the single-user runner hands the spawner RESOLVED run directories. A state_dir that is a link must not make `<id>/work` and `<id>/claude` look like a host path.
+func TestASymlinkedStateDirectoryIsResolvedOnceAndNeverRoutesToTheHost(t *testing.T) {
+	env, state, sock := wireEnv(t, nil)
+	real := state + "-real"
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, state); err != nil {
+		t.Fatal(err)
+	}
+	uid := os.Geteuid()
+	deps := workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}
+	s, ts, err := workspaceStartupFull(env, uid, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := openWorkspaceRuntime(env, uid, s, ts, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	const id = "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	host := markSpawner{"host"}
+	sp := rt.Spawner(host)
+	which := func(dir string) string {
+		_, err := sp.Start(runner.Spec{Path: "/x", Dir: dir})
+		if err == nil {
+			return "none"
+		}
+		return err.Error()
+	}
+	resolved, _ := filepath.EvalSymlinks(real)
+	for name, dir := range map[string]string{"resolved claude": resolved + "/" + id + "/claude", "resolved state": resolved, "the link spelling's claude": state + "/" + id + "/claude", "the link spelling": state} {
+		if w := which(dir); w != errRouterRefused.Error() {
+			t.Errorf("%s (%s) went to %q, want the refusal", name, dir, w)
+		}
+	}
+	// a work directory, in either spelling, is never the host's: the resolved one is asked of the provider (unknown workspace: a closed error), the link spelling is refused
+	for name, dir := range map[string]string{"resolved work": resolved + "/" + id + "/work", "link work": state + "/" + id + "/work"} {
+		if w := which(dir); w == "host" || w == "none" {
+			t.Errorf("%s went to %q", name, w)
+		}
+	}
+	if w := which(resolved + "/" + id + "/work"); !strings.Contains(w, workspace.ReasonUnknown) {
+		t.Errorf("the resolved work directory did not reach the provider: %q", w)
+	}
+	if which("/srv/repos/proj") != "host" {
+		t.Error("a host root no longer goes to the host")
+	}
+	if rt.StateDir() != resolved {
+		t.Errorf("the runtime's state directory %q is not the resolved one %q", rt.StateDir(), resolved)
+	}
+}
+
+// P2-1: a read-only ingress validates the workspace settings and builds nothing: no file, no lock.
+func TestAReadOnlyStartValidatesTheWorkspaceSettingsAndBuildsNothing(t *testing.T) {
+	env, state, sock := wireEnv(t, nil)
+	deps := workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}
+	rt, err := startWorkspaces(env, os.Geteuid(), deps, true)
+	if err != nil || rt != nil {
+		t.Fatalf("read-only: %v %v", rt, err)
+	}
+	if _, err := os.Lstat(state); !os.IsNotExist(err) {
+		t.Errorf("a read-only start touched the state directory: %v", err)
+	}
+	// the same read-only start still refuses what the writer refuses
+	if _, err := startWorkspaces(env, os.Geteuid(), workspaceDeps{fs: goodSocketFS(sock, 0), procNet: netFor("", "")}, true); err == nil {
+		t.Error("a read-only start accepted a root-owned socket")
+	}
+	// a writer takes the lock; a read-only start next to it neither fails nor changes anything
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w, err := startWorkspaces(env, os.Geteuid(), deps, false)
+	if err != nil || w == nil {
+		t.Fatalf("writer: %v %v", w, err)
+	}
+	defer w.Close()
+	if r, err := startWorkspaces(env, os.Geteuid(), deps, true); err != nil || r != nil {
+		t.Errorf("a read-only start beside the writer: %v %v", r, err)
+	}
+}
+
+// P2-2: only the single-user Claude mode takes the router; with the two-user mode a run would start on the host, so it is refused until DQ-4 is decided.
+func TestDockerWithTheTwoUserClaudeModeIsRefused(t *testing.T) {
+	_, _, sock := wireEnv(t, nil)
+	deps := workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}
+	for name, tc := range map[string]struct {
+		extra   map[string]string
+		refused bool
+	}{
+		"claude off":              {nil, false},
+		"two_user with a command": {map[string]string{"CIRAK_CLAUDE_COMMAND": "/opt/claude/bin/claude"}, true},
+		"explicit two_user":       {map[string]string{"CIRAK_CLAUDE_COMMAND": "/opt/claude/bin/claude", "CIRAK_CLAUDE_MODE": "two_user"}, true},
+		"single_user":             {map[string]string{"CIRAK_CLAUDE_COMMAND": "/opt/claude/bin/claude", "CIRAK_CLAUDE_MODE": "single_user"}, false},
+	} {
+		env, _, _ := wireEnv(t, tc.extra)
+		_, err := workspaceStartupWith(env, os.Geteuid(), deps)
+		if tc.refused != (err != nil) {
+			t.Errorf("%s: refused=%v err=%v", name, tc.refused, err)
+		}
+		if tc.refused && (!strings.Contains(err.Error(), "single_user") || !strings.Contains(err.Error(), "DQ-4")) {
+			t.Errorf("%s: the refusal does not say why: %v", name, err)
+		}
+	}
+	// the host provider is not touched by the rule
+	if _, err := workspaceStartupWith(wsEnv(t, "", "-", map[string]string{"CIRAK_CLAUDE_COMMAND": "/opt/claude/bin/claude"}), os.Geteuid(), deps); err != nil {
+		t.Errorf("host with a two-user Claude: %v", err)
+	}
+}
+
+// P3-1: an empty or relative directory is never a host run in the router, and a state directory of "/" is refused at startup.
+func TestTheRouterRefusesAnEmptyOrRelativeDirectoryAndStartupRefusesARootStateDirectory(t *testing.T) {
+	r := newWorkspaceRouter("/var/lib/cirak/ws-state", markSpawner{"host"}, func(workspace.ID) (runner.Spawner, error) { return markSpawner{"ws"}, nil })
+	for _, dir := range []string{"", ".", "rel/x", "work", ".."} {
+		if _, err := r.Start(runner.Spec{Path: "/x", Dir: dir}); err == nil || err.Error() != errRouterRefused.Error() {
+			t.Errorf("Dir %q: %v", dir, err)
+		}
+	}
+	env, _, sock := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_STATE_DIR": "/"})
+	_, err := workspaceStartupWith(env, os.Geteuid(), workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")})
+	if err == nil || !strings.Contains(err.Error(), "state_dir") {
+		t.Errorf("state_dir /: %v", err)
+	}
+}
+
+// P3-2: the identity file is never seen empty or half written, and a crash leaves no zero-byte file to refuse.
+func TestTheBridgeIdentityIsMadeCompleteOrNotAtAll(t *testing.T) {
+	dir := realDir(t)
+	const n = 16
+	ids := make(chan string, n)
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			id, err := ensureBridgeID(dir)
+			ids <- id
+			errs <- err
+		}()
+	}
+	first := ""
+	for i := 0; i < n; i++ {
+		id, err := <-ids, <-errs
+		if err != nil {
+			t.Fatalf("a concurrent start: %v", err)
+		}
+		if first == "" {
+			first = id
+		} else if id != first {
+			t.Fatalf("two identities: %q %q", first, id)
+		}
+	}
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != 1 || ents[0].Name() != bridgeIDFile {
+		t.Errorf("leftovers beside the identity file: %v", ents)
+	}
+}
+
+// P3-4: a link is never followed, even to a file that would otherwise be accepted (the earlier test linked to a file refused for its mode).
+func TestAnIdentityFileThatIsALinkToAGoodFileIsRefused(t *testing.T) {
+	dir, other := realDir(t), realDir(t)
+	good := filepath.Join(other, "good")
+	if err := os.WriteFile(good, []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(good, filepath.Join(dir, bridgeIDFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureBridgeID(dir); err == nil {
+		t.Error("a link to a good identity file is followed")
+	}
+}
