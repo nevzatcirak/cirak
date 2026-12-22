@@ -70,8 +70,8 @@ func TestProfileFieldsAreVersionedThroughTheSocket(t *testing.T) {
 	if w := rig.post("/profiles/default", fields(1)); w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"stale"`) {
 		t.Errorf("a stale version: %d %q", w.Code, w.Body.String())
 	}
-	if w := rig.post("/profiles/work", fields(0)); w.Code != 400 {
-		t.Errorf("version 0: %d", w.Code)
+	if w := rig.post("/profiles/work", fields(-1)); w.Code != 400 {
+		t.Errorf("version -1: %d", w.Code) // version 0 is a create (task #1529, profilesform_test.go)
 	}
 	if w := rig.post("/profiles/nope", fields(5)); w.Code != 404 || !strings.Contains(w.Body.String(), "not_found") {
 		t.Errorf("an unknown profile: %d %q", w.Code, w.Body.String())
@@ -325,7 +325,7 @@ func TestChatSeesNamesAndDescriptionsOnly(t *testing.T) {
 	rig := newHPRig(t, "")
 	rig.post("/profiles/default", `{"version":1,"description":"for the team","model":"claude-opus-5-5","git_name":"A","git_email":"a@b.example"}`)
 	rig.post("/profiles/default/secrets/k", `{"action":"set","value":"`+hpCanary+`"}`)
-	rig.post("/profiles/work", `{"version":0,"description":"x","model":"","git_name":"","git_email":""}`) // refused: new profiles are made with version 1 only via the store
+	rig.post("/profiles/work", `{"version":-1,"description":"x","model":"","git_name":"","git_email":""}`) // refused: a negative version is no version
 	if _, err := rig.svc.store.SetFields("paths", 0, profiles.Fields{Description: "see /etc/passwd"}); err != nil {
 		t.Fatal(err)
 	}

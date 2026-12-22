@@ -34,6 +34,20 @@ func OSWriteFile(path string, data []byte, perm os.FileMode) error {
 	return f.Close()
 }
 
+// OSCreateFile makes a file that does not exist: O_EXCL, never through a link, never over an existing name (a file, a link or a second name of another file is refused, not
+// truncated). It is the write of the Claude login seed, which the CLI may later rewrite itself (C P3-3).
+func OSCreateFile(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
 // maxPinnedSettings bounds what OSReadFile returns: the pinned settings.json is small.
 const maxPinnedSettings = 1 << 20
 

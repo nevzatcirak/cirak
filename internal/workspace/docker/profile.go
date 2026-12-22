@@ -28,13 +28,22 @@ type ProfilesConfig struct {
 	SecretsGate bool
 	// SecretGroup picks the shape of a secret file: false is 0600 Bridge-owned, true is 0640 with the workspace group. Neither is assumed to work: the W7 probe decides.
 	SecretGroup bool
-	WriteFile   func(path string, data []byte, perm os.FileMode) error // default OSWriteFile
-	ReadFile    func(path string) ([]byte, error)                      // default OSReadFile
+	// ClaudeAuthDefault lets the profile `default` carry Claude authentication. D92 item 1: it does not until `apiKeySource` and a completed worker-profile run are shown live,
+	// so it stays false; every other profile may carry it.
+	ClaudeAuthDefault bool
+	WriteFile         func(path string, data []byte, perm os.FileMode) error // default OSWriteFile
+	CreateFile        func(path string, data []byte, perm os.FileMode) error // default OSCreateFile: the Claude login seed is made only where no file is
+	ReadFile          func(path string) ([]byte, error)                      // default OSReadFile
 }
 
 const (
-	profileDirName  = "profile"
-	gitconfigName   = "gitconfig"
+	profileDirName = "profile"
+	gitconfigName  = "gitconfig"
+	// DESIGN-QUESTION (C #1520 finding 4, for #1517 HP4 and its fix F1517-FIX-D): an OpenCode body must not name claude_oauth_token or claude_credentials as a provider key
+	// reference, or the value would be inlined into a mounted file any process of the container reads. HP3 holds the names here; once #1517 merges, its reserved-name
+	// constants are the one list and these two should be taken from it (not done: #1517 has not merged).
+	claudeTokenName = "claude_oauth_token" // option A (A2 2.3): bound read-only; the wrapper in the container reads it
+	claudeCredsName = "claude_credentials" // option B: seeds the workspace's claude directory; never bound
 	gitconfigTarget = "/home/ws/.gitconfig"
 	secretsTarget   = "/run/secrets/"
 	maxSecretBytes  = 64 << 10
@@ -145,6 +154,22 @@ type profilePlan struct {
 	files []string
 }
 
+// checkClaude is the rule of HP3 for a profile's Claude authentication: the two options are one or the other, and the profile `default` carries neither until the switch.
+func (p *Provider) checkClaude(d workspace.ProfileData) error {
+	var tok, cred bool
+	for _, s := range d.Secrets {
+		tok = tok || s.Name == claudeTokenName
+		cred = cred || s.Name == claudeCredsName
+	}
+	switch {
+	case tok && cred:
+		return profileInvalid()
+	case (tok || cred) && d.Name == workspace.DefaultProfile && !p.cfg.Profiles.ClaudeAuthDefault:
+		return profileRefusal(workspace.ReasonClaudeAuthDefault)
+	}
+	return nil
+}
+
 // planProfile is every refusal of a create that names a profile, before the daemon or the disk is touched. nil, nil: the template uses no profile. A template of a format 1
 // file has none at all, whatever the provider's store holds (A2: only a format 2 template without the field uses `default`; review #1505 P2-1).
 func (p *Provider) planProfile(ctx context.Context, tplName string, tpl workspace.Template) (*profilePlan, error) {
@@ -159,6 +184,9 @@ func (p *Provider) planProfile(ctx context.Context, tplName string, tpl workspac
 	}
 	d, err := p.resolveProfile(ctx, tpl.ProfileName())
 	if err != nil {
+		return nil, err
+	}
+	if err := p.checkClaude(d); err != nil {
 		return nil, err
 	}
 	if err := p.checkSecrets(tplName, d, nil); err != nil {
@@ -221,19 +249,21 @@ func (p *Provider) privateDir(path string) error {
 }
 
 // groupShape gives a file the dedicated group and 0640.
-func (p *Provider) groupShape(path string) error {
+func (p *Provider) groupShape(path string) error { return p.groupMode(path, 0o640) }
+
+func (p *Provider) groupMode(path string, mode os.FileMode) error {
 	gid, err := p.cfg.FS.LookupGroup(p.cfg.Group)
 	if err != nil || gid == p.cfg.BridgeGID || gid == 0 {
 		return refuseOwnership()
 	}
-	if p.cfg.FS.Chown(path, -1, int(gid)) != nil || p.cfg.FS.Chmod(path, 0o640) != nil {
+	if p.cfg.FS.Chown(path, -1, int(gid)) != nil || p.cfg.FS.Chmod(path, mode) != nil {
 		return refuseOwnership()
 	}
 	return nil
 }
 
 // renderFiles writes the named files of d into `<state>/<id>/profile/`: the git identity and the secrets' values. The gitconfig of a profile that has no identity (any more) is written empty, because its mount exists; a secret the profile does not have is refused earlier (checkSecrets), never skipped here.
-func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace.ProfileData, names []string) error {
+func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace.ProfileData, names []string, seed bool) error {
 	pc := p.cfg.Profiles
 	root := filepath.Join(p.cfg.StateDir, string(id), profileDirName)
 	if len(names) == 0 {
@@ -252,6 +282,25 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 			}
 			if err := p.groupShape(path); err != nil {
 				return err
+			}
+			continue
+		}
+		if n == claudeCredsName { // option B: seed the workspace's claude directory once, at create (the CLI may refresh it; a restart never writes it again)
+			if !seed {
+				continue
+			}
+			val, err := p.readSecret(ctx, d.Name, n)
+			if err != nil {
+				return err
+			}
+			seedPath := filepath.Join(p.cfg.StateDir, string(id), "claude", ".credentials.json")
+			werr := pc.CreateFile(seedPath, val, 0o600)
+			clear(val)
+			if werr != nil {
+				return unavailable()
+			}
+			if pc.SecretGroup { // the CLI in the container may write it: the workspace group, 0660 (UNVERIFIED shape, the W7 probe)
+				return p.groupMode(seedPath, 0o660)
 			}
 			continue
 		}
@@ -330,7 +379,7 @@ func (p *Provider) ensureModel(id workspace.ID, model string) (string, error) {
 
 // renderProfile is the render of a create: the files, then the model.
 func (p *Provider) renderProfile(ctx context.Context, id workspace.ID, plan *profilePlan) error {
-	if err := p.renderFiles(ctx, id, plan.data, plan.files); err != nil {
+	if err := p.renderFiles(ctx, id, plan.data, plan.files, true); err != nil {
 		return err
 	}
 	if plan.data.Model != "" {
@@ -346,6 +395,9 @@ func profileMounts(stateDir string, id workspace.ID, files []string) []mount {
 	root := filepath.Join(stateDir, string(id), profileDirName)
 	var m []mount
 	for _, n := range files {
+		if n == claudeCredsName {
+			continue // seeded into the claude directory, never bound
+		}
 		if n == gitconfigName {
 			m = append(m, mount{Type: "bind", Source: filepath.Join(root, gitconfigName), Target: gitconfigTarget, ReadOnly: true})
 			continue
@@ -369,6 +421,9 @@ func (p *Provider) refreshProfile(ctx context.Context, r *workspace.Record) erro
 	if err != nil {
 		return err
 	}
+	if err := p.checkClaude(d); err != nil {
+		return err
+	}
 	var bound []string
 	for _, n := range r.ProfileFiles {
 		if n != gitconfigName {
@@ -381,7 +436,7 @@ func (p *Provider) refreshProfile(ctx context.Context, r *workspace.Record) erro
 	if err := p.checkSecrets(r.Template, d, bound); err != nil {
 		return err
 	}
-	if err := p.renderFiles(ctx, r.ID, d, r.ProfileFiles); err != nil {
+	if err := p.renderFiles(ctx, r.ID, d, r.ProfileFiles, false); err != nil {
 		return err
 	}
 	modelOK := true

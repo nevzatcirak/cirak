@@ -165,7 +165,7 @@ func (d *fakeDaemon) serveExec(w http.ResponseWriter, r *http.Request, p string,
 				_, _ = se.Write([]byte("DAEMONSECRET"))
 			} else {
 				args := append([]string(nil), cmd[1:]...)
-				o := wsrun.Options{Stdin: rw, Stdout: so, Stderr: se, Grace: 300 * time.Millisecond, GroupWait: 2 * time.Second, Dir: mapPath(c, e.Body["WorkingDir"].(string))}
+				o := wsrun.Options{Stdin: rw, Stdout: so, Stderr: se, Grace: 300 * time.Millisecond, GroupWait: 2 * time.Second, Dir: mapPath(c, e.Body["WorkingDir"].(string)), TokenFile: mapPath(c, wsrun.ClaudeTokenFile)} // HP3: the token file as the bind maps it
 				o.Dial = relayDial
 				mode := claudeMode
 				for i, a := range args {

@@ -31,8 +31,8 @@ func TestTheProfilePageListsItsWorkspacesWithTheVersionInUseAndTheStaleMark(t *t
 			t.Errorf("the page lacks %q\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "<form") || strings.Contains(body, "<input") {
-		t.Error("the page has a form")
+	if strings.Contains(body, `data-workspace="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"><td><code>ws_aaaaaaaaaaaaaaaaaaaaaaaaaa</code></td><td>4</td><td>4</td><td>current</td><td>`) {
+		t.Error("the workspace rows carry a control")
 	}
 }
 

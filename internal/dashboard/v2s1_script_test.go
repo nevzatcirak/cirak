@@ -36,8 +36,8 @@ func TestV2S1ScriptHygiene(t *testing.T) {
 		all.WriteString(code)
 		for _, bad := range forbiddenScriptAPIs {
 			re := bad.re
-			if name == scriptExtensions && bad.what == "a write method" {
-				re = `method:\s*'(PUT|PATCH|DELETE)'` // D85 item 4: the one POST of the dashboard scripts, and no other write method (extensions_script_test.go)
+			if (name == scriptExtensions || name == scriptProfiles) && bad.what == "a write method" {
+				re = `method:\s*'(PUT|PATCH|DELETE)'` // D85 item 4 and task #1529: the two writing scripts POST only (extensions_test.go, profiles_form_test.go)
 			}
 			if regexp.MustCompile(re).MatchString(code) {
 				t.Errorf("%s uses %s", name, bad.what)
@@ -57,11 +57,11 @@ func TestV2S1ScriptHygiene(t *testing.T) {
 	}
 }
 
-// D34: the size caps of one script and of the four dashboard*.js together (ADR-023 A1.6, as amended); theme.js has its
-// own cap (maxThemeBytes, s3b_test.go).
+// D34: the size caps of one script and of the dashboard*.js scripts together (ADR-023 A1.6, as amended); theme.js has its
+// own cap (maxThemeBytes, s3b_test.go). D94 (2026-12-22) raised the sum from 32 KiB to 40 KiB (40 960 bytes) for the harness profile forms; no named exception.
 const (
 	maxScriptBytes       = 16 << 10
-	maxScriptsTotalBytes = 32 << 10
+	maxScriptsTotalBytes = 40 << 10
 )
 
 // forbiddenScriptAPIs is the A1.6 list; the scan runs on every script file. localStorage is not in it: it is allowed

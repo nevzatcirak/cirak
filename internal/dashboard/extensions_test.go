@@ -235,9 +235,9 @@ func TestExtensionsScriptIsOnePinnedPost(t *testing.T) {
 	if m := regexp.MustCompile(`method:\s*'(\w+)'`).FindAllStringSubmatch(js, -1); len(m) != 1 || m[0][1] != "POST" {
 		t.Errorf("methods: %v", m)
 	}
-	// no other script may POST
+	// no other script may POST but the profile forms' (pinned in profiles_form_test.go)
 	for _, name := range allScripts {
-		if name == scriptExtensions {
+		if name == scriptExtensions || name == scriptProfiles {
 			continue
 		}
 		o, _ := os.ReadFile("assets/" + name)

@@ -10,7 +10,8 @@ import (
 // The strict decoders of the two console bodies (the gate re-encodes what these accept; the Bridge decodes it again). A body is exactly one JSON object whose keys are
 // exactly the closed set (matched byte for byte: Go's own decoder would also match a key in another case), with no duplicate key and nothing after it.
 
-// FieldsRequest is the body of POST /profiles/{name}: the version the form was rendered from and the non-secret fields.
+// FieldsRequest is the body of POST /profiles/{name}: the version the form was rendered from (0: a create, which the store refuses for a profile that
+// exists, task #1529) and the non-secret fields.
 type FieldsRequest struct {
 	Version int    `json:"version"`
 	Fields  Fields `json:"-"`
@@ -79,7 +80,7 @@ func DecodeFields(raw []byte) (FieldsRequest, bool) {
 		return FieldsRequest{}, false
 	}
 	var req FieldsRequest
-	if json.Unmarshal(m["version"], &req.Version) != nil || req.Version < 1 || req.Version > 1<<30 || string(bytes.TrimSpace(m["version"])) != itoa(req.Version) {
+	if json.Unmarshal(m["version"], &req.Version) != nil || req.Version < 0 || req.Version > 1<<30 || string(bytes.TrimSpace(m["version"])) != itoa(req.Version) {
 		return FieldsRequest{}, false
 	}
 	for k, dst := range map[string]*string{"description": &req.Fields.Description, "model": &req.Fields.Model, "git_name": &req.Fields.GitName, "git_email": &req.Fields.GitEmail} {
