@@ -302,6 +302,11 @@ func TestTheRelayEndsAfterTheIdleLimitAndTrafficKeepsItOpen(t *testing.T) {
 	if d := time.Since(start); d < 1200*time.Millisecond {
 		t.Errorf("ended after %v", d)
 	}
+	// the end by idleness closes the port's side too: the server reads to the end of the stream, not to a timeout
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.Copy(io.Discard, c); err != nil {
+		t.Errorf("the connection to the port was left open after the idle end: %v", err)
+	}
 }
 
 // A dial that fails is a closed exit with a fixed text: nothing of the error, the address or the environment is printed.
