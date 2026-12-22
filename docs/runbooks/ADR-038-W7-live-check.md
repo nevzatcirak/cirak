@@ -16,6 +16,10 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   run cap (`CIRAK_CLAUDE_RUN_MAX`, 15m by default), and the Claude spawner router (`workspacerouter.go`): a Claude run whose directory is `<state_dir>/<id>/work` goes to that
   workspace's container, every other path to the host as before, and a path inside the state directory that is not a work directory is refused. `serve` still checks before any
   listener and exits on any refusal. **Still never point the live Bridge at docker until 3.1 has a creating path:** with the provider on, no workspace exists to run in.
+- **Fail-closed rules added by the review of #1516 (task #1523):** `workspace.provider docker` is refused with `harness.claude` on in the two-user mode (only `single_user` takes the router; DQ-4);
+  `workspace.state_dir` must not be `/`; the state directory is resolved once at start (a link is followed once, and a path under the link's own spelling is refused, never run on the host);
+  a read-only ingress validates and builds nothing (no `bridge-id`, no lock). **Recovery for a bad `state_dir/bridge-id`** (not 32 hex digits, not mode 0600, a link): stop the Bridge, remove only that
+  file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`), start again; a new identity otherwise orphans the labelled containers.
 - **Nothing creates a workspace yet.** There is no `cirak` subcommand and no MCP tool that makes one: which directory a session of a templated root gets is **DESIGN-QUESTION DQ-1** of
   the report on #1508 (not decided, so not built). OpenCode in a docker workspace is refused (WIRE-2). `wslife` has no caller yet. **3.1 to 3.3 stay BLOCKED**; the probes, the
   lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body

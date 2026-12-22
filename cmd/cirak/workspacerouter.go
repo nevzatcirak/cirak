@@ -18,23 +18,47 @@ var errRouterRefused = &workspace.Error{Code: workspace.CodeForbidden, Reason: w
 
 type workspaceRouter struct {
 	state string
-	host  runner.Spawner
+	// aliases are other spellings of the state directory (the configured one when it is a link): a path under one is refused, never started on the host
+	aliases []string
+	host    runner.Spawner
 	// forWorkspace is the provider's ClaudeSpawner of one workspace; its closed refusal (a workspace the provider does not know, an apps volume that is not the pin, a template
 	// without the Claude CLI) is handed on as it is.
 	forWorkspace func(workspace.ID) (runner.Spawner, error)
 }
 
-func newWorkspaceRouter(state string, host runner.Spawner, forWorkspace func(workspace.ID) (runner.Spawner, error)) *workspaceRouter {
-	return &workspaceRouter{state: filepath.Clean(state), host: host, forWorkspace: forWorkspace}
+func newWorkspaceRouter(state string, host runner.Spawner, forWorkspace func(workspace.ID) (runner.Spawner, error), aliases ...string) *workspaceRouter {
+	r := &workspaceRouter{state: filepath.Clean(state), host: host, forWorkspace: forWorkspace}
+	for _, a := range aliases {
+		if a = filepath.Clean(a); a != r.state {
+			r.aliases = append(r.aliases, a)
+		}
+	}
+	return r
 }
 
-func (r *workspaceRouter) inside(p string) bool {
-	return p == r.state || strings.HasPrefix(p, r.state+"/")
+func (r *workspaceRouter) inside(p string) bool { return under(p, r.state) }
+
+func under(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
+
+func (r *workspaceRouter) insideAlias(p string) bool {
+	for _, a := range r.aliases {
+		if under(p, a) {
+			return true
+		}
+	}
+	return false
 }
 
 // Start implements runner.Spawner.
 func (r *workspaceRouter) Start(sp runner.Spec) (runner.Child, error) {
+	// an empty or relative directory is no host root: refused, never started on the host (review #1518 P3-1)
+	if !filepath.IsAbs(sp.Dir) {
+		return nil, errRouterRefused
+	}
 	clean := filepath.Clean(sp.Dir)
+	if r.insideAlias(sp.Dir) || r.insideAlias(clean) {
+		return nil, errRouterRefused
+	}
 	if !r.inside(sp.Dir) && !r.inside(clean) {
 		return r.host.Start(sp)
 	}

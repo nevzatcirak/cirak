@@ -178,7 +178,7 @@ func main() {
 	}
 	// ADR-038 W1/WIRE-1a: the workspace settings (host by default) are checked before any listener opens; a docker configuration that passes builds the provider, and the
 	// Claude runs of a workspace's directory go to its container. The host provider builds nothing and changes nothing.
-	wsrt, err := startWorkspaces(env, os.Geteuid(), prodWorkspaceDeps())
+	wsrt, err := startWorkspaces(env, os.Geteuid(), prodWorkspaceDeps(), cfg.readOnly)
 	if err != nil {
 		log.Fatal(err)
 	}

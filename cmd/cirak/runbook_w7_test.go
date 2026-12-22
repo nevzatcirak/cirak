@@ -142,7 +142,7 @@ func TestW7RunbookQuotesCiraksOwnOutput(t *testing.T) {
 		t.Errorf("the runbook does not name the provider's pinned API version %s", docker.APIVersion)
 	}
 	// serve exits on a refused workspace configuration before any listener
-	if !strings.Contains(readSource(t, "main.go"), "startWorkspaces(env, os.Geteuid(), prodWorkspaceDeps())\n\tif err != nil {\n\t\tlog.Fatal(err)") {
+	if !strings.Contains(readSource(t, "main.go"), "startWorkspaces(env, os.Geteuid(), prodWorkspaceDeps(), cfg.readOnly)\n\tif err != nil {\n\t\tlog.Fatal(err)") {
 		t.Fatal("serve no longer exits on a refused workspace configuration: re-read section 0 of the runbook")
 	}
 	if !strings.Contains(rb, "Still never point the live Bridge at docker until 3.1 has a creating path") {

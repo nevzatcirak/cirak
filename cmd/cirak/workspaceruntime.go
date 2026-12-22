@@ -40,19 +40,23 @@ const (
 var bridgeIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type workspaceRuntime struct {
-	provider *docker.Provider
-	registry *workspace.Registry
-	store    *overlay.Store
-	bridgeID string
-	state    string
-	runMax   time.Duration
-	once     sync.Once
+	provider   *docker.Provider
+	registry   *workspace.Registry
+	store      *overlay.Store
+	bridgeID   string
+	state      string
+	configured string
+	runMax     time.Duration
+	once       sync.Once
 }
 
 func (r *workspaceRuntime) Provider() *docker.Provider    { return r.provider }
 func (r *workspaceRuntime) Registry() *workspace.Registry { return r.registry }
 func (r *workspaceRuntime) BridgeID() string              { return r.bridgeID }
-func (r *workspaceRuntime) RunMax() time.Duration         { return r.runMax }
+
+// StateDir is the state directory as the runtime uses it: resolved once at construction (no link in it), the spelling the router and the provider share.
+func (r *workspaceRuntime) StateDir() string      { return r.state }
+func (r *workspaceRuntime) RunMax() time.Duration { return r.runMax }
 
 // Close releases the registry's lock. It stops no workspace: a Bridge that restarts finds them as it left them. Safe to call twice and on nil.
 func (r *workspaceRuntime) Close() {
@@ -67,7 +71,7 @@ func (r *workspaceRuntime) Spawner(host runner.Spawner) runner.Spawner {
 	if r == nil {
 		return host
 	}
-	return newWorkspaceRouter(r.state, host, r.provider.ClaudeSpawner)
+	return newWorkspaceRouter(r.state, host, r.provider.ClaudeSpawner, r.configured)
 }
 
 // workspaceSpawnerFor is the one place the harness takes its spawner from: the router with a runtime, the host spawner as it is without.
@@ -76,12 +80,14 @@ func workspaceSpawnerFor(r *workspaceRuntime, host runner.Spawner) runner.Spawne
 }
 
 // startWorkspaces validates the workspace settings (the same function as `cirak config check`) and, for the docker provider, builds the runtime. The host provider returns nil.
-func startWorkspaces(env func(string) string, uid int, d workspaceDeps) (*workspaceRuntime, error) {
+//
+// A read-only ingress (review #1518 P2-1) validates only: it makes no file and takes no lock, so it cannot demote the writer that owns the state directory.
+func startWorkspaces(env func(string) string, uid int, d workspaceDeps, readOnly bool) (*workspaceRuntime, error) {
 	s, ts, err := workspaceStartupFull(env, uid, d)
 	if err != nil {
 		return nil, err
 	}
-	if s.Provider != "docker" {
+	if s.Provider != "docker" || readOnly {
 		return nil, nil
 	}
 	return openWorkspaceRuntime(env, uid, s, ts, d)
@@ -91,6 +97,14 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	if s.Provider != "docker" || ts == nil {
 		return nil, errors.New("workspace runtime: only for workspace.provider docker with a templates file")
 	}
+	// Resolve the state directory ONCE (review #1518 P1-1): the single-user runner hands the spawner resolved run directories, so the router and the provider must
+	// share that spelling, or a state_dir that is a link would make a workspace's own directories look like host paths.
+	configured := s.StateDir
+	real, err := filepath.EvalSymlinks(s.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("workspace.state_dir: %w", err)
+	}
+	s.StateDir = real
 	id, err := ensureBridgeID(s.StateDir)
 	if err != nil {
 		return nil, fmt.Errorf("workspace.state_dir: %w", err)
@@ -137,49 +151,83 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		store.Close()
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, runMax: runMax}, nil
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax}, nil
 }
 
-// ensureBridgeID reads the bridge identity file of the state directory, or makes it: 16 random bytes in hex, mode 0600, created exclusively and never through a link. A
-// file that is not exactly that is refused.
+// ensureBridgeID reads the bridge identity file of the state directory, or makes it: 16 random bytes in hex, mode 0600, never through a link. It is written to a temporary
+// file and linked into place, so the identity file is never seen empty or half written and a crash leaves no zero-byte file to refuse (review #1518 P3-2). A file that is
+// not exactly that is refused. Recovery for a bad file: stop the Bridge, remove `bridge-id` only when no workspace container carries the old `cirak.bridge` label, start again.
 func ensureBridgeID(stateDir string) (string, error) {
 	path := filepath.Join(stateDir, bridgeIDFile)
-	for tries := 0; tries < 2; tries++ {
-		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	for tries := 0; tries < 8; tries++ {
+		id, err := readBridgeID(path)
 		if err == nil {
-			defer f.Close()
-			fi, serr := f.Stat()
-			if serr != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || fi.Size() != 32 {
-				return "", errors.New(bridgeIDFile + " is not a private regular file of 32 hex digits")
-			}
-			if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() || st.Nlink != 1 {
-				return "", errors.New(bridgeIDFile + " is not this user's single-link file")
-			}
-			b, rerr := io.ReadAll(io.LimitReader(f, 33))
-			if rerr != nil || !bridgeIDPattern.Match(b) {
-				return "", errors.New(bridgeIDFile + " is not 32 hex digits")
-			}
-			return string(b), nil
+			return id, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return "", errors.New(bridgeIDFile + " cannot be opened")
+			if errors.Is(err, errBridgeIDBusy) {
+				time.Sleep(20 * time.Millisecond) // another Bridge process is linking it into place right now
+				continue
+			}
+			return "", err
 		}
 		var raw [16]byte
 		if _, rerr := io.ReadFull(cryptorand.Reader, raw[:]); rerr != nil {
 			return "", errors.New("no random source for " + bridgeIDFile)
 		}
-		w, werr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		var suffix [6]byte
+		_, _ = io.ReadFull(cryptorand.Reader, suffix[:])
+		tmp := filepath.Join(stateDir, "."+bridgeIDFile+"."+hex.EncodeToString(suffix[:])+".tmp")
+		w, werr := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 		if werr != nil {
-			continue // another Bridge process made it between the two calls: read it
+			return "", errors.New(bridgeIDFile + " cannot be written")
 		}
 		_, e1 := w.WriteString(hex.EncodeToString(raw[:]))
 		e2 := w.Sync()
 		if e := errors.Join(e1, e2, w.Close()); e != nil {
-			_ = os.Remove(path)
+			_ = os.Remove(tmp)
 			return "", errors.New(bridgeIDFile + " cannot be written")
+		}
+		lerr := os.Link(tmp, path) // fails when the file exists: whoever got there first wins and is read below
+		_ = os.Remove(tmp)
+		if lerr != nil && !errors.Is(lerr, os.ErrExist) {
+			return "", errors.New(bridgeIDFile + " cannot be made")
 		}
 	}
 	return "", errors.New(bridgeIDFile + " cannot be made")
+}
+
+// errBridgeIDBusy marks a file that is only momentarily not in its final shape (a second link while the temporary name is being removed).
+var errBridgeIDBusy = errors.New("bridge identity file is being made")
+
+func readBridgeID(path string) (string, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return "", errors.New(bridgeIDFile + " cannot be opened")
+	}
+	defer f.Close()
+	fi, serr := f.Stat()
+	if serr != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || fi.Size() != 32 {
+		return "", errors.New(bridgeIDFile + " is not a private regular file of 32 hex digits")
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Geteuid() {
+		return "", errors.New(bridgeIDFile + " is not this user's file")
+	}
+	if st.Nlink != 1 {
+		if st.Nlink == 2 {
+			return "", errBridgeIDBusy
+		}
+		return "", errors.New(bridgeIDFile + " has several links")
+	}
+	b, rerr := io.ReadAll(io.LimitReader(f, 33))
+	if rerr != nil || !bridgeIDPattern.Match(b) {
+		return "", errors.New(bridgeIDFile + " is not 32 hex digits")
+	}
+	return string(b), nil
 }
 
 // wsStateStore is workspace.StateStore over the overlay store: the provider's Record and the store's WorkspaceRecord. The template state the store keeps and the provider

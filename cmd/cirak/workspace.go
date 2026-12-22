@@ -67,6 +67,15 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if err := workspace.CheckOwnRegistryCredentials(s, uint32(uid), ownerUID); err != nil {
 		return workspace.Settings{}, nil, err
 	}
+	// review #1518 P3-1: the root directory is no state directory (everything on the host would be "inside" it)
+	if s.StateDir == "/" {
+		return workspace.Settings{}, nil, errors.New("workspace.state_dir must not be /")
+	}
+	// review #1518 P2-2: only the single-user Claude mode takes the workspace router; a two-user Claude run would start on the host while the Bridge believes it is in a
+	// container, so the combination is refused (fail closed) until DESIGN-QUESTION DQ-4 of #1508 is decided.
+	if m, merr := claudeModeOf(env); merr == nil && m == claudeModeTwoUser && env("CIRAK_CLAUDE_COMMAND") != "" {
+		return workspace.Settings{}, nil, errors.New("workspace.provider docker needs harness.claude.mode single_user when Claude Code is on: the two-user mode would run on the host, not in the workspace (DQ-4 of #1508)")
+	}
 	if err := docker.CheckSocket(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid)); err != nil {
 		return workspace.Settings{}, nil, fmt.Errorf("workspace.docker.host: %w", err)
 	}
