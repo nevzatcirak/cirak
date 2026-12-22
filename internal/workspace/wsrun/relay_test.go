@@ -128,6 +128,8 @@ func TestTheRelayRefusesAnythingButTheTwoPortsAndDialsNothing(t *testing.T) {
 		"unicode digits":    {"relay", "٤٠٩٦"},
 		"wrong case":        {"Relay", "4096"},
 		"glued":             {"relay4096"},
+		"prefix glued":      {"relayx", "4096"},
+		"dot after relay":   {"relay.", "4096"},
 		"relay then run":    {"relay", "run"},
 		"version as a port": {"relay", "version"},
 	} {
@@ -169,13 +171,18 @@ func TestTheRelayCarriesAMebibyteBothWaysUnchanged(t *testing.T) {
 					return
 				}
 				defer c.Close()
-				go func() { _, _ = c.Write(down) }()
+				wdone := make(chan struct{}) // the server closes only after its own 1 MiB is written: a close under load must not cut it (review #1551 P2-1)
+				go func() { _, _ = c.Write(down); close(wdone) }()
 				b := make([]byte, len(up))
 				if _, err := io.ReadFull(c, b); err != nil {
 					got <- nil
 					return
 				}
 				got <- b
+				select {
+				case <-wdone:
+				case <-time.After(30 * time.Second):
+				}
 			}()
 			r := startRelay(t, []string{"relay", port}, d, nil)
 			go func() { _, _ = r.in.Write(up) }()
@@ -210,7 +217,7 @@ func TestTheRelayCarriesAMebibyteBothWaysUnchanged(t *testing.T) {
 			if !bytes.Equal(b, down) {
 				t.Error("the bytes on stdout are not the bytes the server sent")
 			}
-			if max > RelayChunk || max == 0 {
+			if max > 32768 || max > RelayChunk || max == 0 { // the literal 32768 too: a bound raised together with RelayChunk must fail (review #1551 P3-2)
 				t.Errorf("largest write %d, bound %d", max, RelayChunk)
 			}
 			_ = r.in.Close() // the client ends: the relay ends
@@ -256,8 +263,10 @@ func TestTheRelayEndsWhenEitherSideEnds(t *testing.T) {
 			seen <- err
 		}()
 		r := startRelay(t, []string{"relay", "8080"}, &dialRec{target: ln.Addr().String()}, nil)
-		_, _ = r.in.Write([]byte("x"))
-		_ = r.in.Close()
+		go func() { // a relay that stops reading must fail the test fast, not block the write for the whole go test timeout
+			_, _ = r.in.Write([]byte("x"))
+			_ = r.in.Close()
+		}()
 		if c := r.wait(t, 10*time.Second); c != 0 {
 			t.Errorf("exit %d", c)
 		}
@@ -279,13 +288,20 @@ func TestTheRelayEndsAfterTheIdleLimitAndTrafficKeepsItOpen(t *testing.T) {
 		}
 	}()
 	r := startRelay(t, []string{"relay", "4096"}, &dialRec{target: ln.Addr().String()}, func(o *Options) { o.RelayIdle = 400 * time.Millisecond })
-	c := <-srv
+	var c net.Conn
+	select {
+	case c = <-srv:
+	case code := <-r.code:
+		t.Fatalf("the relay ended with %d before it dialled", code)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay never dialled")
+	}
 	defer c.Close()
 	start := time.Now()
 	for i := 0; i < 8; i++ { // 8 x 150 ms = 1.2 s of traffic, three times the idle limit
 		time.Sleep(150 * time.Millisecond)
 		if i%2 == 0 {
-			_, _ = r.in.Write([]byte("a"))
+			go func() { _, _ = r.in.Write([]byte("a")) }() // never blocks the test on a relay that stopped reading
 		} else {
 			_, _ = c.Write([]byte("b"))
 		}
