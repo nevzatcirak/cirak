@@ -160,6 +160,10 @@ func (p *Provider) RefusedCalls() int64 { return p.eng.Refused() }
 func unavailable() error {
 	return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonUnavailable}
 }
+func openCodeNotWired() error {
+	return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonOpenCodeNotWired}
+}
+
 func notBuilt() error {
 	return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonNotBuilt}
 }
@@ -639,14 +643,14 @@ func (p *Provider) Archive(context.Context, workspace.ID, workspace.ArtifactSink
 // (a record that says running is not enough); a stopped, created or unknown-state workspace has no endpoint, and without an Upstream (7.4's mechanism, not built) there is none.
 func (p *Provider) OpenCode(ctx context.Context, id workspace.ID) (workspace.Endpoint, error) {
 	if p.cfg.OpenCode == nil {
-		return workspace.Endpoint{}, notBuilt()
+		return workspace.Endpoint{}, openCodeNotWired()
 	}
 	r, err := p.known(ctx, id)
 	if err != nil {
 		return workspace.Endpoint{}, err
 	}
 	if !p.openCodeFor(r.Template) || p.cfg.OpenCode.Upstream == nil {
-		return workspace.Endpoint{}, notBuilt()
+		return workspace.Endpoint{}, openCodeNotWired()
 	}
 	if err := p.verify(ctx); err != nil {
 		return workspace.Endpoint{}, err

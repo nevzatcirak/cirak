@@ -20,7 +20,7 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   `workspace.state_dir` must not be `/`; the state directory is resolved once at start (a link is followed once, and a path under the link's own spelling is refused, never run on the host);
   a read-only ingress validates and builds nothing (no `bridge-id`, no lock). **Recovery for a bad `state_dir/bridge-id`** (not 32 hex digits, not mode 0600, a link): stop the Bridge, remove only that
   file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`), start again; a new identity otherwise orphans the labelled containers.
-- **Nothing creates a workspace yet.** There is no `cirak` subcommand and no MCP tool that makes one: which directory a session of a templated root gets is **DESIGN-QUESTION DQ-1** of
+- **Nothing creates a workspace through a tool yet (WIRE-1b, task #1528).** `create_session` on a templated root is refused with `workspace_create_not_wired`; OpenCode in a docker workspace answers `workspace_opencode_not_wired`. There is no `cirak` subcommand and no MCP tool that makes one: which directory a session of a templated root gets is **DESIGN-QUESTION DQ-1** of
   the report on #1508 (not decided, so not built). OpenCode in a docker workspace is refused (WIRE-2). `wslife` has no caller yet. **3.1 to 3.3 stay BLOCKED**; the probes, the
   lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body
   (`internal/workspace/docker/body.go`, `BuildBody`). A by-hand container is **not** the provider's own create, and every verdict line says so.
@@ -294,7 +294,7 @@ Verdict line: `2.3: docker configuration accepted | FAIL (<line>)`.
 
 ### 3.1 Create one workspace
 
-**BLOCKED** (DQ-1 of #1508): the Bridge accepts `workspace.provider docker` (2.3) but no command or tool creates a workspace: the directory of a templated root's session is undecided.
+**BLOCKED** (WIRE-1b, task #1528, partly built): D95 item 1 decided the directory (`<state_dir>/<id>/work[/<subdir>]`, one workspace per templated root, made lazily); the Bridge has the lazy ensurer (`cmd/cirak/workspaceensure.go`, a fixed ID per bridge and root, found by list before it creates, started when stopped) and `create_session` on a templated root answers `FORBIDDEN workspace_create_not_wired` before anything starts (it used to create in the root's host directory). What is **not** built, so no command is written: the call from `create_session` to the ensurer, the Claude adapter's admission and `--resume` discovery under `<state_dir>/<id>/claude`, and the container's `HOME`/credentials (HP3). See DESIGN-QUESTIONs DQ-5 to DQ-7 on #1528.
 
 Who: `cirak` (the Bridge) once the wiring exists. Console: yes (creating, listing and stopping a workspace is the first row of the A2 table).
 
@@ -302,7 +302,7 @@ PASS: once it exists (ADR-038 section 11 steps 3 and 5, 7.3): a new lifecycle ro
 shows one container labelled `cirak.workspace` on its own `--internal` network, with no published port; existing host roots and sessions are untouched; `workspace.provider host`
 afterwards makes the templated root refuse `create_session` with `FORBIDDEN workspace_provider_off` and deletes nothing.
 
-Verdict line: `3.1: BLOCKED (no creating path, DQ-1)`.
+Verdict line: `3.1: BLOCKED (create_session refuses a templated root: workspace_create_not_wired)`.
 
 ### 3.2 One Claude Code worker run end to end in the workspace
 
@@ -314,7 +314,7 @@ PASS: once it exists (W4 row): the run's `Spec` becomes one exec in the containe
 stop the child and prove it reaped; `settings.json` is read-only inside; the worker profile refuses to start when the sandbox is not active. `docs/runbooks/ADR-035-S4-live-check.md`
 is the host-mode Claude check and is **not** this step.
 
-Verdict line: `3.2: BLOCKED (no workspace, DQ-1)`.
+Verdict line: `3.2: BLOCKED (no workspace session can be created yet)`.
 
 ### 3.3 One OpenCode run in the workspace
 

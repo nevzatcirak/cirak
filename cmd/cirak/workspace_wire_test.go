@@ -127,7 +127,7 @@ func TestTheRuntimeIsTheDockerProviderOverARegistryInTheStateDirectory(t *testin
 		t.Error("OpenCode in a docker workspace is not refused")
 	} else {
 		var we *workspace.Error
-		if !errors.As(err, &we) || we.Reason == "" {
+		if !errors.As(err, &we) || we.Reason != workspace.ReasonOpenCodeNotWired {
 			t.Errorf("the refusal is not a closed workspace error: %v", err)
 		}
 	}
@@ -487,5 +487,17 @@ func TestAnIdentityFileWithAnotherHardLinkIsRefused(t *testing.T) {
 	}
 	if _, err := ensureBridgeID(dir); err == nil {
 		t.Error("an identity file with two names is accepted")
+	}
+}
+
+// WIRE-1b: the runtime hands out the ensurer over its own provider, with the lifecycle's templated roots.
+func TestTheRuntimeHasAnEnsurerForItsTemplatedRoots(t *testing.T) {
+	rt, _ := wireRuntime(t)
+	defer rt.Close()
+	if rt.Ensurer() == nil || rt.Ensurer().bridge != rt.BridgeID() || rt.Ensurer().state != rt.StateDir() {
+		t.Fatalf("ensurer %+v", rt.Ensurer())
+	}
+	if len(rt.Ensurer().roots) != 1 {
+		t.Errorf("roots %v: the lifecycle's one templated root is expected", rt.Ensurer().roots)
 	}
 }
