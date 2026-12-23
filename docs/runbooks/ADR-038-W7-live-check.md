@@ -1,6 +1,6 @@
 # ADR-038 W7 live check: copy-paste runbook (rootless `cirak-ws` daemon, one image, escape probes, lifecycle, measurements)
 
-**Status: a runbook, not evidence.** Every expected output below is **UNVERIFIED**: it is what the code on `main` (`0bb2449`) and Docker's own pages say should happen, written without
+**Status: a runbook, not evidence.** Every expected output below is **UNVERIFIED**: it is what the code on `main` (`1af2255`) and Docker's own pages say should happen, written without
 access to the host. The maintainer runs it on neva-cloud (Ubuntu 24.04, arm64) and records one verdict line per step in `docs/evidence/ADR038_EVIDENCE_<date>.md`.
 
 This page is the **copy-paste form** of the W7 row (`docs/adr/ADR-038-workspace-providers.md`, section 12: "one rootless daemon, one image, one worker run end to end, escape
@@ -22,12 +22,24 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   removing its temporary name) needs nothing: the next start removes that name and keeps the identity (task #1556). **Recovery for a bad `state_dir/bridge-id`** (not 32 hex digits, not mode 0600, a link,
   another hard link that is not such a temporary name): stop the Bridge, remove only that file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`),
   start again. A new identity changes the ID of every workspace (the ID is derived from the identity and the root) and orphans the labelled containers and their workspaces.
-- **Nothing creates a workspace through a tool yet (WIRE-1b, task #1528).** `create_session` on a templated root is refused with `workspace_create_not_wired`; OpenCode in a docker workspace answers `workspace_opencode_not_wired`. There is no `cirak` subcommand and no MCP tool that makes one: D95 item 1 decided the directory (`<state_dir>/<id>/work[/<subdir>]`) and the lazy ensurer exists, but `create_session` does not call it yet (the
-  later WIRE slices; DQ-5 to DQ-9 of #1528 are the maintainer's). OpenCode in a docker workspace answers `workspace_opencode_not_wired` until its upstream is built (A3 UP2). `wslife` has no caller yet. **3.1 to 3.3 stay BLOCKED**; the probes, the
+- **Nothing creates a workspace through a tool yet (WIRE-1b, task #1528).** `create_session` on a templated root is refused with `workspace_create_not_wired`. There is no `cirak` subcommand and no MCP tool that makes one: D95 item 1 decided the directory (`<state_dir>/<id>/work[/<subdir>]`) and the lazy ensurer exists, but `create_session` does not call it yet (the
+  later WIRE slices; DQ-5 to DQ-9 of #1528 are the maintainer's). OpenCode in a docker workspace answers `workspace_opencode_not_wired` until its upstream is built (A3 UP2, task #1566). `wslife` has no caller yet (DQ-5). **3.1 to 3.3 stay BLOCKED**; the probes, the
   lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body
   (`internal/workspace/docker/body.go`, `BuildBody`). A by-hand container is **not** the provider's own create, and every verdict line says so.
+- **Merged since the first version of this page.** UP1 (task #1530, PR #1543): `cirak-ws-run relay <port>` is in the wrapper (the exact ports `4096` and `8080`, it dials `127.0.0.1` only,
+  `internal/workspace/wsrun/relay.go`), but **no Bridge code starts it** until UP2 (#1566). HP2 to HP4 (#1495, #1510, #1496, #1511): the provider renders a profile's files at create
+  and binds them read-only, but `SecretsGate` and `ClaudeAuthDefault` stay false, so **no profile with a secret is rendered** until the probes of section 8 are answered. Sections 7
+  and 8 are therefore by hand, like section 4, and each says which part waits for which task.
+- **The live config keeps `workspace.provider` `host` until section 3 passes on a scratch config.** Every step that runs Cirak uses the copy `$S/w7-config.json` of 2.3, `cirak doctor`
+  or `cirak version`. **No step of this page restarts the live Bridge.** Three things would, and each is outside the sitting: (a) the groups of 1.2 reach the running Bridge only at its
+  next restart of `$UNIT` (nothing here needs them in the running Bridge); (b) if H1 (1.3) is not done, `docs/deploy/OPENCODE-SEPARATE-USER.md` restarts `$UNIT` as that page says;
+  (c) moving the live config to `workspace.provider docker`, once section 3 passed on the scratch config, is a restart of `$UNIT` and the maintainer's own decision. The way back is not
+  one key: with `workspace.provider host`, a lifecycle root that still has a `"template"` stops the Bridge at start with
+  `lifecycle root <path> names a template, which needs a non-host workspace.provider` (`internal/workspace/settings.go`), so remove the roots' `template` keys first, then set `host`,
+  then restart; nothing under `state_dir` is deleted.
 - **RUNNABLE** marks a step that uses only commands that exist (`cirak config check`, `cirak doctor`, `cirak status`, `cirak version`, the rootless `docker` CLI, coreutils);
-  **BLOCKED** marks a step that needs a slice not on `main`: it gives the PASS criterion and what is missing, and **no command is invented for it**.
+  **BLOCKED** marks a step that needs a slice not on `main`: it gives the PASS criterion and what is missing, a `Waits for:` line names the task (or the decision) it waits for,
+  and **no command is invented for it**. A step that is RUNNABLE by hand and BLOCKED through the Bridge has both marks and one `Waits for:` line.
 - **Console:** each step says whether a console path should replace it (input for ADR-038 A2's terminal-free table, at the end of this page).
 
 ## Terminals: one, as root
@@ -47,6 +59,24 @@ BRHOME=$(getent passwd cirak | cut -d: -f6)
 ws() { runuser -u cirak-ws -- env HOME=/var/lib/cirak-ws DOCKER_HOST=unix://$SOCK "$@"; }
 br() { runuser -u cirak -- env HOME="$BRHOME" "$@"; }
 ```
+
+## Part A. Host preparation (root only, can be done on an earlier day)
+
+Section 1 is the only part that changes the host, and it needs neither the image nor Cirak's configuration: the maintainer can do it alone, on an earlier day, and stop after 1.5.
+Part B (sections 2 to 8) starts from a host where 1.5 passed. Every change, how to undo it and what it costs in disk:
+
+| Step | What it changes on the host | How to undo it | Disk |
+|---|---|---|---|
+| 1.1 | nothing (read-only) | nothing | none |
+| 1.2 | installs `uidmap`, `dbus-user-session`, `systemd-container`, `docker-ce-rootless-extras`; adds the system user `cirak-ws` (home `/var/lib/cirak-ws`), the groups `cirak-wsx` and `cirak-ws-sock`, `cirak`'s and `cirak-ws`'s memberships, and a subordinate id range in `/etc/subuid` and `/etc/subgid` | after 1.4's undo: `gpasswd -d` the user `cirak` from `cirak-wsx` and from `cirak-ws-sock`, `usermod --del-subuids <first>-<last> --del-subgids <first>-<last> cirak-ws`, `userdel -r cirak-ws`, `groupdel cirak-wsx`, `groupdel cirak-ws-sock`; `apt-get remove` only the packages that were not installed before | the packages: measure with `df -h /` before and after (UNVERIFIED: a few hundred MB at most) |
+| 1.3 | nothing when H1 is done; otherwise `docs/deploy/OPENCODE-SEPARATE-USER.md` (which restarts `$UNIT`) | that page's own undo | none |
+| 1.4 | `/etc/tmpfiles.d/cirak-ws-sock.conf` and `/run/cirak-ws-sock`; `/etc/systemd/system/user@.service.d/delegate.conf` (cgroup delegation for **every** user manager of the host); linger for `cirak-ws`; the rootless daemon's user unit and its override under `/var/lib/cirak-ws/.config/systemd/user/` | `systemctl --user --machine=cirak-ws@.host disable docker` and `stop docker`, `machinectl shell cirak-ws@ /usr/bin/dockerd-rootless-setuptool.sh uninstall`, as `cirak-ws` `rootlesskit rm -rf ~/.local/share/docker` and the override directory, `loginctl disable-linger cirak-ws`, then remove `delegate.conf` (and `systemctl daemon-reload`) and `cirak-ws-sock.conf` and `/run/cirak-ws-sock` if nothing else uses them | the daemon's data under `/var/lib/cirak-ws/.local/share/docker`: empty here, it grows by the image of 2.1 and every container's layer |
+| 1.5 | nothing (read-only) | nothing | none |
+
+**Disk.** 19 GB were free on 2026-12-22 09:14Z on neva-cloud's `/` (the planner's reading, not measured by this page: 1.1 measures it again). Besides the packages and the image, the
+provider's own bound counts: under the watermark (6.2), `Create` and `Start` refuse when the file system of `state_dir` has less than max(10 GiB, 2 × `disk_gib`) free, so 10 GiB with
+the example's `disk_gib` of 5. If `state_dir` and the daemon's data are both on `/`, 19 GB (about 17.7 GiB) leave about 7.7 GiB for the packages, the image, the apps directory and every
+workspace's files before the first refusal. Record the free space after 1.2, after 2.1 and in Cleanup.
 
 ## 1. The host and the rootless daemon
 
@@ -85,6 +115,9 @@ id cirak; id cirak-ws; id cirak-oc
 PASS: one `/etc/subuid` and one `/etc/subgid` line for `cirak-ws` with at least 65,536 ids that overlap no other user's range; `id cirak-oc` shows neither `cirak-wsx` nor
 `cirak-ws-sock`. `useradd --system` most likely allocates no range (UNVERIFIED): add one and run the `grep` again. The Bridge picks up the new groups only after a restart of
 `$UNIT`; nothing in this sitting needs the running Bridge to have them (`cirak config check` runs as a new process).
+
+Changes on the host: the packages, the user `cirak-ws`, two groups, the memberships and one subordinate range (the 1.2 row of Part A). Undo: that row, after 1.4's undo.
+Disk: the packages only; run `df -h /` again and record it.
 
 Verdict line: `1.2: subuid <start>+<count>, cirak-oc outside cirak-wsx and cirak-ws-sock: yes | no`.
 
@@ -147,6 +180,9 @@ daemon would stay on the default socket and `/run/cirak-ws-sock` would be empty.
 If the daemon does not start, `journalctl --user --machine=cirak-ws@.host -u docker -n 50` (as root, read-only) says why; record the line. rootlesskit runs the daemon with
 `/run` copied up: a socket created in an **existing** subdirectory of `/run` should land on the host (UNVERIFIED, DQ-2).
 
+Changes on the host: two files under `/etc` (the tmpfiles entry and the delegation of every user manager), `/run/cirak-ws-sock`, linger for `cirak-ws` and its user unit (the 1.4
+row of Part A). Undo: that row, in its order. Disk: nothing yet; the daemon's data grows from 2.1 on.
+
 Verdict line: `1.4: socket <mode> <owner>:<group>, directory holds only the socket: yes | no`.
 
 ### 1.5 The daemon says it is rootless; the API version
@@ -164,6 +200,10 @@ PASS: the list contains `"name=rootless"` (the provider refuses a daemon without
 the provider pins (`internal/workspace/docker/engine.go`, `APIVersion`); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
 
 Verdict line: `1.5: rootless yes | no, server <v> API <v> (min <v>), the Bridge's user connects: yes | no`.
+
+## Part B. The sitting (any later day, from a host where 1.5 passed)
+
+Sections 2 to 8 change nothing on the host outside `$SD`, `$S`, the apps directory and the daemon's data; Cleanup removes what they made.
 
 ## 2. The image and the configuration
 
@@ -301,8 +341,10 @@ Verdict line: `2.3: docker configuration accepted | FAIL (<line>)`.
 Who: `cirak` (the Bridge) once the wiring exists. Console: yes (creating, listing and stopping a workspace is the first row of the A2 table).
 
 PASS: once it exists (ADR-038 section 11 steps 3 and 5, 7.3): a new lifecycle root with `"template": "w7-claude"` gets a workspace for a **new** session only; `docker ps` as `cirak-ws`
-shows one container labelled `cirak.workspace` on its own `--internal` network, with no published port; existing host roots and sessions are untouched; `workspace.provider host`
-afterwards makes the templated root refuse `create_session` with `FORBIDDEN workspace_provider_off` and deletes nothing.
+shows one container labelled `cirak.workspace` on its own `--internal` network, with no published port; existing host roots and sessions are untouched; going back to `workspace.provider host`
+afterwards follows section 0 (remove the roots' `template` keys first: a host provider refuses a templated root at start) and deletes nothing.
+
+Waits for: the later WIRE-1b slices of #1528 (the call from `create_session` to the ensurer, the Claude adapter under `<state_dir>/<id>/claude`; DQ-5 to DQ-7 of #1528).
 
 Verdict line: `3.1: BLOCKED (create_session refuses a templated root: workspace_create_not_wired)`.
 
@@ -316,18 +358,23 @@ PASS: once it exists (W4 row): the run's `Spec` becomes one exec in the containe
 stop the child and prove it reaped; `settings.json` is read-only inside; the worker profile refuses to start when the sandbox is not active. `docs/runbooks/ADR-035-S4-live-check.md`
 is the host-mode Claude check and is **not** this step.
 
+Waits for: 3.1 (#1528), and for the default Claude login, the probes of 8.2 (HP3, #1510, D92 item 1); a route from the workspace to the API is DQ-4.
+
 Verdict line: `3.2: BLOCKED (no workspace session can be created yet)`.
 
 ### 3.3 One OpenCode run in the workspace
 
-**BLOCKED** (no workspace to run in; W3 is "fake daemon only"; how bytes reach the container's OpenCode is decided by D96 (A3 option A, the exec-attach relay) and built by UP1 and UP2, not yet wired).
+**BLOCKED** (no workspace to run in; W3 is "fake daemon only"; how bytes reach the container's OpenCode is decided by D96 (A3 option A, the exec-attach relay): UP1 built the relay
+in the wrapper (section 7), UP2 builds the Bridge's side and is not on `main`; OpenCode in a docker workspace answers `workspace_opencode_not_wired`).
 
 Who: `cirak` through MCP once 3.1 exists. Console: yes.
 
 PASS: once it exists (W3 row): the session routes only to its workspace's endpoint; the password never appears in argv, labels or logs; a stopped workspace is not called; no create
 body carries a port binding; one egress proxy per workspace with the 7.3 flags.
 
-Verdict line: `3.3: BLOCKED (W3 not wired, Upstream open)`.
+Waits for: 3.1 (#1528) and UP2 (#1566); the config path and keys of 8.3.
+
+Verdict line: `3.3: BLOCKED (no create path: #1528; OpenCode upstream: UP2 #1566)`.
 
 ## 4. Escape probes (a container made by hand with the provider's flags)
 
@@ -391,6 +438,9 @@ Verdict line: two lines,
 4.2: /work write ok|denied (U1); egress allowlist BLOCKED (no proxy)
 ```
 
+The allowlist itself (a host on the list is reached, one off it is refused) is not probed here: the W3 egress proxy is built only for a template with OpenCode and is not
+reachable without a create path. Waits for: #1528 and DQ-4.
+
 ## 5. Lifecycle
 
 ### 5.1 Idle stop and restart (W5)
@@ -409,6 +459,8 @@ ws docker exec cirak-w7-probe sh -c 'ls /tmp; ls /work'
 PASS: `stop` returns in under 10 s (`sleep` as PID 1 ignores SIGTERM, so up to the 10 s timeout is expected: record the time), `start` in a few seconds; after the restart `/tmp` is
 **empty** (a tmpfs) and `/work` holds what it held (a bind). Record both times: they bound W5's autostart window.
 
+Waits for: DQ-5, through the Bridge (no task wires `wslife`'s idle stop and start into the Bridge).
+
 Verdict line: `5.1: stop <s> s, start <s> s, /tmp emptied yes|no, /work kept yes|no (by hand); W5 through the Bridge BLOCKED`.
 
 ### 5.2 Delete (W6, opt-in)
@@ -424,6 +476,8 @@ br sh -c "ls -ln $SD/w7-probe/work; rm -rf $SD/w7-probe" && echo removed-by-cira
 
 PASS: `removed-by-cirak`. If 4.2 said `work-ok`, the file `u1` belongs to a subordinate uid and its removal depends on the group's write bit on the 2770 directory: a
 `Permission denied` here is W6's open question, **record it** (the daemon would have to remove it, ADR-038 W6).
+
+Waits for: DQ-5, through the Bridge (no task wires W6's delete into a command).
 
 Verdict line: `5.2: probe state removed by cirak: yes | no (<line>); W6 through the Bridge BLOCKED`.
 
@@ -466,6 +520,245 @@ PASS: numbers recorded, compared with 1.1. The last line decides the provider's 
 
 Verdict line: `6.2: / free before <..> after <..>, image <size>, docker data <..>, disk bound quota | watermark`.
 
+## 7. The exec relay (ADR-038 A3 section 5)
+
+D96 chose option A: the Bridge reaches OpenCode (`4096`) and code-server (`8080`) in a workspace through an exec of `cirak-ws-run relay <port>`, whose stdin and stdout are the
+stream. UP1 (#1530) built the half inside the container (`internal/workspace/wsrun/relay.go`): it takes exactly `relay 4096` or `relay 8080`, dials `127.0.0.1` only, reads at most
+32 KiB at a time and ends after 5 minutes with nothing crossing. The Bridge's half (the three exec calls, the gate with `DisableKeepAlives`, `Attached`, `Engine.Refused()`) is UP2
+(#1566) and is **not on `main`**. What `docker exec -i` can show (the same exec create, start and attach endpoints, called by the docker CLI) is RUNNABLE by hand; the Bridge's own
+part is BLOCKED. Only throwaway bytes cross; never a secret.
+
+### 7.1 The relay round trip
+
+**RUNNABLE** by hand (the wrapper's half); **BLOCKED** through the Bridge and against the real servers (the 1 MiB both ways, `opencode serve` on `4096`, code-server on `8080`, the
+relay not reachable from another workspace's container). Waits for: UP2 (#1566) for the Bridge's exec and OpenCode in a workspace; code-server's binary is DQ-3 of the A1 runbook.
+
+Who: `cirak-ws` (through `ws`). Console: no (the relay is the console's own path once UP2 is wired).
+
+```
+# root starts; APPS is the apps directory of the A1 runbook's 3.1 (cirak's, readable by cirak-ws), mounted read-only where the provider mounts it
+APPS=<the apps directory of the A1 runbook, 3.1>
+ws docker network create --internal --label cirak.w7=relay cirak-w7-relay-net
+ws docker run -d --name cirak-w7-relay --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g \
+  --pids-limit 256 --memory 1024m --cpus 1 --restart no --mount type=bind,src=$APPS,dst=/opt/cirak,readonly $IMG sleep infinity
+ws docker exec cirak-w7-relay id -u
+# the closed list: any other port is refused before anything is dialled
+ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 22 </dev/null; echo "rc=$?"
+# nothing listens on 4096 yet
+ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 </dev/null; echo "rc=$?"
+# a stand-in listener, only if the image has python3 (record whether it has); then one HTTP request through the relay, its stdin held open for 3 s
+ws docker exec -d cirak-w7-relay sh -c 'command -v python3 && cd /tmp && python3 -m http.server 4096 --bind 127.0.0.1'
+sleep 2; { printf 'GET / HTTP/1.0\r\n\r\n'; sleep 3; } | ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 | head -1
+```
+
+PASS: (by hand): `id -u` prints the image's own user (not `0` unless the image runs as root: record it); `relay 22` prints `cirak-ws-run: refused command line` and `rc=125`;
+`relay 4096` with nothing listening prints `cirak-ws-run: relay: cannot reach the port` and `rc=1`; with the stand-in, the first line is `HTTP/1.0 200 OK`. With no `python3` in the
+image the last line is INCONCLUSIVE and 7.2 to 7.4 are too: record it.
+
+PASS: (once UP2 is wired, A3 section 5 item 1): through the Bridge, `relay 4096` reaches `opencode serve` and `relay 8080` reaches code-server; 1 MiB of random bytes crosses both ways
+unchanged; the exec's `id -u` is the container user; the relay is not reachable from another workspace's container.
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `7.1`, as the answer to ADR-038 A3 section 5 item 1.
+
+Verdict line: `7.1: exec user <uid>, port refused rc=125 yes|no, no listener rc=1 yes|no, stand-in 200 yes|no|INCONCLUSIVE (by hand); through the Bridge BLOCKED (UP2 #1566)`.
+
+### 7.2 The half-close and the end
+
+**RUNNABLE** by hand (what the relay does when one side ends); **BLOCKED** for the Bridge's side. Waits for: UP2 (#1566).
+
+Who: `cirak-ws`. Console: no (evidence of the relay, once per daemon version).
+
+```
+# root starts; the stand-in of 7.1 is up
+# (a) half-close: the client closes only its write side at once; does EOF reach the exec's stdin?
+time ws timeout 20 docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 </dev/null; echo "rc=$?"
+# (b) the server closes first (HTTP/1.0): the exec ends while its stdin is still open
+{ { printf 'GET / HTTP/1.0\r\n\r\n'; sleep 30; } | ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 >/dev/null; } &
+sleep 5; ws docker top cirak-w7-relay; wait
+# (c) the Bridge's side goes away: the client is killed after 5 s with its stdin still open
+sleep 60 | ws timeout 5 docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 >/dev/null; echo "rc=$?"
+sleep 2; ws docker top cirak-w7-relay
+```
+
+PASS: (b) and (c): `docker top` lists no `cirak-ws-run relay` process (the server's close, and the client's end, each ended the relay and its exec). (a) is recorded, not judged:
+`rc=0` within a second means the CLI's half-close delivered EOF to the exec's stdin; `rc=124` after 20 s means it did not. The design must not need it (A3 section 5 item 2).
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `7.2`, as A3 section 5 item 2.
+
+Verdict line: `7.2: half-close delivers EOF yes|no, server close ends the exec yes|no, client end ends the exec yes|no (by hand); Bridge side BLOCKED (UP2 #1566)`.
+
+### 7.3 Cost and `ExecIDs`
+
+**RUNNABLE** by hand (200 execs one after the other, 64 at once, the daemon's memory, `ExecIDs`); **BLOCKED**: what `Attached` answers, and one page load of code-server through the
+gate with `DisableKeepAlives` (the number of execs and the time). Waits for: UP2 (#1566); code-server's binary (DQ-3 of the A1 runbook).
+
+Who: root (`systemctl show`, read-only) and `cirak-ws`. Console: yes (the relay count and the daemon's memory belong on the workspace page).
+
+```
+# root starts; the stand-in of 7.1 is up
+systemctl --user --machine=cirak-ws@.host show docker -p MemoryCurrent
+time for i in $(seq 200); do printf 'GET / HTTP/1.0\r\n\r\n' | ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 >/dev/null; done
+systemctl --user --machine=cirak-ws@.host show docker -p MemoryCurrent
+ws docker inspect --format '{{len .ExecIDs}}' cirak-w7-relay
+# 64 relays at once, each held open for 120 s, against the container's PidsLimit (256) and memory (1024m)
+time ( for i in $(seq 64); do ( sleep 120 | ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 >/dev/null 2>&1; echo "rc=$?" ) & done; \
+  sleep 20; ws docker stats --no-stream --format 'mem={{.MemUsage}} pids={{.PIDs}}' cirak-w7-relay >&2; wait ) | sort | uniq -c
+```
+
+PASS: numbers recorded: the time of the 200 divided by 200 (one exec's create, start and end), the daemon's memory before and after, **the count of `ExecIDs` after the 200**
+(the daemon keeps finished ids, or not: A3 asks), and for the 64 the container's memory and pids at 20 s and the count of each `rc`. A relay refused by the container's own limits
+(a non-zero `rc`) is the expected failure; it must end, so the whole block ends within about 125 s and never hangs.
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `7.3`, as A3 section 5 item 3.
+
+Verdict line: `7.3: exec <ms> each, daemon <a> -> <b>, ExecIDs after 200: <n>, 64 at once: <k> rc=0 / <j> refused, ended in <s> s, pids <p>/256 (by hand); Attached and the page load BLOCKED (UP2 #1566)`.
+
+### 7.4 Restart
+
+**RUNNABLE** by hand (a restart with a relay open); **BLOCKED**: that the Bridge sees the end. Waits for: UP2 (#1566).
+
+Who: `cirak-ws`. Console: yes (the restart button of a workspace).
+
+```
+# root starts
+( sleep 120 | ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 >/dev/null; echo "open relay ended rc=$?" ) &
+sleep 3; time ws docker restart -t 10 cirak-w7-relay
+ws docker top cirak-w7-relay
+ws docker exec -d cirak-w7-relay sh -c 'cd /tmp && python3 -m http.server 4096 --bind 127.0.0.1'
+sleep 2; { printf 'GET / HTTP/1.0\r\n\r\n'; sleep 3; } | ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 | head -1
+```
+
+PASS: after the restart `docker top` lists only `sleep infinity` (no relay survived it); the new relay prints `HTTP/1.0 200 OK`; nothing had to be repaired. The line
+`open relay ended rc=<n>` prints when the `sleep 120` of the old pipe ends: record its `rc` (the exec ended with the restart, whatever the pipe's writer does).
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `7.4`, as A3 section 5 item 4.
+
+Verdict line: `7.4: restart <s> s, no relay left yes|no, new relay works yes|no (by hand); the Bridge sees the end BLOCKED (UP2 #1566)`.
+
+### 7.5 The allowlist
+
+**BLOCKED**. Waits for: UP2 (#1566). `Engine.Refused()` is a counter inside the Bridge's process (`internal/workspace/docker/engine.go`, read by `Provider.RefusedCalls`); no command
+and no page on `main` shows it, and none is invented here: UP2 says how it is read.
+
+Who: `cirak` once UP2 is wired. Console: yes (the counter belongs on the health page).
+
+PASS: (A3 section 5 item 5): after 7.1 to 7.4 run through the Bridge, `Engine.Refused()` is 0, and the allowlist gained no other call than the three exec calls
+(`POST /containers/{id}/exec`, `POST /exec/{id}/start`, `GET /exec/{id}/json`).
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `7.5`, as A3 section 5 item 5.
+
+Verdict line: `7.5: BLOCKED (UP2 #1566)`.
+
+### 7.6 Option B or C instead
+
+**BLOCKED**. Waits for: D96 (the maintainer chose option A on 2026-12-22; this step runs only if D96 is reopened for B or C).
+
+Who: `cirak` and `cirak-ws`. Console: no.
+
+PASS: (A3 section 5 item 6): a socket in a bind-mounted directory, made by the Bridge (B) or by the container user (C), tried from the container user and from the Bridge, with the mode
+and group recorded; a symlink planted at the socket path is not followed.
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `7.6`.
+
+Verdict line: `7.6: not run (D96 chose A)`.
+
+## 8. Profile and credential probes (ADR-038 A2 sections 11 to 13)
+
+`SecretsGate` and `ClaudeAuthDefault` stay false on `main`: no profile with a secret is rendered and the profile `default` carries no Claude login. These probes are what A2 asks
+before either changes (sections 12 and 13), and before HP4 ships (sections 11 and 14). They use files made by hand in the render's shape under `$SD/w7-prof`, never a profile of the
+live Bridge. The values are throwaway, except the one token of 8.2, which only the maintainer types.
+
+### 8.1 A secret file the container user can read
+
+**RUNNABLE** by hand. Who: `cirak` makes the files, `cirak-ws` runs Docker. Console: no (once per host: the answer decides `SecretGroup`).
+
+The shapes of A2 section 12, in its order: 0600 owned by `cirak` in 0700 directories (`SecretGroup` false); then 0640 with the group `cirak-wsx` in 0750 directories of the same group
+(`SecretGroup` true). The third shape (a tmpfs `/run/secrets/` filled through the Engine's archive endpoint) is not built and is not tried.
+
+```
+# root starts; a throwaway value in the render's shape (<state>/<id>/profile/secrets/<name>)
+br sh -c "umask 077; mkdir -p $SD/w7-prof/profile/secrets && printf 'w7-throwaway\n' > $SD/w7-prof/profile/secrets/x"
+stat -c '%a %U:%G %n' $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets $SD/w7-prof/profile/secrets/x
+# shape 1: 0600 cirak, directories 0700
+ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
+  --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sh -c 'id -u; cat /run/secrets/x; echo "rc=$?"'
+# shape 2: 0640 with the workspace group, directories 0750 in the same group
+br sh -c "chgrp cirak-wsx $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets $SD/w7-prof/profile/secrets/x && chmod 0750 $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets && chmod 0640 $SD/w7-prof/profile/secrets/x"
+ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
+  --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sh -c 'id -u; cat /run/secrets/x; echo "rc=$?"'
+# the restart: the render rewrites the file in place (same inode); does a started container see the new content?
+ws docker run -d --name cirak-w7-secret --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
+  --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sleep infinity
+br sh -c "printf 'w7-second\n' > $SD/w7-prof/profile/secrets/x"
+ws docker restart -t 1 cirak-w7-secret; ws docker exec cirak-w7-secret cat /run/secrets/x
+```
+
+PASS: record per shape whether `docker run` starts (a daemon that cannot reach the bind source answers with an error naming it: record the line) and whether the container prints
+`w7-throwaway` and `rc=0` or `Permission denied` and `rc=1`. The first shape that prints the value is the one `SecretGroup` goes with; if neither does, the archive shape is needed
+(record it: a task, not a setting). After the restart the container prints `w7-second`. A2 section 12 also asks the bind source when Cirak is itself a container: not this host's shape
+(the A1 runbook's CC1).
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.1`, as the answer to A2 section 12 UNVERIFIED 2 and 4, section 13 (4) and section 14 (d).
+
+Verdict line: `8.1: shape 1 (0600) readable yes|no (<line>), shape 2 (0640 cirak-wsx) readable yes|no (<line>), new content after restart yes|no`.
+
+### 8.2 `apiKeySource` and a completed run under the token
+
+**RUNNABLE** by hand for `apiKeySource` (the CLI's first line); **BLOCKED** for a completed run: the probe network is `--internal`, as a workspace's is, and nothing gives a Claude-only
+workspace a route to the API. Waits for: DQ-4, and the create path of #1528 for a run through the Bridge.
+
+Who: the maintainer types the token; `cirak` owns its file; `cirak-ws` runs Docker. Console: yes (the profile page could show the last `apiKeySource` a run reported).
+
+The token is HP3's option A (D92 item 1): `claude_oauth_token`, the one-year token the maintainer makes in their own login on the host (`claude setup-token`). It is **typed by the maintainer**
+into the file below at a prompt that does not echo; it is never pasted into this page, the evidence file, a shell history or a command line, and the wrapper takes the
+file's path (`--claude-token-file`), never its value. Use the shape 8.1 found readable (for shape 2, run 8.1's `chgrp` and `chmod` on these paths too).
+
+```
+# root starts; cirak's file, 0600; the maintainer types the token at the silent prompt and presses Enter
+br bash -c "umask 077; mkdir -p $SD/w7-prof/token; IFS= read -rs T; printf '%s\n' \"\$T\" > $SD/w7-prof/token/claude_oauth_token; unset T"
+stat -c '%a %U:%G %s %n' $SD/w7-prof/token/claude_oauth_token
+ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no -e HOME=/tmp \
+  --mount type=bind,src=$APPS,dst=/opt/cirak,readonly \
+  --mount type=bind,src=$SD/w7-prof/token/claude_oauth_token,dst=/run/secrets/claude_oauth_token,readonly \
+  $IMG /opt/cirak/bin/cirak-ws-run run --deadline-seconds 120 --claude-token-file /run/secrets/claude_oauth_token -- \
+  /opt/cirak/bin/claude --print 'reply with the word ok' --output-format stream-json --verbose 2>&1 | grep -o '"apiKeySource":"[^"]*"' | head -1
+```
+
+PASS: `"apiKeySource":"none"` (A2 section 13 (1): the worker profile's init check refuses a run with any other source). Another value is a FAIL of option A as the default: record it.
+Nothing printed means the wrapper refused (exit 125: the file's shape, see HP3) or the CLI printed no first line before failing to reach the network (UNVERIFIED which comes first):
+record which, never the token. The completed run (A2 section 13 (2)) is BLOCKED as above; D92 ships option A as the default only on both.
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.2`, as A2 section 13 (1) and (2).
+
+Verdict line: `8.2: apiKeySource <value> (by hand, internal network); completed run BLOCKED (DQ-4, #1528)`.
+
+### 8.3 OpenCode's configuration path and keys
+
+**RUNNABLE** by hand for the path (the image user's home); **BLOCKED** for the keys: that the pinned OpenCode accepts the file `ocrender` writes. Waits for: UP2 (#1566), which starts
+`opencode serve` in a workspace; no command on `main` renders a profile's body into a file outside a workspace create.
+
+Who: `cirak-ws`. Console: no (once per pinned OpenCode and image).
+
+HP4 binds the rendered file read-only at `/home/ws/.config/opencode/opencode.json` (`profOpenCodeTarget`, `internal/workspace/docker/profile.go`): that is the author's assumption of
+OpenCode's global configuration path, and it holds only if the image's user has the home `/home/ws` and sets no `XDG_CONFIG_HOME`.
+
+```
+# root starts
+ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no $IMG \
+  sh -c 'id -u; echo "HOME=$HOME XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-unset}"; command -v opencode && opencode --version'
+```
+
+PASS: (by hand): `HOME=/home/ws XDG_CONFIG_HOME=unset`; another home is a FAIL of the bind target (record it: `profOpenCodeTarget` must follow the image). The last line names
+OpenCode's path and version if the image carries it (record them; none is INCONCLUSIVE for the keys).
+
+PASS: (once UP2 is wired, A2 sections 11 and 14): a workspace from a template with OpenCode and a profile body with a throwaway key reference starts `opencode serve`, which reads
+`/home/ws/.config/opencode/opencode.json` and accepts the keys of `ocrender` (`model`, `small_model`, `provider` with `options.apiKey` and `options.baseURL`, `models`, `agent`); a body
+key that the pinned OpenCode refuses is a FAIL of the schema.
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.3`, as A2 section 11 "Not done" 2 and section 14 (b).
+
+Verdict line: `8.3: image home <path>, XDG_CONFIG_HOME <v>, opencode <version|none> (by hand); keys accepted BLOCKED (UP2 #1566)`.
+
 ## Cleanup
 
 Who: `cirak-ws` for Docker, `cirak` for its files, root only for what root created.
@@ -473,8 +766,9 @@ Who: `cirak-ws` for Docker, `cirak` for its files, root only for what root creat
 ```
 # root starts
 ws docker rm -f cirak-w7-probe 2>/dev/null; ws docker rm -f cirak-w7-control 2>/dev/null; ws docker network rm cirak-w7-net; ws docker image rm $IMG
+ws docker rm -f cirak-w7-relay cirak-w7-secret 2>/dev/null; ws docker network rm cirak-w7-relay-net 2>/dev/null
 ws docker image prune -f
-br rm -rf $SD/w7-probe $S/w7-config.json
+br rm -rf $SD/w7-probe $SD/w7-prof $S/w7-config.json
 # root: the disk after the sitting
 df -h / $SD; ws docker system df
 ```
@@ -489,7 +783,8 @@ of the value of 1.1.
 The live config was never changed (2.3 used a copy) and the Bridge was not restarted. Keep the daemon, `state_dir` and the templates file if the wiring slice follows; otherwise
 roll back as `docs/evidence/ADR038_W7_RUNBOOK.md` section 7 says (disable the user unit, the setup tool's `uninstall`, `rootlesskit rm -rf ~/.local/share/docker` as `cirak-ws`,
 `loginctl disable-linger cirak-ws`, then `/etc/tmpfiles.d/cirak-ws-sock.conf` and `delegate.conf` if nothing else uses them). Never record a token, a password or the content of
-a secret file in the evidence file.
+a secret file in the evidence file. The token of 8.2 is removed with `$SD/w7-prof` above; if it was made only for this sitting, the maintainer
+revokes it where it was made.
 
 ## The terminal-free table (input for ADR-038 A2)
 
@@ -514,6 +809,15 @@ Every step, and whether a console path should replace the terminal for it once t
 | 5.2 | delete | yes (delete with its receipt) |
 | 6.1 | memory and CPU | yes (per-workspace numbers) |
 | 6.2 | disk and image sizes | yes (disk use and the watermark state) |
+| 7.1 | the relay round trip | no (the relay is the console's own path once UP2 is wired) |
+| 7.2 | the half-close and the end | no (evidence of the relay, once per daemon version) |
+| 7.3 | exec cost and `ExecIDs` | yes (the relay count and the daemon's memory on the workspace page) |
+| 7.4 | a restart with a relay open | yes (the restart button) |
+| 7.5 | the allowlist counter | yes (show `Engine.Refused()` on the health page) |
+| 7.6 | option B or C | no (only if D96 is reopened) |
+| 8.1 | a secret file the container user reads | no (once per host: it decides `SecretGroup`) |
+| 8.2 | `apiKeySource` and a run under the token | yes (the profile page could show the last `apiKeySource`) |
+| 8.3 | OpenCode's config path and keys | no (once per pinned OpenCode) |
 
 ## DESIGN-QUESTIONs (the maintainer's; none is decided here)
 
@@ -526,10 +830,20 @@ Every step, and whether a console path should replace the terminal for it once t
 - **DQ-3, a locally built image has no repository digest.** The templates loader requires `name@sha256:<64 hex>` and the provider inspects by that reference; an image built on the host
   (or by T2) has an image id but no repository digest until it is pushed, so W7 needs a registry or the loader needs to accept an image id. Which one is the maintainer's.
 
+- **DQ-4, a Claude-only workspace has no route to the API.** The workspace network is `--internal`, and the egress proxy of W3 is made only for a template with OpenCode
+  (`openCodeFor`, `internal/workspace/docker/provider.go`; the author's reading of the code). How a Claude run in a workspace reaches the model's API is not stated by any task, so 3.2
+  and the completed run of 8.2 cannot PASS even after #1528. Options: the W3 proxy for every template, or a decision that the first live run uses a template with OpenCode.
+- **DQ-5, W5 and W6 have no wiring task.** `wslife` (idle stop, autostart, delete) has no caller and no open task names it; 5.1 and 5.2 stay by hand until one does.
+
 ## Limitations of this page
 
 - No step was run by its author; every expected output is UNVERIFIED.
 - The by-hand container carries `BuildBody`'s flags but not the `claude/` bind, the labels or the egress proxy, so a PASS in section 4 is "these flags isolate on this host", not
   "the provider works".
 - Docker flags, the user-unit override and the setgid behaviour come from Docker's and systemd's documentation, not from a run on the installed versions.
+- Sections 7 and 8 use the docker CLI's exec (`docker exec -i`), the same exec create, start and attach endpoints the Bridge will call, but not the Bridge's own client: the
+  Bridge's half of each step stays BLOCKED until UP2 (#1566). The stand-in listener of 7.1 is `python3 -m http.server` of the image, not OpenCode or code-server.
+- Section 8 covers the probes A2 asks before a default can ship (a readable secret file and the restart of its bind, `apiKeySource`, OpenCode's path); the others of A2 sections 12 and
+  13 (the bind source with Cirak in a container, `gh` with a read-only configuration, plugin sync, the sandbox and the child's environment, the refresh of a seeded login, the CLI
+  writing `.credentials.json`) are not steps of this page yet.
 - WIRE-1a made 2.3 pass on a complete configuration. 3.x become RUNNABLE only when the create path (the later WIRE slices of #1528) lands: re-read the code, replace the BLOCKED text by their commands and keep the PASS criteria.
