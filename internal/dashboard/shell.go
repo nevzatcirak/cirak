@@ -24,19 +24,21 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <a class="skip" href="#content">Skip to content</a>
 <header class="topbar"><div class="wrap bar">
 <span class="brand">Cirak</span>
-<details class="menu" id="menu" open><summary>Menu</summary><nav aria-label="Main"><ul>
+<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main"><ul>
 <li><a href="/"{{if eq .Active "overview"}} aria-current="page"{{end}}>Overview</a></li>
 <li><a href="/sessions"{{if eq .Active "sessions"}} aria-current="page"{{end}}>Sessions</a></li>
 <li><a href="/audit"{{if eq .Active "audit"}} aria-current="page"{{end}}>Audit</a></li>
 <li><a href="/health"{{if eq .Active "health"}} aria-current="page"{{end}}>Health</a></li>
-</ul></nav></details>
-<span class="spacer"></span>
+</ul></nav>
+<div class="menu-extra">
 {{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
 {{end}}{{if .TopLabel}}<span class="label" id="instance">{{.TopLabel}}</span>
 {{end}}{{with .TopBadge}}<span class="{{.Class}}" title="{{.Title}}">{{.Text}}</span>
 {{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
 <span class="label">Read-only</span>
-</div></header>
+</div></div></details>
+{{with .TopBadge}}{{if .Soon}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
+{{end}}{{end}}</div></header>
 <main id="content" tabindex="-1" class="wrap"{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
 <p class="banner" id="stale" role="status" hidden></p>
 {{if .ListPage}}<section aria-labelledby="h-main" class="cards">
@@ -77,7 +79,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{range .SessionGroups}}{{$g := .}}<tr class="group-row" data-group="{{$g.Anchor}}"><th colspan="3" scope="colgroup" id="{{$g.Anchor}}">{{if $g.Root}}<span title="{{$g.Root}}">{{$g.Label}}</span>{{else}}{{$g.Label}}{{end}} <span class="label">{{$g.CountTxt}}</span></th></tr>
 {{range .Rows}}<tr data-harness="{{.Harness}}" data-state="{{.State}}" data-group="{{$g.Anchor}}">
 <td><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></td>
-<td><span class="badge">{{.HarnessName}}</span> {{if .Title}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}<br><code>{{.ID}}</code>{{else}}{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}{{end}}{{if .LifecycleRoot}}<br><span class="label">Lifecycle root <code>{{.LifecycleRoot}}</code></span>{{end}}{{if .Guard.Held}}<br><span class="label">Guard: {{.GuardText}}</span>{{end}}<br><span class="label">Tokens {{.TokensText}}, cost {{.CostText}}, branch {{.BranchText}}</span>{{if .Current}}<br><span class="label">Current execution <code>{{.Current}}</code></span>{{if .Live.Badges}} <span class="live">{{template "live" .Live}}</span>{{end}}{{end}}</td>
+<td><span class="badge">{{.HarnessName}}</span> {{if .Title}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}<details class="s-more" data-narrow="48rem" open><summary>Details</summary><code class="s-line">{{.ID}}</code>{{else}}{{if .Href}}<a href="{{.Href}}">{{.ID}}</a>{{else}}<code>{{.ID}}</code>{{end}}{{if .Archived}} <span class="chip chip--outline">Archived</span>{{end}}<details class="s-more" data-narrow="48rem" open><summary>Details</summary>{{end}}{{if .LifecycleRoot}}<span class="label s-line">Lifecycle root <code>{{.LifecycleRoot}}</code></span>{{end}}{{if .Guard.Held}}<span class="label s-line">Guard: {{.GuardText}}</span>{{end}}<span class="label s-line">Tokens {{.TokensText}}, cost {{.CostText}}, branch {{.BranchText}}</span>{{if .Current}}<span class="label s-line">Current execution <code>{{.Current}}</code></span>{{if .Live.Badges}} <span class="live">{{template "live" .Live}}</span>{{end}}{{end}}</details></td>
 <td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>{{else}}-{{end}}</td>
 </tr>
 {{end}}{{end}}</tbody></table></div>{{end}}

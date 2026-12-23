@@ -1,5 +1,5 @@
-// Cirak dashboard core script (ADR-023 A1.6, D34). Every page loads it; the page scripts load after it and use window.cirakDash. GET only;
-// server values go in through textContent or setAttribute; no markup from data; nothing is evaluated. Every page works without it.
+// Cirak dashboard core script (ADR-023 A1.6, D34): loaded on every page, then the page scripts (window.cirakDash). GET only; server values
+// go in through textContent or setAttribute; nothing is evaluated. Every page works without it.
 (function () {
   'use strict';
   var doc = document;
@@ -16,7 +16,6 @@
   function clear(e) { while (e.firstChild) { e.removeChild(e.firstChild); } }
   function show(e) { if (e) { e.hidden = false; if (e.removeAttribute) { e.removeAttribute('hidden'); } } }
 
-  // as display.go relTime
   function rel(iso) {
     var t = Date.parse(iso);
     if (isNaN(t)) { return '-'; }
@@ -29,15 +28,22 @@
   }
   function chipClass(tone) { return /^(ok|info|secondary|error|warn|outline)$/.test(tone) ? 'chip chip--' + tone : 'chip'; }
 
-  // JS-6: menu open below 60rem
-  var menu = byId('menu');
-  if (menu && typeof window.matchMedia === 'function') {
-    var narrow = window.matchMedia('(max-width: 60rem)');
-    menu.open = !narrow.matches;
-    if (narrow.addEventListener) { narrow.addEventListener('change', function (e) { menu.open = !e.matches; }); }
+  // JS-6: <details data-narrow="W"> (the menu, a session's more) is open above W, closed under it.
+  var mq = {};
+  function fit(root) {
+    if (typeof window.matchMedia !== 'function') { return; }
+    var ds = (root || doc).querySelectorAll('details[data-narrow]');
+    for (var i = 0; i < ds.length; i++) {
+      var w = ds[i].getAttribute('data-narrow');
+      if (!mq[w]) {
+        mq[w] = window.matchMedia('(max-width: ' + w + ')');
+        if (mq[w].addEventListener) { mq[w].addEventListener('change', function () { fit(); }); }
+      }
+      ds[i].open = !mq[w].matches;
+    }
   }
+  fit();
 
-  // JS-4 (shared by the sessions list and the audit feed): the URL carries the filter state
   var archived = /(^|[?&])archived=1(&|$)/.test(window.location.search);
   var query = {};
   window.location.search.replace(/^\?/, '').split('&').forEach(function (pair) {
@@ -58,8 +64,7 @@
         (harness !== '' && r.getAttribute('data-harness') !== harness);
     }
   }
-  // A2.8: render the server's liveness badges (label/tone/title) and the optional short detail. Values are
-  // textContent/setAttribute only; an unknown word never carries a title.
+  // A2.8: the liveness badges; textContent/setAttribute only.
   function renderLive(node, l) {
     clear(node);
     if (!l) { node.appendChild(el('span', 'No report yet', 'label')); return; }
@@ -72,8 +77,7 @@
     if (l.text) { node.appendChild(el('span', l.text, 'label')); }
   }
 
-  // A SERVER-filtered page (rc.6, D68): the address bar keeps what the server accepted; a value outside these shapes is never echoed.
-  // serverStates is the server's list (stateFilterWords in filter.go; a test keeps the two equal).
+  // rc.6, D68: the address bar keeps what the server accepted; serverStates equals stateFilterWords (filter.go, tested).
   var serverStates = ['idle', 'running', 'waiting', 'waiting_for_permission', 'waiting_for_input', 'active', 'unknown', 'stalled'];
   var serverRepo = /^[0-9a-f]{12}$/.test(query.repo || '') ? query.repo : '';
   var serverState = serverStates.indexOf(query.state || '') >= 0 ? query.state : '';
@@ -90,7 +94,6 @@
     }
   }
 
-  // JS-5: relative times every 30 s
   var tickTimer = null;
   function refreshTimes() {
     var ts = app.querySelectorAll('time');
@@ -109,7 +112,6 @@
   var cfg = null, base = 0, url = null;
   var etag = null, fresh = null, timer = null, ctl = null, failures = 0, retryMs = 0, lastOk = Date.now();
 
-  // failure delay: max(interval, Retry-After), doubling, at most 60 s
   function delay() {
     if (failures === 0) { return base; }
     return Math.min(Math.max(base, retryMs) * Math.pow(2, failures - 1), 60000);
@@ -192,7 +194,6 @@
     if (timer !== null) { clearTimeout(timer); timer = null; }
     poll();
   });
-  // pagehide stops timers and aborts; a restored page refreshes once
   window.addEventListener('pagehide', function () {
     if (timer !== null) { clearTimeout(timer); timer = null; }
     if (tickTimer !== null) { clearTimeout(tickTimer); tickTimer = null; }
@@ -221,6 +222,6 @@
   window.cirakDash = Object.freeze({
     app: app, byId: byId, el: el, clear: clear, show: show, rel: rel, chipClass: chipClass,
     archived: archived, query: query, allowed: allowed, filterRows: filterRows, writeUrl: writeUrl, poll: startPoll,
-    renderLive: renderLive
+    renderLive: renderLive, fit: fit
   });
 })();
