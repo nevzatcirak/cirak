@@ -1,0 +1,262 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/audit"
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
+)
+
+// WIRE-1f (task #1588, ADR-038 W5, D97 item 3): the lifecycle manager of the running Bridge. wslife is built and tested against fakes; this file gives it its four inputs in the
+// Bridge and puts it on the path of every Claude run in a workspace:
+//
+//   - Evidence: the runs of the Bridge itself (workspaceActivity). A run is counted from the moment its start is asked (submitting) until its child was reaped (running); a run whose
+//     child's status could not be obtained, or whose Wait never came back, is unknown for good (until the Bridge restarts). Nothing is read from a container.
+//   - Humans: the provider's Attached (exec instances the runner did not start, and the agent's holder scan).
+//   - Health: the daemon says the container runs and can list its exec instances (healthOf).
+//   - Audit: one line per transition on the attempt writer (workspaceAudit), the same writer and latch as the permission lines.
+//
+// Dormancy and delete stay off: wslife is given no Source, no Sessions and no Deleter, so a stopped workspace is never exported, archived or deleted (D67 Q2, W6).
+
+// lifeTick is how often the idle check runs. The idle limit itself is lifecycle's idle_stop_minutes (10 to 1440): a minute is fine grained enough for it.
+const lifeTick = time.Minute
+
+// lifeStartTimeout bounds one Start of a run that has to start its workspace first: the health wait (60 s) and the daemon calls around it, with room.
+const lifeStartTimeout = 3 * time.Minute
+
+type workspaceCount struct {
+	submitting, running, unknown int
+	last                         time.Time
+}
+
+// workspaceActivity is wslife.Evidence over the runs the Bridge starts in workspaces.
+type workspaceActivity struct {
+	mu  sync.Mutex
+	m   map[workspace.ID]*workspaceCount
+	now func() time.Time
+}
+
+func newWorkspaceActivity(now func() time.Time) *workspaceActivity {
+	if now == nil {
+		now = time.Now
+	}
+	return &workspaceActivity{m: map[workspace.ID]*workspaceCount{}, now: now}
+}
+
+func (a *workspaceActivity) with(id workspace.ID, f func(c *workspaceCount)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.m[id]
+	if c == nil {
+		c = &workspaceCount{}
+		a.m[id] = c
+	}
+	f(c)
+	c.last = a.now()
+}
+
+// Activity implements wslife.Evidence. A held guard is the unknown count: a run whose end is not known holds its session's guard for good, and both make the workspace busy.
+func (a *workspaceActivity) Activity(_ context.Context, id workspace.ID) (wslife.Activity, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.m[id]
+	if c == nil {
+		return wslife.Activity{}, nil
+	}
+	return wslife.Activity{Running: c.running, Submitting: c.submitting, Unknown: c.unknown, GuardHeld: c.unknown > 0, LastActive: c.last}, nil
+}
+
+// lifeSpawner is the Spawner of the Bridge once the lifecycle manager is on: a run in a workspace's work directory goes through Manager.Prompt (start the workspace and wait for it
+// to be healthy first, never send to a workspace nobody checked), and is counted as evidence; every other run is the inner spawner's, untouched.
+type lifeSpawner struct {
+	inner  runner.Spawner
+	route  func(dir string) (workspace.ID, bool, error) // the router's own decision: (id, false, nil) is a workspace, (_, true, nil) the host
+	mgr    *wslife.Manager
+	act    *workspaceActivity
+	parent context.Context
+}
+
+func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
+	id, host, err := s.route(sp.Dir)
+	if err != nil || host {
+		return s.inner.Start(sp) // the router refuses or sends it to the host, as it always did
+	}
+	s.act.with(id, func(c *workspaceCount) { c.submitting++ })
+	ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
+	defer cancel()
+	var child runner.Child
+	err = s.mgr.Prompt(ctx, id, func(context.Context) error {
+		var e error
+		child, e = s.inner.Start(sp)
+		return e
+	})
+	if err != nil || child == nil {
+		s.act.with(id, func(c *workspaceCount) { c.submitting-- })
+		if err == nil {
+			err = errRouterRefused
+		}
+		return nil, err
+	}
+	s.act.with(id, func(c *workspaceCount) { c.submitting--; c.running++ })
+	return &trackedChild{Child: child, act: s.act, id: id}, nil
+}
+
+// ContainerPreflight is the inner router's (the lifecycle manager changes no preflight).
+func (s *lifeSpawner) ContainerPreflight(dir string) (func() error, bool) {
+	if p, ok := s.inner.(runner.ContainerPreflighter); ok {
+		return p.ContainerPreflight(dir)
+	}
+	return nil, false
+}
+
+// trackedChild ends a run's evidence when its child is reaped. An exit whose status could not be obtained leaves the run unknown for good.
+type trackedChild struct {
+	runner.Child
+	act  *workspaceActivity
+	id   workspace.ID
+	once sync.Once
+}
+
+func (c *trackedChild) Wait() runner.Exit {
+	x := c.Child.Wait()
+	c.once.Do(func() {
+		c.act.with(c.id, func(w *workspaceCount) {
+			w.running--
+			if x.Unknown {
+				w.unknown++
+			}
+		})
+	})
+	return x
+}
+
+// workspaceAudit is wslife.Audit over the attempt writer: closed shapes only, and an error means the line was not written (the transition then does not run).
+type workspaceAudit struct{ w *audit.Writer }
+
+func (a workspaceAudit) Line(ctx context.Context, phase string, l wslife.Line) error {
+	if a.w == nil {
+		return errors.New("no audit writer")
+	}
+	return a.w.WritePhase(ctx, phase, auditFields(phase, l))
+}
+
+// auditFields is the closed shape of one line: no path, title or message, whatever the manager was given.
+func auditFields(phase string, l wslife.Line) audit.Fields {
+	f := audit.Fields{"tool": "workspace_transition", "transition": l.Transition, "reason": l.Reason, "workspace_id": string(l.Workspace)}
+	switch phase {
+	case wslife.PhaseResult:
+		f["outcome"] = l.Outcome
+		f["files"] = strconv.Itoa(l.Files)
+		f["bytes"] = strconv.FormatInt(l.Bytes, 10)
+	case wslife.PhaseRefused:
+		f["outcome"] = "refused"
+	}
+	return f
+}
+
+// healthOf is the Health check of a started workspace: the daemon reports the container running and answers its exec listing. It reads the daemon, never a record.
+func healthOf(p interface {
+	Status(context.Context, workspace.ID) (workspace.Status, error)
+	Attached(context.Context, workspace.ID) (int, bool, error)
+}) func(context.Context, workspace.ID) error {
+	return func(ctx context.Context, id workspace.ID) error {
+		st, err := p.Status(ctx, id)
+		if err != nil {
+			return err
+		}
+		if st != workspace.StatusRunning {
+			return errors.New("not running")
+		}
+		if _, _, err := p.Attached(ctx, id); err != nil {
+			return err
+		}
+		return nil
+	}
+}
+
+// workspaceLife is the manager with its tick loop.
+type workspaceLife struct {
+	mgr    *wslife.Manager
+	act    *workspaceActivity
+	cancel context.CancelFunc
+	done   chan struct{}
+	ctx    context.Context
+	began  bool
+}
+
+type lifeDeps struct {
+	cfg      *lifecycle.Config
+	provider interface {
+		wslife.Controls
+		wslife.Humans
+	}
+	records wslife.Records
+	audit   wslife.Audit
+	now     func() time.Time
+	// healthWait and healthEvery are a test's: zero is wslife's own 60 s and 1 s
+	healthWait, healthEvery time.Duration
+}
+
+func newWorkspaceLife(d lifeDeps) *workspaceLife {
+	c := wslife.Config{IdleStopMinutes: lifecycle.DefaultIdleStopMinutes, WorkspaceStartPerHour: lifecycle.DefaultWorkspaceStartPerHour, ArtifactMaxBytes: lifecycle.DefaultArtifactMaxBytes}
+	if d.cfg != nil {
+		c.IdleStopMinutes, c.WorkspaceStartPerHour, c.ArtifactMaxBytes = d.cfg.IdleStopMinutes, d.cfg.WorkspaceStartPerHour, d.cfg.ArtifactMaxBytes
+		// dormant_after_days and delete_after_days are read but stay unused: no Source, no Sessions and no Deleter are given (D67 Q2)
+	}
+	act := newWorkspaceActivity(d.now)
+	m := wslife.New(wslife.Deps{Config: c, Controls: d.provider, Records: d.records, Evidence: act, Humans: d.provider, Audit: d.audit, Kind: "docker",
+		Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now})
+	ctx, cancel := context.WithCancel(context.Background())
+	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx}
+}
+
+// wrap puts the lifecycle on the router's path.
+func (l *workspaceLife) wrap(router *workspaceRouter) runner.Spawner {
+	return &lifeSpawner{inner: router, route: router.route, mgr: l.mgr, act: l.act, parent: l.ctx}
+}
+
+// start runs the tick loop once.
+func (l *workspaceLife) start(every time.Duration) {
+	if l == nil || l.began {
+		return
+	}
+	l.began = true
+	go l.run(every)
+}
+
+// run ticks until Close. A failed tick is not fatal: the next one looks again.
+func (l *workspaceLife) run(every time.Duration) {
+	defer close(l.done)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-l.ctx.Done():
+			return
+		case <-t.C:
+			_ = l.mgr.Tick(l.ctx)
+		}
+	}
+}
+
+// Close stops the tick loop and waits for it. It stops no workspace.
+func (l *workspaceLife) Close() {
+	if l == nil {
+		return
+	}
+	l.cancel()
+	if !l.began {
+		return
+	}
+	select {
+	case <-l.done:
+	case <-time.After(10 * time.Second):
+	}
+}
