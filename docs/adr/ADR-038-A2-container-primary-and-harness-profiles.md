@@ -102,6 +102,10 @@ so the profile would **seed** each workspace's directory at create. **UNVERIFIED
 **Decision (D92 item 1):** option A as the default **candidate** for the profile's `claude.auth`, because it fits the write-only read-only-file model, has a known lifetime and a smaller blast radius; **it does not ship as the default until items (2) and (3) are shown live in a throwaway profile**, and item (1) decides whether the D81 account-extension feature is offered with it. Option B stays selectable per profile as the documented fallback, and is the answer wherever
 account plugins or connectors are needed. Until either is shown, the `default` profile carries no Claude authentication and nothing changes.
 
+### 2.3a Connecting an account from the console (proposed)
+
+[ADR-038 A4](ADR-038-A4-connect-accounts-from-the-console.md) (**PROPOSED**, task #1593, D99 not yet taken) designs a **Connect** button for the credentials of 2.3 and 2.1 (c): a bounded helper for `claude setup-token`, the GitHub device flow, and a guided OpenCode key row. It changes nothing in this record.
+
 ### 2.4 Applying a profile
 
 - A profile change raises its `version` (every content change, a secret replace included). The **new workspaces** get the current version; the workspace record (`workspaces.json`) stores the `profile` name and the **`profile_version`** it was rendered from, as it already stores the template version (A1 section 2).
