@@ -78,7 +78,11 @@ type e2eFS struct {
 	mu   *sync.Mutex
 }
 
-func (f e2eFS) FreeBytes(string) (uint64, error) { f.mu.Lock(); defer f.mu.Unlock(); return *f.free, nil }
+func (f e2eFS) FreeBytes(string) (uint64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return *f.free, nil
+}
 func (f e2eFS) Chown(p string, uid, gid int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
