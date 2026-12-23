@@ -69,7 +69,7 @@ func (r *workspaceRuntime) WorkspaceDirs(ctx context.Context) ([]claudewire.Work
 			continue
 		}
 		id := string(rec.ID)
-		out = append(out, claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude")})
+		out = append(out, claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude"), Root: rec.Root})
 	}
 	return out, nil
 }

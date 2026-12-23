@@ -21,6 +21,9 @@ import (
 type WorkspaceDir struct {
 	ID           string
 	Work, Claude string
+	// Root is the lifecycle root of the workspace's record (D101 item 1): a session directory under Work is checked by the Policy as Root plus its path below Work. Empty
+	// (or not absolute and clean): no directory of the workspace is ever allowed.
+	Root string
 }
 
 // WorkspaceSource lists the registered workspaces on every call (nothing is remembered between calls: a removed workspace admits nothing from the next call on).
@@ -173,6 +176,56 @@ func (h *Harness) listWorkspaces(ctx context.Context, host []claudecode.Admitted
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// WorkspaceRootCheckFunc is the Policy's check of a workspace's session directory, translated to the record's root and the relative path
+// (security.Policy.AllowsWorkspace, D101 item 1).
+type WorkspaceRootCheckFunc func(ctx context.Context, session, root, rel string) (bool, error)
+
+// SetWorkspaceRootCheck installs the Policy's workspace check; nil (never set) refuses every workspace directory.
+func (h *Harness) SetWorkspaceRootCheck(f WorkspaceRootCheckFunc) {
+	if h != nil {
+		h.wsRootCheck.Store(f)
+	}
+}
+
+// checkWorkspaceRoot is the workspace half of CheckRoot (D101 item 1). With workspaces it reads the registry on this call: a directory that is a registered workspace's work
+// directory, or below it, is asked of the Policy as the record's root plus the relative path; anything else inside a registered workspace's directory (its claude directory,
+// its own directory, an unclean spelling) is refused without asking. mine false: the directory is no registered workspace's and the host's check decides it.
+func (h *Harness) checkWorkspaceRoot(ctx context.Context, session, dir string) (ok, mine bool, err error) {
+	src := h.workspaceSource()
+	if src == nil {
+		return false, false, nil
+	}
+	if !cleanAbs(dir) { // a relative or unclean spelling is nobody's directory: never handed to the host's check while workspaces exist
+		return false, true, nil
+	}
+	dirs, err := src(ctx)
+	if err != nil {
+		return false, true, errWorkspaces
+	}
+	for _, w := range dirs {
+		if !w.valid() {
+			return false, true, errWorkspaces
+		}
+	}
+	for _, w := range dirs {
+		base := filepath.Dir(w.Work)
+		if dir != base && !strings.HasPrefix(dir, base+"/") {
+			continue
+		}
+		rel, inWork := strings.CutPrefix(dir, w.Work)
+		if !inWork || rel != "" && rel[0] != '/' || !cleanAbs(w.Root) || w.Root == "/" {
+			return false, true, nil
+		}
+		f, _ := h.wsRootCheck.Load().(WorkspaceRootCheckFunc)
+		if f == nil {
+			return false, true, nil
+		}
+		ok, err := f(ctx, session, w.Root, strings.TrimPrefix(rel, "/"))
+		return ok, true, err
+	}
+	return false, false, nil
 }
 
 // inWorkspaceClaudeDir reports whether a transcript path lies under `projects/` of a registered workspace's claude directory. It asks the registry on every call: a workspace that

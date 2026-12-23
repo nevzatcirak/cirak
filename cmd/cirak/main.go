@@ -358,4 +358,6 @@ func wireClaudeRootAdmission(claude *claudewire.Harness, policy *security.Policy
 	}
 	policy.EnableClaudeRootAdmission()
 	claude.SetRootCheck(policy.AllowsContext)
+	// D101 item 1: a session in a registered Docker workspace is checked as its record's root plus the relative path, by the same Policy
+	claude.SetWorkspaceRootCheck(policy.AllowsWorkspace)
 }

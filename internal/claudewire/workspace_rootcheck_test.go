@@ -57,7 +57,7 @@ func TestEverythingElseUnderAWorkspaceIsRefusedWithoutAskingThePolicy(t *testing
 	h, calls, state := checkRig(t)
 	ctx := context.Background()
 	for _, dir := range []string{
-		filepath.Join(state, wsA, "claude"),            // the workspace's claude directory
+		filepath.Join(state, wsA, "claude"),             // the workspace's claude directory
 		filepath.Join(state, wsA, "claude", "projects"), // below it
 		filepath.Join(state, wsA),                       // the workspace's own directory
 		filepath.Join(state, wsA, "workx"),              // a sibling whose name starts like work
