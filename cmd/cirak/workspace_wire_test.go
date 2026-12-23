@@ -501,3 +501,24 @@ func TestTheRuntimeHasAnEnsurerForItsTemplatedRoots(t *testing.T) {
 		t.Errorf("roots %v: the lifecycle's one templated root is expected", rt.Ensurer().roots)
 	}
 }
+
+// ADR-038 A3 UP2: the exec relay is built in the provider and selected by nothing here: the Bridge never sets ExecRelay, so OpenCode and code-server stay refused until W7 shows the
+// daemon's exec behaviour. A change that wires it is a change of this test, with the review that goes with it.
+func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
+	ents, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "ExecRelay") {
+			t.Errorf("%s selects the exec relay", e.Name())
+		}
+	}
+}

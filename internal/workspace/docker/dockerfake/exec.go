@@ -100,7 +100,7 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 		d.Mu.Lock()
 		defer d.Mu.Unlock()
 		e := d.Execs[strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/json")]
-		if e == nil {
+		if e == nil || d.ForgetFinished && e.Started && !e.Running && isRelayExec(e.Body) {
 			writeJSON(w, 404, map[string]string{"message": "no such exec"})
 			return true
 		}
@@ -288,4 +288,10 @@ func (d *Daemon) ServeHolders(args []string, so, se io.Writer) int {
 		return 0
 	}
 	return wsagent.Main(args, so, *ag)
+}
+
+// isRelayExec says whether an exec body is the wrapper's relay (UP1/UP2).
+func isRelayExec(b map[string]any) bool {
+	c := Strs(b["Cmd"])
+	return len(c) >= 2 && c[1] == "relay"
 }

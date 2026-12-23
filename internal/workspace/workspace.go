@@ -179,6 +179,8 @@ const (
 	ReasonBusy                = "workspace_busy"                  // an execution, a guard, an attached human or unreadable evidence holds the workspace (6.1)
 	// WIRE-1b (task #1528, D95 item 3): OpenCode in a docker workspace has no upstream yet: a closed reason of its own, not "not built"
 	ReasonOpenCodeNotWired = "workspace_opencode_not_wired"
+	// ADR-038 A3 UP2: a workspace already holds the most relay connections it may (64); the Upstream over the exec relay is refused for the next one
+	ReasonRelayBusy = "workspace_relay_busy"
 	// WIRE-1a (task #1508): a run whose directory is inside the state directory but is not a workspace's work directory is never started on the host
 	ReasonPath = "workspace_path"
 )

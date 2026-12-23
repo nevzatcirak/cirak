@@ -49,6 +49,9 @@ type OpenCodeConfig struct {
 	Upstream func(ctx context.Context, id workspace.ID) (net.Conn, error)
 	// Listen opens the forwarder in a workspace's directory; nil is ListenForwarder as the Bridge's uid.
 	Listen func(dir string, dial func(context.Context) (net.Conn, error)) (Forwarder, error)
+	// ExecRelay (ADR-038 A3 UP2) makes the Upstream the exec relay: one exec of the wrapper's `relay 4096` in the workspace's own container per connection. It is refused together with an
+	// Upstream of the caller's own. Nothing in production sets it: until W7 shows the daemon's exec behaviour OpenCode stays workspace_opencode_not_wired.
+	ExecRelay bool
 }
 
 var proxyImagePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)

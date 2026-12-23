@@ -64,15 +64,21 @@ var (
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg   Config
-	eng   *Engine
-	mu    sync.Mutex
-	ok    bool // the daemon was seen to be rootless
-	ownMu sync.Mutex
-	own   map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
-	fmu   sync.Mutex
-	fwds  map[workspace.ID]Forwarder // the open forwarders (W3)
-	cfwds map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	cfg      Config
+	eng      *Engine
+	mu       sync.Mutex
+	ok       bool       // the daemon was seen to be rootless
+	appsMu   sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
+	appsSeen map[string]appsStamp
+	relayMu  sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
+	relayN   map[workspace.ID]int
+	relayQ   []string
+	relaySet map[string]struct{}
+	ownMu    sync.Mutex
+	own      map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
+	fmu      sync.Mutex
+	fwds     map[workspace.ID]Forwarder // the open forwarders (W3)
+	cfwds    map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
 }
 
 // New validates the configuration and the socket (7.1) and contacts nothing: the daemon is first asked at the first call.
@@ -90,7 +96,7 @@ func New(cfg Config) (*Provider, error) {
 	}
 	if cfg.OpenCode != nil {
 		oc := *cfg.OpenCode // a copy: the caller's value is never changed
-		if !proxyImagePattern.MatchString(oc.ProxyImage) {
+		if !proxyImagePattern.MatchString(oc.ProxyImage) || oc.ExecRelay && oc.Upstream != nil {
 			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 		}
 		if oc.WriteNew == nil {
@@ -122,6 +128,9 @@ func New(cfg Config) (*Provider, error) {
 	}
 	if cfg.CodeServer != nil {
 		cs := *cfg.CodeServer // a copy: the caller's value is never changed
+		if cs.ExecRelay && cs.Upstream != nil {
+			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
+		}
 		if cs.Listen == nil {
 			uid := cfg.BridgeUID
 			cs.Listen = func(dir, name string, dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
@@ -152,7 +161,14 @@ func New(cfg Config) (*Provider, error) {
 		}
 		return nil
 	}
-	return &Provider{cfg: cfg, eng: NewEngine(cfg.Socket, check), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}, nil
+	p := &Provider{cfg: cfg, eng: NewEngine(cfg.Socket, check), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
+	if cfg.OpenCode != nil && cfg.OpenCode.ExecRelay { // A3 UP2: the copies above are this provider's own
+		cfg.OpenCode.Upstream = p.relayUpstream(OpenCodePort)
+	}
+	if cfg.CodeServer != nil && cfg.CodeServer.ExecRelay {
+		cfg.CodeServer.Upstream = p.relayUpstream(CodeServerPort)
+	}
+	return p, nil
 }
 
 func (p *Provider) Kind() string { return "docker" }
@@ -262,6 +278,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	}
 	if err := p.checkApps(tpl); err != nil { // VP1: before the daemon is touched
 		return workspace.Workspace{}, err
+	}
+	if p.cfg.OpenCode != nil && p.cfg.OpenCode.ExecRelay && hasHarness(tpl, "opencode") && !hasApps(tpl.Apps) { // A3 UP2, D96 item 3: the relay's wrapper only comes from the pinned volume
+		return workspace.Workspace{}, refuseApps()
 	}
 	useOC := p.cfg.OpenCode != nil && hasHarness(tpl, "opencode")
 	if p.cfg.CheckRoot == nil || p.cfg.CheckRoot(ctx, spec.Root) != nil {
