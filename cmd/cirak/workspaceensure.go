@@ -91,7 +91,7 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 	if have == nil {
 		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl})
 		if err != nil {
-			return "", "", err
+			return "", "", withReasonWords(err)
 		}
 		have = &w
 	}

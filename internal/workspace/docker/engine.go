@@ -250,6 +250,14 @@ type containerInfo struct {
 		Status string `json:"Status"`
 	} `json:"State"`
 	ExecIDs json.RawMessage `json:"ExecIDs"` // absent when the daemon cannot list them; null when there are none
+	Mounts  []mountPoint    `json:"Mounts"`  // what the daemon reports as mounted in the container
+}
+
+type mountPoint struct {
+	Type        string `json:"Type"`
+	Source      string `json:"Source"`
+	Destination string `json:"Destination"`
+	RW          bool   `json:"RW"`
 }
 
 func (e *Engine) InspectContainer(ctx context.Context, name string) (containerInfo, error) {

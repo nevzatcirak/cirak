@@ -223,9 +223,25 @@ func New(cfg Config) (*Executor, error) {
 // checkCommand validates the executable: the two-user wrapper rules (ADR-021 section 1), or, in the single-user mode
 // (ADR-021 A1), the command rules, the home, the child HOME, the deny list and the transcript resolver.
 func checkCommand(cfg Config) error {
+	if err := checkCommandConfig(cfg); err != nil {
+		return err
+	}
+	return checkCommandFile(cfg)
+}
+
+// checkCommandFile is the host half of checkCommand: the wrapper or the single-user command file as it is on the host.
+func checkCommandFile(cfg Config) error {
+	if su := cfg.SingleUser; su != nil {
+		return claudecode.ValidateSingleUserCommand(cfg.FS, cfg.Wrapper, su.UID)
+	}
+	return claudecode.ValidateWrapper(cfg.FS, cfg.Wrapper)
+}
+
+// checkCommandConfig is the half of checkCommand that checks the configuration, not a host file: it holds for a run in a container too.
+func checkCommandConfig(cfg Config) error {
 	su := cfg.SingleUser
 	if su == nil {
-		return claudecode.ValidateWrapper(cfg.FS, cfg.Wrapper)
+		return nil
 	}
 	switch {
 	case su.Transcript == nil && su.Resolve == nil:
@@ -235,10 +251,26 @@ func checkCommand(cfg Config) error {
 	case cfg.Env.Home != su.Home:
 		return errors.New("runner: the single-user child HOME must be the caller's home")
 	}
-	if _, err := claudecode.SingleUserDenyEntries(su.Home, su.Deny); err != nil {
+	_, err := claudecode.SingleUserDenyEntries(su.Home, su.Deny)
+	return err
+}
+
+// checkCommandFor is the preflight's command check for a run in dir (D97 item 2, task #1585). A run the Spawner sends into a container does not use the host's wrapper or
+// command file: the host file check is replaced by the Spawner's own preflight of what the container gets (the provider's spawner checks: the workspace known, the apps
+// volume as pinned, the rootless daemon, the run cap, the token, the pinned settings.json mounted read-only). The configuration checks hold for every run.
+func (e *Executor) checkCommandFor(dir string) error {
+	if err := checkCommandConfig(e.cfg); err != nil {
 		return err
 	}
-	return claudecode.ValidateSingleUserCommand(cfg.FS, cfg.Wrapper, su.UID)
+	if cp, ok := e.cfg.Spawner.(ContainerPreflighter); ok {
+		if check, mine := cp.ContainerPreflight(dir); mine {
+			if check == nil {
+				return errors.New("runner: a container run without a preflight")
+			}
+			return check()
+		}
+	}
+	return checkCommandFile(e.cfg)
 }
 
 func checkRoot(root string) error {
@@ -437,7 +469,7 @@ func (e *Executor) preflight(r *run) error {
 	if err := e.cfg.RootCheck(s.Root); err != nil {
 		return execution.Fail("FORBIDDEN", "session root failed the path checks")
 	}
-	if err := checkCommand(e.cfg); err != nil {
+	if err := e.checkCommandFor(s.Root); err != nil {
 		return execution.Fail("FORBIDDEN", "the wrapper failed validation")
 	}
 	if su := e.cfg.SingleUser; su != nil {

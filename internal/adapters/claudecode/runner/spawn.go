@@ -59,6 +59,13 @@ type Spawner interface {
 	Start(Spec) (Child, error)
 }
 
+// ContainerPreflighter is a Spawner that sends some runs into a container (D97 item 2, task #1585). ContainerPreflight reports whether a run in dir is one of them and, if
+// so, the check that replaces the host command file check for it: the preflight of what the container really gets. A dir it does not send anywhere but the host is not
+// its (ok false), and the runner's host checks apply unchanged.
+type ContainerPreflighter interface {
+	ContainerPreflight(dir string) (check func() error, ok bool)
+}
+
 // ringBuffer keeps the last cap bytes written to it: the child's stderr, bounded
 // (64 KiB) and never forwarded to a client.
 type ringBuffer struct {

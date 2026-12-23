@@ -309,6 +309,16 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels}, "State": map[string]any{"Status": c.State}}
+		var mounts []any // the mount points as a daemon reports them, from the create body's mounts
+		if hc, ok := c.Body["HostConfig"].(map[string]any); ok {
+			ms, _ := hc["Mounts"].([]any)
+			for _, m := range ms {
+				mm, _ := m.(map[string]any)
+				ro, _ := mm["ReadOnly"].(bool)
+				mounts = append(mounts, map[string]any{"Type": mm["Type"], "Source": mm["Source"], "Destination": mm["Target"], "RW": !ro})
+			}
+		}
+		out["Mounts"] = mounts
 		if !d.NoExecIDs {
 			var ids []string
 			for id, e := range d.Execs {

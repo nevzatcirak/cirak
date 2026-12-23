@@ -288,7 +288,9 @@ func main() {
 	}
 	defer esock.Close()
 	// ADR-038 A2 HP1: the dedicated profiles socket for the console's two profile templates; inert unless console.profiles_socket is set.
-	prsock, err := openProfilesSocket(env, profilesServiceFromEnv(env), cfg.readOnly)
+	psvc := profilesServiceFromEnv(env)
+	psvc.attachWorkspaces(wsrt)
+	prsock, err := openProfilesSocket(env, psvc, cfg.readOnly)
 	if err != nil {
 		log.Fatal(err)
 	}
