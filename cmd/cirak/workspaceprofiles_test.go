@@ -83,7 +83,9 @@ type wp1Rig struct {
 	store *profiles.Store
 }
 
-func newWP1Rig(t *testing.T, withProfiles bool) *wp1Rig {
+func newWP1Rig(t *testing.T, withProfiles bool) *wp1Rig { return newWP1RigGate(t, withProfiles, false) }
+
+func newWP1RigGate(t *testing.T, withProfiles, gateOpen bool) *wp1Rig {
 	t.Helper()
 	state := filepath.Join(realDir(t), "state")
 	if err := os.MkdirAll(state, 0o700); err != nil {
@@ -95,7 +97,7 @@ func newWP1Rig(t *testing.T, withProfiles bool) *wp1Rig {
 		Templates: wp1Templates(t), Registry: workspace.NewRegistry(st), MaxWorkspaces: 8, FS: osGroupFS{FS: docker.OSFS(), sock: d.Socket, gids: map[string]uint32{}}, Peer: func(net.Conn) (uint32, error) { return 1005, nil },
 		CheckRoot: func(context.Context, string) error { return nil }}
 	if withProfiles {
-		cfg.Profiles = workspaceProfilesConfig(state)
+		cfg.Profiles = workspaceProfilesConfig(state, gateOpen)
 	}
 	p, err := docker.New(cfg)
 	if err != nil {
@@ -166,11 +168,8 @@ func TestTheSecretsGateStaysClosedAndAProfileWithASecretIsRefusedBeforeAnythingI
 	}
 	// the words name the gate
 	w := workspaceReasonWords(err)
-	if !strings.Contains(w, "secrets gate") || !strings.Contains(w, "closed") || strings.Contains(w, wp1Canary) {
-		t.Errorf("words: %q", w)
-	}
-	if profileSecretsGate {
-		t.Error("the secrets gate is open in the build: it stays false until the W7 probes are answered")
+	if !strings.Contains(w, "secrets gate") || !strings.Contains(w, "closed") || !strings.Contains(w, "workspace.profile_secrets") || strings.Contains(w, wp1Canary) {
+		t.Errorf("words (they name the key): %q", w)
 	}
 }
 
@@ -231,14 +230,14 @@ func TestWithoutAProfileStoreATemplateThatNamesAProfileIsRefusedProfileMissing(t
 	}
 }
 
-func TestTheRunningRuntimeIsBuiltWithTheProfileStore(t *testing.T) {
+func wp1RuntimeCreate(t *testing.T, key string) (error, *workspaceRuntime, string) {
 	d := dockerfake.New(t, dockerfake.Paths{APIVersion: docker.APIVersion, WrapperPath: docker.WrapperPath, ClaudePath: docker.ClaudePath, AgentPath: docker.AgentPath, AppsMount: docker.AppsMount})
 	// a template of 1 GiB: the test disk is not the 20 GiB the shared template asks for
 	tf := filepath.Join(realDir(t), "templates.json")
 	if err := os.WriteFile(tf, []byte(`{"formatVersion":2,"templates":{"go-worker":`+wp1Tpl("")+`}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env, state, _ := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_DOCKER_HOST": "unix://" + d.Socket, "CIRAK_WORKSPACE_TEMPLATES_FILE": tf})
+	env, state, _ := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_DOCKER_HOST": "unix://" + d.Socket, "CIRAK_WORKSPACE_TEMPLATES_FILE": tf, "CIRAK_WORKSPACE_PROFILE_SECRETS": key})
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +251,6 @@ func TestTheRunningRuntimeIsBuiltWithTheProfileStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rt.Close()
 	var root string
 	for r := range rt.Ensurer().roots {
 		root = r
@@ -266,6 +264,12 @@ func TestTheRunningRuntimeIsBuiltWithTheProfileStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = rt.Provider().Create(context.Background(), workspace.Spec{ID: wp1ID, Root: root, Template: "go-worker"})
+	t.Cleanup(rt.Close)
+	return err, rt, root
+}
+
+func TestTheRunningRuntimeIsBuiltWithTheProfileStore(t *testing.T) {
+	err, rt, root := wp1RuntimeCreate(t, "")
 	if wp1Reason(err) != workspace.ReasonProfileSecrets {
 		t.Fatalf("the runtime's provider: %v", err)
 	}
@@ -275,9 +279,21 @@ func TestTheRunningRuntimeIsBuiltWithTheProfileStore(t *testing.T) {
 	}
 }
 
-var timeZero time.Time
+func TestTheKeyOpensTheGateOfTheRunningRuntime(t *testing.T) {
+	err, rt, _ := wp1RuntimeCreate(t, "1")
+	if err != nil {
+		t.Fatalf("with workspace.profile_secrets 1 the default profile's secret is admitted: %v", err)
+	}
+	if !rt.GateOpen() {
+		t.Error("the runtime does not report the gate open")
+	}
+}
 
 func wp1Check(t *testing.T, state string, ts *workspace.Templates) string {
+	return wp1CheckGate(t, state, ts, false)
+}
+
+func wp1CheckGate(t *testing.T, state string, ts *workspace.Templates, open bool) string {
 	t.Helper()
 	var out strings.Builder
 	rep := &report{out: &out}
@@ -286,7 +302,7 @@ func wp1Check(t *testing.T, state string, ts *workspace.Templates) string {
 			return state
 		}
 		return ""
-	}, ts)
+	}, ts, open)
 	if rep.refused != 0 {
 		t.Errorf("a profile finding refuses the start: %q", out.String())
 	}
@@ -314,7 +330,7 @@ func TestConfigCheckSaysWhenAProfileWithASecretMeetsTheClosedGate(t *testing.T) 
 		t.Fatal(err)
 	}
 	out := wp1Check(t, r.state, wp1Templates(t))
-	if !strings.Contains(out, "warning  workspace template \"sec\"") || !strings.Contains(out, "secrets gate is closed") || !strings.Contains(out, "1 secret") || strings.Contains(out, wp1Canary) {
+	if !strings.Contains(out, "warning  workspace template \"sec\"") || !strings.Contains(out, "secrets gate is closed") || !strings.Contains(out, "workspace.profile_secrets is 0") || !strings.Contains(out, "1 secret") || strings.Contains(out, wp1Canary) {
 		t.Errorf("the gate is not named, or a value is shown: %q", out)
 	}
 }
@@ -411,3 +427,5 @@ func TestTheProfilePageGetsTheWorkspaceRecordsOfTheRuntime(t *testing.T) {
 		t.Error("attached without a runtime")
 	}
 }
+
+var timeZero time.Time

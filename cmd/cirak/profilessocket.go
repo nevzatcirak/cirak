@@ -35,6 +35,8 @@ type profilesService struct {
 	// workspaces reads the workspace records for the console's "Workspaces" table of a profile (ADR-038 A2 HP2). nil: none are shown. The docker provider is not wired
 	// into a Bridge yet, so production leaves it nil; the table fills when the records exist.
 	workspaces func() ([]overlay.WorkspaceRecord, error)
+	// secretsOpen is workspace.profile_secrets as the page shows it (D98): true only with the docker provider and the value 1.
+	secretsOpen bool
 }
 
 // profilesAudit is one AUDIT line of a change (ADR-033 section 2 shape): who, which profile and secret, the closed action, the outcome and, for a secret written, its
@@ -71,7 +73,8 @@ func profilesServiceFromEnv(env func(string) string) *profilesService {
 	if dir == "" {
 		return nil
 	}
-	return &profilesService{store: &profiles.Store{Dir: dir}, audit: slogProfilesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet)}
+	return &profilesService{store: &profiles.Store{Dir: dir}, audit: slogProfilesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet),
+		secretsOpen: env("CIRAK_WORKSPACE_PROVIDER") == "docker" && env("CIRAK_WORKSPACE_PROFILE_SECRETS") == "1"}
 }
 
 func (s *profilesService) ownerGate() (word, detail string) {
@@ -95,7 +98,10 @@ func (s *profilesService) Profiles(_ context.Context) (dashboard.ProfilesModel, 
 	if err != nil {
 		return dashboard.ProfilesModel{}, err
 	}
-	m := dashboard.ProfilesModel{Now: time.Now()}
+	m := dashboard.ProfilesModel{Now: time.Now(), SecretsGate: "closed"}
+	if s.secretsOpen {
+		m.SecretsGate = "open"
+	}
 	if word, _ := s.ownerGate(); word != "" {
 		m.Blocked = word
 	}

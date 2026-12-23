@@ -246,3 +246,24 @@ func TestTheOpenCodeCardSaysWhenABodyTakesEffectAndWhichSecretsAreReserved(t *te
 		t.Error("the card text")
 	}
 }
+
+// SECRETS-KEY (task #1592, D98): the page says whether workspace.profile_secrets is open, on the list and on a profile.
+func TestTheProfilePagesSayWhetherTheSecretsGateIsOpen(t *testing.T) {
+	for _, tc := range []struct{ word, want, never string }{
+		{"closed", "workspace.profile_secrets is 0", "is 1"},
+		{"open", "workspace.profile_secrets is 1", "is 0"},
+		{"", "", "workspace.profile_secrets"},
+	} {
+		m := pfModel()
+		m.SecretsGate = tc.word
+		for _, target := range []string{"/profiles", "/profiles/work"} {
+			body := pfGet(t, &fakeProfiles{model: m}, target).Body.String()
+			if tc.want != "" && (!strings.Contains(body, tc.want) || !strings.Contains(body, `id="pf-gate"`)) {
+				t.Errorf("%q %s: the gate is not said", tc.word, target)
+			}
+			if strings.Contains(body, tc.never) {
+				t.Errorf("%q %s: says %q", tc.word, target, tc.never)
+			}
+		}
+	}
+}

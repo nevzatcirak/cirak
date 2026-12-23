@@ -17,24 +17,24 @@ import (
 
 const (
 	// profileSecretGroup is the shape of a rendered profile file: 0640 with the dedicated group `cirak-wsx`, the same group the workspace's own directories are pinned with
-	// (PinDirs) and the gitconfig is always given. UNVERIFIED for a secret: the W7 probe decides it, and no secret is rendered until the gate below opens.
+	// (PinDirs) and the gitconfig is always given. UNVERIFIED for a secret: the W7 probe decides it, and no secret is rendered until workspace.profile_secrets is 1 (D98).
 	profileSecretGroup = true
-	// profileSecretsGate is DESIGN-QUESTION 1 of #1586: how the gate opens after the two W7 probes is not decided, so it stays false here and in every build. A profile with a
-	// secret is refused `profile_secrets`; the words for it are workspaceReasonWords.
-	profileSecretsGate = false
 )
 
+// profileSecretsKey is the key that opens the secrets gate (SECRETS-KEY, task #1592, D98): off unless the operator sets it, docker provider only.
+const profileSecretsKey = "workspace.profile_secrets"
+
 // workspaceProfilesConfig is the provider's profile switches over the store of the state directory (<state>/profiles, the directory the console's profile socket writes).
-func workspaceProfilesConfig(stateDir string) *docker.ProfilesConfig {
+func workspaceProfilesConfig(stateDir string, gateOpen bool) *docker.ProfilesConfig {
 	return &docker.ProfilesConfig{
 		Source:      profilesrc.New(&profiles.Store{Dir: filepath.Join(stateDir, "profiles")}),
-		SecretsGate: profileSecretsGate,
+		SecretsGate: gateOpen,
 		SecretGroup: profileSecretGroup,
 	}
 }
 
 // secretsGateWords is what a person is told when a profile with a secret is refused: it names the gate, says why it is closed and what to do.
-const secretsGateWords = "this profile has a secret (a token, a login or an OpenCode key) and the profile secrets gate is closed: no secret is put into a workspace until the two live checks of ADR-038 W7 are answered (can the container user read a file of the Bridge; what the bind source is when Cirak is itself a container). A profile without a secret works. Nothing was created"
+const secretsGateWords = "this profile has a secret (a token, a login or an OpenCode key) and the profile secrets gate is closed: " + profileSecretsKey + " is 0 (the default). Turn it on (1) only after the two live checks of ADR-038 W7 have passed on this host (can the container user read a file of the Bridge; what the bind source is when Cirak is itself a container). A profile without a secret works. Nothing was created"
 
 // workspaceReasonWords puts a workspace refusal in plain words for status, the console and doctor. Every other error keeps its own text.
 func workspaceReasonWords(err error) string {
@@ -74,7 +74,7 @@ func withReasonWords(err error) error {
 // checkWorkspaceProfiles is the profile line of `cirak config check` and `cirak doctor` for a docker provider: a template that names a profile the store does not have (every
 // create of it would be refused), and a template whose profile has a secret while the gate is closed. Names and counts only, never a value. An unusable store is the HP1
 // section's finding (checkProfiles), not repeated here.
-func checkWorkspaceProfiles(rep *report, env func(string) string, ts *workspace.Templates) {
+func checkWorkspaceProfiles(rep *report, env func(string) string, ts *workspace.Templates, gateOpen bool) {
 	if ts == nil {
 		return
 	}
@@ -103,8 +103,8 @@ func checkWorkspaceProfiles(rep *report, env func(string) string, ts *workspace.
 			rep.warn("workspace template %q names the profile %q, which does not exist: a workspace of it is refused (profile_missing) until the profile is made in the console", n, pn)
 			continue
 		}
-		if len(p.Secrets) > 0 && !profileSecretsGate {
-			rep.warn("workspace template %q uses the profile %q, which has %d secret(s): the profile secrets gate is closed, so a workspace of it is refused (profile_secrets) until the two live checks of ADR-038 W7 are answered", n, pn, len(p.Secrets))
+		if len(p.Secrets) > 0 && !gateOpen {
+			rep.warn("workspace template %q uses the profile %q, which has %d secret(s): the profile secrets gate is closed (%s is 0), so a workspace of it is refused (profile_secrets) until the two live checks of ADR-038 W7 have passed and the key is 1", n, pn, len(p.Secrets), profileSecretsKey)
 		}
 	}
 }
@@ -115,4 +115,14 @@ func (s *profilesService) attachWorkspaces(r *workspaceRuntime) {
 		return
 	}
 	s.workspaces = r.store.WorkspaceRecords
+}
+
+// profileSecretsGateLines says whether the secrets gate is open, and while it is open names the two probes that must have passed: the HP3 and HP4 secrets reach a container only
+// when the answers of the W7 runbook are known (A2 section 5).
+func profileSecretsGateLines(rep *report, open bool) {
+	if !open {
+		rep.ok("%s is 0: the profile secrets gate is closed (a profile with a secret is refused)", profileSecretsKey)
+		return
+	}
+	rep.warn("%s is 1: the profile secrets gate is OPEN. It is right only if two live checks of the W7 runbook (ADR-038-W7-live-check) have passed on this host: (1) the container user can read a secret file of the Bridge in the shape SecretGroup selects; (2) the bind source is the host path when Cirak itself runs in a container", profileSecretsKey)
 }

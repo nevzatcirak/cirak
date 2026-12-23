@@ -48,6 +48,7 @@ type workspaceRuntime struct {
 	configured string
 	ensurer    *workspaceEnsurer
 	runMax     time.Duration
+	gateOpen   bool
 	once       sync.Once
 }
 
@@ -57,6 +58,9 @@ func (r *workspaceRuntime) Registry() *workspace.Registry { return r.registry }
 // Ensurer makes the lazy workspace of a templated root and names its session directory (D95 item 1).
 func (r *workspaceRuntime) Ensurer() *workspaceEnsurer { return r.ensurer }
 func (r *workspaceRuntime) BridgeID() string           { return r.bridgeID }
+
+// GateOpen is whether workspace.profile_secrets opened the secrets gate for this runtime (D98).
+func (r *workspaceRuntime) GateOpen() bool { return r.gateOpen }
 
 // StateDir is the state directory as the runtime uses it: resolved once at construction (no link in it), the spelling the router and the provider share.
 func (r *workspaceRuntime) StateDir() string      { return r.state }
@@ -137,7 +141,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	}
 	p, err := docker.New(docker.Config{
 		Socket: strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, Group: workspaceGroup, BridgeUID: uint32(uid), BridgeGID: uint32(os.Getegid()),
-		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax,
+		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {
 			if roots[root] == "" {
@@ -155,7 +159,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		store.Close()
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, ensurer: newWorkspaceEnsurer(p, id, s.StateDir, roots)}, nil
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: newWorkspaceEnsurer(p, id, s.StateDir, roots)}, nil
 }
 
 // ensureBridgeID reads the bridge identity file of the state directory, or makes it: 16 random bytes in hex, mode 0600, never through a link. It is written to a temporary
