@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -71,5 +72,30 @@ func TestNoPackageThatServesARouteImportsTheRenderer(t *testing.T) {
 			}
 			return nil
 		})
+	}
+}
+
+// Task #1545: the profile page's editor offers the profile's secret names as key references, minus the reserved ones. The dashboard may not import this package, so
+// it keeps its own copy of the list; this test (the one place that reads both) pins that the copy is the list.
+func TestTheDashboardsCopyOfTheReservedNamesIsTheList(t *testing.T) {
+	raw, err := os.ReadFile("../dashboard/profiles.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^var ocReservedRefs = map\[string\]bool\{([^}]*)\}`).FindSubmatch(raw)
+	if m == nil {
+		t.Fatal("the dashboard has no ocReservedRefs")
+	}
+	got := map[string]bool{}
+	for _, n := range regexp.MustCompile(`"([a-z0-9_]+)": true`).FindAllSubmatch(m[1], -1) {
+		got[string(n[1])] = true
+	}
+	if len(got) != len(ReservedSecretNames) {
+		t.Errorf("the dashboard lists %d names, the renderer reserves %d", len(got), len(ReservedSecretNames))
+	}
+	for _, n := range ReservedSecretNames {
+		if !got[n] {
+			t.Errorf("the dashboard's editor would offer %q as a key reference", n)
+		}
 	}
 }

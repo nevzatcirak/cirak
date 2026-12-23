@@ -105,8 +105,11 @@ func TestOneProfilePageShowsFingerprintsAndExpiryAndNeverAValue(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
+	if n := strings.Count(body, "<textarea"); n != 1 || !strings.Contains(body, `<textarea id="pf-ocbody"`) {
+		t.Errorf("%d textareas, want the one OpenCode field", n)
+	}
 	// nothing inline; the forms (task #1529, D94) are pinned in profiles_form_test.go, and the value field is never filled
-	for _, bad := range []string{"<textarea", " style=", " onclick=", "javascript:", "http://", "https://", `type="password" autocomplete="new-password" maxlength="1024" required spellcheck="false" value=`} {
+	for _, bad := range []string{" style=", " onclick=", "javascript:", "http://", "https://", `type="password" autocomplete="new-password" maxlength="1024" required spellcheck="false" value=`} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the page holds %q", bad)
 		}
@@ -199,17 +202,13 @@ func TestTheProfilePageShowsTheOpenCodeBodyReadOnlyAndEscaped(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(body, `id="pf-opencode"`) || strings.Contains(body, "<script>alert") || !strings.Contains(body, "&lt;/pre&gt;&lt;script&gt;") {
 		t.Fatalf("%d\n%s", rec.Code, body)
 	}
-	// the card itself has no control (the other cards of the page carry the forms of #1535; the editor is task #1545)
-	card := body[strings.Index(body, `id="pf-opencode"`):]
-	if end := strings.Index(card, "</div>"); end > 0 {
-		card = card[:end]
+	// the body is in the editor field, once, escaped, and nowhere else on the page (task #1545)
+	if strings.Count(body, "&lt;/pre&gt;&lt;script&gt;") != 1 || !strings.Contains(body, `<textarea id="pf-ocbody"`) {
+		t.Error("the body is not in the editor field exactly once")
 	}
-	if strings.Contains(card, "<form") || strings.Contains(card, "<textarea") || strings.Contains(card, "<input") || strings.Contains(card, "<button") {
-		t.Error("the OpenCode card has a control")
-	}
-	// a profile with no body says so
+	// a profile with no body has an empty field
 	rec = pfGet(t, &fakeProfiles{model: m}, "/profiles/default")
-	if !strings.Contains(rec.Body.String(), "No OpenCode body is set.") {
+	if !strings.Contains(rec.Body.String(), `class="input"></textarea>`) {
 		t.Errorf("%s", rec.Body.String())
 	}
 	// the list page carries no body
