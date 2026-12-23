@@ -86,10 +86,11 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 	recs := append([]claudecode.Record(nil), in...)
 	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
 	m := dashboard.TranscriptModel{State: dashboard.TranscriptOK}
-	idx := map[string]int{}               // execution id -> index in m.Runs
-	subIdx := map[string]map[string]int{} // execution id -> thread -> index of its item
-	unknownIdx := map[string]int{}        // execution id -> index of its unknown-thread item
-	rail := newRailCounter()              // ADR-041 T4
+	idx := map[string]int{}                // execution id -> index in m.Runs
+	subIdx := map[string]map[string]int{}  // execution id -> thread -> index of its item
+	unknownIdx := map[string]int{}         // execution id -> index of its unknown-thread item
+	toolIdx := map[string]map[string]int{} // execution id -> tool_use id -> index of its main-thread tool item (TOOL-OUTCOME)
+	rail := newRailCounter()               // ADR-041 T4
 	for _, r := range recs {
 		switch r.Kind {
 		case claudecode.KindTurnStart:
@@ -103,6 +104,23 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 				run := &m.Runs[i]
 				run.State, run.Ended, run.CostUSD, run.Denials = r.State, r.At, r.CostUSD, r.Denials
 				run.Evidence = evidenceModel(r.Evidence)
+				for _, id := range r.DeniedIDs { // a denial wins over the stream's is_error: it names the call the policy refused
+					if j, ok := toolIdx[r.ExecutionID][id]; ok {
+						run.Items[j].Outcome = dashboard.OutcomeDenied
+					}
+				}
+			}
+		case claudecode.KindToolResult:
+			if i, ok := idx[r.ExecutionID]; ok {
+				if j, ok := toolIdx[r.ExecutionID][r.ToolUseID]; ok {
+					it := &m.Runs[i].Items[j]
+					if r.Outcome == "ok" || r.Outcome == "error" {
+						it.Outcome = r.Outcome
+					}
+					if r.DurMS != nil {
+						it.DurMS, it.HasDur = *r.DurMS, true
+					}
+				}
 			}
 		case claudecode.KindAssistantBlock:
 			i, ok := idx[r.ExecutionID]
@@ -131,6 +149,12 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 				run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemProse, At: r.At, Text: r.Block.Text})
 			case r.Block.Type == "tool_use" && r.Thread == claudecode.ThreadMain:
 				run.Items = append(run.Items, dashboard.TranscriptItem{Kind: dashboard.ItemTool, At: r.At, Tool: r.Block.Name, Path: filePath(r.Block), Seq: r.Seq})
+				if r.Block.ID != "" {
+					if toolIdx[r.ExecutionID] == nil {
+						toolIdx[r.ExecutionID] = map[string]int{}
+					}
+					toolIdx[r.ExecutionID][r.Block.ID] = len(run.Items) - 1
+				}
 			case r.Block.Type == "tool_use":
 				// A record that states no thread: one neutral row per run, never the main thread's call.
 				j, seen := unknownIdx[r.ExecutionID]
