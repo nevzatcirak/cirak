@@ -331,3 +331,57 @@ func TestAWorkspaceTranscriptWithTwoLinksIsStillRefused(t *testing.T) {
 		t.Errorf("a transcript with two links: %v", err)
 	}
 }
+
+// The fixed rule: only the work directory of a workspace and below. A directory of the workspace that is not under it (its claude, its profile, the workspace directory itself) has a
+// transcript name of its own in the claude directory and is not admitted. (A Discovery rooted at the workspace directory instead of its work directory would admit them.)
+func TestOnlyTheWorkDirectoryOfAWorkspaceAdmitsASession(t *testing.T) {
+	r := newWSRig(t)
+	work, claude, proj := r.ws(wsA, "proj")
+	wsDir := filepath.Dir(work)
+	other := filepath.Join(wsDir, "profile")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.transcript(claude, proj, wsU1) // the one that must be admitted
+	r.transcript(claude, other, wsU2)
+	r.transcript(claude, wsDir, wsDup)
+	r.transcript(claude, work, wsHost)
+	got := ids(mustList(t, r.h))
+	if len(got) != 2 || !got["claudecode:"+wsU1] || !got["claudecode:"+wsHost] {
+		t.Errorf("listed %v: only a project under work and the work directory itself may be", got)
+	}
+	for _, id := range []string{wsU2, wsDup} {
+		if _, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+id); !errors.Is(err, claudecode.ErrNotAdmitted) {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+}
+
+// The runner asks its own resolver for every prompt (executor.admitByRoot), so OpenSingleUser must give it the composite one, not the host discovery alone.
+func TestTheRunnersResolverOfAnOpenedHarnessSeesTheWorkspaces(t *testing.T) {
+	h := openSU(t, nil, nil)
+	base := realTemp(t)
+	state := filepath.Join(base, "state")
+	work, claude := filepath.Join(state, wsA, "work"), filepath.Join(state, wsA, "claude")
+	proj := filepath.Join(work, "proj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nd := mkPrivate(t, filepath.Join(claude, "projects", encName(proj)))
+	if err := os.WriteFile(filepath.Join(nd, wsU1+".jsonl"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := h.su.Resolve(ctx, wsU1); !errors.Is(err, claudecode.ErrNotAdmitted) {
+		t.Fatalf("before a workspace is registered: %v", err)
+	}
+	h.SetWorkspaces(func(context.Context) ([]WorkspaceDir, error) {
+		return []WorkspaceDir{{ID: wsA, Work: work, Claude: claude}}, nil
+	})
+	if a, err := h.su.Resolve(ctx, wsU1); err != nil || a.Dir != proj {
+		t.Fatalf("the runner's resolver: %+v %v", a, err)
+	}
+	if ok, err := h.su.Exists(ctx, wsU1); err != nil || !ok {
+		t.Fatalf("the runner's collision check: %v %v", ok, err)
+	}
+}

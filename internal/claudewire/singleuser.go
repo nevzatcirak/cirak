@@ -215,7 +215,7 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 		return nil, fmt.Errorf("claude: %w", err)
 	}
 	h.ex, h.store, h.locks, h.disc = ex, store, locks, disc
-	h.uid, h.tree, h.home = cfg.ServiceUID, tree, cfg.Home
+	h.uid, h.tree, h.home, h.su = cfg.ServiceUID, tree, cfg.Home, rc.SingleUser
 	return h, nil
 }
 
