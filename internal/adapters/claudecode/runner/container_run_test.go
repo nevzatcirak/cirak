@@ -399,3 +399,22 @@ func (p preflightOnly) Start(sp Spec) (Child, error) { return p.c.Start(sp) }
 func (p preflightOnly) ContainerPreflight(dir string) (func() error, bool) {
 	return p.c.ContainerPreflight(dir)
 }
+
+// insideAll is a mapper that calls every path the workspaces' (as when the host's home lies in the state tree).
+type insideAll struct{ *viewSpawner }
+
+func (insideAll) Inside(string) bool { return true }
+
+// Task #1657 (#1648 P3-3): a host run whose transcript the mapper names as the workspaces' is refused, even when the host's own transcript check admits it.
+func TestAHostRunOnATranscriptTheMapperCallsTheWorkspacesIsRefused(t *testing.T) {
+	h, vs, w := wsHarness(t, nil)
+	sub := filepath.Join(w.root, "sub")
+	w.session(t, sub, rootUUID)
+	h.ex.cfg.Spawner = insideAll{vs}
+	if _, _, err := h.send(rootUUID, "hello", "key-wsrun-000021"); errCode(err) != "FORBIDDEN" {
+		t.Fatalf("a host run on a transcript inside the workspaces' tree: %v", err)
+	}
+	if n := h.sp.count(); n != 0 {
+		t.Fatalf("%d children started", n)
+	}
+}
