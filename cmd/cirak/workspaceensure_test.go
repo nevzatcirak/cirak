@@ -311,7 +311,15 @@ func TestACallerWhoseContextEndsGivesUpWaitingForTheRootsLock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, _, err := e.WorkDir(ctx, "/srv/go", "")
+	second := make(chan error, 1)
+	go func() { _, _, err := e.WorkDir(ctx, "/srv/go", ""); second <- err }()
+	var err error
+	select {
+	case err = <-second:
+	case <-time.After(3 * time.Second): // a wait that ignores the context must fail here, not at the go test timeout
+		close(hold)
+		t.Fatal("the second caller was still waiting for the root's lock after its context ended")
+	}
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
 		t.Fatalf("the second caller: %v after %v", err, time.Since(start))
 	}
