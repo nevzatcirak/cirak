@@ -57,8 +57,10 @@ wait_listener() { # wait_listener <uid>
 # Access list entries of anybody but the two users: this script would drop or hide them.
 foreign_acl() { as_old getfacl -s -p -P "$@" 2>/dev/null | grep -E '^(default:)?(user|group):[^:]+:' | grep -vE "^(default:)?user:($NEW_USER|$OLD_USER):" || true; }
 
+env_names() { tr '\0' '\n' 2>/dev/null < "/proc/$1/environ" | cut -d= -f1; } # names, never a value
+
 preflight() {
-  local bad=0 d s s2 url pid known=()
+  local bad=0 d s s2 url pid opid known=()
   ! id "$NEW_USER" >/dev/null 2>&1 || known=(! -user "$NEW_USER")
   [ -d "$WS" ] && [ ! -L "$WS" ] || die "$WS is not a directory"
   as_old test -x "$OLD_HOME/.opencode/bin/opencode" && ok "OpenCode binary found" || die "no OpenCode binary in $OLD_HOME/.opencode/bin"
@@ -67,13 +69,18 @@ preflight() {
   url=$(as_old jq -r '.harness.opencode.url // empty' "$OLD_HOME/$BRIDGE_CONFIG")
   if [ "$url" = "http://127.0.0.1:$PORT" ]; then ok "the Bridge uses this server: $url"; else warn "the Bridge uses '$(sed 's#//[^/@]*@#//#' <<<"$url")', this script port $PORT"; bad=1; fi
   pid=$(old_ctl show -p MainPID --value cirak.service 2>/dev/null || echo 0)
+  opid=$(old_ctl show -p MainPID --value "$UNIT" 2>/dev/null || echo 0)
   [ -r "/proc/${pid:-0}/environ" ] || { warn "the running Bridge was not found"; bad=1; pid=self; }
+  [ -r "/proc/${opid:-0}/environ" ] || { warn "the running OpenCode server was not found"; bad=1; opid=self; }
+  s=$(env_names "$opid" | grep -vE '^(HOME|USER|LOGNAME|SHELL|PATH|PWD|OLDPWD|SHLVL|_|LANG|LC_.*|TERM|TZ|XDG_.*|DBUS_.*|SYSTEMD_.*|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|MEMORY_PRESSURE_.*|OPENCODE_DISABLE_AUTOUPDATE)$' | sort | paste -sd' ' || true)
+  [ -z "$s" ] || say "note   variables of today's server that the new one will not have (names only): $s"
   if as_old jq -e '.harness.opencode | (.username // .password_file // .password_credential // "") != ""' "$OLD_HOME/$BRIDGE_CONFIG" >/dev/null \
-     || old_ctl cat "$UNIT" 2>/dev/null | grep -c 'OPENCODE_SERVER_\|EnvironmentFile' >/dev/null \
-     || tr '\0' '\n' 2>/dev/null < "/proc/${pid:-0}/environ" | grep -c '^OPENCODE_SERVER_' >/dev/null; then
+     || old_ctl show -p Environment -p EnvironmentFiles "$UNIT" 2>/dev/null | grep -c 'OPENCODE_SERVER_\|^EnvironmentFiles=.' >/dev/null \
+     || env_names "$opid" | grep -c '^OPENCODE_SERVER_' >/dev/null \
+     || env_names "$pid" | grep -c '^OPENCODE_SERVER_' >/dev/null; then
     warn "the OpenCode server has a password or an environment file: this script would drop it"; bad=1
   else say "note   the OpenCode server has no password today; that stays so (any local user can reach port $PORT)"; fi
-  for s in "$UNIT" cirak.service cirak-console.service; do old_ctl cat "$s" >/dev/null 2>&1 || { warn "$OLD_USER has no unit $s"; bad=1; }; done
+  for s in "$UNIT" cirak.service cirak-console.service; do [ "$(old_ctl show -p LoadState --value "$s" 2>/dev/null)" = loaded ] || { warn "$OLD_USER has no unit $s"; bad=1; }; done
   if old_ctl show -p Requires -p Requisite -p BindsTo -p PartOf -p Wants cirak.service cirak-console.service 2>/dev/null | grep -cF "$UNIT" >/dev/null; then
     warn "a Cirak unit depends on $UNIT of $OLD_USER: it would stop with it, or start it again"; bad=1
   fi
@@ -100,8 +107,7 @@ preflight() {
   else ok "user $NEW_USER will be created"; fi
   case "$(listener_uid)" in
     "$OLD_UID") ok "port $PORT: the server runs as $OLD_USER today"
-      pid=$(old_ctl show -p MainPID --value "$UNIT" 2>/dev/null || echo 0)
-      say "note   the move ends the OpenCode server: work it is doing now is lost ($(pgrep -c -P "${pid:-0}" || true) child processes at this moment)" ;;
+      say "note   the move ends the OpenCode server: work it is doing now is lost ($(pgrep -c -P "$opid" || true) child processes at this moment)" ;;
     "") warn "port $PORT: nobody listens on 127.0.0.1"; bad=1 ;;
     *) ok "port $PORT: the server already runs as another user" ;;
   esac
