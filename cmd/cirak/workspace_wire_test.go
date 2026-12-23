@@ -543,7 +543,8 @@ func TestTheRuntimeNamesTheDirectoriesOfTheRegisteredWorkspaces(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 	for _, w := range got {
-		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" {
+		// D101 item 1: the record's root travels with it, for the Policy's check of a workspace directory
+		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" || w.Root != "/srv/r" {
 			t.Errorf("%+v", w)
 		}
 	}
