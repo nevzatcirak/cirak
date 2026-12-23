@@ -150,6 +150,8 @@ type e2eRig struct {
 	ens    *workspaceEnsurer
 	host   *hostSpy
 	router *workspaceRouter
+	// sp, when set, is the spawner the runs go through instead of the bare router (the Bridge's own, with the lifecycle manager: withLife)
+	sp e2eSpawner
 	// witness, when set, is the reap witness (the daemon's view after the wrapper ended); nil sees nothing left
 	witness func(context.Context, workspace.ID) (bool, error)
 }
@@ -221,7 +223,7 @@ func (r *e2eRig) creates() int { return r.d.Count("POST", "/containers/create") 
 // router's spawn. It returns the child's stdout.
 func (r *e2eRig) run(t *testing.T, dir, transcript, prompt string) (string, error) {
 	t.Helper()
-	view, ok := r.router.ContainerView(dir)
+	view, ok := r.spawner().ContainerView(dir)
 	if !ok {
 		return "", errors.New("no container view")
 	}
@@ -237,7 +239,7 @@ func (r *e2eRig) run(t *testing.T, dir, transcript, prompt string) (string, erro
 		return "", err
 	}
 	env := []string{"PATH=/usr/bin:/bin", "HOME=/home/ws", "LANG=C.UTF-8", "TERM=dumb", "CLAUDE_CONFIG_DIR=" + view.ClaudeHost}
-	ch, err := r.router.Start(runner.Spec{Path: "/opt/claude/bin/claude", Argv: argv, Env: env, Dir: dir})
+	ch, err := r.spawner().Start(runner.Spec{Path: "/opt/claude/bin/claude", Argv: argv, Env: env, Dir: dir})
 	if err != nil {
 		return "", err
 	}
@@ -487,5 +489,100 @@ func TestE2EADaemonGoneMidRunEndsUnknownAndIsVisible(t *testing.T) {
 	}
 	if _, err := r.run(t, dir, r.transcriptOf("/work/proj"), "with the daemon gone"); err == nil {
 		t.Error("a run started with the daemon gone")
+	}
+}
+
+// e2eSpawner is what the runner needs of the Bridge's spawner for a run in a workspace: the spawn and the container view.
+type e2eSpawner interface {
+	runner.Spawner
+	runner.ContainerMapper
+}
+
+func (r *e2eRig) spawner() e2eSpawner {
+	if r.sp != nil {
+		return r.sp
+	}
+	return r.router
+}
+
+// withLife is the spawner main installs (workspaceRuntime.Spawner) over the rig's provider, with a lifecycle manager (WIRE-1f) and the given audit: runs go through it from
+// now on. It fails the test when that spawner is not both a ContainerMapper and a ContainerPreflighter.
+func (r *e2eRig) withLife(t *testing.T, aud *lifeAudit) *workspaceRuntime {
+	t.Helper()
+	rt := &workspaceRuntime{provider: r.p, state: r.state, life: newWorkspaceLife(lifeDeps{provider: r.p, records: workspace.NewRegistry(r.store), audit: aud,
+		healthWait: 10 * time.Second, healthEvery: 20 * time.Millisecond})}
+	t.Cleanup(rt.life.Close)
+	sp := rt.Spawner(r.host)
+	m, ok := sp.(e2eSpawner)
+	if !ok {
+		t.Fatalf("the Bridge's spawner with the lifecycle manager (%T) is not a ContainerMapper", sp)
+	}
+	if _, ok := sp.(runner.ContainerPreflighter); !ok {
+		t.Fatalf("the Bridge's spawner with the lifecycle manager (%T) is not a ContainerPreflighter", sp)
+	}
+	r.sp = m
+	return rt
+}
+
+// Task #1657 (#1647 finding 1, #1636 P2-1): the spawner main installs once the lifecycle manager is on still gives the runner the container view, so a run in a workspace
+// gets the container argv through it, and it still says which paths are the workspaces' (a host run never resumes such a transcript).
+func TestE2ETheBridgesSpawnerWithTheLifecycleKeepsTheContainerView(t *testing.T) {
+	r := newE2ERig(t)
+	dir, _, err := r.workDir(context.Background(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.withLife(t, &lifeAudit{})
+	tr := r.transcriptOf("/work/proj")
+	out, err := r.run(t, dir, tr, "through the lifecycle")
+	if err != nil || !strings.Contains(out, `"cwd":"/work/proj","root_ok":true`) {
+		t.Fatalf("a workspace run through the Bridge's spawner: %v %s", err, out)
+	}
+	if !r.sp.Inside(tr) {
+		t.Error("the Bridge's spawner does not know a workspace transcript as the workspaces'")
+	}
+	if r.sp.Inside(filepath.Join(r.root, "x.jsonl")) {
+		t.Error("a host path is called the workspaces'")
+	}
+	if _, ok := r.sp.ContainerView(r.root); ok {
+		t.Error("a host directory got a container view")
+	}
+	if r.host.n() != 0 {
+		t.Errorf("the host spawner was used: %v", r.host.dirs)
+	}
+}
+
+// Task #1657 (closes #1588 DQ-1): a prompt to a workspace the lifecycle stopped starts it first (one autostart, audited intent and result), waits for its health, and then
+// runs in it, end to end on the fake daemon.
+func TestE2EAPromptToAStoppedWorkspaceStartsItFirst(t *testing.T) {
+	r := newE2ERig(t)
+	ctx := context.Background()
+	dir, _, err := r.workDir(ctx, "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aud := &lifeAudit{}
+	r.withLife(t, aud)
+	if err := r.p.Stop(ctx, r.id()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := r.p.Status(ctx, r.id()); err != nil || st != workspace.StatusStopped {
+		t.Fatalf("the workspace is not stopped: %v %v", st, err)
+	}
+	name := "/containers/cirak-ws-" + string(r.id()) + "/start"
+	before := r.d.Count("POST", name)
+	out, err := r.run(t, dir, r.transcriptOf("/work/proj"), "wake up")
+	if err != nil || !strings.Contains(out, `"cwd":"/work/proj"`) {
+		t.Fatalf("a prompt to a stopped workspace: %v %s", err, out)
+	}
+	if n := r.d.Count("POST", name) - before; n != 1 {
+		t.Errorf("%d container starts for the prompt, want 1", n)
+	}
+	if st, _ := r.p.Status(ctx, r.id()); st != workspace.StatusRunning {
+		t.Errorf("after the prompt the workspace is %v", st)
+	}
+	lines := strings.Join(aud.all(), "\n")
+	if !strings.Contains(lines, "autostart") || strings.Count(lines, "autostart") != 2 {
+		t.Errorf("the autostart is not one intent and one result line: %s", lines)
 	}
 }

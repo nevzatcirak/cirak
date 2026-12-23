@@ -376,3 +376,26 @@ func (r *refusingView) ContainerPreflight(dir string) (func() error, bool) {
 	}
 	return func() error { return os.ErrPermission }, true
 }
+
+// Task #1657 (#1647 P3-3): a Spawner that sends runs into containers (a ContainerPreflighter) but cannot say which paths are the workspaces' (no ContainerMapper) cannot keep
+// a host run off a workspace transcript, so a host run through it is refused, never resumed with that guard silently skipped.
+func TestAHostRunThroughASpawnerWithoutAMapperIsRefused(t *testing.T) {
+	h, _, w := wsHarness(t, nil)
+	sub := filepath.Join(w.root, "sub")
+	w.session(t, sub, rootUUID)
+	h.ex.cfg.Spawner = preflightOnly{&containerSpawner{fakeSpawner: h.sp, prefix: w.work}} // the preflight only: no ContainerView, no Inside
+	if _, _, err := h.send(rootUUID, "hello", "key-wsrun-000020"); errCode(err) != "FORBIDDEN" {
+		t.Fatalf("a host run through a Spawner without a mapper: %v", err)
+	}
+	if n := h.sp.count(); n != 0 {
+		t.Fatalf("%d children started", n)
+	}
+}
+
+// preflightOnly is a Spawner with the container preflight and nothing of the mapper (what a wrapper that forwards only Start and ContainerPreflight looks like).
+type preflightOnly struct{ c *containerSpawner }
+
+func (p preflightOnly) Start(sp Spec) (Child, error) { return p.c.Start(sp) }
+func (p preflightOnly) ContainerPreflight(dir string) (func() error, bool) {
+	return p.c.ContainerPreflight(dir)
+}
