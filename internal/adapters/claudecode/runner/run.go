@@ -232,7 +232,7 @@ func (r *run) sync() {
 		recordObservedExtensions(r.e.cfg.SingleUser.Worker, r.worker.Name, v)
 	}
 	_ = r.e.cfg.History.EndTurn(r.uuid, r.id, claudecode.TurnEnd{State: v.State, Row: v.Row, Reason: v.Reason, Subtype: v.Subtype,
-		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail, Evidence: r.m.StartEvidence()})
+		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail, Evidence: r.m.StartEvidence(), DeniedIDs: deniedIDs(v.PermissionDenials)})
 	if v.GuardReleased {
 		if r.child != nil && !r.exited {
 			// One child per session (§2): the verdict may be decided early, but the
@@ -260,7 +260,14 @@ func (r *run) line(ev claudecode.Event) {
 			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &b, Thread: ev.Thread})
 		}
 		for _, tr := range ev.ToolResults {
-			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: tr.ToolUseID, Content: tr.Content, Thread: ev.Thread})
+			outcome := "" // the stream's own is_error only (TOOL-OUTCOME, task #1618): never the text of the output; absent reads as not recorded
+			if tr.IsError != nil {
+				outcome = "ok"
+				if *tr.IsError {
+					outcome = "error"
+				}
+			}
+			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: tr.ToolUseID, Content: tr.Content, Thread: ev.Thread, Outcome: outcome})
 		}
 	}
 	if correlated && ev.Type == "result" && !r.graceStarted && !r.exited {
@@ -648,4 +655,15 @@ func (r *run) childPID() int {
 		return 0
 	}
 	return r.child.Pid()
+}
+
+// deniedIDs are the tool_use ids of the result's permission_denials, for the history's turn_end (TOOL-OUTCOME); the store bounds and closes the list.
+func deniedIDs(ds []claudecode.Denial) []string {
+	var out []string
+	for _, d := range ds {
+		if d.ToolUseID != "" {
+			out = append(out, d.ToolUseID)
+		}
+	}
+	return out
 }

@@ -123,12 +123,28 @@ type Record struct {
 	NumTurns       int     `json:"num_turns,omitempty"`
 	ExitClass      string  `json:"exit_class,omitempty"`
 	CostUSD        float64 `json:"cost_usd,omitempty"`
+	// TOOL-OUTCOME (task #1618, ADR-041 2.3): on a tool_result, the closed outcome from the stream's is_error ("ok", "error"; "" is not recorded) and the milliseconds from the call
+	// to its result as the Bridge saw them (nil: not recorded); on a turn_end, the tool calls the result event lists as denied.
+	// All are additive (v stays 1): an older Bridge ignores them, an older record has none and reads as not recorded. None is part of the read_session_history projection.
+	Outcome   string   `json:"outcome,omitempty"`
+	DurMS     *int64   `json:"dur_ms,omitempty"`
+	DeniedIDs []string `json:"denied_ids,omitempty"`
 	// Evidence is the closed start evidence of the run (ADR-041 T4), on its turn_end only; NOT part of the read_session_history projection.
 	Evidence *StartEvidence `json:"start_evidence,omitempty"`
 
 	OriginalKind string `json:"original_kind,omitempty"`
 	OriginalSize int64  `json:"original_size,omitempty"`
 }
+
+const (
+	// MaxDeniedIDs bounds the denied tool calls one turn_end keeps.
+	MaxDeniedIDs = 64
+	// maxCallTrack bounds the calls a turn remembers for the time to their result.
+	maxCallTrack = 512
+	maxCallWait  = 24 * time.Hour
+)
+
+var toolUseIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 // TurnStart describes the user prompt as sent. KeyHashPrefix is a hex prefix of
 // the idempotency-key hash, never the key.
@@ -147,6 +163,9 @@ type TurnEnd struct {
 	CostUSD           float64
 	// Evidence is the start evidence of the run (nil: not recorded). The store closes it before it writes (cleanEvidence).
 	Evidence *StartEvidence
+	// DeniedIDs are the tool_use ids of the result's permission_denials (TOOL-OUTCOME); the store bounds and closes them. No usage counts: result.usage is UNVERIFIED for the
+	// pinned CLI (ADR-041 3.1) and TestT0UnverifiedFieldsHaveNoDecoder keeps it undecoded until a capture shows it.
+	DeniedIDs []string
 }
 
 // ReadResult is the readable history of one session. Corrupt is set when reading
@@ -162,6 +181,7 @@ type ReadResult struct {
 type turnState struct {
 	bytes     int64
 	truncated bool
+	calls     map[string]time.Time // tool_use id -> when the store wrote the call, for the time to its result (TOOL-OUTCOME); bounded
 }
 
 type sessionState struct {
@@ -274,6 +294,25 @@ func (s *Store) Append(uuid, exec string, r Record) error {
 	}
 	r.Content, r.ToolUseID = Redact(r.Content), boundedASCII(r.ToolUseID, 128)
 	r.Thread = cleanThread(r.Thread)
+	now := s.cfg.Now().UTC()
+	r.At, r.Outcome, r.DurMS, r.DeniedIDs = now, closedOutcome(r), nil, nil // the time and the outcome are the store's: nothing a caller sets is trusted
+	switch {
+	case r.Kind == KindAssistantBlock && r.Block != nil && r.Block.Type == "tool_use" && toolUseIDPattern.MatchString(r.Block.ID):
+		if ts.calls == nil {
+			ts.calls = map[string]time.Time{}
+		}
+		if len(ts.calls) < maxCallTrack {
+			ts.calls[r.Block.ID] = now
+		}
+	case r.Kind == KindToolResult:
+		if at, ok := ts.calls[r.ToolUseID]; ok {
+			delete(ts.calls, r.ToolUseID)
+			if d := now.Sub(at); d >= 0 && d <= maxCallWait {
+				ms := d.Milliseconds()
+				r.DurMS = &ms
+			}
+		}
+	}
 	return s.write(uuid, st, r, ts)
 }
 
@@ -305,7 +344,8 @@ func (s *Store) EndTurn(uuid, exec string, e TurnEnd) error {
 	}
 	e, invalid := e.closed()
 	rec := Record{Kind: KindTurnEnd, ExecutionID: exec, State: e.State, Row: e.Row, Reason: e.Reason, Subtype: e.Subtype,
-		TerminalReason: e.TerminalReason, Denials: e.Denials, NumTurns: e.NumTurns, ExitClass: e.ExitClass, CostUSD: e.CostUSD, Detail: e.Detail, Evidence: cleanEvidence(e.Evidence)}
+		TerminalReason: e.TerminalReason, Denials: e.Denials, NumTurns: e.NumTurns, ExitClass: e.ExitClass, CostUSD: e.CostUSD, Detail: e.Detail, Evidence: cleanEvidence(e.Evidence),
+		DeniedIDs: cleanDeniedIDs(e.DeniedIDs)}
 	err = s.write(uuid, st, rec, nil)
 	delete(st.turns, exec)
 	if err == nil && invalid {
@@ -317,7 +357,10 @@ func (s *Store) EndTurn(uuid, exec string, e TurnEnd) error {
 // write assigns seq/at, applies the bounds and appends one line with one write.
 // ts is the turn whose budget applies (nil: exempt).
 func (s *Store) write(uuid string, st *sessionState, r Record, ts *turnState) error {
-	r.V, r.At = 1, s.cfg.Now().UTC()
+	r.V = 1
+	if r.At.IsZero() {
+		r.At = s.cfg.Now().UTC()
+	}
 	r.Seq = st.nextSeq
 	line, err := json.Marshal(r)
 	if err != nil {
@@ -667,4 +710,26 @@ func (s *Store) ReadAPI(uuid string) (APIResult, error) {
 		out.Records = append(out.Records, r.API())
 	}
 	return out, err
+}
+
+// closedOutcome keeps the outcome of a tool_result only when it is one of the two closed words; anything else (and every non-tool_result) reads as not recorded.
+func closedOutcome(r Record) string {
+	if r.Kind == KindToolResult && (r.Outcome == "ok" || r.Outcome == "error") {
+		return r.Outcome
+	}
+	return ""
+}
+
+// cleanDeniedIDs keeps the first MaxDeniedIDs ids of the closed shape; the rest and anything of another shape are dropped.
+func cleanDeniedIDs(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if len(out) >= MaxDeniedIDs {
+			break
+		}
+		if toolUseIDPattern.MatchString(id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
