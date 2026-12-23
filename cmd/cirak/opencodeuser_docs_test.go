@@ -394,6 +394,20 @@ func TestRunbookFollowsTheScript(t *testing.T) {
 		}
 	}
 	// the script is the way: it uses access lists and no group; the runbook's claims about it hold
+	// what the runbook says the lists are, read back from the script: the entry on the workspace and the later-entries default, -P on every setfacl, the copy of a file with a second name
+	for _, pair := range [][2]string{{`u:$NEW_USER:--x,d:u:$NEW_USER:---`, "`u:cirak-oc:--x`"}, {`u:$NEW_USER:--x,d:u:$NEW_USER:---`, "`d:u:cirak-oc:---`"}, {`setfacl -P -m "u:$NEW_USER:---"`, "`u:cirak-oc:---`"}, {`.h1-later`, "`.h1-later`"}, {`.h1-copy`, "copied to a file of its own"}} {
+		if !strings.Contains(sh, pair[0]) {
+			t.Errorf("the script no longer has %q, which the runbook states", pair[0])
+		}
+		if !strings.Contains(rb, pair[1]) {
+			t.Errorf("the runbook does not state %q (the script has %q)", pair[1], pair[0])
+		}
+	}
+	for _, m := range regexp.MustCompile(`setfacl -[A-Za-z]+`).FindAllString(sh, -1) {
+		if m != "setfacl -P" {
+			t.Errorf("the script has %q without -P first: a link would be followed, and the runbook says none is", m)
+		}
+	}
 	for _, want := range []string{"setfacl", "chown -R -P -h --from=", "legacy_tiocsti", "git config --global --add safe.directory"} {
 		if !strings.Contains(sh, want) {
 			t.Errorf("the script no longer has %q, which the runbook relies on", want)
@@ -412,12 +426,12 @@ func TestRunbookFollowsTheScript(t *testing.T) {
 // What PR #1605 (review of #1600) said and D102 leaves true stays in the runbook; what the script closes now is gone.
 func TestRunbookKeepsWhatIsStillTrueAfterD102(t *testing.T) {
 	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
-	for _, want := range []string{"**A directory made later in the workspace.**", "**The shared roots are code the Bridge's user runs.**", "`.git/hooks`", "`core.fsmonitor`", "`core.sshCommand`"} {
+	for _, want := range []string{"**What is made later in the workspace.**", "`d:u:cirak-oc:---`", "**The shared roots are code the Bridge's user runs.**", "`.git/hooks`", "`core.fsmonitor`", "`core.sshCommand`"} {
 		if !strings.Contains(rb, want) {
 			t.Errorf("the runbook lost %q, which D102 leaves true", want)
 		}
 	}
-	for _, gone := range []string{"**Other entries beside the shared roots.**", "**Everything of the Bridge's home that is world-readable.**"} {
+	for _, gone := range []string{"**Other entries beside the shared roots.**", "**Everything of the Bridge's home that is world-readable.**", "**A directory made later in the workspace.**"} {
 		if strings.Contains(rb, gone) {
 			t.Errorf("the runbook still has %q: the script's check and probes close it", gone)
 		}
