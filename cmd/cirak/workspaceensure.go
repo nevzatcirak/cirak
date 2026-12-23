@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -30,8 +32,12 @@ type workspaceEnsurer struct {
 	// timeout bounds the provider calls of one ensure, whatever the caller's context is (a Docker call that hangs must not hold a root's lock for ever).
 	timeout time.Duration
 	// locks: one per templated root, made at construction (the root set is fixed). The provider's create is idempotent by ID, but two concurrent first creates of the
-	// SAME root must not race inside it; another root's ensure does not wait for this one (review #1539 P3-1).
-	locks map[string]*sync.Mutex
+	// SAME root must not race inside it; another root's ensure does not wait for this one (review #1539 P3-1). A lock is a one-slot channel so that the wait for it ends with the
+	// caller's context (review #1553 P3-1): a create that hangs holds a root's lock for the ensure's own timeout, never for ever, and nobody queues behind it past their deadline.
+	locks map[string]chan struct{}
+	ids   map[workspace.ID]string // the fixed ID of each templated root's workspace -> the root (RootOf)
+	// mkSub makes the session directory in a workspace's work directory (a test replaces it; the default never follows a link).
+	mkSub func(work, sub string) error
 }
 
 const ensureTimeout = 2 * time.Minute
@@ -41,11 +47,13 @@ func newWorkspaceEnsurer(p workspaceCreator, bridgeID, stateDir string, roots ma
 	for k, v := range roots {
 		cp[k] = v
 	}
-	locks := make(map[string]*sync.Mutex, len(cp))
+	locks := make(map[string]chan struct{}, len(cp))
+	ids := make(map[workspace.ID]string, len(cp))
 	for k := range cp {
-		locks[k] = &sync.Mutex{}
+		locks[k] = make(chan struct{}, 1)
+		ids[workspaceIDFor(bridgeID, k)] = k
 	}
-	return &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, locks: locks}
+	return &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, locks: locks, ids: ids, mkSub: makeSubdir}
 }
 
 var idEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -70,8 +78,12 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 	}
 	id := workspaceIDFor(e.bridge, root)
 	l := e.locks[root]
-	l.Lock()
-	defer l.Unlock()
+	select {
+	case l <- struct{}{}:
+		defer func() { <-l }()
+	case <-ctx.Done():
+		return "", "", ctx.Err()
+	}
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 	list, err := e.p.List(ctx)
@@ -100,11 +112,68 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 			return "", "", err
 		}
 	}
-	dir := filepath.Join(e.state, string(id), "work")
+	work := filepath.Join(e.state, string(id), "work")
+	dir := work
 	if subdir != "" {
 		dir += "/" + subdir
+		if err := e.mkSub(work, subdir); err != nil {
+			return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+		}
 	}
 	return dir, id, nil
+}
+
+// RootOf maps a session directory inside a registered workspace's work directory back to the lifecycle root whose workspace it is: the caps of create_session count sessions by
+// root, and a workspace session's directory is not under the root's path. Anything else (the claude directory, another prefix, an unknown workspace) is not a root's.
+func (e *workspaceEnsurer) RootOf(dir string) (string, bool) {
+	if dir == "" || filepath.Clean(dir) != dir || !strings.HasPrefix(dir, e.state+"/") {
+		return "", false
+	}
+	parts := strings.SplitN(dir[len(e.state)+1:], "/", 3)
+	if len(parts) < 2 || parts[1] != "work" {
+		return "", false
+	}
+	root, ok := e.ids[workspace.ID(parts[0])]
+	return root, ok
+}
+
+// makeSubdir makes `<work>/<sub>` one component at a time inside an os.Root of the work directory: a name that is a link or not a directory is refused, and nothing is ever created
+// outside work, whatever the container (which writes there) has planted. New directories are group-writable and setgid like the work directory itself (PinDirs).
+func makeSubdir(work, sub string) error {
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	cur := root
+	for _, part := range strings.Split(sub, "/") {
+		fi, err := cur.Lstat(part)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if err := cur.Mkdir(part, 0o770); err != nil {
+				return err
+			}
+			if err := cur.Chmod(part, 0o770|fs.ModeSetgid); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir():
+			return errors.New("not a directory")
+		}
+		next, err := cur.OpenRoot(part)
+		if err != nil {
+			return err
+		}
+		if cur != root {
+			defer cur.Close()
+		}
+		cur = next
+	}
+	if cur != root {
+		cur.Close()
+	}
+	return nil
 }
 
 // cleanSubdir accepts the empty string or a relative, clean path without a control character (the same shape create_session's subdirectory has).
