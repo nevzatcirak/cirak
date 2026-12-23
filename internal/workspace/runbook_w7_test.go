@@ -42,3 +42,27 @@ func TestW7RunbookTemplateLoadsWithTheRealLoader(t *testing.T) {
 		t.Error("the templates example does not use the all-zero digest placeholder")
 	}
 }
+
+// W7-NO-RESTART (#1645): a user service gets its supplementary groups from the user manager that starts it, so a restart of the unit alone never brings
+// `cirak-wsx` or `cirak-ws-sock` into the Bridge. The runbook must say so, give the ordered stop/restart-the-manager/start step, and record the access-list
+// alternative as a design question with what the code checks against it.
+func TestW7RunbookNewGroupsNeedTheManagerRestartAndSaySo(t *testing.T) {
+	rb := readW7Runbook(t)
+	for _, want := range []string{
+		"### 1.2a New groups reach the Bridge only with a restart of its user manager",
+		"restart of `$UNIT` alone does not",
+		"user@$(id -u cirak).service",
+		"Groups:",
+		"stop the workers first",
+		"DQ-6",
+		"access list",
+		"`PinDirs`",
+	} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the W7 runbook lacks %q", want)
+		}
+	}
+	if strings.Contains(rb, "only after a restart of\n`$UNIT`") || strings.Contains(rb, "next restart of `$UNIT` (nothing here needs them in the running Bridge)") {
+		t.Error("the runbook still says a restart of $UNIT brings the new groups")
+	}
+}

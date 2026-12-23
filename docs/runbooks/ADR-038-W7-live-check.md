@@ -31,8 +31,8 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   and binds them read-only, but `SecretsGate` and `ClaudeAuthDefault` stay false, so **no profile with a secret is rendered** until the probes of section 8 are answered. Sections 7
   and 8 are therefore by hand, like section 4, and each says which part waits for which task.
 - **The live config keeps `workspace.provider` `host` until section 3 passes on a scratch config.** Every step that runs Cirak uses the copy `$S/w7-config.json` of 2.3, `cirak doctor`
-  or `cirak version`. **No step of this page restarts the live Bridge.** Three things would, and each is outside the sitting: (a) the groups of 1.2 reach the running Bridge only at its
-  next restart of `$UNIT` (nothing here needs them in the running Bridge); (b) if H1 (1.3) is not done, `docs/deploy/OPENCODE-SEPARATE-USER.md` restarts `$UNIT` as that page says;
+  or `cirak version`. **No step of this page restarts the live Bridge.** Three things would, and each is outside the sitting: (a) the groups of 1.2 reach the running Bridge only with a restart of its **user manager** (1.2a: a restart of `$UNIT` alone does not bring them, and the manager also carries the
+  workers and the console); nothing here needs them in the running Bridge, so 1.2a is a step for the day `workspace.provider docker` goes live; (b) if H1 (1.3) is not done, `docs/deploy/OPENCODE-SEPARATE-USER.md` restarts `$UNIT` as that page says;
   (c) moving the live config to `workspace.provider docker`, once section 3 passed on the scratch config, is a restart of `$UNIT` and the maintainer's own decision. The way back is not
   one key: with `workspace.provider host`, a lifecycle root that still has a `"template"` stops the Bridge at start with
   `lifecycle root <path> names a template, which needs a non-host workspace.provider` (`internal/workspace/settings.go`), so remove the roots' `template` keys first, then set `host`,
@@ -113,13 +113,36 @@ id cirak; id cirak-ws; id cirak-oc
 ```
 
 PASS: one `/etc/subuid` and one `/etc/subgid` line for `cirak-ws` with at least 65,536 ids that overlap no other user's range; `id cirak-oc` shows neither `cirak-wsx` nor
-`cirak-ws-sock`. `useradd --system` most likely allocates no range (UNVERIFIED): add one and run the `grep` again. The Bridge picks up the new groups only after a restart of
-`$UNIT`; nothing in this sitting needs the running Bridge to have them (`cirak config check` runs as a new process).
+`cirak-ws-sock`. `useradd --system` most likely allocates no range (UNVERIFIED): add one and run the `grep` again. The running Bridge does **not** have the new groups, and a restart of `$UNIT` alone does not give them (1.2a); nothing in this sitting needs it to have them (`cirak config check` runs as a new
+process). Do not restart anything to "pick them up" in this sitting.
 
 Changes on the host: the packages, the user `cirak-ws`, two groups, the memberships and one subordinate range (the 1.2 row of Part A). Undo: that row, after 1.4's undo.
 Disk: the packages only; run `df -h /` again and record it.
 
 Verdict line: `1.2: subuid <start>+<count>, cirak-oc outside cirak-wsx and cirak-ws-sock: yes | no`.
+
+### 1.2a New groups reach the Bridge only with a restart of its user manager
+
+**BY HAND, once, on the day `workspace.provider docker` goes live (not in this sitting).** Who: root. Console: no. A user service gets its supplementary groups from the user manager
+(`user@$(id -u cirak).service`) that started it, and the manager has them from its own start. So `usermod -aG` (1.2) changes `/etc/group` only: the running manager, the Bridge, the
+five workers and the console keep the old list, and a restart of `$UNIT` alone does not change it (it starts the Bridge again under the same manager). Restarting the manager ends **every**
+process under it, workers in the middle of a task included. The order, so that nothing is cut off:
+
+```
+# root
+M=user@$(id -u cirak).service
+systemctl --user -M cirak@.host list-units --type=service --state=running --no-legend > /root/running-units.txt   # the list to start again; read it
+# 1. stop the workers first: let each finish its task or hand it back, then stop its unit (names from the list above)
+# 2. stop the console and then $UNIT
+systemctl restart $M
+# 3. start $UNIT, the console and the workers again, in the reverse order, from the list
+grep Groups: /proc/$(systemctl show -p MainPID --value $UNIT)/status
+getent group cirak-wsx cirak-ws-sock
+```
+
+PASS: the `Groups:` line of the Bridge's process lists the gids of `cirak-wsx` and `cirak-ws-sock`; every unit of the list is running again. `systemctl restart $M` is a **system**
+manager call (no `-M`), and `systemctl ... cat` is not used anywhere in Part A (it refuses `-M`; `show` and `list-units` do not). `daemon-reload` and `loginctl enable-linger cirak-ws` (1.4) do not restart `cirak`'s
+manager, and the `delegate.conf` drop-in only applies to a manager when it next starts, so nothing else in Part A has this cost. Whether the restart can be avoided with access lists is **DQ-6**.
 
 ### 1.3 H1: OpenCode under its own user
 
@@ -850,6 +873,17 @@ Every step, and whether a console path should replace the terminal for it once t
   (`openCodeFor`, `internal/workspace/docker/provider.go`; the author's reading of the code). How a Claude run in a workspace reaches the model's API is not stated by any task, so 3.2
   and the completed run of 8.2 cannot PASS even after #1528. Options: the W3 proxy for every template, or a decision that the first live run uses a template with OpenCode.
 - **DQ-5, W5 and W6 have no wiring task.** `wslife` (idle stop, autostart, delete) has no caller and no open task names it; 5.1 and 5.2 stay by hand until one does.
+- **DQ-6, an access list instead of the groups would need no restart, and the code stands against it (#1645).** Tested on fake trees (real `setfacl`, a user namespace by `bwrap`; no second uid
+  and no `newuidmap` on the sandbox, so a **sub-uid** was not tested, only the kernel rule that a default entry is applied to whatever the creator is): a default entry `d:u:cirak:rwx` is inherited by files and
+  directories made inside, **whatever the umask of the creator** (umask 077 and 022 both gave mode 664, `user:cirak` effective `rw-`), so files a container's sub-uid makes would be readable by
+  `cirak`, which a 2770 group directory does not guarantee (a 0600 file made under umask 077 is not group-readable). For the socket directory an entry `u:cirak:r-x` and `u:cirak:rw` on the socket does what
+  `cirak-ws-sock` does, and `CheckSocket` only reads the other bits and the ancestors' group-write bit, so it would accept it. For the state directories the Bridge process also needs `chgrp`, which needs the group, and
+  `PinDirs` checks `GID == cirak-wsx`, mode exactly `0700` for `<id>` and no group or other bit for `state_dir` (a named entry **shows as group bits**: `0700` plus `u:x:--x` reads `0710`), so it would refuse an access-list
+  layout. ADR-038 7.1 allows "mode 2770 directories (or an ACL)"; the code only has the first. A change needs an xattr reader in the `FS` interface (`system.posix_acl_access`), `PinDirs`, `profile.go` and `claude.go`
+  to verify an entry instead of a group, and a decision of 7.1's "members only" rule. **Recommendation:** keep the groups and the 1.2a step for now (it is a one-time, ordered restart); take the access-list `PinDirs` as its own slice if
+  the maintainer wants to avoid restarting the workers. Nothing in the code was changed here. Related, found while reading: `<id>` is `0700` and the Bridge's, so a daemon running as `cirak-ws` cannot reach
+  `<id>/work` to bind it unless `cirak-ws` can search `state_dir` and `<id>`; 2.2 gives `state_dir` the group `cirak-wsx` at `2770`, which `PinDirs` refuses (`Perm()&0o077`), and the host's `0700 cirak:cirak` has no entry for `cirak-ws` at all. The first create will show it;
+  record the refusal, it is the same question.
 
 ## Limitations of this page
 
