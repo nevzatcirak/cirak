@@ -92,7 +92,8 @@ preflight() {
     elif [ "$(stat -c %U "$d")" != "$OLD_USER" ]; then warn "$d does not belong to $OLD_USER"; bad=1
     elif ! s2=$(as_old find -P "$d" ! -user "$OLD_USER" "${known[@]}" -print -quit) || [ -n "$s2" ]; then warn "$d holds files that do not belong to $OLD_USER"; bad=1
     elif [ -n "$(foreign_acl -R "$d")" ]; then warn "$d has access list entries of others"; bad=1
-    else ok "will be shared with OpenCode: $d"; fi
+    elif s2=$(as_old find -P "$d" -type f -links +1 ! -perm -o+r -print -quit) && [ -n "$s2" ]; then warn "a private file in $d has a second name elsewhere: $s2"; bad=1
+    else ok "will be shared with OpenCode: $d ($(as_old find -P "$d" -type f -links +1 -printf x | wc -c) files with a second name become files of their own)"; fi
   done
   if id "$NEW_USER" >/dev/null 2>&1; then
     own_groups || { warn "$NEW_USER is in another group than its own, which it must not be"; bad=1; }
@@ -145,18 +146,20 @@ share_roots() { # everything here runs as the owner of the files
   # 1. every other entry is refused to the new user by name first, so that opening the parent reveals nothing
   while IFS= read -r -d '' e; do
     keep=0; for s in $SHARED; do [ "$e" = "$WS/$s" ] && keep=1; done
-    [ $keep = 1 ] || as_old setfacl -m "u:$NEW_USER:---" -- "$e" || die "cannot close $e"
-  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 \( -type d -o -type f \) -print0)
-  # 2. the shared repositories: directories with a default list for what is made later; a read-only file, or one with a
-  #    second name (a hard link can lead to a file elsewhere), is given to read only
+    [ $keep = 1 ] || as_old setfacl -P -m "u:$NEW_USER:---" -- "$e" || die "cannot close $e"
+  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 ! -type l -print0)
+  # 2. the shared repositories: directories with a default list for what is made later; what its owner cannot write is
+  #    given to read only. A file with a second name (git clone, a package store) becomes a file of its own first, so that
+  #    no list reaches the other name; a private one is refused by check. -P: a link is never followed.
   for s in $SHARED; do
     d=$WS/$s
-    as_old find -P "$d" -type d -user "$OLD_USER" -exec setfacl -m "u:$NEW_USER:rwx,u:$OLD_USER:rwx,d:u:$NEW_USER:rwx,d:u:$OLD_USER:rwx" -- {} +
-    as_old find -P "$d" -type f -user "$OLD_USER" -perm -u+w -links 1 -exec setfacl -m "u:$NEW_USER:rwX,u:$OLD_USER:rwX" -- {} +
-    as_old find -P "$d" -type f -user "$OLD_USER" \( ! -perm -u+w -o ! -links 1 \) -exec setfacl -m "u:$NEW_USER:rX" -- {} +
+    as_old find -P "$d" -type f -user "$OLD_USER" -links +1 -perm -o+r -exec sh -c 'for f; do cp -p -- "$f" "$f.h1-copy" && mv -fT -- "$f.h1-copy" "$f" || exit 1; done' sh {} +
+    as_old find -P "$d" -type d -user "$OLD_USER" -perm -u+w -exec setfacl -P -m "u:$NEW_USER:rwx,u:$OLD_USER:rwx,d:u:$NEW_USER:rwx,d:u:$OLD_USER:rwx" -- {} +
+    as_old find -P "$d" -type f -user "$OLD_USER" -links 1 -perm -u+w -exec setfacl -P -m "u:$NEW_USER:rwX,u:$OLD_USER:rwX" -- {} +
+    as_old find -P "$d" \( -type d -o -type f -links 1 \) -user "$OLD_USER" ! -perm -u+w -exec setfacl -P -m "u:$NEW_USER:rX" -- {} +
   done
-  # 3. the parent: search only
-  as_old setfacl -m "u:$NEW_USER:--x" -- "$WS"
+  # 3. the parent: search only, and what is made in it later is refused by name (and private to its owner)
+  as_old setfacl -P -m "u:$NEW_USER:--x,d:u:$NEW_USER:---" -- "$WS"
   ok "shared with OpenCode: $SHARED; everything else in $WS is closed to it"
 }
 
@@ -214,17 +217,17 @@ undo_access() {
   loginctl disable-linger "$NEW_USER" 2>/dev/null || true
   sleep 1
   [ -z "$(pgrep -u "$NEW_USER" || true)" ] || die "processes of $NEW_USER are still running; the access lists stay until they end"
-  as_old setfacl -b -- "$WS" || warn "could not restore $WS"
+  as_old setfacl -P -b -- "$WS" || warn "could not restore $WS"
   while IFS= read -r -d '' e; do
     for s in $SHARED; do [ "$e" = "$WS/$s" ] && continue 2; done
     if [ -n "$(foreign_acl "$e")" ]; then how=(-x "u:$NEW_USER"); else how=(-b); fi # -b also drops the mask that is left
-    as_old setfacl "${how[@]}" -- "$e" || warn "could not restore $e"
-  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 \( -type d -o -type f \) -print0)
+    as_old setfacl -P "${how[@]}" -- "$e" || warn "could not restore $e"
+  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 ! -type l -print0)
   for s in $SHARED; do # what the new user made goes to the old one, then the lists go
     chown -R -P -h --from="$NEW_USER" "$OLD_USER:$(id -gn "$OLD_USER")" "$WS/$s"
-    as_old find -P "$WS/$s" \( -type d -o -type f \) -exec setfacl -b -- {} + || warn "could not remove every list in $s"
+    as_old find -P "$WS/$s" \( -type d -o -type f \) -exec setfacl -P -b -- {} + || warn "could not remove every list in $s"
   done
-  ok "access lists removed; $NEW_HOME is kept"
+  ok "access lists removed (every entry in $SHARED, also one added by hand since); $NEW_HOME is kept"
 }
 
 cut_over() {
@@ -245,9 +248,9 @@ expect()  { if "${@:2}" >/dev/null 2>&1; then ok "$1"; else warn "FAILED: $1"; F
 denied()  { if "${@:2}" >/dev/null 2>&1; then warn "FAILED, it was allowed: $1"; FAILS=$((FAILS+1)); else ok "$1"; fi; }
 
 own_groups() { [ "$(id -nG "$NEW_USER")" = "$NEW_USER" ]; }
-private() { # private <name> <path>: the old user can read it, the new one cannot
-  expect "control: $OLD_USER reads $1" as_old ls "$2"
-  denied "$NEW_USER cannot read $1" as_new ls "$2"
+private() { # private <name> <path>: the old user can read it, the new one can neither read, write nor enter it
+  expect "control: $OLD_USER reads $1" as_old test -r "$2"
+  denied "$NEW_USER cannot read $1" as_new sh -c 'test -r "$1" || test -w "$1" || test -x "$1"' sh "$2"
 }
 
 verify() {
@@ -260,15 +263,15 @@ verify() {
   private "the Bridge's config" "$OLD_HOME/.config/cirak"
   private "$OLD_USER's Claude directory" "$OLD_HOME/.claude"
   tok=$(as_old jq -r '.token.file // empty' "$OLD_HOME/$BRIDGE_CONFIG")
-  if [ -n "$tok" ]; then
-    expect "control: $OLD_USER reads the connector token file" as_old test -r "$tok"
-    denied "$NEW_USER cannot read the connector token file" as_new test -r "$tok"
-  fi
-  private "the workspace directory" "$WS"
+  [ -z "$tok" ] || private "the connector token file" "$tok"
+  denied "$NEW_USER cannot list the workspace directory" as_new test -r "$WS"
   while IFS= read -r -d '' e; do
     for s in $SHARED; do [ "$e" = "$WS/$s" ] && continue 2; done
     private "$(basename "$e")" "$e"
-  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 \( -type d -o -type f \) -print0)
+  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 ! -type l -print0)
+  as_old sh -c 'umask 022; mkdir "$1" && echo x > "$1/a"' sh "$WS/.h1-later" || true
+  private "a directory made later" "$WS/.h1-later"
+  as_old rm -f "$WS/.h1-later/a"; as_old rmdir "$WS/.h1-later" || true
   for s in $SHARED; do
     expect "$NEW_USER writes in $s" as_new sh -c 'umask 077; mkdir -p "$1/.h1-probe" && : > "$1/.h1-probe/a"' sh "$WS/$s"
     expect "$OLD_USER reads, changes and deletes what it wrote in $s" as_old sh -c 'cat "$1/a" && echo x >> "$1/a" && rm "$1/a" && : > "$1/b"' sh "$WS/$s/.h1-probe"
