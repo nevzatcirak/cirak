@@ -21,7 +21,7 @@ func TestADR038AsBuiltW5AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 	if j := strings.Index(note, "\n## "); j >= 0 {
 		note = note[:j]
 	}
-	for _, want := range []string{"`internal/workspace/wslife`", "fakes only", "not used by the Bridge yet", "`idle_stop_minutes`", "an `unknown` execution", "a held guard", "attached human", "`Provider.Attached`",
+	for _, want := range []string{"`internal/workspace/wslife`", "fakes only", "wired in the Bridge by WIRE-1f", "`idle_stop_minutes`", "an `unknown` execution", "a held guard", "attached human", "`Provider.Attached`",
 		"unreliable", "`workspace_start_per_hour`", "60 s", "no prompt is sent", "`workspace_dormant`", "`manifest.json`", "`not_kept`", "SHA-256", "receipt", "`artifact_max_bytes`", "never deletes", "stashes",
 		"`workspace_transition`", "one intent line", "fail closed", "compute is not removed", "UNVERIFIED", "DESIGN-QUESTIONs", "`.partial`",
 		// review #1179 (task #1181)

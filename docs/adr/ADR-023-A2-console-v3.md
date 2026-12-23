@@ -197,7 +197,7 @@ labels and the JSON twin **only through the existing redactor and caps**, and a 
 fields); **the SVG is never assembled as a string and never converted to `template.HTML`**: the builder fills typed numeric and enum fields of an
 `html/template` (the template converts nothing), so an escaped value cannot become markup; the A1.6 CSP is
 unchanged (inline SVG with presentation attributes and class names, **no `style` attribute**); **no external URL or CDN** in any page; D34: **no new
-script**, the per-script and total caps unchanged; CSS may grow to at most 24 KiB (today 13,284 bytes, 12.97 KiB), pinned by a test; HTML stays under the existing 2 MiB
+script**, the per-script and total caps unchanged; CSS may grow to at most 24 KiB (today 13,284 bytes, 12.97 KiB; raised to 40 KiB by task #1616, see ADR-041), pinned by a test; HTML stays under the existing 2 MiB
 bound with a per-page byte budget table in the tests (Overview 64 KiB, session 96 KiB at its caps).
 
 ## 8. Slices (at most five, one PR each, golden snapshots, no network)
