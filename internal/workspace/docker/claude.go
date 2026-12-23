@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,13 +21,15 @@ import (
 )
 
 // ADR-038 W4: the Claude spawner of a Docker workspace. Start maps the runner's Spec onto one exec in the workspace's own container: the command is the in-image wrapper
-// (U4 (a), wsrun) around the in-image `claude` with the Spec's argv unchanged, the environment is the Spec's, closed (CLAUDE_CONFIG_DIR becomes the bind target of U3), and
+// (U4 (a), wsrun) around the in-image `claude` with the Spec's argv unchanged, the environment is the Spec's mapped through a closed allowlist (containerEnvRules, D97 item 2: HOME and CLAUDE_CONFIG_DIR are the container's own, the host's PATH and
+// host-only paths are dropped, an unclassified name refuses the run), and
 // the working directory is the Spec's, mapped into /work. The worker profile starts only after the sandbox probe says the ADR-035 sandbox is active in the container (U6).
 // The child's stop requests and stdin travel as wsrun frames; the release of the run's guard waits for the wrapper's marker of an empty process group.
 
 const (
 	containerWork   = "/work"
-	containerClaude = "/home/ws/.claude"
+	containerHome   = "/home/ws"
+	containerClaude = containerHome + "/.claude"
 	maxMuxFrame     = 1 << 20
 	maxMarker       = 256
 )
@@ -58,12 +61,48 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 	if secs > wsrun.MaxDeadline {
 		return nil, notBuilt()
 	}
+	if err := p.checkSettings(ctx, id); err != nil { // D97 item 2: the Bridge-pinned settings.json stays authoritative
+		return nil, err
+	}
 	token, err := p.claudeToken(ctx, r) // HP3: an expired or gone token, or a gone profile, refuses before any exec exists
 	if err != nil {
 		return nil, err
 	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
 	return &spawner{token: token, p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness}, nil
+}
+
+// checkSettings is the container-side counterpart of the runner's host settings check (D97 item 2, task #1585): the CLI in the container reads the Bridge-pinned
+// settings.json, so the file must still be as PinDirs pinned it (the Bridge's, the dedicated group's, 0640, a regular file, never a link) and the container must have it
+// mounted read-only at the config directory's own path, as the daemon reports the mount. Anything else refuses the run before an exec exists.
+func (p *Provider) checkSettings(ctx context.Context, id workspace.ID) error {
+	gid, err := p.cfg.FS.LookupGroup(p.cfg.Group)
+	if err != nil {
+		return refuseOwnership()
+	}
+	host := filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json")
+	i, err := p.cfg.FS.Lstat(host)
+	if err != nil || !i.Mode.IsRegular() || i.Mode.Perm() != 0o640 || i.GID != gid || i.UID != p.cfg.BridgeUID {
+		return refuseOwnership()
+	}
+	c, err := p.eng.InspectContainer(ctx, ContainerName(id))
+	if err != nil {
+		return refuseOwnership()
+	}
+	n := 0
+	for _, m := range c.Mounts {
+		if m.Destination != containerClaude+"/settings.json" {
+			continue
+		}
+		n++
+		if m.Type != "bind" || m.Source != host || m.RW {
+			return refuseOwnership()
+		}
+	}
+	if n != 1 {
+		return refuseOwnership()
+	}
+	return nil
 }
 
 type spawner struct {
@@ -87,24 +126,9 @@ func (s *spawner) mapSpec(sp runner.Spec) (ExecBody, error) {
 	if !ok {
 		return ExecBody{}, errUnmappable
 	}
-	env := make([]string, 0, len(sp.Env))
-	seen := map[string]bool{}
-	for _, kv := range sp.Env {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" || seen[k] || strings.ContainsAny(kv, "\x00\n\r") {
-			return ExecBody{}, errUnmappable
-		}
-		seen[k] = true
-		if k == wsrun.ClaudeTokenEnv { // the Bridge never sets it: only the wrapper does, in the child, from the bound file
-			return ExecBody{}, errUnmappable
-		}
-		if k == "CLAUDE_CONFIG_DIR" {
-			if v != s.claude {
-				return ExecBody{}, errUnmappable
-			}
-			v = containerClaude
-		}
-		env = append(env, k+"="+v)
+	env, err := s.mapEnv(sp.Env)
+	if err != nil {
+		return ExecBody{}, err
 	}
 	pre := []string{WrapperPath, "run", "--deadline-seconds", strconv.Itoa(s.deadline)}
 	if s.token {
@@ -112,6 +136,95 @@ func (s *spawner) mapSpec(sp runner.Spec) (ExecBody, error) {
 	}
 	cmd := append(append(pre, "--", ClaudePath), sp.Argv...)
 	return ExecBody{AttachStdin: true, AttachStdout: true, AttachStderr: true, Env: env, WorkingDir: wd, Cmd: cmd}, nil
+}
+
+// envKind is what a container run does with one variable of the runner's environment.
+type envKind int
+
+const (
+	envSet    envKind = iota + 1 // the container's own value replaces the host's (added when the Spec has none)
+	envDrop                      // a host value with no meaning in the container: never passed (the image's own value, or none, applies)
+	envFixed                     // passed only with exactly the fixed value; any other value refuses the run
+	envLang                      // a locale name: passed when it is one, refused otherwise
+	envRefuse                    // never from the Bridge: the run is refused
+)
+
+type envRule struct {
+	kind  envKind
+	value string
+}
+
+// containerEnvRules is the closed allowlist of a Claude run in a container (D97 item 2, #1528 DQ-6): every variable claudecode.ScrubEnv can set has a rule, and a name
+// that is not here refuses the run before an exec exists; nothing is passed through unclassified. W7 may correct the list.
+var containerEnvRules = map[string]envRule{
+	"HOME":              {envSet, containerHome},   // the container's home, never the host's
+	"CLAUDE_CONFIG_DIR": {envSet, containerClaude}, // U3's bind target; the Spec's value, when it has one, must be the workspace's own claude directory
+	"PATH":              {kind: envDrop},           // the image's PATH: the host's never reaches the container
+	"LANG":              {kind: envLang},
+	"TERM":              {envFixed, "dumb"},
+	// the CLI's switches the runner sets (ADR-021, ADR-035, ADR-036): only their fixed value
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": {envFixed, "1"},
+	"DISABLE_ERROR_REPORTING":                  {envFixed, "1"},
+	"DISABLE_FEEDBACK_COMMAND":                 {envFixed, "1"},
+	"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY":      {envFixed, "1"},
+	"DISABLE_AUTOUPDATER":                      {envFixed, "1"},
+	"DISABLE_UPDATES":                          {envFixed, "1"},
+	"CLAUDE_CODE_DISABLE_AUTO_MEMORY":          {envFixed, "1"},
+	"CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING":   {envFixed, "1"},
+	// a worker run's host paths (ADR-035): caches, temp and the gh and git configuration of the host worker directory, meaningless in the container
+	"GOCACHE":           {kind: envDrop},
+	"GOMODCACHE":        {kind: envDrop},
+	"TMPDIR":            {kind: envDrop},
+	"GOTMPDIR":          {kind: envDrop},
+	"GH_CONFIG_DIR":     {kind: envDrop},
+	"GIT_CONFIG_GLOBAL": {kind: envDrop},
+	// the Bridge never sets it: only the wrapper does, in the child, from the bound file (HP3)
+	wsrun.ClaudeTokenEnv: {kind: envRefuse},
+}
+
+var containerLang = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
+
+// mapEnv maps the Spec's environment through containerEnvRules, in the Spec's order; HOME and CLAUDE_CONFIG_DIR are always the container's own.
+func (s *spawner) mapEnv(in []string) ([]string, error) {
+	env := make([]string, 0, len(in)+2)
+	seen := map[string]bool{}
+	for _, kv := range in {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" || seen[k] || strings.ContainsAny(kv, "\x00\n\r") {
+			return nil, errUnmappable
+		}
+		seen[k] = true
+		rule, known := containerEnvRules[k]
+		if !known {
+			return nil, errUnmappable
+		}
+		switch rule.kind {
+		case envSet:
+			if k == "CLAUDE_CONFIG_DIR" && v != s.claude {
+				return nil, errUnmappable
+			}
+			env = append(env, k+"="+rule.value)
+		case envDrop:
+		case envFixed:
+			if v != rule.value {
+				return nil, errUnmappable
+			}
+			env = append(env, kv)
+		case envLang:
+			if !containerLang.MatchString(v) {
+				return nil, errUnmappable
+			}
+			env = append(env, kv)
+		default:
+			return nil, errUnmappable
+		}
+	}
+	for _, k := range []string{"HOME", "CLAUDE_CONFIG_DIR"} {
+		if !seen[k] {
+			env = append(env, k+"="+containerEnvRules[k].value)
+		}
+	}
+	return env, nil
 }
 
 // under maps a host path inside the work directory to its container path; anything else (outside, not clean, relative) is refused.
