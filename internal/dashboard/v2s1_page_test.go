@@ -247,7 +247,7 @@ func TestV2S1ShellHasOnlyExistingDestinations(t *testing.T) {
 				t.Errorf("%s: menu link %s has no route", name, l[1])
 			}
 		}
-		if !strings.Contains(body, `<details class="menu" id="menu" open>`) {
+		if !strings.Contains(body, `<details class="menu" id="menu" open data-narrow="60rem">`) {
 			t.Errorf("%s: the menu is not open without script", name)
 		}
 		// ADR-023 A2 S3: four destinations (Overview, Sessions, Audit, Health), in this order, and nothing else is in the menu
@@ -290,7 +290,7 @@ func TestV2S1SessionsTableShape(t *testing.T) {
 		`<time datetime="2026-11-21T16:46:05Z" title="2026-11-21 16:46:05Z">1 h ago</time>`,
 		`1 d ago`,
 		`Held, running`, `Held, waiting for permission`,
-		`<code>ses_demo0001</code>`, `<code>7a2c91e0</code>`,
+		`<code class="s-line">ses_demo0001</code>`, `<code>7a2c91e0</code>`,
 		`href="/session/opencode/ses_demo0001"`,
 	} {
 		if !strings.Contains(body, want) {

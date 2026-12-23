@@ -86,16 +86,17 @@ var extensionsTemplate = template.Must(template.New("ext").Parse(`<!doctype html
 <a class="skip" href="#content">Skip to content</a>
 <header class="topbar"><div class="wrap bar">
 <span class="brand">Cirak</span>
-<nav aria-label="Main"><ul>
+<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main"><ul>
 <li><a href="/">Overview</a></li>
 <li><a href="/sessions">Sessions</a></li>
 <li><a href="/audit">Audit</a></li>
 <li><a href="/health">Health</a></li>
 </ul></nav>
-<span class="spacer"></span>
+<div class="menu-extra">
 {{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
 {{end}}{{if .Label}}<span class="label" id="instance">{{.Label}}</span>
 {{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+</div></div></details>
 </div></header>
 <main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
@@ -121,6 +122,7 @@ var extensionsTemplate = template.Must(template.New("ext").Parse(`<!doctype html
 </div>
 </section>
 </main>
+<script src="/` + scriptCore + `"></script>
 {{if .Approvable}}<script src="/` + scriptExtensions + `"></script>
 {{end}}</body>
 </html>

@@ -12,7 +12,9 @@ const log = { fetches: [], replaceState: [], timers: [], aborted: 0, notes: [] }
 const clock = { now: Date.parse(scenario.now || '2026-11-21T17:48:05Z'), timers: [], seq: 0 };
 
 class El {
-  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.parent = null; this._text = ''; this.listeners = {}; this.hidden = false; this.value = ''; this.open = false; }
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.parent = null; this._text = ''; this.listeners = {}; this.hidden = false; this.value = ''; }
+  get open() { return Object.prototype.hasOwnProperty.call(this.attrs, 'open'); } // reflects the attribute, as a <details> element does
+  set open(v) { if (v) { this.attrs['open'] = ''; } else { delete this.attrs['open']; } }
   get className() { return this.attrs['class'] || ''; }
   set className(v) { if (v === '' || v === undefined || v === null) { delete this.attrs['class']; } else { this.attrs['class'] = String(v); } }
   get firstChild() { return this.children[0] || null; }
@@ -83,7 +85,7 @@ const win = {
   matchMedia: function (q) {
     const scheme = /prefers-color-scheme/.test(q);
     const mq = { matches: scheme ? !!scenario.prefersLight : !!scenario.narrow, media: q, listeners: [], addEventListener: function (t, f) { this.listeners.push(f); } };
-    if (!scheme) { win.__mq = mq; } // the menu's narrow-screen query; the theme query must not replace it
+    if (!scheme) { (win.__mqs = win.__mqs || []).push(mq); } // the narrow-screen queries (the menu, a row's Details); the theme query is not one of them
     return mq;
   },
 };
@@ -177,7 +179,7 @@ async function advance(ms) {
     if (step.hiddenSilent !== undefined) { doc.hidden = step.hiddenSilent; } // the flag changes but no event is delivered yet
     if (step.release) { held.shift()(toResponse(step.release)); await flush(); }
     if (step.respond) { script.push.apply(script, step.respond); }
-    if (step.mq !== undefined && win.__mq) { win.__mq.matches = step.mq; win.__mq.listeners.forEach(function (f) { f({ matches: step.mq }); }); }
+    if (step.mq !== undefined) { (win.__mqs || []).forEach(function (q) { q.matches = step.mq; q.listeners.forEach(function (f) { f({ matches: step.mq }); }); }); }
     if (step.focus) { doc.activeElement = step.focus === 'body' ? doc.body : ids[step.focus]; }
     if (step.scroll) { Object.assign(scroll, step.scroll); win.fire('scroll', {}); await flush(); }
     if (step.input) { const el = ids[step.input.id]; el.value = step.input.value; el.fire('input'); el.fire('change'); }

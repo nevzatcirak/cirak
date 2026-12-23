@@ -7,15 +7,13 @@
   var doc = document, el = D.el, clear = D.clear, byId = D.byId;
   function safeHref(href) { return typeof href === 'string' && href.indexOf('/session/') === 0 ? href : ''; }
 
-  // JS-4: filters, state in the URL
   var query = D.query, archived = D.archived;
   var fq = byId('f-q'), fstate = byId('f-state'), fharness = byId('f-harness');
   function applySessionFilter() {
     var live = byId('live');
     var q = fq.value.slice(0, 64), state = fstate.value, harness = fharness.value;
     if (live) {
-      // rows are filtered; a group header whose rows are all hidden is hidden too (ADR-023 A2 S3)
-      // the Agents table (D78) and the groups are two tbody elements: both are filtered
+      // a group header whose rows are all hidden is hidden too; the Agents table and the groups are both filtered
       var sessionRows = [], groupRows = [];
       live.querySelectorAll('tr').forEach(function (r) {
         if (r.getAttribute('data-state')) { sessionRows.push(r); }
@@ -42,7 +40,7 @@
     applySessionFilter();
   }
 
-  // the list rebuilt from the model, grouped by root as the server does (groups.go): groups by newest activity (a row without a time is oldest, ties by root).
+  // rows grouped by root as groups.go does: newest group first
   function sessionRow(s) {
     var tr = el('tr');
     tr.setAttribute('data-harness', s.harness);
@@ -53,27 +51,30 @@
     var td = el('td');
     td.appendChild(el('span', s.harness_name, 'badge'));
     td.appendChild(doc.createTextNode(' '));
-    var href = safeHref(s.href);
+    var href = safeHref(s.href), det = el('details', null, 's-more');
+    det.setAttribute('data-narrow', '48rem');
+    det.setAttribute('open', '');
+    det.appendChild(el('summary', 'Details'));
     function archivedChip() {
       if (s.archived) { td.appendChild(doc.createTextNode(' ')); td.appendChild(el('span', 'Archived', 'chip chip--outline')); }
     }
     if (s.title) {
       if (href) { var a = el('a', s.title); a.setAttribute('href', href); td.appendChild(a); } else { td.appendChild(doc.createTextNode(s.title)); }
       archivedChip();
-      td.appendChild(el('br'));
-      td.appendChild(el('code', s.id));
+      td.appendChild(det);
+      det.appendChild(el('code', s.id, 's-line'));
     } else {
       if (href) { var b = el('a', s.id); b.setAttribute('href', href); td.appendChild(b); } else { td.appendChild(el('code', s.id)); }
       archivedChip();
+      td.appendChild(det);
     }
     // lifecycle root, guard and current execution are title text (empty ones are not shown)
     function extra(label, code, text) {
-      td.appendChild(el('br'));
-      var sp = el('span', null, 'label');
+      var sp = el('span', null, 'label s-line');
       sp.appendChild(doc.createTextNode(label));
       if (code) { sp.appendChild(el('code', code)); }
       if (text) { sp.appendChild(doc.createTextNode(text)); }
-      td.appendChild(sp);
+      det.appendChild(sp);
     }
     if (s.lifecycle_root) { extra('Lifecycle root ', s.lifecycle_root); }
     if (s.guard_text && s.guard_text !== 'None') { extra('Guard: ' + s.guard_text); }
@@ -83,8 +84,8 @@
       if (s.liveness && s.liveness.badges && s.liveness.badges.length) {
         var live = el('span', null, 'live');
         D.renderLive(live, s.liveness);
-        td.appendChild(doc.createTextNode(' '));
-        td.appendChild(live);
+        det.appendChild(doc.createTextNode(' '));
+        det.appendChild(live);
       }
     }
     tr.appendChild(td);
@@ -96,6 +97,7 @@
       last.appendChild(t);
     } else { last.textContent = '-'; }
     tr.appendChild(last);
+    D.fit(tr);
     return tr;
   }
   function groupSessions(list) {
@@ -103,7 +105,6 @@
     list.forEach(function (s) {
       var g = byRoot[s.root];
       if (!g) {
-        // the group label matches the server (groups.go)
         var label = s.root ? (s.root_label || s.path_short) : 'No repository path';
         g = { root: s.root, label: label, rows: [], newest: '' }; byRoot[s.root] = g; order.push(g);
       }
@@ -130,7 +131,6 @@
     gr.appendChild(th);
     return gr;
   }
-  // D78: a session of an agent workspace is a row of the Agents table
   function agentRow(s) {
     var tr = el('tr');
     tr.setAttribute('data-harness', s.harness);
@@ -193,7 +193,6 @@
     var wrap = el('div', null, 'table-wrap');
     wrap.setAttribute('tabindex', '0');
     wrap.setAttribute('role', 'region');
-    // with an Agents table above, the two regions need distinct names
     wrap.setAttribute('aria-labelledby', withAgents ? 'h-groups-cap' : 'h-main');
     var table = el('table', null, 'sessions');
     var gcap = el('caption', 'Sessions grouped by repository', 'visually-hidden');
@@ -254,7 +253,6 @@
     status.appendChild(t);
   }
 
-  // JS-3: poll the JSON model of the list every 5 s
   if (D.app.getAttribute('data-poll') === 'list') {
     D.poll({
       base: 5000,

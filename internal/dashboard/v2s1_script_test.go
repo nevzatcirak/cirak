@@ -247,7 +247,11 @@ func listDOM(rows ...map[string]any) map[string]any {
 	status := withID(node("span", nil, node("time", map[string]string{"datetime": "2026-11-21T17:48:05Z", "title": "2026-11-21 17:48:05Z"})), "status")
 	return withID(node("main", map[string]string{"data-poll": "list"},
 		hiddenEl(withID(node("p", nil), "stale")),
-		func() map[string]any { m := withID(node("details", nil), "menu"); m["open"] = true; return m }(),
+		func() map[string]any {
+			m := withID(node("details", map[string]string{"data-narrow": "60rem"}), "menu")
+			m["open"] = true
+			return m
+		}(),
 		hiddenEl(withID(node("div", nil, withID(node("input", nil), "f-q"), sel("f-state", "", "running", "waiting_for_permission", "idle", "unknown"), sel("f-harness", "", "opencode", "claudecode")), "filters")),
 		status, live,
 	), "content")
@@ -554,6 +558,7 @@ func containsStr(a []string, s string) bool {
 // ---- the script renders the same markup as the server -----------------------------------------------------------
 
 func normHTML(s string) string {
+	s = strings.ReplaceAll(s, ` open=""`, ` open`) // the fake DOM writes a boolean attribute as open=""; the server writes it bare
 	return strings.TrimSpace(regexp.MustCompile(`>\s+<`).ReplaceAllString(s, "><"))
 }
 
