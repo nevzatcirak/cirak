@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -186,3 +187,23 @@ func cleanSubdir(s string) bool {
 	}
 	return true
 }
+
+// createWorkspaces is the ensurer as create_session sees it (mcp.WorkspaceSessions): the workspace ID as text, and a refusal of the provider as a closed reason (the daemon's own
+// text never reaches a client). Not wired in main yet (WIRE-1e): see the report of #1587.
+type createWorkspaces struct{ e *workspaceEnsurer }
+
+func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {
+	dir, id, err := c.e.WorkDir(ctx, root, subdir)
+	if err != nil {
+		var we *workspace.Error
+		if errors.As(err, &we) {
+			return "", "", &mcp.WorkspaceError{Reason: we.Reason, Err: err}
+		}
+		return "", "", err
+	}
+	return dir, string(id), nil
+}
+
+func (c createWorkspaces) RootOf(dir string) (string, bool) { return c.e.RootOf(dir) }
+
+var _ mcp.WorkspaceSessions = createWorkspaces{}

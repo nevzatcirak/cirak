@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -389,5 +390,37 @@ func TestTheSubdirectoryIsMadeInsideTheWorkDirectoryAndNeverThroughALink(t *test
 	}
 	if _, _, err := e.WorkDir(context.Background(), "/srv/go", "afile/x"); err == nil {
 		t.Error("a subdirectory was made under a file")
+	}
+}
+
+// WIRE-1e: what create_session is told about a refused workspace is the provider's closed word, never the daemon's text.
+func TestTheCreateSourceTellsTheClosedReasonAndNotTheDaemonsText(t *testing.T) {
+	f := newFakeWS()
+	f.quota = true
+	c := createWorkspaces{newEnsurer(f, "b1")}
+	_, _, err := c.WorkDir(context.Background(), "/srv/go", "")
+	var we *mcp.WorkspaceError
+	if !errors.As(err, &we) || we.Reason != workspace.ReasonQuota {
+		t.Fatalf("%v", err)
+	}
+	if got := we.Error(); strings.Contains(got, "daemon") {
+		t.Errorf("%q", got)
+	}
+	dir, id, err := createWorkspaces{newEnsurer(newFakeWS(), "b1")}.WorkDir(context.Background(), "/srv/go", "p")
+	if err != nil || id != string(workspaceIDFor("b1", "/srv/go")) || !strings.HasSuffix(dir, "/work/p") {
+		t.Errorf("%q %q %v", dir, id, err)
+	}
+	if r, ok := (createWorkspaces{newEnsurer(newFakeWS(), "b1")}).RootOf(dir); !ok || r != "/srv/go" {
+		t.Errorf("RootOf %q %v", r, ok)
+	}
+}
+
+// create_session is not wired to the ensurer in this build: the Bridge keeps refusing a templated root (workspace_create_not_wired) until the three questions of the report of
+// #1587 are decided. Wiring it is a change of this test, with the review that goes with it.
+func TestMainDoesNotYetGiveCreateSessionTheWorkspaces(t *testing.T) {
+	for _, f := range []string{"main.go", "workspaceruntime.go", "workspace.go"} {
+		if strings.Contains(readSource(t, f), "SetWorkspaces(createWorkspaces") {
+			t.Errorf("%s wires create_session to the workspace ensurer", f)
+		}
 	}
 }

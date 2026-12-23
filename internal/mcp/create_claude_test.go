@@ -320,9 +320,13 @@ func TestClaudeCreateExtensionsUnapprovedIsItsOwnMessage(t *testing.T) {
 func TestCreateOnATemplatedRootIsRefusedBeforeAnythingStartsForBothHarnesses(t *testing.T) {
 	e, f := newClaudeCreateEnv(t, func(c *lifecycle.Config) { c.Roots[0].Template = "go-worker" })
 	for _, h := range []string{"claudecode", "opencode", ""} {
+		want := "workspace_create_not_wired"
+		if h != "claudecode" {
+			want = "workspace_opencode_not_wired" // WIRE-1e, D95 item 3: OpenCode has its own closed reason
+		}
 		_, err := e.create(args{Harness: h, Root: e.rootA, IdempotencyKey: "key-tpl-" + h + "00001"})
-		if codeOf(err) != "FORBIDDEN" || !strings.Contains(err.Error(), "workspace_create_not_wired") {
-			t.Errorf("harness %q: %v", h, err)
+		if codeOf(err) != "FORBIDDEN" || !strings.Contains(err.Error(), want) {
+			t.Errorf("harness %q: %v (want %s)", h, err, want)
 		}
 	}
 	if f.n() != 0 || e.count("POST") != 0 {

@@ -344,7 +344,7 @@ PASS: once it exists (ADR-038 section 11 steps 3 and 5, 7.3): a new lifecycle ro
 shows one container labelled `cirak.workspace` on its own `--internal` network, with no published port; existing host roots and sessions are untouched; going back to `workspace.provider host`
 afterwards follows section 0 (remove the roots' `template` keys first: a host provider refuses a templated root at start) and deletes nothing.
 
-Waits for: the later WIRE-1b slices of #1528 (the call from `create_session` to the ensurer, the Claude adapter under `<state_dir>/<id>/claude`; DQ-5 to DQ-7 of #1528).
+Waits for (WIRE-1e, task #1587, part 1 built): `create_session` for Claude Code on a templated root now reaches the ensurer in the tool (`internal/mcp/create_claude.go`, `mcp.WorkspaceSessions`; the session directory is made inside the workspace's work directory without following a link; the caps count a workspace's sessions under their root) and the Claude sessions of a workspace are found under `<state_dir>/<id>/claude` (WIRE-1d); **it is not wired in `main` on purpose**, so the Bridge still answers `workspace_create_not_wired`. Three questions of #1587 decide what the run inside the container needs and are the maintainer's: DQ-12 (the Policy's identity check of a workspace directory), DQ-13 (the argv and settings of a resume and of the create bootstrap in a container) and DQ-14 (`CanonicalRoot`: the container reports `/work/...`). No command is written for 3.1 and 3.2 until they are.
 
 Verdict line: `3.1: BLOCKED (create_session refuses a templated root: workspace_create_not_wired)`.
 
