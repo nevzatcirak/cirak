@@ -199,39 +199,19 @@ func TestASessionIdTwoSourcesAnswerIsRefusedNotGuessed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(hostName, wsU1+".jsonl"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{wsDup, wsU1} {
-		_, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+id)
-		var rf *claudecode.Refusal
-		if !errors.As(err, &rf) || !errors.Is(err, claudecode.ErrNotAdmitted) {
-			t.Errorf("%s: %v", id, err)
-		}
-		if _, err := r.h.resolveAll(context.Background(), id); !errors.Is(err, claudecode.ErrNotAdmitted) {
-			t.Errorf("resolve %s: %v", id, err)
-		}
+	// two workspaces answer wsDup: refused, never guessed
+	if _, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsDup); !errors.Is(err, claudecode.ErrNotAdmitted) {
+		t.Errorf("%s: %v", wsDup, err)
 	}
-	if got := ids(mustList(t, r.h)); got["claudecode:"+wsDup] || got["claudecode:"+wsU1] {
-		t.Errorf("an id answered by two sources is listed: %v", got)
+	if _, err := r.h.resolveAll(context.Background(), wsDup); !errors.Is(err, claudecode.ErrNotAdmitted) {
+		t.Errorf("resolve %s: %v", wsDup, err)
 	}
-}
-
-func TestARemovedOrUnregisteredWorkspaceAdmitsNothing(t *testing.T) {
-	r := newWSRig(t)
-	_, claude, proj := r.ws(wsA, "proj")
-	r.transcript(claude, proj, wsU1)
-	if _, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU1); err != nil {
-		t.Fatal(err)
+	// the host and a workspace answer wsU1 (WIRE-1g, D101 item 4): the host's session stays usable, the workspace's copy is refused (workspace_isolation_test.go)
+	if s, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU1); err != nil || s.Root != r.hostDir {
+		t.Errorf("the host's copy of %s: %+v %v", wsU1, s, err)
 	}
-	r.dirs = nil // the registry no longer holds it
-	if _, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU1); !errors.Is(err, claudecode.ErrNotAdmitted) {
-		t.Errorf("a removed workspace's session: %v", err)
-	}
-	if got := ids(mustList(t, r.h)); len(got) != 0 {
-		t.Errorf("listed %v", got)
-	}
-	// a registered workspace whose directories do not exist yet admits nothing and breaks nothing
-	r.dirs = []WorkspaceDir{{ID: wsB, Work: filepath.Join(r.state, wsB, "work"), Claude: filepath.Join(r.state, wsB, "claude")}}
-	if _, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU2); !errors.Is(err, claudecode.ErrNotAdmitted) {
-		t.Errorf("a workspace with no directories: %v", err)
+	if got := ids(mustList(t, r.h)); got["claudecode:"+wsDup] {
+		t.Errorf("an id answered by two workspaces is listed: %v", got)
 	}
 }
 

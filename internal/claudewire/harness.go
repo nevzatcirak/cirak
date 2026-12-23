@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
@@ -58,8 +60,14 @@ type Harness struct {
 	rootCheck atomic.Value // RootCheckFunc, installed by main once the Policy exists
 	// WIRE-1d (D97 item 1): the registered workspaces' sessions (workspacesessions.go); nothing set means the host discovery alone, as before. home is the caller's real HOME.
 	wsrc atomic.Value // WorkspaceSource
-	home string
-	su   *claudecode.SingleUserRuntime // the runner's own runtime, kept so a test can ask its resolver (the wiring of OpenSingleUser)
+	// WIRE-1g (D101 item 4): the closed reason each workspace was last left out of an answer (WorkspaceProblems), and the seams of its one rate-limited log line (nil: log.Printf, time.Now).
+	wsmu     sync.Mutex
+	wsProb   map[string]string
+	wsLogged map[string]time.Time
+	wsLogf   func(format string, args ...any)
+	wsNow    func() time.Time
+	home     string
+	su       *claudecode.SingleUserRuntime // the runner's own runtime, kept so a test can ask its resolver (the wiring of OpenSingleUser)
 
 	// D70: the native transcript tail (nativetail.go). uid is the service user's; tail and tree are test seams (nil: the production OSTail and OSTree).
 	uid  uint32
