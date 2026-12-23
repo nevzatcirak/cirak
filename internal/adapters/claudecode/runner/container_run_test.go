@@ -253,7 +253,7 @@ func TestAHostSessionBesideTheWorkspacesIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	finishWith(h, sub, initFor(rootUUID, sub))
+	finishWith(h, sub, initFor(rootUUID, sub), `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"`+rootUUID+`","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
 	if y := h.wait(x.ID); y.State != "completed" {
 		t.Fatalf("a host run: %+v", y)
 	}

@@ -66,7 +66,7 @@ func TestTheContainerArgvIsTheSingleUserShapeWithTheContainersPaths(t *testing.T
 		t.Errorf("settings %+v", doc)
 	}
 	for _, p := range []string{"/home/ws/.claude", "/home/ws/.config/anthropic", "/proc", "/sys"} {
-		if !slices.Contains(doc.Permissions.Deny, "Read("+p+"/**)") {
+		if !slices.Contains(doc.Permissions.Deny, "Read(/"+p+"/**)") {
 			t.Errorf("the deny list lacks %s: %q", p, doc.Permissions.Deny)
 		}
 	}

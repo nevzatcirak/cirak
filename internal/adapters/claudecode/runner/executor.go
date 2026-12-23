@@ -491,10 +491,26 @@ func (e *Executor) preflight(r *run) error {
 		if serr != nil {
 			return serr
 		}
+		// D101 items 2 and 3: a run the Spawner sends into a container resumes the transcript of THAT workspace's claude directory, as the container sees it; a host run never
+		// resumes a transcript of the workspaces' tree.
+		view, ctr, verr := e.containerViewOf(s.Root)
+		if verr != nil {
+			return verr
+		}
 		transcriptOK := claudecode.ValidTranscriptPath(tp, su.Home)
-		if wroot != "" {
+		switch {
+		case ctr && wroot != "":
+			return execution.Fail("FORBIDDEN", "a worker run in a workspace is not built")
+		case ctr:
+			ctp, ok := claudecode.ContainerTranscript(view.ClaudeHost, tp)
+			transcriptOK = ok
+			r.ctr, r.ctrTranscript = &view, ctp
+		case wroot != "":
 			w, _ := claudecode.WorkerName(wroot)
 			transcriptOK = claudecode.ValidTranscriptPathIn(tp, su.Worker.Policy.ConfigDir(w))
+		}
+		if cm, ok := e.cfg.Spawner.(ContainerMapper); ok && !ctr && cm.Inside(tp) {
+			transcriptOK = false
 		}
 		if !transcriptOK || filepath.Base(tp) != s.UUID()+".jsonl" {
 			return execution.Fail("FORBIDDEN", "the session transcript could not be admitted")
@@ -515,8 +531,39 @@ func (e *Executor) preflight(r *run) error {
 			}
 		}
 	}
+	if e.cfg.SingleUser == nil {
+		if _, ctr, err := e.containerViewOf(s.Root); err != nil || ctr {
+			return execution.Fail("FORBIDDEN", "a container run needs the single_user mode")
+		}
+	}
 	r.root = s.Root
+	if r.ctr != nil {
+		// D101 item 3: the CLI in the container reports its own cwd, so the identity check is against the container path
+		r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools})
+	}
 	return nil
+}
+
+// containerViewOf is the container view of a run in dir (D101 items 2 and 3): ctr false for a run the Spawner keeps on the host; an error (a refusal) for a run the Spawner
+// sends into a container but cannot map exactly.
+func (e *Executor) containerViewOf(dir string) (ContainerView, bool, error) {
+	cp, ok := e.cfg.Spawner.(ContainerPreflighter)
+	if !ok {
+		return ContainerView{}, false, nil
+	}
+	if _, mine := cp.ContainerPreflight(dir); !mine {
+		return ContainerView{}, false, nil
+	}
+	refused := execution.Fail("FORBIDDEN", "the run in the workspace could not be mapped into its container")
+	cm, ok := e.cfg.Spawner.(ContainerMapper)
+	if !ok {
+		return ContainerView{}, true, refused
+	}
+	v, ok := cm.ContainerView(dir)
+	if !ok || !claudecode.ContainerWorkDir(v.Dir) || !filepath.IsAbs(v.ClaudeHost) || filepath.Clean(v.ClaudeHost) != v.ClaudeHost || v.ClaudeHost == "/" {
+		return ContainerView{}, true, refused
+	}
+	return v, true, nil
 }
 
 // workerDefaults applies the defaults and bounds of the worker limits (ADR-035 3.1): turns 1..1000 (default 300), RunMax
