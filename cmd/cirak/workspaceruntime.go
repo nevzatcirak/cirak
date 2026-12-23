@@ -137,7 +137,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	}
 	p, err := docker.New(docker.Config{
 		Socket: strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, Group: workspaceGroup, BridgeUID: uint32(uid), BridgeGID: uint32(os.Getegid()),
-		Templates: ts, Registry: reg, MaxWorkspaces: maxWS, AppsDir: s.AppsDir, FS: d.fs, ClaudeRunMax: runMax,
+		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {
 			if roots[root] == "" {
@@ -148,7 +148,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 			}
 			return nil
 		},
-		// no OpenCode (WIRE-2), no code-server (CS1's upstream), no delete (W6 stays off), no profile store (HP2 is wired separately), no reap witness (#1173: a run is then never
+		// no OpenCode (WIRE-2), no code-server (CS1's upstream), no delete (W6 stays off), the profile store is WIRE-1p's (workspaceprofiles.go, SecretsGate false), no reap witness (#1173: a run is then never
 		// proven reaped, its execution ends unknown and its guard stays held, which is the closed answer)
 	})
 	if err != nil {
