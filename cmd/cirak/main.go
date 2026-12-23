@@ -192,6 +192,9 @@ func main() {
 	}
 	if claude != nil {
 		defer claude.Close()
+		if wsrt != nil { // WIRE-1d (D97 item 1): the Claude sessions of the registered Docker workspaces are found and admitted from their own directories
+			claude.SetWorkspaces(wsrt.WorkspaceDirs)
+		}
 		// ADR-021 A1 slice S3: in the single-user mode the third admission rule is on (a claudecode: session is admitted
 		// by root, per call); never in the two-user mode.
 		wireClaudeRootAdmission(claude, policy)

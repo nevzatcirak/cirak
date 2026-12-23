@@ -1,0 +1,171 @@
+package claudewire
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"sort"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+)
+
+// WIRE-1d (task #1584, D97 item 1): the Claude sessions of a Docker workspace. Each registered workspace has its own Discovery, rooted at its work directory and reading only its own
+// Claude configuration directory (`<state_dir>/<id>/claude`), next to the host discovery. The rule is fixed: a session is admitted only when its directory is the workspace's work
+// directory or below, for a workspace the registry names; the allowed-root set of the host never grows at runtime, and the worker machinery is not used. A session id that two
+// sources answer is refused, never guessed. The container user can write both directories, so everything in them is untrusted: the discovery's names-only resolution and its lstat chain
+// (links, devices, a directory that is not the one the name resolves to) apply as they do to the host's own tree.
+
+// WorkspaceDir is one registered workspace's directories: `<state_dir>/<ID>/work` and `<state_dir>/<ID>/claude`.
+type WorkspaceDir struct {
+	ID           string
+	Work, Claude string
+}
+
+// WorkspaceSource lists the registered workspaces on every call (nothing is remembered between calls: a removed workspace admits nothing from the next call on).
+type WorkspaceSource func(ctx context.Context) ([]WorkspaceDir, error)
+
+// SetWorkspaces installs the registry's view; nil (never set) leaves the host discovery exactly as it was.
+func (h *Harness) SetWorkspaces(src WorkspaceSource) {
+	if h != nil {
+		h.wsrc.Store(src)
+	}
+}
+
+func (h *Harness) workspaceSource() WorkspaceSource {
+	if h == nil {
+		return nil
+	}
+	f, _ := h.wsrc.Load().(WorkspaceSource)
+	return f
+}
+
+// errWorkspaces is the closed failure of a registry that cannot be read or holds a directory that is not the fixed shape: it is not a plain refusal (ErrNotAdmitted), so a caller
+// never takes it for "no such session", and it never carries a path.
+var errWorkspaces = errors.New("claude: the workspaces of this Bridge could not be read")
+
+var errDuplicate = &claudecode.Refusal{Reason: "the session id is answered by more than one source"}
+
+var wsIDPattern = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
+
+func cleanAbs(p string) bool { return filepath.IsAbs(p) && filepath.Clean(p) == p }
+
+// valid is the fixed shape: both directories absolute and clean, siblings named work and claude under a directory named after the workspace.
+func (w WorkspaceDir) valid() bool {
+	return wsIDPattern.MatchString(w.ID) && cleanAbs(w.Work) && cleanAbs(w.Claude) &&
+		filepath.Base(w.Work) == "work" && filepath.Base(w.Claude) == "claude" &&
+		filepath.Dir(w.Work) == filepath.Dir(w.Claude) && filepath.Base(filepath.Dir(w.Work)) == w.ID
+}
+
+// workspaceDiscoveries is one Discovery per registered workspace; any entry that is not the fixed shape fails the call (closed).
+func (h *Harness) workspaceDiscoveries(ctx context.Context) ([]*claudecode.Discovery, error) {
+	src := h.workspaceSource()
+	if src == nil {
+		return nil, nil
+	}
+	dirs, err := src(ctx)
+	if err != nil {
+		return nil, errWorkspaces
+	}
+	out := make([]*claudecode.Discovery, 0, len(dirs))
+	for _, w := range dirs {
+		if !w.valid() {
+			return nil, errWorkspaces
+		}
+		out = append(out, &claudecode.Discovery{FS: h.tree, Home: h.home, Roots: []string{w.Work}, ConfigRoot: w.Claude})
+	}
+	return out, nil
+}
+
+// resolveAll is the runner's per-call admission over the host and the workspaces. Without a workspace source it is the host discovery's own answer, unchanged.
+func (h *Harness) resolveAll(ctx context.Context, uuid string) (claudecode.Admitted, error) {
+	if h == nil || h.disc == nil {
+		return claudecode.Admitted{}, claudecode.ErrNotAdmitted
+	}
+	host, herr := h.disc.Resolve(ctx, uuid)
+	if h.workspaceSource() == nil {
+		return host, herr
+	}
+	if herr != nil && !errors.Is(herr, claudecode.ErrNotAdmitted) {
+		return claudecode.Admitted{}, herr
+	}
+	discs, err := h.workspaceDiscoveries(ctx)
+	if err != nil {
+		return claudecode.Admitted{}, err
+	}
+	var hit *claudecode.Admitted
+	for _, d := range discs {
+		a, err := d.Resolve(ctx, uuid)
+		switch {
+		case err == nil:
+			if hit != nil {
+				return claudecode.Admitted{}, errDuplicate
+			}
+			a := a
+			hit = &a
+		case errors.Is(err, claudecode.ErrNotAdmitted):
+		default:
+			return claudecode.Admitted{}, err
+		}
+	}
+	switch {
+	case herr == nil && hit != nil:
+		return claudecode.Admitted{}, errDuplicate
+	case herr == nil:
+		return host, nil
+	case hit != nil:
+		return *hit, nil
+	}
+	return claudecode.Admitted{}, herr
+}
+
+// existsAll is the collision check of create_session over the host and the workspaces: a transcript of the id anywhere is a collision.
+func (h *Harness) existsAll(ctx context.Context, uuid string) (bool, error) {
+	if h == nil || h.disc == nil {
+		return false, nil
+	}
+	ok, err := h.disc.Exists(ctx, uuid)
+	if err != nil || h.workspaceSource() == nil {
+		return ok, err
+	}
+	discs, werr := h.workspaceDiscoveries(ctx)
+	if werr != nil {
+		return false, werr
+	}
+	for _, d := range discs {
+		hit, err := d.Exists(ctx, uuid)
+		if err != nil {
+			return false, err
+		}
+		ok = ok || hit
+	}
+	return ok, nil
+}
+
+// listWorkspaces lists the sessions of every registered workspace, with the host's own list, and drops every id that more than one source lists.
+func (h *Harness) listWorkspaces(ctx context.Context, host []claudecode.Admitted) ([]claudecode.Admitted, error) {
+	discs, err := h.workspaceDiscoveries(ctx)
+	if err != nil || len(discs) == 0 {
+		return host, err
+	}
+	all := append([]claudecode.Admitted(nil), host...)
+	for _, d := range discs {
+		l, err := d.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, l...)
+	}
+	count := map[string]int{}
+	for _, a := range all {
+		count[a.ID]++
+	}
+	out := all[:0]
+	for _, a := range all {
+		if count[a.ID] == 1 {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}

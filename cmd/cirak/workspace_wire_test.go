@@ -522,3 +522,35 @@ func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
 		}
 	}
 }
+
+// WIRE-1d (task #1584, D97 item 1): the Claude harness finds the sessions of the registered workspaces in `<state_dir>/<id>/work` and `<state_dir>/<id>/claude`, the state directory as
+// the runtime resolved it; a deleted workspace is not one.
+func TestTheRuntimeNamesTheDirectoriesOfTheRegisteredWorkspaces(t *testing.T) {
+	rt, _ := wireRuntime(t)
+	defer rt.Close()
+	ctx := context.Background()
+	if d, err := rt.WorkspaceDirs(ctx); err != nil || len(d) != 0 {
+		t.Fatalf("a new registry: %v %v", d, err)
+	}
+	for id, st := range map[string]workspace.Status{"ws_aaaaaaaaaaaaaaaaaaaaaaaaaa": workspace.StatusRunning, "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb": workspace.StatusStopped, "ws_cccccccccccccccccccccccccc": workspace.StatusDeleted} {
+		rec := workspace.Record{ID: workspace.ID(id), Template: "go-worker", Root: "/srv/r", Status: st, CreatedAt: nowForTest(), UpdatedAt: nowForTest()}
+		if err := rt.Registry().Put(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := rt.WorkspaceDirs(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %v", got, err)
+	}
+	for _, w := range got {
+		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" {
+			t.Errorf("%+v", w)
+		}
+	}
+}
+
+func TestMainGivesTheClaudeHarnessTheRegisteredWorkspaces(t *testing.T) {
+	if !strings.Contains(readSource(t, "main.go"), "claude.SetWorkspaces(wsrt.WorkspaceDirs)") {
+		t.Error("serve does not hand the registry's workspaces to the Claude harness")
+	}
+}
