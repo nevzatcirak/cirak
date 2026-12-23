@@ -46,10 +46,11 @@ func TestV3S1SpacingUsesTheTokens(t *testing.T) {
 	}
 }
 
-// A2 section 7: the stylesheet may grow to 24 KiB at most.
+// A2 section 7 let the stylesheet grow to 24 KiB at most. Task #1616 (ADR-041 section 2.7, the console on a phone) took it to 40 KiB: the sheet was
+// 47 bytes under the old cap before the phone rules, and the transcript page's own rules (task UI-TRANSCRIPT) come on top.
 func TestV3S1StylesheetByteCap(t *testing.T) {
-	if n := len(v3CSS(t)); n > 24*1024 {
-		t.Errorf("dashboard.css is %d bytes, over the 24 KiB cap of ADR-023 A2 section 7", n)
+	if n := len(v3CSS(t)); n > 40*1024 {
+		t.Errorf("dashboard.css is %d bytes, over the 40 KiB cap (ADR-023 A2 section 7, raised from 24 KiB by task #1616)", n)
 	}
 }
 

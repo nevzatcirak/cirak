@@ -345,7 +345,11 @@ func TestD34PageScriptsActOnlyOnTheirOwnPage(t *testing.T) {
 func TestD34CoreAloneKeepsMenuTimesAndCopyWorking(t *testing.T) {
 	timeEl := withText(node("time", map[string]string{"datetime": "2026-11-21T17:47:12Z"}), "stale text")
 	dom := withID(node("main", nil,
-		func() map[string]any { m := withID(node("details", nil), "menu"); m["open"] = true; return m }(),
+		func() map[string]any {
+			m := withID(node("details", map[string]string{"data-narrow": "60rem"}), "menu")
+			m["open"] = true
+			return m
+		}(),
 		hiddenEl(withID(withText(node("button", map[string]string{"data-copy": "ses_demo0001"}), "Copy ID"), "copy")),
 		timeEl), "content")
 	res := runJS(t, map[string]any{"dom": dom, "narrow": true, "clipboard": "ok", "scripts": []string{scriptCore}, "steps": []any{
