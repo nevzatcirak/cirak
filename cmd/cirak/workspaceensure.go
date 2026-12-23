@@ -204,7 +204,7 @@ func cleanSubdir(s string) bool {
 }
 
 // createWorkspaces is the ensurer as create_session sees it (mcp.WorkspaceSessions): the workspace ID as text, and a refusal of the provider as a closed reason (the daemon's own
-// text never reaches a client). Not wired in main yet (WIRE-1e): see the report of #1587.
+// text never reaches a client). Wired in main through the lifecycle wiring (WIRE-1e-2, lifecycleWiring.setWorkspaces).
 type createWorkspaces struct{ e *workspaceEnsurer }
 
 func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {

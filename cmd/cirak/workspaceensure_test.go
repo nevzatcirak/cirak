@@ -454,16 +454,17 @@ func TestTheLifecycleWiringSetsTheWorkspacesOnlyWithACreateToolAndARuntime(t *te
 	var nilWiring *lifecycleWiring
 	nilWiring.setWorkspaces(&workspaceRuntime{}) // no panic
 	(&lifecycleWiring{}).setWorkspaces(&workspaceRuntime{})
-	cc, err := mcp.NewCreateConfig(&lifecycle.Config{Roots: []lifecycle.Root{{Path: "/srv/go", Modes: []string{lifecycle.ModeCreate}, MaxSessions: 1, Template: "go-worker"}}, MaxTotalSessions: 1, CreatePerHour: 1})
+	root := realDir(t)
+	cc, err := mcp.NewCreateConfig(&lifecycle.Config{Roots: []lifecycle.Root{{Path: root, Modes: []string{lifecycle.ModeCreate}, MaxSessions: 1, Template: "go-worker"}}, MaxTotalSessions: 1, CreatePerHour: 1})
 	if err != nil {
-		t.Skipf("a create config for the wiring test: %v", err)
+		t.Fatalf("a create config for the wiring test: %v", err)
 	}
 	w := &lifecycleWiring{create: cc}
 	w.setWorkspaces(nil) // the host provider: no runtime
 	if cc.HasWorkspaces() {
 		t.Fatal("a wiring without a runtime set a workspace source")
 	}
-	w.setWorkspaces(&workspaceRuntime{ensurer: newWorkspaceEnsurer(newFakeWS(), "b1", "/var/lib/cirak/ws", map[string]string{"/srv/go": "go-worker"})})
+	w.setWorkspaces(&workspaceRuntime{ensurer: newWorkspaceEnsurer(newFakeWS(), "b1", "/var/lib/cirak/ws", map[string]string{root: "go-worker"})})
 	if !cc.HasWorkspaces() {
 		t.Fatal("the runtime's ensurer was not set")
 	}

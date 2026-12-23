@@ -208,6 +208,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer lc.Close()
+	lc.setWorkspaces(wsrt) // WIRE-1e-2: create_session on a templated root makes the root's workspace and runs the bootstrap in it (nil runtime: stays refused)
 	var claudeRelease admin.ClaudeReleaser // stays a nil interface unless the adapter runs
 	if claude != nil {
 		claudeRelease = claude
