@@ -414,3 +414,20 @@ func TestOptionBWithTheGroupShapeStillRendersTheSecretsThatSortAfterTheSeed(t *t
 		t.Errorf("record files %v", got)
 	}
 }
+
+// Review #1565 P3-1 (task #1568): when the seed of option B cannot be given the workspace group (the CLI in the container could not write it), the create is refused as
+// workspace_ownership, closed, and the secrets that sort after the seed are not rendered either; dropping the check would leave a seed the CLI cannot refresh, unseen.
+func TestOptionBWithTheGroupShapeRefusesWhenTheSeedCannotBeGivenTheGroup(t *testing.T) {
+	c := newClaudeRig(t, func(pc *ProfilesConfig) { pc.SecretGroup = true }, func(s *fakeProfiles) {
+		s.profiles["cred-p"] = workspace.ProfileData{Name: "cred-p", Version: 1, Secrets: []workspace.ProfileSecret{{Name: "claude_credentials"}, {Name: "zz_other"}}}
+		s.values["cred-p/zz_other"] = "other-value-12345"
+	})
+	c.fs.groups = map[string]uint32{"cirak-wsx": 2000}
+	seed := filepath.Join(c.dir, string(wsA), "claude", ".credentials.json")
+	c.fs.chownErr = map[string]error{seed: errors.New("operation not permitted")}
+	wantErr(t, c.create("claude-ctok"), workspace.CodeForbidden, workspace.ReasonOwnership)
+	if _, err := os.Stat(filepath.Join(c.dir, string(wsA), "profile", "secrets", "zz_other")); err == nil {
+		t.Error("a secret after the refused seed was rendered")
+	}
+	c.noValueAnywhere(t)
+}

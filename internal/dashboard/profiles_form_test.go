@@ -371,7 +371,7 @@ func TestADeploymentTheBridgeRefusesShowsTheOpenCodeEditorDisabled(t *testing.T)
 	}
 }
 
-func TestTheEditorSavesTheBodyWithTheVersionAndEmbedsItVerbatim(t *testing.T) {
+func TestTheEditorSavesTheBodyWithTheVersionAsItsParse(t *testing.T) {
 	r := runProfileScript(t, map[string]any{"els": ocEls(" \n" + ocGoodBody + "\n"), "target": "pf-oc", "status": 200, "body": `{"version":5}`})
 	pinnedPost(t, r, "/profiles/default/opencode", `{"version":4,"body":`+ocGoodBody+`}`)
 	if !r.Prevented || r.Reloads != 1 {
@@ -395,28 +395,70 @@ func TestTheEditorSavesTheBodyWithTheVersionAndEmbedsItVerbatim(t *testing.T) {
 }
 
 func TestALiteralKeyIsRefusedBeforeAnyRequestAndRemovedFromTheField(t *testing.T) {
+	// task #1568 (review #1564 P3-1, P3-2): the guard checks the PARSED body, so every spelling of the key that parses to apiKey is caught, and the literal is removed
+	// from the field structurally, whatever it holds (a quote, a backslash, a number), and the request body is the re-serialised parse, never the typed text.
 	for name, text := range map[string]string{
-		"plain":  `{"provider":{"acme":{"options":{"apiKey":"` + ocEditorCanary + `"}}}}`,
-		"spaced": "{\"provider\":{\"acme\":{\"options\":{\"apiKey\" :\n \"" + ocEditorCanary + "\"}}}}",
+		"plain":            `{"provider":{"acme":{"options":{"apiKey":"` + ocEditorCanary + `"}}}}`,
+		"spaced":           "{\"provider\":{\"acme\":{\"options\":{\"apiKey\" :\n \"" + ocEditorCanary + "\"}}}}",
+		"escaped key":      `{"provider":{"acme":{"options":{"api\u004bey":"` + ocEditorCanary + `"}}}}`,
+		"escaped quote":    `{"provider":{"acme":{"options":{"apiKey":"abc\"` + ocEditorCanary + `"}}}}`,
+		"a backslash tail": `{"provider":{"acme":{"options":{"apiKey":"a\\` + ocEditorCanary + `"}}}}`,
+		"a number":         `{"provider":{"acme":{"options":{"apiKey":` + "1234567890123" + `}}}}`,
+		"a null":           `{"provider":{"acme":{"options":{"apiKey":null}}}}`,
+		"an array":         `{"provider":{"acme":{"options":{"apiKey":["` + ocEditorCanary + `"]}}}}`,
+		"a duplicate key":  `{"provider":{"acme":{"options":{"apiKey":"` + ocEditorCanary + `","apiKey":{"secret":"acme_key"}}}}}`,
 	} {
 		r := runProfileScript(t, map[string]any{"els": ocEls(text), "target": "pf-oc", "status": 200, "body": `{}`})
+		elsSeen := r.Els
+		if name == "a duplicate key" {
+			elsSeen = nil // the parse keeps the last key, so the first value stays only in the field, the operator's own text; the request and the log must be clean
+		}
 		snap, _ := json.Marshal(struct {
 			E any
 			L []string
 			C any
-		}{r.Els, r.Logged, r.Calls})
-		if len(r.Calls) != 0 || strings.Contains(string(snap), ocEditorCanary) || !strings.Contains(r.Els["pf-ocmsg"].Text, "never typed here") ||
-			!strings.Contains(r.Els["pf-ocbody"].Value, `"apiKey"`) || !strings.Contains(r.Els["pf-ocbody"].Value, `{"secret":""}`) {
+		}{elsSeen, r.Logged, r.Calls})
+		if strings.Contains(string(snap), ocEditorCanary) || strings.Contains(string(snap), "1234567890123") {
+			t.Errorf("%s: the literal is in a request, an element or a log: %s", name, r.raw)
+		}
+		if name == "a duplicate key" {
+			// the parse keeps the last key, so the request is the clean body and nothing else; the field is left as typed (it holds the user's own text, never sent)
+			continue
+		}
+		var field struct {
+			Provider map[string]struct {
+				Options map[string]map[string]string `json:"options"`
+			} `json:"provider"`
+		}
+		if len(r.Calls) != 0 || !strings.Contains(r.Els["pf-ocmsg"].Text, "never typed here") || json.Unmarshal([]byte(r.Els["pf-ocbody"].Value), &field) != nil ||
+			field.Provider["acme"].Options["apiKey"]["secret"] != "" || len(field.Provider["acme"].Options["apiKey"]) != 1 {
+			t.Errorf("%s: %s", name, r.raw)
+		}
+	}
+	// the duplicate-key body sends the parsed (clean) value only
+	r := runProfileScript(t, map[string]any{"els": ocEls(`{"provider":{"acme":{"options":{"apiKey":"` + ocEditorCanary + `","apiKey":{"secret":"acme_key"}}}}}`), "target": "pf-oc", "status": 200, "body": `{}`})
+	if len(r.Calls) != 1 || strings.Contains(r.Calls[0].Opts.Body, ocEditorCanary) || r.Calls[0].Opts.Body != `{"version":4,"body":{"provider":{"acme":{"options":{"apiKey":{"secret":"acme_key"}}}}}}` {
+		t.Errorf("duplicate key: %s", r.raw)
+	}
+}
+
+// A body that parses to a scalar or a list at the top (a key pasted between quotes, a number) is refused in the page, nothing is sent, and the field is emptied.
+func TestAScalarBodyIsRefusedBeforeAnyRequestAndEmptiedFromTheField(t *testing.T) {
+	for name, text := range map[string]string{"a quoted key": `"` + ocEditorCanary + `"`, "a number": "123456789012345", "a list": `["` + ocEditorCanary + `"]`, "true": "true"} {
+		r := runProfileScript(t, map[string]any{"els": ocEls(text), "target": "pf-oc", "status": 200, "body": `{}`})
+		if len(r.Calls) != 0 || r.Els["pf-ocbody"].Value != "" || !strings.Contains(r.Els["pf-ocmsg"].Text, "closed shape") || strings.Contains(r.raw, ocEditorCanary) {
 			t.Errorf("%s: %s", name, r.raw)
 		}
 	}
 }
 
 func TestAReservedSecretNameIsRefusedBeforeAnyRequest(t *testing.T) {
-	for _, n := range []string{"claude_oauth_token", "claude_credentials"} {
-		r := runProfileScript(t, map[string]any{"els": ocEls(`{"provider":{"acme":{"options":{"apiKey":{"secret": "` + n + `"}}}}}`), "target": "pf-oc", "status": 200, "body": `{}`})
-		if len(r.Calls) != 0 || !strings.Contains(r.Els["pf-ocmsg"].Text, "harness login") {
-			t.Errorf("%s: %s", n, r.raw)
+	for _, n := range []string{"claude_oauth_token", "claude_credentials", `claude\u005foauth_token`, `claude_cred\u0065ntials`} {
+		for _, text := range []string{`{"provider":{"acme":{"options":{"apiKey":{"secret": "` + n + `"}}}}}`, `{"provider":{"acme":{"options":{"api\u004bey":{"se\u0063ret":"` + n + `"}}}}}`} {
+			r := runProfileScript(t, map[string]any{"els": ocEls(text), "target": "pf-oc", "status": 200, "body": `{}`})
+			if len(r.Calls) != 0 || !strings.Contains(r.Els["pf-ocmsg"].Text, "harness login") {
+				t.Errorf("%s: %s", n, r.raw)
+			}
 		}
 	}
 }
