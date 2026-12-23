@@ -116,6 +116,24 @@ func (s *lifeSpawner) ContainerPreflight(dir string) (func() error, bool) {
 	return nil, false
 }
 
+// ContainerView is the inner router's (D101 items 2 and 3, task #1657): the runner takes a workspace run's container paths from it. An inner spawner without a mapper gives no
+// view, and the runner then refuses the run (never a container run with host paths).
+func (s *lifeSpawner) ContainerView(dir string) (runner.ContainerView, bool) {
+	if m, ok := s.inner.(runner.ContainerMapper); ok {
+		return m.ContainerView(dir)
+	}
+	return runner.ContainerView{}, false
+}
+
+// Inside is the inner router's: whether a path is the workspaces' (a host run never resumes such a transcript). An inner spawner without a mapper cannot tell, so every path is
+// inside (fail closed).
+func (s *lifeSpawner) Inside(p string) bool {
+	if m, ok := s.inner.(runner.ContainerMapper); ok {
+		return m.Inside(p)
+	}
+	return true
+}
+
 // trackedChild ends a run's evidence when its child is reaped. An exit whose status could not be obtained leaves the run unknown for good.
 type trackedChild struct {
 	runner.Child

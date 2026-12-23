@@ -509,7 +509,7 @@ func (r *e2eRig) spawner() e2eSpawner {
 // now on. It fails the test when that spawner is not both a ContainerMapper and a ContainerPreflighter.
 func (r *e2eRig) withLife(t *testing.T, aud *lifeAudit) *workspaceRuntime {
 	t.Helper()
-	rt := &workspaceRuntime{provider: r.p, state: r.state, life: newWorkspaceLife(lifeDeps{provider: r.p, records: workspace.NewRegistry(r.store), audit: aud,
+	rt := &workspaceRuntime{provider: r.p, state: r.state, configured: r.state, life: newWorkspaceLife(lifeDeps{provider: r.p, records: workspace.NewRegistry(r.store), audit: aud,
 		healthWait: 10 * time.Second, healthEvery: 20 * time.Millisecond})}
 	t.Cleanup(rt.life.Close)
 	sp := rt.Spawner(r.host)
@@ -584,5 +584,17 @@ func TestE2EAPromptToAStoppedWorkspaceStartsItFirst(t *testing.T) {
 	lines := strings.Join(aud.all(), "\n")
 	if !strings.Contains(lines, "autostart") || strings.Count(lines, "autostart") != 2 {
 		t.Errorf("the autostart is not one intent and one result line: %s", lines)
+	}
+}
+
+// A lifecycle spawner over an inner spawner that maps nothing gives no container view and calls every path the workspaces' (fail closed: the runner refuses both a container
+// run and a host run's transcript then).
+func TestTheLifecycleSpawnerOverASpawnerWithoutAMapperFailsClosed(t *testing.T) {
+	s := &lifeSpawner{inner: &hostSpy{}}
+	if _, ok := s.ContainerView("/srv/state/ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/work"); ok {
+		t.Error("a view from an inner spawner without one")
+	}
+	if !s.Inside("/home/u/.claude/projects/-x/a.jsonl") {
+		t.Error("an inner spawner that cannot tell must make every path inside")
 	}
 }

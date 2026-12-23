@@ -509,7 +509,7 @@ func (e *Executor) preflight(r *run) error {
 			w, _ := claudecode.WorkerName(wroot)
 			transcriptOK = claudecode.ValidTranscriptPathIn(tp, su.Worker.Policy.ConfigDir(w))
 		}
-		if cm, ok := e.cfg.Spawner.(ContainerMapper); ok && !ctr && cm.Inside(tp) {
+		if !ctr && !e.hostTranscriptOutsideWorkspaces(tp) {
 			transcriptOK = false
 		}
 		if !transcriptOK || filepath.Base(tp) != s.UUID()+".jsonl" {
@@ -542,6 +542,17 @@ func (e *Executor) preflight(r *run) error {
 		r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools})
 	}
 	return nil
+}
+
+// hostTranscriptOutsideWorkspaces is the host run's guard against a workspace transcript (WIRE-1e-2): a Spawner that maps containers says which paths are the workspaces'. A
+// Spawner that sends runs into containers (a ContainerPreflighter) but has no mapper cannot tell, so the guard refuses rather than being skipped (task #1657, #1647 P3-3);
+// a Spawner that does neither is the host's only and has no workspace tree.
+func (e *Executor) hostTranscriptOutsideWorkspaces(tp string) bool {
+	if cm, ok := e.cfg.Spawner.(ContainerMapper); ok {
+		return !cm.Inside(tp)
+	}
+	_, routes := e.cfg.Spawner.(ContainerPreflighter)
+	return !routes
 }
 
 // containerViewOf is the container view of a run in dir (D101 items 2 and 3): ctr false for a run the Spawner keeps on the host; an error (a refusal) for a run the Spawner
