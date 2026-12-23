@@ -314,10 +314,14 @@ func TestConnectIdleTimeoutAfterThePrompt(t *testing.T) {
 		_, _ = conn.Write([]byte("Paste code here if prompted >"))
 		time.Sleep(10 * time.Second)
 	}
+	start := time.Now()
 	if err := h.c.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	h.c.Wait()
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("the idle timeout of 200 ms ended it after %v (the wall clock is 5 s)", d)
+	}
 	if h.c.State().State != ConnectTimeout || h.d.containers() != 0 {
 		t.Errorf("%+v containers %d", h.c.State(), h.d.containers())
 	}

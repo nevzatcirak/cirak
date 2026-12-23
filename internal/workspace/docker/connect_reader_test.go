@@ -32,6 +32,7 @@ func TestConnectLinkAllowList(t *testing.T) {
 		{"https://claude.ai:443/a", false},
 		{"https://user@claude.ai/a", false},
 		{"https://user:pw@claude.ai/a", false},
+		{"https://evil@x.claude.ai/a", false},
 		{"https://claude.ai@evil.com/a", false},
 		{"https://127.0.0.1/a", false},
 		{"https://[::1]/a", false},
