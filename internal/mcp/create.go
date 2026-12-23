@@ -96,6 +96,21 @@ type CreateConfig struct {
 	reg  *createRegistry
 	sem  chan struct{} // one create at a time: the caps hold under concurrency
 	now  func() time.Time
+	ws   WorkspaceSessions // WIRE-1e: the workspaces of the templated roots; nil keeps a templated root refused
+}
+
+// WorkspaceSessions is what create_session needs of the Docker workspaces (ADR-038, D95 item 1): WorkDir makes the one workspace of a templated root when it is not there, and
+// names the session directory in it (`<state_dir>/<id>/work[/<subdir>]`, made); RootOf maps such a directory back to its root, for the caps. Implemented by cmd/cirak.
+type WorkspaceSessions interface {
+	WorkDir(ctx context.Context, root, subdir string) (dir, workspaceID string, err error)
+	RootOf(dir string) (root string, ok bool)
+}
+
+// SetWorkspaces installs the workspace source, before the tool is served. nil (never set) keeps every templated root refused.
+func (c *CreateConfig) SetWorkspaces(w WorkspaceSessions) {
+	if c != nil {
+		c.ws = w
+	}
 }
 
 // NewCreateConfig builds the create tool's state from a validated lifecycle configuration.
@@ -368,7 +383,12 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	// WIRE-1b (task #1528): a templated root is a workspace root (ADR-038 6.6). The create path that makes its workspace and its session directory is not wired in this
 	// build, and this tool must never create a session in the host directory of such a root: refused before the key is reserved or anything is started.
 	if root.Template != "" {
-		return nil, execution.Fail("FORBIDDEN", "workspace_create_not_wired: the root runs in a workspace (template "+root.Template+") and creating a session in a workspace is not available yet")
+		if harness != harnessClaudeCode {
+			return nil, execution.Fail("FORBIDDEN", "workspace_opencode_not_wired: OpenCode does not run in a workspace yet (D95 item 3)")
+		}
+		if c.ws == nil {
+			return nil, execution.Fail("FORBIDDEN", "workspace_create_not_wired: the root runs in a workspace (template "+root.Template+") and creating a session in a workspace is not available yet")
+		}
 	}
 	if depth > root.MaxDepth {
 		return nil, execution.Fail("FORBIDDEN", fmt.Sprintf("subdirectory is deeper than max_depth %d of the root", root.MaxDepth))

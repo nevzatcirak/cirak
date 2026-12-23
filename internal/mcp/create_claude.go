@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -69,8 +70,17 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if a.Subdirectory != "" {
 		dir = root.Path + "/" + a.Subdirectory
 	}
-	grant, err := c.auth.Authorize(ctx, dir, lifecycle.ModeCreate)
-	if err != nil {
+	var grant *lifecycle.Grant
+	var err error
+	if root.Template != "" {
+		// a workspace root (WIRE-1e): the root itself must still be the configured directory and allow create; the session lives in the workspace, not in the root's host directory
+		if !root.Allows(lifecycle.ModeCreate) {
+			return refuse(execution.Fail("FORBIDDEN", "the root does not allow create_session"))
+		}
+		if err := c.auth.CheckRoot(ctx, root.Path); err != nil {
+			return refuse(authRefusal(err))
+		}
+	} else if grant, err = c.auth.Authorize(ctx, dir, lifecycle.ModeCreate); err != nil {
 		return refuse(authRefusal(err))
 	}
 	select {
@@ -87,8 +97,18 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if err := c.checkClaudeCaps(ctx, s, root); err != nil {
 		return refuse(err)
 	}
-	if err := grant.Recheck(ctx); err != nil {
-		return refuse(authRefusal(err))
+	createDir, display := "", dir
+	if grant != nil {
+		if err := grant.Recheck(ctx); err != nil {
+			return refuse(authRefusal(err))
+		}
+		createDir, display = grant.Directory, grant.Directory
+	} else {
+		wdir, _, werr := c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
+		if werr != nil {
+			return refuse(workspaceRefusal(werr))
+		}
+		createDir = wdir // display stays the root-relative directory: the state directory is never told to a client
 	}
 	// The bootstrap may start inside the call: from here on a panic records an unknown outcome and the key is never used
 	// for a second bootstrap (A P2-1, ADR-035 2.2 item 5). The hourly unit is charged now and given back on a definite refusal.
@@ -96,7 +116,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	c.reg.notePost(posted)
 	ev.hour++
 	ev.posted = true
-	res, cerr := cr.CreateSession(ctx, claudecode.CreateParams{Dir: grant.Directory, Principal: s.auditPrincipal(), KeyHash: keyHash[:16]})
+	res, cerr := cr.CreateSession(ctx, claudecode.CreateParams{Dir: createDir, Principal: s.auditPrincipal(), KeyHash: keyHash[:16]})
 	ev.uuidRedraw = res.Redraw
 	if id, ok := claudeCanonical(res.SessionID); ok {
 		ev.sessionID = id
@@ -130,7 +150,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		c.reg.finish(keyHash, rec, nil, e)
 		return nil, e
 	}
-	if res.Outcome != "completed" || !res.Admitted || grant.Recheck(ctx) != nil {
+	if res.Outcome != "completed" || !res.Admitted || grant != nil && grant.Recheck(ctx) != nil {
 		e := unknownOutcome(fmt.Sprintf("the bootstrap child ended %s or its session was not admitted in the requested directory; a session may exist: %s; it is not retried", outcomeWord(res.Outcome), hint), false)
 		c.reg.finish(keyHash, rec, nil, e)
 		return nil, e
@@ -139,7 +159,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if res.Profile == profileWorker { // ADR-035 3.1: the adapter selected the worker profile from the directory
 		profile = profileWorker
 	}
-	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: grant.Directory, Title: "", Created: true, Profile: profile}
+	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile}
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil
@@ -167,16 +187,22 @@ func (c *CreateConfig) checkClaudeCaps(ctx context.Context, s *Server, target *l
 	}
 	perRoot, total := 0, 0
 	for _, sess := range list {
+		dir := sess.Root
+		if c.ws != nil { // a session in a workspace counts under the root whose workspace it is (WIRE-1e)
+			if r, ok := c.ws.RootOf(dir); ok {
+				dir = r
+			}
+		}
 		in := false
 		for _, r := range c.cfg.Roots {
-			if within(r.Path, sess.Root) {
+			if within(r.Path, dir) {
 				in = true
 			}
 		}
 		if in {
 			total++
 		}
-		if within(target.Path, sess.Root) {
+		if within(target.Path, dir) {
 			perRoot++
 		}
 	}
@@ -203,4 +229,27 @@ func (s *Server) claudeCreationCapability() (bool, string) {
 		return false, "Claude Code session creation needs harness.claude.mode single_user (ADR-021 A1); use an existing claudecode: session."
 	}
 	return true, ""
+}
+
+// WorkspaceError is a closed refusal of the workspace source (a quota, a template or root that is not admitted, an apps volume that is not the pin, a conflict): Reason is one of the
+// provider's closed words and is told to the client; the wrapped error is never (it may carry text of the daemon).
+type WorkspaceError struct {
+	Reason string
+	Err    error
+}
+
+func (e *WorkspaceError) Error() string { return "workspace: " + e.Reason }
+func (e *WorkspaceError) Unwrap() error { return e.Err }
+
+// workspaceRefusal turns a refusal of the workspace source into the tool's error: a closed reason is told as it is; a context that ended is a retryable timeout; anything else is a
+// plain upstream failure that carries no text of the daemon.
+func workspaceRefusal(err error) error {
+	var we *WorkspaceError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the workspace of the root is not ready yet; retry", Retryable: true}
+	case errors.As(err, &we) && we.Reason != "":
+		return execution.Fail("FORBIDDEN", we.Reason+": the workspace of the root could not be made or started")
+	}
+	return execution.Fail("UPSTREAM_FAILURE", "the workspace of the root could not be made or started")
 }

@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -106,7 +109,9 @@ func (f *fakeWS) List(ctx context.Context) ([]workspace.Workspace, error) {
 const ensureState = "/var/lib/cirak/ws-state"
 
 func newEnsurer(f *fakeWS, bridge string) *workspaceEnsurer {
-	return newWorkspaceEnsurer(f, bridge, ensureState, map[string]string{"/srv/go": "go-worker", "/srv/py": "py-worker"})
+	e := newWorkspaceEnsurer(f, bridge, ensureState, map[string]string{"/srv/go": "go-worker", "/srv/py": "py-worker"})
+	e.mkSub = func(string, string) error { return nil } // the state directory of these tests does not exist
+	return e
 }
 
 func TestTheWorkspaceIDOfARootIsFixedByTheBridgeAndTheRoot(t *testing.T) {
@@ -287,6 +292,156 @@ func TestAFoundWorkspaceOfAnotherRootOrTemplateIsRefused(t *testing.T) {
 		}
 		if f.starts != 0 {
 			t.Errorf("%s: a mismatched workspace was started", name)
+		}
+	}
+}
+
+// ---- WIRE-1e (task #1587) ----
+
+// #1553 P3-1: the wait for a root's lock honours the caller's context. A create that is stuck holds the root's lock for at most the ensure's own timeout, and a second caller whose
+// context ends first gives up with that context's error instead of waiting for the first.
+func TestACallerWhoseContextEndsGivesUpWaitingForTheRootsLock(t *testing.T) {
+	f := newFakeWS()
+	hold, entered := make(chan struct{}), make(chan struct{}, 1)
+	f.createHook = func(workspace.Spec) { entered <- struct{}{}; <-hold }
+	e := newEnsurer(f, "b1")
+	first := make(chan error, 1)
+	go func() { _, _, err := e.WorkDir(context.Background(), "/srv/go", ""); first <- err }()
+	<-entered
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	second := make(chan error, 1)
+	go func() { _, _, err := e.WorkDir(ctx, "/srv/go", ""); second <- err }()
+	var err error
+	select {
+	case err = <-second:
+	case <-time.After(3 * time.Second): // a wait that ignores the context must fail here, not at the go test timeout
+		close(hold)
+		t.Fatal("the second caller was still waiting for the root's lock after its context ended")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
+		t.Fatalf("the second caller: %v after %v", err, time.Since(start))
+	}
+	close(hold)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	// the lock is free again: a later caller is served
+	if _, _, err := e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// RootOf maps a session directory in a workspace back to the lifecycle root whose workspace it is (the caps of create_session count by root).
+func TestRootOfMapsAWorkspaceDirectoryToItsRootAndNothingElse(t *testing.T) {
+	e := newEnsurer(newFakeWS(), "b1")
+	id := workspaceIDFor("b1", "/srv/go")
+	work := ensureState + "/" + string(id) + "/work"
+	for dir, want := range map[string]string{
+		work:                           "/srv/go",
+		work + "/proj/sub":             "/srv/go",
+		work + "x/proj":                "",
+		ensureState + "/" + string(id): "",
+		ensureState + "/" + string(id) + "/claude/projects":                     "",
+		ensureState + "/" + string(workspaceIDFor("b1", "/srv/py")) + "/work/p": "/srv/py",
+		ensureState + "/ws_other/work/p":                                        "",
+		"/srv/go/proj":                                                          "",
+		"":                                                                      "",
+	} {
+		got, ok := e.RootOf(dir)
+		if got != want || ok != (want != "") {
+			t.Errorf("%q: %q %v, want %q", dir, got, ok, want)
+		}
+	}
+}
+
+// The session directory exists before the child starts (a missing working directory fails the exec), is made without ever following a link the container may have planted in the
+// work directory, and is group-writable the way PinDirs makes the work directory.
+func TestTheSubdirectoryIsMadeInsideTheWorkDirectoryAndNeverThroughALink(t *testing.T) {
+	state := realDir(t)
+	f := newFakeWS()
+	e := newWorkspaceEnsurer(f, "b1", state, map[string]string{"/srv/go": "go-worker"})
+	id := workspaceIDFor("b1", "/srv/go")
+	work := filepath.Join(state, string(id), "work")
+	if err := os.MkdirAll(work, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	dir, _, err := e.WorkDir(context.Background(), "/srv/go", "proj/sub")
+	if err != nil || dir != work+"/proj/sub" {
+		t.Fatalf("%q %v", dir, err)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o070 != 0o070 {
+		t.Errorf("the session directory: %v %v", fi, err)
+	}
+	// a second call finds it
+	if _, _, err := e.WorkDir(context.Background(), "/srv/go", "proj/sub"); err != nil {
+		t.Errorf("again: %v", err)
+	}
+	// a link planted in the work directory: the Bridge never creates anything through it
+	outside := filepath.Join(realDir(t), "victim")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(work, "evil")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.WorkDir(context.Background(), "/srv/go", "evil/made"); err == nil {
+		t.Error("a subdirectory was made through a link")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "made")); !os.IsNotExist(err) {
+		t.Errorf("something was created outside the work directory: %v", err)
+	}
+	// a link that stays inside the work directory is no better: the session directory is never made through one
+	if err := os.MkdirAll(filepath.Join(work, "real"), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(work, "real"), filepath.Join(work, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.WorkDir(context.Background(), "/srv/go", "ln/x"); err == nil {
+		t.Error("a subdirectory was made through a link inside the work directory")
+	}
+	if _, err := os.Lstat(filepath.Join(work, "real", "x")); !os.IsNotExist(err) {
+		t.Errorf("something was created behind the link: %v", err)
+	}
+	// a file in the way is refused too
+	if err := os.WriteFile(filepath.Join(work, "afile"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.WorkDir(context.Background(), "/srv/go", "afile/x"); err == nil {
+		t.Error("a subdirectory was made under a file")
+	}
+}
+
+// WIRE-1e: what create_session is told about a refused workspace is the provider's closed word, never the daemon's text.
+func TestTheCreateSourceTellsTheClosedReasonAndNotTheDaemonsText(t *testing.T) {
+	f := newFakeWS()
+	f.quota = true
+	c := createWorkspaces{newEnsurer(f, "b1")}
+	_, _, err := c.WorkDir(context.Background(), "/srv/go", "")
+	var we *mcp.WorkspaceError
+	if !errors.As(err, &we) || we.Reason != workspace.ReasonQuota {
+		t.Fatalf("%v", err)
+	}
+	if got := we.Error(); strings.Contains(got, "daemon") {
+		t.Errorf("%q", got)
+	}
+	dir, id, err := createWorkspaces{newEnsurer(newFakeWS(), "b1")}.WorkDir(context.Background(), "/srv/go", "p")
+	if err != nil || id != string(workspaceIDFor("b1", "/srv/go")) || !strings.HasSuffix(dir, "/work/p") {
+		t.Errorf("%q %q %v", dir, id, err)
+	}
+	if r, ok := (createWorkspaces{newEnsurer(newFakeWS(), "b1")}).RootOf(dir); !ok || r != "/srv/go" {
+		t.Errorf("RootOf %q %v", r, ok)
+	}
+}
+
+// create_session is not wired to the ensurer in this build: the Bridge keeps refusing a templated root (workspace_create_not_wired) until the three questions of the report of
+// #1587 are decided. Wiring it is a change of this test, with the review that goes with it.
+func TestMainDoesNotYetGiveCreateSessionTheWorkspaces(t *testing.T) {
+	for _, f := range []string{"main.go", "workspaceruntime.go", "workspace.go"} {
+		if strings.Contains(readSource(t, f), "SetWorkspaces(createWorkspaces") {
+			t.Errorf("%s wires create_session to the workspace ensurer", f)
 		}
 	}
 }
