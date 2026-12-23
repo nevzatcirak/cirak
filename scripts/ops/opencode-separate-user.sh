@@ -57,16 +57,17 @@ wait_listener() { # wait_listener <uid>
 # Access list entries of anybody but the two users: this script would drop or hide them.
 foreign_acl() { as_old getfacl -s -p -P "$@" 2>/dev/null | grep -E '^(default:)?(user|group):[^:]+:' | grep -vE "^(default:)?user:($NEW_USER|$OLD_USER):" || true; }
 
-env_names() { tr '\0' '\n' 2>/dev/null < "/proc/$1/environ" | cut -d= -f1; } # names, never a value
+env_names() { local kv; while IFS= read -r -d '' kv; do printf '%s\n' "${kv%%=*}"; done 2>/dev/null < "/proc/$1/environ"; } # names, never a value or a line of one
 server_pid() { local p; p=$(old_ctl show -p MainPID --value "$UNIT" 2>/dev/null || echo 0); [ -r "/proc/${p:-0}/environ" ] && echo "$p" || echo self; }
 # Variables of the server that a login session or the service manager sets anyway; every other one goes to the new server.
 own_variable() {
   case "$1" in
-    HOME|USER|LOGNAME|SHELL|PATH|PWD|OLDPWD|SHLVL|_|LANG|LC_*|TERM|TZ|XDG_*|DBUS_*|SYSTEMD_*|SSH_*|GSM_*|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID*|MEMORY_PRESSURE_*|OPENCODE_DISABLE_AUTOUPDATE) return 1 ;;
+    HOME|USER|LOGNAME|SHELL|PATH|PWD|OLDPWD|SHLVL|_|LANG|LC_*|TERM|TZ|XDG_*|DBUS_*|SYSTEMD_*|SSH_*|GSM_*|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID*|MEMORY_PRESSURE_*|OPENCODE_DISABLE_AUTOUPDATE|CIRAK_*|LD_*|NODE_OPTIONS) return 1 ;;
     *[!A-Za-z0-9_]*|[0-9]*|"") return 1 ;;
   esac
 }
 carried_names() { local n; [ "$1" = self ] || env_names "$1" | sort -u | while IFS= read -r n; do ! own_variable "$n" || printf '%s\n' "$n"; done; }
+multiline_names() { local kv n; [ "$1" != self ] || return 0; while IFS= read -r -d '' kv; do n=${kv%%=*}; case "$kv" in *$'\n'*) ! own_variable "$n" || printf '%s\n' "$n" ;; esac; done < "/proc/$1/environ"; }
 carry_variables() { # from the running old server into a 0600 file of the new user; a value is in no output and in no argument list
   local kv n v
   [ "$1" != self ] || return 0
@@ -95,6 +96,8 @@ preflight() {
   [ "$opid" != self ] || [ "$(listener_uid)" != "$OLD_UID" ] || { warn "the server on port $PORT is not $UNIT of $OLD_USER"; bad=1; }
   s=$(carried_names "$opid" | grep -v '^OPENCODE_SERVER_' | paste -sd' ' || true)
   [ -z "$s" ] || ok "variables of today's server that go to the new one (names only): $s"
+  s=$(multiline_names "$opid" | paste -sd' ' || true)
+  [ -z "$s" ] || { warn "variables with more than one line cannot be carried (names only): $s"; bad=1; }
   if as_old jq -e '.harness.opencode | (.username // .password_file // .password_credential // "") != ""' "$OLD_HOME/$BRIDGE_CONFIG" >/dev/null \
      || old_ctl show -p Environment "$UNIT" 2>/dev/null | grep -c 'OPENCODE_SERVER_' >/dev/null \
      || env_names "$opid" | grep -c '^OPENCODE_SERVER_' >/dev/null \
@@ -256,7 +259,7 @@ undo_access() {
     chown -R -P -h --from="$NEW_USER" "$OLD_USER:$(id -gn "$OLD_USER")" "$WS/$s"
     as_old find -P "$WS/$s" \( -type d -o -type f \) -exec setfacl -P -b -- {} + || warn "could not remove every list in $s"
   done
-  ok "access lists removed (every entry in $SHARED, also one added by hand since); $NEW_HOME is kept"
+  ok "access lists removed (every entry in $SHARED, also one added by hand since); $NEW_HOME is kept, with the copied settings and keys in it"
 }
 
 cut_over() {
