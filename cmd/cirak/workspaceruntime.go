@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/overlay"
@@ -48,6 +49,7 @@ type workspaceRuntime struct {
 	state      string
 	configured string
 	ensurer    *workspaceEnsurer
+	life       *workspaceLife // WIRE-1f: the lifecycle manager (idle stop, autostart, health, audit); nil in a test that builds a runtime without one
 	runMax     time.Duration
 	gateOpen   bool
 	once       sync.Once
@@ -90,7 +92,10 @@ func (r *workspaceRuntime) Close() {
 	if r == nil {
 		return
 	}
-	r.once.Do(func() { r.store.Close() })
+	r.once.Do(func() {
+		r.life.Close() // the tick loop first: it reads the registry the store holds
+		r.store.Close()
+	})
 }
 
 // Spawner is the Claude spawner of the Bridge: the router over the provider, with host as the spawner of every other path. Without a runtime it is host as it is.
@@ -98,7 +103,19 @@ func (r *workspaceRuntime) Spawner(host runner.Spawner) runner.Spawner {
 	if r == nil {
 		return host
 	}
-	return newWorkspaceRouter(r.state, host, r.provider.ClaudeSpawner, r.configured)
+	router := newWorkspaceRouter(r.state, host, r.provider.ClaudeSpawner, r.configured)
+	if r.life == nil {
+		return router
+	}
+	return r.life.wrap(router) // WIRE-1f: a run in a workspace starts it first when it is stopped, and is counted as evidence
+}
+
+// StartLifecycle starts the idle-stop loop of the lifecycle manager. It is called once by the Bridge after the runtime is built; a runtime without a manager does nothing.
+func (r *workspaceRuntime) StartLifecycle() {
+	if r == nil || r.life == nil {
+		return
+	}
+	r.life.start(lifeTick)
 }
 
 // workspaceSpawnerFor is the one place the harness takes its spawner from: the router with a runtime, the host spawner as it is without.
@@ -142,7 +159,9 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	}
 	reg := workspace.NewRegistry(wsStateStore{store})
 	maxWS, roots := lifecycle.DefaultMaxWorkspaces, map[string]string{}
+	var lcfg *lifecycle.Config
 	if cfg, _, lerr := lifecycleConfig(env, uid); lerr == nil && cfg != nil {
+		lcfg = cfg
 		maxWS = cfg.MaxWorkspaces
 		for _, r := range cfg.Roots {
 			if r.Template != "" {
@@ -178,7 +197,8 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		store.Close()
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: newWorkspaceEnsurer(p, id, s.StateDir, roots)}, nil
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: newWorkspaceEnsurer(p, id, s.StateDir, roots),
+		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}})}, nil
 }
 
 // ensureBridgeID reads the bridge identity file of the state directory, or makes it: 16 random bytes in hex, mode 0600, never through a link. It is written to a temporary
