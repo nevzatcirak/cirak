@@ -75,6 +75,18 @@
   if (oc && ta && om && name.test(oc.getAttribute('data-profile') || '')) {
     var op = oc.getAttribute('data-profile'), ov = Number(oc.getAttribute('data-version'));
     ['pf-oc-go', 'pf-occlear', 'pf-ocins'].forEach(function (id) { var e = document.getElementById(id); if (e) { e.hidden = false; } });
+    var lit = function (v) {
+      var r = 0;
+      if (v !== null && typeof v === 'object') {
+        Object.keys(v).forEach(function (k) {
+          var x = v[k];
+          if (k === 'apiKey' && (x === null || typeof x !== 'object' || Array.isArray(x))) { v[k] = { secret: '' }; r = 2; }
+          else if (k === 'secret' && /^claude_(oauth_token|credentials)$/.test(x)) { r = Math.max(r, 1); }
+          else { r = Math.max(r, lit(x)); }
+        });
+      }
+      return r;
+    };
     var put = function (text) {
       out = om;
       send('/profiles/' + op + '/opencode', '{"version":' + ov + ',"body":' + text + '}', document.getElementById('pf-oc-go'));
@@ -82,15 +94,17 @@
     oc.addEventListener('submit', function (ev) {
       ev.preventDefault();
       out = om;
-      var t = ta.value.trim();
-      if (/"apiKey"\s*:\s*"/.test(t)) {
-        ta.value = t.replace(/("apiKey"\s*:\s*)"[^"]*"/g, '$1{"secret":""}');
+      var t = ta.value.trim(), j = null;
+      if (t !== '') { try { j = JSON.parse(t); } catch (e) { say('The body is not valid JSON.'); return; } }
+      if (j !== null && (typeof j !== 'object' || Array.isArray(j))) { ta.value = ''; say('The body must be one JSON object of the closed shape.'); return; }
+      var w = lit(j);
+      if (w === 2) {
+        ta.value = JSON.stringify(j, null, 2);
         say('A provider key is never typed here: it was removed from the field. Set the key as a secret below and refer to it as {"secret":"name"}.');
         return;
       }
-      if (/"secret"\s*:\s*"claude_(oauth_token|credentials)"/.test(t)) { say('A key cannot refer to a secret that holds a harness login.'); return; }
-      if (t !== '') { try { JSON.parse(t); } catch (e) { say('The body is not valid JSON.'); return; } }
-      put(t === '' ? 'null' : t);
+      if (w === 1) { say('A key cannot refer to a secret that holds a harness login.'); return; }
+      put(j === null ? 'null' : JSON.stringify(j));
     });
     var cl = document.getElementById('pf-occlear');
     if (cl) { cl.addEventListener('click', function () { out = om; if (window.confirm('Clear the OpenCode body of profile ' + op + '?')) { put('null'); } }); }

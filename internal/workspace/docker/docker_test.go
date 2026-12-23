@@ -41,6 +41,7 @@ type fakeFS struct {
 	removed   []string // RemoveAll calls (W6)
 	removeErr error
 	lstatErr  map[string]error // a path whose Lstat fails with this error (W6: an error that is not "does not exist")
+	chownErr  map[string]error // a path whose Chown fails with this error (review #1565 P3-1: the Claude seed's group shape)
 }
 
 func newFakeFS() *fakeFS {
@@ -91,6 +92,9 @@ func (f *fakeFS) CreateFile(p string, perm os.FileMode) error {
 }
 func (f *fakeFS) Chown(p string, uid, gid int) error {
 	f.chowns = append(f.chowns, p)
+	if err := f.chownErr[p]; err != nil {
+		return err
+	}
 	i := f.files[p]
 	if gid >= 0 {
 		i.GID = uint32(gid)
