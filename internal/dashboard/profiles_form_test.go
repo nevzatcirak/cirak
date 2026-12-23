@@ -340,7 +340,7 @@ func TestTheProfilePageCarriesTheOpenCodeEditorAndOffersTheSecretNames(t *testin
 	card := body[strings.Index(body, `id="pf-opencode"`):]
 	card = card[:strings.Index(card, "</form>")]
 	for _, want := range []string{`<form id="pf-oc" data-profile="default" data-version="4"`, `<legend>Edit the OpenCode body</legend>`, `<label for="pf-ocbody">`, `<textarea id="pf-ocbody"`,
-		`aria-describedby="pf-ocmsg"`, `&lt;/textarea&gt;&lt;script&gt;`, `<label for="pf-ocref">`, `<select id="pf-ocref"`, `<option>github_token</option>`, `<option>old_key</option>`,
+		`aria-describedby="pf-ocmsg pf-ochint"`, `&lt;/textarea&gt;&lt;script&gt;`, `<label for="pf-ocref">`, `<select id="pf-ocref"`, `<option>github_token</option>`, `<option>old_key</option>`,
 		`type="button" id="pf-ocins" hidden`, `type="submit" id="pf-oc-go" hidden`, `type="button" id="pf-occlear" hidden`, `id="pf-ocmsg" aria-live="polite"`} {
 		if !strings.Contains(card, want) {
 			t.Errorf("the editor lacks %q", want)
