@@ -385,3 +385,88 @@ func TestTheRunnersResolverOfAnOpenedHarnessSeesTheWorkspaces(t *testing.T) {
 		t.Fatalf("the runner's collision check: %v %v", ok, err)
 	}
 }
+
+// ---- F1589-FIX-A (task #1604, review #1595 C P2-2): the transcript is opened through directories the container can swap ----
+
+// swapOpen is a TailFS that makes the swap an attacker would: after the Bridge's recheck and before the open, the name directory is exchanged for a link to another directory that
+// holds a file of the same name. O_NOFOLLOW guards only the last component, so without the check of the descriptor's identity the other file is read.
+type swapOpen struct {
+	real claudecode.TailFS
+	swap func()
+}
+
+func (s swapOpen) OpenTail(path string) (claudecode.TailFile, error) {
+	s.swap()
+	return s.real.OpenTail(path)
+}
+
+func swapNameDirForALink(t *testing.T, nameDir, other string) func() {
+	return func() {
+		if err := os.Rename(nameDir, nameDir+".orig"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(other, nameDir); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestATranscriptWhoseParentIsSwappedForALinkBetweenTheRecheckAndTheOpenIsRefused(t *testing.T) {
+	for _, kind := range []string{"workspace", "host"} {
+		r := newWSRig(t)
+		r.h.uid = uint32(os.Getuid()) + 1 // a workspace transcript may have another owner; the host one is refused on the owner test, so use the real uid there
+		var uuid, nameDir string
+		if kind == "workspace" {
+			_, claude, proj := r.ws(wsA, "proj")
+			tr := r.transcript(claude, proj, wsU1)
+			uuid, nameDir = wsU1, filepath.Dir(tr)
+		} else {
+			r.h.uid = uint32(os.Getuid())
+			nameDir = mkPrivate(t, filepath.Join(r.home, ".claude", "projects", encName(r.hostDir)))
+			if err := os.WriteFile(filepath.Join(nameDir, wsHost+".jsonl"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			uuid = wsHost
+		}
+		// the file the swap points at: a regular, one-link file of the same name, readable, in a directory the attacker chose
+		other := mkPrivate(t, filepath.Join(r.base, "other-"+kind))
+		if err := os.WriteFile(filepath.Join(other, uuid+".jsonl"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		adm, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+uuid)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		r.h.tail = swapOpen{real: OSTail{}, swap: swapNameDirForALink(t, nameDir, other)}
+		if _, err := r.h.NativeTail(context.Background(), *adm.Admitted, time.Now()); !errors.Is(err, claudecode.ErrTailRefused) {
+			t.Errorf("%s: a transcript opened through a swapped parent was read (err %v)", kind, err)
+		}
+	}
+}
+
+// Without a swap the same read still works, for both kinds: the check of the identity does not refuse an honest file.
+func TestAnUnswappedTranscriptIsStillReadAfterTheIdentityCheck(t *testing.T) {
+	r := newWSRig(t)
+	r.h.uid = uint32(os.Getuid()) + 1
+	_, claude, proj := r.ws(wsA, "proj")
+	r.transcript(claude, proj, wsU1)
+	adm, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.h.NativeTail(context.Background(), *adm.Admitted, time.Now()); err != nil {
+		t.Errorf("an honest workspace transcript: %v", err)
+	}
+	r.h.uid = uint32(os.Getuid())
+	hostName := mkPrivate(t, filepath.Join(r.home, ".claude", "projects", encName(r.hostDir)))
+	if err := os.WriteFile(filepath.Join(hostName, wsHost+".jsonl"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hadm, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.h.NativeTail(context.Background(), *hadm.Admitted, time.Now()); err != nil {
+		t.Errorf("an honest host transcript: %v", err)
+	}
+}

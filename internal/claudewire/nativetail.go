@@ -33,5 +33,9 @@ func (h *Harness) NativeTail(ctx context.Context, adm claudecode.Admitted, now t
 	if err != nil {
 		return claudecode.Tail{}, err
 	}
-	return claudecode.ReadTail(ctx, fsys, adm.Transcript, h.uid, claudecode.TailOptions{Now: now, AnyOwner: own})
+	dev, ino, ok := adm.TranscriptIdentity()
+	if !ok {
+		return claudecode.Tail{}, errors.New("claude: the session has no recorded transcript identity")
+	}
+	return claudecode.ReadTail(ctx, fsys, adm.Transcript, h.uid, claudecode.TailOptions{Now: now, AnyOwner: own, Identity: &claudecode.TailIdentity{Dev: dev, Ino: ino}})
 }

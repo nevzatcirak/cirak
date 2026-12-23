@@ -153,6 +153,14 @@ func (a Admitted) Recheck(fsys TreeFS) error {
 	return nil
 }
 
+// TranscriptIdentity is the device and inode the admission recorded for the transcript itself (the last link of the chain, when its path is the transcript's).
+func (a Admitted) TranscriptIdentity() (dev, ino uint64, ok bool) {
+	if n := len(a.chain); n > 0 && a.chain[n-1].Path == a.Transcript && a.Transcript != "" {
+		return a.chain[n-1].Dev, a.chain[n-1].Ino, true
+	}
+	return 0, 0, false
+}
+
 // ---- one call ------------------------------------------------------------------------------------------------
 
 type dirRead struct {
