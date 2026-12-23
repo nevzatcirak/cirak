@@ -40,40 +40,65 @@ func wp1Templates(t *testing.T) *workspace.Templates {
 	return ts
 }
 
-// osGroupFS is the real file system with the two things a test user cannot do: the group cirak-wsx does not exist on a test machine (it answers a made-up group, 2000), and a
-// process that is in one group only cannot chown to another (the chown is recorded and shown back by Lstat). The daemon's socket and the directories above it answer as 7.1 wants
-// them (the daemon user's, closed to others), as dockerfake_use_test does.
-type osGroupFS struct {
+// osACLFS is the real file system with the two things a test user cannot do: the daemon's user (1005) does not exist on a test machine and the temporary directory may hold no
+// access lists, so the lists are kept in memory and shown back by Lstat (the mode's group bits follow the mask, as the kernel does). The daemon's socket and the directories above
+// it answer as 7.1 wants them (the daemon user's, the Bridge's entry on the socket and its directory), as dockerfake_use_test does.
+type osACLFS struct {
 	docker.FS
-	sock string
-	gids map[string]uint32
+	sock   string
+	bridge uint32
+	lists  map[string]*[2]docker.ACL // path -> access, default
 }
 
-const wp1Group = 2000
+const wp1Daemon = 1005
 
-func (osGroupFS) LookupGroup(string) (uint32, error) { return wp1Group, nil }
-
-func (f osGroupFS) Chown(p string, uid, gid int) error {
-	if gid >= 0 {
-		f.gids[p] = uint32(gid)
+func (f osACLFS) SetACL(p string, def bool, a docker.ACL) error {
+	l := f.lists[p]
+	if l == nil {
+		l = &[2]docker.ACL{}
+		f.lists[p] = l
+	}
+	if def {
+		l[1] = a
+	} else {
+		l[0] = a
 	}
 	return nil
 }
 
-func (f osGroupFS) Lstat(p string) (docker.FileInfo, error) {
+func (osACLFS) ACLSupported(string) error { return nil }
+
+// FreeBytes: the watermark of 7.6 is about the host's disk, which a test machine may have little of; these tests are about the workspace directories, not the disk.
+func (osACLFS) FreeBytes(string) (uint64, error) { return 200 << 30, nil }
+
+func (f osACLFS) Lstat(p string) (docker.FileInfo, error) {
 	switch {
 	case p == f.sock:
-		return docker.FileInfo{Mode: os.ModeSocket | 0o660, UID: 1005, GID: wp1Group}, nil
+		return docker.FileInfo{Mode: os.ModeSocket | 0o660, UID: wp1Daemon, GID: wp1Daemon, Access: docker.SocketACL(f.bridge)}, nil
 	case p == filepath.Dir(f.sock):
-		return docker.FileInfo{Mode: os.ModeDir | 0o700, UID: 1005, GID: 1005}, nil
+		return docker.FileInfo{Mode: os.ModeDir | 0o710, UID: wp1Daemon, GID: wp1Daemon, Access: docker.SocketDirACL(f.bridge)}, nil
 	case strings.HasPrefix(f.sock, strings.TrimSuffix(p, "/")+"/"):
 		return docker.FileInfo{Mode: os.ModeDir | 0o755}, nil
 	}
 	i, err := f.FS.Lstat(p)
-	if g, ok := f.gids[p]; ok && err == nil {
-		i.GID = g
+	if l, ok := f.lists[p]; ok && err == nil {
+		i.Access, i.Default = l[0], l[1]
+		for _, e := range l[0] {
+			if e.Tag == docker.ACLMask {
+				i.Mode = i.Mode&^0o070 | os.FileMode(e.Perm)<<3
+			}
+		}
 	}
 	return i, err
+}
+
+// newOSACLFS is osACLFS over the real file system with the state directory as the operator makes it (the runbook's setfacl line): its entry for the daemon.
+func newOSACLFS(sock, state string) osACLFS {
+	f := osACLFS{FS: docker.OSFS(), sock: sock, bridge: uint32(os.Getuid()), lists: map[string]*[2]docker.ACL{}}
+	if state != "" {
+		_ = f.SetACL(state, false, docker.TraverseACL(wp1Daemon))
+	}
+	return f
 }
 
 type wp1Rig struct {
@@ -81,6 +106,7 @@ type wp1Rig struct {
 	p     *docker.Provider
 	state string
 	store *profiles.Store
+	fs    osACLFS // the file system the provider sees: the lists it set are shown by Lstat
 }
 
 func newWP1Rig(t *testing.T, withProfiles bool) *wp1Rig { return newWP1RigGate(t, withProfiles, false) }
@@ -93,8 +119,9 @@ func newWP1RigGate(t *testing.T, withProfiles, gateOpen bool) *wp1Rig {
 	}
 	d := dockerfake.New(t, dockerfake.Paths{APIVersion: docker.APIVersion, WrapperPath: docker.WrapperPath, ClaudePath: docker.ClaudePath, AgentPath: docker.AgentPath, AppsMount: docker.AppsMount})
 	st := &memStateStore{}
-	cfg := docker.Config{Socket: d.Socket, BridgeID: "bridge-wp1", StateDir: state, Group: workspaceGroup, BridgeUID: uint32(os.Getuid()), BridgeGID: uint32(os.Getegid()),
-		Templates: wp1Templates(t), Registry: workspace.NewRegistry(st), MaxWorkspaces: 8, FS: osGroupFS{FS: docker.OSFS(), sock: d.Socket, gids: map[string]uint32{}}, Peer: func(net.Conn) (uint32, error) { return 1005, nil },
+	fsx := newOSACLFS(d.Socket, state)
+	cfg := docker.Config{Socket: d.Socket, BridgeID: "bridge-wp1", StateDir: state, BridgeUID: uint32(os.Getuid()),
+		Templates: wp1Templates(t), Registry: workspace.NewRegistry(st), MaxWorkspaces: 8, FS: fsx, Peer: func(net.Conn) (uint32, error) { return 1005, nil },
 		CheckRoot: func(context.Context, string) error { return nil }}
 	if withProfiles {
 		cfg.Profiles = workspaceProfilesConfig(state, gateOpen)
@@ -103,7 +130,7 @@ func newWP1RigGate(t *testing.T, withProfiles, gateOpen bool) *wp1Rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &wp1Rig{d: d, p: p, state: state, store: &profiles.Store{Dir: filepath.Join(state, "profiles")}}
+	return &wp1Rig{d: d, p: p, fs: fsx, state: state, store: &profiles.Store{Dir: filepath.Join(state, "profiles")}}
 }
 
 func (r *wp1Rig) mk(t *testing.T, name string, f profiles.Fields) {
@@ -241,7 +268,7 @@ func wp1RuntimeCreate(t *testing.T, key string) (error, *workspaceRuntime, strin
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	deps := workspaceDeps{fs: osGroupFS{FS: docker.OSFS(), sock: d.Socket, gids: map[string]uint32{}}, procNet: netFor("", ""), peer: func(net.Conn) (uint32, error) { return 1005, nil }}
+	deps := workspaceDeps{fs: newOSACLFS(d.Socket, state), procNet: netFor("", ""), peer: func(net.Conn) (uint32, error) { return 1005, nil }}
 	uid := os.Geteuid()
 	s, ts, err := workspaceStartupFull(env, uid, deps)
 	if err != nil {
@@ -358,13 +385,13 @@ func TestConfigCheckOfADockerProviderRunsTheProfileCheck(t *testing.T) {
 	env, _, _ := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_DOCKER_HOST": "unix://" + d.Socket, "CIRAK_WORKSPACE_TEMPLATES_FILE": tf})
 	var out strings.Builder
 	rep := &report{out: &out}
-	checkWorkspaceWith(rep, env, os.Geteuid(), workspaceDeps{fs: osGroupFS{FS: docker.OSFS(), sock: d.Socket, gids: map[string]uint32{}}, procNet: netFor("", "")})
+	checkWorkspaceWith(rep, env, os.Geteuid(), workspaceDeps{fs: newOSACLFS(d.Socket, ""), procNet: netFor("", "")})
 	if rep.refused != 0 || !strings.Contains(out.String(), `names the profile "ghost", which does not exist`) {
 		t.Fatalf("refused %d: %q", rep.refused, out.String())
 	}
 }
 
-func TestAKeylessOpenCodeBodyIsRenderedInTheWorkspaceGroupShape(t *testing.T) {
+func TestAKeylessOpenCodeBodyIsRenderedWithTheDaemonsReadEntry(t *testing.T) {
 	r := newWP1Rig(t, true)
 	r.mk(t, "ident", profiles.Fields{})
 	body := "{\n  \"agent\": {\n    \"review\": {\n      \"description\": \"Reviews\"\n    }\n  }\n}\n"
@@ -375,9 +402,9 @@ func TestAKeylessOpenCodeBodyIsRenderedInTheWorkspaceGroupShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := filepath.Join(r.state, string(wp1ID), "profile", "opencode.json")
-	fi, err := os.Lstat(f)
-	if err != nil || fi.Mode().Perm() != 0o640 {
-		t.Fatalf("opencode.json: %v %v: the workspace group shape (0640) is the plane's", fi, err)
+	fi, err := r.fs.Lstat(f)
+	if err != nil || fi.Mode.Perm() != 0o640 || !fi.Access.Equal(docker.FileACL(wp1Daemon, false)) {
+		t.Fatalf("opencode.json: %v %v: the daemon's read entry, 0640, is the plane's", fi, err)
 	}
 }
 

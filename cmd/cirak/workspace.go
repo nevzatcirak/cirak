@@ -80,8 +80,17 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if m, merr := claudeModeOf(env); merr == nil && m == claudeModeTwoUser && env("CIRAK_CLAUDE_COMMAND") != "" {
 		return workspace.Settings{}, nil, errors.New("workspace.provider docker needs harness.claude.mode single_user when Claude Code is on: the two-user mode would run on the host, not in the workspace (D95 item 4)")
 	}
-	if err := docker.CheckSocket(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid)); err != nil {
+	daemon, err := docker.CheckSocketOwner(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid))
+	if err != nil {
 		return workspace.Settings{}, nil, fmt.Errorf("workspace.docker.host: %w", err)
+	}
+	// W7-ACL (D103): the workspace plane is reached through POSIX access lists, so the state directory's file system must hold them (a clear refusal, here and in `config check`),
+	// and a state directory that exists must already be exactly what PinDirs expects of it: the Bridge's, 0710, one named entry for the daemon's user (the socket's owner)
+	if err := d.fs.ACLSupported(s.StateDir); err != nil {
+		return workspace.Settings{}, nil, errors.New("workspace.state_dir: its file system holds no POSIX access lists, which the workspace directories need (ADR-038 7.1, D103); use an ext4 or xfs directory with the acl option")
+	}
+	if err := docker.CheckStateDir(d.fs, s.StateDir, daemon, uint32(uid)); err != nil {
+		return workspace.Settings{}, nil, errors.New("workspace.state_dir: it exists but is not the Bridge's directory with mode 0710 and exactly one access-list entry, the daemon's user with --x (the setfacl line of the W7 runbook, 1.4a)")
 	}
 	if ov := env(envOverlayDir); ov != "" && nestedOrSame(s.StateDir, ov) {
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir must be a directory of its own: it is the overlay directory (" + envOverlayDir + "), or one of them is inside the other, and both take overlay.lock")

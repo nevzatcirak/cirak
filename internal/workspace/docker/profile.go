@@ -27,7 +27,7 @@ type ProfilesConfig struct {
 	// SecretsGate must be true for a profile with a secret to be rendered at all: it stays false until the two probes of the W7 runbook (can the rootless container user read a
 	// Bridge-owned file; what is the bind source when Cirak is itself a container) are answered. A profile with no secret is not affected.
 	SecretsGate bool
-	// SecretGroup picks the shape of a secret file: false is 0600 Bridge-owned, true is 0640 with the workspace group. Neither is assumed to work: the W7 probe decides.
+	// SecretGroup picks the shape of a secret file: false is 0600 Bridge-owned, true is 0640 with the daemon's read entry. Neither is assumed to work: the W7 probe decides.
 	SecretGroup bool
 	// ClaudeAuthDefault lets the profile `default` carry Claude authentication. D92 item 1: it does not until `apiKeySource` and a completed worker-profile run are shown live,
 	// so it stays false; every other profile may carry it.
@@ -291,31 +291,33 @@ func (p *Provider) checkSecrets(tplName string, d workspace.ProfileData, bound [
 	return nil
 }
 
-// privateDir makes (or verifies) a directory of the Bridge: 0700, its own, never a link.
+// privateDir makes (or verifies) a directory of the Bridge that the daemon may only search (W7-ACL, D103): 0710, its own, exactly the daemon's `--x` entry, never a link. What is in it
+// keeps its own shape: a secret is 0600 (the daemon reads it only through its own entry when the gate is open, see daemonFile).
 func (p *Provider) privateDir(path string) error {
 	fs := p.cfg.FS
 	i, err := fs.Lstat(path)
 	if err != nil {
-		if fs.Mkdir(path, 0o700) != nil {
+		if fs.Mkdir(path, 0o700) != nil || fs.SetACL(path, false, TraverseACL(p.daemonUID)) != nil {
 			return refuseOwnership()
 		}
-		return nil
+		i, err = fs.Lstat(path)
 	}
-	if i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.Mode.Perm() != 0o700 || i.UID != p.cfg.BridgeUID {
+	if err != nil || !pinned(i, p.cfg.BridgeUID, 0o710, TraverseACL(p.daemonUID), nil) {
 		return refuseOwnership()
 	}
 	return nil
 }
 
-// groupShape gives a file the dedicated group and 0640.
-func (p *Provider) groupShape(path string) error { return p.groupMode(path, 0o640) }
+// groupShape gives a file the daemon's read entry (0640): exactly `daemon:r--`, nobody else named.
+func (p *Provider) groupShape(path string) error { return p.daemonFile(path, false) }
 
-func (p *Provider) groupMode(path string, mode os.FileMode) error {
-	gid, err := p.cfg.FS.LookupGroup(p.cfg.Group)
-	if err != nil || gid == p.cfg.BridgeGID || gid == 0 {
-		return refuseOwnership()
+// daemonFile gives a file of the Bridge the daemon's entry, read (0640) or read and write (0660), and checks the file is then exactly that.
+func (p *Provider) daemonFile(path string, write bool) error {
+	want, perm := FileACL(p.daemonUID, write), os.FileMode(0o640)
+	if write {
+		perm = 0o660
 	}
-	if p.cfg.FS.Chown(path, -1, int(gid)) != nil || p.cfg.FS.Chmod(path, mode) != nil {
+	if p.cfg.FS.SetACL(path, false, want) != nil || !pinnedFile(p.cfg.FS, path, p.cfg.BridgeUID, perm, want) {
 		return refuseOwnership()
 	}
 	return nil
@@ -364,8 +366,8 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 			if werr != nil {
 				return unavailable()
 			}
-			if pc.SecretGroup { // the CLI in the container may write it: the workspace group, 0660 (UNVERIFIED shape, the W7 probe)
-				if err := p.groupMode(seedPath, 0o660); err != nil {
+			if pc.SecretGroup { // the CLI in the container may write it: the daemon's entry, rw, 0660 (UNVERIFIED shape, the W7 probe)
+				if err := p.daemonFile(seedPath, true); err != nil {
 					return err
 				}
 			}

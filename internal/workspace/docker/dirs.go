@@ -14,56 +14,77 @@ func refuseOwnership() error {
 // WorkDirs are the host directories a workspace's container is given (7.5); `opencode/` is W3's.
 var workDirs = []string{"work", "claude", "opencode"}
 
-// PinDirs is ADR-038 7.1's ownership pin: `<state_dir>/<id>` is private to the Bridge (0700: the password file lives there), and each of work/, claude/ and opencode/ is a
-// directory of the dedicated group (default `cirak-wsx`), mode 2770, **never the Bridge's primary group** and never reachable by others. A directory that is missing is made
-// (mkdir, then chown to the group and chmod 2770); one that exists is only **verified**: it may hold a clone, so it is never repaired, and one that is not as pinned (a link,
-// a file, another owner, another group, a mode with an other bit or without the setgid bit) refuses the workspace. The state directory itself must be private (0700).
-func PinDirs(fs FS, stateDir string, id workspace.ID, group string, bridgeUID, bridgePrimaryGID uint32) error {
-	gid, err := fs.LookupGroup(group)
-	if err != nil || gid == bridgePrimaryGID || gid == 0 {
+// PinDirs is ADR-038 7.1's ownership pin through access lists (W7-ACL, D103). `<state_dir>` and `<state_dir>/<id>` belong to the Bridge and the daemon's user (daemon, the owner of the
+// socket) may only search them: mode 0710 with exactly one named entry, `daemon:--x`. Each of work/, claude/ and opencode/ belongs to the Bridge, mode 0770 with exactly
+// `daemon:rwx` and, as its default list, exactly `bridge:rwx` and `daemon:rwx`, so that what a container's sub-uid makes inside is reached by the Bridge whoever it belongs to. No
+// group is named anywhere, group:: and other:: are empty, there is no setgid bit, and no list sits on a file that must have none. A directory that is missing is made (mkdir, then
+// the lists); one that exists is only **verified**: it may hold a clone, so it is never repaired, and one that is not exactly as pinned (a link, a file, another owner, another mode,
+// a list that is not the expected one) refuses the workspace. `<state_dir>` itself is made by the operator (the runbook's setfacl line) and only verified here.
+func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID uint32) error {
+	if daemon == 0 || daemon == bridgeUID {
 		return refuseOwnership()
 	}
 	st, err := fs.Lstat(stateDir)
-	if err != nil || st.Mode&os.ModeSymlink != 0 || !st.Mode.IsDir() || st.Mode.Perm()&0o077 != 0 {
+	if err != nil || !pinned(st, bridgeUID, 0o710, TraverseACL(daemon), nil) {
 		return refuseOwnership()
 	}
 	root := filepath.Join(stateDir, string(id))
-	if i, err := fs.Lstat(root); err != nil {
-		if err := fs.Mkdir(root, 0o700); err != nil {
+	if _, err := fs.Lstat(root); err != nil {
+		if fs.Mkdir(root, 0o700) != nil || fs.SetACL(root, false, TraverseACL(daemon)) != nil {
 			return refuseOwnership()
 		}
-	} else if i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.Mode.Perm() != 0o700 || i.UID != bridgeUID {
+	}
+	if i, err := fs.Lstat(root); err != nil || !pinned(i, bridgeUID, 0o710, TraverseACL(daemon), nil) {
 		return refuseOwnership()
 	}
 	for _, d := range workDirs {
 		p := filepath.Join(root, d)
-		i, err := fs.Lstat(p)
-		if err != nil {
-			if fs.Mkdir(p, 0o700) != nil || fs.Chown(p, -1, int(gid)) != nil || fs.Chmod(p, os.ModeSetgid|0o770) != nil {
-				return refuseOwnership()
-			}
-			i, err = fs.Lstat(p)
-			if err != nil {
+		if _, err := fs.Lstat(p); err != nil {
+			if fs.Mkdir(p, 0o700) != nil || fs.SetACL(p, false, WorkACL(daemon)) != nil || fs.SetACL(p, true, WorkDefaultACL(bridgeUID, daemon)) != nil {
 				return refuseOwnership()
 			}
 		}
-		if i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.Mode.Perm() != 0o770 || i.Mode&os.ModeSetgid == 0 || i.GID != gid || i.UID != bridgeUID {
+		if i, err := fs.Lstat(p); err != nil || !pinned(i, bridgeUID, 0o770, WorkACL(daemon), WorkDefaultACL(bridgeUID, daemon)) {
 			return refuseOwnership()
 		}
 	}
-	// W4: the pinned settings.json that the container gets read-only (7.3): the Bridge's, the dedicated group's, 0640, a regular file
+	// W4: the pinned settings.json that the container gets read-only (7.3): the Bridge's, readable by the daemon through its entry, 0640, a regular file
 	p := filepath.Join(root, "claude", "settings.json")
-	i, err := fs.Lstat(p)
-	if err != nil {
-		if fs.CreateFile(p, 0o600) != nil || fs.Chown(p, -1, int(gid)) != nil || fs.Chmod(p, 0o640) != nil {
-			return refuseOwnership()
-		}
-		if i, err = fs.Lstat(p); err != nil {
+	if _, err := fs.Lstat(p); err != nil {
+		if fs.CreateFile(p, 0o600) != nil || fs.SetACL(p, false, FileACL(daemon, false)) != nil {
 			return refuseOwnership()
 		}
 	}
-	if !i.Mode.IsRegular() || i.Mode.Perm() != 0o640 || i.GID != gid || i.UID != bridgeUID {
+	if !pinnedFile(fs, p, bridgeUID, 0o640, FileACL(daemon, false)) {
 		return refuseOwnership()
 	}
 	return nil
+}
+
+// CheckStateDir verifies the state directory the operator made: absent is not an error (the first create's PinDirs then refuses it), present means exactly the pinned shape.
+func CheckStateDir(fs FS, stateDir string, daemon, bridgeUID uint32) error {
+	i, err := fs.Lstat(stateDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return refuseOwnership()
+	}
+	if !pinned(i, bridgeUID, 0o710, TraverseACL(daemon), nil) {
+		return refuseOwnership()
+	}
+	return nil
+}
+
+// pinned is the exact shape of a directory of the plane: a real directory of the Bridge, no setuid, setgid or sticky bit, the permission bits given, and exactly the access list and
+// the default list given (nil: none).
+func pinned(i FileInfo, owner uint32, perm os.FileMode, access, def ACL) bool {
+	return i.Mode&os.ModeSymlink == 0 && i.Mode.IsDir() && i.Mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0 && i.Mode.Perm() == perm && i.UID == owner &&
+		aclIs(i, false, access) && aclIs(i, true, def)
+}
+
+// pinnedFile is the exact shape of a file of the plane: a regular file of the Bridge, the permission bits given, exactly the list given, never a link.
+func pinnedFile(fs FS, p string, owner uint32, perm os.FileMode, access ACL) bool {
+	i, err := fs.Lstat(p)
+	return err == nil && i.Mode.IsRegular() && i.Mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0 && i.Mode.Perm() == perm && i.UID == owner && aclIs(i, false, access) && aclIs(i, true, nil)
 }

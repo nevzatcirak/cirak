@@ -6,11 +6,11 @@ import (
 	"bufio"
 	"errors"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // OSFS is the production file system of the checks. Lstat never follows a link; the owner is read from the inode.
@@ -27,7 +27,64 @@ func (osFS) Lstat(p string) (FileInfo, error) {
 	if !ok {
 		return FileInfo{}, errors.New("no owner")
 	}
-	return FileInfo{Mode: i.Mode(), UID: st.Uid, GID: st.Gid, Nlink: uint32(st.Nlink)}, nil
+	fi := FileInfo{Mode: i.Mode(), UID: st.Uid, GID: st.Gid, Nlink: uint32(st.Nlink)}
+	if i.Mode()&os.ModeSymlink == 0 { // a link has no list of its own and is refused by every check anyway
+		fi.Access, fi.ACLUnknown = readACL(p, aclAccessAttr, fi.ACLUnknown)
+		if i.IsDir() {
+			fi.Default, fi.ACLUnknown = readACL(p, aclDefaultAttr, fi.ACLUnknown)
+		}
+	}
+	return fi, nil
+}
+
+const (
+	aclAccessAttr  = "system.posix_acl_access"
+	aclDefaultAttr = "system.posix_acl_default"
+)
+
+// readACL reads one list without following a link. No attribute (ENODATA) and a file system that has no lists (ENOTSUP) are "none"; anything else, or an attribute that is not a
+// list, marks the answer unknown, which every check that needs a list refuses.
+func readACL(p, attr string, unknown bool) (ACL, bool) {
+	buf := make([]byte, aclHeaderSize+maxACLEntries*aclEntrySize)
+	n, err := unix.Lgetxattr(p, attr, buf)
+	switch {
+	case errors.Is(err, unix.ENODATA), errors.Is(err, unix.ENOTSUP):
+		return nil, unknown
+	case err != nil:
+		return nil, true
+	}
+	a, derr := DecodeACL(buf[:n])
+	if derr != nil {
+		return nil, true
+	}
+	return a, unknown
+}
+
+// SetACL writes a list the Bridge owns the path of: Lsetxattr never follows a link. The kernel moves the mode's group bits to the list's mask.
+func (osFS) SetACL(p string, def bool, a ACL) error {
+	attr := aclAccessAttr
+	if def {
+		attr = aclDefaultAttr
+	}
+	return unix.Lsetxattr(p, attr, a.Encode(), 0)
+}
+
+// ACLSupported probes the file system holding p (or its nearest existing ancestor) by asking for a list: "none" and a list are both support, ENOTSUP is not.
+func (osFS) ACLSupported(p string) error {
+	for q := filepath.Clean(p); ; q = filepath.Dir(q) {
+		if _, err := os.Lstat(q); err == nil {
+			buf := make([]byte, 1)
+			_, err := unix.Lgetxattr(q, aclAccessAttr, buf)
+			switch {
+			case err == nil, errors.Is(err, unix.ENODATA), errors.Is(err, unix.ERANGE):
+				return nil
+			}
+			return errors.New("the file system holds no POSIX access lists")
+		}
+		if q == filepath.Dir(q) {
+			return errors.New("no existing directory")
+		}
+	}
 }
 func (osFS) Mkdir(p string, perm os.FileMode) error { return os.Mkdir(p, perm) }
 func (osFS) CreateFile(p string, perm os.FileMode) error {
@@ -37,17 +94,8 @@ func (osFS) CreateFile(p string, perm os.FileMode) error {
 	}
 	return f.Close()
 }
-func (osFS) Chown(p string, uid, gid int) error  { return os.Lchown(p, uid, gid) }
 func (osFS) Chmod(p string, m os.FileMode) error { return os.Chmod(p, m) }
 func (osFS) RemoveAll(p string) error            { return os.RemoveAll(p) }
-func (osFS) LookupGroup(n string) (uint32, error) {
-	g, err := user.LookupGroup(n)
-	if err != nil {
-		return 0, err
-	}
-	v, err := strconv.ParseUint(g.Gid, 10, 32)
-	return uint32(v), err
-}
 func (osFS) FreeBytes(p string) (uint64, error) {
 	var s syscall.Statfs_t
 	if err := syscall.Statfs(p, &s); err != nil {
@@ -85,7 +133,6 @@ func (osFS) Backing(p string) (string, []string, error) {
 	if bestLen < 0 || sc.Err() != nil {
 		return "", nil, errors.New("no mount found")
 	}
-	_ = filepath.Clean
 	return fst, opts, nil
 }
 
@@ -109,4 +156,25 @@ func OSWriteNew(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(path)
 	}
 	return err
+}
+
+// ReadACLFile reads the access and the default list of an open directory by its descriptor (never a path, so nothing can be swapped between the check and the read). unknown is set
+// when either could not be read; no list is nil.
+func ReadACLFile(f *os.File) (access, def ACL, unknown bool) {
+	read := func(attr string) (ACL, bool) {
+		buf := make([]byte, aclHeaderSize+maxACLEntries*aclEntrySize)
+		n, err := unix.Fgetxattr(int(f.Fd()), attr, buf)
+		switch {
+		case errors.Is(err, unix.ENODATA), errors.Is(err, unix.ENOTSUP):
+			return nil, false
+		case err != nil:
+			return nil, true
+		}
+		a, derr := DecodeACL(buf[:n])
+		return a, derr != nil
+	}
+	var ua, ud bool
+	access, ua = read(aclAccessAttr)
+	def, ud = read(aclDefaultAttr)
+	return access, def, ua || ud
 }

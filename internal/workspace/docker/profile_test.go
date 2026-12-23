@@ -254,8 +254,8 @@ func TestTheGitIdentityIsARenderedReadOnlyFileOfTheDedicatedGroup(t *testing.T) 
 		t.Fatalf("gitconfig: %q", w.data)
 	}
 	fi := pr.fs.files[p]
-	if fi.Mode.Perm() != 0o640 || fi.GID != 2000 {
-		t.Errorf("gitconfig mode %v group %d", fi.Mode.Perm(), fi.GID)
+	if fi.Mode.Perm() != 0o640 || !fi.Access.Equal(FileACL(1005, false)) {
+		t.Errorf("gitconfig mode %v list %+v", fi.Mode.Perm(), fi.Access)
 	}
 	if !strings.HasPrefix(string(w.data), "[user]\n") {
 		t.Errorf("a gitconfig that is only the user section: %q", w.data)
@@ -270,16 +270,16 @@ func TestTheSecretFilesHaveTheShapeTheConfigurationNamesAndNeitherIsAssumed(t *t
 		}
 		p := state + "/" + string(wsA) + "/profile/secrets/github_token"
 		fi := pr.fs.files[p]
-		if group && (fi.Mode.Perm() != 0o640 || fi.GID != 2000) {
-			t.Errorf("group shape: %v %d", fi.Mode.Perm(), fi.GID)
+		if group && (fi.Mode.Perm() != 0o640 || !fi.Access.Equal(FileACL(1005, false))) {
+			t.Errorf("daemon shape: %v %+v", fi.Mode.Perm(), fi.Access)
 		}
-		if !group && (fi.Mode.Perm() != 0o600 || fi.GID != 1000) {
-			t.Errorf("plain shape: %v %d", fi.Mode.Perm(), fi.GID)
+		if !group && (fi.Mode.Perm() != 0o600 || len(fi.Access) != 0) {
+			t.Errorf("plain shape: %v %+v", fi.Mode.Perm(), fi.Access)
 		}
-		// the directory that holds them is the Bridge's own, 0700, never the group's
+		// the directory that holds them is the Bridge's own, which the daemon may only search (0710, exactly its --x entry), never a group's
 		d := pr.fs.files[state+"/"+string(wsA)+"/profile/secrets"]
-		if d.Mode.Perm() != 0o700 || d.GID != 1000 {
-			t.Errorf("secrets directory %v %d", d.Mode.Perm(), d.GID)
+		if d.Mode.Perm() != 0o710 || !d.Access.Equal(TraverseACL(1005)) {
+			t.Errorf("secrets directory %v %+v", d.Mode.Perm(), d.Access)
 		}
 	}
 }
@@ -294,13 +294,13 @@ func TestTheModelIsWrittenIntoThePinnedSettingsAndAPinnedKeyWins(t *testing.T) {
 	if err := json.Unmarshal(pr.sink.files[p].data, &doc); err != nil || doc["model"] != "claude-opus-5-5" || len(doc) != 1 {
 		t.Fatalf("settings %q %v", pr.sink.files[p].data, err)
 	}
-	if fi := pr.fs.files[p]; fi.Mode.Perm() != 0o640 || fi.GID != 2000 {
-		t.Errorf("the pinned file changed shape: %v %d", fi.Mode.Perm(), fi.GID)
+	if fi := pr.fs.files[p]; fi.Mode.Perm() != 0o640 || !fi.Access.Equal(FileACL(1005, false)) {
+		t.Errorf("the pinned file changed shape: %v %+v", fi.Mode.Perm(), fi.Access)
 	}
 	// a pinned value stays, and a pinned document is never widened (no other key is added, none removed)
 	pr2 := newProfRig(t, nil)
 	pr2.sink.files[state+"/"+string(wsA)+"/claude/settings.json"] = wrote{[]byte(`{"model":"pinned-model","permissions":{"deny":["Bash"]}}`), 0o640}
-	pr2.fs.files[state+"/"+string(wsA)+"/claude/settings.json"] = FileInfo{Mode: 0o640, UID: 1000, GID: 2000, Nlink: 1}
+	pr2.fs.files[state+"/"+string(wsA)+"/claude/settings.json"] = FileInfo{Mode: 0o640, UID: 1000, GID: 1000, Nlink: 1, Access: FileACL(1005, false)}
 	if _, err := pr2.create(t, "dev"); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestTheModelIsWrittenIntoThePinnedSettingsAndAPinnedKeyWins(t *testing.T) {
 	// a pinned file that is not a JSON object is not touched: the create is refused as a bad profile render
 	pr3 := newProfRig(t, nil)
 	pr3.sink.files[state+"/"+string(wsA)+"/claude/settings.json"] = wrote{[]byte(`[1,2]`), 0o640}
-	pr3.fs.files[state+"/"+string(wsA)+"/claude/settings.json"] = FileInfo{Mode: 0o640, UID: 1000, GID: 2000, Nlink: 1}
+	pr3.fs.files[state+"/"+string(wsA)+"/claude/settings.json"] = FileInfo{Mode: 0o640, UID: 1000, GID: 1000, Nlink: 1, Access: FileACL(1005, false)}
 	if _, err := pr3.create(t, "dev"); err == nil {
 		t.Error("a pinned file that is not an object was written over")
 	}

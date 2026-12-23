@@ -128,7 +128,10 @@ func TestConfigCheckReportsTheWorkspaceSettings(t *testing.T) {
 // link, reachable by others: refused), the state directory against the overlay directory (the same directory, or one inside the other: refused, review #1146 P3-2) and
 // the H1 check (a non-host provider is refused while the OpenCode server runs as the Bridge's own uid). What is left is that the Bridge does not use a docker provider yet.
 
-type cmdFS struct{ files map[string]docker.FileInfo }
+type cmdFS struct {
+	files  map[string]docker.FileInfo
+	aclErr error // ACLSupported's answer
+}
 
 func (f cmdFS) Lstat(p string) (docker.FileInfo, error) {
 	if i, ok := f.files[p]; ok {
@@ -138,9 +141,9 @@ func (f cmdFS) Lstat(p string) (docker.FileInfo, error) {
 }
 func (cmdFS) Mkdir(string, os.FileMode) error          { return errors.New("not used") }
 func (cmdFS) CreateFile(string, os.FileMode) error     { return errors.New("not used") }
-func (cmdFS) Chown(string, int, int) error             { return errors.New("not used") }
+func (cmdFS) SetACL(string, bool, docker.ACL) error    { return errors.New("not used") }
+func (f cmdFS) ACLSupported(string) error              { return f.aclErr }
 func (cmdFS) Chmod(string, os.FileMode) error          { return errors.New("not used") }
-func (cmdFS) LookupGroup(string) (uint32, error)       { return 0, errors.New("not used") }
 func (cmdFS) FreeBytes(string) (uint64, error)         { return 0, errors.New("not used") }
 func (cmdFS) RemoveAll(string) error                   { return errors.New("not used") }
 func (cmdFS) Backing(string) (string, []string, error) { return "", nil, errors.New("not used") }
@@ -168,9 +171,10 @@ func dockerStartupEnv(t *testing.T, stateDir string, overlay string) (func(strin
 }
 
 func goodSocketFS(sock string, uid uint32) cmdFS {
+	bridge := uint32(os.Geteuid()) // the Bridge's entry on the socket and its directory (W7-ACL, D103)
 	return cmdFS{files: map[string]docker.FileInfo{
-		sock:             {Mode: os.ModeSocket | 0o660, UID: uid, GID: 2000},
-		"/run/user/1005": {Mode: os.ModeDir | 0o700, UID: uid, GID: uid},
+		sock:             {Mode: os.ModeSocket | 0o660, UID: uid, GID: 2000, Access: docker.SocketACL(bridge)},
+		"/run/user/1005": {Mode: os.ModeDir | 0o710, UID: uid, GID: uid, Access: docker.SocketDirACL(bridge)},
 		"/run/user":      {Mode: os.ModeDir | 0o755},
 		"/run":           {Mode: os.ModeDir | 0o755},
 		"/":              {Mode: os.ModeDir | 0o755},

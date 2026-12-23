@@ -34,7 +34,7 @@ type forwarder struct {
 
 func (f *forwarder) Path() string { return f.path }
 
-// ListenForwarder listens on `<dir>/opencode.sock` (7.4). The directory must be a clean absolute path, not a link, 0700 and the Bridge's own (it is the workspace's private
+// ListenForwarder listens on `<dir>/opencode.sock` (7.4). The directory must be a clean absolute path, not a link, 0700 (or the workspace directory's 0710 with its one search entry) and the Bridge's own (it is the workspace's private
 // directory); a path at the socket that is not a socket is never replaced; the socket is made 0600; and every connection must come from the Bridge's own uid (SO_PEERCRED),
 // else it is closed before anything is dialled. At most 64 connections are served at once.
 func ListenForwarder(dir string, bridgeUID uint32, peer func(net.Conn) (uint32, error), dial func(context.Context) (net.Conn, error)) (Forwarder, error) {
@@ -52,7 +52,7 @@ func ListenForwarderAs(dir, name string, bridgeUID uint32, peer func(net.Conn) (
 		return nil, bad
 	}
 	di, err := os.Lstat(dir)
-	if err != nil || di.Mode()&os.ModeSymlink != 0 || !di.IsDir() || di.Mode().Perm() != 0o700 {
+	if err != nil || di.Mode()&os.ModeSymlink != 0 || !di.IsDir() || !forwarderDirShape(dir) {
 		return nil, bad
 	}
 	if st, ok := di.Sys().(*syscall.Stat_t); !ok || st.Uid != bridgeUID {
@@ -181,4 +181,25 @@ func (f *forwarder) Close() error {
 		f.wg.Wait()
 	})
 	return nil
+}
+
+// forwarderDirShape is the shape of the directory that holds a forwarder's socket: the Bridge's own private directory (0700, no list), or a workspace's directory as PinDirs leaves
+// it (W7-ACL, D103): 0710 with exactly one named user, `--x`, and nothing else, no default list. The daemon has to search that directory to bind the socket into the container;
+// PinDirs has already checked the user is the daemon's.
+func forwarderDirShape(dir string) bool {
+	i, err := OSFS().Lstat(dir)
+	if err != nil || i.ACLUnknown {
+		return false
+	}
+	switch i.Mode.Perm() {
+	case 0o700:
+		return len(i.Access) == 0 && len(i.Default) == 0
+	case 0o710:
+		for _, e := range i.Access {
+			if e.Tag == ACLUser {
+				return len(i.Default) == 0 && i.Access.Equal(TraverseACL(e.ID))
+			}
+		}
+	}
+	return false
 }

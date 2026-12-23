@@ -33,8 +33,6 @@ const (
 	// bridgeIDFile holds the value of the `cirak.bridge` label: a random identity made once and kept, so a restarted Bridge finds the containers it labelled (List matches only
 	// containers with it).
 	bridgeIDFile = "bridge-id"
-	// workspaceGroup is the dedicated group of ADR-038 7.1; its members are the Bridge's user and the daemon's, no one else.
-	workspaceGroup = "cirak-wsx"
 	// defaultClaudeRunMax is the runner's own default (executor.go): a run in a container is never uncapped, so the provider is given the cap the host run would have.
 	defaultClaudeRunMax = 15 * time.Minute
 )
@@ -178,7 +176,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		runMax = defaultClaudeRunMax
 	}
 	p, err := docker.New(docker.Config{
-		Socket: strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, Group: workspaceGroup, BridgeUID: uint32(uid), BridgeGID: uint32(os.Getegid()),
+		Socket: strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {
@@ -197,7 +195,9 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		store.Close()
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: newWorkspaceEnsurer(p, id, s.StateDir, roots),
+	ens := newWorkspaceEnsurer(p, id, s.StateDir, roots)
+	ens.useACL(uint32(uid), p.DaemonUID()) // W7-ACL (D103): a session directory it makes must inherit the work directory's list
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: ens,
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}})}, nil
 }
 

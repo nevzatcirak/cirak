@@ -357,11 +357,12 @@ func TestRootOfMapsAWorkspaceDirectoryToItsRootAndNothingElse(t *testing.T) {
 }
 
 // The session directory exists before the child starts (a missing working directory fails the exec), is made without ever following a link the container may have planted in the
-// work directory, and is group-writable the way PinDirs makes the work directory.
+// work directory, and inherits what the work directory's default list gives (the lists are checked in TestASubdirectoryMustInheritExactlyTheWorkDirectorysList).
 func TestTheSubdirectoryIsMadeInsideTheWorkDirectoryAndNeverThroughALink(t *testing.T) {
 	state := realDir(t)
 	f := newFakeWS()
 	e := newWorkspaceEnsurer(f, "b1", state, map[string]string{"/srv/go": "go-worker"})
+	e.verify = func(*os.File) error { return nil } // the lists are the subject of TestASubdirectoryMustInheritExactlyTheWorkDirectorysList
 	id := workspaceIDFor("b1", "/srv/go")
 	work := filepath.Join(state, string(id), "work")
 	if err := os.MkdirAll(work, 0o770); err != nil {
@@ -371,7 +372,7 @@ func TestTheSubdirectoryIsMadeInsideTheWorkDirectoryAndNeverThroughALink(t *test
 	if err != nil || dir != work+"/proj/sub" {
 		t.Fatalf("%q %v", dir, err)
 	}
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o070 != 0o070 {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o700 != 0o700 {
 		t.Errorf("the session directory: %v %v", fi, err)
 	}
 	// a second call finds it
