@@ -6,8 +6,11 @@
 #   apply      does the move; every step can be repeated; a failure after the cut-over starts the old server again
 #   login      asks for one provider key, interactively, as the new user (`opencode auth login`)
 #   verify     the probes of runbook section 8
-#   rollback   back to the old server, the old modes and memberships; nothing is deleted
+#   rollback   back to the old server, the access lists removed; nothing is deleted
 #
+# Access lists, not a shared group (D102): a process takes a new group only when its service manager restarts, and the
+# Bridge, the console and the workers run under that manager. Here only the OpenCode server is replaced.
+# File modes are not changed. An access list is set by the owner of the file, never by root.
 # No secret is printed. Root never writes inside the new user's home: that user does it itself.
 # The server gets no Basic-auth password because the live one has none; check refuses when it finds one (this script would drop it).
 set -Eeuo pipefail
@@ -15,7 +18,6 @@ umask 022
 
 OLD_USER=${OLD_USER:-cirak}
 NEW_USER=${NEW_USER:-cirak-oc}
-SHARE_GROUP=${SHARE_GROUP:-cirak-ocws}
 WS=${WS:-/opt/cirak/workspace}
 SHARED=${SHARED:-"hello shyntr"}          # the only directories of $WS that OpenCode may read and write
 PORT=${PORT:-4196}
@@ -24,9 +26,7 @@ BIN_DIR=${BIN_DIR:-/usr/local/lib/cirak-opencode}
 BIN=$BIN_DIR/opencode
 UNIT=opencode.service
 BRIDGE_CONFIG=${BRIDGE_CONFIG:-.config/cirak/config.json}      # below the old user's home
-RECORD_DIR=${RECORD_DIR:-/root/cirak-h1}
 TIOCSTI_FILE=${TIOCSTI_FILE:-/proc/sys/dev/tty/legacy_tiocsti}
-CGROUP_ROOT=${CGROUP_ROOT:-/sys/fs/cgroup/user.slice}
 
 # "|| true": when the terminal is gone a message must not end the way back to the old server.
 say()  { printf '%s\n' "$*" || true; }
@@ -41,7 +41,7 @@ OLD_UID=$(id -u "$OLD_USER") || die "no user $OLD_USER"
 OLD_HOME=$(getent passwd "$OLD_USER" | cut -d: -f6)
 
 # A clean environment: runuser -u keeps root's HOME otherwise.
-as_old() { runuser -u "$OLD_USER" -- env -i HOME="$OLD_HOME" USER="$OLD_USER" PATH=/usr/local/bin:/usr/bin:/bin "$@"; }
+as_old() { (cd / && runuser -u "$OLD_USER" -- env -i HOME="$OLD_HOME" USER="$OLD_USER" PATH=/usr/local/bin:/usr/bin:/bin "$@"); }
 as_new() { (cd / && runuser -u "$NEW_USER" -- env -i HOME="$NEW_HOME" USER="$NEW_USER" TERM="${TERM:-dumb}" PATH=/usr/local/bin:/usr/bin:/bin "$@"); }
 old_ctl() { systemctl --user -M "$OLD_USER@.host" "$@"; }
 new_ctl() { systemctl --user -M "$NEW_USER@.host" "$@"; }
@@ -54,46 +54,35 @@ wait_listener() { # wait_listener <uid>
   local i; for i in $(seq 1 40); do [ "$(listener_uid)" = "$1" ] && return 0; sleep 0.5; done; return 1
 }
 
-# Processes of the old user's systemd manager that a restart of it would kill, apart from the three services that come back by themselves.
-# A layout it cannot read is a stranger too (fail closed).
-manager_strangers() {
-  local base=$CGROUP_ROOT/user-$OLD_UID.slice/user@$OLD_UID.service f p c
-  [ -d "$base" ] || { echo "- $base does not exist: the processes cannot be listed"; return 0; }
-  while IFS= read -r f; do
-    while IFS= read -r p; do
-      [ "$(awk '/^State:/{print $2}' "/proc/$p/status" 2>/dev/null || echo Z)" != Z ] || continue
-      c=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | cut -c1-60) || c=
-      [ -n "$c" ] || c="[$(cat "/proc/$p/comm" 2>/dev/null || echo unknown)]"
-      case "$f" in
-        */opencode.service/*|*/cirak-console.service/*|*/init.scope/*|*/dbus.service/*|*/dbus.socket/*) continue ;;
-        */cirak.service/*) case "$c" in *"/cirak serve"*) continue ;; esac ;;
-        */code-server.service/*) c="$c  (code-server: stop it first, start it again afterwards)" ;;
-      esac
-      printf '%s %s\n' "$p" "$c"
-    done < "$f"
-  done < <(find "$base" -name cgroup.procs 2>/dev/null)
-}
+# Access list entries of anybody but the two users: this script would drop or hide them.
+foreign_acl() { as_old getfacl -s -p -P "$@" 2>/dev/null | grep -E '^(default:)?(user|group):[^:]+:' | grep -vE "^(default:)?user:($NEW_USER|$OLD_USER):" || true; }
 
 preflight() {
-  local bad=0 d s url
+  local bad=0 d s s2 url pid known=()
+  ! id "$NEW_USER" >/dev/null 2>&1 || known=(! -user "$NEW_USER")
   [ -d "$WS" ] && [ ! -L "$WS" ] || die "$WS is not a directory"
   as_old test -x "$OLD_HOME/.opencode/bin/opencode" && ok "OpenCode binary found" || die "no OpenCode binary in $OLD_HOME/.opencode/bin"
-  for s in jq curl git; do command -v "$s" >/dev/null || die "$s is missing"; done
+  for s in jq curl git setfacl getfacl; do command -v "$s" >/dev/null || die "$s is missing"; done
   as_old test -r "$OLD_HOME/$BRIDGE_CONFIG" || die "the Bridge's config was not found: $OLD_HOME/$BRIDGE_CONFIG"
   url=$(as_old jq -r '.harness.opencode.url // empty' "$OLD_HOME/$BRIDGE_CONFIG")
-  if [ "$url" = "http://127.0.0.1:$PORT" ]; then ok "the Bridge uses this server: $url"; else warn "the Bridge uses '$url', this script port $PORT"; bad=1; fi
+  if [ "$url" = "http://127.0.0.1:$PORT" ]; then ok "the Bridge uses this server: $url"; else warn "the Bridge uses '$(sed 's#//[^/@]*@#//#' <<<"$url")', this script port $PORT"; bad=1; fi
+  pid=$(old_ctl show -p MainPID --value cirak.service 2>/dev/null || echo 0)
+  [ -r "/proc/${pid:-0}/environ" ] || { warn "the running Bridge was not found"; bad=1; pid=self; }
   if as_old jq -e '.harness.opencode | (.username // .password_file // .password_credential // "") != ""' "$OLD_HOME/$BRIDGE_CONFIG" >/dev/null \
-     || old_ctl cat "$UNIT" 2>/dev/null | grep -c 'OPENCODE_SERVER_\|EnvironmentFile' >/dev/null; then
+     || old_ctl cat "$UNIT" 2>/dev/null | grep -c 'OPENCODE_SERVER_\|EnvironmentFile' >/dev/null \
+     || tr '\0' '\n' 2>/dev/null < "/proc/${pid:-0}/environ" | grep -c '^OPENCODE_SERVER_' >/dev/null; then
     warn "the OpenCode server has a password or an environment file: this script would drop it"; bad=1
   else say "note   the OpenCode server has no password today; that stays so (any local user can reach port $PORT)"; fi
   for s in "$UNIT" cirak.service cirak-console.service; do old_ctl cat "$s" >/dev/null 2>&1 || { warn "$OLD_USER has no unit $s"; bad=1; }; done
+  if old_ctl show -p Requires -p Requisite -p BindsTo -p PartOf -p Wants cirak.service cirak-console.service 2>/dev/null | grep -cF "$UNIT" >/dev/null; then
+    warn "a Cirak unit depends on $UNIT of $OLD_USER: it would stop with it, or start it again"; bad=1
+  fi
   d=$WS; while [ "$d" != / ]; do d=$(dirname "$d"); [ $(( 0$(stat -c %a "$d") & 1 )) = 1 ] || { warn "$d is not searchable for other users"; bad=1; }; done
   if [ $(( 0$(stat -c %a "$OLD_HOME") & 7 )) = 0 ]; then ok "$OLD_HOME is closed to other users"
   else warn "$OLD_HOME is open to other users ($(stat -c %a "$OLD_HOME")): the new user could read in it; close it first: chmod o-rwx $OLD_HOME"; bad=1; fi
-  case "$(stat -c '%a %G' "$WS")" in
-    700\ *|"710 $SHARE_GROUP") ok "only $OLD_USER can open $WS today: closing the other directories takes access from nobody" ;;
-    *) warn "$WS is open to others ($(stat -c '%a %U:%G' "$WS")): someone could lose access; look at it first"; bad=1 ;;
-  esac
+  if [ $(( 0$(stat -c %a "$WS") & 7 )) = 0 ]; then ok "$WS is closed to other users"
+  else warn "$WS is open to other users ($(stat -c '%a %U:%G' "$WS")); look at it first"; bad=1; fi
+  [ -z "$(foreign_acl "$WS")" ] || { warn "$WS has access list entries of others"; bad=1; }
   d=$(find -P "$WS" -mindepth 1 -maxdepth 1 ! -user "$OLD_USER" -print | head -5)
   [ -z "$d" ] || { warn "not owned by $OLD_USER: $d"; bad=1; }
   [ "$(cat "$TIOCSTI_FILE" 2>/dev/null || echo 0)" = 0 ] || { warn "dev.tty.legacy_tiocsti is on: set it to 0 first"; bad=1; }
@@ -101,20 +90,18 @@ preflight() {
     d=$WS/$s
     if [ ! -d "$d" ] || [ -L "$d" ]; then warn "$d is not a directory"; bad=1
     elif [ "$(stat -c %U "$d")" != "$OLD_USER" ]; then warn "$d does not belong to $OLD_USER"; bad=1
-    else ok "will be shared with OpenCode: $d"; fi
+    elif ! s2=$(as_old find -P "$d" ! -user "$OLD_USER" "${known[@]}" -print -quit) || [ -n "$s2" ]; then warn "$d holds files that do not belong to $OLD_USER"; bad=1
+    elif [ -n "$(foreign_acl -R "$d")" ]; then warn "$d has access list entries of others"; bad=1
+    elif s2=$(as_old find -P "$d" -type f -links +1 ! -perm -o+r -print -quit) && [ -n "$s2" ]; then warn "a private file in $d has a second name elsewhere: $s2"; bad=1
+    else ok "will be shared with OpenCode: $d ($(as_old find -P "$d" -type f -links +1 -printf x | wc -c) files with a second name become files of their own)"; fi
   done
   if id "$NEW_USER" >/dev/null 2>&1; then
-    # only its own group and the shared one are allowed
-    for s in $(id -nG "$NEW_USER"); do
-      case "$s" in "$NEW_USER"|"$SHARE_GROUP") ;; *) warn "$NEW_USER is in group $s, which it must not be"; bad=1 ;; esac
-    done
+    own_groups || { warn "$NEW_USER is in another group than its own, which it must not be"; bad=1; }
   else ok "user $NEW_USER will be created"; fi
-  s=$(manager_strangers)
-  if [ -n "$s" ]; then
-    warn "these processes run under $OLD_USER's service manager and would be killed by its restart:"; printf '%s\n' "$s" | sed 's/^/         /'; bad=1
-  else ok "nothing else runs under $OLD_USER's service manager"; fi
   case "$(listener_uid)" in
-    "$OLD_UID") ok "port $PORT: the server runs as $OLD_USER today" ;;
+    "$OLD_UID") ok "port $PORT: the server runs as $OLD_USER today"
+      pid=$(old_ctl show -p MainPID --value "$UNIT" 2>/dev/null || echo 0)
+      say "note   the move ends the OpenCode server: work it is doing now is lost ($(pgrep -c -P "${pid:-0}" || true) child processes at this moment)" ;;
     "") warn "port $PORT: nobody listens on 127.0.0.1"; bad=1 ;;
     *) ok "port $PORT: the server already runs as another user" ;;
   esac
@@ -129,13 +116,11 @@ preflight() {
 }
 
 make_users() {
-  getent group "$SHARE_GROUP" >/dev/null || groupadd --system "$SHARE_GROUP"
   id "$NEW_USER" >/dev/null 2>&1 || useradd --system --user-group --create-home --home-dir "$NEW_HOME" --shell /usr/sbin/nologin "$NEW_USER"
   [ "$(getent passwd "$NEW_USER" | cut -d: -f6)" = "$NEW_HOME" ] || die "$NEW_USER exists with another home"
   as_new chmod 0700 "$NEW_HOME"
-  usermod -aG "$SHARE_GROUP" "$NEW_USER"
-  usermod -aG "$SHARE_GROUP" "$OLD_USER"
-  ok "users and group ready"
+  own_groups || die "$NEW_USER is in another group than its own"
+  ok "user $NEW_USER ready"
 }
 
 quiet_new_user() { # nothing of the new user may run while root works on directories it can write to
@@ -156,27 +141,25 @@ install_binary() { # a root-owned copy, read as the old user, first run as the n
   ok "OpenCode $(as_new "$BIN" --version | head -1) installed in $BIN_DIR (root-owned)"
 }
 
-share_roots() {
-  local e s keep d rec
-  # a record of what is changed, for rollback; the first one is the true old state and is never overwritten
-  install -d -o root -g root -m 0700 "$RECORD_DIR"; rec=$RECORD_DIR/modes
-  [ -e "$rec" ] || { find -P "$WS" -maxdepth 1 ! -type l -printf '%m %g %p\n' > "$rec.new"; mv "$rec.new" "$rec"; }
-  # 1. close every other entry first (as its owner), so that opening the parent reveals nothing
+share_roots() { # everything here runs as the owner of the files
+  local e s keep d
+  # 1. every other entry is refused to the new user by name first, so that opening the parent reveals nothing
   while IFS= read -r -d '' e; do
     keep=0; for s in $SHARED; do [ "$e" = "$WS/$s" ] && keep=1; done
-    [ $keep = 1 ] || as_old chmod o-rwx -- "$e" || die "cannot close $e"
+    [ $keep = 1 ] || as_old setfacl -P -m "u:$NEW_USER:---" -- "$e" || die "cannot close $e"
   done < <(find -P "$WS" -mindepth 1 -maxdepth 1 ! -type l -print0)
-  [ ! -d "$WS/.gh" ] || as_old chmod 0700 "$WS/.gh"
-  # 2. the shared repositories
+  # 2. the shared repositories: directories with a default list for what is made later; what its owner cannot write is
+  #    given to read only. A file with a second name (git clone, a package store) becomes a file of its own first, so that
+  #    no list reaches the other name; a private one is refused by check. -P: a link is never followed.
   for s in $SHARED; do
     d=$WS/$s
-    chgrp -R -P "$SHARE_GROUP" "$d"
-    chmod -R g+rwX,o-rwx "$d"
-    find -P "$d" -type d -exec chmod g+s {} +
-    if as_old test -d "$d/.git"; then as_old git -C "$d" config core.sharedRepository group; fi
+    as_old find -P "$d" -type f -user "$OLD_USER" -links +1 -perm -o+r -exec sh -c 'for f; do cp -p -- "$f" "$f.h1-copy" && mv -fT -- "$f.h1-copy" "$f" || exit 1; done' sh {} +
+    as_old find -P "$d" -type d -user "$OLD_USER" -perm -u+w -exec setfacl -P -m "u:$NEW_USER:rwx,u:$OLD_USER:rwx,d:u:$NEW_USER:rwx,d:u:$OLD_USER:rwx" -- {} +
+    as_old find -P "$d" -type f -user "$OLD_USER" -links 1 -perm -u+w -exec setfacl -P -m "u:$NEW_USER:rwX,u:$OLD_USER:rwX" -- {} +
+    as_old find -P "$d" \( -type d -o -type f -links 1 \) -user "$OLD_USER" ! -perm -u+w -exec setfacl -P -m "u:$NEW_USER:rX" -- {} +
   done
-  # 3. the parent: search only
-  chgrp -h "$SHARE_GROUP" "$WS"; chmod 0710 "$WS"
+  # 3. the parent: search only, and what is made in it later is refused by name (and private to its owner)
+  as_old setfacl -P -m "u:$NEW_USER:--x,d:u:$NEW_USER:---" -- "$WS"
   ok "shared with OpenCode: $SHARED; everything else in $WS is closed to it"
 }
 
@@ -212,9 +195,9 @@ EOF
 }
 
 start_new_manager() {
-  local uid; uid=$(id -u "$NEW_USER")
+  local uid i; uid=$(id -u "$NEW_USER")
   loginctl enable-linger "$NEW_USER"
-  systemctl restart "user@$uid.service"      # it takes the new group only at its start
+  systemctl start "user@$uid.service"
   # shellcheck disable=SC2034
   for i in $(seq 1 40); do [ -S "/run/user/$uid/bus" ] && break; sleep 0.5; done
   new_ctl daemon-reload || die "the service manager of $NEW_USER does not answer"
@@ -225,61 +208,53 @@ back_to_old() {
   warn "going back to the old server"
   new_ctl disable --now "$UNIT" 2>/dev/null || true
   old_ctl enable --now "$UNIT" || true
-  old_ctl start cirak.service cirak-console.service || true
   if wait_listener "$OLD_UID"; then warn "the old server runs again as $OLD_USER"; else warn "the old server did NOT come back: systemctl --user -M $OLD_USER@.host status $UNIT"; fi
 }
 
-undo_access() { # modes of $WS and its entries, memberships, linger; files inside the shared repositories keep their group, which then has no member
-  local m g f
-  if [ -f "$RECORD_DIR/modes" ]; then
-    while read -r m g f; do
-      [ -e "$f" ] && [ ! -L "$f" ] || continue
-      [ "$f" != "$WS" ] || chgrp -h "$g" "$WS"
-      as_old chmod "$m" -- "$f" || warn "could not restore $f"
-    done < "$RECORD_DIR/modes"
-    ok "modes restored from $RECORD_DIR/modes"
-  fi
+undo_access() {
+  local e s how
+  systemctl stop "user@$(id -u "$NEW_USER").service" 2>/dev/null || true
   loginctl disable-linger "$NEW_USER" 2>/dev/null || true
-  gpasswd -d "$NEW_USER" "$SHARE_GROUP" >/dev/null 2>&1 || true
-  gpasswd -d "$OLD_USER" "$SHARE_GROUP" >/dev/null 2>&1 || true
-  ok "group memberships removed; $NEW_HOME is kept"
+  sleep 1
+  [ -z "$(pgrep -u "$NEW_USER" || true)" ] || die "processes of $NEW_USER are still running; the access lists stay until they end"
+  as_old setfacl -P -b -- "$WS" || warn "could not restore $WS"
+  while IFS= read -r -d '' e; do
+    for s in $SHARED; do [ "$e" = "$WS/$s" ] && continue 2; done
+    if [ -n "$(foreign_acl "$e")" ]; then how=(-x "u:$NEW_USER"); else how=(-b); fi # -b also drops the mask that is left
+    as_old setfacl -P "${how[@]}" -- "$e" || warn "could not restore $e"
+  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 ! -type l -print0)
+  for s in $SHARED; do # what the new user made goes to the old one, then the lists go
+    chown -R -P -h --from="$NEW_USER" "$OLD_USER:$(id -gn "$OLD_USER")" "$WS/$s"
+    as_old find -P "$WS/$s" \( -type d -o -type f \) -exec setfacl -P -b -- {} + || warn "could not remove every list in $s"
+  done
+  ok "access lists removed (every entry in $SHARED, also one added by hand since); $NEW_HOME is kept"
 }
 
 cut_over() {
-  local uid i; uid=$(id -u "$NEW_USER")
-  [ -z "$(manager_strangers)" ] || die "something started under $OLD_USER's service manager; run check"
+  local uid; uid=$(id -u "$NEW_USER")
   trap 'back_to_old; exit 1' ERR INT TERM HUP   # an SSH connection that drops must not leave both servers off
   old_ctl disable --now "$UNIT"
   new_ctl enable --now "$UNIT"
   wait_listener "$uid" || { back_to_old; die "the new server did not listen on port $PORT"; }
   ok "the server runs as $NEW_USER"
-  if [ -n "$(manager_strangers)" ]; then back_to_old; die "something started under $OLD_USER's service manager in the meantime; run check"; fi
-  systemctl restart "user@$OLD_UID.service"  # the Bridge takes the shared group only at its manager's start
-  # shellcheck disable=SC2034
-  for i in $(seq 1 40); do [ -S "/run/user/$OLD_UID/bus" ] && break; sleep 0.5; done
-  as_old test -d "/run/user/$OLD_UID/cirak" || as_old mkdir -m 0700 "/run/user/$OLD_UID/cirak"
-  old_ctl start cirak.service cirak-console.service
-  sleep 5
-  old_ctl is-active --quiet cirak.service || { back_to_old; die "the Bridge did not start"; }
+  if ! old_ctl is-active --quiet cirak.service; then back_to_old; die "the Bridge is not running"; fi
   trap - ERR
   trap - INT TERM HUP
   trap 'printf "STOP   unexpected error at line %s; go back with: %s rollback\n" "$LINENO" "$0" >&2' ERR
-  ok "Bridge restarted"
 }
 
 FAILS=0
 expect()  { if "${@:2}" >/dev/null 2>&1; then ok "$1"; else warn "FAILED: $1"; FAILS=$((FAILS+1)); fi; }
 denied()  { if "${@:2}" >/dev/null 2>&1; then warn "FAILED, it was allowed: $1"; FAILS=$((FAILS+1)); else ok "$1"; fi; }
 
-has_group() { grep -qE "^Groups:.*[[:space:]]$2([[:space:]]|\$)" "/proc/${1:-0}/status"; }
-own_groups() { local g; for g in $(id -nG "$NEW_USER"); do case "$g" in "$NEW_USER"|"$SHARE_GROUP") ;; *) return 1 ;; esac; done; }
-private() { # private <name> <path>: the old user can read it, the new one cannot
-  expect "control: $OLD_USER reads $1" as_old ls "$2"
-  denied "$NEW_USER cannot read $1" as_new ls "$2"
+own_groups() { [ "$(id -nG "$NEW_USER")" = "$NEW_USER" ]; }
+private() { # private <name> <path>: the old user can read it, the new one can neither read, write nor enter it
+  expect "control: $OLD_USER reads $1" as_old test -r "$2"
+  denied "$NEW_USER cannot read $1" as_new sh -c 'test -r "$1" || test -w "$1" || test -x "$1"' sh "$2"
 }
 
 verify() {
-  local pid gid s e first tok; gid=$(getent group "$SHARE_GROUP" | cut -d: -f3); first=${SHARED%% *}
+  local s e first tok; first=${SHARED%% *}
   FAILS=0
   expect "the server listens as $NEW_USER, on loopback" test "$(listener_uid)" = "$(id -u "$NEW_USER")"
   expect "the server answers" as_old curl -fsS -m 10 -o /dev/null "http://127.0.0.1:$PORT/session"
@@ -288,25 +263,23 @@ verify() {
   private "the Bridge's config" "$OLD_HOME/.config/cirak"
   private "$OLD_USER's Claude directory" "$OLD_HOME/.claude"
   tok=$(as_old jq -r '.token.file // empty' "$OLD_HOME/$BRIDGE_CONFIG")
-  if [ -n "$tok" ]; then
-    expect "control: $OLD_USER reads the connector token file" as_old test -r "$tok"
-    denied "$NEW_USER cannot read the connector token file" as_new test -r "$tok"
-  fi
-  private "the workspace directory" "$WS"
+  [ -z "$tok" ] || private "the connector token file" "$tok"
+  denied "$NEW_USER cannot list the workspace directory" as_new test -r "$WS"
   while IFS= read -r -d '' e; do
     for s in $SHARED; do [ "$e" = "$WS/$s" ] && continue 2; done
     private "$(basename "$e")" "$e"
-  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 -type d -print0)
+  done < <(find -P "$WS" -mindepth 1 -maxdepth 1 ! -type l -print0)
+  as_old sh -c 'umask 022; mkdir "$1" && echo x > "$1/a"' sh "$WS/.h1-later" || true
+  private "a directory made later" "$WS/.h1-later"
+  as_old rm -f "$WS/.h1-later/a"; as_old rmdir "$WS/.h1-later" || true
   for s in $SHARED; do
-    expect "$NEW_USER writes in $s" as_new sh -c 'umask 007; : > "$1/.h1-probe"' sh "$WS/$s"
-    expect "$OLD_USER reads what it wrote in $s" as_old cat "$WS/$s/.h1-probe"
-    as_new rm -f "$WS/$s/.h1-probe" || true
+    expect "$NEW_USER writes in $s" as_new sh -c 'umask 077; mkdir -p "$1/.h1-probe" && : > "$1/.h1-probe/a"' sh "$WS/$s"
+    expect "$OLD_USER reads, changes and deletes what it wrote in $s" as_old sh -c 'cat "$1/a" && echo x >> "$1/a" && rm "$1/a" && : > "$1/b"' sh "$WS/$s/.h1-probe"
+    expect "$NEW_USER changes what $OLD_USER wrote in $s" as_new sh -c 'echo x >> "$1/b"' sh "$WS/$s/.h1-probe"
+    as_new rm -f "$WS/$s/.h1-probe/a" "$WS/$s/.h1-probe/b"; as_new rmdir "$WS/$s/.h1-probe" || true
   done
   expect "$NEW_USER can use git in $first" as_new git -C "$WS/$first" status --short
-  pid=$(old_ctl show -p MainPID --value cirak.service 2>/dev/null || echo 0)
-  expect "the running Bridge has the shared group" has_group "$pid" "$gid"
-  pid=$(new_ctl show -p MainPID --value "$UNIT" 2>/dev/null || echo 0)
-  expect "the running OpenCode server has the shared group" has_group "$pid" "$gid"
+  expect "the Bridge runs" old_ctl is-active cirak.service
   expect "the console gate runs" old_ctl is-active cirak-console.service
   e=$(as_new find "$OLD_HOME" -maxdepth 3 ! -type l -readable -print 2>/dev/null | head -8 || true)
   if [ -n "$e" ]; then warn "FAILED: $NEW_USER can read below $OLD_HOME:"; printf '%s\n' "$e" | sed 's/^/         /'; FAILS=$((FAILS+1)); else ok "nothing below $OLD_HOME is readable for $NEW_USER"; fi
