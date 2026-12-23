@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 
@@ -15,6 +16,8 @@ import (
 type workspaceDeps struct {
 	fs      docker.FS
 	procNet func(string) ([]byte, error)
+	// peer answers who is on the other end of the daemon's socket; nil is the real one (SO_PEERCRED). Only a test sets it (WIRE-1p).
+	peer func(net.Conn) (uint32, error)
 }
 
 func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }
@@ -123,12 +126,13 @@ func checkWorkspace(rep *report, env func(string) string, uid int) {
 }
 
 func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspaceDeps) {
-	s, err := workspaceStartupWith(env, uid, d)
+	s, ts, err := workspaceStartupFull(env, uid, d)
 	if err != nil {
 		rep.refuse("workspace: %v", err)
 		return
 	}
 	if s.Provider == "docker" {
+		checkWorkspaceProfiles(rep, env, ts)
 		rep.ok("workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)")
 		return
 	}
