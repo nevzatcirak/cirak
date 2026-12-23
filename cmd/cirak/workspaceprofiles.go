@@ -16,8 +16,8 @@ import (
 // edit of the runtime is one line.
 
 const (
-	// profileSecretGroup is the shape of a rendered profile file: 0640 with the dedicated group `cirak-wsx`, the same group the workspace's own directories are pinned with
-	// (PinDirs) and the gitconfig is always given. UNVERIFIED for a secret: the W7 probe decides it, and no secret is rendered until workspace.profile_secrets is 1 (D98).
+	// profileSecretGroup is the shape of a rendered profile file: 0640 with exactly the daemon's read entry (`cirak-ws:r--`, W7-ACL, D103), the same entry the workspace's pinned
+	// settings (PinDirs) and the gitconfig always get. UNVERIFIED for a secret: the W7 probe decides it, and no secret is rendered until workspace.profile_secrets is 1 (D98).
 	profileSecretGroup = true
 )
 

@@ -68,9 +68,9 @@ Part B (sections 2 to 8) starts from a host where 1.5 passed. Every change, how 
 | Step | What it changes on the host | How to undo it | Disk |
 |---|---|---|---|
 | 1.1 | nothing (read-only) | nothing | none |
-| 1.2 | installs `uidmap`, `dbus-user-session`, `systemd-container`, `docker-ce-rootless-extras`; adds the system user `cirak-ws` (home `/var/lib/cirak-ws`), the groups `cirak-wsx` and `cirak-ws-sock`, `cirak`'s and `cirak-ws`'s memberships, and a subordinate id range in `/etc/subuid` and `/etc/subgid` | after 1.4's undo: `gpasswd -d` the user `cirak` from `cirak-wsx` and from `cirak-ws-sock`, `usermod --del-subuids <first>-<last> --del-subgids <first>-<last> cirak-ws`, `userdel -r cirak-ws`, `groupdel cirak-wsx`, `groupdel cirak-ws-sock`; `apt-get remove` only the packages that were not installed before | the packages: measure with `df -h /` before and after (UNVERIFIED: a few hundred MB at most) |
+| 1.2 | installs `uidmap`, `dbus-user-session`, `systemd-container`, `docker-ce-rootless-extras`; adds the system user `cirak-ws` (home `/var/lib/cirak-ws`) and a subordinate id range (no group is made and nobody is added to one: D103) in `/etc/subuid` and `/etc/subgid` | after 1.4's undo: `usermod --del-subuids <first>-<last> --del-subgids <first>-<last> cirak-ws`, `userdel -r cirak-ws`; `apt-get remove` only the packages that were not installed before | the packages: measure with `df -h /` before and after (UNVERIFIED: a few hundred MB at most) |
 | 1.3 | nothing when H1 is done; otherwise `docs/deploy/OPENCODE-SEPARATE-USER.md` (which restarts `$UNIT`) | that page's own undo | none |
-| 1.4 | `/etc/tmpfiles.d/cirak-ws-sock.conf` and `/run/cirak-ws-sock`; `/etc/systemd/system/user@.service.d/delegate.conf` (cgroup delegation for **every** user manager of the host); linger for `cirak-ws`; the rootless daemon's user unit and its override under `/var/lib/cirak-ws/.config/systemd/user/` | `systemctl --user --machine=cirak-ws@.host disable docker` and `stop docker`, `machinectl shell cirak-ws@ /usr/bin/dockerd-rootless-setuptool.sh uninstall`, as `cirak-ws` `rootlesskit rm -rf ~/.local/share/docker` and the override directory, `loginctl disable-linger cirak-ws`, then remove `delegate.conf` (and `systemctl daemon-reload`) and `cirak-ws-sock.conf` and `/run/cirak-ws-sock` if nothing else uses them | the daemon's data under `/var/lib/cirak-ws/.local/share/docker`: empty here, it grows by the image of 2.1 and every container's layer |
+| 1.4 | `/etc/tmpfiles.d/cirak-ws-sock.conf` and `/run/cirak-ws-sock` (with the Bridge's access-list entries on it and, by the default list, on the socket); the state directory's one entry for `cirak-ws` (2.2); `/etc/systemd/system/user@.service.d/delegate.conf` (cgroup delegation for **every** user manager of the host); linger for `cirak-ws`; the rootless daemon's user unit and its override under `/var/lib/cirak-ws/.config/systemd/user/` | `systemctl --user --machine=cirak-ws@.host disable docker` and `stop docker`, `machinectl shell cirak-ws@ /usr/bin/dockerd-rootless-setuptool.sh uninstall`, as `cirak-ws` `rootlesskit rm -rf ~/.local/share/docker` and the override directory, `loginctl disable-linger cirak-ws`, then remove `delegate.conf` (and `systemctl daemon-reload`) and `cirak-ws-sock.conf` and `/run/cirak-ws-sock` if nothing else uses them | the daemon's data under `/var/lib/cirak-ws/.local/share/docker`: empty here, it grows by the image of 2.1 and every container's layer |
 | 1.5 | nothing (read-only) | nothing | none |
 
 **Disk.** 19 GB were free on 2026-12-22 09:14Z on neva-cloud's `/` (the planner's reading, not measured by this page: 1.1 measures it again). Besides the packages and the image, the
@@ -99,27 +99,26 @@ Verdict line: `1.1: arch <..>, os <..>, / free <..>, Bridge RSS <n> KiB, cirak <
 
 **RUNNABLE**. Who: root (host setup). Console: no (one-time host setup, outside Cirak by ADR-038 section 11 step 2).
 
-The groups: `cirak-wsx` is the workspace plane (members **only** `cirak` and `cirak-ws`, ADR-038 7.1); `cirak-ws-sock` owns the socket directory (members `cirak`, and the
-container group of CC1 if that is tried; `docs/deploy/CIRAK_CONTAINER.md`). `cirak-oc` (H1) is in **neither**.
+**No group is made, and nobody is added to one** (D103, ADR-038 7.1 as built by W7-ACL, task #1659). The workspace plane is reached through named access-list entries: `cirak-ws` is
+named on `state_dir`, on `<state_dir>/<id>` and on the directories of a workspace (2.2), and `cirak` is named on the socket directory and the socket (1.4). A group of `cirak`
+would reach the running Bridge only with a restart of its user manager (which also carries the workers and the console); an entry does not need one. `cirak-oc` (H1) is named nowhere.
 
 ```
 # root
-apt-get install -y uidmap dbus-user-session systemd-container docker-ce-rootless-extras
+apt-get install -y uidmap dbus-user-session systemd-container docker-ce-rootless-extras acl
 useradd --system --create-home --home-dir /var/lib/cirak-ws --shell /usr/sbin/nologin cirak-ws
-groupadd --system cirak-wsx; groupadd --system cirak-ws-sock
-usermod -aG cirak-wsx cirak; usermod -aG cirak-wsx cirak-ws; usermod -aG cirak-ws-sock cirak
 grep '^cirak-ws:' /etc/subuid /etc/subgid || echo "no range: add one with usermod --add-subuids <first>-<last> --add-subgids <first>-<last> cirak-ws"
 id cirak; id cirak-ws; id cirak-oc
 ```
 
-PASS: one `/etc/subuid` and one `/etc/subgid` line for `cirak-ws` with at least 65,536 ids that overlap no other user's range; `id cirak-oc` shows neither `cirak-wsx` nor
-`cirak-ws-sock`. `useradd --system` most likely allocates no range (UNVERIFIED): add one and run the `grep` again. The Bridge picks up the new groups only after a restart of
-`$UNIT`; nothing in this sitting needs the running Bridge to have them (`cirak config check` runs as a new process).
+PASS: one `/etc/subuid` and one `/etc/subgid` line for `cirak-ws` with at least 65,536 ids that overlap no other user's range; `id cirak`, `id cirak-ws` and `id cirak-oc` show no group made
+for this work. `useradd --system` most likely allocates no range (UNVERIFIED): add one and run the `grep` again. The running Bridge needs nothing from this step: **no restart of
+anything is part of this sitting**, and no step of Part A restarts a user manager (`daemon-reload` and `loginctl enable-linger cirak-ws` do not restart `cirak`'s).
 
-Changes on the host: the packages, the user `cirak-ws`, two groups, the memberships and one subordinate range (the 1.2 row of Part A). Undo: that row, after 1.4's undo.
+Changes on the host: the packages (`acl` is the `setfacl` and `getfacl` of the steps below), the user `cirak-ws` and one subordinate range (the 1.2 row of Part A). Undo: that row, after 1.4's undo.
 Disk: the packages only; run `df -h /` again and record it.
 
-Verdict line: `1.2: subuid <start>+<count>, cirak-oc outside cirak-wsx and cirak-ws-sock: yes | no`.
+Verdict line: `1.2: subuid <start>+<count>, no group made for the workspace plane: yes | no`.
 
 ### 1.3 H1: OpenCode under its own user
 
@@ -141,14 +140,15 @@ Verdict line: `1.3: H1 ok | FAIL (<line>)`.
 
 **RUNNABLE**. Who: root starts each command; the install and the unit override run as `cirak-ws`. Console: no (host setup).
 
-The socket goes in a directory that holds **only** the socket, `cirak-ws`'s, mode `2750`, group `cirak-ws-sock`, never `$XDG_RUNTIME_DIR` (that also holds the user's D-Bus,
-rootlesskit's API and containerd's sockets; `docs/deploy/CIRAK_CONTAINER.md`). It is the shape `docker.CheckSocket` accepts: the socket owned by neither root nor the Bridge's user,
-no access for others, every ancestor owned by root or the socket's owner and not writable by group or others. The **setgid bit** is so that the socket the daemon creates inherits the
-group `cirak-ws-sock` without `--group`, which the rootless daemon most likely cannot set (the host group is not mapped in its user namespace): **UNVERIFIED**, DQ-2.
+The socket goes in a directory that holds **only** the socket, `cirak-ws`'s, never `$XDG_RUNTIME_DIR` (that also holds the user's D-Bus, rootlesskit's API and containerd's sockets;
+`docs/deploy/CIRAK_CONTAINER.md`). It is the shape `docker.CheckSocket` accepts (W7-ACL, D103): the socket owned by neither root nor the Bridge's user, no mode bit for others, every
+ancestor owned by root or the socket's owner and not writable by group or others, and **exactly one named entry for `cirak`** on the socket (`rw-`) and on its directory (`--x`): no
+other user, no group, no wider mask, no list on the socket that it inherits other than that. The entries come from the directory's **default list**, so the socket the daemon creates
+gets them whatever mode it asks for (**UNVERIFIED** for the rootless daemon's own `bind`: DQ-2). A `/run` list is gone after a reboot, so the entries are `a+` lines of tmpfiles.d.
 
 ```
 # root: the directory, recreated at every boot (/run is a tmpfs)
-printf 'd /run/cirak-ws-sock 2750 cirak-ws cirak-ws-sock -\n' > /etc/tmpfiles.d/cirak-ws-sock.conf
+printf 'd /run/cirak-ws-sock 0700 cirak-ws cirak-ws -\na+ /run/cirak-ws-sock - - - - u:cirak:--x,d:u::rw-,d:u:cirak:rw-,d:g::---,d:m::rw-,d:o::---\n' > /etc/tmpfiles.d/cirak-ws-sock.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/cirak-ws-sock.conf
 # root: cgroup v2 delegation, so that --cpus, --memory and --pids-limit work (a host-wide change of the user manager: your decision)
 mkdir -p /etc/systemd/system/user@.service.d
@@ -164,13 +164,14 @@ systemctl --user --machine=cirak-ws@.host restart docker
 systemctl --user --machine=cirak-ws@.host enable docker
 ls -la /run/cirak-ws-sock
 stat -c '%a %U:%G %F %n' $SOCK /run/cirak-ws-sock /run /
+getfacl -p $SOCK /run/cirak-ws-sock
 ```
 
 PASS:
 - the setup tool prints `Installed docker.service successfully`;
 - `ls -la /run/cirak-ws-sock` shows **one** entry, `docker.sock`;
-- the socket is `660 cirak-ws:cirak-ws-sock socket` (or `600`: then `cirak` cannot connect, record it, DQ-2);
-- `/run/cirak-ws-sock` is `2750 cirak-ws:cirak-ws-sock`, `/run` and `/` are root's and not group- or world-writable.
+- the socket is `660 cirak-ws:cirak-ws socket` and `getfacl` shows exactly `user::rw-`, `user:cirak:rw-`, `group::---`, `mask::rw-`, `other::---` (a different list, or none, and `cirak` cannot connect or the Bridge refuses it: record it, DQ-2);
+- `/run/cirak-ws-sock` is `710 cirak-ws:cirak-ws` with exactly `user::rwx`, `user:cirak:--x`, `group::---`, `mask::--x`, `other::---` (and the default list of the line above), `/run` and `/` are root's and not group- or world-writable.
 
 The `restart` matters (review #1460 P2-1): the setup tool most likely **starts** `docker.service` on its default socket under `$XDG_RUNTIME_DIR` already (UNVERIFIED: Docker's
 rootless page shows it printing how to control the service, not whether it started it), and `enable --now` does nothing to a unit that is active, so without the restart the
@@ -229,7 +230,7 @@ Verdict line: `2.1: image <IMG>, user <n>, arch <a>, size <bytes>`.
 
 **RUNNABLE**. Who: `cirak` (the Bridge's files). Console: yes (writing a template and checking it is a console form, ADR-038 A2).
 
-`state_dir` and `artifact_dir` are the Bridge's (`cirak`), group `cirak-wsx`, outside the overlay directory and outside each other (ADR-038 7.5). The templates file is read with
+`state_dir` and `artifact_dir` are the Bridge's (`cirak`), outside the overlay directory and outside each other (ADR-038 7.5). The templates file is read with
 the config file's rules (owned by the Bridge's user, mode `0600`, at most 1 MiB). Format 2 needs the image and `toolchain.source` `image` (any other source needs the resolver,
 which no command calls). Replace the **all-zero digest** with `$IMG` of 2.1: an all-zero digest loads, and would fail at start.
 
@@ -266,7 +267,8 @@ paste the whole block at once: the shell takes every line up to `JSON` as the fi
 
 ```
 # root starts; runs as cirak
-install -d -o cirak -g cirak-wsx -m 2770 $SD $SD-artifacts
+install -d -o cirak -g cirak -m 0700 $SD $SD-artifacts
+setfacl -m u:cirak-ws:--x $SD   # D103: the daemon may search state_dir and nothing else; it has no entry on the profile store, bridge-id or any password file
 install -d -o cirak -g cirak -m 0700 $S
 : "${IMG:?set IMG as in 2.1}"
 br sh -c "umask 077; cat > $S/templates.json" <<JSON
@@ -296,9 +298,11 @@ br sh -c "umask 077; cat > $S/templates.json" <<JSON
 }
 JSON
 stat -c '%a %U:%G %n' $SD $SD-artifacts $S/templates.json
+getfacl -p $SD
+ws test -r $SD && echo SD-READABLE || echo sd-not-readable
 ```
 
-PASS: `2770 cirak:cirak-wsx` for both directories, `600 cirak:cirak` for the file.
+PASS: `710 cirak:cirak` for `$SD` with exactly `user::rwx`, `user:cirak-ws:--x`, `group::---`, `mask::--x`, `other::---` (nothing else: the Bridge refuses any other list, mode or owner at start and in `config check`), `700 cirak:cirak` for `$SD-artifacts` and `600 cirak:cirak` for the file; `sd-not-readable` (the daemon's user searches `$SD` but cannot read or list it, so the profile store, `bridge-id` and the password files, all `0600` or `0700` and unlisted, stay unreadable for it). The directories of a workspace are made by the Bridge itself at the first create, with their lists (ADR-038 7.1: `<id>` `710`, `work`, `claude`, `opencode` `770`, default list for the Bridge and `cirak-ws`, no group, no setgid).
 
 Verdict line: `2.2: directories and templates file in place: yes | no`.
 
@@ -388,7 +392,9 @@ and its read-only `settings.json`, the `cirak.*` labels, the egress proxy (none 
 
 ```
 # root starts; the directory is the Bridge's (as PinDirs makes it), Docker runs as cirak-ws
-install -d -o cirak -g cirak-wsx -m 2770 $SD/w7-probe $SD/w7-probe/work
+install -d -o cirak -g cirak -m 0700 $SD/w7-probe $SD/w7-probe/work
+setfacl -m u:cirak-ws:--x $SD/w7-probe
+setfacl -m u:cirak-ws:rwx $SD/w7-probe/work; setfacl -d -m u:cirak:rwx,u:cirak-ws:rwx $SD/w7-probe/work
 ws docker network create --internal --label cirak.w7=probe cirak-w7-net
 ws docker run -d --name cirak-w7-probe --network cirak-w7-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g \
   --pids-limit 256 --memory 1024m --cpus 1 --restart no --mount type=bind,src=$SD/w7-probe/work,dst=/work $IMG sleep infinity
@@ -430,7 +436,7 @@ PASS: probe by probe,
 | egress off the list | the probe prints `tool=<name>` and **no** `CONNECTED`, and the tool's error is `Network is unreachable` or `No route to host` (an `--internal` network has no route, so the answer is immediate); **and** the control prints the **same** `tool=<name>` and `CONNECTED` (for `wget` or `curl` any HTTP answer, a redirect included, also shows it connected). `CONNECTED` in the probe is a FAIL. A timeout (`timed out`, `Connection timed out`) is INCONCLUSIVE: it means a route exists and something else (a host firewall)
 dropped the packets, which blocks egress but is not Docker's isolation; record it with that note. BusyBox `nc` and `wget` often fail here (BusyBox `nc` has no `-z`: usage text
 and `rc=1` in both probe and control, so INCONCLUSIVE): install `nc` (OpenBSD) in the image or use one that has `bash`. `tool=none` is not a PASS: record the egress probe as INCONCLUSIVE (the image has no client); a control that does not connect also makes it INCONCLUSIVE (the host gives containers no route out, or rootless networking failed). The **allowed** half (on the list, through the proxy) is BLOCKED: no proxy is built |
-| `/work` (U1 uid mapping, recorded, not pass/fail) | `work-ok` or `work-denied`. The image's user maps to a subordinate uid of `cirak-ws` (Docker's rootless uid mapping page), which is not in `cirak-wsx`, so `work-denied` is the expected answer for a 2770 directory: that is the open U1/W6 question, record it |
+| `/work` (U1 uid mapping, recorded, not pass/fail) | `work-ok` or `work-denied`. The image's user maps to a subordinate uid of `cirak-ws` (Docker's rootless uid mapping page), which is neither `cirak` nor `cirak-ws`, and the lists name only those two (no entry for a subordinate uid, D103 item 1), so `work-denied` is the expected answer: that is the open U1/W6 question, record it. A file such a uid makes inside is reached by `cirak` through the default entry whoever owns it |
 
 Verdict line: two lines,
 ```
@@ -479,7 +485,7 @@ ws docker rm -f cirak-w7-probe
 br sh -c "ls -ln $SD/w7-probe/work; rm -rf $SD/w7-probe" && echo removed-by-cirak
 ```
 
-PASS: `removed-by-cirak`. If 4.2 said `work-ok`, the file `u1` belongs to a subordinate uid and its removal depends on the group's write bit on the 2770 directory: a
+PASS: `removed-by-cirak`. If 4.2 said `work-ok`, the file `u1` belongs to a subordinate uid and its removal depends on `cirak`'s default entry (rwx) on the directory: a
 `Permission denied` here is W6's open question, **record it** (the daemon would have to remove it, ADR-038 W6).
 
 Waits for: DQ-5 of this page (section 9; not #1528's DQ-5), through the Bridge (no task wires W6's delete into a command).
@@ -677,7 +683,7 @@ live Bridge. The values are throwaway, except the one token of 8.2, which only t
 
 **RUNNABLE** by hand. Who: `cirak` makes the files, `cirak-ws` runs Docker. Console: no (once per host: the answer decides `SecretGroup`).
 
-The shapes of A2 section 12, in its order: 0600 owned by `cirak` in 0700 directories (`SecretGroup` false); then 0640 with the group `cirak-wsx` in 0750 directories of the same group
+The shapes of A2 section 12, in its order: 0600 owned by `cirak` in 0700 directories (`SecretGroup` false); then 0640 with the daemon's read entry (`u:cirak-ws:r--`) in 0710 directories with its search entry
 (`SecretGroup` true). The third shape (a tmpfs `/run/secrets/` filled through the Engine's archive endpoint) is not built and is not tried.
 
 ```
@@ -687,8 +693,8 @@ stat -c '%a %U:%G %n' $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secret
 # shape 1: 0600 cirak, directories 0700
 ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
   --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sh -c 'id -u; cat /run/secrets/x; echo "rc=$?"'
-# shape 2: 0640 with the workspace group, directories 0750 in the same group
-br sh -c "chgrp cirak-wsx $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets $SD/w7-prof/profile/secrets/x && chmod 0750 $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets && chmod 0640 $SD/w7-prof/profile/secrets/x"
+# shape 2: 0640 with the daemon's read entry, directories 0710 with its search entry (the shape the Bridge renders)
+br sh -c "setfacl -m u:cirak-ws:--x $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets && setfacl -m u:cirak-ws:r-- $SD/w7-prof/profile/secrets/x"
 ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
   --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sh -c 'id -u; cat /run/secrets/x; echo "rc=$?"'
 # the restart: the render rewrites the file in place (same inode); does a started container see the new content?
@@ -705,7 +711,7 @@ PASS: record per shape whether `docker run` starts (a daemon that cannot reach t
 
 Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.1`, as the answer to A2 section 12 UNVERIFIED 2 and 4, section 13 (4) and section 14 (d).
 
-Verdict line: `8.1: shape 1 (0600) readable yes|no (<line>), shape 2 (0640 cirak-wsx) readable yes|no (<line>), new content after restart yes|no`.
+Verdict line: `8.1: shape 1 (0600) readable yes|no (<line>), shape 2 (0640 and the daemon's entry) readable yes|no (<line>), new content after restart yes|no`.
 
 ### 8.2 `apiKeySource` and a completed run under the token
 
@@ -716,7 +722,7 @@ Who: the maintainer types the token; `cirak` owns its file; `cirak-ws` runs Dock
 
 The token is HP3's option A (D92 item 1): `claude_oauth_token`, the one-year token the maintainer makes in their own login on the host (`claude setup-token`). It is **typed by the maintainer**
 into the file below at a prompt that does not echo; it is never pasted into this page, the evidence file, a shell history or a command line, and the wrapper takes the
-file's path (`--claude-token-file`), never its value. Use the shape 8.1 found readable (for shape 2, run 8.1's `chgrp` and `chmod` on these paths too).
+file's path (`--claude-token-file`), never its value. Use the shape 8.1 found readable (for shape 2, run 8.1's `setfacl` lines on these paths too).
 
 ```
 # root starts; cirak's file, 0600; the maintainer types the token at the silent prompt and presses Enter
@@ -768,7 +774,7 @@ Verdict line: `8.3: image home <path>, XDG_CONFIG_HOME <v>, opencode <version|no
 
 **RUNNABLE** by hand, and only after 8.1 has its verdict line (a shape of the secret file the container user can read) and the bind source has been answered for the deployment (Cirak on the host: the host path; Cirak in a container: not this host's shape, the A1 runbook's CC1). Who: the maintainer, in the Bridge's configuration file. Console: no (a host setting by design: the console must not be able to open the gate it is gated by).
 
-1. Set `SecretGroup` to what 8.1 found (a code constant for now: `profileSecretGroup` in `cmd/cirak/workspaceprofiles.go`; 0640 with `cirak-wsx` is true).
+1. Set `SecretGroup` to what 8.1 found (a code constant for now: `profileSecretGroup` in `cmd/cirak/workspaceprofiles.go`; 0640 with the daemon's read entry is true).
 2. Set `workspace.profile_secrets` to `1` (`CIRAK_WORKSPACE_PROFILE_SECRETS=1`) in the configuration of the Bridge that runs the docker provider, and restart it.
 3. `cirak config check` (and `cirak doctor`) must say `workspace.profile_secrets is 1: the profile secrets gate is OPEN` and name the two probes; the console's profile pages say the same.
 4. Create a workspace of a template whose profile has one secret and read it from inside: the value, and nothing else of the store.
@@ -845,8 +851,8 @@ Every step, and whether a console path should replace the terminal for it once t
 - **DQ-1 (decided by D95 item 1; the open part is #1528's).** Where a templated root's session lives is decided, and WIRE-1a and WIRE-1b built the provider and the lazy ensurer. What stays open is #1528's:
   `create_session` refuses a templated root until the later WIRE slices (DQ-5 to DQ-9 of #1528, the maintainer's) wire the create path, and W3 (OpenCode) and W4 (Claude) are "fake daemon only". Until then 3.x stays
   BLOCKED and the isolation is shown only on a by-hand container (W7-1 of `docs/evidence/ADR038_W7_RUNBOOK.md` and DQ-1 of the A1 runbook ask the same).
-- **DQ-2, the socket's group under rootless.** The dedicated directory of CC1 is used with the setgid bit so that the socket inherits `cirak-ws-sock`; Docker's rootless pages do not
-  document moving the socket or setting its group, and whether rootlesskit's copied-up `/run` puts the socket on the host is not shown. If 1.4 shows a `600` socket or no socket on
+- **DQ-2, the socket's access list under rootless.** The dedicated directory carries a default list so that the socket the daemon creates inherits the Bridge's entry (D103); Docker's rootless pages do not
+  document moving the socket, and whether rootlesskit's copied-up `/run` puts the socket on the host is not shown. If 1.4 shows a `600` socket or no socket on
   the host, record it: the alternatives are a socket-activated forwarder owned by `cirak-ws` or a different check in the Bridge (W7-2 of the older runbook).
 - **DQ-3, a locally built image has no repository digest.** The templates loader requires `name@sha256:<64 hex>` and the provider inspects by that reference; an image built on the host
   (or by T2) has an image id but no repository digest until it is pushed, so W7 needs a registry or the loader needs to accept an image id. Which one is the maintainer's.
