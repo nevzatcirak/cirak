@@ -5,12 +5,16 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -158,11 +162,19 @@ func TestARelayExecNeverCountsAsAnAttachedHumanWhileItRunsOrAfterItEnded(t *test
 
 func TestTheOwnSetOfRelayIdsIsBounded(t *testing.T) {
 	r := newUpRig(t, nil)
-	for i := 0; i < relayIDsKept+50; i++ {
-		r.p.relayKeep(strings.Repeat("a", 60) + string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + "bb")
+	id := func(i int) string { return fmt.Sprintf("%064x", i) }
+	for i := 0; i < 600; i++ { // the literal 512, not the constant: a bound raised with its test must fail; and no loop to a timeout when it is huge
+		r.p.relayKeep(id(i))
 	}
-	if n := r.p.relayKept(); n > relayIDsKept {
-		t.Errorf("%d relay ids kept, bound %d", n, relayIDsKept)
+	if n := r.p.relayKept(); n != 512 {
+		t.Errorf("%d relay ids kept, want exactly 512", n)
+	}
+	own := r.p.ownSnapshot()
+	if _, ok := own[id(0)]; ok {
+		t.Error("the oldest ended id is still kept after 600")
+	}
+	if _, ok := own[id(599)]; !ok {
+		t.Error("the newest ended id is not kept")
 	}
 }
 
@@ -189,7 +201,7 @@ func TestSixtyFourRelayConnectionsAreServedAndTheSixtyFifthIsRefused(t *testing.
 	r := newUpRig(t, nil)
 	up := r.p.relayUpstream(OpenCodePort)
 	var conns []net.Conn
-	for i := 0; i < RelayCap; i++ {
+	for i := 0; i < 64; i++ { // the literal 64: a cap raised with its test must fail
 		c, err := up(context.Background(), wsA)
 		if err != nil {
 			t.Fatalf("connection %d: %v", i+1, err)
@@ -199,8 +211,8 @@ func TestSixtyFourRelayConnectionsAreServedAndTheSixtyFifthIsRefused(t *testing.
 	if _, err := up(context.Background(), wsA); reasonOf(err) != workspace.ReasonRelayBusy {
 		t.Fatalf("the 65th: %v", err)
 	}
-	if n := len(r.d.RelayExecs()); n != RelayCap {
-		t.Errorf("%d relay execs, want %d (the refused one made none)", n, RelayCap)
+	if n := len(r.d.RelayExecs()); n != 64 {
+		t.Errorf("%d relay execs, want 64 (the refused one made none)", n)
 	}
 	_ = conns[0].Close()
 	c, err := up(context.Background(), wsA)
@@ -222,7 +234,7 @@ func TestAConnectionTheRemoteEndedFreesItsSlotAtOnce(t *testing.T) {
 	r.d.RelayDial = func(string, string) (net.Conn, error) { a, b := net.Pipe(); _ = b.Close(); return a, nil } // the port answers and hangs up
 	r.d.Mu.Unlock()
 	up := r.p.relayUpstream(OpenCodePort)
-	for i := 0; i < RelayCap+10; i++ { // never Closed by the caller: the end of the stream frees the slot
+	for i := 0; i < 74; i++ { // never Closed by the caller: the end of the stream frees the slot
 		c, err := up(context.Background(), wsA)
 		if err != nil {
 			t.Fatalf("connection %d: %v", i+1, err)
@@ -389,5 +401,212 @@ func TestTheRelaysStderrIsNeverPartOfTheConnection(t *testing.T) {
 	b, err := io.ReadAll(c) // the relay's end of stream: EOF, with every byte taken off the stream readable first
 	if err != nil || string(b) != "stdout-bytes" {
 		t.Errorf("read %q %v", b, err)
+	}
+}
+
+// ---- review #1575 / #1576 on PR #1570: what the first version did not pin ----
+
+// countFS counts the opens of the apps volume: a walk and hash of the volume is many.
+type countFS struct {
+	fs.FS
+	n *atomic.Int64
+}
+
+func (c countFS) Open(name string) (fs.File, error) { c.n.Add(1); return c.FS.Open(name) }
+
+type stepClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *stepClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *stepClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// P2-1 (#1575): a relayed connection never hashes the whole apps volume. The pin is checked once and its answer kept for a minute (success and refusal alike, fail closed: a changed
+// volume is refused when the minute is over, and nothing turns a refusal into an acceptance without a new check).
+func TestTheAppsVolumeIsHashedOncePerMinuteNotPerConnection(t *testing.T) {
+	var reads atomic.Int64
+	clk := &stepClock{t: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)}
+	tree := goodTree()
+	var mu sync.Mutex
+	cur := fs.FS(tree)
+	r := newUpRig(t, func(c *Config) {
+		c.Templates = appsTemplates(t, digestOf(t, tree), `"claude_cli":true,"agent":true,"code_server":true`)
+		c.AppsFS = func(string) fs.FS { mu.Lock(); defer mu.Unlock(); return countFS{cur, &reads} }
+		c.Now = clk.Now
+	})
+	up := r.p.relayUpstream(CodeServerPort)
+	reads.Store(0)
+	for i := 0; i < 30; i++ {
+		c, err := up(context.Background(), wsA)
+		if err != nil {
+			t.Fatalf("connection %d: %v", i+1, err)
+		}
+		_ = c.Close()
+	}
+	first := reads.Load()
+	if first == 0 || first > 40 {
+		t.Fatalf("30 connections read the volume %d times: want one walk (more than none, fewer than the 30 walks of a check per connection)", first)
+	}
+	clk.add(30 * time.Second)
+	c, err := up(context.Background(), wsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	if reads.Load() != first {
+		t.Errorf("a second walk before the minute was over: %d, was %d", reads.Load(), first)
+	}
+	// the volume changes; within the minute nothing is noticed (the Bridge's own directory is read-only and not group-writable), after it the change is refused
+	changed := fstest.MapFS{}
+	for k, v := range tree {
+		changed[k] = v
+	}
+	changed["bin/cirak-ws-run"] = &fstest.MapFile{Data: []byte("evil"), Mode: 0o755}
+	mu.Lock()
+	cur = changed
+	mu.Unlock()
+	clk.add(40 * time.Second)
+	if _, err := up(context.Background(), wsA); reasonOf(err) != workspace.ReasonAppsVolume {
+		t.Fatalf("a changed volume after the minute: %v", err)
+	}
+	mid := reads.Load()
+	for i := 0; i < 20; i++ {
+		if _, err := up(context.Background(), wsA); reasonOf(err) != workspace.ReasonAppsVolume {
+			t.Fatalf("refusal %d: %v", i+1, err)
+		}
+	}
+	if reads.Load() != mid {
+		t.Errorf("20 refused connections walked the volume %d more times", reads.Load()-mid)
+	}
+	mu.Lock()
+	cur = tree // put back: still refused until the minute is over, then accepted by a new check
+	mu.Unlock()
+	if _, err := up(context.Background(), wsA); reasonOf(err) != workspace.ReasonAppsVolume {
+		t.Errorf("a refusal was turned into an acceptance without a new check: %v", err)
+	}
+	clk.add(61 * time.Second)
+	c, err = up(context.Background(), wsA)
+	if err != nil {
+		t.Fatalf("after the minute with the volume back: %v", err)
+	}
+	_ = c.Close()
+}
+
+// P3-1 (#1575): two goroutines reading one connection lose no byte.
+func TestTwoReadersOfOneConnectionLoseNoByte(t *testing.T) {
+	for run := 0; run < 20; run++ {
+		r := newUpRig(t, nil)
+		r.d.Mu.Lock()
+		r.d.ExecScript = func(so, se io.Writer, raw io.Writer) int {
+			for i := 0; i < 400; i++ {
+				_, _ = so.Write(bytes.Repeat([]byte{byte(i)}, 100))
+			}
+			return 0
+		}
+		r.d.Mu.Unlock()
+		c, err := r.p.relayUpstream(OpenCodePort)(context.Background(), wsA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var total atomic.Int64
+		var wg sync.WaitGroup
+		for k := 0; k < 2; k++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				b := make([]byte, 64)
+				_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
+				for {
+					n, err := c.Read(b)
+					total.Add(int64(n))
+					if err != nil {
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		_ = c.Close()
+		if total.Load() != 40000 {
+			t.Fatalf("run %d: two readers got %d of 40000 bytes", run, total.Load())
+		}
+	}
+}
+
+// P3-4 (#1575 U5): a refused CreateExec gives its slot back; a daemon that answers 500 to every exec never uses the cap up.
+func TestAFailedExecCreateFreesItsSlot(t *testing.T) {
+	r := newUpRig(t, nil)
+	r.d.Mu.Lock()
+	r.d.FailOn = "POST /containers/" + ContainerName(wsA) + "/exec"
+	r.d.Mu.Unlock()
+	up := r.p.relayUpstream(OpenCodePort)
+	for i := 0; i < 70; i++ {
+		if _, err := up(context.Background(), wsA); err == nil || reasonOf(err) == workspace.ReasonRelayBusy {
+			t.Fatalf("attempt %d: %v", i+1, err)
+		}
+	}
+	if n := r.p.relayOpen(wsA); n != 0 {
+		t.Errorf("%d slots held after 70 failed creates", n)
+	}
+	r.d.Mu.Lock()
+	r.d.FailOn = ""
+	r.d.Mu.Unlock()
+	c, err := up(context.Background(), wsA)
+	if err != nil {
+		t.Fatalf("after the daemon recovered: %v", err)
+	}
+	_ = c.Close()
+}
+
+// P3-4 (#1575 U9): the rootless daemon is asserted at the connection, not only at create; a daemon that is not rootless is refused with no exec.
+func TestTheRootlessDaemonIsAssertedAtEveryConnectionThatHasNotProvedIt(t *testing.T) {
+	r := newUpRig(t, nil)
+	r.p.mu.Lock()
+	r.p.ok = false
+	r.p.mu.Unlock()
+	r.d.Mu.Lock()
+	r.d.Rootless = false
+	r.d.Mu.Unlock()
+	if _, err := r.p.relayUpstream(OpenCodePort)(context.Background(), wsA); reasonOf(err) != workspace.ReasonDaemonNotRootless {
+		t.Errorf("a daemon that is not rootless: %v", err)
+	}
+	if n := len(r.d.RelayExecs()); n != 0 {
+		t.Errorf("%d relay execs on a daemon that is not rootless", n)
+	}
+}
+
+// P3-4 (#1575 U6): Close gives the slot and the running id back at once, not when the daemon connection happens to end.
+func TestCloseFreesTheSlotAtOnce(t *testing.T) {
+	r := newUpRig(t, nil)
+	c := r.up(t, OpenCodePort)
+	if n := r.p.relayOpen(wsA); n != 1 {
+		t.Fatalf("%d slots held", n)
+	}
+	_ = c.Close()
+	if n := r.p.relayOpen(wsA); n != 0 {
+		t.Errorf("%d slots held right after Close", n)
+	}
+}
+
+// P3-3 (#1576 U7): the empty environment is the JSON array [], not null, in the very bytes the daemon gets.
+func TestTheRelayExecBodyHasAnEmptyEnvArrayOnTheWire(t *testing.T) {
+	r := newUpRig(t, nil)
+	c := r.up(t, OpenCodePort)
+	_ = c
+	var raw string
+	r.d.Mu.Lock()
+	for _, rq := range r.d.Reqs {
+		if strings.HasSuffix(rq.Path, "/exec") && strings.Contains(string(rq.Body), `"relay"`) {
+			raw = string(rq.Body)
+		}
+	}
+	r.d.Mu.Unlock()
+	if !strings.Contains(raw, `"Env":[]`) || strings.Contains(raw, `"Env":null`) {
+		t.Errorf("the body on the wire: %s", raw)
 	}
 }
