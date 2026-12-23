@@ -76,11 +76,11 @@ func TestTranscriptPageOKGolden(t *testing.T) {
 	for _, want := range []string{
 		`<h1 id="h-main">Docs</h1>`,
 		`<h2 id="run-1-h">Run 1</h2>`,
-		`<span class="badge">completed</span>`,
+		`<span class="chip chip--ok">completed</span>`,
 		`duration 41 s`, `cost $0.0123`,
 		`Prompt, sent by operator, key hash ab12cd34`,
-		`<pre class="msg-text">prompt 1</pre>`,
-		`<pre class="msg-text">hello **there**</pre>`,
+		`<div class="msg-text tr-md"><p>prompt 1</p></div>`,
+		`<div class="msg-text tr-md"><p>hello <strong>there</strong></p></div>`,
 		`<li class="tr-tool"><span class="badge">Read</span> <code>/r/a.go</code> <span class="tr-outcome label">outcome not recorded</span></li>`,
 		`<li class="tr-tool"><span class="badge">Bash</span> <span class="tr-outcome label">outcome not recorded</span></li>`,
 		`subagent thread collapsed: 3 entries not shown`,
@@ -219,8 +219,8 @@ func TestTranscriptOlderRunsCollapseAndOpenByLink(t *testing.T) {
 			t.Errorf("recent run %d body missing", i)
 		}
 	}
-	if !strings.Contains(body, "3 older runs collapsed") {
-		t.Errorf("no collapse note")
+	if !strings.Contains(body, `<details class="tr-older"><summary>Runs 1-3 · 2 min 03 s · $0.04</summary>`) {
+		t.Errorf("no one-line group of the older runs:\n%s", between(t, body, `class="tr-main"`, `<section class="card tr-run"`))
 	}
 	code, one, _ := trGet(t, src, "/session/claudecode/"+trSession+"/transcript?run=2")
 	if code != http.StatusOK || !strings.Contains(one, "body of run 2") || strings.Contains(one, "body of run 5") || !strings.Contains(one, "All runs") {

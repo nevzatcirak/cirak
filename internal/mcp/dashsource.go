@@ -408,7 +408,8 @@ func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []das
 		if r.At.After(lastAt) {
 			lastAt = r.At
 		}
-		if title == "" && r.Kind == claudecode.KindTurnStart {
+		// the title is the first REAL prompt: the create bootstrap prompt is never one (task #1617 item 2)
+		if title == "" && r.Kind == claudecode.KindTurnStart && r.Prompt != claudecode.CirakBootstrapPrompt {
 			title = r.Prompt
 		}
 		switch r.Kind {

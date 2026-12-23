@@ -440,3 +440,4 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
   .tr-layout { grid-template-columns: minmax(0, 1fr) 20rem; align-items: start; }
   .tr-rail { position: sticky; top: calc(var(--topbar-h) + var(--space-3)); }
 }
+.tr-hint { display: inline-block; }

@@ -27,6 +27,9 @@ func (d *dashSource) TranscriptModel(ctx context.Context, harness, id string) (d
 		return dashboard.TranscriptModel{State: dashboard.TranscriptNotReadable, Reason: dashboard.ReasonUnreadable}, nil
 	}
 	m := buildTranscriptModel(res.Records)
+	if d.cl != nil && d.cl.Claude != nil {
+		m.CLIVersion = d.cl.Claude.Version() // the pinned CLI version of this Bridge's configuration; "" when it holds none
+	}
 	m.Partial = res.Partial // the read stopped at its byte bound: older history is not in Runs (the page says so)
 	// the create bootstrap is the FIRST run of the history and carries the fixed bootstrap prompt (runner/create.go); on a partial read the first run read is not the first run
 	if !m.Partial && len(m.Runs) > 0 && m.Runs[0].Prompt == claudecode.CirakBootstrapPrompt {

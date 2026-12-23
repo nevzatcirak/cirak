@@ -164,7 +164,7 @@ func toRow(s Session) sessionRow {
 	root := truncRunes(s.Root, maxRootRunes)
 	return sessionRow{
 		Harness: label, HarnessClass: class, HarnessName: harnessName(label),
-		ID: truncRunes(s.ID, 128), Title: truncRunes(s.Title, maxTitleRunes), Root: root, PathShort: shortPath(root),
+		ID: truncRunes(s.ID, 128), Title: sessionTitle(s.Title, s.Root, s.ID), Root: root, PathShort: shortPath(root),
 		LifecycleRoot: truncRunes(s.LifecycleRoot, maxRootRunes), Archived: s.Archived,
 		State: state, StateLabel: c.Label, StateTone: c.Tone, StateClass: chipClass(c.Tone), Guard: g, GuardText: guardText(g),
 		Current:      truncRunes(s.CurrentExecution, 128),
@@ -789,6 +789,7 @@ func redactRow(red *Redactor, r *sessionRow) {
 type transcriptLine struct {
 	Role  string
 	Text  string
+	HTML  rendered // Text as the closed Markdown subset (markdown.go)
 	At    string
 	AtISO string
 }
@@ -803,7 +804,7 @@ func transcriptRows(lines []TranscriptLine, red *Redactor) []transcriptLine {
 		if text == "" {
 			continue
 		}
-		out = append(out, transcriptLine{Role: l.Role, Text: text, At: fmtTime(l.At), AtISO: isoTime(l.At)})
+		out = append(out, transcriptLine{Role: l.Role, Text: text, HTML: renderMarkdown(text), At: fmtTime(l.At), AtISO: isoTime(l.At)})
 	}
 	return out
 }

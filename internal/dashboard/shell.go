@@ -251,7 +251,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <h2 id="h-transcript">Transcript</h2>
 <p class="label">A short, redacted transcript from the Bridge's history record. Tool calls and their outputs are not listed.</p>
 <ol class="tl-items">
-{{range $.ClaudeTranscript}}<li class="tl-item tl-native"><p class="tl-head"><span class="chip chip--outline">{{.Role}}</span>{{if .AtISO}} <time datetime="{{.AtISO}}" title="{{.At}}">{{.At}}</time>{{end}}</p><pre class="msg-text">{{.Text}}</pre></li>
+{{range $.ClaudeTranscript}}<li class="tl-item tl-native"><p class="tl-head"><span class="chip chip--outline">{{.Role}}</span>{{if .AtISO}} <time datetime="{{.AtISO}}" title="{{.At}}">{{.At}}</time>{{end}}</p><div class="msg-text tr-md">{{.HTML}}</div></li>
 {{end}}</ol>
 </section>{{end}}{{end}}{{end}}
 {{with .Diff}}<section class="changes card" aria-labelledby="h-changes">
@@ -309,7 +309,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </dl>{{end}}
 {{with .Msg}}{{if .Redacted}}<p class="label">{{.Redacted}}</p>{{end}}
 {{range .Parts}}<div class="tl-part">
-{{if .IsText}}<pre class="msg-text">{{.Text}}</pre>{{if .Truncated}}<p class="label">{{.Truncated}}</p>{{end}}{{end}}
+{{if .IsText}}<div class="msg-text tr-md">{{.HTML}}</div>{{if .Truncated}}<p class="label">{{.Truncated}}</p>{{end}}{{end}}
 {{if .IsTool}}<p><span class="badge">{{.Tool}}</span> {{if .Status}}<span class="label">{{.Status}}</span>{{end}}</p>
 {{if .Title}}{{if .Collapsed}}<details class="collapse"><summary>command line (collapsed)</summary><code class="cmd">{{.Title}}</code></details>{{else}}<p><code class="cmd">{{.Title}}</code></p>{{end}}{{end}}
 {{if .ExpandHref}}<p><a class="btn nowrap" href="{{.ExpandHref}}">Show the collapsed output</a></p>{{end}}{{end}}
@@ -354,9 +354,10 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 </div>
 </section>{{end}}{{with .Transcript}}<section class="transcript cards" aria-labelledby="h-main">
-{{with .Head}}<nav class="breadcrumb" aria-label="Breadcrumb"><a href="/sessions">Sessions</a> <span aria-hidden="true">/</span> <span>{{.Title}}</span></nav>
+{{with .Head}}<nav class="breadcrumb" aria-label="Breadcrumb"><a href="/sessions">Sessions</a> <span aria-hidden="true">/</span> <span>{{.Repo}}</span></nav>
 <header class="tr-head"><h1 id="h-main">{{.Title}}</h1>
-<p class="tr-head-chips"><span class="{{.StateClass}}" title="{{.Open}}">{{.StateLabel}}</span> <span class="badge">{{.HarnessName}}</span>{{range .Gaps}} <span class="chip chip--outline">{{.}}</span>{{end}} <code class="chip chip--outline">{{.ShortID}}</code></p>
+<p class="tr-head-chips"><span class="{{.StateClass}}" title="{{.Open}}">{{.StateLabel}}</span> <span class="badge">{{.HarnessName}}</span>{{range .Known}} <span class="chip chip--outline">{{.}}</span>{{end}} <code class="chip chip--outline">{{.ShortID}}</code></p>
+{{if .Unknown}}<p class="label tr-head-evidence">Start evidence: not recorded for {{range $i, $u := .Unknown}}{{if $i}}, {{end}}{{$u}}{{end}}.</p>{{end}}
 <p class="tr-head-actions">{{if $.Transcript.Follow}}<a class="btn btn--primary" href="#tr-live">Follow live</a> {{end}}<a class="btn" href="{{.TimelineHref}}">Open timeline</a> <a class="btn" href="{{.DetailsHref}}">Session details</a>{{if $.Transcript.AllHref}} <a class="btn" href="{{$.Transcript.AllHref}}">All runs</a>{{end}}</p></header>
 {{else}}<h1 id="h-main">Transcript <code>{{.ID}}</code></h1>
 <p class="links"><a href="{{.BackHref}}">Back to the session</a> <a href="{{.TimelineHref}}">Timeline</a>{{if .AllHref}} <a href="{{.AllHref}}">All runs</a>{{end}}</p>
@@ -367,25 +368,23 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{else if .TerminalTail}}<div class="card tr-tail"><h2>Terminal tail</h2><p class="label">{{.Note}}</p>{{if .TailNote}}<p class="label">{{.TailNote}}</p>{{end}}{{if .TailEmpty}}<p>{{.TailEmpty}}</p>{{end}}
 <ol class="tr-items">{{range .Tail}}{{if .Tool}}<li class="tr-tool"><span class="label">{{.Who}}</span> <span class="badge">{{.Tool}}</span>{{if .Time}} <time datetime="{{.TimeI}}">{{.Time}}</time>{{end}}</li>
 {{else if .Result}}<li class="tr-note label">{{.Who}}: tool result (not shown){{if .Time}} <time datetime="{{.TimeI}}">{{.Time}}</time>{{end}}</li>
-{{else}}<li class="tr-prose"><p class="label">{{.Who}}{{if .Time}} <time datetime="{{.TimeI}}">{{.Time}}</time>{{end}}</p><pre class="msg-text">{{.Text}}</pre></li>
+{{else}}<li class="tr-prose"><p class="label">{{.Who}}{{if .Time}} <time datetime="{{.TimeI}}">{{.Time}}</time>{{end}}</p><div class="msg-text tr-md">{{.HTML}}</div></li>
 {{end}}{{end}}</ol></div>
 {{else}}<div class="tr-controls"><nav class="tr-filters tr-seg" aria-label="Transcript filter">{{range .Filters}}<a class="tr-filter" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>
 <form class="tr-search tr-pill" method="get" action="{{.Base}}" role="search"><label class="visually-hidden" for="tr-q">Search the shown text</label><input id="tr-q" type="search" name="q" value="{{.Q}}" maxlength="64" pattern="[A-Za-z0-9 ._:/\-]{1,64}" placeholder="Search the shown text">{{if ne .View "all"}}<input type="hidden" name="view" value="{{.View}}">{{end}}{{if .RunValue}}<input type="hidden" name="run" value="{{.RunValue}}">{{end}} <button type="submit">Search</button></form></div>
-<p class="label">Note: search accepts letters, digits and . _ : / - up to 64 characters; it looks only at the masked text this page shows, never inside a masked value.</p>
 {{if .ProblemsNote}}<p class="label">{{.ProblemsNote}}</p>{{end}}{{if .NoProblems}}<p>{{.NoProblems}}</p>{{end}}{{if .NoMatch}}<p>{{.NoMatch}}</p>{{end}}
-<p class="label">{{.Note}}</p>{{if .Partial}}<p class="label">{{.Partial}}</p>{{end}}{{if .Trimmed}}<p class="label">{{.Trimmed}}</p>{{end}}{{if .Older}}<p class="label">{{.Older}}</p>{{end}}
-{{range .Runs}}{{if .Collapsed}}<p class="tr-run-line" id="{{.Anchor}}">Run {{.N}}: <span class="badge">{{.StateText}}</span>{{if .Denials}} <span class="badge">{{.Denials}}</span>{{end}} <time datetime="{{.StartedI}}">{{.Started}}</time>, {{.Duration}}{{if .OnlyHref}} <a href="{{.OnlyHref}}">Open run {{.N}}</a>{{end}}</p>
-{{else}}<section class="card tr-run" id="{{.Anchor}}" aria-labelledby="{{.Anchor}}-h">
-<header class="tr-run-head"><h2 id="{{.Anchor}}-h">Run {{.N}}</h2> <span class="badge">{{.StateText}}</span>{{if .Denials}} <span class="badge">{{.Denials}}</span>{{end}} <span class="tr-run-meta">started <time datetime="{{.StartedI}}">{{.Started}}</time>, duration {{.Duration}}, cost {{.Cost}}</span></header>
+<div class="tr-notes label"><span>{{.NoteShort}}</span> <details class="tr-hint"><summary aria-label="More about this page">?</summary><p>{{.Note}}</p><p>Search accepts letters, digits and . _ : / - up to 64 characters; it looks only at the masked text this page shows, never inside a masked value.</p></details></div>{{if .Partial}}<p class="label">{{.Partial}}</p>{{end}}{{if .Trimmed}}<p class="label">{{.Trimmed}}</p>{{end}}{{with .OlderGroup}}<details class="tr-older"><summary>{{.Summary}}</summary><ul class="tr-older-list">{{range .Runs}}<li class="tr-run-line" id="{{.Anchor}}">Run {{.N}}: <span class="{{.StateClass}}">{{.StateText}}</span>{{if .Denials}} <span class="{{.DenialClass}}">{{.Denials}}</span>{{end}} <time datetime="{{.StartedI}}">{{.Started}}</time>, {{.Duration}}{{if .OnlyHref}} <a href="{{.OnlyHref}}">Open run {{.N}}</a>{{end}}</li>{{end}}</ul></details>
+{{end}}{{range .Runs}}<section class="card tr-run" id="{{.Anchor}}" aria-labelledby="{{.Anchor}}-h">
+<header class="tr-run-head"><h2 id="{{.Anchor}}-h">Run {{.N}}</h2> <span class="{{.StateClass}}">{{.StateText}}</span>{{if .Denials}} <span class="{{.DenialClass}}">{{.Denials}}</span>{{end}} <span class="tr-run-meta">started <time datetime="{{.StartedI}}">{{.Started}}</time>, duration {{.Duration}}, cost {{.Cost}}</span></header>
 {{if .Denials}}<p class="tr-denied">{{.Denials}}: the run ended on a permission denial; the denied call and its reason are not recorded.</p>{{end}}
-<div class="tr-prompt"><p class="label">Prompt, {{.Source}}</p><pre class="msg-text">{{.Prompt}}</pre></div>
-<ol class="tr-items"{{if .Live}} id="tr-live-items"{{end}}>{{range .Items}}{{if .Prose}}<li class="tr-prose"><pre class="msg-text">{{.Text}}</pre></li>
+<div class="tr-prompt"><p class="label">Prompt, {{.Source}}</p><div class="msg-text tr-md">{{.PromptHTML}}</div></div>
+<ol class="tr-items"{{if .Live}} id="tr-live-items"{{end}}>{{range .Items}}{{if .Prose}}<li class="tr-prose"><div class="msg-text tr-md">{{.HTML}}</div></li>
 {{else if .Tool}}<li class="tr-tool"><span class="badge">{{.Name}}</span>{{if .PathText}} <code>{{.PathText}}</code>{{end}} <span class="tr-outcome label">outcome not recorded</span>{{if .InputHref}} <a href="{{.InputHref}}">show input</a> <a href="{{.OutputHref}}">show output</a>{{end}}</li>
 {{else if .Label}}<li class="tr-note label">{{.Note}}</li>
 {{end}}{{end}}</ol>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 </section>
-{{end}}{{end}}{{if .Follow}}<div id="tr-live-runs"></div>
+{{end}}{{if .Follow}}<div id="tr-live-runs"></div>
 <div id="tr-live" hidden data-tail="{{.TailHref}}" data-after="{{.After}}"><p class="label">Following live: new entries are added below while you are at the end of the page.</p><p id="tr-live-say" class="label" aria-live="polite"></p></div>
 {{end}}{{end}}</div>
 {{with .Rail}}<aside class="tr-rail" aria-labelledby="rail-h">
