@@ -23,12 +23,14 @@ import (
 // error once expired (A1.3). The absolute time is in the title.
 type topBadge struct {
 	Text, Class, Title string
+	Soon               bool
 }
 
 // expiryBadge turns the token's expiry into the badge text.
 func expiryBadge(now, expires time.Time) topBadge {
 	left := expires.Sub(now)
-	b := topBadge{Title: "Connector token expiry " + fmtTime(expires)}
+	// Soon: it expires within a week or already has. On a phone only such a token stays in the top row; the rest waits in the menu.
+	b := topBadge{Title: "Connector token expiry " + fmtTime(expires), Soon: left < 7*24*time.Hour}
 	switch {
 	case left <= 0:
 		b.Text, b.Class = "Token expired", chipClass("error")
