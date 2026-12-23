@@ -43,26 +43,47 @@ func TestW7RunbookTemplateLoadsWithTheRealLoader(t *testing.T) {
 	}
 }
 
-// W7-NO-RESTART (#1645): a user service gets its supplementary groups from the user manager that starts it, so a restart of the unit alone never brings
-// `cirak-wsx` or `cirak-ws-sock` into the Bridge. The runbook must say so, give the ordered stop/restart-the-manager/start step, and record the access-list
-// alternative as a design question with what the code checks against it.
-func TestW7RunbookNewGroupsNeedTheManagerRestartAndSaySo(t *testing.T) {
+// F1652-FIX (#1666, after review #1656 and D103): Part A restarts nothing and asks the manager that runs the unit. The pins below are whole lines of the page (not substrings that
+// also occur in prose), so that removing a step or reversing its meaning fails a test. The access-list lines themselves are pinned by runbook_w7acl_test.go (W7-ACL, #1659).
+
+func w7Lines(rb string) map[string]bool {
+	m := map[string]bool{}
+	for _, l := range strings.Split(rb, "\n") {
+		m[l] = true
+	}
+	return m
+}
+
+func TestW7RunbookPartAAsksTheUserManagerAndRestartsNothing(t *testing.T) {
 	rb := readW7Runbook(t)
+	lines := w7Lines(rb)
 	for _, want := range []string{
-		"### 1.2a New groups reach the Bridge only with a restart of its user manager",
-		"restart of `$UNIT` alone does not",
-		"user@$(id -u cirak).service",
-		"Groups:",
-		"stop the workers first",
-		"DQ-6",
-		"access list",
-		"`PinDirs`",
+		`UCTL="systemctl --user --machine=cirak@.host"   # the manager that runs $UNIT when the Bridge is a ` + "`systemd --user`" + ` unit (as docs/deploy/OPENCODE-SEPARATE-USER.md assumes); for a system unit such as packaging/cirak.service set UCTL=systemctl`,
+		`ps -o rss=,vsz=,etimes= -p "$($UCTL show -p MainPID --value $UNIT)"`,
+		`ps -o rss=,vsz= -p "$($UCTL show -p MainPID --value $UNIT)"`,
+		"- **DQ-6 (decided by D103; built by W7-ACL, #1659).** Whether an access list could replace the groups `cirak-wsx` and `cirak-ws-sock` was this page's question in #1652; the maintainer chose named access-list entries, so no group is added to `cirak` and nothing restarts its user manager. The entries and modes in 1.4 and 2.2 are the ones `PinDirs` and `CheckSocket` check (PR #1667). What stays open is only what that PR marks UNVERIFIED: the rootless daemon's own `bind` taking the socket's default entries (DQ-2), and a sub-uid's files (4.2, 4.5).",
 	} {
-		if !strings.Contains(rb, want) {
-			t.Errorf("the W7 runbook lacks %q", want)
+		if !lines[want] {
+			t.Errorf("the W7 runbook has no line %q", want)
 		}
 	}
-	if strings.Contains(rb, "only after a restart of\n`$UNIT`") || strings.Contains(rb, "next restart of `$UNIT` (nothing here needs them in the running Bridge)") {
-		t.Error("the runbook still says a restart of $UNIT brings the new groups")
+	// the central sentence of the intro: whole, in order
+	for _, want := range []string{
+		"**No step of this page restarts the live Bridge, and none restarts `cirak`'s user manager** (which also carries the workers and the console): no group is added to `cirak` (D103), and an\n  access-list entry takes effect at once. Two things would restart the Bridge,",
+	} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the W7 runbook lacks the intro sentence %q", want)
+		}
+	}
+	// no line of the page asks the system manager about the Bridge's unit, and none restarts a user manager or brings a group into cirak
+	for l := range lines {
+		if strings.Contains(l, "systemctl show -p MainPID --value $UNIT") || strings.Contains(l, "restart user@") || strings.Contains(l, "usermod -aG") || strings.Contains(l, "gpasswd -a") {
+			t.Errorf("a line of the W7 runbook asks the wrong manager, restarts one or adds a group: %q", l)
+		}
+	}
+	for _, banned := range []string{"### 1.2a", "(a) the groups of 1.2 reach the running Bridge"} {
+		if strings.Contains(rb, banned) {
+			t.Errorf("the W7 runbook still has %q", banned)
+		}
 	}
 }
