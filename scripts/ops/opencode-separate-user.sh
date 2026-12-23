@@ -28,10 +28,11 @@ RECORD_DIR=${RECORD_DIR:-/root/cirak-h1}
 TIOCSTI_FILE=${TIOCSTI_FILE:-/proc/sys/dev/tty/legacy_tiocsti}
 CGROUP_ROOT=${CGROUP_ROOT:-/sys/fs/cgroup/user.slice}
 
-say()  { printf '%s\n' "$*"; }
-ok()   { printf 'ok     %s\n' "$*"; }
-warn() { printf 'warn   %s\n' "$*"; }
-die()  { printf 'STOP   %s\n' "$*" >&2; exit 1; }
+# "|| true": when the terminal is gone a message must not end the way back to the old server.
+say()  { printf '%s\n' "$*" || true; }
+ok()   { printf 'ok     %s\n' "$*" || true; }
+warn() { printf 'warn   %s\n' "$*" || true; }
+die()  { printf 'STOP   %s\n' "$*" >&2 || true; exit 1; }
 
 trap 'printf "STOP   unexpected error at line %s; repeat the same command, or go back with: %s rollback\n" "$LINENO" "$0" >&2' ERR
 
@@ -77,7 +78,7 @@ preflight() {
   local bad=0 d s url
   [ -d "$WS" ] && [ ! -L "$WS" ] || die "$WS is not a directory"
   as_old test -x "$OLD_HOME/.opencode/bin/opencode" && ok "OpenCode binary found" || die "no OpenCode binary in $OLD_HOME/.opencode/bin"
-  command -v jq >/dev/null || die "jq is missing"
+  for s in jq curl git; do command -v "$s" >/dev/null || die "$s is missing"; done
   as_old test -r "$OLD_HOME/$BRIDGE_CONFIG" || die "the Bridge's config was not found: $OLD_HOME/$BRIDGE_CONFIG"
   url=$(as_old jq -r '.harness.opencode.url // empty' "$OLD_HOME/$BRIDGE_CONFIG")
   if [ "$url" = "http://127.0.0.1:$PORT" ]; then ok "the Bridge uses this server: $url"; else warn "the Bridge uses '$url', this script port $PORT"; bad=1; fi
@@ -287,7 +288,10 @@ verify() {
   private "the Bridge's config" "$OLD_HOME/.config/cirak"
   private "$OLD_USER's Claude directory" "$OLD_HOME/.claude"
   tok=$(as_old jq -r '.token.file // empty' "$OLD_HOME/$BRIDGE_CONFIG")
-  [ -z "$tok" ] || private "the connector token file" "$tok"
+  if [ -n "$tok" ]; then
+    expect "control: $OLD_USER reads the connector token file" as_old test -r "$tok"
+    denied "$NEW_USER cannot read the connector token file" as_new test -r "$tok"
+  fi
   private "the workspace directory" "$WS"
   while IFS= read -r -d '' e; do
     for s in $SHARED; do [ "$e" = "$WS/$s" ] && continue 2; done
