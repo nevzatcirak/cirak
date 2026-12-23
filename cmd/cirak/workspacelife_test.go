@@ -1,0 +1,416 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/audit"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
+)
+
+// WIRE-1f (task #1588): the lifecycle manager of the running Bridge, tested with a fake clock and fakes of the daemon side (the manager's own behaviour is wslife's tests).
+
+type lifeStore struct {
+	mu   sync.Mutex
+	recs map[workspace.ID]workspace.Record
+}
+
+func (s *lifeStore) Records(context.Context) ([]workspace.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []workspace.Record
+	for _, r := range s.recs {
+		out = append(out, r)
+	}
+	return out, nil
+}
+func (s *lifeStore) Put(_ context.Context, r workspace.Record) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recs[r.ID] = r
+	return nil
+}
+func (s *lifeStore) Remove(context.Context, workspace.ID) error { return nil }
+
+type lifeDaemon struct {
+	mu       sync.Mutex
+	st       map[workspace.ID]workspace.Status
+	humans   int
+	reliable bool
+	events   []string
+	healthy  bool
+}
+
+func (d *lifeDaemon) Start(_ context.Context, id workspace.ID) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.events = append(d.events, "start")
+	d.st[id] = workspace.StatusRunning
+	return nil
+}
+func (d *lifeDaemon) Stop(_ context.Context, id workspace.ID) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.events = append(d.events, "stop")
+	d.st[id] = workspace.StatusStopped
+	return nil
+}
+func (d *lifeDaemon) Status(_ context.Context, id workspace.ID) (workspace.Status, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.st[id], nil
+}
+func (d *lifeDaemon) Attached(context.Context, workspace.ID) (int, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.healthy {
+		return 0, false, errors.New("daemon does not answer")
+	}
+	return d.humans, d.reliable, nil
+}
+func (d *lifeDaemon) log() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.events...)
+}
+
+type lifeAudit struct {
+	mu    sync.Mutex
+	lines []string
+	fail  bool
+}
+
+func (a *lifeAudit) Line(_ context.Context, phase string, l wslife.Line) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fail {
+		return errors.New("journal")
+	}
+	if _, err := audit.CheckForTesting(phase, auditFields(phase, l)); err != nil {
+		return err // every line must be one the real writer accepts
+	}
+	a.lines = append(a.lines, phase+":"+l.Transition+":"+l.Reason+":"+l.Outcome)
+	return nil
+}
+func (a *lifeAudit) all() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.lines...)
+}
+
+type lifeChild struct {
+	exit   runner.Exit
+	waited bool
+}
+
+func (c *lifeChild) Stdout() io.Reader              { return strings.NewReader("") }
+func (c *lifeChild) WriteStdin([]byte) (int, error) { return 0, nil }
+func (c *lifeChild) CloseStdin() error              { return nil }
+func (c *lifeChild) Signal(runner.Signal) error     { return nil }
+func (c *lifeChild) Wait() runner.Exit              { c.waited = true; return c.exit }
+func (c *lifeChild) GroupEmpty() (bool, error)      { return true, nil }
+func (c *lifeChild) Pid() int                       { return 0 }
+func (c *lifeChild) Stderr() []byte                 { return nil }
+
+type lifeInner struct {
+	mu     sync.Mutex
+	starts int
+	order  *lifeDaemon
+	child  *lifeChild
+}
+
+func (s *lifeInner) Start(runner.Spec) (runner.Child, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starts++
+	if s.order != nil {
+		s.order.mu.Lock()
+		s.order.events = append(s.order.events, "child")
+		s.order.mu.Unlock()
+	}
+	return s.child, nil
+}
+
+type lifeRig struct {
+	d     *lifeDaemon
+	st    *lifeStore
+	aud   *lifeAudit
+	life  *workspaceLife
+	sp    runner.Spawner
+	inner *lifeInner
+	host  *lifeInner
+	id    workspace.ID
+	state string
+	now   time.Time
+	mu    sync.Mutex
+}
+
+func (r *lifeRig) clock() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.now }
+func (r *lifeRig) advance(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.now = r.now.Add(d)
+}
+
+func newLifeRig(t *testing.T, status workspace.Status) *lifeRig {
+	t.Helper()
+	id := workspaceIDFor("b1", "/srv/go")
+	r := &lifeRig{id: id, state: "/var/state", now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	r.d = &lifeDaemon{st: map[workspace.ID]workspace.Status{id: status}, reliable: true, healthy: true}
+	r.st = &lifeStore{recs: map[workspace.ID]workspace.Record{id: {ID: id, Template: "go-worker", Root: "/srv/go", Status: status, CreatedAt: r.now, UpdatedAt: r.now}}}
+	r.aud = &lifeAudit{}
+	r.inner = &lifeInner{order: r.d, child: &lifeChild{}}
+	r.host = &lifeInner{child: &lifeChild{}}
+	r.life = newWorkspaceLife(lifeDeps{provider: r.d, records: workspace.NewRegistry(r.st), audit: r.aud, now: r.clock, healthWait: 20 * time.Millisecond, healthEvery: 5 * time.Millisecond})
+	router := newWorkspaceRouter(r.state, r.host, func(workspace.ID) (runner.Spawner, error) { return r.inner, nil })
+	r.sp = r.life.wrap(router)
+	t.Cleanup(r.life.Close)
+	return r
+}
+
+func (r *lifeRig) spec() runner.Spec { return runner.Spec{Dir: r.state + "/" + string(r.id) + "/work"} }
+
+func TestARunInAStoppedWorkspaceStartsItFirstAndIsAuditedOnce(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusStopped)
+	if _, err := r.sp.Start(r.spec()); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.d.log(), ","); got != "start,child" {
+		t.Errorf("the workspace is started and checked before the child exists: %s", got)
+	}
+	want := []string{"attempt:start:autostart:", "result:start:autostart:done"}
+	if got := r.aud.all(); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("audit lines %v, want %v", got, want)
+	}
+}
+
+func TestARunInARunningWorkspaceIsNotRestartedAndWritesNoLine(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusRunning)
+	if _, err := r.sp.Start(r.spec()); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.d.log(), ","); got != "child" {
+		t.Errorf("events %s", got)
+	}
+	if n := len(r.aud.all()); n != 0 {
+		t.Errorf("a running workspace needs no transition: %v", r.aud.all())
+	}
+}
+
+func TestAWorkspaceThatIsNotHealthyGetsNoRunAndItsRecordSaysFailed(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusStopped)
+	r.d.healthy = false
+	if _, err := r.sp.Start(r.spec()); err == nil {
+		t.Fatal("a workspace whose health never passes must refuse the run")
+	}
+	if r.inner.starts != 0 {
+		t.Error("a child was started in a workspace nobody could check")
+	}
+	rec, _ := workspace.NewRegistry(r.st).Get(context.Background(), r.id)
+	if rec.Status != workspace.StatusFailed {
+		t.Errorf("record %v: the health failure is the workspace's state in the console", rec.Status)
+	}
+	if got := strings.Join(r.aud.all(), "|"); !strings.Contains(got, "result:start:") || !strings.Contains(got, ":failed") {
+		t.Errorf("the failed start has its outcome line: %s", got)
+	}
+}
+
+func TestAnIdleWorkspaceIsStoppedAfterTheIdleLimitAndNotBefore(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusRunning)
+	c, err := r.sp.Start(r.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Wait()
+	ctx := context.Background()
+	r.advance(59 * time.Minute)
+	if err := r.life.mgr.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
+		t.Fatal("stopped before idle_stop_minutes")
+	}
+	r.advance(2 * time.Minute)
+	if err := r.life.mgr.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusStopped {
+		t.Fatal("not stopped after idle_stop_minutes")
+	}
+	if got := r.aud.all(); len(got) != 2 || got[0] != "attempt:stop:idle_stop:" || got[1] != "result:stop:idle_stop:done" {
+		t.Errorf("one audit pair per stop: %v", got)
+	}
+}
+
+func TestAWorkspaceIsNeverIdleWhileARunLivesOrItsEndIsUnknown(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		prep func(r *lifeRig)
+	}{
+		{"a run that has not ended", func(r *lifeRig) {
+			if _, err := r.sp.Start(r.spec()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a run whose exit status is unknown", func(r *lifeRig) {
+			r.inner.child.exit = runner.Exit{Unknown: true}
+			c, err := r.sp.Start(r.spec())
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Wait()
+		}},
+		{"an attached human", func(r *lifeRig) { r.d.humans = 1 }},
+		{"a daemon that cannot count humans", func(r *lifeRig) { r.d.reliable = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLifeRig(t, workspace.StatusRunning)
+			tc.prep(r)
+			r.advance(48 * time.Hour)
+			_ = r.life.mgr.Tick(ctx)
+			if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
+				t.Errorf("%s: the workspace was stopped", tc.name)
+			}
+		})
+	}
+}
+
+func TestAnAuditLineThatCannotBeWrittenStopsNothing(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusRunning)
+	r.aud.fail = true
+	r.advance(48 * time.Hour)
+	_ = r.life.mgr.Tick(context.Background())
+	if s, _ := r.d.Status(context.Background(), r.id); s != workspace.StatusRunning {
+		t.Error("a transition ran without its intent line")
+	}
+}
+
+func TestARunOutsideTheStateDirectoryNeverTouchesTheManager(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusStopped)
+	if _, err := r.sp.Start(runner.Spec{Dir: "/srv/go"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.host.starts != 1 || r.inner.starts != 0 || len(r.d.log()) != 0 || len(r.aud.all()) != 0 {
+		t.Errorf("host %d workspace %d events %v lines %v", r.host.starts, r.inner.starts, r.d.log(), r.aud.all())
+	}
+	if _, err := r.sp.Start(runner.Spec{Dir: r.state + "/" + string(r.id) + "/claude"}); err == nil {
+		t.Error("a path inside the state directory that is not a work directory is still refused")
+	}
+}
+
+func TestNothingIsExportedArchivedOrDeletedByTheBridgesManager(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusStopped)
+	r.advance(400 * 24 * time.Hour)
+	_ = r.life.mgr.Tick(context.Background())
+	if len(r.aud.all()) != 0 || len(r.d.log()) != 0 {
+		t.Errorf("a long-stopped workspace is left as it is (dormancy and delete are off): %v %v", r.aud.all(), r.d.log())
+	}
+}
+
+func TestTheAuditLineShapesAreOnesTheWriterAccepts(t *testing.T) {
+	id := workspaceIDFor("b1", "/srv/go")
+	for _, tc := range []struct {
+		phase string
+		l     wslife.Line
+	}{
+		{wslife.PhaseAttempt, wslife.Line{Transition: "stop", Reason: "idle_stop", Workspace: id}},
+		{wslife.PhaseResult, wslife.Line{Transition: "stop", Outcome: "done", Reason: "idle_stop", Workspace: id}},
+		{wslife.PhaseResult, wslife.Line{Transition: "start", Outcome: "failed", Reason: "health_failed_compute_up", Workspace: id}},
+		{wslife.PhaseRefused, wslife.Line{Transition: "start", Outcome: "refused", Reason: "start_cap", Workspace: id}},
+	} {
+		if _, err := audit.CheckForTesting(tc.phase, auditFields(tc.phase, tc.l)); err != nil {
+			t.Errorf("%s %+v: %v", tc.phase, tc.l, err)
+		}
+	}
+}
+
+func TestTheBridgeStartsAndStopsTheLifecycleAndWrapsTheSpawner(t *testing.T) {
+	main := readSource(t, "main.go")
+	if !strings.Contains(main, "wsrt.StartLifecycle()") {
+		t.Error("main.go does not start the lifecycle manager")
+	}
+	rt := readSource(t, "workspaceruntime.go")
+	for _, want := range []string{"r.life.wrap(router)", "r.life.Close()", "newWorkspaceLife(lifeDeps{"} {
+		if !strings.Contains(rt, want) {
+			t.Errorf("workspaceruntime.go lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"Source:", "Sessions:", "Deleter:"} {
+		if strings.Contains(readSource(t, "workspacelife.go"), bad) {
+			t.Errorf("workspacelife.go gives the manager %s: dormancy and delete stay off (D67 Q2)", bad)
+		}
+	}
+}
+
+func TestTheLifecycleLoopTicksAndCloseStopsIt(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusRunning)
+	r.advance(48 * time.Hour)
+	r.life.start(5 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if s, _ := r.d.Status(context.Background(), r.id); s == workspace.StatusStopped {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s, _ := r.d.Status(context.Background(), r.id); s != workspace.StatusStopped {
+		t.Fatal("the loop never stopped an idle workspace")
+	}
+	r.life.Close()
+	r.life.Close() // twice is safe
+	var nilLife *workspaceLife
+	nilLife.Close()
+}
+
+func TestTheHealthCheckNeedsARunningContainerAndAnAnsweringDaemon(t *testing.T) {
+	ctx := context.Background()
+	r := newLifeRig(t, workspace.StatusRunning)
+	h := healthOf(r.d)
+	if err := h(ctx, r.id); err != nil {
+		t.Fatalf("a running container whose daemon answers: %v", err)
+	}
+	r.d.st[r.id] = workspace.StatusStopped
+	if h(ctx, r.id) == nil {
+		t.Error("a stopped container passed")
+	}
+	r.d.st[r.id] = workspace.StatusRunning
+	r.d.healthy = false
+	if h(ctx, r.id) == nil {
+		t.Error("a daemon that cannot list the exec instances passed")
+	}
+}
+
+func TestAChildThatIsWaitedForTwiceEndsItsEvidenceOnce(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusRunning)
+	c, err := r.sp.Start(r.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := r.life.act.Activity(context.Background(), r.id); a.Running != 1 || a.Submitting != 0 {
+		t.Fatalf("a live run is one running, nothing submitting: %+v", a)
+	}
+	c.Wait()
+	c.Wait()
+	if a, _ := r.life.act.Activity(context.Background(), r.id); a.Running != 0 || a.Unknown != 0 || a.GuardHeld {
+		t.Errorf("after the end: %+v", a)
+	}
+}
+
+func TestAfterCloseTheLoopTicksNoMore(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusRunning)
+	r.advance(48 * time.Hour)
+	r.life.start(5 * time.Millisecond)
+	r.life.Close()
+	time.Sleep(60 * time.Millisecond)
+	if s, _ := r.d.Status(context.Background(), r.id); s != workspace.StatusRunning {
+		t.Error("the loop stopped a workspace after Close")
+	}
+}

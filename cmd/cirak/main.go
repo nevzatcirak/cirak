@@ -185,6 +185,7 @@ func main() {
 	defer wsrt.Close()
 	if wsrt != nil {
 		claudeSpawnerOverride = wsrt.Spawner(runner.ExecSpawner{})
+		wsrt.StartLifecycle() // WIRE-1f: idle stop of the workspaces, on the Bridge's own evidence (stopped by Close)
 	}
 	claude, err := openClaudeAt(env, nil, splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)), allSessions, cfg.readOnly, cfgLoaded.path)
 	if err != nil {

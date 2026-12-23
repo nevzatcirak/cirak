@@ -495,8 +495,8 @@ reachable without a create path. Waits for: #1528 and DQ-4.
 
 ### 5.1 Idle stop and restart (W5)
 
-**RUNNABLE** by hand (stop and start the probe container and time them); **BLOCKED** through the Bridge (W5's idle stop, the `unknown`-execution and attached-human rules, autostart
-with a health check: no wiring). Who: `cirak-ws`. Console: yes (stop and start of a workspace are console buttons in A2).
+**RUNNABLE** by hand (stop and start the probe container and time them) and, since WIRE-1f (#1588), **RUNNABLE** through the Bridge for the idle stop (see below); the restart on the next prompt through the Bridge still
+waits for a session in a workspace (WIRE-1e part 2). Who: `cirak-ws`. Console: yes (stop and start of a workspace are console buttons in A2).
 
 ```
 # root starts; runs as cirak-ws
@@ -509,9 +509,14 @@ ws docker exec cirak-w7-probe sh -c 'ls /tmp; ls /work'
 PASS: `stop` returns in under 10 s (`sleep` as PID 1 ignores SIGTERM, so up to the 10 s timeout is expected: record the time), `start` in a few seconds; after the restart `/tmp` is
 **empty** (a tmpfs) and `/work` holds what it held (a bind). Record both times: they bound W5's autostart window.
 
-Waits for: DQ-5 of this page (section 9; not #1528's DQ-5), through the Bridge (no task wires `wslife`'s idle stop and start into the Bridge).
+Through the Bridge (idle stop, WIRE-1f): with `workspace.provider docker` and a registered, running workspace nobody uses (no run, no exec instance but the Bridge's own), set `idle_stop_minutes` to its minimum, 10, and wait 11 minutes:
+the container is stopped and the Bridge's journal has two `workspace_transition` lines (`phase=attempt`, then `phase=result outcome=done`, `transition=stop reason=idle_stop`). Keep a `docker exec ... sleep 600` open in the
+container for a second run: nothing is stopped while it lives. Record the minutes. The restart through the Bridge (a prompt to a stopped workspace: `transition=start reason=autostart`, the health wait, then the run) is built
+and tested against fakes only; it needs a Claude session in the workspace, which waits for WIRE-1e part 2.
 
-Verdict line: `5.1: stop <s> s, start <s> s, /tmp emptied yes|no, /work kept yes|no (by hand); W5 through the Bridge BLOCKED`.
+Waits for: DQ-5 of this page (section 9; not #1528's DQ-5) for the by-hand timings; WIRE-1e part 2 for the restart through the Bridge.
+
+Verdict line: `5.1: stop <s> s, start <s> s, /tmp emptied yes|no, /work kept yes|no (by hand); idle stop through the Bridge <m> min (by hand: tick is one minute); autostart through the Bridge BLOCKED (WIRE-1e part 2)`.
 
 ### 5.2 Delete (W6, opt-in)
 
