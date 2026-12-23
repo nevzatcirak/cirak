@@ -96,7 +96,7 @@ func TestOneProfilePageShowsFingerprintsAndExpiryAndNeverAValue(t *testing.T) {
 		t.Fatalf("%d", rec.Code)
 	}
 	for _, want := range []string{
-		`<h1 id="h-main">Profile <code>default</code></h1>`, "version 4", "<dd>the default</dd>", "<code>claude-opus-5-5</code>", "<dd>Cirak Worker</dd>",
+		`<h1 id="h-main">Profile <code>default</code></h1>`, "version 4", `value="the default"`, `value="claude-opus-5-5"`, `value="Cirak Worker"`,
 		`<tr data-secret="github_token"><td><code>github_token</code></td><td><code>0a1b2c3d</code></td><td>2026-12-20 12:00 UTC</td><td><span class="chip chip--error">2026-12-26 (5 days)</span></td><td><button class="btn" type="button" data-delete="github_token" aria-label="Delete the secret github_token" hidden>Delete</button></td></tr>`,
 		`<span class="chip chip--warn">2027-01-15 (25 days)</span>`, `<span class="chip chip--error">expired 2026-12-20</span>`, "<td>none entered</td>", "<td>2027-07-09</td>",
 		"write-only", "is never shown",

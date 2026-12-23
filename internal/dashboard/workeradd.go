@@ -66,13 +66,14 @@ var (
 )
 
 type workerAddView struct {
-	Title, Operator, Label string
-	Note                   string
-	BlockedText            string
-	Enabled                bool
-	Job                    *workerAddJobView
-	Refresh                bool
-	GenericURL             string
+	Title string
+	topBar
+	Note        string
+	BlockedText string
+	Enabled     bool
+	Job         *workerAddJobView
+	Refresh     bool
+	GenericURL  string
 }
 
 type workerAddJobView struct {
@@ -93,21 +94,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-<header class="topbar"><div class="wrap bar">
-<span class="brand">Cirak</span>
-<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main"><ul>
-<li><a href="/">Overview</a></li>
-<li><a href="/sessions">Sessions</a></li>
-<li><a href="/audit">Audit</a></li>
-<li><a href="/health">Health</a></li>
-</ul></nav>
-<div class="menu-extra">
-{{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
-{{end}}{{if .Label}}<span class="label" id="instance">{{.Label}}</span>
-{{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-</div></div></details>
-</div></header>
-<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Add a worker</h1>
 <div class="card">
@@ -151,7 +138,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html
 // workerAddHandler serves GET /workers/add and GET /workers/add/{name}.
 func (d *dash) workerAddHandler(name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v := workerAddView{Title: "Add a worker - Cirak", Operator: operatorFrom(r.Context()), Label: d.label, GenericURL: genericTokenURL}
+		v := workerAddView{Title: "Add a worker - Cirak", topBar: d.topBarFor(r.Context(), ""), GenericURL: genericTokenURL}
 		status := http.StatusOK
 		if d.workerAdd == nil {
 			v.Note = "Adding a worker from the console is not enabled on this Bridge."
