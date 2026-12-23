@@ -607,3 +607,36 @@ func TestRunbookSaysTheUmaskDoesNotMakeASecretPrivateInASharedRoot(t *testing.T)
 		}
 	}
 }
+
+// #1665 / #1643: the carried-variables file of the script is in the runbook with what the script does to it: the names that are never carried (read from the script's
+// own list), the 0600 file written by the new user, the EnvironmentFile= with the dash, the multi-line stop, the probe, and that rollback keeps the home with the keys.
+func TestRunbookFollowsTheCarriedVariablesOfTheScript(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	sh := docText(t, "scripts/ops/opencode-separate-user.sh")
+	m := regexp.MustCompile(`(?m)^    HOME\|[^)]*\) return 1 ;;$`).FindString(sh)
+	if m == "" {
+		t.Fatal("the script's own_variable list was not found: update the runbook and this test")
+	}
+	listed := strings.Split(strings.TrimSuffix(strings.TrimSpace(m), ") return 1 ;;"), "|")
+	if !strings.Contains(sh, "env_names \"$opid\" | grep -c '^OPENCODE_SERVER_'") {
+		t.Error("check no longer refuses an OPENCODE_SERVER_* variable of the server: the runbook says it is never carried because it is refused")
+	}
+	for _, n := range []string{"OPENCODE_SERVER_*", "CIRAK_*", "LD_*", "NODE_OPTIONS"} {
+		if n != "OPENCODE_SERVER_*" && !inList(listed, n) {
+			t.Errorf("the script's own_variable list no longer excludes %s (the runbook says it is never carried)", n)
+		}
+		if !strings.Contains(rb, "`"+n+"`") {
+			t.Errorf("the script never carries %s and the runbook does not name it", n)
+		}
+	}
+	for _, want := range []string{"never carried", "carry_variables", "~/.config/cirak-oc/opencode.env", "`0600`", "`EnvironmentFile=-`", "more than one line", "the server has the variable X", "`rollback` does not remove them"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks %q (the script carries variables into opencode.env)", want)
+		}
+	}
+	for _, want := range []string{"umask 077; mkdir -p ~/.config/cirak-oc", `expect "the server has the variable $e" grep -qxF`, "has more than one line"} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("the script no longer has %q: update the runbook's carried-variables text", want)
+		}
+	}
+}
