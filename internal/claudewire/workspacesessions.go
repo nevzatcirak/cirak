@@ -204,12 +204,16 @@ func (h *Harness) checkWorkspaceRoot(ctx context.Context, session, dir string) (
 	if err != nil {
 		return false, true, errWorkspaces
 	}
+	known := h.stateDirsKnown()
 	for _, w := range dirs {
-		if !w.valid() {
+		if !w.valid() && !known { // without the state directories a malformed entry cannot be fenced off: closed
 			return false, true, errWorkspaces
 		}
 	}
 	for _, w := range dirs {
+		if !w.valid() { // fenced off by the state directories below (task #1657, #1647 P3-2): this entry admits nothing and fails nobody else
+			continue
+		}
 		base := filepath.Dir(w.Work)
 		if dir != base && !strings.HasPrefix(dir, base+"/") {
 			continue
@@ -224,6 +228,9 @@ func (h *Harness) checkWorkspaceRoot(ctx context.Context, session, dir string) (
 		}
 		ok, err := f(ctx, session, w.Root, strings.TrimPrefix(rel, "/"))
 		return ok, true, err
+	}
+	if h.underStateDir(dir) { // under the state directory but no registered workspace's work directory: refused, never the host's to decide (#1647 P3-1)
+		return false, true, nil
 	}
 	return false, false, nil
 }
@@ -248,4 +255,36 @@ func (h *Harness) inWorkspaceClaudeDir(ctx context.Context, transcript string) (
 		}
 	}
 	return false, nil
+}
+
+// SetWorkspaceStateDirs installs the spellings of the workspaces' state directory (the configured one and the resolved one): a directory under any of them is a workspace
+// directory, never a host one (task #1657).
+func (h *Harness) SetWorkspaceStateDirs(dirs ...string) {
+	if h == nil {
+		return
+	}
+	var keep []string
+	for _, d := range dirs {
+		if cleanAbs(d) && d != "/" {
+			keep = append(keep, d)
+		}
+	}
+	h.wsState.Store(keep)
+}
+
+// underStateDir reports whether dir is a state directory of the workspaces or below one.
+func (h *Harness) underStateDir(dir string) bool {
+	ds, _ := h.wsState.Load().([]string)
+	for _, d := range ds {
+		if dir == d || strings.HasPrefix(dir, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// stateDirsKnown is whether the state directories were installed (then a malformed entry is refused by them and need not fail the whole check).
+func (h *Harness) stateDirsKnown() bool {
+	ds, _ := h.wsState.Load().([]string)
+	return len(ds) > 0
 }

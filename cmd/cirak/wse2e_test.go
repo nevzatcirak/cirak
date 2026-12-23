@@ -18,6 +18,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
@@ -596,5 +597,23 @@ func TestTheLifecycleSpawnerOverASpawnerWithoutAMapperFailsClosed(t *testing.T) 
 	}
 	if !s.Inside("/home/u/.claude/projects/-x/a.jsonl") {
 		t.Error("an inner spawner that cannot tell must make every path inside")
+	}
+}
+
+// Task #1657 (#1647 P3-1): the harness main sets up refuses a directory under the state directory that is no registered workspace's, in either spelling, even when the host's
+// check would allow it.
+func TestTheInstalledHarnessRefusesAStrayDirectoryUnderTheStateDirectory(t *testing.T) {
+	r := newE2ERig(t)
+	rt := &workspaceRuntime{provider: r.p, registry: workspace.NewRegistry(r.store), state: r.state, configured: r.state + "/."}
+	h := &claudewire.Harness{}
+	h.SetRootCheck(func(context.Context, string, string) (bool, error) { return true, nil })
+	rt.installInto(h)
+	for _, dir := range []string{filepath.Join(r.state, "ws_cccccccccccccccccccccccccc", "work"), filepath.Join(r.state, "stray")} {
+		if ok, err := h.CheckRoot(context.Background(), "claudecode:"+e2eUUID, dir); ok || err != nil {
+			t.Errorf("%s: %v %v", dir, ok, err)
+		}
+	}
+	if ok, err := h.CheckRoot(context.Background(), "claudecode:"+e2eUUID, r.root); !ok || err != nil {
+		t.Errorf("a host directory: %v %v", ok, err)
 	}
 }

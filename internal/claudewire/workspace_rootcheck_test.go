@@ -125,3 +125,61 @@ func TestAWorkspaceCheckFailsClosed(t *testing.T) {
 		t.Errorf("without workspaces: %v %v %d", ok, err, n)
 	}
 }
+
+// Task #1657 (#1647 P3-1): with the state directories installed, a directory under one that is no registered workspace's work directory is refused without asking any Policy
+// (it never reaches the host's check, whatever the allowed roots are); both spellings of the state directory (the configured one and the resolved one) count.
+func TestADirectoryUnderTheStateDirectoryOfNoRegisteredWorkspaceIsRefused(t *testing.T) {
+	h, calls, state := checkRig(t)
+	h.SetWorkspaceStateDirs(state, "/data/ws-link")
+	ctx := context.Background()
+	for _, dir := range []string{
+		filepath.Join(state, "ws_cccccccccccccccccccccccccc", "work", "proj"), // an unregistered workspace
+		filepath.Join(state, "ws_cccccccccccccccccccccccccc"),
+		filepath.Join(state, "stray"),
+		state,
+		"/data/ws-link/" + wsA + "/work/proj", // the configured spelling of a registered one: not the spelling the registry gives
+	} {
+		*calls = nil
+		if ok, err := h.CheckRoot(ctx, "claudecode:"+wsU1, dir); ok || err != nil || len(*calls) != 0 {
+			t.Errorf("%q: %v %v %+v", dir, ok, err, *calls)
+		}
+	}
+	// a registered one is still checked as its root, and a host directory beside the state directory still goes to the host's check
+	*calls = nil
+	if ok, err := h.CheckRoot(ctx, "claudecode:"+wsU1, filepath.Join(state, wsA, "work", "proj")); !ok || err != nil || len(*calls) != 1 || (*calls)[0].root != "/srv/go" {
+		t.Errorf("a registered workspace: %v %v %+v", ok, err, *calls)
+	}
+	*calls = nil
+	if ok, err := h.CheckRoot(ctx, "claudecode:"+wsU1, state+"x/app"); !ok || err != nil || len(*calls) != 1 || (*calls)[0].dir != state+"x/app" {
+		t.Errorf("a sibling of the state directory: %v %v %+v", ok, err, *calls)
+	}
+}
+
+// Task #1657 (#1647 P3-2): with the state directories installed, one malformed registry entry no longer fails the check of a host directory or of another workspace; that
+// entry's own directory is under the state directory and so refused. An unreadable registry still fails the call.
+func TestAMalformedEntryRefusesOnlyItsOwnDirectory(t *testing.T) {
+	h, calls, state := checkRig(t)
+	h.SetWorkspaceStateDirs(state)
+	h.SetWorkspaces(func(context.Context) ([]WorkspaceDir, error) {
+		return []WorkspaceDir{
+			{ID: "ws_bad", Work: filepath.Join(state, "ws_bad", "work"), Claude: filepath.Join(state, "ws_bad", "claude"), Root: "/srv/go"},
+			{ID: wsA, Work: filepath.Join(state, wsA, "work"), Claude: filepath.Join(state, wsA, "claude"), Root: "/srv/go"},
+		}, nil
+	})
+	ctx := context.Background()
+	if ok, err := h.CheckRoot(ctx, "claudecode:"+wsU1, "/srv/host/app"); !ok || err != nil {
+		t.Errorf("a host directory beside a malformed entry: %v %v", ok, err)
+	}
+	*calls = nil
+	if ok, err := h.CheckRoot(ctx, "claudecode:"+wsU1, filepath.Join(state, wsA, "work", "p")); !ok || err != nil || len(*calls) != 1 || (*calls)[0].root != "/srv/go" {
+		t.Errorf("a sound workspace beside a malformed entry: %v %v %+v", ok, err, *calls)
+	}
+	*calls = nil
+	if ok, err := h.CheckRoot(ctx, "claudecode:"+wsU1, filepath.Join(state, "ws_bad", "work", "p")); ok || err != nil || len(*calls) != 0 {
+		t.Errorf("the malformed entry's own directory: %v %v %+v", ok, err, *calls)
+	}
+	h.SetWorkspaces(func(context.Context) ([]WorkspaceDir, error) { return nil, errors.New("unreadable") })
+	if _, err := h.CheckRoot(ctx, "claudecode:"+wsU1, "/srv/host/app"); err == nil {
+		t.Error("an unreadable registry no longer fails the call")
+	}
+}
