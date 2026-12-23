@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -436,13 +437,35 @@ func TestTheCreateSourceTellsTheClosedReasonAndNotTheDaemonsText(t *testing.T) {
 	}
 }
 
-// create_session is not wired to the ensurer in this build: the Bridge keeps refusing a templated root (workspace_create_not_wired) until the three questions of the report of
-// #1587 are decided. Wiring it is a change of this test, with the review that goes with it.
-func TestMainDoesNotYetGiveCreateSessionTheWorkspaces(t *testing.T) {
-	for _, f := range []string{"main.go", "workspaceruntime.go", "workspace.go"} {
-		if strings.Contains(readSource(t, f), "SetWorkspaces(createWorkspaces") {
-			t.Errorf("%s wires create_session to the workspace ensurer", f)
-		}
+// WIRE-1e-2 (task #1621 item 2): serve gives create_session the workspaces of the running runtime, through the lifecycle wiring; a wiring without the create tool (read-only)
+// or without a runtime (the host provider) sets nothing and keeps a templated root refused. OpenCode on a templated root stays refused whatever is set (D95 item 3: the mcp
+// tests pin the closed reason).
+func TestMainGivesCreateSessionTheWorkspaces(t *testing.T) {
+	src := readSource(t, "main.go")
+	if !strings.Contains(src, "lc.setWorkspaces(wsrt)") {
+		t.Error("serve does not hand the runtime's workspaces to create_session")
+	}
+	if !strings.Contains(readSource(t, "lifecycle.go"), "w.create.SetWorkspaces(createWorkspaces{rt.Ensurer()})") {
+		t.Error("the lifecycle wiring does not give create_session the runtime's ensurer")
+	}
+}
+
+func TestTheLifecycleWiringSetsTheWorkspacesOnlyWithACreateToolAndARuntime(t *testing.T) {
+	var nilWiring *lifecycleWiring
+	nilWiring.setWorkspaces(&workspaceRuntime{}) // no panic
+	(&lifecycleWiring{}).setWorkspaces(&workspaceRuntime{})
+	cc, err := mcp.NewCreateConfig(&lifecycle.Config{Roots: []lifecycle.Root{{Path: "/srv/go", Modes: []string{lifecycle.ModeCreate}, MaxSessions: 1, Template: "go-worker"}}, MaxTotalSessions: 1, CreatePerHour: 1})
+	if err != nil {
+		t.Skipf("a create config for the wiring test: %v", err)
+	}
+	w := &lifecycleWiring{create: cc}
+	w.setWorkspaces(nil) // the host provider: no runtime
+	if cc.HasWorkspaces() {
+		t.Fatal("a wiring without a runtime set a workspace source")
+	}
+	w.setWorkspaces(&workspaceRuntime{ensurer: newWorkspaceEnsurer(newFakeWS(), "b1", "/var/lib/cirak/ws", map[string]string{"/srv/go": "go-worker"})})
+	if !cc.HasWorkspaces() {
+		t.Fatal("the runtime's ensurer was not set")
 	}
 }
 
