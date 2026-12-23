@@ -470,3 +470,71 @@ func TestAnUnswappedTranscriptIsStillReadAfterTheIdentityCheck(t *testing.T) {
 		t.Errorf("an honest host transcript: %v", err)
 	}
 }
+
+// ---- F1589-FIX-A: the pins of the survivors of review #1594 P3-1 and #1595 P3-1 ----
+
+// (#1594 P3-1 b, #1595 C4) a host discovery error that is not a plain refusal stops the call while a source is installed: a workspace that would admit the id is NOT used then.
+func TestAHostErrorIsNotAnswerForAWorkspaceToAdmitInstead(t *testing.T) {
+	r := newWSRig(t)
+	_, claude, proj := r.ws(wsA, "proj")
+	r.transcript(claude, proj, wsU1)
+	// the host half exceeds its budget (a plain refusal it is not): its projects directory has more names than the call may read
+	for i := 0; i < 6; i++ {
+		mkPrivate(t, filepath.Join(r.home, ".claude", "projects", "-srv-name"+string(rune('a'+i))))
+	}
+	r.h.disc = &claudecode.Discovery{FS: claudecode.OSTree{}, Home: r.home, Roots: []string{filepath.Join(r.base, "srv")}, Limits: claudecode.DiscoveryLimits{Entries: 3}}
+	if _, err := r.h.disc.Resolve(context.Background(), wsU1); !errors.Is(err, claudecode.ErrBudget) {
+		t.Fatalf("the host half was expected to exceed its budget: %v", err)
+	}
+	for name, f := range map[string]func() error{
+		"resolveAll":  func() error { _, err := r.h.resolveAll(context.Background(), wsU1); return err },
+		"AdmitByRoot": func() error { _, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU1); return err },
+	} {
+		if err := f(); err == nil || errors.Is(err, claudecode.ErrNotAdmitted) {
+			t.Errorf("%s: the host error was ignored or turned into a refusal: %v", name, err)
+		}
+	}
+}
+
+// (#1594 P3-1 a) the id-directory of a workspace's directories must be the workspace's own id: `<state>/<other id>/work` for the id A is not A's.
+func TestTheDirectoriesOfAnotherWorkspaceUnderThisIDAreNotThisWorkspaces(t *testing.T) {
+	r := newWSRig(t)
+	_, claude, proj := r.ws(wsA, "proj")
+	r.transcript(claude, proj, wsU1)
+	r.dirs = []WorkspaceDir{{ID: wsB, Work: filepath.Join(r.state, wsA, "work"), Claude: claude}}
+	if _, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU1); err == nil {
+		t.Error("the directories of workspace A were taken for workspace B's")
+	}
+}
+
+// (#1594 P3-1 c, #1595 A2 and C1) which transcripts count as a workspace's: only under `projects/` of a valid registered entry; a registry that cannot be read or holds a malformed
+// entry is a closed failure, never "no".
+func TestInWorkspaceClaudeDirIsScopedAndFailsClosed(t *testing.T) {
+	r := newWSRig(t)
+	_, claude, _ := r.ws(wsA, "proj")
+	ctx := context.Background()
+	for p, want := range map[string]bool{
+		claude + "/projects/n/" + wsU1 + ".jsonl": true,
+		claude + "/other/" + wsU1 + ".jsonl":      false, // inside the claude directory but not under projects
+		claude + "x/projects/n/u.jsonl":           false, // a sibling whose name starts like it
+		filepath.Join(r.base, "elsewhere", "u"):   false,
+	} {
+		if got, err := r.h.inWorkspaceClaudeDir(ctx, p); err != nil || got != want {
+			t.Errorf("%s: %v %v, want %v", p, got, err, want)
+		}
+	}
+	r.srcErr = errors.New("registry unreadable")
+	if got, err := r.h.inWorkspaceClaudeDir(ctx, claude+"/projects/n/u.jsonl"); err == nil || got {
+		t.Errorf("an unreadable registry: %v %v", got, err)
+	}
+	r.srcErr = nil
+	r.dirs = append(r.dirs, WorkspaceDir{ID: "not-an-id", Work: "w", Claude: "c"})
+	if got, err := r.h.inWorkspaceClaudeDir(ctx, filepath.Join(r.base, "elsewhere", "u")); err == nil || got {
+		t.Errorf("a malformed entry was skipped: %v %v", got, err)
+	}
+	// and a NativeTail with an unreadable registry fails closed rather than reading as a host file
+	r.srcErr = errors.New("registry unreadable")
+	if _, err := r.h.NativeTail(ctx, claudecode.Admitted{Transcript: "/x/y.jsonl"}, time.Now()); err == nil {
+		t.Error("a tail was read with an unreadable registry")
+	}
+}
