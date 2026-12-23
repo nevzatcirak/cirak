@@ -47,6 +47,9 @@ var errWorkspaces = errors.New("claude: the workspaces of this Bridge could not 
 
 var errDuplicate = &claudecode.Refusal{Reason: "the session id is answered by more than one source"}
 
+// containerWork is where a workspace's work directory is bound in its container (ADR-038 U3; docker.containerWork): the CLI's cwd, and so the start of every project name it writes.
+const containerWork = "/work"
+
 var wsIDPattern = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
 
 func cleanAbs(p string) bool { return filepath.IsAbs(p) && filepath.Clean(p) == p }
@@ -73,7 +76,8 @@ func (h *Harness) workspaceDiscoveries(ctx context.Context) ([]*claudecode.Disco
 		if !w.valid() {
 			return nil, errWorkspaces
 		}
-		out = append(out, &claudecode.Discovery{FS: h.tree, Home: h.home, Roots: []string{w.Work}, ConfigRoot: w.Claude})
+		// D101 item 3: the CLI in the container writes the names of its cwd under /work; they map back to this workspace's work directory, and only here
+		out = append(out, &claudecode.Discovery{FS: h.tree, Home: h.home, Roots: []string{w.Work}, ConfigRoot: w.Claude, Mount: &claudecode.DiscoveryMount{Container: containerWork, Host: w.Work}})
 	}
 	return out, nil
 }
