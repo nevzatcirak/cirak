@@ -58,6 +58,26 @@ wait_listener() { # wait_listener <uid>
 foreign_acl() { as_old getfacl -s -p -P "$@" 2>/dev/null | grep -E '^(default:)?(user|group):[^:]+:' | grep -vE "^(default:)?user:($NEW_USER|$OLD_USER):" || true; }
 
 env_names() { tr '\0' '\n' 2>/dev/null < "/proc/$1/environ" | cut -d= -f1; } # names, never a value
+server_pid() { local p; p=$(old_ctl show -p MainPID --value "$UNIT" 2>/dev/null || echo 0); [ -r "/proc/${p:-0}/environ" ] && echo "$p" || echo self; }
+# Variables of the server that a login session or the service manager sets anyway; every other one goes to the new server.
+own_variable() {
+  case "$1" in
+    HOME|USER|LOGNAME|SHELL|PATH|PWD|OLDPWD|SHLVL|_|LANG|LC_*|TERM|TZ|XDG_*|DBUS_*|SYSTEMD_*|SSH_*|GSM_*|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID*|MEMORY_PRESSURE_*|OPENCODE_DISABLE_AUTOUPDATE) return 1 ;;
+    *[!A-Za-z0-9_]*|[0-9]*|"") return 1 ;;
+  esac
+}
+carried_names() { local n; [ "$1" = self ] || env_names "$1" | sort -u | while IFS= read -r n; do ! own_variable "$n" || printf '%s\n' "$n"; done; }
+carry_variables() { # from the running old server into a 0600 file of the new user; a value is in no output and in no argument list
+  local kv n v
+  [ "$1" != self ] || return 0
+  while IFS= read -r -d '' kv; do
+    n=${kv%%=*}; v=${kv#*=}
+    own_variable "$n" || continue
+    case "$v" in *$'\n'*) die "the variable $n has more than one line" ;; esac
+    v=${v//\\/\\\\}; v=${v//\"/\\\"}; v=${v//\$/\\\$}; v=${v//\`/\\\`}
+    printf '%s="%s"\n' "$n" "$v"
+  done < "/proc/$1/environ" | as_new sh -c 'umask 077; mkdir -p ~/.config/cirak-oc && cat > ~/.config/cirak-oc/opencode.env'
+}
 
 preflight() {
   local bad=0 d s s2 url pid opid known=()
@@ -69,19 +89,17 @@ preflight() {
   url=$(as_old jq -r '.harness.opencode.url // empty' "$OLD_HOME/$BRIDGE_CONFIG")
   if [ "$url" = "http://127.0.0.1:$PORT" ]; then ok "the Bridge uses this server: $url"; else warn "the Bridge uses '$(sed 's#//[^/@]*@#//#' <<<"$url")', this script port $PORT"; bad=1; fi
   pid=$(old_ctl show -p MainPID --value cirak.service 2>/dev/null || echo 0)
-  opid=$(old_ctl show -p MainPID --value "$UNIT" 2>/dev/null || echo 0)
+  opid=$(server_pid)
   [ -r "/proc/${pid:-0}/environ" ] || { warn "the running Bridge was not found"; bad=1; pid=self; }
-  if [ ! -r "/proc/${opid:-0}/environ" ]; then # after the move the old unit is off
-    [ "$(listener_uid)" != "$OLD_UID" ] || { warn "the server on port $PORT is not $UNIT of $OLD_USER"; bad=1; }
-    opid=self
-  fi
-  s=; [ "$opid" = self ] || s=$(env_names "$opid" | grep -vE '^(HOME|USER|LOGNAME|SHELL|PATH|PWD|OLDPWD|SHLVL|_|LANG|LC_.*|TERM|TZ|XDG_.*|DBUS_.*|SYSTEMD_.*|INVOCATION_ID|JOURNAL_STREAM|MANAGERPID.*|MEMORY_PRESSURE_.*|OPENCODE_DISABLE_AUTOUPDATE)$' | sort | paste -sd' ' || true)
-  [ -z "$s" ] || say "note   variables of today's server that the new one will not have (names only): $s"
+  # after the move the old unit is off
+  [ "$opid" != self ] || [ "$(listener_uid)" != "$OLD_UID" ] || { warn "the server on port $PORT is not $UNIT of $OLD_USER"; bad=1; }
+  s=$(carried_names "$opid" | grep -v '^OPENCODE_SERVER_' | paste -sd' ' || true)
+  [ -z "$s" ] || ok "variables of today's server that go to the new one (names only): $s"
   if as_old jq -e '.harness.opencode | (.username // .password_file // .password_credential // "") != ""' "$OLD_HOME/$BRIDGE_CONFIG" >/dev/null \
-     || old_ctl show -p Environment -p EnvironmentFiles "$UNIT" 2>/dev/null | grep -c 'OPENCODE_SERVER_\|^EnvironmentFiles=.' >/dev/null \
+     || old_ctl show -p Environment "$UNIT" 2>/dev/null | grep -c 'OPENCODE_SERVER_' >/dev/null \
      || env_names "$opid" | grep -c '^OPENCODE_SERVER_' >/dev/null \
      || env_names "$pid" | grep -c '^OPENCODE_SERVER_' >/dev/null; then
-    warn "the OpenCode server has a password or an environment file: this script would drop it"; bad=1
+    warn "the OpenCode server has a password (OPENCODE_SERVER_*): this script would drop it"; bad=1
   else say "note   the OpenCode server has no password today; that stays so (any local user can reach port $PORT)"; fi
   for s in "$UNIT" cirak.service cirak-console.service; do [ "$(old_ctl show -p LoadState --value "$s" 2>/dev/null)" = loaded ] || { warn "$OLD_USER has no unit $s"; bad=1; }; done
   if old_ctl show -p Requires -p Requisite -p BindsTo -p PartOf -p Wants cirak.service cirak-console.service 2>/dev/null | grep -cF "$UNIT" >/dev/null; then
@@ -180,6 +198,7 @@ new_home() {
       as_old cat "$OLD_HOME/.config/opencode/$f" | as_new sh -c 'umask 077; cat > ~/.config/opencode/"$1"' sh "$f"
     fi
   done
+  carry_variables "$(server_pid)"
   for s in $SHARED; do # git refuses a repository of another user otherwise
     have=$(as_new git config --global --get-all safe.directory 2>/dev/null || true)
     grep -qxF "$WS/$s" <<<"$have" || as_new git config --global --add safe.directory "$WS/$s"
@@ -192,6 +211,7 @@ Description=OpenCode server for the Cirak Bridge (own user, ADR-038 Q6 c)
 UMask=0007
 WorkingDirectory=%h
 Environment=OPENCODE_DISABLE_AUTOUPDATE=1
+EnvironmentFile=-%h/.config/cirak-oc/opencode.env
 ExecStart=$BIN serve --hostname 127.0.0.1 --port $PORT
 Restart=on-failure
 RestartSec=5
@@ -266,6 +286,8 @@ verify() {
   local s e first tok; first=${SHARED%% *}
   FAILS=0
   expect "the server listens as $NEW_USER, on loopback" test "$(listener_uid)" = "$(id -u "$NEW_USER")"
+  s=$(as_new sh -c 'cut -d= -f1 ~/.config/cirak-oc/opencode.env 2>/dev/null' || true)
+  for e in $s; do expect "the server has the variable $e" grep -qxF "$e" <<<"$(env_names "$(new_ctl show -p MainPID --value "$UNIT")")"; done
   expect "the server answers" as_old curl -fsS -m 10 -o /dev/null "http://127.0.0.1:$PORT/session"
   expect "$NEW_USER is in no other group" own_groups
   private "the Bridge's state" "$OLD_HOME/.local/state/cirak"
