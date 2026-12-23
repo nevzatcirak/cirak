@@ -262,7 +262,7 @@ func (r *run) line(ev claudecode.Event) {
 		for _, tr := range ev.ToolResults {
 			outcome := "" // the stream's own is_error only (TOOL-OUTCOME, task #1618): never the text of the output; absent reads as not recorded
 			if tr.IsError != nil {
-				outcome = "ok"
+				outcome = claudecode.OutcomeNoError
 				if *tr.IsError {
 					outcome = "error"
 				}

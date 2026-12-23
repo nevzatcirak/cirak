@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func TestTheStoreRecordsTheOutcomeAndTheTimeFromTheCallToItsResult(t *testing.T)
 	_ = s.Append(toUUID, exec, Record{Kind: KindAssistantBlock, Block: &Block{Type: "tool_use", ID: "toolu_1", Name: "Bash", Input: "{}"}, Thread: ThreadMain})
 	_ = s.Append(toUUID, exec, Record{Kind: KindAssistantBlock, Block: &Block{Type: "tool_use", ID: "toolu_2", Name: "Read", Input: "{}"}, Thread: ThreadMain})
 	now = now.Add(2500 * time.Millisecond)
-	_ = s.Append(toUUID, exec, Record{Kind: KindToolResult, ToolUseID: "toolu_1", Content: "out", Outcome: "ok", Thread: ThreadMain})
+	_ = s.Append(toUUID, exec, Record{Kind: KindToolResult, ToolUseID: "toolu_1", Content: "out", Outcome: OutcomeNoError, Thread: ThreadMain})
 	now = now.Add(time.Second)
 	_ = s.Append(toUUID, exec, Record{Kind: KindToolResult, ToolUseID: "toolu_2", Content: "boom", Outcome: "error", Thread: ThreadMain})
 	// a result whose call was never seen: no duration, and a word that is not closed is dropped
@@ -76,7 +77,7 @@ func TestTheStoreRecordsTheOutcomeAndTheTimeFromTheCallToItsResult(t *testing.T)
 			byID[r.ToolUseID] = r
 		}
 	}
-	if r := byID["toolu_1"]; r.Outcome != "ok" || r.DurMS == nil || *r.DurMS != 2500 {
+	if r := byID["toolu_1"]; r.Outcome != OutcomeNoError || r.DurMS == nil || *r.DurMS != 2500 {
 		t.Errorf("toolu_1: %+v", r)
 	}
 	if r := byID["toolu_2"]; r.Outcome != "error" || r.DurMS == nil || *r.DurMS != 3500 {
@@ -151,5 +152,103 @@ func TestOlderAndNewerRecordsReadAndTheAPIProjectionIsUnchanged(t *testing.T) {
 		if strings.Contains(string(api), w) {
 			t.Errorf("the turn_end projection carries %q: %s", w, api)
 		}
+	}
+}
+
+// F1627-FIX (D105, review #1640 P3-1 to P3-3): what the store trusts and what it keeps.
+func TestACallerCannotSetTheTimeOrTheOutcomeOfARecord(t *testing.T) {
+	var now time.Time
+	s, _ := newStore(t, func(c *StoreConfig) { c.Now = func() time.Time { return now } })
+	now = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	exec := "exec-c"
+	if err := s.BeginTurn(toUUID, exec, TurnStart{Prompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	caller := int64(999)
+	// a result whose call the store never saw: the caller's time is dropped, the unknown outcome word and the denied ids a caller set on a tool_result too
+	_ = s.Append(toUUID, exec, Record{Kind: KindToolResult, ToolUseID: "toolu_x", Content: "x", Outcome: "success", DurMS: &caller, DeniedIDs: []string{"toolu_x"}, Thread: ThreadMain})
+	// a result whose call it saw: the store's own measurement replaces the caller's
+	_ = s.Append(toUUID, exec, Record{Kind: KindAssistantBlock, Block: &Block{Type: "tool_use", ID: "toolu_y", Name: "Bash", Input: "{}"}, Thread: ThreadMain})
+	now = now.Add(1500 * time.Millisecond)
+	_ = s.Append(toUUID, exec, Record{Kind: KindToolResult, ToolUseID: "toolu_y", Content: "y", Outcome: OutcomeNoError, DurMS: &caller, Thread: ThreadMain})
+	_ = s.EndTurn(toUUID, exec, TurnEnd{State: "completed", Row: "1", Subtype: "success", TerminalReason: "completed", ExitClass: "zero"})
+	res, _ := s.Read(toUUID)
+	for _, r := range res.Records {
+		if r.Kind != KindToolResult {
+			continue
+		}
+		switch r.ToolUseID {
+		case "toolu_x":
+			if r.DurMS != nil || r.Outcome != "" || len(r.DeniedIDs) != 0 {
+				t.Errorf("toolu_x kept what the caller set: %+v", r)
+			}
+		case "toolu_y":
+			if r.DurMS == nil || *r.DurMS != 1500 || r.Outcome != OutcomeNoError {
+				t.Errorf("toolu_y: %+v", r)
+			}
+		}
+	}
+}
+
+func TestTheDeniedIdsKeepOnlyTheClosedShape(t *testing.T) {
+	s, _ := newStore(t, nil)
+	if err := s.BeginTurn(toUUID, "exec-d", TurnStart{Prompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"toolu_ok", "bad id", "", strings.Repeat("x", 129), "has/slash", "toolu_two", "line\nbreak", "toolu_é"}
+	_ = s.EndTurn(toUUID, "exec-d", TurnEnd{State: "ended_on_denial", Row: "5", Subtype: "success", TerminalReason: "completed", ExitClass: "zero", Denials: 1, DeniedIDs: ids})
+	res, _ := s.Read(toUUID)
+	var got []string
+	for _, r := range res.Records {
+		if r.Kind == KindTurnEnd {
+			got = r.DeniedIDs
+		}
+	}
+	if len(got) != 2 || got[0] != "toolu_ok" || got[1] != "toolu_two" {
+		t.Errorf("denied ids kept: %q", got)
+	}
+}
+
+func TestADurationOverADayIsNotRecordedAndOneUnderItIs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wait time.Duration
+		want bool
+	}{"23 hours": {23 * time.Hour, true}, "25 hours": {25 * time.Hour, false}} {
+		var now time.Time
+		s, _ := newStore(t, func(c *StoreConfig) { c.Now = func() time.Time { return now } })
+		now = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+		_ = s.BeginTurn(toUUID, "exec-t", TurnStart{Prompt: "p"})
+		_ = s.Append(toUUID, "exec-t", Record{Kind: KindAssistantBlock, Block: &Block{Type: "tool_use", ID: "toolu_1", Name: "Bash", Input: "{}"}, Thread: ThreadMain})
+		now = now.Add(tc.wait)
+		_ = s.Append(toUUID, "exec-t", Record{Kind: KindToolResult, ToolUseID: "toolu_1", Content: "x", Outcome: OutcomeNoError, Thread: ThreadMain})
+		res, _ := s.Read(toUUID)
+		for _, r := range res.Records {
+			if r.Kind == KindToolResult && (r.DurMS != nil) != tc.want {
+				t.Errorf("%s: dur_ms recorded %v, want %v", name, r.DurMS != nil, tc.want)
+			}
+		}
+	}
+}
+
+// D105: the ADR names the tool outcome as read, not yet observed, and the word of is_error false as "no error reported".
+func TestADR041NamesTheOutcomeAsReadNotYetObserved(t *testing.T) {
+	b, err := os.ReadFile("../../../docs/adr/ADR-041-console-transcript-view.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adr := string(b)
+	row := ""
+	for _, l := range strings.Split(adr, "\n") {
+		if strings.HasPrefix(l, "| `tool_result` block shape") {
+			row = l
+		}
+	}
+	for _, want := range []string{"read, not yet observed", "no error reported", "`no_error`", "never \"ok\"", "`is_error` is read since #1618, leniently"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the tool_result row of 3.1 lacks %q: %s", want, row)
+		}
+	}
+	if strings.Contains(adr, "`is_error` is not |") {
+		t.Error("the old 'is_error is not read' text is back")
 	}
 }

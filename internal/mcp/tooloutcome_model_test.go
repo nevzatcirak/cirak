@@ -20,7 +20,7 @@ func TestTranscriptModelJoinsOutcomesAndDenials(t *testing.T) {
 		{Seq: 1, At: at, ExecutionID: "e1", Kind: claudecode.KindTurnStart, Prompt: "p"},
 		call(2, "e1", "t_ok", "Bash", claudecode.ThreadMain), call(3, "e1", "t_err", "Bash", claudecode.ThreadMain), call(4, "e1", "t_den", "Write", claudecode.ThreadMain),
 		call(5, "e1", "t_old", "Read", claudecode.ThreadMain), call(6, "e1", "t_sub", "Bash", "sub:x"),
-		{Seq: 7, At: at, ExecutionID: "e1", Kind: claudecode.KindToolResult, ToolUseID: "t_ok", Outcome: "ok", DurMS: &d, Thread: claudecode.ThreadMain},
+		{Seq: 7, At: at, ExecutionID: "e1", Kind: claudecode.KindToolResult, ToolUseID: "t_ok", Outcome: claudecode.OutcomeNoError, DurMS: &d, Thread: claudecode.ThreadMain},
 		{Seq: 8, At: at, ExecutionID: "e1", Kind: claudecode.KindToolResult, ToolUseID: "t_err", Outcome: "error", Thread: claudecode.ThreadMain},
 		{Seq: 9, At: at, ExecutionID: "e1", Kind: claudecode.KindToolResult, ToolUseID: "t_den", Outcome: "error", Thread: claudecode.ThreadMain},
 		{Seq: 10, At: at, ExecutionID: "e1", Kind: claudecode.KindToolResult, ToolUseID: "t_old", Thread: claudecode.ThreadMain},
@@ -32,7 +32,7 @@ func TestTranscriptModelJoinsOutcomesAndDenials(t *testing.T) {
 	}
 	m := buildTranscriptModel(recs)
 	items := m.Runs[0].Items
-	want := []string{dashboard.OutcomeOK, dashboard.OutcomeError, dashboard.OutcomeDenied, ""}
+	want := []string{dashboard.OutcomeNoError, dashboard.OutcomeError, dashboard.OutcomeDenied, ""}
 	for i, w := range want {
 		if items[i].Outcome != w {
 			t.Errorf("item %d outcome %q, want %q", i, items[i].Outcome, w)

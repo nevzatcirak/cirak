@@ -53,7 +53,7 @@ func TestRunnerRecordsTheOutcomeOfEachToolResultAndTheDeniedCalls(t *testing.T) 
 			denied = r.DeniedIDs
 		}
 	}
-	want := map[string]string{"toolu_ok": "ok", "toolu_err": "error", "toolu_unknown": "", "toolu_forged": "ok", "toolu_denied": "error"}
+	want := map[string]string{"toolu_ok": claudecode.OutcomeNoError, "toolu_err": "error", "toolu_unknown": "", "toolu_forged": claudecode.OutcomeNoError, "toolu_denied": "error"}
 	for id, w := range want {
 		if g, ok := got[id]; !ok || g != w {
 			t.Errorf("%s outcome %q (present %v), want %q", id, g, ok, w)

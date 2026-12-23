@@ -123,7 +123,7 @@ type Record struct {
 	NumTurns       int     `json:"num_turns,omitempty"`
 	ExitClass      string  `json:"exit_class,omitempty"`
 	CostUSD        float64 `json:"cost_usd,omitempty"`
-	// TOOL-OUTCOME (task #1618, ADR-041 2.3): on a tool_result, the closed outcome from the stream's is_error ("ok", "error"; "" is not recorded) and the milliseconds from the call
+	// TOOL-OUTCOME (task #1618, ADR-041 2.3): on a tool_result, the closed outcome from the stream's is_error ("no_error" for false, "error" for true; "" is not recorded; D105: false says only that no error was reported) and the milliseconds from the call
 	// to its result as the Bridge saw them (nil: not recorded); on a turn_end, the tool calls the result event lists as denied.
 	// All are additive (v stays 1): an older Bridge ignores them, an older record has none and reads as not recorded. None is part of the read_session_history projection.
 	Outcome   string   `json:"outcome,omitempty"`
@@ -712,9 +712,15 @@ func (s *Store) ReadAPI(uuid string) (APIResult, error) {
 	return out, err
 }
 
+// The two outcomes the store keeps of a tool_result, from the stream's own is_error (TOOL-OUTCOME, D105): `no_error` is is_error false, which says no error was reported and not that the call did what was asked.
+const (
+	OutcomeNoError = "no_error"
+	OutcomeError   = "error"
+)
+
 // closedOutcome keeps the outcome of a tool_result only when it is one of the two closed words; anything else (and every non-tool_result) reads as not recorded.
 func closedOutcome(r Record) string {
-	if r.Kind == KindToolResult && (r.Outcome == "ok" || r.Outcome == "error") {
+	if r.Kind == KindToolResult && (r.Outcome == OutcomeNoError || r.Outcome == OutcomeError) {
 		return r.Outcome
 	}
 	return ""

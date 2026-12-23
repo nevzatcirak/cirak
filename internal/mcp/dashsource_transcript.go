@@ -114,7 +114,7 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 			if i, ok := idx[r.ExecutionID]; ok {
 				if j, ok := toolIdx[r.ExecutionID][r.ToolUseID]; ok {
 					it := &m.Runs[i].Items[j]
-					if r.Outcome == "ok" || r.Outcome == "error" {
+					if r.Outcome == claudecode.OutcomeNoError || r.Outcome == claudecode.OutcomeError {
 						it.Outcome = r.Outcome
 					}
 					if r.DurMS != nil {

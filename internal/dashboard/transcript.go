@@ -56,7 +56,7 @@ type TranscriptItem struct {
 	// Seq is the history record's sequence number of a main-thread ItemTool (ADR-041 T3): with the run's ExecutionID it names the call on the per-item
 	// route. 0: no link.
 	Seq int64
-	// Outcome is the closed outcome of a main-thread ItemTool (TOOL-OUTCOME, ADR-041 2.3): OutcomeOK, OutcomeError (the stream's is_error), OutcomeDenied (the run's
+	// Outcome is the closed outcome of a main-thread ItemTool (TOOL-OUTCOME, ADR-041 2.3): OutcomeNoError (is_error false), OutcomeError (is_error true), OutcomeDenied (the run's
 	// permission_denials lists this call); "" is not recorded. DurMS is the time from the call to its result, valid only when HasDur.
 	Outcome string
 	DurMS   int64
@@ -65,9 +65,9 @@ type TranscriptItem struct {
 
 // The closed outcomes of a tool call.
 const (
-	OutcomeOK     = "ok"
-	OutcomeError  = "error"
-	OutcomeDenied = "denied"
+	OutcomeNoError = "no_error" // the stream said is_error false (D105): "no error reported", never "ok"
+	OutcomeError   = "error"
+	OutcomeDenied  = "denied"
 )
 
 // TranscriptRun is one Cirak run (a turn of the history store): the create bootstrap or one send_prompt.
@@ -219,8 +219,8 @@ type trItem struct {
 // outcomeShown is the word and the chip class of a tool row's outcome, and the time to its result when one was recorded.
 func outcomeShown(it TranscriptItem) (word, class string) {
 	switch it.Outcome {
-	case OutcomeOK:
-		word, class = "ok", "chip chip--ok"
+	case OutcomeNoError:
+		word, class = "no error reported", "chip chip--ok"
 	case OutcomeError:
 		word, class = "error", "chip chip--error"
 	case OutcomeDenied:
@@ -507,7 +507,7 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 	if m.Partial {
 		v.Partial = "Older history was not read (the stored history is larger than the read bound). Run numbers are relative to the history that was read, so a run keeps its number only while no older history is added or dropped."
 	}
-	v.Note = "Tool calls show the tool name and, for Read, Edit and Write, the path. Commands and tool output are not in this page. A tool call shows its outcome only when the stream stated it; token counts are not recorded. Masking is best effort."
+	v.Note = "Tool calls show the tool name and, for Read, Edit and Write, the path. Commands and tool output are not in this page. A tool call shows its outcome only when the stream stated it: \"error\" is the stream's is_error true, \"no error reported\" is is_error false (not a statement that the call did what was asked), \"denied\" is a permission denial of that call. Token counts are not recorded. Masking is best effort."
 	return v
 }
 
