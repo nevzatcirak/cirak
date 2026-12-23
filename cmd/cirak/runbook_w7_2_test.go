@@ -66,7 +66,7 @@ func TestW7RunbookHasTheA3RelayStepsAndTheA2Probes(t *testing.T) {
 		"7.4": {"docker restart"},
 		"7.5": {"Engine.Refused()"},
 		"7.6": {"D96"},
-		"8.1": {"/run/secrets/", "0640", "cirak-wsx"},
+		"8.1": {"/run/secrets/", "0640", "u:cirak-ws:r--"},
 		"8.2": {"apiKeySource", "claude_oauth_token", "--claude-token-file"},
 		"8.3": {".config/opencode/opencode.json", "ocrender"},
 	}
