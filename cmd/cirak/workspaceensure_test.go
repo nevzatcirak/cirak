@@ -384,6 +384,19 @@ func TestTheSubdirectoryIsMadeInsideTheWorkDirectoryAndNeverThroughALink(t *test
 	if _, err := os.Lstat(filepath.Join(outside, "made")); !os.IsNotExist(err) {
 		t.Errorf("something was created outside the work directory: %v", err)
 	}
+	// a link that stays inside the work directory is no better: the session directory is never made through one
+	if err := os.MkdirAll(filepath.Join(work, "real"), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(work, "real"), filepath.Join(work, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.WorkDir(context.Background(), "/srv/go", "ln/x"); err == nil {
+		t.Error("a subdirectory was made through a link inside the work directory")
+	}
+	if _, err := os.Lstat(filepath.Join(work, "real", "x")); !os.IsNotExist(err) {
+		t.Errorf("something was created behind the link: %v", err)
+	}
 	// a file in the way is refused too
 	if err := os.WriteFile(filepath.Join(work, "afile"), nil, 0o600); err != nil {
 		t.Fatal(err)

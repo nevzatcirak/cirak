@@ -171,3 +171,14 @@ func TestWithoutAWorkspaceSourceATemplatedRootStaysRefusedAndAHostRootIsUntouche
 		t.Errorf("a host root with a source set: %+v %v, workspace calls %d, bootstraps %+v", out, err, w.n(), f.calls)
 	}
 }
+
+// A templated root that does not grant create is refused before any workspace is made (the root's own modes decide, as for a host root).
+func TestATemplatedRootThatDoesNotAllowCreateIsRefusedBeforeAWorkspaceIsMade(t *testing.T) {
+	e, f, w := newWSCreateEnv(t, func(c *lifecycle.Config) { c.Roots[0].Modes = []string{lifecycle.ModeArchive} })
+	if _, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-ws-000010"}); codeOf(err) != "FORBIDDEN" {
+		t.Errorf("a root without the create mode: %v", err)
+	}
+	if w.n() != 0 || f.n() != 0 {
+		t.Errorf("a workspace was made or a child started: %d %d", w.n(), f.n())
+	}
+}
