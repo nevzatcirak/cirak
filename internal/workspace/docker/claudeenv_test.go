@@ -201,11 +201,13 @@ func TestTheSpawnerNeedsThePinnedSettingsMountedReadOnly(t *testing.T) {
 	path := filepath.Join(r.dir, string(wsA), "claude", "settings.json")
 	orig := r.fs.files[path]
 	for name, fi := range map[string]FileInfo{
-		"group-writable":    {Mode: 0o660, UID: orig.UID, GID: orig.GID},
-		"another owner":     {Mode: 0o640, UID: orig.UID + 1, GID: orig.GID},
-		"a link":            {Mode: os.ModeSymlink | 0o777, UID: orig.UID, GID: orig.GID},
-		"the primary group": {Mode: 0o640, UID: orig.UID, GID: orig.GID + 7},
-		"a directory":       {Mode: os.ModeDir | 0o750, UID: orig.UID, GID: orig.GID},
+		"group-writable":                   {Mode: 0o660, UID: orig.UID, GID: orig.GID},
+		"another owner":                    {Mode: 0o640, UID: orig.UID + 1, GID: orig.GID},
+		"a link":                           {Mode: os.ModeSymlink | 0o777, UID: orig.UID, GID: orig.GID},
+		"the primary group":                {Mode: 0o640, UID: orig.UID, GID: orig.GID + 7},
+		"a directory":                      {Mode: os.ModeDir | 0o750, UID: orig.UID, GID: orig.GID},
+		"a link with the pinned mode":      {Mode: os.ModeSymlink | 0o640, UID: orig.UID, GID: orig.GID},
+		"a directory with the pinned mode": {Mode: os.ModeDir | 0o640, UID: orig.UID, GID: orig.GID},
 	} {
 		r.fs.files[path] = fi
 		if _, err := r.p.ClaudeSpawner(wsA); err == nil {
@@ -239,6 +241,15 @@ func TestTheSpawnerNeedsThePinnedSettingsMountedReadOnly(t *testing.T) {
 	})
 	if _, err := r.p.ClaudeSpawner(wsA); err == nil {
 		t.Error("a writable settings mount: a spawner")
+	}
+	setMount(func(m map[string]any) bool {
+		if m["Target"] == containerClaude+"/settings.json" {
+			m["ReadOnly"], m["Source"] = true, filepath.Join(r.dir, "elsewhere.json")
+		}
+		return true
+	})
+	if _, err := r.p.ClaudeSpawner(wsA); err == nil {
+		t.Error("a settings mount of another file: a spawner")
 	}
 	setMount(func(m map[string]any) bool { return m["Target"] != containerClaude+"/settings.json" })
 	if _, err := r.p.ClaudeSpawner(wsA); err == nil {
