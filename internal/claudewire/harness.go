@@ -56,6 +56,10 @@ type Harness struct {
 	record  claudecode.WorkerRecord
 
 	rootCheck atomic.Value // RootCheckFunc, installed by main once the Policy exists
+	// WIRE-1d (D97 item 1): the registered workspaces' sessions (workspacesessions.go); nothing set means the host discovery alone, as before. home is the caller's real HOME.
+	wsrc atomic.Value // WorkspaceSource
+	home string
+	su   *claudecode.SingleUserRuntime // the runner's own runtime, kept so a test can ask its resolver (the wiring of OpenSingleUser)
 
 	// D70: the native transcript tail (nativetail.go). uid is the service user's; tail and tree are test seams (nil: the production OSTail and OSTree).
 	uid  uint32

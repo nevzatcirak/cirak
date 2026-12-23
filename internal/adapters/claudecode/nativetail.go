@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"strings"
@@ -46,7 +47,13 @@ type TailInfo struct {
 	UID   uint32
 	Nlink uint64
 	MTime time.Time
+	// Dev and Ino identify the open descriptor's file (fstat). With TailOptions.Identity they prove that the file read is the one the admission recorded, however the path was
+	// reached: O_NOFOLLOW guards only the last component, and a directory the container owns can be swapped for a link after the recheck and before the open.
+	Dev, Ino uint64
 }
+
+// TailIdentity is the device and inode the admission recorded for a transcript.
+type TailIdentity struct{ Dev, Ino uint64 }
 
 // TailFile is an open transcript: stat and positional read on the descriptor, nothing else.
 type TailFile interface {
@@ -65,6 +72,11 @@ type TailOptions struct {
 	MaxBytes   int
 	MaxRecords int
 	Now        time.Time
+	// AnyOwner relaxes ONLY the owner test: the file may belong to a user other than the service user. It is for a transcript of a Docker workspace's own claude directory (WIRE-1d,
+	// D97 item 1), which the container user wrote; the regular-file, one-link, bound and redaction rules and the recheck of the admitted chain still apply.
+	AnyOwner bool
+	// Identity, when set, must equal the opened file's device and inode (F1589-FIX-A, review #1595 P2-2); any other file is refused (ErrTailRefused). NativeTail always sets it.
+	Identity *TailIdentity
 }
 
 // TailRecord is one record of the main conversation. Role is user, assistant or tool; Kind is text, tool_use or tool_result.
@@ -143,8 +155,11 @@ func ReadTail(ctx context.Context, fsys TailFS, path string, uid uint32, o TailO
 	if err != nil {
 		return Tail{}, err
 	}
-	if !info.Mode.IsRegular() || info.UID != uid || info.Nlink != 1 || info.Size < 0 {
+	if !info.Mode.IsRegular() || info.UID != uid && !o.AnyOwner || info.Nlink != 1 || info.Size < 0 {
 		return Tail{}, ErrTailRefused
+	}
+	if o.Identity != nil && (info.Dev != o.Identity.Dev || info.Ino != o.Identity.Ino) {
+		return Tail{}, fmt.Errorf("%w: the opened file is not the one that was admitted", ErrTailRefused)
 	}
 	tl := Tail{MTime: info.MTime}
 	window := int64(o.MaxBytes)

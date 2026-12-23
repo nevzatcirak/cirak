@@ -184,7 +184,7 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 	rc.Model, rc.AllowedModels, rc.MaxTurns, rc.MaxBudgetUSD = cfg.Model, cfg.AllowedModels, cfg.MaxTurns, cfg.MaxBudgetUSD
 	rc.AllowedVersions, rc.Tools = versions, tools
 	h := &Harness{}
-	rc.SingleUser = &claudecode.SingleUserRuntime{Home: cfg.Home, UID: cfg.ServiceUID, Deny: cfg.Deny, Resolve: disc.Resolve, Exists: disc.Exists, Tree: tree,
+	rc.SingleUser = &claudecode.SingleUserRuntime{Home: cfg.Home, UID: cfg.ServiceUID, Deny: cfg.Deny, Resolve: h.resolveAll, Exists: h.existsAll, Tree: tree,
 		RootCheck: h.CheckRoot}
 	// D74: the session-id single-writer scan of the console's attach question, over the real /proc (Linux only), for the Bridge's own uid.
 	proc := cfg.Proc
@@ -215,7 +215,7 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 		return nil, fmt.Errorf("claude: %w", err)
 	}
 	h.ex, h.store, h.locks, h.disc = ex, store, locks, disc
-	h.uid, h.tree = cfg.ServiceUID, tree
+	h.uid, h.tree, h.home, h.su = cfg.ServiceUID, tree, cfg.Home, rc.SingleUser
 	return h, nil
 }
 
@@ -255,7 +255,7 @@ func (h *Harness) AdmitByRoot(ctx context.Context, id string) (claudecode.Sessio
 	if err != nil {
 		return claudecode.Session{}, claudecode.ErrNotAdmitted
 	}
-	a, err := h.disc.Resolve(ctx, uuid)
+	a, err := h.resolveAll(ctx, uuid)
 	if errors.Is(err, claudecode.ErrNotAdmitted) && len(h.workers) > 0 {
 		a, err = h.admitWorker(ctx, uuid)
 	}
@@ -297,6 +297,11 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 	list, err := h.disc.List(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if h.workspaceSource() != nil {
+		if list, err = h.listWorkspaces(ctx, list); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]claudecode.Session, 0, len(list))
 	for _, a := range list {

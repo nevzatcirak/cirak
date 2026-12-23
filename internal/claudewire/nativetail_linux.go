@@ -48,7 +48,7 @@ func (f *osTailFile) Stat() (claudecode.TailInfo, error) {
 	if err := syscall.Fstat(f.fd, &st); err != nil {
 		return claudecode.TailInfo{}, &osTailError{op: "fstat", path: f.path, err: err}
 	}
-	return claudecode.TailInfo{Size: st.Size, Mode: tailMode(st.Mode), UID: st.Uid, Nlink: uint64(st.Nlink), MTime: time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec))}, nil
+	return claudecode.TailInfo{Size: st.Size, Mode: tailMode(st.Mode), UID: st.Uid, Nlink: uint64(st.Nlink), MTime: time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec)), Dev: uint64(st.Dev), Ino: st.Ino}, nil
 }
 
 func (f *osTailFile) ReadAt(p []byte, off int64) (int, error) {

@@ -499,3 +499,19 @@ func TestSingleUserSettingsDocumentIsBoundedBelowTheArgLimit(t *testing.T) {
 		t.Errorf("a long list of short paths must stay valid: %v", err)
 	}
 }
+
+// F1589-FIX-A (task #1604, review #1594 P3-3): DQ-10 of #1584 stays fail closed. A transcript under a Docker workspace's own claude directory is admitted for listing and history, but
+// the argv of a prompt is refused: the resume value must lie under the caller's HOME/.claude, so no child can be started on a workspace session until the container run's own
+// argv exists (WIRE-1e). When that lands, this test changes with it.
+func TestAPromptToAWorkspaceSessionIsRefusedAtTheArgvAndStartsNoChild(t *testing.T) {
+	for _, tr := range []string{
+		"/var/lib/cirak/ws/ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/claude/projects/-var-lib-cirak-ws-ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-work-proj/" + suUUID + ".jsonl",
+		"/home/ws/.claude/projects/-work-proj/" + suUUID + ".jsonl", // the container's own path is no better until the spawn spec accepts it
+	} {
+		c := suConfig()
+		c.SingleUser.Transcript = tr
+		if argv, err := BuildArgv(c); err == nil || argv != nil {
+			t.Errorf("%s: an argv was built: %v", tr, argv)
+		}
+	}
+}

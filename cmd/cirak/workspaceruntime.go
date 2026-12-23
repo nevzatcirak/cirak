@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -54,6 +55,24 @@ type workspaceRuntime struct {
 
 func (r *workspaceRuntime) Provider() *docker.Provider    { return r.provider }
 func (r *workspaceRuntime) Registry() *workspace.Registry { return r.registry }
+
+// WorkspaceDirs is the registry's view for the Claude harness (WIRE-1d, D97 item 1): the work and claude directories of every workspace that is not deleted, under the state
+// directory as the runtime resolved it.
+func (r *workspaceRuntime) WorkspaceDirs(ctx context.Context) ([]claudewire.WorkspaceDir, error) {
+	recs, err := r.registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []claudewire.WorkspaceDir
+	for _, rec := range recs {
+		if rec.Status == workspace.StatusDeleted {
+			continue
+		}
+		id := string(rec.ID)
+		out = append(out, claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude")})
+	}
+	return out, nil
+}
 
 // Ensurer makes the lazy workspace of a templated root and names its session directory (D95 item 1).
 func (r *workspaceRuntime) Ensurer() *workspaceEnsurer { return r.ensurer }
