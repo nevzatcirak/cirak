@@ -17,6 +17,9 @@ const (
 	EnvDockerHost    = "CIRAK_WORKSPACE_DOCKER_HOST"
 	// EnvAppsDir (WIRE-1a, task #1508) is the sixth key: the operator's directory of Cirak's parts (ADR-038 A1 VP1), optional with the docker provider.
 	EnvAppsDir = "CIRAK_WORKSPACE_APPS_DIR"
+	// EnvProfileSecrets (SECRETS-KEY, task #1592, D98) is the seventh key, workspace.profile_secrets: "1" opens the secrets gate of ADR-038 A2 section 5, "0" or unset keeps it
+	// closed. Docker provider only.
+	EnvProfileSecrets = "CIRAK_WORKSPACE_PROFILE_SECRETS"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -29,6 +32,9 @@ type Settings struct {
 	// AppsDir is the host directory of Cirak's parts volume (VP1): bin/cirak-ws-run, bin/claude and the other apps, pinned by digest in the template. Empty: no workspace
 	// gets apps, and a Claude run in a workspace is refused with the closed reason apps_volume.
 	AppsDir string
+	// ProfileGate is workspace.profile_secrets (D98): the secrets gate of A2 section 5 is open. Default false. The operator turns it on only after the two probes of the W7 runbook
+	// have passed on the host.
+	ProfileGate bool
 	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
 	RegistryAllow []string
 	OwnRegistries []OwnRegistry
@@ -54,6 +60,16 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		if p.v != "" && !cleanAbs(p.v) {
 			return Settings{}, errors.New(p.key + " must be an absolute, clean path")
 		}
+	}
+	switch env(EnvProfileSecrets) {
+	case "", "0":
+	case "1":
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.profile_secrets is only for workspace.provider docker")
+		}
+		s.ProfileGate = true
+	default:
+		return Settings{}, errors.New("workspace.profile_secrets must be 1 or 0")
 	}
 	var err error
 	if s.RegistryAllow, err = parseRegistryAllow(env(EnvRegistryAllow)); err != nil {

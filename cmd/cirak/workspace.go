@@ -132,7 +132,8 @@ func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspa
 		return
 	}
 	if s.Provider == "docker" {
-		checkWorkspaceProfiles(rep, env, ts)
+		profileSecretsGateLines(rep, s.ProfileGate)
+		checkWorkspaceProfiles(rep, env, ts, s.ProfileGate)
 		rep.ok("workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)")
 		return
 	}

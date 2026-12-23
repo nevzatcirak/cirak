@@ -48,6 +48,8 @@ type ProfilesModel struct {
 	Now      time.Time
 	// Blocked is a closed word (same_user, owner_unknown) when the Bridge refuses profile changes in this deployment: the page says so.
 	Blocked string
+	// SecretsGate is "open" or "closed": the state of workspace.profile_secrets (D98), which decides whether a profile's secrets reach a workspace. Empty: not known, nothing is said.
+	SecretsGate string
 }
 
 // ProfilesSource is the read-only reader of the pages. Its method set is pinned by a test and carries no write method.
@@ -79,6 +81,7 @@ type profView struct {
 	Title, Operator, Label string
 	Note                   string
 	BlockedText            string
+	GateText               string
 	List                   []profListRow
 	One                    *profOne
 	// Forms is true when the page carries the forms (every page that read the store); Script when it also loads their script (not in a deployment the
@@ -159,6 +162,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{else if .One}}<h1 id="h-main">Profile <code>{{.One.Name}}</code></h1>
 <p class="label"><a href="/profiles">All profiles</a> · version {{.One.Version}}</p>
 {{if .BlockedText}}<div class="card" id="pf-blocked"><p class="label">Changes from the console are off in this deployment: {{.BlockedText}}.</p></div>
+{{end}}{{if .GateText}}<p class="label" id="pf-gate">{{.GateText}}</p>
 {{end}}<div class="card">
 <h2>Settings</h2>
 <dl>
@@ -236,6 +240,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}</tbody></table></div>
 </div>
 {{if .BlockedText}}<div class="card" id="pf-blocked"><p class="label">Changes from the console are off in this deployment: {{.BlockedText}}.</p></div>
+{{end}}{{if .GateText}}<p class="label" id="pf-gate">{{.GateText}}</p>
 {{end}}{{if .Forms}}<div class="card">
 <form id="pf-create" data-version="0" action="/profiles" method="post">
 <fieldset{{if .BlockedText}} disabled{{end}}>
@@ -282,6 +287,12 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 				}
 			}
 			v.Forms, v.Script = true, v.BlockedText == ""
+			switch m.SecretsGate {
+			case "open":
+				v.GateText = "Secrets of a profile reach a workspace: workspace.profile_secrets is 1 (the profile secrets gate is open)."
+			case "closed":
+				v.GateText = "Secrets of a profile do not reach a workspace: workspace.profile_secrets is 0 (the profile secrets gate is closed). A workspace of a profile with a secret is refused."
+			}
 			now := m.Now
 			if now.IsZero() {
 				now = time.Now()

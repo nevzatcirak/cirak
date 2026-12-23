@@ -113,6 +113,8 @@ var Keys = []Key{
 	{Path: "workspace.artifact_dir", Env: "CIRAK_WORKSPACE_ARTIFACT_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.docker.host", Env: "CIRAK_WORKSPACE_DOCKER_HOST", Guarded: true},
 	{Path: "workspace.apps_dir", Env: "CIRAK_WORKSPACE_APPS_DIR", Guarded: true, AbsPath: true},
+	// SECRETS-KEY (D98): opens the secrets gate of ADR-038 A2 section 5 for the docker provider. Off by default; turn it on only after the two probes of the W7 runbook.
+	{Path: "workspace.profile_secrets", Env: "CIRAK_WORKSPACE_PROFILE_SECRETS", Kind: Bool, Guarded: true, Default: "0"},
 	// ADR-038 A1 RG1: the global registry allowlist (hosts) and the operator's own registries (a JSON array of {host, credential_file}; a credential is only a file reference).
 	{Path: "workspace.registry_allow", Env: "CIRAK_WORKSPACE_REGISTRY_ALLOW", Kind: List, List: Comma, Guarded: true},
 	{Path: "workspace.own_registries", Env: "CIRAK_WORKSPACE_OWN_REGISTRIES", Guarded: true},

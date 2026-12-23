@@ -759,6 +759,21 @@ Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.3`, as A2 se
 
 Verdict line: `8.3: image home <path>, XDG_CONFIG_HOME <v>, opencode <version|none> (by hand); keys accepted BLOCKED (UP2 #1566)`.
 
+### 8.4 Open the secrets gate
+
+**RUNNABLE** by hand, and only after 8.1 has its verdict line (a shape of the secret file the container user can read) and the bind source has been answered for the deployment (Cirak on the host: the host path; Cirak in a container: not this host's shape, the A1 runbook's CC1). Who: the maintainer, in the Bridge's configuration file. Console: no (a host setting by design: the console must not be able to open the gate it is gated by).
+
+1. Set `SecretGroup` to what 8.1 found (a code constant for now: `profileSecretGroup` in `cmd/cirak/workspaceprofiles.go`; 0640 with `cirak-wsx` is true).
+2. Set `workspace.profile_secrets` to `1` (`CIRAK_WORKSPACE_PROFILE_SECRETS=1`) in the configuration of the Bridge that runs the docker provider, and restart it.
+3. `cirak config check` (and `cirak doctor`) must say `workspace.profile_secrets is 1: the profile secrets gate is OPEN` and name the two probes; the console's profile pages say the same.
+4. Create a workspace of a template whose profile has one secret and read it from inside: the value, and nothing else of the store.
+
+PASS: the profile with a secret now creates (it was refused `profile_secrets` before step 2), and no value is in any exec body, label, log or environment of the Bridge. Every other secret refusal is unchanged: a secret past its expiry (`secret_expired`), a missing profile or secret, the `untrusted` template, and the `default` profile carrying a Claude login (D92 item 1). To close it again: set the key to `0` and restart.
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.4`.
+
+Verdict line: `8.4: gate opened after 8.1 shape <n>, profile with a secret created yes|no, closed again yes|no`.
+
 ## Cleanup
 
 Who: `cirak-ws` for Docker, `cirak` for its files, root only for what root created.
@@ -818,6 +833,7 @@ Every step, and whether a console path should replace the terminal for it once t
 | 8.1 | a secret file the container user reads | no (once per host: it decides `SecretGroup`) |
 | 8.2 | `apiKeySource` and a run under the token | yes (the profile page could show the last `apiKeySource`) |
 | 8.3 | OpenCode's config path and keys | no (once per pinned OpenCode) |
+| 8.4 | open the secrets gate | no (a host setting by design: the console must not open the gate it is gated by) |
 
 ## DESIGN-QUESTIONs (the maintainer's; none is decided here)
 
