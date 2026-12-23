@@ -445,3 +445,50 @@ func TestMainDoesNotYetGiveCreateSessionTheWorkspaces(t *testing.T) {
 		}
 	}
 }
+
+// WIRE-1e-2 (task #1621 item 3, #1614 P3-2): os.Root follows a RELATIVE link that stays inside the work directory, so the Lstat check alone keeps the session directory from
+// being made behind one; and a name the container swaps for such a link between that check and the open is caught by comparing the device and inode of what was opened
+// with what was checked.
+func TestTheSubdirectoryIsNeverMadeBehindARelativeLinkInsideTheWorkDirectory(t *testing.T) {
+	work := filepath.Join(realDir(t), "work")
+	if err := os.MkdirAll(filepath.Join(work, "real"), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", filepath.Join(work, "rel")); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeSubdir(work, "rel/x"); err == nil {
+		t.Error("a subdirectory was made through a relative link")
+	}
+	if _, err := os.Lstat(filepath.Join(work, "real", "x")); !os.IsNotExist(err) {
+		t.Errorf("something was made behind the relative link: %v", err)
+	}
+}
+
+func TestANameSwappedForALinkAfterItsCheckIsRefused(t *testing.T) {
+	work := filepath.Join(realDir(t), "work")
+	for _, d := range []string{"proj", "other"} {
+		if err := os.MkdirAll(filepath.Join(work, d), 0o770); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := makeSubdirBetween
+	t.Cleanup(func() { makeSubdirBetween = old })
+	makeSubdirBetween = func(part string) { // the container swaps the checked directory for a relative link to another one
+		if part != "proj" {
+			return
+		}
+		if err := os.Rename(filepath.Join(work, "proj"), filepath.Join(work, "proj.gone")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("other", filepath.Join(work, "proj")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := makeSubdir(work, "proj/x"); err == nil {
+		t.Error("the swapped name was followed")
+	}
+	if _, err := os.Lstat(filepath.Join(work, "other", "x")); !os.IsNotExist(err) {
+		t.Errorf("something was made behind the swapped link: %v", err)
+	}
+}
