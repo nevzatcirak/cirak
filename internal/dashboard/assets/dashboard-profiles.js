@@ -72,7 +72,7 @@
   fieldsForm('pf-fields');
   fieldsForm('pf-create');
   var oc = document.getElementById('pf-oc'), ta = document.getElementById('pf-ocbody'), om = document.getElementById('pf-ocmsg');
-  if (oc && ta && om && name.test(oc.getAttribute('data-profile') || '')) {
+  if (oc && ta && om && name.test(oc.getAttribute('data-profile') || '') && Number(oc.getAttribute('data-version')) >= 0 && Math.floor(Number(oc.getAttribute('data-version'))) === Number(oc.getAttribute('data-version'))) {
     var op = oc.getAttribute('data-profile'), ov = Number(oc.getAttribute('data-version'));
     ['pf-oc-go', 'pf-occlear', 'pf-ocins'].forEach(function (id) { var e = document.getElementById(id); if (e) { e.hidden = false; } });
     var lit = function (v) {

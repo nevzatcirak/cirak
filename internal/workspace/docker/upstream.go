@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -25,7 +26,9 @@ const (
 	relayIDsKept = 512
 	// appsRecheck is how long the answer of the apps volume's pin check is kept for relay connections (review #1575 P2-1): the check hashes the whole volume.
 	appsRecheck = 60 * time.Second
-	// relayQueueMax bounds the bytes taken off the daemon's stream and not yet read: the stream is not read further until the reader has caught up.
+	// relayQueueMax bounds the bytes taken off the daemon's stream and not yet read: the stream is not read further until the reader has caught up. A frame is appended after the wait, so
+	// a relay that writes one large frame can leave relayQueueMax plus that frame (at most maxMuxFrame, 1 MiB; the wrapper's own are 32 KiB) unread per connection, 64 connections per
+	// workspace (review #1580 P3-3).
 	relayQueueMax = 256 << 10
 )
 
@@ -157,9 +160,10 @@ type appsStamp struct {
 // HTTP request, so a check per connection would walk the volume for every request. Create, Start and the Claude spawner check the pin once per workspace or run (unchanged); a relay
 // connection reuses the answer, a success and a refusal alike, for appsRecheck. Fail closed: a refusal is never turned into an acceptance without a new check, a clock that went back
 // is a new check, and the lock is held during the check so connections that arrive meanwhile wait for the one walk instead of making their own. What the cache cannot see is a
-// volume that changes within the minute: the directory is the Bridge's, read-only and not group-writable (checkAppsDir), which is what keeps it as the pin says.
+// volume that changes within the minute: the directory was checked once, when the Bridge started (checkAppsDir: the Bridge's own, read-only, not group-writable), and is not re-checked here.
 func (p *Provider) checkAppsOncePerMinute(tpl workspace.Template) error {
-	key := p.cfg.AppsDir + "\x00" + tpl.Apps.Volume
+	// the key is everything the check asks of the volume: its directory, the pin, and which apps are enabled (each adds an entrypoint to look for), review #1580 P3-2
+	key := fmt.Sprintf("%s\x00%s\x00%t%t%t", p.cfg.AppsDir, tpl.Apps.Volume, tpl.Apps.CodeServer, tpl.Apps.Agent, tpl.Apps.ClaudeCLI)
 	p.appsMu.Lock()
 	defer p.appsMu.Unlock()
 	now := p.cfg.Now()

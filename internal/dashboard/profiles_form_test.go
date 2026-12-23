@@ -478,13 +478,16 @@ func TestTheEditorSaysEachRefusalNextToTheFieldInPlainWords(t *testing.T) {
 		{500, `{"error_code":"INTERNAL","reason":"store_unusable"}`, "Refused (500)", 0, true},
 	} {
 		r := runProfileScript(t, map[string]any{"els": ocEls(ocGoodBody), "target": "pf-oc", "status": c.status, "body": c.body})
+		if strings.Contains(r.Els["pf-ocmsg"].Text, "cleared") { // the body stays in the field: the editor never says a value was cleared (review #1573 P3-1)
+			t.Errorf("%d %s: the editor says a value was cleared: %s", c.status, c.body, r.Els["pf-ocmsg"].Text)
+		}
 		if len(r.Calls) != 1 || r.Reloads != c.reloads || !strings.Contains(r.Els["pf-ocmsg"].Text, c.want) || !strings.Contains(r.Els["pf-ocmsg"].Text, "Nothing was saved") ||
 			r.Els["pf-result"].Text != "" || r.Els["pf-ocbody"].Value != ocGoodBody || r.Els["pf-oc-go"].Disabled {
 			t.Errorf("%d %s: %s", c.status, c.body, r.raw)
 		}
 	}
 	r := runProfileScript(t, map[string]any{"els": ocEls(ocGoodBody), "target": "pf-oc", "network": true, "status": 0})
-	if !strings.Contains(r.Els["pf-ocmsg"].Text, "did not answer") || r.Reloads != 0 {
+	if !strings.Contains(r.Els["pf-ocmsg"].Text, "did not answer") || r.Reloads != 0 || strings.Contains(r.Els["pf-ocmsg"].Text, "cleared") {
 		t.Errorf("network: %s", r.raw)
 	}
 }
@@ -499,5 +502,33 @@ func TestTheEditorInsertsAReferenceToTheChosenSecretAtTheCursor(t *testing.T) {
 	r := runProfileScript(t, map[string]any{"els": els, "target": "pf-ocins", "event": "click", "status": 200, "body": `{}`, "caret": map[string]any{"pf-ocbody": 41}})
 	if len(r.Calls) != 0 || r.Els["pf-ocbody"].Value != `{"provider":{"acme":{"options":{"apiKey":{"secret":"github_token"}}}}}` {
 		t.Errorf("run %s", r.raw)
+	}
+}
+
+// review #1579 P3-2: the walk goes into arrays and into objects inside arrays.
+func TestALiteralKeyInsideAnArrayIsRefusedAndRemoved(t *testing.T) {
+	for name, text := range map[string]string{
+		"an object in an array":      `{"x":[{"apiKey":"` + ocEditorCanary + `"}]}`,
+		"an array in an array":       `{"x":[[{"apiKey":"` + ocEditorCanary + `"}]]}`,
+		"under a provider in a list": `{"provider":{"acme":{"options":{"y":[{"z":{"apiKey":"` + ocEditorCanary + `"}}]}}}}`,
+	} {
+		r := runProfileScript(t, map[string]any{"els": ocEls(text), "target": "pf-oc", "status": 200, "body": `{}`})
+		if len(r.Calls) != 0 || !strings.Contains(r.Els["pf-ocmsg"].Text, "never typed here") || strings.Contains(r.raw, ocEditorCanary) {
+			t.Errorf("%s: %s", name, r.raw)
+		}
+	}
+}
+
+// review #1579 P3-4: a version that is not a whole number sends nothing (it would be sent as NaN, which is not JSON).
+func TestTheEditorWithAVersionThatIsNotANumberSendsNothing(t *testing.T) {
+	for _, v := range []string{"x", "-1", "1.5"} {
+		els := ocEls(ocGoodBody)
+		e := els["pf-oc"]
+		e.Attrs = map[string]any{"data-profile": "default", "data-version": v}
+		els["pf-oc"] = e
+		r := runProfileScript(t, map[string]any{"els": els, "target": "pf-oc", "status": 200, "body": `{}`})
+		if len(r.Calls) != 0 {
+			t.Errorf("version %q: %s", v, r.raw)
+		}
 	}
 }

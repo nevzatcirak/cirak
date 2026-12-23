@@ -47,6 +47,11 @@ func TestARefusedSecretSaysTheValueWasCleared(t *testing.T) {
 	if got := r.Els["pf-result"].Text; !strings.Contains(got, "The value was cleared: type it again.") {
 		t.Errorf("a refusal of the Bridge: %q", got)
 	}
+	// the Bridge did not answer: the value was cleared all the same, and the form says so (review #1573 P3-2)
+	r = runProfileScript(t, map[string]any{"els": secretEls("k", "good-value", ""), "target": "pf-secret", "network": true, "status": 0})
+	if got := r.Els["pf-result"].Text; !strings.Contains(got, "did not answer") || !strings.Contains(got, "The value was cleared: type it again.") {
+		t.Errorf("the console did not answer: %q", got)
+	}
 	// the other forms clear nothing, so they do not say it
 	r = runProfileScript(t, map[string]any{"els": fieldsEls("pf-fields", map[string]any{"data-profile": "default", "data-version": "4"}), "target": "pf-fields", "status": 409, "body": `{"error_code":"CONFLICT","reason":"stale"}`})
 	if got := r.Els["pf-result"].Text; strings.Contains(got, "cleared") {

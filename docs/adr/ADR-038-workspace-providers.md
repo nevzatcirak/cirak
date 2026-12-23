@@ -706,8 +706,9 @@ records it as a D-item.
    root get a workspace. Existing host roots and sessions are untouched.
 4. **No move of existing sessions.** A host session stays a host session. Moving one would mean copying a native store
    between OpenCode servers, which is not a supported operation (UNVERIFIED and not planned).
-5. **Rollback:** `workspace.provider: host` makes every templated root refuse `create_session` and `send_prompt`
-   (`FORBIDDEN workspace_provider_off`). Its workspaces are listed but not started. Nothing is deleted. `workspaces.json` is
+5. **Rollback:** `workspace.provider: host` while a root still names a template makes the Bridge refuse to
+   start ("names a template, which needs a non-host workspace.provider", `internal/workspace/settings.go`), so the rollback removes each root's `template` key first;
+   no code answers a `workspace_provider_off` word. Its workspaces are listed but not started. Nothing is deleted. `workspaces.json` is
    ignored by an older binary (6.4).
 6. Workers A, B and C move one at a time, after W7 and after ADR-035's S4 for the Claude worker profile.
 7. **During the migration,** every host-mode Claude worker's deny list gains the daemon socket path, `state_dir`,

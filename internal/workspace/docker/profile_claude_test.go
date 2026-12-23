@@ -429,5 +429,14 @@ func TestOptionBWithTheGroupShapeRefusesWhenTheSeedCannotBeGivenTheGroup(t *test
 	if _, err := os.Stat(filepath.Join(c.dir, string(wsA), "profile", "secrets", "zz_other")); err == nil {
 		t.Error("a secret after the refused seed was rendered")
 	}
+	// what the refusal leaves (review #1579 P3-5): the seed written before the chown failed stays in the workspace's own state directory, as the Bridge's, 0600 (never
+	// group-readable, since the group was not given), and is removed with the workspace's state by whoever deletes the refused create's directory; it is not sent anywhere.
+	b, err := os.ReadFile(seed)
+	if err != nil {
+		t.Fatalf("the refused seed: %v", err)
+	}
+	if fi, err := os.Stat(seed); err != nil || fi.Mode().Perm()&0o077 != 0 || c.fs.files[seed].GID == 2000 || len(b) == 0 {
+		t.Errorf("the refused seed's shape: %v %v gid %d (%d bytes)", fi, err, c.fs.files[seed].GID, len(b))
+	}
 	c.noValueAnywhere(t)
 }
