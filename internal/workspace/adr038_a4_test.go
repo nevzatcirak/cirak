@@ -86,28 +86,96 @@ func TestADR038A4CoversTheSevenThingsTheTaskNames(t *testing.T) {
 	a4Need(t, "section 7", wh, "`extensionsOwnerGate`", "`workersUIDGate`", "`same_user`", "`owner_unknown`", "`workers_same_user`", "`no_helper_runtime`", "`socket_off`", "Host mode", "Container mode", "task #1481")
 }
 
-func TestADR038A4MatrixDoesNotContradictItsRule(t *testing.T) {
+// Every cell of the section 7 matrix is pinned (review #1603 P2-1): 7 rows by 4 columns. The rule is that a Connect button needs ownerGate clear and workersUIDGate clear, and in
+// production workersUIDGate is never clear in host mode (prodWorkerUIDs: single_user is the Bridge's own uid, every other mode is undeterminable), nor in container mode until
+// task #1481, so no host-mode row and no row of today may show a Claude or a GitHub button as enabled.
+func TestADR038A4MatrixHasEveryCellAsTheRuleGivesIt(t *testing.T) {
 	wh := a4Section(t, a4Text(t), "## 7. Where each button is allowed")
-	var row string
+	type want struct{ prefix, oc, claude, gh string }
+	wants := []want{
+		{"| Host mode, OpenCode as the Bridge's own user |", "**absent** (`same_user`)", "absent (`same_user`)", "absent (`same_user`)"},
+		{"| Host mode, OpenCode as another user, Claude workers `single_user`", "enabled", "absent (`workers_same_user`)", "absent (`workers_same_user`)"},
+		{"| Host mode, OpenCode as another user, any other Claude mode or none |", "enabled", "absent (`owner_unknown`)", "absent (`owner_unknown`)"},
+		{"| Container mode **today**", "enabled", "absent (`owner_unknown`, until #1481)", "absent (`owner_unknown`, until #1481)"},
+		{"| Container mode **once #1481", "enabled", "enabled", "enabled"},
+		{"| Any, the profiles socket not configured", "absent (`socket_off`)", "absent (`socket_off`)", "absent (`socket_off`)"},
+		{"| Any, the owner of the harness listener cannot be determined |", "absent (`owner_unknown`)", "absent (`owner_unknown`)", "absent (`owner_unknown`)"},
+	}
+	rows := 0
 	for _, l := range strings.Split(wh, "\n") {
-		if strings.HasPrefix(l, "| Host mode, OpenCode as another user, Claude workers `single_user`") {
-			row = l
+		if strings.HasPrefix(l, "|") && !strings.HasPrefix(l, "| Deployment") && !strings.HasPrefix(l, "|---") {
+			rows++
 		}
 	}
-	if row == "" {
-		t.Fatal("the single_user row is gone")
+	if rows != len(wants) {
+		t.Errorf("the matrix has %d rows, want %d", rows, len(wants))
 	}
-	cells := strings.Split(row, "|")
-	// "", deployment, OpenCode, Claude, GitHub, page, ""
-	if len(cells) != 7 {
-		t.Fatalf("the row has %d cells: %q", len(cells), row)
+	for _, w := range wants {
+		var row string
+		for _, l := range strings.Split(wh, "\n") {
+			if strings.HasPrefix(l, w.prefix) {
+				row = l
+			}
+		}
+		if row == "" {
+			t.Errorf("no row %q", w.prefix)
+			continue
+		}
+		c := strings.Split(row, "|")
+		if len(c) != 7 {
+			t.Errorf("row %q has %d cells", w.prefix, len(c))
+			continue
+		}
+		for i, exp := range []string{w.oc, w.claude, w.gh} {
+			if got := strings.TrimSpace(c[i+2]); got != exp {
+				t.Errorf("row %q column %d: %q, want %q", w.prefix, i+2, got, exp)
+			}
+		}
+		// no row of host mode or of today may enable a button the rule keeps shut
+		if strings.HasPrefix(w.prefix, "| Host mode") || strings.HasPrefix(w.prefix, "| Container mode **today**") {
+			for _, col := range []int{3, 4} {
+				if strings.Contains(c[col], "enabled") && !strings.Contains(c[col], "absent") {
+					t.Errorf("row %q enables column %d although workersUIDGate is never clear there", w.prefix, col)
+				}
+			}
+		}
 	}
-	if !strings.Contains(cells[4], "absent") || strings.Contains(cells[4], "enabled") {
-		t.Errorf("with the Claude CLI at the Bridge's uid the GitHub button must be absent: %q", cells[4])
-	}
+	a4Need(t, "section 7", wh, "in host mode the worker gate is never clear", "`prodWorkerUIDs`", "fails closed", "first** failing one", "absent in every deployment")
 	if strings.Contains(wh, "overrides it") {
 		t.Error("the matrix is explained by an override of its own cell")
 	}
+}
+
+// The reviewer's P3s of #1603 (task #1609) are in the text and cannot drift out of it.
+func TestADR038A4CarriesTheReviewFixes(t *testing.T) {
+	s := a4Text(t)
+	cl := a4Section(t, s, "## 3. Claude")
+	// P3-1: the store takes a string
+	a4Need(t, "3.3", cl, "`PutSecret(profile, secret, value string, replace bool, expires time.Time)`", "cannot be zeroed", "the record does not claim more")
+	if strings.Contains(cl, "for well under a second;") {
+		t.Error("3.3 still claims the token is in memory for well under a second")
+	}
+	// P3-2: the container's main process, its log driver, the Engine change
+	a4Need(t, "3.2", cl, "main process is an idle one", "`LogConfig` type `none`", "`{\"Detach\":false,\"Tty\":false}`", "CN2 adds an exec start with `Tty: true`")
+	// P3-3: the helper's environment
+	a4Need(t, "3.2", cl, "`DISABLE_AUTOUPDATER=1`", "`DISABLE_UPDATES=1`", "`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`")
+	// P3-4: the allow-list semantics and the link never followed
+	a4Need(t, "3.2", cl, "label boundary", "`evilclaude.ai`", "`claude.ai.evil.com`", "**lower case**", "`xn--`", "never fetches, resolves or opens it", "counting HTTP client")
+	sl := a4Section(t, s, "## 9. Slices")
+	a4Need(t, "CN2", sl, "a table of hosts pins the allow-list", "**0** requests", "its `LogConfig` type is `none`", "**DESIGN-QUESTION 1 (where the helper runs) and 3 (the routes' socket) answered")
+	// P3-5: the slices that wait for a decision say so
+	var cn5 string
+	for _, l := range strings.Split(sl, "\n") {
+		if strings.HasPrefix(l, "| **CN5**") {
+			cn5 = l
+		}
+	}
+	a4Need(t, "CN5", cn5, "**DESIGN-QUESTION 2 answered by the maintainer as (b) or (c)**", "CN5 does not ship under (a)")
+	a4Need(t, "CN1", sl, "7 rows by 4 columns, 28 cells")
+	// P3-7: a GitHub token waits in the Bridge's own memory
+	th := a4Section(t, s, "## 8. Threats")
+	a4Need(t, "threat 8", th, "in the Bridge's own memory for a GitHub token", "a **residual**")
+	a4Need(t, "DQ-2", a4Section(t, s, "## 11. DESIGN-QUESTIONs"), "absent in every deployment today")
 }
 
 func TestADR038A4ThreatsAreEightAndNamed(t *testing.T) {
