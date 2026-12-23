@@ -110,6 +110,10 @@ func TestW7RunbookHasTheA3RelayStepsAndTheA2Probes(t *testing.T) {
 		t.Error("step 8.3 does not name the provider's profOpenCodeTarget")
 	}
 	// a token is only ever typed by the maintainer on the host, never written into the page
+	// and typed without an echo (review #1574 P3-4): the prompt is silent
+	if !strings.Contains(steps["8.2"], "read -rs") {
+		t.Error("step 8.2 does not read the token silently (read -rs)")
+	}
 	if !strings.Contains(steps["8.2"], "typed by the maintainer") || regexp.MustCompile(`(?i)CLAUDE_CODE_OAUTH_TOKEN=\S`).MatchString(rb) {
 		t.Error("step 8.2 does not leave the token to the maintainer, or the page sets it")
 	}

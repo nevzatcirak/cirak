@@ -23,11 +23,11 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   another hard link that is not such a temporary name): stop the Bridge, remove only that file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`),
   start again. A new identity changes the ID of every workspace (the ID is derived from the identity and the root) and orphans the labelled containers and their workspaces.
 - **Nothing creates a workspace through a tool yet (WIRE-1b, task #1528).** `create_session` on a templated root is refused with `workspace_create_not_wired`. There is no `cirak` subcommand and no MCP tool that makes one: D95 item 1 decided the directory (`<state_dir>/<id>/work[/<subdir>]`) and the lazy ensurer exists, but `create_session` does not call it yet (the
-  later WIRE slices; DQ-5 to DQ-9 of #1528 are the maintainer's). OpenCode in a docker workspace answers `workspace_opencode_not_wired` until its upstream is built (A3 UP2, task #1566). `wslife` has no caller yet (DQ-5). **3.1 to 3.3 stay BLOCKED**; the probes, the
+  later WIRE slices; DQ-5 to DQ-9 of #1528 are the maintainer's). OpenCode in a docker workspace answers `workspace_opencode_not_wired` until its upstream is built (A3 UP2, task #1566, built in PR #1570). The `wslife` lifecycle manager has no caller yet (DQ-5 of this page; its `Verify` is called by the delete path). **3.1 to 3.3 stay BLOCKED**; the probes, the
   lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body
   (`internal/workspace/docker/body.go`, `BuildBody`). A by-hand container is **not** the provider's own create, and every verdict line says so.
 - **Merged since the first version of this page.** UP1 (task #1530, PR #1543): `cirak-ws-run relay <port>` is in the wrapper (the exact ports `4096` and `8080`, it dials `127.0.0.1` only,
-  `internal/workspace/wsrun/relay.go`), but **no Bridge code starts it** until UP2 (#1566). HP2 to HP4 (#1495, #1510, #1496, #1511): the provider renders a profile's files at create
+  `internal/workspace/wsrun/relay.go`), but **no Bridge code starts it** until UP2 (#1566, PR #1570). HP2 to HP4 (#1495, #1510, #1496, #1511): the provider renders a profile's files at create
   and binds them read-only, but `SecretsGate` and `ClaudeAuthDefault` stay false, so **no profile with a secret is rendered** until the probes of section 8 are answered. Sections 7
   and 8 are therefore by hand, like section 4, and each says which part waits for which task.
 - **The live config keeps `workspace.provider` `host` until section 3 passes on a scratch config.** Every step that runs Cirak uses the copy `$S/w7-config.json` of 2.3, `cirak doctor`
@@ -459,7 +459,7 @@ ws docker exec cirak-w7-probe sh -c 'ls /tmp; ls /work'
 PASS: `stop` returns in under 10 s (`sleep` as PID 1 ignores SIGTERM, so up to the 10 s timeout is expected: record the time), `start` in a few seconds; after the restart `/tmp` is
 **empty** (a tmpfs) and `/work` holds what it held (a bind). Record both times: they bound W5's autostart window.
 
-Waits for: DQ-5, through the Bridge (no task wires `wslife`'s idle stop and start into the Bridge).
+Waits for: DQ-5 of this page (section 9; not #1528's DQ-5), through the Bridge (no task wires `wslife`'s idle stop and start into the Bridge).
 
 Verdict line: `5.1: stop <s> s, start <s> s, /tmp emptied yes|no, /work kept yes|no (by hand); W5 through the Bridge BLOCKED`.
 
@@ -477,7 +477,7 @@ br sh -c "ls -ln $SD/w7-probe/work; rm -rf $SD/w7-probe" && echo removed-by-cira
 PASS: `removed-by-cirak`. If 4.2 said `work-ok`, the file `u1` belongs to a subordinate uid and its removal depends on the group's write bit on the 2770 directory: a
 `Permission denied` here is W6's open question, **record it** (the daemon would have to remove it, ADR-038 W6).
 
-Waits for: DQ-5, through the Bridge (no task wires W6's delete into a command).
+Waits for: DQ-5 of this page (section 9; not #1528's DQ-5), through the Bridge (no task wires W6's delete into a command).
 
 Verdict line: `5.2: probe state removed by cirak: yes | no (<line>); W6 through the Bridge BLOCKED`.
 
