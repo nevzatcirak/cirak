@@ -551,7 +551,8 @@ func TestTheRuntimeNamesTheDirectoriesOfTheRegisteredWorkspaces(t *testing.T) {
 }
 
 func TestMainGivesTheClaudeHarnessTheRegisteredWorkspaces(t *testing.T) {
-	if !strings.Contains(readSource(t, "main.go"), "claude.SetWorkspaces(wsrt.WorkspaceDirs)") {
+	// task #1657: through installInto, which also gives it both spellings of the state directory
+	if !strings.Contains(readSource(t, "main.go"), "wsrt.installInto(claude)") || !strings.Contains(readSource(t, "workspaceruntime.go"), "c.SetWorkspaces(r.WorkspaceDirs)") {
 		t.Error("serve does not hand the registry's workspaces to the Claude harness")
 	}
 }
