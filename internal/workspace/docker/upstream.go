@@ -23,6 +23,10 @@ const (
 	// relayIDsKept bounds the set of exec ids of relay execs that ended. A running relay's id is in the runner's own set; this one keeps it ours afterwards, so a daemon that forgets a
 	// finished instance (an inspect that fails counts as a human, 6.1) never makes a relay one.
 	relayIDsKept = 512
+	// appsRecheck is how long the answer of the apps volume's pin check is kept for relay connections (review #1575 P2-1): the check hashes the whole volume.
+	appsRecheck = 60 * time.Second
+	// relayQueueMax bounds the bytes taken off the daemon's stream and not yet read: the stream is not read further until the reader has caught up.
+	relayQueueMax = 256 << 10
 )
 
 func relayBusy() error {
@@ -51,7 +55,7 @@ func (p *Provider) relayUpstream(port int) func(ctx context.Context, id workspac
 		if !ok || !hasApps(tpl.Apps) {
 			return nil, refuseApps()
 		}
-		if err := p.checkApps(tpl); err != nil {
+		if err := p.checkAppsOncePerMinute(tpl); err != nil {
 			return nil, err
 		}
 		if err := p.verify(ctx); err != nil {
@@ -143,43 +147,84 @@ func (p *Provider) relayKept() int {
 	return len(p.relaySet)
 }
 
-// relayConn is the net.Conn over an upgraded exec stream: reads are the relay's stdout frames, writes are the relay's stdin. When the stream ends by itself (the relay exited, or the
-// stream was not understood) the daemon connection is closed and the slot freed without the caller's help; the bytes already taken off the stream stay readable to their end.
+// appsStamp is the answer of one pin check and when it was made.
+type appsStamp struct {
+	at  time.Time
+	err error
+}
+
+// checkAppsOncePerMinute is checkApps for the relay's connections (review #1575 P2-1). CheckVolume reads and hashes the whole apps volume, and the code gate makes one connection per
+// HTTP request, so a check per connection would walk the volume for every request. Create, Start and the Claude spawner check the pin once per workspace or run (unchanged); a relay
+// connection reuses the answer, a success and a refusal alike, for appsRecheck. Fail closed: a refusal is never turned into an acceptance without a new check, a clock that went back
+// is a new check, and the lock is held during the check so connections that arrive meanwhile wait for the one walk instead of making their own. What the cache cannot see is a
+// volume that changes within the minute: the directory is the Bridge's, read-only and not group-writable (checkAppsDir), which is what keeps it as the pin says.
+func (p *Provider) checkAppsOncePerMinute(tpl workspace.Template) error {
+	key := p.cfg.AppsDir + "\x00" + tpl.Apps.Volume
+	p.appsMu.Lock()
+	defer p.appsMu.Unlock()
+	now := p.cfg.Now()
+	if s, ok := p.appsSeen[key]; ok {
+		if age := now.Sub(s.at); age >= 0 && age < appsRecheck {
+			return s.err
+		}
+	}
+	err := p.checkApps(tpl)
+	if p.appsSeen == nil {
+		p.appsSeen = map[string]appsStamp{}
+	}
+	p.appsSeen[key] = appsStamp{at: now, err: err}
+	return err
+}
+
+// relayConn is the net.Conn over an upgraded exec stream: reads are the relay's stdout frames, writes are the relay's stdin. Reads take bytes from one queue under one lock, so any number
+// of readers lose none (review #1575 P3-1). When the stream ends by itself (the relay exited, or the stream was not understood) the daemon connection is closed and the slot freed
+// without the caller's help; the bytes already taken off the stream stay readable to their end.
 type relayConn struct {
 	conn net.Conn
 	end  func()
 
-	chunks  chan []byte
-	done    chan struct{} // closed by the caller's Close
 	once    sync.Once
 	endOnce sync.Once
-	endErr  error // set before chunks is closed: nil is a clean end of the stream
 
-	mu    sync.Mutex
-	buf   []byte
-	rdl   time.Time
-	rdlCh chan struct{} // closed and replaced when the read deadline changes
+	mu     sync.Mutex
+	cond   *sync.Cond
+	q      [][]byte
+	qBytes int
+	ended  bool // the stream ended: endErr is its end (nil is a clean end)
+	endErr error
+	closed bool // the caller's Close
+	rdl    time.Time
+	timer  *time.Timer // wakes the readers when the read deadline passes
 }
 
 func newRelayConn(conn net.Conn, br io.Reader, end func()) *relayConn {
-	c := &relayConn{conn: conn, end: end, chunks: make(chan []byte, 4), done: make(chan struct{}), rdlCh: make(chan struct{})}
+	c := &relayConn{conn: conn, end: end}
+	c.cond = sync.NewCond(&c.mu)
 	go func() {
 		err := demux(br, func(stream byte, p []byte) error {
-			if stream != 1 { // the relay's stderr (a refused command line) is never passed on
+			if stream != 1 || len(p) == 0 { // the relay's stderr (a refused command line) is never passed on
 				return nil
 			}
-			select {
-			case c.chunks <- p:
-				return nil
-			case <-c.done:
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			for c.qBytes >= relayQueueMax && !c.closed {
+				c.cond.Wait()
+			}
+			if c.closed {
 				return net.ErrClosed
 			}
+			c.q = append(c.q, p)
+			c.qBytes += len(p)
+			c.cond.Broadcast()
+			return nil
 		})
 		if err == net.ErrClosed {
 			err = nil
 		}
-		c.endErr = err
-		close(c.chunks)
+		c.mu.Lock()
+		c.ended, c.endErr = true, err
+		c.cond.Broadcast()
+		c.mu.Unlock()
 		_ = c.conn.Close()
 		c.release()
 	}()
@@ -190,55 +235,41 @@ func (c *relayConn) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for {
-		select {
-		case <-c.done:
+		if c.closed {
 			return 0, net.ErrClosed
-		default:
 		}
-		c.mu.Lock()
-		if len(c.buf) > 0 {
-			n := copy(p, c.buf)
-			c.buf = c.buf[n:]
-			c.mu.Unlock()
+		if len(c.q) > 0 {
+			n := copy(p, c.q[0])
+			c.q[0] = c.q[0][n:]
+			if len(c.q[0]) == 0 {
+				c.q = c.q[1:]
+			}
+			c.qBytes -= n
+			c.cond.Broadcast() // the stream's reader may go on
 			return n, nil
 		}
-		dl, ch := c.rdl, c.rdlCh
-		c.mu.Unlock()
-		var timeout <-chan time.Time
-		if !dl.IsZero() {
-			d := time.Until(dl)
-			if d <= 0 {
-				return 0, os.ErrDeadlineExceeded
+		if c.ended {
+			if c.endErr != nil {
+				return 0, c.endErr
 			}
-			t := time.NewTimer(d)
-			defer t.Stop()
-			timeout = t.C
+			return 0, io.EOF
 		}
-		select {
-		case b, ok := <-c.chunks:
-			if !ok {
-				if c.endErr != nil {
-					return 0, c.endErr
-				}
-				return 0, io.EOF
-			}
-			c.mu.Lock()
-			c.buf = b
-			c.mu.Unlock()
-		case <-timeout:
+		if !c.rdl.IsZero() && !time.Now().Before(c.rdl) {
 			return 0, os.ErrDeadlineExceeded
-		case <-ch:
-		case <-c.done:
 		}
+		c.cond.Wait()
 	}
 }
 
 func (c *relayConn) Write(p []byte) (int, error) {
-	select {
-	case <-c.done:
+	c.mu.Lock()
+	closed := c.closed
+	c.mu.Unlock()
+	if closed {
 		return 0, net.ErrClosed
-	default:
 	}
 	return c.conn.Write(p)
 }
@@ -247,7 +278,13 @@ func (c *relayConn) Write(p []byte) (int, error) {
 func (c *relayConn) Close() error {
 	var err error
 	c.once.Do(func() {
-		close(c.done)
+		c.mu.Lock()
+		c.closed = true
+		if c.timer != nil {
+			c.timer.Stop()
+		}
+		c.cond.Broadcast()
+		c.mu.Unlock()
 		err = c.conn.Close()
 		c.release()
 	})
@@ -264,12 +301,25 @@ func (c *relayConn) SetDeadline(t time.Time) error {
 	return c.SetWriteDeadline(t)
 }
 
+// SetReadDeadline sets the deadline of the reads that are waiting now and of the next ones; a timer wakes the waiting readers when it passes, and is stopped explicitly (no defer in a loop).
 func (c *relayConn) SetReadDeadline(t time.Time) error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.rdl = t
-	close(c.rdlCh)
-	c.rdlCh = make(chan struct{})
-	c.mu.Unlock()
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	if !t.IsZero() && !c.closed {
+		if d := time.Until(t); d > 0 {
+			c.timer = time.AfterFunc(d, func() {
+				c.mu.Lock()
+				c.cond.Broadcast()
+				c.mu.Unlock()
+			})
+		}
+	}
+	c.cond.Broadcast()
 	return nil
 }
 

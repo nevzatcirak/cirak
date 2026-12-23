@@ -68,6 +68,8 @@ type Provider struct {
 	eng      *Engine
 	mu       sync.Mutex
 	ok       bool       // the daemon was seen to be rootless
+	appsMu   sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
+	appsSeen map[string]appsStamp
 	relayMu  sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
 	relayN   map[workspace.ID]int
 	relayQ   []string
