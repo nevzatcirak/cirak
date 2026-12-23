@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
@@ -168,4 +169,26 @@ func (h *Harness) listWorkspaces(ctx context.Context, host []claudecode.Admitted
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// inWorkspaceClaudeDir reports whether a transcript path lies under `projects/` of a registered workspace's claude directory. It asks the registry on every call: a workspace that
+// left it is no longer one. An unreadable registry is a closed failure, never "no".
+func (h *Harness) inWorkspaceClaudeDir(ctx context.Context, transcript string) (bool, error) {
+	src := h.workspaceSource()
+	if src == nil {
+		return false, nil
+	}
+	dirs, err := src(ctx)
+	if err != nil {
+		return false, errWorkspaces
+	}
+	for _, w := range dirs {
+		if !w.valid() {
+			return false, errWorkspaces
+		}
+		if strings.HasPrefix(transcript, w.Claude+"/projects/") {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -65,6 +65,9 @@ type TailOptions struct {
 	MaxBytes   int
 	MaxRecords int
 	Now        time.Time
+	// AnyOwner relaxes ONLY the owner test: the file may belong to a user other than the service user. It is for a transcript of a Docker workspace's own claude directory (WIRE-1d,
+	// D97 item 1), which the container user wrote; the regular-file, one-link, bound and redaction rules and the recheck of the admitted chain still apply.
+	AnyOwner bool
 }
 
 // TailRecord is one record of the main conversation. Role is user, assistant or tool; Kind is text, tool_use or tool_result.
@@ -143,7 +146,7 @@ func ReadTail(ctx context.Context, fsys TailFS, path string, uid uint32, o TailO
 	if err != nil {
 		return Tail{}, err
 	}
-	if !info.Mode.IsRegular() || info.UID != uid || info.Nlink != 1 || info.Size < 0 {
+	if !info.Mode.IsRegular() || info.UID != uid && !o.AnyOwner || info.Nlink != 1 || info.Size < 0 {
 		return Tail{}, ErrTailRefused
 	}
 	tl := Tail{MTime: info.MTime}

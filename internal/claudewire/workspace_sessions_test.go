@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
@@ -278,5 +279,55 @@ func TestADirectoryThatIsNotACleanWorkspaceDirectoryIsNeverUsed(t *testing.T) {
 		if _, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU1); err == nil {
 			t.Errorf("%s: admitted", name)
 		}
+	}
+}
+
+// The history of a workspace session is the tail of its transcript, written by the container user: its owner is not the service user's. The owner test is relaxed for exactly the
+// transcripts of a registered workspace's own claude directory; every other check of the reader (regular file, one link, bounded, redacted, the admitted chain unchanged) stays.
+func TestTheTailOfAWorkspaceTranscriptIsReadWhateverItsOwnerAndOnlyThere(t *testing.T) {
+	r := newWSRig(t)
+	r.h.uid = uint32(os.Getuid()) + 1 // the files of this test belong to another user than the service user: a host transcript is refused, a workspace one is not
+	_, claude, proj := r.ws(wsA, "proj")
+	r.transcript(claude, proj, wsU1)
+	hostName := mkPrivate(t, filepath.Join(r.home, ".claude", "projects", encName(r.hostDir)))
+	if err := os.WriteFile(filepath.Join(hostName, wsHost+".jsonl"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	wsAdm, err := r.h.AdmitByRoot(ctx, "claudecode:"+wsU1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.h.NativeTail(ctx, *wsAdm.Admitted, time.Now()); err != nil {
+		t.Errorf("the tail of a workspace transcript: %v", err)
+	}
+	hostAdm, err := r.h.AdmitByRoot(ctx, "claudecode:"+wsHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.h.NativeTail(ctx, *hostAdm.Admitted, time.Now()); !errors.Is(err, claudecode.ErrTailRefused) {
+		t.Errorf("a host transcript of another owner: %v", err)
+	}
+	// the workspace left the registry: its transcript is no longer read as one
+	r.dirs = nil
+	if _, err := r.h.NativeTail(ctx, *wsAdm.Admitted, time.Now()); !errors.Is(err, claudecode.ErrTailRefused) {
+		t.Errorf("a transcript of a workspace the registry no longer holds: %v", err)
+	}
+}
+
+func TestAWorkspaceTranscriptWithTwoLinksIsStillRefused(t *testing.T) {
+	r := newWSRig(t)
+	r.h.uid = uint32(os.Getuid()) + 1
+	_, claude, proj := r.ws(wsA, "proj")
+	tr := r.transcript(claude, proj, wsU1)
+	adm, err := r.h.AdmitByRoot(context.Background(), "claudecode:"+wsU1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(tr, filepath.Join(r.base, "second")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.h.NativeTail(context.Background(), *adm.Admitted, time.Now()); !errors.Is(err, claudecode.ErrTailRefused) {
+		t.Errorf("a transcript with two links: %v", err)
 	}
 }
