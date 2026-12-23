@@ -39,7 +39,16 @@ func dockerHelper(mode string) int {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return 2
 		}
-		if err := os.WriteFile(filepath.Join(dir, os.Getenv("CW_UUID")+".jsonl"), in, 0o600); err != nil {
+		uuid := "" // the transcript is named by --resume, as the CLI names it (the environment is closed: D97 item 2)
+		for i, a := range os.Args {
+			if a == "--resume" && i+1 < len(os.Args) {
+				uuid = strings.TrimSuffix(filepath.Base(os.Args[i+1]), ".jsonl")
+			}
+		}
+		if uuid == "" {
+			return 2
+		}
+		if err := os.WriteFile(filepath.Join(dir, uuid+".jsonl"), in, 0o600); err != nil {
 			return 2
 		}
 		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success"}` + "\n")
@@ -116,7 +125,7 @@ func (r *execRig) spec(extraEnv ...string) runner.Spec {
 	return runner.Spec{
 		Path: "/opt/claude/bin/claude", // the host's binary: never used inside the container
 		Argv: []string{"-p", "--permission-mode", "default", "--resume", "/x/projects/-work/" + uuidT + ".jsonl", "--output-format", "stream-json", "--settings", `{"permissions":{"deny":["Read(/etc/**)"]}, "a b":"c'd"}`, "--max-turns", "5"},
-		Env:  append([]string{"PATH=/usr/bin:/bin", "HOME=/home/ws", "LANG=C.UTF-8", "TERM=dumb", "CLAUDE_CONFIG_DIR=" + filepath.Join(r.dir, string(wsA), "claude"), "CW_UUID=" + uuidT}, extraEnv...),
+		Env:  append([]string{"PATH=/usr/bin:/bin", "HOME=/home/ws", "LANG=C.UTF-8", "TERM=dumb", "CLAUDE_CONFIG_DIR=" + filepath.Join(r.dir, string(wsA), "claude")}, extraEnv...),
 		Dir:  filepath.Join(r.dir, string(wsA), "work", "sub"),
 	}
 }
@@ -185,7 +194,7 @@ func TestTheSpecMapsToTheExecBodyExactly(t *testing.T) {
 	if len(bodies) != 1 {
 		t.Fatalf("exec bodies %d, want 1 (no sandbox probe for a profile that is not the worker's)", len(bodies))
 	}
-	wantEnv := []any{"PATH=/usr/bin:/bin", "HOME=/home/ws", "LANG=C.UTF-8", "TERM=dumb", "CLAUDE_CONFIG_DIR=/home/ws/.claude", "CW_UUID=" + uuidT}
+	wantEnv := []any{"HOME=/home/ws", "LANG=C.UTF-8", "TERM=dumb", "CLAUDE_CONFIG_DIR=/home/ws/.claude"} // PATH is the image's (D97 item 2)
 	cmd := []any{WrapperPath, "run", "--deadline-seconds", "60", "--", ClaudePath}
 	for _, a := range s.Argv {
 		cmd = append(cmd, a)
