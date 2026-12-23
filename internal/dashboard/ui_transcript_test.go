@@ -4,10 +4,14 @@ import (
 	"html"
 	"math/rand"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
@@ -77,7 +81,8 @@ const mdSyntax = "`*-+.)0123456789 \t\n"
 
 func mdText(s string) string {
 	return strings.Map(func(r rune) rune {
-		if strings.ContainsRune(mdSyntax, r) {
+		// the renderer trims with strings.TrimSpace, so \f, \v, U+0085 and U+00A0 are blank to it, as is every rune unicode.IsSpace names
+		if strings.ContainsRune(mdSyntax, r) || unicode.IsSpace(r) {
 			return -1
 		}
 		return r
@@ -109,7 +114,12 @@ func FuzzMarkdownKeepsTheTagSetClosedAndTheText(f *testing.F) {
 	for _, s := range []string{"", "a **b** `c`", "```\n<x>\n```", "- a\n1. b", "<script>", "[x](y)", "**", "`", "```go", "a&b\"c'd", "\r\n\r", "**`x**`"} {
 		f.Add(s)
 	}
-	f.Fuzz(func(t *testing.T, s string) { checkMarkdown(t, s) })
+	f.Fuzz(func(t *testing.T, s string) {
+		if !utf8.ValidString(s) { // the pages hand the renderer text that cleanTranscriptText made valid; the tag-stripped output of invalid bytes may join into a valid rune
+			t.Skip()
+		}
+		checkMarkdown(t, s)
+	})
 }
 
 // The fuzz target's seeds run in a plain go test; this adds a fixed-seed random sweep over the characters that matter, so the property is checked on every run.
@@ -175,7 +185,7 @@ func TestTheBootstrapPromptIsNeverATitle(t *testing.T) {
 		{"blanks", " \n ", "docs 716f2b8a"},
 		{"the harness's own title", "Fix the retry test", "Fix the retry test"},
 		{"the first line of a prompt", "Fix the retry test\nand then the docs", "Fix the retry test"},
-		{"a long first line is capped", strings.Repeat("x", 200), strings.Repeat("x", titleRunes) + "…"},
+		{"a long first line is capped", strings.Repeat("x", 400), strings.Repeat("x", 4*titleRunes) + "…"}, // the page shows titleRunes of it: redactRow cuts after redaction
 	} {
 		if got := sessionTitle(c.title, "/srv/demo/work/site/docs", t8UUID); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
@@ -206,7 +216,7 @@ func TestTheBreadcrumbNamesTheRepository(t *testing.T) {
 
 func TestTheRunTableIsInAClosedDetailsOpenedByItsSummary(t *testing.T) {
 	body := t8Get(t, t8Model(trRunOf(1), trRunOf(2)), "/session/claudecode/"+t8UUID)
-	if !strings.Contains(body, `<details class="rs-details"><summary>Runs as a table</summary>`) || strings.Contains(body, `<details class="rs-details" open`) {
+	if !strings.Contains(body, `<details class="rs-details" id="rs-table"><summary>Runs as a table</summary>`) || strings.Contains(body, `<details class="rs-details" id="rs-table" open`) {
 		t.Error("the table is not in a closed details")
 	}
 	if !strings.Contains(body, `<caption>Runs of the session</caption>`) {
@@ -329,6 +339,98 @@ func TestTheFleetLaneNeverCarriesTheBootstrapTitle(t *testing.T) {
 	for _, l := range f.Lanes {
 		if strings.Contains(l.Title, "created by Cirak") || l.Title == "" {
 			t.Errorf("lane title %q", l.Title)
+		}
+	}
+}
+
+// ---- review fixes (task #1664: reviews #1638 and #1639 of PR #1632) ----
+
+// The fuzz target is red as shipped on a form feed and on a vertical tab (#1638 P3-1, #1639 P3-1): these are its failing inputs, plus the other blanks strings.TrimSpace knows.
+func TestMarkdownOracleHoldsOnEveryBlankTheRendererTrims(t *testing.T) {
+	for _, in := range []string{"\f", "\v", "\u0085", "\u00a0", "a\fb", "\v\n\f", " \u2003 ", "**\f**", "- \f", "x\u00a0\n- y"} {
+		checkMarkdown(t, in)
+	}
+}
+
+// #1639 P2-1: the terminal tail renders the REDACTED text. A secret and an address in a tail entry reach neither the text nor the Markdown of it (a mutant that rendered e.Text failed nothing).
+func TestTheTerminalTailRendersTheRedactedTextNeverTheRawEntry(t *testing.T) {
+	m := TranscriptModel{State: TranscriptTerminalTail, Tail: []TailEntry{
+		{Role: "assistant", Kind: "text", Text: "token **" + plantedGhp + "** and `" + plantedGhp + "`\n```\n" + plantedGhp + "\n```\n- mail a@b.io"},
+		{Role: "user", Kind: "text", Text: "again " + plantedGhp},
+	}}
+	body := t8Get(t, m, "/session/claudecode/"+t8UUID+"/transcript")
+	for _, secret := range []string{plantedGhp, "ghp_PLANTED", "a@b.io"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("%q reached the page through the terminal tail", secret)
+		}
+	}
+	for _, want := range []string{"<strong>[redacted]</strong>", "<code>[redacted]</code>", "<pre><code>[redacted]</code></pre>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the tail does not render the redacted text as Markdown: lacks %s", want)
+		}
+	}
+}
+
+// #1638 P2-1 / #1639 P3-2: the title is cut AFTER redaction. A token across the 80th rune used to leave its prefix on the page (B's probe: 60 to 76 x, a space, a token).
+func TestATokenAcrossTheTitleCutIsRedactedWholeNotCutIntoAPrefix(t *testing.T) {
+	for n := 60; n <= 76; n += 2 {
+		title := strings.Repeat("x", n) + " " + plantedGhp
+		for _, page := range []string{"/sessions", "/session/claudecode/" + t8UUID + "/transcript"} {
+			claude := Session{Harness: "claudecode", ID: t8UUID, Title: title, Root: "/srv/demo/work/site/docs", State: "idle", LastActivity: v2Now}
+			src := &trSource{fakeSource: &fakeSource{rows: []Session{claude}, details: map[string]SessionDetail{"claudecode/" + t8UUID: {Session: claude}}}, model: t8Model(trRunOf(1, prose("hi")))}
+			_, body, _ := trGet(t, src, page)
+			if strings.Contains(body, "ghp_") {
+				t.Errorf("%d x, %s: a prefix of the token is on the page: %s", n, page, between(t, body, "<title>", "</title>"))
+			}
+			if n <= 66 && !strings.Contains(body, "[redacted]") { // later the word itself falls after the 80th rune
+				t.Errorf("%d x, %s: the redacted word is not where the token was", n, page)
+			}
+		}
+	}
+	// the row's title is never longer than the shown cap, whatever sessionTitle keeps for the redactor
+	row := toRow(Session{Harness: "claudecode", ID: t8UUID, Title: strings.Repeat("é", 400)})
+	red, err := NewRedactor(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactRow(red, &row)
+	if got := []rune(row.Title); len(got) != titleRunes+1 {
+		t.Errorf("the shown title is %d runes, want %d and the cut mark", len(got), titleRunes)
+	}
+}
+
+// #1638 P3-2: no markup is made outside markdown.go and runstrip.go (a conversion to template.HTML), and the fields that hold the Markdown output are typed with the alias.
+func TestTemplateHTMLIsMadeOnlyWhereTheTextIsEscaped(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatal("no source files", err)
+	}
+	field := regexp.MustCompile(`^\s+(HTML|PromptHTML)\s+(\S+)`)
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if strings.Contains(line, "template.HTML(") && f != "markdown.go" && f != "runstrip.go" {
+				t.Errorf("%s:%d converts to template.HTML outside markdown.go and runstrip.go", f, i+1)
+			}
+			if m := field.FindStringSubmatch(line); m != nil && m[2] != "rendered" {
+				t.Errorf("%s:%d: the field %s is typed %s, want the alias rendered", f, i+1, m[1], m[2])
+			}
+		}
+	}
+}
+
+// #1639 DQ-1: the Markdown blocks have a style of their own (the 40 KiB cap of D104 leaves room): the paragraph and list margins and the code block.
+func TestTheMarkdownBlocksHaveAStyle(t *testing.T) {
+	css := v3CSS(t)
+	for _, rule := range []string{".tr-md p", ".tr-md ul", ".tr-md pre", ".tr-md code"} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("the stylesheet has no rule for %q", rule)
 		}
 	}
 }

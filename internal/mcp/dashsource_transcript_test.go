@@ -217,3 +217,22 @@ func TestTranscriptModelCarriesThePinnedCLIVersion(t *testing.T) {
 		t.Errorf("a fact the Bridge does not hold was filled: %q %q", m.WorkerProfile, m.Sandbox)
 	}
 }
+
+// Review #1638 P2-1: the cached title is cut AFTER the dashboard's redaction, so it keeps four times what the page shows. A token that starts before the 120th rune is whole in it.
+func TestTheCachedTitleKeepsAWholeTokenAcrossTheShownCut(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	token := "ghp_" + strings.Repeat("A1b2", 9)
+	prompt := strings.Repeat("x", 110) + " " + token + " and more words"
+	h := &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: []claudecode.Record{histTurnStart(1, "e1", prompt, t0)}}}, calls: map[string]int{}}
+	d, _ := histSource(t, h)
+	title, _, _, err := d.claudeSummary(claudeGlobal)
+	if err != nil || !strings.Contains(title, token) {
+		t.Errorf("the title cut the token (%v): %q", err, title)
+	}
+	long := strings.Repeat("é", 2000)
+	h = &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: []claudecode.Record{histTurnStart(1, "e1", long, t0)}}}, calls: map[string]int{}}
+	d, _ = histSource(t, h)
+	if title, _, _, _ = d.claudeSummary(claudeGlobal); len([]rune(title)) != maxClaudeTitleRunes+1 {
+		t.Errorf("the cached title is %d runes, want %d and the cut mark", len([]rune(title)), maxClaudeTitleRunes)
+	}
+}

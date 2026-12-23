@@ -198,7 +198,7 @@ func (d *dash) transcriptText(s string, maxRunes int) (text string, redacted boo
 type trItem struct {
 	Prose, Tool, Path, Label bool
 	Text, Name, PathText     string
-	HTML                     template.HTML // Prose: the closed Markdown subset of Text (markdown.go), built from the shown text
+	HTML                     rendered // Prose: the closed Markdown subset of Text (markdown.go), built from the shown text
 	Note                     string
 	At, AtISO                string
 	// InputHref and OutputHref are the per-item route of a tool row (ADR-041 T3): "" without a sequence number or with an execution id that is not an item.
@@ -218,7 +218,7 @@ type trRun struct {
 	Denials           string
 	Source            string // "Claude Chat via CIRAK_MCP": the principal and the key-hash prefix
 	Prompt            string
-	PromptHTML        template.HTML
+	PromptHTML        rendered
 	Live              bool // ADR-041 T5: the last run of a following page; its list is the one the script appends to
 	Items             []trItem
 	More              string
@@ -307,7 +307,7 @@ func (d *dash) applyFacts(h *trHead, m TranscriptModel) {
 // bootstrapPromptText is the fixed create-bootstrap prompt (internal/adapters/claudecode.CirakBootstrapPrompt; a test in internal/mcp pins the two together). It is never a title.
 const bootstrapPromptText = "This Claude Code session was created by Cirak. Reply with the single word ready."
 
-// titleRunes caps the title taken from a prompt.
+// titleRunes is the length of the title the pages show; sessionTitle keeps 4*titleRunes and redactRow cuts to titleRunes after redaction.
 const titleRunes = 80
 
 // sessionTitle is the one title rule of the session pages (task #1617 item 2): the harness's own title when it is not the bootstrap text, else the first line of the first real prompt
@@ -320,7 +320,9 @@ func sessionTitle(raw, root, id string) string {
 	if t == "" || strings.HasPrefix(t, bootstrapPromptText) || t == truncRunes(bootstrapPromptText, maxTitleRunes) {
 		return repoName(root) + " " + shortSessionID(id)
 	}
-	return truncRunes(t, titleRunes)
+	// The cut to titleRunes comes AFTER redaction (redactRow): a token that straddles the 80th rune must be matched whole, so the title keeps four times the shown
+	// length here (the same order as displayText: cut at 4n, redact, cut at n).
+	return truncRunes(t, 4*titleRunes)
 }
 
 // repoName is the last element of a session root, else "session".
@@ -829,10 +831,10 @@ func (d *dash) filterControls(v *trView, base string, only int, f trFilter) {
 // trTailRow is one drawn entry of the terminal tail.
 type trTailRow struct {
 	Who, Time, TimeI string
-	Text             string        // prose only
-	HTML             template.HTML // prose only: Text as the closed Markdown subset
-	Tool             string        // a tool use: the name
-	Result           bool          // a tool result: a marker, never its text
+	Text             string   // prose only
+	HTML             rendered // prose only: Text as the closed Markdown subset
+	Tool             string   // a tool use: the name
+	Result           bool     // a tool result: a marker, never its text
 }
 
 // MaxTailEntries is the entry cap of the page: the same as the D70 reader's (claudecode.MaxTailRecords; a test in internal/mcp pins the two together).

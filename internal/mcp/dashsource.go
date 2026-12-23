@@ -1038,10 +1038,10 @@ const claudeHistoryMax = 256
 const maxClaudeTranscript = 40
 
 // maxClaudeTitleRunes bounds the cached title of one Claude session (the dashboard shows at most maxTitleRunes = 120
-// runes of it), and maxClaudeDetailExecs bounds the cached execution list (the detail page shows at most
+// runes of it, cut after redaction, so the cache keeps four times that), and maxClaudeDetailExecs bounds the cached execution list (the detail page shows at most
 // maxDetailRows = 100 executions). Both keep a cache entry small regardless of a session's turn count or prompt length.
 const (
-	maxClaudeTitleRunes  = 120
+	maxClaudeTitleRunes  = 480 // four times the 120 the page may show: the dashboard redacts before it cuts, so a token across the shown cut is matched whole
 	maxClaudeDetailExecs = 100
 )
 

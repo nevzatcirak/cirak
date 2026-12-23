@@ -306,8 +306,8 @@ var runStripTmpl = template.Must(template.New("runstrip").Parse(`<section class=
 {{else}}<p class="rs-none">No run has a recorded start, so none is drawn; see the table.</p>{{end}}
 </div>
 {{if .More}}<p class="rs-more">and {{.More}} more {{if eq .More 1}}run{{else}}runs{{end}} not shown</p>{{end}}
-<details class="rs-details"><summary>Runs as a table</summary>
-<table id="rs-table" class="rs-table"><caption>Runs of the session</caption><thead><tr><th scope="col">Run</th><th scope="col">Kind</th><th scope="col">Start</th><th scope="col">Duration</th><th scope="col">Cost</th><th scope="col">Denials</th></tr></thead><tbody>{{range .Rows}}<tr><th scope="row"><a href="#{{.Anchor}}">run {{.Seq}}</a></th><td>{{.KindWord}}</td><td>{{.Start}}</td><td>{{.Duration}}</td><td>{{.Cost}}</td><td>{{.Denials}}</td></tr>{{end}}</tbody></table></details>
+<details class="rs-details" id="rs-table"><summary>Runs as a table</summary>
+<table class="rs-table"><caption>Runs of the session</caption><thead><tr><th scope="col">Run</th><th scope="col">Kind</th><th scope="col">Start</th><th scope="col">Duration</th><th scope="col">Cost</th><th scope="col">Denials</th></tr></thead><tbody>{{range .Rows}}<tr><th scope="row"><a href="#{{.Anchor}}">run {{.Seq}}</a></th><td>{{.KindWord}}</td><td>{{.Start}}</td><td>{{.Duration}}</td><td>{{.Cost}}</td><td>{{.Denials}}</td></tr>{{end}}</tbody></table></details>
 </section>`))
 
 // RenderRunStrip is the one call T1 adds to the page: the run strip, its totals and its table alternative, as one fragment. It returns

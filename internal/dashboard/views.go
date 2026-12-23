@@ -774,7 +774,7 @@ func displayText(red *Redactor, s string, n int) string {
 // reaches the new header, the chart text or the JSON twin goes through the existing redactor and caps). The short path is derived again from
 // the redacted root.
 func redactRow(red *Redactor, r *sessionRow) {
-	r.Title = displayText(red, r.Title, maxTitleRunes)
+	r.Title = displayText(red, r.Title, titleRunes) // sessionTitle left 4*titleRunes: cut at 4n, redact, cut at n
 	r.Root = displayText(red, r.Root, maxRootRunes)
 	r.PathShort = shortPath(r.Root)
 	r.LifecycleRoot = displayText(red, r.LifecycleRoot, maxRootRunes)

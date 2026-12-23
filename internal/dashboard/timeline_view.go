@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -222,7 +221,7 @@ type tlAudit struct {
 
 type tlPart struct {
 	ID, Type, Tool, Status, Title, Text string
-	HTML                                template.HTML // Text as the closed Markdown subset (markdown.go)
+	HTML                                rendered // Text as the closed Markdown subset (markdown.go)
 	IsTool, IsText                      bool
 	Collapsed                           bool
 	Truncated                           string

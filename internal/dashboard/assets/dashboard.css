@@ -519,3 +519,10 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
   .tr-rail { position: sticky; top: calc(var(--topbar-h) + var(--space-3)); }
 }
 .tr-hint { display: inline-block; }
+/* Task #1664 (review #1639 DQ-1): the Markdown blocks of the transcript page; the text round them keeps its own spacing. */
+.tr-md p, .tr-md ul, .tr-md ol, .tr-md pre { margin: 0 0 var(--space-2); }
+.tr-md > :last-child { margin-bottom: 0; }
+.tr-md ul, .tr-md ol { padding-inline-start: var(--space-4); }
+.tr-md pre { overflow-x: auto; padding: var(--space-2); background: var(--surface-low); border: 1px solid var(--hairline); white-space: pre; }
+.tr-md code { overflow-wrap: anywhere; }
+.tr-md pre code { overflow-wrap: normal; }
