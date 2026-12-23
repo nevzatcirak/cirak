@@ -62,30 +62,59 @@ func (r *workspaceRouter) insideAlias(p string) bool {
 
 // Start implements runner.Spawner.
 func (r *workspaceRouter) Start(sp runner.Spec) (runner.Child, error) {
-	// an empty or relative directory is no host root: refused, never started on the host (review #1518 P3-1)
-	if !filepath.IsAbs(sp.Dir) {
-		return nil, errRouterRefused
+	id, host, err := r.route(sp.Dir)
+	if err != nil {
+		return nil, err
 	}
-	// a router over the root (or no absolute state directory at all) cannot tell a workspace's directory from the host's: it starts nothing (review #1542 P3-1)
-	if !r.sound() {
-		return nil, errRouterRefused
-	}
-	clean := filepath.Clean(sp.Dir)
-	if r.insideAlias(sp.Dir) || r.insideAlias(clean) {
-		return nil, errRouterRefused
-	}
-	if !r.inside(sp.Dir) && !r.inside(clean) {
+	if host {
 		return r.host.Start(sp)
-	}
-	id, ok := r.workDirOf(sp.Dir, clean)
-	if !ok {
-		return nil, errRouterRefused
 	}
 	s, err := r.forWorkspace(id)
 	if err != nil {
 		return nil, err
 	}
 	return s.Start(sp)
+}
+
+// ContainerPreflight implements runner.ContainerPreflighter (D97 item 2, task #1585) with Start's own routing: a host directory is not the router's (the runner's host
+// checks apply unchanged); a workspace's work directory is checked by the provider's spawner checks, the preflight of what the container really gets; any other
+// directory Start would refuse is a container run whose check always refuses, so it never falls back to the host's checks.
+func (r *workspaceRouter) ContainerPreflight(dir string) (func() error, bool) {
+	id, host, err := r.route(dir)
+	switch {
+	case err != nil:
+		return func() error { return err }, true
+	case host:
+		return nil, false
+	}
+	return func() error {
+		_, err := r.forWorkspace(id)
+		return err
+	}, true
+}
+
+// route is Start's decision for a directory: the host's, a workspace's, or refused.
+func (r *workspaceRouter) route(dir string) (workspace.ID, bool, error) {
+	// an empty or relative directory is no host root: refused, never started on the host (review #1518 P3-1)
+	if !filepath.IsAbs(dir) {
+		return "", false, errRouterRefused
+	}
+	// a router over the root (or no absolute state directory at all) cannot tell a workspace's directory from the host's: it starts nothing (review #1542 P3-1)
+	if !r.sound() {
+		return "", false, errRouterRefused
+	}
+	clean := filepath.Clean(dir)
+	if r.insideAlias(dir) || r.insideAlias(clean) {
+		return "", false, errRouterRefused
+	}
+	if !r.inside(dir) && !r.inside(clean) {
+		return "", true, nil
+	}
+	id, ok := r.workDirOf(dir, clean)
+	if !ok {
+		return "", false, errRouterRefused
+	}
+	return id, false, nil
 }
 
 // workDirOf reports the workspace whose work directory dir is, or is below. dir must be clean and absolute, and the first component below the state directory must be a
