@@ -257,7 +257,23 @@ ws test -r $SD && echo SD-READABLE || echo sd-not-readable
 
 PASS: `710 cirak:cirak` for `$SD` with exactly `user::rwx`, `user:cirak-ws:--x`, `group::---`, `mask::--x`, `other::---` (nothing else: the Bridge refuses any other list, mode or owner at start and in `config check`), `700 cirak:cirak` for `$SD-artifacts` and `600 cirak:cirak` for the file; `sd-not-readable` (the daemon's user searches `$SD` but cannot read or list it, so the profile store, `bridge-id` and the password files, all `0600` or `0700` and unlisted, stay unreadable for it). The directories of a workspace are made by the Bridge itself at the first create, with their lists (ADR-038 7.1: `<id>` `710`, `work`, `claude`, `opencode` `770`, default list for the Bridge and `cirak-ws`, no group, no setgid).
 
-Verdict line: `2.2: directories and templates file in place: yes | no`.
+**The container's own user (CONTAINER-UID, task #1763).** In the rootless daemon only the container's uid 0 is `cirak-ws`; the image's user (`10001` in the usual image) is a **subordinate id**: the
+first id of `cirak-ws`'s range in `/etc/subuid` plus the uid minus one (on this host `427680 + 10001 - 1 = 437680`). The Bridge reads the daemon's own map (`/proc/<daemon pid>/uid_map`, the pid from
+`SO_PEERCRED` of the socket) and names that host uid in the lists of `work/`, `claude/`, `opencode/` and of every file it binds for the container (`settings.json`, the profile's files, the
+OpenCode password); `cirak-ws` keeps only the search (`--x`) it needs to resolve a bind source and no longer reads or writes a workspace's content. It refuses the workspace with the closed
+reason `workspace_uid_map` when the map cannot be read, the user is not in it, the uid is the Bridge's, the daemon's, root, or below 65536 (a host account). A workspace made before this change
+has lists without that entry and is refused `workspace_ownership` at its next check: delete it and make it again (none is live before rc.20).
+
+```
+# after the first create (3.1): the lists of the workspace's directories
+CUID=$(( $(awk -F: '$1=="cirak-ws"{print $2}' /etc/subuid) + 10001 - 1 ))
+br getfacl -p $SD/$WS/work $SD/$WS/claude $SD/$WS/claude/settings.json
+```
+
+PASS: `work/` and `claude/` read `user::rwx`, `user:cirak-ws:--x`, `user:$CUID:rwx`, `group::---`, `mask::rwx`, `other::---`, with the default list `user::rwx`, `user:cirak:rwx`, `user:$CUID:rwx`, `group::---`,
+`mask::rwx`, `other::---` (the daemon is **not** in the default list); `settings.json` reads `user:$CUID:r--`, mask `r--`, mode 0640; no `cirak-ws` entry on a file.
+
+Verdict line: `2.2: directories and templates file in place: yes | no; the container's uid <n> named in the lists: yes | no`.
 
 ### 2.3 The startup validation against the real socket (a scratch config, never the live one)
 
@@ -448,6 +464,24 @@ Verdict line: two lines,
 
 The allowlist itself (a host on the list is reached, one off it is refused) is not probed here but in 2.1b (the proxy program, by hand) and 3.2 (through a created workspace, whose proxy every
 template now has). Waits for: #1528 for the created workspace.
+
+### 4.3 The container's own user reaches its files (CONTAINER-UID, task #1763)
+
+**RUNNABLE** by hand. Who: `cirak-ws` (through `ws docker exec`) and `cirak`. Console: no (once per host and per subordinate range).
+
+```
+# root starts; a workspace made through the Bridge (3.1) or the probe container of 4.1 bound to a directory made as in 2.2; WS is its id
+ws docker exec cirak-ws-$WS sh -c 'id -u; echo a > /work/a && echo work-write-ok; cat /home/ws/.claude/settings.json >/dev/null && echo settings-read-ok; echo b > /home/ws/.claude/projects/t 2>&1 | head -1'
+ws docker exec cirak-ws-$WS sh -c 'mkdir -p /home/ws/.claude/projects/p && umask 077 && echo "{}" > /home/ws/.claude/projects/p/s.jsonl && ls -l /home/ws/.claude/projects/p'
+br cat $SD/$WS/claude/projects/p/s.jsonl; echo "rc=$?"
+br git clone --quiet -- <a small repository> $SD/$WS/work/r && ws docker exec cirak-ws-$WS sh -c 'echo x >> /work/r/README.md && echo clone-write-ok'
+```
+
+PASS: the first line prints the image's uid and `work-write-ok` and `settings-read-ok`; the transcript made with an explicit 0600 is **unreadable** for `cirak` until the wrapper has run its mask
+repair (a Claude run through the Bridge does; by hand, record `rc=1`: that is the problem the repair solves, `rc=0` after a run through the wrapper is the pass); a tree the Bridge
+cloned is writable by the container's user **only** after `GrantTree` has been applied to it (`clone-write-ok`), and `Permission denied` before: record both.
+
+Verdict line: `4.3: work write yes|no, settings read yes|no, 0600 transcript read by the Bridge before/after the repair no/yes, clone write after the grant yes|no`.
 
 ## 5. Lifecycle
 
@@ -690,7 +724,7 @@ live Bridge. The values are throwaway, except the one token of 8.2, which only t
 
 **RUNNABLE** by hand. Who: `cirak` makes the files, `cirak-ws` runs Docker. Console: no (once per host: the answer decides `SecretGroup`).
 
-The shapes of A2 section 12, in its order: 0600 owned by `cirak` in 0700 directories (`SecretGroup` false); then 0640 with the daemon's read entry (`u:cirak-ws:r--`) in 0710 directories with its search entry
+The shapes of A2 section 12, in its order: 0600 owned by `cirak` in 0700 directories (`SecretGroup` false); then 0640 with the **container user's** read entry (`u:<its mapped uid>:r--`: seen on this host, 24 Dec, the daemon's own entry `u:cirak-ws:r--` gave `Permission denied` to uid 10001, which is a subordinate id and "other" to it) in 0710 directories with the daemon's search entry
 (`SecretGroup` true). The third shape (a tmpfs `/run/secrets/` filled through the Engine's archive endpoint) is not built and is not tried.
 
 ```
@@ -700,8 +734,9 @@ stat -c '%a %U:%G %n' $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secret
 # shape 1: 0600 cirak, directories 0700
 ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
   --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sh -c 'id -u; cat /run/secrets/x; echo "rc=$?"'
-# shape 2: 0640 with the daemon's read entry, directories 0710 with its search entry (the shape the Bridge renders)
-br sh -c "setfacl -m u:cirak-ws:--x $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets && setfacl -m u:cirak-ws:r-- $SD/w7-prof/profile/secrets/x"
+# shape 2: 0640 with the container user's read entry (its mapped uid, 2.2), directories 0710 with the daemon's search entry (the shape the Bridge renders since #1763)
+CUID=$(( $(awk -F: '$1=="cirak-ws"{print $2}' /etc/subuid) + 10001 - 1 ))
+br sh -c "setfacl -m u:cirak-ws:--x $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets && setfacl -m u:$CUID:r-- $SD/w7-prof/profile/secrets/x"
 ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
   --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sh -c 'id -u; cat /run/secrets/x; echo "rc=$?"'
 # the restart: the render rewrites the file in place (same inode); does a started container see the new content?
@@ -838,6 +873,7 @@ Every step, and whether a console path should replace the terminal for it once t
 | 3.3 | an OpenCode run in the workspace | yes |
 | 4.1 | the by-hand probe container | no (a stand-in for 3.1) |
 | 4.2 | the escape probes | no (isolation evidence, once per image and host) |
+| 4.3 | the container user reaches its files | no (once per host and range) |
 | 5.1 | stop and start | yes (stop and start buttons) |
 | 5.2 | delete | yes (delete with its receipt) |
 | 6.1 | memory and CPU | yes (per-workspace numbers) |
