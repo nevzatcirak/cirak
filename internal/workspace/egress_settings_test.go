@@ -58,3 +58,21 @@ func TestAStartThatNeedsAProxyAndHasNoneIsRefusedWithAClearLine(t *testing.T) {
 		t.Error("a host provider or no templates file has nothing to serve")
 	}
 }
+
+// ADR-038 A1 CS2: workspace.code_server_exec_relay is "1" or "0" (or unset), and only for the docker provider.
+func TestTheCodeServerExecRelayKeyIsOneOrZeroAndOnlyForDocker(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "0": false, "1": true} {
+		s, err := SettingsFromEnv(dockerEnvWith(map[string]string{EnvCodeServerExecRelay: v, EnvEgressProxyImage: egressDigest}))
+		if err != nil || s.CodeServerExecRelay != want {
+			t.Errorf("%q: %v %+v", v, err, s)
+		}
+	}
+	for _, bad := range []string{"true", "yes", "2", " 1", "01"} {
+		if _, err := SettingsFromEnv(dockerEnvWith(map[string]string{EnvCodeServerExecRelay: bad})); err == nil || !strings.Contains(err.Error(), "workspace.code_server_exec_relay must be 1 or 0") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if _, err := SettingsFromEnv(envOf(map[string]string{EnvCodeServerExecRelay: "1"})); err == nil || !strings.Contains(err.Error(), "only for workspace.provider docker") {
+		t.Errorf("host provider: %v", err)
+	}
+}

@@ -47,6 +47,7 @@ func (p *Provider) relayUpstream(port int) func(ctx context.Context, id workspac
 		return func(context.Context, workspace.ID) (net.Conn, error) { return nil, notBuilt() }
 	}
 	return func(ctx context.Context, id workspace.ID) (net.Conn, error) {
+		outer := ctx // the start of code-server has its own bound, longer than one call's
 		ctx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 		r, err := p.known(ctx, id)
@@ -71,6 +72,14 @@ func (p *Provider) relayUpstream(port int) func(ctx context.Context, id workspac
 		if stateOf(c.State.Status) != workspace.StatusRunning {
 			return nil, unavailable()
 		}
+		if port == CodeServerPort { // ADR-038 A1 CS2: code-server starts on the first connection, once; a connection that arrives meanwhile waits for the same start
+			sctx, scancel := context.WithTimeout(outer, codeStartWait)
+			err := p.ensureCodeServer(sctx, id, tpl)
+			scancel()
+			if err != nil {
+				return nil, err
+			}
+		}
 		if !p.relayTake(id) {
 			return nil, relayBusy()
 		}
@@ -87,7 +96,13 @@ func (p *Provider) relayUpstream(port int) func(ctx context.Context, id workspac
 			p.relayFree(id)
 			return nil, fail(err)
 		}
+		if port == CodeServerPort {
+			p.codeOpenAdd(id, 1)
+		}
 		return newRelayConn(conn, br, func() {
+			if port == CodeServerPort {
+				p.codeOpenAdd(id, -1)
+			}
 			p.relayKeep(eid) // first in the kept set, then out of the running one: there is no moment it is neither
 			p.ownDrop(eid)
 			p.relayFree(id)

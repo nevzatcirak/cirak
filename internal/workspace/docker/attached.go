@@ -60,6 +60,7 @@ func (p *Provider) Attached(ctx context.Context, id workspace.ID) (n int, reliab
 			n++
 		}
 	}
+	n += p.codeOpenN(id) // CS2: an open editor is use: it keeps the workspace (a code-server nobody is connected to does not)
 	return p.agentAttached(ctx, id, n)
 }
 

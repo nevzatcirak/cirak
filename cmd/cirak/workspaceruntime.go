@@ -192,9 +192,16 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	if s.EgressProxyImage != "" {
 		egress = &docker.EgressConfig{ProxyImage: s.EgressProxyImage}
 	}
+	// CS2 (workspace.code_server_exec_relay, off by default): the editor's upstream is the wrapper's relay exec, and the editor is started on the first connection. Unset, code-server
+	// stays unreachable (CS1's nil). This is the one place in the Bridge that selects the exec relay (the test in workspace_wire_test.go holds it to this).
+	var codeServer *docker.CodeServerConfig
+	if s.CodeServerExecRelay {
+		codeServer = &docker.CodeServerConfig{ExecRelay: true}
+	}
 	p, err := docker.New(docker.Config{
-		Egress: egress,
-		Socket: strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
+		Egress:     egress,
+		CodeServer: codeServer,
+		Socket:     strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {

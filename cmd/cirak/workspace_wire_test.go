@@ -506,8 +506,9 @@ func TestTheRuntimeHasAnEnsurerForItsTemplatedRoots(t *testing.T) {
 	}
 }
 
-// ADR-038 A3 UP2: the exec relay is built in the provider and selected by nothing here: the Bridge never sets ExecRelay, so OpenCode and code-server stay refused until W7 shows the
-// daemon's exec behaviour. A change that wires it is a change of this test, with the review that goes with it.
+// ADR-038 A3 UP2, changed by A1 CS2: the exec relay is built in the provider and selected in exactly one place of the Bridge: the code-server key (workspace.code_server_exec_relay, off by
+// default), in workspaceruntime.go, for code-server only. OpenCode stays refused (workspace_opencode_not_wired, D95). A change that wires it elsewhere is a change of this test, with the
+// review that goes with it.
 func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
 	ents, err := os.ReadDir(".")
 	if err != nil {
@@ -521,7 +522,15 @@ func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(b), "ExecRelay") {
+		n := strings.Count(string(b), "ExecRelay")
+		if e.Name() == "workspaceruntime.go" {
+			// exactly the code-server place: the key's value, the one field set from it, and no other mention
+			if n != 2 || !strings.Contains(string(b), "docker.CodeServerConfig{ExecRelay: true}") || !strings.Contains(string(b), "if s.CodeServerExecRelay {") {
+				t.Errorf("%s selects the exec relay in more than the code-server place (%d mentions)", e.Name(), n)
+			}
+			continue
+		}
+		if n != 0 {
 			t.Errorf("%s selects the exec relay", e.Name())
 		}
 	}

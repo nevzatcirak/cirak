@@ -181,6 +181,9 @@ const (
 	ReasonOpenCodeNotWired = "workspace_opencode_not_wired"
 	// ADR-038 A3 UP2: a workspace already holds the most relay connections it may (64); the Upstream over the exec relay is refused for the next one
 	ReasonRelayBusy = "workspace_relay_busy"
+	// ADR-038 A1 CS2: code-server could not be started in the workspace (the wrapper refused, exited or did not answer in time), or the start is still the one that failed; the
+	// next connection tries again
+	ReasonCodeStart = "workspace_code_server_start"
 	// WIRE-1a (task #1508): a run whose directory is inside the state directory but is not a workspace's work directory is never started on the host
 	ReasonPath = "workspace_path"
 )

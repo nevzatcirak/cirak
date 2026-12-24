@@ -49,21 +49,25 @@ type Daemon struct {
 	Mu             sync.Mutex
 	Reqs           []Request
 	Containers     map[string]*Container
+	stopCh         map[string]chan struct{} // closed when the container stops (ContainerDone)
 	Networks       map[string]map[string]any
 	Connected      map[string][]string // network name -> the containers connected to it after creation
 	Rootless       bool
 	ImageUser      string
 	NoImage        bool
 	FailAll        bool
-	FailOn         string                                       // "METHOD /path-suffix": answer 500 to that request
-	FailExecStart  bool                                         // the start of every exec answers 500
-	ForgetFinished bool                                         // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
-	RelayDial      func(network, addr string) (net.Conn, error) // UP1: what the relay of an exec dials (the container's own loopback port, answered by a listener of the test)
-	NoExecIDs      bool                                         // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
-	AfterInspect   func()                                       // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale
-	OnStop         func()                                       // called when a workspace container's stop arrives, before the container changes state
-	BackingFS      string
-	Srv            *http.Server
+	FailOn         string // "METHOD /path-suffix": answer 500 to that request
+	FailExecStart  bool   // the start of every exec answers 500
+	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
+	// ServeCode (ADR-038 A1 CS2) answers the wrapper's `serve-code <seconds>` exec instead of the real wrapper: it writes to the exec's stdout and stderr and returns the exit code when
+	// the exec ends; nil runs the real wrapper (which attaches to whatever RelayDial answers for 127.0.0.1:8080).
+	ServeCode    func(args []string, stdout, stderr io.Writer, done <-chan struct{}) int
+	RelayDial    func(network, addr string) (net.Conn, error) // UP1: what the relay of an exec dials (the container's own loopback port, answered by a listener of the test)
+	NoExecIDs    bool                                         // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
+	AfterInspect func()                                       // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale
+	OnStop       func()                                       // called when a workspace container's stop arrives, before the container changes state
+	BackingFS    string
+	Srv          *http.Server
 	// W4: exec. execs are the exec instances; claudeMode and probeMode are the helper's behaviour for the claude child and for bubblewrap; execScript, when set,
 	// replaces the wrapper (a stream that ends without the wrapper's marker, a busy group); execRunning makes inspect say the instance still runs.
 	Execs       map[string]*Exec
@@ -284,6 +288,7 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.State = "exited"
+		d.closeStop(c.Name)
 		w.WriteHeader(204)
 	case r.Method == http.MethodGet && p == "/containers/json":
 		var filters map[string][]string
@@ -370,6 +375,17 @@ func (d *Daemon) SetState(name, state string) {
 	defer d.Mu.Unlock()
 	if c := d.Containers[name]; c != nil {
 		c.State = state
+		if state != "running" {
+			d.closeStop(name)
+		}
+	}
+}
+
+// closeStop ends the fake long-running processes of a container (d.Mu held).
+func (d *Daemon) closeStop(name string) {
+	if ch, ok := d.stopCh[name]; ok {
+		close(ch)
+		delete(d.stopCh, name)
 	}
 }
 

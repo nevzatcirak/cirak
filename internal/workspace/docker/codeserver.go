@@ -4,9 +4,9 @@ import (
 	"context"
 	"net"
 	"path/filepath"
-	"strconv"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // ADR-038 A1 slice CS1, the Docker side: code-server inside each workspace, from the read-only volume (VP1), reached only through the workspace's own Unix socket
@@ -15,7 +15,7 @@ import (
 // its configuration, like W3's OpenCode, and without it CodeServer answers provider_not_built and no socket opens. Fake daemon only.
 
 // CodeServerPort is the port code-server listens on inside the workspace, on the container's own loopback: never published, never bound on the host.
-const CodeServerPort = 8080
+const CodeServerPort = wsrun.CodeServerListenPort
 
 // The two socket names a workspace's private directory may hold. The forwarder takes one of these and nothing else.
 const (
@@ -34,12 +34,13 @@ type CodeServerConfig struct {
 	ExecRelay bool
 }
 
-// CodeServerCommand is the command line that serves code-server inside the container: from the volume, on the container's loopback only, no telemetry, no downloads, its data in
-// the writable /tmp, the workspace's /work as the folder. `--auth none` is on purpose and is a DESIGN-QUESTION: the only way in is the Bridge-owned 0600 socket behind the console
-// gate (forward-auth, the gate secret, the identity pair), and there is no network address for a password to guard. UNVERIFIED against a real code-server.
+// CodeServerCommand is the command line of code-server inside the container: from the volume, on the container's loopback only, no telemetry, no downloads, its settings and
+// extensions in the workspace's own `code` directory (wsrun.CodeDataDir, a bind: they survive a restart of the container), the workspace's /work as the folder. It is what the wrapper's
+// `serve-code` runs (wsrun.CodeServerArgs is the one list); the Bridge starts the wrapper, never this line. `--auth none` is on purpose and is a DESIGN-QUESTION: the only way in is the
+// Bridge-owned 0600 socket behind the console gate (forward-auth, the gate secret, the identity pair), and there is no network address for a password to guard. UNVERIFIED against a real
+// code-server.
 func CodeServerCommand() []string {
-	return []string{CodeServerPath, "--bind-addr", "127.0.0.1:" + strconv.Itoa(CodeServerPort), "--auth", "none", "--disable-telemetry", "--disable-file-downloads",
-		"--user-data-dir", "/tmp/code-server/data", "--extensions-dir", "/tmp/code-server/extensions", containerWork}
+	return append([]string{CodeServerPath}, wsrun.CodeServerArgs()...)
 }
 
 // codeServerFor says whether a workspace of this template has code-server (the template enables the app).
