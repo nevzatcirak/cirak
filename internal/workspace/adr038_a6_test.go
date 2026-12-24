@@ -73,7 +73,7 @@ func TestADR038A6AnswersTheFiveThingsTheTaskNames(t *testing.T) {
 	a6Need(t, "section 3 (actions)", a3, "Start", "Stop", "Create", "Wake", "Delete", "Wired in the running Bridge today?", "Typed confirmation", "not pushed", "uncommitted files", "stashes", "`unknown` blocks")
 	a6Need(t, "section 4 (chat)", a6Section(t, s, "## 4."), "`create_session`", "Stays out of MCP", "Delete.", "Public ports", "Secrets")
 	a6Need(t, "section 5 (first use)", a6Section(t, s, "## 5."), "No workspace yet.", "workspace_image", "apps_volume", "profile_missing", "secret_expired", "workspace_quota")
-	a6Need(t, "section 7 (script)", a6Section(t, s, "## 7."), "40 960", "649", "D107", "4 096", "Recommendation (DESIGN-QUESTION 2)")
+	a6Need(t, "section 7 (script)", a6Section(t, s, "## 7."), "40 960", "34", "D107", "4 096", "Recommendation (DESIGN-QUESTION 2)")
 	a8 := a6Section(t, s, "## 8.")
 	for _, n := range []string{"TF1a", "TF1b", "TF1c", "TF1d", "TF1e", "TF1f", "TF1g", "TF1h"} {
 		a6Need(t, "section 8 (slices)", a8, "**"+n+"**")
@@ -160,8 +160,8 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 		}
 		sum += len(b)
 	}
-	if !strings.Contains(s, "**40 311** are used, **649** are free") || sum != 40311 {
-		t.Errorf("the record says 40 311 used and 649 free; the scripts hold %d bytes (update section 7)", sum)
+	if !strings.Contains(s, "**40 926** are used, **34** are free") || sum != 40926 {
+		t.Errorf("the record says 40 926 used and 34 free; the scripts hold %d bytes (update section 7)", sum)
 	}
 	for _, f := range []string{"dashboard-workspaces.js"} {
 		if _, err := os.Stat("../../internal/dashboard/assets/" + f); err == nil {

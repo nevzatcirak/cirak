@@ -89,3 +89,20 @@ func TestDecodeFieldsAcceptsVersionZeroForACreate(t *testing.T) {
 		t.Errorf("canonical %s", b)
 	}
 }
+
+// ADR-038 A4 CN5: the body of a connect is exactly `{}`; any key, duplicate, trailing data or non-object is refused, and the encoding is the same for every client.
+func TestDecodeConnectIsTheEmptyObjectAlone(t *testing.T) {
+	for _, ok := range []string{`{}`, ` {} `, "{\n}"} {
+		if !DecodeConnect([]byte(ok)) {
+			t.Errorf("refused %q", ok)
+		}
+	}
+	for _, bad := range []string{``, `null`, `[]`, `{"x":1}`, `{"client_id":"a"}`, `{"verification_uri":"https://evil.example"}`, `{} {}`, `{}x`, `"{}"`, `{"a":1,"a":2}`} {
+		if DecodeConnect([]byte(bad)) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if string(EncodeConnect()) != "{}" {
+		t.Errorf("encoded %q", EncodeConnect())
+	}
+}

@@ -52,6 +52,8 @@ type ProfilesModel struct {
 	SecretsGate string
 	// Connect is the closed word of each account's Connect (A4 section 7, D100 item 4), computed by the Bridge from the rule of internal/profiles. Empty: not_built (fail closed).
 	Connect ConnectWords
+	// GitHub is the Bridge's one running or last device flow (CN5); a zero value is "no flow".
+	GitHub ConnectFlow
 }
 
 // ProfilesSource is the read-only reader of the pages. Its method set is pinned by a test and carries no write method.
@@ -93,6 +95,8 @@ type profView struct {
 	// Banner is the secrets that expire within 30 days or have expired (A4 section 6), the soonest first; BannerMore counts the ones not listed.
 	Banner     []bannerLine
 	BannerMore int
+	// Waiting is true while the page shows a GitHub code: the script reloads the page every few seconds until the flow ends.
+	Waiting bool
 	// BannerMoreText is the sentence that counts them.
 	BannerMoreText string
 	// Vendors is the static table of the Add a provider list (providers.go).
@@ -194,15 +198,22 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </form>
 {{else}}{{if .One.OpenCode}}<pre class="code">{{.One.OpenCode}}</pre>{{else}}<p>No OpenCode body is set.</p>{{end}}{{end}}
 </div>
-<div class="card" id="pf-connect">
+<div class="card" id="pf-connect" data-profile="{{.One.Name}}"{{if .Waiting}} data-waiting="1"{{end}}>
 <h2>Connections</h2>
 <p class="label">The accounts this profile signs the workspaces in with. Only whether each is there and when it expires is shown, never the secret itself.</p>
 {{range .One.Conn}}<div class="conn" data-account="{{.ID}}">
 <p class="conn-head"><strong>{{.Label}}</strong> <span class="{{.Class}}">{{.State}}</span></p>
 <p class="field-hint">{{.For}}</p>
 {{if .Until}}<p class="field-hint">Until: {{.Until}}</p>
-{{end}}<p class="field-hint">{{.Say}}</p>
-</div>
+{{end}}{{if .Warn}}<p class="field-hint">{{.Warn}}</p>
+{{end}}{{if .Say}}<p class="field-hint">{{.Say}}</p>
+{{end}}{{if .Code}}<p class="conn-code"><code>{{.Code}}</code></p>
+<p class="field-hint">Open <a href="{{.Link}}" rel="noopener noreferrer" target="_blank">{{.Link}}</a>. {{.Lure}} ({{.Remaining}})</p>
+{{end}}{{if .End}}<p class="field-hint" role="note">{{.End}}</p>
+{{end}}{{if .Replace}}<p class="field-hint" role="note">{{.Replace}}</p>
+{{end}}{{if .CanStart}}<p><button type="button" class="btn" id="pf-gh-go" hidden>Connect GitHub (all my repositories)</button></p>
+{{end}}{{if .CanCancel}}<p><button type="button" class="btn" id="pf-gh-cancel" hidden>Cancel</button></p>
+{{end}}</div>
 {{end}}</div>
 <div class="card" id="pf-providers">
 <h2>OpenCode provider keys</h2>
@@ -306,6 +317,15 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 `))
 
 // profilesHandler serves GET /profiles; profileHandler serves GET /profiles/{name}.
+// codeViewer is the name the device code is compared with: the operator of the request when the handler was built for the gate's socket, and nothing otherwise, so a request that
+// did not come through that socket never matches a starter (fail closed).
+func (d *dash) codeViewer(ctx context.Context) string {
+	if !d.codeToStarter {
+		return ""
+	}
+	return operatorFrom(ctx)
+}
+
 func (d *dash) profilesHandler(one bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := ""
@@ -382,7 +402,8 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 						}
 						o.Workspaces = append(o.Workspaces, profWorkspaceRow{ID: w.ID, Used: w.Version, Current: p.Version, Stale: p.Version > w.Version})
 					}
-					o.Conn = connRows(p, m.Connect, now)
+					o.Conn = connRows(p, m.Connect, now, m.GitHub, v.Script, d.codeViewer(r.Context()))
+					v.Waiting = m.GitHub.State == "connecting" && m.GitHub.Profile == p.Name
 					var more int
 					o.Prov, more, o.ProvUnreadable = providerRows(p, now)
 					if more > 0 {

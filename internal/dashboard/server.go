@@ -73,6 +73,7 @@ func OpenWithOptions(cfg Config, src Source, uid int, opts Options) (*Server, er
 	if opts.Label == "" {
 		opts.Label = cfg.Label
 	}
+	opts.CodeToStarter = cfg.Socket != "" // by construction: the TCP listener never draws a device code, whatever its caller sends or asks for (FIX-CN5-2)
 	s := &Server{ln: ln, srv: &http.Server{
 		Handler:           NewHandlerOptions(src, hosts, opts),
 		ReadHeaderTimeout: 5 * time.Second,

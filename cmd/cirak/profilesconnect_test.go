@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/githubflow"
 	"github.com/nevzatcirak/cirak/internal/profiles"
 )
 
@@ -27,22 +28,49 @@ func connectWords(t *testing.T, rig *hpRig, socketOn, helper bool) dashboard.Con
 }
 
 func TestTheBridgeChoosesTheConnectWordsWithTheSecretFormsRule(t *testing.T) {
+	type words = dashboard.ConnectWords
 	for name, tc := range map[string]struct {
 		gate             string
 		socketOn, helper bool
-		want             dashboard.ConnectWords
+		clientID         bool
+		want             words
 	}{
-		"the socket is off":                  {"", false, true, dashboard.ConnectWords{Claude: "socket_off", ClaudeLogin: "socket_off", GitHub: "socket_off"}},
-		"OpenCode runs as the Bridge's user": {"same_user", true, true, dashboard.ConnectWords{Claude: "same_user", ClaudeLogin: "same_user", GitHub: "same_user"}},
-		"the owner is not known":             {"owner_unknown", true, true, dashboard.ConnectWords{Claude: "owner_unknown", ClaudeLogin: "owner_unknown", GitHub: "owner_unknown"}},
-		"host mode, no helper runtime":       {"", true, false, dashboard.ConnectWords{Claude: "no_helper_runtime", ClaudeLogin: "no_helper_runtime", GitHub: "not_built"}},
-		"container mode, a helper runtime":   {"", true, true, dashboard.ConnectWords{Claude: "not_built", ClaudeLogin: "not_built", GitHub: "not_built"}},
+		"the socket is off":                  {"", false, true, true, words{Claude: "socket_off", ClaudeLogin: "socket_off", GitHub: "socket_off"}},
+		"OpenCode runs as the Bridge's user": {"same_user", true, true, true, words{Claude: "same_user", ClaudeLogin: "same_user", GitHub: "same_user"}},
+		"the owner is not known":             {"owner_unknown", true, true, true, words{Claude: "owner_unknown", ClaudeLogin: "owner_unknown", GitHub: "owner_unknown"}},
+		// GitHub needs no helper runtime: the Bridge speaks the device flow itself
+		"host mode, no helper runtime":     {"", true, false, true, words{Claude: "no_helper_runtime", ClaudeLogin: "no_helper_runtime", GitHub: "enabled"}},
+		"container mode, a helper runtime": {"", true, true, true, words{Claude: "not_built", ClaudeLogin: "not_built", GitHub: "enabled"}},
 		// D100 item 4: the gate of the Claude workers (workers_same_user) is not asked for a Connect
-		"the Claude workers share the Bridge's user": {"", true, true, dashboard.ConnectWords{Claude: "not_built", ClaudeLogin: "not_built", GitHub: "not_built"}},
+		"the Claude workers share the Bridge's user": {"", true, true, true, words{Claude: "not_built", ClaudeLogin: "not_built", GitHub: "enabled"}},
+		// the maintainer's OAuth app is not configured: GitHub says so after the gates, Claude is unaffected
+		"no client id":                    {"", true, true, false, words{Claude: "not_built", ClaudeLogin: "not_built", GitHub: "no_client_id"}},
+		"no client id and the socket off": {"", false, true, false, words{Claude: "socket_off", ClaudeLogin: "socket_off", GitHub: "socket_off"}},
 	} {
 		rig := newHPRig(t, tc.gate)
+		if tc.clientID {
+			rig.svc.github = githubflow.New(githubflow.Config{ClientID: "Iv1.0123456789abcdef"})
+		}
 		if got := connectWords(t, rig, tc.socketOn, tc.helper); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+// The client id is read from console.github_client_id (CIRAK_CONSOLE_GITHUB_CLIENT_ID) and is checked for its shape: a value that is not an identifier is no client id.
+func TestTheClientIDIsReadFromTheEnvironmentAndItsShapeIsChecked(t *testing.T) {
+	for id, want := range map[string]bool{"": false, "Iv1.0123456789abcdef": true, "0123456789abcdef0123": true, "short": false, "has a space in it": false, "x;rm -rf /": false} {
+		svc := profilesServiceFromEnv(func(k string) string {
+			switch k {
+			case "CIRAK_WORKSPACE_STATE_DIR":
+				return t.TempDir()
+			case "CIRAK_CONSOLE_GITHUB_CLIENT_ID":
+				return id
+			}
+			return ""
+		})
+		if svc == nil || svc.github.Configured() != want {
+			t.Errorf("client id %q: configured %v, want %v", id, svc != nil && svc.github.Configured(), want)
 		}
 	}
 }

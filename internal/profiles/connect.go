@@ -21,11 +21,12 @@ const (
 	WordSameUser   = "same_user"         // the harness server runs as the Bridge's own uid
 	WordOwnerNone  = "owner_unknown"     // who runs it could not be determined: fail closed
 	WordNoHelper   = "no_helper_runtime" // a Claude account and no throwaway-container runtime
+	WordNoClientID = "no_client_id"      // GitHub only: console.github_client_id (the maintainer's OAuth app, ADR-038 A4 4.1) is not set
 	WordNotBuilt   = "not_built"         // the slice that makes this account's Connect (CN3, CN4, CN5) is not in this Bridge
 )
 
 // ConnectWords is the closed set a model may carry; the page maps each to a sentence and anything else to WordOwnerNone.
-var ConnectWords = []string{ConnectEnabled, WordSocketOff, WordSameUser, WordOwnerNone, WordNoHelper, WordNotBuilt}
+var ConnectWords = []string{ConnectEnabled, WordSocketOff, WordSameUser, WordOwnerNone, WordNoHelper, WordNoClientID, WordNotBuilt}
 
 // ConnectInput is what the rule looks at. OwnerWord is the same-uid gate's answer: "" clear, "same_user" or "owner_unknown"; any other word fails closed as owner_unknown.
 type ConnectInput struct {
@@ -33,11 +34,12 @@ type ConnectInput struct {
 	OwnerWord     string
 	HelperRuntime bool // a throwaway-container runtime is configured (a rootless Docker daemon for the workspaces)
 	Built         bool // the account's Connect exists in this Bridge (ConnectBuilt)
+	ClientID      bool // GitHub only: console.github_client_id is set to a valid client id
 }
 
-// ConnectBuilt is whether the Connect of an account exists in this Bridge. CN1 builds none: Claude waits for CN3 (token) and CN4 (login), GitHub for CN5. The card therefore
-// draws no button and says `not_built`; the slice that adds a handler changes this one function and its test.
-func ConnectBuilt(account string) bool { return false }
+// ConnectBuilt is whether the Connect of an account exists in this Bridge. CN5 builds GitHub's (the device flow, internal/githubflow); Claude waits for CN3 (token) and CN4
+// (login) and still says `not_built`. The slice that adds a handler changes this one function and its test.
+func ConnectBuilt(account string) bool { return account == AccountGitHub }
 
 // formWord is the first failing word of the secret form's rule: "" when the form is allowed.
 func formWord(in ConnectInput) string {
@@ -57,7 +59,7 @@ func formWord(in ConnectInput) string {
 func FormWord(in ConnectInput) string { return formWord(in) }
 
 // ConnectWord is the word of one account's Connect: ConnectEnabled, or the first failing of socket_off, same_user / owner_unknown, no_helper_runtime (the two Claude accounts
-// only: GitHub's device flow is spoken by the Bridge itself and needs no helper), then not_built. An account nobody knows is not built.
+// only: GitHub's device flow is spoken by the Bridge itself and needs no helper), then no_client_id (GitHub only: the maintainer's OAuth app is not configured), then not_built. An account nobody knows is not built.
 func ConnectWord(account string, in ConnectInput) string {
 	known := false
 	for _, a := range ConnectAccounts {
@@ -71,6 +73,9 @@ func ConnectWord(account string, in ConnectInput) string {
 	}
 	if (account == AccountClaude || account == AccountClaudeLogin) && !in.HelperRuntime {
 		return WordNoHelper
+	}
+	if account == AccountGitHub && in.Built && !in.ClientID {
+		return WordNoClientID
 	}
 	if !in.Built {
 		return WordNotBuilt
