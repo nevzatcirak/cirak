@@ -500,6 +500,9 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 .pform .field > label { font-weight: 600; }
 .pform .input { width: 100%; max-width: 40rem; box-sizing: border-box; }
 .pform .field-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-0); }
+.conn { min-width: 0; max-width: 40rem; margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
+.conn p { margin: 0 0 var(--space-1); }
+.conn .field-hint { color: var(--text-muted); font-size: var(--fs-0); }
 
 /* Task #1455: the transcript page (the design's Main page); rail beside it from 75rem. */
 .breadcrumb { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-2); color: var(--text-muted); }

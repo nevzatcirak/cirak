@@ -50,6 +50,8 @@ type ProfilesModel struct {
 	Blocked string
 	// SecretsGate is "open" or "closed": the state of workspace.profile_secrets (D98), which decides whether a profile's secrets reach a workspace. Empty: not known, nothing is said.
 	SecretsGate string
+	// Connect is the closed word of each account's Connect (A4 section 7, D100 item 4), computed by the Bridge from the rule of internal/profiles. Empty: not_built (fail closed).
+	Connect ConnectWords
 }
 
 // ProfilesSource is the read-only reader of the pages. Its method set is pinned by a test and carries no write method.
@@ -88,6 +90,11 @@ type profView struct {
 	// Forms is true when the page carries the forms (every page that read the store); Script when it also loads their script (not in a deployment the
 	// Bridge refuses: the forms are then shown disabled with the reason, D91's rule).
 	Forms, Script bool
+	// Banner is the secrets that expire within 30 days or have expired (A4 section 6), the soonest first; BannerMore counts the ones not listed.
+	Banner     []bannerLine
+	BannerMore int
+	// BannerMoreText is the sentence that counts them.
+	BannerMoreText string
 }
 type profListRow struct {
 	Name, Description, Href string
@@ -100,8 +107,9 @@ type profOne struct {
 	Version                                     int
 	Secrets                                     []profSecretRow
 	Workspaces                                  []profWorkspaceRow
-	SecretNames                                 string   // the names, space separated: a name in the list is a replace
-	RefNames                                    []string // the secret names an OpenCode body may refer to: every one but the harness logins
+	SecretNames                                 string    // the names, space separated: a name in the list is a replace
+	RefNames                                    []string  // the secret names an OpenCode body may refer to: every one but the harness logins
+	Conn                                        []connRow // the Connections card (A4 section 2)
 }
 type profWorkspaceRow struct {
 	ID            string
@@ -151,6 +159,10 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <p class="label"><a href="/profiles">All profiles</a> · version {{.One.Version}}</p>
 {{if .BlockedText}}<div class="card" id="pf-blocked"><p class="label">Changes from the console are off in this deployment: {{.BlockedText}}.</p></div>
 {{end}}{{if .GateText}}<p class="label" id="pf-gate">{{.GateText}}</p>
+{{end}}{{if .Banner}}<div class="card" id="pf-expiry" role="region" aria-label="Secrets near their date"><p class="label">These secrets expire within 30 days or have expired:</p>
+<ul>
+{{range .Banner}}<li>{{if .Profile}}Profile <a href="{{.Href}}">{{.Profile}}</a>, secret{{else}}Secret{{end}} <code>{{.Secret}}</code> <span class="{{.Class}}">{{.Text}}</span></li>
+{{end}}</ul>{{if .BannerMore}}<p class="label">{{.BannerMoreText}}</p>{{end}}</div>
 {{end}}<div class="card">
 <h2>Settings</h2>
 {{if .Forms}}<form id="pf-fields" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" action="/profiles/{{.One.Name}}" method="post" class="pform">
@@ -176,6 +188,16 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </form>
 {{else}}{{if .One.OpenCode}}<pre class="code">{{.One.OpenCode}}</pre>{{else}}<p>No OpenCode body is set.</p>{{end}}{{end}}
 </div>
+<div class="card" id="pf-connect">
+<h2>Connections</h2>
+<p class="label">The accounts this profile signs the workspaces in with. Only whether each is there and when it expires is shown, never the secret itself.</p>
+{{range .One.Conn}}<div class="conn" data-account="{{.ID}}">
+<p class="conn-head"><strong>{{.Label}}</strong> <span class="{{.Class}}">{{.State}}</span></p>
+<p class="field-hint">{{.For}}</p>
+{{if .Until}}<p class="field-hint">Until: {{.Until}}</p>
+{{end}}<p class="field-hint">{{.Say}}</p>
+</div>
+{{end}}</div>
 <div class="card">
 <h2>Secrets</h2>
 <p class="label">A secret is write-only: it is never shown. Only a fingerprint, the time it was set and its expiry are shown.</p>
@@ -221,6 +243,10 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </div>
 {{if .BlockedText}}<div class="card" id="pf-blocked"><p class="label">Changes from the console are off in this deployment: {{.BlockedText}}.</p></div>
 {{end}}{{if .GateText}}<p class="label" id="pf-gate">{{.GateText}}</p>
+{{end}}{{if .Banner}}<div class="card" id="pf-expiry" role="region" aria-label="Secrets near their date"><p class="label">These secrets expire within 30 days or have expired:</p>
+<ul>
+{{range .Banner}}<li>{{if .Profile}}Profile <a href="{{.Href}}">{{.Profile}}</a>, secret{{else}}Secret{{end}} <code>{{.Secret}}</code> <span class="{{.Class}}">{{.Text}}</span></li>
+{{end}}</ul>{{if .BannerMore}}<p class="label">{{.BannerMoreText}}</p>{{end}}</div>
 {{end}}{{if .Forms}}<div class="card">
 <form id="pf-create" data-version="0" action="/profiles" method="post" class="pform">
 <fieldset{{if .BlockedText}} disabled{{end}}>
@@ -315,6 +341,8 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 						}
 						o.Workspaces = append(o.Workspaces, profWorkspaceRow{ID: w.ID, Used: w.Version, Current: p.Version, Stale: p.Version > w.Version})
 					}
+					o.Conn = connRows(p, m.Connect, now)
+					v.Banner, v.BannerMore = bannerLines([]ProfileRow{p}, now, false)
 					v.One, v.Title = o, "Profile "+p.Name+" - Cirak"
 				}
 				if v.One == nil {
@@ -335,7 +363,11 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 					}
 					v.List = append(v.List, row)
 				}
+				v.Banner, v.BannerMore = bannerLines(rows, now, true)
 			}
+		}
+		if v.BannerMore > 0 {
+			v.BannerMoreText = moreText(v.BannerMore)
 		}
 		var buf bytes.Buffer
 		if profilesTemplate.Execute(&buf, v) != nil {

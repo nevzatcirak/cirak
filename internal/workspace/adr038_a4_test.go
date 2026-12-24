@@ -45,15 +45,16 @@ func a4Need(t *testing.T, where, s string, words ...string) {
 	}
 }
 
-func TestADR038A4HasItsSectionsAndIsProposed(t *testing.T) {
+func TestADR038A4HasItsSectionsAndIsAccepted(t *testing.T) {
 	s := a4Text(t)
 	if !strings.HasPrefix(s, "# ADR-038 Amendment A4: connect Claude, GitHub and OpenCode from the console (D99)") {
 		t.Error("the title is not the amendment's")
 	}
 	head := s[:strings.Index(s, "## 0.")]
-	a4Need(t, "the status", head, "**PROPOSED**", "task #1593", "docs only", "Nothing was run", "UNVERIFIED", "NOT STATED")
-	if strings.Contains(head, "ACCEPTED") {
-		t.Error("a proposal may not call itself accepted")
+	a4Need(t, "the status", head, "**ACCEPTED**", "D100", "task #1593", "docs only", "Nothing was run", "UNVERIFIED", "NOT STATED", "**The four answers of D100.**", "**DQ-1 (a):**", "**DQ-2 (b):**", "**DQ-3 (a):**",
+		"**same rule as the secret form**", "does **not** apply to Connect", "**Residual accepted by the maintainer:**")
+	if strings.Contains(head, "PROPOSED") {
+		t.Error("an accepted record still calls itself proposed")
 	}
 	last := -1
 	for _, h := range []string{"## 0. Summary", "## 1. What exists", "## 2. The Connections card", "## 3. Claude", "## 4. GitHub", "## 5. OpenCode provider keys", "## 6. Renewal and expiry",
@@ -83,67 +84,23 @@ func TestADR038A4CoversTheSevenThingsTheTaskNames(t *testing.T) {
 	rn := a4Section(t, s, "## 6. Renewal and expiry")
 	a4Need(t, "section 6", rn, "30, 7 and 0 days", "**Reconnect**", "**Disconnect**", "on restart", "never overwritten", "stale")
 	wh := a4Section(t, s, "## 7. Where each button is allowed")
-	a4Need(t, "section 7", wh, "`extensionsOwnerGate`", "`workersUIDGate`", "`same_user`", "`owner_unknown`", "`workers_same_user`", "`no_helper_runtime`", "`socket_off`", "Host mode", "Container mode", "task #1481")
+	a4Need(t, "section 7", wh, "`extensionsOwnerGate`", "`same_user`", "`owner_unknown`", "`no_helper_runtime`", "`socket_off`", "`not_built`", "Host mode", "Container mode", "D100 item 4", "is **not** asked", "first** failing one", "no dead button")
+	if strings.Contains(wh, "`workers_same_user`") && !strings.Contains(wh, "`workers_same_user` is **not** a Connect word") {
+		t.Error("section 7 uses the worker-uid word as a Connect word")
+	}
 }
 
-// Every cell of the section 7 matrix is pinned (review #1603 P2-1): 7 rows by 4 columns. The rule is that a Connect button needs ownerGate clear and workersUIDGate clear, and in
-// production workersUIDGate is never clear in host mode (prodWorkerUIDs: single_user is the Bridge's own uid, every other mode is undeterminable), nor in container mode until
-// task #1481, so no host-mode row and no row of today may show a Claude or a GitHub button as enabled.
-func TestADR038A4MatrixHasEveryCellAsTheRuleGivesIt(t *testing.T) {
+// The section 7 matrix is no longer pinned here cell by cell: its seven rows are computed from the rule (internal/profiles ConnectWord and FormWord) by
+// TestTheMatrixOfTheADRIsTheMatrixOfTheFunction in internal/profiles, so that a cell cannot be edited without a test failing (D100 item 4 replaced the worker-uid rule this test used to
+// check). What stays here is that the worker-uid gate is not part of the rule.
+func TestADR038A4RuleHasNoWorkerUIDGate(t *testing.T) {
 	wh := a4Section(t, a4Text(t), "## 7. Where each button is allowed")
-	type want struct{ prefix, oc, claude, gh string }
-	wants := []want{
-		{"| Host mode, OpenCode as the Bridge's own user |", "**absent** (`same_user`)", "absent (`same_user`)", "absent (`same_user`)"},
-		{"| Host mode, OpenCode as another user, Claude workers `single_user`", "enabled", "absent (`workers_same_user`)", "absent (`workers_same_user`)"},
-		{"| Host mode, OpenCode as another user, any other Claude mode or none |", "enabled", "absent (`owner_unknown`)", "absent (`owner_unknown`)"},
-		{"| Container mode **today**", "enabled", "absent (`owner_unknown`, until #1481)", "absent (`owner_unknown`, until #1481)"},
-		{"| Container mode **once #1481", "enabled", "enabled", "enabled"},
-		{"| Any, the profiles socket not configured", "absent (`socket_off`)", "absent (`socket_off`)", "absent (`socket_off`)"},
-		{"| Any, the owner of the harness listener cannot be determined |", "absent (`owner_unknown`)", "absent (`owner_unknown`)", "absent (`owner_unknown`)"},
-	}
-	rows := 0
-	for _, l := range strings.Split(wh, "\n") {
-		if strings.HasPrefix(l, "|") && !strings.HasPrefix(l, "| Deployment") && !strings.HasPrefix(l, "|---") {
-			rows++
+	for _, bad := range []string{"until #1481", "`prodWorkerUIDs`", "absent in every deployment"} {
+		if strings.Contains(wh, bad) {
+			t.Errorf("section 7 still says %q", bad)
 		}
 	}
-	if rows != len(wants) {
-		t.Errorf("the matrix has %d rows, want %d", rows, len(wants))
-	}
-	for _, w := range wants {
-		var row string
-		for _, l := range strings.Split(wh, "\n") {
-			if strings.HasPrefix(l, w.prefix) {
-				row = l
-			}
-		}
-		if row == "" {
-			t.Errorf("no row %q", w.prefix)
-			continue
-		}
-		c := strings.Split(row, "|")
-		if len(c) != 7 {
-			t.Errorf("row %q has %d cells", w.prefix, len(c))
-			continue
-		}
-		for i, exp := range []string{w.oc, w.claude, w.gh} {
-			if got := strings.TrimSpace(c[i+2]); got != exp {
-				t.Errorf("row %q column %d: %q, want %q", w.prefix, i+2, got, exp)
-			}
-		}
-		// no row of host mode or of today may enable a button the rule keeps shut
-		if strings.HasPrefix(w.prefix, "| Host mode") || strings.HasPrefix(w.prefix, "| Container mode **today**") {
-			for _, col := range []int{3, 4} {
-				if strings.Contains(c[col], "enabled") && !strings.Contains(c[col], "absent") {
-					t.Errorf("row %q enables column %d although workersUIDGate is never clear there", w.prefix, col)
-				}
-			}
-		}
-	}
-	a4Need(t, "section 7", wh, "in host mode the worker gate is never clear", "`prodWorkerUIDs`", "fails closed", "first** failing one", "absent in every deployment")
-	if strings.Contains(wh, "overrides it") {
-		t.Error("the matrix is explained by an override of its own cell")
-	}
+	a4Need(t, "section 7", wh, "The Claude-worker uid rule (`workersUIDGate`, D91) is **not** asked")
 }
 
 // The reviewer's P3s of #1603 (task #1609) are in the text and cannot drift out of it.
@@ -175,7 +132,7 @@ func TestADR038A4CarriesTheReviewFixes(t *testing.T) {
 	// P3-7: a GitHub token waits in the Bridge's own memory
 	th := a4Section(t, s, "## 8. Threats")
 	a4Need(t, "threat 8", th, "in the Bridge's own memory for a GitHub token", "a **residual**")
-	a4Need(t, "DQ-2", a4Section(t, s, "## 11. DESIGN-QUESTIONs"), "absent in every deployment today")
+	a4Need(t, "the DQs", a4Section(t, s, "## 11. DESIGN-QUESTIONs"), "written before D100, kept as history", "**Answered (D100): (a).**", "**Answered (D100): (b).**")
 }
 
 func TestADR038A4ThreatsAreEightAndNamed(t *testing.T) {
@@ -266,10 +223,10 @@ func TestADR038A4CitesCodeThatExists(t *testing.T) {
 	}
 }
 
-func TestADR038A2PointsToA4AsProposed(t *testing.T) {
+func TestADR038A2PointsToA4AsAccepted(t *testing.T) {
 	b, err := os.ReadFile("../../docs/adr/ADR-038-A2-container-primary-and-harness-profiles.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a4Need(t, "A2", string(b), "(ADR-038-A4-connect-accounts-from-the-console.md)", "**PROPOSED**", "task #1593", "It changes nothing in this record")
+	a4Need(t, "A2", string(b), "(ADR-038-A4-connect-accounts-from-the-console.md)", "**ACCEPTED**", "D100", "task #1593", "It changes nothing in this record")
 }

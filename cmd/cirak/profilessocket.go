@@ -37,6 +37,9 @@ type profilesService struct {
 	workspaces func() ([]overlay.WorkspaceRecord, error)
 	// secretsOpen is workspace.profile_secrets as the page shows it (D98): true only with the docker provider and the value 1.
 	secretsOpen bool
+	// socketOn is whether console.profiles_socket is configured, and helper whether a throwaway-container runtime exists (the docker provider): the two facts, beside the
+	// same-uid gate, that decide a Connect word (ADR-038 A4 section 7 as D100 item 4 rewrites it; internal/profiles ConnectWord).
+	socketOn, helper bool
 }
 
 // profilesAudit is one AUDIT line of a change (ADR-033 section 2 shape): who, which profile and secret, the closed action, the outcome and, for a secret written, its
@@ -74,7 +77,8 @@ func profilesServiceFromEnv(env func(string) string) *profilesService {
 		return nil
 	}
 	return &profilesService{store: &profiles.Store{Dir: dir}, audit: slogProfilesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet),
-		secretsOpen: env("CIRAK_WORKSPACE_PROVIDER") == "docker" && env("CIRAK_WORKSPACE_PROFILE_SECRETS") == "1"}
+		secretsOpen: env("CIRAK_WORKSPACE_PROVIDER") == "docker" && env("CIRAK_WORKSPACE_PROFILE_SECRETS") == "1",
+		socketOn:    env(console.EnvProfilesSocket) != "", helper: env("CIRAK_WORKSPACE_PROVIDER") == "docker"}
 }
 
 func (s *profilesService) ownerGate() (word, detail string) {
@@ -102,9 +106,16 @@ func (s *profilesService) Profiles(_ context.Context) (dashboard.ProfilesModel, 
 	if s.secretsOpen {
 		m.SecretsGate = "open"
 	}
-	if word, _ := s.ownerGate(); word != "" {
-		m.Blocked = word
+	ownerWord, _ := s.ownerGate()
+	if ownerWord != "" {
+		m.Blocked = ownerWord
 	}
+	in := profiles.ConnectInput{SocketOn: s.socketOn, OwnerWord: ownerWord, HelperRuntime: s.helper}
+	connect := func(account string) string {
+		in.Built = profiles.ConnectBuilt(account)
+		return profiles.ConnectWord(account, in)
+	}
+	m.Connect = dashboard.ConnectWords{Claude: connect(profiles.AccountClaude), ClaudeLogin: connect(profiles.AccountClaudeLogin), GitHub: connect(profiles.AccountGitHub)}
 	var recs []overlay.WorkspaceRecord
 	if s.workspaces != nil {
 		recs, _ = s.workspaces() // the profiles are shown even when the workspaces cannot be read
