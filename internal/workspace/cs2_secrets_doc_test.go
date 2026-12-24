@@ -34,9 +34,10 @@ func TestTheCodeServerRecordSaysTheTerminalReadsTheProfilesSecretFiles(t *testin
 			"DESIGN-QUESTION CS2-DQ-A",
 			"separate container user", "no container-level bind", "refuses** a profile with secrets",
 			"Workspaces made before CS2", "a process of the workspace can serve the page",
+			"`/home/ws/.config/opencode/opencode.json`", "every `{\"secret\": ...}` reference replaced by the secret's value", "a provider key of the profile's OpenCode body is readable from the editor's terminal", "`/home/ws/.gitconfig`", "no secret)",
 		}},
-		{"the code comment", string(code), []string{"the editor adds the human at the console as", "read-only binds of the CONTAINER", "can read every one of them that the container user can read"}},
-		{"the runbook", string(run), []string{"a terminal in the editor reads every `/run/secrets/<name>`", "CS2-DQ-A"}},
+		{"the code comment", string(code), []string{"the editor adds the human at the console as", "read-only binds of the CONTAINER", "can read every one of them that the container user can read", "opencode.json, the profile's OpenCode configuration with every secret reference replaced by its VALUE", "/home/ws/.gitconfig, the profile's git identity"}},
+		{"the runbook", string(run), []string{"a terminal in the editor reads every `/run/secrets/<name>`", "opencode.json` (which holds a provider key by VALUE, not by reference)", "`/home/ws/.gitconfig` (identity only)", "CS2-DQ-A"}},
 	} {
 		for _, w := range c.want {
 			if !strings.Contains(c.text, w) {

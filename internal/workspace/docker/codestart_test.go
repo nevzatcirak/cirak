@@ -391,3 +391,49 @@ func TestAReadyLineWithSomethingAfterItIsNotReady(t *testing.T) {
 		}
 	}
 }
+
+// Review #1782 P3-B (task #1786): `ready` is read from the wrapper's STDOUT only, and at most 4 KiB are taken before it.
+func TestReadyOnTheWrappersStderrIsNeverTakenForReady(t *testing.T) {
+	for name, fn := range map[string]func(so, se io.Writer){
+		"ready on stderr":                func(_, se io.Writer) { _, _ = io.WriteString(se, "ready\n") },
+		"half on stdout, half on stderr": func(so, se io.Writer) { _, _ = io.WriteString(so, "ready"); _, _ = io.WriteString(se, "\n") },
+		"stderr first, stdout empty":     func(_, se io.Writer) { _, _ = io.WriteString(se, "cirak-ws-run: serve-code: ready\nready\n") },
+	} {
+		r := newUpRig(t, nil)
+		r.d.Mu.Lock()
+		r.d.ServeCode = func(_ []string, so, se io.Writer, done <-chan struct{}) int {
+			fn(so, se)
+			<-done
+			return 0
+		}
+		r.d.Mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		c, err := r.p.relayUpstream(CodeServerPort)(ctx, wsA)
+		cancel()
+		if err == nil {
+			c.Close()
+			t.Errorf("%s: taken for ready", name)
+		}
+	}
+}
+
+func TestMoreThanFourKiBBeforeReadyFailsTheStartAtOnce(t *testing.T) {
+	r := newUpRig(t, nil)
+	r.d.Mu.Lock()
+	r.d.ServeCode = func(_ []string, so, _ io.Writer, done <-chan struct{}) int {
+		_, _ = io.WriteString(so, strings.Repeat("x", codeStreamMax+1)) // no newline, no `ready`, and then it holds: only the cap ends the wait
+		<-done
+		return 0
+	}
+	r.d.Mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	_, err := r.p.relayUpstream(CodeServerPort)(ctx, wsA)
+	if reasonOf(err) != workspace.ReasonCodeStart {
+		t.Fatalf("the start: %v", err)
+	}
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Errorf("the cap did not end the wait: %v", d)
+	}
+}

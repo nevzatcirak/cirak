@@ -25,7 +25,8 @@ import (
 // two proxy variables when the workspace has the egress proxy), and none of the profile's secrets is in its ENVIRONMENT. Its FILES are another matter (reviews #1745 and #1746, P2-1):
 // the profile's secrets are read-only binds of the CONTAINER, made at create (`profileMounts`, `/run/secrets/<name>`), not of one exec, so a terminal in the editor, which runs as the
 // container's user, can read every one of them that the container user can read: the Claude OAuth token, a GitHub token, the OpenCode password, and a seeded .credentials.json under
-// /home/ws/.claude. That is the set the runs and the agent in the same container read (A2 section 5: the container user reads them), so the editor adds the human at the console as
+// /home/ws/.claude; and two more binds of the same kind: /home/ws/.config/opencode/opencode.json, the profile's OpenCode configuration with every secret reference replaced by its VALUE
+// (renderOpenCode), so a provider key of the profile is readable from the terminal just as OpenCode reads it, and /home/ws/.gitconfig, the profile's git identity (no secret). That is the set the runs and the agent in the same container read (A2 section 5: the container user reads them), so the editor adds the human at the console as
 // one more reader of them. It reads and writes /work, its own settings in CodeDataDir, and /tmp; it reaches the network only through the workspace's proxy and its allow list. It shares
 // the container's memory and process limits with the harness (the template's cpus, memory_mib and pids), so a runaway editor is bounded by the same cgroup, not by a new one.
 
