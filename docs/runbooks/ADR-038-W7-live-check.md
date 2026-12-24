@@ -87,9 +87,9 @@ services it would restart and restarts none, and that does not stop a package's 
 the firewall's rules (as a hash) and `cirak`'s manager before and after, and fails loudly if one moved.** The firewall is read without its counters (`nft -s list ruleset`; `iptables-save` with the `[packets:bytes]` of its chains cut), because counters move with every packet. `rollback` reads the same three before and after its
 `daemon-reload` and fails the same way. `delegate.conf` is host-wide: `check` says so, `apply` writes it (and runs the system `daemon-reload`).
 **What it finds by itself:** the first free block of 65,536 subordinate ids above every range of `/etc/subuid` and `/etc/subgid`; whether `cirak-ws` can search each directory above `state_dir`
-(`/var/lib/cirak` is `cirak`'s and 0700 on the live host: it gets the same one `--x` entry, and no directory of anybody else is changed). **What it refuses** (and says so on one line, changing nothing): not root,
+(**D109: the script changes none of them.** If `cirak-ws` cannot search one, `check` and `apply` print the one `setfacl -m u:cirak-ws:--x -- <dir>` line, to be run by that directory's owner, and stop with nothing changed; `/var/lib/cirak` was read as 0755 on the live host, so nothing has to be typed there; `rollback` still removes an entry that an earlier version of the script recorded). **What it refuses** (and says so on one line, changing nothing): not root,
 a plan of apt that touches Docker's side or upgrades anything, a record directory that is not root's, no free block of subordinate ids, a `state_dir` that is not an absolute clean path, a missing or foreign `state_dir`, an access-list entry of anybody else on it, a tmpfiles or `delegate.conf` file that is not what the script writes, `cirak-ws` in another
-group or with a short or overlapping or doubled range, H1 not done, a disk under the provider's watermark, a firewall or manager it cannot read (a check that cannot read what it needs is a refusal).
+group or with a short or overlapping or doubled range, H1 not done, a disk under the provider's watermark, a firewall or manager it cannot read (a check that cannot read what it needs is a refusal), a directory above `state_dir` that `cirak-ws` cannot search (it prints the line above). **Three things to know:** the H1 line is the Bridge's own word (a program of the Bridge's user printed it, and it is shown through a filter); `RECORD=` must lie under directories only root can write (the script checks the record's own directory, not its parents); a firewall that changes by itself while `apply` runs (a dynamic set, for example a ban list) makes `apply` stop with "changed during apply", which is safe and can be repeated; a record that an earlier version of the script left at `/etc/cirak/workspace-host.record` is not read by this `rollback` (move it to the new place by hand if a sitting already applied). Any new private child of `state_dir` must be added to `verify` by whoever creates it.
 
 Part B (sections 2 to 8) starts from a host where `verify` passed. Every change, how to undo it and what it costs in disk:
 
@@ -1012,8 +1012,8 @@ ws docker version --format 'server {{.Server.Version}} API {{.Server.APIVersion}
 br env DOCKER_HOST=unix://$SOCK docker version --format 'as cirak: API {{.Server.APIVersion}}'
 ```
 
-PASS: the list contains `"name=rootless"` (the provider refuses a daemon without it, `internal/workspace/docker/provider.go`); the server's API range includes `v1.41`, the version
-the provider pins (`internal/workspace/docker/engine.go`, `APIVersion`); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
+PASS: the list contains `"name=rootless"` (the provider refuses a daemon without it, `internal/workspace/docker/provider.go`); the server's API range includes `v1.44`, the version
+the provider pins (`internal/workspace/workspace.go`, `DockerAPIVersion`; Docker 25 and later, task #1755); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
 
 Verdict line: `1.5: rootless yes | no, server <v> API <v> (min <v>), the Bridge's user connects: yes | no`.
 

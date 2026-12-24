@@ -124,7 +124,7 @@ func TestDockerRunbookListsEveryUnverifiedClaimASliceDependsOn(t *testing.T) {
 		"Engine API build endpoint",              // T2
 		"read-only volume in an arbitrary image", // VP1
 		"`<app> --version`",                      // VP1 start probe
-		"API v1.41",                              // W2
+		"API v1.44",                              // W2, task #1755
 		"rootless socket from a container",       // CC1
 		"own PID namespace",                      // AG1
 		"stripped path prefix",                   // CS1

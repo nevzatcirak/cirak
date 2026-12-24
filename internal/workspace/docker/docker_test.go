@@ -438,7 +438,8 @@ func TestCreateMakesTheNetworkAndTheContainerAndStartsNothing(t *testing.T) {
 		t.Fatalf("a start, a delete or a pull was sent: %v", r.d.Requests())
 	}
 	net := r.d.Networks["cirak-ws-"+string(wsA)]
-	if net == nil || net["Internal"] != true || net["CheckDuplicate"] != true {
+	_, dup := net["CheckDuplicate"] // deprecated by v1.44: a daemon of Docker 25 and later refuses a duplicate name whatever it says (task #1755)
+	if net == nil || net["Internal"] != true || dup {
 		t.Fatalf("the network %v: it must be internal", net)
 	}
 	c := r.d.Containers["cirak-ws-"+string(wsA)]
@@ -823,7 +824,7 @@ func TestADR038AsBuiltW2AndTheContractNameWhatIsBuiltAndWhatIsOpen(t *testing.T)
 	if j := strings.Index(note, "\n## "); j >= 0 {
 		note = note[:j]
 	}
-	for _, want := range []string{"fake daemon", "no Docker SDK", "`v1.41`", "never deletes", "no `DELETE`", "`CheckSocket`", "`name=rootless`", "never the Bridge's primary group", "2770", "`DiskBound`",
+	for _, want := range []string{"fake daemon", "no Docker SDK", "`v1.44`", "never deletes", "no `DELETE`", "`CheckSocket`", "`name=rootless`", "never the Bridge's primary group", "2770", "`DiskBound`",
 		"watermark", "H1", "refused while the OpenCode server runs as the Bridge's own uid", "state_dir", "inside the other", "not used by the Bridge yet", "orphan", "UNVERIFIED",
 		"DESIGN-QUESTIONs", "`no-new-privileges`", "`SecretPath`", "`cirak.bridge`", "`disk_quota`", "Archive", "`provider_not_built`",
 		// review #1162 (task #1163)

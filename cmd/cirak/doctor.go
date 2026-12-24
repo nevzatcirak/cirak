@@ -24,6 +24,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/ocdata"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // `cirak doctor` (ADR-027 section 3): read-only diagnostics, safe to paste. It runs everything `config check`
@@ -58,24 +59,25 @@ type doctorDeps struct {
 	openCode       func(ctx context.Context, baseURL, username, password string) openCodeLive
 	dial           func(network, addr string, timeout time.Duration) error
 	smoke          func(ctx context.Context, endpoint, token string) ([]string, error)
-	stageDir       func() (string, error)                                         // a private directory for a file `config import` may not write itself
-	random         io.Reader                                                      // the names of temporary files and nothing else
-	lookupUser     func(name string) (uid, gid uint32, err error)                 // the account database, for the unit's User=
-	lookupGroup    func(name string) (gid uint32, err error)                      // and its Group=
-	procListen     func(pid, port int) (bool, error)                              // whether MainPID listens on a port in its own namespace
-	unit           *unitContext                                                   // set for --from-unit: the identity every check is made as
-	claudeRun      claudeRunner                                                   // ADR-021 A1 S1: the fixed-argv probe of the pinned claude (nil: not probed)
-	userName       string                                                         // the invoking user's account name ("" when unknown)
-	stdin          io.Reader                                                      // the answers of the --fix prompts (ADR-032 S1)
-	noAck          bool                                                           // --no-ack: print acknowledged warnings raw (ADR-032 S1)
-	adminReport    func(ctx context.Context, socket string) (admin.Report, error) // ADR-032 S2: hello + status of the running process (nil: not asked)
-	ocData         ocdata.FS                                                      // task #1090: the file system of the OpenCode data check (nil: the check is off)
-	ocHome         func() (string, error)                                         // the service user's home for that check (nil: the source's home)
-	gitConfigGet   func(file, key string) string                                  // #1100: the worker identity reader, user.name/user.email only (nil: git)
-	procNet        func(name string) ([]byte, error)                              // ADR-038 Q6 (c): /proc/net/tcp and tcp6, read-only (nil: the OpenCode user check is off)
-	sysctl         func(name string) (string, error)                              // task #1310: one /proc/sys setting by dotted name, read-only (nil: the AppArmor check is off)
-	stopReason     func(ctx context.Context) stopReport                           // task #1491: why the user service is stopped, read-only (nil: no line)
-	claudeManaged  *managedSettingsFS                                             // task #1294: Claude Code's managed settings, read-only (nil: the check is off)
+	stageDir       func() (string, error)                                                     // a private directory for a file `config import` may not write itself
+	random         io.Reader                                                                  // the names of temporary files and nothing else
+	lookupUser     func(name string) (uid, gid uint32, err error)                             // the account database, for the unit's User=
+	lookupGroup    func(name string) (gid uint32, err error)                                  // and its Group=
+	procListen     func(pid, port int) (bool, error)                                          // whether MainPID listens on a port in its own namespace
+	unit           *unitContext                                                               // set for --from-unit: the identity every check is made as
+	claudeRun      claudeRunner                                                               // ADR-021 A1 S1: the fixed-argv probe of the pinned claude (nil: not probed)
+	userName       string                                                                     // the invoking user's account name ("" when unknown)
+	stdin          io.Reader                                                                  // the answers of the --fix prompts (ADR-032 S1)
+	noAck          bool                                                                       // --no-ack: print acknowledged warnings raw (ADR-032 S1)
+	adminReport    func(ctx context.Context, socket string) (admin.Report, error)             // ADR-032 S2: hello + status of the running process (nil: not asked)
+	ocData         ocdata.FS                                                                  // task #1090: the file system of the OpenCode data check (nil: the check is off)
+	ocHome         func() (string, error)                                                     // the service user's home for that check (nil: the source's home)
+	gitConfigGet   func(file, key string) string                                              // #1100: the worker identity reader, user.name/user.email only (nil: git)
+	procNet        func(name string) ([]byte, error)                                          // ADR-038 Q6 (c): /proc/net/tcp and tcp6, read-only (nil: the OpenCode user check is off)
+	sysctl         func(name string) (string, error)                                          // task #1310: one /proc/sys setting by dotted name, read-only (nil: the AppArmor check is off)
+	stopReason     func(ctx context.Context) stopReport                                       // task #1491: why the user service is stopped, read-only (nil: no line)
+	daemonRange    func(ctx context.Context, socket string, uid int) (docker.APIRange, error) // task #1755: the Docker daemon's API range for `config check --daemon-socket` (nil: the real probe)
+	claudeManaged  *managedSettingsFS                                                         // task #1294: Claude Code's managed settings, read-only (nil: the check is off)
 }
 
 // openCodeLive is the result of the live OpenCode reads: Status is the HTTP status of the first failing read

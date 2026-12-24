@@ -8,13 +8,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
-// The build client speaks the version the provider pins.
+// The build client speaks the version the provider pins: the one constant of both Docker clients (task #1755).
 func TestTheAPIVersionIsTheProvidersVersion(t *testing.T) {
-	if apiVersion != docker.APIVersion {
-		t.Errorf("imagebuild %q, docker %q", apiVersion, docker.APIVersion)
+	for name, v := range map[string]string{"imagebuild": apiVersion, "docker": docker.APIVersion, "workspace": workspace.DockerAPIVersion} {
+		if v != "v1.44" {
+			t.Errorf("%s %q, want v1.44", name, v)
+		}
 	}
 }
 
