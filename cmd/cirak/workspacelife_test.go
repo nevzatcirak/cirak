@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +47,7 @@ type lifeDaemon struct {
 	reliable bool
 	events   []string
 	healthy  bool
+	onStop   func() // called at each stop, before the status changes (without d.mu)
 }
 
 func (d *lifeDaemon) Start(_ context.Context, id workspace.ID) error {
@@ -56,6 +58,9 @@ func (d *lifeDaemon) Start(_ context.Context, id workspace.ID) error {
 	return nil
 }
 func (d *lifeDaemon) Stop(_ context.Context, id workspace.ID) error {
+	if d.onStop != nil {
+		d.onStop()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.events = append(d.events, "stop")
@@ -121,7 +126,12 @@ func (c *lifeChild) Signal(sg runner.Signal) error {
 	c.signals = append(c.signals, sg)
 	return nil
 }
-func (c *lifeChild) Wait() runner.Exit         { c.waited = true; return c.exit }
+func (c *lifeChild) Wait() runner.Exit {
+	c.signalMu.Lock()
+	defer c.signalMu.Unlock()
+	c.waited = true
+	return c.exit
+}
 func (c *lifeChild) GroupEmpty() (bool, error) { return true, nil }
 func (c *lifeChild) Pid() int                  { return 0 }
 func (c *lifeChild) Stderr() []byte            { return nil }
@@ -131,13 +141,17 @@ type lifeInner struct {
 	starts int
 	order  *lifeDaemon
 	child  *lifeChild
-	err    error // returned with the child (nil child and err: a plain refusal)
+	err    error  // returned with the child (nil child and err: a plain refusal)
+	check  func() // called at each start, before the child is returned
 }
 
 func (s *lifeInner) Start(runner.Spec) (runner.Child, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.starts++
+	if s.check != nil {
+		s.check()
+	}
 	if s.order != nil {
 		s.order.mu.Lock()
 		s.order.events = append(s.order.events, "child")
@@ -471,5 +485,70 @@ func TestAChildReturnedWithAnErrorKeepsTheWorkspaceBusy(t *testing.T) {
 	}
 	if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
 		t.Error("the workspace was idle-stopped under a child nobody reaps")
+	}
+}
+
+// #1635 F6 (task #1694): idle ticks racing with runs. The manager's per-workspace lock serializes them: no child is ever started in a workspace that is not running, and a run in
+// flight (submitting or running) is never stopped under it. Run with -race as well.
+func TestIdleTicksRacingWithRunsNeverSendToAStoppedWorkspace(t *testing.T) {
+	ctx := context.Background()
+	r := newLifeRig(t, workspace.StatusRunning)
+	var bad atomic.Int32
+	r.inner.check = func() {
+		if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
+			bad.Add(1)
+		}
+	}
+	r.d.onStop = func() {
+		if a, _ := r.life.act.Activity(ctx, r.id); a.Running > 0 || a.Submitting > 0 {
+			bad.Add(1)
+		}
+	}
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			r.advance(11 * time.Minute)
+			_ = r.life.mgr.Tick(ctx)
+		}
+	}()
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				c, err := r.sp.Start(r.spec())
+				if err != nil {
+					time.Sleep(time.Millisecond)
+					continue // a start refused by the start cap is fine; what matters is what was sent
+				}
+				c.Wait()
+				time.Sleep(2 * time.Millisecond) // gaps in which the ticks find the workspace idle and stop it
+			}
+		}()
+	}
+	time.Sleep(200 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+	if n := bad.Load(); n != 0 {
+		t.Errorf("%d children started in a workspace that was not running, or stops of a workspace with a run in flight", n)
+	}
+	if ev := strings.Join(r.d.log(), ","); !strings.Contains(ev, "stop") || !strings.Contains(ev, "start") {
+		t.Errorf("the race never stopped and restarted the workspace (no test): %.200s", ev)
+	}
+	if a, _ := r.life.act.Activity(ctx, r.id); a.Submitting != 0 || a.Running != 0 {
+		t.Errorf("activity after every run ended %+v", a)
 	}
 }
