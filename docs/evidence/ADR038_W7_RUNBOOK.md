@@ -2,10 +2,10 @@
 
 **Status: a runbook, not evidence.** Every expected output below is **UNVERIFIED**: it is what the code on `main` (`a239180`) and Docker's official rootless
 pages say should happen, written without access to the host. The maintainer runs it on the host and records the results in
-`docs/evidence/ADR038_EVIDENCE_<date>.md`, one verdict line per step (ADR-038 section 12, W7 row: `docs/adr/ADR-038-workspace-providers.md:731`).
+`docs/evidence/ADR038_EVIDENCE_<date>.md`, one verdict line per step (ADR-038 section 12, W7 row: `docs/adr/ADR-038-workspace-providers.md:736`).
 
 W7 is "evidence only: one rootless daemon, one image, one worker run end to end, escape probes (socket absent, host paths absent, egress blocked off the
-list)" (`docs/adr/ADR-038-workspace-providers.md:731`). Read section 0 first: **on `main` the Bridge does not use a Docker provider**, so the "one worker run
+list)" (`docs/adr/ADR-038-workspace-providers.md:736`). Read section 0 first: **on `main` the Bridge does not use a Docker provider**, so the "one worker run
 end to end" step cannot be done with the shipped binary and is recorded as BLOCKED until the maintainer decides DESIGN-QUESTION W7-1.
 
 ## 0. What can and cannot be checked on `main`
@@ -44,10 +44,10 @@ end to end" step cannot be done with the shipped binary and is recorded as BLOCK
 
 ### 2.1 H1 first: OpenCode under its own user (done before anything below)
 
-- **Why first:** the H1 row says the separate OpenCode user comes "before W2 and before any secret enters the workspace plane" (`docs/adr/ADR-038-workspace-providers.md:725`). The startup validation **refuses** `workspace.provider docker` while the OpenCode server runs as the Bridge's own uid (`cmd/cirak/workspace.go:66-68`).
-- **Do:** follow `docs/deploy/OPENCODE-SEPARATE-USER.md` end to end. The decisions of D71 are recorded in that runbook and in `docs/adr/ADR-038-workspace-providers.md:735`.
+- **Why first:** the H1 row says the separate OpenCode user comes "before W2 and before any secret enters the workspace plane" (`docs/adr/ADR-038-workspace-providers.md:730`). The startup validation **refuses** `workspace.provider docker` while the OpenCode server runs as the Bridge's own uid (`cmd/cirak/workspace.go:66-68`).
+- **Do:** follow `docs/deploy/OPENCODE-SEPARATE-USER.md` end to end. The decisions of D71 are recorded in that runbook and in `docs/adr/ADR-038-workspace-providers.md:740`.
 - **Check** (as `cirak`, or as root for the unit's environment files): `cirak doctor --from-unit <the Bridge's unit>` (`cmd/cirak/doctor.go:35-40`). Without `--from-unit` the doctor reads your shell's environment, not the service's.
-- **Expected:** `ok       opencode user: … runs as uid <cirak-oc's uid>, not the Bridge's own user` (`docs/deploy/OPENCODE-SEPARATE-USER.md:117`; the line is printed at `cmd/cirak/opencodeuser.go:160`, and the warning form at `:157`).
+- **Expected:** `ok       opencode user: … runs as uid <cirak-oc's uid>, not the Bridge's own user` (`docs/deploy/OPENCODE-SEPARATE-USER.md:110`; the line is printed at `cmd/cirak/opencodeuser.go:160`, and the warning form at `:157`).
 - **Check:** `id cirak-oc`.
 - **Expected:** no `cirak-wsx` (`docs/deploy/OPENCODE-SEPARATE-USER.md:26`).
 - **This is the H1 evidence, not 3.2.** The H1 check in the startup validation refuses only on a uid it can see: "a server that cannot be seen is not refused" (`docs/CONTRACTS.md:1744`). So a 3.2 that gets past H1 proves nothing about H1 on its own.
@@ -102,7 +102,7 @@ The source for this section is Docker's official pages: https://docs.docker.com/
    # root
    systemctl --user --machine=cirak-ws@.host enable --now docker
    ```
-   The `--machine=…@.host` form is the one the H1 runbook uses (`docs/deploy/OPENCODE-SEPARATE-USER.md:111`); UNVERIFIED on this systemd.
+   The same `@.host` machine form is the one the H1 script uses, as `systemctl --user -M <user>@.host` (`scripts/ops/opencode-separate-user.sh`, `old_ctl` and `new_ctl`); UNVERIFIED on this systemd.
 
 Verdict line: `rootless daemon: PASS | FAIL (setup tool output: …)`.
 
@@ -305,7 +305,7 @@ Write it as `cirak`:
 ```
 runuser -u cirak -- sh -c 'umask 077; cat > <templates_file>' < w7-templates.json
 ```
-3.2 then checks it. `"secrets": {}` names no secret directory: W7 needs none, and no secret enters the workspace plane before H1 (`docs/adr/ADR-038-workspace-providers.md:725`).
+3.2 then checks it. `"secrets": {}` names no secret directory: W7 needs none, and no secret enters the workspace plane before H1 (`docs/adr/ADR-038-workspace-providers.md:730`).
 
 ## 6. Recording
 
