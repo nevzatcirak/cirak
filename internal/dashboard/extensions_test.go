@@ -237,7 +237,7 @@ func TestExtensionsScriptIsOnePinnedPost(t *testing.T) {
 	}
 	// no other script may POST but the profile forms' (pinned in profiles_form_test.go)
 	for _, name := range allScripts {
-		if name == scriptExtensions || name == scriptProfiles {
+		if name == scriptExtensions || name == scriptProfiles || name == scriptConnections {
 			continue
 		}
 		o, _ := os.ReadFile("assets/" + name)

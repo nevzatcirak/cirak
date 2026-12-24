@@ -2109,7 +2109,7 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
   `dashboard-audit.js` (audit, only when the page has a filter and rows). Each file is at most 16 KiB and all of them at
   most 40 KiB (D94, 2026-12-22, raised the sum from 32 KiB; still pinned at 40 960 bytes). The harness profile pages
   `/profiles` and `/profiles/{name}` load `dashboard-profiles.js` (task #1529), the forms that POST to the console gate's two
-  profile templates; a deployment the Bridge refuses shows those forms disabled and loads no script; the pages that need nothing more (executions, catalog, health, the turn page) load the core alone. The
+  profile templates; the page of one profile also loads `dashboard-connections.js` (ADR-038 A4 CN6, D107: the OpenCode provider keys, at most 4 KiB, outside the D94 sum); a deployment the Bridge refuses shows those forms disabled and loads no script; the pages that need nothing more (executions, catalog, health, the turn page) load the core alone. The
   page scripts use only `window.cirakDash`, which the core exports. CSP, the no-inline-script rule, GET only and the
   forbidden-API scan are unchanged and apply to every script.
 - **Light theme and the toggle (ADR-023 A1.6 JS-2, A1.9 S3b).** The stylesheet carries the dark tokens (the default) and
