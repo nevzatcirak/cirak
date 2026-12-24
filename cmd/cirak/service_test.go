@@ -78,11 +78,12 @@ type serviceHarness struct {
 	execEnv  []string
 	execErr  error
 
-	uid   int
-	goos  string
-	stdin string
-	isTTY bool
-	env   map[string]string
+	uid      int
+	userName string // the account name serviceDeps.userName carries; "" unless a test sets it
+	goos     string
+	stdin    string
+	isTTY    bool
+	env      map[string]string
 	// procExe is /proc/<pid>/exe of the fake units (task #1099)
 	procExe map[int]string
 	// procNet is the fake /proc/net table reader (ADR-038 Q6 c); nil: not asked
@@ -117,6 +118,7 @@ func (h *serviceHarness) deps() serviceDeps {
 	return serviceDeps{
 		goos:       h.goos,
 		uid:        h.uid,
+		userName:   h.userName,
 		getenv:     func(k string) string { return h.env[k] },
 		home:       func() (string, error) { return h.home, nil },
 		executable: func() (string, error) { return h.exe, nil },
