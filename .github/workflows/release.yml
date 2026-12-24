@@ -131,6 +131,7 @@ jobs:
         with:
           subject-path: |
             dist/cirak_*_*.tar.gz
+            dist/cirak-ws-parts_*.tar.gz
             dist/checksums.txt
             install.sh
             extension/cirak-attach/dist/cirak-attach-*.vsix
@@ -237,7 +238,7 @@ jobs:
           set -euo pipefail
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/release.json"
           test "$(jq -r .isDraft "$RUNNER_TEMP/release.json")" = true
-          for name in cirak_linux_amd64.tar.gz cirak_linux_arm64.tar.gz cirak_darwin_amd64.tar.gz cirak_darwin_arm64.tar.gz checksums.txt checksums.txt.sigstore.json install.sh; do
+          for name in cirak_linux_amd64.tar.gz cirak_linux_arm64.tar.gz cirak_darwin_amd64.tar.gz cirak_darwin_arm64.tar.gz cirak-ws-parts_linux_amd64.tar.gz cirak-ws-parts_linux_arm64.tar.gz checksums.txt checksums.txt.sigstore.json install.sh; do
             jq -e --arg n "$name" '.assets | map(.name) | index($n)' "$RUNNER_TEMP/release.json" > /dev/null || { echo "the draft lacks $name" >&2; exit 1; }
           done
           jq -e '.assets | map(.name) | map(select(startswith("cirak-attach-"))) | length == 1' "$RUNNER_TEMP/release.json" > /dev/null || { echo "the draft must hold exactly one cirak-attach package" >&2; exit 1; }
