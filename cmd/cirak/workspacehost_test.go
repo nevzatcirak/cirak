@@ -43,7 +43,7 @@ func scriptPath(t *testing.T) string {
 }
 
 // newHostWorld builds the host the maintainer described: cirak with the Bridge, cirak-oc already made by H1, nothing of this work installed, state_dir cirak:cirak 0700 under
-// /var/lib/cirak (cirak:cirak 0700, so cirak-ws cannot search it yet).
+// /var/lib/cirak (cirak:cirak 0755 as on the live host: cirak-ws can search it; a test makes it 0700).
 func newHostWorld(t *testing.T) *hostWorld {
 	t.Helper()
 	if runtime.GOOS != "linux" {
@@ -87,7 +87,7 @@ func newHostWorld(t *testing.T) *hostWorld {
 	for _, d := range []string{"/", "/var", "/var/lib", "/run", "/usr", "/usr/bin"} {
 		h.meta(d, "root", "root", "755", "directory")
 	}
-	h.meta("/var/lib/cirak", "cirak", "cirak", "700", "directory")
+	h.meta("/var/lib/cirak", "cirak", "cirak", "755", "directory") // as read on the live host (D109): cirak-ws can already search it
 	h.meta(hwSD, "cirak", "cirak", "700", "directory")
 	h.meta(hwSD+"/profiles", "cirak", "cirak", "700", "directory")
 	h.meta(hwSD+"/bridge-id", "cirak", "cirak", "600", "regular file")
@@ -95,7 +95,7 @@ func newHostWorld(t *testing.T) *hostWorld {
 		"W="+h.w, "STUBBIN="+h.bin, "REALBIN="+filepath.Join(h.dir, "real"), "PATH="+h.bin+":"+filepath.Join(h.dir, "real"), "SD="+hwSD, "DAEMON_HOME="+filepath.Join(h.w, "home", "cirak-ws"), "DAEMON_USER=cirak-ws", "BRIDGE_USER=cirak",
 		"SOCK="+hwSock, "SOCK_DIR="+hwSockD, "SETUPTOOL=/usr/bin/dockerd-rootless-setuptool.sh", "SUBUID_FILE="+filepath.Join(h.w, "etc/subuid"), "SUBGID_FILE="+filepath.Join(h.w, "etc/subgid"),
 		"TMPFILES_CONF="+filepath.Join(h.w, "etc/tmpfiles.d/cirak-ws-sock.conf"), "DELEGATE_CONF="+filepath.Join(h.w, "etc/user@.service.d/delegate.conf"), "RECORD="+filepath.Join(h.w, "etc/record"),
-		"STUB_UID=0")
+		"STUB_UID=0", "WH_PATH="+h.bin+":"+filepath.Join(h.dir, "real"))
 	return h
 }
 
@@ -244,7 +244,7 @@ func TestHostScriptCheckChangesNothingAndSaysWhatApplyWillDo(t *testing.T) {
 		t.Fatalf("check exit %d:\n%s", code, out)
 	}
 	mustHave(t, out, "will   install: uidmap dbus-user-session systemd-container docker-ce-rootless-extras acl", "user cirak-ws will be created",
-		"will   add the range 231072-296607 to", "will   give cirak-ws --x on "+hwSD+", as cirak", "will   give cirak-ws --x on /var/lib/cirak (it belongs to cirak",
+		"will   add the range 231072-296607 to", "will   give cirak-ws --x on "+hwSD+", as cirak", "ok     /var/lib/cirak is searchable for cirak-ws",
 		"will   write", "HOST-WIDE", "what could change the system Docker, its Swarm and the firewall", "ok     ready: run")
 	if m := h.mutations(); len(m) != 0 {
 		t.Errorf("check made changing calls: %v", m)
@@ -276,7 +276,7 @@ func TestHostScriptApplyMakesWhatPartAMakesAndNothingElse(t *testing.T) {
 		"usermod --add-subuids 231072-296607 --add-subgids 231072-296607 cirak-ws",
 		"systemd-tmpfiles --create ", "loginctl enable-linger cirak-ws", "machinectl shell cirak-ws@ /usr/bin/dockerd-rootless-setuptool.sh install",
 		"systemctl --user --machine=cirak-ws@.host restart docker", "systemctl --user --machine=cirak-ws@.host enable docker",
-		"setfacl -m u:cirak-ws:--x -- " + hwSD, "setfacl -m u:cirak-ws:--x -- /var/lib/cirak",
+		"setfacl -m u:cirak-ws:--x -- " + hwSD,
 	} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("apply never called %q", want)
@@ -297,7 +297,13 @@ func TestHostScriptApplyMakesWhatPartAMakesAndNothingElse(t *testing.T) {
 			continue
 		}
 	}
-	if !strings.Contains(calls, "runuser -u cirak -- env -i HOME=/var/lib/cirak/home USER=cirak PATH=/usr/local/bin:/usr/bin:/bin setfacl -m u:cirak-ws:--x -- "+hwSD) {
+	// D109: no directory above state_dir is ever changed: the only setfacl is on state_dir itself
+	for _, c := range h.calls() {
+		if strings.Contains(c, "setfacl") && !strings.HasSuffix(c, " -- "+hwSD) {
+			t.Errorf("a setfacl on something that is not state_dir: %s", c)
+		}
+	}
+	if !strings.Contains(calls, "runuser -u cirak -- env -i HOME=/var/lib/cirak/home USER=cirak PATH=/var/lib/cirak/home/.local/bin:/usr/local/bin:/usr/bin:/bin setfacl -m u:cirak-ws:--x -- "+hwSD) {
 		t.Errorf("the state directory's list was not set by its owner through runuser:\n%s", calls)
 	}
 	h.assertSafe()
@@ -371,7 +377,13 @@ func TestHostScriptRefusesAndChangesNothing(t *testing.T) {
 		"no state directory":                                  {func(h *hostWorld) { _ = os.Remove(filepath.Join(h.w, "meta", "%var%lib%cirak%ws-state")) }, "is not a directory"},
 		"the state directory belongs to another":              {func(h *hostWorld) { h.meta(hwSD, "root", "root", "700", "directory") }, "belongs to 'root'"},
 		"the state directory is world readable":               {func(h *hostWorld) { h.meta(hwSD, "cirak", "cirak", "755", "directory") }, "has mode 755"},
-		"an ancestor nobody of ours can open":                 {func(h *hostWorld) { h.meta("/var/lib/cirak", "root", "root", "700", "directory") }, "does not belong to cirak"},
+		"an ancestor of cirak's that cirak-ws cannot search":  {func(h *hostWorld) { h.meta("/var/lib/cirak", "cirak", "cirak", "700", "directory") }, "setfacl -m u:cirak-ws:--x -- /var/lib/cirak"},
+		"an ancestor nobody of ours can open":                 {func(h *hostWorld) { h.meta("/var/lib/cirak", "root", "root", "700", "directory") }, "as the directory's owner, root"},
+		"the plan would install nftables": {func(h *hostWorld) {
+			h.file("aptplan", "Inst uidmap (1 x [arm64])\nInst nftables (1.0 Ubuntu:noble [arm64])\n")
+		}, "would add or upgrade nftables"},
+		"the plan would install iptables":                          {func(h *hostWorld) { h.file("aptplan", "Inst iptables (1.8 Ubuntu:noble [arm64])\n") }, "would add or upgrade iptables"},
+		"the plan would install docker.io of another architecture": {func(h *hostWorld) { h.file("aptplan", "Inst docker.io:amd64 (24.0 Ubuntu:noble [amd64])\n") }, "would add or upgrade docker.io"},
 		"another user already has an entry": {func(h *hostWorld) {
 			h.file("acl/%var%lib%cirak%ws-state", "user::rwx\nuser:cirak-oc:r-x\ngroup::---\nmask::r-x\nother::---\n")
 		}, "access-list entries that are not"},
@@ -804,6 +816,9 @@ func TestHostScriptRollbackRefusesARecordOrValuesItDidNotWrite(t *testing.T) {
 		"a planted range under the floor":            {planted("subids=1000-66535"), "is not a range this script made"},
 		"a planted range of the wrong size":          {planted("subids=100000-99999999"), "is not a range this script made"},
 		"a planted range with a command in it":       {planted("subids=100000-165535;id"), "is not a range this script made"},
+		"a planted range written in octal":           {planted("subids=0200000-0377777"), "is not a range this script made"},
+		"a planted range that is not a number base":  {planted("subids=0100008-0165543"), "is not a range this script made"},
+		"a planted path with an escape sequence":     {planted("tmpfiles=/etc/\x1b[31mred"), "is not a path this script wrote"},
 		"a planted key nobody wrote":                 {planted("chmod=/etc"), "is not a line this script wrote"},
 		"a planted line with no equals sign":         {planted("rm -rf /"), "is not a line this script wrote"},
 	} {
@@ -817,6 +832,9 @@ func TestHostScriptRollbackRefusesARecordOrValuesItDidNotWrite(t *testing.T) {
 				t.Fatalf("rollback accepted it:\n%s", out)
 			}
 			mustHave(t, out, "refusing the record", tc.want)
+			if strings.Contains(out, "\x1b") {
+				t.Errorf("an escape sequence of a planted line reached the terminal: %q", out)
+			}
 			if m := h.mutations(); len(m) != 0 {
 				t.Errorf("a refused record made changing calls: %v", m)
 			}
@@ -872,4 +890,112 @@ func TestHostScriptVerifyControlsTheDaemonUsersProbes(t *testing.T) {
 		t.Fatalf("verify passed with a daemon user that cannot run anything:\n%s", out)
 	}
 	mustHave(t, out, "FAILED: control: cirak-ws runs a command")
+}
+
+// ---- D109: the script changes no directory above state_dir; and the one-line findings of the delta reviews #1729 and #1730 -----------------------------------------------
+
+// An ancestor of state_dir that cirak-ws cannot search is not changed: check and apply print the one setfacl line, run by the directory's owner, and stop with nothing changed.
+func TestHostScriptPrintsTheSetfaclLineForAnAncestorAndChangesNothing(t *testing.T) {
+	h := newHostWorld(t)
+	h.meta("/var/lib/cirak", "cirak", "cirak", "700", "directory")
+	before := dirSnapshot(t, h.w)
+	for _, cmd := range []string{"check", "apply"} {
+		out, code := h.run(cmd)
+		if code == 0 {
+			t.Fatalf("%s accepted:\n%s", cmd, out)
+		}
+		mustHave(t, out, "warn   /var/lib/cirak is not searchable for cirak-ws", "this script does not change a directory above state_dir", "setfacl -m u:cirak-ws:--x -- /var/lib/cirak", "as the directory's owner, cirak")
+	}
+	if m := h.mutations(); len(m) != 0 {
+		t.Errorf("a refusal made changing calls: %v", m)
+	}
+	if dirSnapshot(t, h.w) != before {
+		t.Error("a refusal changed the world")
+	}
+	h.assertSafe()
+	// once the maintainer has typed that line, the script goes on and still touches nothing above state_dir
+	h.meta("/var/lib/cirak", "cirak", "cirak", "700", "directory")
+	h.file("acl/%var%lib%cirak", "user::rwx\nuser:cirak-ws:--x\ngroup::---\nmask::--x\nother::---\n")
+	if out, code := h.run("apply"); code != 0 {
+		t.Fatalf("apply after the line was typed: %d\n%s", code, out)
+	}
+	for _, c := range h.calls() {
+		if strings.Contains(c, "setfacl") && !strings.HasSuffix(c, " -- "+hwSD) {
+			t.Errorf("a setfacl above state_dir: %s", c)
+		}
+	}
+}
+
+// rollback still removes an entry that an earlier version of the script recorded on an ancestor.
+func TestHostScriptRollbackStillRemovesAnAncestorEntryAnEarlierVersionRecorded(t *testing.T) {
+	h := newHostWorld(t)
+	h.meta("/var/lib/cirak", "cirak", "cirak", "700", "directory")
+	h.file("acl/%var%lib%cirak", "user::rwx\nuser:cirak-ws:--x\ngroup::---\nmask::--x\nother::---\n")
+	h.file("etc/record", "ancestoracl=/var/lib/cirak\n")
+	out, code := h.run("rollback")
+	if code != 0 {
+		t.Fatalf("rollback %d:\n%s", code, out)
+	}
+	if !strings.Contains(strings.Join(h.calls(), "\n"), "setfacl -x u:cirak-ws -- /var/lib/cirak") {
+		t.Error("rollback did not remove the entry on the ancestor")
+	}
+	if acl := h.read("acl/%var%lib%cirak"); strings.Contains(acl, "cirak-ws") {
+		t.Errorf("the entry stays: %q", acl)
+	}
+	h.assertSafe()
+}
+
+// H1's line is the Bridge user's own output: it is printed through the filter, never raw on root's terminal.
+func TestHostScriptDoesNotPrintTheDoctorsEscapeSequencesRaw(t *testing.T) {
+	h := newHostWorld(t)
+	h.file("doctor.out", "ok       opencode user: \x1b[31mthe OpenCode server runs as uid 1001\x1b[0m\n")
+	out, code := h.run("check")
+	if code != 0 {
+		t.Fatalf("check %d:\n%s", code, out)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Errorf("an escape sequence of the doctor's line reached the terminal: %q", out)
+	}
+}
+
+// root runs the system's tools by a PATH of its own, not the caller's.
+func TestHostScriptPinsItsOwnPath(t *testing.T) {
+	h := newHostWorld(t)
+	h.setenv("WH_PATH=/nonexistent-dir")
+	out, code := h.run("check")
+	if code == 0 {
+		t.Errorf("with an empty tool path the script went on: %d\n%s", code, out)
+	}
+	if c := h.calls(); len(c) > 1 || (len(c) == 1 && c[0] != "") {
+		t.Errorf("a tool of the caller's PATH was used although the script pins its own: %v", c) // the stubs are on the caller's PATH, not on the script's
+	}
+}
+
+// the record must be a regular file: a directory (or anything else) of root's is refused too.
+func TestHostScriptRollbackRefusesARecordThatIsNotARegularFile(t *testing.T) {
+	h := newHostWorld(t)
+	if err := os.MkdirAll(filepath.Join(h.w, "etc", "record"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, code := h.run("rollback")
+	if code == 0 {
+		t.Fatalf("rollback accepted a directory as the record:\n%s", out)
+	}
+	mustHave(t, out, "refusing the record", "is not a regular file")
+	h.assertSafe()
+}
+
+// a rollback whose closing comparison fails keeps its record, so the undo can be repeated.
+func TestHostScriptRollbackKeepsItsRecordWhenTheClosingComparisonFails(t *testing.T) {
+	h := newHostWorld(t)
+	if out, code := h.run("apply"); code != 0 {
+		t.Fatalf("apply:\n%s", out)
+	}
+	h.setenv("STUB_MOVE_FIREWALL_ON_RELOAD=1")
+	if _, code := h.run("rollback"); code == 0 {
+		t.Fatal("rollback accepted a moved firewall")
+	}
+	if _, err := os.Stat(filepath.Join(h.w, "etc", "record")); err != nil {
+		t.Errorf("the record was removed before the comparison: %v", err)
+	}
 }
