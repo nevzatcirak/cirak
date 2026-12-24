@@ -100,7 +100,8 @@ func (w *wsRound) fail(id, reason string) {
 func (w *wsRound) ok(id string) { w.seen[id] = true }
 
 // failed records a workspace's failure of one call, unless the failure is the caller's own: an ended context makes every discovery answer ErrBudget, and that says nothing about the
-// workspace (the workspace is then neither failed nor cleared: it was not consulted).
+// workspace (the workspace is then neither failed nor cleared: it was not consulted). It classifies by the caller's context when it records, not by the cause (#1685 P3-2): a
+// workspace's own budget that ran out just before the caller's context ended is not recorded either. That under-reports, never admits anything, and the next call reports it.
 func (w *wsRound) failed(ctx context.Context, id string, err error) {
 	if ctx.Err() != nil {
 		return
@@ -409,7 +410,10 @@ func (h *Harness) inWorkspaceClaudeDir(ctx context.Context, transcript string) (
 		return false, errWorkspaces
 	}
 	for _, w := range dirs {
-		if !w.valid() { // D101 item 4: an entry that is not the fixed shape owns nothing (it is skipped and reported by the resolve/list/exists path); the host's sessions go on
+		// D101 item 4: an entry that is not the fixed shape owns nothing (it is skipped and reported by the resolve/list/exists path); the host's sessions go on. Unlike
+		// checkWorkspaceRoot this skip needs no state-directory fence (#1685 P3-1): a "yes" is the wider answer (the tail then reads a file of any owner, AnyOwner), so skipping an
+		// entry can only give the stricter "no" (the file must be the Bridge's own) and never admits anything.
+		if !w.valid() {
 			continue
 		}
 		if strings.HasPrefix(transcript, w.Claude+"/projects/") {

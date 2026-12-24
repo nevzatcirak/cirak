@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -95,12 +96,22 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if ov := env(envOverlayDir); ov != "" && nestedOrSame(s.StateDir, ov) {
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir must be a directory of its own: it is the overlay directory (" + envOverlayDir + "), or one of them is inside the other, and both take overlay.lock")
 	}
+	// #1668 P3-1 (task #1694): the per-call check fences only what is under the state directory, so an approved root that is it, contains it or lies inside it would let host
+	// sessions see the workspace trees: refused here.
+	for _, r := range splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)) {
+		if r != "" && nestedOrSame(s.StateDir, r) {
+			return workspace.Settings{}, nil, errors.New("workspace.state_dir must not overlap an approved root (CIRAK_ALLOWED_ROOTS): " + r + " is the state directory, contains it or lies inside it, and host sessions there would see the workspaces")
+		}
+	}
 	base := env("OPENCODE_URL")
 	if base == "" {
 		base = defaultOpenCode
 	}
 	if level, msg := openCodeUserFinding(base, uid, d.procNet); level == "warn" {
 		return workspace.Settings{}, nil, errors.New("workspace.provider " + s.Provider + " is refused while the OpenCode server runs as the Bridge's own user (ADR-038 H1, docs/deploy/OPENCODE-SEPARATE-USER.md): " + msg)
+	}
+	if err := workspace.CheckEgressProxy(s, ts); err != nil { // D106: the last check, so that every older refusal keeps its own words
+		return workspace.Settings{}, nil, err
 	}
 	return s, ts, nil
 }

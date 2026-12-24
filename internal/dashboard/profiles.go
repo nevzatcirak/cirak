@@ -99,7 +99,10 @@ type profView struct {
 	Waiting bool
 	// BannerMoreText is the sentence that counts them.
 	BannerMoreText string
+	// Vendors is the static table of the Add a provider list (providers.go).
+	Vendors []vendorRow
 }
+type vendorRow struct{ ID, Label, KeyPage string }
 type profListRow struct {
 	Name, Description, Href string
 	Version, Secrets        int
@@ -114,6 +117,9 @@ type profOne struct {
 	SecretNames                                 string    // the names, space separated: a name in the list is a replace
 	RefNames                                    []string  // the secret names an OpenCode body may refer to: every one but the harness logins
 	Conn                                        []connRow // the Connections card (A4 section 2)
+	Prov                                        []provRow // the OpenCode provider rows (A4 section 5, CN6)
+	ProvMoreText                                string
+	ProvUnreadable                              bool
 }
 type profWorkspaceRow struct {
 	ID            string
@@ -209,6 +215,37 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}{{if .CanCancel}}<p><button type="button" class="btn" id="pf-gh-cancel" hidden>Cancel</button></p>
 {{end}}</div>
 {{end}}</div>
+<div class="card" id="pf-providers">
+<h2>OpenCode provider keys</h2>
+<p class="label">One row per provider named in the OpenCode body above, with the secret its key refers to. Only whether the key is there and when it expires is shown, never the key itself.</p>
+{{if .One.ProvUnreadable}}<p class="label">The OpenCode body could not be read just now. Nothing was changed.</p>
+{{end}}{{range .One.Prov}}<div class="conn" data-provider="{{.ID}}">
+<p class="conn-head"><strong>{{.Label}}</strong> <span class="{{.Class}}">{{.State}}</span></p>
+{{if .Ref}}<p class="field-hint">Key: <code>{{.Ref}}</code></p>
+{{end}}{{if .Until}}<p class="field-hint">{{.Until}}</p>
+{{end}}<p class="field-hint">{{.Say}}</p>
+{{if .Missing}}{{if $.Script}}<p><button class="btn" type="button" data-setkey="{{.Ref}}" hidden>Set the key</button></p>
+{{end}}{{end}}</div>
+{{else}}{{if not .One.ProvUnreadable}}<p>The OpenCode body names no provider.</p>
+{{end}}{{end}}{{if .One.ProvMoreText}}<p class="label">{{.One.ProvMoreText}}</p>
+{{end}}{{if .Script}}<form id="pf-addprov" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" data-secrets="{{.One.SecretNames}}" action="/profiles/{{.One.Name}}" method="post" class="pform" hidden>
+<fieldset>
+<legend>Add a provider</legend>
+<div class="field"><label for="pf-apname">Provider</label><select id="pf-apname" name="provider" class="input">{{range .Vendors}}<option value="{{.ID}}">{{.Label}}</option>
+{{end}}<option value="custom">A custom provider</option></select></div>
+<div class="field"><label for="pf-apcustom">Custom provider id</label><input id="pf-apcustom" name="custom" maxlength="24" pattern="[a-z0-9][a-z0-9\-]{0,23}" autocomplete="off" spellcheck="false" class="input"><p class="field-hint">Only for a custom provider: a-z, 0-9 and -.</p></div>
+<div class="field"><label for="pf-apkey">Key</label><input id="pf-apkey" name="key" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" maxlength="1024" required spellcheck="false" class="input"><p class="field-hint">Sent once, in the request body, and cleared from the page. The secret is named <code>provider_key</code> and the provider is added to the body with a reference to it. A secret of that name that the provider does not already use is never replaced here.</p></div>
+<div class="field"><label for="pf-apexp">Remind me on (optional)</label><input id="pf-apexp" name="expires" type="date" class="input"><p class="field-hint">Provider keys do not expire by themselves; the default is none.</p></div>
+<p><button class="btn btn--primary" type="submit" id="pf-ap-go">Add the provider</button></p>
+<p class="label" id="pf-apmsg" aria-live="polite"></p>
+</fieldset>
+</form>
+<p class="label">Where a key is made (an address to type, not a link):</p>
+<ul class="conn-keys">
+{{range .Vendors}}<li>{{.Label}}: <code>{{.KeyPage}}</code></li>
+{{end}}</ul>
+{{end}}<p class="label">The key is stored here, written once and never shown again. OpenCode reads it from a file the Bridge makes for each new workspace; keys you change reach new workspaces and, after a restart, running ones.</p>
+</div>
 <div class="card">
 <h2>Secrets</h2>
 <p class="label">A secret is write-only: it is never shown. Only a fingerprint, the time it was set and its expiry are shown.</p>
@@ -274,7 +311,8 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </main>
 <script src="/` + scriptCore + `"></script>
 {{if .Script}}<script src="/` + scriptProfiles + `"></script>
-{{end}}</body>
+{{if .One}}<script src="/` + scriptConnections + `"></script>
+{{end}}{{end}}</body>
 </html>
 `))
 
@@ -299,6 +337,9 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 			}
 		}
 		v := profView{Title: "Harness profiles - Cirak", topBar: d.topBarFor(r.Context(), "profiles")}
+		for _, x := range providerVendors {
+			v.Vendors = append(v.Vendors, vendorRow(x))
+		}
 		status := http.StatusOK
 		if d.profiles == nil {
 			v.Note = "Harness profiles are not enabled on this Bridge (workspace.state_dir is not set)."
@@ -363,6 +404,11 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 					}
 					o.Conn = connRows(p, m.Connect, now, m.GitHub, v.Script, d.codeViewer(r.Context()))
 					v.Waiting = m.GitHub.State == "connecting" && m.GitHub.Profile == p.Name
+					var more int
+					o.Prov, more, o.ProvUnreadable = providerRows(p, now)
+					if more > 0 {
+						o.ProvMoreText = providerMoreText(more)
+					}
 					v.Banner, v.BannerMore = bannerLines([]ProfileRow{p}, now, false)
 					v.One, v.Title = o, "Profile "+p.Name+" - Cirak"
 				}

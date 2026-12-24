@@ -153,6 +153,37 @@ func TestPhoneTheCardsGridHasAColumnThatCanShrink(t *testing.T) {
 	}
 }
 
+// #1637 P3-1 (task #1694): the text above is not enough, a later rule could undo it in the cascade (a mutant appending `.cards{grid-template-columns:auto}` passed). No other rule,
+// in or out of a media block, sets the grid of an element with the class cards.
+func TestPhoneNoOtherRuleChangesTheCardsGrid(t *testing.T) {
+	css := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(v3CSS(t), "")
+	if n := cardsGridRules(css); n != 1 {
+		t.Errorf("%d rules set the grid of .cards, want exactly the one pinned above", n)
+	}
+	for _, extra := range []string{".cards{grid-template-columns:auto}", "@media (max-width: 30rem) { main .cards, .x { grid: auto / 1fr 1fr } }", ".cards.wide { display: block }"} {
+		if n := cardsGridRules(css + extra); n != 2 {
+			t.Errorf("an overriding rule %q is not seen (%d)", extra, n)
+		}
+	}
+	if n := cardsGridRules(css + ".cards-x { grid-template-columns: auto } .mycards { display: block }"); n != 1 {
+		t.Errorf("another class counted as .cards (%d)", n)
+	}
+}
+
+// cardsGridRules counts the innermost rules whose selector names the class cards and that set display or any grid template.
+func cardsGridRules(css string) int {
+	rule := regexp.MustCompile(`([^{}]*)\{([^{}]*)\}`)
+	class := regexp.MustCompile(`\.cards(?:[^\w-]|$)`)
+	grid := regexp.MustCompile(`(?:^|[;\s])(?:display|grid|grid-template|grid-template-columns)\s*:`)
+	n := 0
+	for _, m := range rule.FindAllStringSubmatch(css, -1) {
+		if class.MatchString(m[1]) && grid.MatchString(m[2]) {
+			n++
+		}
+	}
+	return n
+}
+
 func TestPhoneOnlyTheRunStripMayBeWiderThanAPhone(t *testing.T) {
 	css := v3CSS(t)
 	wide := regexp.MustCompile(`([^{}]+)\{[^{}]*?\b(?:min-)?width:\s*(\d{3,})px`)
