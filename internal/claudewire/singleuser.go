@@ -228,6 +228,10 @@ func (h *Harness) CheckRoot(ctx context.Context, session, dir string) (bool, err
 	if h == nil {
 		return false, nil
 	}
+	// D101 item 1: a registered workspace's directory is the workspace check's (its record's root plus the relative path); the registry that cannot be read refuses
+	if ok, mine, err := h.checkWorkspaceRoot(ctx, session, dir); mine || err != nil {
+		return ok && err == nil, err
+	}
 	if f, _ := h.rootCheck.Load().(RootCheckFunc); f != nil {
 		return f(ctx, session, dir)
 	}

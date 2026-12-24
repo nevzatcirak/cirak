@@ -71,9 +71,16 @@ func (r *workspaceRuntime) WorkspaceDirs(ctx context.Context) ([]claudewire.Work
 			continue
 		}
 		id := string(rec.ID)
-		out = append(out, claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude")})
+		out = append(out, claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude"), Root: rec.Root})
 	}
 	return out, nil
+}
+
+// installInto gives the Claude harness the registered workspaces and both spellings of the state directory (task #1657): a directory under the state directory that is no
+// registered workspace's work directory is then refused, and a malformed registry entry refuses only its own directory.
+func (r *workspaceRuntime) installInto(c *claudewire.Harness) {
+	c.SetWorkspaces(r.WorkspaceDirs)
+	c.SetWorkspaceStateDirs(r.state, filepath.Clean(r.configured))
 }
 
 // Ensurer makes the lazy workspace of a templated root and names its session directory (D95 item 1).

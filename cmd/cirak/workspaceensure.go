@@ -138,8 +138,13 @@ func (e *workspaceEnsurer) RootOf(dir string) (string, bool) {
 	return root, ok
 }
 
+// makeSubdirBetween is a test seam: it runs between the check of a component and its open (a container that swaps the name in that window).
+var makeSubdirBetween = func(part string) {}
+
 // makeSubdir makes `<work>/<sub>` one component at a time inside an os.Root of the work directory: a name that is a link or not a directory is refused, and nothing is ever created
-// outside work, whatever the container (which writes there) has planted. New directories are group-writable and setgid like the work directory itself (PinDirs).
+// outside work, whatever the container (which writes there) has planted. New directories are group-writable and setgid like the work directory itself (PinDirs). os.Root follows
+// a RELATIVE link that stays inside work, so the Lstat check is what refuses one, and the directory opened is compared (device and inode) with the one checked: a name the
+// container swaps for a link in between is refused (#1614 P3-2).
 func makeSubdir(work, sub string) error {
 	root, err := os.OpenRoot(work)
 	if err != nil {
@@ -162,9 +167,19 @@ func makeSubdir(work, sub string) error {
 		case fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir():
 			return errors.New("not a directory")
 		}
+		if fi == nil { // made just now: what is opened must be what was made
+			if fi, err = cur.Lstat(part); err != nil || fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
+				return errors.New("not a directory")
+			}
+		}
+		makeSubdirBetween(part)
 		next, err := cur.OpenRoot(part)
 		if err != nil {
 			return err
+		}
+		if st, err := next.Stat("."); err != nil || !os.SameFile(st, fi) {
+			next.Close()
+			return errors.New("the directory changed while it was opened")
 		}
 		if cur != root {
 			defer cur.Close()
@@ -189,7 +204,7 @@ func cleanSubdir(s string) bool {
 }
 
 // createWorkspaces is the ensurer as create_session sees it (mcp.WorkspaceSessions): the workspace ID as text, and a refusal of the provider as a closed reason (the daemon's own
-// text never reaches a client). Not wired in main yet (WIRE-1e): see the report of #1587.
+// text never reaches a client). Wired in main through the lifecycle wiring (WIRE-1e-2, lifecycleWiring.setWorkspaces).
 type createWorkspaces struct{ e *workspaceEnsurer }
 
 func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {

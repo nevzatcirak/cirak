@@ -25,6 +25,8 @@ type run struct {
 	create               bool                  // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
 	workerRoot           string                // ADR-035 S2: the worker root of a worker run or of a create under a worker root, "" otherwise
 	worker               *claudecode.WorkerRun // ADR-035 S2: the worker run computed by the preflight; nil for every read-only run
+	ctr                  *ContainerView        // WIRE-1e-2 (D101 items 2, 3): the container view of a run the Spawner sends into a container; nil for a host run
+	ctrTranscript        string                // the admitted transcript as the container sees it (the --resume value of a container run)
 	runMax               time.Duration         // the wall-clock cap of this child (RunMax, or CreateRunMax for a bootstrap)
 	done                 chan struct{}
 	mu                   sync.Mutex
@@ -508,6 +510,17 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
 		return argv, envCfg, err
+	case r.create && r.ctr != nil:
+		// D101 item 2: the bootstrap in a workspace's container, rendered from the container's own paths
+		argv, err := claudecode.BuildContainerCreateArgv(claudecode.CreateArgvConfig{UUID: r.uuid, Model: r.model, Root: r.ctr.Dir})
+		envCfg.SingleUser = true
+		return argv, envCfg, err
+	case r.ctr != nil:
+		// D101 item 2: a read-only resume in a workspace's container: the transcript and the settings as the container sees them
+		argv, err := claudecode.BuildContainerArgv(claudecode.ContainerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+			Root: r.ctr.Dir, Tools: e.cfg.Tools, Transcript: r.ctrTranscript})
+		envCfg.SingleUser = true
+		return argv, envCfg, err
 	case r.create:
 		// ADR-035 S1: the create-only shape, checked by its own allow-pattern (never the resume checkers). Under a worker root the
 		// bootstrap runs with that worker's CLAUDE_CONFIG_DIR, so the session is created where its worker runs look for it.
@@ -543,6 +556,10 @@ func (e *Executor) checkArgv(r *run, argv []string) error {
 	switch {
 	case su == nil:
 		return claudecode.CheckArgv(argv)
+	case r.create && r.ctr != nil:
+		return claudecode.CheckArgvContainerCreate(argv)
+	case r.ctr != nil:
+		return claudecode.CheckArgvContainer(argv)
 	case r.create:
 		return claudecode.CheckArgvCreate(argv, su.Home, su.Deny)
 	case r.worker != nil:

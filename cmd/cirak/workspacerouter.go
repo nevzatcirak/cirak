@@ -93,6 +93,27 @@ func (r *workspaceRouter) ContainerPreflight(dir string) (func() error, bool) {
 	}, true
 }
 
+// ContainerView implements runner.ContainerMapper (WIRE-1e-2, D101 items 2 and 3) with Start's own routing: a workspace's work directory, or below it, is /work (or below) in
+// the container, and the transcript of its run is in the workspace's claude directory (bound at /home/ws/.claude). Every other directory, a refused one included, has no view.
+func (r *workspaceRouter) ContainerView(dir string) (runner.ContainerView, bool) {
+	id, host, err := r.route(dir)
+	if err != nil || host {
+		return runner.ContainerView{}, false
+	}
+	work := filepath.Join(r.state, string(id), "work")
+	return runner.ContainerView{Dir: "/work" + strings.TrimPrefix(dir, work), ClaudeHost: filepath.Join(r.state, string(id), "claude")}, true
+}
+
+// Inside implements runner.ContainerMapper: whether a path lies in the state directory or one of its other spellings (cleaned or not). A router that cannot tell (over the
+// root, or with no absolute state directory) counts everything as inside.
+func (r *workspaceRouter) Inside(p string) bool {
+	if !r.sound() {
+		return true
+	}
+	c := filepath.Clean(p)
+	return r.inside(p) || r.inside(c) || r.insideAlias(p) || r.insideAlias(c)
+}
+
 // route is Start's decision for a directory: the host's, a workspace's, or refused.
 func (r *workspaceRouter) route(dir string) (workspace.ID, bool, error) {
 	// an empty or relative directory is no host root: refused, never started on the host (review #1518 P3-1)
