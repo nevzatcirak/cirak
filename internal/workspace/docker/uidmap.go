@@ -19,7 +19,7 @@ import (
 type IDRange struct{ Inside, Outside, Count uint64 }
 
 // UIDMapSource gives the daemon's uid map (the production one reads /proc/<pid>/uid_map of the process that listens on the socket, cmd/cirak). Nil: no workspace can be made.
-type UIDMapSource func(socket string) ([]IDRange, error)
+type UIDMapSource func(socket string, daemonUID uint32) ([]IDRange, error)
 
 // MinMappedUID is the lowest host uid the container's user may map to. A subordinate range starts at 100000 on the usual systems; below 65536 are the host's own accounts, and a
 // container user that lands on one of them would own that account's files.

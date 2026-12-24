@@ -3,6 +3,7 @@
 package wsrun
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -129,4 +130,50 @@ func TestTheWrapperRepairsWhileTheRunLivesAndNotWithoutTheDirectory(t *testing.T
 		t.Errorf("no RepairDir, yet the file is %o", got)
 	}
 	startRepair("", 0)()
+}
+
+// Review #1772 P2-2 (task #1777): a tree larger than one pass's budget is repaired completely by the following passes. The budget is lowered for the test (the shipped one is 20,000
+// changes); the earlier code counted every entry looked at and never went past its first budget's worth, however many passes ran.
+func TestAPassBudgetNeverStarvesTheEntriesPastIt(t *testing.T) {
+	defer func(c, v int) { repairMaxChange, repairMaxVisit = c, v }(repairMaxChange, repairMaxVisit)
+	repairMaxChange, repairMaxVisit = 50, 1000
+	tree := filepath.Join(t.TempDir(), "projects")
+	if err := os.MkdirAll(filepath.Join(tree, "d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const n = 230 // more than four budgets, in two directories, past the batch size of one read
+	for i := 0; i < n; i++ {
+		dir := tree
+		if i%2 == 1 {
+			dir = filepath.Join(tree, "d")
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%04d.jsonl", i)), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed := 0
+	for pass := 1; pass <= 8; pass++ {
+		c := repairMasks(tree)
+		if c > repairMaxChange {
+			t.Fatalf("pass %d changed %d, over the budget of %d", pass, c, repairMaxChange)
+		}
+		changed += c
+		if c == 0 {
+			break
+		}
+	}
+	bad := 0
+	_ = filepath.WalkDir(tree, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && perm(t, p)&0o040 == 0 {
+			bad++
+		}
+		return nil
+	})
+	if bad != 0 {
+		t.Errorf("%d of %d files never got the read bit (changed in total: %d)", bad, n, changed)
+	}
+	// the visit bound is a safety, and a pass over a tree of already-right entries changes nothing
+	if repairMasks(tree) != 0 {
+		t.Error("a further pass changed entries")
+	}
 }

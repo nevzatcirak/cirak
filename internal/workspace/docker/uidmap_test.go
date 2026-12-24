@@ -10,7 +10,7 @@ import (
 )
 
 // testUIDMap is the map of a rootless daemon of user 1005 with the subordinate range 427680..493215: container uid 0 is 1005, container uid N is 427680+N-1 (10001 is tCont).
-func testUIDMap(string) ([]IDRange, error) {
+func testUIDMap(string, uint32) ([]IDRange, error) {
 	return []IDRange{{0, 1005, 1}, {1, 427680, 65536}}, nil
 }
 
@@ -132,9 +132,9 @@ func TestTheListsNameTheContainersUIDAndTheDaemonOnlySearches(t *testing.T) {
 func TestAWorkspaceIsRefusedWhenTheContainersUIDCannotBeToldAndNothingIsMade(t *testing.T) {
 	for name, src := range map[string]UIDMapSource{
 		"no source":              nil,
-		"a source that fails":    func(string) ([]IDRange, error) { return nil, errors.New("no process") },
-		"a map without the user": func(string) ([]IDRange, error) { return []IDRange{{0, 1005, 1}}, nil },
-		"a host account":         func(string) ([]IDRange, error) { return []IDRange{{0, 1005, 1}, {1, 2000, 65536}}, nil },
+		"a source that fails":    func(string, uint32) ([]IDRange, error) { return nil, errors.New("no process") },
+		"a map without the user": func(string, uint32) ([]IDRange, error) { return []IDRange{{0, 1005, 1}}, nil },
+		"a host account":         func(string, uint32) ([]IDRange, error) { return []IDRange{{0, 1005, 1}, {1, 2000, 65536}}, nil },
 	} {
 		r := newRig(t, func(c *Config) { c.UIDMap = src })
 		_, err := r.p.Create(context.Background(), spec)
@@ -149,11 +149,11 @@ func TestAChangedRangeRefusesAWorkspaceMadeBeforeIt(t *testing.T) {
 	ctx := context.Background()
 	changed := false
 	r := newRig(t, func(c *Config) {
-		c.UIDMap = func(string) ([]IDRange, error) {
+		c.UIDMap = func(string, uint32) ([]IDRange, error) {
 			if changed {
 				return []IDRange{{0, 1005, 1}, {1, 527680, 65536}}, nil // another subordinate range: the same image user is another host uid
 			}
-			return testUIDMap("")
+			return testUIDMap("", 0)
 		}
 	})
 	if _, err := r.p.Create(ctx, spec); err != nil {

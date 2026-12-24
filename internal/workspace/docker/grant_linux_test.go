@@ -54,7 +54,7 @@ func TestGrantTreeMakesTheBridgesOwnFilesWritableForTheContainersUser(t *testing
 	if i, _ := fs.Lstat(f1); hasWrite(i.Access, cont) {
 		t.Fatalf("precondition: %+v", i.Access)
 	}
-	n, err := GrantTree(fs, work, me, cont, 0)
+	n, err := GrantTree(work, me, cont, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,15 +114,14 @@ func hasWrite(a ACL, id uint32) bool {
 }
 
 func TestGrantTreeLeavesWhatIsNotTheBridgesAndRefusesBadInput(t *testing.T) {
-	f := newFakeFS()
-	if _, err := GrantTree(f, "relative", 1000, 437680, 0); err == nil {
+	if _, err := GrantTree("relative", 1000, 437680, 0); err == nil {
 		t.Error("a relative root")
 	}
-	if _, err := GrantTree(f, "/a/../b", 1000, 437680, 0); err == nil {
+	if _, err := GrantTree("/a/../b", 1000, 437680, 0); err == nil {
 		t.Error("an unclean root")
 	}
 	for _, c := range []uint32{0, 1000} {
-		if _, err := GrantTree(f, "/a", 1000, c, 0); err == nil {
+		if _, err := GrantTree("/a", 1000, c, 0); err == nil {
 			t.Errorf("container uid %d", c)
 		}
 	}
@@ -132,7 +131,7 @@ func TestGrantTreeLeavesWhatIsNotTheBridgesAndRefusesBadInput(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := GrantTree(OSFS(), root, uint32(os.Geteuid()), 437680, 3); err != ErrGrantTooMany {
+	if _, err := GrantTree(root, uint32(os.Geteuid()), 437680, 3); err != ErrGrantTooMany {
 		t.Errorf("a tree past the bound: %v", err)
 	}
 }
@@ -144,7 +143,7 @@ func TestGrantTreeSkipsAnEntryOfAnotherOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the owner is checked against the Bridge's uid given: another uid than the file's owner leaves it alone
-	n, err := GrantTree(OSFS(), root, uint32(os.Geteuid())+1, 437680, 0)
+	n, err := GrantTree(root, uint32(os.Geteuid())+1, 437680, 0)
 	if err != nil || n != 0 {
 		t.Fatalf("%d %v", n, err)
 	}
@@ -196,5 +195,95 @@ func TestAnExplicit0600FileHasAnEmptyMaskAndTheGroupReadBitRestoresReadForTheBri
 		if e.Tag == ACLUser && e.ID == me && e.Perm&mask != PermR {
 			t.Errorf("the Bridge's effective right is %o, want r--", e.Perm&mask)
 		}
+	}
+}
+
+// Review #1772 P2-1 (task #1777): a directory above the file, swapped for a link to the Bridge's own files while the walk runs, is never followed: the descriptor of the directory the
+// walk holds still names the old one, and a link looked up is refused. The seam is called after a name was listed and before it is looked up, which is where the container's user acts.
+func TestGrantTreeNeverFollowsADirectoryAboveTheFileThatWasSwappedForALink(t *testing.T) {
+	root := aclDir(t)
+	me := uint32(os.Geteuid())
+	cont := uint32(437680)
+	fs := OSFS()
+	work := filepath.Join(root, "id", "work")
+	if err := os.MkdirAll(filepath.Join(work, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(root, "id", "opencode.password") // the Bridge's own file OUTSIDE work/
+	if err := os.WriteFile(secret, []byte("pw"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "a", "opencode.password"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.SetACL(work, false, WorkDefaultACL(me, cont)); err != nil {
+		aclSkip(t, "this process cannot set a list here: %v", err)
+	}
+	swapped := false
+	grantBefore = func(rel string) {
+		if rel == "a" && !swapped {
+			swapped = true
+			if err := os.Rename(filepath.Join(work, "a"), filepath.Join(work, "a.old")); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := os.Symlink(filepath.Join(root, "id"), filepath.Join(work, "a")); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	defer func() { grantBefore = nil }()
+	_, err := GrantTree(work, me, cont, 0)
+	_ = err // a swap may be seen (an error) or not seen (the old directory is walked): both are acceptable; a grant through the link is not
+	if !swapped {
+		t.Fatal("the seam did not run")
+	}
+	if i, e := fs.Lstat(secret); e != nil || len(i.Access) != 0 {
+		t.Fatalf("the Bridge's file outside work/ was granted through a link: %+v %v", i, e)
+	}
+	if i, e := fs.Lstat(filepath.Join(root, "id")); e != nil || hasWrite(i.Access, cont) {
+		t.Fatalf("the directory above work/ was granted: %+v", i)
+	}
+}
+
+// The same swap one level deeper: the directory the walk already holds is swapped, then its file is looked up.
+func TestGrantTreeHoldsTheDirectoryItWalksNotItsName(t *testing.T) {
+	root := aclDir(t)
+	me := uint32(os.Geteuid())
+	cont := uint32(437680)
+	fs := OSFS()
+	work := filepath.Join(root, "work")
+	if err := os.MkdirAll(filepath.Join(work, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(outside, "f")
+	if err := os.WriteFile(target, []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "a", "b", "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.SetACL(work, false, WorkDefaultACL(me, cont)); err != nil {
+		aclSkip(t, "this process cannot set a list here: %v", err)
+	}
+	done := false
+	grantBefore = func(rel string) {
+		if rel == filepath.Join("a", "b", "f") && !done { // the walk holds a/b: replace the NAME a/b by a link to outside
+			done = true
+			_ = os.Rename(filepath.Join(work, "a", "b"), filepath.Join(work, "a", "b.old"))
+			_ = os.Symlink(outside, filepath.Join(work, "a", "b"))
+		}
+	}
+	defer func() { grantBefore = nil }()
+	_, _ = GrantTree(work, me, cont, 0)
+	if !done {
+		t.Fatal("the seam did not run")
+	}
+	if i, e := fs.Lstat(target); e != nil || len(i.Access) != 0 {
+		t.Fatalf("a file outside the tree was granted through a swapped name: %+v", i)
 	}
 }

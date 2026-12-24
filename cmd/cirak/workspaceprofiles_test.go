@@ -56,7 +56,7 @@ const wp1Daemon = 1005
 // wp1Container is the container user's mapped host uid (image user 10001 through `1 427680 65536`, CONTAINER-UID #1763).
 const wp1Container = 437680
 
-func wp1UIDMap(string) ([]docker.IDRange, error) {
+func wp1UIDMap(string, uint32) ([]docker.IDRange, error) {
 	return []docker.IDRange{{Inside: 0, Outside: wp1Daemon, Count: 1}, {Inside: 1, Outside: 427680, Count: 65536}}, nil
 }
 

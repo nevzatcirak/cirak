@@ -8,6 +8,6 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
-func procUIDMap(string) ([]docker.IDRange, error) {
+func procUIDMap(string, uint32) ([]docker.IDRange, error) {
 	return nil, errors.New("the Docker provider needs Linux")
 }

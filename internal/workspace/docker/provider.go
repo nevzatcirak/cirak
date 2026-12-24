@@ -854,7 +854,7 @@ func (p *Provider) containerUIDOf(user string) (uint32, error) {
 	if p.cfg.UIDMap == nil {
 		return 0, errUserNotMapped()
 	}
-	m, err := p.cfg.UIDMap(p.cfg.Socket)
+	m, err := p.cfg.UIDMap(p.cfg.Socket, p.daemonUID)
 	if err != nil {
 		return 0, errUserNotMapped()
 	}

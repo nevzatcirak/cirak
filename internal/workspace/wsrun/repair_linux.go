@@ -17,9 +17,16 @@ import (
 // no more than it needs to read; the container's own user keeps what it had. It works inside an os.Root of the tree, so a link a program planted is never followed out of it, and a
 // link is never changed.
 
-const (
-	repairTick    = 500 * time.Millisecond
-	repairMaxWalk = 20000 // entries looked at per pass: a tree past that is repaired in part and the next pass goes on from the top
+// Review #1772 P2-2 and #1773 P3-3 (task #1777): the budget of a pass counts what it CHANGES, not what it looks at. The earlier budget counted every entry looked at, and every pass
+// began at the top of the same directory order, so a tree with more than 20,000 entries kept its first 20,000 repaired and never reached the rest (a program could make 20,000 files and
+// then write the transcript the operator wants to see). Now a pass changes at most repairMaxChange entries and the next pass finds the first ones already right, passes over them
+// (they cost a look, not budget) and goes on with the rest, so any tree is repaired completely in a bounded number of passes. What a pass looks at is bounded by repairMaxVisit
+// (a safety, ten times the earlier budget of a whole pass) and by the depth; directories are read in batches, never all at once.
+const repairTick = 500 * time.Millisecond
+
+var (
+	repairMaxChange = 20000   // entries changed per pass
+	repairMaxVisit  = 1000000 // entries looked at per pass
 )
 
 // repairMasks makes one pass and returns how many entries it changed. A tree that is not there is not an error.
@@ -29,60 +36,74 @@ func repairMasks(dir string) int {
 		return 0
 	}
 	defer root.Close()
-	seen, changed := 0, 0
-	var walk func(rel string, depth int)
-	walk = func(rel string, depth int) {
-		if depth > 16 || seen >= repairMaxWalk {
-			return
-		}
-		f, err := root.Open(rel)
-		if err != nil {
-			return
-		}
-		ents, err := f.ReadDir(-1)
-		f.Close()
-		if err != nil {
-			return
-		}
-		for _, e := range ents {
-			if seen++; seen > repairMaxWalk {
-				return
-			}
-			p := e.Name()
-			if rel != "." {
-				p = rel + "/" + e.Name()
-			}
-			fi, err := root.Lstat(p)
-			if err != nil || fi.Mode()&fs.ModeSymlink != 0 {
-				continue
-			}
-			add := fs.FileMode(0)
-			switch {
-			case fi.Mode().IsRegular():
-				add = 0o040
-			case fi.IsDir():
-				add = 0o050
-			default:
-				continue
-			}
-			if fi.Mode().Perm()&add != add {
-				if root.Chmod(p, fi.Mode().Perm()|add) == nil {
-					changed++
-				}
-			}
-			if fi.IsDir() {
-				walk(p, depth+1)
-			}
-		}
-	}
+	r := &repairer{root: root}
 	// the root itself
 	if fi, err := root.Lstat("."); err == nil && fi.IsDir() && fi.Mode().Perm()&0o050 != 0o050 {
 		if root.Chmod(".", fi.Mode().Perm()|0o050) == nil {
-			changed++
+			r.changed++
 		}
 	}
-	walk(".", 0)
-	return changed
+	r.walk(".", 0)
+	return r.changed
+}
+
+type repairer struct {
+	root          *os.Root
+	seen, changed int
+}
+
+func (r *repairer) full() bool { return r.changed >= repairMaxChange || r.seen >= repairMaxVisit }
+
+func (r *repairer) walk(rel string, depth int) {
+	if depth > 16 || r.full() {
+		return
+	}
+	f, err := r.root.Open(rel)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for {
+		ents, rerr := f.ReadDir(256) // in batches: a directory of millions of entries is not loaded at once
+		for _, e := range ents {
+			if r.full() {
+				return
+			}
+			r.seen++
+			r.entry(rel, e.Name(), depth)
+		}
+		if rerr != nil { // io.EOF or a read error: either way this directory is done
+			return
+		}
+	}
+}
+
+func (r *repairer) entry(rel, name string, depth int) {
+	p := name
+	if rel != "." {
+		p = rel + "/" + name
+	}
+	fi, err := r.root.Lstat(p)
+	if err != nil || fi.Mode()&fs.ModeSymlink != 0 {
+		return
+	}
+	add := fs.FileMode(0)
+	switch {
+	case fi.Mode().IsRegular():
+		add = 0o040
+	case fi.IsDir():
+		add = 0o050
+	default:
+		return
+	}
+	if fi.Mode().Perm()&add != add { // an entry that is already right costs a look, not budget
+		if r.root.Chmod(p, fi.Mode().Perm()|add) == nil {
+			r.changed++
+		}
+	}
+	if fi.IsDir() {
+		r.walk(p, depth+1)
+	}
 }
 
 // startRepair repairs the tree every tick until stop is called, and returns the stop function, which also makes a last pass (the child has been reaped by then).
