@@ -370,3 +370,24 @@ func TestAStopForgetsTheStartEvenWhenTheOldStreamNeverEnds(t *testing.T) {
 		t.Fatalf("serve-code execs %d, want 2", n)
 	}
 }
+
+// Review #1746 P3-4 (X5): `ready` is the whole line, the bytes `ready\n` exactly: a stdout that goes on after it in the same write is not the wrapper's.
+func TestAReadyLineWithSomethingAfterItIsNotReady(t *testing.T) {
+	for _, out := range []string{"ready\nx", "ready\n\n", "xready\n", "ready"} {
+		r := newUpRig(t, nil)
+		r.d.Mu.Lock()
+		r.d.ServeCode = func(_ []string, so, _ io.Writer, done <-chan struct{}) int {
+			_, _ = io.WriteString(so, out)
+			<-done
+			return 0
+		}
+		r.d.Mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		c, err := r.p.relayUpstream(CodeServerPort)(ctx, wsA)
+		cancel()
+		if err == nil {
+			c.Close()
+			t.Errorf("%q was taken for ready", out)
+		}
+	}
+}

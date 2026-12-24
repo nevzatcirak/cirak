@@ -22,8 +22,11 @@ import (
 // it can be given a command line with one input, the idle time.
 //
 // What a terminal inside code-server can read: it runs as the container's own user, in the workspace's /work, with the environment of the wrapper's closed list (PATH, HOME, LANG and the
-// two proxy variables when the workspace has the egress proxy) and nothing of the profile's secrets: no Claude token (that file is bound only into the runs that ask for it), no GitHub
-// token, no OpenCode password. It reads and writes /work, its own settings in CodeDataDir, and /tmp; it reaches the network only through the workspace's proxy and its allow list. It shares
+// two proxy variables when the workspace has the egress proxy), and none of the profile's secrets is in its ENVIRONMENT. Its FILES are another matter (reviews #1745 and #1746, P2-1):
+// the profile's secrets are read-only binds of the CONTAINER, made at create (`profileMounts`, `/run/secrets/<name>`), not of one exec, so a terminal in the editor, which runs as the
+// container's user, can read every one of them that the container user can read: the Claude OAuth token, a GitHub token, the OpenCode password, and a seeded .credentials.json under
+// /home/ws/.claude. That is the set the runs and the agent in the same container read (A2 section 5: the container user reads them), so the editor adds the human at the console as
+// one more reader of them. It reads and writes /work, its own settings in CodeDataDir, and /tmp; it reaches the network only through the workspace's proxy and its allow list. It shares
 // the container's memory and process limits with the harness (the template's cpus, memory_mib and pids), so a runaway editor is bounded by the same cgroup, not by a new one.
 
 const (

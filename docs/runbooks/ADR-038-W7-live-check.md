@@ -669,6 +669,8 @@ Verdict line: `7.5: BLOCKED (UP2 #1566)`.
 
 ### 7.7 code-server starts on the first connection and stops when idle (ADR-038 A1 CS2, task #1735)
 
+**Read first (FIX-CS2, #1759):** a terminal in the editor reads every `/run/secrets/<name>` of the workspace's profile (the container user's files, the same ones the runs read): open the editor only as an operator you trust with that profile's secrets (ADR-038 A1, "What a terminal inside code-server can read", CS2-DQ-A). A workspace made before CS2 has no `code/` bind: make it again. After a Bridge restart count the `serve-code` processes in the container (`ps`): each restart can leave one waiting.
+
 **RUNNABLE** by hand for the wrapper's half (`serve-code`) once a code-server tree is on the volume (DQ-3 of the A1 runbook; the binary is **not** built by `main` yet, see the DESIGN-QUESTION
 of #1735); **BLOCKED** through the Bridge: it needs `workspace.code_server_exec_relay` set to `1` (off by default) on a scratch config, the console's code host and a real code-server.
 Everything here is on the throwaway container of 7.1; nothing touches a live workspace.

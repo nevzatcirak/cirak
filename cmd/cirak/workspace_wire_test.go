@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -509,6 +511,8 @@ func TestTheRuntimeHasAnEnsurerForItsTemplatedRoots(t *testing.T) {
 // ADR-038 A3 UP2, changed by A1 CS2: the exec relay is built in the provider and selected in exactly one place of the Bridge: the code-server key (workspace.code_server_exec_relay, off by
 // default), in workspaceruntime.go, for code-server only. OpenCode stays refused (workspace_opencode_not_wired, D95). A change that wires it elsewhere is a change of this test, with the
 // review that goes with it.
+var execRelayField = regexp.MustCompile(`\bExecRelay\b`)
+
 func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
 	ents, err := os.ReadDir(".")
 	if err != nil {
@@ -533,6 +537,33 @@ func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s selects the exec relay", e.Name())
 		}
+	}
+	// the claim is about the whole Bridge, not only this directory (review #1746 P3-5): outside the provider's own package, the field is named nowhere else
+	root := "../../"
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || p == root+"internal/workspace/docker" || p == root+"cmd/cirak" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if execRelayField.Match(b) { // the provider's field CodeServerConfig.ExecRelay, not the setting's names (CodeServerExecRelay, EnvCodeServerExecRelay)
+			t.Errorf("%s mentions ExecRelay: the exec relay is selected in cmd/cirak/workspaceruntime.go only", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

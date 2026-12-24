@@ -181,7 +181,7 @@ func TestAnOpenConnectionKeepsCodeServerAndIdlenessStopsIt(t *testing.T) {
 	out := &safeBuf{}
 	o.Stdout = out
 	done := make(chan int, 1)
-	r.conns.Store(2)
+	r.conns.Store(1) // ONE connection is an open editor (review #1745 P3-1): never idle
 	go func() { done <- Run([]string{"serve-code", "300"}, o) }()
 	waitFor(t, func() bool { return strings.Contains(out.String(), "ready") }, "ready")
 	select {
