@@ -569,3 +569,21 @@ func TestMainGivesTheClaudeHarnessTheRegisteredWorkspaces(t *testing.T) {
 		t.Error("serve does not hand the registry's workspaces to the Claude harness")
 	}
 }
+
+// ADR-038 A1 CS2: the key is what turns the editor's exec relay on; unset or "0" leaves code-server unreachable, and nothing else of the configuration changes.
+func TestTheCodeServerKeyIsTheOnlyThingThatSelectsTheExecRelay(t *testing.T) {
+	if got := codeServerConfig(workspace.Settings{Provider: "docker"}); got != nil {
+		t.Fatalf("the key is off: %+v", got)
+	}
+	got := codeServerConfig(workspace.Settings{Provider: "docker", CodeServerExecRelay: true})
+	if got == nil || !got.ExecRelay || got.Upstream != nil || got.Listen != nil {
+		t.Fatalf("the key is on: %+v", got)
+	}
+	s, err := workspace.SettingsFromEnv(func(k string) string {
+		return map[string]string{"CIRAK_WORKSPACE_PROVIDER": "docker", "CIRAK_WORKSPACE_STATE_DIR": "/s", "CIRAK_WORKSPACE_ARTIFACT_DIR": "/a", "CIRAK_WORKSPACE_TEMPLATES_FILE": "/t.json",
+			"CIRAK_WORKSPACE_DOCKER_HOST": "unix:///run/user/1005/docker.sock", "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY": "1"}[k]
+	})
+	if err != nil || codeServerConfig(s) == nil {
+		t.Fatalf("%v %+v", err, s)
+	}
+}
