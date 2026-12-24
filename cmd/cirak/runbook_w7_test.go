@@ -102,6 +102,9 @@ func TestW7RunbookNamesOnlyRealCommandsKeysAndEnvNames(t *testing.T) {
 		if strings.HasPrefix(rb[ix[1]:], ".md") { // a document's name (docs/deploy/CIRAK_CONTAINER.md), not an environment name
 			continue
 		}
+		if m == "CIRAK_PROXY_ALLOW" { // the egress proxy container's own variable (set by the provider, EGRESS-CLAUDE review P1-1), not a Bridge setting
+			continue
+		}
 		if !known[m] {
 			t.Errorf("environment name %s is not in the schema", m)
 		}
