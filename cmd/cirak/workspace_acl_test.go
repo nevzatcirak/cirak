@@ -80,7 +80,7 @@ func realACLDir(t *testing.T) string {
 	t.Helper()
 	d := realDir(t)
 	if err := docker.OSFS().ACLSupported(d); err != nil {
-		t.Skipf("the temporary directory's file system holds no POSIX access lists: %v", err)
+		aclSkip(t, "the temporary directory's file system holds no POSIX access lists: %v", err)
 	}
 	return d
 }
@@ -98,7 +98,7 @@ func TestASubdirectoryMustInheritExactlyTheWorkDirectorysList(t *testing.T) {
 		}
 		if def != nil {
 			if err := fs.SetACL(w, true, def); err != nil {
-				t.Skipf("this process cannot set a list here: %v", err)
+				aclSkip(t, "this process cannot set a list here: %v", err)
 			}
 		}
 		return w
