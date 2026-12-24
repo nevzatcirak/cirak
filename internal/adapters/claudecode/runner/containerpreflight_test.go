@@ -2,7 +2,6 @@ package runner
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +15,19 @@ type containerSpawner struct {
 	prefix string
 	err    error
 	calls  atomic.Int32
+	// claude and state, when set, make it a ContainerMapper (WIRE-1e-2): the container view of its runs and the tree of the workspaces
+	claude, state string
+}
+
+func (c *containerSpawner) ContainerView(dir string) (ContainerView, bool) {
+	if c.claude == "" || dir != c.prefix && !strings.HasPrefix(dir, c.prefix+"/") {
+		return ContainerView{}, false
+	}
+	return ContainerView{Dir: "/work" + strings.TrimPrefix(dir, c.prefix), ClaudeHost: c.claude}, true
+}
+
+func (c *containerSpawner) Inside(p string) bool {
+	return c.state != "" && (p == c.state || strings.HasPrefix(p, c.state+"/"))
 }
 
 func (c *containerSpawner) ContainerPreflight(dir string) (func() error, bool) {
@@ -25,13 +37,13 @@ func (c *containerSpawner) ContainerPreflight(dir string) (func() error, bool) {
 	return func() error { c.calls.Add(1); return c.err }, true
 }
 
+// containerHarness is a workspace's session (WIRE-1e-2: a container run resumes its own workspace's transcript) behind a Spawner that sends the work directory's runs into a
+// container.
 func containerHarness(t *testing.T, err error) (*dynHarness, *containerSpawner, string) {
 	t.Helper()
-	w := newRootWorld(t)
-	sub := filepath.Join(w.root, "sub")
-	w.session(t, sub, rootUUID)
-	h := newDynHarness(t, w, nil)
-	cs := &containerSpawner{fakeSpawner: h.sp, prefix: w.root, err: err}
+	h, _, w := wsHarness(t, nil)
+	sub, _ := w.wsSession(t, "sub", rootUUID)
+	cs := &containerSpawner{fakeSpawner: h.sp, prefix: w.work, err: err, claude: w.claude, state: w.state}
 	h.ex.cfg.Spawner = cs
 	return h, cs, sub
 }
@@ -46,7 +58,7 @@ func TestAContainerRunIsCheckedByItsOwnPreflightNotByTheHostCommandFile(t *testi
 	if n := cs.calls.Load(); n != 1 {
 		t.Fatalf("the container preflight ran %d times, want 1", n)
 	}
-	finishWith(h, sub, initFor(rootUUID, sub))
+	finishWith(h, sub, initFor(rootUUID, "/work/sub"))
 	h.wait(x.ID)
 }
 

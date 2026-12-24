@@ -201,6 +201,35 @@ func (p *Policy) AllowsContext(ctx context.Context, id, directory string) (bool,
 	return p.DirectoryAllowed(ctx, directory)
 }
 
+// AllowsWorkspace is AllowsContext for a Claude session in a Docker workspace (WIRE-1e-2, D101 item 1 = DQ-12 of #1587). Its directory is
+// `<state_dir>/<id>/work[/<rel>]`, under no allowed root; the caller has translated it to the REGISTERED workspace's lifecycle root and the relative
+// path below the work directory, and the decision is the root's own: the session is admitted and the root is allowed exactly as AllowsContext
+// allows it (its own canonical path, under an approved root that is still the directory of startup), and rel is empty (the root itself) or a clean
+// relative path that stays below it. rel is not looked up on the host: it exists in the workspace, not below the root's host directory; the
+// workspace's own tree is checked by the runner's path checks and the discovery's chain. Nothing is allowed that the root's ACL does not allow.
+func (p *Policy) AllowsWorkspace(ctx context.Context, id, root, rel string) (bool, error) {
+	if !cleanRelative(rel) {
+		return false, nil
+	}
+	return p.AllowsContext(ctx, id, root)
+}
+
+// cleanRelative accepts "" or a clean relative path that does not leave its base: no leading "/", no "." or ".." component, no NUL.
+func cleanRelative(rel string) bool {
+	if rel == "" {
+		return true
+	}
+	if filepath.IsAbs(rel) || filepath.Clean(rel) != rel || strings.ContainsRune(rel, 0) {
+		return false
+	}
+	for _, c := range strings.Split(rel, string(filepath.Separator)) {
+		if c == "." || c == ".." || c == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // DirectoryAllowed is the directory half of AllowsContext: the directory is its own canonical path, lies under
 // an approved root that is still the same directory as at startup, and the check is bounded like AllowsContext.
 // It is for the paths a discovery call is about to bootstrap natively before any session is listed (R4-DISC,

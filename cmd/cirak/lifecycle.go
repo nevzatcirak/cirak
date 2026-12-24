@@ -165,6 +165,16 @@ func openLifecycle(env func(string) string, uid int, readOnly bool) (*lifecycleW
 	return w, nil
 }
 
+// setWorkspaces gives create_session the workspaces of the running runtime (WIRE-1e-2, D95 item 1, D101): a templated root's create makes its workspace through the runtime's
+// ensurer and runs the bootstrap in it. Without the create tool (a read-only process) or without a runtime (the host provider) nothing is set and a templated root stays refused
+// (workspace_create_not_wired); OpenCode on a templated root is refused either way (D95 item 3).
+func (w *lifecycleWiring) setWorkspaces(rt *workspaceRuntime) {
+	if w == nil || w.create == nil || rt == nil || rt.Ensurer() == nil {
+		return
+	}
+	w.create.SetWorkspaces(createWorkspaces{rt.Ensurer()})
+}
+
 // Close stops the archive poller and releases the overlay. It is safe on a nil wiring, for concurrent
 // callers and idempotent: the first call does the work, every other call returns once it is done (a
 // sync.Once blocks the later callers until the first one finished).

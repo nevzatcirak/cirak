@@ -56,7 +56,19 @@ type TranscriptItem struct {
 	// Seq is the history record's sequence number of a main-thread ItemTool (ADR-041 T3): with the run's ExecutionID it names the call on the per-item
 	// route. 0: no link.
 	Seq int64
+	// Outcome is the closed outcome of a main-thread ItemTool (TOOL-OUTCOME, ADR-041 2.3): OutcomeNoError (is_error false), OutcomeError (is_error true), OutcomeDenied (the run's
+	// permission_denials lists this call); "" is not recorded. DurMS is the time from the call to its result, valid only when HasDur.
+	Outcome string
+	DurMS   int64
+	HasDur  bool
 }
+
+// The closed outcomes of a tool call.
+const (
+	OutcomeNoError = "no_error" // the stream said is_error false (D105): "no error reported", never "ok"
+	OutcomeError   = "error"
+	OutcomeDenied  = "denied"
+)
 
 // TranscriptRun is one Cirak run (a turn of the history store): the create bootstrap or one send_prompt.
 type TranscriptRun struct {
@@ -203,6 +215,33 @@ type trItem struct {
 	At, AtISO                string
 	// InputHref and OutputHref are the per-item route of a tool row (ADR-041 T3): "" without a sequence number or with an execution id that is not an item.
 	InputHref, OutputHref string
+	// Outcome is the word and OutcomeClass the state colour of a tool row; "outcome not recorded" with no colour class when none was recorded.
+	Outcome, OutcomeClass string
+}
+
+// outcomeShown is the word and the chip class of a tool row's outcome, and the time to its result when one was recorded.
+func outcomeShown(it TranscriptItem) (word, class string) {
+	switch it.Outcome {
+	case OutcomeNoError:
+		word, class = "no error reported", "chip chip--ok"
+	case OutcomeError:
+		word, class = "error", "chip chip--error"
+	case OutcomeDenied:
+		word, class = "denied", "chip chip--warn"
+	default:
+		return "outcome not recorded", ""
+	}
+	if it.HasDur && it.DurMS >= 0 && it.DurMS < 86400000 {
+		word += ", " + fmtDurMS(it.DurMS)
+	}
+	return word, class
+}
+
+func fmtDurMS(ms int64) string {
+	if ms < 1000 {
+		return strconv.FormatInt(ms, 10) + " ms"
+	}
+	return strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64) + " s"
 }
 
 type trRun struct {
@@ -541,7 +580,7 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 	if m.Partial {
 		v.Partial = "Older history was not read (the stored history is larger than the read bound). Run numbers are relative to the history that was read, so a run keeps its number only while no older history is added or dropped."
 	}
-	v.Note = "Tool calls show the tool name and, for Read, Edit and Write, the path. Commands and tool output are not in this page. Tool outcomes and token counts are not recorded. Masking is best effort."
+	v.Note = "Tool calls show the tool name and, for Read, Edit and Write, the path. Commands and tool output are not in this page. A tool call shows its outcome only when the stream stated it: \"error\" is the stream's is_error true, \"no error reported\" is is_error false (not a statement that the call did what was asked), \"denied\" is a permission denial of that call. Token counts are not recorded. Masking is best effort."
 	v.NoteShort = trNoteShort
 	return v
 }
@@ -675,6 +714,7 @@ func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string, f t
 				continue
 			}
 			row.InputHref, row.OutputHref = itemHrefs(base, r.ExecutionID, it.Seq)
+			row.Outcome, row.OutcomeClass = outcomeShown(it)
 		case ItemSubagent, ItemUnknownThread:
 			if f.View == trViewConversation || f.Q != "" { // a fixed note, not transcript text: never a search hit
 				continue
@@ -768,11 +808,16 @@ func trMatch(q, shown string) bool {
 // (written into the history store at write time) lower-case to the same string.
 var trMarkerLower = strings.ToLower(redactedText)
 
-// problemRun is a run the Problems view lists: it ended on a denial, or its state is failed, interrupted or unknown. Tool outcomes are not recorded, so a
-// failing tool call inside a completed run is not a problem the page can see.
+// problemRun is a run the Problems view lists: it ended on a denial, or its state is failed, interrupted or unknown. A tool call that recorded an error or a denial
+// makes its run a problem too; a call with no recorded outcome does not.
 func problemRun(r TranscriptRun) bool {
 	if r.Denials > 0 {
 		return true
+	}
+	for _, it := range r.Items {
+		if it.Kind == ItemTool && (it.Outcome == OutcomeDenied || it.Outcome == OutcomeError) {
+			return true // a failed or denied tool call inside a run that completed (TOOL-OUTCOME)
+		}
 	}
 	if r.State == "" {
 		return false
@@ -824,7 +869,7 @@ func (d *dash) filterControls(v *trView, base string, only int, f trFilter) {
 		v.Filters = append(v.Filters, trFilterLink{Label: label, Href: href, Current: w.word == f.View})
 	}
 	if v.Problems {
-		v.ProblemsNote = "Problems lists the runs that ended on a denial or failed, were interrupted or are unknown; tool outcomes are not recorded, so a failing tool call inside a completed run is not listed."
+		v.ProblemsNote = "Problems lists the runs that ended on a denial or failed, were interrupted or are unknown; a run with a tool call that recorded an error or a denial is listed too. A tool call whose outcome was not recorded is not."
 	}
 }
 

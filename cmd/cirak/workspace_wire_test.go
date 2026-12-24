@@ -543,14 +543,16 @@ func TestTheRuntimeNamesTheDirectoriesOfTheRegisteredWorkspaces(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 	for _, w := range got {
-		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" {
+		// D101 item 1: the record's root travels with it, for the Policy's check of a workspace directory
+		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" || w.Root != "/srv/r" {
 			t.Errorf("%+v", w)
 		}
 	}
 }
 
 func TestMainGivesTheClaudeHarnessTheRegisteredWorkspaces(t *testing.T) {
-	if !strings.Contains(readSource(t, "main.go"), "claude.SetWorkspaces(wsrt.WorkspaceDirs)") {
+	// task #1657: through installInto, which also gives it both spellings of the state directory
+	if !strings.Contains(readSource(t, "main.go"), "wsrt.installInto(claude)") || !strings.Contains(readSource(t, "workspaceruntime.go"), "c.SetWorkspaces(r.WorkspaceDirs)") {
 		t.Error("serve does not hand the registry's workspaces to the Claude harness")
 	}
 }

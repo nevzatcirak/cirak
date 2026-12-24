@@ -89,7 +89,7 @@ func TestT3ViewProblemsListsProblemRunsAcrossRuns(t *testing.T) {
 			t.Errorf("problems shows %q:\n%s", bad, sec)
 		}
 	}
-	if !strings.Contains(sec, "tool outcomes are not recorded") {
+	if !strings.Contains(sec, "A tool call whose outcome was not recorded is not") {
 		t.Errorf("the problems view does not say what it cannot list")
 	}
 }

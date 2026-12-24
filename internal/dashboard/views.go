@@ -306,6 +306,8 @@ type page struct {
 	// loopback request, escaped by the template.
 	Operator string
 	TopBadge *topBadge
+	// Profiles: the profile store is configured, so the menu has the Profiles item (task #1646).
+	Profiles bool
 	// The executions, catalog and health screens (A1.4 items 3, 4 and 6).
 	ExecPage    bool
 	ExecRows    []execListRow
