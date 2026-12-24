@@ -56,6 +56,10 @@ type Harness struct {
 	record  claudecode.WorkerRecord
 
 	rootCheck atomic.Value // RootCheckFunc, installed by main once the Policy exists
+	// wsRootCheck is the Policy's check of a workspace directory (WorkspaceRootCheckFunc, D101 item 1); not installed: every workspace directory is refused
+	wsRootCheck atomic.Value
+	// wsState holds the spellings of the workspaces' state directory ([]string, SetWorkspaceStateDirs; task #1657)
+	wsState atomic.Value
 	// WIRE-1d (D97 item 1): the registered workspaces' sessions (workspacesessions.go); nothing set means the host discovery alone, as before. home is the caller's real HOME.
 	wsrc atomic.Value // WorkspaceSource
 	home string

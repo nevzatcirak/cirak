@@ -78,12 +78,27 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 // decorate sets what the top bar shows on every page: the instance label (a plain-text variable) and, in remote
 // mode, the token-expiry badge. A Source that cannot answer just leaves the badge out: the page never fails for it.
 func (d *dash) decorate(ctx context.Context, p *page) {
-	p.TopLabel = d.label
-	p.Operator = operatorFrom(ctx)
+	tb := d.topBarFor(ctx, p.Active)
+	p.TopLabel, p.Operator, p.TopBadge, p.Profiles = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles
+}
+
+// topBar is what the header of every page needs (task #1646): the one header template (siteHeader) reads these names, so the pages that are not the shell's
+// (the profile, extension and worker pages) embed it and have the same header, with the same current item, token chip and Read-only word.
+type topBar struct {
+	Active   string // the current item of the main menu; empty: none
+	TopLabel string
+	Operator string
+	TopBadge *topBadge
+	Profiles bool // the profile store is configured: the menu has a Profiles item
+}
+
+func (d *dash) topBarFor(ctx context.Context, active string) topBar {
+	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Profiles: d.profiles != nil}
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadge(d.now().UTC(), *h.TokenExpires)
-		p.TopBadge = &b
+		tb.TopBadge = &b
 	}
+	return tb
 }
 
 // page decorates and renders. Every handler of the dashboard renders through it.

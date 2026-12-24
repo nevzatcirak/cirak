@@ -60,8 +60,7 @@ var blockedSentences = map[string]string{
 
 type extView struct {
 	Worker, Title string
-	Operator      string
-	Label         string
+	topBar
 	Note          string // a closed sentence when there is nothing to show
 	Rows          []extViewRow
 	Account, Seen bool
@@ -84,21 +83,7 @@ var extensionsTemplate = template.Must(template.New("ext").Parse(`<!doctype html
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-<header class="topbar"><div class="wrap bar">
-<span class="brand">Cirak</span>
-<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main"><ul>
-<li><a href="/">Overview</a></li>
-<li><a href="/sessions">Sessions</a></li>
-<li><a href="/audit">Audit</a></li>
-<li><a href="/health">Health</a></li>
-</ul></nav>
-<div class="menu-extra">
-{{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
-{{end}}{{if .Label}}<span class="label" id="instance">{{.Label}}</span>
-{{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-</div></div></details>
-</div></header>
-<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Worker {{.Worker}}: extensions</h1>
 <div class="card">
@@ -145,7 +130,7 @@ func (d *dash) extensionsHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		v := extView{Worker: name, Title: "Worker " + name + " extensions - Cirak", Operator: operatorFrom(r.Context()), Label: d.label}
+		v := extView{Worker: name, Title: "Worker " + name + " extensions - Cirak", topBar: d.topBarFor(r.Context(), "")}
 		status := http.StatusOK
 		if d.extensions == nil {
 			v.Note = "The worker extension view is not enabled on this Bridge."

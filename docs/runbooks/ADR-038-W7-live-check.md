@@ -22,10 +22,14 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   removing its temporary name) needs nothing: the next start removes that name and keeps the identity (task #1556). **Recovery for a bad `state_dir/bridge-id`** (not 32 hex digits, not mode 0600, a link,
   another hard link that is not such a temporary name): stop the Bridge, remove only that file when no workspace container carries the old `cirak.bridge` label (`docker ps --filter label=cirak.bridge`),
   start again. A new identity changes the ID of every workspace (the ID is derived from the identity and the root) and orphans the labelled containers and their workspaces.
-- **Nothing creates a workspace through a tool yet (WIRE-1b, task #1528).** `create_session` on a templated root is refused with `workspace_create_not_wired`. There is no `cirak` subcommand and no MCP tool that makes one: D95 item 1 decided the directory (`<state_dir>/<id>/work[/<subdir>]`) and the lazy ensurer exists, but `create_session` does not call it yet (the
-  later WIRE slices; DQ-5 to DQ-9 of #1528 are the maintainer's). OpenCode in a docker workspace answers `workspace_opencode_not_wired` until its upstream is built (A3 UP2, task #1566, built in PR #1570). The `wslife` lifecycle manager has no caller yet (DQ-5 of this page; its `Verify` is called by the delete path). **3.1 to 3.3 stay BLOCKED**; the probes, the
-  lifecycle and the measurements are done **by hand** on a container made with the flags of the provider's create body
-  (`internal/workspace/docker/body.go`, `BuildBody`). A by-hand container is **not** the provider's own create, and every verdict line says so.
+- **`create_session` makes a workspace (WIRE-1e-2, task #1621, D101).** `create_session` for Claude Code on a templated root makes the root's one workspace when it is not there (a fixed ID per
+  Bridge and root, found in the provider's list before any create), runs its bootstrap in `<state_dir>/<id>/work[/<subdir>]` inside the container and never in the root's host directory, and
+  tells the client `<root>[/<subdir>]`, never the state directory. A run in a workspace gets the container's argv (`HOME` `/home/ws`, the transcript under `/home/ws/.claude`, the settings'
+  root under `/work`), its cwd is checked as `/work/...`, the workspace's root is asked of the Policy, and its sessions are found under `<state_dir>/<id>/claude` from the container's
+  `-work-...` names. OpenCode on a templated root still answers `workspace_opencode_not_wired` (D95 item 3). The `wslife` lifecycle manager has no caller yet (DQ-5 of this page; its
+  `Verify` is called by the delete path). **3.1 and 3.2 are RUNNABLE; 3.3 stays BLOCKED.** The probes, the lifecycle and the measurements of sections 4 onward are still done **by hand** on a
+  container made with the flags of the provider's create body (`internal/workspace/docker/body.go`, `BuildBody`); a by-hand container is **not** the provider's own create, and every verdict
+  line of those sections says so.
 - **Merged since the first version of this page.** UP1 (task #1530, PR #1543): `cirak-ws-run relay <port>` is in the wrapper (the exact ports `4096` and `8080`, it dials `127.0.0.1` only,
   `internal/workspace/wsrun/relay.go`), but **no Bridge code starts it** until UP2 (#1566, PR #1570). HP2 to HP4 (#1495, #1510, #1496, #1511): the provider renders a profile's files at create
   and binds them read-only, but `SecretsGate` and `ClaudeAuthDefault` stay false, so **no profile with a secret is rendered** until the probes of section 8 are answered. Sections 7
@@ -340,35 +344,81 @@ Verdict line: `2.3: docker configuration accepted | FAIL (<line>)`.
 
 ### 3.1 Create one workspace
 
-**BLOCKED** (WIRE-1b, task #1528, partly built): D95 item 1 decided the directory (`<state_dir>/<id>/work[/<subdir>]`, one workspace per templated root, made lazily); the Bridge has the lazy ensurer (`cmd/cirak/workspaceensure.go`, a fixed ID per bridge and root, found by list before it creates, started when stopped) and `create_session` on a templated root answers `FORBIDDEN workspace_create_not_wired` before anything starts (it used to create in the root's host directory). What is **not** built, so no command is written: the call from `create_session` to the ensurer, the Claude adapter's admission and `--resume` discovery under `<state_dir>/<id>/claude`, and the container's `HOME`/credentials (HP3). See DESIGN-QUESTIONs DQ-5 to DQ-7 on #1528.
+**RUNNABLE** (WIRE-1e-2, task #1621). Who: `cirak` (a **throwaway** Bridge on a scratch config, loopback only, never the live service), driven through the Cirak MCP tools. Console: yes
+(creating, listing and stopping a workspace is the first row of the A2 table).
 
-Who: `cirak` (the Bridge) once the wiring exists. Console: yes (creating, listing and stopping a workspace is the first row of the A2 table).
+Before: 2.1 to 2.3 passed; the A1 runbook's step 3.1 printed the pin of the apps volume (`cirak-ws-run`, `cirak-ws-agent` and the pinned `claude`). The template of 2.2 needs the apps
+for a Claude run (without them a run is refused `apps_volume`), and `workspace.apps_dir` names the volume's host directory. Fill `<APPS>` (that directory) and `<PIN>` (its
+`sha256:` digest):
 
-PASS: once it exists (ADR-038 section 11 steps 3 and 5, 7.3): a new lifecycle root with `"template": "w7-claude"` gets a workspace for a **new** session only; `docker ps` as `cirak-ws`
-shows one container labelled `cirak.workspace` on its own `--internal` network, with no published port; existing host roots and sessions are untouched; going back to `workspace.provider host`
-afterwards follows section 0 (remove the roots' `template` keys first: a host provider refuses a templated root at start) and deletes nothing.
+```
+# root starts; runs as cirak
+APPS=<the apps volume's host directory>; PIN=<sha256:... from A1 3.1>
+br sh -c "umask 077; python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); t[\"templates\"][\"w7-claude\"][\"apps\"]={\"claude_cli\":True,\"agent\":True,\"volume\":sys.argv[2]}; json.dump(t,open(sys.argv[1],\"w\"),indent=1)' $S/templates.json $PIN"
+br install -d -m 0750 $S/w7root
+br sh -c "umask 077; python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); c[\"workspace\"][\"apps_dir\"]=sys.argv[2]; json.dump(c,open(sys.argv[1],\"w\"),indent=1)' $S/w7-config.json $APPS"
+br sh -c "umask 077; cat > $S/w7-lifecycle.json" <<JSON
+{ "roots": [ { "path": "$S/w7root", "modes": ["create"], "max_sessions": 4, "max_depth": 2, "template": "w7-claude" } ],
+  "max_total_sessions": 4, "create_per_hour": 10 }
+JSON
+br cirak config check --config $S/w7-config.json --from-unit $UNIT; echo "exit=$?"
+```
 
-Waits for: #1587 (WIRE-1e), part 1 built: `create_session` for Claude Code on a templated root now reaches the ensurer in the tool (`internal/mcp/create_claude.go`, `mcp.WorkspaceSessions`; the session directory is made inside the workspace's work directory without following a link; the caps count a workspace's sessions under their root) and the Claude sessions of a workspace are found under `<state_dir>/<id>/claude` (WIRE-1d); **it is not wired in `main` on purpose**, so the Bridge still answers `workspace_create_not_wired`. Three questions of #1587 decide what the run inside the container needs and are the maintainer's: DQ-12 (the Policy's identity check of a workspace directory), DQ-13 (the argv and settings of a resume and of the create bootstrap in a container) and DQ-14 (`CanonicalRoot`: the container reports `/work/...`). No command is written for 3.1 and 3.2 until they are.
+Then start the throwaway Bridge on the scratch config with `CIRAK_LIFECYCLE_CONFIG=$S/w7-lifecycle.json`, `harness.claude.mode` `single_user` and its root admission on (as in
+`docs/runbooks/ADR-035-S4-live-check.md` section 6), and call, through the Cirak MCP tools:
 
-Verdict line: `3.1: BLOCKED (create_session refuses a templated root: workspace_create_not_wired)`.
+1. `create_session {harness: "claudecode", root: "<S>/w7root", subdirectory: "p1", idempotency_key: "w7-31-<fresh>"}` (it takes no prompt; record `session_id`);
+2. the same call again with the **same** key (a replay: the same `session_id`, no second container);
+3. `create_session {harness: "opencode", root: "<S>/w7root", idempotency_key: "w7-31-oc-<fresh>"}`.
 
-### 3.2 One Claude Code worker run end to end in the workspace
+```
+# root starts; runs as cirak-ws and as cirak (read-only)
+ws docker ps --filter label=cirak.workspace --format '{{.Names}} {{.Label "cirak.workspace"}} {{.Ports}} {{.Networks}}'
+ID=$(ws docker ps --filter label=cirak.workspace --format '{{.Label "cirak.workspace"}}' | head -1); echo "$ID"
+ws docker network inspect --format '{{.Name}} internal={{.Internal}}' $(ws docker inspect --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' cirak-ws-$ID)
+br ls -l $SD/$ID/work $SD/$ID/claude/projects
+ls -la $S/w7root
+```
 
-**BLOCKED** (no workspace session can be created yet: the spawner router is wired; the reap witness stays nil per D95 item 2).
+PASS: all of these. call 1 answers `created: true`, `directory` `<S>/w7root/p1` (never a path under `$SD`) and a `session_id` `claudecode:<uuid>`; call 2 answers the same
+`session_id`; call 3 answers `FORBIDDEN workspace_opencode_not_wired`; `docker ps` lists **one** container labelled `cirak.workspace` `ws_<26 letters>` with no published port, on
+one network with `internal=true`; `$SD/$ID/work/p1` exists and `$SD/$ID/claude/projects` holds `-work-p1` (the container's name of the session directory); `$S/w7root` is
+**empty** (the host directory was never used). Any other answer is a FAIL with its text. Going back to `workspace.provider host` afterwards follows section 0 (remove the roots'
+`template` keys first: a host provider refuses a templated root at start) and deletes nothing.
 
-Who: `cirak` through MCP (`create_session`, `send_prompt`, `wait_execution`, `get_execution_result`) once 3.1 exists. Console: yes (a run is started and watched from the console).
+Verdict line: `3.1: one workspace made by create_session (container ws_..., internal network, host directory untouched) | FAIL (<answer>)`.
 
-PASS: once it exists (W4 row): the run's `Spec` becomes one exec in the container with the closed environment; the transcript appears in the host path; an interrupt and the run cap
-stop the child and prove it reaped; `settings.json` is read-only inside; the worker profile refuses to start when the sandbox is not active. `docs/runbooks/ADR-035-S4-live-check.md`
-is the host-mode Claude check and is **not** this step.
+### 3.2 One Claude Code run end to end in the workspace
 
-Waits for: 3.1 (#1528), and for the default Claude login, the probes of 8.2 (HP3, #1510, D92 item 1); a route from the workspace to the API is DQ-4.
+**RUNNABLE** (WIRE-1e-2, task #1621), after 3.1 on the same throwaway Bridge. Who: `cirak` through MCP. Console: yes (a run is started and watched from the console). The default Claude
+login inside the workspace is the probes' of 8.2 (HP3, D92 item 1); a route from the workspace to the API is DQ-4: without one the run ends with the CLI's own API error, which is a
+FAIL of DQ-4, not of this step (record it).
 
-Verdict line: `3.2: BLOCKED (no workspace session can be created yet)`.
+1. `send_prompt {session_id: "<3.1's>", prompt: "Reply with the word ok. Do not use any tool.", idempotency_key: "w7-32a-<fresh>"}`, then `wait_execution` and
+   `get_execution_result` for its `execution_id`;
+2. `send_prompt` to the same session: `Reply with the word second. Do not use any tool.`, then the same two calls;
+3. restart the throwaway Bridge (Ctrl-C, start it again) and call `find_sessions {harness: "claudecode"}` and a third `send_prompt` (`Reply with the word third.`);
+4. a `send_prompt` that asks for a long task (`Count slowly from 1 to 100000, one number per line, using Bash.`), then `interrupt_execution` while it runs.
+
+```
+# root starts; runs as cirak (read-only) and cirak-ws
+br sh -c "ls -l $SD/$ID/claude/projects/-work-p1/ && wc -l $SD/$ID/claude/projects/-work-p1/*.jsonl"
+ws docker exec cirak-ws-$ID sh -c 'id; ls -l /home/ws/.claude/settings.json; touch /home/ws/.claude/settings.json; echo "touch=$?"'
+ws docker exec cirak-ws-$ID sh -c 'ps -eo pid,user,args | grep -c "[c]laude"'
+```
+
+PASS: all of these. steps 1 and 2 end `completed` with `ok` and `second`, in **one** transcript `$SD/$ID/claude/projects/-work-p1/<uuid>.jsonl` (the same `<uuid>` as the session);
+step 3 lists the session (its directory `<S>/w7root/p1`, never `$SD`) and ends `completed` with `third` in the same transcript; step 4 ends `interrupted` and the last `ps` counts
+`0`; `settings.json` is `-rw-r-----` and the `touch` fails (`touch=1`, a read-only bind); nothing ran on the host (no `claude` process of `cirak` during the run:
+`pgrep -u cirak -x claude` prints nothing). An execution that ends `unknown` keeps its guard (no further prompt is accepted for that session until the reap witness, D95
+item 2, is decided): record it as `unknown`, not a FAIL of this step. The worker profile and its sandbox probe are section 5's. `docs/runbooks/ADR-035-S4-live-check.md` is the
+host-mode Claude check and is **not** this step.
+
+Verdict line: `3.2: two runs, a restart and an interrupt in the workspace (one transcript, settings read-only) | unknown (<step>) | FAIL (<step>: <answer>)`.
 
 ### 3.3 One OpenCode run in the workspace
 
-**BLOCKED** (no workspace to run in; W3 is "fake daemon only"; how bytes reach the container's OpenCode is decided by D96 (A3 option A, the exec-attach relay): UP1 built the relay
+**BLOCKED** (OpenCode on a templated root answers `workspace_opencode_not_wired`, D95 item 3; W3 is "fake daemon only"; how bytes reach the container's OpenCode is decided by D96 (A3 option A, the exec-attach relay): UP1 built the relay
 in the wrapper (section 7), UP2 builds the Bridge's side and is not on `main`; OpenCode in a docker workspace answers `workspace_opencode_not_wired`).
 
 Who: `cirak` through MCP once 3.1 exists. Console: yes.
@@ -376,9 +426,9 @@ Who: `cirak` through MCP once 3.1 exists. Console: yes.
 PASS: once it exists (W3 row): the session routes only to its workspace's endpoint; the password never appears in argv, labels or logs; a stopped workspace is not called; no create
 body carries a port binding; one egress proxy per workspace with the 7.3 flags.
 
-Waits for: 3.1 (#1528) and UP2 (#1566); the config path and keys of 8.3.
+Waits for: the OpenCode create path in a workspace (D95 item 3) and UP2 (#1566); the config path and keys of 8.3.
 
-Verdict line: `3.3: BLOCKED (no create path: #1528; OpenCode upstream: UP2 #1566)`.
+Verdict line: `3.3: BLOCKED (OpenCode in a workspace: workspace_opencode_not_wired; OpenCode upstream: UP2 #1566)`.
 
 ## 4. Escape probes (a container made by hand with the provider's flags)
 
@@ -848,9 +898,9 @@ Every step, and whether a console path should replace the terminal for it once t
 
 ## DESIGN-QUESTIONs (the maintainer's; none is decided here)
 
-- **DQ-1 (decided by D95 item 1; the open part is #1528's).** Where a templated root's session lives is decided, and WIRE-1a and WIRE-1b built the provider and the lazy ensurer. What stays open is #1528's:
-  `create_session` refuses a templated root until the later WIRE slices (DQ-5 to DQ-9 of #1528, the maintainer's) wire the create path, and W3 (OpenCode) and W4 (Claude) are "fake daemon only". Until then 3.x stays
-  BLOCKED and the isolation is shown only on a by-hand container (W7-1 of `docs/evidence/ADR038_W7_RUNBOOK.md` and DQ-1 of the A1 runbook ask the same).
+- **DQ-1 (decided by D95 item 1 and D101).** Where a templated root's session lives is decided, and WIRE-1a to WIRE-1e-2 built the provider, the lazy ensurer and the create path for Claude Code
+  (task #1621): 3.1 and 3.2 are RUNNABLE. OpenCode in a workspace (3.3) stays refused (D95 item 3), and the isolation probes of section 4 are still shown on a by-hand container (W7-1 of
+  `docs/evidence/ADR038_W7_RUNBOOK.md` and DQ-1 of the A1 runbook ask the same).
 - **DQ-2, the socket's access list under rootless.** The dedicated directory carries a default list so that the socket the daemon creates inherits the Bridge's entry (D103); Docker's rootless pages do not
   document moving the socket, and whether rootlesskit's copied-up `/run` puts the socket on the host is not shown. If 1.4 shows a `600` socket or no socket on
   the host, record it: the alternatives are a socket-activated forwarder owned by `cirak-ws` or a different check in the Bridge (W7-2 of the older runbook).

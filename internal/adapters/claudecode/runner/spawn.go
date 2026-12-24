@@ -66,6 +66,21 @@ type ContainerPreflighter interface {
 	ContainerPreflight(dir string) (check func() error, ok bool)
 }
 
+// ContainerView is how a run the Spawner sends into a container sees its paths (WIRE-1e-2, D101 items 2 and 3): Dir is the run's directory in the container (the CLI's cwd, so
+// the CanonicalRoot its init event must name, and the root of its settings document), ClaudeHost the host directory bound at the container's Claude configuration directory
+// (the only place the transcript of such a run may be).
+type ContainerView struct {
+	Dir, ClaudeHost string
+}
+
+// ContainerMapper is a ContainerPreflighter that knows the container view of the runs it sends into a container. ContainerView answers for exactly the directories
+// ContainerPreflight calls its own (ok false for any other); Inside reports whether a path lies in the tree the workspaces live in (the state directory): the transcript of a
+// host run is never there. A run the Spawner sends into a container without a view is refused: it is never built with the host's paths.
+type ContainerMapper interface {
+	ContainerView(dir string) (ContainerView, bool)
+	Inside(path string) bool
+}
+
 // ringBuffer keeps the last cap bytes written to it: the child's stderr, bounded
 // (64 KiB) and never forwarded to a client.
 type ringBuffer struct {
