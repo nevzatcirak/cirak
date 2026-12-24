@@ -193,6 +193,8 @@ const (
 	ReasonCodeStart = "workspace_code_server_start"
 	// WIRE-1a (task #1508): a run whose directory is inside the state directory but is not a workspace's work directory is never started on the host
 	ReasonPath = "workspace_path"
+	// ADR-038 A6 TF1a: the workspace's egress proxy could not be started, so nothing of the workspace is (D106: the harness has no other way out)
+	ReasonProxy = "workspace_proxy"
 )
 
 // Error is a provider error: a code and a closed reason.

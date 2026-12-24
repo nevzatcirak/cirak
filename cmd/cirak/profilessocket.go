@@ -17,11 +17,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/githubflow"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/profiles"
@@ -40,6 +42,50 @@ type profilesService struct {
 	// socketOn is whether console.profiles_socket is configured, and helper whether a throwaway-container runtime exists (the docker provider): the two facts, beside the
 	// same-uid gate, that decide a Connect word (ADR-038 A4 section 7 as D100 item 4 rewrites it; internal/profiles ConnectWord).
 	socketOn, helper bool
+	// github is the Bridge's one GitHub device flow (ADR-038 A4 CN5); nil-safe. The dashboard's source and the socket are two services of one process, and they share it.
+	github *githubflow.Manager
+}
+
+// githubTokenStore is what a finished device flow writes through: the profile's github_token, set or replaced, under the same-user rule asked again at the moment of the write
+// (a deployment that became same-user while the operator typed the code fails closed). It never returns the token, and the store's errors are closed words.
+type githubTokenStore struct {
+	store *profiles.Store
+	gate  func() (string, string)
+}
+
+func (g githubTokenStore) SaveToken(profile, token string) (string, error) {
+	if g.gate != nil {
+		if word, _ := g.gate(); word != "" {
+			return "", errors.New("owner gate: " + word)
+		}
+	}
+	name := profiles.AccountSecret(profiles.AccountGitHub)
+	_, meta, err := g.store.PutSecret(profile, name, token, false, time.Time{})
+	if profiles.Reason(err) == "exists" {
+		_, meta, err = g.store.PutSecret(profile, name, token, true, time.Time{})
+	}
+	return meta.Fingerprint, err
+}
+
+var (
+	githubFlowsMu sync.Mutex
+	githubFlows   = map[string]*githubflow.Manager{}
+)
+
+// sharedGitHubFlow returns the one manager of a store and a client id for this process: the page reads the state the socket's handler writes, and a second service never
+// starts a second flow (one connect at a time in the whole Bridge).
+func sharedGitHubFlow(svc *profilesService, clientID string) *githubflow.Manager {
+	githubFlowsMu.Lock()
+	defer githubFlowsMu.Unlock()
+	key := svc.store.Dir + "\x00" + clientID
+	if m, ok := githubFlows[key]; ok {
+		return m
+	}
+	m := githubflow.New(githubflow.Config{ClientID: clientID, Store: githubTokenStore{store: svc.store, gate: svc.ownerGate}, Audit: func(e githubflow.Event) {
+		svc.audit(profilesAudit{Operator: e.Operator, Profile: e.Profile, Secret: profiles.AccountSecret(profiles.AccountGitHub), Action: "connect_github", Outcome: e.Outcome, Fingerprint: e.Fingerprint})
+	}})
+	githubFlows[key] = m
+	return m
 }
 
 // profilesAudit is one AUDIT line of a change (ADR-033 section 2 shape): who, which profile and secret, the closed action, the outcome and, for a secret written, its
@@ -76,9 +122,11 @@ func profilesServiceFromEnv(env func(string) string) *profilesService {
 	if dir == "" {
 		return nil
 	}
-	return &profilesService{store: &profiles.Store{Dir: dir}, audit: slogProfilesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet),
+	svc := &profilesService{store: &profiles.Store{Dir: dir}, audit: slogProfilesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet),
 		secretsOpen: env("CIRAK_WORKSPACE_PROVIDER") == "docker" && env("CIRAK_WORKSPACE_PROFILE_SECRETS") == "1",
 		socketOn:    env(console.EnvProfilesSocket) != "", helper: env("CIRAK_WORKSPACE_PROVIDER") == "docker"}
+	svc.github = sharedGitHubFlow(svc, env(console.EnvGitHubClientID))
+	return svc
 }
 
 func (s *profilesService) ownerGate() (word, detail string) {
@@ -110,7 +158,10 @@ func (s *profilesService) Profiles(_ context.Context) (dashboard.ProfilesModel, 
 	if ownerWord != "" {
 		m.Blocked = ownerWord
 	}
-	in := profiles.ConnectInput{SocketOn: s.socketOn, OwnerWord: ownerWord, HelperRuntime: s.helper}
+	in := profiles.ConnectInput{SocketOn: s.socketOn, OwnerWord: ownerWord, HelperRuntime: s.helper, ClientID: s.github.Configured()}
+	if v := s.github.View(); v.State != "" {
+		m.GitHub = dashboard.ConnectFlow{Profile: v.Profile, State: v.State, End: v.End, Code: v.Code, Link: v.Link, SecondsLeft: v.SecondsLeft, Starter: v.Starter}
+	}
 	connect := func(account string) string {
 		in.Built = profiles.ConnectBuilt(account)
 		return profiles.ConnectWord(account, in)
@@ -137,7 +188,7 @@ func (s *profilesService) Profiles(_ context.Context) (dashboard.ProfilesModel, 
 
 var (
 	profOperatorShape = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
-	profPath          = regexp.MustCompile(`^/profiles/([a-z0-9-]{1,32})(?:/secrets/([a-z0-9_]{1,32})|/(opencode))?$`)
+	profPath          = regexp.MustCompile(`^/profiles/([a-z0-9-]{1,32})(?:/secrets/([a-z0-9_]{1,32})|/(opencode)|/connect/(github)(/cancel)?)?$`)
 )
 
 const (
@@ -165,7 +216,7 @@ func (s *profilesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Profile, a.Secret = m[1], m[2]
-	isOpenCode := m[3] != ""
+	isOpenCode, isConnect := m[3] != "", m[4] != ""
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		refuse(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method")
@@ -198,11 +249,52 @@ func (s *profilesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveOpenCode(w, a, raw, refuse)
 		return
 	}
+	if isConnect {
+		s.serveConnect(w, a, raw, m[5] != "", refuse)
+		return
+	}
 	if a.Secret == "" {
 		s.serveFields(w, a, raw, refuse)
 		return
 	}
 	s.serveSecret(w, a, raw, refuse)
+}
+
+// serveConnect starts or cancels the GitHub device flow of a profile (ADR-038 A4 CN5). The body is `{}` and nothing else. The answer is `{}`: the page reads the code and the
+// state from its own model, so nothing GitHub said is in a response. A start that GitHub refuses is audited by the flow itself (with its closed ending); the refusals that
+// never reached GitHub (busy, no client id) are audited here.
+func (s *profilesService) serveConnect(w http.ResponseWriter, a profilesAudit, raw []byte, cancel bool, refuse func(int, string, string)) {
+	if !profiles.DecodeConnect(raw) {
+		refuse(http.StatusBadRequest, "INVALID_INPUT", "json")
+		return
+	}
+	if _, err := s.store.Get(a.Profile); err != nil {
+		e := profilesErrorAnswer(err)
+		refuse(e.status, e.code, e.reason)
+		return
+	}
+	if cancel {
+		a.Action = "connect_cancel"
+		if word := s.github.Cancel(a.Profile); word != "" {
+			refuse(http.StatusConflict, "CONFLICT", word)
+			return
+		}
+		a.Outcome = "accepted"
+		s.audit(a)
+		writeExtJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+	a.Action = "connect_github"
+	switch word := s.github.Start(a.Operator, a.Profile); word {
+	case "":
+		a.Outcome = "accepted"
+		s.audit(a)
+		writeExtJSON(w, http.StatusOK, map[string]any{})
+	case githubflow.WordBusy, githubflow.WordNoClientID:
+		refuse(http.StatusConflict, "CONFLICT", word)
+	default: // GitHub could not give a code: the flow has written the audit line of its ending
+		writeExtJSON(w, http.StatusConflict, map[string]any{"error_code": "CONFLICT", "reason": word})
+	}
 }
 
 func (s *profilesService) serveFields(w http.ResponseWriter, a profilesAudit, raw []byte, refuse func(int, string, string)) {
