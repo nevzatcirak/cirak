@@ -368,6 +368,10 @@ func (w wsStateStore) Remove(ctx context.Context, id workspace.ID) error {
 
 // pinnedStateDirCheck is the overlay store's rule for the state directory (overlay.Options.LeafCheck): the exact shape PinDirs and `config check` pin, read on the open handle: mode
 // 0710, no setuid, setgid or sticky bit, exactly the entry `daemon:--x` (and `group::`, `mask::`, `other::` empty), and no default list.
+//
+// What the tests do not reach (#1682 P3-2, P3-3): the mode test is implied by the exact list (chmod sets the mask and other:: entries the list compares), `unknown` matters only when
+// the default list's read alone fails (docker.ReadACLFile's own tests make it fail; this package cannot), and the owner rule before this check needs a directory of another uid
+// (root to make). Those three rest on review.
 func pinnedStateDirCheck(daemon uint32) func(*os.File) error {
 	return func(d *os.File) error {
 		st, err := d.Stat()

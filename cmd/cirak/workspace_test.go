@@ -295,6 +295,45 @@ func TestDockerStartupResolvesLinksBeforeComparingTheStateAndOverlayDirectories(
 	}
 }
 
+// #1668 P3-1 (task #1694): an approved root that is the state directory, contains it or lies inside it would let host sessions see the workspace trees (the per-call check only
+// fences what is under the state directory); the docker startup refuses the overlap. A sibling root is fine.
+func TestDockerStartupRefusesAnApprovedRootThatOverlapsTheStateDirectory(t *testing.T) {
+	uid := os.Geteuid()
+	base := realDir(t)
+	state := filepath.Join(base, "srv", "ws")
+	for name, root := range map[string]string{
+		"the state directory itself": state,
+		"a root that contains it":    filepath.Join(base, "srv"),
+		"a root inside it":           filepath.Join(state, "x"),
+	} {
+		env, sock := dockerStartupEnv(t, state, filepath.Join(base, "ov"))
+		withRoots := func(k string) string {
+			if k == "CIRAK_ALLOWED_ROOTS" {
+				return filepath.Join(base, "other") + string(os.PathListSeparator) + root
+			}
+			return env(k)
+		}
+		_, err := workspaceStartupWith(withRoots, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")})
+		if err == nil || !strings.Contains(err.Error(), "workspace.state_dir") || !strings.Contains(err.Error(), "CIRAK_ALLOWED_ROOTS") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// a sibling is fine on both arms of the overlap: a root whose name starts with the state directory's (srv/wsx) and one whose name the state directory's starts with (srv/w,
+	// #1710 P3-1: the boundary slash of the root-contains-state arm)
+	for _, sib := range []string{filepath.Join(base, "srv", "wsx"), filepath.Join(base, "srv", "w")} {
+		env, sock := dockerStartupEnv(t, state, filepath.Join(base, "ov"))
+		sibling := func(k string) string {
+			if k == "CIRAK_ALLOWED_ROOTS" {
+				return sib
+			}
+			return env(k)
+		}
+		if _, err := workspaceStartupWith(sibling, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err != nil {
+			t.Errorf("a sibling root %s: %v", sib, err)
+		}
+	}
+}
+
 // D106: a docker start with a template that calls a model and no egress proxy image is refused, in words that say what to set; with the image it starts.
 func TestAStartWithoutTheEgressProxyImageIsRefusedClearlyAndWithItIsAccepted(t *testing.T) {
 	env, _, sock := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE": ""})
