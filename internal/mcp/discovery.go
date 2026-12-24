@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -251,7 +252,13 @@ type discovered struct {
 func (s *Server) discover(ctx context.Context) ([]Session, error) {
 	all, e := s.discoverNative(ctx)
 	if e != nil {
-		return nil, e
+		if !s.openCodeUnavailable(ctx, e) {
+			return nil, e
+		}
+		// Task #1694: a slow or absent OpenCode makes the OpenCode part unavailable, as a failed Claude discovery makes the Claude part unavailable (claudeViews): one
+		// harness's whole part is left out and logged, never a partial set of it, and the Claude sessions are still listed.
+		slog.Warn("opencode discovery unavailable", "event", "opencode_discovery_unavailable")
+		all = nil
 	}
 	out := make([]Session, 0, len(all))
 	for _, d := range all {
@@ -261,6 +268,12 @@ func (s *Server) discover(ctx context.Context) ([]Session, error) {
 		out = s.mergeClaude(ctx, out)
 	}
 	return out, nil
+}
+
+// openCodeUnavailable is whether a failed native discovery leaves out only the OpenCode part: the Claude adapter is on, the caller is still waiting (a caller that gave up gets
+// its error, never a list), and the failure is the upstream's (unreachable, a 5xx, or the native deadline). Any other failure (an ACL over the bound, a refusal) still fails the call.
+func (s *Server) openCodeUnavailable(ctx context.Context, e error) bool {
+	return s.Claude != nil && ctx.Err() == nil && envelope(e).Code == "UPSTREAM_FAILURE"
 }
 
 // maxDiscovered bounds both discovery sources: the ACL list and the candidates a native listing yields under the
@@ -375,7 +388,11 @@ func (s *Server) rootCandidates(listed []opencode.Session) ([]string, error) {
 }
 
 func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	budget := s.nativeBudget
+	if budget <= 0 {
+		budget = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	out := []discovered{}
 	if s.Policy == nil {
