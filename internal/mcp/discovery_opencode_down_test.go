@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -89,5 +90,36 @@ func TestACallerThatGaveUpGetsItsErrorNotAPartialList(t *testing.T) {
 	defer cancel()
 	if _, err := s.call(ctx, "list_sessions", args{}); err == nil {
 		t.Error("a caller whose context ended got a list")
+	}
+}
+
+// The dashboard's session list follows the same rule: a slow or absent OpenCode leaves the Claude rows on the page (the health line says what failed).
+func TestTheDashboardStillListsTheClaudeRowsWhenOpenCodeIsDown(t *testing.T) {
+	for _, hang := range []bool{true, false} {
+		s := downServer(t, hang)
+		enableClaude(t, s)
+		rows, err := s.DashboardSource(nil).Sessions(context.Background())
+		if err != nil {
+			t.Fatalf("hang=%v: %v", hang, err)
+		}
+		if len(rows) != 1 || rows[0].Harness != "claudecode" || "claudecode:"+rows[0].ID != claudeGlobal {
+			t.Errorf("hang=%v: rows %+v, want the Claude row alone", hang, rows)
+		}
+	}
+	s := downServer(t, false)
+	if _, err := s.DashboardSource(nil).Sessions(context.Background()); err == nil {
+		t.Error("without the Claude adapter an absent OpenCode is no longer an error on the dashboard")
+	}
+}
+
+// Only the upstream's failure leaves the OpenCode part out: an ACL over the 1000 bound (ADR-012: fail explicitly) still fails the call with the Claude adapter on.
+func TestAnOversizedACLStillFailsTheCallWithClaudeOn(t *testing.T) {
+	s := downServer(t, false)
+	enableClaude(t, s)
+	for i := 0; i <= maxDiscovered; i++ {
+		s.Policy.Sessions[fmt.Sprintf("ses_%06d", i)] = true
+	}
+	if _, err := s.call(context.Background(), "list_sessions", args{}); err == nil || envelope(err).Code != "INVALID_INPUT" {
+		t.Errorf("an oversized ACL with Claude on: %v", err)
 	}
 }
