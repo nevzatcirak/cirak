@@ -43,7 +43,7 @@ func TestRunbookPartAIsTheScriptAndTheHandStepsAreTheAppendix(t *testing.T) {
 		}
 	}
 	// the settings the page names are the script's defaults
-	for name, want := range map[string]string{"RECORD": "/etc/cirak-workspace-host/record", "SD": "/var/lib/cirak/ws-state", "UNIT": "cirak.service", "BRIDGE_USER": "cirak", "DAEMON_USER": "cirak-ws", "OC_USER": "cirak-oc", "STRANGER": "nobody"} {
+	for name, want := range map[string]string{"RECORD": "/etc/cirak-workspace-host/record", "SD": "/var/lib/cirak/ws-state", "BRIDGE_USER": "cirak", "DAEMON_USER": "cirak-ws", "OC_USER": "cirak-oc", "STRANGER": "nobody"} {
 		if got := shDefault(t, sh, name); got != want {
 			t.Errorf("the script's default %s is %q, the runbook says %q", name, got, want)
 		}
@@ -82,7 +82,7 @@ func TestRunbookAppendixSaysWhatTheScriptDoes(t *testing.T) {
 		{"daemon_ctl restart docker", "systemctl --user --machine=cirak-ws@.host restart docker"},
 		{"daemon_ctl enable docker", "systemctl --user --machine=cirak-ws@.host enable docker"},
 		{"setfacl -m \"u:$DAEMON_USER:--x\" -- \"$SD\"", "setfacl -m u:cirak-ws:--x $SD"},
-		{"cirak doctor --from-unit \"$UNIT\"", "cirak doctor --from-unit $UNIT"},
+		{"as_bridge cirak doctor 2>&1", "| grep 'opencode user'"},
 		{"WATERMARK_GIB=${WATERMARK_GIB:-10}", "max(10 GiB, 2 × `disk_gib`)"},
 		{"API_WANT=${API_WANT:-1.44}", "`v1.44`"},
 	}
@@ -123,12 +123,31 @@ func TestRunbookAppendixSaysWhatTheScriptDoes(t *testing.T) {
 		t.Error("the script defines a helper that addresses cirak's manager")
 	}
 	// what a root script must not run, and what the plan gate, the firewall read and the installer say in the script itself
-	for _, want := range []string{"nft -s list ruleset", "sed 's/\\[[0-9]*:[0-9]*\\]//g'", "NEEDRESTART_MODE=l apt-get install -y", "as_bridge cirak doctor --from-unit", "podman*|nerdctl|cri-o*", `case "$up" in "["*)`} {
+	for _, want := range []string{"nft -s list ruleset", "sed 's/\\[[0-9]*:[0-9]*\\]//g'", "NEEDRESTART_MODE=l apt-get install -y", "as_bridge cirak doctor 2>&1", "DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false", "reset-failed docker", "Unable to locate package", "podman*|nerdctl|cri-o*", `case "$up" in "["*)`} {
 		if !strings.Contains(sh, want) {
 			t.Errorf("the script no longer has %q", want)
 		}
 	}
 	if strings.Contains(sh, "s=$(cirak doctor") || strings.Contains(sh, "nft list ruleset") {
 		t.Error("the script runs cirak doctor as root, or reads the firewall with its counters")
+	}
+}
+
+// The first real apply (#1770): what the runbook says by hand is what the script does, and every pasted systemctl and journalctl line has --no-pager.
+func TestRunbookSaysWhatTheFirstRealApplyTaught(t *testing.T) {
+	rb := docText(t, "docs/runbooks/ADR-038-W7-live-check.md")
+	for _, want := range []string{
+		"docker-ce-rootless-extras` is not in the distribution's sources", "Pin-Priority: -1", "conflicts with `rootlesskit`", "libsubid4 uidmap",
+		"without `--from-unit`", "was not checked", "older than 29.5.0", "DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false",
+		"needs no drop-in", "A left-over socket file is not a running daemon", "reset-failed docker", "machinectl shell",
+	} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks %q", want)
+		}
+	}
+	for i, l := range strings.Split(rb, "\n") {
+		if (strings.HasPrefix(l, "systemctl ") || strings.HasPrefix(l, "journalctl ")) && !strings.Contains(l, "--no-pager") {
+			t.Errorf("line %d has no --no-pager: %s", i+1, l)
+		}
 	}
 }

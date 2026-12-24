@@ -243,9 +243,9 @@ func TestW7RunbookDaemonSocketEgressAndCleanupArePinned(t *testing.T) {
 	if strings.Contains(d, "--host unix:///run/user") || strings.Count(d, "--host ") != 1 {
 		t.Error("1.4's override names another socket or a second --host")
 	}
-	reload := strings.Index(d, "systemctl --user --machine=cirak-ws@.host daemon-reload\n")
-	restart := strings.Index(d, "systemctl --user --machine=cirak-ws@.host restart docker\n")
-	enable := strings.Index(d, "systemctl --user --machine=cirak-ws@.host enable docker\n")
+	reload := strings.Index(d, "systemctl --user --machine=cirak-ws@.host daemon-reload --no-pager\n")
+	restart := strings.Index(d, "systemctl --user --machine=cirak-ws@.host restart docker --no-pager\n")
+	enable := strings.Index(d, "systemctl --user --machine=cirak-ws@.host enable docker --no-pager\n")
 	if reload < 0 || restart < reload || enable < restart {
 		t.Errorf("1.4 does not reload, then restart, then enable the daemon (positions %d %d %d)", reload, restart, enable)
 	}
