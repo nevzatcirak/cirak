@@ -18,7 +18,7 @@ import (
 
 // topPsArgs is the one query value the engine will send to a `top`: pid, parent pid, the state and the start time (last, because it has spaces and the daemon joins the rest of a line into
 // the last column). The pid and the start together name a process for as long as the container lives.
-const topPsArgs = "-eo pid,ppid,stat,lstart"
+const topPsArgs = "-eo pid,ppid,stat,nlwp,lstart"
 
 // maxTopRows bounds the list that is read (a fork bomb or a pile of zombies is "not proven", never a slow answer).
 const maxTopRows = 4096
@@ -52,12 +52,14 @@ func (e *Engine) ContainerTop(ctx context.Context, container string) ([]procRow,
 // procRow is one process of the list. start is opaque text (the daemon's `lstart`): it is only ever compared for equality, to tell a process from a later one that got its pid.
 type procRow struct {
 	pid, ppid int
-	stat      string // the process state letters of `ps` (R, S, D, Z with flags)
+	stat      string // the process state letters of `ps` (R, S, D, T, Z with flags)
+	nlwp      int    // the number of threads of the process (a thread group is one row)
 	start     string
 }
 
-// zombie is a process that has ended and that nobody has reaped yet: it runs no code, it only holds its pid (ADR-038 A7 section 4).
-func (r procRow) zombie() bool { return strings.HasPrefix(r.stat, "Z") }
+// zombie is a LONE zombie: a process that has ended, that nobody has reaped yet, and that has no other thread. It runs no code, it only holds its pid (ADR-038 A7 section 4). A thread
+// group whose leader ended while another thread still runs also shows as Z (`Zl`), but with more than one thread: that is a process that runs code and is a leftover (review #1789 P1).
+func (r procRow) zombie() bool { return strings.HasPrefix(r.stat, "Z") && r.nlwp == 1 }
 
 type procKey struct {
 	pid   int
@@ -69,23 +71,24 @@ var errTop = errors.New("docker: the process list is not understood")
 // parseTop reads exactly the four columns that were asked for, by their titles, and nothing else: a list with other titles, a short row, a pid that is not a positive number
 // or a start that is empty or long is refused (the witness then says "not proven").
 func parseTop(a topAnswer) ([]procRow, error) {
-	if len(a.Titles) != 4 || a.Titles[0] != "PID" || a.Titles[1] != "PPID" || a.Titles[2] != "STAT" || a.Titles[3] != "STARTED" || len(a.Processes) > maxTopRows {
+	if len(a.Titles) != 5 || a.Titles[0] != "PID" || a.Titles[1] != "PPID" || a.Titles[2] != "STAT" || a.Titles[3] != "NLWP" || a.Titles[4] != "STARTED" || len(a.Processes) > maxTopRows {
 		return nil, errTop
 	}
 	out := make([]procRow, 0, len(a.Processes))
 	seen := map[int]bool{}
 	for _, r := range a.Processes {
-		if len(r) != 4 {
+		if len(r) != 5 {
 			return nil, errTop
 		}
 		pid, e1 := strconv.Atoi(r[0])
 		ppid, e2 := strconv.Atoi(r[1])
-		stat, st := strings.TrimSpace(r[2]), strings.TrimSpace(r[3])
-		if e1 != nil || e2 != nil || pid <= 0 || ppid < 0 || stat == "" || len(stat) > 16 || strings.ContainsAny(stat, " \t") || st == "" || len(st) > 64 || seen[pid] {
+		stat, st := strings.TrimSpace(r[2]), strings.TrimSpace(r[4])
+		nlwp, e3 := strconv.Atoi(strings.TrimSpace(r[3]))
+		if e1 != nil || e2 != nil || e3 != nil || nlwp < 1 || nlwp > 1<<22 || pid <= 0 || ppid < 0 || stat == "" || len(stat) > 16 || strings.ContainsAny(stat, " \t") || st == "" || len(st) > 64 || seen[pid] {
 			return nil, errTop
 		}
 		seen[pid] = true
-		out = append(out, procRow{pid: pid, ppid: ppid, stat: stat, start: st})
+		out = append(out, procRow{pid: pid, ppid: ppid, stat: stat, nlwp: nlwp, start: st})
 	}
 	return out, nil
 }

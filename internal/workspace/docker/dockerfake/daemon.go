@@ -125,7 +125,7 @@ func New(t *testing.T, p Paths) *Daemon {
 			for _, re := range testAllowed {
 				ok = ok || re.MatchString(key)
 			}
-			if strings.HasSuffix(r.Path, "/top") && r.Query != "ps_args=-eo+pid%2Cppid%2Cstat%2Clstart" {
+			if strings.HasSuffix(r.Path, "/top") && r.Query != "ps_args=-eo+pid%2Cppid%2Cstat%2Cnlwp%2Clstart" {
 				ok = false
 			}
 			if !ok || strings.Contains(r.Path, "prune") || r.Query != "" && r.Method == "DELETE" {

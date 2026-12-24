@@ -198,33 +198,41 @@ func TestOnlyTheOneFixedTopQueryLeavesTheBridge(t *testing.T) {
 }
 
 func TestTheProcessListIsReadByTitlesAndNothingElse(t *testing.T) {
-	titles := []string{"PID", "PPID", "STAT", "STARTED"}
-	good := topAnswer{Titles: titles, Processes: [][]string{{"1", "0", "Ss", "Mon Dec 24 10:00:00 2026"}, {"7", "1", "Z", "Mon Dec 24 10:00:01 2026"}}}
+	titles := []string{"PID", "PPID", "STAT", "NLWP", "STARTED"}
+	good := topAnswer{Titles: titles, Processes: [][]string{{"1", "0", "Ss", "1", "Mon Dec 24 10:00:00 2026"}, {"7", "1", "Z", "1", "Mon Dec 24 10:00:01 2026"}, {"8", "1", "Zl", "2", "Mon Dec 24 10:00:01 2026"}}}
 	rows, err := parseTop(good)
-	if err != nil || len(rows) != 2 || rows[1].pid != 7 || rows[1].ppid != 1 || !rows[1].zombie() || rows[0].zombie() {
+	if err != nil || len(rows) != 3 || rows[1].pid != 7 || rows[1].ppid != 1 || !rows[1].zombie() || rows[0].zombie() || rows[2].zombie() || rows[2].nlwp != 2 {
 		t.Fatalf("%v %v", rows, err)
 	}
 	many := make([][]string, maxTopRows+1)
 	for i := range many {
-		many[i] = []string{strconv.Itoa(i + 1), "0", "S", "t"}
+		many[i] = []string{strconv.Itoa(i + 1), "0", "S", "1", "t"}
 	}
 	if _, err := parseTop(topAnswer{Titles: titles, Processes: many[:maxTopRows]}); err != nil {
 		t.Errorf("exactly the bound is refused: %v", err)
 	}
+	row := func(c ...string) topAnswer { return topAnswer{Titles: titles, Processes: [][]string{c}} }
 	bad := map[string]topAnswer{
-		"other titles":       {Titles: []string{"PID", "PPID", "STAT", "CMD"}, Processes: good.Processes},
-		"state title":        {Titles: []string{"PID", "PPID", "S", "STARTED"}, Processes: good.Processes},
-		"swapped titles":     {Titles: []string{"PPID", "PID", "STAT", "STARTED"}, Processes: good.Processes},
+		"other titles":       {Titles: []string{"PID", "PPID", "STAT", "NLWP", "CMD"}, Processes: good.Processes},
+		"state title":        {Titles: []string{"PID", "PPID", "S", "NLWP", "STARTED"}, Processes: good.Processes},
+		"threads title":      {Titles: []string{"PID", "PPID", "STAT", "THR", "STARTED"}, Processes: good.Processes},
+		"swapped titles":     {Titles: []string{"PPID", "PID", "STAT", "NLWP", "STARTED"}, Processes: good.Processes},
+		"the old four":       {Titles: []string{"PID", "PPID", "STAT", "STARTED"}, Processes: [][]string{{"1", "0", "S", "a"}}},
 		"the old three":      {Titles: []string{"PID", "PPID", "STARTED"}, Processes: [][]string{{"1", "0", "a"}}},
-		"five titles":        {Titles: append(append([]string(nil), titles...), "X"), Processes: good.Processes},
-		"short row":          {Titles: titles, Processes: [][]string{{"1", "0", "S"}}},
-		"long row":           {Titles: titles, Processes: [][]string{{"1", "0", "S", "a", "b"}}},
-		"pid zero":           {Titles: titles, Processes: [][]string{{"0", "0", "S", "a"}}},
-		"pid text":           {Titles: titles, Processes: [][]string{{"x", "0", "S", "a"}}},
-		"empty state":        {Titles: titles, Processes: [][]string{{"1", "0", " ", "a"}}},
-		"state with a space": {Titles: titles, Processes: [][]string{{"1", "0", "S l", "a"}}},
-		"empty start":        {Titles: titles, Processes: [][]string{{"1", "0", "S", " "}}},
-		"repeated pid":       {Titles: titles, Processes: [][]string{{"1", "0", "S", "a"}, {"1", "0", "S", "b"}}},
+		"six titles":         {Titles: append(append([]string(nil), titles...), "X"), Processes: good.Processes},
+		"short row":          row("1", "0", "S", "1"),
+		"long row":           row("1", "0", "S", "1", "a", "b"),
+		"pid zero":           row("0", "0", "S", "1", "a"),
+		"pid text":           row("x", "0", "S", "1", "a"),
+		"empty state":        row("1", "0", " ", "1", "a"),
+		"state with a space": row("1", "0", "S l", "1", "a"),
+		"threads zero":       row("1", "0", "Z", "0", "a"),
+		"threads negative":   row("1", "0", "Z", "-1", "a"),
+		"threads text":       row("1", "0", "Z", "many", "a"),
+		"threads empty":      row("1", "0", "Z", "", "a"),
+		"threads absurd":     row("1", "0", "Z", "99999999", "a"),
+		"empty start":        row("1", "0", "S", "1", " "),
+		"repeated pid":       {Titles: titles, Processes: [][]string{{"1", "0", "S", "1", "a"}, {"1", "0", "S", "1", "b"}}},
 		"too many":           {Titles: titles, Processes: many},
 	}
 	for n, a := range bad {
@@ -652,5 +660,34 @@ func TestAListWithoutTheContainersFirstProcessIsAnError(t *testing.T) {
 	ok, err := r.p.reapedFromOutside(context.Background(), wsA, reapBaseline{})
 	if ok || err == nil {
 		t.Fatalf("%v %v", ok, err)
+	}
+}
+
+// FIX-REAP-2 (#1794, P1 of #1789): a zombie row is a process that ended ONLY when it is a lone one. A thread-group leader that exited while another thread still runs shows as `Zl` with
+// more than one thread; that process runs code and is a leftover. A stopped process (T) is a leftover too (it can be continued).
+func TestAZombieWithThreadsStillRunningIsALeftoverAndAStoppedProcessToo(t *testing.T) {
+	old := reapGap
+	reapGap = 5 * time.Millisecond
+	t.Cleanup(func() { reapGap = old })
+	for _, tc := range []struct {
+		name   string
+		stat   string
+		nlwp   int
+		proven bool
+	}{
+		{"a lone zombie", "Z", 1, true},
+		{"a lone zombie with flags", "Zl", 1, true},
+		{"a zombie whose second thread runs", "Zl", 2, false},
+		{"a zombie with many threads", "Z", 3, false},
+		{"a stopped process", "T", 1, false},
+		{"a stopped process, traced", "t", 1, false},
+		{"a stopped process with flags", "Tl", 1, false},
+	} {
+		r := outsideRig(t)
+		b := r.startB(t)
+		r.setExtra(dockerfake.TopRow{Pid: 777011, PPid: dockerfake.InitPid, NLwp: tc.nlwp, Stat: tc.stat, Start: "tz"})
+		if x := r.waitB(t, b); x.Unknown == tc.proven {
+			t.Errorf("%s: %+v, proven want %v", tc.name, x, tc.proven)
+		}
 	}
 }
