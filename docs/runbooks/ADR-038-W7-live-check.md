@@ -35,9 +35,9 @@ read-only apps volume, the agent) are in `docs/runbooks/ADR-038-A1-docker-live-c
   and binds them read-only, but `SecretsGate` and `ClaudeAuthDefault` stay false, so **no profile with a secret is rendered** until the probes of section 8 are answered. Sections 7
   and 8 are therefore by hand, like section 4, and each says which part waits for which task.
 - **The live config keeps `workspace.provider` `host` until section 3 passes on a scratch config.** Every step that runs Cirak uses the copy `$S/w7-config.json` of 2.3, `cirak doctor`
-  or `cirak version`. **No step of this page restarts the live Bridge.** Three things would, and each is outside the sitting: (a) the groups of 1.2 reach the running Bridge only at its
-  next restart of `$UNIT` (nothing here needs them in the running Bridge); (b) if H1 (1.3) is not done, `docs/deploy/OPENCODE-SEPARATE-USER.md` restarts `$UNIT` as that page says;
-  (c) moving the live config to `workspace.provider docker`, once section 3 passed on the scratch config, is a restart of `$UNIT` and the maintainer's own decision. The way back is not
+  or `cirak version`. **No step of this page restarts the live Bridge, and none restarts `cirak`'s user manager** (which also carries the workers and the console): no group is added to `cirak` (D103), and an
+  access-list entry takes effect at once. Two things would restart the Bridge, and each is outside the sitting: (a) if H1 (1.3) is not done, `docs/deploy/OPENCODE-SEPARATE-USER.md` restarts `$UNIT` as that page says;
+  (b) moving the live config to `workspace.provider docker`, once section 3 passed on the scratch config, is a restart of `$UNIT` and the maintainer's own decision. The way back is not
   one key: with `workspace.provider host`, a lifecycle root that still has a `"template"` stops the Bridge at start with
   `lifecycle root <path> names a template, which needs a non-host workspace.provider` (`internal/workspace/settings.go`), so remove the roots' `template` keys first, then set `host`,
   then restart; nothing under `state_dir` is deleted.
@@ -55,6 +55,7 @@ Paste this first and fill the four placeholders:
 ```
 # root: the names of this sitting (fill the <...>)
 UNIT=<the Bridge's systemd unit>        # for example cirak.service
+UCTL="systemctl --user --machine=cirak@.host"   # the manager that runs $UNIT when the Bridge is a `systemd --user` unit (as docs/deploy/OPENCODE-SEPARATE-USER.md assumes); for a system unit such as packaging/cirak.service set UCTL=systemctl
 CFG=<the Bridge's config file>          # owned by cirak, mode 0600
 SD=<state_dir>                          # for example /var/lib/cirak/ws-state (outside the overlay directory)
 S=<a scratch directory of cirak's>      # for example /var/lib/cirak/w7
@@ -91,7 +92,7 @@ workspace's files before the first refusal. Record the free space after 1.2, aft
 ```
 # root
 uname -m; lsb_release -ds; df -h / $(dirname $SD)
-ps -o rss=,vsz=,etimes= -p "$(systemctl show -p MainPID --value $UNIT)"
+ps -o rss=,vsz=,etimes= -p "$($UCTL show -p MainPID --value $UNIT)"
 br cirak version
 ```
 
@@ -538,7 +539,7 @@ br sh -c "ls -ln $SD/w7-probe/work; rm -rf $SD/w7-probe" && echo removed-by-cira
 
 PASS: `removed-by-cirak`. If 4.2 said `work-ok`, the file `u1` belongs to a subordinate uid and its removal depends on `cirak`'s default entry (rwx) on the directory: a
 `Permission denied` here is W6's open question, **record it** (the daemon would have to remove it, ADR-038 W6).
-The probe above also shows what the default entry gives and what it does not: `u1` was made with the shell's own 0666, `u600` was set to 0600 as the CLI sets a credentials file. Before the removal, as `cirak`:
+Only if 4.2 printed `work-ok` and `u600-made` (with `work-denied`, the expected answer, no such file exists and the loop below prints `-not-readable-by-cirak` for both, which is no result), the probe above also shows what the default entry gives and what it does not: `u1` was made with the shell's own 0666, `u600` was set to 0600 as the CLI sets a credentials file. Before the removal, as `cirak`:
 `br sh -c "for f in u1 u600; do getfacl -p $SD/w7-probe/work/\$f 2>&1 | grep -E 'user:cirak:|mask'; cat $SD/w7-probe/work/\$f >/dev/null 2>&1 && echo \$f-readable-by-cirak || echo \$f-not-readable-by-cirak; done"`
 Expected, from the kernel's rule and **not a defect**: `u1` readable (mask `rw-`), `u600` not (mask `---`). A chmod sets the mask the way an explicit creation mode does; whether a given tool creates with an explicit mode is what `getfacl` of its own file then shows. This probe makes **no** claim that every file a container makes is reachable by the Bridge.
 
@@ -556,7 +557,7 @@ Run this with the probe container of 4.1 up (re-run 4.1 if 5.2 removed it):
 
 ```
 # root
-ps -o rss=,vsz= -p "$(systemctl show -p MainPID --value $UNIT)"
+ps -o rss=,vsz= -p "$($UCTL show -p MainPID --value $UNIT)"
 ps -u cirak-ws -o rss=,comm= | sort -n | tail -5
 ws docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} pids={{.PIDs}}'
 ws docker exec -d cirak-w7-probe sh -c 'i=0; while [ $i -lt 30000000 ]; do i=$((i+1)); done'
@@ -915,6 +916,7 @@ Every step, and whether a console path should replace the terminal for it once t
   (`openCodeFor`, `internal/workspace/docker/provider.go`; the author's reading of the code). How a Claude run in a workspace reaches the model's API is not stated by any task, so 3.2
   and the completed run of 8.2 cannot PASS even after #1528. Options: the W3 proxy for every template, or a decision that the first live run uses a template with OpenCode.
 - **DQ-5, W5 and W6 have no wiring task.** `wslife` (idle stop, autostart, delete) has no caller and no open task names it; 5.1 and 5.2 stay by hand until one does.
+- **DQ-6 (decided by D103; built by W7-ACL, #1659).** Whether an access list could replace the groups `cirak-wsx` and `cirak-ws-sock` was this page's question in #1652; the maintainer chose named access-list entries, so no group is added to `cirak` and nothing restarts its user manager. The entries and modes in 1.4 and 2.2 are the ones `PinDirs` and `CheckSocket` check (PR #1667, merged as `9efe711`). What stays open is only what that PR marks UNVERIFIED: the rootless daemon's own `bind` taking the socket's default entries (DQ-2), and a sub-uid's files (4.2, 4.5).
 
 ## Limitations of this page
 
