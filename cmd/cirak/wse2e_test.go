@@ -72,9 +72,9 @@ func e2eClaude(mode string) int {
 	return 0
 }
 
-// e2eFS is osGroupFS with plenty of free space (the quota watermark is the provider's own test's; here it is set by the rig).
+// e2eFS is osACLFS with plenty of free space (the quota watermark is the provider's own test's; here it is set by the rig).
 type e2eFS struct {
-	osGroupFS
+	osACLFS
 	free *uint64
 	mu   *sync.Mutex
 }
@@ -84,15 +84,15 @@ func (f e2eFS) FreeBytes(string) (uint64, error) {
 	defer f.mu.Unlock()
 	return *f.free, nil
 }
-func (f e2eFS) Chown(p string, uid, gid int) error {
+func (f e2eFS) SetACL(p string, def bool, a docker.ACL) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.osGroupFS.Chown(p, uid, gid)
+	return f.osACLFS.SetACL(p, def, a)
 }
 func (f e2eFS) Lstat(p string) (docker.FileInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.osGroupFS.Lstat(p)
+	return f.osACLFS.Lstat(p)
 }
 
 // keepStore is a state store that keeps what it is told (a Bridge restart reads it back).
@@ -144,12 +144,12 @@ type e2eRig struct {
 	store  *keepStore
 	free   *uint64
 	fsmu   *sync.Mutex
-	gids   map[string]uint32
 	apps   string
 	tree   fstest.MapFS
 	p      *docker.Provider
 	ens    *workspaceEnsurer
 	host   *hostSpy
+	acl    osACLFS // the lists the provider set: kept across a restart, as the disk keeps them
 	router *workspaceRouter
 	// sp, when set, is the spawner the runs go through instead of the bare router (the Bridge's own, with the lifecycle manager: withLife)
 	sp e2eSpawner
@@ -169,7 +169,7 @@ func newE2ERig(t *testing.T) *e2eRig {
 	}
 	base := realDir(t)
 	r := &e2eRig{state: filepath.Join(base, "state"), root: filepath.Join(base, "srv", "go"), apps: filepath.Join(base, "apps"), store: &keepStore{recs: map[workspace.ID]workspace.Record{}},
-		free: new(uint64), fsmu: &sync.Mutex{}, gids: map[string]uint32{}, tree: e2eTree(), host: &hostSpy{}}
+		free: new(uint64), fsmu: &sync.Mutex{}, tree: e2eTree(), host: &hostSpy{}}
 	*r.free = 1 << 50
 	for _, d := range []string{r.state, r.root, r.apps} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -181,6 +181,7 @@ func newE2ERig(t *testing.T) *e2eRig {
 	}
 	r.d = dockerfake.New(t, dockerfake.Paths{APIVersion: docker.APIVersion, WrapperPath: docker.WrapperPath, ClaudePath: docker.ClaudePath, AgentPath: docker.AgentPath, AppsMount: docker.AppsMount})
 	r.d.ClaudeMode = "e2e"
+	r.acl = newOSACLFS(r.d.Socket, r.state)
 	r.boot(t)
 	return r
 }
@@ -198,9 +199,9 @@ func (r *e2eRig) boot(t *testing.T) {
 		t.Fatal(err)
 	}
 	tree := r.tree
-	r.p, err = docker.New(docker.Config{Socket: r.d.Socket, BridgeID: e2eBridge, StateDir: r.state, Group: workspaceGroup, BridgeUID: uint32(os.Getuid()), BridgeGID: uint32(os.Getegid()),
+	r.p, err = docker.New(docker.Config{Socket: r.d.Socket, BridgeID: e2eBridge, StateDir: r.state, BridgeUID: uint32(os.Getuid()),
 		Templates: ts, Registry: workspace.NewRegistry(r.store), MaxWorkspaces: 8,
-		FS:   e2eFS{osGroupFS: osGroupFS{FS: docker.OSFS(), sock: r.d.Socket, gids: r.gids}, free: r.free, mu: r.fsmu},
+		FS:   e2eFS{osACLFS: r.acl, free: r.free, mu: r.fsmu},
 		Peer: func(net.Conn) (uint32, error) { return 1005, nil }, CheckRoot: func(context.Context, string) error { return nil },
 		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 30 * time.Second,
 		ClaudeReapWitness: func(ctx context.Context, id workspace.ID) (bool, error) {
@@ -213,6 +214,7 @@ func (r *e2eRig) boot(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.ens = newWorkspaceEnsurer(r.p, e2eBridge, r.state, map[string]string{r.root: "go-worker"})
+	r.ens.verify = noVerify // the lists live in the rig's overlay, not on the real directory: what the real ensurer checks is TestASubdirectoryMustInheritExactlyTheWorkDirectorysList
 	r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
 }
 

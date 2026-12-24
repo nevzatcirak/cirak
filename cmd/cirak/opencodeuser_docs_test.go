@@ -8,8 +8,12 @@ import (
 )
 
 // ADR-038 Q6 (c): the operator runbook for the separate OpenCode user is documentation of steps nobody has run, so what a test can pin is its honesty and its safety rules:
-// every live section says UNVERIFIED, the five choices ADR-038 left open are written as the maintainer's decisions (D71, 2026-12-12) and no question is left, the secrets never
-// meet a command line, the new user is never in cirak-wsx, and CONTRACTS names the check as built.
+// every live section says UNVERIFIED, the five choices ADR-038 left open are written as the maintainer's decisions (D71, 2026-12-12, item 1 changed by D102) and no question is left,
+// the secrets never meet a command line, the new user is never in cirak-wsx, CONTRACTS names the check as built, and the runbook is the script's runbook (D102).
+// What keeps the two from drifting is what TestRunbookFollowsTheScript and TestRunbookPinsTheScriptsOrderRefusalsAndWayBack read back from
+// scripts/ops/opencode-separate-user.sh, and only that: the commands, the defaults, the unit block (both ways, line by line), the order of apply, the refusals of check, the
+// way back of the cut-over, what rollback drops, and the positive control of every probe. A line of the script outside those is not pinned, and nothing here proves the
+// prose around a pinned fact is still right.
 
 func docText(t *testing.T, rel string) string {
 	t.Helper()
@@ -39,11 +43,12 @@ func TestOpenCodeSeparateUserRunbookIsHonestAndSafe(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Every live step below is UNVERIFIED.",
-		"**no host, user, unit, file mode or network was touched, and no command here was run.**",
+		"**writing this document touched no host, user, unit, file mode or network, and no command in it was run on the host.**",
 		"`cirak-oc` must **never** be a member",
 		"--hostname 127.0.0.1",
 		"never `0.0.0.0`",
 		"**Do not copy the old user's `auth.json`**",
+		"## DESIGN-QUESTION 6, closed by D102",
 		"A probe that lacks its control fails the slice",
 		"## Decisions (maintainer answer D71, 2026-12-12)",
 	} {
@@ -57,8 +62,8 @@ func TestOpenCodeSeparateUserRunbookIsHonestAndSafe(t *testing.T) {
 			t.Errorf("the runbook still holds %q: D71 answered the five", bad)
 		}
 	}
-	if !strings.Contains(rb, "## Open point arising from the decisions (DESIGN-QUESTION 6)") || !strings.Contains(rb, "`UMask=0007`") || strings.Contains(rb, "UMask=0077\n") {
-		t.Error("the one open point (the unit's umask under a shared group) is missing or the unit still sets 0077")
+	if strings.Contains(rb, "## Open point arising from the decisions") || !strings.Contains(rb, "`UMask=0007`") || strings.Contains(rb, "UMask=0077\n") {
+		t.Error("DESIGN-QUESTION 6 is still open, or the unit's umask is not 0007 (D102 closed it: a default entry replaces the mask in a shared root)")
 	}
 	di := strings.Index(rb, "## Decisions (maintainer answer D71, 2026-12-12)")
 	if di < 0 {
@@ -66,7 +71,7 @@ func TestOpenCodeSeparateUserRunbookIsHonestAndSafe(t *testing.T) {
 	}
 	dq := rb[di:]
 	for _, n := range []string{
-		"1. **The workspace root is shared by a group.** A dedicated group `cirak-ocws`, with the setgid bit on the shared workspace root; no ACLs.",
+		"1. **The workspace roots are shared by access lists** (**changed by D102**; D71 item 1 said a dedicated group `cirak-ocws` with the setgid bit and no ACLs).",
 		"2. **The user is `cirak-oc`, run by a lingering systemd user unit.** Nothing is written under `/etc` by Cirak.",
 		"3. **The doctor does not read the new user's OpenCode data.** The runbook's `stat` step (section 4) is the check.",
 		"4. **No migration.** The new user starts clean; the old OpenCode database stays where it is, as the backup.",
@@ -81,10 +86,6 @@ func TestOpenCodeSeparateUserRunbookIsHonestAndSafe(t *testing.T) {
 		if strings.Contains(rb, bad) {
 			t.Errorf("the runbook contains %q", bad)
 		}
-	}
-	// the Bridge's password file is read AS the Bridge's user and piped into a command run AS the new user: nothing prints it, root writes nothing, and the new file is born owned by its user
-	if !regexp.MustCompile(`runuser -u cirak -- cat "\$BRIDGE_PASSWORD_FILE"; \} \| runuser -u cirak-oc -- sh -c 'umask 077;[^']*cat > ~/\.config/cirak-oc/opencode\.env'`).MatchString(rb) {
-		t.Error("the password copy is not read as the Bridge's user and written by the new user")
 	}
 	// each probe row has a denial AND a control: five rows a to e with three cells
 	rows := regexp.MustCompile(`(?m)^\| ([a-e]) \| .+ \| .+ \|$`).FindAllString(rb, -1)
@@ -273,21 +274,25 @@ func TestRunbookCitationsAndTheParserLimitsAreStated(t *testing.T) {
 			t.Errorf("section 10 does not state the parser limit %q", want)
 		}
 	}
-	// the probe table: row d's first cell is the DENIAL, its second the positive CONTROL
-	row := regexp.MustCompile(`(?m)^\| d \| (.+) \| (.+) \|$`).FindStringSubmatch(rb)
-	if row == nil || !strings.Contains(row[1], "Permission denied") || strings.Contains(row[1], "succeeds") || !strings.Contains(row[2], "succeeds") {
-		t.Errorf("probe d: denial %q, control %q", row[1:], "")
+	// the probe table: a row's first cell is the DENIAL, its second the positive CONTROL (row d has none in the script and says so)
+	for _, l := range []string{"a", "b", "c"} {
+		row := regexp.MustCompile(`(?m)^\| ` + l + ` \| (.+) \| (.+) \|$`).FindStringSubmatch(rb)
+		if row == nil || !strings.Contains(row[1], "cannot") || strings.Contains(row[1], "succeeds") || !strings.Contains(row[2], "succeeds") {
+			t.Errorf("probe %s: want a denial and a control that succeeds, got %q", l, row)
+		}
 	}
-	// root over the shared roots: no link followed, and said why
-	for _, want := range []string{"`chgrp -R -P cirak-ocws <root>`", "`find <root> -type d -exec chmod g+s {} +`", "**Root and the roots themselves.**", "before the server first starts"} {
+	if row := regexp.MustCompile(`(?m)^\| d \| (.+) \| (.+) \|$`).FindStringSubmatch(rb); row == nil || !strings.Contains(row[2], "no control in the script") {
+		t.Errorf("probe d has no control in the script and must say so: %q", row)
+	}
+	// D102: access lists, set by the owner of the files, never by root; no group, no setgid, no restart of a user manager
+	for _, want := range []string{"`setfacl`", "`u:cirak-oc:---`", "**Root and the roots themselves.**", "runs as the owner of the files", "no shared group", "restarts nothing but the OpenCode server"} {
 		if !strings.Contains(rb, want) {
 			t.Errorf("section 7 lacks %q", want)
 		}
 	}
-	// D71 DQ1: no ACLs anywhere (review #1128 N2, the rollback's setfacl without -P, goes with them)
-	for _, bad := range []string{"setfacl", "getfacl", "Option A", "Option G"} {
+	for _, bad := range []string{"groupadd", "usermod", "chgrp", "chmod g+", "g+s", "gpasswd", "groupdel", "systemctl restart user@", "Option A", "Option G"} {
 		if strings.Contains(rb, bad) {
-			t.Errorf("the runbook still has %q: the shared root is a group, with no ACLs (D71 DQ1)", bad)
+			t.Errorf("the runbook still has %q: D102 replaced the shared group (D71 item 1) by access lists", bad)
 		}
 	}
 	// D71 DQ5 (a): the exit status stays 1 until the server runs as another user; the other two options are gone
@@ -315,38 +320,323 @@ func TestADR038H1AsBuiltRecordsTheDecisions(t *testing.T) {
 		note = note[:j]
 	}
 	for _, want := range []string{"A **warning and a runbook, nothing more.**", "UNVERIFIED on a live host", "**Not built:**", "D71, 2026-12-12",
-		"**(1)**", "`cirak-ocws`", "**no ACLs**", "**(2)**", "`cirak-oc`", "nothing under `/etc`", "**(3)**", "**does not read**", "**(4)**", "**no migration**", "**(5)**", "**keeps the warning with exit 1 until H1 is set up**",
-		"`result: warnings (exit 1)`", "no acknowledge token", "DESIGN-QUESTION 6", "`0007`", "`0077`"} {
+		"**(1)**", "`cirak-ocws`", "**changed by D102**", "access lists", "`scripts/ops/opencode-separate-user.sh`", "**(2)**", "`cirak-oc`", "nothing under `/etc`", "**(3)**", "**does not read**", "**(4)**", "**no migration**", "**(5)**", "**keeps the warning with exit 1 until H1 is set up**",
+		"`result: warnings (exit 1)`", "no acknowledge token", "DESIGN-QUESTION 6", "**closed by D102**", "`0007`"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the H1 note lacks %q", want)
 		}
 	}
 }
 
-// Review #1156 N1 and N3: a group added with usermod -aG is not seen by a process whose parent is a running `systemd --user` manager (the manager cannot change its own
-// groups and its children inherit them), so the runbook restarts both user managers, says what that stops, checks the group the process really has, and orders it:
-// usermod, manager restarts, check, probe (d). Section 5 sends the operator to section 7 first.
-func TestRunbookRestartsTheUserManagersAfterTheGroupChange(t *testing.T) {
+// D102 (task #1631): the group of D71 item 1 needed the Bridge's and the new user's service managers to restart (review #1156 N1: a process takes a new group only when its manager
+// restarts, and the Bridge, the console and every worker run under that manager). Access lists need none of it: the runbook says what stops, and it is the OpenCode server only.
+func TestRunbookRestartsNothingButTheOpenCodeServer(t *testing.T) {
 	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
 	for _, want := range []string{
-		"`systemctl restart user@$(id -u cirak-oc).service`", "`systemctl restart user@$(id -u cirak).service`",
-		"This stops **every** unit of that user", "`grep Groups /proc/<MainPID>/status`", "group ids only",
-		"usermod`, then the manager restarts, then the check, then probe (d)",
-		"only when that user's `systemd --user` manager restarts",
-		"**Run section 7 first**",
+		"restarts nothing but the OpenCode server",
+		"the Bridge, the console and the workers keep their process ids",
+		"inside `tmux` or `screen`",
+		"work the server is doing now is lost",
 	} {
 		if !strings.Contains(rb, want) {
 			t.Errorf("the runbook lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"restart the Bridge (`cirak restart`) and the new user's server after this", "picks up a group added with `usermod -aG` only when it restarts"} {
+	for _, bad := range []string{"`systemctl restart user@", "This stops **every** unit of that user", "`grep Groups /proc/<MainPID>/status`", "restart the two managers"} {
 		if strings.Contains(rb, bad) {
-			t.Errorf("the runbook still says %q: a service restart does not renew the groups of its user manager", bad)
+			t.Errorf("the runbook still says %q: access lists need no manager restart", bad)
 		}
 	}
-	// the order in the text: the usermod line comes before the manager restarts, which come before the group check and probe (d)
-	i, j, k := strings.Index(rb, "`usermod -aG cirak-ocws cirak`"), strings.Index(rb, "`systemctl restart user@$(id -u cirak-oc).service`"), strings.Index(rb, "`grep Groups /proc/<MainPID>/status`")
-	if !(i >= 0 && j > i && k > j) {
-		t.Errorf("order: usermod at %d, the manager restarts at %d, the group check at %d", i, j, k)
+}
+
+// D102: the runbook is the script's runbook. What it states about the script is read back from the script, so a change of the script that the text does not follow fails here.
+func TestRunbookFollowsTheScript(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	sh := docText(t, "scripts/ops/opencode-separate-user.sh")
+	const script = "scripts/ops/opencode-separate-user.sh"
+	// every command of the script's case is a command of the runbook, as `script command`
+	cs := sh[strings.Index(sh, `case "${1:-check}" in`):]
+	cmds := regexp.MustCompile(`(?m)^  ([a-z]+)\)`).FindAllStringSubmatch(cs, -1)
+	if len(cmds) != 5 {
+		t.Fatalf("the script has %d commands, the runbook is written for 5 (check apply login verify rollback)", len(cmds))
+	}
+	for _, c := range cmds {
+		if !strings.Contains(rb, script+" "+c[1]+"`") && !strings.Contains(rb, script+" "+c[1]+"\n") {
+			t.Errorf("the runbook never shows `%s %s`", script, c[1])
+		}
+	}
+	// the defaults the runbook names are the script's
+	def := func(name string) string {
+		m := regexp.MustCompile(`(?m)^` + name + `=\$\{` + name + `:-"?([^}"]*)"?\}`).FindStringSubmatch(sh)
+		if m == nil {
+			t.Fatalf("the script no longer sets %s with a default", name)
+		}
+		return m[1]
+	}
+	for _, n := range []string{"OLD_USER", "NEW_USER", "SHARED", "PORT", "BIN_DIR"} {
+		if v := def(n); !strings.Contains(rb, "`"+v+"`") {
+			t.Errorf("the runbook does not name %s's default %q", n, v)
+		}
+	}
+	// the unit the script writes, both ways: every line of the script's heredoc is in the runbook's block and every line of the runbook's block is in the heredoc
+	scriptUnit, runbookUnit := heredocUnit(t, sh), runbookUnitBlock(t, rb)
+	for _, line := range scriptUnit {
+		if !inList(runbookUnit, line) {
+			t.Errorf("the script writes the unit line %q and the runbook's block does not show it", line)
+		}
+	}
+	for _, line := range runbookUnit {
+		if !inList(scriptUnit, line) {
+			t.Errorf("the runbook shows the unit line %q and the script does not write it", line)
+		}
+	}
+	for _, line := range []string{"UMask=0007", "NoNewPrivileges=yes", "ExecStart=/usr/local/lib/cirak-opencode/opencode serve --hostname 127.0.0.1 --port 4196"} {
+		if !inList(scriptUnit, line) {
+			t.Errorf("the script's unit lost %q", line)
+		}
+	}
+	// the environment file: the runbook says what the script does, whichever it is (D102 / #1643: the script of the day decides, so whoever lands second fails here and updates both)
+	scriptEnv := strings.Contains(strings.Join(scriptUnit, "\n"), "EnvironmentFile") || strings.Contains(sh, "opencode.env")
+	runbookEnv := strings.Contains(rb, "EnvironmentFile") || strings.Contains(rb, "opencode.env")
+	if scriptEnv != runbookEnv {
+		t.Errorf("the script mentions an environment file: %v; the runbook does: %v", scriptEnv, runbookEnv)
+	}
+	if !scriptEnv && !strings.Contains(rb, "no Basic-auth password") {
+		t.Error("the script writes no environment file and the runbook does not say that the server has no Basic-auth password")
+	}
+	// the script is the way: it uses access lists and no group; the runbook's claims about it hold
+	// what the runbook says the lists are, read back from the script: the entry on the workspace and the later-entries default, -P on every setfacl, the copy of a file with a second name
+	for _, pair := range [][2]string{{`u:$NEW_USER:--x,d:u:$NEW_USER:---`, "`u:cirak-oc:--x`"}, {`u:$NEW_USER:--x,d:u:$NEW_USER:---`, "`d:u:cirak-oc:---`"}, {`setfacl -P -m "u:$NEW_USER:---"`, "`u:cirak-oc:---`"}, {`.h1-later`, "`.h1-later`"}, {`.h1-copy`, "copied to a file of its own"}} {
+		if !strings.Contains(sh, pair[0]) {
+			t.Errorf("the script no longer has %q, which the runbook states", pair[0])
+		}
+		if !strings.Contains(rb, pair[1]) {
+			t.Errorf("the runbook does not state %q (the script has %q)", pair[1], pair[0])
+		}
+	}
+	for _, m := range regexp.MustCompile(`setfacl -[A-Za-z]+`).FindAllString(sh, -1) {
+		if m != "setfacl -P" {
+			t.Errorf("the script has %q without -P first: a link would be followed, and the runbook says none is", m)
+		}
+	}
+	for _, want := range []string{"setfacl", "chown -R -P -h --from=", "legacy_tiocsti", "git config --global --add safe.directory"} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("the script no longer has %q, which the runbook relies on", want)
+		}
+	}
+	for _, bad := range []string{"groupadd", "usermod -aG", "chgrp", "systemctl restart user@"} {
+		if strings.Contains(sh, bad) {
+			t.Errorf("the script has %q: the runbook says there is no shared group and no manager restart", bad)
+		}
+	}
+	if strings.Contains(sh, "user@$(id -u \"$OLD_USER\")") || strings.Contains(sh, "user@$OLD_UID") {
+		t.Error("the script restarts the Bridge's own service manager: the runbook says it does not")
+	}
+}
+
+// What PR #1605 (review of #1600) said and D102 leaves true stays in the runbook; what the script closes now is gone.
+func TestRunbookKeepsWhatIsStillTrueAfterD102(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	for _, want := range []string{"**What is made later in the workspace.**", "`d:u:cirak-oc:---`", "**The shared roots are code the Bridge's user runs.**", "`.git/hooks`", "`core.fsmonitor`", "`core.sshCommand`"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lost %q, which D102 leaves true", want)
+		}
+	}
+	for _, gone := range []string{"**Other entries beside the shared roots.**", "**Everything of the Bridge's home that is world-readable.**", "**A directory made later in the workspace.**"} {
+		if strings.Contains(rb, gone) {
+			t.Errorf("the runbook still has %q: the script's check and probes close it", gone)
+		}
+	}
+}
+
+// heredocUnit is the lines of the unit the script writes (the heredoc that becomes opencode.service), with its variables as the script's defaults give them.
+func heredocUnit(t *testing.T, sh string) []string {
+	t.Helper()
+	i := strings.Index(sh, "> ~/.config/systemd/user/opencode.service' <<EOF\n")
+	if i < 0 {
+		t.Fatal("the script no longer writes opencode.service from a heredoc: update the runbook and this test")
+	}
+	body := sh[i+len("> ~/.config/systemd/user/opencode.service' <<EOF\n"):]
+	body = body[:strings.Index(body, "\nEOF\n")]
+	var out []string
+	for _, l := range strings.Split(body, "\n") {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		l = strings.NewReplacer("$BIN", "/usr/local/lib/cirak-opencode/opencode", "$PORT", "4196").Replace(l)
+		out = append(out, l)
+	}
+	return out
+}
+
+// runbookUnitBlock is the lines of the first ```ini block of the runbook.
+func runbookUnitBlock(t *testing.T, rb string) []string {
+	t.Helper()
+	i := strings.Index(rb, "```ini\n")
+	if i < 0 {
+		t.Fatal("the runbook has no ini block for the unit")
+	}
+	body := rb[i+len("```ini\n"):]
+	body = body[:strings.Index(body, "```")]
+	var out []string
+	for _, l := range strings.Split(body, "\n") {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func inList(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Sections 2, 3, 8 and 9 (review #1651 P2-2): the order of apply, the refusals of check, the way back of the cut-over, what rollback drops and the positive control of the probes
+// are read back from the script, so a change of the script in any of them fails here until the runbook follows (and a change of the runbook alone fails too).
+func TestRunbookPinsTheScriptsOrderRefusalsAndWayBack(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	sh := docText(t, "scripts/ops/opencode-separate-user.sh")
+	// 1. the order of apply: the script's call sequence is the one the runbook numbers, step by step
+	m := regexp.MustCompile(`(?m)^    (make_users; [a-z_; ]+)$`).FindStringSubmatch(sh)
+	if m == nil {
+		t.Fatal("the script's apply line was not found")
+	}
+	order := []struct{ fn, marker string }{
+		{"make_users", "1. **The user.**"}, {"quiet_new_user", "2. **Nothing of the new user runs.**"}, {"install_binary", "3. **The binary.**"},
+		{"share_roots", "4. **The workspace lists**"}, {"new_home", "5. **The new user's home**"}, {"start_new_manager", "6. **Linger and its manager.**"},
+		{"cut_over", "7. **The cut-over.**"}, {"verify", "8. **`verify`**"},
+	}
+	var want []string
+	for _, o := range order {
+		want = append(want, o.fn)
+	}
+	if got := strings.Split(m[1], "; "); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("the script's apply order is %v, the runbook's steps are numbered for %v", got, want)
+	}
+	last := -1
+	for _, o := range order {
+		i := strings.Index(rb, o.marker)
+		if i < 0 || i < last {
+			t.Errorf("the runbook's step %q is missing or out of order", o.marker)
+		}
+		last = i
+	}
+	// 2. what check refuses: a snippet of each refusal in the script and its words in the runbook's section 2 (the tools are read from the script's own list)
+	sec2 := rb[strings.Index(rb, "## 2. First look"):strings.Index(rb, "## 3. What `apply` does")]
+	for _, r := range []struct{ script, runbook string }{
+		{`dev.tty.legacy_tiocsti is on`, "`dev.tty.legacy_tiocsti` is on"},
+		{`$WS is not a directory`, "is not a directory or is a link"},
+		{`$OLD_USER has no unit $s`, "`cirak-console.service`"},
+		{`a Cirak unit depends on $UNIT`, "a Cirak unit depends on `opencode.service`"},
+		{`$d is not searchable for other users`, "a parent of the workspace is not searchable"},
+		{`is open to other users`, "the old user's home or the workspace is open to other users"},
+		{`has access list entries of others`, "an access list entry of anybody but the two users"},
+		{`has a second name elsewhere`, "has a second name elsewhere"},
+		{`is not a directory"; bad=1`, "a shared directory is missing, is a link or does not belong to"},
+		{`is in another group than its own`, "is in a group other than its own"},
+		{`nobody listens on 127.0.0.1`, "nobody listens on `127.0.0.1:4196`"},
+	} {
+		if !strings.Contains(sh, r.script) {
+			t.Errorf("the script no longer refuses with %q: update section 2", r.script)
+		}
+		if !strings.Contains(sec2, r.runbook) {
+			t.Errorf("section 2 does not state the refusal %q (the script has %q)", r.runbook, r.script)
+		}
+	}
+	if tools := regexp.MustCompile(`for s in ([a-z ]+); do command -v`).FindStringSubmatch(sh); tools == nil {
+		t.Error("the script's list of required tools was not found")
+	} else {
+		for _, tool := range strings.Fields(tools[1]) {
+			if !strings.Contains(sec2, "`"+tool+"`") {
+				t.Errorf("section 2 does not name the required tool %s", tool)
+			}
+		}
+	}
+	// 3. the way back: the cut-over returns to the old server for each failure it names, and says so
+	cut := sh[strings.Index(sh, "cut_over() {"):]
+	cut = cut[:strings.Index(cut, "\n}\n")]
+	for _, want := range []string{"trap 'back_to_old; exit 1' ERR INT TERM HUP", `wait_listener "$uid" || { back_to_old; die`, `then back_to_old; die "the Bridge is not running"`} {
+		if !strings.Contains(cut, want) {
+			t.Errorf("the cut-over no longer has %q: the way back of section 3 step 7 is not the script's", want)
+		}
+	}
+	if !strings.Contains(rb, "the script **starts the old server again**") {
+		t.Error("section 3 step 7 does not say that the script starts the old server again")
+	}
+	// 4. rollback: the old server first, then the lists; every list in the shared directories goes, also one added by hand
+	if !strings.Contains(sh, "rollback) back_to_old; undo_access ;;") {
+		t.Error("rollback is no longer back_to_old then undo_access")
+	}
+	und := sh[strings.Index(sh, "undo_access() {"):]
+	und = und[:strings.Index(und, "\n}\n")]
+	if !regexp.MustCompile(`find -P "\$WS/\$s" \\\( -type d -o -type f \\\) -exec setfacl -P -b`).MatchString(und) {
+		t.Error("rollback no longer drops every list in the shared directories")
+	}
+	sec9 := rb[strings.Index(rb, "## 9. Rollback"):strings.Index(rb, "## 10. What the doctor")]
+	for _, want := range []string{"**every** list, also one added by hand since", "the new server is disabled and stopped", "**keeps the lists** until it ends"} {
+		if !strings.Contains(strings.ToLower(sec9), strings.ToLower(want)) {
+			t.Errorf("section 9 lacks %q", want)
+		}
+	}
+	// 5. the probes: private() carries the positive control, and the runbook says every probe has one (and which has none)
+	priv := sh[strings.Index(sh, "private() {"):]
+	priv = priv[:strings.Index(priv, "\n}\n")]
+	if !strings.Contains(priv, `expect "control: $OLD_USER reads $1"`) {
+		t.Error("private() no longer carries the positive control: the runbook's probe table says it does")
+	}
+	if !strings.Contains(rb, "prints `control:` for each control") {
+		t.Error("section 8 does not say that the script prints a `control:` line for each control")
+	}
+}
+
+// Review #1651 P2-1: in a shared root a default entry replaces the umask, so the runbook must not call 0007 "as private as 0077", and must say that only an explicit mode
+// makes a file private there (and then the Bridge's user loses it too), with the mitigation that the workspace is closed to others.
+func TestRunbookSaysTheUmaskDoesNotMakeASecretPrivateInASharedRoot(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	if strings.Contains(rb, "so it is as private as `0077`") {
+		t.Error("the runbook says 0007 is as private as 0077, which does not hold in a shared root")
+	}
+	for _, want := range []string{"`umask 077` does not make a file private in a shared root", "Only an explicit mode makes a file private there, and then the Bridge's user loses it too", "`$WS` is closed to others"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks %q", want)
+		}
+	}
+}
+
+// #1665 / #1643: the carried-variables file of the script is in the runbook with what the script does to it: the names that are never carried (read from the script's
+// own list), the 0600 file written by the new user, the EnvironmentFile= with the dash, the multi-line stop, the probe, and that rollback keeps the home with the keys.
+func TestRunbookFollowsTheCarriedVariablesOfTheScript(t *testing.T) {
+	rb := docText(t, "docs/deploy/OPENCODE-SEPARATE-USER.md")
+	sh := docText(t, "scripts/ops/opencode-separate-user.sh")
+	m := regexp.MustCompile(`(?m)^    HOME\|[^)]*\) return 1 ;;$`).FindString(sh)
+	if m == "" {
+		t.Fatal("the script's own_variable list was not found: update the runbook and this test")
+	}
+	listed := strings.Split(strings.TrimSuffix(strings.TrimSpace(m), ") return 1 ;;"), "|")
+	if !strings.Contains(sh, "env_names \"$opid\" | grep -c '^OPENCODE_SERVER_'") {
+		t.Error("check no longer refuses an OPENCODE_SERVER_* variable of the server: the runbook says it is never carried because it is refused")
+	}
+	for _, n := range []string{"OPENCODE_SERVER_*", "CIRAK_*", "LD_*", "NODE_OPTIONS"} {
+		if n != "OPENCODE_SERVER_*" && !inList(listed, n) {
+			t.Errorf("the script's own_variable list no longer excludes %s (the runbook says it is never carried)", n)
+		}
+		if !strings.Contains(rb, "`"+n+"`") {
+			t.Errorf("the script never carries %s and the runbook does not name it", n)
+		}
+	}
+	for _, want := range []string{"never carried", "carry_variables", "~/.config/cirak-oc/opencode.env", "`0600`", "`EnvironmentFile=-`", "more than one line", "the server has the variable X", "`rollback` does not remove them"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("the runbook lacks %q (the script carries variables into opencode.env)", want)
+		}
+	}
+	for _, want := range []string{"umask 077; mkdir -p ~/.config/cirak-oc", `expect "the server has the variable $e" grep -qxF`, "has more than one line"} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("the script no longer has %q: update the runbook's carried-variables text", want)
+		}
 	}
 }

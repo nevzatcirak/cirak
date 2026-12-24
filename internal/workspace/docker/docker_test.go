@@ -31,24 +31,33 @@ const (
 
 type fakeFS struct {
 	files     map[string]FileInfo
-	groups    map[string]uint32
 	free      uint64
 	fstype    string
 	options   []string
-	chowns    []string
 	chmods    []string
+	setACLs   []string // every SetACL call, def lists marked with a trailing "/default"
 	mkdirs    []string
 	removed   []string // RemoveAll calls (W6)
 	removeErr error
 	lstatErr  map[string]error // a path whose Lstat fails with this error (W6: an error that is not "does not exist")
-	chownErr  map[string]error // a path whose Chown fails with this error (review #1565 P3-1: the Claude seed's group shape)
+	setACLErr map[string]error // a path whose SetACL fails with this error (the Claude seed's file shape)
+	aclErr    error            // ACLSupported's answer
+}
+
+// idDirInfo is `<state>/<id>` as PinDirs leaves it: the Bridge's, 0710, exactly the daemon's search entry.
+func idDirInfo() FileInfo {
+	return FileInfo{Mode: os.ModeDir | 0o710, UID: 1000, GID: 1000, Access: TraverseACL(1005)}
+}
+
+// stateDirInfo is the state directory as the operator makes it (the runbook's setfacl line): the Bridge's, 0710, exactly the daemon's search entry.
+func stateDirInfo() FileInfo {
+	return FileInfo{Mode: os.ModeDir | 0o710, UID: 1000, GID: 1000, Access: TraverseACL(1005)}
 }
 
 func newFakeFS() *fakeFS {
 	f := &fakeFS{
-		files:  map[string]FileInfo{state: {Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}},
-		groups: map[string]uint32{"cirak-wsx": 2000},
-		free:   200 << 30, fstype: "xfs", options: []string{"rw", "prjquota"},
+		files: map[string]FileInfo{state: stateDirInfo()},
+		free:  200 << 30, fstype: "xfs", options: []string{"rw", "prjquota"},
 	}
 	f.socket("/run/user/1005/docker.sock", 1005)
 	return f
@@ -56,9 +65,9 @@ func newFakeFS() *fakeFS {
 
 // socket puts a socket of that owner in the tree: its directory is the owner's (0700) and every ancestor is root's (0755), as on a host.
 func (f *fakeFS) socket(path string, owner uint32) {
-	f.files[path] = FileInfo{Mode: os.ModeSocket | 0o660, UID: owner, GID: 2000}
+	f.files[path] = FileInfo{Mode: os.ModeSocket | 0o660, UID: owner, GID: owner, Access: SocketACL(1000)}
 	dir := filepath.Dir(path)
-	f.files[dir] = FileInfo{Mode: os.ModeDir | 0o700, UID: owner, GID: owner}
+	f.files[dir] = FileInfo{Mode: os.ModeDir | 0o710, UID: owner, GID: owner, Access: SocketDirACL(1000)}
 	for d := filepath.Dir(dir); ; d = filepath.Dir(d) {
 		f.files[d] = FileInfo{Mode: os.ModeDir | 0o755, UID: 0, GID: 0}
 		if d == "/" {
@@ -90,18 +99,33 @@ func (f *fakeFS) CreateFile(p string, perm os.FileMode) error {
 	f.files[p] = FileInfo{Mode: perm, UID: 1000, GID: 1000}
 	return nil
 }
-func (f *fakeFS) Chown(p string, uid, gid int) error {
-	f.chowns = append(f.chowns, p)
-	if err := f.chownErr[p]; err != nil {
+func (f *fakeFS) SetACL(p string, def bool, a ACL) error {
+	if def {
+		f.setACLs = append(f.setACLs, p+"/default")
+	} else {
+		f.setACLs = append(f.setACLs, p)
+	}
+	if err := f.setACLErr[p]; err != nil {
 		return err
 	}
-	i := f.files[p]
-	if gid >= 0 {
-		i.GID = uint32(gid)
+	i, ok := f.files[p]
+	if !ok { // a path the rigs wrote for real (the profile and seed writers): the Bridge's file, as a real write leaves it
+		i = FileInfo{Mode: 0o600, UID: 1000, GID: 1000, Nlink: 1}
+	}
+	if def {
+		i.Default = a
+	} else {
+		i.Access = a
+		for _, e := range a { // the file system moves the mode's group bits to the mask
+			if e.Tag == ACLMask {
+				i.Mode = i.Mode&^0o070 | os.FileMode(e.Perm)<<3
+			}
+		}
 	}
 	f.files[p] = i
 	return nil
 }
+func (f *fakeFS) ACLSupported(string) error { return f.aclErr }
 func (f *fakeFS) RemoveAll(p string) error {
 	f.removed = append(f.removed, p)
 	for k := range f.files {
@@ -117,12 +141,6 @@ func (f *fakeFS) Chmod(p string, m os.FileMode) error {
 	i.Mode = i.Mode&os.ModeType | m&^os.ModeType | m&(os.ModeSetgid|os.ModeSetuid|os.ModeSticky)
 	f.files[p] = i
 	return nil
-}
-func (f *fakeFS) LookupGroup(n string) (uint32, error) {
-	if g, ok := f.groups[n]; ok {
-		return g, nil
-	}
-	return 0, errors.New("no such group")
 }
 func (f *fakeFS) FreeBytes(string) (uint64, error)         { return f.free, nil }
 func (f *fakeFS) Backing(string) (string, []string, error) { return f.fstype, f.options, nil }
@@ -269,66 +287,6 @@ func TestTheCreateBodyNeverHasWhatSection73Forbids(t *testing.T) {
 	}
 }
 
-// ---- directories (7.1: cirak-wsx, 2770, never the primary group) ---------------------------------------------------------------------------------------------
-
-func TestPinDirsCreatesTheThreeDirectoriesWithTheDedicatedGroup(t *testing.T) {
-	f := newFakeFS()
-	if err := PinDirs(f, state, wsA, "cirak-wsx", 1000, 1000); err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range []string{"work", "claude", "opencode"} {
-		i, ok := f.files[state+"/"+string(wsA)+"/"+d]
-		if !ok || !i.Mode.IsDir() || i.Mode.Perm() != 0o770 || i.Mode&os.ModeSetgid == 0 || i.GID != 2000 {
-			t.Errorf("%s: %+v", d, i)
-		}
-	}
-	if i := f.files[state+"/"+string(wsA)]; i.Mode.Perm() != 0o700 {
-		t.Errorf("the workspace directory is %v, want 0700 (the password file lives there)", i.Mode)
-	}
-	// a second call changes nothing (idempotent) and touches no existing directory
-	before := len(f.chmods) + len(f.chowns)
-	if err := PinDirs(f, state, wsA, "cirak-wsx", 1000, 1000); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.chmods)+len(f.chowns) != before {
-		t.Fatal("an existing directory was chmod-ed or chown-ed")
-	}
-}
-
-func TestPinDirsRefusesAWrongGroupOrAnUnsafeDirectory(t *testing.T) {
-	// never the Bridge's primary group
-	f := newFakeFS()
-	f.groups["cirak-wsx"] = 1000
-	wantErr(t, PinDirs(f, state, wsA, "cirak-wsx", 1000, 1000), workspace.CodeForbidden, workspace.ReasonOwnership)
-	// the group does not exist
-	g := newFakeFS()
-	delete(g.groups, "cirak-wsx")
-	wantErr(t, PinDirs(g, state, wsA, "cirak-wsx", 1000, 1000), workspace.CodeForbidden, workspace.ReasonOwnership)
-	// an existing directory that is not as pinned is refused, never repaired
-	for name, info := range map[string]FileInfo{
-		"world readable": {Mode: os.ModeDir | os.ModeSetgid | 0o775, UID: 1000, GID: 2000},
-		"no setgid":      {Mode: os.ModeDir | 0o770, UID: 1000, GID: 2000},
-		"wrong group":    {Mode: os.ModeDir | os.ModeSetgid | 0o770, UID: 1000, GID: 1000},
-		"a link":         {Mode: os.ModeSymlink | 0o777, UID: 1000, GID: 2000},
-		"a file":         {Mode: 0o770, UID: 1000, GID: 2000},
-		"another owner":  {Mode: os.ModeDir | os.ModeSetgid | 0o770, UID: 4242, GID: 2000},
-	} {
-		h := newFakeFS()
-		h.files[state+"/"+string(wsA)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}
-		h.files[state+"/"+string(wsA)+"/work"] = info
-		wantErr(t, PinDirs(h, state, wsA, "cirak-wsx", 1000, 1000), workspace.CodeForbidden, workspace.ReasonOwnership)
-		if len(h.chmods)+len(h.chowns) != 0 {
-			t.Errorf("%s: an existing directory was repaired", name)
-		}
-	}
-	// a state directory that is not private is refused
-	for _, bad := range []os.FileMode{os.ModeDir | 0o755, os.ModeDir | 0o770, os.ModeDir | 0o777} {
-		h := newFakeFS()
-		h.files[state] = FileInfo{Mode: bad, UID: 1000, GID: 1000}
-		wantErr(t, PinDirs(h, state, wsA, "cirak-wsx", 1000, 1000), workspace.CodeForbidden, workspace.ReasonOwnership)
-	}
-}
-
 // ---- disk quota or watermark (7.6) ------------------------------------------------------------------------------------------------------------------------------
 
 func TestTheWatermarkRefusesWhenTheFileSystemIsTooFull(t *testing.T) {
@@ -425,7 +383,7 @@ func newRig(t *testing.T, mod func(*Config)) *rig {
 	}
 	st := &memState{}
 	cfg := Config{
-		Socket: d.Socket, BridgeID: bridg, StateDir: state, Group: "cirak-wsx", BridgeUID: 1000, BridgeGID: 1000, Templates: ts, Registry: workspace.NewRegistry(st),
+		Socket: d.Socket, BridgeID: bridg, StateDir: state, BridgeUID: 1000, Templates: ts, Registry: workspace.NewRegistry(st),
 		CheckRoot: func(_ context.Context, r string) error {
 			if r == "/srv/work/proj" {
 				return nil
@@ -787,7 +745,7 @@ func TestNewValidatesItsConfigurationAndTheSocketAtStart(t *testing.T) {
 	f.socket(d.Socket, 1005)
 	f.files[d.Socket] = FileInfo{Mode: os.ModeSocket | 0o660, UID: 0, GID: 0} // root-owned: refused at construction
 	ts, _ := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{}}`))
-	base := Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, Group: "cirak-wsx", BridgeUID: 1000, BridgeGID: 1000, Templates: ts, Registry: workspace.NewRegistry(&memState{}), MaxWorkspaces: 8, FS: f}
+	base := Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, BridgeUID: 1000, Templates: ts, Registry: workspace.NewRegistry(&memState{}), MaxWorkspaces: 8, FS: f}
 	_, err := New(base)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonDaemonSocket)
 	f.socket(d.Socket, 1005)
@@ -802,7 +760,6 @@ func TestNewValidatesItsConfigurationAndTheSocketAtStart(t *testing.T) {
 		"no templates":              func(c *Config) { c.Templates = nil },
 		"no file system":            func(c *Config) { c.FS = nil },
 		"a zero workspace cap":      func(c *Config) { c.MaxWorkspaces = 0 },
-		"a group name with a slash": func(c *Config) { c.Group = "a/b" },
 		"the Bridge's own uid is 0": func(c *Config) { c.BridgeUID = 0 },
 	} {
 		c := base
@@ -1043,9 +1000,9 @@ func TestTheSocketsAncestorsAreTheOwnersOrRootsAndNobodyElseCanWriteThem(t *test
 	}
 	// what is fine: a root-owned parent that nobody else can write, and the owner's own chain
 	f := newFakeFS()
-	f.files["/run/user/1005"] = FileInfo{Mode: os.ModeDir | 0o755, UID: 0, GID: 0}
+	f.files["/run/user/1005"] = FileInfo{Mode: os.ModeDir | 0o710, UID: 0, GID: 0, Access: SocketDirACL(1000)}
 	if err := CheckSocket(f, sock, 1000); err != nil {
-		t.Fatalf("a root-owned 0755 parent: %v", err)
+		t.Fatalf("a root-owned parent with the Bridge's entry: %v", err)
 	}
 	g := newFakeFS()
 	g.socket("/home/cirak-ws/.docker/run/docker.sock", 1005)

@@ -216,7 +216,7 @@ func TestAPasswordFileThatIsNotTheBridgesPrivateRegularFileRefusesTheCreate(t *t
 	} {
 		r := newOCRig(t, nil)
 		// the workspace directory exists already, as it does after a failed create
-		r.fs.files[r.wsDir(wsA)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}
+		r.fs.files[r.wsDir(wsA)] = idDirInfo()
 		r.fs.files[file] = fi
 		_, err := r.p.Create(context.Background(), spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)
@@ -226,7 +226,7 @@ func TestAPasswordFileThatIsNotTheBridgesPrivateRegularFileRefusesTheCreate(t *t
 	}
 	// a private regular file of the Bridge's is kept as it is
 	r := newOCRig(t, nil)
-	r.fs.files[r.wsDir(wsA)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}
+	r.fs.files[r.wsDir(wsA)] = idDirInfo()
 	r.fs.files[file] = FileInfo{Mode: 0o600, UID: 1000, GID: 1000, Nlink: 1}
 	if _, err := r.p.Create(context.Background(), spec); err != nil || len(r.o.writes) != 1 {
 		t.Fatalf("an existing private file: %v, writes %v (only the proxy configuration is new)", err, r.o.writes)
@@ -841,7 +841,7 @@ func TestAnExistingPasswordFileWithAnotherHardLinkRefusesTheCreate(t *testing.T)
 	file := state + "/" + string(wsA) + "/opencode.password"
 	for name, n := range map[string]uint32{"two links": 2, "many links": 7, "the count unknown": 0} {
 		r := newOCRig(t, nil)
-		r.fs.files[r.wsDir(wsA)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}
+		r.fs.files[r.wsDir(wsA)] = idDirInfo()
 		r.fs.files[file] = FileInfo{Mode: 0o600, UID: 1000, GID: 1000, Nlink: n}
 		_, err := r.p.Create(context.Background(), spec)
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonOwnership)

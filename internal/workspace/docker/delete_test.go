@@ -323,7 +323,7 @@ func TestTheArtifactDirectoryMayNotBeTheStateDirectoryOrNestedWithIt(t *testing.
 		f := newFakeFS()
 		f.socket(d.Socket, 1005)
 		ts, _ := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{"go-worker":{"image":"` + image + `","harnesses":["opencode"],"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20}}}`))
-		_, err := New(Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, Group: "cirak-wsx", BridgeUID: 1000, BridgeGID: 1000, Templates: ts, Registry: workspace.NewRegistry(&memState{}),
+		_, err := New(Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, BridgeUID: 1000, Templates: ts, Registry: workspace.NewRegistry(&memState{}),
 			MaxWorkspaces: 8, FS: f, Delete: &DeleteConfig{ArtifactDir: art}})
 		if err == nil {
 			t.Errorf("%s: accepted: an export could be deleted with its workspace", name)

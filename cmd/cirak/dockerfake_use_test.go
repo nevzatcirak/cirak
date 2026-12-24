@@ -24,8 +24,8 @@ func (m *memStateStore) Remove(context.Context, workspace.ID) error          { r
 func TestTheProviderListsWhatTheSharedFakeDaemonHolds(t *testing.T) {
 	d := dockerfake.New(t, dockerfake.Paths{APIVersion: docker.APIVersion, WrapperPath: docker.WrapperPath, ClaudePath: docker.ClaudePath, AgentPath: docker.AgentPath, AppsMount: docker.AppsMount})
 	// the daemon's socket and every directory above it are root's and closed to others, the socket the daemon user's (7.1)
-	files := map[string]docker.FileInfo{d.Socket: {Mode: os.ModeSocket | 0o660, UID: 1005, GID: 2000}}
-	files[filepath.Dir(d.Socket)] = docker.FileInfo{Mode: os.ModeDir | 0o700, UID: 1005, GID: 1005} // the daemon user's own directory, closed to others
+	files := map[string]docker.FileInfo{d.Socket: {Mode: os.ModeSocket | 0o660, UID: 1005, GID: 1005, Access: docker.SocketACL(1000)}}
+	files[filepath.Dir(d.Socket)] = docker.FileInfo{Mode: os.ModeDir | 0o710, UID: 1005, GID: 1005, Access: docker.SocketDirACL(1000)} // the daemon user's own directory: the Bridge may search it
 	for dir := filepath.Dir(filepath.Dir(d.Socket)); ; dir = filepath.Dir(dir) {
 		files[dir] = docker.FileInfo{Mode: os.ModeDir | 0o755}
 		if dir == "/" {
@@ -38,7 +38,7 @@ func TestTheProviderListsWhatTheSharedFakeDaemonHolds(t *testing.T) {
 	}
 	id := workspaceIDFor("bridge-smoke", "/srv/go")
 	st := &memStateStore{recs: []workspace.Record{{ID: id, Template: "go-worker", Root: "/srv/go", Status: workspace.StatusStopped}}}
-	p, err := docker.New(docker.Config{Socket: d.Socket, BridgeID: "bridge-smoke", StateDir: t.TempDir(), Group: "cirak-wsx", BridgeUID: 1000, BridgeGID: 1000, Templates: ts,
+	p, err := docker.New(docker.Config{Socket: d.Socket, BridgeID: "bridge-smoke", StateDir: t.TempDir(), BridgeUID: 1000, Templates: ts,
 		Registry: workspace.NewRegistry(st), MaxWorkspaces: 8, FS: cmdFS{files: files}, Peer: func(net.Conn) (uint32, error) { return 1005, nil }})
 	if err != nil {
 		t.Fatal(err)

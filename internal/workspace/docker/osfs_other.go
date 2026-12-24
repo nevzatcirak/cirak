@@ -17,9 +17,12 @@ var errNotLinux = errors.New("the Docker provider needs Linux")
 func (osFS) Lstat(string) (FileInfo, error)           { return FileInfo{}, errNotLinux }
 func (osFS) Mkdir(string, os.FileMode) error          { return errNotLinux }
 func (osFS) CreateFile(string, os.FileMode) error     { return errNotLinux }
-func (osFS) Chown(string, int, int) error             { return errNotLinux }
+func (osFS) SetACL(string, bool, ACL) error           { return errNotLinux }
+func (osFS) ACLSupported(string) error                { return errNotLinux }
 func (osFS) Chmod(string, os.FileMode) error          { return errNotLinux }
 func (osFS) RemoveAll(string) error                   { return errNotLinux }
-func (osFS) LookupGroup(string) (uint32, error)       { return 0, errNotLinux }
 func (osFS) FreeBytes(string) (uint64, error)         { return 0, errNotLinux }
 func (osFS) Backing(string) (string, []string, error) { return "", nil, errNotLinux }
+
+// ReadACLFile is not available off Linux: every list is unknown.
+func ReadACLFile(*os.File) (access, def ACL, unknown bool) { return nil, nil, true }
