@@ -289,3 +289,38 @@ func TestDockerStartupResolvesLinksBeforeComparingTheStateAndOverlayDirectories(
 		t.Errorf("a link to a different directory: %v", err)
 	}
 }
+
+// #1668 P3-1 (task #1694): an approved root that is the state directory, contains it or lies inside it would let host sessions see the workspace trees (the per-call check only
+// fences what is under the state directory); the docker startup refuses the overlap. A sibling root is fine.
+func TestDockerStartupRefusesAnApprovedRootThatOverlapsTheStateDirectory(t *testing.T) {
+	uid := os.Geteuid()
+	base := realDir(t)
+	state := filepath.Join(base, "srv", "ws")
+	for name, root := range map[string]string{
+		"the state directory itself": state,
+		"a root that contains it":    filepath.Join(base, "srv"),
+		"a root inside it":           filepath.Join(state, "x"),
+	} {
+		env, sock := dockerStartupEnv(t, state, filepath.Join(base, "ov"))
+		withRoots := func(k string) string {
+			if k == "CIRAK_ALLOWED_ROOTS" {
+				return filepath.Join(base, "other") + string(os.PathListSeparator) + root
+			}
+			return env(k)
+		}
+		_, err := workspaceStartupWith(withRoots, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")})
+		if err == nil || !strings.Contains(err.Error(), "workspace.state_dir") || !strings.Contains(err.Error(), "CIRAK_ALLOWED_ROOTS") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	env, sock := dockerStartupEnv(t, state, filepath.Join(base, "ov"))
+	sibling := func(k string) string {
+		if k == "CIRAK_ALLOWED_ROOTS" {
+			return filepath.Join(base, "srv", "wsx")
+		}
+		return env(k)
+	}
+	if _, err := workspaceStartupWith(sibling, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err != nil {
+		t.Errorf("a sibling root: %v", err)
+	}
+}
