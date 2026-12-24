@@ -9,7 +9,8 @@ import (
 // ADR-038 A4 CN1 (D100): the Connections card of a profile and the expiry banners. The card READS state: whether the secret of each account is there, when it expires, and one
 // closed word that says why its Connect is not available. It draws a control only for an account whose handler exists (no dead button): CN5 added GitHub's (a Connect and a
 // Cancel, the code and the link while a flow runs); CN3 and CN4 add Claude's with their routes. Nothing here can carry a value: the model has no field for one, and the one
-// short-lived thing it carries, a device code, is shown to the operator who pressed Connect and to nobody else.
+// short-lived thing it carries, a device code, is drawn only for the operator who pressed Connect: the page compares the flow's starter with the operator of the request (the gate's
+// X-Cirak-Operator), and a flow whose starter is not known, or a reader whose name is not known, gets no code.
 
 // ConnectWords is the closed word of each account's Connect, chosen by the Bridge from the rule of internal/profiles (socket_off, same_user, owner_unknown,
 // no_helper_runtime, no_client_id, not_built, or "enabled"). An empty or unknown word is read as the fail-closed one, and "enabled" draws controls only for GitHub, the one
@@ -17,10 +18,10 @@ import (
 type ConnectWords struct{ Claude, ClaudeLogin, GitHub string }
 
 // ConnectFlow is the Bridge's one running or last GitHub device flow (internal/githubflow), for the profile it belongs to. State is "connecting" or "idle"; End is the closed word of
-// the last ending ("" if none). Code is the user code, Link the configured verification address (never one taken from GitHub's answer), SecondsLeft the time before the code expires.
+// the last ending ("" if none). Code is the user code, Link the configured verification address (never one taken from GitHub's answer), SecondsLeft the time before the code expires. Starter is the operator who pressed Connect while the flow runs; the code is drawn only for a reader with that name.
 type ConnectFlow struct {
-	Profile, State, End, Code, Link string
-	SecondsLeft                     int
+	Profile, State, End, Code, Link, Starter string
+	SecondsLeft                              int
 }
 
 // maxBannerLines bounds the banner of a page; more are counted, not listed.
@@ -59,6 +60,7 @@ var connSentences = map[string]string{
 	"not_built":         "%s is not available in this version. Paste a token with the form below.",
 	"enabled":           "%s with a code: press the button, open the link and type the code shown here on GitHub's page. Nothing is typed or pasted on this page.",
 	"connect_busy":      "Another profile is connecting GitHub right now. Only one connect runs at a time.",
+	"connect_other":     "A connection is in progress, started by another operator. The code is shown only to the operator who pressed Connect.",
 }
 
 // connEnds says what the last GitHub flow's closed ending means and what to do; "connected" needs no sentence, the row says it.
@@ -79,15 +81,18 @@ var connEnds = map[string]string{
 // githubScope is what the GitHub row says about reach, always, enabled or not: the label and the line the maintainer asked for (D100 item 2).
 const githubScope = "All my repositories: this connects your whole GitHub account, so the workspaces of this profile can reach every repository you can. Least privilege: no. A fine-grained token of one repository, pasted below, stays the default."
 
+// githubReplace is said before the press when a github_token is already held: the button replaces it at once, and the new one is not limited to the repository the held one was.
+const githubReplace = "A GitHub token is held for this profile. Connect replaces it at once, and the new token reaches all your repositories, not only the one the held token may."
+
 const githubLure = "Open this link only if you pressed Connect just now, and enter exactly this code. GitHub shows the name of the app you are approving."
 
 // connWord maps what a source said to a word of the table: an empty word, "enabled" for an account whose handler does not exist, and a word nobody knows are read as the
-// fail-closed ones. connect_busy is the card's own word, never a source's.
+// fail-closed ones. connect_busy and connect_other are the card's own words, never a source's.
 func connWord(id, w string) string {
 	if w == "" || (w == "enabled" && id != "github") {
 		return "not_built"
 	}
-	if _, ok := connSentences[w]; !ok || w == "connect_busy" {
+	if _, ok := connSentences[w]; !ok || w == "connect_busy" || w == "connect_other" {
 		return "owner_unknown"
 	}
 	return w
@@ -101,6 +106,7 @@ type connRow struct {
 	// GitHub's controls: the scope line, the end of the last flow, the code with its link and time, and which buttons exist. A button is drawn only when the page also loads
 	// its script (a page without it would show a dead button).
 	Warn, End, Lure       string
+	Replace               string // shown before the press when a github_token is held: Connect replaces it
 	Code, Link, Remaining string
 	CanStart, CanCancel   bool
 }
@@ -116,7 +122,7 @@ func connWordOf(w ConnectWords, id string) string {
 }
 
 // connRows builds the card of one profile.
-func connRows(p ProfileRow, w ConnectWords, now time.Time, flow ConnectFlow, script bool) []connRow {
+func connRows(p ProfileRow, w ConnectWords, now time.Time, flow ConnectFlow, script bool, viewer string) []connRow {
 	var out []connRow
 	for _, a := range connAccounts {
 		var sec *ProfileSecretRow
@@ -163,12 +169,21 @@ func connRows(p ProfileRow, w ConnectWords, now time.Time, flow ConnectFlow, scr
 			mine := flow.Profile == p.Name
 			switch {
 			case flow.State == "connecting" && mine:
-				r.Code, r.Link, r.Lure, r.Remaining = flow.Code, flow.Link, githubLure, remainingText(flow.SecondsLeft)
-				r.CanCancel, r.Say = script, ""
+				// the code and the link only for the operator who started the flow; any other reader, and a flow or a reader that is not known by name, sees none
+				if flow.Starter != "" && flow.Starter == viewer {
+					r.Code, r.Link, r.Lure, r.Remaining = flow.Code, flow.Link, githubLure, remainingText(flow.SecondsLeft)
+					r.Say = ""
+				} else {
+					r.Say = connSentences["connect_other"]
+				}
+				r.CanCancel = script && flow.Code != "" // a Cancel only once there is a flow to cancel (before GitHub answers there is none)
 			case flow.State == "connecting" && word == "enabled":
 				r.Say = connSentences["connect_busy"]
 			case word == "enabled":
 				r.CanStart = script
+				if sec != nil && script {
+					r.Replace = githubReplace
+				}
 			}
 			if flow.State != "connecting" && mine {
 				r.End = connEnds[flow.End]

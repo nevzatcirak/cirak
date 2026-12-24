@@ -89,6 +89,7 @@ type View struct {
 	Code        string
 	Link        string
 	SecondsLeft int
+	Starter     string // who pressed Connect, while the flow runs (the page shows the code only to this operator)
 }
 
 // Manager runs at most one flow.
@@ -103,6 +104,9 @@ type Manager struct {
 	cancel  context.CancelFunc
 	end     string
 	endFor  string
+	starter string
+
+	beforeStore func() // a test's hook: called after the answer is read and before the cancel check that guards the store write
 }
 
 var (
@@ -159,7 +163,7 @@ func (m *Manager) View() View {
 		if left < 0 {
 			left = 0
 		}
-		v.State, v.Profile, v.Code, v.Link, v.SecondsLeft, v.End = StateConnecting, m.profile, m.code, VerificationURI, left, ""
+		v.State, v.Profile, v.Code, v.Link, v.SecondsLeft, v.End, v.Starter = StateConnecting, m.profile, m.code, VerificationURI, left, "", m.starter
 	}
 	return v
 }
@@ -174,7 +178,7 @@ func (m *Manager) Start(operator, profile string) string {
 		m.mu.Unlock()
 		return WordBusy
 	}
-	m.active, m.profile, m.code, m.end, m.endFor = true, profile, "", "", ""
+	m.active, m.profile, m.code, m.end, m.endFor, m.starter = true, profile, "", "", "", operator
 	m.mu.Unlock()
 
 	dev, word := m.deviceCode()
@@ -212,7 +216,7 @@ func (m *Manager) finish(operator, profile, word, fp string) {
 	if m.cancel != nil {
 		m.cancel()
 	}
-	m.active, m.code, m.cancel, m.end, m.endFor = false, "", nil, word, profile
+	m.active, m.code, m.cancel, m.end, m.endFor, m.starter = false, "", nil, word, profile, ""
 	m.mu.Unlock()
 }
 
@@ -332,7 +336,7 @@ func (m *Manager) poll(ctx context.Context, operator, profile string, d device) 
 		transient = 0
 		switch e := str(a, "error"); e {
 		case "":
-			m.accept(operator, profile, a)
+			m.accept(ctx, operator, profile, a)
 			return
 		case "authorization_pending":
 		case "slow_down":
@@ -350,16 +354,26 @@ func (m *Manager) poll(ctx context.Context, operator, profile string, d device) 
 	}
 }
 
-func (m *Manager) accept(operator, profile string, a map[string]any) {
+// accept judges the answer and, only if every check passes, stores the token. The token is a Go string: it stays in memory (the response buffer, the parsed answer and this
+// variable) until the garbage collector frees it, from GitHub's answer to the store write; nothing here pretends to clear it (ADR-038 A4 section 14, residual).
+func (m *Manager) accept(ctx context.Context, operator, profile string, a map[string]any) {
 	tok := str(a, "access_token")
-	defer func() { tok = "" }()
+	_, hasExpiry := a["expires_in"]
+	_, hasRefresh := a["refresh_token"]
+	_, hasRefreshExpiry := a["refresh_token_expires_in"]
+	if m.beforeStore != nil {
+		m.beforeStore()
+	}
 	switch {
 	case len(tok) > 1024 || !tokenShape.MatchString(tok) || !strings.EqualFold(str(a, "token_type"), "bearer"):
 		m.finish(operator, profile, EndRefused, "")
-	case str(a, "refresh_token") != "" || secs(a, "expires_in") > 0:
-		m.finish(operator, profile, EndExpiring, "") // an expiring token is not stored: nothing refreshes it until CN7
+	case hasExpiry || hasRefresh || hasRefreshExpiry:
+		// an expiring token is not stored: nothing refreshes it until CN7. The KEY is what counts, in any form (a string, zero, null, a huge number): the vendor said the token expires
+		m.finish(operator, profile, EndExpiring, "")
 	case !hasScope(str(a, "scope"), Scope):
 		m.finish(operator, profile, EndScopeMissing, "")
+	case ctx.Err() != nil:
+		m.finish(operator, profile, EndCancelled, "") // a Cancel that landed after the answer and before the write wins: nothing is stored
 	default:
 		fp, err := m.cfg.Store.SaveToken(profile, tok)
 		if err != nil {

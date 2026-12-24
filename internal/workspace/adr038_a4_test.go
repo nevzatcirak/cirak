@@ -243,3 +243,28 @@ func TestADR038A4RecordsCN5AsBuilt(t *testing.T) {
 		"never the answer's `verification_uri`", "`expiring_token`", "`scope_missing`", "`connect_busy`", "`no_client_id`", "**not built**", "40 926 of 40 960", "**Limitations:**", "Least privilege: no")
 	a4Need(t, "section 4.2", s[strings.Index(s, "**Scopes.**"):], "returned **404** when this record was written", "read it again on 2026-12-24", "no longer UNVERIFIED")
 }
+
+// FIX-CN5 (task #1719, D108 item 3): the documents say what CN5 built and what it did not: the account's name and the 60-second hold of threat 8 are not built, a reconnect replaces a held
+// token at once and the row says so before the press, and the code is drawn only for the operator who pressed Connect.
+func TestCN5DocsSayWhatIsNotBuiltAndWhoSeesTheCode(t *testing.T) {
+	adr, err := os.ReadFile("../../docs/adr/ADR-038-A4-connect-accounts-from-the-console.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	con, err := os.ReadFile("../../docs/deploy/CONSOLE.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"**Not built in CN5 (FIX-CN5, D108 item 3):**", "the account's name (`GET /user`) is not read or shown, and there is no 60-second hold",
+		"not built in CN5** (stated again in Limitations and in the threat 8 row)", "**only for the operator who pressed Connect**", "started by another operator",
+		"honours `HTTPS_PROXY`", "key, in any form"} {
+		if !strings.Contains(string(adr), want) {
+			t.Errorf("the ADR lacks %q", want)
+		}
+	}
+	for _, want := range []string{"to you only", "started by another operator", "Reconnecting replaces it at once", "reaches all your repositories", "are **not built** in this version"} {
+		if !strings.Contains(string(con), want) {
+			t.Errorf("CONSOLE.md lacks %q", want)
+		}
+	}
+}

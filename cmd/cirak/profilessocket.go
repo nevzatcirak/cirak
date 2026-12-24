@@ -160,7 +160,7 @@ func (s *profilesService) Profiles(_ context.Context) (dashboard.ProfilesModel, 
 	}
 	in := profiles.ConnectInput{SocketOn: s.socketOn, OwnerWord: ownerWord, HelperRuntime: s.helper, ClientID: s.github.Configured()}
 	if v := s.github.View(); v.State != "" {
-		m.GitHub = dashboard.ConnectFlow{Profile: v.Profile, State: v.State, End: v.End, Code: v.Code, Link: v.Link, SecondsLeft: v.SecondsLeft}
+		m.GitHub = dashboard.ConnectFlow{Profile: v.Profile, State: v.State, End: v.End, Code: v.Code, Link: v.Link, SecondsLeft: v.SecondsLeft, Starter: v.Starter}
 	}
 	connect := func(account string) string {
 		in.Built = profiles.ConnectBuilt(account)

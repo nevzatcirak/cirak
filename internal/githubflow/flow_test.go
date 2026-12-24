@@ -56,6 +56,7 @@ type fakeGitHub struct {
 	device  map[string]any
 	devCode int
 	tokens  []map[string]any // one answer per poll; the last repeats
+	tokCode []int            // the HTTP status of each poll, 200 when absent (FIX-CN5: a failed call between good ones)
 	polls   int
 	forms   []map[string]string
 	accepts []string
@@ -90,6 +91,9 @@ func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request, device bool) 
 		i := g.polls
 		if i >= len(g.tokens) {
 			i = len(g.tokens) - 1
+		}
+		if g.polls < len(g.tokCode) && g.tokCode[g.polls] != 0 {
+			status = g.tokCode[g.polls]
 		}
 		g.polls++
 		a = g.tokens[i]

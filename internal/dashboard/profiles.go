@@ -204,6 +204,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}{{if .Code}}<p class="conn-code"><code>{{.Code}}</code></p>
 <p class="field-hint">Open <a href="{{.Link}}" rel="noopener noreferrer" target="_blank">{{.Link}}</a>. {{.Lure}} ({{.Remaining}})</p>
 {{end}}{{if .End}}<p class="field-hint" role="note">{{.End}}</p>
+{{end}}{{if .Replace}}<p class="field-hint" role="note">{{.Replace}}</p>
 {{end}}{{if .CanStart}}<p><button type="button" class="btn" id="pf-gh-go" hidden>Connect GitHub (all my repositories)</button></p>
 {{end}}{{if .CanCancel}}<p><button type="button" class="btn" id="pf-gh-cancel" hidden>Cancel</button></p>
 {{end}}</div>
@@ -351,7 +352,7 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 						}
 						o.Workspaces = append(o.Workspaces, profWorkspaceRow{ID: w.ID, Used: w.Version, Current: p.Version, Stale: p.Version > w.Version})
 					}
-					o.Conn = connRows(p, m.Connect, now, m.GitHub, v.Script)
+					o.Conn = connRows(p, m.Connect, now, m.GitHub, v.Script, operatorFrom(r.Context()))
 					v.Waiting = m.GitHub.State == "connecting" && m.GitHub.Profile == p.Name
 					v.Banner, v.BannerMore = bannerLines([]ProfileRow{p}, now, false)
 					v.One, v.Title = o, "Profile "+p.Name+" - Cirak"

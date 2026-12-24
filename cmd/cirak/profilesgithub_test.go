@@ -95,11 +95,16 @@ func (r *ghRig) waitIdle(t *testing.T) dashboard.ConnectFlow {
 	return dashboard.ConnectFlow{}
 }
 
-func (r *ghRig) page(t *testing.T) string {
+// page is the profile page as an operator: by default the one who started the flow (the socket's operator, "nevzatcirak").
+func (r *ghRig) page(t *testing.T, as ...string) string {
 	t.Helper()
+	op := "nevzatcirak"
+	if len(as) > 0 {
+		op = as[0]
+	}
 	h := dashboard.NewHandlerOptions(dashboard.NullSource{}, nil, dashboard.Options{Profiles: r.svc, Label: "box"})
 	req := httptest.NewRequest(http.MethodGet, "/profiles/default", nil)
-	req.Header.Set("X-Cirak-Operator", "nevzat")
+	req.Header.Set("X-Cirak-Operator", op)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec.Body.String()
@@ -120,6 +125,11 @@ func TestAGitHubConnectRunsEndToEndAndTheTokenIsStoredOnceAndNeverShown(t *testi
 	}
 	if strings.Contains(body, "evil.example") || strings.Contains(body, "pf-gh-go") {
 		t.Error("the answer's link, or a Connect beside a running flow")
+	}
+	// D108 item 1: another operator reading the same page sees that a connection is in progress, and no code, no link, and not the starter's name
+	other := r.page(t, "mallory")
+	if strings.Contains(other, "WDJB-MJHT") || strings.Contains(other, "github.com/login/device") || strings.Contains(other, "nevzatcirak") || !strings.Contains(other, "started by another operator") {
+		t.Errorf("another operator's page: code, link or the starter's name shown, or no sentence")
 	}
 	// one connect at a time, and a cancel of another profile finds nothing waiting
 	if w := r.post("/profiles/default/connect/github", `{}`); w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"connect_busy"`) {
