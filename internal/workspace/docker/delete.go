@@ -68,7 +68,7 @@ func (p *Provider) Delete(ctx context.Context, id workspace.ID, r workspace.Rece
 	if err := p.verify(ctx); err != nil {
 		return err
 	}
-	oc := p.openCodeFor(rec.Template)
+	oc := p.proxyFor(rec.Template)
 	names := []string{ContainerName(id)}
 	if oc {
 		names = []string{ProxyName(id), ContainerName(id)}

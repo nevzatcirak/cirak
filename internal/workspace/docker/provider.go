@@ -16,6 +16,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/egressproxy"
 )
 
 // Config is what the Docker provider needs. The wiring supplies the real file system (OSFS), the registry over workspaces.json and the admission check of ADR-022.
@@ -48,6 +49,8 @@ type Config struct {
 	ClaudeReapWitness func(ctx context.Context, id workspace.ID) (bool, error)
 	// OpenCode is slice W3's; nil keeps the provider as W2 built it.
 	OpenCode *OpenCodeConfig
+	// Egress is the egress proxy for every template whose harness calls a model (D106); nil means OpenCode's ProxyImage is read, and without either there is no proxy.
+	Egress *EgressConfig
 	// CodeServer is slice CS1's; nil leaves code-server unreachable.
 	CodeServer *CodeServerConfig
 	// Delete is slice W6's switch: nil (the default) means no workspace is ever deleted. It is set only when the operator turned delete on.
@@ -95,8 +98,21 @@ func New(cfg Config) (*Provider, error) {
 		}
 		cfg.Delete = &d
 	}
+	if cfg.Egress != nil {
+		eg := *cfg.Egress // a copy
+		if !proxyImagePattern.MatchString(eg.ProxyImage) || cfg.OpenCode != nil && cfg.OpenCode.ProxyImage != "" && cfg.OpenCode.ProxyImage != eg.ProxyImage {
+			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec} // one proxy image: two different ones are a mistake, not a choice
+		}
+		if eg.WriteNew == nil {
+			eg.WriteNew = OSWriteNew
+		}
+		cfg.Egress = &eg
+	}
 	if cfg.OpenCode != nil {
 		oc := *cfg.OpenCode // a copy: the caller's value is never changed
+		if oc.ProxyImage == "" && cfg.Egress != nil {
+			oc.ProxyImage = cfg.Egress.ProxyImage
+		}
 		if !proxyImagePattern.MatchString(oc.ProxyImage) || oc.ExecRelay && oc.Upstream != nil {
 			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 		}
@@ -110,6 +126,9 @@ func New(cfg Config) (*Provider, error) {
 			}
 		}
 		cfg.OpenCode = &oc
+		if cfg.Egress == nil { // the older place of the image still works: the same proxy, from the OpenCode wiring
+			cfg.Egress = &EgressConfig{ProxyImage: oc.ProxyImage, WriteNew: oc.WriteNew}
+		}
 	}
 	if cfg.Profiles != nil {
 		pc := *cfg.Profiles // a copy: the caller's value is never changed
@@ -284,6 +303,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		return workspace.Workspace{}, refuseApps()
 	}
 	useOC := p.cfg.OpenCode != nil && hasHarness(tpl, "opencode")
+	usePx := p.proxyForTemplate(tpl) // D106: the proxy follows the harness that calls a model (Claude or OpenCode), not OpenCode alone
 	if p.cfg.CheckRoot == nil || p.cfg.CheckRoot(ctx, spec.Root) != nil {
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonRootNotAdmitted}
 	}
@@ -332,11 +352,16 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		return workspace.Workspace{}, err
 	}
 	if useOC {
-		s, err := p.prepareOpenCodeFiles(spec.ID, tpl)
+		s, err := p.prepareOpenCodeFiles(spec.ID)
 		if err != nil {
 			return workspace.Workspace{}, err
 		}
 		secret = s
+	}
+	if usePx {
+		if err := p.prepareProxyConf(spec.ID, tpl); err != nil {
+			return workspace.Workspace{}, err
+		}
 	}
 	now := p.cfg.Now()
 	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now}
@@ -357,8 +382,8 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		}
 	}
 	var pxUser string
-	if useOC {
-		pi, err := p.eng.InspectImage(ctx, p.cfg.OpenCode.ProxyImage)
+	if usePx {
+		pi, err := p.eng.InspectImage(ctx, p.cfg.Egress.ProxyImage)
 		if err != nil {
 			if status(err) == http.StatusNotFound {
 				err = &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
@@ -404,11 +429,11 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if plan != nil {
 		body.HostConfig.Mounts = append(body.HostConfig.Mounts, profileMounts(p.cfg.StateDir, spec.ID, plan.files)...)
 	}
-	if useOC {
+	if usePx {
 		if w, err, ok := makeNet(EgressNetworkName(spec.ID), false); !ok {
 			return w, err
 		}
-		if err := p.eng.CreateContainer(ctx, ProxyName(spec.ID), BuildProxyBody(spec.ID, p.cfg.BridgeID, p.cfg.StateDir, p.cfg.OpenCode.ProxyImage, pxUser)); err != nil {
+		if err := p.eng.CreateContainer(ctx, ProxyName(spec.ID), BuildProxyBody(spec.ID, p.cfg.BridgeID, p.cfg.StateDir, p.cfg.Egress.ProxyImage, pxUser)); err != nil {
 			if status(err) == http.StatusNotFound {
 				err = &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
 			}
@@ -417,6 +442,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		if err := p.eng.ConnectNetwork(ctx, EgressNetworkName(spec.ID), ProxyName(spec.ID)); err != nil {
 			return failed(err)
 		}
+		body = proxyEnv(body, spec.ID)
+	}
+	if useOC {
 		body = openCodeBody(body, spec.ID)
 	}
 	if err := p.eng.CreateContainer(ctx, ContainerName(spec.ID), body); err != nil {
@@ -466,8 +494,8 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 			return err
 		}
 	}
-	oc := p.openCodeFor(r.Template)
-	if oc {
+	oc, px := p.openCodeFor(r.Template), p.proxyFor(r.Template)
+	if px {
 		if err := p.eng.StartContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
 			return fail(err) // the proxy first: the harness has no other way out
 		}
@@ -502,7 +530,7 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 	if err := p.verify(ctx); err != nil {
 		return err
 	}
-	oc := p.openCodeFor(r.Template)
+	oc, px := p.openCodeFor(r.Template), p.proxyFor(r.Template)
 	if oc {
 		p.closeForwarder(id) // the way in closes before the harness stops
 	}
@@ -511,10 +539,12 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 		return fail(err)
 	}
 	p.closeCodeForwarder(id) // a call that landed while the container still ran may have opened another: a stopped workspace has no way in
-	if oc {
+	if px {
 		if err := p.eng.StopContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
 			return fail(err)
 		}
+	}
+	if oc {
 		p.closeForwarder(id) // an OpenCode call that landed while the container still ran may have opened another: a stopped workspace has no way in (review #1169 F3)
 	}
 	_, err = p.put(ctx, r, workspace.StatusStopped)
@@ -701,6 +731,16 @@ func hasHarness(t workspace.Template, h string) bool {
 	return false
 }
 
+// proxyFor says whether a workspace of this template has the egress proxy: the proxy is configured and the template has a harness that calls a model (D106).
+func (p *Provider) proxyFor(template string) bool {
+	t, ok := p.cfg.Templates.Lookup(template)
+	return ok && p.proxyForTemplate(t)
+}
+
+func (p *Provider) proxyForTemplate(t workspace.Template) bool {
+	return p.cfg.Egress != nil && (hasHarness(t, "opencode") || hasHarness(t, "claudecode"))
+}
+
 // openCodeFor says whether a workspace of this template has W3's parts (the proxy, the password, the forwarder).
 func (p *Provider) openCodeFor(template string) bool {
 	if p.cfg.OpenCode == nil {
@@ -710,12 +750,12 @@ func (p *Provider) openCodeFor(template string) bool {
 	return ok && hasHarness(t, "opencode")
 }
 
-// prepareOpenCodeFiles makes the files W3 puts in the workspace's private directory: the password (made once, 0600, the Bridge's; one that exists must be exactly that kind of
-// file and is kept) and the proxy's allow list (0600, must not exist yet). It returns the password file's path for the secret mount.
-func (p *Provider) prepareOpenCodeFiles(id workspace.ID, t workspace.Template) (string, error) {
+// prepareOpenCodeFiles makes the file W3 puts in the workspace's private directory for OpenCode: the password (made once, 0600, the Bridge's; one that exists must be exactly that
+// kind of file and is kept). It returns the password file's path for the secret mount. The proxy's allow list is prepareProxyConf's (D106).
+func (p *Provider) prepareOpenCodeFiles(id workspace.ID) (string, error) {
 	oc := p.cfg.OpenCode
 	dir := filepath.Join(p.cfg.StateDir, string(id))
-	pwFile, conf := filepath.Join(dir, "opencode.password"), filepath.Join(dir, "proxy.conf")
+	pwFile := filepath.Join(dir, "opencode.password")
 	if i, err := p.cfg.FS.Lstat(pwFile); err == nil {
 		if i.Mode&os.ModeType != 0 || i.Mode.Perm() != 0o600 || i.UID != p.cfg.BridgeUID || i.Nlink != 1 { // exactly one name: a hard link elsewhere is another way to the secret
 			return "", refuseOwnership()
@@ -729,18 +769,26 @@ func (p *Provider) prepareOpenCodeFiles(id workspace.ID, t workspace.Template) (
 			return "", refuseOwnership()
 		}
 	}
-	for _, d := range t.Egress {
-		if !claudecode.ValidEgressHost(d) {
-			return "", &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
+	return pwFile, nil
+}
+
+// prepareProxyConf writes the proxy's allow list (0600, must not exist yet): the template's hosts, with the fixed Claude hosts first when the template has the Claude harness.
+// Every name is checked as W3 checks them: one exact host name, no address literal, no wildcard.
+func (p *Provider) prepareProxyConf(id workspace.ID, t workspace.Template) error {
+	hosts := ProxyHosts(t)
+	for _, d := range hosts {
+		if !claudecode.ValidEgressHost(d) || egressproxy.IsLiteral(d) { // the name check lets an address through ("10.0.0.1" is a dotted name): the proxy refuses it too, and so does the list
+			return &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 		}
 	}
+	conf := filepath.Join(p.cfg.StateDir, string(id), "proxy.conf")
 	if _, err := p.cfg.FS.Lstat(conf); err == nil {
-		return "", refuseOwnership()
+		return refuseOwnership()
 	}
-	if oc.WriteNew(conf, ProxyConfig(t.Egress), 0o600) != nil {
-		return "", refuseOwnership()
+	if p.cfg.Egress.WriteNew(conf, ProxyConfig(hosts), 0o600) != nil {
+		return refuseOwnership()
 	}
-	return pwFile, nil
+	return nil
 }
 
 // ensureForwarder opens the workspace's forwarder once (a second call keeps the open one).

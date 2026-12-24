@@ -1,0 +1,35 @@
+// Command cirak-egress-proxy is the egress proxy of one workspace (ADR-038 7.4, D106): it reads the allow list the Bridge mounts read-only at /etc/cirak-proxy/allow.conf and
+// serves HTTP CONNECT to those exact names on port 3128, nothing else. It has no other input, no state and no flag that widens it.
+package main
+
+import (
+	"log"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace/egressproxy"
+)
+
+const (
+	allowFile = "/etc/cirak-proxy/allow.conf"
+	listen    = ":3128"
+)
+
+func main() {
+	raw, err := os.ReadFile(allowFile)
+	if err != nil {
+		log.Fatalf("cirak-egress-proxy: cannot read %s", allowFile)
+	}
+	allow, err := egressproxy.ParseAllow(raw)
+	if err != nil {
+		log.Fatalf("cirak-egress-proxy: %v", err)
+	}
+	h, err := egressproxy.New(egressproxy.Config{Allow: allow, OnRefused: func(reason string) { log.Printf("refused: %s", reason) }})
+	if err != nil {
+		log.Fatalf("cirak-egress-proxy: %v", err)
+	}
+	srv := &http.Server{Addr: listen, Handler: h, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10, IdleTimeout: 30 * time.Second}
+	log.Printf("cirak-egress-proxy: %d names, listening on %s", len(allow), listen)
+	log.Fatal(srv.ListenAndServe())
+}

@@ -54,6 +54,41 @@ type OpenCodeConfig struct {
 	ExecRelay bool
 }
 
+// EgressConfig turns the egress proxy on for every template whose harness calls a model: `claudecode` or `opencode` (D106). It is neutral: a Claude-only operator sets only this.
+// ProxyImage is the proxy's image, pinned by digest (the operator's: deploy/cirak-egress-proxy builds one). WriteNew writes a file that must not exist yet (OSWriteNew when nil).
+// The older place for the image, OpenCodeConfig.ProxyImage, is still read when this is not set.
+type EgressConfig struct {
+	ProxyImage string
+	WriteNew   func(path string, data []byte, perm os.FileMode) error
+}
+
+// ClaudeEgressHosts is the smallest set of hosts the pinned Claude Code CLI needs for a run with a token, from Anthropic's network requirements page (read 2026-12-24,
+// https://code.claude.com/docs/en/network-config): the API, and the host that does OAuth token exchange, refresh and revocation. Not in it, on purpose: the telemetry and
+// error-report hosts (the page says CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC disables both, and every run sets it: containerEnvRules), the update and plugin hosts, the browser
+// sign-in hosts (the login helper's own list, CN2) and the connector proxy (claude.ai connectors are off). A template's `egress` is added to it.
+var ClaudeEgressHosts = []string{"api.anthropic.com", "platform.claude.com"}
+
+// ProxyHosts is the allow list of a template's proxy: the fixed Claude hosts when the template has the Claude harness, then the template's own `egress`, each name once, in order.
+func ProxyHosts(t workspace.Template) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(h string) {
+		if !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	if hasHarness(t, "claudecode") {
+		for _, h := range ClaudeEgressHosts {
+			add(h)
+		}
+	}
+	for _, h := range t.Egress {
+		add(h)
+	}
+	return out
+}
+
 var proxyImagePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
 
 func ProxyName(id workspace.ID) string         { return "cirak-px-" + string(id) }
@@ -126,11 +161,21 @@ func hasPortKey(v any, depth int) bool {
 	return false
 }
 
+// ProxyEnv is the environment that sends a harness's HTTPS to the workspace's proxy: the names the Claude CLI, git, gh and go read, in both spellings (the loopback is never sent to a proxy by the CLI, Go or git, so no NO_PROXY is set). It is the container's environment and the run's, never an argument.
+func ProxyEnv(id workspace.ID) []string {
+	p := "http://" + ProxyName(id) + ":3128"
+	return []string{"HTTPS_PROXY=" + p, "https_proxy=" + p}
+}
+
+func proxyEnv(b ContainerBody, id workspace.ID) ContainerBody {
+	b.Env = ProxyEnv(id)
+	return b
+}
+
 // openCodeBody adds to the harness container what W3 gives it: the proxy as its only way out and the command that serves OpenCode on the workspace network. The command's
 // exact flags and how `opencode serve` reads the password from /run/secrets/opencode are UNVERIFIED (U2, W7): the password is never an argument or an environment variable.
 func openCodeBody(b ContainerBody, id workspace.ID) ContainerBody {
-	p := "http://" + ProxyName(id) + ":3128"
-	b.Env = []string{"HTTPS_PROXY=" + p, "https_proxy=" + p}
+	b = proxyEnv(b, id)
 	b.Cmd = []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"}
 	return b
 }

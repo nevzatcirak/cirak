@@ -20,6 +20,9 @@ const (
 	// EnvProfileSecrets (SECRETS-KEY, task #1592, D98) is the seventh key, workspace.profile_secrets: "1" opens the secrets gate of ADR-038 A2 section 5, "0" or unset keeps it
 	// closed. Docker provider only.
 	EnvProfileSecrets = "CIRAK_WORKSPACE_PROFILE_SECRETS"
+	// EnvEgressProxyImage (EGRESS-CLAUDE, task #1700, D106) is the eighth key, workspace.egress_proxy_image: the egress proxy's image, pinned by digest. A workspace whose template has
+	// a harness that calls a model (`claudecode` or `opencode`) reaches the model's API only through it, so the docker provider needs it.
+	EnvEgressProxyImage = "CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -35,9 +38,31 @@ type Settings struct {
 	// ProfileGate is workspace.profile_secrets (D98): the secrets gate of A2 section 5 is open. Default false. The operator turns it on only after the two probes of the W7 runbook
 	// have passed on the host.
 	ProfileGate bool
+	// EgressProxyImage is workspace.egress_proxy_image (D106): name@sha256:<64 hex>. Empty: no proxy, and CheckEgressProxy refuses a docker start that has a template to serve.
+	EgressProxyImage string
 	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
 	RegistryAllow []string
 	OwnRegistries []OwnRegistry
+}
+
+var egressImagePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
+
+// CheckEgressProxy is the start-time refusal of D106: with the docker provider, a template whose harness calls a model needs the egress proxy (a workspace network is internal, so
+// without it the run could only fail inside with the CLI's own API error). Without a templates file there is nothing to serve.
+func CheckEgressProxy(s Settings, t *Templates) error {
+	if s.Provider != "docker" || s.EgressProxyImage != "" || t == nil {
+		return nil
+	}
+	for _, name := range t.Names() {
+		tpl, _ := t.Lookup(name)
+		for _, h := range tpl.Harnesses {
+			if h == "claudecode" || h == "opencode" {
+				return errors.New("workspace.egress_proxy_image is required: template " + name + " runs " + h + ", which reaches its model's API only through the egress proxy; " +
+					"set the image pinned by digest (name@sha256:<64 hex>; deploy/cirak-egress-proxy builds one, docs/runbooks/ADR-038-W7-live-check.md section 2.1b says how)")
+			}
+		}
+	}
+	return nil
 }
 
 var dockerSocketPath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]+$`)
@@ -60,6 +85,15 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		if p.v != "" && !cleanAbs(p.v) {
 			return Settings{}, errors.New(p.key + " must be an absolute, clean path")
 		}
+	}
+	if v := env(EnvEgressProxyImage); v != "" {
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.egress_proxy_image is only for workspace.provider docker")
+		}
+		if !egressImagePattern.MatchString(v) {
+			return Settings{}, errors.New("workspace.egress_proxy_image must be an image pinned by digest: name@sha256:<64 hex>")
+		}
+		s.EgressProxyImage = v
 	}
 	switch env(EnvProfileSecrets) {
 	case "", "0":
