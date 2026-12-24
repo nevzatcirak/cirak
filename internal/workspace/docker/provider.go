@@ -207,6 +207,15 @@ func fail(err error) error {
 	return unavailable()
 }
 
+// proxyFail is fail for the start of the egress proxy: what fail would call workspace_unavailable is workspace_proxy (a cancelled context and a closed error pass through).
+func proxyFail(err error) error {
+	var we *workspace.Error
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &we) {
+		return fail(err)
+	}
+	return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonProxy}
+}
+
 func status(err error) int {
 	var e *engineError
 	if errors.As(err, &e) {
@@ -496,7 +505,7 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	}
 	if px {
 		if err := p.eng.StartContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
-			return fail(err) // the proxy first: the harness has no other way out
+			return proxyFail(err) // the proxy first: the harness has no other way out
 		}
 	}
 	if err := p.eng.StartContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
