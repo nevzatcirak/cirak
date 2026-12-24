@@ -80,6 +80,7 @@ type Provider struct {
 	relayQ    []string
 	relaySet  map[string]struct{}
 	ownMu     sync.Mutex
+	ownRun    map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
 	own       map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
 	fmu       sync.Mutex
 	fwds      map[workspace.ID]Forwarder // the open forwarders (W3)

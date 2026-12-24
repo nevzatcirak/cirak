@@ -178,7 +178,7 @@ func e2eTree() fstest.MapFS {
 	return fstest.MapFS{"bin": {Mode: fs.ModeDir | 0o755}, "bin/cirak-ws-run": f("w"), "bin/claude": f("c"), "bin/cirak-ws-agent": f("a")}
 }
 
-func newE2ERig(t *testing.T) *e2eRig {
+func newE2ERig(t *testing.T, pre ...func(*e2eRig)) *e2eRig {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the wrapper runs real processes: Linux only")
@@ -198,6 +198,9 @@ func newE2ERig(t *testing.T) *e2eRig {
 	r.d = dockerfake.New(t, dockerfake.Paths{APIVersion: docker.APIVersion, WrapperPath: docker.WrapperPath, ClaudePath: docker.ClaudePath, AgentPath: docker.AgentPath, AppsMount: docker.AppsMount})
 	r.d.ClaudeMode = "e2e"
 	r.acl = newOSACLFS(r.d.Socket, r.state)
+	for _, f := range pre {
+		f(r)
+	}
 	r.boot(t)
 	return r
 }
@@ -215,17 +218,17 @@ func (r *e2eRig) boot(t *testing.T) {
 		t.Fatal(err)
 	}
 	tree := r.tree
-	r.p, err = docker.New(docker.Config{Socket: r.d.Socket, BridgeID: e2eBridge, StateDir: r.state, BridgeUID: uint32(os.Getuid()),
+	cfg := docker.Config{Socket: r.d.Socket, BridgeID: e2eBridge, StateDir: r.state, BridgeUID: uint32(os.Getuid()),
 		Templates: ts, Registry: workspace.NewRegistry(r.store), MaxWorkspaces: 8,
 		FS:   e2eFS{osACLFS: r.acl, free: r.free, mu: r.fsmu},
 		Peer: func(net.Conn) (uint32, error) { return 1005, nil }, CheckRoot: func(context.Context, string) error { return nil },
 		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 30 * time.Second,
-		ClaudeReapWitness: func(ctx context.Context, id workspace.ID) (bool, error) {
-			if r.witness != nil {
-				return r.witness(ctx, id)
-			}
-			return true, nil
-		}})
+		ReapFromOutside: r.witness == nil, // as production builds it: the daemon's own process list (review #1769 P3-4)
+	}
+	if r.witness != nil { // a test that wants its own witness sets it before the Bridge is built
+		cfg.ClaudeReapWitness = r.witness
+	}
+	r.p, err = docker.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,14 +495,15 @@ func (r *e2eRig) runExecs() [][]string {
 // The daemon gone while a run ends: the run's end is not proven (the reap witness cannot answer), so the child's exit is unknown and the runner keeps the guard held (ADR-020
 // release extension); the error is visible to the caller and no daemon text is in it. The next run after the daemon is back is refused until the provider sees it again.
 func TestE2EADaemonGoneMidRunEndsUnknownAndIsVisible(t *testing.T) {
-	r := newE2ERig(t)
+	r := newE2ERig(t, func(r *e2eRig) {
+		r.witness = func(context.Context, workspace.ID) (bool, error) {
+			_ = r.d.Srv.Close() // the daemon goes away while the wrapper's end is being checked
+			return false, errors.New("DAEMONSECRET: connection refused")
+		}
+	})
 	dir, _, err := r.workDir(context.Background(), "proj")
 	if err != nil {
 		t.Fatal(err)
-	}
-	r.witness = func(context.Context, workspace.ID) (bool, error) {
-		_ = r.d.Srv.Close() // the daemon goes away while the wrapper's end is being checked
-		return false, errors.New("DAEMONSECRET: connection refused")
 	}
 	out, err := r.run(t, dir, r.transcriptOf("/work/proj"), "a prompt")
 	if err == nil {

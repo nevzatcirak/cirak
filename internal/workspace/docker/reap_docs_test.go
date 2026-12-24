@@ -18,8 +18,8 @@ func TestADR038A7SaysWhatTheWitnessDoes(t *testing.T) {
 		"GET /containers/cirak-ws-{id}/top?ps_args=" + topPsArgs,
 		"at most **" + strconv.Itoa(reapAttempts) + "** looks " + strconv.Itoa(int(reapGap.Milliseconds())) + " ms apart",
 		"above all what was reparented to the container's first process, is a leftover: not proven, guard held",
-		"setsid", "double fork", "lookalike", "Exit and come back", "UNVERIFIED", "cgroup.procs", "DESIGN-QUESTION",
-		"never \"proven\"", "same pid and same start time", "titles (`PID`, `PPID`, `STARTED`)",
+		"setsid", "double fork", "lookalike", "**64** execs", "`ownAddRun`", "service exec", "zombie", "`pids` limit", "not one atomic snapshot", "one second", "Seen live", "Exit and come back", "UNVERIFIED", "cgroup.procs", "DESIGN-QUESTION",
+		"never \"proven\"", "same pid and same start time", "titles (`PID`, `PPID`, `STAT`, `STARTED`)",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("ADR-038 A7 does not say %q", want)

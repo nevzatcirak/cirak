@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker/dockerfake"
 )
 
 // ADR-038 A7 (task #1757): the proof that a run ended is the daemon's process list of the container, not the wrapper's word.
@@ -194,22 +198,33 @@ func TestOnlyTheOneFixedTopQueryLeavesTheBridge(t *testing.T) {
 }
 
 func TestTheProcessListIsReadByTitlesAndNothingElse(t *testing.T) {
-	good := topAnswer{Titles: []string{"PID", "PPID", "STARTED"}, Processes: [][]string{{"1", "0", "Mon Dec 24 10:00:00 2026"}, {"7", "1", "Mon Dec 24 10:00:01 2026"}}}
+	titles := []string{"PID", "PPID", "STAT", "STARTED"}
+	good := topAnswer{Titles: titles, Processes: [][]string{{"1", "0", "Ss", "Mon Dec 24 10:00:00 2026"}, {"7", "1", "Z", "Mon Dec 24 10:00:01 2026"}}}
 	rows, err := parseTop(good)
-	if err != nil || len(rows) != 2 || rows[1].pid != 7 || rows[1].ppid != 1 {
+	if err != nil || len(rows) != 2 || rows[1].pid != 7 || rows[1].ppid != 1 || !rows[1].zombie() || rows[0].zombie() {
 		t.Fatalf("%v %v", rows, err)
 	}
+	many := make([][]string, maxTopRows+1)
+	for i := range many {
+		many[i] = []string{strconv.Itoa(i + 1), "0", "S", "t"}
+	}
+	if _, err := parseTop(topAnswer{Titles: titles, Processes: many[:maxTopRows]}); err != nil {
+		t.Errorf("exactly the bound is refused: %v", err)
+	}
 	bad := map[string]topAnswer{
-		"other titles":   {Titles: []string{"PID", "PPID", "CMD"}, Processes: good.Processes},
-		"swapped titles": {Titles: []string{"PPID", "PID", "STARTED"}, Processes: good.Processes},
-		"four titles":    {Titles: []string{"PID", "PPID", "STARTED", "X"}, Processes: good.Processes},
-		"short row":      {Titles: good.Titles, Processes: [][]string{{"1", "0"}}},
-		"long row":       {Titles: good.Titles, Processes: [][]string{{"1", "0", "a", "b"}}},
-		"pid zero":       {Titles: good.Titles, Processes: [][]string{{"0", "0", "a"}}},
-		"pid text":       {Titles: good.Titles, Processes: [][]string{{"x", "0", "a"}}},
-		"empty start":    {Titles: good.Titles, Processes: [][]string{{"1", "0", " "}}},
-		"repeated pid":   {Titles: good.Titles, Processes: [][]string{{"1", "0", "a"}, {"1", "0", "b"}}},
-		"too many":       {Titles: good.Titles, Processes: make([][]string, maxTopRows+1)},
+		"other titles":       {Titles: []string{"PID", "PPID", "STAT", "CMD"}, Processes: good.Processes},
+		"swapped titles":     {Titles: []string{"PPID", "PID", "STAT", "STARTED"}, Processes: good.Processes},
+		"the old three":      {Titles: []string{"PID", "PPID", "STARTED"}, Processes: [][]string{{"1", "0", "a"}}},
+		"five titles":        {Titles: append(append([]string(nil), titles...), "X"), Processes: good.Processes},
+		"short row":          {Titles: titles, Processes: [][]string{{"1", "0", "S"}}},
+		"long row":           {Titles: titles, Processes: [][]string{{"1", "0", "S", "a", "b"}}},
+		"pid zero":           {Titles: titles, Processes: [][]string{{"0", "0", "S", "a"}}},
+		"pid text":           {Titles: titles, Processes: [][]string{{"x", "0", "S", "a"}}},
+		"empty state":        {Titles: titles, Processes: [][]string{{"1", "0", " ", "a"}}},
+		"state with a space": {Titles: titles, Processes: [][]string{{"1", "0", "S l", "a"}}},
+		"empty start":        {Titles: titles, Processes: [][]string{{"1", "0", "S", " "}}},
+		"repeated pid":       {Titles: titles, Processes: [][]string{{"1", "0", "S", "a"}, {"1", "0", "S", "b"}}},
+		"too many":           {Titles: titles, Processes: many},
 	}
 	for n, a := range bad {
 		if _, err := parseTop(a); err == nil {
@@ -435,5 +450,206 @@ func TestAnEndedOwnExecIsNotExpectedInTheList(t *testing.T) {
 	ok, err := r.p.reapedFromOutside(context.Background(), wsA, reapBaseline{})
 	if err != nil || !ok {
 		t.Fatalf("an ended exec held the proof: %v %v", ok, err)
+	}
+}
+
+// ---- review #1768 / #1769 (task #1779) -------------------------------------------------------------------------------------------------------------------------
+
+func (r *execRig) setExtra(rows ...dockerfake.TopRow) {
+	r.d.Mu.Lock()
+	r.d.TopExtra = rows
+	r.d.Mu.Unlock()
+}
+
+// A background command that ended and that nobody reaps is a zombie: it runs no code and must not make the run "not proven" for good (P2-2 of #1768).
+func TestAZombieOfTheRunDoesNotMakeItUnprovable(t *testing.T) {
+	old := reapGap
+	reapGap = 5 * time.Millisecond
+	t.Cleanup(func() { reapGap = old })
+	for _, tc := range []struct {
+		stat   string
+		proven bool
+	}{{"Z", true}, {"Z+", true}, {"S", false}, {"R", false}, {"D", false}, {"X", false}, {"zS", false}} {
+		r := outsideRig(t)
+		b := r.startB(t)
+		r.setExtra(dockerfake.TopRow{Pid: 777001, PPid: dockerfake.InitPid, Stat: tc.stat, Start: "tz"}) // made after the run started: it is the run's own
+		if x := r.waitB(t, b); x.Unknown == tc.proven {
+			t.Errorf("state %q: %+v, proven want %v", tc.stat, x, tc.proven)
+		}
+	}
+}
+
+// A process that was there before the run is not its: same pid and same start. The same pid with another start is a new process, a leftover (review #1769 P3-2).
+func TestTheBaselineNamesAProcessByPidAndStart(t *testing.T) {
+	old := reapGap
+	reapGap = 5 * time.Millisecond
+	t.Cleanup(func() { reapGap = old })
+	for _, tc := range []struct {
+		later  string
+		proven bool
+	}{{"A", true}, {"B", false}} {
+		r := outsideRig(t)
+		r.setExtra(dockerfake.TopRow{Pid: 777002, PPid: dockerfake.InitPid, Stat: "S", Start: "A"})
+		b := r.startB(t)
+		r.setExtra(dockerfake.TopRow{Pid: 777002, PPid: dockerfake.InitPid, Stat: "S", Start: tc.later})
+		if x := r.waitB(t, b); x.Unknown == tc.proven {
+			t.Errorf("start %q after a baseline of A: %+v, proven want %v", tc.later, x, tc.proven)
+		}
+	}
+}
+
+// startServiceExec makes an exec the way every kind but a Claude run is made (ownAdd, never ownAddRun) and keeps it running with no process of its own beyond its row.
+func (r *execRig) startServiceExec(t *testing.T, own bool) int {
+	t.Helper()
+	gate := make(chan struct{})
+	t.Cleanup(func() { close(gate) })
+	r.d.Mu.Lock()
+	r.d.ExecScript = func(_, _, _ io.Writer) int { <-gate; return 0 }
+	r.d.Mu.Unlock()
+	ctx := context.Background()
+	eid, err := r.p.eng.CreateExec(ctx, ContainerName(wsA), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: "/", Cmd: []string{"/bin/true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own {
+		r.p.ownAdd(eid)
+		t.Cleanup(func() { r.p.ownDrop(eid) })
+	}
+	conn, _, err := r.p.eng.StartExec(ctx, eid)
+	r.d.Mu.Lock()
+	r.d.ExecScript = nil
+	r.d.Mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	i, err := r.p.eng.InspectExec(ctx, eid)
+	if err != nil || i.Pid <= 0 || !i.Running {
+		t.Fatalf("%+v %v", i, err)
+	}
+	return i.Pid
+}
+
+// Only a Claude run's tree is accepted as another run's: what a relay, the agent, a probe, code-server or OpenCode started later is a leftover, and an exec the Bridge did not start has
+// no tree at all (P2-1 of #1768; A's mutant "foreign execs counted as own" survived before).
+func TestOnlyTheTreeOfAClaudeRunIsAcceptedAsAnotherRuns(t *testing.T) {
+	old := reapGap
+	reapGap = 5 * time.Millisecond
+	t.Cleanup(func() { reapGap = old })
+	// the control: a Claude run's child is accepted
+	r := outsideRig(t)
+	b := r.startB(t)
+	a, _ := r.startBlockedExec(t)
+	r.setExtra(dockerfake.TopRow{Pid: 777003, PPid: a.Pid(), Stat: "S", Start: "t"})
+	if x := r.waitB(t, b); x.Unknown || x.Code != 0 {
+		t.Fatalf("a child of another run: %+v", x)
+	}
+	for name, own := range map[string]bool{"a service exec of the Bridge": true, "an exec the Bridge did not start": false} {
+		r := outsideRig(t)
+		b := r.startB(t)
+		pid := r.startServiceExec(t, own)
+		r.setExtra(dockerfake.TopRow{Pid: 777004, PPid: pid, Stat: "S", Start: "t"})
+		if x := r.waitB(t, b); !x.Unknown {
+			t.Errorf("%s: a process born under it was accepted: %+v", name, x)
+		}
+	}
+	// and its root alone is fine
+	r2 := outsideRig(t)
+	b2 := r2.startB(t)
+	_ = r2.startServiceExec(t, true)
+	if x := r2.waitB(t, b2); x.Unknown || x.Code != 0 {
+		t.Fatalf("the root of a service exec: %+v", x)
+	}
+}
+
+// Nothing but the Claude spawner makes a run: a new kind of exec is a service exec until someone changes this on purpose (and this test).
+func TestOnlyTheClaudeSpawnerMakesARunExec(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	n := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, _ := os.ReadFile(f)
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, "ownAddRun(") && !strings.HasPrefix(strings.TrimSpace(l), "//") {
+				n++
+				if f != "claude.go" && f != "attached.go" {
+					t.Errorf("%s makes a run exec: %s", f, strings.TrimSpace(l))
+				}
+			}
+		}
+	}
+	if n != 2 { // the definition in attached.go and the one call in claude.go
+		t.Errorf("ownAddRun appears %d times, want 2", n)
+	}
+	p := &Provider{}
+	p.ownAdd("x")
+	if p.ownLive()["x"] != execService {
+		t.Error("an exec made with ownAdd is not a service exec")
+	}
+	p.ownAddRun("y")
+	if p.ownLive()["y"] != execRun {
+		t.Error("ownAddRun does not make a run")
+	}
+	p.ownDrop("y")
+	if _, ok := p.ownLive()["y"]; ok || p.ownRun["y"] != execService {
+		t.Error("a dropped run is still known")
+	}
+}
+
+// The inspects of one look are bounded, and an exec that ended is forgotten (P2-3 of #1768).
+func TestTheOwnExecsOfALookAreBoundedAndAnEndedOneIsForgotten(t *testing.T) {
+	r := outsideRig(t)
+	ctx := context.Background()
+	var ids []string
+	for i := 0; i <= maxOwnInspects; i++ { // one more than the bound
+		eid, err := r.p.eng.CreateExec(ctx, ContainerName(wsA), ExecBody{Cmd: []string{"/bin/true"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.p.ownAdd(eid)
+		ids = append(ids, eid)
+	}
+	b := r.startB(t)
+	if x := r.waitB(t, b); !x.Unknown {
+		t.Fatalf("more own execs than the bound and the end was proven: %+v", x)
+	}
+	n0 := r.d.Count("GET", "/exec/")
+	for _, id := range ids {
+		r.p.ownDrop(id) // they ended
+	}
+	if x, _ := r.runIn(t, "claude"); x.Unknown || x.Code != 0 {
+		t.Fatalf("after they ended: %+v", x)
+	}
+	// the ended ones are not inspected again: nothing near the bound was asked in that run
+	if n := r.d.Count("GET", "/exec/") - n0; n > 2*maxOwnInspects {
+		t.Fatalf("%d exec inspects after the execs ended", n)
+	}
+}
+
+// A container in a state that is not "has no process" (dead, removing, unknown) is not proven; only created and exited are (review #1769 P3-1).
+func TestOnlyAStoppedContainerIsProvenEmptyWithoutAList(t *testing.T) {
+	for state, want := range map[string]bool{"exited": true, "created": true, "dead": false, "removing": false, "weird": false} {
+		r := outsideRig(t)
+		r.d.Mu.Lock()
+		r.d.Containers[ContainerName(wsA)].State = state
+		r.d.Mu.Unlock()
+		ok, err := r.p.reapedFromOutside(context.Background(), wsA, reapBaseline{})
+		if ok != want || (err == nil) != want {
+			t.Errorf("state %q: proven %v err %v, want proven %v", state, ok, err, want)
+		}
+	}
+}
+
+// A list without the container's own first process is not understood (A's surviving mutant).
+func TestAListWithoutTheContainersFirstProcessIsAnError(t *testing.T) {
+	r := outsideRig(t)
+	r.d.Mu.Lock()
+	r.d.TopNoInit = true
+	r.d.Mu.Unlock()
+	ok, err := r.p.reapedFromOutside(context.Background(), wsA, reapBaseline{})
+	if ok || err == nil {
+		t.Fatalf("%v %v", ok, err)
 	}
 }

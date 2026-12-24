@@ -206,8 +206,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 			}
 			return nil
 		},
-		// no OpenCode (WIRE-2), no code-server (CS1's upstream), no delete (W6 stays off), the profile store is WIRE-1p's (workspaceprofiles.go, SecretsGate false), no reap witness (#1173: a run is then never
-		// proven reaped, its execution ends unknown and its guard stays held, which is the closed answer)
+		// no OpenCode (WIRE-2), no code-server (CS1's upstream), no delete (W6 stays off), the profile store is WIRE-1p's (workspaceprofiles.go, SecretsGate false), the reap witness is ReapFromOutside above (the daemon's own process list, ADR-038 A7)
 	})
 	if err != nil {
 		store.Close()

@@ -62,6 +62,8 @@ type Daemon struct {
 	RelayDial      func(network, addr string) (net.Conn, error) // UP1: what the relay of an exec dials (the container's own loopback port, answered by a listener of the test)
 	TopDropRunning int                                          // the next n process lists leave out the rows of the execs that run (a run that starts at that moment: the list is read between its create and its process)
 	AfterTop       func()                                       // called after a process list was answered (a test changes the daemon's state between the two reads of a look)
+	TopExtra       []TopRow                                     // rows added to every process list (top.go)
+	TopNoInit      bool                                         // the process lists leave out the container's first process
 	TopFail        bool                                         // the process list answers 500
 	PidSeq         int                                          // the synthetic pids of the execs (top.go)
 	NoExecIDs      bool                                         // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
@@ -123,7 +125,7 @@ func New(t *testing.T, p Paths) *Daemon {
 			for _, re := range testAllowed {
 				ok = ok || re.MatchString(key)
 			}
-			if strings.HasSuffix(r.Path, "/top") && r.Query != "ps_args=-eo+pid%2Cppid%2Clstart" {
+			if strings.HasSuffix(r.Path, "/top") && r.Query != "ps_args=-eo+pid%2Cppid%2Cstat%2Clstart" {
 				ok = false
 			}
 			if !ok || strings.Contains(r.Path, "prune") || r.Query != "" && r.Method == "DELETE" {

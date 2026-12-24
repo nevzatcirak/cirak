@@ -31,7 +31,7 @@ func (d *Daemon) stateOf(c *Container) map[string]any {
 }
 
 func (d *Daemon) serveTop(w http.ResponseWriter, r *http.Request, name string) bool {
-	if r.URL.Query().Get("ps_args") != "-eo pid,ppid,lstart" || len(r.URL.Query()) != 1 {
+	if r.URL.Query().Get("ps_args") != "-eo pid,ppid,stat,lstart" || len(r.URL.Query()) != 1 {
 		writeJSON(w, 400, map[string]string{"message": "ps_args"})
 		return true
 	}
@@ -58,6 +58,8 @@ func (d *Daemon) serveTop(w http.ResponseWriter, r *http.Request, name string) b
 		}
 	}
 	fail := d.TopFail
+	noInit := d.TopNoInit
+	extra := append([]TopRow(nil), d.TopExtra...)
 	drop := d.TopDropRunning > 0
 	if drop {
 		d.TopDropRunning--
@@ -67,12 +69,15 @@ func (d *Daemon) serveTop(w http.ResponseWriter, r *http.Request, name string) b
 		writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET"})
 		return true
 	}
-	rows := [][]string{{strconv.Itoa(InitPid), "0", "T0"}}
+	rows := [][]string{{strconv.Itoa(InitPid), "0", "Ss", "T0"}}
+	if noInit {
+		rows = nil
+	}
 	for _, pid := range running {
 		if drop {
 			break
 		}
-		rows = append(rows, []string{strconv.Itoa(pid), "0", "T" + strconv.Itoa(pid)})
+		rows = append(rows, []string{strconv.Itoa(pid), "0", "Ssl", "T" + strconv.Itoa(pid)})
 	}
 	for _, pr := range realProcs() {
 		if !known[pr.exec] {
@@ -87,9 +92,12 @@ func (d *Daemon) serveTop(w http.ResponseWriter, r *http.Request, name string) b
 				ppid = sp
 			}
 		}
-		rows = append(rows, []string{strconv.Itoa(pr.pid), strconv.Itoa(ppid), pr.start})
+		rows = append(rows, []string{strconv.Itoa(pr.pid), strconv.Itoa(ppid), pr.state, pr.start})
 	}
-	writeJSON(w, 200, map[string]any{"Titles": []string{"PID", "PPID", "STARTED"}, "Processes": rows})
+	for _, x := range extra {
+		rows = append(rows, []string{strconv.Itoa(x.Pid), strconv.Itoa(x.PPid), x.Stat, x.Start})
+	}
+	writeJSON(w, 200, map[string]any{"Titles": []string{"PID", "PPID", "STAT", "STARTED"}, "Processes": rows})
 	d.Mu.Lock()
 	h := d.AfterTop
 	d.Mu.Unlock()
@@ -101,6 +109,7 @@ func (d *Daemon) serveTop(w http.ResponseWriter, r *http.Request, name string) b
 
 type realProc struct {
 	pid, ppid      int
+	state          string
 	start, exec    string
 	parentSameExec bool
 }
@@ -144,7 +153,7 @@ func realProcs() []realProc {
 			continue
 		}
 		ppid, _ := strconv.Atoi(f[1])
-		mine[pid] = &realProc{pid: pid, ppid: ppid, start: "t" + f[19], exec: id}
+		mine[pid] = &realProc{pid: pid, ppid: ppid, state: f[0], start: "t" + f[19], exec: id}
 	}
 	var out []realProc
 	for _, p := range mine {
@@ -154,4 +163,10 @@ func realProcs() []realProc {
 		out = append(out, *p)
 	}
 	return out
+}
+
+// TopRow is a row a test puts into every process list of the fake (Daemon.TopExtra): a zombie, a process that was there before a run, a flood of rows.
+type TopRow struct {
+	Pid, PPid   int
+	Stat, Start string
 }
