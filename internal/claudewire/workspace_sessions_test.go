@@ -487,8 +487,8 @@ func TestTheDirectoriesOfAnotherWorkspaceUnderThisIDAreNotThisWorkspaces(t *test
 	}
 }
 
-// (#1594 P3-1 c, #1595 A2 and C1) which transcripts count as a workspace's: only under `projects/` of a valid registered entry; a registry that cannot be read or holds a malformed
-// entry is a closed failure, never "no".
+// (#1594 P3-1 c, #1595 A2 and C1) which transcripts count as a workspace's: only under `projects/` of a valid registered entry; a registry that cannot be read is a closed failure, never "no"; a malformed
+// entry owns nothing and is skipped (D101 item 4).
 func TestInWorkspaceClaudeDirIsScopedAndFailsClosed(t *testing.T) {
 	r := newWSRig(t)
 	_, claude, _ := r.ws(wsA, "proj")
@@ -508,9 +508,13 @@ func TestInWorkspaceClaudeDirIsScopedAndFailsClosed(t *testing.T) {
 		t.Errorf("an unreadable registry: %v %v", got, err)
 	}
 	r.srcErr = nil
-	r.dirs = append(r.dirs, WorkspaceDir{ID: "not-an-id", Work: "w", Claude: "c"})
-	if got, err := r.h.inWorkspaceClaudeDir(ctx, filepath.Join(r.base, "elsewhere", "u")); err == nil || got {
-		t.Errorf("a malformed entry was skipped: %v %v", got, err)
+	// D101 item 4 (reviews #1649 and #1650 P2-1): a malformed entry owns nothing and is skipped, first in the list or not; it never makes a host path "unreadable"
+	r.dirs = append([]WorkspaceDir{{ID: "not-an-id", Work: "w", Claude: "c"}}, r.dirs...)
+	if got, err := r.h.inWorkspaceClaudeDir(ctx, filepath.Join(r.base, "elsewhere", "u")); err != nil || got {
+		t.Errorf("a malformed entry stopped the check of a host path: %v %v", got, err)
+	}
+	if got, err := r.h.inWorkspaceClaudeDir(ctx, claude+"/projects/n/u.jsonl"); err != nil || !got {
+		t.Errorf("a malformed entry first in the list hid a healthy workspace's transcript: %v %v", got, err)
 	}
 	// and a NativeTail with an unreadable registry fails closed rather than reading as a host file
 	r.srcErr = errors.New("registry unreadable")

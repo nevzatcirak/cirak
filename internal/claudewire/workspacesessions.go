@@ -93,6 +93,15 @@ func (w *wsRound) fail(id, reason string) {
 
 func (w *wsRound) ok(id string) { w.seen[id] = true }
 
+// failed records a workspace's failure of one call, unless the failure is the caller's own: an ended context makes every discovery answer ErrBudget, and that says nothing about the
+// workspace (the workspace is then neither failed nor cleared: it was not consulted).
+func (w *wsRound) failed(ctx context.Context, id string, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	w.fail(id, failReason(err))
+}
+
 func failReason(err error) string {
 	if errors.Is(err, claudecode.ErrBudget) {
 		return wsReasonBudget
@@ -119,6 +128,11 @@ func (h *Harness) apply(w *wsRound, registry map[string]bool) {
 	for id := range h.wsProb {
 		if !registry[id] {
 			delete(h.wsProb, id)
+		}
+	}
+	for key, at := range h.wsLogged { // an entry older than the window logs again anyway: keeping it only grows the map
+		if now().Sub(at) >= wsLogWindow {
+			delete(h.wsLogged, key)
 		}
 	}
 	for id := range w.seen {
@@ -210,7 +224,7 @@ func (h *Harness) resolveAll(ctx context.Context, uuid string) (claudecode.Admit
 		case errors.Is(err, claudecode.ErrNotAdmitted):
 			w.ok(d.id)
 		default:
-			w.fail(d.id, failReason(err))
+			w.failed(ctx, d.id, err)
 		}
 	}
 	if herr == nil {
@@ -226,12 +240,13 @@ func (h *Harness) resolveAll(ctx context.Context, uuid string) (claudecode.Admit
 	switch {
 	case herr == nil:
 		return host, nil
+	case ctx.Err() != nil:
+		// the caller gave up: a workspace may not have been consulted, so no workspace's copy is admitted (another one may hold the same id), and it is not "no such session"
+		return claudecode.Admitted{}, ctx.Err()
 	case len(hits) > 1:
 		return claudecode.Admitted{}, errDuplicate
 	case hit != nil:
 		return *hit, nil
-	case ctx.Err() != nil:
-		return claudecode.Admitted{}, ctx.Err() // the caller gave up: not "no such session"
 	}
 	return claudecode.Admitted{}, herr
 }
@@ -254,7 +269,7 @@ func (h *Harness) existsAll(ctx context.Context, uuid string) (bool, error) {
 	for _, d := range discs {
 		hit, err := d.d.Exists(ctx, uuid)
 		if err != nil {
-			w.fail(d.id, failReason(err))
+			w.failed(ctx, d.id, err)
 			continue
 		}
 		w.ok(d.id)
@@ -292,7 +307,7 @@ func (h *Harness) listWorkspaces(ctx context.Context, host []claudecode.Admitted
 	for _, d := range discs {
 		l, err := d.d.List(ctx)
 		if err != nil {
-			w.fail(d.id, failReason(err))
+			w.failed(ctx, d.id, err)
 			continue
 		}
 		w.ok(d.id)
@@ -319,7 +334,7 @@ func (h *Harness) listWorkspaces(ctx context.Context, host []claudecode.Admitted
 }
 
 // inWorkspaceClaudeDir reports whether a transcript path lies under `projects/` of a registered workspace's claude directory. It asks the registry on every call: a workspace that
-// left it is no longer one. An unreadable registry is a closed failure, never "no".
+// left it is no longer one. An unreadable registry is a closed failure, never "no"; a malformed entry cannot own a path and is skipped.
 func (h *Harness) inWorkspaceClaudeDir(ctx context.Context, transcript string) (bool, error) {
 	src := h.workspaceSource()
 	if src == nil {
@@ -330,8 +345,8 @@ func (h *Harness) inWorkspaceClaudeDir(ctx context.Context, transcript string) (
 		return false, errWorkspaces
 	}
 	for _, w := range dirs {
-		if !w.valid() {
-			return false, errWorkspaces
+		if !w.valid() { // D101 item 4: an entry that is not the fixed shape owns nothing (it is skipped and reported by the resolve/list/exists path); the host's sessions go on
+			continue
 		}
 		if strings.HasPrefix(transcript, w.Claude+"/projects/") {
 			return true, nil
