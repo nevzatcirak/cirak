@@ -90,6 +90,7 @@ func wireRuntime(t *testing.T) (*workspaceRuntime, string) {
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	pinState(t, state)
 	uid := os.Geteuid()
 	deps := workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}
 	s, ts, err := workspaceStartupFull(env, uid, deps)
@@ -138,6 +139,7 @@ func TestARestartFindsTheRecordedWorkspacesAndTheSameBridgeIdentity(t *testing.T
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	pinState(t, state)
 	uid := os.Geteuid()
 	deps := workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}
 	open := func() *workspaceRuntime {
@@ -311,6 +313,7 @@ func TestASymlinkedStateDirectoryIsResolvedOnceAndNeverRoutesToTheHost(t *testin
 	if err := os.MkdirAll(real, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	pinState(t, real)
 	if err := os.Symlink(real, state); err != nil {
 		t.Fatal(err)
 	}
@@ -377,6 +380,7 @@ func TestAReadOnlyStartValidatesTheWorkspaceSettingsAndBuildsNothing(t *testing.
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	pinState(t, state)
 	w, err := startWorkspaces(env, os.Geteuid(), deps, false)
 	if err != nil || w == nil {
 		t.Fatalf("writer: %v %v", w, err)
@@ -543,14 +547,16 @@ func TestTheRuntimeNamesTheDirectoriesOfTheRegisteredWorkspaces(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 	for _, w := range got {
-		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" {
+		// D101 item 1: the record's root travels with it, for the Policy's check of a workspace directory
+		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" || w.Root != "/srv/r" {
 			t.Errorf("%+v", w)
 		}
 	}
 }
 
 func TestMainGivesTheClaudeHarnessTheRegisteredWorkspaces(t *testing.T) {
-	if !strings.Contains(readSource(t, "main.go"), "claude.SetWorkspaces(wsrt.WorkspaceDirs)") {
+	// task #1657: through installInto, which also gives it both spellings of the state directory
+	if !strings.Contains(readSource(t, "main.go"), "wsrt.installInto(claude)") || !strings.Contains(readSource(t, "workspaceruntime.go"), "c.SetWorkspaces(r.WorkspaceDirs)") {
 		t.Error("serve does not hand the registry's workspaces to the Claude harness")
 	}
 }

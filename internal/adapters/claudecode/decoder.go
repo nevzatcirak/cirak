@@ -107,6 +107,8 @@ type APIRetry struct {
 type ToolResult struct {
 	ToolUseID string
 	Content   string
+	// IsError is the stream's own `is_error` of the block (TOOL-OUTCOME, task #1618): nil when the block has none or it is not a boolean. It is never taken from the text.
+	IsError *bool
 }
 
 // Event is one decoded stdout line. Blocks and ToolResults carry what the history
@@ -291,6 +293,7 @@ type contentItem struct {
 	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
+	IsError   json.RawMessage `json:"is_error"`
 }
 
 func contentOf(msg json.RawMessage) []contentItem {
@@ -358,7 +361,12 @@ func decodeToolResults(msg json.RawMessage) []ToolResult {
 				}
 			}
 		}
-		out = append(out, ToolResult{ToolUseID: boundedASCII(c.ToolUseID, 128), Content: boundedASCII(text, maxBlockText)})
+		tr := ToolResult{ToolUseID: boundedASCII(c.ToolUseID, 128), Content: boundedASCII(text, maxBlockText)}
+		var isErr bool
+		if len(c.IsError) > 0 && json.Unmarshal(c.IsError, &isErr) == nil && string(c.IsError) != "null" {
+			tr.IsError = &isErr
+		}
+		out = append(out, tr)
 	}
 	return out
 }

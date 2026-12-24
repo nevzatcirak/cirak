@@ -23,9 +23,7 @@ type Config struct {
 	Socket        string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
 	BridgeID      string // the value of the `cirak.bridge` label: List matches only containers with it
 	StateDir      string // workspace.state_dir
-	Group         string // the dedicated group of 7.1, "cirak-wsx"
 	BridgeUID     uint32
-	BridgeGID     uint32 // the Bridge's primary group: the workspace directories are never given to it
 	Templates     *workspace.Templates
 	Registry      *workspace.Registry
 	CheckRoot     func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
@@ -58,32 +56,35 @@ type Config struct {
 
 var (
 	bridgeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	groupPattern    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	imageUser       = regexp.MustCompile(`^[1-9][0-9]*(:[1-9][0-9]*)?$`)
 )
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg      Config
-	eng      *Engine
-	mu       sync.Mutex
-	ok       bool       // the daemon was seen to be rootless
-	appsMu   sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
-	appsSeen map[string]appsStamp
-	relayMu  sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
-	relayN   map[workspace.ID]int
-	relayQ   []string
-	relaySet map[string]struct{}
-	ownMu    sync.Mutex
-	own      map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
-	fmu      sync.Mutex
-	fwds     map[workspace.ID]Forwarder // the open forwarders (W3)
-	cfwds    map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	cfg       Config
+	daemonUID uint32 // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
+	eng       *Engine
+	mu        sync.Mutex
+	ok        bool       // the daemon was seen to be rootless
+	appsMu    sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
+	appsSeen  map[string]appsStamp
+	relayMu   sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
+	relayN    map[workspace.ID]int
+	relayQ    []string
+	relaySet  map[string]struct{}
+	ownMu     sync.Mutex
+	own       map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
+	fmu       sync.Mutex
+	fwds      map[workspace.ID]Forwarder // the open forwarders (W3)
+	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
 }
+
+// DaemonUID is the owner of the daemon's socket, the one named user of the workspace plane besides the Bridge (W7-ACL, D103).
+func (p *Provider) DaemonUID() uint32 { return p.daemonUID }
 
 // New validates the configuration and the socket (7.1) and contacts nothing: the daemon is first asked at the first call.
 func New(cfg Config) (*Provider, error) {
-	if !bridgeIDPattern.MatchString(cfg.BridgeID) || !groupPattern.MatchString(cfg.Group) || cfg.StateDir == "" || cfg.StateDir[0] != '/' || cfg.Registry == nil || cfg.Templates == nil ||
+	if !bridgeIDPattern.MatchString(cfg.BridgeID) || cfg.StateDir == "" || cfg.StateDir[0] != '/' || cfg.Registry == nil || cfg.Templates == nil ||
 		cfg.FS == nil || cfg.MaxWorkspaces < 1 || cfg.BridgeUID == 0 {
 		return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 	}
@@ -161,7 +162,7 @@ func New(cfg Config) (*Provider, error) {
 		}
 		return nil
 	}
-	p := &Provider{cfg: cfg, eng: NewEngine(cfg.Socket, check), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
+	p := &Provider{cfg: cfg, daemonUID: owner, eng: NewEngine(cfg.Socket, check), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
 	if cfg.OpenCode != nil && cfg.OpenCode.ExecRelay { // A3 UP2: the copies above are this provider's own
 		cfg.OpenCode.Upstream = p.relayUpstream(OpenCodePort)
 	}
@@ -327,7 +328,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if !imageUser.MatchString(img.Config.User) {
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
 	}
-	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, spec.ID, p.cfg.Group, p.cfg.BridgeUID, p.cfg.BridgeGID); err != nil {
+	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID); err != nil {
 		return workspace.Workspace{}, err
 	}
 	if useOC {

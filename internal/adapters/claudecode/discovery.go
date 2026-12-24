@@ -86,8 +86,25 @@ type Discovery struct {
 	// ConfigRoot is the Claude configuration directory whose projects tree is read: empty means <Home>/.claude. A worker
 	// root's discovery reads that worker's CLAUDE_CONFIG_DIR (ADR-035 2.2 "Config root", Q7 a).
 	ConfigRoot string
-	Now        func() time.Time
-	Limits     DiscoveryLimits
+	// Mount is set for a Docker workspace's discovery (WIRE-1e-2, D101 item 3): its CLI runs with its cwd under Mount.Container, so the names under projects/ encode the
+	// container path. A name is admitted only in that form and is resolved by walking Mount.Host (the workspace's host work directory), never "/". nil: the host's rule.
+	Mount  *DiscoveryMount
+	Now    func() time.Time
+	Limits DiscoveryLimits
+}
+
+// DiscoveryMount is the one bind of a workspace's work directory: Container (`/work`) as the CLI sees it, Host its source on the host. Both are absolute, clean and not "/".
+type DiscoveryMount struct {
+	Container, Host string
+}
+
+func (m *DiscoveryMount) sound() bool {
+	for _, p := range []string{m.Container, m.Host} {
+		if p == "" || p == "/" || hasNonASCII(p) || !strings.HasPrefix(p, "/") || path.Clean(p) != p {
+			return false
+		}
+	}
+	return true
 }
 
 // Errors of the resolution.
@@ -280,6 +297,12 @@ func encode(s string) string {
 
 // rootPrefixes are the encoded allowed roots. A root with a non-ASCII byte, and "/", are not admitted by root.
 func (d *Discovery) rootPrefixes() []string {
+	if d.Mount != nil { // a workspace's names are the container's: only the encoded container directory is a prefix, and only of a mount of the fixed shape
+		if !d.Mount.sound() {
+			return nil
+		}
+		return []string{encode(d.Mount.Container)}
+	}
 	var out []string
 	for _, r := range d.Roots {
 		if r == "" || r == "/" || hasNonASCII(r) || path.Clean(r) != r || !strings.HasPrefix(r, "/") {
@@ -358,7 +381,40 @@ func (c *call) resolveName(name string) ([]string, error) {
 	if name == "" || name[0] != '-' {
 		return nil, nil
 	}
+	if m := c.d.Mount; m != nil {
+		return c.resolveMounted(m, name)
+	}
 	if err := c.walk("/", name[1:]); err != nil {
+		return nil, err
+	}
+	return c.found, nil
+}
+
+// resolveMounted is resolveName for a workspace (D101 item 3): the name is the encoded container directory, or it followed by '-' and the rest, which is walked below
+// the host work directory exactly as the host's walk goes below "/". The host directory itself must be a real directory (never a link).
+func (c *call) resolveMounted(m *DiscoveryMount, name string) ([]string, error) {
+	if !m.sound() {
+		return nil, nil
+	}
+	prefix := encode(m.Container)
+	rest, ok := strings.CutPrefix(name, prefix)
+	if !ok || rest != "" && rest[0] != '-' {
+		return nil, nil
+	}
+	info, err := c.lstat(m.Host)
+	if err != nil {
+		if errors.Is(err, ErrBudget) || errors.Is(err, errNameBudget) {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if info.isSymlink() || !info.isDir() {
+		return nil, nil
+	}
+	if rest == "" {
+		return []string{m.Host}, nil
+	}
+	if err := c.walk(m.Host, rest[1:]); err != nil {
 		return nil, err
 	}
 	return c.found, nil

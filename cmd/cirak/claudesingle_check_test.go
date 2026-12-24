@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -319,6 +320,22 @@ func TestWireClaudeRootAdmissionEnablesThePolicyAndInstallsTheIdentityCheck(t *t
 	}
 	if ok, _ := h.CheckRoot(ctx, id, t.TempDir()); ok {
 		t.Fatal("a directory outside every root must be denied by the installed Policy check")
+	}
+	// D101 item 1: a registered workspace's directory is checked as its record's root plus the relative path, by the same Policy
+	state := t.TempDir()
+	const wid = "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	root := c.roots[0]
+	h.SetWorkspaces(func(context.Context) ([]claudewire.WorkspaceDir, error) {
+		return []claudewire.WorkspaceDir{{ID: wid, Work: filepath.Join(state, wid, "work"), Claude: filepath.Join(state, wid, "claude"), Root: root}}, nil
+	})
+	if ok, err := h.CheckRoot(ctx, id, filepath.Join(state, wid, "work", "proj")); !ok || err != nil {
+		t.Fatalf("a workspace directory of an allowed root: %v %v", ok, err)
+	}
+	h.SetWorkspaces(func(context.Context) ([]claudewire.WorkspaceDir, error) {
+		return []claudewire.WorkspaceDir{{ID: wid, Work: filepath.Join(state, wid, "work"), Claude: filepath.Join(state, wid, "claude"), Root: t.TempDir()}}, nil
+	})
+	if ok, _ := h.CheckRoot(ctx, id, filepath.Join(state, wid, "work", "proj")); ok {
+		t.Fatal("a workspace directory of a root the Policy does not allow was allowed")
 	}
 	// nothing to wire: no panic, no rule
 	p2, _ := security.New(c.roots, []string{"ses_wire"})

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -357,11 +358,12 @@ func TestRootOfMapsAWorkspaceDirectoryToItsRootAndNothingElse(t *testing.T) {
 }
 
 // The session directory exists before the child starts (a missing working directory fails the exec), is made without ever following a link the container may have planted in the
-// work directory, and is group-writable the way PinDirs makes the work directory.
+// work directory, and inherits what the work directory's default list gives (the lists are checked in TestASubdirectoryMustInheritExactlyTheWorkDirectorysList).
 func TestTheSubdirectoryIsMadeInsideTheWorkDirectoryAndNeverThroughALink(t *testing.T) {
 	state := realDir(t)
 	f := newFakeWS()
 	e := newWorkspaceEnsurer(f, "b1", state, map[string]string{"/srv/go": "go-worker"})
+	e.verify = func(*os.File) error { return nil } // the lists are the subject of TestASubdirectoryMustInheritExactlyTheWorkDirectorysList
 	id := workspaceIDFor("b1", "/srv/go")
 	work := filepath.Join(state, string(id), "work")
 	if err := os.MkdirAll(work, 0o770); err != nil {
@@ -371,7 +373,7 @@ func TestTheSubdirectoryIsMadeInsideTheWorkDirectoryAndNeverThroughALink(t *test
 	if err != nil || dir != work+"/proj/sub" {
 		t.Fatalf("%q %v", dir, err)
 	}
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o070 != 0o070 {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o700 != 0o700 {
 		t.Errorf("the session directory: %v %v", fi, err)
 	}
 	// a second call finds it
@@ -436,12 +438,85 @@ func TestTheCreateSourceTellsTheClosedReasonAndNotTheDaemonsText(t *testing.T) {
 	}
 }
 
-// create_session is not wired to the ensurer in this build: the Bridge keeps refusing a templated root (workspace_create_not_wired) until the three questions of the report of
-// #1587 are decided. Wiring it is a change of this test, with the review that goes with it.
-func TestMainDoesNotYetGiveCreateSessionTheWorkspaces(t *testing.T) {
-	for _, f := range []string{"main.go", "workspaceruntime.go", "workspace.go"} {
-		if strings.Contains(readSource(t, f), "SetWorkspaces(createWorkspaces") {
-			t.Errorf("%s wires create_session to the workspace ensurer", f)
-		}
+// WIRE-1e-2 (task #1621 item 2): serve gives create_session the workspaces of the running runtime, through the lifecycle wiring; a wiring without the create tool (read-only)
+// or without a runtime (the host provider) sets nothing and keeps a templated root refused. OpenCode on a templated root stays refused whatever is set (D95 item 3: the mcp
+// tests pin the closed reason).
+func TestMainGivesCreateSessionTheWorkspaces(t *testing.T) {
+	src := readSource(t, "main.go")
+	if !strings.Contains(src, "lc.setWorkspaces(wsrt)") {
+		t.Error("serve does not hand the runtime's workspaces to create_session")
+	}
+	if !strings.Contains(readSource(t, "lifecycle.go"), "w.create.SetWorkspaces(createWorkspaces{rt.Ensurer()})") {
+		t.Error("the lifecycle wiring does not give create_session the runtime's ensurer")
 	}
 }
+
+func TestTheLifecycleWiringSetsTheWorkspacesOnlyWithACreateToolAndARuntime(t *testing.T) {
+	var nilWiring *lifecycleWiring
+	nilWiring.setWorkspaces(&workspaceRuntime{}) // no panic
+	(&lifecycleWiring{}).setWorkspaces(&workspaceRuntime{})
+	root := realDir(t)
+	cc, err := mcp.NewCreateConfig(&lifecycle.Config{Roots: []lifecycle.Root{{Path: root, Modes: []string{lifecycle.ModeCreate}, MaxSessions: 1, Template: "go-worker"}}, MaxTotalSessions: 1, CreatePerHour: 1})
+	if err != nil {
+		t.Fatalf("a create config for the wiring test: %v", err)
+	}
+	w := &lifecycleWiring{create: cc}
+	w.setWorkspaces(nil) // the host provider: no runtime
+	if cc.HasWorkspaces() {
+		t.Fatal("a wiring without a runtime set a workspace source")
+	}
+	w.setWorkspaces(&workspaceRuntime{ensurer: newWorkspaceEnsurer(newFakeWS(), "b1", "/var/lib/cirak/ws", map[string]string{root: "go-worker"})})
+	if !cc.HasWorkspaces() {
+		t.Fatal("the runtime's ensurer was not set")
+	}
+}
+
+// WIRE-1e-2 (task #1621 item 3, #1614 P3-2): os.Root follows a RELATIVE link that stays inside the work directory, so the Lstat check alone keeps the session directory from
+// being made behind one; and a name the container swaps for such a link between that check and the open is caught by comparing the device and inode of what was opened
+// with what was checked.
+func TestTheSubdirectoryIsNeverMadeBehindARelativeLinkInsideTheWorkDirectory(t *testing.T) {
+	work := filepath.Join(realDir(t), "work")
+	if err := os.MkdirAll(filepath.Join(work, "real"), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", filepath.Join(work, "rel")); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeSubdir(work, "rel/x", noVerify); err == nil {
+		t.Error("a subdirectory was made through a relative link")
+	}
+	if _, err := os.Lstat(filepath.Join(work, "real", "x")); !os.IsNotExist(err) {
+		t.Errorf("something was made behind the relative link: %v", err)
+	}
+}
+
+func TestANameSwappedForALinkAfterItsCheckIsRefused(t *testing.T) {
+	work := filepath.Join(realDir(t), "work")
+	for _, d := range []string{"proj", "other"} {
+		if err := os.MkdirAll(filepath.Join(work, d), 0o770); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := makeSubdirBetween
+	t.Cleanup(func() { makeSubdirBetween = old })
+	makeSubdirBetween = func(part string) { // the container swaps the checked directory for a relative link to another one
+		if part != "proj" {
+			return
+		}
+		if err := os.Rename(filepath.Join(work, "proj"), filepath.Join(work, "proj.gone")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("other", filepath.Join(work, "proj")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := makeSubdir(work, "proj/x", noVerify); err == nil {
+		t.Error("the swapped name was followed")
+	}
+	if _, err := os.Lstat(filepath.Join(work, "other", "x")); !os.IsNotExist(err) {
+		t.Errorf("something was made behind the swapped link: %v", err)
+	}
+}
+
+// noVerify accepts every new directory: the tests of the link and inode checks are not about the lists (TestASubdirectoryMustInheritExactlyTheWorkDirectorysList is).
+func noVerify(*os.File) error { return nil }

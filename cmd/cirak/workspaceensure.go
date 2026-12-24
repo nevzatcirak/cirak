@@ -13,6 +13,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // WIRE-1b (task #1528, D95 item 1): a session of a templated root lives in `<state_dir>/<id>/work[/<subdir>]`; there is one workspace per templated root, made lazily by the
@@ -39,6 +40,9 @@ type workspaceEnsurer struct {
 	ids   map[workspace.ID]string // the fixed ID of each templated root's workspace -> the root (RootOf)
 	// mkSub makes the session directory in a workspace's work directory (a test replaces it; the default never follows a link).
 	mkSub func(work, sub string) error
+	// verify checks a session directory the Bridge has just made (W7-ACL, D103): it must have inherited exactly the work directory's default list. The default refuses everything,
+	// so an ensurer that was not given the daemon's uid (useACL) cannot make a directory the plane does not know.
+	verify func(dir *os.File) error
 }
 
 const ensureTimeout = 2 * time.Minute
@@ -54,7 +58,23 @@ func newWorkspaceEnsurer(p workspaceCreator, bridgeID, stateDir string, roots ma
 		locks[k] = make(chan struct{}, 1)
 		ids[workspaceIDFor(bridgeID, k)] = k
 	}
-	return &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, locks: locks, ids: ids, mkSub: makeSubdir}
+	e := &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, locks: locks, ids: ids}
+	e.verify = func(*os.File) error { return errors.New("no daemon user") }
+	e.mkSub = func(work, sub string) error { return makeSubdir(work, sub, e.verify) }
+	return e
+}
+
+// useACL gives the ensurer the two users of the workspace plane: the directory it makes inside a work directory must carry exactly the list that the work directory's default
+// list gives (the Bridge's and the daemon's named entries, no group, nothing else).
+func (e *workspaceEnsurer) useACL(bridge, daemon uint32) {
+	e.verify = func(d *os.File) error {
+		access, def, unknown := docker.ReadACLFile(d)
+		want := docker.WorkDefaultACL(bridge, daemon)
+		if unknown || !access.Equal(want) || !def.Equal(want) {
+			return errors.New("the new directory did not inherit the work directory's access list")
+		}
+		return nil
+	}
 }
 
 var idEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -138,9 +158,15 @@ func (e *workspaceEnsurer) RootOf(dir string) (string, bool) {
 	return root, ok
 }
 
+// makeSubdirBetween is a test seam: it runs between the check of a component and its open (a container that swaps the name in that window).
+var makeSubdirBetween = func(part string) {}
+
 // makeSubdir makes `<work>/<sub>` one component at a time inside an os.Root of the work directory: a name that is a link or not a directory is refused, and nothing is ever created
-// outside work, whatever the container (which writes there) has planted. New directories are group-writable and setgid like the work directory itself (PinDirs).
-func makeSubdir(work, sub string) error {
+// outside work, whatever the container (which writes there) has planted. A new directory inherits the work directory's default list (W7-ACL, D103), so what the container's sub-uid
+// makes inside is reached by the Bridge and the daemon; verify checks, on the open directory, that it did (no group, no setgid: nothing of the old layout is left). os.Root follows
+// a RELATIVE link that stays inside work, so the Lstat check is what refuses one, and the directory opened is compared (device and inode) with the one checked: a name the
+// container swaps for a link in between is refused (#1614 P3-2).
+func makeSubdir(work, sub string, verify func(*os.File) error) error {
 	root, err := os.OpenRoot(work)
 	if err != nil {
 		return err
@@ -148,23 +174,43 @@ func makeSubdir(work, sub string) error {
 	defer root.Close()
 	cur := root
 	for _, part := range strings.Split(sub, "/") {
+		made := false
 		fi, err := cur.Lstat(part)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			if err := cur.Mkdir(part, 0o770); err != nil {
 				return err
 			}
-			if err := cur.Chmod(part, 0o770|fs.ModeSetgid); err != nil {
-				return err
-			}
+			made = true
 		case err != nil:
 			return err
 		case fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir():
 			return errors.New("not a directory")
 		}
+		if fi == nil { // made just now: what is opened must be what was made
+			if fi, err = cur.Lstat(part); err != nil || fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
+				return errors.New("not a directory")
+			}
+		}
+		makeSubdirBetween(part)
 		next, err := cur.OpenRoot(part)
 		if err != nil {
 			return err
+		}
+		if st, err := next.Stat("."); err != nil || !os.SameFile(st, fi) {
+			next.Close()
+			return errors.New("the directory changed while it was opened")
+		}
+		if made {
+			d, err := next.Open(".")
+			if err == nil {
+				err = verify(d)
+				d.Close()
+			}
+			if err != nil {
+				next.Close()
+				return err
+			}
 		}
 		if cur != root {
 			defer cur.Close()
@@ -189,7 +235,7 @@ func cleanSubdir(s string) bool {
 }
 
 // createWorkspaces is the ensurer as create_session sees it (mcp.WorkspaceSessions): the workspace ID as text, and a refusal of the provider as a closed reason (the daemon's own
-// text never reaches a client). Not wired in main yet (WIRE-1e): see the report of #1587.
+// text never reaches a client). Wired in main through the lifecycle wiring (WIRE-1e-2, lifecycleWiring.setWorkspaces).
 type createWorkspaces struct{ e *workspaceEnsurer }
 
 func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {
