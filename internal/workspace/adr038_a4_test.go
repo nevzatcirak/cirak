@@ -256,7 +256,7 @@ func TestCN5DocsSayWhatIsNotBuiltAndWhoSeesTheCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"**Not built in CN5 (FIX-CN5, D108 item 3):**", "the account's name (`GET /user`) is not read or shown, and there is no 60-second hold",
-		"not built in CN5** (stated again in Limitations and in the threat 8 row)", "**only for the operator who pressed Connect**", "started by another operator",
+		"are **not built** in CN5 (stated again in Limitations and in the threat 8 row)", "**only for the operator who pressed Connect**", "started by another operator",
 		"honours `HTTPS_PROXY`", "key, in any form"} {
 		if !strings.Contains(string(adr), want) {
 			t.Errorf("the ADR lacks %q", want)
