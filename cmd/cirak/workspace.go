@@ -102,6 +102,9 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if level, msg := openCodeUserFinding(base, uid, d.procNet); level == "warn" {
 		return workspace.Settings{}, nil, errors.New("workspace.provider " + s.Provider + " is refused while the OpenCode server runs as the Bridge's own user (ADR-038 H1, docs/deploy/OPENCODE-SEPARATE-USER.md): " + msg)
 	}
+	if err := workspace.CheckEgressProxy(s, ts); err != nil { // D106: the last check, so that every older refusal keeps its own words
+		return workspace.Settings{}, nil, err
+	}
 	return s, ts, nil
 }
 

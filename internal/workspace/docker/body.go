@@ -29,6 +29,13 @@ type hostConfig struct {
 	NanoCpus       int64             `json:"NanoCpus"`
 	RestartPolicy  restartPolicy     `json:"RestartPolicy"`
 	Mounts         []mount           `json:"Mounts"`
+	LogConfig      *logConfig        `json:"LogConfig,omitempty"`
+}
+
+// logConfig bounds a container's log (EGRESS-CLAUDE review P2-1): the proxy logs one line per refused CONNECT and nothing else reads it.
+type logConfig struct {
+	Type   string            `json:"Type"`
+	Config map[string]string `json:"Config,omitempty"`
 }
 
 type restartPolicy struct {
