@@ -1,12 +1,17 @@
 package dashboard
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"html"
 	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -399,19 +404,16 @@ func TestATokenAcrossTheTitleCutIsRedactedWholeNotCutIntoAPrefix(t *testing.T) {
 	}
 }
 
-// #1638 P3-2 / #1677 P3-1: no markup is made outside markdown.go and runstrip.go (a conversion to template.HTML or to the alias rendered), and every struct field of either type, whatever
-// its name, is on a short list: a new one must be reviewed on purpose (it is the one place text could reach the page unescaped).
+// #1638 P3-2 / #1677 P3-1 / #1683 P3-1: no markup is made outside markdown.go and runstrip.go (a conversion to a type of html/template that the escaper trusts, or to a local name for
+// one such as rendered), and every struct field of such a type, whatever its name and wherever its struct is written, is on a short list: a new one must be reviewed on purpose (it
+// is the one place text could reach the page unescaped). The check reads the syntax tree, not the text (#1683: a "//" inside a string, a one-line struct, template.JS and a local
+// alias got through a textual pin).
 func TestTemplateHTMLIsMadeOnlyWhereTheTextIsEscaped(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatal("no source files", err)
 	}
-	// a field line: one or more names, then the type
-	field := regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*(?:,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s+(template\.HTML|rendered)\b`)
-	allowed := map[string]string{ // file: name -> type
-		"transcript.go:HTML": "rendered", "transcript.go:PromptHTML": "rendered", "timeline_view.go:HTML": "rendered", "transcript.go:Strip": "template.HTML", "views.go:HTML": "rendered",
-	}
-	seen := map[string]bool{}
+	src := map[string]string{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -420,30 +422,151 @@ func TestTemplateHTMLIsMadeOnlyWhereTheTextIsEscaped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, line := range strings.Split(string(b), "\n") {
-			code := line
-			if c := strings.Index(code, "//"); c >= 0 {
-				code = code[:c]
-			}
-			if (strings.Contains(code, "template.HTML(") || regexp.MustCompile(`\brendered\(`).MatchString(code)) && f != "markdown.go" && f != "runstrip.go" {
-				t.Errorf("%s:%d converts to template.HTML or rendered outside markdown.go and runstrip.go", f, i+1)
-			}
-			if m := field.FindStringSubmatch(code); m != nil && f != "markdown.go" && f != "runstrip.go" {
-				for _, name := range strings.Split(strings.ReplaceAll(m[1], " ", ""), ",") {
-					key := f + ":" + name
-					seen[key] = true
-					if allowed[key] != m[2] {
-						t.Errorf("%s:%d: the field %s is typed %s: not on the list of fields that hold ready markup", f, i+1, key, m[2])
-					}
-				}
-			}
-		}
+		src[f] = string(b)
+	}
+	allowed := map[string]string{ // file:name -> type
+		"transcript.go:HTML": "rendered", "transcript.go:PromptHTML": "rendered", "timeline_view.go:HTML": "rendered", "transcript.go:Strip": "template.HTML", "views.go:HTML": "rendered",
+	}
+	problems, seen := markupProblems(t, src, allowed)
+	for _, p := range problems {
+		t.Error(p)
 	}
 	for key := range allowed {
 		if !seen[key] {
 			t.Errorf("the list names %s and no such field exists: the pin is out of date", key)
 		}
 	}
+}
+
+// The pin catches every shape the textual one let through (#1683 survivors S2, S4 to S7), and passes the package as it is.
+func TestTheMarkupPinCatchesWhatTheTextualOneMissed(t *testing.T) {
+	head := "package dashboard\n\nimport \"html/template\"\n\n"
+	for name, body := range map[string]string{
+		"S2 a conversion after a // in a string": "func f(s string) any { _ = \"a//b\"; return template.HTML(s) }\n",
+		"S4 a one-line struct":                   "type x struct{ Raw template.HTML }\n",
+		"S5 template.JS":                         "func f(s string) any { return template.JS(s) }\n",
+		"S6 template.HTMLAttr":                   "func f(s string) any { return template.HTMLAttr(s) }\n",
+		"S7 a local alias":                       "type md = template.HTML\n\nfunc f(s string) any { return md(s) }\n",
+		"rendered outside markdown.go":           "func f(s string) any { return rendered(s) }\n",
+		"a renamed import":                       "",
+		"an anonymous struct":                    "var v = struct{ X template.URL }{}\n",
+		"an embedded field":                      "type x struct{ template.HTML }\n",
+		"a parenthesised conversion":             "func f(s string) any { return (template.CSS)(s) }\n",
+	} {
+		file := head + body
+		if name == "a renamed import" {
+			file = "package dashboard\n\nimport h \"html/template\"\n\nfunc f(s string) any { return h.HTML(s) }\n"
+		}
+		src := map[string]string{"markdown.go": "package dashboard\n\nimport \"html/template\"\n\ntype rendered = template.HTML\n", "views.go": file}
+		if problems, _ := markupProblems(t, src, nil); len(problems) == 0 {
+			t.Errorf("%s: not caught", name)
+		}
+	}
+}
+
+// markupProblems lists the conversions to markup outside markdown.go/runstrip.go, the markup type names declared outside markdown.go, and the fields of a markup type not on the
+// allowed list; seen are the allowed fields found.
+func markupProblems(t *testing.T, src map[string]string, allowed map[string]string) (problems []string, seen map[string]bool) {
+	t.Helper()
+	trusted := map[string]bool{"HTML": true, "JS": true, "JSStr": true, "HTMLAttr": true, "URL": true, "CSS": true, "Srcset": true}
+	fset := token.NewFileSet()
+	parsed := map[string]*ast.File{}
+	names := make([]string, 0, len(src))
+	for f := range src {
+		names = append(names, f)
+	}
+	sort.Strings(names)
+	for _, f := range names {
+		af, err := parser.ParseFile(fset, f, src[f], parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed[f] = af
+	}
+	tmplName := func(af *ast.File) string { // the name html/template has in this file
+		for _, im := range af.Imports {
+			if im.Path.Value == `"html/template"` {
+				if im.Name != nil {
+					return im.Name.Name
+				}
+				return "template"
+			}
+		}
+		return ""
+	}
+	local := map[string]bool{} // package-level names for a markup type (rendered, or any alias or defined type over one)
+	markup := func(af *ast.File, e ast.Expr) (string, bool) {
+		for {
+			p, ok := e.(*ast.ParenExpr)
+			if !ok {
+				break
+			}
+			e = p.X
+		}
+		switch x := e.(type) {
+		case *ast.SelectorExpr:
+			if id, ok := x.X.(*ast.Ident); ok && id.Name == tmplName(af) && tmplName(af) != "" && trusted[x.Sel.Name] {
+				return "template." + x.Sel.Name, true
+			}
+		case *ast.Ident:
+			if local[x.Name] {
+				return x.Name, true
+			}
+		}
+		return "", false
+	}
+	for changed := true; changed; { // aliases of aliases
+		changed = false
+		for _, f := range names {
+			for _, d := range parsed[f].Decls {
+				g, ok := d.(*ast.GenDecl)
+				if !ok || g.Tok != token.TYPE {
+					continue
+				}
+				for _, sp := range g.Specs {
+					ts := sp.(*ast.TypeSpec)
+					if _, ok := markup(parsed[f], ts.Type); ok && !local[ts.Name.Name] {
+						local[ts.Name.Name], changed = true, true
+						if f != "markdown.go" {
+							problems = append(problems, fmt.Sprintf("%s: the type %s is a name for markup, declared outside markdown.go", fset.Position(ts.Pos()), ts.Name.Name))
+						}
+					}
+				}
+			}
+		}
+	}
+	seen = map[string]bool{}
+	for _, f := range names {
+		af := parsed[f]
+		free := f == "markdown.go" || f == "runstrip.go"
+		ast.Inspect(af, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				if typ, ok := markup(af, x.Fun); ok && !free {
+					problems = append(problems, fmt.Sprintf("%s converts to %s outside markdown.go and runstrip.go", fset.Position(x.Pos()), typ))
+				}
+			case *ast.StructType:
+				for _, fl := range x.Fields.List {
+					typ, ok := markup(af, fl.Type)
+					if !ok || free {
+						continue
+					}
+					for _, nm := range fl.Names {
+						key := f + ":" + nm.Name
+						seen[key] = true
+						if allowed[key] != typ {
+							problems = append(problems, fmt.Sprintf("%s: the field %s is typed %s: not on the list of fields that hold ready markup", fset.Position(nm.Pos()), key, typ))
+						}
+					}
+					if len(fl.Names) == 0 {
+						problems = append(problems, fmt.Sprintf("%s: an embedded %s field", fset.Position(fl.Pos()), typ))
+					}
+				}
+			}
+			return true
+		})
+	}
+	return problems, seen
 }
 
 // #1639 DQ-1: the Markdown blocks have a style of their own (the 40 KiB cap of D104 leaves room): the paragraph and list margins and the code block.

@@ -85,10 +85,11 @@ func TestWorkspaceStartupRefusesARootTemplateUnderTheHostProvider(t *testing.T) 
 func TestWorkspaceStartupAcceptsACompleteDockerConfigurationAfterEveryCheck(t *testing.T) {
 	work := realDir(t)
 	dockerKeys := map[string]string{
-		"CIRAK_WORKSPACE_PROVIDER":     "docker",
-		"CIRAK_WORKSPACE_STATE_DIR":    filepath.Join(work, "state"),
-		"CIRAK_WORKSPACE_ARTIFACT_DIR": filepath.Join(work, "art"),
-		"CIRAK_WORKSPACE_DOCKER_HOST":  "unix:///run/user/1005/docker.sock",
+		"CIRAK_WORKSPACE_PROVIDER":           "docker",
+		"CIRAK_WORKSPACE_STATE_DIR":          filepath.Join(work, "state"),
+		"CIRAK_WORKSPACE_ARTIFACT_DIR":       filepath.Join(work, "art"),
+		"CIRAK_WORKSPACE_DOCKER_HOST":        "unix:///run/user/1005/docker.sock",
+		"CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE": testEgressProxyImage,
 	}
 	deps := workspaceDeps{fs: goodSocketFS("/run/user/1005/docker.sock", 1005), procNet: netFor("", "")}
 	s, err := workspaceStartupWith(wsEnv(t, wsTplFile, "go-worker", dockerKeys), os.Geteuid(), deps)
@@ -148,15 +149,19 @@ func (cmdFS) FreeBytes(string) (uint64, error)         { return 0, errors.New("n
 func (cmdFS) RemoveAll(string) error                   { return errors.New("not used") }
 func (cmdFS) Backing(string) (string, []string, error) { return "", nil, errors.New("not used") }
 
+// testEgressProxyImage is the egress proxy image of a complete docker configuration (D106: a template that calls a model needs it).
+const testEgressProxyImage = "registry.example/cirak-egress-proxy@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 func dockerStartupEnv(t *testing.T, stateDir string, overlay string) (func(string) string, string) {
 	t.Helper()
 	work := realDir(t)
 	sock := "/run/user/1005/docker.sock"
 	keys := map[string]string{
-		"CIRAK_WORKSPACE_PROVIDER":     "docker",
-		"CIRAK_WORKSPACE_STATE_DIR":    stateDir,
-		"CIRAK_WORKSPACE_ARTIFACT_DIR": filepath.Join(work, "art"),
-		"CIRAK_WORKSPACE_DOCKER_HOST":  "unix://" + sock,
+		"CIRAK_WORKSPACE_PROVIDER":           "docker",
+		"CIRAK_WORKSPACE_STATE_DIR":          stateDir,
+		"CIRAK_WORKSPACE_ARTIFACT_DIR":       filepath.Join(work, "art"),
+		"CIRAK_WORKSPACE_DOCKER_HOST":        "unix://" + sock,
+		"CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE": testEgressProxyImage,
 	}
 	if overlay != "" {
 		keys["CIRAK_OVERLAY_DIR"] = overlay
@@ -326,5 +331,19 @@ func TestDockerStartupRefusesAnApprovedRootThatOverlapsTheStateDirectory(t *test
 		if _, err := workspaceStartupWith(sibling, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err != nil {
 			t.Errorf("a sibling root %s: %v", sib, err)
 		}
+	}
+}
+
+// D106: a docker start with a template that calls a model and no egress proxy image is refused, in words that say what to set; with the image it starts.
+func TestAStartWithoutTheEgressProxyImageIsRefusedClearlyAndWithItIsAccepted(t *testing.T) {
+	env, _, sock := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE": ""})
+	deps := workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}
+	_, _, err := workspaceStartupFull(env, os.Geteuid(), deps)
+	if err == nil || !strings.Contains(err.Error(), "workspace.egress_proxy_image is required") || !strings.Contains(err.Error(), "template go-worker") {
+		t.Fatalf("without the image: %v", err)
+	}
+	env, _, sock = wireEnv(t, nil)
+	if _, _, err := workspaceStartupFull(env, os.Geteuid(), workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err != nil {
+		t.Fatalf("with the image: %v", err)
 	}
 }

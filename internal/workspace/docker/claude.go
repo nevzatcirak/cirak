@@ -64,12 +64,19 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 	if err := p.checkSettings(ctx, id); err != nil { // D97 item 2: the Bridge-pinned settings.json stays authoritative
 		return nil, err
 	}
+	px := p.proxyFor(r.Template)
+	if px { // D106: the run's only way out is its proxy; a proxy that is gone or stopped refuses the run before an exec exists, never a run that fails inside with the CLI's own API error
+		c, err := p.eng.InspectContainer(ctx, ProxyName(id))
+		if err != nil || stateOf(c.State.Status) != workspace.StatusRunning {
+			return nil, unavailable()
+		}
+	}
 	token, err := p.claudeToken(ctx, r) // HP3: an expired or gone token, or a gone profile, refuses before any exec exists
 	if err != nil {
 		return nil, err
 	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
-	return &spawner{token: token, p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness}, nil
+	return &spawner{token: token, p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness, proxy: px}, nil
 }
 
 // checkSettings is the container-side counterpart of the runner's host settings check (D97 item 2, task #1585): the CLI in the container reads the Bridge-pinned
@@ -108,6 +115,7 @@ type spawner struct {
 	deadline     int
 	token        bool // HP3 option A: the workspace was created with the profile's Claude token bound; the wrapper is told the PATH of the file, never the value
 	witness      func(context.Context, workspace.ID) (bool, error)
+	proxy        bool // D106: the workspace has an egress proxy; every run's environment names it (never an argument)
 }
 
 var errUnmappable = errors.New("docker: the spec cannot run in the workspace")
@@ -124,6 +132,9 @@ func (s *spawner) mapSpec(sp runner.Spec) (ExecBody, error) {
 	env, err := s.mapEnv(sp.Env)
 	if err != nil {
 		return ExecBody{}, err
+	}
+	if s.proxy {
+		env = append(env, ProxyEnv(s.id)...)
 	}
 	pre := []string{WrapperPath, "run", "--deadline-seconds", strconv.Itoa(s.deadline)}
 	if s.token {

@@ -68,7 +68,10 @@ func (p *Provider) Delete(ctx context.Context, id workspace.ID, r workspace.Rece
 	if err := p.verify(ctx); err != nil {
 		return err
 	}
-	oc := p.openCodeFor(rec.Template)
+	oc, err := p.hasProxy(ctx, id) // from the container, not from today's configuration: a proxy left by a removed key still goes (review P2-2)
+	if err != nil {
+		return err
+	}
 	names := []string{ContainerName(id)}
 	if oc {
 		names = []string{ProxyName(id), ContainerName(id)}
