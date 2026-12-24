@@ -72,7 +72,7 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 	exact, prefixes := routeTemplates()
 	wantExact := []string{
 		"/", "/api/audit", "/api/state", "/api/state/catalog", "/api/state/executions",
-		"/api/state/health", "/api/state/overview", "/audit", "/catalog", "/dashboard-audit.js", "/dashboard-detail.js",
+		"/api/state/health", "/api/state/overview", "/audit", "/catalog", "/dashboard-audit.js", "/dashboard-connections.js", "/dashboard-detail.js",
 		"/dashboard-extensions.js", "/dashboard-list.js", "/dashboard-profiles.js", "/dashboard-transcript.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/profiles", "/sessions", "/theme.js",
 	}
 	wantPrefixes := []string{"/api/session/", "/api/state/session/", "/profiles/", "/session/", "/workers/"}
