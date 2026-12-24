@@ -194,7 +194,7 @@ func main() {
 	if claude != nil {
 		defer claude.Close()
 		if wsrt != nil { // WIRE-1d (D97 item 1): the Claude sessions of the registered Docker workspaces are found and admitted from their own directories
-			claude.SetWorkspaces(wsrt.WorkspaceDirs)
+			wsrt.installInto(claude)
 		}
 		// ADR-021 A1 slice S3: in the single-user mode the third admission rule is on (a claudecode: session is admitted
 		// by root, per call); never in the two-user mode.
@@ -209,6 +209,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer lc.Close()
+	lc.setWorkspaces(wsrt)                 // WIRE-1e-2: create_session on a templated root makes the root's workspace and runs the bootstrap in it (nil runtime: stays refused)
 	var claudeRelease admin.ClaudeReleaser // stays a nil interface unless the adapter runs
 	if claude != nil {
 		claudeRelease = claude
@@ -359,4 +360,6 @@ func wireClaudeRootAdmission(claude *claudewire.Harness, policy *security.Policy
 	}
 	policy.EnableClaudeRootAdmission()
 	claude.SetRootCheck(policy.AllowsContext)
+	// D101 item 1: a session in a registered Docker workspace is checked as its record's root plus the relative path, by the same Policy
+	claude.SetWorkspaceRootCheck(policy.AllowsWorkspace)
 }

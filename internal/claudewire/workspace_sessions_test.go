@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,17 @@ func encName(d string) string {
 		return '-'
 	}, d)
 }
+
+// ctrName is the name the CLI in a workspace's container writes for a directory: its cwd is the container's /work (D101 item 3), so a directory under a workspace's work
+// directory is named by its container path; any other directory by its own.
+func ctrName(d string) string {
+	if m := wsWorkPattern.FindStringSubmatchIndex(d); m != nil {
+		return encName("/work" + d[m[2]:])
+	}
+	return encName(d)
+}
+
+var wsWorkPattern = regexp.MustCompile(`/ws_[a-z2-7]{26}/work((?:/.*)?)$`)
 
 type wsRig struct {
 	t       *testing.T
@@ -76,7 +88,7 @@ func (r *wsRig) ws(id, proj string) (work, claude, projDir string) {
 // transcript writes `<claude>/projects/<name of dir>/<uuid>.jsonl`.
 func (r *wsRig) transcript(claude, dir, uuid string) string {
 	r.t.Helper()
-	nd := mkPrivate(r.t, filepath.Join(claude, "projects", encName(dir)))
+	nd := mkPrivate(r.t, filepath.Join(claude, "projects", ctrName(dir)))
 	p := filepath.Join(nd, uuid+".jsonl")
 	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
 		r.t.Fatal(err)
@@ -122,9 +134,16 @@ func TestTwoWorkspacesCannotSeeEachOthersSessions(t *testing.T) {
 	_, claudeB, projB := r.ws(wsB, "proj")
 	r.transcript(claudeA, projA, wsU1)
 	r.transcript(claudeB, projB, wsU2)
-	// B's directory holds a transcript for A's project directory, and A's for B's: neither is under the workspace's own work directory
-	r.transcript(claudeB, projA, wsDup)
-	r.transcript(claudeA, projB, "55555555-5555-4555-8555-555555555555")
+	// B's directory holds a transcript named by A's project directory, and A's by B's (the host spelling: a container name can only ever mean the workspace's own /work):
+	// neither is admitted, since a workspace's discovery admits only the container's names, mapped to its own work directory (D101 item 3)
+	hostName := func(claude, dir, uuid string) {
+		nd := mkPrivate(t, filepath.Join(claude, "projects", encName(dir)))
+		if err := os.WriteFile(filepath.Join(nd, uuid+".jsonl"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hostName(claudeB, projA, wsDup)
+	hostName(claudeA, projB, "55555555-5555-4555-8555-555555555555")
 	got := ids(mustList(t, r.h))
 	want := map[string]bool{"claudecode:" + wsU1: true, "claudecode:" + wsU2: true}
 	if len(got) != 2 || !got["claudecode:"+wsU1] || !got["claudecode:"+wsU2] {
@@ -155,7 +174,7 @@ func TestAPlantedLinkOrAForeignDirectoryIsRefused(t *testing.T) {
 	}
 	// 1. a transcript whose name directory is a link to a directory of the host
 	hostT := r.transcript(filepath.Join(r.base, "hostclaude"), proj, wsU1)
-	if err := os.Symlink(filepath.Dir(hostT), filepath.Join(claude, "projects", encName(proj))); err != nil {
+	if err := os.Symlink(filepath.Dir(hostT), filepath.Join(claude, "projects", ctrName(proj))); err != nil {
 		t.Fatal(err)
 	}
 	// 2. a project directory under work that is a link to a directory outside: the name resolves to a path that is not under work
@@ -168,7 +187,7 @@ func TestAPlantedLinkOrAForeignDirectoryIsRefused(t *testing.T) {
 	if err := os.MkdirAll(p2, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	nd := mkPrivate(t, filepath.Join(claude, "projects", encName(p2)))
+	nd := mkPrivate(t, filepath.Join(claude, "projects", ctrName(p2)))
 	if err := os.WriteFile(filepath.Join(outside, "t.jsonl"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +366,7 @@ func TestTheRunnersResolverOfAnOpenedHarnessSeesTheWorkspaces(t *testing.T) {
 	if err := os.MkdirAll(proj, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	nd := mkPrivate(t, filepath.Join(claude, "projects", encName(proj)))
+	nd := mkPrivate(t, filepath.Join(claude, "projects", ctrName(proj)))
 	if err := os.WriteFile(filepath.Join(nd, wsU1+".jsonl"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}

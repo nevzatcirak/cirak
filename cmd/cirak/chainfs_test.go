@@ -33,6 +33,9 @@ func (tolerantChainFS) Lstat(p string) (claudecode.FileInfo, error) {
 }
 
 func TestMain(m *testing.M) {
+	if mode := os.Getenv("DOCKER_HELPER"); mode != "" { // the in-image claude of the end-to-end tests, run by the real wrapper inside the fake daemon's exec (wse2e_test.go)
+		os.Exit(e2eClaude(mode))
+	}
 	claudeChainFS = tolerantChainFS{}
 	os.Exit(m.Run())
 }
