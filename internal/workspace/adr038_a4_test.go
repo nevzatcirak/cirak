@@ -256,13 +256,13 @@ func TestCN5DocsSayWhatIsNotBuiltAndWhoSeesTheCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"**Not built in CN5 (FIX-CN5, D108 item 3):**", "the account's name (`GET /user`) is not read or shown, and there is no 60-second hold",
-		"are **not built** in CN5 (stated again in Limitations and in the threat 8 row)", "**only for the operator who pressed Connect**", "started by another operator",
+		"are **not built** in CN5 (stated again in Limitations and in the threat 8 row)", "**only for the operator who pressed Connect, and only on a request that came through the dashboard's Unix socket**", "started by another operator", "`connect_not_waiting` (too late)",
 		"honours `HTTPS_PROXY`", "key, in any form"} {
 		if !strings.Contains(string(adr), want) {
 			t.Errorf("the ADR lacks %q", want)
 		}
 	}
-	for _, want := range []string{"to you only", "started by another operator", "Reconnecting replaces it at once", "reaches all your repositories", "are **not built** in this version"} {
+	for _, want := range []string{"on the console only", "never draws it", "started by another operator", "Reconnecting replaces it at once", "reaches all your repositories", "are **not built** in this version"} {
 		if !strings.Contains(string(con), want) {
 			t.Errorf("CONSOLE.md lacks %q", want)
 		}

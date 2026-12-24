@@ -102,7 +102,7 @@ func (r *ghRig) page(t *testing.T, as ...string) string {
 	if len(as) > 0 {
 		op = as[0]
 	}
-	h := dashboard.NewHandlerOptions(dashboard.NullSource{}, nil, dashboard.Options{Profiles: r.svc, Label: "box"})
+	h := dashboard.NewHandlerOptions(dashboard.NullSource{}, nil, dashboard.Options{Profiles: r.svc, Label: "box", CodeToStarter: true})
 	req := httptest.NewRequest(http.MethodGet, "/profiles/default", nil)
 	req.Header.Set("X-Cirak-Operator", op)
 	rec := httptest.NewRecorder()

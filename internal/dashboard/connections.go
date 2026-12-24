@@ -60,6 +60,7 @@ var connSentences = map[string]string{
 	"not_built":         "%s is not available in this version. Paste a token with the form below.",
 	"enabled":           "%s with a code: press the button, open the link and type the code shown here on GitHub's page. Nothing is typed or pasted on this page.",
 	"connect_busy":      "Another profile is connecting GitHub right now. Only one connect runs at a time.",
+	"connect_hidden":    "A connection is in progress. Its code is shown only to the operator who started it, on the console.",
 	"connect_other":     "A connection is in progress, started by another operator. The code is shown only to the operator who pressed Connect.",
 }
 
@@ -92,7 +93,7 @@ func connWord(id, w string) string {
 	if w == "" || (w == "enabled" && id != "github") {
 		return "not_built"
 	}
-	if _, ok := connSentences[w]; !ok || w == "connect_busy" || w == "connect_other" {
+	if _, ok := connSentences[w]; !ok || w == "connect_busy" || w == "connect_other" || w == "connect_hidden" {
 		return "owner_unknown"
 	}
 	return w
@@ -173,6 +174,8 @@ func connRows(p ProfileRow, w ConnectWords, now time.Time, flow ConnectFlow, scr
 				if flow.Starter != "" && flow.Starter == viewer {
 					r.Code, r.Link, r.Lure, r.Remaining = flow.Code, flow.Link, githubLure, remainingText(flow.SecondsLeft)
 					r.Say = ""
+				} else if viewer == "" {
+					r.Say = connSentences["connect_hidden"] // not through the console's socket, or no name: the code is for the starter on the console only
 				} else {
 					r.Say = connSentences["connect_other"]
 				}

@@ -96,15 +96,16 @@ type View struct {
 type Manager struct {
 	cfg Config
 
-	mu      sync.Mutex
-	active  bool
-	profile string
-	code    string
-	expires time.Time
-	cancel  context.CancelFunc
-	end     string
-	endFor  string
-	starter string
+	mu         sync.Mutex
+	active     bool
+	profile    string
+	code       string
+	expires    time.Time
+	cancel     context.CancelFunc
+	end        string
+	endFor     string
+	starter    string
+	committing bool // the token is being written: a Cancel is too late and says so
 
 	beforeStore func() // a test's hook: called after the answer is read and before the cancel check that guards the store write
 }
@@ -201,7 +202,7 @@ func (m *Manager) Cancel(profile string) string {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.active || m.profile != profile || m.cancel == nil {
+	if !m.active || m.profile != profile || m.cancel == nil || m.committing {
 		return WordNotWaiting
 	}
 	m.cancel()
@@ -216,7 +217,7 @@ func (m *Manager) finish(operator, profile, word, fp string) {
 	if m.cancel != nil {
 		m.cancel()
 	}
-	m.active, m.code, m.cancel, m.end, m.endFor, m.starter = false, "", nil, word, profile, ""
+	m.active, m.code, m.cancel, m.end, m.endFor, m.starter, m.committing = false, "", nil, word, profile, "", false
 	m.mu.Unlock()
 }
 
@@ -372,9 +373,16 @@ func (m *Manager) accept(ctx context.Context, operator, profile string, a map[st
 		m.finish(operator, profile, EndExpiring, "")
 	case !hasScope(str(a, "scope"), Scope):
 		m.finish(operator, profile, EndScopeMissing, "")
-	case ctx.Err() != nil:
-		m.finish(operator, profile, EndCancelled, "") // a Cancel that landed after the answer and before the write wins: nothing is stored
 	default:
+		// the last word of a Cancel: under the lock Cancel also takes, either it already landed (nothing is stored) or from here on it is too late (committing)
+		m.mu.Lock()
+		if ctx.Err() != nil {
+			m.mu.Unlock()
+			m.finish(operator, profile, EndCancelled, "")
+			return
+		}
+		m.committing = true
+		m.mu.Unlock()
 		fp, err := m.cfg.Store.SaveToken(profile, tok)
 		if err != nil {
 			m.finish(operator, profile, EndStoreFailed, "")

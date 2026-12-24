@@ -279,6 +279,15 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 `))
 
 // profilesHandler serves GET /profiles; profileHandler serves GET /profiles/{name}.
+// codeViewer is the name the device code is compared with: the operator of the request when the handler was built for the gate's socket, and nothing otherwise, so a request that
+// did not come through that socket never matches a starter (fail closed).
+func (d *dash) codeViewer(ctx context.Context) string {
+	if !d.codeToStarter {
+		return ""
+	}
+	return operatorFrom(ctx)
+}
+
 func (d *dash) profilesHandler(one bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := ""
@@ -352,7 +361,7 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 						}
 						o.Workspaces = append(o.Workspaces, profWorkspaceRow{ID: w.ID, Used: w.Version, Current: p.Version, Stale: p.Version > w.Version})
 					}
-					o.Conn = connRows(p, m.Connect, now, m.GitHub, v.Script, operatorFrom(r.Context()))
+					o.Conn = connRows(p, m.Connect, now, m.GitHub, v.Script, d.codeViewer(r.Context()))
 					v.Waiting = m.GitHub.State == "connecting" && m.GitHub.Profile == p.Name
 					v.Banner, v.BannerMore = bannerLines([]ProfileRow{p}, now, false)
 					v.One, v.Title = o, "Profile "+p.Name+" - Cirak"

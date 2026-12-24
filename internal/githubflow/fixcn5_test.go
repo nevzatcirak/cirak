@@ -96,3 +96,34 @@ func TestACancelBetweenTheAnswerAndTheStoreWriteStoresNothing(t *testing.T) {
 		t.Fatalf("ended %q, stored %v", v.End, store.saved)
 	}
 }
+
+// FIX-CN5-2 (task #1724, A and B P3-1): a Cancel that lands while the token is being written is too late, and says so: it is not answered "accepted" for a flow that then ends connected.
+type cancelDuringStore struct {
+	fakeStore
+	m      *Manager
+	answer string
+}
+
+func (s *cancelDuringStore) SaveToken(profile, token string) (string, error) {
+	s.answer = s.m.Cancel(profile)
+	return s.fakeStore.SaveToken(profile, token)
+}
+
+func TestACancelDuringTheStoreWriteIsTooLateAndSaysSo(t *testing.T) {
+	g := newFakeGitHub(t)
+	g.tokens = []map[string]any{granted()}
+	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
+	st := &cancelDuringStore{}
+	m := New(g.cfg(clock, st))
+	st.m = m
+	if w := m.Start("op", "default"); w != "" {
+		t.Fatal(w)
+	}
+	v := waitEnd(t, m)
+	if st.answer != WordNotWaiting {
+		t.Fatalf("a Cancel during the write was answered %q, want %q", st.answer, WordNotWaiting)
+	}
+	if v.End != EndConnected || len(st.saved) != 1 {
+		t.Fatalf("ended %q, stored %v", v.End, st.saved)
+	}
+}
