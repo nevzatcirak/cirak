@@ -16,9 +16,11 @@ func TestW7RunbookHostPreparationComesFirstWithUndoAndDisk(t *testing.T) {
 	a := strings.Index(rb, "## Part A. Host preparation (root only, can be done on an earlier day)")
 	b := strings.Index(rb, "## Part B. The sitting")
 	one := strings.Index(rb, "## 1. The host and the rootless daemon")
+	app := strings.Index(rb, "## Appendix A. The hand steps of Part A")
 	two := strings.Index(rb, "## 2. The image and the configuration")
-	if a < 0 || b < 0 || !(a < one && one < b && b < two) {
-		t.Fatalf("Part A (%d) does not hold section 1 (%d) alone before Part B (%d) and section 2 (%d)", a, one, b, two)
+	// W7-SCRIPT (#1692): Part A is "run the script"; the hand steps of section 1 are Appendix A, after Part B
+	if a < 0 || b < 0 || !(a < b && b < two && two < app && app < one) {
+		t.Fatalf("Part A (%d) must come before Part B (%d) and section 2 (%d), and the hand steps (appendix %d, section 1 at %d) after them", a, b, two, app, one)
 	}
 	part := rb[a:b]
 	for _, want := range []string{"| Step | What it changes on the host | How to undo it | Disk |", "19 GB were free on 2026-12-22 09:14Z", "max(10 GiB, 2 × `disk_gib`)"} {
