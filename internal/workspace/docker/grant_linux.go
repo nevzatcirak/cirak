@@ -17,6 +17,9 @@ import (
 // container would swap it. Nil in production.
 var grantBefore func(rel string)
 
+// grantAfterLookup is a second seam: called with the path of a regular file after it was looked up and before it is opened. Nil in production.
+var grantAfterLookup func(rel string)
+
 // GrantTree changes the lists of the Bridge's own entries under root (including root) and returns how many it changed. max bounds the entries visited (0 means 1,000,000). See grant.go.
 func GrantTree(root string, bridge, c uint32, max int) (int, error) {
 	if c == 0 || c == bridge || !filepath.IsAbs(root) || filepath.Clean(root) != root {
@@ -136,6 +139,9 @@ func (g *granter) entry(r *os.Root, rel, name string) error {
 	uid, ok := ownerOf(li)
 	if !ok || uid != g.bridge || li.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
 		return nil // another user's: left as it is
+	}
+	if grantAfterLookup != nil {
+		grantAfterLookup(filepath.Join(rel, name))
 	}
 	// O_NOFOLLOW: a last component swapped for a link is refused by the kernel; O_NONBLOCK: one swapped for a FIFO does not block the walk
 	f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

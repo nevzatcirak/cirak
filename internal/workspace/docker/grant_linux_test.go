@@ -3,6 +3,7 @@
 package docker
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -285,5 +286,40 @@ func TestGrantTreeHoldsTheDirectoryItWalksNotItsName(t *testing.T) {
 	}
 	if i, e := fs.Lstat(target); e != nil || len(i.Access) != 0 {
 		t.Fatalf("a file outside the tree was granted through a swapped name: %+v", i)
+	}
+}
+
+// A file replaced by another file between its lookup and its opening is not the file that was looked up: the walk stops and the other file is not granted.
+func TestGrantTreeRefusesAFileReplacedBetweenItsLookupAndItsOpening(t *testing.T) {
+	root := aclDir(t)
+	me := uint32(os.Geteuid())
+	cont := uint32(437680)
+	fs := OSFS()
+	work := filepath.Join(root, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.SetACL(work, true, WorkDefaultACL(me, cont)); err != nil {
+		aclSkip(t, "this process cannot set a list here: %v", err)
+	}
+	other := filepath.Join(root, "other")
+	if err := os.WriteFile(other, []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	grantAfterLookup = func(rel string) {
+		if rel == "f" {
+			_ = os.Remove(filepath.Join(work, "f"))
+			_ = os.Link(other, filepath.Join(work, "f")) // another regular file under the same name
+		}
+	}
+	defer func() { grantAfterLookup = nil }()
+	if _, err := GrantTree(work, me, cont, 0); !errors.Is(err, ErrGrantSwapped) {
+		t.Errorf("a replaced file: %v", err)
+	}
+	if i, _ := fs.Lstat(other); len(i.Access) != 0 {
+		t.Errorf("the file put in its place was granted: %+v", i)
 	}
 }
