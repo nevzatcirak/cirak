@@ -313,7 +313,7 @@ func TestTheProviderRefusesAnUnsafeVolumeDirectoryAtStart(t *testing.T) {
 			fsx.dirTree(c.dir, *c.info)
 		}
 		st := &memState{}
-		_, err := New(Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, Group: "cirak-wsx", BridgeUID: 1000, BridgeGID: 1000, Templates: appsTemplates(t, digestOf(t, goodTree()), allAppsJSON),
+		_, err := New(Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, BridgeUID: 1000, Templates: appsTemplates(t, digestOf(t, goodTree()), allAppsJSON),
 			Registry: workspace.NewRegistry(st), MaxWorkspaces: 8, FS: fsx, Peer: func(net.Conn) (uint32, error) { return 1005, nil }, AppsDir: c.dir})
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonAppsVolume)
 		_ = name
@@ -545,7 +545,7 @@ func TestTheProviderRefusesAVolumeDirectoryWithAnUnsafeAncestor(t *testing.T) {
 		fsx.socket(d.Socket, 1005)
 		fsx.dirTree("/srv/apps/vol", FileInfo{Mode: os.ModeDir | 0o755, UID: 1000, GID: 1000})
 		fsx.files["/srv/apps"] = anc
-		_, err := New(Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, Group: "cirak-wsx", BridgeUID: 1000, BridgeGID: 1000, Templates: appsTemplates(t, digestOf(t, goodTree()), allAppsJSON),
+		_, err := New(Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, BridgeUID: 1000, Templates: appsTemplates(t, digestOf(t, goodTree()), allAppsJSON),
 			Registry: workspace.NewRegistry(&memState{}), MaxWorkspaces: 8, FS: fsx, Peer: func(net.Conn) (uint32, error) { return 1005, nil }, AppsDir: "/srv/apps/vol"})
 		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonAppsVolume)
 		_ = name
@@ -556,7 +556,7 @@ func TestTheProviderRefusesAVolumeDirectoryWithAnUnsafeAncestor(t *testing.T) {
 	fsx.socket(d.Socket, 1005)
 	fsx.dirTree("/srv/apps/vol", FileInfo{Mode: os.ModeDir | 0o755, UID: 1000, GID: 1000})
 	fsx.files["/srv/apps"] = FileInfo{Mode: os.ModeDir | 0o755, UID: 1000, GID: 1000}
-	if _, err := New(Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, Group: "cirak-wsx", BridgeUID: 1000, BridgeGID: 1000, Templates: appsTemplates(t, digestOf(t, goodTree()), allAppsJSON),
+	if _, err := New(Config{Socket: d.Socket, BridgeID: bridg, StateDir: state, BridgeUID: 1000, Templates: appsTemplates(t, digestOf(t, goodTree()), allAppsJSON),
 		Registry: workspace.NewRegistry(&memState{}), MaxWorkspaces: 8, FS: fsx, Peer: func(net.Conn) (uint32, error) { return 1005, nil }, AppsDir: "/srv/apps/vol"}); err != nil {
 		t.Errorf("an ancestor of the Bridge's own was refused: %v", err)
 	}

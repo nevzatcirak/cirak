@@ -99,8 +99,8 @@ func TestWithTheGateOpenAProfileWithASecretIsRenderedAndOnlyBoundReadOnly(t *tes
 	if err != nil || string(b) != wp1Canary {
 		t.Fatalf("the secret file: %q %v", b, err)
 	}
-	if fi, _ := os.Lstat(f); fi.Mode().Perm() != 0o640 {
-		t.Errorf("secret file mode %v: the workspace group shape (0640) is the plane's", fi.Mode().Perm())
+	if fi, _ := r.fs.Lstat(f); fi.Mode.Perm() != 0o640 || !fi.Access.Equal(docker.FileACL(wp1Daemon, false)) {
+		t.Errorf("secret file mode %v list %+v: the daemon's read entry (0640) is the plane's", fi.Mode.Perm(), fi.Access)
 	}
 	bound := false
 	for _, q := range r.d.Requests() {
@@ -214,7 +214,7 @@ func TestConfigCheckOfADockerProviderSaysWhetherTheGateIsOpen(t *testing.T) {
 		env, _, _ := wireEnv(t, map[string]string{"CIRAK_WORKSPACE_DOCKER_HOST": "unix://" + d.Socket, "CIRAK_WORKSPACE_PROFILE_SECRETS": tc.key})
 		var out strings.Builder
 		rep := &report{out: &out}
-		checkWorkspaceWith(rep, env, os.Geteuid(), workspaceDeps{fs: osGroupFS{FS: docker.OSFS(), sock: d.Socket, gids: map[string]uint32{}}, procNet: netFor("", "")})
+		checkWorkspaceWith(rep, env, os.Geteuid(), workspaceDeps{fs: newOSACLFS(d.Socket, ""), procNet: netFor("", "")})
 		if rep.refused != 0 || !strings.Contains(out.String(), tc.want) || (tc.probes != "" && !strings.Contains(out.String(), tc.probes)) || (tc.probes == "" && strings.Contains(out.String(), "probes")) {
 			t.Errorf("key %q: refused %d: %q", tc.key, rep.refused, out.String())
 		}
