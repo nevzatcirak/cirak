@@ -3,11 +3,15 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 )
 
@@ -181,4 +185,173 @@ func TestATemplatedRootThatDoesNotAllowCreateIsRefusedBeforeAWorkspaceIsMade(t *
 	if w.n() != 0 || f.n() != 0 {
 		t.Errorf("a workspace was made or a child started: %d %d", w.n(), f.n())
 	}
+}
+
+// ---- WIRE-1e-2 (task #1621 item 3): the open P3s of #1614 and #1615 that matter once the route is wired ----
+
+// #1614 P3-1a / #1615 P3-3: the root of a templated create must still be the configured directory (the identity of startup); another directory at its path is refused
+// before any workspace is made.
+func TestATemplatedRootThatIsNoLongerItsDirectoryIsRefusedBeforeAWorkspaceIsMade(t *testing.T) {
+	e, f, w := newWSCreateEnv(t, nil)
+	if err := os.Rename(e.rootA, e.rootA+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(e.rootA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-ws-p3-0001"}); codeOf(err) != "FORBIDDEN" {
+		t.Errorf("another directory at the root's path: %v", err)
+	}
+	if w.n() != 0 || f.n() != 0 {
+		t.Errorf("a workspace was made or a child started: %d %d", w.n(), f.n())
+	}
+}
+
+// #1614 P3-1b: a workspace that is not ready by the caller's deadline is a RETRYABLE timeout, and the key is free again.
+func TestAWorkspaceThatIsNotReadyInTimeIsARetryableTimeout(t *testing.T) {
+	for _, cause := range []error{context.DeadlineExceeded, context.Canceled, fmt.Errorf("wrapped: %w", context.DeadlineExceeded)} {
+		e, f, w := newWSCreateEnv(t, nil)
+		w.err = cause
+		_, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-ws-p3-0002"})
+		var ee *execution.Error
+		if !errors.As(err, &ee) || ee.Code != "UPSTREAM_TIMEOUT" || !ee.Retryable {
+			t.Errorf("%v: %#v", cause, err)
+		}
+		w.err = nil
+		if _, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-ws-p3-0002"}); err != nil || f.n() != 1 {
+			t.Errorf("%v: the key is not free after the timeout: %v (%d bootstraps)", cause, err, f.n())
+		}
+	}
+}
+
+// #1615 P3-4: a plain error of the workspace source (not a closed reason) is told as a fixed upstream failure: none of its text reaches the client.
+func TestAPlainWorkspaceErrorCarriesNoTextOfTheSource(t *testing.T) {
+	const canary = "CANARY-daemon-text-7f3a"
+	e, f, w := newWSCreateEnv(t, nil)
+	for _, cause := range []error{errors.New(canary), &WorkspaceError{Reason: "", Err: errors.New(canary)}, fmt.Errorf("x: %w", errors.New(canary))} {
+		w.err = cause
+		_, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-ws-p3-0003"})
+		if codeOf(err) != "UPSTREAM_FAILURE" || strings.Contains(fmt.Sprint(err), canary) {
+			t.Errorf("%v: %v", cause, err)
+		}
+	}
+	if f.n() != 0 {
+		t.Errorf("%d bootstraps", f.n())
+	}
+}
+
+// slowWorkspaces holds every WorkDir until released.
+type slowWorkspaces struct {
+	*fakeWorkspaces
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *slowWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {
+	s.entered <- struct{}{}
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return "", "", ctx.Err()
+	}
+	return s.fakeWorkspaces.WorkDir(ctx, root, subdir)
+}
+
+// #1614 P3-5: a workspace that is slow to make does not hold the one create slot: a create on a host root goes on meanwhile, and the slow create still ends.
+func TestASlowWorkspaceDoesNotHoldTheCreateSlotOfTheHostRoots(t *testing.T) {
+	e, f, w := newWSCreateEnv(t, nil)
+	slow := &slowWorkspaces{fakeWorkspaces: w, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	e.cc.SetWorkspaces(slow)
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-ws-p3-0004"})
+		done <- err
+	}()
+	select {
+	case <-slow.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the templated create never reached the workspace source")
+	}
+	host := make(chan error, 1)
+	go func() {
+		_, err := e.create(args{Harness: "claudecode", Root: e.rootB, IdempotencyKey: "key-ws-p3-0005"})
+		host <- err
+	}()
+	select {
+	case err := <-host:
+		if err != nil {
+			t.Errorf("the host create: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		close(slow.release)
+		t.Fatal("a host create waited for a workspace that is slow to make")
+	}
+	close(slow.release)
+	if err := <-done; err != nil {
+		t.Errorf("the templated create: %v", err)
+	}
+	if f.n() != 2 {
+		t.Errorf("%d bootstraps, want 2", f.n())
+	}
+}
+
+// The caps still hold under concurrency with the workspace made before the slot: they are checked again under the slot, so two creates of a root at max_sessions 1 make one
+// session even when both made (or found) the workspace first.
+func TestTheCapsAreCheckedAgainUnderTheSlotAfterTheWorkspaceIsMade(t *testing.T) {
+	e, f, w := newWSCreateEnv(t, func(c *lifecycle.Config) { c.Roots[0].MaxSessions = 1 })
+	slow := &slowWorkspaces{fakeWorkspaces: w, entered: make(chan struct{}, 2), release: make(chan struct{})}
+	e.cc.SetWorkspaces(slow)
+	ll := &lockedList{fakeCreator: f}
+	e.s.Claude = ll // the first bootstrap makes a session the next caps check sees
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		k := fmt.Sprintf("key-ws-p3-001%d", i)
+		go func() {
+			_, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: k})
+			errs <- err
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-slow.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("both creates must reach the workspace source before either takes the slot")
+		}
+	}
+	close(slow.release)
+	var ok, capped int
+	for i := 0; i < 2; i++ {
+		switch err := <-errs; {
+		case err == nil:
+			ok++
+		case strings.Contains(err.Error(), "max_sessions"):
+			capped++
+		default:
+			t.Errorf("unexpected: %v", err)
+		}
+	}
+	if ok != 1 || capped != 1 || f.n() != 1 {
+		t.Errorf("ok %d, capped %d, bootstraps %d", ok, capped, f.n())
+	}
+}
+
+// lockedList is a creator whose listing grows with every bootstrap it ran, safe for the concurrent listings of the caps.
+type lockedList struct {
+	*fakeCreator
+	mu   sync.Mutex
+	made []claudecode.Session
+}
+
+func (l *lockedList) ListByRoot(context.Context) ([]claudecode.Session, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]claudecode.Session(nil), l.made...), nil
+}
+
+func (l *lockedList) CreateSession(ctx context.Context, p claudecode.CreateParams) (claudecode.CreateResult, error) {
+	res, err := l.fakeCreator.CreateSession(ctx, p)
+	l.mu.Lock()
+	l.made = append(l.made, claudecode.Session{ID: "claudecode:" + createdUUID, Root: p.Dir})
+	l.mu.Unlock()
+	return res, err
 }

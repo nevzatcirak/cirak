@@ -113,6 +113,9 @@ func (c *CreateConfig) SetWorkspaces(w WorkspaceSessions) {
 	}
 }
 
+// HasWorkspaces reports whether a workspace source is set (a templated root is then created in its workspace).
+func (c *CreateConfig) HasWorkspaces() bool { return c != nil && c.ws != nil }
+
 // NewCreateConfig builds the create tool's state from a validated lifecycle configuration.
 func NewCreateConfig(cfg *lifecycle.Config) (*CreateConfig, error) {
 	a, err := lifecycle.NewAuthorizer(cfg)
