@@ -72,7 +72,7 @@ func newHostWorld(t *testing.T) *hostWorld {
 	}
 	lib, _ := filepath.Abs("testdata/workspacehost_stubs.sh")
 	for _, tool := range []string{"id", "getent", "uname", "lsb_release", "dpkg-query", "apt-get", "useradd", "usermod", "stat", "df", "runuser", "test", "setfacl", "getfacl", "systemd-tmpfiles",
-		"loginctl", "machinectl", "systemctl", "docker", "cirak", "nft"} {
+		"loginctl", "machinectl", "systemctl", "docker", "cirak", "nft", "rm", "rmdir"} {
 		h.stub(tool, lib)
 	}
 	h.file("passwd", "cirak:1000:/var/lib/cirak/home:cirak\ncirak-oc:1001:/var/lib/cirak-oc:cirak-oc\nnobody:65534:/nonexistent:nogroup\n")
@@ -647,6 +647,9 @@ func TestHostScriptStubsAreStrict(t *testing.T) {
 		"runuser without env -i":              {"runuser", []string{"-u", "cirak", "--", "id"}},
 		"a docker run":                        {"docker", []string{"run", "x"}},
 		"nft add":                             {"nft", []string{"add", "rule"}},
+		"rm -r":                               {"rm", []string{"-rf", "--", "/run/x"}},
+		"rm without --":                       {"rm", []string{"-f", "/run/x"}},
+		"rmdir -p":                            {"rmdir", []string{"-p", "--", "/run/x"}},
 		"nft with the counters":               {"nft", []string{"list", "ruleset"}},
 		"cirak doctor as root":                {"cirak", []string{"doctor", "--from-unit", "cirak.service"}},
 		"df of another path":                  {"df", []string{"-h", "--output=avail", "/tmp"}},
