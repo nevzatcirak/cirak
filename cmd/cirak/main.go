@@ -89,6 +89,13 @@ func main() {
 	}
 	// ADR-031 S1: the console gate, a separate process of the same binary; it never opens the writer lock, the
 	// native client or the Bridge listener.
+	// W7 (task #1693): `cirak workspace apps build|pin` makes the apps volume's directory and prints its pin; it reads no configuration and contacts no daemon.
+	if len(os.Args) > 1 && os.Args[1] == "workspace" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runWorkspace(os.Args[2:], productionAppsDeps(ctx, os.Stdout, os.Stderr))
+		stop()
+		os.Exit(code)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "console" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		code := runConsole(os.Args[2:], productionConsoleDeps(ctx, envOnly, os.Stdout, os.Stderr))
