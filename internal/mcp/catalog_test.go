@@ -646,7 +646,7 @@ func TestNoToolTakesOrReturnsASecretOrAProfileBody(t *testing.T) {
 		in, _ := json.Marshal(tool.InputSchema)
 		out, _ := json.Marshal(tool.OutputSchema)
 		low := strings.ToLower(tool.Name + string(in) + string(out) + tool.Description)
-		for _, bad := range []string{"secret", "password", "credential", "oauth", "api_key", "apikey", "access_token", "profile_body", "git_email", "opencode_json", "setup-token"} {
+		for _, bad := range []string{"secret", "password", "credential", "oauth", "api_key", "apikey", "access_token", "profile_body", "git_email", "opencode_json", "setup-token", "connect", "device_code", "user_code"} {
 			if strings.Contains(low, bad) {
 				t.Errorf("tool %s mentions %q", tool.Name, bad)
 			}

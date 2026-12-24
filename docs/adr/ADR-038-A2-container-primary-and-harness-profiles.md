@@ -104,7 +104,7 @@ account plugins or connectors are needed. Until either is shown, the `default` p
 
 ### 2.3a Connecting an account from the console (proposed)
 
-[ADR-038 A4](ADR-038-A4-connect-accounts-from-the-console.md) (**PROPOSED**, task #1593, D99 not yet taken) designs a **Connect** button for the credentials of 2.3 and 2.1 (c): a bounded helper for `claude setup-token`, the GitHub device flow, and a guided OpenCode key row. It changes nothing in this record.
+[ADR-038 A4](ADR-038-A4-connect-accounts-from-the-console.md) (**ACCEPTED**, D100; the proposal was task #1593) designs a **Connect** button for the credentials of 2.3 and 2.1 (c): a bounded helper for `claude setup-token`, the GitHub device flow, and a guided OpenCode key row. It changes nothing in this record.
 
 ### 2.4 Applying a profile
 
