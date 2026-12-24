@@ -54,15 +54,13 @@ func established(port int) (int, error) {
 // serveCode is the subcommand. It returns 125 for any other command line (nothing started), 1 when code-server could not be started or did not answer in time (it prints nothing
 // but one fixed line on stderr), and 0 when it stopped code-server because nothing was connected for the idle time, or because code-server ended on its own.
 func serveCode(argv []string, o Options) int {
-	idle, ok := codeIdleSeconds(argv)
+	secs, ok := codeIdleSeconds(argv)
 	if !ok || o.Stdout == nil {
 		return refuse(o)
 	}
-	if o.CodeIdleScale > 0 { // tests: seconds are shortened, never in production
-		idle = int(float64(idle) * o.CodeIdleScale)
-		if idle < 1 {
-			idle = 1
-		}
+	idle := time.Duration(secs) * time.Second
+	if o.CodeIdleScale > 0 { // tests: the idle time is shortened, never in production
+		idle = time.Duration(float64(idle) * o.CodeIdleScale)
 	}
 	tick, bound := o.CodeTick, o.CodeStartBound
 	if tick <= 0 {
@@ -150,7 +148,7 @@ func serveCode(argv []string, o Options) int {
 				last = time.Now()
 				continue
 			}
-			if time.Since(last) >= time.Duration(idle)*time.Second {
+			if time.Since(last) >= idle {
 				stop()
 				return 0
 			}

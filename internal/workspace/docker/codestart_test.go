@@ -314,3 +314,59 @@ func TestASecretInsideCodeIsRefusedLikeOneInWork(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyThePortOfCodeServerStartsItAndOnlyForATemplateThatEnablesIt(t *testing.T) {
+	r := newUpRig(t, nil)
+	c, err := r.p.relayUpstream(OpenCodePort)(context.Background(), wsA)
+	if err != nil {
+		t.Fatalf("the OpenCode relay: %v", err)
+	}
+	c.Close()
+	if n := len(serveCodeBodies(r)); n != 0 {
+		t.Fatalf("the OpenCode port started code-server (%d execs)", n)
+	}
+	r2 := newUpRig(t, func(c *Config) {
+		tree := goodTree()
+		c.Templates = appsTemplates(t, digestOf(t, tree), `"claude_cli":true,"agent":true`)
+	})
+	if _, err := r2.p.relayUpstream(CodeServerPort)(context.Background(), wsA); err == nil {
+		t.Fatal("a template without code_server was served")
+	}
+	if n := len(serveCodeBodies(r2)); n != 0 {
+		t.Fatalf("a template without code_server started it (%d execs)", n)
+	}
+}
+
+// A stop is the end of the container's processes, but the Bridge does not wait for the exec's stream to say so: the next connection after a stop and a start finds no record of the old
+// start, even when the old exec's stream never reported its end.
+func TestAStopForgetsTheStartEvenWhenTheOldStreamNeverEnds(t *testing.T) {
+	r := newUpRig(t, nil)
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	r.d.Mu.Lock()
+	r.d.ServeCode = func(_ []string, so, _ io.Writer, _ <-chan struct{}) int {
+		_, _ = io.WriteString(so, wsrun.CodeReady)
+		<-hold
+		return 0
+	}
+	r.d.Mu.Unlock()
+	if c, err := r.p.relayUpstream(CodeServerPort)(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	} else {
+		c.Close()
+	}
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := r.p.relayUpstream(CodeServerPort)(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	} else {
+		c.Close()
+	}
+	if n := len(serveCodeBodies(r)); n != 2 {
+		t.Fatalf("serve-code execs %d, want 2", n)
+	}
+}

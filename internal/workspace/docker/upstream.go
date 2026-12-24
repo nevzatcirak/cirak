@@ -72,6 +72,9 @@ func (p *Provider) relayUpstream(port int) func(ctx context.Context, id workspac
 		if stateOf(c.State.Status) != workspace.StatusRunning {
 			return nil, unavailable()
 		}
+		if port == CodeServerPort && !tpl.Apps.CodeServer {
+			return nil, refuseApps() // only a template that enables code-server has it started (item 1)
+		}
 		if port == CodeServerPort { // ADR-038 A1 CS2: code-server starts on the first connection, once; a connection that arrives meanwhile waits for the same start
 			sctx, scancel := context.WithTimeout(outer, codeStartWait)
 			err := p.ensureCodeServer(sctx, id, tpl)
