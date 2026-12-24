@@ -228,8 +228,8 @@ func TestAPasswordFileThatIsNotTheBridgesPrivateRegularFileRefusesTheCreate(t *t
 	r := newOCRig(t, nil)
 	r.fs.files[r.wsDir(wsA)] = idDirInfo()
 	r.fs.files[file] = FileInfo{Mode: 0o600, UID: 1000, GID: 1000, Nlink: 1}
-	if _, err := r.p.Create(context.Background(), spec); err != nil || len(r.o.writes) != 1 {
-		t.Fatalf("an existing private file: %v, writes %v (only the proxy configuration is new)", err, r.o.writes)
+	if _, err := r.p.Create(context.Background(), spec); err != nil || len(r.o.writes) != 0 {
+		t.Fatalf("an existing private file: %v, writes %v (the proxy needs no file)", err, r.o.writes)
 	}
 }
 
@@ -292,14 +292,14 @@ func TestEachWorkspaceGetsItsOwnProxyWithTheHardeningOf73(t *testing.T) {
 		if u, _ := px.Body["User"].(string); u == "" || u == "0" || strings.HasPrefix(u, "0:") || u == "root" {
 			t.Errorf("the proxy runs as %q", u)
 		}
-		// the only mount is its configuration, read-only
-		ms := hc["Mounts"].([]any)
-		if len(ms) != 1 {
+		// no mount at all: the allow list is its environment (review P1-1), and its log is bounded (review P2-1)
+		if ms, _ := hc["Mounts"].([]any); len(ms) != 0 {
 			t.Fatalf("proxy mounts %v", ms)
 		}
-		m := ms[0].(map[string]any)
-		if m["Source"] != r.wsDir(id)+"/proxy.conf" || m["Target"] != "/etc/cirak-proxy/allow.conf" || m["ReadOnly"] != true || m["Type"] != "bind" {
-			t.Errorf("proxy mount %v", m)
+		lc, _ := hc["LogConfig"].(map[string]any)
+		cfg, _ := lc["Config"].(map[string]any)
+		if lc["Type"] != "json-file" || cfg["max-size"] != "1m" || cfg["max-file"] != "3" {
+			t.Errorf("the proxy's log is not bounded: %v", lc)
 		}
 		// the egress network is its own, not internal, and only the proxy is connected to it
 		eg := r.d.Networks["cirak-eg-"+string(id)]
@@ -332,18 +332,18 @@ func TestTheProxyConfigurationIsTheTemplatesDomainsAndNothingElse(t *testing.T) 
 	if _, err := r.p.Create(context.Background(), spec); err != nil {
 		t.Fatal(err)
 	}
-	got := string(r.o.data[r.wsDir(wsA)+"/proxy.conf"])
-	want := ProxyConfig([]string{"github.com", "api.github.com", "codeload.github.com", "proxy.golang.org", "sum.golang.org"})
-	if got != string(want) || got == "" {
-		t.Fatalf("proxy.conf %q", got)
+	got := proxyAllowOf(t, r.d.Containers["cirak-px-"+string(wsA)].Body)
+	want := ProxyAllow([]string{"github.com", "api.github.com", "codeload.github.com", "proxy.golang.org", "sum.golang.org"})
+	if got != want || got == "" {
+		t.Fatalf("allow list %q", got)
 	}
-	for _, l := range strings.Split(strings.TrimSpace(got), "\n") {
+	for _, l := range strings.Split(strings.TrimPrefix(got, ProxyAllowEnv+"="), ",") {
 		if strings.ContainsAny(l, "*/: \t") || l == "" {
 			t.Errorf("a line that is not an exact host name: %q", l)
 		}
 	}
-	if i := r.fs.files[r.wsDir(wsA)+"/proxy.conf"]; i.Mode.Perm() != 0o600 || i.UID != 1000 {
-		t.Fatalf("proxy.conf %+v", i)
+	if _, ok := r.fs.files[r.wsDir(wsA)+"/proxy.conf"]; ok {
+		t.Fatal("a proxy.conf file exists: the proxy cannot read a file the Bridge wrote (review P1-1)")
 	}
 	// the mount must not contain the password
 	if strings.Contains(got, seqPassword(0)) {
@@ -358,8 +358,8 @@ func TestTheProxyConfigurationIsTheTemplatesDomainsAndNothingElse(t *testing.T) 
 	if _, err := r2.p.Create(context.Background(), spec); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(r2.o.data[r2.wsDir(wsA)+"/proxy.conf"]); got != "example.org\n" {
-		t.Fatalf("proxy.conf %q", got)
+	if got := proxyAllowOf(t, r2.d.Containers["cirak-px-"+string(wsA)].Body); got != ProxyAllow([]string{"example.org"}) {
+		t.Fatalf("allow list %q", got)
 	}
 }
 
