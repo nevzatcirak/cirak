@@ -67,8 +67,31 @@ br() { runuser -u cirak -- env HOME="$BRHOME" "$@"; }
 
 ## Part A. Host preparation (root only, can be done on an earlier day)
 
-Section 1 is the only part that changes the host, and it needs neither the image nor Cirak's configuration: the maintainer can do it alone, on an earlier day, and stop after 1.5.
-Part B (sections 2 to 8) starts from a host where 1.5 passed. Every change, how to undo it and what it costs in disk:
+**Run one script, as root: `scripts/ops/workspace-host.sh`** (W7-SCRIPT, task #1692; the model is H1's `scripts/ops/opencode-separate-user.sh`). It does steps 1.1 to 1.5 and the state directory's entry of 2.2; the hand
+steps are in **Appendix A** (the script's own commands, in its order). It needs neither the image nor Cirak's configuration: the maintainer can run it alone, on an earlier day, and stop after `verify`.
+
+```
+# root
+scripts/ops/workspace-host.sh check      # the default, read-only: what is there, what apply would do, what it would refuse
+scripts/ops/workspace-host.sh apply      # does it; repeat it as often as you like; it stops with one line and changes nothing when something is not as expected
+scripts/ops/workspace-host.sh verify     # the probes of 1.5 and 2.2: rootless, the API version, the socket's exact lists, who can and cannot connect, what cirak-ws cannot read, the free disk
+scripts/ops/workspace-host.sh rollback   # undoes only what apply recorded (a record in /etc/cirak-workspace-host/record, a directory only root can write; it refuses a record or a line it did not write); never a package, never a user or its home
+```
+
+Its settings are environment variables with the live host's values as defaults (`SD` `/var/lib/cirak/ws-state`, `UNIT` `cirak.service`, `BRIDGE_USER` `cirak`, `DAEMON_USER` `cirak-ws`, `OC_USER` `cirak-oc`, `STRANGER` `nobody`).
+**What it never does:** restart `cirak`'s user manager, the Bridge, the console or OpenCode (nothing in it asks that manager for a change); touch the system Docker, its Swarm, its containers or the firewall; run
+as root what a file's owner must do (`setfacl` on `state_dir` runs as `cirak`; the rootless setup and the daemon's override run as `cirak-ws`); run as root a program the Bridge's user can replace (`cirak doctor`
+runs as `cirak`); print a secret. **What could change the system Docker, its Swarm and
+the firewall, and what it does about it:** installing the package `docker-ce` (apt would pull it in: `check` plans the install with `apt-get -s` and refuses a plan that names a package of Docker's, podman, nerdctl, cri-o or a firewall's persistence that was not asked, any upgrade of any package, or any removal; it installs with `NEEDRESTART_MODE=l`, so that needrestart only lists the
+services it would restart and restarts none, and that does not stop a package's own postinst from restarting a unit: the reading before and after is the proof for that), a restart of `docker.service`, a rule of `iptables` or `nft`: it never calls them for a change; **`apply` reads `docker.service`, `hb-firewall.service`,
+the firewall's rules (as a hash) and `cirak`'s manager before and after, and fails loudly if one moved.** The firewall is read without its counters (`nft -s list ruleset`; `iptables-save` with the `[packets:bytes]` of its chains cut), because counters move with every packet. `rollback` reads the same three before and after its
+`daemon-reload` and fails the same way. `delegate.conf` is host-wide: `check` says so, `apply` writes it (and runs the system `daemon-reload`).
+**What it finds by itself:** the first free block of 65,536 subordinate ids above every range of `/etc/subuid` and `/etc/subgid`; whether `cirak-ws` can search each directory above `state_dir`
+(`/var/lib/cirak` is `cirak`'s and 0700 on the live host: it gets the same one `--x` entry, and no directory of anybody else is changed). **What it refuses** (and says so on one line, changing nothing): not root,
+a plan of apt that touches Docker's side or upgrades anything, a record directory that is not root's, no free block of subordinate ids, a `state_dir` that is not an absolute clean path, a missing or foreign `state_dir`, an access-list entry of anybody else on it, a tmpfiles or `delegate.conf` file that is not what the script writes, `cirak-ws` in another
+group or with a short or overlapping or doubled range, H1 not done, a disk under the provider's watermark, a firewall or manager it cannot read (a check that cannot read what it needs is a refusal).
+
+Part B (sections 2 to 8) starts from a host where `verify` passed. Every change, how to undo it and what it costs in disk:
 
 | Step | What it changes on the host | How to undo it | Disk |
 |---|---|---|---|
@@ -82,130 +105,6 @@ Part B (sections 2 to 8) starts from a host where 1.5 passed. Every change, how 
 provider's own bound counts: under the watermark (6.2), `Create` and `Start` refuse when the file system of `state_dir` has less than max(10 GiB, 2 × `disk_gib`) free, so 10 GiB with
 the example's `disk_gib` of 5. If `state_dir` and the daemon's data are both on `/`, 19 GB (about 17.7 GiB) leave about 7.7 GiB for the packages, the image, the apps directory and every
 workspace's files before the first refusal. Record the free space after 1.2, after 2.1 and in Cleanup.
-
-## 1. The host and the rootless daemon
-
-### 1.1 Baseline measurements (before anything is installed)
-
-**RUNNABLE**. Who: root (read-only commands). Console: no (a host measurement, taken once).
-
-```
-# root
-uname -m; lsb_release -ds; df -h / $(dirname $SD)
-ps -o rss=,vsz=,etimes= -p "$($UCTL show -p MainPID --value $UNIT)"
-br cirak version
-```
-
-PASS: `aarch64`, `Ubuntu 24.04...`, the free space of `/` and of `state_dir`'s parent, the Bridge's RSS in KiB (record it: it is M0 of section 6).
-
-Verdict line: `1.1: arch <..>, os <..>, / free <..>, Bridge RSS <n> KiB, cirak <version>`.
-
-### 1.2 Packages, users, groups, subordinate ids
-
-**RUNNABLE**. Who: root (host setup). Console: no (one-time host setup, outside Cirak by ADR-038 section 11 step 2).
-
-**No group is made, and nobody is added to one** (D103, ADR-038 7.1 as built by W7-ACL, task #1659). The workspace plane is reached through named access-list entries: `cirak-ws` is
-named on `state_dir`, on `<state_dir>/<id>` and on the directories of a workspace (2.2), and `cirak` is named on the socket directory and the socket (1.4). A group of `cirak`
-would reach the running Bridge only with a restart of its user manager (which also carries the workers and the console); an entry does not need one. `cirak-oc` (H1) is named nowhere.
-
-```
-# root
-apt-get install -y uidmap dbus-user-session systemd-container docker-ce-rootless-extras acl
-useradd --system --create-home --home-dir /var/lib/cirak-ws --shell /usr/sbin/nologin cirak-ws
-grep '^cirak-ws:' /etc/subuid /etc/subgid || echo "no range: add one with usermod --add-subuids <first>-<last> --add-subgids <first>-<last> cirak-ws"
-id cirak; id cirak-ws; id cirak-oc
-```
-
-PASS: one `/etc/subuid` and one `/etc/subgid` line for `cirak-ws` with at least 65,536 ids that overlap no other user's range; `id cirak`, `id cirak-ws` and `id cirak-oc` show no group made
-for this work. `useradd --system` most likely allocates no range (UNVERIFIED): add one and run the `grep` again. The running Bridge needs nothing from this step: **no restart of
-anything is part of this sitting**, and no step of Part A restarts a user manager (`daemon-reload` and `loginctl enable-linger cirak-ws` do not restart `cirak`'s).
-
-Changes on the host: the packages (`acl` is the `setfacl` and `getfacl` of the steps below), the user `cirak-ws` and one subordinate range (the 1.2 row of Part A). Undo: that row, after 1.4's undo.
-Disk: the packages only; run `df -h /` again and record it.
-
-Verdict line: `1.2: subuid <start>+<count>, no group made for the workspace plane: yes | no`.
-
-### 1.3 H1: OpenCode under its own user
-
-**RUNNABLE**. Who: root (reads the unit's environment). Console: yes (the console's health page could show the `opencode user:` line it already computes).
-
-H1 comes before any secret enters the workspace plane (ADR-038 section 11 step 2). If it is not done, do `docs/deploy/OPENCODE-SEPARATE-USER.md` first.
-
-```
-# root
-cirak doctor --from-unit $UNIT | grep 'opencode user'
-```
-
-PASS: `ok       opencode user: ... not the Bridge's own user`. A `warn` line is a FAIL of H1, and 2.3 will then stop with
-`is refused while the OpenCode server runs as the Bridge's own user`.
-
-Verdict line: `1.3: H1 ok | FAIL (<line>)`.
-
-### 1.4 The rootless daemon, with the socket in a dedicated directory
-
-**RUNNABLE**. Who: root starts each command; the install and the unit override run as `cirak-ws`. Console: no (host setup).
-
-The socket goes in a directory that holds **only** the socket, `cirak-ws`'s, never `$XDG_RUNTIME_DIR` (that also holds the user's D-Bus, rootlesskit's API and containerd's sockets;
-`docs/deploy/CIRAK_CONTAINER.md`). It is the shape `docker.CheckSocket` accepts (W7-ACL, D103): the socket owned by neither root nor the Bridge's user, no mode bit for others, every
-ancestor owned by root or the socket's owner and not writable by group or others, and **exactly one named entry for `cirak`** on the socket (`rw-`) and on its directory (`--x`): no
-other user, no group, no wider mask, no list on the socket that it inherits other than that. The entries come from the directory's **default list**, so the socket the daemon creates
-gets them, with the mask the kernel makes of the default list's mask and the group bits of the mode the daemon asks for (a socket made 0660 gives the Bridge `rw-`; one made 0600 gives it nothing and the Bridge's check refuses it; **UNVERIFIED** for the rootless daemon's own `bind`: DQ-2). A `/run` list is gone after a reboot, so the entries are `a+` lines of tmpfiles.d.
-
-```
-# root: the directory, recreated at every boot (/run is a tmpfs)
-printf 'd /run/cirak-ws-sock 0700 cirak-ws cirak-ws -\na+ /run/cirak-ws-sock - - - - u:cirak:--x,d:u::rw-,d:u:cirak:rw-,d:g::---,d:m::rw-,d:o::---\n' > /etc/tmpfiles.d/cirak-ws-sock.conf
-systemd-tmpfiles --create /etc/tmpfiles.d/cirak-ws-sock.conf
-# root: cgroup v2 delegation, so that --cpus, --memory and --pids-limit work (a host-wide change of the user manager: your decision)
-mkdir -p /etc/systemd/system/user@.service.d
-printf '[Service]\nDelegate=cpu cpuset io memory pids\n' > /etc/systemd/system/user@.service.d/delegate.conf
-systemctl daemon-reload
-# root starts it; the install runs as cirak-ws (never through su: rootlesskit then cannot see systemd)
-loginctl enable-linger cirak-ws
-machinectl shell cirak-ws@ /usr/bin/dockerd-rootless-setuptool.sh install
-# as cirak-ws: the daemon listens on the dedicated socket only
-runuser -u cirak-ws -- sh -c 'mkdir -p /var/lib/cirak-ws/.config/systemd/user/docker.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd-rootless.sh --host unix:///run/cirak-ws-sock/docker.sock\n" > /var/lib/cirak-ws/.config/systemd/user/docker.service.d/socket.conf'
-systemctl --user --machine=cirak-ws@.host daemon-reload
-systemctl --user --machine=cirak-ws@.host restart docker
-systemctl --user --machine=cirak-ws@.host enable docker
-ls -la /run/cirak-ws-sock
-stat -c '%a %U:%G %F %n' $SOCK /run/cirak-ws-sock /run /
-getfacl -p $SOCK /run/cirak-ws-sock
-```
-
-PASS:
-- the setup tool prints `Installed docker.service successfully`;
-- `ls -la /run/cirak-ws-sock` shows **one** entry, `docker.sock`;
-- the socket is `660 cirak-ws:cirak-ws socket` and `getfacl` shows exactly `user::rw-`, `user:cirak:rw-`, `group::---`, `mask::rw-`, `other::---` (a different list, or none, and `cirak` cannot connect or the Bridge refuses it: record it, DQ-2);
-- `/run/cirak-ws-sock` is `710 cirak-ws:cirak-ws` with exactly `user::rwx`, `user:cirak:--x`, `group::---`, `mask::--x`, `other::---` (and the default list of the line above), `/run` and `/` are root's and not group- or world-writable.
-
-The `restart` matters (review #1460 P2-1): the setup tool most likely **starts** `docker.service` on its default socket under `$XDG_RUNTIME_DIR` already (UNVERIFIED: Docker's
-rootless page shows it printing how to control the service, not whether it started it), and `enable --now` does nothing to a unit that is active, so without the restart the
-daemon would stay on the default socket and `/run/cirak-ws-sock` would be empty. `restart` is harmless when the unit was not running. If `ls -la /run/user/$(id -u cirak-ws)`
-(as root, read-only) still shows a `docker.sock` after the restart, the override did not apply: record it.
-
-If the daemon does not start, `journalctl --user --machine=cirak-ws@.host -u docker -n 50` (as root, read-only) says why; record the line. rootlesskit runs the daemon with
-`/run` copied up: a socket created in an **existing** subdirectory of `/run` should land on the host (UNVERIFIED, DQ-2).
-
-Changes on the host: two files under `/etc` (the tmpfiles entry and the delegation of every user manager), `/run/cirak-ws-sock`, linger for `cirak-ws` and its user unit (the 1.4
-row of Part A). Undo: that row, in its order. Disk: nothing yet; the daemon's data grows from 2.1 on.
-
-Verdict line: `1.4: socket <mode> <owner>:<group>, directory holds only the socket: yes | no`.
-
-### 1.5 The daemon says it is rootless; the API version
-
-**RUNNABLE**. Who: `cirak-ws` (through `ws`), then `cirak` (through `br`). Console: yes (the console could show the daemon's `rootless` answer and API version that the provider already reads).
-
-```
-# root starts; runs as cirak-ws, then as cirak (the Bridge's user must reach the socket through its group)
-ws docker info --format '{{json .SecurityOptions}}'
-ws docker version --format 'server {{.Server.Version}} API {{.Server.APIVersion}} min {{.Server.MinAPIVersion}}'
-br env DOCKER_HOST=unix://$SOCK docker version --format 'as cirak: API {{.Server.APIVersion}}'
-```
-
-PASS: the list contains `"name=rootless"` (the provider refuses a daemon without it, `internal/workspace/docker/provider.go`); the server's API range includes `v1.41`, the version
-the provider pins (`internal/workspace/docker/engine.go`, `APIVersion`); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
-
-Verdict line: `1.5: rootless yes | no, server <v> API <v> (min <v>), the Bridge's user connects: yes | no`.
 
 ## Part B. The sitting (any later day, from a host where 1.5 passed)
 
@@ -230,6 +129,55 @@ ws docker image inspect --format '{{json .RepoDigests}} user={{.Config.User}} ar
 PASS: `RepoDigests` contains `$IMG`, `user=` is a number other than `0` (for example `1000`; a name such as `nonroot` is refused by the provider), `arch=arm64`.
 
 Verdict line: `2.1: image <IMG>, user <n>, arch <a>, size <bytes>`.
+
+### 2.1b The egress proxy image (EGRESS-CLAUDE, task #1700, D106)
+
+**RUNNABLE**, UNVERIFIED (its author ran none of it). Who: `cirak-ws` builds, `cirak` configures. Console: no.
+
+Every workspace has an egress proxy (ADR-038 7.4), and `workspace.egress_proxy_image` is required: the Bridge refuses to start with a docker provider and a template without it. **The image is the repository's own
+`cirak-egress-proxy`**, built from `deploy/cirak-egress-proxy/Containerfile` (a static Go binary on `scratch`, user `65532:65532`). It is built by the operator, with a Go image the operator pins by digest;
+nothing ships it. (#1697's `deploy/cirak-worker` is a different image, the workspace's own.) Pinned as DQ-3 says: by repository digest, so push it to a registry first.
+
+```
+# as cirak-ws, from a checkout of the pinned commit
+GO=<golang image>@sha256:<64 hex>
+ws docker build -f deploy/cirak-egress-proxy/Containerfile --build-arg GO_IMAGE=$GO -t <repo>/cirak-egress-proxy:w7 .
+ws docker push <repo>/cirak-egress-proxy:w7          # prints the digest
+PX=<repo>/cirak-egress-proxy@sha256:<64 hex>        # the pushed digest
+ws docker image inspect --format 'user={{.Config.User}} size={{.Size}}' $PX
+```
+
+The allow list is the proxy's environment and not a file because the proxy's own uid (`65532`, a sub-uid of the rootless daemon user) cannot read a file the Bridge wrote; the probe therefore uses no
+file, and a probe that works only with a hand-made world-readable file proves nothing. **Workspaces made before D106 have no proxy: delete and recreate Claude workspaces made before D106** (until then their
+runs are refused `unavailable`; Start and Stop work). The image can reach the daemon by two paths, as both reviewers of #1708 describe them: with the classic image store `docker push` prints the repository
+digest; with the containerd image store the digest of the pushed manifest is the one to pin. Which path is the maintainer's (#1697 DQ-3); this runbook does not choose.
+
+PASS: `user=65532:65532`. Then set `workspace.egress_proxy_image` (`CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE`) to `$PX` in the Bridge's config and run `cirak config check`: without it the answer is a line that
+starts `workspace.egress_proxy_image is required: template ...`; with it, none.
+
+**The probe: one allowed host, one refused host** (by hand; the proxy and a client on one internal network and one egress network, as the provider makes them; `<client image>` is any image that has `curl`):
+
+```
+ws docker network create --internal cirak-w7-pxin; ws docker network create cirak-w7-pxout
+# exactly what the provider makes (BuildProxyBody): no mount, no file; the allow list is the environment entry CIRAK_PROXY_ALLOW, the names comma-separated
+ws docker create --name pxprobe --network cirak-w7-pxin --cap-drop ALL --read-only --tmpfs /tmp:size=64m --pids-limit 128 --memory 256m --cpus 1 --restart no --user 65532:65532 \
+  --log-driver json-file --log-opt max-size=1m --log-opt max-file=3 -e CIRAK_PROXY_ALLOW=api.anthropic.com,platform.claude.com $PX
+ws docker network connect cirak-w7-pxout pxprobe; ws docker start pxprobe
+# allowed: a CONNECT answered 200, then the host's own TLS answer (any HTTP status, a 404 is fine)
+ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -w '%{http_code}\n' -x http://pxprobe:3128 https://api.anthropic.com/
+# refused: the proxy answers 403 to the CONNECT (curl: "CONNECT tunnel failed, response 403")
+ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -x http://pxprobe:3128 https://example.com/
+# refused, an address literal and a plain-HTTP request
+ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -x http://pxprobe:3128 https://160.79.104.10/
+ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -w '%{http_code}\n' -x http://pxprobe:3128 http://api.anthropic.com/
+ws docker logs pxprobe
+ws docker rm -f pxprobe; ws docker network rm cirak-w7-pxin cirak-w7-pxout
+```
+
+PASS: the first prints a status (the API answers; no `CONNECT tunnel failed`); the second fails with `response 403`; the third fails with `response 403`; the fourth prints `405`; the log has three `refused:` lines
+(`host`, `host`, `method`) and no host name. INCONCLUSIVE: the first fails with a resolver or connect error (the host has no route out: check the egress network).
+
+Verdict line: `2.1b: proxy image <PX>, user <n>; allowed api.anthropic.com <status> | refused example.com <403> | literal <403> | plain http <405> | FAIL (<answer>)`.
 
 ### 2.2 `state_dir`, `artifact_dir` and the templates file
 
@@ -392,8 +340,10 @@ Verdict line: `3.1: one workspace made by create_session (container ws_..., inte
 ### 3.2 One Claude Code run end to end in the workspace
 
 **RUNNABLE** (WIRE-1e-2, task #1621), after 3.1 on the same throwaway Bridge. Who: `cirak` through MCP. Console: yes (a run is started and watched from the console). The default Claude
-login inside the workspace is the probes' of 8.2 (HP3, D92 item 1); a route from the workspace to the API is DQ-4: without one the run ends with the CLI's own API error, which is a
-FAIL of DQ-4, not of this step (record it).
+login inside the workspace is the probes' of 8.2 (HP3, D92 item 1); a route from the workspace to the API is the egress proxy of every workspace (DQ-4 is decided, #1700): it needs 2.1b first
+(`workspace.egress_proxy_image`), it allows `api.anthropic.com` and `platform.claude.com` and the template's `egress`, and a run whose proxy is gone is refused as `unavailable` before it starts. If the run
+fails inside with an API or token-refresh error, read `docker logs cirak-px-<id>`: a `refused: host` line means the token's host is not on the fixed list, which is a FAIL of the list (record the host the
+CLI wanted; the page does not name the hosts of a `setup-token` token), not of this step.
 
 1. `send_prompt {session_id: "<3.1's>", prompt: "Reply with the word ok. Do not use any tool.", idempotency_key: "w7-32a-<fresh>"}`, then `wait_execution` and
    `get_execution_result` for its `execution_id`;
@@ -496,8 +446,8 @@ Verdict line: two lines,
 4.2: /work write ok|denied (U1); egress allowlist BLOCKED (no proxy)
 ```
 
-The allowlist itself (a host on the list is reached, one off it is refused) is not probed here: the W3 egress proxy is built only for a template with OpenCode and is not
-reachable without a create path. Waits for: #1528 and DQ-4.
+The allowlist itself (a host on the list is reached, one off it is refused) is not probed here but in 2.1b (the proxy program, by hand) and 3.2 (through a created workspace, whose proxy every
+template now has). Waits for: #1528 for the created workspace.
 
 ## 5. Lifecycle
 
@@ -771,7 +721,7 @@ Verdict line: `8.1: shape 1 (0600) readable yes|no (<line>), shape 2 (0640 and t
 ### 8.2 `apiKeySource` and a completed run under the token
 
 **RUNNABLE** by hand for `apiKeySource` (the CLI's first line); **BLOCKED** for a completed run: the probe network is `--internal`, as a workspace's is, and nothing gives a Claude-only
-workspace a route to the API. Waits for: DQ-4, and the create path of #1528 for a run through the Bridge.
+workspace a route to the API. DQ-4 is decided (#1700: the proxy of 2.1b, whose fixed hosts include `platform.claude.com`). Waits for: #1528, the create path for a run through the Bridge.
 
 Who: the maintainer types the token; `cirak` owns its file; `cirak-ws` runs Docker. Console: yes (the profile page could show the last `apiKeySource` a run reported).
 
@@ -796,7 +746,7 @@ record which, never the token. The completed run (A2 section 13 (2)) is BLOCKED 
 
 Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.2`, as A2 section 13 (1) and (2).
 
-Verdict line: `8.2: apiKeySource <value> (by hand, internal network); completed run BLOCKED (DQ-4, #1528)`.
+Verdict line: `8.2: apiKeySource <value> (by hand, internal network); completed run BLOCKED (#1528)`.
 
 ### 8.3 OpenCode's configuration path and keys
 
@@ -901,6 +851,134 @@ Every step, and whether a console path should replace the terminal for it once t
 | 8.3 | OpenCode's config path and keys | no (once per pinned OpenCode) |
 | 8.4 | open the secrets gate | no (a host setting by design: the console must not open the gate it is gated by) |
 
+## Appendix A. The hand steps of Part A (what `scripts/ops/workspace-host.sh` does)
+
+The script does these steps, in this order, with the same commands and the same lists; they stay here so that a reader can see what it does, check it against the script (a test ties the two), do one step by hand, or work without it. Run the script first (Part A); if you work by hand, the one-root-shell block above defines `UNIT`, `UCTL`, `SD`, `SOCK`, `ws` and `br`.
+
+## 1. The host and the rootless daemon
+
+### 1.1 Baseline measurements (before anything is installed)
+
+**RUNNABLE**. Who: root (read-only commands). Console: no (a host measurement, taken once).
+
+```
+# root
+uname -m; lsb_release -ds; df -h / $(dirname $SD)
+ps -o rss=,vsz=,etimes= -p "$($UCTL show -p MainPID --value $UNIT)"
+br cirak version
+```
+
+PASS: `aarch64`, `Ubuntu 24.04...`, the free space of `/` and of `state_dir`'s parent, the Bridge's RSS in KiB (record it: it is M0 of section 6).
+
+Verdict line: `1.1: arch <..>, os <..>, / free <..>, Bridge RSS <n> KiB, cirak <version>`.
+
+### 1.2 Packages, users, groups, subordinate ids
+
+**RUNNABLE**. Who: root (host setup). Console: no (one-time host setup, outside Cirak by ADR-038 section 11 step 2).
+
+**No group is made, and nobody is added to one** (D103, ADR-038 7.1 as built by W7-ACL, task #1659). The workspace plane is reached through named access-list entries: `cirak-ws` is
+named on `state_dir`, on `<state_dir>/<id>` and on the directories of a workspace (2.2), and `cirak` is named on the socket directory and the socket (1.4). A group of `cirak`
+would reach the running Bridge only with a restart of its user manager (which also carries the workers and the console); an entry does not need one. `cirak-oc` (H1) is named nowhere.
+
+```
+# root
+apt-get install -y uidmap dbus-user-session systemd-container docker-ce-rootless-extras acl
+useradd --system --create-home --home-dir /var/lib/cirak-ws --shell /usr/sbin/nologin cirak-ws
+grep '^cirak-ws:' /etc/subuid /etc/subgid || echo "no range: add one with usermod --add-subuids <first>-<last> --add-subgids <first>-<last> cirak-ws"
+id cirak; id cirak-ws; id cirak-oc
+```
+
+PASS: one `/etc/subuid` and one `/etc/subgid` line for `cirak-ws` with at least 65,536 ids that overlap no other user's range; `id cirak`, `id cirak-ws` and `id cirak-oc` show no group made
+for this work. `useradd --system` most likely allocates no range (UNVERIFIED): add one and run the `grep` again. The running Bridge needs nothing from this step: **no restart of
+anything is part of this sitting**, and no step of Part A restarts a user manager (`daemon-reload` and `loginctl enable-linger cirak-ws` do not restart `cirak`'s).
+
+Changes on the host: the packages (`acl` is the `setfacl` and `getfacl` of the steps below), the user `cirak-ws` and one subordinate range (the 1.2 row of Part A). Undo: that row, after 1.4's undo.
+Disk: the packages only; run `df -h /` again and record it.
+
+Verdict line: `1.2: subuid <start>+<count>, no group made for the workspace plane: yes | no`.
+
+### 1.3 H1: OpenCode under its own user
+
+**RUNNABLE**. Who: root (reads the unit's environment). Console: yes (the console's health page could show the `opencode user:` line it already computes).
+
+H1 comes before any secret enters the workspace plane (ADR-038 section 11 step 2). If it is not done, do `docs/deploy/OPENCODE-SEPARATE-USER.md` first.
+
+```
+# root
+cirak doctor --from-unit $UNIT | grep 'opencode user'
+```
+
+PASS: `ok       opencode user: ... not the Bridge's own user`. A `warn` line is a FAIL of H1, and 2.3 will then stop with
+`is refused while the OpenCode server runs as the Bridge's own user`.
+
+Verdict line: `1.3: H1 ok | FAIL (<line>)`.
+
+### 1.4 The rootless daemon, with the socket in a dedicated directory
+
+**RUNNABLE**. Who: root starts each command; the install and the unit override run as `cirak-ws`. Console: no (host setup).
+
+The socket goes in a directory that holds **only** the socket, `cirak-ws`'s, never `$XDG_RUNTIME_DIR` (that also holds the user's D-Bus, rootlesskit's API and containerd's sockets;
+`docs/deploy/CIRAK_CONTAINER.md`). It is the shape `docker.CheckSocket` accepts (W7-ACL, D103): the socket owned by neither root nor the Bridge's user, no mode bit for others, every
+ancestor owned by root or the socket's owner and not writable by group or others, and **exactly one named entry for `cirak`** on the socket (`rw-`) and on its directory (`--x`): no
+other user, no group, no wider mask, no list on the socket that it inherits other than that. The entries come from the directory's **default list**, so the socket the daemon creates
+gets them, with the mask the kernel makes of the default list's mask and the group bits of the mode the daemon asks for (a socket made 0660 gives the Bridge `rw-`; one made 0600 gives it nothing and the Bridge's check refuses it; **UNVERIFIED** for the rootless daemon's own `bind`: DQ-2). A `/run` list is gone after a reboot, so the entries are `a+` lines of tmpfiles.d.
+
+```
+# root: the directory, recreated at every boot (/run is a tmpfs)
+printf 'd /run/cirak-ws-sock 0700 cirak-ws cirak-ws -\na+ /run/cirak-ws-sock - - - - u:cirak:--x,d:u::rw-,d:u:cirak:rw-,d:g::---,d:m::rw-,d:o::---\n' > /etc/tmpfiles.d/cirak-ws-sock.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/cirak-ws-sock.conf
+# root: cgroup v2 delegation, so that --cpus, --memory and --pids-limit work (a host-wide change of the user manager: your decision)
+mkdir -p /etc/systemd/system/user@.service.d
+printf '[Service]\nDelegate=cpu cpuset io memory pids\n' > /etc/systemd/system/user@.service.d/delegate.conf
+systemctl daemon-reload
+# root starts it; the install runs as cirak-ws (never through su: rootlesskit then cannot see systemd)
+loginctl enable-linger cirak-ws
+machinectl shell cirak-ws@ /usr/bin/dockerd-rootless-setuptool.sh install
+# as cirak-ws: the daemon listens on the dedicated socket only
+runuser -u cirak-ws -- sh -c 'mkdir -p /var/lib/cirak-ws/.config/systemd/user/docker.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd-rootless.sh --host unix:///run/cirak-ws-sock/docker.sock\n" > /var/lib/cirak-ws/.config/systemd/user/docker.service.d/socket.conf'
+systemctl --user --machine=cirak-ws@.host daemon-reload
+systemctl --user --machine=cirak-ws@.host restart docker
+systemctl --user --machine=cirak-ws@.host enable docker
+ls -la /run/cirak-ws-sock
+stat -c '%a %U:%G %F %n' $SOCK /run/cirak-ws-sock /run /
+getfacl -p $SOCK /run/cirak-ws-sock
+```
+
+PASS:
+- the setup tool prints `Installed docker.service successfully`;
+- `ls -la /run/cirak-ws-sock` shows **one** entry, `docker.sock`;
+- the socket is `660 cirak-ws:cirak-ws socket` and `getfacl` shows exactly `user::rw-`, `user:cirak:rw-`, `group::---`, `mask::rw-`, `other::---` (a different list, or none, and `cirak` cannot connect or the Bridge refuses it: record it, DQ-2);
+- `/run/cirak-ws-sock` is `710 cirak-ws:cirak-ws` with exactly `user::rwx`, `user:cirak:--x`, `group::---`, `mask::--x`, `other::---` (and the default list of the line above), `/run` and `/` are root's and not group- or world-writable.
+
+The `restart` matters (review #1460 P2-1): the setup tool most likely **starts** `docker.service` on its default socket under `$XDG_RUNTIME_DIR` already (UNVERIFIED: Docker's
+rootless page shows it printing how to control the service, not whether it started it), and `enable --now` does nothing to a unit that is active, so without the restart the
+daemon would stay on the default socket and `/run/cirak-ws-sock` would be empty. `restart` is harmless when the unit was not running. If `ls -la /run/user/$(id -u cirak-ws)`
+(as root, read-only) still shows a `docker.sock` after the restart, the override did not apply: record it.
+
+If the daemon does not start, `journalctl --user --machine=cirak-ws@.host -u docker -n 50` (as root, read-only) says why; record the line. rootlesskit runs the daemon with
+`/run` copied up: a socket created in an **existing** subdirectory of `/run` should land on the host (UNVERIFIED, DQ-2).
+
+Changes on the host: two files under `/etc` (the tmpfiles entry and the delegation of every user manager), `/run/cirak-ws-sock`, linger for `cirak-ws` and its user unit (the 1.4
+row of Part A). Undo: that row, in its order. Disk: nothing yet; the daemon's data grows from 2.1 on.
+
+Verdict line: `1.4: socket <mode> <owner>:<group>, directory holds only the socket: yes | no`.
+
+### 1.5 The daemon says it is rootless; the API version
+
+**RUNNABLE**. Who: `cirak-ws` (through `ws`), then `cirak` (through `br`). Console: yes (the console could show the daemon's `rootless` answer and API version that the provider already reads).
+
+```
+# root starts; runs as cirak-ws, then as cirak (the Bridge's user must reach the socket through its group)
+ws docker info --format '{{json .SecurityOptions}}'
+ws docker version --format 'server {{.Server.Version}} API {{.Server.APIVersion}} min {{.Server.MinAPIVersion}}'
+br env DOCKER_HOST=unix://$SOCK docker version --format 'as cirak: API {{.Server.APIVersion}}'
+```
+
+PASS: the list contains `"name=rootless"` (the provider refuses a daemon without it, `internal/workspace/docker/provider.go`); the server's API range includes `v1.41`, the version
+the provider pins (`internal/workspace/docker/engine.go`, `APIVersion`); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
+
+Verdict line: `1.5: rootless yes | no, server <v> API <v> (min <v>), the Bridge's user connects: yes | no`.
+
 ## DESIGN-QUESTIONs (the maintainer's; none is decided here)
 
 - **DQ-1 (decided by D95 item 1 and D101).** Where a templated root's session lives is decided, and WIRE-1a to WIRE-1e-2 built the provider, the lazy ensurer and the create path for Claude Code
@@ -912,9 +990,9 @@ Every step, and whether a console path should replace the terminal for it once t
 - **DQ-3, a locally built image has no repository digest.** The templates loader requires `name@sha256:<64 hex>` and the provider inspects by that reference; an image built on the host
   (or by T2) has an image id but no repository digest until it is pushed, so W7 needs a registry or the loader needs to accept an image id. Which one is the maintainer's.
 
-- **DQ-4, a Claude-only workspace has no route to the API.** The workspace network is `--internal`, and the egress proxy of W3 is made only for a template with OpenCode
-  (`openCodeFor`, `internal/workspace/docker/provider.go`; the author's reading of the code). How a Claude run in a workspace reaches the model's API is not stated by any task, so 3.2
-  and the completed run of 8.2 cannot PASS even after #1528. Options: the W3 proxy for every template, or a decision that the first live run uses a template with OpenCode.
+- **DQ-4, a Claude-only workspace has no route to the API (decided by D106; built by EGRESS-CLAUDE, #1700).** The workspace network is `--internal`; the egress proxy of W3 was made only for a template with
+  OpenCode. The decision: the proxy for every template that has a harness calling a model, with a fixed host list for the pinned CLI (ADR-038 7.4, "The proxy for every harness that calls a model").
+  3.2 no longer waits for it; it needs 2.1b. Open: whether the hosts of a `setup-token` token are `api.anthropic.com` and `platform.claude.com` only (the page does not say; 3.2 records it).
 - **DQ-5, W5 and W6 have no wiring task.** `wslife` (idle stop, autostart, delete) has no caller and no open task names it; 5.1 and 5.2 stay by hand until one does.
 - **DQ-6 (decided by D103; built by W7-ACL, #1659).** Whether an access list could replace the groups `cirak-wsx` and `cirak-ws-sock` was this page's question in #1652; the maintainer chose named access-list entries, so no group is added to `cirak` and nothing restarts its user manager. The entries and modes in 1.4 and 2.2 are the ones `PinDirs` and `CheckSocket` check (PR #1667, merged as `9efe711`). What stays open is only what that PR marks UNVERIFIED: the rootless daemon's own `bind` taking the socket's default entries (DQ-2), and a sub-uid's files (4.2, 4.5).
 

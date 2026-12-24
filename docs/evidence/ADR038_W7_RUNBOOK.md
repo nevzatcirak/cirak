@@ -24,7 +24,7 @@ end to end" step cannot be done with the shipped binary and is recorded as BLOCK
     - how bytes reach the container's OpenCode (`Upstream`, ADR-038 W3 DESIGN-QUESTION 1, `docs/adr/ADR-038-workspace-providers.md:258`);
     - how the wrapper gets into the image (W4 DESIGN-QUESTION 1, `docs/adr/ADR-038-workspace-providers.md:267`; the fixed paths are `/usr/local/bin/cirak-ws-run` and `/usr/local/bin/claude`, `internal/workspace/docker/provider.go:51-54`);
     - a stable `cirak.bridge` label value (W2 DESIGN-QUESTION 4, `docs/adr/ADR-038-workspace-providers.md:249`);
-    - where the egress proxy's image is configured (`internal/workspace/docker/opencode.go:43`; the ADR names a templates-file key `egress_proxy_image`, `docs/adr/ADR-038-workspace-providers.md:542`, which the templates loader does not accept: `internal/workspace/templates.go:103`).
+    - (superseded by #1700: the image is the config key `workspace.egress_proxy_image`; see `docs/runbooks/ADR-038-W7-live-check.md` 2.1b) where the egress proxy's image is configured (`internal/workspace/docker/opencode.go:43`; the ADR names a templates-file key `egress_proxy_image`, `docs/adr/ADR-038-workspace-providers.md:542`, which the templates loader does not accept: `internal/workspace/templates.go:103`).
 
 ## 1. Names used here (placeholders; the choice is the operator's)
 
@@ -344,5 +344,5 @@ runuser -u cirak -- sh -c 'umask 077; cat > <templates_file>' < w7-templates.jso
 
 - **W7-1:** what "one worker run end to end" runs while the Bridge does not use the Docker provider (3.4).
 - **W7-2:** how the rootless socket is placed and grouped so that `CheckSocket` passes and `cirak` can connect (2.3).
-- **The egress proxy's image:** the ADR names a templates-file key (`egress_proxy_image`, `docs/adr/ADR-038-workspace-providers.md:542`); the loader does not accept it (`internal/workspace/templates.go:103`); the provider takes it from the wiring (`internal/workspace/docker/opencode.go:43`). Until it is placed, the allowed half of the egress probe is BLOCKED.
+- **(Superseded by #1700, D106: the key is `workspace.egress_proxy_image`, built from `deploy/cirak-egress-proxy`; see the live-check runbook 2.1b.) The egress proxy's image:** the ADR names a templates-file key (`egress_proxy_image`, `docs/adr/ADR-038-workspace-providers.md:542`); the loader does not accept it (`internal/workspace/templates.go:103`); the provider takes it from the wiring (`internal/workspace/docker/opencode.go:43`). Until it is placed, the allowed half of the egress probe is BLOCKED.
 - **The ADR's other open questions this run depends on:** W2 DESIGN-QUESTIONs 1 and 4 (`docs/adr/ADR-038-workspace-providers.md:249`: API version, `cirak.bridge` label), W3 DESIGN-QUESTION 1 (`Upstream`), W4 DESIGN-QUESTION 1 (the wrapper in the image).
