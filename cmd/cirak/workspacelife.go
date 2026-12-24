@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"strconv"
 	"sync"
 	"time"
@@ -101,6 +102,7 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 		// #1635 F1: the runner never reaps a child that came with an error. Its end is unknown, so it holds the workspace for good (never idle-stopped under it), and it is asked
 		// to stop.
 		s.act.with(id, func(c *workspaceCount) { c.submitting--; c.unknown++ })
+		log.Printf("workspace %s: a run started a child and failed; nobody reaps that child, so the workspace is never idle-stopped until the Bridge restarts (asked to stop: SIGTERM)", id) // #1710 P3-2
 		_ = child.Signal(runner.SigTerm)
 		return nil, err
 	}

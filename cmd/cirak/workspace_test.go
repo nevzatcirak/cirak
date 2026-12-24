@@ -313,14 +313,18 @@ func TestDockerStartupRefusesAnApprovedRootThatOverlapsTheStateDirectory(t *test
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	env, sock := dockerStartupEnv(t, state, filepath.Join(base, "ov"))
-	sibling := func(k string) string {
-		if k == "CIRAK_ALLOWED_ROOTS" {
-			return filepath.Join(base, "srv", "wsx")
+	// a sibling is fine on both arms of the overlap: a root whose name starts with the state directory's (srv/wsx) and one whose name the state directory's starts with (srv/w,
+	// #1710 P3-1: the boundary slash of the root-contains-state arm)
+	for _, sib := range []string{filepath.Join(base, "srv", "wsx"), filepath.Join(base, "srv", "w")} {
+		env, sock := dockerStartupEnv(t, state, filepath.Join(base, "ov"))
+		sibling := func(k string) string {
+			if k == "CIRAK_ALLOWED_ROOTS" {
+				return sib
+			}
+			return env(k)
 		}
-		return env(k)
-	}
-	if _, err := workspaceStartupWith(sibling, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err != nil {
-		t.Errorf("a sibling root: %v", err)
+		if _, err := workspaceStartupWith(sibling, uid, workspaceDeps{fs: goodSocketFS(sock, 1005), procNet: netFor("", "")}); err != nil {
+			t.Errorf("a sibling root %s: %v", sib, err)
+		}
 	}
 }
