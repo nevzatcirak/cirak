@@ -519,8 +519,9 @@ func TestHostScriptVerifyHasTeethAndControls(t *testing.T) {
 		want string
 	}{
 		"the daemon is not rootless": {func(h *hostWorld) { h.setenv(`STUB_SECURITY=["name=seccomp,profile=builtin"]`) }, "does not say name=rootless"},
-		"the API is too old":         {func(h *hostWorld) { h.setenv("STUB_VERSION=server 20.10 API 1.40 min 1.12") }, "does not include v1.41"},
-		"the minimum is too new":     {func(h *hostWorld) { h.setenv("STUB_VERSION=server 30.0 API 1.60 min 1.50") }, "does not include v1.41"},
+		"the API is too old":         {func(h *hostWorld) { h.setenv("STUB_VERSION=server 20.10 API 1.40 min 1.12") }, "does not include v1.44"},
+		"Docker 24 is too old":       {func(h *hostWorld) { h.setenv("STUB_VERSION=server 24.0.9 API 1.43 min 1.12") }, "does not include v1.44"},
+		"the minimum is too new":     {func(h *hostWorld) { h.setenv("STUB_VERSION=server 30.0 API 1.60 min 1.50") }, "does not include v1.44"},
 		"a stranger may connect": {func(h *hostWorld) {
 			h.meta(hwSock, "cirak-ws", "cirak-ws", "666", "socket")
 			h.file("acl/%run%cirak-ws-sock%docker.sock", "user::rw-\nuser:cirak:rw-\nuser:nobody:rw-\ngroup::---\nmask::rw-\nother::---\n")

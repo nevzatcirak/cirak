@@ -976,8 +976,8 @@ ws docker version --format 'server {{.Server.Version}} API {{.Server.APIVersion}
 br env DOCKER_HOST=unix://$SOCK docker version --format 'as cirak: API {{.Server.APIVersion}}'
 ```
 
-PASS: the list contains `"name=rootless"` (the provider refuses a daemon without it, `internal/workspace/docker/provider.go`); the server's API range includes `v1.41`, the version
-the provider pins (`internal/workspace/docker/engine.go`, `APIVersion`); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
+PASS: the list contains `"name=rootless"` (the provider refuses a daemon without it, `internal/workspace/docker/provider.go`); the server's API range includes `v1.44`, the version
+the provider pins (`internal/workspace/workspace.go`, `DockerAPIVersion`; Docker 25 and later, task #1755); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
 
 Verdict line: `1.5: rootless yes | no, server <v> API <v> (min <v>), the Bridge's user connects: yes | no`.
 

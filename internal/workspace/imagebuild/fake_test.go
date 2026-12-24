@@ -63,7 +63,7 @@ func (f *fakeBuild) dial(ctx context.Context) (net.Conn, error) {
 
 func (f *fakeBuild) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<20))
-	path := strings.TrimPrefix(r.URL.Path, "/v1.41") // the client's API version prefix
+	path := strings.TrimPrefix(r.URL.Path, "/v1.44") // the client's API version prefix
 	f.mu.Lock()
 	f.calls = append(f.calls, call{r.Method, path, r.URL.RawQuery, r.Header.Clone(), body})
 	mode := f.failAt
