@@ -252,8 +252,8 @@ func TestAppsBuildRefusesWhatItWasNotAskedClearly(t *testing.T) {
 	}
 	// an existing --out is never overwritten, and pin refuses a tree that is not clean
 	_ = os.Mkdir(r.out, 0o755)
-	if code := r.run(ok...); code == 0 {
-		t.Error("an existing directory was used")
+	if code := r.run(ok...); code == 0 || len(r.fetched) != 0 {
+		t.Errorf("an existing directory was used or something was downloaded for it (%d, %v)", code, r.fetched)
 	}
 	_ = os.Symlink("/etc", filepath.Join(r.out, "l"))
 	if code := r.run("pin", r.out); code == 0 || !strings.Contains(r.stderr.String(), "refused") {
