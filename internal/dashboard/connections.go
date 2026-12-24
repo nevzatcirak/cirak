@@ -7,12 +7,21 @@ import (
 )
 
 // ADR-038 A4 CN1 (D100): the Connections card of a profile and the expiry banners. The card READS state: whether the secret of each account is there, when it expires, and one
-// closed word that says why its Connect is not available. It draws no button, form or link of a connect while no handler exists (no dead button): CN3 and CN5 add the controls
-// together with the routes. Nothing here can carry a value: the model has no field for one.
+// closed word that says why its Connect is not available. It draws a control only for an account whose handler exists (no dead button): CN5 added GitHub's (a Connect and a
+// Cancel, the code and the link while a flow runs); CN3 and CN4 add Claude's with their routes. Nothing here can carry a value: the model has no field for one, and the one
+// short-lived thing it carries, a device code, is shown to the operator who pressed Connect and to nobody else.
 
 // ConnectWords is the closed word of each account's Connect, chosen by the Bridge from the rule of internal/profiles (socket_off, same_user, owner_unknown,
-// no_helper_runtime, not_built; "enabled" never draws anything yet). An empty or unknown word is read as the fail-closed one.
+// no_helper_runtime, no_client_id, not_built, or "enabled"). An empty or unknown word is read as the fail-closed one, and "enabled" draws controls only for GitHub, the one
+// account whose handler exists.
 type ConnectWords struct{ Claude, ClaudeLogin, GitHub string }
+
+// ConnectFlow is the Bridge's one running or last GitHub device flow (internal/githubflow), for the profile it belongs to. State is "connecting" or "idle"; End is the closed word of
+// the last ending ("" if none). Code is the user code, Link the configured verification address (never one taken from GitHub's answer), SecondsLeft the time before the code expires.
+type ConnectFlow struct {
+	Profile, State, End, Code, Link string
+	SecondsLeft                     int
+}
 
 // maxBannerLines bounds the banner of a page; more are counted, not listed.
 const maxBannerLines = 8
@@ -46,15 +55,39 @@ var connSentences = map[string]string{
 	"same_user":         "%s is off: the harness server runs as the same user as the Bridge, so a process of that user could read the secret files. Run the OpenCode server as a separate user, or use the command line.",
 	"owner_unknown":     "%s is off: who runs the harness server could not be determined, so it is refused. Use the command line, or settle that first.",
 	"no_helper_runtime": "%s is off for Claude: no throwaway container runtime is set up for the workspaces. Paste a token with the form below.",
+	"no_client_id":      "%s is off: the OAuth app's client id is not set on this Bridge (console.github_client_id; docs/deploy/CONSOLE.md says how). Paste a token with the form below.",
 	"not_built":         "%s is not available in this version. Paste a token with the form below.",
+	"enabled":           "%s with a code: press the button, open the link and type the code shown here on GitHub's page. Nothing is typed or pasted on this page.",
+	"connect_busy":      "Another profile is connecting GitHub right now. Only one connect runs at a time.",
 }
 
-// connWord maps what a source said to a word of the table: empty, "enabled" (nothing is built, so nothing is enabled) and a word nobody knows are read as the fail-closed ones.
-func connWord(w string) string {
-	if w == "" || w == "enabled" {
+// connEnds says what the last GitHub flow's closed ending means and what to do; "connected" needs no sentence, the row says it.
+var connEnds = map[string]string{
+	"denied":         "The last try was cancelled at GitHub. Nothing was saved.",
+	"code_expired":   "The code expired at GitHub (it lasts 15 minutes). Nothing was saved. Press Connect to get a new one.",
+	"timed_out":      "Nobody entered the code in time. Nothing was saved. Press Connect to get a new one.",
+	"flow_disabled":  "GitHub says the device flow is not enabled for this app. Turn it on in the app's settings at GitHub, then press Connect again.",
+	"bad_client_id":  "GitHub does not know the client id set on this Bridge. Check console.github_client_id. Nothing was saved.",
+	"unreachable":    "GitHub could not be reached. Nothing was saved.",
+	"refused":        "GitHub answered something unexpected. Nothing was saved.",
+	"expiring_token": "This app issues tokens that expire in hours, and refreshing them is not built yet, so nothing was saved. Register the app to issue tokens that do not expire, or paste a token.",
+	"scope_missing":  "The approved token lacks the repo permission, so nothing was saved. Approve again without editing the permissions.",
+	"store_failed":   "The token could not be saved. Nothing was saved.",
+	"cancelled":      "Cancelled. Nothing was saved.",
+}
+
+// githubScope is what the GitHub row says about reach, always, enabled or not: the label and the line the maintainer asked for (D100 item 2).
+const githubScope = "All my repositories: this connects your whole GitHub account, so the workspaces of this profile can reach every repository you can. Least privilege: no. A fine-grained token of one repository, pasted below, stays the default."
+
+const githubLure = "Open this link only if you pressed Connect just now, and enter exactly this code. GitHub shows the name of the app you are approving."
+
+// connWord maps what a source said to a word of the table: an empty word, "enabled" for an account whose handler does not exist, and a word nobody knows are read as the
+// fail-closed ones. connect_busy is the card's own word, never a source's.
+func connWord(id, w string) string {
+	if w == "" || (w == "enabled" && id != "github") {
 		return "not_built"
 	}
-	if _, ok := connSentences[w]; !ok {
+	if _, ok := connSentences[w]; !ok || w == "connect_busy" {
 		return "owner_unknown"
 	}
 	return w
@@ -65,6 +98,11 @@ type connRow struct {
 	State, Class   string
 	Until          string // "" for a row that holds nothing
 	Say            string
+	// GitHub's controls: the scope line, the end of the last flow, the code with its link and time, and which buttons exist. A button is drawn only when the page also loads
+	// its script (a page without it would show a dead button).
+	Warn, End, Lure       string
+	Code, Link, Remaining string
+	CanStart, CanCancel   bool
 }
 
 func connWordOf(w ConnectWords, id string) string {
@@ -78,7 +116,7 @@ func connWordOf(w ConnectWords, id string) string {
 }
 
 // connRows builds the card of one profile.
-func connRows(p ProfileRow, w ConnectWords, now time.Time) []connRow {
+func connRows(p ProfileRow, w ConnectWords, now time.Time, flow ConnectFlow, script bool) []connRow {
 	var out []connRow
 	for _, a := range connAccounts {
 		var sec *ProfileSecretRow
@@ -111,15 +149,42 @@ func connRows(p ProfileRow, w ConnectWords, now time.Time) []connRow {
 		if sec != nil {
 			t, _ := expiryText(now, exp)
 			r.Until = t + " (set by you)"
+			if a.ID == "github" && exp.IsZero() {
+				r.Until = "no expiry known; reconnect or revoke it at github.com/settings/applications"
+			}
 		}
-		word := connWord(connWordOf(w, a.ID))
+		word := connWord(a.ID, connWordOf(w, a.ID))
 		if r.State == "not connected" {
 			r.State = "unavailable" // nothing is held and a Connect cannot be made: the word says why (A4 section 2)
 		}
 		r.Say = sprintfSentence(connSentences[word], verb)
+		if a.ID == "github" {
+			r.Warn = githubScope
+			mine := flow.Profile == p.Name
+			switch {
+			case flow.State == "connecting" && mine:
+				r.Code, r.Link, r.Lure, r.Remaining = flow.Code, flow.Link, githubLure, remainingText(flow.SecondsLeft)
+				r.CanCancel, r.Say = script, ""
+			case flow.State == "connecting" && word == "enabled":
+				r.Say = connSentences["connect_busy"]
+			case word == "enabled":
+				r.CanStart = script
+			}
+			if flow.State != "connecting" && mine {
+				r.End = connEnds[flow.End]
+			}
+		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// remainingText is the time before the code expires, in words that do not tick (the page reloads every few seconds while a flow runs).
+func remainingText(sec int) string {
+	if sec < 60 {
+		return "less than a minute left"
+	}
+	return "about " + strconv.Itoa((sec+59)/60) + " minutes left"
 }
 
 // sprintfSentence puts the verb in; the sentences have exactly one %s at their start.
