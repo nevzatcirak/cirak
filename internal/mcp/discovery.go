@@ -375,7 +375,11 @@ func (s *Server) rootCandidates(listed []opencode.Session) ([]string, error) {
 }
 
 func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	budget := s.nativeBudget
+	if budget <= 0 {
+		budget = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	out := []discovered{}
 	if s.Policy == nil {
