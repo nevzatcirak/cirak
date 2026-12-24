@@ -158,7 +158,7 @@ Verdict line: `U1: state_dir=<fstype,opts> -> quota | watermark; data root=<fsty
 runuser -u cirak-ws -- env DOCKER_HOST=unix://<sock> docker info --format '{{json .SecurityOptions}}'
 ```
 - **Expected:** the list contains `"name=rootless"`. The provider refuses a daemon whose `SecurityOptions` lacks it (`internal/workspace/docker/provider.go:161-174`), and Docker's page shows `rootless` under `Security Options:`.
-- Also record `docker version --format '{{.Server.APIVersion}}'`: the provider pins API `v1.41` and that is UNVERIFIED live (`internal/workspace/docker/engine.go:23`).
+- Also record `docker version --format '{{.Server.APIVersion}}'`: the provider pins API `v1.44` (Docker 25 and later) and that is UNVERIFIED live (`internal/workspace/workspace.go`, `DockerAPIVersion`; task #1755).
 
 Verdict line: `daemon: rootless=yes|no, API <version>`.
 

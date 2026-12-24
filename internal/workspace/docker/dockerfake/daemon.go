@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -67,6 +68,11 @@ type Daemon struct {
 	AfterInspect   func()                                       // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale
 	OnStop         func()                                       // called when a workspace container's stop arrives, before the container changes state
 	BackingFS      string
+	// Task #1755: the daemon's Engine API range, "major.minor" (empty: Docker 29.2's, 1.44 to 1.52). A versioned call outside it is answered 400 before any route, as a real
+	// daemon does; the unversioned GET /version answers the range, or VersionBody verbatim when set. FailInfo400 answers 400 to GET /info for another reason.
+	APIMin, APIMax string
+	VersionBody    string
+	FailInfo400    bool
 	Srv            *http.Server
 	// W4: exec. execs are the exec instances; claudeMode and probeMode are the helper's behaviour for the claude child and for bubblewrap; execScript, when set,
 	// replaces the wrapper (a stream that ends without the wrapper's marker, a busy group); execRunning makes inspect say the instance still runs.
@@ -130,6 +136,7 @@ func New(t *testing.T, p Paths) *Daemon {
 
 var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /info$`),
+	regexp.MustCompile(`^GET /version$`), // task #1755: the daemon's range, unversioned
 	regexp.MustCompile(`^GET /images/[a-z0-9][a-z0-9._:/@-]*/json$`),
 	regexp.MustCompile(`^POST /networks/create$`),
 	regexp.MustCompile(`^POST /containers/create$`),
@@ -145,6 +152,35 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^POST /exec/[0-9a-f]{64}/start$`),
 	regexp.MustCompile(`^GET /exec/[0-9a-f]{64}/json$`),
 	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/top$`), // ADR-038 A7: the reap witness; the query is checked below, written out here
+}
+
+var reVersioned = regexp.MustCompile(`^/v([0-9]+\.[0-9]+)/`)
+
+func (d *Daemon) apiRange() (string, string) {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	min, max := d.APIMin, d.APIMax
+	if min == "" {
+		min = "1.44"
+	}
+	if max == "" {
+		max = "1.52"
+	}
+	return min, max
+}
+
+// apiLess compares two "major.minor" versions as numbers (1.9 < 1.44 < 1.100).
+func apiLess(a, b string) bool {
+	am, an, _ := strings.Cut(a, ".")
+	bm, bn, _ := strings.Cut(b, ".")
+	x, _ := strconv.Atoi(am)
+	y, _ := strconv.Atoi(bm)
+	if x != y {
+		return x < y
+	}
+	p, _ := strconv.Atoi(an)
+	q, _ := strconv.Atoi(bn)
+	return p < q
 }
 
 func (d *Daemon) Requests() []Request {
@@ -185,7 +221,32 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET: boom at /var/lib/docker/overlay2/xyz"})
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/version" {
+		if d.VersionBody != "" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, d.VersionBody)
+			return
+		}
+		min, max := d.apiRange()
+		writeJSON(w, 200, map[string]any{"Version": "fake", "ApiVersion": max, "MinAPIVersion": min})
+		return
+	}
+	if m := reVersioned.FindStringSubmatch(r.URL.Path); m != nil {
+		min, max := d.apiRange()
+		switch {
+		case apiLess(m[1], min):
+			writeJSON(w, 400, map[string]string{"message": "client version " + m[1] + " is too old. Minimum supported API version is " + min})
+			return
+		case apiLess(max, m[1]):
+			writeJSON(w, 400, map[string]string{"message": "client version " + m[1] + " is too new. Maximum supported API version is " + max})
+			return
+		}
+	}
 	p := strings.TrimPrefix(r.URL.Path, "/"+d.P.APIVersion)
+	if d.FailInfo400 && r.Method == http.MethodGet && p == "/info" {
+		writeJSON(w, 400, map[string]string{"message": "DAEMONSECRET: bad request"})
+		return
+	}
 	if d.ServeExec(w, r, p, body) {
 		return
 	}

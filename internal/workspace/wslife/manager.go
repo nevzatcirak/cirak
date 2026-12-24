@@ -360,6 +360,15 @@ func (m *Manager) startHealthy(ctx context.Context, id workspace.ID) (string, in
 // reaches send without a health check that passed in this process or a record that says running (review #1179 F1).
 func (m *Manager) Prompt(ctx context.Context, id workspace.ID, send func(context.Context) error) error {
 	defer m.lock(id)()
+	if err := m.ensureRunning(ctx, id, "autostart"); err != nil {
+		return err
+	}
+	return send(ctx)
+}
+
+// ensureRunning is the part of Prompt before the send, with the workspace's lock held: a stopped workspace is started (counted, audited under reason) and must be healthy; a running
+// one the record or a failed check calls into question is checked first. It is what StartNow calls with no prompt.
+func (m *Manager) ensureRunning(ctx context.Context, id workspace.ID, reason string) error {
 	r, err := m.d.Records.Get(ctx, id)
 	if err != nil {
 		return closed(err)
@@ -402,14 +411,14 @@ func (m *Manager) Prompt(ctx context.Context, id workspace.ID, send func(context
 			_ = m.line(ctx, PhaseRefused, Line{Transition: "start", Outcome: "refused", Reason: "start_cap", Workspace: id})
 			return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
 		}
-		ok, err := m.transition(ctx, id, "start", "autostart", func() (string, int, int64) { return m.startHealthy(ctx, id) })
+		ok, err := m.transition(ctx, id, "start", reason, func() (string, int, int64) { return m.startHealthy(ctx, id) })
 		if err != nil || !ok {
 			return unavailable()
 		}
 	default:
 		return unavailable()
 	}
-	return send(ctx)
+	return nil
 }
 
 // allowStart counts one start in the last hour, or says the cap is reached.

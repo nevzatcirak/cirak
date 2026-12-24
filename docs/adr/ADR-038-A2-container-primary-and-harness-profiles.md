@@ -125,7 +125,7 @@ The `untrusted` template (A1 3.6) may name only a profile that holds **no secret
 
 | Operation | Console today | Slice that adds it |
 |---|---|---|
-| Workspace create | No: the Docker provider is not wired; MCP `create_session` for a root and the CLI only | TF1 (workspace pages and a create form on the console's write sockets), after W7 |
+| Workspace create | No: the Docker provider is not wired; MCP `create_session` for a root and the CLI only | TF1 (workspace pages and a create form on the console's write sockets), after W7 (designed in [ADR-038 A6](ADR-038-A6-workspace-pages-in-the-console.md), **PROPOSED**) |
 | Workspace start, workspace stop | No (the lifecycle manager exists without a console surface) | TF1 |
 | Workspace delete | No (W6's delete is off by default, D67 Q2) | TF1, with the typed confirmation of `worker remove --delete-files` |
 | Worker add | CLI (`cirak worker add`, with `--json` and `--gh-from`: #1449) | **console via D91** (below), then HP1 for the logins |
