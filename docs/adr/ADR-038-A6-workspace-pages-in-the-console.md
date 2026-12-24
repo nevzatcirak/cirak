@@ -1,0 +1,198 @@
+# ADR-038 Amendment A6: workspace pages in the console (TF1)
+
+Date: 2026-12-24. Status: **PROPOSED** (task #1736; the maintainer decides the three DESIGN-QUESTIONs of section 9). **Docs only:** this record writes no code, changes no default, no key, no workflow and no D-item. It designs the slice **TF1** that ADR-038 A2 section 3 names ("workspace pages and a create form on the console's write sockets, after W7") and the Chat half that goes with it. The host-per-workspace design for VS Code and opened ports is **PORTS-DESIGN** (task #1734, ADR-038 A5), which this record leaves its places for and does not decide.
+
+**Evidence base.** Facts about Cirak are read from the code of `main` `be6f9ca` (2026-12-24), cited by file. Nothing was run against a Docker daemon, a container, a live Bridge or a browser. A claim that no code in the repository shows is marked **UNVERIFIED** and has a "does not ship" outcome in section 8.
+
+**The goal (the maintainer's).** Manage agents from Chat, need a terminal almost never, set things up once. Today the console shows **no workspace** at all.
+
+## 0. Summary
+
+| # | Topic | Design |
+|---|---|---|
+| 1 | Read pages | `GET /workspaces` (list) and `GET /workspaces/{id}` (one), server-rendered, **no script**, from the Bridge's records plus the provider's `Status` (section 2). |
+| 2 | Write actions | start, stop, create, delete, wake as `POST` templates on a **new dedicated socket** `console.workspaces_socket` (D92 item 5: one socket per write surface), through the owner gate (section 3). |
+| 3 | What exists | `Provider.Create/Start/Stop/Status/List` and the lifecycle `Manager` (start and stop) exist; **wake and delete are not wired** (the manager has no `Sessions` and no `Deleter`, D67 Q2); a console create has **no root** to create in (section 3.2). |
+| 4 | Delete | typed confirmation; before the button the page names what is lost: **unpushed commits, uncommitted files, stashes** (section 3.4). Nothing exists today that reports unpushed commits: it is a slice of its own. |
+| 5 | Chat | `create_session` on a templated root already makes the workspace and the session; what is missing is a way to name a **repository** instead of a configured root (section 4). Delete, public ports and secrets stay out of MCP. |
+| 6 | First use | one line per missing part, with the next step (section 5). |
+| 7 | Script | **no new script for the read pages**; the write buttons need one small script of their own, and D94 has 649 bytes left: DESIGN-QUESTION 2 (section 7). |
+| 8 | Slices | TF1a to TF1f, one day each; a/b/c parallel after one prerequisite (section 8). |
+
+## 1. What exists (read from `main`)
+
+- **Records.** `workspace.Record` (`internal/workspace/registry.go`): `ID`, `Template`, `Root`, `Worker`, `Status`, `CreatedAt`, `UpdatedAt`, `Receipt`, and from HP2 `Profile`, `ProfileVersion`, `ProfileFiles` (names, never a value). States: `creating`, `running`, `stopped`, `dormant`, `deleted`, `failed`, `unknown` (`internal/workspace/workspace.go`). The record has **no** repository, no last-use time other than `UpdatedAt`, no disk figure and no port.
+- **Provider.** `Create` (idempotent by ID), `Start`, `Stop`, `Archive`, `Delete` (a receipt only), `Status` (reads the daemon, never a record), `List`, `OpenCode`, `ClaudeSpawner`. Refusals are **closed reasons** (`ReasonImage`, `ReasonAppsVolume`, `ReasonQuota`, `ReasonProfileMissing`, `ReasonSecretExpired`, `ReasonProfileUntrusted`, `ReasonDaemonSocket`, `ReasonOwnership`, `ReasonBusy`, `ReasonStashes`, ...; the list is `internal/workspace/workspace.go`), never a daemon's text.
+- **Lifecycle (WIRE-1f, CONTRACTS.md "ADR-038 WIRE-1f").** One `wslife.Manager` runs `Tick` each minute: idle stop and, on a Claude run in a stopped workspace, `Prompt` (start, wait for health, then run). **Stays off (D67 Q2):** no `Source`, no `Sessions`, no `Deleter`. So `Manager.Wake` (`internal/workspace/wslife/manager.go`) answers `invalid_spec` (it needs `Sessions`) and `Manager.Delete` answers `workspace_delete_off` (it needs a `Deleter`). `Manager.Candidates` reports what a delete would reach and deletes nothing.
+- **Create today.** There is no console create. `create_session` (`internal/mcp/create.go`) on a **templated lifecycle root** calls `WorkspaceSessions.WorkDir`, which makes **the one workspace of that root** when it is not there and names the session directory in it (`<state_dir>/<id>/work[/<subdir>]`). A templated root is a line of the lifecycle file (`internal/lifecycle/config.go`, `Root.Template`), a **host configuration file the console never writes**. `onboard_repository` (ADR-033 S2) clones into `projects.clone_root` and has no template.
+- **Console.** The Sessions, Agents, Profiles, Extensions, Connections and transcript pages exist (`internal/dashboard/`); the gate allows `GET` on a closed list of templates and `POST` on a closed list of write templates, each family on **its own socket** (`console.projects_socket`, `extensions_socket`, `workers_socket`, `profiles_socket`; `docs/deploy/CONSOLE.md`). Every write passes the owner gate: Host, secret, identity pair, exact `Origin`, `X-Cirak-Console-Action: 1`, `Sec-Fetch-Site`, no query, `application/json`, a bounded body; the answer is rebuilt from closed fields; the audit line holds no value (ADR-031 amendments S5, HP1, HP4, CN1).
+- **Sizes.** The scripts counted by D94 are 40 311 of 40 960 bytes; `dashboard-connections.js` has its **own** 4 096-byte cap (D107) and is not in the sum. **649 bytes** are free.
+
+## 2. List and page of a workspace
+
+Both are server-rendered `html/template` pages like the profile pages, behind the same login, with the page chrome and the phone-first single column of the session pages. **No script is needed to read them.** They appear in the shell menu only when `workspace.provider` is `docker` (otherwise the menu has no entry and the route answers `404`, as `/profiles` does without its socket).
+
+**The list** (`/workspaces`): one card per record, newest use first. Each card, in words and not colour alone:
+
+| Line | Source | Words (examples) |
+|---|---|---|
+| Name | the record: the repository's last path element of `Root`; the ID in small type | `acme-api` · `ws_ab...` |
+| State | `Provider.Status` (the daemon), compared with the record | `Running`, `Stopped (idle)`, `Dormant`, `Failed: the image is missing`, `Not found in the daemon` |
+| Template | `Record.Template` | `standard` |
+| Last use | `Record.UpdatedAt` for a start or stop; the newest session activity for "last used" (both from the Bridge's own evidence, `wslife.Activity.LastActive`) | `Used 3 h ago` |
+| Sessions | the session store: the count under this workspace's `work` directory | `2 sessions, 1 running` |
+| Stale | `Record.ProfileVersion` against the profile's current version (A2 2.4) | `The profile changed after this workspace started. Restart it to apply.` |
+
+**The page** (`/workspaces/{id}`) adds, in this order:
+
+1. **State and the next step.** One sentence. A refused start shows the **closed reason in plain words and the step** (table in 5.2), never a daemon text.
+2. **Repository and template.** Repository: the `Root` and, when ADR-033 knows it, the project name and remote (a name and a URL are not secrets). Template with its `description_for_chat`.
+3. **Disk.** `work`, `claude` and state directories against the template's `disk_gib` (A2 section 4). **UNVERIFIED:** whether the rootless daemon reports per-container size cheaply; the page reads the **state directory** (a bounded `du`-style walk with a time limit, cached for 60 s) and shows `not measured` when it cannot, never a guess.
+4. **Sessions.** The workspace's sessions as links to the existing session pages (a link, not a copy; the harness runs are the transcript strip of ADR-041).
+5. **Places, not designs:** **Open ports** (a heading and the sentence `Not available yet`) and **VS Code** (a link slot). Their design is **PORTS-DESIGN** (A5); this record fixes only that each is **one named slot** in the template, so A5 fills it without changing this page's layout.
+6. **Profile.** Its name and version, `stale` marker, the **names** of the files bound under `/run/secrets` (`Record.ProfileFiles`), never a value; a link to the profile page.
+7. **Actions** (section 3), shown **disabled with the reason** when the write socket is off, as the profile forms are (`same_user`, `owner_unknown`, `path`).
+
+**Redaction.** The pages show names, states and counts. No path outside the workspace's own `Root`, no container ID, no daemon text, no mount source, no environment, no label. A test pins a canary in each of those fields and finds it nowhere in a page.
+
+## 3. Actions
+
+### 3.1 The call each action needs
+
+| Action | Manager or provider call | Wired in the running Bridge today? | What TF1 adds |
+|---|---|---|---|
+| **Start** | `Controls.Start`, through `Manager` (counted by `workspace_start_per_hour`, must pass Health within 60 s) | **Yes**, but only on a Claude prompt (`Manager.Prompt`); there is no explicit start | an exported `Manager.StartNow` (same cap, same health, same audit line) |
+| **Stop** | `Controls.Stop` | **Yes** for the idle stop; no explicit stop | `Manager.StopNow`, **refused while a run, a guard or an attached human holds the workspace** (the same evidence as the idle stop; reason `workspace_busy`) |
+| **Create** | `Provider.Create(Spec{ID, Root, Template, Worker})` | **Partly:** through `WorkDir` for a templated root | section 3.2 |
+| **Wake** (a dormant one) | `Manager.Wake` | **No** (needs `Sessions`; dormancy itself is off, D67 Q2) | none in TF1: **no workspace is dormant while D67 Q2 is off**, so the button is not shown. It is specified here so that the day dormancy is turned on the page needs no redesign |
+| **Delete** | `Manager.Delete` -> `Provider.Delete` (a receipt, a re-verified export, no stash, all sessions archived, no run) | **No** (no `Deleter`; off by default, D67 Q2) | section 3.4: the button is **absent** until the operator turns delete on; the page then shows what blocks it from `Candidates`' reasons |
+
+Every action returns the closed word of `workspace.Error.Reason`; the page maps it to a sentence (5.2). Each writes **one `workspace_transition` audit line** (the manager's existing intent and result lines) **plus** the console's own `workspace_action` line with the operator login and the template, never a path or a value.
+
+### 3.2 Create (repository, template, profile)
+
+The form: **Repository** (a name from the list of projects the Bridge already knows, ADR-033 `list_projects`; never a free path or URL), **Template** (a name from `workspace.templates_file`, with its description), **Profile** (the template's own, or another from `list_catalog`'s list; an `untrusted` template offers only a profile with no secret, D92 item 3, enforced again at create).
+
+**The gap.** A workspace is made *for a lifecycle root*, and a templated root is a line of a configuration file that the console never writes (D91's rule for the live configuration). So a console create **cannot** conjure a root. Three ways, with the one recommended:
+
+- **(a) The console creates a workspace for a project the Bridge already cloned, and stores the binding in the Bridge's own state** (a `workspaces.json` record whose `Root` is `<clone_root>/<name>` and whose template is the chosen one), and `create_session`'s authorizer admits a root that **a record names**, in addition to the configured roots. No configuration file is written. This needs an amendment to ADR-022's authorizer (a root from state, not only from the file) and a review, and it changes the meaning of "the one workspace of a templated root".
+- **(b) The console creates only for a templated root the operator already configured.** The form's repository list is the configured templated roots. No authorizer change; but each new repository still needs the operator to edit the lifecycle file by hand, which **breaks the goal** (set up once).
+- **(c) The console writes the lifecycle file.** Refused: the live configuration is the operator's (D91), and a write surface that changes what Chat may create is the largest one the console could have.
+
+**Recommendation (DESIGN-QUESTION 1): (a)**, with the recorded binding limited to a project under `projects.clone_root` and a template of the file, and the number of such workspaces bounded by the existing `workspace_quota` and `projects.max_projects`.
+
+### 3.3 Typed confirmation, in general
+
+A destructive or costly action (delete; stop of a workspace with a run) shows the **consequence before the button** and requires typing the workspace's name. The typed text travels in the body and the **gate** compares it with the name it re-reads: a page cannot skip it. Start and stop of an idle workspace need no typing.
+
+### 3.4 Delete: what is lost, named before the button
+
+The page lists, **from the workspace itself and not from a record**: (1) **commits not pushed** (a branch ahead of its upstream, or no upstream), (2) **uncommitted files** (count, by `git status --porcelain`), (3) **stashes** (the export already says `Stashes`; `Provider.Delete` refuses them: `ReasonStashes`), (4) sessions not archived, (5) the profile files bound (they go with it), (6) the disk freed. **Nothing in `main` reports 1 or 2:** the export manifest holds stashes, hashes, sizes and modes, not the state of the working tree. TF1 therefore adds **one read-only inspection** run inside the workspace through the existing exec path (`git rev-list --count @{u}..HEAD`, `git status --porcelain`, `git stash list`, with the workspace agent, AG1, as the executor so no shell string is built from input), bounded in time and output, whose answer is closed counts. **UNVERIFIED:** it has not been run in a container; if the workspace is stopped it needs a start, so the page says `start it to check` instead of guessing, and the button stays **disabled** until a check has answered. A check that cannot answer is `unknown`, and `unknown` blocks.
+
+## 4. Chat
+
+**Already works (D95 item 1, WIRE-1e).** `create_session` on a root with a template makes the one workspace of that root when it is missing, runs the session in it, and `send_prompt` restarts a stopped workspace through `Manager.Prompt`. `list_catalog` lists templates and profiles by name and description only.
+
+**Missing for "open this repository and do X" with no console step:**
+1. **A way to name a repository.** `create_session`'s input is a configured `root` (and a subdirectory). With 3.2 (a), the input gains **no new free field**: `root` is still chosen from the catalog, and the catalog's list now includes the project roots that have a template binding. A repository that has **no** workspace yet needs the console's create once (3.2), or the existing `onboard_repository` plus a default template (an operator key, `workspace.default_template`, **proposed, not decided**: the same choice as 3.2 (a), applied to a project that has none; DESIGN-QUESTION 1 covers it).
+2. **A workspace state in the answer.** The result of `create_session` and `get_session` says `workspace: {state, reason}` using the closed words of section 5, so Chat can tell the person `the workspace could not start: the image is missing` and what to do, in the same words as the console.
+3. **An explicit start and stop tool?** **No.** `send_prompt` already starts a stopped workspace; stopping is the idle rule's. A new tool would add a write surface for no case Chat needs.
+
+**Stays out of MCP, by rule (and a test pins that no tool schema has the field):**
+- **Delete.** Irreversible, and it needs a typed confirmation that only a page shows.
+- **Public ports** (A5): Chat can never make a port public (the maintainer's rule, PORTS-DESIGN). A **private** port is A5's decision.
+- **Secrets and profile bodies** (A2 2.5): no tool takes or returns a value.
+- **Changing a template or a profile, creating a workspace with a profile other than the template's**, and **the `untrusted` rule**: not Chat's.
+
+## 5. First use and a missing part
+
+### 5.1 When nothing exists yet
+
+If container mode is on (`workspace.provider docker`) and no record exists, `/workspaces` shows **one panel** instead of an empty list:
+
+> **No workspace yet.** A workspace is a container where an agent works on one repository. **Create one** (button), or ask Chat to open a repository.
+
+with the create form below it. The panel **replaces** the list; it shows no other card.
+
+### 5.2 A part is missing: one line each, with what to do
+
+The closed reasons of the provider, in the words the page and Chat both use. Each line is `what happened` + `what to do` (and says who does it: **you** in the console, **the operator** in a terminal once).
+
+| Reason | Words |
+|---|---|
+| `workspace_image` | The worker image is missing. The operator builds it once: `deploy/cirak-worker/README.md`. |
+| `apps_volume` | The volume with Cirak's parts is missing or is not the pinned one. The operator runs `cirak workspace apps build` and pins it once. |
+| `daemon_socket`, `daemon_not_rootless` | The container daemon is not the private one Cirak needs. The operator checks the deployment (`docs/runbooks/ADR-038-A1-docker-live-check.md`). |
+| `profile_missing` | The profile this template names is gone. Open **Profiles** and make it, or pick another template. |
+| `secret_expired`, `secret_missing` | A key of the profile is out of date or gone. Open the profile and set it again, then restart the workspace. |
+| `profile_untrusted` | An untrusted template may not use a profile with a key. Pick a profile without one. |
+| `profile_secrets`, `claude_auth_default` | Keys in workspaces are not switched on yet. The operator opens that once (`workspace.profile_secrets`). |
+| `workspace_quota` | There is no room: the disk or the workspace count is at its limit. Delete a workspace you no longer need. |
+| `workspace_busy` | An agent is still working in it. Wait, or stop the run first. |
+| `workspace_has_stashes`, `workspace_export_unverified`, `workspace_sessions_not_archived` | Delete is blocked and **why in one sentence each**. Nothing was removed. |
+| the egress proxy not running | **UNVERIFIED which reason names it** (the proxy's own failure is not a closed `Reason*` today): TF1a adds one (`workspace_proxy`) with the line `The network proxy is not running. The operator restarts Cirak.` |
+| a login missing (Claude, GitHub) | The profile page shows the Connect card (A4); the workspace page links to it. |
+
+A word that the table does not know shows as **`The workspace could not start. Reason: <the closed word>`** and nothing else (never the daemon's text), and a test enumerates every `Reason*` constant against the table so a new reason cannot ship without its sentence.
+
+## 6. Console rules this design keeps
+
+ADR-031 invariants and the amendments of S5, HP1, HP4 and CN1 apply unchanged. In particular: **the owner gate** on every `POST`; **one write socket per area** (`console.workspaces_socket`, `0700` directory, `0600` socket, a refusal when the Bridge and the workers are the same user, as the profile socket); **CSRF** by the S5 header and `Origin`; **a bounded body** (4 KiB, and the typed confirmation inside it); **CSP** with no inline script or style and `form-action 'self'`; **the answer rebuilt from closed fields**; **an audit line for every outcome**, accepted or refused, with no value; **phone width first** (one column, tap targets of 44 px, the state in words); **the session pages' look** (the shell, the `card`, `label`, `pill` classes), no new visual language. A page that cannot write (no socket, same user) still **reads**.
+
+**ADR-031 amendment (prepared here, applied with the slice):** the `GET` templates `/workspaces` and `/workspaces/{id}`; the `POST` templates `/workspaces`, `/workspaces/{id}/start`, `/workspaces/{id}/stop`, `/workspaces/{id}/delete` (and `/wake` when dormancy exists), all on `console.workspaces_socket`; `docs/deploy/CONSOLE.md` gains the key and the environment variable. **Two independent security reviews with mutants** (as D91 requires for a write surface).
+
+## 7. Script size
+
+D94 counts every script but `theme.js` and `dashboard-connections.js` (D107) against **40 960** bytes; **40 311** are used, **649** are free. A page script for create, start, stop and delete (JSON bodies, the custom header, the typed confirmation, the closed-word mapping, the result region) is **about 3 000 bytes** by the size of `dashboard-extensions.js` (2 628) and the profile script (8 116, which does more).
+
+- **The read pages need none** (section 2). That is where most of the value is.
+- **The write buttons cannot be plain HTML forms:** the gate requires a JSON body and `X-Cirak-Console-Action`, which a form cannot send. So **a script is needed for writes**.
+- **Options:** (a) **raise the D94 sum** by 3 KiB, a D-item change, **not made here**; (b) **a script of its own with its own cap**, as D107 did for `dashboard-connections.js` (4 096 bytes, not in the sum), and a test that pins that cap; (c) **reuse `dashboard-profiles.js`** through data attributes: refused, because that file is at 8 116 bytes and a page that loads secret-form code to start a container loads more than it needs.
+- **Recommendation (DESIGN-QUESTION 2): (b)**, `dashboard-workspaces.js`, cap **4 096** bytes, **loaded only on the workspace pages and only when the write socket is on** (as the profile script is not loaded when the forms are disabled), so a read-only deployment loads no script on them, the sum is untouched and D94 stays "nearly used up" without being touched again.
+
+## 8. Slices (one day each)
+
+The order is by dependency; **a, b and c are parallel after TF1a**; d needs c; e needs a and d.
+
+| Slice | Content | Tests | Does not ship |
+|---|---|---|---|
+| **TF1a** (prerequisite) | `workspace.Reason` for the proxy; `Manager.StartNow` and `StopNow` (cap, health, busy refusal, audit); a read model `workspace.View` (record + `Status` + sessions + stale) behind an interface; no console | fakes: busy refuses a stop, the start cap counts, every `Reason*` has a sentence (5.2) | nothing: no surface |
+| **TF1b** | `GET /workspaces` and `/workspaces/{id}`, the template, the shell entry, the redaction, the first-use panel (5.1), the places for ports and VS Code | golden pages; a canary in every field is nowhere in a page; the 404 without `docker`; the page has **no `<script>`**; width at 360 px (`scripts/ui/*-check.js` style) | the disk figure waits for TF1f's walk; the page says `not measured` |
+| **TF1c** | the gate templates, `console.workspaces_socket`, the handler on the socket, the owner gate, the same-user refusal, the audit line; the ADR-031 and `CONSOLE.md` amendment | a test pins that **no other** `POST` template exists; CSRF, `Origin`, body bound, unknown field; the audit holds no value | ships **with two security reviews**; without them TF1c does not ship |
+| **TF1d** | the page script `dashboard-workspaces.js` (4 096 cap): start, stop, the typed confirmation, the closed-word sentences | script cap pinned; no inline script; the confirmation is re-checked at the gate (a body without it is refused); mutants on each | none |
+| **TF1e** | create: the form, `Provider.Create` through the socket for a project and a template, the binding of 3.2 (a), the `untrusted` rule at the gate | an untrusted template with a secret profile is refused at the gate and again by the provider; a name outside the lists is refused; idempotent by ID | **needs DESIGN-QUESTION 1 answered** and the ADR-022 authorizer amendment; without them only 3.2 (b) can be built |
+| **TF1f** | the delete page: the inspection (3.4), the `Deleter` wired, the typed confirmation, delete off by default; the disk walk | fake exec: unknown blocks, unpushed commits and dirty files are named, stashes refuse; `Candidates`' reasons shown | off until the operator turns delete on (D67 Q2); the inspection is **UNVERIFIED** until run in a container (the W7 runbook gets the probe) |
+| **TF1g** | Chat: the `workspace` word in the answers of `create_session` and `get_session`; the catalog's project roots (after TF1e) | no tool schema has delete, public, secret or profile-body; the answer holds only closed words | the project roots wait for TF1e |
+
+**Live probes** (added to `docs/runbooks/ADR-038-A1-docker-live-check.md`, not edited here): the inspection's three commands in a throwaway workspace; the per-container size figure of the daemon; the time of `StartNow` on a cold image.
+
+## 9. DESIGN-QUESTIONs
+
+1. **Where does the root of a console-created workspace come from?** Options in 3.2. **Recommendation: (a)**, the binding is a Bridge-state record naming a project under `projects.clone_root` and a template, admitted by `create_session`'s authorizer next to the configured roots; no configuration file is written. Needs a reviewed ADR-022 authorizer amendment. If the maintainer answers (b), TF1e shrinks to a pick-list of configured roots and "set up once" stays false for each new repository.
+2. **How does the write script fit D94?** Options in section 7. **Recommendation: (b)**, its own 4 096-byte script, loaded only when writes are on, as D107 did. (a), a larger D94 sum, is also acceptable and cheaper to build; it is a D-item the maintainer owns.
+3. **May the console stop a workspace that has a run in it?** **(a)** no: refuse with `workspace_busy` and the page says `Stop the run first` (the idle rule's own evidence); **(b)** yes, with the typed confirmation, which interrupts the runs (a run is lost; its transcript stays). **Recommendation: (a).** A stop that kills an agent's work is what the maintainer's goal of never needing a terminal should not make easy; interrupting a run already has its own, existing action.
+
+## 10. Threat rows
+
+Added to ADR-038 10.2 and 10.5 (numbering not repeated).
+
+- **A new write surface that can start containers and delete files.** Mitigation: its own socket, the owner gate, the same-user refusal, bounded closed bodies, the typed confirmation re-checked at the gate, an audit line for every outcome, **delete off by default**. **Residual:** a stolen console login can start and stop workspaces; it cannot delete unless the operator turned delete on, and cannot create outside the lists.
+- **A page leaks a path, a mount source, a daemon text or a profile value.** Mitigation: the redaction test of section 2 with a canary in every field; closed reasons only.
+- **A delete that loses work.** Mitigation: the inspection counts unpushed commits, dirty files and stashes; `unknown` blocks; the typed confirmation names them; the provider's own receipt checks stay.
+- **A create from the console widens what Chat can open.** Mitigation: a binding names a project under `projects.clone_root` and a template of the file only; the `untrusted` rule is enforced at the gate and the provider; the count is bounded by the quota.
+- **A model deletes or exposes.** Mitigation: no MCP tool for delete, public ports, secrets or a profile body, pinned by a schema test.
+- **A stale page acts on a changed workspace.** Mitigation: every action names the record's `UpdatedAt`; a mismatch answers `stale` and the page reloads (the profile form's `version` rule).
+
+## 11. Facts and their sources
+
+`internal/workspace/registry.go`, `workspace.go` (the record, the states, the closed reasons); `internal/workspace/wslife/manager.go`, `delete.go` (`Wake`, `Delete`, `Candidates`); `cmd/cirak/workspacelife.go` (the manager given no `Source`, `Sessions` or `Deleter`); `internal/mcp/create.go` (`WorkspaceSessions`, the templated root); `internal/lifecycle/config.go` (`Root.Template`); `internal/workspace/docker/delete.go` (the stash refusal); `docs/CONTRACTS.md` "ADR-038 WIRE-1f"; `docs/deploy/CONSOLE.md` (the sockets); ADR-031 amendments S5, HP1, HP4, CN1; ADR-038 A2 sections 2.4, 2.5, 3, 4, 5 and A4 (the Connect card); ADR-033 S2.
+
+**UNVERIFIED, all of them:** the per-container size from the rootless daemon; the three inspection commands inside a workspace through the agent; the cost of `StartNow` on a cold image; that a state-directory walk is cheap at the quota's size; the pixel layout at 360 px (the golden pages and the width check are slice tests, not run here).
+
+## 12. Consequences and limitations
+
+- **Docs only.** No code, key or default changes; the host binary stays what ships until A2's gate.
+- **The read pages are the cheap half and carry most of the value:** TF1b alone ends the "the console shows nothing" state without a write surface or a script.
+- **Create and delete are the costly half:** a new socket, two reviews, an authorizer amendment (3.2 (a)) and an inspection nothing builds today. They are separate slices so the read half can ship first.
+- **PORTS-DESIGN (A5) is not decided here;** the page has one slot for each of its parts, and if A5 chooses a different page structure the slots move, not the rest.
+- **Nothing was run.** Every claim about the daemon, the exec path, the size walk and the width is UNVERIFIED with a slice that does not ship without it.
