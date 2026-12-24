@@ -117,7 +117,9 @@ Sections 2 to 8 change nothing on the host outside `$SD`, `$S`, the apps directo
 **RUNNABLE**. Who: `cirak-ws`. Console: no (the operator's image choice; ADR-038 10.3: the Bridge never pulls).
 
 The image is the operator's. It must be pinned by a **repository digest** (`name@sha256:<64 hex>`: a locally built image has none until pushed to a registry, DQ-3) and declare
-a **numeric user that is not root** (the provider refuses anything else, ADR-038 7.3). Pull it once by digest, then check:
+a **numeric user that is not root** (the provider refuses anything else, ADR-038 7.3). Pull it once by digest, then check.
+
+**No registry is needed on this host** (seen live, DQ-3 answered): the rootless daemon of a current Docker uses the containerd image store, so an image built with `docker build` as `cirak-ws` has a repository digest of its own that the pin can name.
 
 ```
 # root starts; runs as cirak-ws
@@ -297,7 +299,7 @@ Verdict line: `2.3: docker configuration accepted | FAIL (<line>)`.
 (creating, listing and stopping a workspace is the first row of the A2 table).
 
 Before: 2.1 to 2.3 passed; the A1 runbook's step 3.1 printed the pin of the apps volume (`cirak-ws-run`, `cirak-ws-agent` and the pinned `claude`). The template of 2.2 needs the apps
-for a Claude run (without them a run is refused `apps_volume`), and `workspace.apps_dir` names the volume's host directory. Fill `<APPS>` (that directory) and `<PIN>` (its
+for a Claude run (without them a run is refused `apps_volume`), and `workspace.apps_dir` names the volume's host directory. `/var/lib/cirak` is root's, so the parts volume lives in `/var/lib/cirak/parts`, made by root for `cirak` (`install -d -o cirak -g cirak -m 0750 /var/lib/cirak/parts`). Fill `<APPS>` (that directory) and `<PIN>` (its
 `sha256:` digest):
 
 ```
