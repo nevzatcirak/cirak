@@ -32,7 +32,7 @@ TMPFILES_CONF=${TMPFILES_CONF:-/etc/tmpfiles.d/cirak-ws-sock.conf}
 DELEGATE_CONF=${DELEGATE_CONF:-/etc/systemd/system/user@.service.d/delegate.conf}
 RECORD=${RECORD:-/etc/cirak-workspace-host/record}   # in a directory of its own that only root can write: /etc/cirak can belong to the Bridge's user
 WATERMARK_GIB=${WATERMARK_GIB:-10}
-API_WANT=${API_WANT:-1.41}               # the version the provider pins (internal/workspace/docker/engine.go)
+API_WANT=${API_WANT:-1.44}               # the version the provider pins (internal/workspace/workspace.go, DockerAPIVersion: Docker 25 and later)
 SETUPTOOL=${SETUPTOOL:-/usr/bin/dockerd-rootless-setuptool.sh}
 FIREWALL_UNITS=${FIREWALL_UNITS:-"docker.service hb-firewall.service"}   # read, never changed
 
