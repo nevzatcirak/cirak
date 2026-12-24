@@ -36,6 +36,7 @@ func TestRunbookPartAIsTheScriptAndTheHandStepsAreTheAppendix(t *testing.T) {
 		"never a package, never a user or its home", "**Appendix A**",
 		"a record in /etc/cirak-workspace-host/record, a directory only root can write", "`NEEDRESTART_MODE=l`", "`nft -s list ruleset`", "`cirak doctor`\nruns as `cirak`",
 		"podman, nerdctl, cri-o or a firewall's persistence", "any upgrade of any package", "`rollback` reads the same three before and after",
+		"**D109: the script changes none of them.**", "`setfacl -m u:cirak-ws:--x -- <dir>`", "`RECORD=` must lie under directories only root can write", "/etc/cirak/workspace-host.record",
 	} {
 		if !strings.Contains(strings.ReplaceAll(part, "\n", " "), strings.ReplaceAll(want, "\n", " ")) {
 			t.Errorf("Part A lacks %q", want)
@@ -83,7 +84,7 @@ func TestRunbookAppendixSaysWhatTheScriptDoes(t *testing.T) {
 		{"setfacl -m \"u:$DAEMON_USER:--x\" -- \"$SD\"", "setfacl -m u:cirak-ws:--x $SD"},
 		{"cirak doctor --from-unit \"$UNIT\"", "cirak doctor --from-unit $UNIT"},
 		{"WATERMARK_GIB=${WATERMARK_GIB:-10}", "max(10 GiB, 2 × `disk_gib`)"},
-		{"API_WANT=${API_WANT:-1.41}", "`v1.41`"},
+		{"API_WANT=${API_WANT:-1.44}", "`v1.44`"},
 	}
 	for _, p := range pairs {
 		if !strings.Contains(sh, p[0]) {
@@ -109,6 +110,15 @@ func TestRunbookAppendixSaysWhatTheScriptDoes(t *testing.T) {
 		}
 	}
 	// a helper that can address cirak's manager is a liability even unused (R1699-C P3-4): it is not there
+	// D109: no setfacl of the script names an ancestor, and nothing records one any more (rollback still undoes an old record's)
+	if strings.Contains(sh, `recorded "ancestoracl=`) {
+		t.Error("the script records a change of a directory above state_dir")
+	}
+	for _, l := range strings.Split(sh, "\n") {
+		if strings.Contains(l, "setfacl -m") && !strings.HasPrefix(strings.TrimSpace(l), "#") && !strings.Contains(l, `"$SD"`) && !strings.Contains(l, "u:$DAEMON_USER:--x -- $d") {
+			t.Errorf("a setfacl -m that is not on state_dir: %s", l)
+		}
+	}
 	if strings.Contains(sh, "bridge_ctl") {
 		t.Error("the script defines a helper that addresses cirak's manager")
 	}

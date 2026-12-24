@@ -166,19 +166,7 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	peer := cfg.Peer
-	if peer == nil {
-		peer = OSPeerUID
-	}
-	// every connection: the other end is the socket's owner, never root, never the Bridge (a rootful daemon behind the path would be root)
-	check := func(c net.Conn) error {
-		uid, err := peer(c)
-		if err != nil || uid == 0 || uid == cfg.BridgeUID || uid != owner {
-			return refuseSocket()
-		}
-		return nil
-	}
-	p := &Provider{cfg: cfg, daemonUID: owner, eng: NewEngine(cfg.Socket, check), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
+	p := &Provider{cfg: cfg, daemonUID: owner, eng: NewEngine(cfg.Socket, peerCheck(cfg.Peer, cfg.BridgeUID, owner)), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
 	if cfg.OpenCode != nil && cfg.OpenCode.ExecRelay { // A3 UP2: the copies above are this provider's own
 		cfg.OpenCode.Upstream = p.relayUpstream(OpenCodePort)
 	}
@@ -219,6 +207,15 @@ func fail(err error) error {
 	return unavailable()
 }
 
+// proxyFail is fail for the start of the egress proxy: what fail would call workspace_unavailable is workspace_proxy (a cancelled context and a closed error pass through).
+func proxyFail(err error) error {
+	var we *workspace.Error
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &we) {
+		return fail(err)
+	}
+	return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonProxy}
+}
+
 func status(err error) int {
 	var e *engineError
 	if errors.As(err, &e) {
@@ -237,6 +234,13 @@ func (p *Provider) verify(ctx context.Context) error {
 	}
 	i, err := p.eng.Info(ctx)
 	if err != nil {
+		if status(err) == http.StatusBadRequest { // a daemon answers 400 to a version outside its range: ask the range, so the refusal can be named (task #1755)
+			if r, verr := p.eng.Version(ctx); verr == nil {
+				if cerr := r.Check(); cerr != nil {
+					return cerr
+				}
+			}
+		}
 		return fail(err)
 	}
 	for _, o := range i.SecurityOptions {
@@ -501,7 +505,7 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	}
 	if px {
 		if err := p.eng.StartContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
-			return fail(err) // the proxy first: the harness has no other way out
+			return proxyFail(err) // the proxy first: the harness has no other way out
 		}
 	}
 	if err := p.eng.StartContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {

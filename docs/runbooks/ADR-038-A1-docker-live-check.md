@@ -144,7 +144,7 @@ Verdict line: `1.3: BLOCKED (no command calls the resolver)`.
 
 Who: `cirak-ws` (the daemon's user; root never acts inside its directories, W7 section 1), in a scratch directory.
 
-The build step uses the Engine API's build endpoint with no `RUN` step reaching the network (`networkmode=none` when no proxy is set; with a proxy the build runs on the default network and the proxy variables are advisory, ADR-038 A1 "As built: T2" limitations). This step asks only whether **the endpoint runs on the rootless daemon**. The API version the provider pins is `v1.41` (`internal/workspace/docker/engine.go`).
+The build step uses the Engine API's build endpoint with no `RUN` step reaching the network (`networkmode=none` when no proxy is set; with a proxy the build runs on the default network and the proxy variables are advisory, ADR-038 A1 "As built: T2" limitations). This step asks only whether **the endpoint runs on the rootless daemon**. The API version the provider pins is `v1.44` (`internal/workspace/docker/engine.go`).
 
 ```
 # cirak-ws
@@ -152,16 +152,16 @@ mkdir -p ~/s4-build && cd ~/s4-build
 printf 'FROM scratch\nCOPY hello /hello\n' > Dockerfile && printf 'hi' > hello
 tar -cf ctx.tar Dockerfile hello
 curl -sS --unix-socket <sock> -X POST -H 'Content-Type: application/x-tar' --data-binary @ctx.tar \
-  'http://localhost/v1.41/build?t=cirak-s4-probe:1&networkmode=none&rm=1&forcerm=1'
+  'http://localhost/v1.44/build?t=cirak-s4-probe:1&networkmode=none&rm=1&forcerm=1'
 ```
 
 **Expected:** a stream of JSON lines ending with a line that names the built image (`"Successfully built <id>"` or an `aux` line with an `ID`); then `docker image inspect cirak-s4-probe:1 --format '{{.Id}} {{.Architecture}}'` prints one id and the architecture of the host (arm64 on neva-cloud; **arm64 is not mentioned on Docker's rootless pages**, W7 section 2.2).
 
 If the endpoint answers an error (the response is JSON with `"error"`), **record the line**: that is the "does not ship until a live check shows it" outcome of T2. Whether the endpoint runs **with the egress proxy in the path** is not tested here (no proxy is built on `main`): the claim stays UNVERIFIED for that half.
 
-This step verifies: T2's "whether the Engine API build endpoint and its features run on the rootless daemon" (without the proxy), and the pinned API version `v1.41` (the daemon accepts it, or says the lowest and highest it supports).
+This step verifies: T2's "whether the Engine API build endpoint and its features run on the rootless daemon" (without the proxy), and the pinned API version `v1.44` (the daemon accepts it, or says the lowest and highest it supports).
 
-Verdict line: `2.1: build endpoint on rootless: PASS | FAIL (<error line>); API v1.41 accepted: yes | no`.
+Verdict line: `2.1: build endpoint on rootless: PASS | FAIL (<error line>); API v1.44 accepted: yes | no`.
 
 ### 2.2 The image the workspace runs from
 
@@ -358,7 +358,7 @@ Every claim of ADR-038 and A1 that a slice of this page depends on, and the step
 | Claim (source) | Step | State |
 |---|---|---|
 | whether the **Engine API build endpoint** and its features run on the rootless daemon (A1 slice T2) | 2.1 | RUNNABLE (without the egress proxy; with it, BLOCKED: no proxy is built) |
-| the pinned **API v1.41** against the live daemon (ADR-038 W2) | 2.1 | RUNNABLE |
+| the pinned **API v1.44** against the live daemon (ADR-038 W2) | 2.1 | RUNNABLE |
 | each app running from a **read-only volume in an arbitrary image** (A1 slice VP1, limit 1) | 3.2 | RUNNABLE for `cirak-ws-run`, `cirak-ws-agent` and `claude`; BLOCKED for `code-server` |
 | `<app> --version` as the start probe's contract (VP1 limit 5) | 3.2 | RUNNABLE for the three programs that exist |
 | a path swapped between the volume check and the mount (VP1 limit 2) | none | not testable by hand without racing the daemon; stays UNVERIFIED |
