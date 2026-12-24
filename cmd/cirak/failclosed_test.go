@@ -15,7 +15,7 @@ import (
 const (
 	fcShowCirak   = "systemctl --user show -p ActiveState,Result,InactiveEnterTimestamp,ExecMainStatus cirak.service"
 	fcListUnits   = "systemctl list-units --all --plain --no-legend --no-pager *firewall*-failed.service"
-	fcShowFW      = "systemctl show -p ActiveEnterTimestamp,InactiveEnterTimestamp hb-firewall-refresh-failed.service"
+	fcShowFW      = "systemctl show -p ActiveEnterTimestamp,InactiveEnterTimestamp,ExecStart,ExecStartPre,ExecStartPost hb-firewall-refresh-failed.service"
 	fcFirewallRow = "hb-firewall-refresh-failed.service loaded inactive dead Stop the Bridge when the firewall refresh failed\n"
 )
 
@@ -36,7 +36,7 @@ func TestStatusSaysAFirewallFailedUnitStoppedTheBridge(t *testing.T) {
 	h := fcHarness(t)
 	h.stoppedAt("Mon 2026-12-21 01:17:41 UTC", "success", "0")
 	h.runner.output[fcListUnits] = fcFirewallRow
-	h.runner.output[fcShowFW] = "ActiveEnterTimestamp=Mon 2026-12-21 01:17:39 UTC\nInactiveEnterTimestamp=Mon 2026-12-21 01:17:42 UTC\n"
+	h.runner.output[fcShowFW] = "ActiveEnterTimestamp=Mon 2026-12-21 01:17:39 UTC\nInactiveEnterTimestamp=Mon 2026-12-21 01:17:42 UTC\n" + execOwn
 	if code := runService("status", nil, h.deps()); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.all())
 	}
@@ -166,7 +166,7 @@ func TestDoctorLineForAStoppedBridgeUsesTheSameText(t *testing.T) {
 	h := fcHarness(t)
 	h.stoppedAt("Mon 2026-12-21 01:17:41 UTC", "success", "0")
 	h.runner.output[fcListUnits] = fcFirewallRow
-	h.runner.output[fcShowFW] = "ActiveEnterTimestamp=Mon 2026-12-21 01:17:39 UTC\nInactiveEnterTimestamp=Mon 2026-12-21 01:17:42 UTC\n"
+	h.runner.output[fcShowFW] = "ActiveEnterTimestamp=Mon 2026-12-21 01:17:39 UTC\nInactiveEnterTimestamp=Mon 2026-12-21 01:17:42 UTC\n" + execOwn
 	s := &service{d: h.deps(), cfg: h.cfg}
 	rep := &report{out: &h.out}
 	doctorStopReason(rep, func(ctx context.Context) stopReport { return s.stopReason(ctx) })
@@ -189,7 +189,7 @@ func TestPreviousStopNoticeFromTheStartRecord(t *testing.T) {
 	h.runner.output["systemctl --user is-active cirak.service"] = "active\n"
 	h.runner.output[fcShowCirak] = "ActiveState=active\nResult=success\nInactiveEnterTimestamp=Mon 2026-12-21 01:17:41 UTC\nExecMainStatus=0\n"
 	h.runner.output[fcListUnits] = fcFirewallRow
-	h.runner.output[fcShowFW] = "ActiveEnterTimestamp=Mon 2026-12-21 01:17:39 UTC\nInactiveEnterTimestamp=Mon 2026-12-21 01:17:42 UTC\n"
+	h.runner.output[fcShowFW] = "ActiveEnterTimestamp=Mon 2026-12-21 01:17:39 UTC\nInactiveEnterTimestamp=Mon 2026-12-21 01:17:42 UTC\n" + execOwn
 	s := &service{d: h.deps(), cfg: h.cfg}
 	now := time.Date(2026, 12, 21, 17, 0, 0, 0, time.UTC)
 	n := s.previousStopNotice(context.Background(), now)
@@ -296,7 +296,7 @@ func TestTheBridgeDownRunbookMatchesTheCode(t *testing.T) {
 	}
 	doc := string(b)
 	for _, want := range []string{"systemctl --user show -p " + stopShowProps + " cirak.service", "*firewall*-failed.service", "stopped by a fail-closed firewall unit", "ended at <time> with result",
-		"stopped normally at", "never started in this user manager", "FIREWALL_RUNBOOK.md", "section 4", "PASS", "Previous stop", "last-run", "never calls root", "cirak token rotate --restart",
+		"stopped normally at", "stopped by cirak <verb>", "ExecStart", "asked=", "never started in this user manager", "FIREWALL_RUNBOOK.md", "section 4", "PASS", "Previous stop", "last-run", "never calls root", "cirak token rotate --restart",
 		"does not ask the restart guard", "ADR-029 E"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("the runbook lacks %q", want)

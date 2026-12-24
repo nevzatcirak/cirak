@@ -525,6 +525,7 @@ func (s *service) stop(ctx context.Context, force bool) error {
 		if err := s.guard(ctx, force); err != nil {
 			return err
 		}
+		s.recordStopRequest(time.Now()) // so that the Bridge that comes back can say who asked (task #1702)
 		return s.run(ctx, "systemctl", systemctlArgs(k, "stop", s.unitFileName(k))...)
 	case isLaunchd(k):
 		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k)); err != nil {
@@ -832,6 +833,7 @@ func (s *service) stopForUninstall(ctx context.Context, force bool) error {
 			if err := s.guard(ctx, force); err != nil {
 				return err
 			}
+			s.recordStopRequest(time.Now())
 			return s.run(ctx, "systemctl", systemctlArgs(k, "disable", "--now", s.unitFileName(k))...)
 		}
 		// An enabled-but-inactive unit still has a wants link; disable it (without --now).
