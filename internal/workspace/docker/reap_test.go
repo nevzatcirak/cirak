@@ -213,6 +213,7 @@ func TestTheProcessListIsReadByTitlesAndNothingElse(t *testing.T) {
 	}
 	bad := map[string]topAnswer{
 		"other titles":       {Titles: []string{"PID", "PPID", "STAT", "CMD"}, Processes: good.Processes},
+		"state title":        {Titles: []string{"PID", "PPID", "S", "STARTED"}, Processes: good.Processes},
 		"swapped titles":     {Titles: []string{"PPID", "PID", "STAT", "STARTED"}, Processes: good.Processes},
 		"the old three":      {Titles: []string{"PID", "PPID", "STARTED"}, Processes: [][]string{{"1", "0", "a"}}},
 		"five titles":        {Titles: append(append([]string(nil), titles...), "X"), Processes: good.Processes},
@@ -469,7 +470,7 @@ func TestAZombieOfTheRunDoesNotMakeItUnprovable(t *testing.T) {
 	for _, tc := range []struct {
 		stat   string
 		proven bool
-	}{{"Z", true}, {"Z+", true}, {"S", false}, {"R", false}, {"D", false}, {"X", false}, {"zS", false}} {
+	}{{"Z", true}, {"Z+", true}, {"S", false}, {"R", false}, {"D", false}, {"X", false}, {"zS", false}, {"SZ", false}} {
 		r := outsideRig(t)
 		b := r.startB(t)
 		r.setExtra(dockerfake.TopRow{Pid: 777001, PPid: dockerfake.InitPid, Stat: tc.stat, Start: "tz"}) // made after the run started: it is the run's own
