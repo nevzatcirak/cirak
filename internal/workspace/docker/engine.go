@@ -20,8 +20,9 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// APIVersion is the Engine API version the provider speaks (Docker 20.10 and later answer it). It is a pinned constant: UNVERIFIED against the live daemon (W7).
-const APIVersion = "v1.41"
+// APIVersion is the Engine API version the provider speaks: workspace.DockerAPIVersion, v1.44 (Docker 25.0 and later answer it; Docker 29.0 to 29.2 refuse anything older,
+// task #1755). It is a pinned constant, never negotiated: UNVERIFIED against the live daemon (W7).
+const APIVersion = workspace.DockerAPIVersion
 
 const (
 	maxEngineBody = 1 << 20
@@ -57,7 +58,8 @@ var (
 	reCnExecNew   = regexp.MustCompile(`^/containers/cirak-cn-[a-z2-7]{26}/exec$`)
 )
 
-// allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, `GET /images/{ref}/json`, `POST /networks/create`,
+// allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, (task #1755) `GET /version` (the daemon's API
+// range, the one call sent without the version prefix), `GET /images/{ref}/json`, `POST /networks/create`,
 // `POST /containers/create`, `POST /containers/{name}/start`, `POST /containers/{name}/stop`, `GET /containers/json`, `GET /containers/{name}/json` and
 // `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-` or its egress network's `cirak-eg-`),
 // and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
@@ -68,7 +70,7 @@ func allowed(method, path string) bool {
 		return false
 	}
 	switch method + " " + path {
-	case "GET /info", "POST /networks/create", "POST /containers/create", "GET /containers/json":
+	case "GET /info", "POST /networks/create", "POST /containers/create", "GET /containers/json", "GET /version":
 		return true
 	}
 	switch method {
@@ -148,6 +150,10 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 		return errNotAllowed
 	}
 	u := "http://docker/" + APIVersion + path
+	if path == "/version" {
+		// the one call without the version prefix (task #1755): a daemon that refuses v1.44 still answers it with its own range, so the refusal can be named
+		u = "http://docker/version"
+	}
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
@@ -197,6 +203,27 @@ func (e *Engine) Info(ctx context.Context) (info, error) {
 	return i, e.call(ctx, http.MethodGet, "/info", nil, nil, &i)
 }
 
+type versionInfo struct {
+	APIVersion    string `json:"ApiVersion"`
+	MinAPIVersion string `json:"MinAPIVersion"`
+}
+
+// Version reads the daemon's Engine API range (GET /version, without a version prefix). It is asked only to name a refusal and by `cirak config check --daemon-socket`.
+func (e *Engine) Version(ctx context.Context) (APIRange, error) {
+	var v versionInfo
+	if err := e.call(ctx, http.MethodGet, "/version", nil, nil, &v); err != nil {
+		return APIRange{}, err
+	}
+	r := APIRange{Min: v.MinAPIVersion, Max: v.APIVersion}
+	if _, ok := apiNumber(r.Min); !ok {
+		return APIRange{}, errors.New("the daemon's answer is not understood")
+	}
+	if _, ok := apiNumber(r.Max); !ok {
+		return APIRange{}, errors.New("the daemon's answer is not understood")
+	}
+	return r, nil
+}
+
 type imageInfo struct {
 	Config struct {
 		User string `json:"User"`
@@ -210,7 +237,7 @@ func (e *Engine) InspectImage(ctx context.Context, ref string) (imageInfo, error
 }
 
 func (e *Engine) CreateNetwork(ctx context.Context, name string, labels map[string]string, internal bool) error {
-	return e.call(ctx, http.MethodPost, "/networks/create", nil, map[string]any{"Name": name, "Driver": "bridge", "Internal": internal, "CheckDuplicate": true, "Labels": labels}, nil)
+	return e.call(ctx, http.MethodPost, "/networks/create", nil, map[string]any{"Name": name, "Driver": "bridge", "Internal": internal, "Labels": labels}, nil)
 }
 
 // ConnectNetwork joins a container to a network (only a proxy joins its own workspace's egress network, which the allowlist enforces).
