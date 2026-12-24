@@ -10,13 +10,6 @@ import (
 // (reason operator_start); a running one is left alone unless the record or an earlier failed check calls it into question; a dormant one is FORBIDDEN workspace_dormant.
 func (m *Manager) StartNow(ctx context.Context, id workspace.ID) error {
 	defer m.lock(id)()
-	r, err := m.d.Records.Get(ctx, id)
-	if err != nil {
-		return closed(err)
-	}
-	if r.Status == workspace.StatusDormant {
-		return &workspace.Error{Code: workspace.CodeForbidden, Reason: ReasonDormant}
-	}
 	return m.ensureRunning(ctx, id, "operator_start")
 }
 

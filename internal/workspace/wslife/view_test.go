@@ -57,6 +57,20 @@ func TestAViewHoldsTheRecordTheDaemonsWordTheLastUseTheSessionsAndTheStaleMark(t
 	}
 }
 
+func TestAProfileAtItsCurrentVersionIsNotStale(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	r := w.recs[wsA]
+	r.Profile, r.ProfileVersion = "work", 3
+	w.recs[wsA] = r
+	for cur, want := range map[int]bool{3: false, 2: false, 4: true} {
+		v, _ := newViews(w, viewFakes{versions: map[string]int{"work": cur}}).View(context.Background(), wsA)
+		if v.ProfileStale != want {
+			t.Errorf("recorded 3, current %d: stale %v", cur, v.ProfileStale)
+		}
+	}
+}
+
 func TestAViewShowsADriftBetweenTheRecordAndTheDaemonAndNeverGuesses(t *testing.T) {
 	w := newWorld(t, Config{})
 	w.add(wsA, workspace.StatusRunning, time.Hour)
