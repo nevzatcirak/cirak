@@ -308,12 +308,12 @@ func (p *Provider) privateDir(path string) error {
 	return nil
 }
 
-// groupShape gives a file the daemon's read entry (0640): exactly `daemon:r--`, nobody else named.
-func (p *Provider) groupShape(path string) error { return p.daemonFile(path, false) }
+// groupShape gives a file the container user's read entry (0640): exactly `<its mapped uid>:r--`, nobody else named (CONTAINER-UID, #1763: the daemon is not named on a file).
+func (p *Provider) groupShape(path string, c uint32) error { return p.containerFile(path, c, false) }
 
-// daemonFile gives a file of the Bridge the daemon's entry, read (0640) or read and write (0660), and checks the file is then exactly that.
-func (p *Provider) daemonFile(path string, write bool) error {
-	want, perm := FileACL(p.daemonUID, write), os.FileMode(0o640)
+// containerFile gives a file of the Bridge the container user's entry, read (0640) or read and write (0660), and checks the file is then exactly that.
+func (p *Provider) containerFile(path string, c uint32, write bool) error {
+	want, perm := FileACL(c, write), os.FileMode(0o640)
 	if write {
 		perm = 0o660
 	}
@@ -330,6 +330,10 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 	if len(names) == 0 {
 		return nil
 	}
+	cuid, err := p.containerUIDFor(ctx, id) // the files are for the container's own user (CONTAINER-UID, #1763)
+	if err != nil {
+		return err
+	}
 	if err := p.privateDir(root); err != nil {
 		return err
 	}
@@ -341,13 +345,13 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 			if pc.WriteFile(path, gitconfigText(d), 0o600) != nil {
 				return unavailable()
 			}
-			if err := p.groupShape(path); err != nil {
+			if err := p.groupShape(path, cuid); err != nil {
 				return err
 			}
 			continue
 		}
 		if n == profOpenCodeName {
-			if err := p.renderOpenCode(ctx, filepath.Join(root, profOpenCodeFile), d); err != nil {
+			if err := p.renderOpenCode(ctx, filepath.Join(root, profOpenCodeFile), d, cuid); err != nil {
 				return err
 			}
 			continue
@@ -367,7 +371,7 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 				return unavailable()
 			}
 			if pc.SecretGroup { // the CLI in the container may write it: the daemon's entry, rw, 0660 (UNVERIFIED shape, the W7 probe)
-				if err := p.daemonFile(seedPath, true); err != nil {
+				if err := p.containerFile(seedPath, cuid, true); err != nil {
 					return err
 				}
 			}
@@ -386,7 +390,7 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 			return unavailable()
 		}
 		if pc.SecretGroup {
-			if err := p.groupShape(path); err != nil {
+			if err := p.groupShape(path, cuid); err != nil {
 				return err
 			}
 		}
@@ -397,7 +401,7 @@ func (p *Provider) renderFiles(ctx context.Context, id workspace.ID, d workspace
 // renderOpenCode writes the profile's OpenCode configuration: the body with each reference replaced by the value the one reader gives, into a 0600 file of the workspace's
 // private directory (the same shape as a secret file). A profile that has no body any more gets an empty configuration, because its mount exists. The rendered bytes are the
 // only place a key is inlined; they are cleared after the write.
-func (p *Provider) renderOpenCode(ctx context.Context, path string, d workspace.ProfileData) error {
+func (p *Provider) renderOpenCode(ctx context.Context, path string, d workspace.ProfileData, cuid uint32) error {
 	pc := p.cfg.Profiles
 	data := []byte("{}\n")
 	if d.OpenCode != "" {
@@ -427,7 +431,7 @@ func (p *Provider) renderOpenCode(ctx context.Context, path string, d workspace.
 		return unavailable()
 	}
 	if pc.SecretGroup {
-		return p.groupShape(path)
+		return p.groupShape(path, cuid)
 	}
 	return nil
 }
@@ -449,7 +453,7 @@ func (p *Provider) readSecret(ctx context.Context, profile, name string) ([]byte
 
 // ensureModel puts the profile's model into the pinned settings.json when the file has none, and returns the model the file has afterwards. A key the file already has wins:
 // the pinned value is never changed, and no other key is added or removed. A file that is not a JSON object is refused and left as it is.
-func (p *Provider) ensureModel(id workspace.ID, model string) (string, error) {
+func (p *Provider) ensureModel(ctx context.Context, id workspace.ID, model string) (string, error) {
 	pc := p.cfg.Profiles
 	path := filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json")
 	raw, err := pc.ReadFile(path)
@@ -478,7 +482,11 @@ func (p *Provider) ensureModel(id workspace.ID, model string) (string, error) {
 	if pc.WriteFile(path, append(out, '\n'), 0o640) != nil {
 		return "", unavailable()
 	}
-	if err := p.groupShape(path); err != nil {
+	cuid, err := p.containerUIDFor(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if err := p.groupShape(path, cuid); err != nil {
 		return "", err
 	}
 	return model, nil
@@ -490,7 +498,7 @@ func (p *Provider) renderProfile(ctx context.Context, id workspace.ID, plan *pro
 		return err
 	}
 	if plan.data.Model != "" {
-		if _, err := p.ensureModel(id, plan.data.Model); err != nil {
+		if _, err := p.ensureModel(ctx, id, plan.data.Model); err != nil {
 			return err
 		}
 	}
@@ -566,7 +574,7 @@ func (p *Provider) refreshProfile(ctx context.Context, r *workspace.Record) erro
 	}
 	modelOK := true
 	if d.Model != "" {
-		got, err := p.ensureModel(r.ID, d.Model)
+		got, err := p.ensureModel(ctx, r.ID, d.Model)
 		if err != nil {
 			return err
 		}

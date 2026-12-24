@@ -18,7 +18,7 @@ func TestW7RunbookUsesAccessListsAndNoGroupAndNoManagerRestart(t *testing.T) {
 		"ws test -r $SD && echo SD-READABLE || echo sd-not-readable",
 		"`user:cirak-ws:--x`",
 		"no restart of\nanything is part of this sitting",
-		"setfacl -m u:cirak-ws:r--",
+		"setfacl -m u:$CUID:r--", // CONTAINER-UID (#1763): the container user's own entry, not the daemon's
 		// F1667-FIX (reviews #1672, #1673 P2-1): the 4.2 probe sees what the default entry does not promise, and the page says it
 		"echo y > /work/u600 && chmod 600 /work/u600 && echo u600-made",
 		"-not-readable-by-cirak",

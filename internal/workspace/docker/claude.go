@@ -84,7 +84,11 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 // mounted read-only at the config directory's own path, as the daemon reports the mount. Anything else refuses the run before an exec exists.
 func (p *Provider) checkSettings(ctx context.Context, id workspace.ID) error {
 	host := filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json")
-	if !pinnedFile(p.cfg.FS, host, p.cfg.BridgeUID, 0o640, FileACL(p.daemonUID, false)) {
+	cuid, err := p.containerUIDFor(ctx, id)
+	if err != nil {
+		return refuseOwnership()
+	}
+	if !pinnedFile(p.cfg.FS, host, p.cfg.BridgeUID, 0o640, FileACL(cuid, false)) {
 		return refuseOwnership()
 	}
 	c, err := p.eng.InspectContainer(ctx, ContainerName(id))

@@ -38,7 +38,7 @@ func TestTheProviderListsWhatTheSharedFakeDaemonHolds(t *testing.T) {
 	}
 	id := workspaceIDFor("bridge-smoke", "/srv/go")
 	st := &memStateStore{recs: []workspace.Record{{ID: id, Template: "go-worker", Root: "/srv/go", Status: workspace.StatusStopped}}}
-	p, err := docker.New(docker.Config{Socket: d.Socket, BridgeID: "bridge-smoke", StateDir: t.TempDir(), BridgeUID: 1000, Templates: ts,
+	p, err := docker.New(docker.Config{UIDMap: wp1UIDMap, Socket: d.Socket, BridgeID: "bridge-smoke", StateDir: t.TempDir(), BridgeUID: 1000, Templates: ts,
 		Registry: workspace.NewRegistry(st), MaxWorkspaces: 8, FS: cmdFS{files: files}, Peer: func(net.Conn) (uint32, error) { return 1005, nil }})
 	if err != nil {
 		t.Fatal(err)

@@ -53,6 +53,13 @@ type osACLFS struct {
 
 const wp1Daemon = 1005
 
+// wp1Container is the container user's mapped host uid (image user 10001 through `1 427680 65536`, CONTAINER-UID #1763).
+const wp1Container = 437680
+
+func wp1UIDMap(string, uint32) ([]docker.IDRange, error) {
+	return []docker.IDRange{{Inside: 0, Outside: wp1Daemon, Count: 1}, {Inside: 1, Outside: 427680, Count: 65536}}, nil
+}
+
 func (f osACLFS) SetACL(p string, def bool, a docker.ACL) error {
 	l := f.lists[p]
 	if l == nil {
@@ -127,7 +134,7 @@ func newWP1RigGate(t *testing.T, withProfiles, gateOpen bool) *wp1Rig {
 	d := dockerfake.New(t, dockerfake.Paths{APIVersion: docker.APIVersion, WrapperPath: docker.WrapperPath, ClaudePath: docker.ClaudePath, AgentPath: docker.AgentPath, AppsMount: docker.AppsMount})
 	st := &memStateStore{}
 	fsx := newOSACLFS(d.Socket, state)
-	cfg := docker.Config{Socket: d.Socket, BridgeID: "bridge-wp1", StateDir: state, BridgeUID: uint32(os.Getuid()),
+	cfg := docker.Config{UIDMap: wp1UIDMap, Socket: d.Socket, BridgeID: "bridge-wp1", StateDir: state, BridgeUID: uint32(os.Getuid()),
 		Templates: wp1Templates(t), Registry: workspace.NewRegistry(st), MaxWorkspaces: 8, FS: fsx, Peer: func(net.Conn) (uint32, error) { return 1005, nil },
 		CheckRoot: func(context.Context, string) error { return nil }}
 	if withProfiles {
@@ -276,7 +283,7 @@ func wp1RuntimeCreate(t *testing.T, key string) (error, *workspaceRuntime, strin
 		t.Fatal(err)
 	}
 	pinState(t, state)
-	deps := workspaceDeps{fs: newOSACLFS(d.Socket, state), procNet: netFor("", ""), peer: func(net.Conn) (uint32, error) { return 1005, nil }}
+	deps := workspaceDeps{fs: newOSACLFS(d.Socket, state), procNet: netFor("", ""), uidMap: wp1UIDMap, peer: func(net.Conn) (uint32, error) { return 1005, nil }}
 	uid := os.Geteuid()
 	s, ts, err := workspaceStartupFull(env, uid, deps)
 	if err != nil {
@@ -411,7 +418,7 @@ func TestAKeylessOpenCodeBodyIsRenderedWithTheDaemonsReadEntry(t *testing.T) {
 	}
 	f := filepath.Join(r.state, string(wp1ID), "profile", "opencode.json")
 	fi, err := r.fs.Lstat(f)
-	if err != nil || fi.Mode.Perm() != 0o640 || !fi.Access.Equal(docker.FileACL(wp1Daemon, false)) {
+	if err != nil || fi.Mode.Perm() != 0o640 || !fi.Access.Equal(docker.FileACL(wp1Container, false)) {
 		t.Fatalf("opencode.json: %v %v: the daemon's read entry, 0640, is the plane's", fi, err)
 	}
 }

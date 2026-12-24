@@ -65,7 +65,7 @@ func TestTheRuntimeOpensOnARealStateDirectoryMadeAsTheRunbookSays(t *testing.T) 
 	if i, err := fs.Lstat(state); err != nil || i.Mode.Perm() != 0o710 {
 		t.Fatalf("the directory as the kernel shows it: %+v %v", i, err)
 	}
-	deps := workspaceDeps{fs: fs, procNet: netFor("", ""), peer: func(net.Conn) (uint32, error) { return wp1Daemon, nil }}
+	deps := workspaceDeps{fs: fs, procNet: netFor("", ""), uidMap: wp1UIDMap, peer: func(net.Conn) (uint32, error) { return wp1Daemon, nil }}
 	uid := os.Geteuid()
 	s, ts, err := workspaceStartupFull(env, uid, deps)
 	if err != nil {
@@ -90,7 +90,7 @@ func TestTheRuntimeOpensOnARealStateDirectoryMadeAsTheRunbookSays(t *testing.T) 
 	}
 	for _, p := range []string{dir, filepath.Dir(dir)} {
 		i, lerr := fs.Lstat(p)
-		if lerr != nil || !i.Access.Equal(docker.WorkDefaultACL(uint32(uid), wp1Daemon)) {
+		if lerr != nil || !i.Access.Equal(docker.WorkDefaultACL(uint32(uid), wp1Container)) {
 			t.Errorf("%s: %+v %v", p, i, lerr)
 		}
 	}
@@ -104,12 +104,14 @@ func TestTheRuntimeOpensOnARealStateDirectoryMadeAsTheRunbookSays(t *testing.T) 
 func TestTheRuntimeStillRefusesAStateDirectoryThatIsNotThePinnedOne(t *testing.T) {
 	for name, setup := range map[string]func(fs realListFS, state string){
 		"the old private mode, no list": func(fs realListFS, state string) { _ = fs.SetACL(state, false, nil) },
-		"the daemon may write":          func(fs realListFS, state string) { _ = fs.SetACL(state, false, docker.WorkACL(wp1Daemon)) },
+		"the daemon may write": func(fs realListFS, state string) {
+			_ = fs.SetACL(state, false, docker.WorkACL(wp1Daemon, wp1Container))
+		},
 		"another user named as well": func(fs realListFS, state string) {
 			_ = fs.SetACL(state, false, append(docker.TraverseACL(wp1Daemon), docker.ACLEntry{Tag: docker.ACLUser, Perm: docker.PermX, ID: 4242}))
 		},
 		"a default list as well": func(fs realListFS, state string) {
-			_ = fs.SetACL(state, true, docker.WorkDefaultACL(uint32(os.Geteuid()), wp1Daemon))
+			_ = fs.SetACL(state, true, docker.WorkDefaultACL(uint32(os.Geteuid()), wp1Container))
 		},
 		"the list of another daemon uid": func(fs realListFS, state string) { _ = fs.SetACL(state, false, docker.TraverseACL(wp1Daemon+1)) },
 		// #1681 P3-1 and #1682 P3-2 (task #1694): the right list with a special bit or another mode is still refused at runtime, not only at start.
@@ -118,7 +120,7 @@ func TestTheRuntimeStillRefusesAStateDirectoryThatIsNotThePinnedOne(t *testing.T
 		"mode 0711": func(_ realListFS, state string) { _ = os.Chmod(state, 0o711) },
 	} {
 		state, fs, _, env := realPinnedState(t)
-		deps := workspaceDeps{fs: fs, procNet: netFor("", ""), peer: func(net.Conn) (uint32, error) { return wp1Daemon, nil }}
+		deps := workspaceDeps{fs: fs, procNet: netFor("", ""), uidMap: wp1UIDMap, peer: func(net.Conn) (uint32, error) { return wp1Daemon, nil }}
 		uid := os.Geteuid()
 		s, ts, err := workspaceStartupFull(env, uid, deps)
 		if err != nil {
