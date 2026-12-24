@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/workspace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,5 +131,16 @@ func TestASubdirectoryMustInheritExactlyTheWorkDirectorysList(t *testing.T) {
 	// an ensurer that was never given the daemon's user refuses to make anything
 	if err := newWorkspaceEnsurer(newFakeWS(), "b1", "/x", nil).mkSub(mkWork(docker.WorkDefaultACL(bridge, daemon)), "p"); err == nil {
 		t.Error("an ensurer without the daemon's uid made a directory")
+	}
+}
+
+// F1667-FIX (review #1672 P3-4): the profile tests' file system reports a disk with room, so none of them would notice a low disk; this one does: a create on a nearly full disk is
+// refused with workspace_quota whatever the rest of the rig says (the watermark itself is tested in the docker package).
+func TestTheWatermarkStillRefusesACreateThroughTheRunningProvider(t *testing.T) {
+	r := newWP1Rig(t, false)
+	*r.fs.free = 1 << 20
+	_, err := r.p.Create(context.Background(), workspace.Spec{ID: wp1ID, Root: filepath.Join(r.state, "root"), Template: "plain"})
+	if wp1Reason(err) != workspace.ReasonQuota {
+		t.Fatalf("a create on a disk with 1 MiB free: %v", err)
 	}
 }

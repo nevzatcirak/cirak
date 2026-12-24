@@ -90,7 +90,7 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir: its file system holds no POSIX access lists, which the workspace directories need (ADR-038 7.1, D103); use an ext4 or xfs directory with the acl option")
 	}
 	if err := docker.CheckStateDir(d.fs, s.StateDir, daemon, uint32(uid)); err != nil {
-		return workspace.Settings{}, nil, errors.New("workspace.state_dir: it exists but is not the Bridge's directory with mode 0710 and exactly one access-list entry, the daemon's user with --x (the setfacl line of the W7 runbook, 1.4a)")
+		return workspace.Settings{}, nil, errors.New("workspace.state_dir: it exists but is not the Bridge's directory with mode 0710 and exactly one access-list entry, the daemon's user with --x (the setfacl line of the W7 runbook, step 2.2)")
 	}
 	if ov := env(envOverlayDir); ov != "" && nestedOrSame(s.StateDir, ov) {
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir must be a directory of its own: it is the overlay directory (" + envOverlayDir + "), or one of them is inside the other, and both take overlay.lock")

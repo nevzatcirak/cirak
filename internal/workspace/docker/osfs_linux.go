@@ -37,6 +37,12 @@ func (osFS) Lstat(p string) (FileInfo, error) {
 	return fi, nil
 }
 
+// the two reads, as variables so that a test can make them fail or answer what no file system holds (review #1673 P3-3)
+var (
+	lgetxattr = unix.Lgetxattr
+	fgetxattr = unix.Fgetxattr
+)
+
 const (
 	aclAccessAttr  = "system.posix_acl_access"
 	aclDefaultAttr = "system.posix_acl_default"
@@ -46,7 +52,7 @@ const (
 // list, marks the answer unknown, which every check that needs a list refuses.
 func readACL(p, attr string, unknown bool) (ACL, bool) {
 	buf := make([]byte, aclHeaderSize+maxACLEntries*aclEntrySize)
-	n, err := unix.Lgetxattr(p, attr, buf)
+	n, err := lgetxattr(p, attr, buf)
 	switch {
 	case errors.Is(err, unix.ENODATA), errors.Is(err, unix.ENOTSUP):
 		return nil, unknown
@@ -163,7 +169,7 @@ func OSWriteNew(path string, data []byte, perm os.FileMode) error {
 func ReadACLFile(f *os.File) (access, def ACL, unknown bool) {
 	read := func(attr string) (ACL, bool) {
 		buf := make([]byte, aclHeaderSize+maxACLEntries*aclEntrySize)
-		n, err := unix.Fgetxattr(int(f.Fd()), attr, buf)
+		n, err := fgetxattr(int(f.Fd()), attr, buf)
 		switch {
 		case errors.Is(err, unix.ENODATA), errors.Is(err, unix.ENOTSUP):
 			return nil, false

@@ -158,7 +158,13 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	if err != nil {
 		return nil, fmt.Errorf("workspace.state_dir: %w", err)
 	}
-	store, err := overlay.Open(s.StateDir, overlay.Options{Writer: true})
+	// W7-ACL (D103, review #1672 P1-1): the state directory is the pinned one (0710, one `--x` entry for the daemon's user), which the overlay store's own 0700 rule would refuse;
+	// the store is given the exact shape to accept instead, so that a host set up as the runbook says starts
+	daemon, derr := docker.CheckSocketOwner(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid))
+	if derr != nil {
+		return nil, fmt.Errorf("workspace.docker.host: %w", derr)
+	}
+	store, err := overlay.Open(s.StateDir, overlay.Options{Writer: true, LeafCheck: pinnedStateDirCheck(daemon)})
 	if err != nil {
 		return nil, fmt.Errorf("workspace.state_dir: %v", err)
 	}
@@ -353,4 +359,20 @@ func (w wsStateStore) Put(ctx context.Context, r workspace.Record) error {
 
 func (w wsStateStore) Remove(ctx context.Context, id workspace.ID) error {
 	return w.s.RemoveWorkspace(ctx, string(id))
+}
+
+// pinnedStateDirCheck is the overlay store's rule for the state directory (overlay.Options.LeafCheck): the exact shape PinDirs and `config check` pin, read on the open handle: mode
+// 0710, no setuid, setgid or sticky bit, exactly the entry `daemon:--x` (and `group::`, `mask::`, `other::` empty), and no default list.
+func pinnedStateDirCheck(daemon uint32) func(*os.File) error {
+	return func(d *os.File) error {
+		st, err := d.Stat()
+		if err != nil {
+			return err
+		}
+		access, def, unknown := docker.ReadACLFile(d)
+		if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || st.Mode().Perm() != 0o710 || unknown || !access.Equal(docker.TraverseACL(daemon)) || len(def) != 0 {
+			return errors.New("the state directory must be the Bridge's, mode 0710, with exactly one access-list entry, the daemon's user with --x (the W7 runbook, 2.2)")
+		}
+		return nil
+	}
 }

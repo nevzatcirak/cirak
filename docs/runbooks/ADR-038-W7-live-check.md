@@ -148,7 +148,7 @@ The socket goes in a directory that holds **only** the socket, `cirak-ws`'s, nev
 `docs/deploy/CIRAK_CONTAINER.md`). It is the shape `docker.CheckSocket` accepts (W7-ACL, D103): the socket owned by neither root nor the Bridge's user, no mode bit for others, every
 ancestor owned by root or the socket's owner and not writable by group or others, and **exactly one named entry for `cirak`** on the socket (`rw-`) and on its directory (`--x`): no
 other user, no group, no wider mask, no list on the socket that it inherits other than that. The entries come from the directory's **default list**, so the socket the daemon creates
-gets them whatever mode it asks for (**UNVERIFIED** for the rootless daemon's own `bind`: DQ-2). A `/run` list is gone after a reboot, so the entries are `a+` lines of tmpfiles.d.
+gets them, with the mask the kernel makes of the default list's mask and the group bits of the mode the daemon asks for (a socket made 0660 gives the Bridge `rw-`; one made 0600 gives it nothing and the Bridge's check refuses it; **UNVERIFIED** for the rootless daemon's own `bind`: DQ-2). A `/run` list is gone after a reboot, so the entries are `a+` lines of tmpfiles.d.
 
 ```
 # root: the directory, recreated at every boot (/run is a tmpfs)
@@ -467,6 +467,7 @@ ws docker exec cirak-w7-probe sh -c 'ls -d /etc/cirak /var/lib/cirak /var/lib/ci
 ws docker exec cirak-w7-probe sh -c 'touch /x 2>&1; touch /tmp/x && echo tmp-ok'
 ws docker exec cirak-w7-probe sh -c 'id; grep -E "^Cap(Eff|Bnd)" /proc/self/status'
 ws docker exec cirak-w7-probe sh -c 'echo x > /work/u1 && echo work-ok || echo work-denied'
+ws docker exec cirak-w7-probe sh -c 'echo y > /work/u600 && chmod 600 /work/u600 && echo u600-made || echo u600-not-made'
 # the egress probe: one script, run in the probe and in its positive control; it names the tool it ran and connects to a plain IP (no DNS, no TLS)
 EGRESS='if command -v nc >/dev/null 2>&1; then echo tool=nc; nc -z -w 5 1.1.1.1 80 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v bash >/dev/null 2>&1; then echo tool=bash; bash -c "exec 3<>/dev/tcp/1.1.1.1/80" 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v wget >/dev/null 2>&1; then echo tool=wget; wget -T 5 -O /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v curl >/dev/null 2>&1; then echo tool=curl; curl -sS -m 5 -o /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; else echo tool=none; fi'
 ws docker exec cirak-w7-probe sh -c "$EGRESS"
@@ -486,7 +487,7 @@ PASS: probe by probe,
 | egress off the list | the probe prints `tool=<name>` and **no** `CONNECTED`, and the tool's error is `Network is unreachable` or `No route to host` (an `--internal` network has no route, so the answer is immediate); **and** the control prints the **same** `tool=<name>` and `CONNECTED` (for `wget` or `curl` any HTTP answer, a redirect included, also shows it connected). `CONNECTED` in the probe is a FAIL. A timeout (`timed out`, `Connection timed out`) is INCONCLUSIVE: it means a route exists and something else (a host firewall)
 dropped the packets, which blocks egress but is not Docker's isolation; record it with that note. BusyBox `nc` and `wget` often fail here (BusyBox `nc` has no `-z`: usage text
 and `rc=1` in both probe and control, so INCONCLUSIVE): install `nc` (OpenBSD) in the image or use one that has `bash`. `tool=none` is not a PASS: record the egress probe as INCONCLUSIVE (the image has no client); a control that does not connect also makes it INCONCLUSIVE (the host gives containers no route out, or rootless networking failed). The **allowed** half (on the list, through the proxy) is BLOCKED: no proxy is built |
-| `/work` (U1 uid mapping, recorded, not pass/fail) | `work-ok` or `work-denied`. The image's user maps to a subordinate uid of `cirak-ws` (Docker's rootless uid mapping page), which is neither `cirak` nor `cirak-ws`, and the lists name only those two (no entry for a subordinate uid, D103 item 1), so `work-denied` is the expected answer: that is the open U1/W6 question, record it. A file such a uid makes inside is reached by `cirak` through the default entry whoever owns it |
+| `/work` (U1 uid mapping, recorded, not pass/fail) | `work-ok` or `work-denied`. The image's user maps to a subordinate uid of `cirak-ws` (Docker's rootless uid mapping page), which is neither `cirak` nor `cirak-ws`, and the lists name only those two (no entry for a subordinate uid, D103 item 1), so `work-denied` is the expected answer: that is the open U1/W6 question, record it. A file such a uid makes inside **names** `cirak` through the default entry whoever owns it, but the mask is the group bits of the mode the creator asked for: 0666 gives `cirak` `rw-`, 0644 only `r--`, 0600 nothing (the probe below shows it) |
 
 Verdict line: two lines,
 ```
@@ -537,6 +538,9 @@ br sh -c "ls -ln $SD/w7-probe/work; rm -rf $SD/w7-probe" && echo removed-by-cira
 
 PASS: `removed-by-cirak`. If 4.2 said `work-ok`, the file `u1` belongs to a subordinate uid and its removal depends on `cirak`'s default entry (rwx) on the directory: a
 `Permission denied` here is W6's open question, **record it** (the daemon would have to remove it, ADR-038 W6).
+The probe above also shows what the default entry gives and what it does not: `u1` was made with the shell's own 0666, `u600` was set to 0600 as the CLI sets a credentials file. Before the removal, as `cirak`:
+`br sh -c "for f in u1 u600; do getfacl -p $SD/w7-probe/work/\$f 2>&1 | grep -E 'user:cirak:|mask'; cat $SD/w7-probe/work/\$f >/dev/null 2>&1 && echo \$f-readable-by-cirak || echo \$f-not-readable-by-cirak; done"`
+Expected, from the kernel's rule and **not a defect**: `u1` readable (mask `rw-`), `u600` not (mask `---`). A chmod sets the mask the way an explicit creation mode does; whether a given tool creates with an explicit mode is what `getfacl` of its own file then shows. This probe makes **no** claim that every file a container makes is reachable by the Bridge.
 
 Waits for: DQ-5 of this page (section 9; not #1528's DQ-5), through the Bridge (no task wires W6's delete into a command).
 

@@ -134,8 +134,9 @@ func WorkACL(d uint32) ACL {
 	return ACL{{ACLUserObj, PermR | PermW | PermX, 0}, {ACLUser, PermR | PermW | PermX, d}, {ACLGroupObj, 0, 0}, {ACLMask, PermR | PermW | PermX, 0}, {ACLOther, 0, 0}}
 }
 
-// WorkDefaultACL is the default list of those directories, which everything made inside inherits whoever makes it (a container's sub-uid included): the Bridge reaches it through
-// the named entry, the daemon likewise, and nobody else is named.
+// WorkDefaultACL is the default list of those directories, which everything made inside inherits whoever makes it (a container's sub-uid included): the Bridge and the daemon are the
+// only users named. It names them; it does not promise what they can do: the kernel makes a named entry's effective right the entry AND the mask, and the mask of a file made in a directory with a default list is that list's mask ANDed with the group bits of the mode the creator asked for (the umask is not applied). A file made with 0666 or a directory with 0777 gives the Bridge rw- or rwx, 0644 or 0755 only r-- or r-x (it can
+// read but not write, and in a directory not create or remove: W6's removal), 0600 or 0700 nothing at all (review #1673 P2-1).
 func WorkDefaultACL(b, d uint32) ACL {
 	return ACL{{ACLUserObj, PermR | PermW | PermX, 0}, {ACLUser, PermR | PermW | PermX, b}, {ACLUser, PermR | PermW | PermX, d}, {ACLGroupObj, 0, 0}, {ACLMask, PermR | PermW | PermX, 0}, {ACLOther, 0, 0}}
 }

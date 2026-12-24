@@ -48,6 +48,7 @@ type osACLFS struct {
 	sock   string
 	bridge uint32
 	lists  map[string]*[2]docker.ACL // path -> access, default
+	free   *uint64                   // shared by every copy: 0 is a disk with room; a test that wants the watermark sets it
 }
 
 const wp1Daemon = 1005
@@ -69,7 +70,12 @@ func (f osACLFS) SetACL(p string, def bool, a docker.ACL) error {
 func (osACLFS) ACLSupported(string) error { return nil }
 
 // FreeBytes: the watermark of 7.6 is about the host's disk, which a test machine may have little of; these tests are about the workspace directories, not the disk.
-func (osACLFS) FreeBytes(string) (uint64, error) { return 200 << 30, nil }
+func (f osACLFS) FreeBytes(string) (uint64, error) {
+	if f.free != nil && *f.free != 0 {
+		return *f.free, nil
+	}
+	return 200 << 30, nil
+}
 
 func (f osACLFS) Lstat(p string) (docker.FileInfo, error) {
 	switch {
@@ -94,7 +100,7 @@ func (f osACLFS) Lstat(p string) (docker.FileInfo, error) {
 
 // newOSACLFS is osACLFS over the real file system with the state directory as the operator makes it (the runbook's setfacl line): its entry for the daemon.
 func newOSACLFS(sock, state string) osACLFS {
-	f := osACLFS{FS: docker.OSFS(), sock: sock, bridge: uint32(os.Getuid()), lists: map[string]*[2]docker.ACL{}}
+	f := osACLFS{FS: docker.OSFS(), sock: sock, bridge: uint32(os.Getuid()), lists: map[string]*[2]docker.ACL{}, free: new(uint64)}
 	if state != "" {
 		_ = f.SetACL(state, false, docker.TraverseACL(wp1Daemon))
 	}

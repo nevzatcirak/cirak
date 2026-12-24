@@ -185,7 +185,8 @@ func (f *forwarder) Close() error {
 
 // forwarderDirShape is the shape of the directory that holds a forwarder's socket: the Bridge's own private directory (0700, no list), or a workspace's directory as PinDirs leaves
 // it (W7-ACL, D103): 0710 with exactly one named user, `--x`, and nothing else, no default list. The daemon has to search that directory to bind the socket into the container;
-// PinDirs has already checked the user is the daemon's.
+// PinDirs has already checked the user is the daemon's: this check takes the shape of the one named user and does not know its uid (ListenForwarder has no daemon parameter), so the
+// pin of whose entry it is stays PinDirs' (review #1673 P3-1; the socket itself is 0600 and the Bridge's, and only the Bridge can change this directory).
 func forwarderDirShape(dir string) bool {
 	i, err := OSFS().Lstat(dir)
 	if err != nil || i.ACLUnknown {

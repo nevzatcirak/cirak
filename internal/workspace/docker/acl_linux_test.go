@@ -5,6 +5,7 @@ package docker
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -190,6 +191,148 @@ func TestAForwarderOpensInThePinnedWorkspaceDirectoryAndInNoOtherShape(t *testin
 		setup(d)
 		if forwarderDirShape(d) {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// F1667-FIX (review #1672 P2-1 of #1673): what a named entry allows is the entry AND the mask, and the mask of what is made inside is the default mask ANDed with the group bits of the
+// mode the creator asked for. The Bridge and the daemon are named in every case; what they can do is not the same.
+func TestTheDefaultEntryNamesTheBridgeButTheCreatorsModeBoundsWhatItAllows(t *testing.T) {
+	root := aclDir(t)
+	me := uint32(os.Geteuid())
+	const daemon = uint32(4242)
+	fs := OSFS()
+	work := filepath.Join(root, "work")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.SetACL(work, true, WorkDefaultACL(me, daemon)); err != nil {
+		t.Skipf("this process cannot set a list here: %v", err)
+	}
+	maskOf := func(p string) uint16 {
+		i, err := fs.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range i.Access {
+			if e.Tag == ACLMask {
+				return e.Perm
+			}
+		}
+		t.Fatalf("%s has no mask: %+v", p, i.Access)
+		return 0
+	}
+	mk := func(name string, mode os.FileMode) string {
+		p := filepath.Join(work, name)
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		return p
+	}
+	for _, umask := range []int{0o022, 0o077} { // the umask is not applied when a default list exists
+		old := setUmask(umask)
+		_ = os.Remove(filepath.Join(work, "f666"))
+		p := mk("f666", 0o666)
+		setUmask(old)
+		if m := maskOf(p); m != PermR|PermW {
+			t.Errorf("umask %o: a file made 0666 has mask %o, want rw-", umask, m)
+		}
+	}
+	for name, tc := range map[string]struct {
+		mode os.FileMode
+		want uint16
+	}{"f644": {0o644, PermR}, "f600": {0o600, 0}, "f660": {0o660, PermR | PermW}} {
+		if m := maskOf(mk(name, tc.mode)); m != tc.want {
+			t.Errorf("a file made %v has mask %o, want %o: the Bridge's entry allows entry AND mask", tc.mode, m, tc.want)
+		}
+	}
+	for name, tc := range map[string]struct {
+		mode os.FileMode
+		want uint16
+	}{"d755": {0o755, PermR | PermX}, "d700": {0o700, 0}, "d770": {0o770, PermR | PermW | PermX}} {
+		p := filepath.Join(work, name)
+		if err := os.Mkdir(p, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		if m := maskOf(p); m != tc.want {
+			t.Errorf("a directory made %v has mask %o, want %o", tc.mode, m, tc.want)
+		}
+	}
+}
+
+// F1667-FIX (review #1672 P3-1, #1673 P3-3): the decoder's version word, and the reads that cannot be made or understood.
+func TestTheDecoderPinsTheVersionWordAndTheReadsRefuseWhatTheyCannotUnderstand(t *testing.T) {
+	good := TraverseACL(1005).Encode()
+	for name, v := range map[string][4]byte{"version 0": {0, 0, 0, 0}, "version 1": {1, 0, 0, 0}, "version 3": {3, 0, 0, 0}, "big-endian 2": {0, 0, 0, 2}, "version 0x102": {2, 1, 0, 0}} {
+		b := append(append([]byte{}, v[:]...), good[4:]...)
+		if a, err := DecodeACL(b); err == nil {
+			t.Errorf("%s decoded as %+v", name, a)
+		}
+	}
+	root := aclDir(t)
+	f, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	oldL, oldF := lgetxattr, fgetxattr
+	defer func() { lgetxattr, fgetxattr = oldL, oldF }()
+	for name, tc := range map[string]struct {
+		err     error
+		data    []byte
+		unknown bool
+		none    bool
+	}{
+		"no attribute":            {err: syscall.ENODATA, none: true},
+		"no lists on the fs":      {err: syscall.ENOTSUP, none: true},
+		"an i/o error":            {err: syscall.EIO, unknown: true},
+		"permission denied":       {err: syscall.EACCES, unknown: true},
+		"a value that is no list": {data: []byte{9, 9, 9}, unknown: true},
+		"a list":                  {data: TraverseACL(7).Encode()},
+	} {
+		answer := func(dest []byte) (int, error) {
+			if tc.err != nil {
+				return 0, tc.err
+			}
+			return copy(dest, tc.data), nil
+		}
+		lgetxattr = func(string, string, []byte) (int, error) { return 0, nil }
+		lgetxattr = func(_ string, _ string, dest []byte) (int, error) { return answer(dest) }
+		fgetxattr = func(_ int, _ string, dest []byte) (int, error) { return answer(dest) }
+		i, lerr := OSFS().Lstat(root)
+		if lerr != nil {
+			t.Fatal(lerr)
+		}
+		a, d, unknown := ReadACLFile(f)
+		if i.ACLUnknown != tc.unknown || unknown != tc.unknown {
+			t.Errorf("%s: Lstat unknown %v, ReadACLFile unknown %v, want %v", name, i.ACLUnknown, unknown, tc.unknown)
+		}
+		if tc.none && (len(i.Access) != 0 || len(a) != 0 || len(d) != 0) {
+			t.Errorf("%s: a list was invented: %+v %+v", name, i.Access, a)
+		}
+		if tc.unknown && aclIs(i, false, nil) {
+			t.Errorf("%s: an unreadable list counted as none", name)
+		}
+	}
+}
+
+// F1667-FIX (review #1673 P3-1): the forwarder's directory shape takes the one named user's entry and does not know the daemon's uid; PinDirs pins whose it is. This test states the
+// limit, so that giving ListenForwarder the daemon's uid becomes a deliberate change.
+func TestTheForwarderDirectoryShapeDoesNotKnowTheDaemonsUid(t *testing.T) {
+	root := aclDir(t)
+	fs := OSFS()
+	for _, uid := range []uint32{4242, 4343} {
+		d, err := os.MkdirTemp(root, "d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fs.SetACL(d, false, TraverseACL(uid)); err != nil {
+			t.Skipf("this process cannot set a list here: %v", err)
+		}
+		if !forwarderDirShape(d) {
+			t.Errorf("the pinned shape with user %d was refused: the shape is the one named user's, whoever it is", uid)
 		}
 	}
 }

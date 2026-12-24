@@ -16,7 +16,7 @@ var workDirs = []string{"work", "claude", "opencode"}
 
 // PinDirs is ADR-038 7.1's ownership pin through access lists (W7-ACL, D103). `<state_dir>` and `<state_dir>/<id>` belong to the Bridge and the daemon's user (daemon, the owner of the
 // socket) may only search them: mode 0710 with exactly one named entry, `daemon:--x`. Each of work/, claude/ and opencode/ belongs to the Bridge, mode 0770 with exactly
-// `daemon:rwx` and, as its default list, exactly `bridge:rwx` and `daemon:rwx`, so that what a container's sub-uid makes inside is reached by the Bridge whoever it belongs to. No
+// `daemon:rwx` and, as its default list, exactly `bridge:rwx` and `daemon:rwx`, so that what a container's sub-uid makes inside **names** the Bridge whoever it belongs to (what the Bridge can then do is the entry AND the mask, and the mask is the group bits of the mode the creator asked for: 0600 or 0700 gives it nothing, 0644 or 0755 only reading; see WorkDefaultACL). No
 // group is named anywhere, group:: and other:: are empty, there is no setgid bit, and no list sits on a file that must have none. A directory that is missing is made (mkdir, then
 // the lists); one that exists is only **verified**: it may hold a clone, so it is never repaired, and one that is not exactly as pinned (a link, a file, another owner, another mode,
 // a list that is not the expected one) refuses the workspace. `<state_dir>` itself is made by the operator (the runbook's setfacl line) and only verified here.

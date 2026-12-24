@@ -122,14 +122,19 @@ type Options struct {
 	Writer bool
 	// Now is the clock of archived_at (the Bridge's own clock). Nil means time.Now.
 	Now func() time.Time
+	// LeafCheck, when set, replaces the rule that the directory has mode 0700 (the owner rule stays): it is called with the directory opened by the same handle the store keeps,
+	// and it decides whether the directory's mode and access lists are the exact shape its caller pins. The workspace plane's state directory is one (ADR-038 7.1, D103: mode
+	// 0710 and exactly one `--x` entry for the daemon's user); the overlay store knows nothing of lists.
+	LeafCheck func(dir *os.File) error
 }
 
 // Store is the overlay.
 type Store struct {
-	dir  string
-	root *os.Root
-	info os.FileInfo // the directory identity recorded at open
-	now  func() time.Time
+	leafCheck func(dir *os.File) error // Options.LeafCheck
+	dir       string
+	root      *os.Root
+	info      os.FileInfo // the directory identity recorded at open
+	now       func() time.Time
 
 	snap atomic.Pointer[snapshot] // the published snapshot; readers never lock
 	bad  atomic.Pointer[error]    // non-nil: the overlay state is unknown
@@ -167,7 +172,7 @@ type statKey struct {
 // Open validates the overlay directory, takes the write lock when asked, clears leftover
 // temporary files (lock holder only) and loads the file once into the snapshot.
 func Open(dir string, opts Options) (*Store, error) {
-	s := &Store{dir: dir, now: opts.Now, reader: !opts.Writer}
+	s := &Store{dir: dir, now: opts.Now, reader: !opts.Writer, leafCheck: opts.LeafCheck}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -241,7 +246,21 @@ func (s *Store) openDir() error {
 		root.Close()
 		return errors.New("overlay directory changed while opening")
 	}
-	if st.Mode().Perm() != 0o700 || !ownedByUs(st) {
+	if !ownedByUs(st) {
+		root.Close()
+		return errors.New("overlay directory must be owned by the service user with mode 0700")
+	}
+	if s.leafCheck != nil {
+		d, err := root.Open(".")
+		if err == nil {
+			err = s.leafCheck(d)
+			d.Close()
+		}
+		if err != nil {
+			root.Close()
+			return fmt.Errorf("overlay directory: %w", err)
+		}
+	} else if st.Mode().Perm() != 0o700 {
 		root.Close()
 		return errors.New("overlay directory must be owned by the service user with mode 0700")
 	}
