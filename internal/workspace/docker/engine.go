@@ -256,6 +256,9 @@ type containerInfo struct {
 	} `json:"State"`
 	ExecIDs json.RawMessage `json:"ExecIDs"` // absent when the daemon cannot list them; null when there are none
 	Mounts  []mountPoint    `json:"Mounts"`  // what the daemon reports as mounted in the container
+	Config  struct {
+		Labels map[string]string `json:"Labels"`
+	} `json:"Config"`
 }
 
 type mountPoint struct {
