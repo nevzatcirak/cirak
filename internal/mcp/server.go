@@ -72,6 +72,8 @@ type Server struct {
 	Selection      *SelectionCache
 	discoveryOnce  sync.Once
 	discoverySlots chan struct{}
+	// nativeBudget is the deadline of one native (OpenCode) discovery; zero means 10 s (ADR-012). A test seam.
+	nativeBudget time.Duration
 	// projects404Once logs the old-server /project fallback once (R4-DISC; review #866 P3-1).
 	projects404Once sync.Once
 	once            sync.Once
