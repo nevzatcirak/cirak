@@ -20,7 +20,10 @@ var workDirs = []string{"work", "claude", "opencode"}
 // group is named anywhere, group:: and other:: are empty, there is no setgid bit, and no list sits on a file that must have none. A directory that is missing is made (mkdir, then
 // the lists); one that exists is only **verified**: it may hold a clone, so it is never repaired, and one that is not exactly as pinned (a link, a file, another owner, another mode,
 // a list that is not the expected one) refuses the workspace. `<state_dir>` itself is made by the operator (the runbook's setfacl line) and only verified here.
-func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID uint32) error {
+func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32) error {
+	if container == 0 || container == daemon || container == bridgeUID {
+		return refuseOwnership()
+	}
 	if daemon == 0 || daemon == bridgeUID {
 		return refuseOwnership()
 	}
@@ -40,22 +43,22 @@ func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID uint32) 
 	for _, d := range workDirs {
 		p := filepath.Join(root, d)
 		if _, err := fs.Lstat(p); err != nil {
-			if fs.Mkdir(p, 0o700) != nil || fs.SetACL(p, false, WorkACL(daemon)) != nil || fs.SetACL(p, true, WorkDefaultACL(bridgeUID, daemon)) != nil {
+			if fs.Mkdir(p, 0o700) != nil || fs.SetACL(p, false, WorkACL(daemon, container)) != nil || fs.SetACL(p, true, WorkDefaultACL(bridgeUID, container)) != nil {
 				return refuseOwnership()
 			}
 		}
-		if i, err := fs.Lstat(p); err != nil || !pinned(i, bridgeUID, 0o770, WorkACL(daemon), WorkDefaultACL(bridgeUID, daemon)) {
+		if i, err := fs.Lstat(p); err != nil || !pinned(i, bridgeUID, 0o770, WorkACL(daemon, container), WorkDefaultACL(bridgeUID, container)) {
 			return refuseOwnership()
 		}
 	}
 	// W4: the pinned settings.json that the container gets read-only (7.3): the Bridge's, readable by the daemon through its entry, 0640, a regular file
 	p := filepath.Join(root, "claude", "settings.json")
 	if _, err := fs.Lstat(p); err != nil {
-		if fs.CreateFile(p, 0o600) != nil || fs.SetACL(p, false, FileACL(daemon, false)) != nil {
+		if fs.CreateFile(p, 0o600) != nil || fs.SetACL(p, false, FileACL(container, false)) != nil {
 			return refuseOwnership()
 		}
 	}
-	if !pinnedFile(fs, p, bridgeUID, 0o640, FileACL(daemon, false)) {
+	if !pinnedFile(fs, p, bridgeUID, 0o640, FileACL(container, false)) {
 		return refuseOwnership()
 	}
 	return nil

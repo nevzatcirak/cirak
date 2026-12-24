@@ -75,6 +75,15 @@ func helper(mode string) int {
 		}
 		_, _ = os.Stdout.WriteString("tok=" + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + "\nn=" + string(rune('0'+n)) + "\n")
 		return 0
+	case "mk0600": // CONTAINER-UID: a program that makes a transcript with an explicit 0600 (and a 0700 directory) in the tree named by WSRUN_TREE, then ends
+		d := os.Getenv("WSRUN_TREE") + "/proj"
+		if os.MkdirAll(d, 0o700) != nil || os.Chmod(d, 0o700) != nil {
+			return 3
+		}
+		if os.WriteFile(d+"/s.jsonl", []byte("{}\n"), 0o600) != nil {
+			return 4
+		}
+		return 0
 	case "true":
 		return 0
 	case "false":

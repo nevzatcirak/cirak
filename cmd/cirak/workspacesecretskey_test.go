@@ -99,7 +99,7 @@ func TestWithTheGateOpenAProfileWithASecretIsRenderedAndOnlyBoundReadOnly(t *tes
 	if err != nil || string(b) != wp1Canary {
 		t.Fatalf("the secret file: %q %v", b, err)
 	}
-	if fi, _ := r.fs.Lstat(f); fi.Mode.Perm() != 0o640 || !fi.Access.Equal(docker.FileACL(wp1Daemon, false)) {
+	if fi, _ := r.fs.Lstat(f); fi.Mode.Perm() != 0o640 || !fi.Access.Equal(docker.FileACL(wp1Container, false)) {
 		t.Errorf("secret file mode %v list %+v: the daemon's read entry (0640) is the plane's", fi.Mode.Perm(), fi.Access)
 	}
 	bound := false

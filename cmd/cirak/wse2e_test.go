@@ -199,7 +199,7 @@ func (r *e2eRig) boot(t *testing.T) {
 		t.Fatal(err)
 	}
 	tree := r.tree
-	r.p, err = docker.New(docker.Config{Socket: r.d.Socket, BridgeID: e2eBridge, StateDir: r.state, BridgeUID: uint32(os.Getuid()),
+	r.p, err = docker.New(docker.Config{UIDMap: wp1UIDMap, Socket: r.d.Socket, BridgeID: e2eBridge, StateDir: r.state, BridgeUID: uint32(os.Getuid()),
 		Templates: ts, Registry: workspace.NewRegistry(r.store), MaxWorkspaces: 8,
 		FS:   e2eFS{osACLFS: r.acl, free: r.free, mu: r.fsmu},
 		Peer: func(net.Conn) (uint32, error) { return 1005, nil }, CheckRoot: func(context.Context, string) error { return nil },
@@ -214,7 +214,7 @@ func (r *e2eRig) boot(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.ens = newWorkspaceEnsurer(r.p, e2eBridge, r.state, map[string]string{r.root: "go-worker"})
-	r.ens.verify = noVerify // the lists live in the rig's overlay, not on the real directory: what the real ensurer checks is TestASubdirectoryMustInheritExactlyTheWorkDirectorysList
+	r.ens.verify = func(*os.File, docker.ACL) error { return nil } // the lists live in the rig's overlay, not on the real directory: what the real ensurer checks is TestASubdirectoryMustInheritExactlyTheWorkDirectorysList
 	r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
 }
 

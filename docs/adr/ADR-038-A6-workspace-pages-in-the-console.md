@@ -135,7 +135,7 @@ The closed reasons of the provider, in the words the page and Chat both use. Eac
 | `profile_secrets`, `claude_auth_default` | Keys in workspaces are not switched on yet. The operator opens that once (`workspace.profile_secrets`). |
 | `workspace_quota` | There is no room: the disk or the workspace count is at its limit. Delete a workspace you no longer need. |
 | `workspace_busy` | An agent is still working in it. Wait, or stop the run first. |
-| `workspace_ownership` | The folders of this workspace are not owned the way Cirak expects, so it was not started. The operator checks the state directory once (`docs/runbooks/ADR-038-A1-docker-live-check.md`). |
+| `workspace_ownership` | The folders of this workspace are not owned the way Cirak expects, so it was not started. The operator checks the state directory once (`docs/runbooks/ADR-038-A1-docker-live-check.md`). **A workspace made before CONTAINER-UID (#1763) shows this word too: delete it and create it again.** |
 | `app_cannot_run` | A Cirak part does not run in this workspace's image, so it was not started. Pick a template with the standard worker image, or have the operator rebuild the image (`deploy/cirak-worker/README.md`). |
 | `profile_invalid` | A setting of the profile is outside what a workspace accepts. Open the profile, fix the field named there, then start again. |
 | `workspace_has_stashes`, `workspace_export_unverified`, `workspace_sessions_not_archived` | Delete is blocked and **why in one sentence each**. Nothing was removed. |

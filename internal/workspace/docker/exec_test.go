@@ -445,28 +445,28 @@ func TestThePinnedSettingsFileIsReadOnlyInTheContainer(t *testing.T) {
 // verifies one that exists.
 func TestPinDirsMakesAndVerifiesTheSettingsFile(t *testing.T) {
 	f := newFakeFS()
-	if err := PinDirs(f, state, wsA, 1005, 1000); err != nil {
+	if err := PinDirs(f, state, wsA, 1005, 1000, tCont); err != nil {
 		t.Fatal(err)
 	}
 	p := state + "/" + string(wsA) + "/claude/settings.json"
 	i, ok := f.files[p]
-	if !ok || !i.Mode.IsRegular() || i.Mode.Perm() != 0o640 || i.UID != 1000 || !i.Access.Equal(FileACL(1005, false)) {
+	if !ok || !i.Mode.IsRegular() || i.Mode.Perm() != 0o640 || i.UID != 1000 || !i.Access.Equal(FileACL(tCont, false)) {
 		t.Fatalf("settings file %+v %v", i, ok)
 	}
 	for name, bad := range map[string]FileInfo{
 		"a link":          {Mode: os.ModeSymlink | 0o777, UID: 1000, GID: 2000},
-		"group-writable":  {Mode: 0o660, UID: 1000, GID: 2000, Access: FileACL(1005, false)},
-		"another owner":   {Mode: 0o640, UID: 1005, GID: 2000, Access: FileACL(1005, false)},
+		"group-writable":  {Mode: 0o660, UID: 1000, GID: 2000, Access: FileACL(tCont, false)},
+		"another owner":   {Mode: 0o640, UID: 1005, GID: 2000, Access: FileACL(tCont, false)},
 		"the old group":   {Mode: 0o640, UID: 1000, GID: 2000},
-		"readable by all": {Mode: 0o644, UID: 1000, GID: 2000, Access: FileACL(1005, false)},
+		"readable by all": {Mode: 0o644, UID: 1000, GID: 2000, Access: FileACL(tCont, false)},
 		"a directory":     {Mode: os.ModeDir | 0o750, UID: 1000, GID: 2000},
 	} {
 		g := newFakeFS()
-		if err := PinDirs(g, state, wsA, 1005, 1000); err != nil {
+		if err := PinDirs(g, state, wsA, 1005, 1000, tCont); err != nil {
 			t.Fatal(err)
 		}
 		g.files[p] = bad
-		if err := PinDirs(g, state, wsA, 1005, 1000); err == nil {
+		if err := PinDirs(g, state, wsA, 1005, 1000, tCont); err == nil {
 			t.Errorf("%s settings file accepted", name)
 		}
 	}
