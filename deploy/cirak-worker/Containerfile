@@ -5,7 +5,7 @@
 # their own binary into the volume), no OpenCode, no npm, no token, no git credential and no git identity. The user is numeric and not root (the provider refuses any other).
 #
 # Build it on the machine whose architecture you want (arm64 and amd64 both work; the image is one architecture), with the three required build arguments:
-#   BASE            a Debian base pinned by digest, `debian:trixie-slim@sha256:<64 hex>` or any Debian-compatible `name@sha256:...` (the build stops on anything not pinned)
+#   BASE            a Debian base pinned by digest, `debian:trixie-slim@sha256:<64 hex>` or any Debian-compatible `name@sha256:...` (the build stops on anything not pinned or not 64 lower-case hex: the check is the first command of each stage, so it stops the build before anything is installed; the base image itself has been pulled by then, which is Docker's own order)
 #   GO_VERSION      the Go release to install, for example go1.27.5
 #   GO_SHA256       the sha256 of go${GO_VERSION}.linux-<this architecture>.tar.gz as published at https://go.dev/dl/ (the build verifies the download against it)
 # See deploy/cirak-worker/README.md for the five commands and what each costs in disk.
@@ -18,7 +18,7 @@ ARG BASE
 ARG GO_VERSION
 ARG GO_SHA256
 ARG TARGETARCH
-RUN case "${BASE}" in *@sha256:????????????????????????????????????????????????????????????????) ;; *) echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1;; esac \
+RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1; } \
  && test -n "${GO_VERSION}" && test -n "${GO_SHA256}" \
  && apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -32,7 +32,7 @@ FROM ${BASE}
 ARG BASE
 # bubblewrap and socat are the wrapper's own: cirak-ws-run execs /usr/bin/bwrap and /usr/bin/socat and probes with /bin/true (cmd/cirak-ws-run/main.go). gcc and libc6-dev are
 # for `go test -race` (it needs cgo); git, gh, ripgrep and jq are the tools a worker uses. Nothing else is installed.
-RUN case "${BASE}" in *@sha256:????????????????????????????????????????????????????????????????) ;; *) echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1;; esac \
+RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1; } \
  && apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git gh ripgrep jq bubblewrap socat gcc libc6-dev \
  && rm -rf /var/lib/apt/lists/* \

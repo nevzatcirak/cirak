@@ -424,7 +424,7 @@ code has no exec call): the reload and start commands are printed, quoted, for t
 - `cirak workspace apps build --out DIR --claude FILE (--from-release TAG | --archive FILE --checksums FILE) [--claude-sha256 HEX] [--arch amd64|arm64]` and `cirak workspace apps pin DIR` (W7, task #1693) make the
   apps volume's directory of a Docker workspace and print its `apps.volume` pin; they read no configuration, contact no daemon and never overwrite: `DIR` is a clean absolute path that does not exist. `--from-release`
   verifies the Sigstore bundle over `checksums.txt` (the tag must be the one asked), then the asset `cirak-ws-parts_linux_<arch>.tar.gz` against its entry; `--archive` checks it against a `checksums.txt` the operator
-  verified and says the signature was not checked. Only two regular files of the archive are taken (`cirak-ws-run`, `cirak-ws-agent`: static 64-bit ELF of amd64 or arm64, one machine), `--claude` is the operator's own
+  verified and says the signature was not checked. Only two regular files of the archive are taken (`cirak-ws-run`, `cirak-ws-agent`: static 64-bit ELF of the machine `--arch` names, amd64 or arm64), `--claude` is the operator's own
   Claude Code binary (a regular file of the same machine, never a link; Cirak does not publish it), and the tree is written 0755 whatever the umask. The pin is `docker.VolumeDigest` of the result.
 
 ### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)

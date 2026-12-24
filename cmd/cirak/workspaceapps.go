@@ -146,9 +146,9 @@ func runAppsBuild(args []string, d appsDeps) int {
 		if got := sha256Hex(parts); got != want {
 			return fail("checksum mismatch for %s (checksums.txt says %s, the file is %s)", asset, want, got)
 		}
-		fmt.Fprintf(d.stdout, "verified: %s has the sha256 %s that %s lists. The signature of that checksums.txt was NOT checked here (cosign verify-blob, see the release notes).\n", asset, want, filepath.Base(*checksums))
+		fmt.Fprintf(d.stdout, "checksum matched: %s has the sha256 %s that %s lists. This is NOT a verification: the signature of that checksums.txt was NOT checked here (cosign verify-blob, see the release notes).\n", asset, want, filepath.Base(*checksums))
 	}
-	res, err := docker.BuildAppsDir(parts, claude, *out)
+	res, err := docker.BuildAppsDirFor(parts, claude, *out, *arch)
 	if err != nil {
 		return fail("%v", err)
 	}

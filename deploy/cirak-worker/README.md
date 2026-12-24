@@ -32,6 +32,24 @@ cirak workspace apps pin /var/lib/cirak/apps
 Without network on the host: download `cirak-ws-parts_linux_<arch>.tar.gz` and `checksums.txt` of the release yourself, verify the signature of `checksums.txt` (`cosign verify-blob`, the release notes
 show the command), then `cirak workspace apps build --out ... --claude ... --archive FILE --checksums FILE`; that mode checks the archive against `checksums.txt` and **says it did not check the signature**.
 
+## Reproducibility of the image
+
+The base is pinned by digest and the Go toolchain by a sha256 you give; **the Debian packages are not**: `apt-get install` takes what the mirror serves on the day of the build (no snapshot date, no package versions), so two
+builds of one Containerfile are not byte-identical. Treat the image as "this base, this Go, that day's packages", and pin the result by its own digest (DQ-3 below).
+
+## Release follow-up
+
+**NOT changed by the pull request (task #1693): the provenance attestation, the draft's required-asset list, the independent rebuild and the clean-binary gate do not cover `cirak-ws-parts_linux_<arch>.tar.gz` yet.**
+What is true today: the archive is listed in `checksums.txt`, so the cosign signature over `checksums.txt` covers it, and `cirak workspace apps build --from-release` verifies exactly that. What is missing needs a person
+with `workflow` scope (the worker's token has none, and a change to `.github/workflows/release.yml` is not the worker's to make). The exact edits:
+
+1. `.github/workflows/release.yml`, step "Attest build provenance": add `dist/cirak-ws-parts_*.tar.gz` to `subject-path`, after `dist/cirak_*_*.tar.gz`.
+2. The same file, step "Keep the archives for the independent rebuild" (`upload-artifact`): add `dist/cirak-ws-parts_*.tar.gz` to `path`.
+3. The same file, the draft's required-asset list (the `for name in cirak_linux_amd64.tar.gz ... checksums.txt checksums.txt.sigstore.json install.sh` loop): add `cirak-ws-parts_linux_amd64.tar.gz cirak-ws-parts_linux_arm64.tar.gz` before `checksums.txt checksums.txt.sigstore.json install.sh`.
+4. `scripts/release/check-archives.sh` (its loop over `cirak_*_*.tar.gz` and the `check-binary.sh` call) and `scripts/release/reproduce.sh` (the same loop and `plain-build.sh`): add a second loop over `cirak-ws-parts_linux_*.tar.gz` that extracts `cirak-ws-run` and `cirak-ws-agent`, runs `scripts/release/check-binary.sh` on each against the revision, and for the rebuild runs `plain-build.sh linux <arch> <out>` with `CIRAK_MAIN=./cmd/cirak-ws-run` (and `./cmd/cirak-ws-agent`), the override `plain-build.sh` already has. `internal/releasecheck` pins both scripts and will need the new cases.
+
+`internal/releasecheck/wsparts_test.go` pins this section and fails the day `release.yml` names the archive, as a reminder to delete the section.
+
 ## Disk cost
 
 Measured: `cirak-ws-run` 4.1 MB and `cirak-ws-agent` 4.8 MB (linux/amd64, 3.9 and 4.6 MB arm64), the release archive about 5 MB. **Estimates, not measured here (no daemon on this host):** the image

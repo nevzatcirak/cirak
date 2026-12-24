@@ -8,7 +8,7 @@ import (
 )
 
 // W7 (task #1693): the parts of a Docker workspace's apps volume ship in their own archive. These pins keep that archive out of everything that is about the daemon's binary (the
-// `cirak` archive, the packages, the `cirak_*_*.tar.gz` gates) and keep it inside what a verifier needs (checksums.txt; the attestation and the draft's file list of release.yml are a follow-up, see the pull request).
+// `cirak` archive, the packages, the `cirak_*_*.tar.gz` gates) and keep it inside what a verifier needs (checksums.txt). What is NOT yet covered (the provenance attestation, the draft's required-asset list, the independent rebuild, the clean-binary gate) needs `workflow` scope; the exact edits are written down in deploy/cirak-worker/README.md, section "Release follow-up", and the test below pins that text.
 
 // section returns the lines of the top-level key `key:` of a YAML file, up to the next top-level key.
 func yamlSection(src, key string) string {
@@ -94,5 +94,41 @@ func TestTheWorkspacePartsShipInTheirOwnLinuxArchiveAndNothingElseTakesThem(t *t
 		if strings.Contains(read(t, f), "cirak-ws-parts") {
 			t.Errorf("%s names the parts archive", f)
 		}
+	}
+}
+
+// P2-1 of the reviews of PR #1697 (tasks #1705, #1706): the ADR said the parts archive was "attested like the others". It is not: release.yml attests, requires and rebuilds only
+// the `cirak_*` archives. What is true, and the exact edits for a person with `workflow` scope, are written down; this pins that text, and says when it must go.
+func TestTheWorkspacePartsFollowUpIsWrittenDownAndNotClaimedAsDone(t *testing.T) {
+	adr, readme, wf := read(t, "docs/adr/ADR-038-workspace-providers.md"), read(t, "deploy/cirak-worker/README.md"), read(t, ".github/workflows/release.yml")
+	if strings.Contains(adr, "attested like the others") {
+		t.Error("the ADR says the parts archive is attested like the others; release.yml does not attest it")
+	}
+	i := strings.Index(adr, "As built (W7 worker image and apps volume")
+	if i < 0 {
+		t.Fatal("no W7 worker image paragraph in the ADR")
+	}
+	para := adr[i:]
+	for _, want := range []string{"listed in `checksums.txt`", "covered by its cosign signature", "follow-up", "`workflow` scope", "deploy/cirak-worker/README.md"} {
+		if !strings.Contains(para, want) {
+			t.Errorf("the ADR paragraph lacks %q", want)
+		}
+	}
+	j := strings.Index(readme, "## Release follow-up")
+	if j < 0 {
+		t.Fatal("the README has no 'Release follow-up' section")
+	}
+	sec := readme[j:]
+	for _, want := range []string{
+		"dist/cirak-ws-parts_*.tar.gz", "subject-path", "upload-artifact", "cirak-ws-parts_linux_amd64.tar.gz cirak-ws-parts_linux_arm64.tar.gz", "checksums.txt checksums.txt.sigstore.json install.sh",
+		"scripts/release/reproduce.sh", "scripts/release/check-archives.sh", "CIRAK_MAIN", "scripts/release/check-binary.sh", "`workflow` scope", "NOT changed by the pull request",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("the follow-up section lacks %q", want)
+		}
+	}
+	// once release.yml names the archive the text is stale: the day someone makes the edit they delete the section, and this says so
+	if strings.Contains(wf, "cirak-ws-parts") {
+		t.Error("release.yml now names the parts archive: delete the README's 'Release follow-up' section and the ADR's follow-up sentence, and pin the real edit instead")
 	}
 }

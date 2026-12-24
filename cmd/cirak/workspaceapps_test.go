@@ -190,6 +190,9 @@ func TestAppsBuildOfflineChecksTheArchiveAgainstTheChecksumsFileAndSaysTheSignat
 	if code := r.run("build", "--out", r.out, "--claude", r.claudePath, "--archive", arch, "--checksums", sums); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.stderr.String())
 	}
+	if out := r.stdout.String(); !strings.HasPrefix(out, "checksum matched: ") || strings.Contains(out, "verified") {
+		t.Errorf("an unsigned check must not read as verified: %q", out) // D P3-6 of #1706
+	}
 	if !strings.Contains(r.stdout.String(), "was NOT checked") || r.verifyCalls != 0 || len(r.fetched) != 0 {
 		t.Errorf("stdout %q, verify %d, fetched %v", r.stdout.String(), r.verifyCalls, r.fetched)
 	}
@@ -261,5 +264,20 @@ func TestAppsBuildRefusesWhatItWasNotAskedClearly(t *testing.T) {
 	}
 	if code := r.run("pin", "relative"); code != 2 {
 		t.Errorf("pin of a relative path: %d", code)
+	}
+}
+
+// A P3-2 of #1705: the asset name comes from --arch, so the programs must be for that machine, not only for each other.
+func TestAppsBuildRefusesProgramsOfAnotherMachineThanTheArchAsked(t *testing.T) {
+	r := newAppsRig(t)
+	r.archive = appsArchive(t, elf.EM_AARCH64)
+	r.claude = appsELF(elf.EM_AARCH64, true, 3)
+	_ = os.WriteFile(r.claudePath, r.claude, 0o700)
+	r.checksums = []byte(shaOf(r.archive) + "  " + docker.WsPartsAssetName("amd64") + "\n") // a release that named arm64 programs amd64
+	if code := r.run("build", "--out", r.out, "--claude", r.claudePath, "--from-release", "v0.9.0"); code == 0 || !strings.Contains(r.stderr.String(), "arm64") || !strings.Contains(r.stderr.String(), "amd64") {
+		t.Errorf("exit %d: %s", code, r.stderr.String())
+	}
+	if _, err := os.Lstat(r.out); err == nil {
+		t.Error("a directory was made")
 	}
 }

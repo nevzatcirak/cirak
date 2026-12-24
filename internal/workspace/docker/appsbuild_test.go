@@ -193,3 +193,18 @@ func TestTheReleaseAssetNameIsOneOfTwoArchitectures(t *testing.T) {
 		}
 	}
 }
+
+// BuildAppsDirFor is BuildAppsDir for a named architecture: the programs must be for it (A P3-2 of #1705).
+func TestTheAppsDirectoryIsBuiltOnlyForTheArchitectureAsked(t *testing.T) {
+	cl := fakeELF(elf.EM_X86_64, true, 3)
+	for arch, ok := range map[string]bool{"amd64": true, "arm64": false, "": true, "386": false} {
+		out := filepath.Join(t.TempDir(), "apps")
+		_, err := BuildAppsDirFor(goodArchive(t, elf.EM_X86_64), cl, out, arch)
+		if (err == nil) != ok {
+			t.Errorf("arch %q: err %v", arch, err)
+		}
+		if _, e := os.Lstat(out); (e == nil) != ok {
+			t.Errorf("arch %q: directory present %v", arch, e == nil)
+		}
+	}
+}

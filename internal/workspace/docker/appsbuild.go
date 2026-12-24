@@ -56,7 +56,16 @@ var (
 // that is not statically linked (the ADR relies on it: a dynamic one would need the image's loader), a member that is a link, a directory or has a path, a duplicate, or an
 // oversize file is refused; on any refusal nothing is left behind. The tree is 0755 directories and 0755 programs, which VolumeDigest accepts.
 func BuildAppsDir(archive, claude []byte, out string) (AppsBuild, error) {
+	return BuildAppsDirFor(archive, claude, out, "")
+}
+
+// BuildAppsDirFor is BuildAppsDir for a named architecture ("amd64" or "arm64"; "" means whichever the programs are for): the programs and the Claude binary must be for exactly
+// that machine, so that an asset name and the bytes in it cannot disagree.
+func BuildAppsDirFor(archive, claude []byte, out, goarch string) (AppsBuild, error) {
 	var res AppsBuild
+	if goarch != "" && WsPartsAssetName(goarch) == "" {
+		return res, fmt.Errorf("apps: no parts are built for the architecture %q", goarch)
+	}
 	if !filepath.IsAbs(out) || filepath.Clean(out) != out {
 		return res, errors.New("apps: the output directory must be a clean absolute path")
 	}
@@ -80,6 +89,9 @@ func BuildAppsDir(archive, claude []byte, out string) (AppsBuild, error) {
 			return res, errors.New("apps: the programs of the archive are for different machines")
 		}
 		machine = m
+	}
+	if goarch != "" && machine != goarch {
+		return res, fmt.Errorf("apps: the programs of the archive are for %s, but %s was asked", machine, goarch)
 	}
 	cm, _, err := elfInfo(claude)
 	if err != nil {

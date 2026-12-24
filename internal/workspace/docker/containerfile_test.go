@@ -46,8 +46,11 @@ func TestTheWorkerImageIsPinnedNumericNonRootAndHasWhatTheWrapperExecs(t *testin
 	if !strings.Contains(all, "ARG BASE\nFROM ${BASE} AS go") || !strings.Contains(all, "\nFROM ${BASE}\nARG BASE") {
 		t.Error("both stages must be built FROM ${BASE}")
 	}
-	if n := strings.Count(all, `*@sha256:????????????????????????????????????????????????????????????????) ;; *) echo "BASE must be pinned by digest`); n != 2 {
-		t.Errorf("both stages must refuse a BASE that is not name@sha256:<64>: %d checks", n)
+	if n := strings.Count(all, `printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE must be pinned by digest`); n != 2 {
+		t.Errorf("both stages must refuse a BASE that is not name@sha256:<64 lower-case hex> before anything is installed: %d checks", n) // D P3-4, A P3-3 of #1706, #1705
+	}
+	if !strings.Contains(src, "stops the build before anything is installed") {
+		t.Error("the header must say what the pin check does and when (after the base is pulled, before any package)")
 	}
 	// Go is verified against a checksum the builder gives, and never fetched at run time
 	for _, want := range []string{`echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c -`, "GOTOOLCHAIN=local", "--proto '=https' --tlsv1.2"} {
