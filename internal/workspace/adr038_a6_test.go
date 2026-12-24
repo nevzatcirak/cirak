@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestADR038A6AnswersTheFiveThingsTheTaskNames(t *testing.T) {
 	a6Need(t, "section 5 (first use)", a6Section(t, s, "## 5."), "No workspace yet.", "workspace_image", "apps_volume", "profile_missing", "secret_expired", "workspace_quota")
 	a6Need(t, "section 7 (script)", a6Section(t, s, "## 7."), "40 960", "649", "D107", "4 096", "Recommendation (DESIGN-QUESTION 2)")
 	a8 := a6Section(t, s, "## 8.")
-	for _, n := range []string{"TF1a", "TF1b", "TF1c", "TF1d", "TF1e", "TF1f", "TF1g"} {
+	for _, n := range []string{"TF1a", "TF1b", "TF1c", "TF1d", "TF1e", "TF1f", "TF1g", "TF1h"} {
 		a6Need(t, "section 8 (slices)", a8, "**"+n+"**")
 	}
 	a6Need(t, "section 8 (slices)", a8, "Does not ship", "parallel")
@@ -97,13 +98,20 @@ func TestADR038A6DesignQuestionsAreAtMostThreeAndEachHasARecommendation(t *testi
 	}
 }
 
-// Every closed reason of the workspace package that a start or a delete can answer has a sentence in section 5 (or is named as out of its scope), so a new reason cannot be added silently.
+// Every closed reason of the workspace package that a start or a delete can answer (the 18 of this list; the other Reason* constants are answers of other paths and show the generic
+// line, section 5.2) has a sentence in section 5, so a new reason of a start or a delete cannot be added silently: add it here in the same change.
 func TestADR038A6EveryClosedReasonOfAStartOrDeleteHasASentence(t *testing.T) {
 	sec := a6Section(t, a6Text(t), "## 5.")
 	for _, r := range []string{ReasonImage, ReasonAppsVolume, ReasonDaemonSocket, ReasonDaemonNotRootless, ReasonProfileMissing, ReasonSecretExpired, ReasonSecretMissing, ReasonProfileUntrusted,
-		ReasonProfileSecrets, ReasonClaudeAuthDefault, ReasonQuota, ReasonBusy, ReasonStashes, ReasonExportUnverified, ReasonSessionsNotArchived} {
-		if !strings.Contains(sec, "`"+r+"`") {
-			t.Errorf("section 5 has no sentence for the reason %q", r)
+		ReasonProfileSecrets, ReasonClaudeAuthDefault, ReasonOwnership, ReasonAppCannotRun, ReasonProfileInvalid, ReasonQuota, ReasonBusy, ReasonStashes, ReasonExportUnverified, ReasonSessionsNotArchived} {
+		found := false
+		for _, line := range strings.Split(sec, "\n") { // a row of the table, not the prose around it
+			if strings.HasPrefix(line, "|") && strings.Contains(line, "`"+r+"`") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("section 5 has no table row with a sentence for the reason %q", r)
 		}
 	}
 }
@@ -135,9 +143,22 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 		}
 	}
 	// the numbers of section 7 are the real ones: a change of the scripts makes this fail and the record is updated.
+	// The D94 sum is every dashboard*.js but dashboard-connections.js (D107's own cap) and theme.js (not matched). The record cites it, so a change of any script makes this fail and
+	// section 7 is updated: that coupling is deliberate (task #1753, #1747 P3-5). The list is read from the directory, not repeated here.
 	sum := 0
-	for _, f := range []string{"dashboard.js", "dashboard-list.js", "dashboard-detail.js", "dashboard-audit.js", "dashboard-extensions.js", "dashboard-transcript.js", "dashboard-profiles.js"} {
-		sum += len(read("internal/dashboard/assets/" + f))
+	files, err := filepath.Glob("../../internal/dashboard/assets/dashboard*.js")
+	if err != nil || len(files) < 7 {
+		t.Fatalf("the dashboard scripts were not found: %v %v", files, err)
+	}
+	for _, f := range files {
+		if filepath.Base(f) == "dashboard-connections.js" {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum += len(b)
 	}
 	if !strings.Contains(s, "**40 311** are used, **649** are free") || sum != 40311 {
 		t.Errorf("the record says 40 311 used and 649 free; the scripts hold %d bytes (update section 7)", sum)
@@ -167,4 +188,25 @@ func TestADR038A6IsPointedToFromA2AndKeepsTheNotRunHonesty(t *testing.T) {
 			t.Errorf("the record claims a run it did not make: %q", bad)
 		}
 	}
+}
+
+// The decisions, not only the words (#1747 focus 4, task #1753): each exact sentence below is what a mutant that flips the decision has to change.
+func TestADR038A6PinsTheDecisionsNotOnlyTheWords(t *testing.T) {
+	s := a6Text(t)
+	a6Need(t, "section 4 (Chat)", a6Section(t, s, "## 4."),
+		"- **Delete.** Irreversible, and it needs a typed confirmation that only a page shows.",
+		"**Stays out of MCP, by rule",
+		"- **Public ports** (A5): Chat can never make a port public")
+	q := a6Section(t, s, "## 9.")
+	a6Need(t, "DQ-3", q, "**Recommendation: (a).** A stop that kills an agent's work", "**Decided by D112** (the planner, under the ADR delegation; the maintainer may change it).")
+	a6Need(t, "DQ-2", q, "its own 4 096-byte script, loaded only on the workspace pages and only when writes are on, as D107 did. **Decided by D112**")
+	a6Need(t, "DQ-1", q, "**Still open with the maintainer; TF1e waits for it.**")
+	a6Need(t, "the status", s[:strings.Index(s, "## 0.")], "**DQ-1 stays open with the maintainer**", "**D112**", "8037955439")
+	a6Need(t, "section 7", a6Section(t, s, "## 7."), "**Recommendation (DESIGN-QUESTION 2): (b), decided by D112**")
+	a6Need(t, "section 8", a6Section(t, s, "## 8."), "ships **with two security reviews**; without them TF1c does not ship", "**TF1a is gated by DQ-3:**", "**delete stays off until the operator turns it on** (D67 Q2)")
+	a6Need(t, "section 10", a6Section(t, s, "## 10."), "delete is off until the operator turns it on", "**Residual:** a hostile or odd workspace can understate its own list")
+	a6Need(t, "section 10", a6Section(t, s, "## 10."), "cannot delete unless the operator turned delete on")
+	a6Need(t, "section 12", a6Section(t, s, "## 12."), "**PORTS-DESIGN (A5) is not decided here;**")
+	a6Need(t, "section 3.4", s, "**the list is advisory.**", "reported by the workspace", "**a new agent verb**", "is run **by absolute path**, with `-c core.fsmonitor=false -c core.hooksPath=/dev/null`", "`--no-optional-locks`, a **closed environment**", "**The hard protection is not this list:**")
+	a6Need(t, "section 3.2", s, "**A binding lives exactly as long as its workspace record:**", "a stolen console login that made a binding widens what Chat may open")
 }
