@@ -164,7 +164,7 @@ func toRow(s Session) sessionRow {
 	root := truncRunes(s.Root, maxRootRunes)
 	return sessionRow{
 		Harness: label, HarnessClass: class, HarnessName: harnessName(label),
-		ID: truncRunes(s.ID, 128), Title: truncRunes(s.Title, maxTitleRunes), Root: root, PathShort: shortPath(root),
+		ID: truncRunes(s.ID, 128), Title: sessionTitle(s.Title, s.Root, s.ID), Root: root, PathShort: shortPath(root),
 		LifecycleRoot: truncRunes(s.LifecycleRoot, maxRootRunes), Archived: s.Archived,
 		State: state, StateLabel: c.Label, StateTone: c.Tone, StateClass: chipClass(c.Tone), Guard: g, GuardText: guardText(g),
 		Current:      truncRunes(s.CurrentExecution, 128),
@@ -776,7 +776,7 @@ func displayText(red *Redactor, s string, n int) string {
 // reaches the new header, the chart text or the JSON twin goes through the existing redactor and caps). The short path is derived again from
 // the redacted root.
 func redactRow(red *Redactor, r *sessionRow) {
-	r.Title = displayText(red, r.Title, maxTitleRunes)
+	r.Title = displayText(red, r.Title, titleRunes) // sessionTitle left 4*titleRunes: cut at 4n, redact, cut at n
 	r.Root = displayText(red, r.Root, maxRootRunes)
 	r.PathShort = shortPath(r.Root)
 	r.LifecycleRoot = displayText(red, r.LifecycleRoot, maxRootRunes)
@@ -791,6 +791,7 @@ func redactRow(red *Redactor, r *sessionRow) {
 type transcriptLine struct {
 	Role  string
 	Text  string
+	HTML  rendered // Text as the closed Markdown subset (markdown.go)
 	At    string
 	AtISO string
 }
@@ -805,7 +806,7 @@ func transcriptRows(lines []TranscriptLine, red *Redactor) []transcriptLine {
 		if text == "" {
 			continue
 		}
-		out = append(out, transcriptLine{Role: l.Role, Text: text, At: fmtTime(l.At), AtISO: isoTime(l.At)})
+		out = append(out, transcriptLine{Role: l.Role, Text: text, HTML: renderMarkdown(text), At: fmtTime(l.At), AtISO: isoTime(l.At)})
 	}
 	return out
 }

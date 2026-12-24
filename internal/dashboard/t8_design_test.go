@@ -85,7 +85,7 @@ func TestTheSessionURLRendersTheTranscriptPageWithTheDesignsHeader(t *testing.T)
 	for _, want := range []string{
 		`<nav class="breadcrumb"`, `href="/sessions"`, `<h1 id="h-main">Docs</h1>`,
 		`class="tr-head-chips"`, `Claude Code`, `>Idle<`, `716f2b8a`, // state, harness, the short id
-		`Worker profile: not recorded`, `Sandbox: not recorded`, `CLI version: not recorded`, // DATA-GAP slots
+		`Start evidence: not recorded for Worker profile, Sandbox, CLI version.`, // the unknown facts, listed once (task #1617 item 7)
 		`Open timeline`, `href="/session/claudecode/` + t8UUID + `/timeline"`,
 		`Session details`, `href="/session/claudecode/` + t8UUID + `/details"`,
 		`class="run-strip"`, `class="tr-layout"`, `<aside class="tr-rail"`, `Prompt, sent by operator`,
@@ -170,7 +170,7 @@ func TestARunCardHasHeaderChipsAndRightAlignedMeta(t *testing.T) {
 	body := t8Get(t, t8Model(r), "/session/claudecode/"+t8UUID)
 	card := between(t, body, `<section class="card tr-run"`, `</section>`)
 	head := between(t, card, `<header class="tr-run-head">`, `</header>`)
-	for _, want := range []string{`Run 1`, `class="badge"`, `denied ×2`, `class="tr-run-meta"`, `<time`, `41 s`, `$0.0123`} {
+	for _, want := range []string{`Run 1`, `class="chip chip--ok"`, `class="chip chip--error"`, `denied ×2`, `class="tr-run-meta"`, `<time`, `41 s`, `$0.0123`} {
 		if !strings.Contains(head, want) {
 			t.Errorf("the run header lacks %q: %s", want, head)
 		}
