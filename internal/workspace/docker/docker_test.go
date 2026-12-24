@@ -383,7 +383,7 @@ func newRig(t *testing.T, mod func(*Config)) *rig {
 	}
 	st := &memState{}
 	cfg := Config{
-		Socket: d.Socket, BridgeID: bridg, StateDir: state, BridgeUID: 1000, Templates: ts, Registry: workspace.NewRegistry(st),
+		UIDMap: testUIDMap, Socket: d.Socket, BridgeID: bridg, StateDir: state, BridgeUID: 1000, Templates: ts, Registry: workspace.NewRegistry(st),
 		CheckRoot: func(_ context.Context, r string) error {
 			if r == "/srv/work/proj" {
 				return nil

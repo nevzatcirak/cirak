@@ -21,6 +21,9 @@ import (
 
 // Config is what the Docker provider needs. The wiring supplies the real file system (OSFS), the registry over workspaces.json and the admission check of ADR-022.
 type Config struct {
+	// UIDMap is the daemon's own uid map (CONTAINER-UID, #1763): the host uid of the container's user is read from it. Nil: no workspace can be made (the user is then unknown, and an
+	// access list cannot name it).
+	UIDMap        UIDMapSource
 	Socket        string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
 	BridgeID      string // the value of the `cirak.bridge` label: List matches only containers with it
 	StateDir      string // workspace.state_dir
@@ -79,6 +82,8 @@ type Provider struct {
 	own       map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
 	fmu       sync.Mutex
 	fwds      map[workspace.ID]Forwarder // the open forwarders (W3)
+	cuidMu    sync.Mutex
+	cuser     map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
 	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
 }
 
@@ -345,11 +350,15 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if !imageUser.MatchString(img.Config.User) {
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
 	}
-	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID); err != nil {
+	cuid, err := p.containerUIDOf(img.Config.User)
+	if err != nil {
+		return workspace.Workspace{}, err
+	}
+	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid); err != nil {
 		return workspace.Workspace{}, err
 	}
 	if useOC {
-		s, err := p.prepareOpenCodeFiles(spec.ID)
+		s, err := p.prepareOpenCodeFiles(spec.ID, cuid)
 		if err != nil {
 			return workspace.Workspace{}, err
 		}
@@ -371,6 +380,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err := p.cfg.Registry.Put(ctx, rec); err != nil {
 		return workspace.Workspace{}, fail(err)
 	}
+	p.setImageUser(spec.ID, img.Config.User)
 	labels := map[string]string{"cirak.workspace": string(spec.ID), "cirak.bridge": p.cfg.BridgeID}
 	failed := func(err error) (workspace.Workspace, error) {
 		_, _ = p.put(ctx, rec, workspace.StatusFailed) // the record says so; nothing is deleted, the leftovers are reported by List
@@ -778,12 +788,13 @@ func (p *Provider) openCodeFor(template string) bool {
 
 // prepareOpenCodeFiles makes the file W3 puts in the workspace's private directory for OpenCode: the password (made once, 0600, the Bridge's; one that exists must be exactly that
 // kind of file and is kept). It returns the password file's path for the secret mount. The proxy's allow list is prepareProxyConf's (D106).
-func (p *Provider) prepareOpenCodeFiles(id workspace.ID) (string, error) {
+func (p *Provider) prepareOpenCodeFiles(id workspace.ID, cuid uint32) (string, error) {
 	oc := p.cfg.OpenCode
 	dir := filepath.Join(p.cfg.StateDir, string(id))
 	pwFile := filepath.Join(dir, "opencode.password")
 	if i, err := p.cfg.FS.Lstat(pwFile); err == nil {
-		if i.Mode&os.ModeType != 0 || i.Mode.Perm() != 0o600 || i.UID != p.cfg.BridgeUID || i.Nlink != 1 { // exactly one name: a hard link elsewhere is another way to the secret
+		// exactly one name (a hard link elsewhere is another way to the secret); 0600 is a file not shaped yet, 0640 with exactly the container user's read entry is a shaped one
+		if i.Mode&os.ModeType != 0 || i.UID != p.cfg.BridgeUID || i.Nlink != 1 || i.Mode.Perm() != 0o600 && !(i.Mode.Perm() == 0o640 && aclIs(i, false, FileACL(cuid, false))) {
 			return "", refuseOwnership()
 		}
 	} else {
@@ -794,6 +805,10 @@ func (p *Provider) prepareOpenCodeFiles(id workspace.ID) (string, error) {
 		if oc.WriteNew(pwFile, []byte(pw), 0o600) != nil {
 			return "", refuseOwnership()
 		}
+	}
+	// CONTAINER-UID (#1763): the file is bound read-only for the container's own user, which is "other" to a 0600 file of the Bridge: it gets its read entry and nobody else does
+	if err := p.containerFile(pwFile, cuid, false); err != nil {
+		return "", err
 	}
 	return pwFile, nil
 }
@@ -837,4 +852,58 @@ func (p *Provider) closeForwarder(id workspace.ID) {
 		delete(p.fwds, id)
 		_ = f.Close()
 	}
+}
+
+// containerUIDOf is the host uid of the user an image runs as, through the daemon's own uid map, read now (a changed range is seen by the next call).
+func (p *Provider) containerUIDOf(user string) (uint32, error) {
+	if p.cfg.UIDMap == nil {
+		return 0, errUserNotMapped()
+	}
+	m, err := p.cfg.UIDMap(p.cfg.Socket)
+	if err != nil {
+		return 0, errUserNotMapped()
+	}
+	return ContainerUID(m, user, p.cfg.BridgeUID, p.daemonUID)
+}
+
+func (p *Provider) setImageUser(id workspace.ID, user string) {
+	p.cuidMu.Lock()
+	defer p.cuidMu.Unlock()
+	if p.cuser == nil {
+		p.cuser = map[workspace.ID]string{}
+	}
+	p.cuser[id] = user
+}
+
+// containerUIDFor is the container user's mapped uid of a workspace: its image's user (kept from the create, or, after the Bridge restarted, read again from its template's image) through
+// the daemon's map as it is now. The map is never cached: a changed range is seen by the next call and the lists made for the old one then refuse.
+func (p *Provider) containerUIDFor(ctx context.Context, id workspace.ID) (uint32, error) {
+	p.cuidMu.Lock()
+	user, ok := p.cuser[id]
+	p.cuidMu.Unlock()
+	if !ok {
+		r, err := p.known(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		tpl, found := p.cfg.Templates.Lookup(r.Template)
+		if !found {
+			return 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonUnknown}
+		}
+		img, err := p.eng.InspectImage(ctx, tpl.Image)
+		if err != nil {
+			if status(err) == http.StatusNotFound {
+				return 0, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
+			}
+			return 0, fail(err)
+		}
+		user = img.Config.User
+		p.setImageUser(id, user)
+	}
+	return p.containerUIDOf(user)
+}
+
+// ContainerUID is the exported form for the Bridge's own helpers (the session directory check of the ensurer).
+func (p *Provider) ContainerUID(ctx context.Context, id workspace.ID) (uint32, error) {
+	return p.containerUIDFor(ctx, id)
 }

@@ -304,7 +304,7 @@ func TestOptionBWithTheGroupShapeIsGroupWritableAndOtherwiseNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi := c.fs.files[filepath.Join(c.dir, string(wsA), "claude", ".credentials.json")]
-	if fi.Mode.Perm() != 0o660 || !fi.Access.Equal(FileACL(1005, true)) {
+	if fi.Mode.Perm() != 0o660 || !fi.Access.Equal(FileACL(tCont, true)) {
 		t.Errorf("daemon shape: %v %+v", fi.Mode.Perm(), fi.Access)
 	}
 }
@@ -398,14 +398,14 @@ func TestOptionBWithTheGroupShapeStillRendersTheSecretsThatSortAfterTheSeed(t *t
 		t.Fatal(err)
 	}
 	seed := filepath.Join(c.dir, string(wsA), "claude", ".credentials.json")
-	if fi := c.fs.files[seed]; fi.Mode.Perm() != 0o660 || !fi.Access.Equal(FileACL(1005, true)) {
+	if fi := c.fs.files[seed]; fi.Mode.Perm() != 0o660 || !fi.Access.Equal(FileACL(tCont, true)) {
 		t.Errorf("the seed: %v %+v", fi.Mode.Perm(), fi.Access)
 	}
 	later := filepath.Join(c.dir, string(wsA), "profile", "secrets", "zz_other")
 	if b, err := os.ReadFile(later); err != nil || string(b) != "other-value-12345" {
 		t.Fatalf("the secret after the seed was not rendered: %q %v", b, err)
 	}
-	if fi := c.fs.files[later]; fi.Mode.Perm() != 0o640 || !fi.Access.Equal(FileACL(1005, false)) {
+	if fi := c.fs.files[later]; fi.Mode.Perm() != 0o640 || !fi.Access.Equal(FileACL(tCont, false)) {
 		t.Errorf("the later secret's shape: %v %+v", fi.Mode.Perm(), fi.Access)
 	}
 	if got := c.st.recs[wsA].ProfileFiles; len(got) != 2 || got[0] != "claude_credentials" || got[1] != "zz_other" {

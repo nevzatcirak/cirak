@@ -163,6 +163,7 @@ const (
 	ReasonSecretMissing     = "secret_missing"      // a secret the workspace was rendered with is no longer in its profile (restart, HP2)
 	ReasonImage             = "workspace_image"     // the image is missing (the Bridge never pulls) or would run as root
 	ReasonOwnership         = "workspace_ownership" // the directories of a workspace are not as 7.1 pins them
+	ReasonUIDMap            = "workspace_uid_map"   // the container's own uid cannot be told from the daemon's map, or is one the plane refuses (CONTAINER-UID, #1763)
 	ReasonSessionUnknown    = "session_unknown"     // no running workspace listed this session (4.3)
 	ReasonSessionAmbiguous  = "session_ambiguous"   // two workspaces listed the same session ID: routed to neither
 	// ADR-038 A1 AG1 (D86 item 2 DQ1): the workspace agent's holder scan before a Claude start

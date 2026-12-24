@@ -129,25 +129,28 @@ func TraverseACL(d uint32) ACL {
 	return ACL{{ACLUserObj, PermR | PermW | PermX, 0}, {ACLUser, PermX, d}, {ACLGroupObj, 0, 0}, {ACLMask, PermX, 0}, {ACLOther, 0, 0}}
 }
 
-// WorkACL is the access list of `work/`, `claude/` and `opencode/`: the daemon (the container's root, whose files these are bound for) has all of it. Its mode reads 0770.
-func WorkACL(d uint32) ACL {
-	return ACL{{ACLUserObj, PermR | PermW | PermX, 0}, {ACLUser, PermR | PermW | PermX, d}, {ACLGroupObj, 0, 0}, {ACLMask, PermR | PermW | PermX, 0}, {ACLOther, 0, 0}}
+// WorkACL is the access list of `work/`, `claude/`, `opencode/` and `code/`: the container's own user (c, its mapped host uid, CONTAINER-UID #1763) has all of it, and the daemon (d, the
+// container's root) may only search it, which is what resolving the bind source of `claude/settings.json` needs; it no longer reads or writes what a workspace holds. Its mode reads 0770.
+func WorkACL(d, c uint32) ACL {
+	return ACL{{ACLUserObj, PermR | PermW | PermX, 0}, {ACLUser, PermX, d}, {ACLUser, PermR | PermW | PermX, c}, {ACLGroupObj, 0, 0}, {ACLMask, PermR | PermW | PermX, 0}, {ACLOther, 0, 0}}
 }
 
-// WorkDefaultACL is the default list of those directories, which everything made inside inherits whoever makes it (a container's sub-uid included): the Bridge and the daemon are the
-// only users named. It names them; it does not promise what they can do: the kernel makes a named entry's effective right the entry AND the mask, and the mask of a file made in a directory with a default list is that list's mask ANDed with the group bits of the mode the creator asked for (the umask is not applied). A file made with 0666 or a directory with 0777 gives the Bridge rw- or rwx, 0644 or 0755 only r-- or r-x (it can
-// read but not write, and in a directory not create or remove: W6's removal), 0600 or 0700 nothing at all (review #1673 P2-1).
-func WorkDefaultACL(b, d uint32) ACL {
-	return ACL{{ACLUserObj, PermR | PermW | PermX, 0}, {ACLUser, PermR | PermW | PermX, b}, {ACLUser, PermR | PermW | PermX, d}, {ACLGroupObj, 0, 0}, {ACLMask, PermR | PermW | PermX, 0}, {ACLOther, 0, 0}}
+// WorkDefaultACL is the default list of those directories, which everything made inside inherits whoever makes it: the Bridge and the container's user are the only users named (the
+// daemon is not: nothing inside is a bind source). It names them; it does not promise what they can do: the kernel makes a named entry's effective right the entry AND the mask, and the
+// mask of a file made in a directory with a default list is that list's mask ANDed with the group bits of the mode the creator asked for (the umask is not applied). A file made with 0666
+// or a directory with 0777 gives the Bridge rw- or rwx, 0644 or 0755 only r-- or r-x, 0600 or 0700 nothing at all (review #1673 P2-1): the Bridge's side of that is repaired for what the
+// Bridge must read (the wrapper's mask repair of the transcript tree, wsrun) and, for what the Bridge itself writes, by GrantTree.
+func WorkDefaultACL(b, c uint32) ACL {
+	return ACL{{ACLUserObj, PermR | PermW | PermX, 0}, {ACLUser, PermR | PermW | PermX, b}, {ACLUser, PermR | PermW | PermX, c}, {ACLGroupObj, 0, 0}, {ACLMask, PermR | PermW | PermX, 0}, {ACLOther, 0, 0}}
 }
 
-// FileACL is the list of a file the Bridge writes for the daemon to read (0640) or to read and write (0660).
-func FileACL(d uint32, write bool) ACL {
+// FileACL is the list of a file the Bridge writes for the container's user (c) to read (0640) or to read and write (0660): the pinned settings.json, a profile's files, a secret.
+func FileACL(c uint32, write bool) ACL {
 	p := PermR
 	if write {
 		p |= PermW
 	}
-	return ACL{{ACLUserObj, PermR | PermW, 0}, {ACLUser, p, d}, {ACLGroupObj, 0, 0}, {ACLMask, p, 0}, {ACLOther, 0, 0}}
+	return ACL{{ACLUserObj, PermR | PermW, 0}, {ACLUser, p, c}, {ACLGroupObj, 0, 0}, {ACLMask, p, 0}, {ACLOther, 0, 0}}
 }
 
 // SocketDirACL is the list of the daemon's socket directory: the Bridge may search it. SocketACL is the socket's: the Bridge may connect (read and write).
