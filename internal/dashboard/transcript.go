@@ -876,8 +876,7 @@ func (d *dash) filterControls(v *trView, base string, only int, f trFilter) {
 // trTailRow is one drawn entry of the terminal tail.
 type trTailRow struct {
 	Who, Time, TimeI string
-	Text             string   // prose only
-	HTML             rendered // prose only: Text as the closed Markdown subset
+	HTML             rendered // prose only: the shown text as the closed Markdown subset (the page prints this, never the raw text)
 	Tool             string   // a tool use: the name
 	Result           bool     // a tool result: a marker, never its text
 }
@@ -917,7 +916,6 @@ func (d *dash) terminalTailView(v *trView, m TranscriptModel) *trView {
 				t = strings.ToValidUTF8(t[:budget], "") + "…"
 			}
 			budget -= len(t)
-			row.Text = t
 			row.HTML = renderMarkdown(t)
 		case "tool_use":
 			name, _ := d.transcriptText(e.Tool, trMaxToolName)

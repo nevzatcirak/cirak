@@ -399,13 +399,19 @@ func TestATokenAcrossTheTitleCutIsRedactedWholeNotCutIntoAPrefix(t *testing.T) {
 	}
 }
 
-// #1638 P3-2: no markup is made outside markdown.go and runstrip.go (a conversion to template.HTML), and the fields that hold the Markdown output are typed with the alias.
+// #1638 P3-2 / #1677 P3-1: no markup is made outside markdown.go and runstrip.go (a conversion to template.HTML or to the alias rendered), and every struct field of either type, whatever
+// its name, is on a short list: a new one must be reviewed on purpose (it is the one place text could reach the page unescaped).
 func TestTemplateHTMLIsMadeOnlyWhereTheTextIsEscaped(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatal("no source files", err)
 	}
-	field := regexp.MustCompile(`^\s+(HTML|PromptHTML)\s+(\S+)`)
+	// a field line: one or more names, then the type
+	field := regexp.MustCompile(`^\s+([A-Za-z_][A-Za-z0-9_]*(?:,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s+(template\.HTML|rendered)\b`)
+	allowed := map[string]string{ // file: name -> type
+		"transcript.go:HTML": "rendered", "transcript.go:PromptHTML": "rendered", "timeline_view.go:HTML": "rendered", "transcript.go:Strip": "template.HTML", "views.go:HTML": "rendered",
+	}
+	seen := map[string]bool{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -415,12 +421,27 @@ func TestTemplateHTMLIsMadeOnlyWhereTheTextIsEscaped(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(line, "template.HTML(") && f != "markdown.go" && f != "runstrip.go" {
-				t.Errorf("%s:%d converts to template.HTML outside markdown.go and runstrip.go", f, i+1)
+			code := line
+			if c := strings.Index(code, "//"); c >= 0 {
+				code = code[:c]
 			}
-			if m := field.FindStringSubmatch(line); m != nil && m[2] != "rendered" {
-				t.Errorf("%s:%d: the field %s is typed %s, want the alias rendered", f, i+1, m[1], m[2])
+			if (strings.Contains(code, "template.HTML(") || regexp.MustCompile(`\brendered\(`).MatchString(code)) && f != "markdown.go" && f != "runstrip.go" {
+				t.Errorf("%s:%d converts to template.HTML or rendered outside markdown.go and runstrip.go", f, i+1)
 			}
+			if m := field.FindStringSubmatch(code); m != nil && f != "markdown.go" && f != "runstrip.go" {
+				for _, name := range strings.Split(strings.ReplaceAll(m[1], " ", ""), ",") {
+					key := f + ":" + name
+					seen[key] = true
+					if allowed[key] != m[2] {
+						t.Errorf("%s:%d: the field %s is typed %s: not on the list of fields that hold ready markup", f, i+1, key, m[2])
+					}
+				}
+			}
+		}
+	}
+	for key := range allowed {
+		if !seen[key] {
+			t.Errorf("the list names %s and no such field exists: the pin is out of date", key)
 		}
 	}
 }
