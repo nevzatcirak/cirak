@@ -106,24 +106,32 @@ func (a *lifeAudit) all() []string {
 }
 
 type lifeChild struct {
-	exit   runner.Exit
-	waited bool
+	exit     runner.Exit
+	waited   bool
+	signals  []runner.Signal
+	signalMu sync.Mutex
 }
 
 func (c *lifeChild) Stdout() io.Reader              { return strings.NewReader("") }
 func (c *lifeChild) WriteStdin([]byte) (int, error) { return 0, nil }
 func (c *lifeChild) CloseStdin() error              { return nil }
-func (c *lifeChild) Signal(runner.Signal) error     { return nil }
-func (c *lifeChild) Wait() runner.Exit              { c.waited = true; return c.exit }
-func (c *lifeChild) GroupEmpty() (bool, error)      { return true, nil }
-func (c *lifeChild) Pid() int                       { return 0 }
-func (c *lifeChild) Stderr() []byte                 { return nil }
+func (c *lifeChild) Signal(sg runner.Signal) error {
+	c.signalMu.Lock()
+	defer c.signalMu.Unlock()
+	c.signals = append(c.signals, sg)
+	return nil
+}
+func (c *lifeChild) Wait() runner.Exit         { c.waited = true; return c.exit }
+func (c *lifeChild) GroupEmpty() (bool, error) { return true, nil }
+func (c *lifeChild) Pid() int                  { return 0 }
+func (c *lifeChild) Stderr() []byte            { return nil }
 
 type lifeInner struct {
 	mu     sync.Mutex
 	starts int
 	order  *lifeDaemon
 	child  *lifeChild
+	err    error // returned with the child (nil child and err: a plain refusal)
 }
 
 func (s *lifeInner) Start(runner.Spec) (runner.Child, error) {
@@ -135,7 +143,10 @@ func (s *lifeInner) Start(runner.Spec) (runner.Child, error) {
 		s.order.events = append(s.order.events, "child")
 		s.order.mu.Unlock()
 	}
-	return s.child, nil
+	if s.child == nil {
+		return nil, s.err // never a typed nil in the interface
+	}
+	return s.child, s.err
 }
 
 type lifeRig struct {
@@ -412,5 +423,53 @@ func TestAfterCloseTheLoopTicksNoMore(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	if s, _ := r.d.Status(context.Background(), r.id); s != workspace.StatusRunning {
 		t.Error("the loop stopped a workspace after Close")
+	}
+}
+
+// #1636 P3-1: every refused start (the inner spawner's refusal, a failed health check, the start cap) gives back the submitting count, so one refused autostart does not keep the
+// workspace busy, and so never idle-stopped, until the Bridge restarts.
+func TestARefusedStartGivesBackTheSubmittingCount(t *testing.T) {
+	ctx := context.Background()
+	for name, setup := range map[string]func(r *lifeRig){
+		"inner refusal": func(r *lifeRig) { r.inner.child, r.inner.err = nil, errors.New("refused") },
+		"no child":      func(r *lifeRig) { r.inner.child = nil },
+		"health":        func(r *lifeRig) { r.d.healthy = false; r.d.st[r.id] = workspace.StatusStopped },
+	} {
+		r := newLifeRig(t, workspace.StatusRunning)
+		setup(r)
+		if _, err := r.sp.Start(r.spec()); err == nil {
+			t.Fatalf("%s: the start was not refused", name)
+		}
+		if a, err := r.life.act.Activity(ctx, r.id); err != nil || a.Submitting != 0 || a.Running != 0 || a.Unknown != 0 {
+			t.Errorf("%s: activity after a refused start %+v (%v), want none", name, a, err)
+		}
+	}
+}
+
+// #1635 F1: an inner spawner that returns a child together with an error has started something the runner will never reap; the workspace stays busy (its end is unknown) and is
+// never idle-stopped under it, and the child is asked to stop.
+func TestAChildReturnedWithAnErrorKeepsTheWorkspaceBusy(t *testing.T) {
+	ctx := context.Background()
+	r := newLifeRig(t, workspace.StatusRunning)
+	r.inner.err = errors.New("started, then failed")
+	if c, err := r.sp.Start(r.spec()); err == nil || c != nil {
+		t.Fatalf("child %v err %v, want the error and no child", c, err)
+	}
+	a, _ := r.life.act.Activity(ctx, r.id)
+	if a.Submitting != 0 || a.Unknown != 1 || !a.GuardHeld {
+		t.Errorf("activity %+v, want one unknown run that holds the workspace", a)
+	}
+	r.inner.child.signalMu.Lock()
+	sigs := append([]runner.Signal(nil), r.inner.child.signals...)
+	r.inner.child.signalMu.Unlock()
+	if len(sigs) != 1 || sigs[0] != runner.SigTerm {
+		t.Errorf("signals %v, want one SigTerm", sigs)
+	}
+	r.advance(3 * time.Hour)
+	if err := r.life.mgr.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
+		t.Error("the workspace was idle-stopped under a child nobody reaps")
 	}
 }
