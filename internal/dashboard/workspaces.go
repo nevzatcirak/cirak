@@ -1,0 +1,377 @@
+package dashboard
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"html/template"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ADR-038 A6 TF1b: the workspace list and page, READ-ONLY. The pages come from a read-only source (one method, pinned by a test); they show names, states, counts and times, and
+// nothing else: no path, no container, no mount, no daemon text, no value. They carry no script of their own, no form and no write control: start, stop, create and delete are
+// later slices (TF1c to TF1h) with a write socket of their own. Without the docker provider the source is nil and both routes answer 404.
+
+// WorkspaceRow is one workspace as the page shows it. Every string is a closed word or a short name the page re-checks; the page never trusts a source to have checked it.
+type WorkspaceRow struct {
+	ID       string
+	Name     string
+	Template string
+
+	Record      string // the Bridge's record: creating, running, stopped, dormant, deleted, failed, unknown
+	Daemon      string // the provider's word, same set
+	DaemonKnown bool   // false: the daemon did not answer or does not know the workspace
+	Drift       bool   // the record and the daemon disagree
+	Reason      string // the closed word of the last refusal of a start, when the Bridge knows it; empty: none recorded
+
+	LastUse time.Time
+
+	SessionsKnown   bool
+	Sessions        int
+	SessionsRunning int
+
+	Profile        string
+	ProfileVersion int
+	ProfileStale   bool
+	ProfileFiles   []string // names only
+}
+
+// WorkspacesModel is what a source of the pages returns, newest use first.
+type WorkspacesModel struct {
+	Rows []WorkspaceRow
+	Now  time.Time
+}
+
+// WorkspacesSource is the read-only reader of the workspace pages. Its method set is one read, pinned by a test.
+type WorkspacesSource interface {
+	Workspaces(ctx context.Context) (WorkspacesModel, error)
+}
+
+const (
+	workspacesRoute   = "/workspaces"
+	workspacesPrefix  = "/workspaces/"
+	maxWorkspaceRows  = 200
+	maxWorkspaceFiles = 32
+	maxWorkspaceName  = 64
+)
+
+var (
+	workspaceIDRe   = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
+	workspaceWordRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+	workspaceFileRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	workspaceStates = map[string]bool{"creating": true, "running": true, "stopped": true, "dormant": true, "deleted": true, "failed": true}
+)
+
+// workspaceReasonSentences are the words of A6 5.2: what happened and what to do, and who does it. The key is the closed word; the word itself is never shown where its sentence is.
+// A reason that is not here shows the generic line. The list is pinned against the reasons a start or a delete can answer by a test.
+var workspaceReasonSentences = map[string]string{
+	"workspace_image":                 "The worker image is missing. The operator builds it once: deploy/cirak-worker/README.md.",
+	"apps_volume":                     "The volume with Cirak's parts is missing or is not the pinned one. The operator runs cirak workspace apps build and pins it once.",
+	"daemon_socket":                   "The container daemon is not the private one Cirak needs. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md).",
+	"daemon_not_rootless":             "The container daemon is not the private one Cirak needs. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md).",
+	"profile_missing":                 "The profile this template names is gone. Open Profiles and make it, or pick another template.",
+	"secret_expired":                  "A key of the profile is out of date or gone. Open the profile and set it again, then restart the workspace.",
+	"secret_missing":                  "A key of the profile is out of date or gone. Open the profile and set it again, then restart the workspace.",
+	"profile_untrusted":               "An untrusted template may not use a profile with a key. Pick a profile without one.",
+	"profile_secrets":                 "Keys in workspaces are not switched on yet. The operator opens that once (workspace.profile_secrets).",
+	"claude_auth_default":             "Keys in workspaces are not switched on yet. The operator opens that once (workspace.profile_secrets).",
+	"workspace_quota":                 "There is no room: the disk or the workspace count is at its limit. Delete a workspace you no longer need.",
+	"workspace_busy":                  "An agent is still working in it. Wait, or stop the run first.",
+	"workspace_ownership":             "The folders of this workspace are not owned the way Cirak expects, so it was not started. The operator checks the state directory once (docs/runbooks/ADR-038-A1-docker-live-check.md). A workspace made before CONTAINER-UID shows this too: delete it and create it again.",
+	"app_cannot_run":                  "A Cirak part does not run in this workspace's image, so it was not started. Pick a template with the standard worker image, or have the operator rebuild the image (deploy/cirak-worker/README.md).",
+	"profile_invalid":                 "A setting of the profile is outside what a workspace accepts. Open the profile, fix the field named there, then start again.",
+	"workspace_has_stashes":           "Delete is blocked: the workspace has stashed changes. Nothing was removed.",
+	"workspace_export_unverified":     "Delete is blocked: the export of its files could not be verified. Nothing was removed.",
+	"workspace_sessions_not_archived": "Delete is blocked: a session of this workspace is not archived yet. Nothing was removed.",
+	"workspace_proxy":                 "The network proxy is not running. The operator restarts Cirak.",
+}
+
+// wsState is what one row says in words: a label, a chip class, the sentence of the page and the one line of the list.
+type wsState struct {
+	Label, Class, Sentence string
+}
+
+func workspaceWord(s string) string {
+	if workspaceStates[s] {
+		return s
+	}
+	return ""
+}
+
+// workspaceReasonText is the sentence for a failed start: the table's, the generic line with the closed word, or "not recorded".
+func workspaceReasonText(reason string) string {
+	if s, ok := workspaceReasonSentences[reason]; ok {
+		return s
+	}
+	if workspaceWordRe.MatchString(reason) {
+		return "The workspace could not start. Reason: " + reason
+	}
+	return "The workspace could not start. Reason not recorded."
+}
+
+func workspaceStateOf(r WorkspaceRow) (st wsState, reasonText string) {
+	rec := workspaceWord(r.Record)
+	dmn := ""
+	if r.DaemonKnown {
+		dmn = workspaceWord(r.Daemon)
+	}
+	notFound := wsState{"Not found in the daemon", "chip chip--warn", "The daemon does not know this workspace" + recordSaid(rec) + ". The operator checks the daemon (docs/runbooks/ADR-038-A1-docker-live-check.md)."}
+	switch {
+	case rec == "failed" || (r.DaemonKnown && dmn == "failed"):
+		return wsState{"Failed", "chip chip--error", "The workspace could not start."}, workspaceReasonText(r.Reason)
+	case rec == "creating" || (r.DaemonKnown && dmn == "creating"):
+		return wsState{"Creating", "chip chip--info", "The workspace is being made."}, ""
+	case r.DaemonKnown && dmn == "":
+		return wsState{"State not known", "chip chip--warn", "The state of this workspace is not known."}, ""
+	case r.DaemonKnown && dmn == "running":
+		return wsState{"Running", "chip chip--ok", "The workspace is running."}, ""
+	case r.DaemonKnown && dmn == "stopped" && rec == "dormant", !r.DaemonKnown && rec == "dormant":
+		return wsState{"Dormant", "chip chip--secondary", "The workspace is dormant: its container is down and its files are kept."}, ""
+	case r.DaemonKnown && dmn == "stopped":
+		return wsState{"Stopped", "chip chip--secondary", "The workspace is stopped. It starts again when an agent is asked to work in it."}, ""
+	case rec == "deleted" && !r.DaemonKnown:
+		return wsState{"Deleted", "chip chip--secondary", "The workspace was deleted."}, ""
+	case !r.DaemonKnown && rec == "":
+		return wsState{"State not known", "chip chip--warn", "The state of this workspace is not known."}, ""
+	}
+	return notFound, ""
+}
+
+func recordSaid(rec string) string {
+	if rec == "" {
+		return ""
+	}
+	return " (the record says " + rec + ")"
+}
+
+type wsCard struct {
+	ID, Href, Name, Template string
+	State                    wsState
+	Reason                   string
+	DriftText                string
+	Used, SessionsText       string
+	Stale                    bool
+}
+
+type wsPage struct {
+	Title string
+	topBar
+	Note        string
+	Cards       []wsCard
+	Empty       bool
+	One         *wsOne
+	More        int
+	MoreText    string
+	StaleText   string
+	NoProfile   string
+	ProfileHref string
+}
+
+type wsOne struct {
+	wsCard
+	Disk, ActionsText string
+	Profile           string
+	ProfileVersion    int
+	ProfileOdd        bool
+	Files             []string
+}
+
+const workspaceStaleText = "The profile changed after this workspace started. Restart it to apply."
+
+func sessionsText(r WorkspaceRow) string {
+	switch {
+	case !r.SessionsKnown:
+		return "Sessions not known"
+	case r.Sessions <= 0:
+		return "No sessions"
+	case r.Sessions == 1:
+		return "1 session, " + strconv.Itoa(clampInt(r.SessionsRunning, 0, 1)) + " running"
+	}
+	return fmt.Sprintf("%d sessions, %d running", clampInt(r.Sessions, 0, 1<<20), clampInt(r.SessionsRunning, 0, r.Sessions))
+}
+
+func clampInt(n, lo, hi int) int {
+	if n < lo {
+		return lo
+	}
+	if n > hi {
+		return hi
+	}
+	return n
+}
+
+func (d *dash) workspaceCard(now time.Time, r WorkspaceRow) wsCard {
+	st, reason := workspaceStateOf(r)
+	c := wsCard{ID: r.ID, Href: workspacesPrefix + r.ID, Name: capText(r.Name, maxWorkspaceName), Template: capText(r.Template, 40), State: st, Reason: reason,
+		Used: "Never used", SessionsText: sessionsText(r), Stale: r.ProfileStale}
+	if !r.LastUse.IsZero() {
+		c.Used = "Used " + relTime(now, r.LastUse)
+	}
+	if rec, dmn := workspaceWord(r.Record), workspaceWord(r.Daemon); r.Drift && r.DaemonKnown && rec != "" && dmn != "" && rec != dmn {
+		c.DriftText = "The record says " + rec + " but the daemon says " + dmn + "."
+	}
+	if c.Name == "" {
+		c.Name = "workspace"
+	}
+	return c
+}
+
+func (d *dash) workspacesHandler(one bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if d.workspaces == nil {
+			http.NotFound(w, r)
+			return
+		}
+		id := ""
+		if one {
+			id = strings.TrimPrefix(r.URL.Path, workspacesPrefix)
+			if !workspaceIDRe.MatchString(id) {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		v := wsPage{Title: "Workspaces - Cirak", topBar: d.topBarFor(r.Context(), "workspaces")}
+		status := http.StatusOK
+		m, err := d.workspaces.Workspaces(r.Context())
+		if err != nil {
+			v.Note = "The workspaces could not be read just now. Nothing was changed."
+			status = http.StatusServiceUnavailable
+		} else {
+			now := m.Now
+			if now.IsZero() {
+				now = time.Now()
+			}
+			rows := m.Rows
+			if len(rows) > maxWorkspaceRows {
+				v.More = len(rows) - maxWorkspaceRows
+				v.MoreText = fmt.Sprintf("%d more workspaces are not listed.", v.More)
+				rows = rows[:maxWorkspaceRows]
+			}
+			if one {
+				found := false
+				for _, row := range rows {
+					if row.ID != id {
+						continue
+					}
+					found = true
+					o := &wsOne{wsCard: d.workspaceCard(now, row), Disk: "not measured", ActionsText: "Start, stop and delete are not available from the console yet."}
+					switch {
+					case row.Profile == "":
+					case profileNameRe.MatchString(row.Profile):
+						o.Profile, o.ProfileVersion = row.Profile, clampInt(row.ProfileVersion, 0, 1<<30)
+					default:
+						o.ProfileOdd = true
+					}
+					for _, f := range row.ProfileFiles {
+						if len(o.Files) >= maxWorkspaceFiles {
+							break
+						}
+						if workspaceFileRe.MatchString(f) {
+							o.Files = append(o.Files, f)
+						}
+					}
+					v.One, v.Title = o, capText(o.Name, maxWorkspaceName)+" - Cirak"
+				}
+				if !found {
+					http.NotFound(w, r)
+					return
+				}
+			} else {
+				for _, row := range rows {
+					if workspaceIDRe.MatchString(row.ID) {
+						v.Cards = append(v.Cards, d.workspaceCard(now, row))
+					}
+				}
+				v.Empty = len(v.Cards) == 0
+			}
+		}
+		v.StaleText = workspaceStaleText
+		var buf bytes.Buffer
+		if workspacesTemplate.Execute(&buf, v) != nil {
+			http.Error(w, "page unavailable", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(status)
+		_, _ = w.Write(buf.Bytes())
+	})
+}
+
+var workspacesTemplate = template.Must(template.New("ws").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+{{if .Note}}<h1 id="h-main">Workspaces</h1>
+<div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
+{{else if .One}}<h1 id="h-main">{{.One.Name}}</h1>
+<p class="label"><a href="/workspaces">All workspaces</a> · <code>{{.One.ID}}</code></p>
+<div class="card ws-card">
+<h2>State</h2>
+<p><span class="{{.One.State.Class}}">{{.One.State.Label}}</span></p>
+<p>{{.One.State.Sentence}}</p>
+{{if .One.Reason}}<p>{{.One.Reason}}</p>
+{{end}}{{if .One.DriftText}}<p class="label">{{.One.DriftText}}</p>
+{{end}}{{if .One.Stale}}<p class="chip chip--warn chip--wrap">{{$.StaleText}}</p>
+{{end}}</div>
+<div class="card">
+<h2>Template</h2>
+<p class="ws-meta"><span class="label">Template</span> {{.One.Template}}</p>
+<p class="ws-meta"><span class="label">{{.One.Used}}</span></p>
+<h2>Disk</h2>
+<p class="ws-meta"><span class="label">Disk</span> {{.One.Disk}}</p>
+</div>
+<div class="card">
+<h2>Sessions</h2>
+<p>{{.One.SessionsText}}</p>
+</div>
+<div class="card">
+<h2>Open ports</h2>
+<p class="label" id="ws-ports">Not available yet</p>
+<h2>VS Code</h2>
+<p class="label" id="ws-vscode">Not available yet</p>
+</div>
+<div class="card">
+<h2>Profile</h2>
+{{if .One.Profile}}<p><a href="/profiles/{{.One.Profile}}">{{.One.Profile}}</a>, version {{.One.ProfileVersion}}</p>
+{{if .One.Files}}<p class="label">Files bound under /run/secrets (names only):</p>
+<ul>
+{{range .One.Files}}<li><code>{{.}}</code></li>
+{{end}}</ul>{{end}}{{else if .One.ProfileOdd}}<p class="label">A profile is recorded under a name this page does not show.</p>
+{{else}}<p class="label">No profile was applied to this workspace.</p>
+{{end}}{{if .One.Stale}}<p>{{$.StaleText}}</p>
+{{end}}</div>
+<div class="card">
+<h2>Actions</h2>
+<p class="label">{{.One.ActionsText}}</p>
+</div>
+{{else if .Empty}}<h1 id="h-main">Workspaces</h1>
+<div class="card"><div class="state"><h2>No workspace yet.</h2><p>A workspace is a container where an agent works on one repository. Creating one from the console is not available yet; ask Chat to open a repository.</p></div></div>
+{{else}}<h1 id="h-main">Workspaces</h1>
+{{range .Cards}}<div class="card ws-card">
+<h2><a href="{{.Href}}">{{.Name}}</a></h2>
+<p class="label"><code>{{.ID}}</code></p>
+<p><span class="{{.State.Class}}">{{.State.Label}}</span> {{.Used}}</p>
+{{if .Reason}}<p>{{.Reason}}</p>
+{{end}}{{if .DriftText}}<p class="label">{{.DriftText}}</p>
+{{end}}<p class="label">{{.Template}} · {{.SessionsText}}</p>
+{{if .Stale}}<p class="chip chip--warn chip--wrap">{{$.StaleText}}</p>
+{{end}}</div>
+{{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
+</main>
+</body>
+</html>
+`))

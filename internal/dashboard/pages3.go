@@ -79,7 +79,7 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 // mode, the token-expiry badge. A Source that cannot answer just leaves the badge out: the page never fails for it.
 func (d *dash) decorate(ctx context.Context, p *page) {
 	tb := d.topBarFor(ctx, p.Active)
-	p.TopLabel, p.Operator, p.TopBadge, p.Profiles = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles
+	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces
 }
 
 // topBar is what the header of every page needs (task #1646): the one header template (siteHeader) reads these names, so the pages that are not the shell's
@@ -90,10 +90,12 @@ type topBar struct {
 	Operator string
 	TopBadge *topBadge
 	Profiles bool // the profile store is configured: the menu has a Profiles item
+	// Workspaces: the docker provider is there (ADR-038 A6 TF1b): the menu has a Workspaces item
+	Workspaces bool
 }
 
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {
-	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Profiles: d.profiles != nil}
+	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil}
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadge(d.now().UTC(), *h.TokenExpires)
 		tb.TopBadge = &b

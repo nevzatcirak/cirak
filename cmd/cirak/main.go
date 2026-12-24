@@ -283,7 +283,7 @@ func main() {
 		log.Print("CIRAK_PERMISSION_INCARNATION=observed has no effect: CIRAK_PERMISSION_RELAY=off starts no tracker")
 	}
 	startNotices = previousStopRow(env) // task #1491: the Previous stop row of the Health page, from the run record and the manager's stop time
-	dash, err := openDashboard(env, func() dashboard.Source { return mcpServer.DashboardSource(nil) })
+	dash, err := openDashboardWith(env, func() dashboard.Source { return mcpServer.DashboardSource(nil) }, workspacePagesSource(env, wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}
