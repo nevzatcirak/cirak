@@ -97,6 +97,13 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 		child, e = s.inner.Start(sp)
 		return e
 	})
+	if err != nil && child != nil {
+		// #1635 F1: the runner never reaps a child that came with an error. Its end is unknown, so it holds the workspace for good (never idle-stopped under it), and it is asked
+		// to stop.
+		s.act.with(id, func(c *workspaceCount) { c.submitting--; c.unknown++ })
+		_ = child.Signal(runner.SigTerm)
+		return nil, err
+	}
 	if err != nil || child == nil {
 		s.act.with(id, func(c *workspaceCount) { c.submitting-- })
 		if err == nil {
