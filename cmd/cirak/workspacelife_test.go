@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -466,8 +468,16 @@ func TestAChildReturnedWithAnErrorKeepsTheWorkspaceBusy(t *testing.T) {
 	ctx := context.Background()
 	r := newLifeRig(t, workspace.StatusRunning)
 	r.inner.err = errors.New("started, then failed")
+	var logs bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prev) })
 	if c, err := r.sp.Start(r.spec()); err == nil || c != nil {
 		t.Fatalf("child %v err %v, want the error and no child", c, err)
+	}
+	// #1710 P3-2: the operator learns why the workspace is never idle-stopped (one line, the workspace's ID only)
+	if l := logs.String(); !strings.Contains(l, string(r.id)) || !strings.Contains(l, "never idle-stopped") || strings.Count(l, "\n") != 1 {
+		t.Errorf("log %q, want one line that names the workspace held by a child nobody reaps", l)
 	}
 	a, _ := r.life.act.Activity(ctx, r.id)
 	if a.Submitting != 0 || a.Unknown != 1 || !a.GuardHeld {
@@ -493,14 +503,18 @@ func TestAChildReturnedWithAnErrorKeepsTheWorkspaceBusy(t *testing.T) {
 func TestIdleTicksRacingWithRunsNeverSendToAStoppedWorkspace(t *testing.T) {
 	ctx := context.Background()
 	r := newLifeRig(t, workspace.StatusRunning)
-	var bad atomic.Int32
+	var bad, live atomic.Int32
 	r.inner.check = func() {
 		if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
 			bad.Add(1)
 		}
+		live.Add(1) // inside Prompt's send, under the manager's lock: this child exists from here until its run is asked to end
 	}
+	// At a stop no child may exist and none may be counted running. Submitting is NOT asserted here (#1710 P2-1): lifeSpawner.Start counts a run as submitting before it waits
+	// for the manager's lock, so a stop sees the runs that queue behind it; none of them has sent anything, and each starts the workspace again before it sends. A child that
+	// exists keeps the evidence busy (submitting, then running, until it ends), so live > 0 at a stop is a stop under a run in flight.
 	r.d.onStop = func() {
-		if a, _ := r.life.act.Activity(ctx, r.id); a.Running > 0 || a.Submitting > 0 {
+		if a, _ := r.life.act.Activity(ctx, r.id); a.Running > 0 || live.Load() > 0 {
 			bad.Add(1)
 		}
 	}
@@ -534,6 +548,7 @@ func TestIdleTicksRacingWithRunsNeverSendToAStoppedWorkspace(t *testing.T) {
 					time.Sleep(time.Millisecond)
 					continue // a start refused by the start cap is fine; what matters is what was sent
 				}
+				live.Add(-1) // before Wait: until Wait returns the run is still counted running, so a stop cannot fall between the two
 				c.Wait()
 				time.Sleep(2 * time.Millisecond) // gaps in which the ticks find the workspace idle and stop it
 			}
