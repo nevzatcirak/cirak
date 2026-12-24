@@ -503,8 +503,8 @@ reachable without a create path. Waits for: #1528 and DQ-4.
 
 ### 5.1 Idle stop and restart (W5)
 
-**RUNNABLE** by hand (stop and start the probe container and time them) and, since WIRE-1f (#1588), **RUNNABLE** through the Bridge for the idle stop (see below); the restart on the next prompt through the Bridge still
-waits for a session in a workspace (WIRE-1e part 2). Who: `cirak-ws`. Console: yes (stop and start of a workspace are console buttons in A2).
+**RUNNABLE** by hand (stop and start the probe container and time them) and, since WIRE-1f (#1588), **RUNNABLE** through the Bridge for the idle stop (see below), once a workspace is registered: since WIRE-1e part 2 (#1642) a `create_session` on a templated root makes and registers it (before that no tool registered one). The restart on the next prompt
+through the Bridge is RUNNABLE the same way; both have run only against the fake daemon, never on this host. Who: `cirak-ws`. Console: yes (stop and start of a workspace are console buttons in A2).
 
 ```
 # root starts; runs as cirak-ws
