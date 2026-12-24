@@ -105,7 +105,7 @@ func newExecRig(t *testing.T, mod func(*Config)) *execRig {
 			mod(c)
 		}
 	})
-	r.fs.files[dir] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}
+	r.fs.files[dir] = stateDirInfo()
 	for _, d := range []string{"work/sub", "claude"} {
 		if err := os.MkdirAll(filepath.Join(dir, string(wsA), d), 0o700); err != nil {
 			t.Fatal(err)
@@ -441,32 +441,32 @@ func TestThePinnedSettingsFileIsReadOnlyInTheContainer(t *testing.T) {
 	}
 }
 
-// PinDirs makes the settings file the mount needs (owned by the Bridge, the dedicated group, 0640: the container reads it, nobody but the Bridge writes it) and only
+// PinDirs makes the settings file the mount needs (owned by the Bridge, 0640 with exactly the daemon's read entry: the container reads it, nobody but the Bridge writes it) and only
 // verifies one that exists.
 func TestPinDirsMakesAndVerifiesTheSettingsFile(t *testing.T) {
 	f := newFakeFS()
-	if err := PinDirs(f, state, wsA, "cirak-wsx", 1000, 1000); err != nil {
+	if err := PinDirs(f, state, wsA, 1005, 1000); err != nil {
 		t.Fatal(err)
 	}
 	p := state + "/" + string(wsA) + "/claude/settings.json"
 	i, ok := f.files[p]
-	if !ok || !i.Mode.IsRegular() || i.Mode.Perm() != 0o640 || i.UID != 1000 || i.GID != 2000 {
+	if !ok || !i.Mode.IsRegular() || i.Mode.Perm() != 0o640 || i.UID != 1000 || !i.Access.Equal(FileACL(1005, false)) {
 		t.Fatalf("settings file %+v %v", i, ok)
 	}
 	for name, bad := range map[string]FileInfo{
 		"a link":          {Mode: os.ModeSymlink | 0o777, UID: 1000, GID: 2000},
-		"group-writable":  {Mode: 0o660, UID: 1000, GID: 2000},
-		"another owner":   {Mode: 0o640, UID: 1005, GID: 2000},
-		"another group":   {Mode: 0o640, UID: 1000, GID: 1000},
-		"readable by all": {Mode: 0o644, UID: 1000, GID: 2000},
+		"group-writable":  {Mode: 0o660, UID: 1000, GID: 2000, Access: FileACL(1005, false)},
+		"another owner":   {Mode: 0o640, UID: 1005, GID: 2000, Access: FileACL(1005, false)},
+		"the old group":   {Mode: 0o640, UID: 1000, GID: 2000},
+		"readable by all": {Mode: 0o644, UID: 1000, GID: 2000, Access: FileACL(1005, false)},
 		"a directory":     {Mode: os.ModeDir | 0o750, UID: 1000, GID: 2000},
 	} {
 		g := newFakeFS()
-		if err := PinDirs(g, state, wsA, "cirak-wsx", 1000, 1000); err != nil {
+		if err := PinDirs(g, state, wsA, 1005, 1000); err != nil {
 			t.Fatal(err)
 		}
 		g.files[p] = bad
-		if err := PinDirs(g, state, wsA, "cirak-wsx", 1000, 1000); err == nil {
+		if err := PinDirs(g, state, wsA, 1005, 1000); err == nil {
 			t.Errorf("%s settings file accepted", name)
 		}
 	}

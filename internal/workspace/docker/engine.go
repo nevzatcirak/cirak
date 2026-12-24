@@ -50,6 +50,11 @@ var (
 	reExecStart    = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
 	reExecJSON     = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
 	reExecID       = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// CN2 (ADR-038 A4 3.2): the login helper's own throwaway container, `cirak-cn-` and 26 base32 characters: start, stop, inspect, remove and one exec. No kill, update, logs, attach or archive.
+	reCnName      = regexp.MustCompile(`^cirak-cn-[a-z2-7]{26}$`)
+	reCnContainer = regexp.MustCompile(`^/containers/cirak-cn-[a-z2-7]{26}/(start|stop|json)$`)
+	reCnDelete    = regexp.MustCompile(`^/containers/cirak-cn-[a-z2-7]{26}$`)
+	reCnExecNew   = regexp.MustCompile(`^/containers/cirak-cn-[a-z2-7]{26}/exec$`)
 )
 
 // allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, `GET /images/{ref}/json`, `POST /networks/create`,
@@ -68,11 +73,11 @@ func allowed(method, path string) bool {
 	}
 	switch method {
 	case "GET":
-		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && reContainer.MatchString(path) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
+		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
 	case "DELETE": // W6: a workspace's own container (harness or proxy) and its own network (workspace or egress), without a query
-		return reDelContainer.MatchString(path) || reDelNetwork.MatchString(path)
+		return reDelContainer.MatchString(path) || reDelNetwork.MatchString(path) || reCnDelete.MatchString(path)
 	case "POST":
-		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reExecStart.MatchString(path)
+		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)
 	}
 	return false
 }
@@ -319,6 +324,16 @@ func (e *Engine) InspectExec(ctx context.Context, id string) (execInfo, error) {
 // StartExec starts an exec instance attached: the connection is upgraded (101) and becomes the raw stream, the exec's stdin one way and its multiplexed stdout and stderr
 // the other. It is a connection of its own, made by the same dial and peer check as every call, with no deadline: the run cap is the wrapper's, in the container.
 func (e *Engine) StartExec(ctx context.Context, id string) (net.Conn, *bufio.Reader, error) {
+	return e.startExec(ctx, id, false)
+}
+
+// StartExecTTY is StartExec with a pseudo-terminal (CN2: the login helper's one exec). The stream is raw (not multiplexed) and carries input and output; every other caller keeps
+// StartExec and its `"Tty":false`.
+func (e *Engine) StartExecTTY(ctx context.Context, id string) (net.Conn, *bufio.Reader, error) {
+	return e.startExec(ctx, id, true)
+}
+
+func (e *Engine) startExec(ctx context.Context, id string, tty bool) (net.Conn, *bufio.Reader, error) {
 	path := "/exec/" + id + "/start"
 	if !allowed(http.MethodPost, path) {
 		e.refused.Add(1)
@@ -333,6 +348,9 @@ func (e *Engine) StartExec(ctx context.Context, id string) (net.Conn, *bufio.Rea
 		return nil, nil, errors.New("the daemon cannot be reached")
 	}
 	body := `{"Detach":false,"Tty":false}`
+	if tty {
+		body = `{"Detach":false,"Tty":true}`
+	}
 	req := "POST /" + APIVersion + path + " HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n" +
 		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
 	_ = conn.SetDeadline(time.Now().Add(callTimeout))
@@ -352,4 +370,30 @@ func (e *Engine) StartExec(ctx context.Context, id string) (net.Conn, *bufio.Rea
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return conn, br, nil
+}
+
+// CreateConnectContainer makes the login helper's container (CN2). The name must be the helper's own (`cirak-cn-` and 26 base32 characters) and the body is the closed ConnectBody.
+func (e *Engine) CreateConnectContainer(ctx context.Context, name string, body ConnectBody) error {
+	if !reCnName.MatchString(name) {
+		e.refused.Add(1)
+		return errNotAllowed
+	}
+	return e.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, nil)
+}
+
+// ListConnectContainers lists the names of every container labelled `cirak.connect=1` (running or not) that has the helper's own name shape.
+func (e *Engine) ListConnectContainers(ctx context.Context) ([]string, error) {
+	l, err := e.ListByLabel(ctx, "cirak.connect", "1")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, c := range l {
+		for _, n := range c.Names {
+			if n = strings.TrimPrefix(n, "/"); reCnName.MatchString(n) {
+				out = append(out, n)
+			}
+		}
+	}
+	return out, nil
 }

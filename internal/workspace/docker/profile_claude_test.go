@@ -75,7 +75,7 @@ func newClaudeRig(t *testing.T, mod func(*ProfilesConfig), pre func(*fakeProfile
 		c.Profiles = pc
 		c.Now = func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) }
 	})
-	r.fs.files[dir] = FileInfo{Mode: os.ModeDir | 0o700, UID: 1000, GID: 1000}
+	r.fs.files[dir] = stateDirInfo()
 	for _, d := range []string{"work/sub", "claude", "profile/secrets"} { // the files of the profile are written for real, so the real wrapper can read them
 		if err := os.MkdirAll(filepath.Join(dir, string(wsA), d), 0o700); err != nil {
 			t.Fatal(err)
@@ -300,13 +300,12 @@ func TestOptionBSeedsTheClaudeDirectoryAtMode0600AndBindsNothing(t *testing.T) {
 
 func TestOptionBWithTheGroupShapeIsGroupWritableAndOtherwiseNot(t *testing.T) {
 	c := newClaudeRig(t, func(pc *ProfilesConfig) { pc.SecretGroup = true }, nil)
-	c.fs.groups = map[string]uint32{"cirak-wsx": 2000}
 	if err := c.create("claude-ctok"); err != nil {
 		t.Fatal(err)
 	}
 	fi := c.fs.files[filepath.Join(c.dir, string(wsA), "claude", ".credentials.json")]
-	if fi.Mode.Perm() != 0o660 || fi.GID != 2000 {
-		t.Errorf("group shape: %v %d", fi.Mode.Perm(), fi.GID)
+	if fi.Mode.Perm() != 0o660 || !fi.Access.Equal(FileACL(1005, true)) {
+		t.Errorf("daemon shape: %v %+v", fi.Mode.Perm(), fi.Access)
 	}
 }
 
@@ -395,36 +394,34 @@ func TestOptionBWithTheGroupShapeStillRendersTheSecretsThatSortAfterTheSeed(t *t
 		s.profiles["cred-p"] = workspace.ProfileData{Name: "cred-p", Version: 1, Secrets: []workspace.ProfileSecret{{Name: "claude_credentials"}, {Name: "zz_other"}}}
 		s.values["cred-p/zz_other"] = "other-value-12345"
 	})
-	c.fs.groups = map[string]uint32{"cirak-wsx": 2000}
 	if err := c.create("claude-ctok"); err != nil {
 		t.Fatal(err)
 	}
 	seed := filepath.Join(c.dir, string(wsA), "claude", ".credentials.json")
-	if fi := c.fs.files[seed]; fi.Mode.Perm() != 0o660 || fi.GID != 2000 {
-		t.Errorf("the seed: %v %d", fi.Mode.Perm(), fi.GID)
+	if fi := c.fs.files[seed]; fi.Mode.Perm() != 0o660 || !fi.Access.Equal(FileACL(1005, true)) {
+		t.Errorf("the seed: %v %+v", fi.Mode.Perm(), fi.Access)
 	}
 	later := filepath.Join(c.dir, string(wsA), "profile", "secrets", "zz_other")
 	if b, err := os.ReadFile(later); err != nil || string(b) != "other-value-12345" {
 		t.Fatalf("the secret after the seed was not rendered: %q %v", b, err)
 	}
-	if fi := c.fs.files[later]; fi.Mode.Perm() != 0o640 || fi.GID != 2000 {
-		t.Errorf("the later secret's shape: %v %d", fi.Mode.Perm(), fi.GID)
+	if fi := c.fs.files[later]; fi.Mode.Perm() != 0o640 || !fi.Access.Equal(FileACL(1005, false)) {
+		t.Errorf("the later secret's shape: %v %+v", fi.Mode.Perm(), fi.Access)
 	}
 	if got := c.st.recs[wsA].ProfileFiles; len(got) != 2 || got[0] != "claude_credentials" || got[1] != "zz_other" {
 		t.Errorf("record files %v", got)
 	}
 }
 
-// Review #1565 P3-1 (task #1568): when the seed of option B cannot be given the workspace group (the CLI in the container could not write it), the create is refused as
+// Review #1565 P3-1 (task #1568): when the seed of option B cannot be given the daemon's entry (the CLI in the container could not write it), the create is refused as
 // workspace_ownership, closed, and the secrets that sort after the seed are not rendered either; dropping the check would leave a seed the CLI cannot refresh, unseen.
-func TestOptionBWithTheGroupShapeRefusesWhenTheSeedCannotBeGivenTheGroup(t *testing.T) {
+func TestOptionBWithTheDaemonShapeRefusesWhenTheSeedCannotBeGivenTheEntry(t *testing.T) {
 	c := newClaudeRig(t, func(pc *ProfilesConfig) { pc.SecretGroup = true }, func(s *fakeProfiles) {
 		s.profiles["cred-p"] = workspace.ProfileData{Name: "cred-p", Version: 1, Secrets: []workspace.ProfileSecret{{Name: "claude_credentials"}, {Name: "zz_other"}}}
 		s.values["cred-p/zz_other"] = "other-value-12345"
 	})
-	c.fs.groups = map[string]uint32{"cirak-wsx": 2000}
 	seed := filepath.Join(c.dir, string(wsA), "claude", ".credentials.json")
-	c.fs.chownErr = map[string]error{seed: errors.New("operation not permitted")}
+	c.fs.setACLErr = map[string]error{seed: errors.New("operation not permitted")}
 	wantErr(t, c.create("claude-ctok"), workspace.CodeForbidden, workspace.ReasonOwnership)
 	if _, err := os.Stat(filepath.Join(c.dir, string(wsA), "profile", "secrets", "zz_other")); err == nil {
 		t.Error("a secret after the refused seed was rendered")
@@ -435,8 +432,8 @@ func TestOptionBWithTheGroupShapeRefusesWhenTheSeedCannotBeGivenTheGroup(t *test
 	if err != nil {
 		t.Fatalf("the refused seed: %v", err)
 	}
-	if fi, err := os.Stat(seed); err != nil || fi.Mode().Perm()&0o077 != 0 || c.fs.files[seed].GID == 2000 || len(b) == 0 {
-		t.Errorf("the refused seed's shape: %v %v gid %d (%d bytes)", fi, err, c.fs.files[seed].GID, len(b))
+	if fi, err := os.Stat(seed); err != nil || fi.Mode().Perm()&0o077 != 0 || len(c.fs.files[seed].Access) != 0 || len(b) == 0 {
+		t.Errorf("the refused seed's shape: %v %v list %v (%d bytes)", fi, err, c.fs.files[seed].Access, len(b))
 	}
 	c.noValueAnywhere(t)
 }

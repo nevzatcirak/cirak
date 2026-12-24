@@ -73,16 +73,11 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 }
 
 // checkSettings is the container-side counterpart of the runner's host settings check (D97 item 2, task #1585): the CLI in the container reads the Bridge-pinned
-// settings.json, so the file must still be as PinDirs pinned it (the Bridge's, the dedicated group's, 0640, a regular file, never a link) and the container must have it
+// settings.json, so the file must still be as PinDirs pinned it (the Bridge's, 0640 with exactly the daemon's read entry, a regular file, never a link) and the container must have it
 // mounted read-only at the config directory's own path, as the daemon reports the mount. Anything else refuses the run before an exec exists.
 func (p *Provider) checkSettings(ctx context.Context, id workspace.ID) error {
-	gid, err := p.cfg.FS.LookupGroup(p.cfg.Group)
-	if err != nil {
-		return refuseOwnership()
-	}
 	host := filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json")
-	i, err := p.cfg.FS.Lstat(host)
-	if err != nil || !i.Mode.IsRegular() || i.Mode.Perm() != 0o640 || i.GID != gid || i.UID != p.cfg.BridgeUID {
+	if !pinnedFile(p.cfg.FS, host, p.cfg.BridgeUID, 0o640, FileACL(p.daemonUID, false)) {
 		return refuseOwnership()
 	}
 	c, err := p.eng.InspectContainer(ctx, ContainerName(id))
