@@ -52,7 +52,7 @@ func TestDockerRunbookTemplateExamplesLoadWithTheRealLoader(t *testing.T) {
 
 func TestDockerRunbookNamesOnlyRealCommandsKeysAndPaths(t *testing.T) {
 	rb := readRunbook(t)
-	real := map[string]bool{"config": true, "doctor": true, "serve": true, "status": true, "restart": true, "worker": true, "console": true}
+	real := map[string]bool{"config": true, "doctor": true, "serve": true, "status": true, "restart": true, "worker": true, "console": true, "workspace": true}
 	for _, m := range regexp.MustCompile("(?m)(?:^|[`$( ;])cirak ([a-z][a-z-]*)").FindAllStringSubmatch(rb, -1) {
 		if !real[m[1]] {
 			t.Errorf("`cirak %s` is not a command the runbook may use", m[1])

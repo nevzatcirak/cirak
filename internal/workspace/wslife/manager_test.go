@@ -536,6 +536,45 @@ func TestTwoPromptsToOneStoppedWorkspaceStartItOnce(t *testing.T) {
 	}
 }
 
+// #1710 P2-1 (task #1732): the idle stop takes the workspace's lock, so it never falls inside a send, even when the evidence has not seen the run yet (lifeSpawner counts a run
+// before Prompt, but a stop must not depend on that alone). The send blocks; a Tick that finds the workspace idle waits for it and stops only after the send returned.
+func TestAnIdleStopNeverFallsInsideASend(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 2*time.Hour) // idle by the clock, and the evidence says nothing runs
+	inside, release, sent := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(sent)
+		if err := w.m.Prompt(context.Background(), wsA, func(context.Context) error { close(inside); <-release; return nil }); err != nil {
+			t.Error(err)
+		}
+	}()
+	<-inside
+	ticked := make(chan struct{})
+	go func() { defer close(ticked); _ = w.m.Tick(context.Background()) }()
+	stops := func() int {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		n := 0
+		for _, l := range w.log {
+			if l == "stop" {
+				n++
+			}
+		}
+		return n
+	}
+	select {
+	case <-ticked:
+		t.Fatal("the idle Tick finished while a send was in progress: it did not wait for the workspace's lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if n := stops(); n != 0 {
+		t.Fatalf("%d stops while a send was in progress", n)
+	}
+	close(release)
+	<-sent
+	<-ticked
+}
+
 // ---- dormant (6.1, 6.3) -------------------------------------------------------------------------------------------------------------------------------------
 
 func TestAWorkspaceStoppedLongEnoughIsExportedVerifiedArchivedAndThenDormant(t *testing.T) {

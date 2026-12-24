@@ -275,7 +275,7 @@ func TestStateHeadHasHeadersAndNoBody(t *testing.T) {
 
 func TestNewRoutesAreGetAndHeadOnly(t *testing.T) {
 	want := map[string]bool{"/": false, "/session/": false, "/api/state": false, "/api/state/session/": false, "/api/session/": false, "/audit": false, "/api/audit": false, "/dashboard.css": false, "/dashboard.js": false,
-		"/dashboard-list.js": false, "/dashboard-detail.js": false, "/dashboard-audit.js": false, "/theme.js": false, "/workers/": false, "/dashboard-extensions.js": false, "/profiles": false, "/profiles/": false, "/dashboard-transcript.js": false, "/dashboard-profiles.js": false,
+		"/dashboard-list.js": false, "/dashboard-detail.js": false, "/dashboard-audit.js": false, "/theme.js": false, "/workers/": false, "/dashboard-extensions.js": false, "/dashboard-connections.js": false, "/profiles": false, "/profiles/": false, "/dashboard-transcript.js": false, "/dashboard-profiles.js": false,
 		"/sessions": false, "/executions": false, "/catalog": false, "/health": false, "/api/state/executions": false, "/api/state/catalog": false, "/api/state/health": false, "/api/state/overview": false}
 	for _, r := range Routes(NullSource{}) {
 		if _, ok := want[r.Path]; !ok {
@@ -314,12 +314,12 @@ func TestPollingScriptIsSafeAndUsesTheDocumentedIntervals(t *testing.T) {
 	var all strings.Builder
 	for _, name := range allScripts {
 		js := read(name)
-		if name != scriptExtensions && name != scriptProfiles {
+		if name != scriptExtensions && name != scriptProfiles && name != scriptConnections {
 			all.WriteString(js) // the one request site of the polling scripts is counted without the two writing scripts' own POST
 		}
 		for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "importScripts", "sessionStorage", "document.cookie", "http://", "https://", "'POST'", "'PUT'", "'PATCH'", "'DELETE'", `"POST"`, "srcdoc", "javascript:"} {
 			// D85 item 4: the extension page's script is the ONE dashboard script that writes, and only a POST (extensions_script_test.go pins its shape).
-			if (name == scriptExtensions || name == scriptProfiles) && banned == "'POST'" {
+			if (name == scriptExtensions || name == scriptProfiles || name == scriptConnections) && banned == "'POST'" {
 				continue
 			}
 			if strings.Contains(js, banned) {

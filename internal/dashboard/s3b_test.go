@@ -17,6 +17,9 @@ import (
 // maxThemeBytes is the cap of theme.js (A1.6 JS-2, D34): it is blocking in the head, so it stays tiny.
 const maxThemeBytes = 1 << 10
 
+// maxConnectionsBytes is the cap of dashboard-connections.js (ADR-038 A4 CN6, D107): the Connections part of a profile page has a script of its own, 4 KiB, outside the D94 sum.
+const maxConnectionsBytes = 4 << 10
+
 // scriptCapFailures returns what is wrong with a set of script sizes (bytes by file name): a dashboard*.js file over
 // 16 KiB, the dashboard*.js files together over 32 KiB, theme.js over 1 KiB (it has its own cap and is not part of
 // the 32 KiB). The caps are tested over this helper with boundary values, and the real files are run through it.
@@ -27,6 +30,12 @@ func scriptCapFailures(sizes map[string]int) []string {
 		if name == scriptTheme {
 			if n > maxThemeBytes {
 				out = append(out, name+" is over its 1 KiB cap")
+			}
+			continue
+		}
+		if name == scriptConnections {
+			if n > maxConnectionsBytes {
+				out = append(out, name+" is over its 4 KiB cap (D107)")
 			}
 			continue
 		}
@@ -78,8 +87,8 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+4 || allScripts[len(allScripts)-4] != scriptTheme || allScripts[len(allScripts)-3] != scriptExtensions || allScripts[len(allScripts)-2] != scriptTranscript || allScripts[len(allScripts)-1] != scriptProfiles {
-		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5) and the profile forms' (task #1529)", allScripts)
+	if len(allScripts) != len(scriptFiles)+5 || allScripts[len(allScripts)-5] != scriptTheme || allScripts[len(allScripts)-4] != scriptExtensions || allScripts[len(allScripts)-3] != scriptTranscript || allScripts[len(allScripts)-2] != scriptProfiles || allScripts[len(allScripts)-1] != scriptConnections {
+		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5), the profile forms' (task #1529) and the Connections part's (CN6, D107)", allScripts)
 	}
 	for _, n := range scriptFiles {
 		if n == scriptTheme {
