@@ -453,8 +453,8 @@ template now has). Waits for: #1528 for the created workspace.
 
 ### 5.1 Idle stop and restart (W5)
 
-**RUNNABLE** by hand (stop and start the probe container and time them) and, since WIRE-1f (#1588), **RUNNABLE** through the Bridge for the idle stop (see below); the restart on the next prompt through the Bridge still
-waits for a session in a workspace (WIRE-1e part 2). Who: `cirak-ws`. Console: yes (stop and start of a workspace are console buttons in A2).
+**RUNNABLE** by hand (stop and start the probe container and time them) and, since WIRE-1f (#1588), **RUNNABLE** through the Bridge for the idle stop (see below), once a workspace is registered: since WIRE-1e part 2 (#1642) a `create_session` on a templated root makes and registers it (before that no tool registered one). The restart on the next prompt
+through the Bridge is RUNNABLE the same way; both have run only against the fake daemon, never on this host. Who: `cirak-ws`. Console: yes (stop and start of a workspace are console buttons in A2).
 
 ```
 # root starts; runs as cirak-ws
@@ -470,7 +470,9 @@ PASS: `stop` returns in under 10 s (`sleep` as PID 1 ignores SIGTERM, so up to t
 Through the Bridge (idle stop, WIRE-1f): with `workspace.provider docker` and a registered, running workspace nobody uses (no run, no exec instance but the Bridge's own), set `idle_stop_minutes` to its minimum, 10, and wait 11 minutes:
 the container is stopped and the Bridge's journal has two `workspace_transition` lines (`phase=attempt`, then `phase=result outcome=done`, `transition=stop reason=idle_stop`). Keep a `docker exec ... sleep 600` open in the
 container for a second run: nothing is stopped while it lives. Record the minutes. The restart through the Bridge (a prompt to a stopped workspace: `transition=start reason=autostart`, the health wait, then the run) is built
-and tested against fakes only; it needs a Claude session in the workspace, which waits for WIRE-1e part 2.
+and tested against the fake daemon only; since WIRE-1e part 2 (#1642) a `create_session` on a templated root gives the workspace its Claude session, so it can be run here the same way.
+If no `workspace_transition` line appears at all, look for an earlier failed journal write in this process: one failed write latches the attempt writer (ADR-024 4.2 step 9), and from then
+on every start and idle stop is refused without a line until the Bridge restarts (a stopped workspace then does not autostart). Fail closed by design; record it, restart the Bridge.
 
 Waits for: DQ-5 of this page (section 9; not #1528's DQ-5) for the by-hand timings; WIRE-1e part 2 for the restart through the Bridge.
 
@@ -1006,8 +1008,8 @@ ws docker version --format 'server {{.Server.Version}} API {{.Server.APIVersion}
 br env DOCKER_HOST=unix://$SOCK docker version --format 'as cirak: API {{.Server.APIVersion}}'
 ```
 
-PASS: the list contains `"name=rootless"` (the provider refuses a daemon without it, `internal/workspace/docker/provider.go`); the server's API range includes `v1.41`, the version
-the provider pins (`internal/workspace/docker/engine.go`, `APIVersion`); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
+PASS: the list contains `"name=rootless"` (the provider refuses a daemon without it, `internal/workspace/docker/provider.go`); the server's API range includes `v1.44`, the version
+the provider pins (`internal/workspace/workspace.go`, `DockerAPIVersion`; Docker 25 and later, task #1755); the third line answers as `cirak` (a `permission denied` there is the group of 1.4 not reaching `cirak`).
 
 Verdict line: `1.5: rootless yes | no, server <v> API <v> (min <v>), the Bridge's user connects: yes | no`.
 

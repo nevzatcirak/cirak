@@ -28,7 +28,7 @@ Check this table against `main` before the sitting; if a PR has merged since, th
 
 **DESIGN-QUESTIONs this page raises (maintainer; none is decided here):**
 - **DQ-1, no way to create a workspace.** The goal of this sitting (one real workspace) needs the wiring slice and a creating command or tool. Until then the A1 claims are settled **by hand**, with a container made with the same flags and the same read-only mount as the provider's bodies (the method of W7 section 3.4). A by-hand run is **not** the provider's own create and the verdict lines say so.
-- **DQ-2, nothing builds the apps volume or prints its pin.** `apps.volume` is the digest of a host directory (`docker.VolumeDigest`, `internal/workspace/docker/apps.go`), the directory itself is a Go field of the provider's configuration (`Config.AppsDir`), not a `workspace.*` key, and no command computes the digest. Step 3.1 gives a throwaway program for it; ask for a command or a key.
+- **DQ-2, answered by task #1693 (W7): `cirak workspace apps build` makes the apps volume's directory and prints its pin, and `cirak workspace apps pin DIR` prints it again.** `apps.volume` is the digest of a host directory (`docker.VolumeDigest`, `internal/workspace/docker/apps.go`); the directory itself is a Go field of the provider's configuration (`Config.AppsDir`), not a `workspace.*` key. `cirak-ws-run` and `cirak-ws-agent` come from a signed release (`cirak-ws-parts_linux_<arch>.tar.gz`, checksummed and covered by the signature of `checksums.txt`), `claude` is the operator's own binary, which Cirak does not publish. See `deploy/cirak-worker/README.md`.
 - **DQ-3, `code-server` has no binary on the volume.** Its `--version` is the contract the provider asks of it (VP1 limit 5). Steps 3.x use the three that exist (`cirak-ws-run`, `cirak-ws-agent` from this repository, and the pinned `claude`); code-server is BLOCKED until its binary and its pin are decided.
 
 ## 1. The template (TW1, the resolver's presets) and the configuration keys
@@ -144,7 +144,7 @@ Verdict line: `1.3: BLOCKED (no command calls the resolver)`.
 
 Who: `cirak-ws` (the daemon's user; root never acts inside its directories, W7 section 1), in a scratch directory.
 
-The build step uses the Engine API's build endpoint with no `RUN` step reaching the network (`networkmode=none` when no proxy is set; with a proxy the build runs on the default network and the proxy variables are advisory, ADR-038 A1 "As built: T2" limitations). This step asks only whether **the endpoint runs on the rootless daemon**. The API version the provider pins is `v1.41` (`internal/workspace/docker/engine.go`).
+The build step uses the Engine API's build endpoint with no `RUN` step reaching the network (`networkmode=none` when no proxy is set; with a proxy the build runs on the default network and the proxy variables are advisory, ADR-038 A1 "As built: T2" limitations). This step asks only whether **the endpoint runs on the rootless daemon**. The API version the provider pins is `v1.44` (`internal/workspace/docker/engine.go`).
 
 ```
 # cirak-ws
@@ -152,16 +152,16 @@ mkdir -p ~/s4-build && cd ~/s4-build
 printf 'FROM scratch\nCOPY hello /hello\n' > Dockerfile && printf 'hi' > hello
 tar -cf ctx.tar Dockerfile hello
 curl -sS --unix-socket <sock> -X POST -H 'Content-Type: application/x-tar' --data-binary @ctx.tar \
-  'http://localhost/v1.41/build?t=cirak-s4-probe:1&networkmode=none&rm=1&forcerm=1'
+  'http://localhost/v1.44/build?t=cirak-s4-probe:1&networkmode=none&rm=1&forcerm=1'
 ```
 
 **Expected:** a stream of JSON lines ending with a line that names the built image (`"Successfully built <id>"` or an `aux` line with an `ID`); then `docker image inspect cirak-s4-probe:1 --format '{{.Id}} {{.Architecture}}'` prints one id and the architecture of the host (arm64 on neva-cloud; **arm64 is not mentioned on Docker's rootless pages**, W7 section 2.2).
 
 If the endpoint answers an error (the response is JSON with `"error"`), **record the line**: that is the "does not ship until a live check shows it" outcome of T2. Whether the endpoint runs **with the egress proxy in the path** is not tested here (no proxy is built on `main`): the claim stays UNVERIFIED for that half.
 
-This step verifies: T2's "whether the Engine API build endpoint and its features run on the rootless daemon" (without the proxy), and the pinned API version `v1.41` (the daemon accepts it, or says the lowest and highest it supports).
+This step verifies: T2's "whether the Engine API build endpoint and its features run on the rootless daemon" (without the proxy), and the pinned API version `v1.44` (the daemon accepts it, or says the lowest and highest it supports).
 
-Verdict line: `2.1: build endpoint on rootless: PASS | FAIL (<error line>); API v1.41 accepted: yes | no`.
+Verdict line: `2.1: build endpoint on rootless: PASS | FAIL (<error line>); API v1.44 accepted: yes | no`.
 
 ### 2.2 The image the workspace runs from
 
@@ -203,33 +203,20 @@ file <dir>/bin/cirak-ws-run <dir>/bin/cirak-ws-agent
 
 **Expected:** `statically linked` for both (the ADR relies on them being `ldd`-clean).
 
-The pin: no command prints it (DQ-2). In the same checkout, a throwaway program that is **not committed**:
+The directory and its pin are made by one command (DQ-2, task #1693); the `go build` lines above remain the way to build the two programs from a checkout, and the command is the way to get them from a release. The release ships
+`cirak-ws-parts_linux_<arch>.tar.gz` from the first release after task #1693; the command refuses a release that does not list it. As `cirak`, with **your own** Claude Code binary (Cirak does not publish it):
 
 ```
-# cirak, in a scratch copy of the checkout (the internal package is importable only inside the module)
-mkdir cmd/s4digest && cat > cmd/s4digest/main.go <<'GO'
-package main
-
-import (
-	"fmt"
-	"os"
-
-	"github.com/nevzatcirak/cirak/internal/workspace/docker"
-)
-
-func main() {
-	d, err := docker.VolumeDigest(os.DirFS(os.Args[1]))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "refused:", err)
-		os.Exit(1)
-	}
-	fmt.Println(d)
-}
-GO
-go run ./cmd/s4digest <dir>
+# cirak, any directory (the command reads no configuration and contacts no daemon)
+cirak workspace apps build --out <dir> --claude <path of your claude binary> --from-release <vX.Y.Z>
+cirak workspace apps pin <dir>
 ```
 
-**Expected:** one `sha256:<64 hex>` line, the same on a second run and different after any change of a file's content, mode or path; `refused: docker: the volume is not a clean tree` for a tree with a link, a writable entry or a set-uid bit. Put the digest into `apps.volume` of 1.1. Delete the scratch copy afterwards.
+`build` downloads `checksums.txt` and its Sigstore bundle, verifies the signature (the tag must be the one named), checks the archive against its `checksums.txt` entry, accepts only two static ELF programs of one machine,
+copies your binary (a regular file of the same machine) and writes `<dir>/bin/{cirak-ws-run,cirak-ws-agent,claude}` with mode 0755, **never over an existing directory**. With no network on the host, `--archive FILE --checksums FILE`
+checks the archive against a `checksums.txt` you verified yourself (`cosign verify-blob`) and says it did not check the signature. The command prints the pin; `pin` prints it again for a directory that exists.
+
+**Expected:** `apps.volume pin:` and one `sha256:<64 hex>` line, the same from `pin` on a second run and different after any change of a file's content, mode or path; `refused: docker: the volume is not a clean tree` from `pin` for a tree with a link, a writable entry or a set-uid bit. Put the digest into `apps.volume` of 1.1.
 
 Verdict line: `3.1: pin sha256:<first 12 hex>..., stable on a second run: yes | no`.
 
@@ -371,7 +358,7 @@ Every claim of ADR-038 and A1 that a slice of this page depends on, and the step
 | Claim (source) | Step | State |
 |---|---|---|
 | whether the **Engine API build endpoint** and its features run on the rootless daemon (A1 slice T2) | 2.1 | RUNNABLE (without the egress proxy; with it, BLOCKED: no proxy is built) |
-| the pinned **API v1.41** against the live daemon (ADR-038 W2) | 2.1 | RUNNABLE |
+| the pinned **API v1.44** against the live daemon (ADR-038 W2) | 2.1 | RUNNABLE |
 | each app running from a **read-only volume in an arbitrary image** (A1 slice VP1, limit 1) | 3.2 | RUNNABLE for `cirak-ws-run`, `cirak-ws-agent` and `claude`; BLOCKED for `code-server` |
 | `<app> --version` as the start probe's contract (VP1 limit 5) | 3.2 | RUNNABLE for the three programs that exist |
 | a path swapped between the volume check and the mount (VP1 limit 2) | none | not testable by hand without racing the daemon; stays UNVERIFIED |

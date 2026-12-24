@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +49,7 @@ type lifeDaemon struct {
 	reliable bool
 	events   []string
 	healthy  bool
+	onStop   func() // called at each stop, before the status changes (without d.mu)
 }
 
 func (d *lifeDaemon) Start(_ context.Context, id workspace.ID) error {
@@ -56,6 +60,9 @@ func (d *lifeDaemon) Start(_ context.Context, id workspace.ID) error {
 	return nil
 }
 func (d *lifeDaemon) Stop(_ context.Context, id workspace.ID) error {
+	if d.onStop != nil {
+		d.onStop()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.events = append(d.events, "stop")
@@ -106,36 +113,56 @@ func (a *lifeAudit) all() []string {
 }
 
 type lifeChild struct {
-	exit   runner.Exit
-	waited bool
+	exit     runner.Exit
+	waited   bool
+	signals  []runner.Signal
+	signalMu sync.Mutex
 }
 
 func (c *lifeChild) Stdout() io.Reader              { return strings.NewReader("") }
 func (c *lifeChild) WriteStdin([]byte) (int, error) { return 0, nil }
 func (c *lifeChild) CloseStdin() error              { return nil }
-func (c *lifeChild) Signal(runner.Signal) error     { return nil }
-func (c *lifeChild) Wait() runner.Exit              { c.waited = true; return c.exit }
-func (c *lifeChild) GroupEmpty() (bool, error)      { return true, nil }
-func (c *lifeChild) Pid() int                       { return 0 }
-func (c *lifeChild) Stderr() []byte                 { return nil }
+func (c *lifeChild) Signal(sg runner.Signal) error {
+	c.signalMu.Lock()
+	defer c.signalMu.Unlock()
+	c.signals = append(c.signals, sg)
+	return nil
+}
+func (c *lifeChild) Wait() runner.Exit {
+	c.signalMu.Lock()
+	defer c.signalMu.Unlock()
+	c.waited = true
+	return c.exit
+}
+func (c *lifeChild) GroupEmpty() (bool, error) { return true, nil }
+func (c *lifeChild) Pid() int                  { return 0 }
+func (c *lifeChild) Stderr() []byte            { return nil }
 
 type lifeInner struct {
 	mu     sync.Mutex
 	starts int
 	order  *lifeDaemon
 	child  *lifeChild
+	err    error  // returned with the child (nil child and err: a plain refusal)
+	check  func() // called at each start, before the child is returned
 }
 
 func (s *lifeInner) Start(runner.Spec) (runner.Child, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.starts++
+	if s.check != nil {
+		s.check()
+	}
 	if s.order != nil {
 		s.order.mu.Lock()
 		s.order.events = append(s.order.events, "child")
 		s.order.mu.Unlock()
 	}
-	return s.child, nil
+	if s.child == nil {
+		return nil, s.err // never a typed nil in the interface
+	}
+	return s.child, s.err
 }
 
 type lifeRig struct {
@@ -412,5 +439,131 @@ func TestAfterCloseTheLoopTicksNoMore(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	if s, _ := r.d.Status(context.Background(), r.id); s != workspace.StatusRunning {
 		t.Error("the loop stopped a workspace after Close")
+	}
+}
+
+// #1636 P3-1: every refused start (the inner spawner's refusal, a failed health check, the start cap) gives back the submitting count, so one refused autostart does not keep the
+// workspace busy, and so never idle-stopped, until the Bridge restarts.
+func TestARefusedStartGivesBackTheSubmittingCount(t *testing.T) {
+	ctx := context.Background()
+	for name, setup := range map[string]func(r *lifeRig){
+		"inner refusal": func(r *lifeRig) { r.inner.child, r.inner.err = nil, errors.New("refused") },
+		"no child":      func(r *lifeRig) { r.inner.child = nil },
+		"health":        func(r *lifeRig) { r.d.healthy = false; r.d.st[r.id] = workspace.StatusStopped },
+	} {
+		r := newLifeRig(t, workspace.StatusRunning)
+		setup(r)
+		if _, err := r.sp.Start(r.spec()); err == nil {
+			t.Fatalf("%s: the start was not refused", name)
+		}
+		if a, err := r.life.act.Activity(ctx, r.id); err != nil || a.Submitting != 0 || a.Running != 0 || a.Unknown != 0 {
+			t.Errorf("%s: activity after a refused start %+v (%v), want none", name, a, err)
+		}
+	}
+}
+
+// #1635 F1: an inner spawner that returns a child together with an error has started something the runner will never reap; the workspace stays busy (its end is unknown) and is
+// never idle-stopped under it, and the child is asked to stop.
+func TestAChildReturnedWithAnErrorKeepsTheWorkspaceBusy(t *testing.T) {
+	ctx := context.Background()
+	r := newLifeRig(t, workspace.StatusRunning)
+	r.inner.err = errors.New("started, then failed")
+	var logs bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	if c, err := r.sp.Start(r.spec()); err == nil || c != nil {
+		t.Fatalf("child %v err %v, want the error and no child", c, err)
+	}
+	// #1710 P3-2: the operator learns why the workspace is never idle-stopped (one line, the workspace's ID only)
+	if l := logs.String(); !strings.Contains(l, string(r.id)) || !strings.Contains(l, "never idle-stopped") || strings.Count(l, "\n") != 1 {
+		t.Errorf("log %q, want one line that names the workspace held by a child nobody reaps", l)
+	}
+	a, _ := r.life.act.Activity(ctx, r.id)
+	if a.Submitting != 0 || a.Unknown != 1 || !a.GuardHeld {
+		t.Errorf("activity %+v, want one unknown run that holds the workspace", a)
+	}
+	r.inner.child.signalMu.Lock()
+	sigs := append([]runner.Signal(nil), r.inner.child.signals...)
+	r.inner.child.signalMu.Unlock()
+	if len(sigs) != 1 || sigs[0] != runner.SigTerm {
+		t.Errorf("signals %v, want one SigTerm", sigs)
+	}
+	r.advance(3 * time.Hour)
+	if err := r.life.mgr.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
+		t.Error("the workspace was idle-stopped under a child nobody reaps")
+	}
+}
+
+// #1635 F6 (task #1694): idle ticks racing with runs. The manager's per-workspace lock serializes them: no child is ever started in a workspace that is not running, and a run in
+// flight (submitting or running) is never stopped under it. Run with -race as well.
+func TestIdleTicksRacingWithRunsNeverSendToAStoppedWorkspace(t *testing.T) {
+	ctx := context.Background()
+	r := newLifeRig(t, workspace.StatusRunning)
+	var bad, live atomic.Int32
+	r.inner.check = func() {
+		if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
+			bad.Add(1)
+		}
+		live.Add(1) // inside Prompt's send, under the manager's lock: this child exists from here until its run is asked to end
+	}
+	// At a stop no child may exist and none may be counted running. Submitting is NOT asserted here (#1710 P2-1): lifeSpawner.Start counts a run as submitting before it waits
+	// for the manager's lock, so a stop sees the runs that queue behind it; none of them has sent anything, and each starts the workspace again before it sends. A child that
+	// exists keeps the evidence busy (submitting, then running, until it ends), so live > 0 at a stop is a stop under a run in flight.
+	r.d.onStop = func() {
+		if a, _ := r.life.act.Activity(ctx, r.id); a.Running > 0 || live.Load() > 0 {
+			bad.Add(1)
+		}
+	}
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			r.advance(11 * time.Minute)
+			_ = r.life.mgr.Tick(ctx)
+		}
+	}()
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				c, err := r.sp.Start(r.spec())
+				if err != nil {
+					time.Sleep(time.Millisecond)
+					continue // a start refused by the start cap is fine; what matters is what was sent
+				}
+				live.Add(-1) // before Wait: until Wait returns the run is still counted running, so a stop cannot fall between the two
+				c.Wait()
+				time.Sleep(2 * time.Millisecond) // gaps in which the ticks find the workspace idle and stop it
+			}
+		}()
+	}
+	time.Sleep(200 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+	if n := bad.Load(); n != 0 {
+		t.Errorf("%d children started in a workspace that was not running, or stops of a workspace with a run in flight", n)
+	}
+	if ev := strings.Join(r.d.log(), ","); !strings.Contains(ev, "stop") || !strings.Contains(ev, "start") {
+		t.Errorf("the race never stopped and restarted the workspace (no test): %.200s", ev)
+	}
+	if a, _ := r.life.act.Activity(ctx, r.id); a.Submitting != 0 || a.Running != 0 {
+		t.Errorf("activity after every run ended %+v", a)
 	}
 }

@@ -52,7 +52,7 @@ func TestDockerRunbookTemplateExamplesLoadWithTheRealLoader(t *testing.T) {
 
 func TestDockerRunbookNamesOnlyRealCommandsKeysAndPaths(t *testing.T) {
 	rb := readRunbook(t)
-	real := map[string]bool{"config": true, "doctor": true, "serve": true, "status": true, "restart": true, "worker": true, "console": true}
+	real := map[string]bool{"config": true, "doctor": true, "serve": true, "status": true, "restart": true, "worker": true, "console": true, "workspace": true}
 	for _, m := range regexp.MustCompile("(?m)(?:^|[`$( ;])cirak ([a-z][a-z-]*)").FindAllStringSubmatch(rb, -1) {
 		if !real[m[1]] {
 			t.Errorf("`cirak %s` is not a command the runbook may use", m[1])
@@ -124,7 +124,7 @@ func TestDockerRunbookListsEveryUnverifiedClaimASliceDependsOn(t *testing.T) {
 		"Engine API build endpoint",              // T2
 		"read-only volume in an arbitrary image", // VP1
 		"`<app> --version`",                      // VP1 start probe
-		"API v1.41",                              // W2
+		"API v1.44",                              // W2, task #1755
 		"rootless socket from a container",       // CC1
 		"own PID namespace",                      // AG1
 		"stripped path prefix",                   // CS1

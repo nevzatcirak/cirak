@@ -83,7 +83,7 @@ func TestRunbookAppendixSaysWhatTheScriptDoes(t *testing.T) {
 		{"setfacl -m \"u:$DAEMON_USER:--x\" -- \"$SD\"", "setfacl -m u:cirak-ws:--x $SD"},
 		{"cirak doctor --from-unit \"$UNIT\"", "cirak doctor --from-unit $UNIT"},
 		{"WATERMARK_GIB=${WATERMARK_GIB:-10}", "max(10 GiB, 2 × `disk_gib`)"},
-		{"API_WANT=${API_WANT:-1.41}", "`v1.41`"},
+		{"API_WANT=${API_WANT:-1.44}", "`v1.44`"},
 	}
 	for _, p := range pairs {
 		if !strings.Contains(sh, p[0]) {

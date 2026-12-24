@@ -564,7 +564,7 @@ func TestTheClientAllowlistIsTheBuildAndTheInspectOnly(t *testing.T) {
 		{"POST", "/build", "memory=1&memory=2"},
 		{"POST", "/build", "buildargs=%7B%22X%22%3A%221%22%7D"},
 		{"POST", "/build/", ""},
-		{"POST", "/v1.41/build", ""},
+		{"POST", "/v1.44/build", ""},
 		{"POST", "/build?x=1", ""},
 		{"post", "/build", ""},
 		{"PUT", "/build", ""},
