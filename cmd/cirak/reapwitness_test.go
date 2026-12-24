@@ -54,7 +54,7 @@ func newRuntimeRig(t *testing.T) *e2eRig {
 	free, mu := new(uint64), &sync.Mutex{}
 	*free = 1 << 50
 	deps := workspaceDeps{fs: e2eFS{osACLFS: newOSACLFS(d.Socket, state), free: free, mu: mu}, procNet: netFor("", ""), peer: func(net.Conn) (uint32, error) { return 1005, nil },
-		appsFS: func(string) fs.FS { return tree }}
+		appsFS: func(string) fs.FS { return tree }, uidMap: wp1UIDMap}
 	uid := os.Geteuid()
 	s, ts, err := workspaceStartupFull(env, uid, deps)
 	if err != nil {
@@ -70,7 +70,7 @@ func newRuntimeRig(t *testing.T) *e2eRig {
 		root = r
 	}
 	r := &e2eRig{d: d, state: state, root: root, p: rt.Provider(), ens: rt.Ensurer(), host: &hostSpy{}, bridge: rt.BridgeID()}
-	r.ens.verify = noVerify
+	r.ens.verify = func(*os.File, docker.ACL) error { return nil }
 	sp, ok := rt.Spawner(r.host).(e2eSpawner)
 	if !ok {
 		t.Fatal("the Bridge's spawner is not a ContainerMapper")
