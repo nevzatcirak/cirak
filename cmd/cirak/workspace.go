@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,6 +20,8 @@ type workspaceDeps struct {
 	procNet func(string) ([]byte, error)
 	// peer answers who is on the other end of the daemon's socket; nil is the real one (SO_PEERCRED). Only a test sets it (WIRE-1p).
 	peer func(net.Conn) (uint32, error)
+	// appsFS reads the parts directory; nil is the real one. Only a test sets it (the reap-witness test of task #1757 builds the volume in memory).
+	appsFS func(dir string) fs.FS
 }
 
 func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }

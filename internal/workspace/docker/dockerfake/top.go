@@ -1,0 +1,157 @@
+package dockerfake
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// The fake daemon's `docker top` (ADR-038 A7). The wrapper of an exec runs in this test process, so the exec itself has a synthetic pid (ExecPidBase + n) and the container's first
+// process has InitPid; the processes the wrapper starts are REAL: each one carries CIRAK_FAKE_EXEC=<exec id> in its environment (the exec's env, inherited by everything it forks, a
+// `setsid` child included), and top finds them in /proc by that marker, with their real pids and start times. The parent a real process shows is the way a container shows it: the
+// exec's own pid while the exec runs, the container's first process once it ended (what is reparented to it), and the real parent when that is another process of the same exec.
+
+const (
+	// ExecMarker is the environment variable that ties a real process to the exec that started it.
+	ExecMarker = "CIRAK_FAKE_EXEC"
+	// InitPid is the container's first process (State.Pid of its inspect while it runs).
+	InitPid = 900001
+	// ExecPidBase is where the synthetic exec pids start.
+	ExecPidBase = 900100
+)
+
+func (d *Daemon) stateOf(c *Container) map[string]any {
+	st := map[string]any{"Status": c.State}
+	if c.State == "running" {
+		st["Pid"] = InitPid
+	}
+	return st
+}
+
+func (d *Daemon) serveTop(w http.ResponseWriter, r *http.Request, name string) bool {
+	if r.URL.Query().Get("ps_args") != "-eo pid,ppid,lstart" || len(r.URL.Query()) != 1 {
+		writeJSON(w, 400, map[string]string{"message": "ps_args"})
+		return true
+	}
+	d.Mu.Lock()
+	c := d.Containers[name]
+	if c == nil {
+		d.Mu.Unlock()
+		writeJSON(w, 404, map[string]string{"message": "no such container"})
+		return true
+	}
+	if c.State != "running" {
+		d.Mu.Unlock()
+		writeJSON(w, 409, map[string]string{"message": "container is not running"})
+		return true
+	}
+	running := map[string]int{} // exec id -> synthetic pid, of the execs of this container that run
+	known := map[string]bool{}
+	for id, e := range d.Execs {
+		if e != nil && e.Container == name {
+			known[id] = true
+			if e.Running {
+				running[id] = e.Pid
+			}
+		}
+	}
+	fail := d.TopFail
+	drop := d.TopDropRunning > 0
+	if drop {
+		d.TopDropRunning--
+	}
+	d.Mu.Unlock()
+	if fail {
+		writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET"})
+		return true
+	}
+	rows := [][]string{{strconv.Itoa(InitPid), "0", "T0"}}
+	for _, pid := range running {
+		if drop {
+			break
+		}
+		rows = append(rows, []string{strconv.Itoa(pid), "0", "T" + strconv.Itoa(pid)})
+	}
+	for _, pr := range realProcs() {
+		if !known[pr.exec] {
+			continue
+		}
+		ppid := InitPid
+		switch {
+		case pr.parentSameExec:
+			ppid = pr.ppid
+		default:
+			if sp, ok := running[pr.exec]; ok {
+				ppid = sp
+			}
+		}
+		rows = append(rows, []string{strconv.Itoa(pr.pid), strconv.Itoa(ppid), pr.start})
+	}
+	writeJSON(w, 200, map[string]any{"Titles": []string{"PID", "PPID", "STARTED"}, "Processes": rows})
+	d.Mu.Lock()
+	h := d.AfterTop
+	d.Mu.Unlock()
+	if h != nil {
+		h()
+	}
+	return true
+}
+
+type realProc struct {
+	pid, ppid      int
+	start, exec    string
+	parentSameExec bool
+}
+
+// realProcs lists the processes of this user that carry the marker, with the marker's exec id.
+func realProcs() []realProc {
+	ents, err := filepath.Glob("/proc/[0-9]*")
+	if err != nil {
+		return nil
+	}
+	mine := map[int]*realProc{}
+	for _, e := range ents {
+		pid, err := strconv.Atoi(filepath.Base(e))
+		if err != nil {
+			continue
+		}
+		env, err := os.ReadFile(e + "/environ")
+		if err != nil {
+			continue
+		}
+		id := ""
+		for _, kv := range strings.Split(string(env), "\x00") {
+			if v, ok := strings.CutPrefix(kv, ExecMarker+"="); ok {
+				id = v
+			}
+		}
+		if id == "" {
+			continue
+		}
+		st, err := os.ReadFile(e + "/stat")
+		if err != nil {
+			continue
+		}
+		// pid (comm) state ppid ... starttime is field 22; comm may hold spaces and parentheses, so cut after the last ')'
+		i := strings.LastIndexByte(string(st), ')')
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(string(st)[i+1:])
+		if len(f) < 20 || f[0] == "Z" && false {
+			continue
+		}
+		ppid, _ := strconv.Atoi(f[1])
+		mine[pid] = &realProc{pid: pid, ppid: ppid, start: "t" + f[19], exec: id}
+	}
+	var out []realProc
+	for _, p := range mine {
+		if q, ok := mine[p.ppid]; ok && q.exec == p.exec {
+			p.parentSameExec = true
+		}
+		out = append(out, *p)
+	}
+	return out
+}

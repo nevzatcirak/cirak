@@ -50,6 +50,7 @@ var (
 	reExecStart    = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
 	reExecJSON     = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
 	reExecID       = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	reTop          = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/top$`) // the reap witness (reap.go): the harness container only, with one fixed query
 	// CN2 (ADR-038 A4 3.2): the login helper's own throwaway container, `cirak-cn-` and 26 base32 characters: start, stop, inspect, remove and one exec. No kill, update, logs, attach or archive.
 	reCnName      = regexp.MustCompile(`^cirak-cn-[a-z2-7]{26}$`)
 	reCnContainer = regexp.MustCompile(`^/containers/cirak-cn-[a-z2-7]{26}/(start|stop|json)$`)
@@ -60,7 +61,7 @@ var (
 // allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, `GET /images/{ref}/json`, `POST /networks/create`,
 // `POST /containers/create`, `POST /containers/{name}/start`, `POST /containers/{name}/stop`, `GET /containers/json`, `GET /containers/{name}/json` and
 // `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-` or its egress network's `cirak-eg-`),
-// and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
+// `GET /containers/cirak-ws-{id}/top?ps_args=-eo pid,ppid,lstart` (the reap witness: that one query and no other, the harness container only), and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
 // the daemon's 64 hex digits. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
 // everything else (a DELETE, a prune, a kill, an update, an exec, a pull, a volume, a build) is refused before a request exists.
 func allowed(method, path string) bool {
@@ -73,7 +74,7 @@ func allowed(method, path string) bool {
 	}
 	switch method {
 	case "GET":
-		return reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
+		return reTop.MatchString(path) || reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
 	case "DELETE": // W6: a workspace's own container (harness or proxy) and its own network (workspace or egress), without a query
 		return reDelContainer.MatchString(path) || reDelNetwork.MatchString(path) || reCnDelete.MatchString(path)
 	case "POST":
@@ -123,7 +124,7 @@ func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %
 
 // call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
 func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
-	if !allowed(method, path) || method == "DELETE" && len(q) > 0 {
+	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reTop.MatchString(path) && !topQueryOK(q) {
 		e.refused.Add(1)
 		return errNotAllowed
 	}
@@ -253,6 +254,7 @@ func (e *Engine) InspectNetwork(ctx context.Context, name string) (networkInfo, 
 type containerInfo struct {
 	State struct {
 		Status string `json:"Status"`
+		Pid    int    `json:"Pid"` // the container's first process, as the daemon numbers it (the reap witness, reap.go)
 	} `json:"State"`
 	ExecIDs json.RawMessage `json:"ExecIDs"` // absent when the daemon cannot list them; null when there are none
 	Mounts  []mountPoint    `json:"Mounts"`  // what the daemon reports as mounted in the container

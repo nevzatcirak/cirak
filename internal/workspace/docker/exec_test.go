@@ -7,10 +7,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -62,6 +64,16 @@ func dockerHelper(mode string) int {
 			}
 		}
 		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","seen":"` + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + `","n":` + string(rune('0'+n)) + "}\n")
+		return 0
+	case "leftover": // #1757: a dev server the run leaves behind: a child in a session of its own (it escapes the wrapper's process group), then the run ends
+		_, _ = io.ReadAll(os.Stdin)
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "DOCKER_HELPER=sleep")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			return 2
+		}
+		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","pid":` + strconv.Itoa(cmd.Process.Pid) + "}\n")
 		return 0
 	case "sleep":
 		time.Sleep(60 * time.Second)
@@ -288,7 +300,7 @@ func TestAnInterruptStopsTheChildAndProvesItReaped(t *testing.T) {
 	if err := c.Signal(runner.SigInt); err == nil {
 		t.Fatal("a signal after the proven reap was sent")
 	}
-	if c.Pid() != 4242 {
+	if c.Pid() <= 900100 { // the fake daemon numbers an exec's process from 900101 on (dockerfake.ExecPidBase, task #1757): the pid is the one the daemon's exec inspect gave
 		t.Fatalf("pid %d", c.Pid())
 	}
 }

@@ -8,10 +8,12 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -38,6 +40,10 @@ const (
 // e2eClaude is the fake in-image CLI. It maps the container paths it is given back through CLAUDE_CONFIG_DIR (which the fake's exec maps to the host, as the bind mount does),
 // appends its prompt to the transcript --resume names, and answers one result line naming the cwd it saw in the container's terms.
 func e2eClaude(mode string) int {
+	if mode == "e2e-sleeper" { // the dev server a run leaves behind (reapwitness_test.go)
+		time.Sleep(60 * time.Second)
+		return 0
+	}
 	in, _ := io.ReadAll(os.Stdin)
 	cfg := os.Getenv("CLAUDE_CONFIG_DIR")
 	resume := ""
@@ -66,6 +72,15 @@ func e2eClaude(mode string) int {
 	// the root of the run's settings (its CLAUDE.md patterns in the argv) must be the directory the CLI runs in, in the container's terms
 	rootOK := strings.Contains(strings.Join(os.Args, " "), `"`+ccwd+`/CLAUDE.md"`)
 	_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","cwd":"` + ccwd + `","root_ok":` + fmt.Sprint(rootOK) + `,"mode":"` + mode + `"}` + "\n")
+	if mode == "e2e-leftover" { // a child in a session of its own, which outlives the run
+		c := exec.Command(os.Args[0])
+		c.Env = append(os.Environ(), "DOCKER_HELPER=e2e-sleeper")
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := c.Start(); err != nil {
+			return 2
+		}
+		_, _ = os.Stdout.WriteString(fmt.Sprintf("{\"leftover_pid\":%d}\n", c.Process.Pid))
+	}
 	if mode == "e2e-hang" {
 		time.Sleep(30 * time.Second)
 	}
@@ -139,6 +154,7 @@ func (h *hostSpy) n() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.dirs)
 
 type e2eRig struct {
 	d      *dockerfake.Daemon
+	bridge string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
 	state  string
 	root   string
 	store  *keepStore
@@ -218,7 +234,12 @@ func (r *e2eRig) boot(t *testing.T) {
 	r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
 }
 
-func (r *e2eRig) id() workspace.ID { return workspaceIDFor(e2eBridge, r.root) }
+func (r *e2eRig) id() workspace.ID {
+	if r.bridge != "" {
+		return workspaceIDFor(r.bridge, r.root)
+	}
+	return workspaceIDFor(e2eBridge, r.root)
+}
 
 func (r *e2eRig) creates() int { return r.d.Count("POST", "/containers/create") }
 
