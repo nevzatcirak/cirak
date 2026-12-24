@@ -539,7 +539,7 @@ br sh -c "ls -ln $SD/w7-probe/work; rm -rf $SD/w7-probe" && echo removed-by-cira
 
 PASS: `removed-by-cirak`. If 4.2 said `work-ok`, the file `u1` belongs to a subordinate uid and its removal depends on `cirak`'s default entry (rwx) on the directory: a
 `Permission denied` here is W6's open question, **record it** (the daemon would have to remove it, ADR-038 W6).
-The probe above also shows what the default entry gives and what it does not: `u1` was made with the shell's own 0666, `u600` was set to 0600 as the CLI sets a credentials file. Before the removal, as `cirak`:
+Only if 4.2 printed `work-ok` and `u600-made` (with `work-denied`, the expected answer, no such file exists and the loop below prints `-not-readable-by-cirak` for both, which is no result), the probe above also shows what the default entry gives and what it does not: `u1` was made with the shell's own 0666, `u600` was set to 0600 as the CLI sets a credentials file. Before the removal, as `cirak`:
 `br sh -c "for f in u1 u600; do getfacl -p $SD/w7-probe/work/\$f 2>&1 | grep -E 'user:cirak:|mask'; cat $SD/w7-probe/work/\$f >/dev/null 2>&1 && echo \$f-readable-by-cirak || echo \$f-not-readable-by-cirak; done"`
 Expected, from the kernel's rule and **not a defect**: `u1` readable (mask `rw-`), `u600` not (mask `---`). A chmod sets the mask the way an explicit creation mode does; whether a given tool creates with an explicit mode is what `getfacl` of its own file then shows. This probe makes **no** claim that every file a container makes is reachable by the Bridge.
 
@@ -916,7 +916,7 @@ Every step, and whether a console path should replace the terminal for it once t
   (`openCodeFor`, `internal/workspace/docker/provider.go`; the author's reading of the code). How a Claude run in a workspace reaches the model's API is not stated by any task, so 3.2
   and the completed run of 8.2 cannot PASS even after #1528. Options: the W3 proxy for every template, or a decision that the first live run uses a template with OpenCode.
 - **DQ-5, W5 and W6 have no wiring task.** `wslife` (idle stop, autostart, delete) has no caller and no open task names it; 5.1 and 5.2 stay by hand until one does.
-- **DQ-6 (decided by D103; built by W7-ACL, #1659).** Whether an access list could replace the groups `cirak-wsx` and `cirak-ws-sock` was this page's question in #1652; the maintainer chose named access-list entries, so no group is added to `cirak` and nothing restarts its user manager. The entries and modes in 1.4 and 2.2 are the ones `PinDirs` and `CheckSocket` check (PR #1667). What stays open is only what that PR marks UNVERIFIED: the rootless daemon's own `bind` taking the socket's default entries (DQ-2), and a sub-uid's files (4.2, 4.5).
+- **DQ-6 (decided by D103; built by W7-ACL, #1659).** Whether an access list could replace the groups `cirak-wsx` and `cirak-ws-sock` was this page's question in #1652; the maintainer chose named access-list entries, so no group is added to `cirak` and nothing restarts its user manager. The entries and modes in 1.4 and 2.2 are the ones `PinDirs` and `CheckSocket` check (PR #1667, merged as `9efe711`). What stays open is only what that PR marks UNVERIFIED: the rootless daemon's own `bind` taking the socket's default entries (DQ-2), and a sub-uid's files (4.2, 4.5).
 
 ## Limitations of this page
 
