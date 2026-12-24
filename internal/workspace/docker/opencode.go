@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -25,10 +24,11 @@ const OpenCodePort = 4096
 // ProxyPort is the port of the egress proxy inside the workspace network.
 const ProxyPort = 3128
 
-const (
-	proxyConfTarget = "/etc/cirak-proxy/allow.conf"
-	secretTarget    = "/run/secrets/opencode"
-)
+const secretTarget = "/run/secrets/opencode"
+
+// ProxyAllowEnv is the name of the environment variable that carries the proxy's allow list: the names, comma-separated. The list is not a secret, so it is not a file: a file the
+// Bridge wrote (0600, its uid) cannot be read by the proxy, which runs as a uid of the daemon's own range (EGRESS-CLAUDE review P1-1), and a mount is not needed at all.
+const ProxyAllowEnv = "CIRAK_PROXY_ALLOW"
 
 // Forwarder is the only path from the Bridge into a workspace's OpenCode (7.4): a Unix socket in the workspace's private directory.
 type Forwarder interface {
@@ -55,11 +55,10 @@ type OpenCodeConfig struct {
 }
 
 // EgressConfig turns the egress proxy on for every template whose harness calls a model: `claudecode` or `opencode` (D106). It is neutral: a Claude-only operator sets only this.
-// ProxyImage is the proxy's image, pinned by digest (the operator's: deploy/cirak-egress-proxy builds one). WriteNew writes a file that must not exist yet (OSWriteNew when nil).
+// ProxyImage is the proxy's image, pinned by digest (the operator's: deploy/cirak-egress-proxy builds one).
 // The older place for the image, OpenCodeConfig.ProxyImage, is still read when this is not set.
 type EgressConfig struct {
 	ProxyImage string
-	WriteNew   func(path string, data []byte, perm os.FileMode) error
 }
 
 // ClaudeEgressHosts is the smallest set of hosts the pinned Claude Code CLI needs for a run with a token, from Anthropic's network requirements page (read 2026-12-24,
@@ -106,14 +105,9 @@ func NewPassword(r io.Reader) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// ProxyConfig is the proxy's allow list: one exact host name per line, nothing else.
-func ProxyConfig(domains []string) []byte {
-	var b strings.Builder
-	for _, d := range domains {
-		b.WriteString(d)
-		b.WriteByte('\n')
-	}
-	return []byte(b.String())
+// ProxyAllow is the proxy's allow list as its environment entry: one exact host name per element, comma-separated (a valid name has no comma).
+func ProxyAllow(domains []string) string {
+	return ProxyAllowEnv + "=" + strings.Join(domains, ",")
 }
 
 // CheckNoPorts refuses a create body that carries any port binding, exposed port or publish flag, at any depth, loopback included, whether the value is empty or not: a
@@ -181,16 +175,18 @@ func openCodeBody(b ContainerBody, id workspace.ID) ContainerBody {
 }
 
 // BuildProxyBody is the egress proxy's create body: 7.3's hardening (every capability dropped, a read-only root file system, limits, no restart, no port, no device, no socket,
-// its own non-root user), on the workspace's internal network (the egress network is joined after the create), with the allow list as its only mount, read-only.
-func BuildProxyBody(id workspace.ID, bridgeID, stateDir, image, user string) ContainerBody {
+// its own non-root user), on the workspace's internal network (the egress network is joined after the create), with no mount: the allow list is its environment, and its log is
+// bounded (three files of 1 MiB: one line per refused CONNECT must not fill the host's disk).
+func BuildProxyBody(id workspace.ID, bridgeID, image, user string, hosts []string) ContainerBody {
 	return ContainerBody{
 		Image:  image,
 		User:   user,
+		Env:    []string{ProxyAllow(hosts)},
 		Labels: map[string]string{"cirak.workspace": string(id), "cirak.bridge": bridgeID, "cirak.role": "egress-proxy"},
 		HostConfig: hostConfig{
 			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "size=64m"},
 			PidsLimit: 128, Memory: 256 << 20, NanoCpus: 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"},
-			Mounts: []mount{{Type: "bind", Source: filepath.Join(stateDir, string(id), "proxy.conf"), Target: proxyConfTarget, ReadOnly: true}},
+			LogConfig: &logConfig{Type: "json-file", Config: map[string]string{"max-size": "1m", "max-file": "3"}},
 		},
 	}
 }

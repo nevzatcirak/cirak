@@ -3,7 +3,7 @@
 //
 // What it refuses, each with a status and no body that says more: any method but CONNECT (no plain HTTP, no `GET http://...`), any port but 443, a target that is an address
 // literal (IPv4, IPv6, with or without brackets, decimal or hex spellings are not host names and are refused as literals too), a name that is not exactly in the list (no
-// wildcard, no suffix match, case folded), a name that resolves to anything but public unicast addresses (loopback, private, link-local, CGNAT, multicast, unspecified, the
+// wildcard, no suffix match, and a name that is not in lower case is refused, not folded), a name that resolves to anything but public unicast addresses (loopback, private, link-local, CGNAT, multicast, unspecified, the
 // documentation ranges, IPv4-mapped and 6to4/Teredo forms of those), and a name with no address. It resolves the name itself, checks every address it got and dials one of
 // those addresses, never the name again (no second resolution to rebind). Domain fronting stays the accepted residual of ADR-035 Q8: the proxy sees the name in CONNECT, not
 // the one in the TLS handshake.
@@ -51,6 +51,12 @@ func ParseAllow(raw []byte) ([]string, error) {
 	return out, nil
 }
 
+// ParseAllowEnv reads the allow list from its environment form: the names, comma-separated (the Bridge's CIRAK_PROXY_ALLOW). A comma-only or empty list is an error, as an empty
+// file is: a proxy that allows nothing is a mistake, not a setting.
+func ParseAllowEnv(v string) ([]string, error) {
+	return ParseAllow([]byte(strings.ReplaceAll(v, ",", "\n") + "\n"))
+}
+
 // IsLiteral says whether h is an address spelled as a number: dotted, bracketed, colon form, or an all-digit or 0x name that a resolver library would read as an address.
 func IsLiteral(h string) bool {
 	h = strings.Trim(h, "[]")
@@ -75,6 +81,7 @@ var denied = func() []netip.Prefix {
 		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
 		"198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
 		"::/128", "::1/128", "64:ff9b::/96", "100::/64", "2001::/32", "2001:db8::/32", "fc00::/7", "fe80::/10", "ff00::/8",
+		"::/96", "::ffff:0:0:0/96", "64:ff9b:1::/48", "fec0::/10", "3fff::/20", // IPv4-compatible, SIIT, local-use NAT64, site-local (deprecated), documentation (RFC 9637): none is a public destination
 	} {
 		ps = append(ps, netip.MustParsePrefix(s))
 	}

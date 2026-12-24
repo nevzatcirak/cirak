@@ -1,5 +1,5 @@
-// Command cirak-egress-proxy is the egress proxy of one workspace (ADR-038 7.4, D106): it reads the allow list the Bridge mounts read-only at /etc/cirak-proxy/allow.conf and
-// serves HTTP CONNECT to those exact names on port 3128, nothing else. It has no other input, no state and no flag that widens it.
+// Command cirak-egress-proxy is the egress proxy of one workspace (ADR-038 7.4, D106): it reads the allow list from its environment (CIRAK_PROXY_ALLOW, the names comma-separated;
+// not a secret, and a file the Bridge wrote could not be read by this uid, EGRESS-CLAUDE review P1-1) and serves HTTP CONNECT to those exact names on port 3128, nothing else. It has no other input, no state and no flag that widens it.
 package main
 
 import (
@@ -12,16 +12,16 @@ import (
 )
 
 const (
-	allowFile = "/etc/cirak-proxy/allow.conf"
-	listen    = ":3128"
+	allowEnv = "CIRAK_PROXY_ALLOW"
+	listen   = ":3128"
 )
 
 func main() {
-	raw, err := os.ReadFile(allowFile)
-	if err != nil {
-		log.Fatalf("cirak-egress-proxy: cannot read %s", allowFile)
+	raw := os.Getenv(allowEnv)
+	if raw == "" {
+		log.Fatalf("cirak-egress-proxy: %s is empty", allowEnv)
 	}
-	allow, err := egressproxy.ParseAllow(raw)
+	allow, err := egressproxy.ParseAllowEnv(raw)
 	if err != nil {
 		log.Fatalf("cirak-egress-proxy: %v", err)
 	}

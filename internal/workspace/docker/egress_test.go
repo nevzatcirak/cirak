@@ -40,7 +40,7 @@ func newEgressRig(t *testing.T, mod func(*Config)) (*rig, *ocFS) {
 	r := newRig(t, func(c *Config) {
 		o = &ocFS{f: c.FS.(*fakeFS), data: map[string][]byte{}}
 		c.Templates = egressTemplates(t)
-		c.Egress = &EgressConfig{ProxyImage: proxyImage, WriteNew: o.WriteNew}
+		c.Egress = &EgressConfig{ProxyImage: proxyImage}
 		if mod != nil {
 			mod(c)
 		}
@@ -83,10 +83,10 @@ func TestAClaudeOnlyTemplateGetsTheProxyItsTwoNetworksAndTheFixedHosts(t *testin
 	if got := strings.Join(r.d.Connected["cirak-eg-"+string(wsA)], ","); got != px {
 		t.Fatalf("the egress network holds %q, want only the proxy", got)
 	}
-	conf := string(o.data[state+"/"+string(wsA)+"/proxy.conf"])
+	conf := proxyAllowOf(t, r.d.Containers[px].Body)
 	// a template that states no egress has ADR-035 Q8's default list; the fixed hosts come first
-	if conf != string(ProxyConfig([]string{"api.anthropic.com", "platform.claude.com", "github.com", "api.github.com", "codeload.github.com", "proxy.golang.org", "sum.golang.org"})) {
-		t.Fatalf("proxy.conf %q", conf)
+	if conf != ProxyAllow([]string{"api.anthropic.com", "platform.claude.com", "github.com", "api.github.com", "codeload.github.com", "proxy.golang.org", "sum.golang.org"}) {
+		t.Fatalf("the proxy allow list %q", conf)
 	}
 	// the harness container's environment names the proxy, in both spellings; it holds nothing else
 	env := strings.Join(bodyEnv(t, r.d.Containers[ws].Body), " ")
@@ -102,6 +102,21 @@ func TestAClaudeOnlyTemplateGetsTheProxyItsTwoNetworksAndTheFixedHosts(t *testin
 	if strings.Contains(string(raw), "opencode") {
 		t.Fatalf("OpenCode in a Claude-only container: %s", raw)
 	}
+}
+
+// proxyAllowOf is the allow list a proxy container was made with: its environment entry, and the only place it is (review P1-1: no file the proxy must read).
+func proxyAllowOf(t *testing.T, body map[string]any) string {
+	t.Helper()
+	n, v := 0, ""
+	for _, e := range bodyEnv(t, body) {
+		if strings.HasPrefix(e, ProxyAllowEnv+"=") {
+			n, v = n+1, e
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d allow-list entries in the proxy environment", n)
+	}
+	return v
 }
 
 func bodyEnv(t *testing.T, body map[string]any) []string {
@@ -120,16 +135,18 @@ func TestTheFixedHostsComeFirstThenTheTemplatesOwnEachNameOnce(t *testing.T) {
 	if _, err := r.p.Create(context.Background(), specOf("claude-go")); err != nil {
 		t.Fatal(err)
 	}
-	want := ProxyConfig([]string{"api.anthropic.com", "platform.claude.com", "proxy.golang.org"}) // api.anthropic.com is in the template too: once
-	if got := o.data[state+"/"+string(wsA)+"/proxy.conf"]; string(got) != string(want) {
-		t.Fatalf("proxy.conf %q, want %q", got, want)
+	want := ProxyAllow([]string{"api.anthropic.com", "platform.claude.com", "proxy.golang.org"}) // api.anthropic.com is in the template too: once
+	if got := proxyAllowOf(t, r.d.Containers["cirak-px-"+string(wsA)].Body); got != want {
+		t.Fatalf("allow list %q, want %q", got, want)
 	}
+	_ = o
 	// a template without the Claude harness gets its own list and none of the fixed hosts
 	r2, o2 := newEgressRig(t, nil)
 	if _, err := r2.p.Create(context.Background(), specOf("oc-only")); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(o2.data[state+"/"+string(wsA)+"/proxy.conf"]); got != "example.org\n" {
+	_ = o2
+	if got := proxyAllowOf(t, r2.d.Containers["cirak-px-"+string(wsA)].Body); got != ProxyAllow([]string{"example.org"}) {
 		t.Fatalf("an OpenCode-only template: %q", got)
 	}
 }
@@ -159,8 +176,8 @@ func TestATemplateWithBothHarnessesHasOneProxyAndOpenCodeKeepsItsOwnParts(t *tes
 	if n != 1 {
 		t.Fatalf("%d proxies", n)
 	}
-	if conf := string(or.o.data[or.wsDir(wsA)+"/proxy.conf"]); conf != string(ProxyConfig([]string{"api.anthropic.com", "platform.claude.com", "github.com"})) {
-		t.Fatalf("proxy.conf %q", conf)
+	if conf := proxyAllowOf(t, or.d.Containers["cirak-px-"+string(wsA)].Body); conf != ProxyAllow([]string{"api.anthropic.com", "platform.claude.com", "github.com"}) {
+		t.Fatalf("allow list %q", conf)
 	}
 	if _, ok := or.o.data[or.wsDir(wsA)+"/opencode.password"]; !ok {
 		t.Fatal("no OpenCode password for a template that has OpenCode")
@@ -211,7 +228,7 @@ func TestAnInvalidHostInTheTemplateEgressRefusesTheCreateBeforeAnyContainer(t *t
 	for _, bad := range []string{"*.golang.org", "10.0.0.1", "a.example/x", "UPPER.example", "evil.example:443", ""} {
 		tpl.Egress = []string{bad}
 		r, o := newEgressRig(t, nil)
-		err := r.p.prepareProxyConf(wsA, tpl)
+		_, err := r.p.proxyHosts(tpl)
 		if err == nil {
 			t.Fatalf("%q was accepted", bad)
 		}
@@ -299,8 +316,7 @@ func newEgressExecRig(t *testing.T, egress bool) *execRig {
 	t.Helper()
 	return newExecRig(t, func(c *Config) {
 		if egress {
-			o := &ocFS{f: c.FS.(*fakeFS), data: map[string][]byte{}}
-			c.Egress = &EgressConfig{ProxyImage: proxyImage, WriteNew: o.WriteNew}
+			c.Egress = &EgressConfig{ProxyImage: proxyImage}
 		}
 	})
 }
@@ -423,21 +439,150 @@ func TestTheProxyOfAClaudeWorkspaceHoldsTheListAndNoSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := r.d.Containers["cirak-px-"+string(wsA)].Body
-	if env := bodyEnv(t, body); len(env) != 0 {
-		t.Fatalf("the proxy has an environment: %v", env)
+	if env := bodyEnv(t, body); len(env) != 1 || !strings.HasPrefix(env[0], ProxyAllowEnv+"=") {
+		t.Fatalf("the proxy's environment is the allow list and nothing else: %v", env)
 	}
-	raw, _ := json.Marshal(body)
+	nb := map[string]any{}
+	for k, v := range body {
+		if k != "Env" { // the allow list names platform.claude.com on purpose; what else the body says is checked
+			nb[k] = v
+		}
+	}
+	raw, _ := json.Marshal(nb)
 	for _, bad := range []string{"password", "token", "CLAUDE", "secret", "/home/", "docker.sock", "Privileged"} {
 		if strings.Contains(strings.ToLower(string(raw)), strings.ToLower(bad)) {
 			t.Errorf("the proxy body mentions %q: %s", bad, raw)
 		}
 	}
-	if !strings.Contains(string(raw), `"ReadOnly":true,"Source":"`+state+"/"+string(wsA)+`/proxy.conf","Target":"`+proxyConfTarget+`","Type":"bind"`) || strings.Count(string(raw), `"Type":"bind"`) != 1 {
-		t.Errorf("the list is not mounted read-only: %s", raw)
+	// P1-1: no file, no mount: the proxy reads nothing from the host
+	if strings.Contains(string(raw), `"Mounts"`) && strings.Contains(string(raw), `"bind"`) || strings.Contains(string(raw), "proxy.conf") {
+		t.Errorf("the proxy has a mount or names a file: %s", raw)
 	}
 	for p, b := range o.data {
 		if strings.Contains(string(b), "sk-ant") || strings.Contains(p, "token") {
 			t.Errorf("%s holds a secret", p)
 		}
+	}
+}
+
+// ---- EGRESS-CLAUDE review (task #1721, D106): the mechanism, the log, and a proxy found by its container ----
+
+// P1-1: the allow list is not a file. Nothing the Bridge writes is read by the proxy (a 0600 file of the Bridge's uid is not readable by the proxy's own uid), so the Create writes no
+// file for it, mounts nothing into it, and the list is exactly its environment entry.
+func TestTheProxyReadsNoFileOfTheBridgesAndTheCreateWritesNone(t *testing.T) {
+	r, o := newEgressRig(t, nil)
+	if _, err := r.p.Create(context.Background(), specOf("claude-only")); err != nil {
+		t.Fatal(err)
+	}
+	if len(o.writes) != 0 {
+		t.Fatalf("files written for a Claude-only workspace: %v", o.writes)
+	}
+	for path := range o.data {
+		if strings.Contains(path, "proxy") {
+			t.Fatalf("a proxy file: %s", path)
+		}
+	}
+	body := r.d.Containers["cirak-px-"+string(wsA)].Body
+	if ms, _ := body["HostConfig"].(map[string]any)["Mounts"].([]any); len(ms) != 0 {
+		t.Fatalf("the proxy has mounts: %v", ms)
+	}
+	if got := proxyAllowOf(t, body); !strings.HasPrefix(got, ProxyAllowEnv+"=api.anthropic.com,platform.claude.com") {
+		t.Fatalf("allow list %q", got)
+	}
+}
+
+// P2-1: the log of the proxy is bounded.
+func TestTheProxysLogIsBounded(t *testing.T) {
+	b := BuildProxyBody(wsA, bridg, proxyImage, "65532:65532", []string{"api.anthropic.com"})
+	raw, _ := json.Marshal(b)
+	if !strings.Contains(string(raw), `"LogConfig":{"Type":"json-file","Config":{"max-file":"3","max-size":"1m"}}`) {
+		t.Fatalf("no log limit: %s", raw)
+	}
+}
+
+// P2-2: whether a workspace has a proxy is a fact about its container. Removing the key, or a template without a model harness, does not orphan a running proxy: Start starts it,
+// Stop stops it, Delete removes it and its egress network.
+func TestAProxyIsFoundByItsContainerWhenTheKeyOrTheTemplateChanges(t *testing.T) {
+	for _, how := range []string{"key removed", "template without a model harness"} {
+		r, _ := newEgressRig(t, nil)
+		ctx := context.Background()
+		if _, err := r.p.Create(ctx, specOf("claude-only")); err != nil {
+			t.Fatal(err)
+		}
+		if how == "key removed" {
+			r.p.cfg.Egress = nil
+		} else {
+			ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{"claude-only":{` + tplJSON(`"opencode"`, "") + `}}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.p.cfg.Templates = ts
+			r.p.cfg.OpenCode = nil
+		}
+		if err := r.p.Start(ctx, wsA); err != nil {
+			t.Fatalf("%s: Start %v", how, err)
+		}
+		if got := ordered(r, "POST", "/start"); len(got) != 2 || got[0] != "cirak-px-"+string(wsA) {
+			t.Fatalf("%s: the proxy was not started first: %v", how, got)
+		}
+		if err := r.p.Stop(ctx, wsA); err != nil {
+			t.Fatalf("%s: Stop %v", how, err)
+		}
+		if got := ordered(r, "POST", "/stop"); len(got) != 2 || got[1] != "cirak-px-"+string(wsA) {
+			t.Fatalf("%s: the proxy was not stopped: %v", how, got)
+		}
+	}
+	// Delete: the same, with the delete rig
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{"go-worker":{` + tplJSON(`"claudecode"`, "") + `}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDelRigWith(t, true, 0, func(c *Config) { c.Templates = ts })
+	d.p.cfg.Egress = nil // the key was removed while the workspace lives
+	if err := d.p.Delete(context.Background(), wsA, d.rcpt); err != nil {
+		t.Fatalf("Delete with the key removed: %v", err)
+	}
+	if d.d.Containers["cirak-px-"+string(wsA)] != nil || d.d.Networks["cirak-eg-"+string(wsA)] != nil || d.d.Networks["cirak-ws-"+string(wsA)] != nil {
+		t.Fatal("the proxy or a network is left")
+	}
+}
+
+// B P3-4 / D106: a Claude workspace made before the proxy existed has none. With the key set, Start, Stop and Delete work and never ask for a proxy that is not there.
+func TestAWorkspaceMadeBeforeTheProxyStillStartsStopsAndDeletes(t *testing.T) {
+	r, _ := newEgressRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, specOf("claude-only")); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.d.SrvDelete("cirak-px-" + string(wsA)) // a workspace with no proxy container
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := ordered(r, "POST", "/start"); len(got) != 1 || got[0] != "cirak-ws-"+string(wsA) {
+		t.Fatalf("start %v", got)
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	// and the run still refuses (the harness has no way out): not a wedge, an answer
+	r2 := newEgressExecRig(t, true)
+	_ = r2.d.SrvDelete("cirak-px-" + string(wsA))
+	if _, err := r2.p.ClaudeSpawner(wsA); err == nil {
+		t.Fatal("a run with no proxy was allowed")
+	}
+}
+
+// A container of the proxy's name that is not this Bridge's proxy for this workspace is refused, never started, stopped or deleted.
+func TestAContainerOfTheProxysNameThatIsNotOursIsRefused(t *testing.T) {
+	r, _ := newEgressRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, specOf("claude-only")); err != nil {
+		t.Fatal(err)
+	}
+	r.d.Containers["cirak-px-"+string(wsA)].Labels["cirak.bridge"] = "someone-else"
+	before := len(ordered(r, "POST", "/start"))
+	wantErr(t, r.p.Start(ctx, wsA), workspace.CodeForbidden, workspace.ReasonOwnership)
+	if len(ordered(r, "POST", "/start")) != before {
+		t.Fatal("a container that is not ours was started")
 	}
 }

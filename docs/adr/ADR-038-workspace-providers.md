@@ -558,7 +558,7 @@ docker create --name cirak-ws-<id> --label cirak.workspace=<id> --label cirak.br
   neutral one is not set (the production wiring never set it), and two different images are refused. The Bridge **refuses to start** (`workspace.CheckEgressProxy`, also in
   `cirak config check`) when the docker provider has a template to serve and no image, with the line "workspace.egress_proxy_image is required: template <name> runs <harness>, ...".
 - **The program.** `cmd/cirak-egress-proxy` (package `internal/workspace/egressproxy`), built by `deploy/cirak-egress-proxy/Containerfile` into an image that is a static binary and nothing else
-  (no shell, no CA bundle: a `CONNECT` tunnel does not end TLS). It serves `CONNECT host:443` for the exact names of `/etc/cirak-proxy/allow.conf` and refuses everything else: another method (no plain
+  (no shell, no CA bundle: a `CONNECT` tunnel does not end TLS). It serves `CONNECT host:443` for the exact names of its environment variable `CIRAK_PROXY_ALLOW` (comma-separated; the list is not a secret, and a file the Bridge wrote, `0600` and its uid, is not readable by the proxy's own sub-uid of the daemon's range: review #1714 P1-1, so there is **no file and no mount**) and refuses everything else: another method (no plain
   HTTP), another port, an address literal (dotted, bracketed, decimal or hex), a name not in the list (no wildcard, no suffix match), a name that resolves to any loopback, private, link-local, CGNAT,
   multicast, documentation, 6to4, Teredo or IPv4-mapped address. It resolves the name itself and dials the address it checked, not the name again. Nothing is shipped or published by a workflow: the
   operator builds the image, pushes it, and pins it by repository digest (DQ-3's rule: `name@sha256:<64 hex>`; the runbook section 2.1b).
@@ -575,7 +575,12 @@ docker create --name cirak-ws-<id> --label cirak.workspace=<id> --label cirak.br
 - **The login helper (A2, CN2).** It needs the browser sign-in hosts as well (`claude.ai`, `claude.com`, `sso.claude.com`, per the page above), so it is a separate, larger list. It can use the same
   program and the same `ProxyHosts`/`ProxyEnv` code with its own list; wiring it is CN3's and is not done here.
 - **Residuals.** Domain fronting (ADR-035 Q8); a name on the list that an attacker controls the DNS of is refused only for private answers, not for public ones; the proxy writes a refusal line with the reason class
-  and no host, no path, no header.
+  and no host, no path, no header; the log is bounded by the daemon (`json-file`, three files of 1 MiB). **Two more residuals (review #1715 P3-4):** a workspace can reach the host's own public
+  address on :443 through the proxy if that address answers for an allowed name (a hairpin; the proxy refuses private and reserved answers, not the host's public one); and the model API is
+  an allowed host, so a process in the workspace that holds its **own** API key can send data to Anthropic under that key (the list limits where bytes go, not whose account they reach).
+  Also: whether a workspace has a proxy is decided from its container (label `cirak.role=egress-proxy`), not from today's configuration; a Claude workspace made before D106 has none
+  and must be deleted and recreated to get one (until then its runs are refused `unavailable`). A tunnel ends when either side closes (no half-close) or after five idle minutes; there is
+  no absolute lifetime (C P3-3, accepted: TLS closes both ways, and 64 tunnels at most).
 
 ### 7.5 Volume layout
 

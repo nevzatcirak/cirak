@@ -1,7 +1,7 @@
 # The egress proxy of a workspace (ADR-038 7.4, D106): a static binary in an empty image. Not shipped or published by any workflow; the operator builds it once and pins the
 # result by digest in `workspace.egress_proxy_image` (docs/deploy/CONSOLE.md is not where this is described: docs/runbooks/ADR-038-W7-live-check.md section 2.1b is).
 #
-# It reads /etc/cirak-proxy/allow.conf (mounted read-only by the Bridge: one exact host name per line) and serves HTTP CONNECT to those names on 443 and nothing else.
+# It reads CIRAK_PROXY_ALLOW (set by the Bridge: the exact host names, comma-separated) and serves HTTP CONNECT to those names on 443 and nothing else.
 # No shell, no package, no CA bundle (a CONNECT tunnel does not terminate TLS), a numeric non-root user, no secret, no state.
 #
 # Build, from the repository root as the context, with a Go image pinned by digest that the operator chooses (none is defaulted here):
@@ -17,7 +17,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOFLAGS=-trimpath go build -ldflags "-s -w" -o /out/cirak-egress-proxy ./cmd/cirak-egress-proxy
+RUN GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath go build -ldflags "-s -w" -o /out/cirak-egress-proxy ./cmd/cirak-egress-proxy
 
 FROM scratch
 COPY --from=build /out/cirak-egress-proxy /cirak-egress-proxy

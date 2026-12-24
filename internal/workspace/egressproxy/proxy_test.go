@@ -271,3 +271,34 @@ func TestAnAddressLiteralInTheConfigIsStillRefusedByTheHandler(t *testing.T) {
 		t.Fatalf("resolved %v dialed %v", e.resolved, e.dialed)
 	}
 }
+
+// EGRESS-CLAUDE review (B P3-1, C P3-1): the reserved IPv6 ranges that were not on the list, each with an address inside it.
+func TestTheReservedIPv6RangesThatWereMissingAreRefused(t *testing.T) {
+	for _, bad := range []string{"::2", "::102:304", "::ffff:0:1:2", "::ffff:0:a00:1", "64:ff9b:1::1", "64:ff9b:1:ffff::1", "fec0::1", "feff:ffff::1", "3fff::1", "3fff:fff:ffff::1"} {
+		if Public(netip.MustParseAddr(bad)) {
+			t.Errorf("%s is public", bad)
+		}
+	}
+}
+
+// B/C P3-2: an IPv4-mapped address is judged as its IPv4 form. Without the Unmap the mapped CGNAT, documentation and benchmark addresses below would pass every other rule.
+func TestAnIPv4MappedAddressIsJudgedAsItsIPv4Form(t *testing.T) {
+	for _, bad := range []string{"::ffff:100.100.100.200", "::ffff:100.64.0.1", "::ffff:192.0.2.1", "::ffff:198.18.0.1"} {
+		if Public(netip.MustParseAddr(bad)) {
+			t.Errorf("%s is public", bad)
+		}
+	}
+}
+
+// The allow list's environment form: comma-separated, the same checks as the file's lines, an empty list refused.
+func TestTheAllowListReadsFromItsEnvironmentForm(t *testing.T) {
+	got, err := ParseAllowEnv("api.anthropic.com,platform.claude.com")
+	if err != nil || len(got) != 2 || got[0] != "api.anthropic.com" || got[1] != "platform.claude.com" {
+		t.Fatalf("%v %v", got, err)
+	}
+	for _, bad := range []string{"", ",", "Api.anthropic.com", "10.0.0.1", "*.anthropic.com", "a.example,a.example", "a.example,,b.example/x"} {
+		if _, err := ParseAllowEnv(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

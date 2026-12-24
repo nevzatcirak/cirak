@@ -103,9 +103,6 @@ func New(cfg Config) (*Provider, error) {
 		if !proxyImagePattern.MatchString(eg.ProxyImage) || cfg.OpenCode != nil && cfg.OpenCode.ProxyImage != "" && cfg.OpenCode.ProxyImage != eg.ProxyImage {
 			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec} // one proxy image: two different ones are a mistake, not a choice
 		}
-		if eg.WriteNew == nil {
-			eg.WriteNew = OSWriteNew
-		}
 		cfg.Egress = &eg
 	}
 	if cfg.OpenCode != nil {
@@ -127,7 +124,7 @@ func New(cfg Config) (*Provider, error) {
 		}
 		cfg.OpenCode = &oc
 		if cfg.Egress == nil { // the older place of the image still works: the same proxy, from the OpenCode wiring
-			cfg.Egress = &EgressConfig{ProxyImage: oc.ProxyImage, WriteNew: oc.WriteNew}
+			cfg.Egress = &EgressConfig{ProxyImage: oc.ProxyImage}
 		}
 	}
 	if cfg.Profiles != nil {
@@ -358,10 +355,13 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		}
 		secret = s
 	}
+	var pxHosts []string
 	if usePx {
-		if err := p.prepareProxyConf(spec.ID, tpl); err != nil {
+		h, err := p.proxyHosts(tpl) // the allow list is the proxy's environment, checked before anything is made: there is no file for the proxy to read (review P1-1)
+		if err != nil {
 			return workspace.Workspace{}, err
 		}
+		pxHosts = h
 	}
 	now := p.cfg.Now()
 	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now}
@@ -433,7 +433,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		if w, err, ok := makeNet(EgressNetworkName(spec.ID), false); !ok {
 			return w, err
 		}
-		if err := p.eng.CreateContainer(ctx, ProxyName(spec.ID), BuildProxyBody(spec.ID, p.cfg.BridgeID, p.cfg.StateDir, p.cfg.Egress.ProxyImage, pxUser)); err != nil {
+		if err := p.eng.CreateContainer(ctx, ProxyName(spec.ID), BuildProxyBody(spec.ID, p.cfg.BridgeID, p.cfg.Egress.ProxyImage, pxUser, pxHosts)); err != nil {
 			if status(err) == http.StatusNotFound {
 				err = &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
 			}
@@ -494,7 +494,11 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 			return err
 		}
 	}
-	oc, px := p.openCodeFor(r.Template), p.proxyFor(r.Template)
+	oc := p.openCodeFor(r.Template)
+	px, err := p.hasProxy(ctx, id)
+	if err != nil {
+		return err
+	}
 	if px {
 		if err := p.eng.StartContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
 			return fail(err) // the proxy first: the harness has no other way out
@@ -530,7 +534,11 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 	if err := p.verify(ctx); err != nil {
 		return err
 	}
-	oc, px := p.openCodeFor(r.Template), p.proxyFor(r.Template)
+	oc := p.openCodeFor(r.Template)
+	px, err := p.hasProxy(ctx, id)
+	if err != nil {
+		return err
+	}
 	if oc {
 		p.closeForwarder(id) // the way in closes before the harness stops
 	}
@@ -540,7 +548,7 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 	}
 	p.closeCodeForwarder(id) // a call that landed while the container still ran may have opened another: a stopped workspace has no way in
 	if px {
-		if err := p.eng.StopContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified {
+		if err := p.eng.StopContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified && status(err) != http.StatusNotFound { // a proxy that is gone is stopped
 			return fail(err)
 		}
 	}
@@ -737,6 +745,24 @@ func (p *Provider) proxyFor(template string) bool {
 	return ok && p.proxyForTemplate(t)
 }
 
+// hasProxy says whether THIS workspace has an egress proxy, from the container itself and not from today's configuration (review P2-2): removing `workspace.egress_proxy_image` or
+// editing the template must not orphan a running proxy, and a workspace made before D106 has none. A container of that name that is not this Bridge's proxy for this workspace is
+// refused, nothing touched.
+func (p *Provider) hasProxy(ctx context.Context, id workspace.ID) (bool, error) {
+	c, err := p.eng.InspectContainer(ctx, ProxyName(id))
+	if err != nil {
+		if status(err) == http.StatusNotFound {
+			return false, nil
+		}
+		return false, fail(err)
+	}
+	l := c.Config.Labels
+	if l["cirak.role"] != "egress-proxy" || l["cirak.workspace"] != string(id) || l["cirak.bridge"] != p.cfg.BridgeID {
+		return false, refuseOwnership()
+	}
+	return true, nil
+}
+
 func (p *Provider) proxyForTemplate(t workspace.Template) bool {
 	return p.cfg.Egress != nil && (hasHarness(t, "opencode") || hasHarness(t, "claudecode"))
 }
@@ -772,23 +798,16 @@ func (p *Provider) prepareOpenCodeFiles(id workspace.ID) (string, error) {
 	return pwFile, nil
 }
 
-// prepareProxyConf writes the proxy's allow list (0600, must not exist yet): the template's hosts, with the fixed Claude hosts first when the template has the Claude harness.
-// Every name is checked as W3 checks them: one exact host name, no address literal, no wildcard.
-func (p *Provider) prepareProxyConf(id workspace.ID, t workspace.Template) error {
+// proxyHosts is the proxy's allow list: the template's hosts, with the fixed Claude hosts first when the template has the Claude harness. Every name is checked as W3 checks
+// them: one exact host name, no address literal, no wildcard.
+func (p *Provider) proxyHosts(t workspace.Template) ([]string, error) {
 	hosts := ProxyHosts(t)
 	for _, d := range hosts {
 		if !claudecode.ValidEgressHost(d) || egressproxy.IsLiteral(d) { // the name check lets an address through ("10.0.0.1" is a dotted name): the proxy refuses it too, and so does the list
-			return &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
+			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 		}
 	}
-	conf := filepath.Join(p.cfg.StateDir, string(id), "proxy.conf")
-	if _, err := p.cfg.FS.Lstat(conf); err == nil {
-		return refuseOwnership()
-	}
-	if p.cfg.Egress.WriteNew(conf, ProxyConfig(hosts), 0o600) != nil {
-		return refuseOwnership()
-	}
-	return nil
+	return hosts, nil
 }
 
 // ensureForwarder opens the workspace's forwarder once (a second call keeps the open one).

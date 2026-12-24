@@ -248,6 +248,11 @@ PX=<repo>/cirak-egress-proxy@sha256:<64 hex>        # the pushed digest
 ws docker image inspect --format 'user={{.Config.User}} size={{.Size}}' $PX
 ```
 
+The allow list is the proxy's environment and not a file because the proxy's own uid (`65532`, a sub-uid of the rootless daemon user) cannot read a file the Bridge wrote; the probe therefore uses no
+file, and a probe that works only with a hand-made world-readable file proves nothing. **Workspaces made before D106 have no proxy: delete and recreate Claude workspaces made before D106** (until then their
+runs are refused `unavailable`; Start and Stop work). The image can reach the daemon by two paths, as both reviewers of #1708 describe them: with the classic image store `docker push` prints the repository
+digest; with the containerd image store the digest of the pushed manifest is the one to pin. Which path is the maintainer's (#1697 DQ-3); this runbook does not choose.
+
 PASS: `user=65532:65532`. Then set `workspace.egress_proxy_image` (`CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE`) to `$PX` in the Bridge's config and run `cirak config check`: without it the answer is a line that
 starts `workspace.egress_proxy_image is required: template ...`; with it, none.
 
@@ -255,8 +260,9 @@ starts `workspace.egress_proxy_image is required: template ...`; with it, none.
 
 ```
 ws docker network create --internal cirak-w7-pxin; ws docker network create cirak-w7-pxout
-printf 'api.anthropic.com\nplatform.claude.com\n' > /tmp/pxprobe-allow.conf
-ws docker create --name pxprobe --network cirak-w7-pxin --cap-drop ALL --read-only --user 65532:65532 -v /tmp/pxprobe-allow.conf:/etc/cirak-proxy/allow.conf:ro $PX
+# exactly what the provider makes (BuildProxyBody): no mount, no file; the allow list is the environment entry CIRAK_PROXY_ALLOW, the names comma-separated
+ws docker create --name pxprobe --network cirak-w7-pxin --cap-drop ALL --read-only --tmpfs /tmp:size=64m --pids-limit 128 --memory 256m --cpus 1 --restart no --user 65532:65532 \
+  --log-driver json-file --log-opt max-size=1m --log-opt max-file=3 -e CIRAK_PROXY_ALLOW=api.anthropic.com,platform.claude.com $PX
 ws docker network connect cirak-w7-pxout pxprobe; ws docker start pxprobe
 # allowed: a CONNECT answered 200, then the host's own TLS answer (any HTTP status, a 404 is fine)
 ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -w '%{http_code}\n' -x http://pxprobe:3128 https://api.anthropic.com/
@@ -266,7 +272,7 @@ ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no 
 ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -x http://pxprobe:3128 https://160.79.104.10/
 ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -w '%{http_code}\n' -x http://pxprobe:3128 http://api.anthropic.com/
 ws docker logs pxprobe
-ws docker rm -f pxprobe; ws docker network rm cirak-w7-pxin cirak-w7-pxout; rm /tmp/pxprobe-allow.conf
+ws docker rm -f pxprobe; ws docker network rm cirak-w7-pxin cirak-w7-pxout
 ```
 
 PASS: the first prints a status (the API answers; no `CONNECT tunnel failed`); the second fails with `response 403`; the third fails with `response 403`; the fourth prints `405`; the log has three `refused:` lines
