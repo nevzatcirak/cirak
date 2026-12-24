@@ -130,3 +130,16 @@ func TestTheRuntimeStillRefusesAStateDirectoryThatIsNotThePinnedOne(t *testing.T
 		}
 	}
 }
+
+// pinState makes a state directory the way the runbook's 2.2 does, with the REAL list (D103), because the overlay store reads the directory itself: the rigs' in-memory lists cannot
+// stand in for it (review #1672 P1-1: tests that only faked `Lstat` let the contradiction through). Where the file system holds no lists the test is skipped, with the reason.
+func pinState(t *testing.T, state string) {
+	t.Helper()
+	fs := docker.OSFS()
+	if err := fs.ACLSupported(state); err != nil {
+		t.Skipf("the temporary directory's file system holds no POSIX access lists: %v", err)
+	}
+	if err := fs.SetACL(state, false, docker.TraverseACL(wp1Daemon)); err != nil {
+		t.Skipf("this process cannot set a list here: %v", err)
+	}
+}

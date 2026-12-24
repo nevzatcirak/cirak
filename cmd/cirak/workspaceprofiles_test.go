@@ -123,6 +123,7 @@ func newWP1RigGate(t *testing.T, withProfiles, gateOpen bool) *wp1Rig {
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	pinState(t, state)
 	d := dockerfake.New(t, dockerfake.Paths{APIVersion: docker.APIVersion, WrapperPath: docker.WrapperPath, ClaudePath: docker.ClaudePath, AgentPath: docker.AgentPath, AppsMount: docker.AppsMount})
 	st := &memStateStore{}
 	fsx := newOSACLFS(d.Socket, state)
@@ -274,6 +275,7 @@ func wp1RuntimeCreate(t *testing.T, key string) (error, *workspaceRuntime, strin
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	pinState(t, state)
 	deps := workspaceDeps{fs: newOSACLFS(d.Socket, state), procNet: netFor("", ""), peer: func(net.Conn) (uint32, error) { return 1005, nil }}
 	uid := os.Geteuid()
 	s, ts, err := workspaceStartupFull(env, uid, deps)
