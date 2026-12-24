@@ -11,10 +11,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// apiVersion is the Engine API version the build speaks, the one the provider pins (docker.APIVersion; a test keeps them equal). UNVERIFIED against a live rootless daemon.
-const apiVersion = "v1.41"
+// apiVersion is the Engine API version the build speaks: the one constant of both Docker clients (workspace.DockerAPIVersion, v1.44). UNVERIFIED against a live rootless daemon.
+const apiVersion = workspace.DockerAPIVersion
 
 var (
 	reImageDigestPath = regexp.MustCompile(`^/images/sha256:[0-9a-f]{64}/json$`)

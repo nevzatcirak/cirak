@@ -11,8 +11,11 @@
 # them, apply reads them before and after and fails loudly if one moved. An access list is set by the owner of the file, never by root. No secret is printed. Root never writes
 # inside cirak-ws's home: that user does it itself. Root never runs a program the Bridge's user can replace (cirak doctor runs as that user), and rollback trusts only a record that
 # root made in a directory only root can write, with only the paths and ids this script itself writes.
+# D109: it changes no directory above state_dir; it prints the one setfacl line for that directory's owner to run. RECORD must lie under directories only root can write.
 set -Eeuo pipefail
 umask 022
+# Root runs the system's tools by a PATH of its own, not the caller's (sudo -E or su could hand over another). WH_PATH exists for the tests, which put their stubs on it.
+PATH=${WH_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}; export PATH
 
 BRIDGE_USER=${BRIDGE_USER:-cirak}
 DAEMON_USER=${DAEMON_USER:-cirak-ws}
@@ -32,7 +35,7 @@ TMPFILES_CONF=${TMPFILES_CONF:-/etc/tmpfiles.d/cirak-ws-sock.conf}
 DELEGATE_CONF=${DELEGATE_CONF:-/etc/systemd/system/user@.service.d/delegate.conf}
 RECORD=${RECORD:-/etc/cirak-workspace-host/record}   # in a directory of its own that only root can write: /etc/cirak can belong to the Bridge's user
 WATERMARK_GIB=${WATERMARK_GIB:-10}
-API_WANT=${API_WANT:-1.41}               # the version the provider pins (internal/workspace/docker/engine.go)
+API_WANT=${API_WANT:-1.44}               # the version the provider pins (internal/workspace/workspace.go, DockerAPIVersion: Docker 25 and later)
 SETUPTOOL=${SETUPTOOL:-/usr/bin/dockerd-rootless-setuptool.sh}
 FIREWALL_UNITS=${FIREWALL_UNITS:-"docker.service hb-firewall.service"}   # read, never changed
 
@@ -53,7 +56,7 @@ die()  { printf 'STOP   %s\n' "$*" >&2 || true; exit 1; }
 trap 'printf "STOP   unexpected error at line %s; repeat the same command, or look at: %s check\n" "$LINENO" "$0" >&2 || true' ERR
 
 # A clean environment: runuser -u keeps root'"'"'s HOME otherwise. cd / first: a working directory root can reach is not one the other user can.
-as_user() { local u=$1 h; shift; h=$(getent passwd "$u" | cut -d: -f6); (cd / && runuser -u "$u" -- env -i HOME="$h" USER="$u" PATH=/usr/local/bin:/usr/bin:/bin "$@"); }
+as_user() { local u=$1 h; shift; h=$(getent passwd "$u" | cut -d: -f6); (cd / && runuser -u "$u" -- env -i HOME="$h" USER="$u" PATH="$h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"); }
 as_bridge() { as_user "$BRIDGE_USER" "$@"; }
 as_daemon() { as_user "$DAEMON_USER" "$@"; }
 daemon_ctl() { systemctl --user --machine="$DAEMON_USER@.host" "$@"; }   # `systemctl cat` refuses --machine: only show, list-units and the verbs here are used
@@ -103,9 +106,10 @@ simulate_install() { # prints the plan's package names; returns 1 when the plan 
     case "$kind" in
       Remv|Purg) warn "the install would remove $name" >&2; bad=1 ;;
       Inst)
+        name=${name%%:*} # docker.io:amd64 is docker.io
         names+=("$name")
         case "$name" in # anything of the container side or the firewall's persistence that apt could pull in: only what was asked is allowed
-          docker-*|docker.io|containerd*|runc|moby-*|podman*|nerdctl|cri-o*|iptables-persistent|netfilter-persistent|ufw|firewalld)
+          docker-*|docker.io|containerd*|runc|moby-*|podman*|nerdctl|cri-o*|iptables|nftables|iptables-persistent|netfilter-persistent|ufw|firewalld)
             case " $* " in *" $name "*) ;; *) warn "the install would add or upgrade $name, which replaces or restarts the system Docker side or the firewall: $kind $name $up" >&2; bad=1 ;; esac ;;
         esac
         # an upgrade of any package, asked or not: a library or systemd itself is restarted by its postinst, and nothing here asked for that
@@ -161,10 +165,10 @@ preflight() {
     s=$(foreign_entries "$SD"); [ -z "$s" ] || { warn "$SD has access-list entries that are not $DAEMON_USER's --x: $(printf '%s' "$s" | paste -sd' ' -)"; bad=1; }
     if has_entry "user:$DAEMON_USER:--x" "$SD"; then ok "$SD already has the entry for $DAEMON_USER"; else say "will   give $DAEMON_USER --x on $SD, as $BRIDGE_USER"; fi
   fi
+  # D109: a directory above state_dir is never changed by this script. If cirak-ws cannot search one, the one line is printed and nothing is done.
   while IFS= read -r d; do
-    searchable_for_daemon "$d" && continue
-    if [ "$(owner "$d")" = "$BRIDGE_USER" ]; then say "will   give $DAEMON_USER --x on $d (it belongs to $BRIDGE_USER; $DAEMON_USER could not search it)"
-    else warn "$d is not searchable for $DAEMON_USER and does not belong to $BRIDGE_USER: not changed by this script"; bad=1; fi
+    if searchable_for_daemon "$d"; then ok "$d is searchable for $DAEMON_USER"; continue; fi
+    warn "$d is not searchable for $DAEMON_USER and this script does not change a directory above state_dir. Run it yourself, as the directory's owner, $(owner "$d"), and then run this again: setfacl -m u:$DAEMON_USER:--x -- $d"; bad=1
   done < <(ancestors "$SD")
 
   say "== 1.2 packages and users"
@@ -201,7 +205,7 @@ preflight() {
     out=$(as_bridge cirak doctor --from-unit "$UNIT" 2>&1 || true)
     s=$(grep -m1 'opencode user' <<<"$out" || true)
     if [ -z "$s" ]; then warn "cirak doctor gave no 'opencode user' line for $UNIT: H1 cannot be told"; bad=1
-    else case "$s" in warn*) warn "H1 is not done: $s"; bad=1 ;; ok*) ok "$s" ;; *) warn "the H1 line is not understood: $s"; bad=1 ;; esac; fi
+    else s=$(clean "$s" 300); case "$s" in warn*) warn "H1 is not done: $s"; bad=1 ;; ok*) ok "$s" ;; *) warn "the H1 line is not understood: $s"; bad=1 ;; esac; fi
   fi
 
   say "== the record (what rollback will trust)"
@@ -299,8 +303,8 @@ do_daemon() {
 do_state_dir() { # the owner sets its own lists
   local d
   has_entry "user:$DAEMON_USER:--x" "$SD" || { as_bridge setfacl -m "u:$DAEMON_USER:--x" -- "$SD"; recorded "stateacl=$SD"; }
-  while IFS= read -r d; do
-    searchable_for_daemon "$d" || { [ "$(owner "$d")" = "$BRIDGE_USER" ] || die "$d is not searchable for $DAEMON_USER and not ours"; as_bridge setfacl -m "u:$DAEMON_USER:--x" -- "$d"; recorded "ancestoracl=$d"; }
+  while IFS= read -r d; do # preflight refused an ancestor that cirak-ws cannot search; this is the same rule again, and nothing above state_dir is changed (D109)
+    searchable_for_daemon "$d" || die "$d is not searchable for $DAEMON_USER and this script does not change it: nothing more was changed"
   done < <(ancestors "$SD")
   ok "$DAEMON_USER may search $SD"
 }
@@ -355,12 +359,12 @@ verify() {
 
 # ---- rollback: only what the record says ---------------------------------------------------------------------------------------------------------------------
 # One line of the record, printed so that a planted one cannot paint the terminal.
-clean() { printf '%.80s' "$1" | tr -c 'A-Za-z0-9 ._/=:,+@-' '?'; }
+clean() { printf '%s' "${1:0:${2:-80}}" | tr -c "A-Za-z0-9 ._/=:,+@'-" '?'; }   # clean <text> [width]: only plain characters reach root's terminal
 # rollback runs as root, so it takes nothing from the record that this script did not itself write: the record and its directory are root's and closed to others, every line is one
 # of the closed keys, and every value is one of this script's own fixed paths, state_dir and its real ancestors, or a range of exactly the size it makes. A bad line refuses the whole
 # record before anything is undone.
 check_record() {
-  local line k v bad=0 anc rx='^([0-9]+)-([0-9]+)$'
+  local line k v bad=0 anc rx='^([1-9][0-9]*)-([1-9][0-9]*)$'
   local d; d=$(dirname "$RECORD")
   if ! { is_dir "$d" && root_only "$d"; }; then warn "refusing the record: the record's directory $d is not a directory of root's that only root can write ($(owner "$d") $(mode "$d"))"; return 1; fi
   [ "$(st %F "$RECORD" || true)" = "regular file" ] || { warn "refusing the record: $RECORD is not a regular file"; return 1; }
@@ -406,9 +410,9 @@ rollback() {
     esac
   done < "$RECORD"
   ! grep -qx "linger=$DAEMON_USER" "$RECORD" || loginctl disable-linger "$DAEMON_USER" || true
-  rm -f -- "$RECORD"
   after=$(snapshot)
   [ "$before" = "$after" ] || { warn "something this script must not move moved:"; diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") || true; die "the system Docker, the firewall or $BRIDGE_USER's manager changed during rollback"; }
+  rm -f -- "$RECORD" # only after the comparison: a rollback that failed it keeps its record and can be repeated
   ok "undone what apply recorded"
 }
 

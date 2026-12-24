@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"flag"
@@ -22,6 +23,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/ocdata"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // `cirak config check` (ADR-027 section 1.5): the static validation an operator runs before restarting the
@@ -33,13 +35,15 @@ import (
 // or unset. Exit 0 clean, 1 warnings or unverified items, 2 refused.
 
 const configCheckUsage = `usage: cirak config check [--config path] [--listen addr] [--read-only] [--token-file path] [--print-effective]
-                         [--from-unit name | --env-file path]
+                         [--from-unit name | --env-file path] [--daemon-socket path]
 
 Validates the configuration that a start would use (flag, environment, config file, default), with no listener
 and no network. Exit 0 clean, 1 warnings or unverified items, 2 refused. --print-effective lists every key with
 its source; a secret reference is shown only as set or unset. --from-unit reads the environment of a systemd unit
 (systemctl show, then its EnvironmentFile= files; run as root or as a user that can read them) instead of your
-shell; --env-file reads one environment file the same way.
+shell; --env-file reads one environment file the same way. --daemon-socket (the one exception to "no network") opens that Docker
+daemon socket with the workspace provider's own checks, asks only its API range (GET /version) and says whether it includes
+the version Cirak speaks (Docker 25 or newer).
 
 `
 
@@ -125,6 +129,7 @@ func runConfigCheck(args []string, d doctorDeps) int {
 	printEffective := fs.Bool("print-effective", false, "list every key with its source")
 	fromUnit := fs.String("from-unit", "", "read the environment of this systemd unit instead of the shell")
 	envFile := fs.String("env-file", "", "read this environment file instead of the shell")
+	daemonSocket := fs.String("daemon-socket", "", "also read the Docker daemon's API range over this socket")
 	fs.Usage = func() { fmt.Fprint(d.stderr, configCheckUsage) }
 	// The check takes the daemon's flags, so it resolves what a start with the same arguments would.
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
@@ -138,6 +143,10 @@ func runConfigCheck(args []string, d doctorDeps) int {
 		fmt.Fprintln(d.stderr, "config check: --from-unit and --env-file are exclusive")
 		return 2
 	}
+	if *daemonSocket != "" && (!filepath.IsAbs(*daemonSocket) || filepath.Clean(*daemonSocket) != *daemonSocket) {
+		fmt.Fprintln(d.stderr, "config check: --daemon-socket needs a clean absolute path")
+		return 2
+	}
 	rep := &report{out: d.stdout}
 	src, ok := d.selectSource(rep, *fromUnit, *envFile)
 	if ok && src.unit != nil && src.unit.err != nil {
@@ -146,6 +155,9 @@ func runConfigCheck(args []string, d doctorDeps) int {
 	}
 	if ok {
 		checkConfigurationHome(rep, *flags, src.getenv, src.environ, serviceUIDOf(src, d.uid), *printEffective, src.home, src.fromSrc, src.unit)
+		if *daemonSocket != "" {
+			checkDaemonRange(rep, d.daemonRange, *daemonSocket, serviceUIDOf(src, d.uid))
+		}
 	}
 	switch rep.code() {
 	case 0:
@@ -762,3 +774,27 @@ func checkWorkersSocketOwner(rep *report, env func(string) string, uid int, read
 
 // extensionsProcNet reads the kernel's TCP tables for the same-uid rule (a test seam; the doctor's own deps are not reachable from checkConfigurationHome).
 var extensionsProcNet = prodProcNet
+
+// checkDaemonRange is `config check --daemon-socket` (task #1755): the Docker daemon behind the socket is opened with the provider's own socket and peer checks (uid is
+// the Bridge's), only its API range is asked, and the line says whether it includes the version both Docker clients speak. The path is never printed (value-free).
+func checkDaemonRange(rep *report, probe func(ctx context.Context, socket string, uid int) (docker.APIRange, error), socket string, uid int) {
+	if probe == nil {
+		probe = prodDaemonRange
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	r, err := probe(ctx, socket, uid)
+	if err != nil {
+		rep.refuse("daemon (--daemon-socket): %v", err)
+		return
+	}
+	if r.Check() != nil {
+		rep.refuse("daemon (--daemon-socket): the daemon speaks Engine API %s to %s, which does not include %s (Docker 25 or newer)", r.Min, r.Max, docker.APIVersion)
+		return
+	}
+	rep.ok("daemon (--daemon-socket): the daemon speaks Engine API %s to %s, which includes %s", r.Min, r.Max, docker.APIVersion)
+}
+
+func prodDaemonRange(ctx context.Context, socket string, uid int) (docker.APIRange, error) {
+	return docker.DaemonRange(ctx, docker.OSFS(), socket, uint32(uid), nil)
+}
