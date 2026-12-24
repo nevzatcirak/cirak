@@ -137,6 +137,8 @@ type TranscriptModel struct {
 	SubagentCalls, UnknownThreadCalls int
 	Changes                           []FileChange
 	ChangesMore                       int
+	// WorkerProfile, Sandbox and CLIVersion are the facts of the header chips (task #1617 item 7), each "" when the Bridge does not hold the value: a chip is shown only for a known one.
+	WorkerProfile, Sandbox, CLIVersion string
 	// UnattributedEdits are Edit and Write calls of the main thread whose input could not be read at all (cut at the store's bound), so they have no path to count under.
 	UnattributedEdits int
 }
@@ -208,6 +210,7 @@ func (d *dash) transcriptText(s string, maxRunes int) (text string, redacted boo
 type trItem struct {
 	Prose, Tool, Path, Label bool
 	Text, Name, PathText     string
+	HTML                     rendered // Prose: the closed Markdown subset of Text (markdown.go), built from the shown text
 	Note                     string
 	At, AtISO                string
 	// InputHref and OutputHref are the per-item route of a tool row (ADR-041 T3): "" without a sequence number or with an execution id that is not an item.
@@ -247,11 +250,14 @@ type trRun struct {
 	Collapsed         bool
 	OnlyHref          string // the ?run=<n> link of a collapsed run
 	State, StateText  string
+	StateClass        string // the chip class of the state word (the existing state colour pairs)
+	DenialClass       string
 	Started, StartedI string
 	Duration, Cost    string
 	Denials           string
 	Source            string // "Claude Chat via CIRAK_MCP": the principal and the key-hash prefix
 	Prompt            string
+	PromptHTML        rendered
 	Live              bool // ADR-041 T5: the last run of a following page; its list is the one the script appends to
 	Items             []trItem
 	More              string
@@ -266,8 +272,9 @@ type trView struct {
 	Empty, NotReadable, Single bool
 	ReasonText                 string
 	Runs                       []trRun
-	Older                      string
+	OlderGroup                 *trOlder // the collapsed runs as one line that opens to their links (task #1617 item 5)
 	Note                       string
+	NoteShort                  string // the one short line above the transcript; Note and the search note open from its "?" hint
 	Partial                    string
 	Trimmed                    string // runs before the first listed one, over the page bound (review #1351 N1)
 	TerminalTail               bool
@@ -310,9 +317,64 @@ func transcriptHref(harness, id string) string {
 // (worker profile, sandbox and egress, CLI version) are slots that say "not recorded": a DATA-GAP, never a guess.
 type trHead struct {
 	Title, ShortID, HarnessName  string
+	Repo                         string // the breadcrumb's last part: the repository (the session root's last element), else the harness name
 	StateClass, StateLabel, Open string
 	TimelineHref, DetailsHref    string
-	Gaps                         []string
+	// Known are the chips of the facts the Bridge holds (task #1617 item 7); Unknown are the names of the facts it does not, listed in one "Start evidence" line.
+	Known, Unknown []string
+}
+
+// The facts of the header chips, in the order they are shown.
+const (
+	factWorkerProfile = "Worker profile"
+	factSandbox       = "Sandbox"
+	factCLIVersion    = "CLI version"
+)
+
+// applyFacts fills the header's chips from the model: a fact shows as a chip only when the Source gave a value, and the others are listed once. The value takes the page's one text path.
+func (d *dash) applyFacts(h *trHead, m TranscriptModel) {
+	h.Known, h.Unknown = nil, nil
+	for _, f := range []struct{ name, val string }{{factWorkerProfile, m.WorkerProfile}, {factSandbox, m.Sandbox}, {factCLIVersion, m.CLIVersion}} {
+		if v, _ := d.transcriptText(strings.TrimSpace(f.val), trMaxWordRunes); v != "" {
+			h.Known = append(h.Known, f.name+": "+v)
+		} else {
+			h.Unknown = append(h.Unknown, f.name)
+		}
+	}
+}
+
+// bootstrapPromptText is the fixed create-bootstrap prompt (internal/adapters/claudecode.CirakBootstrapPrompt; a test in internal/mcp pins the two together). It is never a title.
+const bootstrapPromptText = "This Claude Code session was created by Cirak. Reply with the single word ready."
+
+// titleRunes is the length of the title the pages show; sessionTitle keeps 4*titleRunes and redactRow cuts to titleRunes after redaction.
+const titleRunes = 80
+
+// sessionTitle is the one title rule of the session pages (task #1617 item 2): the harness's own title when it is not the bootstrap text, else the first line of the first real prompt
+// (capped), else the repository name and the short id. A title that is the bootstrap prompt, or starts with it, is never used.
+func sessionTitle(raw, root, id string) string {
+	t := strings.TrimSpace(cleanTranscriptText(raw))
+	if i := strings.IndexAny(t, "\n"); i >= 0 {
+		t = strings.TrimSpace(t[:i])
+	}
+	if t == "" || strings.HasPrefix(t, bootstrapPromptText) || t == truncRunes(bootstrapPromptText, maxTitleRunes) {
+		return repoName(root) + " " + shortSessionID(id)
+	}
+	// The cut to titleRunes comes AFTER redaction (redactRow): a token that straddles the 80th rune must be matched whole, so the title keeps four times the shown
+	// length here (the same order as displayText: cut at 4n, redact, cut at n).
+	return truncRunes(t, 4*titleRunes)
+}
+
+// repoName is the last element of a session root, else "session".
+func repoName(root string) string {
+	root = strings.TrimRight(root, "/")
+	if i := strings.LastIndexByte(root, '/'); i >= 0 {
+		root = root[i+1:]
+	}
+	root = strings.TrimSpace(cleanTranscriptText(root))
+	if root == "" {
+		return "session"
+	}
+	return truncRunes(root, 40)
 }
 
 // detailsSegment is the path word of the session's own details page (the page the session URL showed before the transcript became its main view).
@@ -347,11 +409,15 @@ func (d *dash) sessionHead(ctx context.Context, harness, id string) (*trHead, er
 	redactRow(d.red, &row)
 	title := cleanTranscriptText(row.Title) // the title comes from the first prompt: the page's one text path (review #1471 P2-2)
 	if title == "" {
-		title = shortSessionID(id)
+		title = sessionTitle("", row.Root, id)
 	}
-	return &trHead{Title: title, ShortID: shortSessionID(id), HarnessName: row.HarnessName, StateClass: row.StateClass, StateLabel: row.StateLabel, Open: row.State,
+	repo := repoName(row.Root)
+	if strings.TrimSpace(row.Root) == "" {
+		repo = row.HarnessName
+	}
+	return &trHead{Title: title, Repo: repo, ShortID: shortSessionID(id), HarnessName: row.HarnessName, StateClass: row.StateClass, StateLabel: row.StateLabel, Open: row.State,
 		TimelineHref: timelineHref(harness, id), DetailsHref: detailsHref(harness, id),
-		Gaps: []string{"Worker profile: not recorded", "Sandbox: not recorded", "CLI version: not recorded"}}, nil
+		Unknown: []string{factWorkerProfile, factSandbox, factCLIVersion}}, nil
 }
 
 // transcriptPage serves the transcript. strict is the session URL: a session the Source does not list is 404 there, as before; the /transcript route keeps its header best effort.
@@ -399,11 +465,15 @@ func (d *dash) transcriptPage(w http.ResponseWriter, r *http.Request, harness, i
 	}
 	v := d.transcriptView(m, harness, id, only, transcriptFilterOf(r.URL.Query()))
 	if herr == nil {
+		d.applyFacts(head, m)
 		v.Head = head
 	}
 	p := page{Title: "Transcript " + truncRunes(id, 128) + " - Cirak", Active: "sessions", Transcript: v}
 	d.render(ctx, w, http.StatusOK, p)
 }
+
+// trNoteShort is the one line above the transcript (task #1617 item 6); the longer notes open from its "?" hint.
+const trNoteShort = "Tool names and file paths only; no commands or output. Masking is best effort."
 
 func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f trFilter) *trView {
 	v := &trView{Harness: harness, ID: truncRunes(id, 128), BackHref: sessionHref(harness, id), TimelineHref: timelineHref(harness, id), State: m.State}
@@ -451,6 +521,7 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 	}
 	d.filterControls(v, base, only, f)
 	v.Strip = runStripOf(runs, offset)
+	var g olderBuilder
 	for i, r := range runs {
 		n := offset + i + 1
 		if only > 0 && only != n {
@@ -471,8 +542,13 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 		if f.Q != "" && f.View != trViewProblems && tr.Prompt == "" && len(tr.Items) == 0 {
 			continue
 		}
+		if tr.Collapsed {
+			g.add(tr, r)
+			continue
+		}
 		v.Runs = append(v.Runs, tr)
 	}
+	v.OlderGroup = g.group()
 	switch {
 	case f.View == trViewProblems && len(v.Runs) == 0:
 		v.NoProblems = "No run ended on a denial or failed."
@@ -488,9 +564,6 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 		}
 	}
 	v.Rail = d.transcriptRail(m, evN, ev)
-	if only == 0 && len(runs) > trKeepRuns && f.View != trViewProblems && f.Q == "" {
-		v.Older = plural(len(runs)-trKeepRuns, "older run", "older runs") + " collapsed to one line each"
-	}
 	if offset > 0 {
 		verb := " are"
 		if offset == 1 {
@@ -508,7 +581,54 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 		v.Partial = "Older history was not read (the stored history is larger than the read bound). Run numbers are relative to the history that was read, so a run keeps its number only while no older history is added or dropped."
 	}
 	v.Note = "Tool calls show the tool name and, for Read, Edit and Write, the path. Commands and tool output are not in this page. A tool call shows its outcome only when the stream stated it: \"error\" is the stream's is_error true, \"no error reported\" is is_error false (not a statement that the call did what was asked), \"denied\" is a permission denial of that call. Token counts are not recorded. Masking is best effort."
+	v.NoteShort = trNoteShort
 	return v
+}
+
+// trOlder is the one line of the older runs: "Runs 1-3 · 11 s · $0.08", opening to one line per run with its link.
+type trOlder struct {
+	Summary string
+	Runs    []trRun
+}
+
+// olderBuilder collects the collapsed runs: their numbers, the sum of the known durations and the sum of the reported costs.
+type olderBuilder struct {
+	runs []trRun
+	dur  time.Duration
+	cost float64
+}
+
+func (b *olderBuilder) add(tr trRun, r TranscriptRun) {
+	b.runs = append(b.runs, tr)
+	if !r.Started.IsZero() && !r.Ended.IsZero() && !r.Ended.Before(r.Started) {
+		b.dur += r.Ended.Sub(r.Started)
+	}
+	if r.CostUSD > 0 {
+		b.cost += r.CostUSD
+	}
+}
+
+func (b *olderBuilder) group() *trOlder {
+	if len(b.runs) == 0 {
+		return nil
+	}
+	first, last := b.runs[0].N, b.runs[len(b.runs)-1].N
+	var s string
+	switch {
+	case len(b.runs) == 1:
+		s = "Run " + strconv.Itoa(first)
+	case last-first+1 == len(b.runs):
+		s = "Runs " + strconv.Itoa(first) + "-" + strconv.Itoa(last)
+	default:
+		s = strconv.Itoa(len(b.runs)) + " runs"
+	}
+	if b.dur > 0 {
+		s += " · " + durationText(b.dur)
+	}
+	if b.cost > 0 {
+		s += " · $" + strconv.FormatFloat(b.cost, 'f', 2, 64)
+	}
+	return &trOlder{Summary: s, Runs: b.runs}
 }
 
 func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string, f trFilter) trRun {
@@ -517,9 +637,11 @@ func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string, f t
 		state = normExecutionState(r.State)
 	}
 	out := trRun{N: n, Anchor: "run-" + strconv.Itoa(n), Collapsed: !full, State: state, StateText: state}
+	tone := stateChip(state).Tone
 	if state == "" {
-		out.StateText = "open"
+		out.StateText, tone = "open", "info"
 	}
+	out.StateClass = chipClass(tone)
 	out.Started, out.StartedI = fmtTime(r.Started), isoTime(r.Started)
 	out.Duration = "-"
 	if !r.Started.IsZero() && !r.Ended.IsZero() && !r.Ended.Before(r.Started) {
@@ -531,6 +653,7 @@ func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string, f t
 	}
 	if r.Denials > 0 {
 		out.Denials = "denied ×" + strconv.Itoa(r.Denials)
+		out.DenialClass = chipClass("error")
 	}
 	if base != "" {
 		out.OnlyHref = base + "?" + url.Values{"run": {strconv.Itoa(n)}}.Encode()
@@ -561,6 +684,7 @@ func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string, f t
 	if f.View != trViewTools {
 		if p := text(r.Prompt, trMaxProse); f.Q == "" || trMatch(f.Q, p) {
 			out.Prompt = take(p)
+			out.PromptHTML = renderMarkdown(out.Prompt)
 		}
 	}
 	// the rows this view and this search keep, each with its shown (redacted, capped) text; the page caps apply to them
@@ -612,6 +736,9 @@ func (d *dash) transcriptRun(r TranscriptRun, n int, full bool, base string, f t
 			break
 		}
 		row.Text, row.Name, row.PathText = take(row.Text), take(row.Name), take(row.PathText)
+		if row.Prose {
+			row.HTML = renderMarkdown(row.Text)
+		}
 		out.Items = append(out.Items, row)
 	}
 	return out
@@ -749,9 +876,9 @@ func (d *dash) filterControls(v *trView, base string, only int, f trFilter) {
 // trTailRow is one drawn entry of the terminal tail.
 type trTailRow struct {
 	Who, Time, TimeI string
-	Text             string // prose only
-	Tool             string // a tool use: the name
-	Result           bool   // a tool result: a marker, never its text
+	HTML             rendered // prose only: the shown text as the closed Markdown subset (the page prints this, never the raw text)
+	Tool             string   // a tool use: the name
+	Result           bool     // a tool result: a marker, never its text
 }
 
 // MaxTailEntries is the entry cap of the page: the same as the D70 reader's (claudecode.MaxTailRecords; a test in internal/mcp pins the two together).
@@ -789,7 +916,7 @@ func (d *dash) terminalTailView(v *trView, m TranscriptModel) *trView {
 				t = strings.ToValidUTF8(t[:budget], "") + "…"
 			}
 			budget -= len(t)
-			row.Text = t
+			row.HTML = renderMarkdown(t)
 		case "tool_use":
 			name, _ := d.transcriptText(e.Tool, trMaxToolName)
 			row.Tool = name

@@ -159,7 +159,7 @@ func TestT3SearchMarkupAndBounds(t *testing.T) {
 	}
 	// the form carries the gate's bound and class, and says them in words
 	sec := t3Section(t, trPage)
-	for _, want := range []string{`name="q"`, `maxlength="64"`, `pattern="[A-Za-z0-9 ._:/\-]{1,64}"`, "search accepts letters, digits and . _ : / - up to 64 characters"} {
+	for _, want := range []string{`name="q"`, `maxlength="64"`, `pattern="[A-Za-z0-9 ._:/\-]{1,64}"`, "Search accepts letters, digits and . _ : / - up to 64 characters"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the search form lacks %q", want)
 		}

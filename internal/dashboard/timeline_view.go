@@ -221,6 +221,7 @@ type tlAudit struct {
 
 type tlPart struct {
 	ID, Type, Tool, Status, Title, Text string
+	HTML                                rendered // Text as the closed Markdown subset (markdown.go)
 	IsTool, IsText                      bool
 	Collapsed                           bool
 	Truncated                           string
@@ -447,7 +448,7 @@ func (d *dash) messageView(m MessageItem, harness, id, msgID string) *tlMessage 
 	base := timelineHref(harness, id)
 	for _, p := range m.Parts {
 		tp := tlPart{ID: truncRunes(p.ID, 128), Type: truncRunes(p.Type, 64), Tool: truncRunes(p.Tool, 128), Status: truncRunes(p.Status, 64),
-			Title: truncRunes(p.Title, 512), Text: p.Text, IsTool: p.Type == "tool", IsText: p.Type == "text" || p.Type == "reasoning",
+			Title: truncRunes(p.Title, 512), Text: p.Text, HTML: renderMarkdown(p.Text), IsTool: p.Type == "tool", IsText: p.Type == "text" || p.Type == "reasoning",
 			Collapsed: p.Collapsed, Truncated: truncatedText(p.TextTruncated), Redacted: redactionCountText(p.Redactions)}
 		if item := expandItemID(msgID, p.ID); p.HasOutput && base != "" && validItemID(item) {
 			tp.ExpandHref = base + "/item/" + item

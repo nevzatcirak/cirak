@@ -182,3 +182,57 @@ func TestTranscriptModelMarksTheCreateBootstrapOnTheFirstRunOnly(t *testing.T) {
 		}
 	}
 }
+
+// Task #1617 item 2: the title of a session is the first REAL prompt: the create bootstrap prompt is never one, and a session that holds only the bootstrap has no title here (the
+// dashboard then names it by repository and short id).
+func TestTheSessionTitleSkipsTheCreateBootstrapPrompt(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	for name, c := range map[string]struct {
+		recs []claudecode.Record
+		want string
+	}{
+		"the bootstrap then a real prompt": {[]claudecode.Record{histTurnStart(1, "e1", claudecode.CirakBootstrapPrompt, t0), histTurnStart(2, "e2", "Fix the retry test", t0.Add(time.Minute))}, "Fix the retry test"},
+		"the bootstrap only":               {[]claudecode.Record{histTurnStart(1, "e1", claudecode.CirakBootstrapPrompt, t0)}, ""},
+		"a real prompt first":              {[]claudecode.Record{histTurnStart(1, "e1", "Do it", t0), histTurnStart(2, "e2", "Later", t0.Add(time.Minute))}, "Do it"},
+	} {
+		h := &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: c.recs}}, calls: map[string]int{}}
+		d, _ := histSource(t, h)
+		title, _, _, err := d.claudeSummary(claudeGlobal)
+		if err != nil || title != c.want {
+			t.Errorf("%s: title %q (%v), want %q", name, title, err, c.want)
+		}
+	}
+}
+
+// Task #1617 item 7: the pinned CLI version of the Bridge's configuration reaches the model, so the page can show it.
+func TestTranscriptModelCarriesThePinnedCLIVersion(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	h := &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: []claudecode.Record{histTurnStart(1, "e1", "do it", t0)}}}, calls: map[string]int{}}
+	d, _ := histSource(t, h)
+	m, err := d.TranscriptModel(context.Background(), "claudecode", claudeUUID)
+	if err != nil || m.CLIVersion != "2.1.322" {
+		t.Fatalf("CLIVersion = %q (%v), want the fake adapter's 2.1.322", m.CLIVersion, err)
+	}
+	if m.WorkerProfile != "" || m.Sandbox != "" {
+		t.Errorf("a fact the Bridge does not hold was filled: %q %q", m.WorkerProfile, m.Sandbox)
+	}
+}
+
+// Review #1638 P2-1: the cached title is cut AFTER the dashboard's redaction, so it keeps four times what the page shows. A token that starts before the 120th rune is whole in it.
+func TestTheCachedTitleKeepsAWholeTokenAcrossTheShownCut(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	token := "ghp_" + strings.Repeat("A1b2", 9)
+	prompt := strings.Repeat("x", 110) + " " + token + " and more words"
+	h := &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: []claudecode.Record{histTurnStart(1, "e1", prompt, t0)}}}, calls: map[string]int{}}
+	d, _ := histSource(t, h)
+	title, _, _, err := d.claudeSummary(claudeGlobal)
+	if err != nil || !strings.Contains(title, token) {
+		t.Errorf("the title cut the token (%v): %q", err, title)
+	}
+	long := strings.Repeat("é", 2000)
+	h = &histReader{hist: map[string]claudecode.ReadResult{claudeGlobal: {Records: []claudecode.Record{histTurnStart(1, "e1", long, t0)}}}, calls: map[string]int{}}
+	d, _ = histSource(t, h)
+	if title, _, _, _ = d.claudeSummary(claudeGlobal); len([]rune(title)) != maxClaudeTitleRunes+1 {
+		t.Errorf("the cached title is %d runes, want %d and the cut mark", len([]rune(title)), maxClaudeTitleRunes)
+	}
+}

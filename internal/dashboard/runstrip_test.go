@@ -172,8 +172,8 @@ func TestRunStripScreenReaderTextAndLinks(t *testing.T) {
 
 func TestRunStripTableAlternativeIsPresentAndLinked(t *testing.T) {
 	out := string(RenderRunStrip(rsRuns(), StripTotals{Cost: "$0.12", Tokens: "9k"}))
-	if !strings.Contains(out, `<a href="#rs-table">Runs as a table</a>`) || !strings.Contains(out, `<table id="rs-table"`) {
-		t.Fatal("the table or its link is missing")
+	if !strings.Contains(out, `<details class="rs-details" id="rs-table"><summary>Runs as a table</summary>`) || strings.Contains(out, `<table id="rs-table"`) {
+		t.Fatal("the table or its closed details is missing")
 	}
 	rows := regexp.MustCompile(`(?s)<tbody>(.*)</tbody>`).FindStringSubmatch(out)[1]
 	if n := strings.Count(rows, "<tr>"); n != 5 {
