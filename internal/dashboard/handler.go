@@ -114,7 +114,7 @@ type Options struct {
 	Audit AuditSource
 	// CodeToStarter lets the profile page draw a device code (ADR-038 A4 CN5) for the operator who started the flow, judged by X-Cirak-Operator. That header is trustworthy only on
 	// the Unix socket the console gate dials (the gate rebuilds the request's headers and the socket's directory is the Bridge user's, 0700); on the dashboard's own TCP listener any
-	// caller can send it. Open therefore sets this from the transport and ignores the caller's value; a handler built any other way draws no code.
+	// caller can send it. OpenWithOptions (and so Open) therefore sets this from the transport and ignores the caller's value; a handler built any other way draws no code.
 	CodeToStarter bool
 	// Label is the instance label of the top bar (CIRAK_DASHBOARD_LABEL); empty shows none.
 	Label string
