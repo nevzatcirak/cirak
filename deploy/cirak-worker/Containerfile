@@ -1,0 +1,51 @@
+# The image of a Cirak worker's workspace (ADR-038 W7, task #1693): what a template's `image` can name. A workspace runs a repository's Go toolchain, git and the tools the wrapper
+# needs; Cirak's own parts and the Claude Code CLI come from the read-only apps volume at /opt/cirak (`cirak workspace apps build`), never from this image.
+#
+# No secret, no login and no harness CLI is in this image: no Claude Code (its terms reserve the rights, https://code.claude.com/docs/en/legal-and-compliance; the operator copies
+# their own binary into the volume), no OpenCode, no npm, no token, no git credential and no git identity. The user is numeric and not root (the provider refuses any other).
+#
+# Build it on the machine whose architecture you want (arm64 and amd64 both work; the image is one architecture), with the three required build arguments:
+#   BASE            a Debian base pinned by digest, `debian:trixie-slim@sha256:<64 hex>` or any Debian-compatible `name@sha256:...` (the build stops on anything not pinned)
+#   GO_VERSION      the Go release to install, for example go1.27.5
+#   GO_SHA256       the sha256 of go${GO_VERSION}.linux-<this architecture>.tar.gz as published at https://go.dev/dl/ (the build verifies the download against it)
+# See deploy/cirak-worker/README.md for the five commands and what each costs in disk.
+
+ARG BASE
+
+# ---- stage 1: the Go toolchain, downloaded and verified ----
+FROM ${BASE} AS go
+ARG BASE
+ARG GO_VERSION
+ARG GO_SHA256
+ARG TARGETARCH
+RUN case "${BASE}" in *@sha256:????????????????????????????????????????????????????????????????) ;; *) echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1;; esac \
+ && test -n "${GO_VERSION}" && test -n "${GO_SHA256}" \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+ && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/go.tgz "https://go.dev/dl/${GO_VERSION}.linux-${arch}.tar.gz" \
+ && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
+ && tar -C /usr/local -xzf /tmp/go.tgz
+
+# ---- stage 2: the workspace image ----
+FROM ${BASE}
+ARG BASE
+# bubblewrap and socat are the wrapper's own: cirak-ws-run execs /usr/bin/bwrap and /usr/bin/socat and probes with /bin/true (cmd/cirak-ws-run/main.go). gcc and libc6-dev are
+# for `go test -race` (it needs cgo); git, gh, ripgrep and jq are the tools a worker uses. Nothing else is installed.
+RUN case "${BASE}" in *@sha256:????????????????????????????????????????????????????????????????) ;; *) echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1;; esac \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git gh ripgrep jq bubblewrap socat gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --gid 10001 ws \
+ && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /home/ws --shell /bin/bash ws \
+ && install -d -o 10001 -g 10001 -m 0755 /home/ws /work
+
+COPY --from=go /usr/local/go /usr/local/go
+
+# GOTOOLCHAIN=local: a workspace has no route out, so Go must never try to fetch another toolchain.
+ENV HOME=/home/ws \
+    GOTOOLCHAIN=local \
+    PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+USER 10001:10001
+WORKDIR /work

@@ -421,6 +421,11 @@ code has no exec call): the reload and start commands are printed, quoted, for t
   (non-empty, at most 8 MiB) and its sha256 must equal its `checksums.txt` entry **and** `console.AttachExtensionSHA256`; then the same private-copy install as `--vsix`. A release without a bundle, with a signature of another tag, without the package, with a
   mismatching or unpinned package is refused and no command is run. There is no insecure mode. The release carries the package because `.goreleaser.yaml` builds it before the run (`node extension/cirak-attach/build.mjs`, then `--check` against `PINNED.json`) and lists it as a
   checksum and release extra file; the release workflow sets up the Node major of `PINNED.json`, runs `scripts/release/check-vsix.sh` on the produced `checksums.txt` and rebuilds the package on the independent runner. The live behaviour of a real release is UNVERIFIED.
+- `cirak workspace apps build --out DIR --claude FILE (--from-release TAG | --archive FILE --checksums FILE) [--claude-sha256 HEX] [--arch amd64|arm64]` and `cirak workspace apps pin DIR` (W7, task #1693) make the
+  apps volume's directory of a Docker workspace and print its `apps.volume` pin; they read no configuration, contact no daemon and never overwrite: `DIR` is a clean absolute path that does not exist. `--from-release`
+  verifies the Sigstore bundle over `checksums.txt` (the tag must be the one asked), then the asset `cirak-ws-parts_linux_<arch>.tar.gz` against its entry; `--archive` checks it against a `checksums.txt` the operator
+  verified and says the signature was not checked. Only two regular files of the archive are taken (`cirak-ws-run`, `cirak-ws-agent`: static 64-bit ELF of amd64 or arm64, one machine), `--claude` is the operator's own
+  Claude Code binary (a regular file of the same machine, never a link; Cirak does not publish it), and the tree is written 0755 whatever the umask. The pin is `docker.VolumeDigest` of the result.
 
 ### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)
 
