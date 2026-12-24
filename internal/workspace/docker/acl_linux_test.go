@@ -18,7 +18,7 @@ func aclDir(t *testing.T) string {
 	t.Helper()
 	d := t.TempDir()
 	if err := OSFS().ACLSupported(d); err != nil {
-		t.Skipf("the temporary directory's file system holds no POSIX access lists: %v", err)
+		aclSkip(t, "the temporary directory's file system holds no POSIX access lists: %v", err)
 	}
 	return d
 }
@@ -76,7 +76,7 @@ func TestRealListsAreWrittenReadBackAndInheritedByWhatIsMadeInside(t *testing.T)
 	}
 	fs := OSFS()
 	if err := fs.SetACL(state, false, TraverseACL(daemon)); err != nil {
-		t.Skipf("this process cannot set a list here: %v", err)
+		aclSkip(t, "this process cannot set a list here: %v", err)
 	}
 	if i, err := fs.Lstat(state); err != nil || i.Mode.Perm() != 0o710 || !i.Access.Equal(TraverseACL(daemon)) || len(i.Default) != 0 || i.ACLUnknown {
 		t.Fatalf("the state directory reads back as %+v %v (the kernel moves the group bits to the mask: 0710)", i, err)
@@ -170,7 +170,7 @@ func TestAForwarderOpensInThePinnedWorkspaceDirectoryAndInNoOtherShape(t *testin
 	}
 	pinned := mk(0o700)
 	if err := fs.SetACL(pinned, false, TraverseACL(4242)); err != nil {
-		t.Skipf("this process cannot set a list here: %v", err)
+		aclSkip(t, "this process cannot set a list here: %v", err)
 	}
 	if !forwarderDirShape(pinned) {
 		t.Error("the pinned 0710 workspace directory was refused")
@@ -207,7 +207,7 @@ func TestTheDefaultEntryNamesTheBridgeButTheCreatorsModeBoundsWhatItAllows(t *te
 		t.Fatal(err)
 	}
 	if err := fs.SetACL(work, true, WorkDefaultACL(me, daemon)); err != nil {
-		t.Skipf("this process cannot set a list here: %v", err)
+		aclSkip(t, "this process cannot set a list here: %v", err)
 	}
 	maskOf := func(p string) uint16 {
 		i, err := fs.Lstat(p)
@@ -329,7 +329,7 @@ func TestTheForwarderDirectoryShapeDoesNotKnowTheDaemonsUid(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := fs.SetACL(d, false, TraverseACL(uid)); err != nil {
-			t.Skipf("this process cannot set a list here: %v", err)
+			aclSkip(t, "this process cannot set a list here: %v", err)
 		}
 		if !forwarderDirShape(d) {
 			t.Errorf("the pinned shape with user %d was refused: the shape is the one named user's, whoever it is", uid)

@@ -37,12 +37,49 @@ builds:
       - arm64
     mod_timestamp: "{{ .CommitTimestamp }}"
 
+  # W7 (task #1693, ADR-038 A1 VP1): the two parts of the read-only apps volume of a Docker workspace, static binaries for linux only, so that `cirak workspace apps build --from-release`
+  # needs no Go toolchain on the host. They are NOT in the `cirak` archive (the archive of the daemon keeps its one binary) and not in the .deb or .rpm: they ship in their own archive below.
+  - id: cirak-ws-run
+    main: ./cmd/cirak-ws-run
+    binary: cirak-ws-run
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+      - -buildvcs=true
+    ldflags:
+      - -buildid=
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: cirak-ws-agent
+    main: ./cmd/cirak-ws-agent
+    binary: cirak-ws-agent
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+      - -buildvcs=true
+    ldflags:
+      - -buildid=
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
 # ADR-026 section 4.4 (slice S4): the .deb and .rpm packages. The built binary goes to /usr/bin through bindir;
 # the unit, the example environment file and the docs are ordinary contents. The maintainer scripts are guarded
 # on the upgrade argument (preremove stops only on a removal), and the package never enables, starts or restarts
 # the service. The unit is Restart=no: any restart policy is an ADR-010 amendment and a maintainer decision.
 nfpms:
   - id: cirak
+    ids:
+      - cirak
     package_name: cirak
     vendor: Nevzat Cirak
     homepage: https://github.com/nevzatcirak/cirak
@@ -102,12 +139,25 @@ nfpms:
 # is in the download path.
 archives:
   - id: cirak
+    ids:
+      - cirak
     formats:
       - tar.gz
     name_template: "cirak_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
       - README.md
+  # W7 (task #1693): the parts of the apps volume, one archive per architecture. The name starts `cirak-ws-parts_`, not `cirak_`, so every `cirak_*_*.tar.gz` gate and the installer
+  # (install.sh, the Homebrew formula, the .deb) never see it; it is listed in checksums.txt and so covered by the cosign bundle over it.
+  - id: cirak-ws-parts
+    ids:
+      - cirak-ws-run
+      - cirak-ws-agent
+    formats:
+      - tar.gz
+    name_template: "cirak-ws-parts_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
 
 checksum:
   name_template: checksums.txt

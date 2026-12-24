@@ -52,10 +52,10 @@ func realPinnedState(t *testing.T) (state string, fs realListFS, d *dockerfake.D
 	}
 	fs = realListFS{FS: docker.OSFS(), sock: d.Socket, bridge: uint32(os.Geteuid())}
 	if err := fs.ACLSupported(state); err != nil {
-		t.Skipf("the temporary directory's file system holds no POSIX access lists: %v", err)
+		aclSkip(t, "the temporary directory's file system holds no POSIX access lists: %v", err)
 	}
 	if err := fs.SetACL(state, false, docker.TraverseACL(wp1Daemon)); err != nil {
-		t.Skipf("this process cannot set a list here: %v", err)
+		aclSkip(t, "this process cannot set a list here: %v", err)
 	}
 	return state, fs, d, env
 }
@@ -112,6 +112,10 @@ func TestTheRuntimeStillRefusesAStateDirectoryThatIsNotThePinnedOne(t *testing.T
 			_ = fs.SetACL(state, true, docker.WorkDefaultACL(uint32(os.Geteuid()), wp1Daemon))
 		},
 		"the list of another daemon uid": func(fs realListFS, state string) { _ = fs.SetACL(state, false, docker.TraverseACL(wp1Daemon+1)) },
+		// #1681 P3-1 and #1682 P3-2 (task #1694): the right list with a special bit or another mode is still refused at runtime, not only at start.
+		"setgid":    func(_ realListFS, state string) { _ = os.Chmod(state, 0o710|os.ModeSetgid) },
+		"sticky":    func(_ realListFS, state string) { _ = os.Chmod(state, 0o710|os.ModeSticky) },
+		"mode 0711": func(_ realListFS, state string) { _ = os.Chmod(state, 0o711) },
 	} {
 		state, fs, _, env := realPinnedState(t)
 		deps := workspaceDeps{fs: fs, procNet: netFor("", ""), peer: func(net.Conn) (uint32, error) { return wp1Daemon, nil }}
@@ -137,9 +141,9 @@ func pinState(t *testing.T, state string) {
 	t.Helper()
 	fs := docker.OSFS()
 	if err := fs.ACLSupported(state); err != nil {
-		t.Skipf("the temporary directory's file system holds no POSIX access lists: %v", err)
+		aclSkip(t, "the temporary directory's file system holds no POSIX access lists: %v", err)
 	}
 	if err := fs.SetACL(state, false, docker.TraverseACL(wp1Daemon)); err != nil {
-		t.Skipf("this process cannot set a list here: %v", err)
+		aclSkip(t, "this process cannot set a list here: %v", err)
 	}
 }

@@ -23,7 +23,7 @@ func connCard(t *testing.T, body string) string {
 		t.Fatalf("no Connections card in %s", body)
 	}
 	rest := body[i:]
-	if j := strings.Index(rest, "</div>\n<div class=\"card\">"); j >= 0 {
+	if j := strings.Index(rest, "</div>\n<div class=\"card"); j >= 0 {
 		rest = rest[:j]
 	}
 	return rest
