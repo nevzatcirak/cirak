@@ -164,8 +164,14 @@ h2 { font-size: var(--fs-2); line-height: 1.3; margin: 0 0 var(--space-2); text-
 .topbar { background: var(--surface); border-bottom: 1px solid var(--hairline); }
 .bar { display: flex; align-items: center; gap: var(--space-3); min-height: var(--topbar-h); flex-wrap: wrap; }
 .brand { font-weight: 700; font-size: var(--fs-2); }
-.bar .spacer { flex: 1; }
+.topbar { position: relative; }
+.brand { flex: 0 0 auto; }
+.menu { flex: 1 1 auto; min-width: 0; }
 .menu > summary { display: none; list-style: none; cursor: pointer; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu-body { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.menu-extra { margin-inline-start: auto; display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.chip.tok-row { display: none; }
 .menu ul { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--space-1); }
 .menu a {
   display: inline-flex; align-items: center; min-height: var(--ctl-h); padding: 0 var(--space-4);
@@ -177,16 +183,7 @@ h2 { font-size: var(--fs-2); line-height: 1.3; margin: 0 0 var(--space-2); text-
 .menu a:active { background: var(--hairline); }
 .menu a[aria-current="page"] { background: var(--primary); color: var(--on-primary); font-weight: 600; }
 main { padding-block: var(--space-4) var(--space-6); min-width: 0; }
-.cards { display: grid; gap: var(--space-3); }
-@media (max-width: 60rem) {
-  .menu { flex-basis: 100%; order: 5; }
-  .menu > summary {
-    display: inline-flex; align-items: center; min-height: var(--ctl-h); padding: 0 var(--space-4);
-    border: 1px solid var(--input-border); border-radius: var(--radius-pill);
-  }
-  .menu ul { flex-direction: column; margin-top: var(--space-2); }
-}
-
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .card {
   background: var(--surface); color: var(--text); border: 1px solid var(--hairline);
   border-radius: var(--radius-card); padding: var(--space-3); min-width: 0;
@@ -414,6 +411,95 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 .rs-stripe-line { stroke: var(--error); stroke-width: 2; }
 .rs-dot-mark { fill: var(--warn); }
 .rs-table { margin-top: var(--space-3); }
+
+/* ADR-041 section 2.7 (D86): the console on a phone. Only the run strip may scroll sideways inside its own box; every other block wraps or is
+ * laid out as a stack. At 60 rem the header is one 48 px row (name, a token that expires within 7 days, a 44 px Menu button) and the user, instance,
+ * the other token states, the theme and "Read-only" wait in the menu. At 48 rem the lists are blocks, not tables, and every control is 44 px. */
+.run-strip, .tr-head, .breadcrumb { min-width: 0; }
+.rs-scroll { max-width: 100%; }
+.tl-ticks span, .fleet .tl-ticks span { white-space: nowrap; }
+.s-more > summary { cursor: pointer; }
+.s-line { display: block; line-height: 1.27rem; }
+@media (min-width: 48.0625rem) {
+  .s-more > summary { display: none; }
+}
+@media (max-width: 60rem) {
+  .bar { flex-wrap: nowrap; gap: var(--space-2); }
+  .menu { flex: 0 0 auto; margin-inline-start: auto; order: 3; }
+  .menu > summary {
+    display: inline-flex; align-items: center; justify-content: center; min-height: var(--hit); min-width: var(--hit); padding: 0 var(--space-3);
+    border: 1px solid var(--input-border); border-radius: var(--radius-pill);
+  }
+  .chip.tok-row { display: inline-block; order: 2; min-width: 0; line-height: var(--chip-h); overflow: hidden; text-overflow: ellipsis; }
+  .menu[open] ~ .tok-row { visibility: hidden; }
+  .menu[open] .menu-body {
+    position: absolute; inset-inline: 0; top: 100%; z-index: 5; flex-direction: column; align-items: stretch; gap: var(--space-2);
+    padding: var(--space-2) var(--space-4) var(--space-4); background: var(--surface); border-bottom: 1px solid var(--hairline);
+  }
+  .menu ul { flex-direction: column; }
+  .menu a { min-height: var(--hit); }
+  .menu-extra { margin-inline-start: 0; justify-content: space-between; }
+  .fleet-lane { grid-template-columns: minmax(6rem, 11rem) minmax(0, 1fr); }
+}
+@media (max-width: 48rem) {
+  .btn, .input, .select, main .tr-seg .tr-filter, main .tr-pill input, main .tr-pill button { min-height: var(--hit); }
+  main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { min-height: var(--hit); max-width: 100%; font: inherit; }
+  .skip { min-height: var(--hit); display: flex; align-items: center; }
+  .breadcrumb a { display: inline-flex; align-items: center; min-height: var(--hit); }
+  a.chip { position: relative; }
+  a.chip::after { content: ""; position: absolute; inset: -12px -4px; }
+  .s-more > summary::before { content: "\25B8"; margin-inline-end: var(--space-2); color: var(--text-muted); }
+  .s-more[open] > summary::before { content: "\25BE"; }
+  .s-more > summary, .hint > summary, .details > summary, details.file > summary, .collapse > summary { min-height: var(--hit); display: flex; align-items: center; }
+  .chip, .badge { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+  .tok-row { white-space: nowrap; }
+  .breadcrumb, .tr-head h1, .head-chips, .tr-head-chips { overflow-wrap: anywhere; }
+  .tr-pill { max-width: 100%; }
+  .tr-pill input { min-width: 0; flex: 1 1 8rem; }
+  .kv { grid-template-columns: minmax(0, 1fr); }
+  .tl-row, .tl-axis { grid-template-columns: minmax(0, 1fr); }
+  .tl-ticks { grid-column: 1; }
+  .fleet-lane { grid-template-columns: minmax(0, 1fr); }
+  .links, .jump { gap: 0 var(--space-3); }
+  .links a, .jump a { display: inline-flex; align-items: center; min-height: var(--hit); }
+  a.chip-link, a.ob-link, .fleet-label a { position: relative; }
+  a.chip-link::after, a.ob-link::after { content: ""; position: absolute; inset: -12px -4px; }
+  /* the session lists: a block per session (state and age, title, then the id and the rest behind "Details"); the repository is the group heading above */
+  .sessions, .sessions tbody, .sessions tr, .sessions td, .sessions th { display: block; width: auto; }
+  .sessions { table-layout: auto; }
+  .sessions thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sessions th:first-child, .sessions td:first-child, .sessions th:last-child, .sessions td:last-child { width: auto; }
+  .sessions tr[data-state] {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "state age" "main main"; gap: var(--space-1) var(--space-3);
+    padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--hairline); align-items: center;
+  }
+  .sessions tr[data-state] td { padding: 0; border: 0; min-width: 0; }
+  .sessions tr[data-state] td:nth-child(1) { grid-area: state; }
+  .sessions tr[data-state] td:nth-child(2) { grid-area: main; overflow-wrap: anywhere; }
+  .sessions tr[data-state] td:nth-child(3) { grid-area: age; color: var(--text-muted); }
+  .group-row th { padding-inline: var(--space-3); }
+  /* the repository and agent tables of the Overview: a card per row, the editor link included */
+  .repos, .repos tbody, .repos tr, .repos td { display: block; }
+  .repos thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .repos tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--hairline); }
+  .repos td { padding: 0; border: 0; min-width: 0; }
+  .repos td:first-child { flex-basis: 100%; font-weight: 600; overflow-wrap: anywhere; }
+  .repos td:last-child { text-align: start; }
+  .repos td a.nowrap { display: inline-flex; align-items: center; min-height: var(--hit); }
+  .btn.nowrap { white-space: normal; text-align: center; }
+  .tr-main, .tr-items { grid-template-columns: minmax(0, 1fr); }
+  .tr-tool code, .tr-rail code, .tr-run-meta { overflow-wrap: anywhere; min-width: 0; }
+  .tr-seg { flex-wrap: wrap; max-width: 100%; }
+  .rs-table th, .rs-table td { padding-inline: var(--space-1); overflow-wrap: anywhere; }
+}
+
+/* Task #1646: the profile forms. The label above the field, a hint under it, no frame round the group; a field takes the width of its card up to a width a person can type in. */
+.pform fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.pform legend { padding: 0; margin: 0 0 var(--space-3); font-weight: 600; }
+.pform .field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; max-width: 40rem; margin: 0 0 var(--space-4); }
+.pform .field > label { font-weight: 600; }
+.pform .input { width: 100%; max-width: 40rem; box-sizing: border-box; }
+.pform .field-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-0); }
 
 /* Task #1455: the transcript page (the design's Main page); rail beside it from 75rem. */
 .breadcrumb { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-2); color: var(--text-muted); }

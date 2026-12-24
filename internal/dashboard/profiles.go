@@ -78,12 +78,13 @@ var profileBlockedSentences = map[string]string{
 }
 
 type profView struct {
-	Title, Operator, Label string
-	Note                   string
-	BlockedText            string
-	GateText               string
-	List                   []profListRow
-	One                    *profOne
+	Title string
+	topBar
+	Note        string
+	BlockedText string
+	GateText    string
+	List        []profListRow
+	One         *profOne
 	// Forms is true when the page carries the forms (every page that read the store); Script when it also loads their script (not in a deployment the
 	// Bridge refuses: the forms are then shown disabled with the reason, D91's rule).
 	Forms, Script bool
@@ -126,10 +127,10 @@ func expiryText(now, exp time.Time) (string, string) {
 }
 
 // profFieldInputs are the four non-secret fields of a profile, the same in the edit and the create form; the limits are the store's (internal/profiles).
-const profFieldInputs = `<p><label for="pf-description">Description</label> <input id="pf-description" name="description" maxlength="200" value="{{with .One}}{{.Description}}{{end}}" autocomplete="off" class="input"></p>
-<p><label for="pf-model">Default Claude model</label> <input id="pf-model" name="model" maxlength="64" value="{{with .One}}{{.Model}}{{end}}" autocomplete="off" spellcheck="false" class="input"></p>
-<p><label for="pf-git-name">Git user name</label> <input id="pf-git-name" name="git_name" maxlength="100" value="{{with .One}}{{.GitName}}{{end}}" autocomplete="off" class="input"></p>
-<p><label for="pf-git-email">Git user email</label> <input id="pf-git-email" name="git_email" type="email" maxlength="100" value="{{with .One}}{{.GitEmail}}{{end}}" autocomplete="off" spellcheck="false" class="input"></p>`
+const profFieldInputs = `<div class="field"><label for="pf-description">Description</label><input id="pf-description" name="description" maxlength="200" value="{{with .One}}{{.Description}}{{end}}" autocomplete="off" class="input"><p class="field-hint">A few words on what this profile is for.</p></div>
+<div class="field"><label for="pf-model">Default Claude model</label><input id="pf-model" name="model" maxlength="64" value="{{with .One}}{{.Model}}{{end}}" autocomplete="off" spellcheck="false" class="input"><p class="field-hint">The model Claude Code starts with in a new workspace, for example claude-opus-5-5. Empty: its own default.</p></div>
+<div class="field"><label for="pf-git-name">Git user name</label><input id="pf-git-name" name="git_name" maxlength="100" value="{{with .One}}{{.GitName}}{{end}}" autocomplete="off" class="input"><p class="field-hint">The name on the commits a new workspace makes.</p></div>
+<div class="field"><label for="pf-git-email">Git user email</label><input id="pf-git-email" name="git_email" type="email" maxlength="100" value="{{with .One}}{{.GitEmail}}{{end}}" autocomplete="off" spellcheck="false" class="input"><p class="field-hint">The address on those commits.</p></div>`
 
 var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <html lang="en">
@@ -142,20 +143,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-<header class="topbar"><div class="wrap bar">
-<span class="brand">Cirak</span>
-<nav aria-label="Main"><ul>
-<li><a href="/">Overview</a></li>
-<li><a href="/sessions">Sessions</a></li>
-<li><a href="/audit">Audit</a></li>
-<li><a href="/health">Health</a></li>
-</ul></nav>
-<span class="spacer"></span>
-{{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
-{{end}}{{if .Label}}<span class="label" id="instance">{{.Label}}</span>
-{{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-</div></header>
-<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 {{if .Note}}<h1 id="h-main">Harness profiles</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
@@ -165,15 +153,9 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}{{if .GateText}}<p class="label" id="pf-gate">{{.GateText}}</p>
 {{end}}<div class="card">
 <h2>Settings</h2>
-<dl>
-<dt>Description</dt><dd>{{if .One.Description}}{{.One.Description}}{{else}}none{{end}}</dd>
-<dt>Default Claude model</dt><dd>{{if .One.Model}}<code>{{.One.Model}}</code>{{else}}none{{end}}</dd>
-<dt>Git user name</dt><dd>{{if .One.GitName}}{{.One.GitName}}{{else}}none{{end}}</dd>
-<dt>Git user email</dt><dd>{{if .One.GitEmail}}{{.One.GitEmail}}{{else}}none{{end}}</dd>
-</dl>
-{{if .Forms}}<form id="pf-fields" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" action="/profiles/{{.One.Name}}" method="post">
+{{if .Forms}}<form id="pf-fields" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" action="/profiles/{{.One.Name}}" method="post" class="pform">
 <fieldset{{if .BlockedText}} disabled{{end}}>
-<legend>Change the settings</legend>
+<legend class="visually-hidden">The settings of this profile</legend>
 ` + profFieldInputs + `
 <p><button class="btn btn--primary" type="submit" id="pf-fields-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Save the settings</button></p>
 </fieldset>
@@ -182,14 +164,13 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <div class="card" id="pf-opencode">
 <h2>OpenCode</h2>
 <p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. A key reference cannot name a secret that holds a harness login (<code>claude_oauth_token</code>, <code>claude_credentials</code>). The rendered file is never shown. A body set or changed after a workspace was created reaches only a new workspace (a restart keeps what the workspace was created with).</p>
-{{if .Forms}}<form id="pf-oc" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" action="/profiles/{{.One.Name}}/opencode" method="post">
+{{if .Forms}}<form id="pf-oc" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" action="/profiles/{{.One.Name}}/opencode" method="post" class="pform">
 <fieldset{{if .BlockedText}} disabled{{end}}>
 <legend>Edit the OpenCode body</legend>
-<p class="label">One JSON object of the closed shape. A key is a reference, <code>{"secret":"name"}</code>, never the key itself. An empty field clears the body.</p>
-<p><label for="pf-ocbody">OpenCode body</label></p>
-<p><textarea id="pf-ocbody" name="body" rows="16" maxlength="16384" spellcheck="false" autocomplete="off" aria-describedby="pf-ocmsg" class="input">{{.One.OpenCode}}</textarea></p>
+<div class="field"><label for="pf-ocbody">OpenCode body</label><textarea id="pf-ocbody" name="body" rows="16" maxlength="16384" spellcheck="false" autocomplete="off" aria-describedby="pf-ocmsg pf-ochint" class="input">{{.One.OpenCode}}</textarea><p class="field-hint" id="pf-ochint">One JSON object of the closed shape. A key is a reference, <code>{"secret":"name"}</code>, never the key itself. An empty field clears the body.</p></div>
 <p class="label" id="pf-ocmsg" aria-live="polite"></p>
-{{if .One.RefNames}}<p><label for="pf-ocref">Secret to refer to</label> <select id="pf-ocref" class="input">{{range .One.RefNames}}<option>{{.}}</option>{{end}}</select> <button class="btn" type="button" id="pf-ocins"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Insert the reference</button></p>
+{{if .One.RefNames}}<div class="field"><label for="pf-ocref">Secret to refer to</label><select id="pf-ocref" class="input">{{range .One.RefNames}}<option>{{.}}</option>{{end}}</select></div>
+<p><button class="btn" type="button" id="pf-ocins"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Insert the reference</button></p>
 {{end}}<p><button class="btn btn--primary" type="submit" id="pf-oc-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Save the body</button> <button class="btn" type="button" id="pf-occlear"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Clear the body</button></p>
 </fieldset>
 </form>
@@ -206,13 +187,12 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{range .One.Secrets}}<tr data-secret="{{.Name}}"><td><code>{{.Name}}</code></td><td><code>{{.Fingerprint}}</code></td><td>{{.SetAt}}</td><td>{{if .Class}}<span class="{{.Class}}">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</td>{{if $.Script}}<td><button class="btn" type="button" data-delete="{{.Name}}" aria-label="Delete the secret {{.Name}}" hidden>Delete</button></td>{{end}}</tr>
 {{end}}</tbody></table></div>
 {{else}}<p>No secret is set.</p>{{end}}
-{{if .Forms}}<form id="pf-secret" data-profile="{{.One.Name}}" data-secrets="{{.One.SecretNames}}" action="/profiles/{{.One.Name}}" method="post">
+{{if .Forms}}<form id="pf-secret" data-profile="{{.One.Name}}" data-secrets="{{.One.SecretNames}}" action="/profiles/{{.One.Name}}" method="post" class="pform">
 <fieldset{{if .BlockedText}} disabled{{end}}>
 <legend>Set or replace a secret</legend>
-<p class="label">The value is sent once and never shown again; this page clears it as soon as you save. A name that is already set is replaced.</p>
-<p><label for="pf-sname">Secret name</label> <input id="pf-sname" name="secret" maxlength="32" pattern="[a-z0-9_]{1,32}" required autocomplete="off" spellcheck="false" class="input"></p>
-<p><label for="pf-svalue">Value</label> <input id="pf-svalue" name="value" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" maxlength="1024" required spellcheck="false" class="input"></p>
-<p><label for="pf-sexp">Expires (optional)</label> <input id="pf-sexp" name="expires" type="date" class="input"></p>
+<div class="field"><label for="pf-sname">Secret name</label><input id="pf-sname" name="secret" maxlength="32" pattern="[a-z0-9_]{1,32}" required autocomplete="off" spellcheck="false" class="input"><p class="field-hint">a-z, 0-9 and _. A name that is already set is replaced.</p></div>
+<div class="field"><label for="pf-svalue">Value</label><input id="pf-svalue" name="value" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" maxlength="1024" required spellcheck="false" class="input"><p class="field-hint">Sent once and never shown again; this page clears it as soon as you save.</p></div>
+<div class="field"><label for="pf-sexp">Expires (optional)</label><input id="pf-sexp" name="expires" type="date" class="input"><p class="field-hint">The page warns when it is near.</p></div>
 <p><button class="btn btn--primary" type="submit" id="pf-secret-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Save the secret</button></p>
 </fieldset>
 </form>
@@ -230,7 +210,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 </div>
 {{else}}<h1 id="h-main">Harness profiles</h1>
 <div class="card">
-<p class="label">A profile is configured once here and applied to new workspaces (HP2 renders it; this page only stores it). Secrets are write-only.</p>
+<p class="label">A profile is a named set of defaults for new workspaces: a Claude model, a git identity, an OpenCode configuration and secrets. Secrets are write-only: they can be replaced or deleted, never read back.</p>
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="pl-cap">
 <table class="sessions">
 <caption class="visually-hidden" id="pl-cap">Harness profiles</caption>
@@ -242,10 +222,10 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{if .BlockedText}}<div class="card" id="pf-blocked"><p class="label">Changes from the console are off in this deployment: {{.BlockedText}}.</p></div>
 {{end}}{{if .GateText}}<p class="label" id="pf-gate">{{.GateText}}</p>
 {{end}}{{if .Forms}}<div class="card">
-<form id="pf-create" data-version="0" action="/profiles" method="post">
+<form id="pf-create" data-version="0" action="/profiles" method="post" class="pform">
 <fieldset{{if .BlockedText}} disabled{{end}}>
 <legend>Create a profile</legend>
-<p><label for="pf-name">Name</label> <input id="pf-name" name="name" maxlength="32" pattern="[a-z0-9-]{1,32}" required autocomplete="off" spellcheck="false" class="input"> <span class="label">a-z, 0-9 and -; <code>default</code> is the profile a template without a <code>profile</code> field gets</span></p>
+<div class="field"><label for="pf-name">Name</label><input id="pf-name" name="name" maxlength="32" pattern="[a-z0-9-]{1,32}" required autocomplete="off" spellcheck="false" class="input"><p class="field-hint">a-z, 0-9 and -. A workspace that names no profile gets the one called <code>default</code>.</p></div>
 ` + profFieldInputs + `
 <p><button class="btn btn--primary" type="submit" id="pf-create-go"{{if .BlockedText}} disabled{{else}} hidden{{end}}>Create the profile</button></p>
 </fieldset>
@@ -255,6 +235,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{if .Script}}<noscript><p class="label">The forms need the page script.</p></noscript>
 {{end}}{{end}}</section>
 </main>
+<script src="/` + scriptCore + `"></script>
 {{if .Script}}<script src="/` + scriptProfiles + `"></script>
 {{end}}</body>
 </html>
@@ -271,7 +252,7 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 				return
 			}
 		}
-		v := profView{Title: "Harness profiles - Cirak", Operator: operatorFrom(r.Context()), Label: d.label}
+		v := profView{Title: "Harness profiles - Cirak", topBar: d.topBarFor(r.Context(), "profiles")}
 		status := http.StatusOK
 		if d.profiles == nil {
 			v.Note = "Harness profiles are not enabled on this Bridge (workspace.state_dir is not set)."
