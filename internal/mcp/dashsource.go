@@ -48,7 +48,7 @@ func (s *Server) DashboardSource(archive ArchiveOverlay) dashboard.Source {
 			d.archive = s.Catalog.overlay()
 		}
 	}
-	d.srv = &Server{Client: s.Client, Runs: s.Runs, ReadOnly: true}
+	d.srv = &Server{Client: s.Client, Runs: s.Runs, ReadOnly: true, nativeBudget: s.nativeBudget}
 	if s.Claude != nil {
 		// DASH-CLAUDE-LIST: the Claude sessions admitted by root are re-listed through the SAME admission the MCP tools use (the live
 		// Policy, not the derived OpenCode copy), so the set is not frozen at construction. Read-only: ListByRoot is a names-only
@@ -204,7 +204,11 @@ func (d *dashSource) Sessions(ctx context.Context) ([]dashboard.Session, error) 
 	all, err := d.srv.discoverNative(ctx)
 	d.noteRead(err)
 	if err != nil {
-		return nil, err
+		// Task #1694: as list_sessions (discover), a slow or absent OpenCode leaves the Claude rows on the page; the health line (noteRead) says what failed.
+		if d.cl == nil || ctx.Err() != nil || envelope(err).Code != "UPSTREAM_FAILURE" {
+			return nil, err
+		}
+		all = nil
 	}
 	v := d.snapshot()
 	out := make([]dashboard.Session, 0, len(all)+len(d.claude))
