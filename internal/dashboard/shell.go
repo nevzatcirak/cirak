@@ -388,7 +388,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{if .Denials}}<p class="tr-denied">{{.Denials}}: the run ended on a permission denial; the denied call and its reason are not recorded.</p>{{end}}
 <div class="tr-prompt"><p class="label">Prompt, {{.Source}}</p><pre class="msg-text">{{.Prompt}}</pre></div>
 <ol class="tr-items"{{if .Live}} id="tr-live-items"{{end}}>{{range .Items}}{{if .Prose}}<li class="tr-prose"><pre class="msg-text">{{.Text}}</pre></li>
-{{else if .Tool}}<li class="tr-tool"><span class="badge">{{.Name}}</span>{{if .PathText}} <code>{{.PathText}}</code>{{end}} <span class="tr-outcome label">outcome not recorded</span>{{if .InputHref}} <a href="{{.InputHref}}">show input</a> <a href="{{.OutputHref}}">show output</a>{{end}}</li>
+{{else if .Tool}}<li class="tr-tool"><span class="badge">{{.Name}}</span>{{if .PathText}} <code>{{.PathText}}</code>{{end}} <span class="tr-outcome{{if .OutcomeClass}} {{.OutcomeClass}}{{else}} label{{end}}">{{.Outcome}}</span>{{if .InputHref}} <a href="{{.InputHref}}">show input</a> <a href="{{.OutputHref}}">show output</a>{{end}}</li>
 {{else if .Label}}<li class="tr-note label">{{.Note}}</li>
 {{end}}{{end}}</ol>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
