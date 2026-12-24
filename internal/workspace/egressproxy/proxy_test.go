@@ -258,3 +258,16 @@ func TestParseAllowIsStrictAboutEveryName(t *testing.T) {
 		t.Error("an empty allow list is a proxy")
 	}
 }
+
+// The handler does not lean on ParseAllow: a Config built in code with an address in its list still never tunnels to an address literal.
+func TestAnAddressLiteralInTheConfigIsStillRefusedByTheHandler(t *testing.T) {
+	e := newEnv(t, map[string][]string{"160.79.104.10": {"160.79.104.10"}}, func(c *Config) { c.Allow = []string{"160.79.104.10", "0xa04f680a"} })
+	for _, target := range []string{"160.79.104.10:443", "0xa04f680a:443"} {
+		if line, _, _ := e.raw(t, connect(target)); !strings.Contains(line, " 403 ") {
+			t.Errorf("%s: %q", target, line)
+		}
+	}
+	if e.dials() != 0 || len(e.resolved) != 0 {
+		t.Fatalf("resolved %v dialed %v", e.resolved, e.dialed)
+	}
+}
