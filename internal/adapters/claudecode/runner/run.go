@@ -25,6 +25,8 @@ type run struct {
 	create               bool                  // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
 	workerRoot           string                // ADR-035 S2: the worker root of a worker run or of a create under a worker root, "" otherwise
 	worker               *claudecode.WorkerRun // ADR-035 S2: the worker run computed by the preflight; nil for every read-only run
+	ctr                  *ContainerView        // WIRE-1e-2 (D101 items 2, 3): the container view of a run the Spawner sends into a container; nil for a host run
+	ctrTranscript        string                // the admitted transcript as the container sees it (the --resume value of a container run)
 	runMax               time.Duration         // the wall-clock cap of this child (RunMax, or CreateRunMax for a bootstrap)
 	done                 chan struct{}
 	mu                   sync.Mutex
@@ -232,7 +234,7 @@ func (r *run) sync() {
 		recordObservedExtensions(r.e.cfg.SingleUser.Worker, r.worker.Name, v)
 	}
 	_ = r.e.cfg.History.EndTurn(r.uuid, r.id, claudecode.TurnEnd{State: v.State, Row: v.Row, Reason: v.Reason, Subtype: v.Subtype,
-		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail, Evidence: r.m.StartEvidence()})
+		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail, Evidence: r.m.StartEvidence(), DeniedIDs: deniedIDs(v.PermissionDenials)})
 	if v.GuardReleased {
 		if r.child != nil && !r.exited {
 			// One child per session (§2): the verdict may be decided early, but the
@@ -260,7 +262,14 @@ func (r *run) line(ev claudecode.Event) {
 			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &b, Thread: ev.Thread})
 		}
 		for _, tr := range ev.ToolResults {
-			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: tr.ToolUseID, Content: tr.Content, Thread: ev.Thread})
+			outcome := "" // the stream's own is_error only (TOOL-OUTCOME, task #1618): never the text of the output; absent reads as not recorded
+			if tr.IsError != nil {
+				outcome = claudecode.OutcomeNoError
+				if *tr.IsError {
+					outcome = "error"
+				}
+			}
+			_ = r.e.cfg.History.Append(r.uuid, r.id, claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: tr.ToolUseID, Content: tr.Content, Thread: ev.Thread, Outcome: outcome})
 		}
 	}
 	if correlated && ev.Type == "result" && !r.graceStarted && !r.exited {
@@ -508,6 +517,17 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
 		return argv, envCfg, err
+	case r.create && r.ctr != nil:
+		// D101 item 2: the bootstrap in a workspace's container, rendered from the container's own paths
+		argv, err := claudecode.BuildContainerCreateArgv(claudecode.CreateArgvConfig{UUID: r.uuid, Model: r.model, Root: r.ctr.Dir})
+		envCfg.SingleUser = true
+		return argv, envCfg, err
+	case r.ctr != nil:
+		// D101 item 2: a read-only resume in a workspace's container: the transcript and the settings as the container sees them
+		argv, err := claudecode.BuildContainerArgv(claudecode.ContainerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+			Root: r.ctr.Dir, Tools: e.cfg.Tools, Transcript: r.ctrTranscript})
+		envCfg.SingleUser = true
+		return argv, envCfg, err
 	case r.create:
 		// ADR-035 S1: the create-only shape, checked by its own allow-pattern (never the resume checkers). Under a worker root the
 		// bootstrap runs with that worker's CLAUDE_CONFIG_DIR, so the session is created where its worker runs look for it.
@@ -543,6 +563,10 @@ func (e *Executor) checkArgv(r *run, argv []string) error {
 	switch {
 	case su == nil:
 		return claudecode.CheckArgv(argv)
+	case r.create && r.ctr != nil:
+		return claudecode.CheckArgvContainerCreate(argv)
+	case r.ctr != nil:
+		return claudecode.CheckArgvContainer(argv)
 	case r.create:
 		return claudecode.CheckArgvCreate(argv, su.Home, su.Deny)
 	case r.worker != nil:
@@ -648,4 +672,15 @@ func (r *run) childPID() int {
 		return 0
 	}
 	return r.child.Pid()
+}
+
+// deniedIDs are the tool_use ids of the result's permission_denials, for the history's turn_end (TOOL-OUTCOME); the store bounds and closes the list.
+func deniedIDs(ds []claudecode.Denial) []string {
+	var out []string
+	for _, d := range ds {
+		if d.ToolUseID != "" {
+			out = append(out, d.ToolUseID)
+		}
+	}
+	return out
 }

@@ -108,7 +108,7 @@ func TestTheEnsurerRefusesARootThatIsNotAbsoluteAndClean(t *testing.T) {
 	}
 }
 
-// The recovery text says what the code does: a stale temporary name needs nothing, a new identity changes every workspace ID; DQ-1 points at #1528 only (#1553 P3-4).
+// The recovery text says what the code does: a stale temporary name needs nothing, a new identity changes every workspace ID; DQ-1 names its decisions and is no open question of its own (#1553 P3-4).
 func TestTheRecoveryTextMatchesTheIdentityCode(t *testing.T) {
 	for _, f := range []string{w7Runbook, "../../docs/CONTRACTS.md"} {
 		b, err := os.ReadFile(f)
@@ -124,7 +124,8 @@ func TestTheRecoveryTextMatchesTheIdentityCode(t *testing.T) {
 	}
 	b, _ := os.ReadFile(w7Runbook)
 	s := strings.Join(strings.Fields(string(b)), " ")
-	if strings.Contains(s, "DQ-1, no way to create a workspace") || !strings.Contains(s, "DQ-1 (decided by D95 item 1; the open part is #1528's)") {
+	// WIRE-1e-2 (task #1621): the open part of #1528 is closed by D101 and the create path; DQ-1 now names both decisions
+	if strings.Contains(s, "DQ-1, no way to create a workspace") || !strings.Contains(s, "DQ-1 (decided by D95 item 1 and D101)") {
 		t.Error("the runbook's DQ-1 still reads as an open question of its own")
 	}
 }

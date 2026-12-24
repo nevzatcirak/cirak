@@ -161,9 +161,15 @@ func (e *Executor) newCreateRun(uuid, session, model string, p claudecode.Create
 	r := e.newRun(uuid, Request{Session: session, Principal: p.Principal, Model: model}, &claudecode.Admitted{ID: session, UUID: uuid, Dir: p.Dir})
 	r.adm = nil // nothing to re-check before exec: the transcript does not exist yet
 	r.create, r.runMax = true, e.cfg.CreateRunMax
-	r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: p.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: []string{}, PermissionMode: "dontAsk",
-		FailOnExtensionRefusal: true, ReleaseRefusalByCheck: true}) // D89 item 1.2: a refusal only for the extension set is failed; the auto-release frees the guard
+	r.m = createMachine(uuid, p.Dir, e.cfg.AllowedVersions)
 	return r
+}
+
+// createMachine is the verdict machine of a create bootstrap in root (the CanonicalRoot its init must name). D89 item 1.2: a refusal only for the extension set is failed; the
+// auto-release frees the guard.
+func createMachine(uuid, root string, versions []string) *claudecode.Machine {
+	return claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: versions, Tools: []string{}, PermissionMode: "dontAsk",
+		FailOnExtensionRefusal: true, ReleaseRefusalByCheck: true})
 }
 
 // preflightCreate is the create preflight: the writer lock of the new id, the path checks and the Policy's identity check of
@@ -185,8 +191,22 @@ func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
 			return execution.Fail("FORBIDDEN", "workspace not authorized")
 		}
 	}
-	if err := checkCommand(e.cfg); err != nil {
+	// D97 item 2 and D101 item 2: a create the Spawner sends into a container is checked by the container's own preflight, not the host's command file
+	if err := e.checkCommandFor(r.root); err != nil {
 		return execution.Fail("FORBIDDEN", "the wrapper failed validation")
+	}
+	view, ctr, verr := e.containerViewOf(r.root)
+	if verr != nil {
+		return verr
+	}
+	if ctr {
+		if r.workerRoot != "" {
+			return execution.Fail("FORBIDDEN", "a worker create in a workspace is not built")
+		}
+		r.mu.Lock()
+		r.ctr = &view
+		r.m = createMachine(r.uuid, view.Dir, e.cfg.AllowedVersions) // D101 item 3: the bootstrap's init names the container path
+		r.mu.Unlock()
 	}
 	entries, err := claudecode.SingleUserDenyEntries(su.Home, su.Deny)
 	if err != nil {

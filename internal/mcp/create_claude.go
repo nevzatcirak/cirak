@@ -83,32 +83,33 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	} else if grant, err = c.auth.Authorize(ctx, dir, lifecycle.ModeCreate); err != nil {
 		return refuse(authRefusal(err))
 	}
+	createDir, display := "", dir
+	if grant == nil {
+		// a workspace root (WIRE-1e-2, #1614 P3-5): the workspace is made before the one create slot is taken, so a workspace that is slow to make (up to the ensurer's own
+		// timeout) does not hold the create of every other root. The limits are checked first, so a create over them makes no workspace, and again under the slot below.
+		if err := c.createLimits(ctx, s, root, ev); err != nil {
+			return refuse(err)
+		}
+		wdir, _, werr := c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
+		if werr != nil {
+			return refuse(workspaceRefusal(werr))
+		}
+		createDir = wdir // display stays the root-relative directory: the state directory is never told to a client
+	}
 	select {
 	case c.sem <- struct{}{}:
 		defer func() { <-c.sem }()
 	case <-ctx.Done():
 		return refuse(&execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "another create_session is in progress; retry", Retryable: true})
 	}
-	ev.rootMax, ev.totalMax, ev.hourMax = root.MaxSessions, c.cfg.MaxTotalSessions, c.cfg.CreatePerHour
-	ev.hour, ev.hourKnown = c.reg.postsInWindow(c.now()), true
-	if ev.hour >= c.cfg.CreatePerHour {
-		return refuse(sessionLimit("create_per_hour reached; retry after the window"))
-	}
-	if err := c.checkClaudeCaps(ctx, s, root); err != nil {
+	if err := c.createLimits(ctx, s, root, ev); err != nil { // under the slot: the caps hold under concurrency
 		return refuse(err)
 	}
-	createDir, display := "", dir
 	if grant != nil {
 		if err := grant.Recheck(ctx); err != nil {
 			return refuse(authRefusal(err))
 		}
 		createDir, display = grant.Directory, grant.Directory
-	} else {
-		wdir, _, werr := c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
-		if werr != nil {
-			return refuse(workspaceRefusal(werr))
-		}
-		createDir = wdir // display stays the root-relative directory: the state directory is never told to a client
 	}
 	// The bootstrap may start inside the call: from here on a panic records an unknown outcome and the key is never used
 	// for a second bootstrap (A P2-1, ADR-035 2.2 item 5). The hourly unit is charged now and given back on a definite refusal.
@@ -240,6 +241,16 @@ type WorkspaceError struct {
 
 func (e *WorkspaceError) Error() string { return "workspace: " + e.Reason }
 func (e *WorkspaceError) Unwrap() error { return e.Err }
+
+// createLimits checks the hourly window and the session caps of a create (ADR-035 2.4) and records what it saw for the audit event.
+func (c *CreateConfig) createLimits(ctx context.Context, s *Server, root *lifecycle.Root, ev *createEvidence) error {
+	ev.rootMax, ev.totalMax, ev.hourMax = root.MaxSessions, c.cfg.MaxTotalSessions, c.cfg.CreatePerHour
+	ev.hour, ev.hourKnown = c.reg.postsInWindow(c.now()), true
+	if ev.hour >= c.cfg.CreatePerHour {
+		return sessionLimit("create_per_hour reached; retry after the window")
+	}
+	return c.checkClaudeCaps(ctx, s, root)
+}
 
 // workspaceRefusal turns a refusal of the workspace source into the tool's error: a closed reason is told as it is; a context that ended is a retryable timeout; anything else is a
 // plain upstream failure that carries no text of the daemon.
