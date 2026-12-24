@@ -19,6 +19,7 @@
     same_user: 'Changes from the console are off in this deployment.',
     owner_unknown: 'Changes from the console are off in this deployment.',
     path: 'Profile changes are not configured on this console.',
+    connect_busy: 'Another profile is connecting GitHub right now.',
     json: 'The body is not accepted: it must be the closed shape (model, small_model, provider with name, options and models, agent with description, model, prompt and temperature), with every key a reference to a secret of this profile. Permission, tool and mode keys, and any other key, are refused.'
   };
   var busy = false;
@@ -114,6 +115,16 @@
         ta.setRangeText('{"secret":"' + pick.value + '"}', ta.selectionStart, ta.selectionEnd, 'end');
       });
     }
+  }
+  var gc = document.getElementById('pf-connect'), gp = gc ? gc.getAttribute('data-profile') || '' : '';
+  if (name.test(gp)) {
+    ['go', 'cancel'].forEach(function (k) {
+      var b = document.getElementById('pf-gh-' + k);
+      if (!b) { return; }
+      b.hidden = false;
+      b.addEventListener('click', function () { out = R; send('/profiles/' + gp + '/connect/github' + (k === 'go' ? '' : '/cancel'), '{}', b); });
+    });
+    if (gc.hasAttribute('data-waiting')) { window.setTimeout(function () { window.location.reload(); }, 5000); }
   }
   var s = document.getElementById('pf-secret');
   var prof = s ? s.getAttribute('data-profile') || '' : '';
