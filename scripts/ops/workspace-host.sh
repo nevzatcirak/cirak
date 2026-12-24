@@ -9,7 +9,8 @@
 # Access lists, not groups (D103): a process takes a new group only when its service manager restarts, and the Bridge, the console and the workers run under cirak's manager. This script
 # never restarts that manager, the Bridge, the console or OpenCode, and never touches the system Docker, its containers, its Swarm or the firewall: check says what could change
 # them, apply reads them before and after and fails loudly if one moved. An access list is set by the owner of the file, never by root. No secret is printed. Root never writes
-# inside cirak-ws's home: that user does it itself.
+# inside cirak-ws's home: that user does it itself. Root never runs a program the Bridge's user can replace (cirak doctor runs as that user), and rollback trusts only a record that
+# root made in a directory only root can write, with only the paths and ids this script itself writes.
 set -Eeuo pipefail
 umask 022
 
@@ -29,7 +30,7 @@ SUBID_FLOOR=${SUBID_FLOOR:-100000}
 SUBID_COUNT=65536
 TMPFILES_CONF=${TMPFILES_CONF:-/etc/tmpfiles.d/cirak-ws-sock.conf}
 DELEGATE_CONF=${DELEGATE_CONF:-/etc/systemd/system/user@.service.d/delegate.conf}
-RECORD=${RECORD:-/etc/cirak/workspace-host.record}
+RECORD=${RECORD:-/etc/cirak-workspace-host/record}   # in a directory of its own that only root can write: /etc/cirak can belong to the Bridge's user
 WATERMARK_GIB=${WATERMARK_GIB:-10}
 API_WANT=${API_WANT:-1.41}               # the version the provider pins (internal/workspace/docker/engine.go)
 SETUPTOOL=${SETUPTOOL:-/usr/bin/dockerd-rootless-setuptool.sh}
@@ -56,7 +57,6 @@ as_user() { local u=$1 h; shift; h=$(getent passwd "$u" | cut -d: -f6); (cd / &&
 as_bridge() { as_user "$BRIDGE_USER" "$@"; }
 as_daemon() { as_user "$DAEMON_USER" "$@"; }
 daemon_ctl() { systemctl --user --machine="$DAEMON_USER@.host" "$@"; }   # `systemctl cat` refuses --machine: only show, list-units and the verbs here are used
-bridge_ctl() { systemctl --user --machine="$BRIDGE_USER@.host" "$@"; }
 
 # What is there, read from the file system by stat (a probe reads the thing itself, not `ls`).
 st()    { stat -c "$1" -- "$2" 2>/dev/null; }
@@ -65,10 +65,15 @@ is_sock() { [ "$(st %F "$1" || true)" = socket ]; }
 owner() { st %U "$1" || true; }
 mode()  { st %a "$1" || true; }
 user_exists() { id "$1" >/dev/null 2>&1; }
+root_only() { local m; m=$(mode "$1"); [ "$(owner "$1")" = root ] && [ -n "$m" ] && [ $(( 8#$m & 8#22 )) = 0 ]; }   # root's, and neither group nor others can write it
 
 [ "$(id -u)" = 0 ] || die "run this as root"
 for t in awk sed grep sort cut stat df getent runuser systemctl loginctl; do command -v "$t" >/dev/null || die "$t is missing"; done
 user_exists "$BRIDGE_USER" || die "no user $BRIDGE_USER"
+case $SD in
+  /*) case $SD in *//*|*/|*/.|*/..|*/./*|*/../*) die "state_dir (SD=$SD) must be an absolute, clean path: nothing was changed" ;; esac ;;
+  *) die "state_dir (SD=$SD) must be an absolute, clean path: nothing was changed" ;;
+esac
 
 # ---- the three things this script must never move: the system Docker, the firewall, and the Bridge's own manager -------------------------------------------------
 snapshot() { # one line each: the system Docker's process and the firewall's rules as hashes and pids, never the rules themselves
@@ -78,8 +83,9 @@ snapshot() { # one line each: the system Docker's process and the firewall's rul
     printf 'unit %s %s\n' "$u" "${p:-not-loaded}"
   done
   # a tool that fails is "unreadable", never the hash of nothing
-  if command -v nft >/dev/null; then fw=$(nft list ruleset 2>/dev/null) && fw=$(printf '%s\n' "$fw" | sha256sum | cut -c1-16) || fw=unreadable
-  elif command -v iptables-save >/dev/null; then fw=$(iptables-save 2>/dev/null) && fw=$(printf '%s\n' "$fw" | grep -v '^#' | sha256sum | cut -c1-16) || fw=unreadable; fi
+  # Counters move with every packet, so they are not read: nft -s is the stateless listing; iptables-save has none, and its [packets:bytes] of the chains (and of a rule, with -c) are cut.
+  if command -v nft >/dev/null; then fw=$(nft -s list ruleset 2>/dev/null) && fw=$(printf '%s\n' "$fw" | sha256sum | cut -c1-16) || fw=unreadable
+  elif command -v iptables-save >/dev/null; then fw=$(iptables-save 2>/dev/null) && fw=$(printf '%s\n' "$fw" | grep -v '^#' | sed 's/\[[0-9]*:[0-9]*\]//g' | sha256sum | cut -c1-16) || fw=unreadable; fi
   printf 'firewall %s\n' "${fw:-unreadable}"
   p=$(systemctl show -p MainPID -p ActiveEnterTimestampMonotonic "user@$(id -u "$BRIDGE_USER").service" 2>/dev/null | paste -sd, - || true)
   printf 'manager %s\n' "${p:-unreadable}"
@@ -89,22 +95,24 @@ snapshot() { # one line each: the system Docker's process and the firewall's rul
 missing_packages() { local p; for p in $PACKAGES; do [ "$(dpkg-query -W -f='${db:Status-Abbrev}' "$p" 2>/dev/null || true)" = "ii " ] || printf '%s\n' "$p"; done; }
 # The simulation must name only what was asked: apt would pull docker-ce itself in, which restarts the system Docker (and with it the Swarm and the firewall chains).
 simulate_install() { # prints the plan's package names; returns 1 when the plan touches anything that is not ours
-  local plan bad=0 line kind name rest
+  local plan bad=0 kind name up names=()
   plan=$(apt-get -s install -y "$@" 2>&1) || { warn "apt cannot plan the install: $(printf '%s\n' "$plan" | tail -1)" >&2; return 1; }
-  while IFS= read -r line; do
-    kind=${line%% *}; name=${line#* }; name=${name%% *}; rest=${line#"$kind $name"}; rest=${rest# }
+  # fields, not leading text: read splits on any run of blanks, so a leading space or a tab does not hide a line. apt prints `Inst name [old] (new ...)` for an upgrade and
+  # `Inst name (new ...)` for a new package.
+  while read -r kind name up _; do
     case "$kind" in
       Remv|Purg) warn "the install would remove $name" >&2; bad=1 ;;
       Inst)
-        case "$name" in
-          docker-*|containerd*|runc|moby-*)
-            case " $* " in *" $name "*) ;; *) warn "the install would add or upgrade $name, which replaces or restarts the system Docker side: $line" >&2; bad=1 ;; esac
-            case "$rest" in "["*) warn "the install would UPGRADE $name: $line" >&2; bad=1 ;; esac ;;
+        names+=("$name")
+        case "$name" in # anything of the container side or the firewall's persistence that apt could pull in: only what was asked is allowed
+          docker-*|docker.io|containerd*|runc|moby-*|podman*|nerdctl|cri-o*|iptables-persistent|netfilter-persistent|ufw|firewalld)
+            case " $* " in *" $name "*) ;; *) warn "the install would add or upgrade $name, which replaces or restarts the system Docker side or the firewall: $kind $name $up" >&2; bad=1 ;; esac ;;
         esac
-        case "$rest" in "["*) [ "$name" != docker-ce-rootless-extras ] || { warn "the install would UPGRADE $name: $line" >&2; bad=1; } ;; esac ;;
+        # an upgrade of any package, asked or not: a library or systemd itself is restarted by its postinst, and nothing here asked for that
+        case "$up" in "["*) warn "the install would UPGRADE $name: $kind $name $up" >&2; bad=1 ;; esac ;;
     esac
   done <<<"$plan"
-  printf '%s\n' "$plan" | awk '$1=="Inst"{print $2}' | paste -sd' ' - || true
+  printf '%s\n' "${names[*]:-}"
   return $bad
 }
 
@@ -117,6 +125,7 @@ sub_overlaps() { # sub_overlaps <file> <first> <last>: another user's range that
 free_range() { # the first free block of SUBID_COUNT above every range in both files and above the floor; found, not asked
   local max
   max=$(cat "$SUBUID_FILE" "$SUBGID_FILE" 2>/dev/null | awk -F: -v f="$SUBID_FLOOR" 'BEGIN{m=f-1} $3>0 {e=$2+$3-1; if (e>m) m=e} END{print m}')
+  [ $((max + SUBID_COUNT)) -le 4294967295 ] || return 1   # the id space ends there
   printf '%s-%s\n' "$((max + 1))" "$((max + SUBID_COUNT))"
 }
 
@@ -126,7 +135,7 @@ has_entry() { local out; out=$(as_bridge getfacl -p -c -- "$2" 2>/dev/null) || r
 foreign_entries() { # every named entry of an access list that is not cirak-ws's own --x
   as_bridge getfacl -p -c -- "$1" 2>/dev/null | grep -E '^(default:)?(user|group):[^:]+:' | grep -vxF "user:$DAEMON_USER:--x" || true
 }
-ancestors() { local d=$1; while [ "$d" != / ]; do d=$(dirname "$d"); printf '%s\n' "$d"; done; }
+ancestors() { local d=$1; while [ "$d" != / ] && [ "$d" != . ]; do d=$(dirname "$d"); printf '%s\n' "$d"; done; }
 searchable_for_daemon() { # by the mode bits, or by a named entry of cirak-ws with x; true when cirak-ws can search the directory
   local d=$1 m; m=$(mode "$d"); [ -n "$m" ] || return 1
   [ $(( 0$m & 1 )) = 1 ] && return 0
@@ -135,13 +144,13 @@ searchable_for_daemon() { # by the mode bits, or by a named entry of cirak-ws wi
 
 # ---- the checks --------------------------------------------------------------------------------------------------------------------------------------------
 preflight() {
-  local bad=0 m s d plan miss r1 r2 first last o
+  local bad=0 m s d plan miss r1 r2 first last o r out
   say "== 1.1 the host (read-only)"
   say "note   $(uname -m 2>/dev/null || echo '?'), $(lsb_release -ds 2>/dev/null || echo 'os unknown'); free: / $(df -h --output=avail / 2>/dev/null | tail -1 | tr -d ' ') and $SD $(df -h --output=avail "$SD" 2>/dev/null | tail -1 | tr -d ' ')"
   for s in apt-get dpkg-query systemd-tmpfiles machinectl; do command -v "$s" >/dev/null || { warn "$s is missing"; bad=1; }; done
   local snap; snap=$(snapshot)
   if grep unreadable <<<"$snap" >/dev/null; then warn "the firewall or the Bridge's manager cannot be read here: apply would have nothing to compare with"; bad=1; fi
-  say "note   what could change the system Docker, its Swarm and the firewall: installing the package docker-ce (apt would pull it in), a restart of docker.service, a change of /etc/docker, a rule of iptables or nft. This script plans the install with apt-get -s and refuses a plan that names anything of Docker's but docker-ce-rootless-extras; it reads docker.service, hb-firewall and the rules before and after apply and fails if one moved; it never calls iptables, nft or the system docker's socket for a change"
+  say "note   what could change the system Docker, its Swarm and the firewall: installing the package docker-ce (apt would pull it in), a restart of docker.service, a change of /etc/docker, a rule of iptables or nft. This script plans the install with apt-get -s and refuses a plan that names anything of Docker's (or podman, nerdctl, cri-o, a firewall's persistence) that was not asked, and any upgrade; it installs with NEEDRESTART_MODE=l, so that needrestart only lists what it would restart and restarts nothing (a package's own postinst is not stopped by that: the before and after reading is the proof); it reads docker.service, hb-firewall and the rules before and after apply and fails if one moved; it never calls iptables, nft or the system docker's socket for a change"
 
   say "== state directory"
   if ! is_dir "$SD"; then warn "$SD is not a directory: make it first, as $BRIDGE_USER (runbook 2.2)"; bad=1
@@ -171,7 +180,9 @@ preflight() {
     [ "$(id -nG "$DAEMON_USER")" = "$DAEMON_USER" ] || { warn "$DAEMON_USER is in another group than its own, which it must not be"; bad=1; }
     ok "user $DAEMON_USER exists"
     r1=$(subrange "$SUBUID_FILE" "$DAEMON_USER"); r2=$(subrange "$SUBGID_FILE" "$DAEMON_USER")
-    if [ -z "$r1$r2" ]; then say "will   add the range $(free_range) to $SUBUID_FILE and $SUBGID_FILE (the first free block, found from both files)"
+    if [ -z "$r1$r2" ]; then
+      if r=$(free_range); then say "will   add the range $r to $SUBUID_FILE and $SUBGID_FILE (the first free block, found from both files)"
+      else warn "no free block of $SUBID_COUNT ids is left above the ranges of $SUBUID_FILE and $SUBGID_FILE (the id space ends at 4294967295)"; bad=1; fi
     elif [ "$(subcount "$SUBUID_FILE" "$DAEMON_USER")" = 1 ] && [ "$(subcount "$SUBGID_FILE" "$DAEMON_USER")" = 1 ] && [ "$r1" = "$r2" ]; then
       first=${r1%-*}; last=${r1#*-}
       if [ $((last - first + 1)) -ge $SUBID_COUNT ]; then ok "subordinate ids $r1 for $DAEMON_USER in both files"; else warn "the range $r1 of $DAEMON_USER is shorter than $SUBID_COUNT"; bad=1; fi
@@ -179,14 +190,30 @@ preflight() {
     else warn "$DAEMON_USER has more than one range or different ranges in $SUBUID_FILE and $SUBGID_FILE ($r1 / $r2): look at them first"; bad=1; fi
   else
     ok "user $DAEMON_USER will be created ($DAEMON_HOME, nologin, no group but its own)"
-    say "will   add the range $(free_range) to $SUBUID_FILE and $SUBGID_FILE (found, not asked)"
+    if r=$(free_range); then say "will   add the range $r to $SUBUID_FILE and $SUBGID_FILE (found, not asked)"
+    else warn "no free block of $SUBID_COUNT ids is left above the ranges of $SUBUID_FILE and $SUBGID_FILE (the id space ends at 4294967295)"; bad=1; fi
   fi
 
   say "== 1.3 H1 (OpenCode under its own user)"
-  if ! command -v cirak >/dev/null; then warn "cirak is not on PATH: the H1 line cannot be read"; bad=1
-  elif s=$(cirak doctor --from-unit "$UNIT" 2>&1 | grep 'opencode user'); then
-    case "$s" in warn*) warn "H1 is not done: $s"; bad=1 ;; ok*) ok "$s" ;; *) warn "the H1 line is not understood: $s"; bad=1 ;; esac
-  else warn "cirak doctor gave no 'opencode user' line for $UNIT: H1 cannot be told"; bad=1; fi
+  # as the Bridge's user: root never runs a program that user can replace. cirak doctor exits 1 on any warning, so its exit code says nothing about this line.
+  if ! as_bridge sh -c 'command -v cirak' >/dev/null 2>&1; then warn "cirak is not on PATH (of $BRIDGE_USER): the H1 line cannot be read"; bad=1
+  else
+    out=$(as_bridge cirak doctor --from-unit "$UNIT" 2>&1 || true)
+    s=$(grep -m1 'opencode user' <<<"$out" || true)
+    if [ -z "$s" ]; then warn "cirak doctor gave no 'opencode user' line for $UNIT: H1 cannot be told"; bad=1
+    else case "$s" in warn*) warn "H1 is not done: $s"; bad=1 ;; ok*) ok "$s" ;; *) warn "the H1 line is not understood: $s"; bad=1 ;; esac; fi
+  fi
+
+  say "== the record (what rollback will trust)"
+  d=$(dirname "$RECORD")
+  if [ -e "$d" ]; then
+    if is_dir "$d" && root_only "$d"; then ok "$d is root's and only root can write it"
+    else warn "the record's directory $d is not a directory of root's that only root can write ($(owner "$d") $(mode "$d")): rollback could not trust what it holds; pick another with RECORD=, in a directory of root's"; bad=1; fi
+  else say "will   make $d (root only) for the record"; fi
+  if [ -e "$RECORD" ]; then
+    if [ "$(st %F "$RECORD" || true)" = "regular file" ] && root_only "$RECORD"; then ok "the record $RECORD is root's"
+    else warn "the record $RECORD is not a regular file of root's that only root can write: look at it first"; bad=1; fi
+  fi
 
   say "== 1.4 files of the host"
   for s in "$TMPFILES_CONF:$TMPFILES_TEXT" "$DELEGATE_CONF:$DELEGATE_TEXT"; do
@@ -208,7 +235,12 @@ preflight() {
 }
 
 # ---- apply -------------------------------------------------------------------------------------------------------------------------------------------------
-recorded() { mkdir -p "$(dirname "$RECORD")"; grep -qxF "$1" "$RECORD" 2>/dev/null || printf '%s\n' "$1" >> "$RECORD"; }
+recorded() {
+  local d; d=$(dirname "$RECORD")
+  [ -d "$d" ] || { mkdir -p "$d"; chmod 0700 "$d"; }
+  root_only "$d" || die "the record's directory $d is not root's: stopping before more is changed"
+  grep -qxF "$1" "$RECORD" 2>/dev/null || (umask 077; printf '%s\n' "$1" >> "$RECORD")
+}
 
 write_file() { # write_file <path> <text>: root's own file, replaced whole, never partly
   local t; install -d -m 0755 "$(dirname "$1")"
@@ -219,7 +251,9 @@ do_packages() {
   local miss; miss=$(missing_packages | paste -sd' ' - || true)
   [ -z "$miss" ] || {
     # shellcheck disable=SC2086
-    DEBIAN_FRONTEND=noninteractive apt-get install -y $miss
+    # NEEDRESTART_MODE=l: needrestart (Ubuntu's default) would otherwise restart the services that use a replaced library, docker.service and hb-firewall among them; "l" only lists
+    # them. It does not stop a package's own postinst from restarting a unit: the comparison after apply is the proof for that.
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y $miss
     ok "installed: $miss"; recorded "packages=$miss"
   }
 }
@@ -230,7 +264,7 @@ do_user() {
   fi
   [ "$(id -nG "$DAEMON_USER")" = "$DAEMON_USER" ] || die "$DAEMON_USER is in another group than its own"
   if [ -z "$(subrange "$SUBUID_FILE" "$DAEMON_USER")$(subrange "$SUBGID_FILE" "$DAEMON_USER")" ]; then
-    local r; r=$(free_range)
+    local r; r=$(free_range) || die "no free block of $SUBID_COUNT ids is left (the id space ends at 4294967295); nothing more was changed"
     usermod --add-subuids "$r" --add-subgids "$r" "$DAEMON_USER"
     recorded "subids=$r"
   fi
@@ -307,6 +341,7 @@ verify() {
   if user_exists "$OC_USER"; then denied "$OC_USER cannot connect" docker_as "$OC_USER" version --format '{{.Server.APIVersion}}'; else say "note   no user $OC_USER: that probe is skipped"; fi
   if user_exists "$STRANGER"; then denied "$STRANGER cannot connect" docker_as "$STRANGER" version --format '{{.Server.APIVersion}}'; else say "note   no user $STRANGER: that probe is skipped"; fi
   expect "$DAEMON_USER's entry on $SD is exactly --x" exact_list "$SD" "user::rwx" "user:$DAEMON_USER:--x" "group::---" "mask::--x" "other::---"
+  expect "control: $DAEMON_USER runs a command" as_daemon test -r /
   denied "$DAEMON_USER cannot read or list $SD" as_daemon test -r "$SD"
   private "the profile store" "$SD/profiles"
   private "bridge-id" "$SD/bridge-id"
@@ -319,9 +354,42 @@ verify() {
 }
 
 # ---- rollback: only what the record says ---------------------------------------------------------------------------------------------------------------------
+# One line of the record, printed so that a planted one cannot paint the terminal.
+clean() { printf '%.80s' "$1" | tr -c 'A-Za-z0-9 ._/=:,+@-' '?'; }
+# rollback runs as root, so it takes nothing from the record that this script did not itself write: the record and its directory are root's and closed to others, every line is one
+# of the closed keys, and every value is one of this script's own fixed paths, state_dir and its real ancestors, or a range of exactly the size it makes. A bad line refuses the whole
+# record before anything is undone.
+check_record() {
+  local line k v bad=0 anc rx='^([0-9]+)-([0-9]+)$'
+  local d; d=$(dirname "$RECORD")
+  if ! { is_dir "$d" && root_only "$d"; }; then warn "refusing the record: the record's directory $d is not a directory of root's that only root can write ($(owner "$d") $(mode "$d"))"; return 1; fi
+  [ "$(st %F "$RECORD" || true)" = "regular file" ] || { warn "refusing the record: $RECORD is not a regular file"; return 1; }
+  [ "$(owner "$RECORD")" = root ] || { warn "refusing the record: $RECORD is not root's (it belongs to '$(owner "$RECORD")')"; return 1; }
+  root_only "$RECORD" || { warn "refusing the record: $RECORD is writable by its group or by others (mode $(mode "$RECORD"))"; return 1; }
+  anc=$(ancestors "$SD")
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *=*) k=${line%%=*}; v=${line#*=} ;; *) warn "refusing the record: '$(clean "$line")' is not a line this script wrote"; bad=1; continue ;; esac
+    case "$k" in
+      tmpfiles)  [ "$v" = "$TMPFILES_CONF" ] || { warn "refusing the record: '$(clean "$line")': $(clean "$v") is not a path this script wrote"; bad=1; } ;;
+      delegate)  [ "$v" = "$DELEGATE_CONF" ] || { warn "refusing the record: '$(clean "$line")': $(clean "$v") is not a path this script wrote"; bad=1; } ;;
+      stateacl)  [ "$v" = "$SD" ] || { warn "refusing the record: '$(clean "$line")': $(clean "$v") is not a path this script wrote"; bad=1; } ;;
+      ancestoracl) grep -xF -- "$v" <<<"$anc" >/dev/null || { warn "refusing the record: '$(clean "$line")': $(clean "$v") is not a path this script wrote"; bad=1; } ;;
+      subids)    if [[ $v =~ $rx ]] && [ "${BASH_REMATCH[1]}" -ge "$SUBID_FLOOR" ] && [ $((BASH_REMATCH[2] - BASH_REMATCH[1] + 1)) = "$SUBID_COUNT" ] && [ "${BASH_REMATCH[2]}" -le 4294967295 ]; then :
+                 else warn "refusing the record: '$(clean "$line")': $(clean "$v") is not a range this script made"; bad=1; fi ;;
+      packages)  [[ $v =~ ^[a-z0-9][a-z0-9.+-]*( [a-z0-9][a-z0-9.+-]*)*$ ]] || { warn "refusing the record: '$(clean "$line")' is not a line this script wrote"; bad=1; } ;;
+      user|linger) [ "$v" = "$DAEMON_USER" ] || { warn "refusing the record: '$(clean "$line")' is not a line this script wrote"; bad=1; } ;;
+      rootless)  [ "$v" = installed ] || { warn "refusing the record: '$(clean "$line")' is not a line this script wrote"; bad=1; } ;;
+      *) warn "refusing the record: '$(clean "$line")' is not a line this script wrote"; bad=1 ;;
+    esac
+  done < "$RECORD"
+  return $bad
+}
+
 rollback() {
-  local k v
+  local k v before after
   [ -r "$RECORD" ] || die "no record of an apply ($RECORD): nothing to undo"
+  check_record || die "refusing the record: nothing was undone (look at $RECORD and its directory; they must be root's and closed to others)"
+  before=$(snapshot)
   if grep -qx 'rootless=installed' "$RECORD"; then
     daemon_ctl disable --now docker 2>/dev/null || true
     say "note   the rootless setup stays installed for $DAEMON_USER; remove it as that user: $SETUPTOOL uninstall"
@@ -329,7 +397,8 @@ rollback() {
   while IFS='=' read -r k v; do
     case "$k" in
       stateacl|ancestoracl) as_bridge setfacl -x "u:$DAEMON_USER" -- "$v" || warn "could not remove the entry on $v" ;;
-      tmpfiles) rm -f -- "$v"; rm -f -- "$SOCK"; rmdir -- "$SOCK_DIR" 2>/dev/null || true ;;
+      tmpfiles) rm -f -- "$v"; rm -f -- "$SOCK"; rmdir -- "$SOCK_DIR" 2>/dev/null || true
+                say "note   $DAEMON_HOME/.config/systemd/user/docker.service.d/socket.conf still points the daemon at $SOCK: remove it as $DAEMON_USER, or the daemon will not start" ;;
       delegate) rm -f -- "$v"; systemctl daemon-reload ;;
       subids) usermod --del-subuids "$v" --del-subgids "$v" "$DAEMON_USER" || warn "could not remove the range $v" ;;
       packages) say "note   packages installed by apply stay: $v (remove them yourself if nothing else uses them)" ;;
@@ -338,6 +407,8 @@ rollback() {
   done < "$RECORD"
   ! grep -qx "linger=$DAEMON_USER" "$RECORD" || loginctl disable-linger "$DAEMON_USER" || true
   rm -f -- "$RECORD"
+  after=$(snapshot)
+  [ "$before" = "$after" ] || { warn "something this script must not move moved:"; diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") || true; die "the system Docker, the firewall or $BRIDGE_USER's manager changed during rollback"; }
   ok "undone what apply recorded"
 }
 

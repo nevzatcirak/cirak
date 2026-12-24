@@ -34,17 +34,19 @@ func TestRunbookPartAIsTheScriptAndTheHandStepsAreTheAppendix(t *testing.T) {
 		"`apply` reads `docker.service`, `hb-firewall.service`, the firewall's rules (as a hash) and `cirak`'s manager before and after, and fails loudly if one moved",
 		"a check that cannot read what it needs is a refusal", "`delegate.conf` is host-wide", "the first free block of 65,536 subordinate ids",
 		"never a package, never a user or its home", "**Appendix A**",
+		"a record in /etc/cirak-workspace-host/record, a directory only root can write", "`NEEDRESTART_MODE=l`", "`nft -s list ruleset`", "`cirak doctor`\nruns as `cirak`",
+		"podman, nerdctl, cri-o or a firewall's persistence", "any upgrade of any package", "`rollback` reads the same three before and after",
 	} {
 		if !strings.Contains(strings.ReplaceAll(part, "\n", " "), strings.ReplaceAll(want, "\n", " ")) {
 			t.Errorf("Part A lacks %q", want)
 		}
 	}
 	// the settings the page names are the script's defaults
-	for name, want := range map[string]string{"SD": "/var/lib/cirak/ws-state", "UNIT": "cirak.service", "BRIDGE_USER": "cirak", "DAEMON_USER": "cirak-ws", "OC_USER": "cirak-oc", "STRANGER": "nobody"} {
+	for name, want := range map[string]string{"RECORD": "/etc/cirak-workspace-host/record", "SD": "/var/lib/cirak/ws-state", "UNIT": "cirak.service", "BRIDGE_USER": "cirak", "DAEMON_USER": "cirak-ws", "OC_USER": "cirak-oc", "STRANGER": "nobody"} {
 		if got := shDefault(t, sh, name); got != want {
 			t.Errorf("the script's default %s is %q, the runbook says %q", name, got, want)
 		}
-		if !strings.Contains(part, "`"+name+"` `"+want+"`") {
+		if name != "RECORD" && !strings.Contains(part, "`"+name+"` `"+want+"`") {
 			t.Errorf("Part A does not name the default %s %s", name, want)
 		}
 	}
@@ -106,7 +108,17 @@ func TestRunbookAppendixSaysWhatTheScriptDoes(t *testing.T) {
 			t.Errorf("the script contains %q", bad)
 		}
 	}
-	if n := strings.Count(sh, "bridge_ctl"); n != 1 {
-		t.Errorf("bridge_ctl is used %d times: it is defined and never called, since nothing may be asked of cirak's manager", n)
+	// a helper that can address cirak's manager is a liability even unused (R1699-C P3-4): it is not there
+	if strings.Contains(sh, "bridge_ctl") {
+		t.Error("the script defines a helper that addresses cirak's manager")
+	}
+	// what a root script must not run, and what the plan gate, the firewall read and the installer say in the script itself
+	for _, want := range []string{"nft -s list ruleset", "sed 's/\\[[0-9]*:[0-9]*\\]//g'", "NEEDRESTART_MODE=l apt-get install -y", "as_bridge cirak doctor --from-unit", "podman*|nerdctl|cri-o*", `case "$up" in "["*)`} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("the script no longer has %q", want)
+		}
+	}
+	if strings.Contains(sh, "s=$(cirak doctor") || strings.Contains(sh, "nft list ruleset") {
+		t.Error("the script runs cirak doctor as root, or reads the firewall with its counters")
 	}
 }

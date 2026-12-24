@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // W7-SCRIPT (task #1692): scripts/ops/workspace-host.sh run for real, against stubs of the host's tools that are as strict as the tools themselves (testdata/workspacehost_stubs.sh:
@@ -144,7 +146,9 @@ func (h *hostWorld) save() (restore func()) {
 // run runs the script with the given arguments from an unrelated working directory.
 func (h *hostWorld) run(args ...string) (string, int) {
 	h.t.Helper()
-	cmd := exec.Command("bash", append([]string{scriptPath(h.t)}, args...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second) // a script that does not end is a failure of the test, not a hang
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", append([]string{scriptPath(h.t)}, args...)...)
 	cmd.Env = h.env
 	cmd.Dir = h.dir
 	var out bytes.Buffer
@@ -216,7 +220,7 @@ func (h *hostWorld) assertSafe() {
 			h.t.Errorf("the system Docker or the firewall unit was not only read: %s", c)
 		case f[0] == "docker" && !strings.Contains(c, "version") && !strings.Contains(c, "info"):
 			h.t.Errorf("docker was asked for more than info and version: %s", c)
-		case f[0] == "nft" && c != "nft list ruleset", f[0] == "iptables-save" && c != "iptables-save ":
+		case f[0] == "nft" && c != "nft -s list ruleset", f[0] == "iptables-save" && c != "iptables-save ":
 			h.t.Errorf("the firewall was asked for more than a read: %s", c)
 		case f[0] == "setfacl" && !strings.Contains(c, "-- "):
 			h.t.Errorf("setfacl without --: %s", c)
@@ -338,11 +342,36 @@ func TestHostScriptRefusesAndChangesNothing(t *testing.T) {
 		"the plan would upgrade the rootless extras": {func(h *hostWorld) {
 			h.file("aptplan", "Inst docker-ce-rootless-extras [26.0] (27.3 Docker:noble [arm64])\n")
 		}, "UPGRADE docker-ce-rootless-extras"},
-		"the plan would remove a package":        {func(h *hostWorld) { h.file("aptplan", "Remv docker-compose-plugin [2.0]\nInst uidmap (1 x [arm64])\n") }, "would remove docker-compose-plugin"},
-		"no state directory":                     {func(h *hostWorld) { _ = os.Remove(filepath.Join(h.w, "meta", "%var%lib%cirak%ws-state")) }, "is not a directory"},
-		"the state directory belongs to another": {func(h *hostWorld) { h.meta(hwSD, "root", "root", "700", "directory") }, "belongs to 'root'"},
-		"the state directory is world readable":  {func(h *hostWorld) { h.meta(hwSD, "cirak", "cirak", "755", "directory") }, "has mode 755"},
-		"an ancestor nobody of ours can open":    {func(h *hostWorld) { h.meta("/var/lib/cirak", "root", "root", "700", "directory") }, "does not belong to cirak"},
+		"the plan would install docker.io": {func(h *hostWorld) {
+			h.file("aptplan", "Inst uidmap (1 x [arm64])\nInst docker.io (24.0 Ubuntu:noble [arm64])\n")
+		}, "would add or upgrade docker.io"},
+		"the plan would install podman": {func(h *hostWorld) {
+			h.file("aptplan", "Inst uidmap (1 x [arm64])\nInst podman-docker (4.9 Ubuntu:noble [arm64])\n")
+		}, "would add or upgrade podman-docker"},
+		"the plan would install nerdctl":             {func(h *hostWorld) { h.file("aptplan", "Inst nerdctl (1.7 x [arm64])\n") }, "would add or upgrade nerdctl"},
+		"the plan would install cri-o":               {func(h *hostWorld) { h.file("aptplan", "Inst cri-o (1.30 x [arm64])\n") }, "would add or upgrade cri-o"},
+		"the plan would install iptables-persistent": {func(h *hostWorld) { h.file("aptplan", "Inst iptables-persistent (1.0 x [arm64])\n") }, "would add or upgrade iptables-persistent"},
+		"the plan would upgrade systemd": {func(h *hostWorld) {
+			h.file("aptplan", "Inst uidmap (1 x [arm64])\nInst systemd [255.1] (255.2 Ubuntu:noble [arm64])\n")
+		}, "would UPGRADE systemd"},
+		"the plan would upgrade libc6": {func(h *hostWorld) {
+			h.file("aptplan", "Inst libc6 [2.39-0ubuntu8.1] (2.39-0ubuntu8.3 Ubuntu:noble [arm64])\n")
+		}, "would UPGRADE libc6"},
+		"the plan would upgrade a package we asked": {func(h *hostWorld) { h.file("aptplan", "Inst acl [2.3.1] (2.3.2 Ubuntu:noble [arm64])\n") }, "would UPGRADE acl"},
+		"a plan line with a leading space":          {func(h *hostWorld) { h.file("aptplan", " Inst docker-ce (27.3 Docker:noble [arm64])\n") }, "would add or upgrade docker-ce"},
+		"a plan line with a tab":                    {func(h *hostWorld) { h.file("aptplan", "\tInst docker-ce (27.3 Docker:noble [arm64])\n") }, "would add or upgrade docker-ce"},
+		"a plan line with two spaces":               {func(h *hostWorld) { h.file("aptplan", "Inst   containerd.io   [1.7.1] (1.7.2 Docker:noble [arm64])\n") }, "would add or upgrade containerd.io"},
+		"state_dir is a relative path":              {func(h *hostWorld) { h.setenv("SD=relative/ws-state") }, "must be an absolute, clean path"},
+		"state_dir has a dot-dot":                   {func(h *hostWorld) { h.setenv("SD=/var/lib/cirak/../cirak/ws-state") }, "must be an absolute, clean path"},
+		"the ids are used up to the top of the space": {func(h *hostWorld) {
+			h.file("etc/subuid", h.read("etc/subuid")+"big:4294900000:65536\n")
+		}, "no free block"},
+		"the record's directory belongs to the Bridge's user": {func(h *hostWorld) { h.meta(filepath.Join(h.w, "etc"), "cirak", "cirak", "755", "directory") }, "the record's directory"},
+		"the plan would remove a package":                     {func(h *hostWorld) { h.file("aptplan", "Remv docker-compose-plugin [2.0]\nInst uidmap (1 x [arm64])\n") }, "would remove docker-compose-plugin"},
+		"no state directory":                                  {func(h *hostWorld) { _ = os.Remove(filepath.Join(h.w, "meta", "%var%lib%cirak%ws-state")) }, "is not a directory"},
+		"the state directory belongs to another":              {func(h *hostWorld) { h.meta(hwSD, "root", "root", "700", "directory") }, "belongs to 'root'"},
+		"the state directory is world readable":               {func(h *hostWorld) { h.meta(hwSD, "cirak", "cirak", "755", "directory") }, "has mode 755"},
+		"an ancestor nobody of ours can open":                 {func(h *hostWorld) { h.meta("/var/lib/cirak", "root", "root", "700", "directory") }, "does not belong to cirak"},
 		"another user already has an entry": {func(h *hostWorld) {
 			h.file("acl/%var%lib%cirak%ws-state", "user::rwx\nuser:cirak-oc:r-x\ngroup::---\nmask::r-x\nother::---\n")
 		}, "access-list entries that are not"},
@@ -456,7 +485,7 @@ func TestHostScriptNeverRestartsTheBridgeTheConsoleOpenCodeOrCiraksManager(t *te
 	_, _ = h.run("rollback")
 	for _, c := range h.calls() {
 		for _, bad := range []string{"cirak.service", "cirak-console", "opencode.service", "user@1000", "--machine=cirak@", "--machine=cirak-oc@", "iptables ", "nft add", "nft delete", "nft flush"} {
-			if strings.Contains(c, bad) && !strings.HasPrefix(c, "systemctl show ") && !strings.HasPrefix(c, "cirak doctor --from-unit ") {
+			if strings.Contains(c, bad) && !strings.HasPrefix(c, "systemctl show ") && !strings.HasPrefix(c, "cirak doctor --from-unit ") && !strings.Contains(c, " cirak doctor --from-unit cirak.service") { // doctor reads the unit, as the Bridge's user
 				t.Errorf("a call that names %q: %s", bad, c)
 			}
 		}
@@ -606,6 +635,8 @@ func TestHostScriptStubsAreStrict(t *testing.T) {
 		"runuser without env -i":              {"runuser", []string{"-u", "cirak", "--", "id"}},
 		"a docker run":                        {"docker", []string{"run", "x"}},
 		"nft add":                             {"nft", []string{"add", "rule"}},
+		"nft with the counters":               {"nft", []string{"list", "ruleset"}},
+		"cirak doctor as root":                {"cirak", []string{"doctor", "--from-unit", "cirak.service"}},
 		"df of another path":                  {"df", []string{"-h", "--output=avail", "/tmp"}},
 		"tmpfiles with --remove":              {"systemd-tmpfiles", []string{"--remove", "x"}},
 		"loginctl lock":                       {"loginctl", []string{"lock-session"}},
@@ -660,4 +691,185 @@ func TestHostScriptFindsTheFreeRangeAboveBothFiles(t *testing.T) {
 			h.assertSafe()
 		})
 	}
+}
+
+// FIX-W7-SCRIPT (task #1718), the findings of R1699-C and R1699-D.
+
+func (h *hostWorld) lib() string {
+	l, _ := filepath.Abs("testdata/workspacehost_stubs.sh")
+	return l
+}
+
+// The firewall is read without its counters: nft -s, and iptables-save with the [packets:bytes] of its chains cut. A stub whose counters move between the two reads must not make apply
+// fail; one whose rules really change must.
+func TestHostScriptTheFirewallSnapshotIgnoresMovingCounters(t *testing.T) {
+	for name, useIptables := range map[string]bool{"nft": false, "iptables-save": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHostWorld(t)
+			if useIptables {
+				h.unstub("nft")
+				h.stub("iptables-save", h.lib())
+				h.file("iptables.rules", "-A INPUT -p tcp --dport 22 -j ACCEPT\n")
+			}
+			out, code := h.run("apply")
+			if code != 0 {
+				t.Fatalf("apply failed on counters that only moved:\n%s", out)
+			}
+			mustHave(t, out, "exactly as before")
+			h.assertSafe()
+		})
+		t.Run(name+" really changes", func(t *testing.T) {
+			h := newHostWorld(t)
+			if useIptables {
+				h.unstub("nft")
+				h.stub("iptables-save", h.lib())
+				h.file("iptables.rules", "-A INPUT -p tcp --dport 22 -j ACCEPT\n")
+			}
+			h.setenv("STUB_MOVE_FIREWALL=1")
+			out, code := h.run("apply")
+			if code == 0 {
+				t.Fatalf("apply accepted a changed rule:\n%s", out)
+			}
+			mustHave(t, out, "changed during apply")
+			h.assertSafe()
+		})
+	}
+}
+
+// A plan of new packages that were not asked for (dependencies) is fine; what is refused is what could move the host. needrestart is told to only list.
+func TestHostScriptAcceptsAPlanOfNewDependenciesAndTellsNeedrestartToOnlyList(t *testing.T) {
+	h := newHostWorld(t)
+	h.file("aptplan", "Inst uidmap (1 x [arm64])\nInst slirp4netns (1.2 x [arm64])\nInst libslirp0 (4.7 x [arm64])\nInst docker-ce-rootless-extras (27.3 Docker:noble [arm64])\nInst acl (2.3 x [arm64])\nInst dbus-user-session (1 x [arm64])\nInst systemd-container (255 x [arm64])\n")
+	out, code := h.run("apply")
+	if code != 0 {
+		t.Fatalf("apply %d:\n%s", code, out)
+	}
+	h.assertSafe() // the stub refuses an install without NEEDRESTART_MODE=l
+	if !strings.Contains(h.read("pkgs"), "docker-ce-rootless-extras") {
+		t.Error("the packages were not installed")
+	}
+}
+
+// cirak doctor reads the unit as the Bridge's user, never as root, and an unrelated warning (it exits 1 on any) does not hide the H1 line.
+func TestHostScriptRunsDoctorAsTheBridgeUserAndReadsItsLineWhateverItsExitCode(t *testing.T) {
+	h := newHostWorld(t)
+	h.file("doctor.out", "warn     something else the doctor does not like\nok       opencode user: the OpenCode server runs as uid 1001, not the Bridge's own user\n")
+	h.setenv("STUB_DOCTOR_EXIT=1")
+	out, code := h.run("check")
+	if code != 0 {
+		t.Fatalf("check %d:\n%s", code, out)
+	}
+	h.assertSafe() // the stub refuses `cirak` run by root
+	if !strings.Contains(strings.Join(h.calls(), "\n"), "runuser -u cirak -- env -i") {
+		t.Error("doctor was not run through runuser as the Bridge's user")
+	}
+}
+
+// ---- rollback trusts nothing it did not write -----------------------------------------------------------------------------------------------------------------
+
+func TestHostScriptRollbackRefusesARecordOrValuesItDidNotWrite(t *testing.T) {
+	h := newHostWorld(t)
+	if out, code := h.run("apply"); code != 0 {
+		t.Fatalf("apply:\n%s", out)
+	}
+	h.file("etc/shadow", "root:x:::\n") // something a planted line would delete
+	restore := h.save()
+	record := filepath.Join(h.w, "etc", "record")
+	planted := func(lines ...string) func(*hostWorld) {
+		return func(h *hostWorld) {
+			f, err := os.OpenFile(record, os.O_APPEND|os.O_WRONLY, 0o644)
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			defer f.Close()
+			for _, l := range lines {
+				_, _ = f.WriteString(l + "\n")
+			}
+		}
+	}
+	shadow := filepath.Join(h.w, "etc", "shadow")
+	for name, tc := range map[string]struct {
+		mod  func(h *hostWorld)
+		want string
+	}{
+		"the record belongs to the Bridge's user":    {func(h *hostWorld) { h.meta(record, "cirak", "cirak", "644", "regular file") }, "not root's"},
+		"the record is writable by its group":        {func(h *hostWorld) { h.meta(record, "root", "cirak", "664", "regular file") }, "writable by its group or by others"},
+		"the record is writable by anyone":           {func(h *hostWorld) { h.meta(record, "root", "root", "666", "regular file") }, "writable by its group or by others"},
+		"the record's directory belongs to cirak":    {func(h *hostWorld) { h.meta(filepath.Join(h.w, "etc"), "cirak", "cirak", "755", "directory") }, "the record's directory"},
+		"the record's directory is group writable":   {func(h *hostWorld) { h.meta(filepath.Join(h.w, "etc"), "root", "cirak", "775", "directory") }, "the record's directory"},
+		"a planted tmpfiles line":                    {planted("tmpfiles=" + shadow), "is not a path this script wrote"},
+		"a planted delegate line":                    {planted("delegate=" + shadow), "is not a path this script wrote"},
+		"a planted state acl on another directory":   {planted("stateacl=/var/lib"), "is not a path this script wrote"},
+		"a planted ancestor that is not an ancestor": {planted("ancestoracl=/etc"), "is not a path this script wrote"},
+		"a planted range under the floor":            {planted("subids=1000-66535"), "is not a range this script made"},
+		"a planted range of the wrong size":          {planted("subids=100000-99999999"), "is not a range this script made"},
+		"a planted range with a command in it":       {planted("subids=100000-165535;id"), "is not a range this script made"},
+		"a planted key nobody wrote":                 {planted("chmod=/etc"), "is not a line this script wrote"},
+		"a planted line with no equals sign":         {planted("rm -rf /"), "is not a line this script wrote"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			restore()
+			tc.mod(h)
+			_ = os.Remove(filepath.Join(h.w, "calls.log"))
+			before := dirSnapshot(t, h.w)
+			out, code := h.run("rollback")
+			if code == 0 {
+				t.Fatalf("rollback accepted it:\n%s", out)
+			}
+			mustHave(t, out, "refusing the record", tc.want)
+			if m := h.mutations(); len(m) != 0 {
+				t.Errorf("a refused record made changing calls: %v", m)
+			}
+			if _, err := os.Stat(shadow); err != nil {
+				t.Errorf("the file a planted line named is gone: %v", err)
+			}
+			if after := dirSnapshot(t, h.w); after != before {
+				t.Errorf("a refused rollback changed the world")
+			}
+			h.assertSafe()
+		})
+	}
+	// check and apply refuse a record directory the Bridge's user can write too: nothing is made that rollback could not trust
+	t.Run("apply refuses a record directory of the Bridge's user", func(t *testing.T) {
+		h := newHostWorld(t)
+		h.meta(filepath.Join(h.w, "etc"), "cirak", "cirak", "755", "directory")
+		before := dirSnapshot(t, h.w)
+		out, code := h.run("apply")
+		if code == 0 {
+			t.Fatalf("apply accepted:\n%s", out)
+		}
+		mustHave(t, out, "the record's directory", "nothing was changed")
+		if after := dirSnapshot(t, h.w); after != before || len(h.mutations()) != 0 {
+			t.Error("a refusal changed something")
+		}
+	})
+}
+
+// rollback runs a system daemon-reload; the three things apply guards are guarded there too.
+func TestHostScriptRollbackFailsLoudlyWhenTheFirewallMoves(t *testing.T) {
+	h := newHostWorld(t)
+	if out, code := h.run("apply"); code != 0 {
+		t.Fatalf("apply:\n%s", out)
+	}
+	h.setenv("STUB_MOVE_FIREWALL_ON_RELOAD=1")
+	out, code := h.run("rollback")
+	if code == 0 {
+		t.Fatalf("rollback accepted a moved firewall:\n%s", out)
+	}
+	mustHave(t, out, "changed during rollback")
+	h.assertSafe()
+}
+
+// Every negative probe of verify needs a control: cirak-ws must be able to run a command at all, or "cannot read" proves nothing.
+func TestHostScriptVerifyControlsTheDaemonUsersProbes(t *testing.T) {
+	h := newHostWorld(t)
+	if out, code := h.run("apply"); code != 0 {
+		t.Fatalf("apply:\n%s", out)
+	}
+	h.file("passwd", strings.ReplaceAll(h.read("passwd"), "cirak-ws:", "cirak-gone:")) // as_daemon now fails for any command
+	out, code := h.run("verify")
+	if code == 0 {
+		t.Fatalf("verify passed with a daemon user that cannot run anything:\n%s", out)
+	}
+	mustHave(t, out, "FAILED: control: cirak-ws runs a command")
 }

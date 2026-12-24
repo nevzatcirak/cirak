@@ -75,18 +75,20 @@ steps are in **Appendix A** (the script's own commands, in its order). It needs 
 scripts/ops/workspace-host.sh check      # the default, read-only: what is there, what apply would do, what it would refuse
 scripts/ops/workspace-host.sh apply      # does it; repeat it as often as you like; it stops with one line and changes nothing when something is not as expected
 scripts/ops/workspace-host.sh verify     # the probes of 1.5 and 2.2: rootless, the API version, the socket's exact lists, who can and cannot connect, what cirak-ws cannot read, the free disk
-scripts/ops/workspace-host.sh rollback   # undoes only what apply recorded (a record in /etc/cirak/workspace-host.record); never a package, never a user or its home
+scripts/ops/workspace-host.sh rollback   # undoes only what apply recorded (a record in /etc/cirak-workspace-host/record, a directory only root can write; it refuses a record or a line it did not write); never a package, never a user or its home
 ```
 
 Its settings are environment variables with the live host's values as defaults (`SD` `/var/lib/cirak/ws-state`, `UNIT` `cirak.service`, `BRIDGE_USER` `cirak`, `DAEMON_USER` `cirak-ws`, `OC_USER` `cirak-oc`, `STRANGER` `nobody`).
 **What it never does:** restart `cirak`'s user manager, the Bridge, the console or OpenCode (nothing in it asks that manager for a change); touch the system Docker, its Swarm, its containers or the firewall; run
-as root what a file's owner must do (`setfacl` on `state_dir` runs as `cirak`; the rootless setup and the daemon's override run as `cirak-ws`); print a secret. **What could change the system Docker, its Swarm and
-the firewall, and what it does about it:** installing the package `docker-ce` (apt would pull it in: `check` plans the install with `apt-get -s` and refuses a plan that names any package of Docker's but
-`docker-ce-rootless-extras`, an upgrade of it, or a removal), a restart of `docker.service`, a rule of `iptables` or `nft`: it never calls them for a change; **`apply` reads `docker.service`, `hb-firewall.service`,
-the firewall's rules (as a hash) and `cirak`'s manager before and after, and fails loudly if one moved.** `delegate.conf` is host-wide: `check` says so, `apply` writes it (and runs the system `daemon-reload`).
+as root what a file's owner must do (`setfacl` on `state_dir` runs as `cirak`; the rootless setup and the daemon's override run as `cirak-ws`); run as root a program the Bridge's user can replace (`cirak doctor`
+runs as `cirak`); print a secret. **What could change the system Docker, its Swarm and
+the firewall, and what it does about it:** installing the package `docker-ce` (apt would pull it in: `check` plans the install with `apt-get -s` and refuses a plan that names a package of Docker's, podman, nerdctl, cri-o or a firewall's persistence that was not asked, any upgrade of any package, or any removal; it installs with `NEEDRESTART_MODE=l`, so that needrestart only lists the
+services it would restart and restarts none, and that does not stop a package's own postinst from restarting a unit: the reading before and after is the proof for that), a restart of `docker.service`, a rule of `iptables` or `nft`: it never calls them for a change; **`apply` reads `docker.service`, `hb-firewall.service`,
+the firewall's rules (as a hash) and `cirak`'s manager before and after, and fails loudly if one moved.** The firewall is read without its counters (`nft -s list ruleset`; `iptables-save` with the `[packets:bytes]` of its chains cut), because counters move with every packet. `rollback` reads the same three before and after its
+`daemon-reload` and fails the same way. `delegate.conf` is host-wide: `check` says so, `apply` writes it (and runs the system `daemon-reload`).
 **What it finds by itself:** the first free block of 65,536 subordinate ids above every range of `/etc/subuid` and `/etc/subgid`; whether `cirak-ws` can search each directory above `state_dir`
 (`/var/lib/cirak` is `cirak`'s and 0700 on the live host: it gets the same one `--x` entry, and no directory of anybody else is changed). **What it refuses** (and says so on one line, changing nothing): not root,
-a plan of apt that touches Docker's side, a missing or foreign `state_dir`, an access-list entry of anybody else on it, a tmpfiles or `delegate.conf` file that is not what the script writes, `cirak-ws` in another
+a plan of apt that touches Docker's side or upgrades anything, a record directory that is not root's, no free block of subordinate ids, a `state_dir` that is not an absolute clean path, a missing or foreign `state_dir`, an access-list entry of anybody else on it, a tmpfiles or `delegate.conf` file that is not what the script writes, `cirak-ws` in another
 group or with a short or overlapping or doubled range, H1 not done, a disk under the provider's watermark, a firewall or manager it cannot read (a check that cannot read what it needs is a refusal).
 
 Part B (sections 2 to 8) starts from a host where `verify` passed. Every change, how to undo it and what it costs in disk:
