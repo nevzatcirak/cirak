@@ -217,13 +217,13 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}{{end}}</div>
 {{else}}{{if not .One.ProvUnreadable}}<p>The OpenCode body names no provider.</p>
 {{end}}{{end}}{{if .One.ProvMoreText}}<p class="label">{{.One.ProvMoreText}}</p>
-{{end}}{{if .Script}}<form id="pf-addprov" data-profile="{{.One.Name}}" data-secrets="{{.One.SecretNames}}" action="/profiles/{{.One.Name}}" method="post" class="pform" hidden>
+{{end}}{{if .Script}}<form id="pf-addprov" data-profile="{{.One.Name}}" data-version="{{.One.Version}}" data-secrets="{{.One.SecretNames}}" action="/profiles/{{.One.Name}}" method="post" class="pform" hidden>
 <fieldset>
 <legend>Add a provider</legend>
 <div class="field"><label for="pf-apname">Provider</label><select id="pf-apname" name="provider" class="input">{{range .Vendors}}<option value="{{.ID}}">{{.Label}}</option>
 {{end}}<option value="custom">A custom provider</option></select></div>
 <div class="field"><label for="pf-apcustom">Custom provider id</label><input id="pf-apcustom" name="custom" maxlength="24" pattern="[a-z0-9][a-z0-9\-]{0,23}" autocomplete="off" spellcheck="false" class="input"><p class="field-hint">Only for a custom provider: a-z, 0-9 and -.</p></div>
-<div class="field"><label for="pf-apkey">Key</label><input id="pf-apkey" name="key" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" maxlength="1024" required spellcheck="false" class="input"><p class="field-hint">Sent once, in the request body, and cleared from the page. The secret is named <code>provider_key</code> and the provider is added to the body with a reference to it.</p></div>
+<div class="field"><label for="pf-apkey">Key</label><input id="pf-apkey" name="key" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" maxlength="1024" required spellcheck="false" class="input"><p class="field-hint">Sent once, in the request body, and cleared from the page. The secret is named <code>provider_key</code> and the provider is added to the body with a reference to it. A secret of that name that the provider does not already use is never replaced here.</p></div>
 <div class="field"><label for="pf-apexp">Remind me on (optional)</label><input id="pf-apexp" name="expires" type="date" class="input"><p class="field-hint">Provider keys do not expire by themselves; the default is none.</p></div>
 <p><button class="btn btn--primary" type="submit" id="pf-ap-go">Add the provider</button></p>
 <p class="label" id="pf-apmsg" aria-live="polite"></p>

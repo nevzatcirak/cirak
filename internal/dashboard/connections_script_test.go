@@ -94,7 +94,7 @@ const canaryKey = "sk-CANARY-0123456789"
 
 func addEls(name, custom, key, exp, body string) map[string]pfEl {
 	return map[string]pfEl{
-		"pf-addprov": {Attrs: map[string]any{"data-profile": "default", "data-secrets": "github_token openai_key", "hidden": true}}, "pf-apmsg": {}, "pf-ap-go": {},
+		"pf-addprov": {Attrs: map[string]any{"data-profile": "default", "data-version": "4", "data-secrets": "github_token openai_key", "hidden": true}}, "pf-apmsg": {}, "pf-ap-go": {},
 		"pf-apname": {Value: name}, "pf-apcustom": {Value: custom}, "pf-apkey": {Value: key}, "pf-apexp": {Value: exp}, "pf-ocbody": {Attrs: map[string]any{"default": body}},
 	}
 }
@@ -154,14 +154,90 @@ func TestAddAProviderMakesTheSecretThenTheBodyAndTheKeyIsInTheFirstRequestOnly(t
 	}
 }
 
-func TestAnExistingKeyIsReplacedACustomIdBecomesASecretNameAndABodyOfNoneIsStarted(t *testing.T) {
-	r := runConnScript(t, map[string]any{"els": addEls("openai", "", "k1", "", ""), "submit": 1, "responses": []any{okAnswer(2), okAnswer(3)}})
+func TestAnExistingKeyOfThisProviderIsReplacedACustomIdBecomesASecretNameAndABodyOfNoneIsStarted(t *testing.T) {
+	own := `{"provider":{"openai":{"options":{"apiKey":{"secret":"openai_key"}}}}}`
+	r := runConnScript(t, map[string]any{"els": addEls("openai", "", "k1", "", own), "submit": 1, "responses": []any{okAnswer(5), okAnswer(6)}})
 	wantCall(t, r, 0, "/profiles/default/secrets/openai_key", `{"action":"replace","value":"k1"}`)
-	wantCall(t, r, 1, "/profiles/default/opencode", `{"version":2,"body":{"provider":{"openai":{"options":{"apiKey":{"secret":"openai_key"}}}}}}`)
-	r = runConnScript(t, map[string]any{"els": addEls("custom", "my-co", "k2", "", connBody), "submit": 1, "responses": []any{okAnswer(2), okAnswer(3)}})
+	wantCall(t, r, 1, "/profiles/default/opencode", `{"version":5,"body":{"provider":{"openai":{"options":{"apiKey":{"secret":"openai_key"}}}}}}`)
+	r = runConnScript(t, map[string]any{"els": addEls("custom", "my-co", "k2", "", connBody), "submit": 1, "responses": []any{okAnswer(5), okAnswer(6)}})
 	wantCall(t, r, 0, "/profiles/default/secrets/my_co_key", `{"action":"set","value":"k2"}`)
 	if len(r.Calls) != 2 || !strings.Contains(r.Calls[1].Opts.Body, `"my-co":{"options":{"apiKey":{"secret":"my_co_key"}}}`) {
 		t.Errorf("the provider id keeps its dash in the body: %s", r.raw)
+	}
+	// no body at all: it is started
+	r = runConnScript(t, map[string]any{"els": addEls("anthropic", "", "k3", "", ""), "submit": 1, "responses": []any{okAnswer(5), okAnswer(6)}})
+	wantCall(t, r, 1, "/profiles/default/opencode", `{"version":5,"body":{"provider":{"anthropic":{"options":{"apiKey":{"secret":"anthropic_key"}}}}}}`)
+}
+
+// FIX-CN6 P3-2: a secret of that name that this provider's reference does not name is somebody else's: nothing is sent, and the page says why.
+func TestASecretOfThatNameThatThisProviderDoesNotUseIsNotReplaced(t *testing.T) {
+	for name, body := range map[string]string{
+		"no reference at all":      connBody,
+		"a reference to another":   `{"provider":{"openai":{"options":{"apiKey":{"secret":"other_key"}}}}}`,
+		"a reference of a sibling": `{"provider":{"x":{"options":{"apiKey":{"secret":"openai_key"}}}}}`,
+	} {
+		r := runConnScript(t, map[string]any{"els": addEls("openai", "", canaryKey, "", body), "submit": 1, "responses": []any{okAnswer(5), okAnswer(6)}})
+		if got := r.Els["pf-apmsg"].Text; len(r.Calls) != 0 || !strings.Contains(got, "openai_key already exists") || !strings.Contains(got, "Nothing was saved") {
+			t.Errorf("%s: calls %d message %q", name, len(r.Calls), got)
+		}
+		if r.Els["pf-apkey"].Value != "" {
+			t.Errorf("%s: the key stayed in its field", name)
+		}
+	}
+}
+
+// FIX-CN6 P2-1: the body is built from the text the page was loaded with, so it is sent only on the version the page had plus the one the secret write adds.
+func TestAStalePageNeverOverwritesABodyChangedMeanwhile(t *testing.T) {
+	els := func() map[string]pfEl {
+		e := addEls("anthropic", "", canaryKey, "", connBody)
+		e["pf-addprov"] = pfEl{Attrs: map[string]any{"data-profile": "default", "data-version": "3", "data-secrets": "", "hidden": true}}
+		return e
+	}
+	r := runConnScript(t, map[string]any{"els": els(), "submit": 1, "responses": []any{okAnswer(9), okAnswer(10)}})
+	if len(r.Calls) != 1 || r.Reloads != 0 {
+		t.Fatalf("page version 3, secret reply 9: calls %d reloads %d: %s", len(r.Calls), r.Reloads, r.raw)
+	}
+	if got := r.Els["pf-apmsg"].Text; !strings.Contains(got, "Key stored; this profile changed meanwhile. Reload the page and add the reference.") || strings.Contains(got, canaryKey) {
+		t.Errorf("message %q", got)
+	}
+	r = runConnScript(t, map[string]any{"els": els(), "submit": 1, "responses": []any{okAnswer(2), okAnswer(3)}})
+	if len(r.Calls) != 1 {
+		t.Errorf("a reply below the page's version plus one is stale too: %d calls", len(r.Calls))
+	}
+	r = runConnScript(t, map[string]any{"els": els(), "submit": 1, "responses": []any{okAnswer(4), okAnswer(5)}})
+	if len(r.Calls) != 2 || !strings.HasPrefix(r.Calls[1].Opts.Body, `{"version":4,`) || r.Reloads != 1 {
+		t.Errorf("page version 3, reply 4 is the one the write adds: %s", r.raw)
+	}
+}
+
+// FIX-CN6 P3-1 and P3-3: a provider id or a reason that is the name of something on Object.prototype is a name like any other.
+func TestNamesOfObjectPrototypeAreOnlyNames(t *testing.T) {
+	r := runConnScript(t, map[string]any{"els": addEls("custom", "constructor", canaryKey, "", `{"provider":{}}`), "submit": 1, "responses": []any{okAnswer(5), okAnswer(6)}})
+	if len(r.Calls) != 2 || !strings.Contains(r.Calls[1].Opts.Body, `"constructor":{"options":{"apiKey":{"secret":"constructor_key"}}}`) {
+		t.Errorf("a provider called constructor: the reference is written, as an own key: %s", r.raw)
+	}
+	for _, reason := range []string{"constructor", "toString", "__proto__", "hasOwnProperty"} {
+		r = runConnScript(t, map[string]any{"els": addEls("anthropic", "", canaryKey, "", connBody), "submit": 1,
+			"responses": []any{map[string]any{"status": 403, "body": `{"reason":"` + reason + `"}`}}})
+		if got := r.Els["pf-apmsg"].Text; !strings.HasPrefix(got, "Refused (403).") || strings.Contains(got, "function") {
+			t.Errorf("reason %s: %q", reason, got)
+		}
+	}
+}
+
+// A body that is not what the script can add to is never touched, and nothing is saved (the key is not stored for a reference that cannot be written).
+func TestABodyThatCannotBeAddedToSavesNothing(t *testing.T) {
+	for name, body := range map[string]string{
+		"an array":                `[1,2]`,
+		"a provider list":         `{"provider":[]}`,
+		"a provider that is text": `{"provider":{"anthropic":"x"}}`,
+		"options that are null":   `{"provider":{"anthropic":{"options":null}}}`,
+		"not json":                `{nope`,
+	} {
+		r := runConnScript(t, map[string]any{"els": addEls("anthropic", "", canaryKey, "", body), "submit": 1, "responses": []any{okAnswer(5), okAnswer(6)}})
+		if got := r.Els["pf-apmsg"].Text; len(r.Calls) != 0 || !strings.Contains(got, "could not be read") || !strings.Contains(got, "Nothing was saved") {
+			t.Errorf("%s: calls %d message %q", name, len(r.Calls), got)
+		}
 	}
 }
 
@@ -175,7 +251,7 @@ func TestAFailedSecondRequestLeavesTheSecretAndSaysSo(t *testing.T) {
 		t.Errorf("message %q", got)
 	}
 	r = runConnScript(t, map[string]any{"els": addEls("anthropic", "", canaryKey, "", connBody), "submit": 1, "responses": []any{okAnswer(5), map[string]any{"network": true}}})
-	if got := r.Els["pf-apmsg"].Text; !strings.Contains(got, "did not answer") || !strings.Contains(got, "Secrets card") {
+	if got := r.Els["pf-apmsg"].Text; !strings.Contains(got, "No answer") || !strings.Contains(got, "Secrets card") {
 		t.Errorf("a second request that never answers: %q", got)
 	}
 }
@@ -219,14 +295,10 @@ func TestABadInputMakesNoRequestAndClearsTheKey(t *testing.T) {
 	}
 }
 
-func TestADoubleSubmitMakesOneRequestAndABodyThatIsNotAnObjectIsNotTouched(t *testing.T) {
+func TestADoubleSubmitMakesOneRequest(t *testing.T) {
 	r := runConnScript(t, map[string]any{"els": addEls("anthropic", "", canaryKey, "", connBody), "submit": 2, "responses": []any{okAnswer(5), okAnswer(6)}})
 	if len(r.Calls) != 2 {
 		t.Errorf("a second submit while busy started another: %d calls", len(r.Calls))
-	}
-	r = runConnScript(t, map[string]any{"els": addEls("anthropic", "", canaryKey, "", `[1,2]`), "submit": 1, "responses": []any{okAnswer(5), okAnswer(6)}})
-	if len(r.Calls) != 1 || !strings.Contains(r.Els["pf-apmsg"].Text, "Key stored, not yet used by the body") {
-		t.Errorf("a body that is not an object: %s", r.raw)
 	}
 }
 
