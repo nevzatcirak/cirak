@@ -17,9 +17,6 @@ import (
 // no more than it needs to read; the container's own user keeps what it had. It works inside an os.Root of the tree, so a link a program planted is never followed out of it, and a
 // link is never changed.
 
-// ClaudeProjectsDir is the transcript tree of the container's Claude config directory (A2: CLAUDE_CONFIG_DIR is /home/ws/.claude).
-const ClaudeProjectsDir = "/home/ws/.claude/projects"
-
 const (
 	repairTick    = 500 * time.Millisecond
 	repairMaxWalk = 20000 // entries looked at per pass: a tree past that is repaired in part and the next pass goes on from the top

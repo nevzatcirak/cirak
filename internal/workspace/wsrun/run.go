@@ -44,6 +44,9 @@ type Options struct {
 	RelayIdle time.Duration
 }
 
+// ClaudeProjectsDir is the transcript tree of the container's Claude config directory (A2: CLAUDE_CONFIG_DIR is /home/ws/.claude); the wrapper repairs its group read bits (repair_linux.go).
+const ClaudeProjectsDir = "/home/ws/.claude/projects"
+
 // ClaudeTokenFile is where a profile's Claude token is bound read-only in the container (A2 section 2.2). ClaudeTokenEnv is the one variable the wrapper sets from it.
 const (
 	ClaudeTokenFile = "/run/secrets/claude_oauth_token"

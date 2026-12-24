@@ -17,6 +17,6 @@ func main() {
 	os.Exit(wsrun.Run(os.Args[1:], wsrun.Options{
 		Env: os.Environ(), Dir: dir, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Subreaper: true,
 		RepairDir: wsrun.ClaudeProjectsDir,
-		Bwrap: "/usr/bin/bwrap", Socat: "/usr/bin/socat", ProbeCmd: []string{"/bin/true"},
+		Bwrap:     "/usr/bin/bwrap", Socat: "/usr/bin/socat", ProbeCmd: []string{"/bin/true"},
 	}))
 }

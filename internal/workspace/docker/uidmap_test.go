@@ -58,12 +58,43 @@ func TestContainerUIDIsTheDaemonsMappedUIDAndRefusesWhatCouldBeAnotherAccount(t 
 		"the identity map":             {[]IDRange{{0, 0, 4294967295}}, "10001"},
 		"no map":                       {nil, "10001"},
 	}
+	// the Bridge's or the daemon's uid reached through a map that does not put it below the floor, and a root user mapped away from the daemon
+	hostile["the Bridge's uid is the container's"] = struct {
+		m    []IDRange
+		user string
+	}{good, "10001"}
 	for name, c := range hostile {
-		got, err := ContainerUID(c.m, c.user, 1000, 1005)
+		bridge, daemon := uint32(1000), uint32(1005)
+		switch name {
+		case "the Bridge's uid is the container's":
+			bridge = 437680
+		}
+		got, err := ContainerUID(c.m, c.user, bridge, daemon)
 		var we *workspace.Error
 		if err == nil || !errors.As(err, &we) || we.Reason != workspace.ReasonUIDMap {
 			t.Errorf("%s: %d %v", name, got, err)
 		}
+	}
+}
+
+func TestContainerUIDRefusesADaemonInsideTheRangeAndRootMappedElsewhere(t *testing.T) {
+	good := []IDRange{{0, 1005, 1}, {1, 427680, 65536}}
+	if got, err := ContainerUID(good, "10001", 1000, 430000); err == nil {
+		t.Errorf("a daemon inside the container's range: %d", got)
+	}
+	if got, err := ContainerUID([]IDRange{{0, 70000, 1}}, "0", 1000, 1005); err == nil {
+		t.Errorf("root is never the container's user: %d", got)
+	}
+}
+
+// The lists are checked here against literals, not against the functions that make them.
+func TestTheListsAreTheLiteralsOfTheADR(t *testing.T) {
+	const c = 437680
+	wantAccess := ACL{{ACLUserObj, 7, 0}, {ACLUser, 1, tDaemon}, {ACLUser, 7, c}, {ACLGroupObj, 0, 0}, {ACLMask, 7, 0}, {ACLOther, 0, 0}}
+	wantDefault := ACL{{ACLUserObj, 7, 0}, {ACLUser, 7, tBridge}, {ACLUser, 7, c}, {ACLGroupObj, 0, 0}, {ACLMask, 7, 0}, {ACLOther, 0, 0}}
+	wantFile := ACL{{ACLUserObj, 6, 0}, {ACLUser, 4, c}, {ACLGroupObj, 0, 0}, {ACLMask, 4, 0}, {ACLOther, 0, 0}}
+	if !WorkACL(tDaemon, c).Equal(wantAccess) || !WorkDefaultACL(tBridge, c).Equal(wantDefault) || !FileACL(c, false).Equal(wantFile) {
+		t.Errorf("%+v\n%+v\n%+v", WorkACL(tDaemon, c), WorkDefaultACL(tBridge, c), FileACL(c, false))
 	}
 }
 
