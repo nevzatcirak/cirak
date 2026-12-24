@@ -70,6 +70,9 @@ func TestAFirewallUnitThatNamesThisBridgeIsStillBlamed(t *testing.T) { // the ca
 }
 
 func TestAStopCirakAskedForIsReportedAsThatWhateverRanNearIt(t *testing.T) {
+	old := requesterArgs
+	defer func() { requesterArgs = old }()
+	requesterArgs = func() []string { return []string{"cirak", "upgrade"} }
 	now := time.Date(2026, 12, 21, 1, 17, 0, 0, time.UTC)
 	h := fcHarness(t)
 	h.runner.output["systemctl --user is-active cirak.service"] = "active\n"
@@ -91,7 +94,7 @@ func TestAStopCirakAskedForIsReportedAsThatWhateverRanNearIt(t *testing.T) {
 	s2.previousStopNotice(context.Background(), now.Add(-time.Hour))
 	s2.recordStopRequest(now)
 	s2.recordCleanStop(now.Add(2 * time.Second))
-	if r := s2.stopReason(context.Background()); r.Kind != "normal" || r.Level != "ok" || !strings.Contains(r.Text, "stopped by cirak") {
+	if r := s2.stopReason(context.Background()); r.Kind != "asked" || r.Level != "ok" || !strings.Contains(r.Text, "stopped by cirak") {
 		t.Errorf("status of a stop cirak asked for: %+v", r)
 	}
 }

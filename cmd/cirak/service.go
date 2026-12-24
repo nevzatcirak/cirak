@@ -526,7 +526,11 @@ func (s *service) stop(ctx context.Context, force bool) error {
 			return err
 		}
 		s.recordStopRequest(time.Now()) // so that the Bridge that comes back can say who asked (task #1702)
-		return s.run(ctx, "systemctl", systemctlArgs(k, "stop", s.unitFileName(k))...)
+		err = s.run(ctx, "systemctl", systemctlArgs(k, "stop", s.unitFileName(k))...)
+		if err != nil {
+			s.withdrawStopRequest() // a stop that failed stopped nothing: the request is not the cause of a later stop
+		}
+		return err
 	case isLaunchd(k):
 		if _, err := s.d.runner.Output(ctx, "launchctl", "print", s.launchTarget(k)); err != nil {
 			fmt.Fprintln(s.d.stdout, "cirak is not running (launchd)")
@@ -834,7 +838,11 @@ func (s *service) stopForUninstall(ctx context.Context, force bool) error {
 				return err
 			}
 			s.recordStopRequest(time.Now())
-			return s.run(ctx, "systemctl", systemctlArgs(k, "disable", "--now", s.unitFileName(k))...)
+			err := s.run(ctx, "systemctl", systemctlArgs(k, "disable", "--now", s.unitFileName(k))...)
+			if err != nil {
+				s.withdrawStopRequest()
+			}
+			return err
 		}
 		// An enabled-but-inactive unit still has a wants link; disable it (without --now).
 		return s.run(ctx, "systemctl", systemctlArgs(k, "disable", s.unitFileName(k))...)

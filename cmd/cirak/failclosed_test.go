@@ -22,6 +22,7 @@ const (
 func fcHarness(t *testing.T) *serviceHarness {
 	t.Helper()
 	h := newServiceHarness(t)
+	h.userName = "cirak" // the account of this Bridge's user manager: --machine=cirak@.host is this one
 	markedUserUnit(t, h)
 	h.runner.output["systemctl --user show-environment"] = "A=b\n"
 	h.runner.output["systemctl --user is-active cirak.service"] = "inactive\n"
@@ -297,7 +298,7 @@ func TestTheBridgeDownRunbookMatchesTheCode(t *testing.T) {
 	doc := string(b)
 	for _, want := range []string{"systemctl --user show -p " + stopShowProps + " cirak.service", "*firewall*-failed.service", "stopped by a fail-closed firewall unit", "ended at <time> with result",
 		"stopped normally at", "stopped by cirak <verb>", "ExecStart", "asked=", "never started in this user manager", "FIREWALL_RUNBOOK.md", "section 4", "PASS", "Previous stop", "last-run", "never calls root", "cirak token rotate --restart",
-		"does not ask the restart guard", "ADR-029 E"} {
+		"does not ask the restart guard", "ADR-029 E", "stops this Bridge's unit", "stopped by a cirak command", "could not be read", "takes the request back out", "<user>@.host"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("the runbook lacks %q", want)
 		}
