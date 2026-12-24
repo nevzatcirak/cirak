@@ -101,6 +101,7 @@ func TestEveryWordHasASentenceAndNoRowDrawsAConnectControl(t *testing.T) {
 		"same_user":         "runs as the same user as the Bridge",
 		"owner_unknown":     "could not be determined",
 		"no_helper_runtime": "no throwaway container runtime",
+		"no_client_id":      "client id is not set on this Bridge",
 		"not_built":         "not available in this version",
 	}
 	for word, want := range sentences {
@@ -116,14 +117,21 @@ func TestEveryWordHasASentenceAndNoRowDrawsAConnectControl(t *testing.T) {
 			}
 		}
 	}
-	for _, odd := range []string{"", "workers_same_user", "enabled", "<b>x</b>"} {
+	for _, odd := range []string{"", "workers_same_user", "connect_busy", "<b>x</b>"} {
 		card := connCard(t, pfGet(t, &fakeProfiles{model: connModel(ConnectWords{Claude: odd, ClaudeLogin: odd, GitHub: odd})}, "/profiles/work").Body.String())
 		want := sentences["owner_unknown"]
-		if odd == "" || odd == "enabled" {
-			want = sentences["not_built"] // nothing is built in this slice: an empty or an enabled word still draws no button
+		if odd == "" {
+			want = sentences["not_built"] // an empty word is the fail-closed one
 		}
-		if r := connRowOf(t, card, "github"); !strings.Contains(r, want) || strings.Contains(r, "<b>x") {
+		if r := connRowOf(t, card, "github"); !strings.Contains(r, want) || strings.Contains(r, "<b>x") || strings.Contains(r, "<button") {
 			t.Errorf("word %q: %s", odd, r)
+		}
+	}
+	// "enabled" is the Bridge's word that a Connect may be made; only GitHub has a handler, so a Claude account that is told "enabled" is still not built and draws nothing
+	card := connCard(t, pfGet(t, &fakeProfiles{model: connModel(ConnectWords{Claude: "enabled", ClaudeLogin: "enabled", GitHub: "socket_off"})}, "/profiles/work").Body.String())
+	for _, a := range []string{"claude", "claude_login"} {
+		if r := connRowOf(t, card, a); !strings.Contains(r, sentences["not_built"]) || strings.Contains(r, "<button") {
+			t.Errorf("%s told enabled: %s", a, r)
 		}
 	}
 }

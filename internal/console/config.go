@@ -12,13 +12,15 @@ import (
 
 // Environment names of the console.* keys (ADR-031 section 7). Secrets are only ever referenced by file.
 const (
-	EnvListen            = "CIRAK_CONSOLE_LISTEN"
-	EnvTLSCert           = "CIRAK_CONSOLE_TLS_CERT"
-	EnvTLSKey            = "CIRAK_CONSOLE_TLS_KEY"
-	EnvSocket            = "CIRAK_CONSOLE_SOCKET"
-	EnvProjectsSocket    = "CIRAK_CONSOLE_PROJECTS_SOCKET"
-	EnvExtensionsSocket  = "CIRAK_CONSOLE_EXTENSIONS_SOCKET"
-	EnvProfilesSocket    = "CIRAK_CONSOLE_PROFILES_SOCKET"
+	EnvListen           = "CIRAK_CONSOLE_LISTEN"
+	EnvTLSCert          = "CIRAK_CONSOLE_TLS_CERT"
+	EnvTLSKey           = "CIRAK_CONSOLE_TLS_KEY"
+	EnvSocket           = "CIRAK_CONSOLE_SOCKET"
+	EnvProjectsSocket   = "CIRAK_CONSOLE_PROJECTS_SOCKET"
+	EnvExtensionsSocket = "CIRAK_CONSOLE_EXTENSIONS_SOCKET"
+	EnvProfilesSocket   = "CIRAK_CONSOLE_PROFILES_SOCKET"
+	// EnvGitHubClientID is console.github_client_id: the public client id of the maintainer's OAuth app for the GitHub device flow (ADR-038 A4 CN5). Not a secret; read by the Bridge.
+	EnvGitHubClientID    = "CIRAK_CONSOLE_GITHUB_CLIENT_ID"
 	EnvWorkersSocket     = "CIRAK_CONSOLE_WORKERS_SOCKET"
 	EnvHosts             = "CIRAK_CONSOLE_HOSTS"
 	EnvGateSecretFile    = "CIRAK_CONSOLE_GATE_SECRET_FILE"

@@ -249,3 +249,13 @@ func EncodeOpenCode(r OpenCodeRequest) ([]byte, error) {
 	b.WriteString("}")
 	return b.Bytes(), nil
 }
+
+// DecodeConnect decodes the body of a connect start or cancel (ADR-038 A4 CN5): exactly the empty object `{}`. The account and the profile are in the path; nothing a client
+// sends in the body is read, so a body with any key, a duplicate, or anything after the object is refused.
+func DecodeConnect(raw []byte) bool {
+	m, ok := strictObject(raw)
+	return ok && len(m) == 0
+}
+
+// EncodeConnect is the body the profiles socket receives for a connect: the same `{}` for every client.
+func EncodeConnect() []byte { return []byte("{}") }

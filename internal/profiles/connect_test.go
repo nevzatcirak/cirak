@@ -34,7 +34,7 @@ func TestTheConnectMatrixHasEveryCellAsTheRuleGivesIt(t *testing.T) {
 			t.Errorf("%s: the OpenCode key form says %q, want %q", r.name, got, r.form)
 		}
 		built := r.in
-		built.Built = true
+		built.Built, built.ClientID = true, true
 		if got := ConnectWord(AccountClaude, built); got != r.claude {
 			t.Errorf("%s: Claude Connect says %q, want %q", r.name, got, r.claude)
 		}
@@ -50,18 +50,23 @@ func TestTheConnectMatrixHasEveryCellAsTheRuleGivesIt(t *testing.T) {
 	}
 }
 
-// Nothing is built in CN1, so no gate input makes any account say "enabled": the card has no button to draw (no dead button), whatever the deployment.
-func TestNoAccountIsBuiltYetSoNoInputEnablesAConnect(t *testing.T) {
+// CN5 builds GitHub's Connect and nothing else: Claude's (CN3, CN4) is not built, so no gate input makes a Claude account say "enabled" and its card draws no button (no
+// dead button); GitHub says "enabled" only when the socket is on, the owner gate is clear and a client id is set.
+func TestOnlyGitHubIsBuiltAndNothingElseEnablesAConnect(t *testing.T) {
 	for _, a := range ConnectAccounts {
-		if ConnectBuilt(a) {
-			t.Errorf("%s is built in CN1", a)
+		if want := a == AccountGitHub; ConnectBuilt(a) != want {
+			t.Errorf("%s: built is %v", a, ConnectBuilt(a))
 		}
 		for _, sock := range []bool{false, true} {
 			for _, owner := range []string{"", "same_user", "owner_unknown", "workers_same_user", "anything"} {
 				for _, helper := range []bool{false, true} {
-					in := ConnectInput{SocketOn: sock, OwnerWord: owner, HelperRuntime: helper, Built: ConnectBuilt(a)}
-					if w := ConnectWord(a, in); w == ConnectEnabled || w == "" {
-						t.Errorf("%s with %+v says %q", a, in, w)
+					for _, id := range []bool{false, true} {
+						in := ConnectInput{SocketOn: sock, OwnerWord: owner, HelperRuntime: helper, Built: ConnectBuilt(a), ClientID: id}
+						w := ConnectWord(a, in)
+						enabled := a == AccountGitHub && sock && owner == "" && id
+						if (w == ConnectEnabled) != enabled || w == "" {
+							t.Errorf("%s with %+v says %q", a, in, w)
+						}
 					}
 				}
 			}
@@ -69,9 +74,32 @@ func TestNoAccountIsBuiltYetSoNoInputEnablesAConnect(t *testing.T) {
 	}
 }
 
+// no_client_id is GitHub's alone, comes after every gate (a deployment that is refused for another reason says that reason) and before enabled; a Claude account never says it.
+func TestNoClientIDIsGitHubsAloneAndComesAfterTheGates(t *testing.T) {
+	ok := ConnectInput{SocketOn: true, HelperRuntime: true, Built: true}
+	if w := ConnectWord(AccountGitHub, ok); w != WordNoClientID {
+		t.Errorf("GitHub with no client id: %q", w)
+	}
+	ok.ClientID = true
+	if w := ConnectWord(AccountGitHub, ok); w != ConnectEnabled {
+		t.Errorf("GitHub with a client id: %q", w)
+	}
+	for _, in := range []ConnectInput{{SocketOn: false, Built: true}, {SocketOn: true, OwnerWord: "same_user", Built: true}, {SocketOn: true, OwnerWord: "owner_unknown", Built: true}} {
+		if w := ConnectWord(AccountGitHub, in); w == WordNoClientID || w == ConnectEnabled {
+			t.Errorf("%+v says %q: a gate must win over a missing client id", in, w)
+		}
+	}
+	for _, a := range []string{AccountClaude, AccountClaudeLogin} {
+		if w := ConnectWord(a, ConnectInput{SocketOn: true, HelperRuntime: true, Built: true}); w == WordNoClientID {
+			t.Errorf("%s says no_client_id", a)
+		}
+	}
+}
+
 // The worker-uid word of D91 is not one of the Connect words (D100 item 4), a word nobody knows fails closed as the owner gate's, and an account nobody knows is not built.
 func TestTheWorkerGateWordIsNotAConnectWordAndUnknownsFailClosed(t *testing.T) {
 	in := ConnectInput{SocketOn: true, OwnerWord: "workers_same_user", HelperRuntime: true, Built: true}
+	in.ClientID = true
 	if w := ConnectWord(AccountGitHub, in); w != "owner_unknown" {
 		t.Errorf("an owner word nobody knows says %q, want owner_unknown", w)
 	}
@@ -135,8 +163,10 @@ func TestTheMatrixOfTheADRIsTheMatrixOfTheFunction(t *testing.T) {
 			continue
 		}
 		built := r.in
-		built.Built = true
-		gh := ConnectWord(AccountGitHub, r.in)
+		built.Built, built.ClientID = true, true
+		ghToday := r.in
+		ghToday.Built, ghToday.ClientID = ConnectBuilt(AccountGitHub), true
+		gh := ConnectWord(AccountGitHub, ghToday)
 		today := "`" + r.today + "`"
 		if r.today != gh {
 			today = "Claude `" + r.today + "`, GitHub `" + gh + "`"

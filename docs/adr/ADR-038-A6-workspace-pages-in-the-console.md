@@ -16,7 +16,7 @@ Date: 2026-12-24. Status: **PROPOSED** (task #1736; reviewed in #1747, fixed in 
 | 4 | Delete | typed confirmation; before the button the page names what is lost: **unpushed commits, uncommitted files, stashes** (section 3.4). Nothing exists today that reports unpushed commits: it needs a **new agent verb** and is slices of its own, and its list is **advisory** (reported by the workspace; the hard protection is the export's manifest and the provider's receipt checks). |
 | 5 | Chat | `create_session` on a templated root already makes the workspace and the session; what is missing is a way to name a **repository** instead of a configured root (section 4). Delete, public ports and secrets stay out of MCP. |
 | 6 | First use | one line per missing part, with the next step (section 5). |
-| 7 | Script | **no new script for the read pages**; the write buttons need one small script of their own, and D94 has 649 bytes left: DQ-2, **decided by D112** as an own-cap script (section 7). |
+| 7 | Script | **no new script for the read pages**; the write buttons need one small script of their own, and D94 has 34 bytes left: DQ-2, **decided by D112** as an own-cap script (section 7). |
 | 8 | Slices | TF1a to TF1h, one day each; a/b/c parallel after one prerequisite (section 8). |
 
 ## 1. What exists (read from `main`)
@@ -26,7 +26,7 @@ Date: 2026-12-24. Status: **PROPOSED** (task #1736; reviewed in #1747, fixed in 
 - **Lifecycle (WIRE-1f, CONTRACTS.md "ADR-038 WIRE-1f").** One `wslife.Manager` runs `Tick` each minute: idle stop and, on a Claude run in a stopped workspace, `Prompt` (start, wait for health, then run). **Stays off (D67 Q2):** no `Source`, no `Sessions`, no `Deleter`. So `Manager.Wake` (`internal/workspace/wslife/manager.go`) answers `invalid_spec` (it needs `Sessions`) and `Manager.Delete` answers `workspace_delete_off` (it needs a `Deleter`). `Manager.Candidates` reports what a delete would reach and deletes nothing.
 - **Create today.** There is no console create. `create_session` (`internal/mcp/create.go`) on a **templated lifecycle root** calls `WorkspaceSessions.WorkDir`, which makes **the one workspace of that root** when it is not there and names the session directory in it (`<state_dir>/<id>/work[/<subdir>]`). A templated root is a line of the lifecycle file (`internal/lifecycle/config.go`, `Root.Template`), a **host configuration file the console never writes**. `onboard_repository` (ADR-033 S2) clones into `projects.clone_root` and has no template.
 - **Console.** The Sessions, Agents, Profiles, Extensions, Connections and transcript pages exist (`internal/dashboard/`); the gate allows `GET` on a closed list of templates and `POST` on a closed list of write templates, each family on **its own socket** (`console.projects_socket`, `extensions_socket`, `workers_socket`, `profiles_socket`; `docs/deploy/CONSOLE.md`). Every write passes the owner gate: Host, secret, identity pair, exact `Origin`, `X-Cirak-Console-Action: 1`, `Sec-Fetch-Site`, no query, `application/json`, a bounded body; the answer is rebuilt from closed fields; the audit line holds no value (ADR-031 amendments S5, HP1, HP4, CN1).
-- **Sizes.** The scripts counted by D94 are 40 311 of 40 960 bytes; `dashboard-connections.js` has its **own** 4 096-byte cap (D107) and is not in the sum. **649 bytes** are free.
+- **Sizes.** The scripts counted by D94 are 40 926 of 40 960 bytes; `dashboard-connections.js` has its **own** 4 096-byte cap (D107) and is not in the sum. **34 bytes** are free.
 
 ## 2. List and page of a workspace
 
@@ -135,7 +135,7 @@ The closed reasons of the provider, in the words the page and Chat both use. Eac
 | `profile_secrets`, `claude_auth_default` | Keys in workspaces are not switched on yet. The operator opens that once (`workspace.profile_secrets`). |
 | `workspace_quota` | There is no room: the disk or the workspace count is at its limit. Delete a workspace you no longer need. |
 | `workspace_busy` | An agent is still working in it. Wait, or stop the run first. |
-| `workspace_ownership` | The folders of this workspace are not owned the way Cirak expects, so it was not started. The operator checks the state directory once (`docs/runbooks/ADR-038-A1-docker-live-check.md`). |
+| `workspace_ownership` | The folders of this workspace are not owned the way Cirak expects, so it was not started. The operator checks the state directory once (`docs/runbooks/ADR-038-A1-docker-live-check.md`). **A workspace made before CONTAINER-UID (#1763) shows this word too: delete it and create it again.** |
 | `app_cannot_run` | A Cirak part does not run in this workspace's image, so it was not started. Pick a template with the standard worker image, or have the operator rebuild the image (`deploy/cirak-worker/README.md`). |
 | `profile_invalid` | A setting of the profile is outside what a workspace accepts. Open the profile, fix the field named there, then start again. |
 | `workspace_has_stashes`, `workspace_export_unverified`, `workspace_sessions_not_archived` | Delete is blocked and **why in one sentence each**. Nothing was removed. |
@@ -152,7 +152,7 @@ ADR-031 invariants and the amendments of S5, HP1, HP4 and CN1 apply unchanged. I
 
 ## 7. Script size
 
-D94 counts every script but `theme.js` and `dashboard-connections.js` (D107) against **40 960** bytes; **40 311** are used, **649** are free. A page script for create, start, stop and delete (JSON bodies, the custom header, the typed confirmation, the closed-word mapping, the result region) is **about 3 000 bytes** by the size of `dashboard-extensions.js` (2 628) and the profile script (8 116, which does more).
+D94 counts every script but `theme.js` and `dashboard-connections.js` (D107) against **40 960** bytes; **40 926** are used, **34** are free. A page script for create, start, stop and delete (JSON bodies, the custom header, the typed confirmation, the closed-word mapping, the result region) is **about 3 000 bytes** by the size of `dashboard-extensions.js` (2 628) and the profile script (8 116, which does more).
 
 - **The read pages need none** (section 2). That is where most of the value is.
 - **The write buttons cannot be plain HTML forms:** the gate requires a JSON body and `X-Cirak-Console-Action`, which a form cannot send. So **a script is needed for writes**.

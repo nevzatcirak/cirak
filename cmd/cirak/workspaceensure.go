@@ -39,10 +39,13 @@ type workspaceEnsurer struct {
 	locks map[string]chan struct{}
 	ids   map[workspace.ID]string // the fixed ID of each templated root's workspace -> the root (RootOf)
 	// mkSub makes the session directory in a workspace's work directory (a test replaces it; the default never follows a link).
-	mkSub func(work, sub string) error
+	mkSub func(work, sub string, want docker.ACL) error
 	// verify checks a session directory the Bridge has just made (W7-ACL, D103): it must have inherited exactly the work directory's default list. The default refuses everything,
 	// so an ensurer that was not given the daemon's uid (useACL) cannot make a directory the plane does not know.
-	verify func(dir *os.File) error
+	verify func(dir *os.File, want docker.ACL) error
+	// cuid is the container user's mapped uid of a workspace (the provider's own answer, CONTAINER-UID #1763); the directory a session gets inherits the Bridge's and that uid's entries.
+	cuid      func(ctx context.Context, id workspace.ID) (uint32, error)
+	bridgeUID uint32
 }
 
 const ensureTimeout = 2 * time.Minute
@@ -59,17 +62,19 @@ func newWorkspaceEnsurer(p workspaceCreator, bridgeID, stateDir string, roots ma
 		ids[workspaceIDFor(bridgeID, k)] = k
 	}
 	e := &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, locks: locks, ids: ids}
-	e.verify = func(*os.File) error { return errors.New("no daemon user") }
-	e.mkSub = func(work, sub string) error { return makeSubdir(work, sub, e.verify) }
+	e.verify = func(*os.File, docker.ACL) error { return errors.New("no daemon user") }
+	e.mkSub = func(work, sub string, want docker.ACL) error {
+		return makeSubdir(work, sub, func(d *os.File) error { return e.verify(d, want) })
+	}
 	return e
 }
 
-// useACL gives the ensurer the two users of the workspace plane: the directory it makes inside a work directory must carry exactly the list that the work directory's default
-// list gives (the Bridge's and the daemon's named entries, no group, nothing else).
-func (e *workspaceEnsurer) useACL(bridge, daemon uint32) {
-	e.verify = func(d *os.File) error {
+// useACL gives the ensurer the users of the workspace plane: the directory it makes inside a work directory must carry exactly the list that the work directory's default list gives
+// (the Bridge's and the container user's named entries, no group, nothing else). cuid is the provider's answer for a workspace.
+func (e *workspaceEnsurer) useACL(bridge uint32, cuid func(ctx context.Context, id workspace.ID) (uint32, error)) {
+	e.bridgeUID, e.cuid = bridge, cuid
+	e.verify = func(d *os.File, want docker.ACL) error {
 		access, def, unknown := docker.ReadACLFile(d)
-		want := docker.WorkDefaultACL(bridge, daemon)
 		if unknown || !access.Equal(want) || !def.Equal(want) {
 			return errors.New("the new directory did not inherit the work directory's access list")
 		}
@@ -137,7 +142,15 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 	dir := work
 	if subdir != "" {
 		dir += "/" + subdir
-		if err := e.mkSub(work, subdir); err != nil {
+		var want docker.ACL
+		if e.cuid != nil {
+			c, err := e.cuid(ctx, id)
+			if err != nil {
+				return "", "", err
+			}
+			want = docker.WorkDefaultACL(e.bridgeUID, c)
+		}
+		if err := e.mkSub(work, subdir, want); err != nil {
 			return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 		}
 	}

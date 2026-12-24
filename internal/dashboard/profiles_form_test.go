@@ -97,10 +97,11 @@ const pfNodeHarness = `
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const cfg = JSON.parse(process.argv[3]);
-const calls = []; let reloads = 0;
+const calls = [], timers = []; let reloads = 0;
 function el(id, attrs, value) {
   return { id, attrs: attrs || {}, value: value === undefined ? '' : value, hidden: !!(attrs && attrs.hidden), disabled: false, textContent: '', handlers: {}, selectionStart: 0, selectionEnd: 0,
     setRangeText(t, s0, e0) { this.value = this.value.slice(0, s0) + t + this.value.slice(e0); },
+    hasAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n); },
     getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; }, addEventListener(e, f) { this.handlers[e] = f; } };
 }
 const els = {};
@@ -108,7 +109,7 @@ for (const id of Object.keys(cfg.els)) { els[id] = el(id, cfg.els[id].attrs, cfg
 for (const id of Object.keys(cfg.caret || {})) { els[id].selectionStart = els[id].selectionEnd = cfg.caret[id]; }
 const dels = (cfg.deletes || []).map(n => el('del-' + n, { 'data-delete': n, hidden: true }));
 const document = { getElementById(id) { return els[id] || null; }, querySelectorAll(sel) { return sel === 'button[data-delete]' ? dels : []; } };
-const window = { location: { reload() { reloads++; } }, confirm() { return cfg.confirm !== false; } };
+const window = { location: { reload() { reloads++; } }, confirm() { return cfg.confirm !== false; }, setTimeout(f, ms) { timers.push(ms); if (cfg.fireTimers) { f(); } } };
 function fetch(url, opts) {
   calls.push({ url, opts });
   if (cfg.network) { return Promise.reject(new Error('down')); }
@@ -126,7 +127,7 @@ new Function('document', 'window', 'fetch', 'console', src)(document, window, fe
   const snap = {};
   for (const id of Object.keys(els)) { snap[id] = { value: els[id].value, text: els[id].textContent, hidden: els[id].hidden, disabled: els[id].disabled }; }
   for (const d of dels) { snap[d.id] = { value: '', text: '', hidden: d.hidden, disabled: d.disabled }; }
-  console.log(JSON.stringify({ calls, reloads, prevented: ev.prevented, handled: !!h, els: snap, logged }));
+  console.log(JSON.stringify({ calls, timers, reloads, prevented: ev.prevented, handled: !!h, els: snap, logged }));
 })();
 `
 
@@ -139,6 +140,7 @@ type pfRun struct {
 		}
 	}
 	Reloads            int
+	Timers             []int
 	Prevented, Handled bool
 	Els                map[string]struct {
 		Value, Text      string
@@ -529,6 +531,46 @@ func TestTheEditorWithAVersionThatIsNotANumberSendsNothing(t *testing.T) {
 		r := runProfileScript(t, map[string]any{"els": els, "target": "pf-oc", "status": 200, "body": `{}`})
 		if len(r.Calls) != 0 {
 			t.Errorf("version %q: %s", v, r.raw)
+		}
+	}
+}
+
+// ADR-038 A4 CN5: the GitHub buttons. A press is one POST with the body `{}` to the profile's connect route; the page reloads on success; while a code is shown (data-waiting) the page
+// reloads itself every five seconds; a profile name that is not a name makes no handler and leaves the buttons hidden.
+func ghEls(attrs map[string]any) map[string]pfEl {
+	return map[string]pfEl{"pf-connect": {Attrs: attrs}, "pf-gh-go": {Attrs: map[string]any{"hidden": true}}, "pf-gh-cancel": {Attrs: map[string]any{"hidden": true}}, "pf-result": {}}
+}
+
+func TestTheProfileScriptStartsAndCancelsAGitHubConnectWithTheEmptyBody(t *testing.T) {
+	for _, tc := range []struct{ target, url string }{{"pf-gh-go", "/profiles/default/connect/github"}, {"pf-gh-cancel", "/profiles/default/connect/github/cancel"}} {
+		r := runProfileScript(t, map[string]any{"els": ghEls(map[string]any{"data-profile": "default"}), "target": tc.target, "event": "click", "status": 200, "body": `{}`})
+		pinnedPost(t, r, tc.url, `{}`)
+		if r.Reloads != 1 || r.Els[tc.target].Hidden || len(r.Timers) != 0 {
+			t.Errorf("%s: run %s", tc.target, r.raw)
+		}
+	}
+	r := runProfileScript(t, map[string]any{"els": ghEls(map[string]any{"data-profile": "default"}), "target": "pf-gh-go", "event": "click", "status": 409, "body": `{"error_code":"CONFLICT","reason":"connect_busy"}`})
+	if r.Reloads != 0 || r.Els["pf-result"].Text != "Another profile is connecting GitHub right now. Nothing was saved." {
+		t.Errorf("busy: %s", r.raw)
+	}
+}
+
+func TestTheProfileScriptReloadsEveryFiveSecondsOnlyWhileACodeIsShown(t *testing.T) {
+	r := runProfileScript(t, map[string]any{"els": ghEls(map[string]any{"data-profile": "default", "data-waiting": "1"}), "fireTimers": true})
+	if len(r.Timers) != 1 || r.Timers[0] != 5000 || r.Reloads != 1 || len(r.Calls) != 0 {
+		t.Errorf("waiting: %s", r.raw)
+	}
+	r = runProfileScript(t, map[string]any{"els": ghEls(map[string]any{"data-profile": "default"}), "fireTimers": true})
+	if len(r.Timers) != 0 || r.Reloads != 0 {
+		t.Errorf("not waiting: %s", r.raw)
+	}
+}
+
+func TestTheProfileScriptIgnoresAGitHubCardWithoutAValidProfileName(t *testing.T) {
+	for _, bad := range []string{"Default", "a/b", "", strings.Repeat("a", 33)} {
+		r := runProfileScript(t, map[string]any{"els": ghEls(map[string]any{"data-profile": bad, "data-waiting": "1"}), "target": "pf-gh-go", "event": "click", "status": 200, "body": `{}`, "fireTimers": true})
+		if r.Handled || len(r.Calls) != 0 || len(r.Timers) != 0 || !r.Els["pf-gh-go"].Hidden || !r.Els["pf-gh-cancel"].Hidden {
+			t.Errorf("profile %q: %s", bad, r.raw)
 		}
 	}
 }

@@ -36,9 +36,16 @@ type Options struct {
 	// Dial is how `relay` reaches its port (ADR-038 A3 UP1); nil means the real dial. The relay asks it for exactly "tcp" and 127.0.0.1:<port> of the closed list, nothing else:
 	// it is the seam for tests, which answer that one address with a listener of their own.
 	Dial func(network, addr string) (net.Conn, error)
+	// RepairDir is the transcript tree whose group read bits the wrapper repairs while a run lives and before its end marker (CONTAINER-UID, repair_linux.go); empty: none. RepairTick is
+	// the pass interval, zero means half a second.
+	RepairDir  string
+	RepairTick time.Duration
 	// RelayIdle ends a relay in which nothing crossed either way for this long. Zero means DefaultRelayIdle.
 	RelayIdle time.Duration
 }
+
+// ClaudeProjectsDir is the transcript tree of the container's Claude config directory (A2: CLAUDE_CONFIG_DIR is /home/ws/.claude); the wrapper repairs its group read bits (repair_linux.go).
+const ClaudeProjectsDir = "/home/ws/.claude/projects"
 
 // ClaudeTokenFile is where a profile's Claude token is bound read-only in the container (A2 section 2.2). ClaudeTokenEnv is the one variable the wrapper sets from it.
 const (

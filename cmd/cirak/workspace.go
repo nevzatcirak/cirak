@@ -22,6 +22,8 @@ type workspaceDeps struct {
 	peer func(net.Conn) (uint32, error)
 	// appsFS reads the parts directory; nil is the real one. Only a test sets it (the reap-witness test of task #1757 builds the volume in memory).
 	appsFS func(dir string) fs.FS
+	// uidMap is the daemon's uid map (CONTAINER-UID, #1763); nil is the real one (SO_PEERCRED and /proc/<pid>/uid_map). Only a test sets it.
+	uidMap docker.UIDMapSource
 }
 
 func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }
