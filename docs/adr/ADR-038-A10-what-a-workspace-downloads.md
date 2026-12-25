@@ -20,9 +20,12 @@ cache under `$HOME` cannot even be written, and with WS-WRITE (A8) a run can sta
 | Counted in | it lives inside `<state_dir>/<id>/`, so under a **project quota** it is part of the workspace's own bound (like `work/`); under the **watermark** the bound is the free space of the whole state file system, checked at Create and Start, so one run can grow the cache until that fills (the same as `work/` before this release). On top, the **cache limit** (half of `disk_gib`) is checked **at Start only**, see 4 |
 | Environment | the closed list of section 3, set on the **container** (create body `Env`), so every exec (the Claude run, a tool the run starts, the apps) inherits it |
 
-A workspace **made before this release** has no cache mount and none of the variables (its container cannot be changed); it keeps working exactly as before, as a read or work workspace
-(`pinnedWorkBody` accepts a body with neither). It says so: `Provider.CacheState` reports `Mounted: false`; the console's answer is "delete it and create it again to have a cache", the same
-sentence as for every body of an older release. (The row field on the workspace page is a follow-up, not built: the dashboard source's shape is pinned by A6.)
+A **read** workspace **made before this release** has no cache mount and none of the variables (its container cannot be changed); it keeps working exactly as before (a read run never comes
+through the work body check). It says so: `Provider.CacheState` reports `Mounted: false`; the console's answer is "delete it and create it again to have a cache", the same sentence as for every
+body of an older release. **An older read workspace therefore needs a new one to get the cache and the JVM proxy** (`JAVA_TOOL_OPTIONS`, the Maven switches, `YARN_HTTPS_PROXY`, `GOFLAGS`): Maven
+and Gradle there cannot reach the network (R1910 P3-7). **A work container has no such case** (FIX-1910, #1910 P2-1'): no released version ever made a container with `rights: work` (it came
+with #1868, after rc.20), so `pinnedWorkBody` refuses a work container **with no cache mount** (`workspace_work_body`), whatever its environment says; there is no relaxed branch for one.
+(The row field on the workspace page is a follow-up, not built: the dashboard source's shape is pinned by A6.)
 
 ## 3. The environment list
 
@@ -92,7 +95,7 @@ call from code only, and a person can delete the workspace instead. **What the B
 
 - **Clearing the cache may fail on tool-made read-only files (R1895-E P2-1, UNVERIFIED).** No fake can show it (one uid here); `ClearCache` and the walk fail closed (`workspace_storage`). Not widened: the Bridge's rights stay as A10 section 4 says; W7 step 6 checks it, HOME-CACHE-DQ-4 decides the cure. `ClearCache` must take the workspace's lock when the console wires it (no caller yet).
 - **The work body check pins only its own names.** Other environment of the container (`GOPROXY`, `LD_PRELOAD`, `BASH_ENV`, anything the image has) is not looked at and cannot be exactly (the daemon merges the image's own with the create body's); it rests on the container's name and `cirak.*` labels and on only the Bridge's daemon user creating containers, as A8 already does (R1895-E P3-4).
-- **The create body's `Env` replaces an image's own value of the same name** (an image's `MAVEN_OPTS` flags, a Go image's `GOPATH`, `GOFLAGS`, `JAVA_TOOL_OPTIONS`), because the daemon merges by name: the template author's image loses that setting (R1895-E P3-5).
+- **The create body's `Env` replaces an image's own value of the same name** (an image's `MAVEN_OPTS` flags, **a `-Djavax.net.ssl.trustStore` or heap option in its `JAVA_TOOL_OPTIONS`: `proxyEnv` replaces the whole value, so a template's own trust store option goes with it, R1910 P3-9**, a Go image's `GOPATH`, `GOFLAGS`, `JAVA_TOOL_OPTIONS`), because the daemon merges by name: the template author's image loses that setting (R1895-E P3-5).
 
 - It does not fetch packages or install a toolchain (TOOLCHAIN, the next slice); it only gives the tools a place to write and keeps it.
 - It does not change the rights: a read workspace has the same cache; its run has no shell to use it, but an app (code-server) does.
