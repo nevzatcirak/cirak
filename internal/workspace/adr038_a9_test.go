@@ -135,16 +135,19 @@ func TestADR038A9TheSlicesCarryAnAcceptanceAndTheQuestionsStayQuestions(t *testi
 	// R1867-C2 P2-1: what exists today in main and what TH1 changes (four items), checked against the merged files
 	a9Need(t, "section 5, what exists today", rec, "**What exists today in `main` (merged #1868, `82324ac`), and what TH1 changes.**",
 		"`containerEnvRules`", "default-deny", "set `CLAUDE_CODE_SHELL_PREFIX` itself", "no `Spec` rule",
-		"`checkSingleSettings`", "`settingsRootOf`", "`DisallowUnknownFields`", "new fields and a new check", "shared with the host worker's argv",
+		"`checkSingleSettings`", "`settingsRootOf`", "`DisallowUnknownFields`", "`renderSingleSettings`", "`coreDeny`", "`singleDenyTools`", "already carries", "an **exact match** against `renderSingleSettings`", "a byte change", "(`coreDeny`, F21, best effort", "TH1 adds no deny rule", "runs `checkSingleSettings` (`singleuser.go`)", "so the entry needs the program on the host as well", "`RenderWorkerSettings`", "`singleuser.go`",
 		"`rights: work`", "stays true until TH2", "appsbuild.go", "closed list", "rebuilding and pinning the parts volume again")
 	// R1867-C2 P3-3: the survivors, pinned
-	a9Need(t, "section 5, TH1 survivors", rec, "`ANTHROPIC_AUTH_TOKEN`", "together with a `Read(//proc/**)` deny rule (F21)", "`exec bash -c \"$1\"`", "does not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123)")
+	a9Need(t, "section 5, TH1 survivors", rec, "`ANTHROPIC_AUTH_TOKEN`", "already carries a `Read(//proc/**)` deny rule", "`exec bash -c \"$1\"`", "does not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123)")
 	facts := a9Section(t, s, "## 2. Facts")
 	// R1867-C2 P3-2 and P3-3: F20's precedence order, and its premise as it is in this stack
 	a9Need(t, "F20", facts, "managed settings, command line, project local, shared project, user", "pinned read-only bind", "`--setting-sources user`", "only without the pinned file")
 	a9Need(t, "F1 re-read", facts, "Read again for task #1905", "match the quotes above word for word", "**UNVERIFIED** since #1889")
+	// R1867-C3 P3-1': the TH1 slice no longer says the user file is writable by the container user
+	a9Need(t, "section 5, TH1 and F20 agree", rec, "in this stack that file is the pinned read-only bind", "a belt, not a repair")
+	a9Need(t, "attack j", a9Section(t, s, "## 3. The attacks"), "already in the Bridge's `--settings`")
 	a9Need(t, "section 7, TH-DQ-5", a9Section(t, s, "## 7. DESIGN-QUESTIONs"), "nice to have")
-	for _, stale := range []string{"as of #1868 at `abad5bed`", "must not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123);**"} {
+	for _, stale := range []string{"as of #1868 at `abad5bed`", "must not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123);**", "new fields and a new check", "shared with the host worker's argv", "which the container user can write, and whose `env`", "yes** if TH1 also puts a `Read(//proc/**)`"} {
 		if strings.Contains(s, stale) {
 			t.Errorf("a sentence that merged #1868 made stale is back: %q", stale)
 		}
