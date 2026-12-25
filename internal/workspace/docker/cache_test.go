@@ -294,6 +294,17 @@ func TestAStartRefusesAFullCacheWithItsClosedWordAndOnlyThen(t *testing.T) {
 	if len(r.fs.removed) != 0 || len(r.fs.cleared) != 0 {
 		t.Errorf("something was removed: %v %v", r.fs.removed, r.fs.cleared)
 	}
+	// a walk that met a directory it cannot read: the sum so far over the limit is full, below it the tree is unmeasured and does not refuse (R1895-E P3-1)
+	r.fs.treeErr = os.ErrPermission
+	wantErr(t, r.p.Start(ctx, wsA), workspace.CodeUpstream, workspace.ReasonCacheFull)
+	r.fs.tree[dir] = limit - 1
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatalf("an unreadable tree below the limit: %v", err)
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.fs.treeErr, r.fs.tree[dir] = nil, limit
 	// a file system that cannot total a tree does not refuse
 	r.fs.noTree = true
 	if err := r.p.Start(ctx, wsA); err != nil {
@@ -391,6 +402,18 @@ func TestTheProductionFileSystemTotalsAndClearsATreeWithoutFollowingLinks(t *tes
 	if n, err := ts.TreeBytes(cache, 1000); err != nil || n < 1000 || n > 1000 {
 		t.Fatalf("a walk that stops at the limit: %d %v", n, err)
 	}
+	// a directory the walk cannot read: the sum so far comes back with the error (checkCacheRoom reads the sum)
+	locked := filepath.Join(cache, "z-locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ts.TreeBytes(cache, 1<<30); err == nil || n != 2000 {
+		t.Errorf("an unreadable directory: %d %v, want the sum so far (2000) and an error", n, err)
+	}
+	_ = os.Chmod(locked, 0o700)
 	if err := OSFS().(CacheClearer).ClearDir(cache); err != nil {
 		t.Fatal(err)
 	}

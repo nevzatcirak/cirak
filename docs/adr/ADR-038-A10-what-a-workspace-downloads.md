@@ -17,7 +17,7 @@ cache under `$HOME` cannot even be written, and with WS-WRITE (A8) a run can sta
 | Mount | read-write at the ONE fixed path **`/home/ws/.cache`** (the container user's XDG cache directory; under `$HOME`, **never inside `/work`**, so a repository never sees it), for every template, every harness, with or without rights |
 | Kept over | stop, start, idle stop, dormant and wake, a Bridge restart; removed only with the workspace (`Delete` removes the whole `<state_dir>/<id>` tree) |
 | Shared | never: one directory per workspace (one could poison another); the bind source is exactly this workspace's own |
-| Counted in | the disk use and limit of the template: it lives inside `<state_dir>/<id>/`, so the project quota or the watermark of `CheckSpace` counts it; on top the **cache limit** is half of `disk_gib`, see 4 |
+| Counted in | it lives inside `<state_dir>/<id>/`, so under a **project quota** it is part of the workspace's own bound (like `work/`); under the **watermark** the bound is the free space of the whole state file system, checked at Create and Start, so one run can grow the cache until that fills (the same as `work/` before this release). On top, the **cache limit** (half of `disk_gib`) is checked **at Start only**, see 4 |
 | Environment | the closed list of section 3, set on the **container** (create body `Env`), so every exec (the Claude run, a tool the run starts, the apps) inherits it |
 
 A workspace **made before this release** has no cache mount and none of the variables (its container cannot be changed); it keeps working exactly as before, as a read or work workspace
@@ -79,12 +79,19 @@ word **`workspace_cache_full`**; the console sentence: "The workspace's download
 again." Nothing is deleted by itself. The size is read by a bounded walk (it stops at the limit) when the file system can total a tree; one that cannot has no cache check and the file system's own limit still
 applies (a tool then fails with its own "no space").
 
+**A walk that met a directory it could not read** returns the sum so far with its error: a sum already over the limit is full, below it the tree is unmeasured and the start goes on (R1895-E P3-1). The size is apparent file sizes only (no inodes, hard links twice, sparse files full size).
+
 **Clearing only the cache:** `Provider.ClearCache(ctx, id)` empties `cache/` of a **stopped** workspace and nothing else (not the directory itself, not `work/`, `claude/`, the profile, the records, the
 container). It refuses (`workspace_busy`) a container that is not stopped, a cache that is a link or another owner's (`workspace_ownership`), a container that is not this workspace's, and it answers
 `workspace_storage` when a removal fails (the cause never leaves). **What is left:** no console button or command line wires it yet (the console later, as the task says); until then it is the operator's
-call from code only, and a person can delete the workspace instead. Files a container's sub-uid made with a mode of 0755 are not removable by the Bridge (the same limit as the workspace's delete: W7).
+call from code only, and a person can delete the workspace instead. **What the Bridge can remove (R1895-E P2-1, UNVERIFIED: one uid on a worker host):** what the container's uid makes in `cache/` inherits the default list, and the Bridge's effective right is its entry AND the mask, which is the group bits of the mode the creator **asked for** (the umask is not applied; `WorkDefaultACL`). A tool that asks for 0666/0777 (Go's `MkdirAll`, `os.Create`; most tools) gives the Bridge rwx; one that extracts an archive with its own modes (0644/0755) or chmods to read-only (Go does that to its module cache by default: 0444/0555) gives r-x or nothing, and `os.RemoveAll` as the Bridge then fails (`workspace_storage`), as does the workspace's delete for the same files. `GOFLAGS=-modcacherw` (section 3) keeps Go's module cache at the modes it was made with, which is what lets the Bridge empty it; **other tools and archives are not covered**. The live check says which (W7 step 3). **HOME-CACHE-DQ-4 (the maintainer's, E's recommendation (a)):** if a tool leaves what the Bridge cannot remove, clear by a short exec inside the stopped-then-started container as the container's own uid (so `ClearCache` stops being a stopped-only call), after the live check shows the failure; options: `chmod -R u+w` from an exec first, or accept it and say "delete the workspace", or a `umask 0` of the wrapper's child (changes every file the container makes: not decided here).
+
+**Not serialized:** `ClearCache` inspects, looks at the directory, then removes; a start between them runs tools while the cache is emptied (data loss only, no caller yet): take the workspace's lock when it is wired (R1895-E P3-3).
 
 ## 5. What this does not do
+
+- **The work body check pins only its own names.** Other environment of the container (`GOPROXY`, `LD_PRELOAD`, `BASH_ENV`, anything the image has) is not looked at and cannot be exactly (the daemon merges the image's own with the create body's); it rests on the container's name and `cirak.*` labels and on only the Bridge's daemon user creating containers, as A8 already does (R1895-E P3-4).
+- **The create body's `Env` replaces an image's own value of the same name** (an image's `MAVEN_OPTS` flags, a Go image's `GOPATH`, `GOFLAGS`, `JAVA_TOOL_OPTIONS`), because the daemon merges by name: the template author's image loses that setting (R1895-E P3-5).
 
 - It does not fetch packages or install a toolchain (TOOLCHAIN, the next slice); it only gives the tools a place to write and keeps it.
 - It does not change the rights: a read workspace has the same cache; its run has no shell to use it, but an app (code-server) does.
@@ -101,4 +108,5 @@ default list; that `go build`, `npm ci` and `mvn` write below it; `YARN_GLOBAL_F
 
 - **HOME-CACHE-DQ-1:** the cache limit (half of `disk_gib`) is the author's number. A per-template `cache_gib` is a later key if the first live use shows the need.
 - **HOME-CACHE-DQ-2:** ADR number A10 (the planner's).
+- **HOME-CACHE-DQ-4:** how to clear what the Bridge cannot remove (section 4); decided after the W7 check shows it.
 - **HOME-CACHE-DQ-3:** `ClearCache` has no caller yet; which surface (console button, `cirak workspace cache clear <id>`) and who may press it is the maintainer's.

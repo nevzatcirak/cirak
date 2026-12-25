@@ -145,8 +145,10 @@ func (p *Provider) checkCacheRoom(r workspace.Record) error {
 		return nil
 	}
 	limit := cacheLimitBytes(p.disk(r.Template))
-	n, err := ts.TreeBytes(CacheDir(p.cfg.StateDir, r.ID), limit)
-	if err != nil || n < limit {
+	n, _ := ts.TreeBytes(CacheDir(p.cfg.StateDir, r.ID), limit)
+	// a walk that met a directory it cannot read returns the sum so far with its error: a sum that is already over the limit is full, whatever else could not be read (R1895-E P3-1);
+	// below the limit an unreadable tree is unmeasured and the file system's own bound applies
+	if n < limit {
 		return nil
 	}
 	return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonCacheFull}

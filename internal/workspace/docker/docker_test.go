@@ -45,7 +45,8 @@ type fakeFS struct {
 	tree      map[string]int64 // TreeBytes' answers by path (HOME-CACHE); a path not here is empty
 	cleared   []string         // ClearDir calls
 	clearErr  error
-	noTree    bool // the file system has no TreeBytes answer (an error): the cache check is then not made
+	noTree    bool  // the file system has no TreeBytes answer (an error): the cache check is then not made
+	treeErr   error // TreeBytes' error WITH the sum so far (a directory it could not read)
 }
 
 // idDirInfo is `<state>/<id>` as PinDirs leaves it: the Bridge's, 0710, exactly the daemon's search entry.
@@ -134,7 +135,7 @@ func (f *fakeFS) TreeBytes(p string, limit int64) (int64, error) {
 	if f.noTree {
 		return 0, errors.New("no")
 	}
-	return f.tree[p], nil
+	return f.tree[p], f.treeErr
 }
 func (f *fakeFS) ClearDir(p string) error {
 	f.cleared = append(f.cleared, p)
