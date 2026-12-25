@@ -8,6 +8,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // ADR-022 A1 WP1 (task #1810): create_session admits, next to the configured roots, the root of a workspace bound to a cloned project. The decision is the binding layer's, at every call.
@@ -28,6 +29,13 @@ func (f *fakeBindings) Bound(_ context.Context, root string) (lifecycle.Root, bo
 		return lifecycle.Root{}, false, ""
 	}
 	return f.root, true, f.reason
+}
+
+func (f *fakeBindings) ProjectRoot(name string) (string, bool) {
+	if projects.ValidName(name) != nil {
+		return "", false
+	}
+	return "/srv/clones/" + name, true
 }
 
 const boundRoot = "/srv/clones/api"

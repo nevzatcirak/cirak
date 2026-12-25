@@ -192,6 +192,9 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		}
 	}
 	sec12 := s[strings.Index(s, "## 12. As built"):]
+	if i := strings.Index(sec12, "\n## 13."); i > 0 {
+		sec12 = sec12[:i]
+	}
 	for _, w := range []string{"## 12. As built: WP1 (task #1810)", "`Policy.AllowsBoundWorkspace`", "never reaches `Authorizer.Authorize` or `CheckRoot`", "`workspace_bind`", "`workspace_not_bound`",
 		"`root_replaced`", "**Not built (and where it goes).**", "**Not verified here.**", "byte-identical to every earlier file", "`lifecycle.BoundRootMaxDepth` = 2", "`Seeded`, `Branch` and anything else of WP2 are **not** in the record"} {
 		if !strings.Contains(sec12, w) {
@@ -277,4 +280,14 @@ func TestADR022A1TheReview1809PointsAreInTheSectionsThatOwnThem(t *testing.T) {
 	// P3-4: what the lock protects
 	row2 := a22Between(t, sec8, "| **WP2** |", "\n")
 	a22Need(t, "the WP2 row", row2, "it protects **a second seed of the same project**", "a fake git that counts clones and expects 1", "accepted for `2.43.0`")
+}
+
+func TestADR022A1Section13RecordsWP3(t *testing.T) {
+	s := a22Text(t)
+	i := strings.Index(s, "\n## 13. As built: WP3 (task #1835)")
+	if i < 0 {
+		t.Fatal("no section 13")
+	}
+	a22Need(t, "section 13", s[i:], "`project` with `root` is `INVALID_INPUT`", "**false**", "`not_seeded`", "`SafeBranch`", "**Tool contract.**", "`bindable` only when `workspace.default_template` is set",
+		"DESIGN-QUESTIONs on #1835", "**Not built.**", "never reported as having the repository when it does not")
 }

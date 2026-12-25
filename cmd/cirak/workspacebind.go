@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"sort"
 
 	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/wsbind"
@@ -50,7 +52,51 @@ func (p projectBindings) Bound(ctx context.Context, root string) (lifecycle.Root
 	return lifecycle.Root{}, true, wsbind.ReasonOf(err)
 }
 
+// ProjectRoot is the root of a project's workspace: <projects.clone_root>/<name>, built from a valid name.
+func (p projectBindings) ProjectRoot(name string) (string, bool) {
+	r, err := p.b.RootOf(name)
+	return r, err == nil
+}
+
 var _ mcp.Bindings = projectBindings{}
+
+// projectLister is the part of the projects registry the catalog list needs.
+type projectLister interface {
+	List() []projects.Entry
+	wsbind.Registry
+}
+
+// chatProjects is mcp.ProjectOpenLister (ADR-022 A1 WP3): the projects Chat may name, as a name and `bound` (a workspace is bound and admitted now) or `bindable` (cloned, no workspace
+// yet, and workspace.default_template is set so a create can make one). A project whose binding is inert, or that is not cloned, is not listed. It reads the registry and the records at
+// each call and returns nothing else.
+type chatProjects struct {
+	b   *wsbind.Binder
+	reg projectLister
+	tpl string
+}
+
+func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
+	var out []mcp.CatalogProject
+	for _, e := range c.reg.List() {
+		if projects.ValidName(e.Name) != nil || ctx.Err() != nil {
+			continue
+		}
+		root, err := c.b.RootOf(e.Name)
+		if err != nil {
+			continue
+		}
+		switch _, err := c.b.Lookup(ctx, root); {
+		case err == nil:
+			out = append(out, mcp.CatalogProject{Name: e.Name, State: "bound"})
+		case errors.Is(err, wsbind.ErrNotBound):
+			if _, err := c.b.Resolve(e.Name); err == nil && c.tpl != "" {
+				out = append(out, mcp.CatalogProject{Name: e.Name, State: "bindable"})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
 
 // setBindings turns the workspaces of cloned projects on, for create_session and for the ensurer. It is called once, after the projects registry is open. A nil binder, runtime or
 // create tool changes nothing: a root that is not configured stays refused.
@@ -97,6 +143,9 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	}
 	b := wsbind.New(pw.cfg.CloneRoot, pw.cfg.RemoteAllow, pw.reg, rt.Registry(), nil)
 	lc.setBindings(rt, b, pw.cfg.MaxProjects)
+	if lc.catalog != nil {
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate}
+	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
 	}
