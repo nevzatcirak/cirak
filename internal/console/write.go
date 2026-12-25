@@ -45,6 +45,11 @@ const (
 	tmplConnectStart  = "/profiles/{name}/connect/{account}"
 	tmplConnectCancel = "/profiles/{name}/connect/{account}/cancel"
 
+	// tmplWorkspaceStart and tmplWorkspaceStop are the tenth and eleventh (ADR-038 A6 TF1c): start and stop one workspace, proxied ONLY to console.workspaces_socket. The body is
+	// exactly `{}`: the workspace is in the path (its closed ID shape) and nothing a client sends is read. Create, delete and wake have no template.
+	tmplWorkspaceStart = "/workspaces/{id}/start"
+	tmplWorkspaceStop  = "/workspaces/{id}/stop"
+
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
 
@@ -58,10 +63,11 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly seven: the two project templates (projects
-// socket), the extension approval (extensions socket), the add-worker template (workers socket, D91) and the three profile templates (profiles socket, ADR-038 A2 HP1 and HP4).
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly eleven: the two project templates (projects
+// socket), the extension approval (extensions socket), the add-worker template (workers socket, D91), the five profile templates (profiles socket, ADR-038 A2 HP1, HP4 and
+// A4 CN5) and the two workspace templates (workspaces socket, ADR-038 A6 TF1c).
 func WriteTemplates() []string {
-	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel}
+	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -70,6 +76,8 @@ func WriteTemplates() []string {
 // Never a URL query, a header or a body value beyond the validated name.
 type ProjectAudit struct {
 	Event, Operator, Route, Project, Outcome, Code, Reason string
+	// Workspace is the validated workspace ID of a workspace template (empty for every other); its Action is "start" or "stop".
+	Workspace string
 	// Worker is the validated worker name of the extension approval (empty for a project template).
 	Worker string
 	// Profile, Secret and Action are the validated names and the closed action of a profile change (never a value, a fingerprint or a body field).
@@ -83,7 +91,7 @@ func slogProjectAudit(a ProjectAudit) {
 	if a.Event == "worker_extensions_approve" && a.Outcome == "accepted" {
 		attrs = append(attrs, "names", a.Names)
 	}
-	for _, kv := range [][2]string{{"project", a.Project}, {"worker", a.Worker}, {"profile", a.Profile}, {"secret", a.Secret}, {"action", a.Action}, {"error_code", a.Code}, {"reason", a.Reason}} {
+	for _, kv := range [][2]string{{"project", a.Project}, {"worker", a.Worker}, {"workspace", a.Workspace}, {"profile", a.Profile}, {"secret", a.Secret}, {"action", a.Action}, {"error_code", a.Code}, {"reason", a.Reason}} {
 		if kv[1] != "" {
 			attrs = append(attrs, kv[0], kv[1])
 		}
@@ -97,6 +105,7 @@ type writeTarget struct {
 	ext                         bool // the extension approval: its own socket, its own body
 	add                         bool // the add-worker action: its own socket, its own body
 	prof                        bool // a profile template: the profiles socket
+	wsp                         bool // a workspace template: the workspaces socket
 	secret                      string
 }
 
@@ -135,6 +144,19 @@ func matchWrite(raw string) (writeTarget, bool) {
 		}
 		return writeTarget{}, false
 	}
+	if rest, ok := strings.CutPrefix(p, workspacesPrefix); ok {
+		id, verb, hasVerb := strings.Cut(rest, "/")
+		if !hasVerb || !workspaceIDPattern.MatchString(id) {
+			return writeTarget{}, false
+		}
+		switch verb {
+		case "start":
+			return writeTarget{path: workspacesPrefix + id + "/start", template: tmplWorkspaceStart, event: "workspace_start", name: id, query: hasQuery, wsp: true}, true
+		case "stop":
+			return writeTarget{path: workspacesPrefix + id + "/stop", template: tmplWorkspaceStop, event: "workspace_stop", name: id, query: hasQuery, wsp: true}, true
+		}
+		return writeTarget{}, false
+	}
 	if p == "/projects" {
 		return writeTarget{path: "/projects", template: tmplRegister, event: "project_register", query: hasQuery}, true
 	}
@@ -156,7 +178,7 @@ func matchWrite(raw string) (writeTarget, bool) {
 
 // writeOn reports whether any write template is on.
 func (g *Gate) writeOn() bool {
-	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil
+	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil
 }
 
 // rtFor is the round tripper of one template: the projects socket for the two project templates, the extensions socket for the approval; nil when that
@@ -170,6 +192,9 @@ func (g *Gate) rtFor(wt writeTarget) http.RoundTripper {
 	}
 	if wt.prof {
 		return g.profRT
+	}
+	if wt.wsp {
+		return g.wspRT
 	}
 	return g.writeRT
 }
@@ -195,6 +220,9 @@ func (g *Gate) serveOtherMethod(w http.ResponseWriter, r *http.Request, peer str
 		a.Event, a.Route, a.Project = wt.event, wt.template, wt.name
 		if wt.prof {
 			a.Project, a.Profile, a.Secret = "", wt.name, wt.secret
+		}
+		if wt.wsp {
+			a.Project, a.Workspace, a.Action = "", wt.name, workspaceAction(wt)
 		}
 	}
 	g.refuseWrite(w, peer, http.StatusMethodNotAllowed, "method", false, target{}, a)
@@ -232,6 +260,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	}
 	if wt.prof {
 		a.Project, a.Profile, a.Secret = "", wt.name, wt.secret
+	}
+	if wt.wsp {
+		a.Project, a.Workspace, a.Action = "", wt.name, workspaceAction(wt)
 	}
 	// Gate 1: Host, then the exact Origin (required on a POST).
 	host, ok := g.checkHost(r)
@@ -312,6 +343,10 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.wsp {
+		// exactly `{}` (the strict decoder of the connect templates): the workspace is in the path, so nothing a client sends in the body is read
+		return profiles.EncodeConnect(), "", profiles.DecodeConnect(raw)
+	}
 	if wt.prof {
 		if wt.template == tmplProfileFields {
 			req, ok := profiles.DecodeFields(raw)
@@ -375,6 +410,14 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 	return b, req.Name, err == nil
 }
 
+// workspaceAction is the closed action word of a workspace template.
+func workspaceAction(wt writeTarget) string {
+	if wt.template == tmplWorkspaceStop {
+		return "stop"
+	}
+	return "start"
+}
+
 // profileAction is the closed action word of an already validated body: "update" for the fields route, set, replace or delete for a secret.
 // connectGitHub is the one account CN5 builds; the other two ids of A4 3.4 stay unmatched (a 404) until their slices exist.
 const connectGitHub = "github"
@@ -431,7 +474,11 @@ func decodeApprove(raw []byte) (string, bool) {
 }
 
 func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt writeTarget, body []byte, a ProjectAudit) {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	timeout := 60 * time.Second
+	if wt.wsp {
+		timeout = workspaceActionTimeout // a start waits for the workspace's health check (60 s) after the daemon calls around it
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+projectsHost+wt.path, bytes.NewReader(body))
 	if err != nil {
@@ -475,6 +522,9 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 		// the answer of the profiles socket is rebuilt from its closed fields: nothing else the socket said reaches the browser or the audit
 		answer = cleanProfileAnswer(resp.StatusCode, answer)
 	}
+	if wt.wsp {
+		answer = cleanWorkspaceAnswer(resp.StatusCode, answer)
+	}
 	if wt.ext && a.Outcome == "accepted" {
 		var ok struct {
 			Names int `json:"names"`
@@ -489,6 +539,32 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	w.Header().Set("Content-Length", strconv.Itoa(len(answer)))
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(answer)
+}
+
+// workspaceActionTimeout bounds one workspace action at the gate: longer than the Bridge's own bound for a start (3 minutes), so the gate never hangs up on a start that is
+// still inside it.
+const workspaceActionTimeout = 4 * time.Minute
+
+// cleanWorkspaceAnswer keeps, of the answer of the workspaces socket, nothing for a success (the page reloads and reads the state itself) and only the closed error_code and
+// reason for a refusal.
+func cleanWorkspaceAnswer(status int, answer []byte) []byte {
+	if status >= 200 && status < 300 {
+		return []byte("{}")
+	}
+	var in struct {
+		Code   string `json:"error_code"`
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(answer, &in)
+	out := map[string]any{}
+	if closedCode.MatchString(in.Code) {
+		out["error_code"] = in.Code
+	}
+	if closedReason.MatchString(in.Reason) {
+		out["reason"] = in.Reason
+	}
+	b, _ := json.Marshal(out)
+	return b
 }
 
 var fingerprintShape = regexp.MustCompile(`^[0-9a-f]{8}$`)

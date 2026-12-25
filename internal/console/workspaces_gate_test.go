@@ -1,0 +1,320 @@
+package console
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// ADR-038 A6 TF1c: the gate's two workspace templates, POST /workspaces/{id}/start and POST /workspaces/{id}/stop, proxied ONLY to console.workspaces_socket. Every ADR-033 S5
+// check applies; the body is exactly `{}`; the upstream path is built from the closed ID shape; the answer is rebuilt from its closed fields; and nothing but the closed words is in
+// a record.
+
+const wsGateA = "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+type wsRig struct {
+	g     *Gate
+	dash  *fakeUpstream
+	proj  *fakeProjects
+	ext   *fakeProjects
+	prof  *fakeProjects
+	work  *fakeProjects
+	wsp   *fakeProjects
+	audit []ProjectAudit
+	acc   []Access
+}
+
+func newWsGate(t *testing.T, on bool) *wsRig {
+	t.Helper()
+	rig := &wsRig{proj: &fakeProjects{}, ext: &fakeProjects{}, prof: &fakeProjects{}, work: &fakeProjects{}, wsp: &fakeProjects{status: 200, body: `{}`}}
+	g, up, _ := newGate(t, func(o *Options) {
+		o.ProjectsTransport, o.ExtensionsTransport, o.ProfilesTransport, o.WorkersTransport = rig.proj, rig.ext, rig.prof, rig.work
+		if on {
+			o.WorkspacesTransport = rig.wsp
+		}
+		o.ProjectAudit = func(a ProjectAudit) { rig.audit = append(rig.audit, a) }
+		o.Journal = func(a Access) { rig.acc = append(rig.acc, a) }
+	})
+	rig.g, rig.dash = g, up
+	return rig
+}
+
+func (r *wsRig) others() int {
+	return r.proj.count() + r.ext.count() + r.prof.count() + r.work.count() + r.dash.count()
+}
+
+func TestTheWorkspaceTemplatesReachOnlyTheWorkspacesSocketWithACanonicalBody(t *testing.T) {
+	rig := newWsGate(t, true)
+	for _, c := range []struct{ target, body string }{
+		{"/workspaces/" + wsGateA + "/start", `{}`},
+		{"/workspaces/" + wsGateA + "/stop", " {\n} "}, // blanks are not a field: the gate sends `{}`
+	} {
+		if w := serve(rig.g, wreq(c.target, c.body)); w.Code != 200 {
+			t.Fatalf("%s: %d %s", c.target, w.Code, w.Body.String())
+		}
+	}
+	if rig.others() != 0 || rig.wsp.count() != 2 {
+		t.Fatalf("calls: other %d workspaces %d", rig.others(), rig.wsp.count())
+	}
+	if rig.wsp.calls[0].URL.Path != "/workspaces/"+wsGateA+"/start" || rig.wsp.calls[1].URL.Path != "/workspaces/"+wsGateA+"/stop" {
+		t.Errorf("paths %s %s", rig.wsp.calls[0].URL.Path, rig.wsp.calls[1].URL.Path)
+	}
+	for i, c := range rig.wsp.calls {
+		if rig.wsp.bodies[i] != `{}` {
+			t.Errorf("body %d: %q", i, rig.wsp.bodies[i])
+		}
+		if got := len(c.Header); got != 2 || c.Header.Get("Content-Type") != "application/json" || c.Header.Get(HeaderOperator) != testUser {
+			t.Errorf("headers %v", c.Header)
+		}
+	}
+}
+
+func TestWithoutTheWorkspacesSocketTheTemplatesDoNotExist(t *testing.T) {
+	rig := newWsGate(t, false)
+	for _, p := range []string{"/workspaces/" + wsGateA + "/start", "/workspaces/" + wsGateA + "/stop"} {
+		w := serve(rig.g, wreq(p, `{}`))
+		if w.Code != 404 {
+			t.Errorf("%s without a socket: %d", p, w.Code)
+		}
+	}
+	if rig.others() != 0 || rig.wsp.count() != 0 {
+		t.Errorf("a call was made: other %d workspaces %d", rig.others(), rig.wsp.count())
+	}
+}
+
+func TestWorkspaceWriteRefusalsNeverTouchAnySocket(t *testing.T) {
+	start := "/workspaces/" + wsGateA + "/start"
+	chunked := func(body string) func(*http.Request) {
+		return func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader(body)); r.ContentLength = -1 }
+	}
+	big := `{"pad":"` + strings.Repeat("x", 5000) + `"}`
+	cases := []struct {
+		name   string
+		r      *http.Request
+		status int
+		reason string
+		op     bool
+	}{
+		{"no custom header", wreq(start, `{}`, without("X-Cirak-Console-Action")), 403, "csrf", true},
+		{"custom header 0", wreq(start, `{}`, with("X-Cirak-Console-Action", "0")), 403, "csrf", true},
+		{"custom header twice", wreq(start, `{}`, add("X-Cirak-Console-Action", "1")), 403, "csrf", true},
+		{"no Origin", wreq(start, `{}`, without("Origin")), 403, "origin", false},
+		{"foreign Origin", wreq(start, `{}`, with("Origin", "https://evil.example.test")), 403, "origin", false},
+		{"cross-site Sec-Fetch-Site", wreq(start, `{}`, with("Sec-Fetch-Site", "cross-site")), 403, "csrf", true},
+		{"form content type", wreq(start, `{}`, with("Content-Type", "application/x-www-form-urlencoded")), 415, "content_type", true},
+		{"json with a charset", wreq(start, `{}`, with("Content-Type", "application/json; charset=utf-8")), 415, "content_type", true},
+		{"no content type", wreq(start, `{}`, without("Content-Type")), 415, "content_type", true},
+		{"a body over 4 KiB", wreq(start, big), 413, "body", true},
+		{"a body over 4 KiB of unknown length", wreq(start, big, chunked(big)), 413, "body", true},
+		{"a query", wreq(start+"?x=1", `{}`), 400, "query", true},
+		{"an empty query", wreq(start+"?", `{}`), 400, "query", true},
+		{"a field (a stale marker)", wreq(start, `{"updated_at":1}`), 400, "json", true},
+		{"a field (a confirmation)", wreq(start, `{"confirm":"x"}`), 400, "json", true},
+		{"a duplicate key", wreq(start, `{"a":1,"a":2}`), 400, "json", true},
+		{"trailing data", wreq(start, `{}{}`), 400, "json", true},
+		{"not json", wreq(start, `go`), 400, "json", true},
+		{"an empty body", wreq(start, ``), 400, "json", true},
+		{"null", wreq(start, `null`), 400, "json", true},
+		{"an array", wreq(start, `[]`), 400, "json", true},
+		{"no secret", wreq(start, `{}`, without(HeaderGate)), 403, "secret", false},
+		{"a wrong secret", wreq(start, `{}`, with(HeaderGate, testSecret+"x")), 403, "secret", false},
+		{"no identity", wreq(start, `{}`, without(HeaderUser), without(HeaderEmail)), 403, "identity", false},
+		{"a wrong host", wreq(start, `{}`, func(r *http.Request) { r.Host = "evil.example.test" }), 403, "host", false},
+		{"PUT", wreq(start, `{}`, func(r *http.Request) { r.Method = "PUT" }), 405, "method", false},
+		{"DELETE", wreq("/workspaces/"+wsGateA, ``, func(r *http.Request) { r.Method = "DELETE" }), 405, "method", false},
+		{"POST to the list", wreq("/workspaces", `{}`), 405, "method", false},
+		{"POST to a workspace page", wreq("/workspaces/"+wsGateA, `{}`), 405, "method", false},
+		{"a delete template", wreq("/workspaces/"+wsGateA+"/delete", `{}`), 404, "path", false},
+		{"a wake template", wreq("/workspaces/"+wsGateA+"/wake", `{}`), 404, "path", false},
+		{"a create template", wreq("/workspaces/create", `{}`), 404, "path", false},
+		{"an ID of the wrong shape", wreq("/workspaces/ws_AAAAAAAAAAAAAAAAAAAAAAAAAA/start", `{}`), 404, "path", false},
+		{"an ID too short", wreq("/workspaces/ws_aaaa/start", `{}`), 404, "path", false},
+		{"an ID too long", wreq("/workspaces/"+wsGateA+"a/start", `{}`), 404, "path", false},
+		{"an ID outside the alphabet (1, 8)", wreq("/workspaces/ws_1aaaaaaaaaaaaaaaaaaaaaaaaa/start", `{}`), 404, "path", false},
+		{"a dot-dot ID", wreq("/workspaces/../start", `{}`), 404, "path", false},
+		{"an encoded slash", wreq("/workspaces%2F"+wsGateA+"%2Fstart", `{}`), 404, "path", false},
+		{"an extra segment", wreq("/workspaces/"+wsGateA+"/start/x", `{}`), 404, "path", false},
+		{"a trailing slash", wreq("/workspaces/"+wsGateA+"/start/", `{}`), 404, "path", false},
+		{"an upper-case verb", wreq("/workspaces/"+wsGateA+"/Start", `{}`), 404, "path", false},
+		{"no ID", wreq("/workspaces//start", `{}`), 404, "path", false},
+	}
+	for _, tc := range cases {
+		rig := newWsGate(t, true)
+		var seen []string
+		rig.g.observe = func(reason string) { seen = append(seen, reason) }
+		w := serve(rig.g, tc.r)
+		if w.Code != tc.status {
+			t.Errorf("%s: status %d, want %d", tc.name, w.Code, tc.status)
+		}
+		if rig.others() != 0 || rig.wsp.count() != 0 {
+			t.Errorf("%s: a socket was called (other %d, workspaces %d)", tc.name, rig.others(), rig.wsp.count())
+		}
+		if len(rig.audit) != 1 || rig.audit[0].Outcome != "refused" || rig.audit[0].Reason != tc.reason {
+			t.Errorf("%s: audit %+v, want one refusal %q", tc.name, rig.audit, tc.reason)
+			continue
+		}
+		if (rig.audit[0].Operator != "") != tc.op {
+			t.Errorf("%s: operator %q, want set=%v", tc.name, rig.audit[0].Operator, tc.op)
+		}
+	}
+}
+
+func TestAWorkspaceAuditLineNamesTheWorkspaceAndTheActionOnly(t *testing.T) {
+	rig := newWsGate(t, true)
+	var lines []string
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&lineSink{&lines}, nil)))
+	defer slog.SetDefault(old)
+	rig.g.projectAudit = slogProjectAudit
+	serve(rig.g, wreq("/workspaces/"+wsGateA+"/start", `{}`))
+	serve(rig.g, wreq("/workspaces/"+wsGateA+"/stop", `{}`, without("X-Cirak-Console-Action")))
+	all := strings.Join(lines, "\n")
+	for _, want := range []string{"event=workspace_start", "event=workspace_stop", "workspace=" + wsGateA, "action=start", "action=stop", "operator=" + testUser, "outcome=accepted", "outcome=refused", "reason=csrf"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the audit lines lack %q:\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "project=") || strings.Contains(all, "profile=") || strings.Contains(all, "secret=") {
+		t.Errorf("a field of another surface is in the lines:\n%s", all)
+	}
+}
+
+type lineSink struct{ lines *[]string }
+
+func (s *lineSink) Write(p []byte) (int, error) {
+	*s.lines = append(*s.lines, strings.TrimRight(string(p), "\n"))
+	return len(p), nil
+}
+
+func TestAWorkspaceAuditRecordCarriesTheTemplateTheIDAndTheClosedAction(t *testing.T) {
+	rig := newWsGate(t, true)
+	serve(rig.g, wreq("/workspaces/"+wsGateA+"/start", `{}`))
+	serve(rig.g, wreq("/workspaces/"+wsGateA+"/stop", `{}`))
+	if len(rig.audit) != 2 {
+		t.Fatalf("audit: %+v", rig.audit)
+	}
+	for i, want := range []ProjectAudit{
+		{Event: "workspace_start", Operator: testUser, Route: "/workspaces/{id}/start", Workspace: wsGateA, Action: "start", Outcome: "accepted"},
+		{Event: "workspace_stop", Operator: testUser, Route: "/workspaces/{id}/stop", Workspace: wsGateA, Action: "stop", Outcome: "accepted"},
+	} {
+		if rig.audit[i] != want {
+			t.Errorf("audit %d: %+v, want %+v", i, rig.audit[i], want)
+		}
+	}
+	if len(rig.acc) != 2 || rig.acc[0].Route != "/workspaces/{id}/start" || rig.acc[1].Route != "/workspaces/{id}/stop" {
+		t.Errorf("the journal holds the template only: %+v", rig.acc)
+	}
+}
+
+func TestTheWorkspaceAnswerIsRebuiltFromItsClosedFields(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		status       int
+		body         string
+		want         string
+		wantReason   string
+		wantOutcome  string
+		wantAuditErr string
+	}{
+		{"a success says nothing but an empty object", 200, `{"state":"running","path":"/var/lib/x","token":"ghp_canary","container":"abc"}`, `{}`, "", "accepted", ""},
+		{"a refusal keeps the closed code and reason", 409, `{"error_code":"FORBIDDEN","reason":"workspace_busy","detail":"/proc/1/exe canary"}`, `{"error_code":"FORBIDDEN","reason":"workspace_busy"}`, "workspace_busy", "refused", "FORBIDDEN"},
+		{"a reason outside the closed shape is dropped", 409, `{"error_code":"FORBIDDEN","reason":"/etc/passwd canary"}`, `{"error_code":"FORBIDDEN"}`, "", "refused", "FORBIDDEN"},
+		{"a code outside the closed shape is dropped", 500, `{"error_code":"oops <b>","reason":"workspace_unavailable"}`, `{"reason":"workspace_unavailable"}`, "workspace_unavailable", "refused", ""},
+		{"not json at all", 502, `<html>canary</html>`, `{}`, "", "refused", ""},
+	} {
+		rig := newWsGate(t, true)
+		rig.wsp.status, rig.wsp.body = c.status, c.body
+		w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/start", `{}`))
+		if w.Code != c.status || w.Body.String() != c.want {
+			t.Errorf("%s: %d %q, want %d %q", c.name, w.Code, w.Body.String(), c.status, c.want)
+		}
+		if strings.Contains(w.Body.String(), "canary") {
+			t.Errorf("%s: a canary reached the browser", c.name)
+		}
+		if len(rig.audit) != 1 || rig.audit[0].Outcome != c.wantOutcome || rig.audit[0].Reason != c.wantReason || rig.audit[0].Code != c.wantAuditErr {
+			t.Errorf("%s: audit %+v", c.name, rig.audit)
+		}
+	}
+}
+
+func TestAWorkspaceSocketThatIsDownIsABadGatewayWithNoDetail(t *testing.T) {
+	rig := newWsGate(t, true)
+	rig.wsp.err = io.ErrUnexpectedEOF
+	w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/stop", `{}`))
+	if w.Code != 502 || strings.Contains(w.Body.String(), "EOF") {
+		t.Errorf("%d %q", w.Code, w.Body.String())
+	}
+	if len(rig.audit) != 1 || rig.audit[0].Outcome != "upstream_error" || rig.audit[0].Workspace != wsGateA {
+		t.Errorf("audit %+v", rig.audit)
+	}
+}
+
+func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExists(t *testing.T) {
+	// every neighbour of the two templates, and every read path, refuses a POST without a call to the workspaces socket
+	exact, prefixes := routeTemplates()
+	var paths []string
+	paths = append(paths, exact...)
+	for _, p := range prefixes {
+		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop")
+	}
+	paths = append(paths, "/workspaces", "/workspaces/", "/workspaces/"+wsGateA, "/workspaces/"+wsGateA+"/delete", "/workspaces/"+wsGateA+"/wake", "/workspaces/"+wsGateA+"/create",
+		"/workspaces/"+wsGateA+"/start/", "/workspaces/"+wsGateA+"/restart", "/workspaces/"+wsGateA+"/exec", "/workspaces/"+wsGateA+"/ports", "/workspaces/"+wsGateA+"/code",
+		"/api/workspaces/"+wsGateA+"/start", "/workspace/"+wsGateA+"/start", "/workspaces/"+wsGateA+".json")
+	reaching := map[string]bool{}
+	for _, p := range paths {
+		rig := newWsGate(t, true)
+		serve(rig.g, wreq(p, `{}`))
+		if rig.dash.count() != 0 {
+			t.Errorf("POST %s reached the dashboard socket", p)
+		}
+		if rig.wsp.count() > 0 {
+			reaching[p] = true
+		}
+		for name, f := range map[string]*fakeProjects{"projects": rig.proj, "extensions": rig.ext, "profiles": rig.prof, "workers": rig.work} {
+			if f.count() > 0 && strings.Contains(p, "workspaces") {
+				t.Errorf("POST %s reached the %s socket", p, name)
+			}
+		}
+	}
+	if len(reaching) != 2 || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] {
+		t.Errorf("paths that reached the workspaces socket: %v, want exactly the two templates", reaching)
+	}
+}
+
+func TestTheWorkspacesSocketIsADistinctSocketOfItsOwn(t *testing.T) {
+	base := func() Config {
+		return Config{Listen: "127.0.0.1:8443", TLSCert: "/c/crt", TLSKey: "/c/key", Socket: "/s/dash.sock", GateSecretFile: "/c/gate", Hosts: []string{"a.example.test"},
+			Identities: []Identity{{User: "u", Email: "u@example.test"}}}
+	}
+	ok := base()
+	ok.WorkspacesSocket = "/s/ws.sock"
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("a socket of its own: %v", err)
+	}
+	for name, mut := range map[string]func(*Config){
+		"the dashboard socket":  func(c *Config) { c.WorkspacesSocket = c.Socket },
+		"the projects socket":   func(c *Config) { c.ProjectsSocket, c.WorkspacesSocket = "/s/p.sock", "/s/p.sock" },
+		"the extensions socket": func(c *Config) { c.ExtensionsSocket, c.WorkspacesSocket = "/s/e.sock", "/s/e.sock" },
+		"the workers socket":    func(c *Config) { c.WorkersSocket, c.WorkspacesSocket = "/s/w.sock", "/s/w.sock" },
+		"the profiles socket":   func(c *Config) { c.ProfilesSocket, c.WorkspacesSocket = "/s/r.sock", "/s/r.sock" },
+		"a relative path":       func(c *Config) { c.WorkspacesSocket = "s/ws.sock" },
+		"an unclean path":       func(c *Config) { c.WorkspacesSocket = "/s/../s/ws.sock" },
+	} {
+		c := base()
+		mut(&c)
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "console.workspaces_socket") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	got, err := ConfigFromEnv(func(k string) string {
+		if k == EnvWorkspacesSocket {
+			return "/s/ws.sock"
+		}
+		return ""
+	})
+	if err != nil || got.WorkspacesSocket != "/s/ws.sock" || EnvWorkspacesSocket != "CIRAK_CONSOLE_WORKSPACES_SOCKET" {
+		t.Errorf("env: %+v %v", got, err)
+	}
+}

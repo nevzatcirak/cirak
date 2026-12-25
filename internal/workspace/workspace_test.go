@@ -405,7 +405,7 @@ func TestOnlyTheStartupValidationImportsTheWorkspacePackage(t *testing.T) {
 		return nil
 	})
 	// WIRE-1a (task #1508): the Bridge builds the Docker provider, so the runtime and the router import the package too; the startup validation itself still builds nothing
-	want := map[string]bool{"../../cmd/cirak/workspace.go": true, "../../cmd/cirak/workspaceruntime.go": true, "../../cmd/cirak/workspacerouter.go": true, "../../cmd/cirak/workspacepages.go": true, "../../cmd/cirak/workspaceensure.go": true, "../../cmd/cirak/workspacelife.go": true, "../../cmd/cirak/workspaceprofiles.go": true, "../../cmd/cirak/workspaceensure_test.go": true, "../../cmd/cirak/workspace_wire_test.go": true}
+	want := map[string]bool{"../../cmd/cirak/workspace.go": true, "../../cmd/cirak/workspaceruntime.go": true, "../../cmd/cirak/workspacerouter.go": true, "../../cmd/cirak/workspacepages.go": true, "../../cmd/cirak/workspacessocket.go": true, "../../cmd/cirak/workspaceensure.go": true, "../../cmd/cirak/workspacelife.go": true, "../../cmd/cirak/workspaceprofiles.go": true, "../../cmd/cirak/workspaceensure_test.go": true, "../../cmd/cirak/workspace_wire_test.go": true}
 	for _, h := range hits {
 		if !want[filepath.ToSlash(h)] && !strings.HasSuffix(h, "_test.go") {
 			t.Fatalf("imported by %v", hits)
