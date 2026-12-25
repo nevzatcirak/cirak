@@ -351,14 +351,16 @@ func (w wsStateStore) Records(ctx context.Context) ([]workspace.Record, error) {
 	out := make([]workspace.Record, 0, len(rs))
 	for _, r := range rs {
 		out = append(out, workspace.Record{ID: workspace.ID(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, Status: workspace.Status(r.State), CreatedAt: r.CreatedAt,
-			UpdatedAt: r.UpdatedAt, Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles})
+			UpdatedAt: r.UpdatedAt, Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
+			Binding: workspace.Binding{Project: r.Project, Remote: r.ProjectRemote, Dev: r.RootDev, Ino: r.RootIno}})
 	}
 	return out, nil
 }
 
 func (w wsStateStore) Put(ctx context.Context, r workspace.Record) error {
 	rec := overlay.WorkspaceRecord{ID: string(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, State: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-		Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles}
+		Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
+		Project: r.Binding.Project, ProjectRemote: r.Binding.Remote, RootDev: r.Binding.Dev, RootIno: r.Binding.Ino}
 	if old, err := w.s.WorkspaceRecords(); err == nil {
 		for _, o := range old {
 			if o.ID == rec.ID {
