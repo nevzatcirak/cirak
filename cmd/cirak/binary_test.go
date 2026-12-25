@@ -282,11 +282,11 @@ func TestBinaryRefusesADifferingEnvironmentAndFile(t *testing.T) {
 		t.Fatalf("exit %d: %q", code, out)
 	}
 	// a passed local deadline warns exactly once and still starts
-	_, cfg2 := configBoot(t)
+	dir2, cfg2 := configBoot(t)
 	b, _ := os.ReadFile(cfg2)
 	writeFile(t, cfg2, strings.Replace(string(b), "2099-01-01T00:00:00Z", "2001-01-01T00:00:00Z", 1), 0o600)
 	log := bootOnceArgs(t, bin, nil, "--config", cfg2)
-	if strings.Count(log, "CIRAK_TOKEN_EXPIRES has passed") != 1 || strings.Contains(log, "2001") {
+	if strings.Count(log, "CIRAK_TOKEN_EXPIRES has passed") != 1 || strings.Contains(withoutDir(log, dir2), "2001") {
 		t.Fatalf("log:\n%s", log)
 	}
 	// a bad flag is a usage error and never starts

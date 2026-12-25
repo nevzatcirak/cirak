@@ -47,6 +47,7 @@ func newUpRig(t *testing.T, mod func(*Config)) *upRig {
 	dl := &relayDialLog{to: ln.Addr().String()}
 	r.d.Mu.Lock()
 	r.d.RelayDial = dl.dial
+	r.d.ServeCode = readyAndHold // CS2: the start of code-server answers `ready` and stays until its container stops
 	r.d.Mu.Unlock()
 	go func() { // an echo server: the container's loopback port
 		for {

@@ -109,6 +109,7 @@ func (p *Provider) Delete(ctx context.Context, id workspace.ID, r workspace.Rece
 	}
 	p.closeForwarder(id) // no way in outlives the workspace: a container that stopped without the Bridge's Stop (OOM, an outside `docker stop`) left its listeners open (review #1426 P3-2)
 	p.closeCodeForwarder(id)
+	p.codeServerGone(id)
 	for _, n := range names {
 		if err := p.eng.DeleteContainer(ctx, n); err != nil && status(err) != http.StatusNotFound {
 			return fail(err)

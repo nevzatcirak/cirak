@@ -9,14 +9,15 @@ import (
 // The environment names of this package are the schema's: the config file writes exactly these keys.
 func TestTheEnvironmentNamesAreTheSchemasNames(t *testing.T) {
 	for path, env := range map[string]string{
-		"workspace.provider":           EnvProvider,
-		"workspace.templates_file":     EnvTemplatesFile,
-		"workspace.state_dir":          EnvStateDir,
-		"workspace.artifact_dir":       EnvArtifactDir,
-		"workspace.docker.host":        EnvDockerHost,
-		"workspace.apps_dir":           EnvAppsDir,
-		"workspace.egress_proxy_image": EnvEgressProxyImage,
-		"workspace.default_template":   EnvDefaultTemplate,
+		"workspace.provider":               EnvProvider,
+		"workspace.templates_file":         EnvTemplatesFile,
+		"workspace.state_dir":              EnvStateDir,
+		"workspace.artifact_dir":           EnvArtifactDir,
+		"workspace.docker.host":            EnvDockerHost,
+		"workspace.apps_dir":               EnvAppsDir,
+		"workspace.egress_proxy_image":     EnvEgressProxyImage,
+		"workspace.default_template":       EnvDefaultTemplate,
+		"workspace.code_server_exec_relay": EnvCodeServerExecRelay,
 	} {
 		k, ok := config.Lookup(path)
 		if !ok || k.Env != env || !k.Guarded {

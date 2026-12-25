@@ -167,6 +167,8 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 			} else if len(cmd) == 2 && cmd[1] == "version" && d.AppExitOf(cmd[0]) != 0 { // VP1: the wrapper itself that cannot run
 				code = d.AppExitOf(cmd[0])
 				_, _ = se.Write([]byte("DAEMONSECRET"))
+			} else if len(cmd) == 3 && cmd[1] == "serve-code" && d.serveCodeHook() != nil {
+				code = d.serveCodeHook()(cmd[1:], so, se, d.ContainerDone(c.Name))
 			} else {
 				args := append([]string(nil), cmd[1:]...)
 				o := wsrun.Options{Stdin: rw, Stdout: so, Stderr: se, Grace: 300 * time.Millisecond, GroupWait: 2 * time.Second, Dir: mapPath(c, e.Body["WorkingDir"].(string)), TokenFile: mapPath(c, wsrun.ClaudeTokenFile)} // HP3: the token file as the bind maps it
@@ -195,6 +197,27 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 		return true
 	}
 	return false
+}
+
+func (d *Daemon) serveCodeHook() func(args []string, stdout, stderr io.Writer, done <-chan struct{}) int {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	return d.ServeCode
+}
+
+// ContainerDone is closed when the container stops (a stop request for it, or the daemon's close): a fake long-running process ends then, as a real one does with its container.
+func (d *Daemon) ContainerDone(name string) <-chan struct{} {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	if d.stopCh == nil {
+		d.stopCh = map[string]chan struct{}{}
+	}
+	ch, ok := d.stopCh[name]
+	if !ok {
+		ch = make(chan struct{})
+		d.stopCh[name] = ch
+	}
+	return ch
 }
 
 // relayExecs are the bodies of the execs whose command is the wrapper's relay.
