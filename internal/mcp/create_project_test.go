@@ -86,6 +86,20 @@ func TestASeededWorkspaceCarriesItsBranchOnlyWhenSafeAndCanPushOnlyWhenTheSource
 	if out.Workspace.CanPush || out.Workspace.Reason != "untrusted_template" {
 		t.Errorf("%+v", out.Workspace)
 	}
+	// a seeded workspace with a reason that is no closed word says none
+	e, _, w, _ = projEnv(t, "")
+	w.view = WorkspaceView{State: "running", Seeded: true, Reason: "free"}
+	out, _ = e.create(args{Project: "api", IdempotencyKey: "key-proj-0016"})
+	if out.Workspace.Reason != "" {
+		t.Errorf("%+v", out.Workspace)
+	}
+	// an unseeded one says not_seeded even when the source names another reason
+	e, _, w, _ = projEnv(t, "")
+	w.view = WorkspaceView{State: "running", Seeded: false, Reason: "untrusted_template"}
+	out, _ = e.create(args{Project: "api", IdempotencyKey: "key-proj-0017"})
+	if out.Workspace.Reason != "not_seeded" {
+		t.Errorf("%+v", out.Workspace)
+	}
 }
 
 func TestAReplayOfAProjectCreateGivesTheSameAnswerAndNoSecondWorkspace(t *testing.T) {
@@ -178,12 +192,26 @@ func TestAConfiguredRootWithAProjectsPathIsNotAProjectBinding(t *testing.T) {
 }
 
 func TestOnlyCreateSessionTakesAProject(t *testing.T) {
-	for _, name := range []string{"send_prompt", "get_session", "archive_session", "list_catalog", "delete_session", "onboard_repository"} {
-		if err := validateArgs(name, args{Project: "api", SessionID: "opencode:ses_x", IdempotencyKey: "key-proj-0014"}); err == nil {
+	key := "key-proj-0014"
+	for name, base := range map[string]args{
+		"send_prompt":        {SessionID: "opencode:ses_x", Prompt: "hi", IdempotencyKey: key},
+		"get_session":        {SessionID: "opencode:ses_x"},
+		"archive_session":    {SessionID: "opencode:ses_x"},
+		"list_catalog":       {},
+		"list_projects":      {},
+		"delete_session":     {SessionID: "opencode:ses_x", ConfirmSessionID: "opencode:ses_x", ConfirmTreeSize: 1, IdempotencyKey: key},
+		"onboard_repository": {Name: "api", Remote: "acme/api", IdempotencyKey: key},
+	} {
+		if err := validateArgs(name, base); err != nil {
+			t.Fatalf("%s: the base case is not valid: %v", name, err)
+		}
+		withProject := base
+		withProject.Project = "api"
+		if err := validateArgs(name, withProject); err == nil {
 			t.Errorf("%s accepts a project", name)
 		}
 	}
-	if err := validateArgs("create_session", args{Project: "api", IdempotencyKey: "key-proj-0015"}); err != nil {
+	if err := validateArgs("create_session", args{Project: "api", IdempotencyKey: key}); err != nil {
 		t.Errorf("create_session: %v", err)
 	}
 }
