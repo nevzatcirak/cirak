@@ -295,7 +295,7 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	// Everything else, including every argv none of these rules knows, is probed.
 	if claudecode.IsWorkArgv(sp.Argv) {
 		if err := s.checkWorkStart(sp.Argv); err != nil {
-			return nil, err
+			return nil, refusedBeforeExec(err) // a closed word before any exec, like every other refusal of Start (R1868-C P3-2)
 		}
 	} else if !singleUser(sp.Argv) && !claudecode.IsToolless(sp.Argv) {
 		if err := s.probe(ctx); err != nil {

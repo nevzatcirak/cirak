@@ -19,7 +19,7 @@ type EnvConfig struct {
 	SingleUser bool
 	// ContainerWork is a run of a workspace's container that may write files and run commands (WS-WRITE, D119). It implies SingleUser and adds the one variable that strips credentials
 	// from the environments of the subprocesses the CLI starts (its Bash tool): CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 (https://code.claude.com/docs/en/env-vars). That is a layer, not
-	// the boundary: a file the run can read is still readable (ADR-038 A9).
+	// the boundary: a file the run can read is still readable (ADR-038 A8).
 	ContainerWork bool
 	// Worker adds, for a worker run only (ADR-035 3.4 item 6), the closed list of Bridge-derived entries: the Go caches in d,
 	// the short per-worker temp directory, the per-worker GitHub configuration (Q3) and the per-worker CLAUDE_CONFIG_DIR

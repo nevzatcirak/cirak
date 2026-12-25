@@ -1,6 +1,6 @@
-# ADR-038 Amendment A9: Claude may write and run commands in a workspace, by template (D119)
+# ADR-038 Amendment A8: Claude may write and run commands in a workspace, by template (D119)
 
-Date: 2026-12-25. Status: **PROPOSED** (task #1858, WS-WRITE; renumbered A8 to A9 by task #1872 so it merges beside ADR-038 A8 of #1867, the design record for hiding the Claude token; amended by task #1873: D121, the main-process check). Decision D119 on #117: **in a workspace the container is the boundary; no bubblewrap there. The host rule does not change.** It
+Date: 2026-12-25. Status: **PROPOSED** (task #1858, WS-WRITE; amended by task #1873: D121, the main-process check; amended by task #1880 after reviews R1868-B and R1868-C). D121 numbers this record **A8**; the token record of #1867 (TOKEN-HIDE) is **A9**. Decision D119 on #117: **in a workspace the container is the boundary; no bubblewrap there. The host rule does not change.** It
 extends ADR-038 A2 (the Claude spawner in the container) and ADR-038 U6 (the in-container sandbox probe); it replaces nothing for any run that is not a `work` run. Decision D121 on #117: `rights: work` with the OpenCode harness is refused at load.
 
 ## 1. What changes, in one paragraph
@@ -29,7 +29,7 @@ The decision is made from the workspace's record (label, template) and the **ins
 | `workspace_work_body` | the container is not the pinned work body: capabilities not all dropped, `no-new-privileges` missing, a user that is not the numeric non-root one, a main process that is not the provider's (`cirak-ws-run idle` as Cmd and no ENTRYPOINT, IDLE-MAIN D118, read from the inspected container whenever the provider has the parts volume), a mount that is not on the allowlist (below), a writable settings file, a privileged or host-namespace setting |
 
 The pinned work body adds `no-new-privileges` (read-only workspaces keep their body, so their containers do not change). The mount allowlist is exact: `/work` (read-write), `/home/ws/.claude`
-(read-write), its `settings.json` (read-only), `/run/secrets/opencode`, `/run/secrets/claude_oauth_token`, `/home/ws/.gitconfig`, the code directory when the template serves code, the apps mount.
+(read-write), its `settings.json` (read-only), `/run/secrets/claude_oauth_token`, `/home/ws/.gitconfig`, the code directory when the template serves code, the apps mount.
 A container that shows any other bind, volume or device is `workspace_work_body`. Earlier checks of the spawner (ownership of the settings file, the proxy running) keep their own words.
 
 ## 4. The run
@@ -68,15 +68,40 @@ session store) and anything under `/work`; reach whatever the workspace's egress
 hold in a work run. That is the price D119 accepts; the container (no capabilities, no-new-privileges, the proxy, the quota, the user namespace) is what is left, and the `config check` warning
 says so.
 
+## 6a. What is left behind, and what this record does not claim
+
+- **A process a run leaves behind** (`nohup x &`, a dev server, `setsid`): the wrapper waits up to its group wait at a normal end and signals nothing; the witness (the daemon's process list)
+  sees a process that is neither the run's nor in the baseline, so the end is **not proven**, the run is `UNKNOWN_OUTCOME` and its **guard stays held** (A7 section 5): the next `send_prompt` to
+  that session meets a held guard until the Bridge restarts. Under D119 this is availability and bookkeeping, not an escape: the container is still the boundary. Another session of the same
+  workspace is not held (the leftover is in its baseline). An interrupt reaches the run's process group, not a `setsid` process. `config check` says so for every work template. This slice
+  does **not** change A7 section 5's guard release and does not make the wrapper end the group: that is **WS-WRITE-DQ-4**.
+- **One uid, one trust domain** (A7): a work shell can hide or rename a process from the agent's `/proc` holder scan, and can leave and return around the reap proof. The consequence stays inside
+  the workspace (two writers on one transcript); it is the same trust domain A7 already names.
+- **Re-widening.** The rights are the label and the template, the lesser of the two at the time of each run. A template narrowed to `read` and later set to `work` again gives the work rights
+  **back** to a container that carries the label. A container made without the label never has them.
+- **The exec targets the container by name**, after the inspect that decided the rights. A container replaced under the same name in between would keep the decision; only the Bridge and the
+  daemon's user can do that and the window is short. Binding the exec to the inspected container ID needs the engine's allowlist and the fake daemon to know ids: recorded, not built (R1868-C P3-3).
+- **A refused work argv** (`workspace_work_off` from `Start`) is a `StartRefusal`: a definite failure with no child and no held guard; for a prompt the person reads the generic class
+  `spawn_failed` as for every other refusal of `Start`; the closed word itself reaches the person on a create, which is never a work run.
+- **Not checked by the body check:** the container's resource limits (PidsLimit, Memory, NanoCpus): the Bridge sets them from the template at create; a container made without them would pass
+  (R1868-B P3-4, recorded). `get_session` builds a spawner per call to read the rights (a daemon round trip and the token-file read each); a cache is a follow-up (R1868-C P3-4, recorded).
+- **UNVERIFIED against the real CLI and daemon** (fakes only): the CLI accepts `--permission-mode dontAsk --permission-prompts none` and the scrub variable (a CLI that rejects either fails the run
+  closed); a real `docker inspect` lists no tmpfs in `Mounts`, reports `SecurityOpt` as exactly `no-new-privileges`, and an empty `Entrypoint` override as `[]` or `null` (all three fail closed as
+  `workspace_work_body` if they differ). The W7 live check shows each.
+
 ## 7. DESIGN-QUESTIONS (not decided here)
 
 - **WS-WRITE-DQ-1: the work profile can read the workspace's own credentials.** The Claude token file is mounted because the wrapper needs it, and a shell can print it. This is the risk
-  D119 accepted. ADR-038 A8 (#1867, TOKEN-HIDE) is the follow-up: TH1 (the scrub, which this PR already sets in the run's environment), TH2 (the token by frame, no file: the allowlist here
-  does not require the token mount, so it stays valid when TH2 removes it), TH3 (non-dumpable CLI), TH4 (limits). Nothing here contradicts A8; nothing of TH2 to TH4 is built here.
-  Recommendation: accept D119's state and take A8's slices in its order.
+  D119 accepted. ADR-038 A9 (#1867, TOKEN-HIDE) is the follow-up: TH1 (the scrub, which this PR already sets in the run's environment), TH2 (the token by frame, no file: the allowlist here
+  does not require the token mount, so it stays valid when TH2 removes it), TH3 (non-dumpable CLI), TH4 (limits). Nothing here contradicts A9; nothing of TH2 to TH4 is built here.
+  Recommendation: accept D119's state and take A9's slices in its order.
 - **WS-WRITE-DQ-2 (answered by D121).** A `work` template with the `opencode` harness is refused at load; the rendered OpenCode config is therefore never in a work workspace.
 - **WS-WRITE-DQ-3: limits for coding runs.** A coding run needs more turns than a read-only one. This PR keeps the read-only defaults so nothing widens silently; a template-level `max_turns`
   would be a second key and is left to the maintainer.
+
+- **WS-WRITE-DQ-4: a work run that leaves a process behind holds its session's guard** (6a). Should the wrapper end the run's process group at the end of a work run, and should A7 section 5's held
+  guard be released on a proof that the workspace was stopped? Both change A7 and are the maintainer's. **Recommendation:** release on a stop-of-the-workspace proof (it is a proof, the
+  process cannot survive its container) and leave the wrapper alone: ending the group would kill a dev server the person asked for; until then the warning and this record say it.
 
 ## 8. Tests, and a note on conflicts
 

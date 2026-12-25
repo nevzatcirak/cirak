@@ -157,3 +157,42 @@ func TestACreateInAWorkWorkspaceIsStillTheToollessBootstrapAndSaysTheRights(t *t
 		}
 	}
 }
+
+// R1868-C P3-2: the spawner of a workspace refuses the work argv before any exec (`workspace_work_off`, a StartRefusal): the run is a definite failure (no child, no unknown outcome,
+// no guard held), the session is free for the next prompt, and the run is not retried as anything else. For a prompt the person reads the generic failure class `spawn_failed`, as for
+// every other refusal of Start; the closed word itself reaches the person only on a create (create.go), which is never a work run.
+func TestAWorkRunTheSpawnerRefusesBeforeAnyExecIsADefiniteFailureAndFreesTheSession(t *testing.T) {
+	h, _, w := wsHarness(t, nil)
+	fakeRights(h, "work")
+	dir, _ := w.wsSession(t, "sub", rootUUID)
+	h.sp.failure = refusedStart{"workspace_work_off"}
+	x, _, err := h.send(rootUUID, "write a file", "key-wswork-000010")
+	if err != nil {
+		t.Fatalf("the send itself was refused: %v", err)
+	}
+	y := h.wait(x.ID)
+	if y.State != "failed" || y.Unresolved != nil {
+		t.Fatalf("the refused work run is %q (unresolved %+v), want a definite failure", y.State, y.Unresolved)
+	}
+	if h.sp.count() != 1 || !claudecode.IsWorkArgv(h.sp.specs[0].Argv) { // the one attempt was the work argv, and it produced no child
+		t.Fatalf("%d spawn attempts", h.sp.count())
+	}
+	if held, _ := h.ex.SessionGuard("claudecode:" + rootUUID); held {
+		t.Fatal("a refused work run holds the guard")
+	}
+	// the spawner has the rights again: the next prompt runs
+	h.sp.mu.Lock()
+	h.sp.failure = nil
+	h.sp.mu.Unlock()
+	x2, _, err := h.send(rootUUID, "write a file again", "key-wswork-000011")
+	if err != nil {
+		t.Fatalf("the next prompt: %v", err)
+	}
+	c := h.sp.child(t, dir)
+	c.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+	c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
+	c.finish(Exit{Code: 0})
+	if z := h.wait(x2.ID); z.State != "completed" {
+		t.Fatalf("the next prompt ended %q", z.State)
+	}
+}

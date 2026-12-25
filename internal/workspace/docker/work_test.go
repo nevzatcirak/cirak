@@ -14,7 +14,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace/docker/dockerfake"
 )
 
-// WS-WRITE (task #1858, D119, ADR-038 A9): the work rights of a workspace are decided from its record and its inspected container, before an exec exists, with a closed word per
+// WS-WRITE (task #1858, D119, ADR-038 A8): the work rights of a workspace are decided from its record and its inspected container, before an exec exists, with a closed word per
 // refusal. The body of a work template carries the rights label and no-new-privileges; nothing of that is in the body of any other template.
 
 func workTemplates(t *testing.T, rights string) *workspace.Templates {
@@ -132,6 +132,9 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 		{"the host user namespace", pinned, func(r *execRig) { hostCfg(r.container())["UsernsMode"] = "host" }, workspace.ReasonWorkBody},
 		{"a device", pinned, func(r *execRig) { hostCfg(r.container())["Devices"] = []any{map[string]any{"PathOnHost": "/dev/kvm"}} }, workspace.ReasonWorkBody},
 		{"a bind list", pinned, func(r *execRig) { hostCfg(r.container())["Binds"] = []any{"/:/host"} }, workspace.ReasonWorkBody},
+		{"the opencode secret mount (D121: a work workspace has none)", pinned, func(r *execRig) {
+			addMount(r, state+"/"+string(wsA)+"/opencode-secret", "/run/secrets/opencode", false)
+		}, workspace.ReasonWorkBody},
 		{"another main process", pinned, func(r *execRig) { r.container().Body["Cmd"] = []string{"/bin/bash"} }, workspace.ReasonWorkBody},
 		{"the idle command with an argument", pinned, func(r *execRig) { r.container().Body["Cmd"] = []string{WrapperPath, "idle", "x"} }, workspace.ReasonWorkBody},
 		{"no main process of ours", pinned, func(r *execRig) { delete(r.container().Body, "Cmd") }, workspace.ReasonWorkBody},
@@ -318,5 +321,51 @@ func TestABoundProjectsWorkspaceGetsItsRightsFromItsTemplateLikeAnyOther(t *test
 		if _, has := r.d.Containers[ContainerName(wsB)].Labels[LabelRights]; has != (c.want == "work") {
 			t.Errorf("template rights %q: the label is there %v", c.rights, has)
 		}
+	}
+}
+
+// R1868-C P3-2: a work argv a spawner has no rights for is refused before any exec with the closed word, as a StartRefusal (the runner reads the word from it, as for every other refusal of Start).
+func TestAWorkArgvInAReadSpawnerIsAStartRefusalWithTheClosedWord(t *testing.T) {
+	r := newWorkRig(t, "read")
+	sp := r.spawner(t)
+	s := r.spec()
+	s.Argv = workArgv(t)
+	_, err := sp.Start(s)
+	var sr interface{ StartRefusedWord() string }
+	if !errors.As(err, &sr) || sr.StartRefusedWord() != workspace.ReasonWorkOff {
+		t.Fatalf("the refusal is %T %v, want a StartRefusal with %s", err, err, workspace.ReasonWorkOff)
+	}
+	for _, b := range r.execBodies() {
+		if strs(b["Cmd"])[1] == "run" {
+			t.Fatalf("a run exec was made: %v", b)
+		}
+	}
+}
+
+// R1868-B P3-1 and R1868-C P3-1: the body check itself (not the earlier ownership check of the spawner) refuses a writable settings.json and an opencode secret mount.
+func TestThePinnedWorkBodyRefusesAWritableSettingsFileAndAnOpenCodeSecretOnItsOwn(t *testing.T) {
+	r := newWorkRig(t, "work")
+	tpl, _ := r.p.cfg.Templates.Lookup("claude-ws")
+	good, err := r.p.eng.InspectContainer(context.Background(), ContainerName(wsA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.p.pinnedWorkBody(wsA, tpl, good) {
+		t.Fatal("the rig's own container is not the pinned work body")
+	}
+	rw := good
+	rw.Mounts = append([]mountPoint(nil), good.Mounts...)
+	for i := range rw.Mounts {
+		if rw.Mounts[i].Destination == containerClaude+"/settings.json" {
+			rw.Mounts[i].RW = true
+		}
+	}
+	if r.p.pinnedWorkBody(wsA, tpl, rw) {
+		t.Error("a writable settings.json passes the body check")
+	}
+	oc := good
+	oc.Mounts = append(append([]mountPoint(nil), good.Mounts...), mountPoint{Type: "bind", Source: filepath.Join(r.p.cfg.StateDir, string(wsA), "opencode-secret"), Destination: "/run/secrets/opencode"})
+	if r.p.pinnedWorkBody(wsA, tpl, oc) {
+		t.Error("an opencode secret mount passes the body check")
 	}
 }
