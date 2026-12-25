@@ -307,5 +307,5 @@ func TestADR022A1Section14RecordsTheJoin(t *testing.T) {
 		t.Fatal("no section 14")
 	}
 	a22Need(t, "section 14", s[i:], "`workspaceSeeder.source` is gone", "`wsbind.Candidate`", "**Readiness is derived, there is no setter**", "seederWired()", "`useSeeder` and the `seederReady` flag are removed",
-		"**closed by default (D120; closes P2-X of #1847)**", "`Binder.BoundIDs`", "**no marker** is refused", "**and in `Wake`**", "**What WP3 (#1839) still had to do, and now does (task #1877, JOIN-WP3).**", "`seededBranch`", "`chatProjects.wired`", "`TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart`", "**No new branch is made**", "**UNVERIFIED:**")
+		"**closed by default (D120; closes P2-X of #1847)**", "`Binder.BoundIDs`", "**no marker** is refused", "**and in `Wake`**", "**What WP3 (#1839) still had to do, and now does (task #1877, JOIN-WP3).**", "`seededBranch`", "`chatProjects.wired`", "**Fix of the review #1883 P2-1 (task #1885).**", "**A branch name is the remote owner's text:**", "`TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart`", "**No new branch is made**", "**UNVERIFIED:**")
 }

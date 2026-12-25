@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
@@ -217,5 +219,98 @@ func TestTheWiringGivesTheCatalogTheEnsurersSeederReadiness(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired}") {
 		t.Error("workspacebind.go does not give the catalog's project list the ensurer's seederWired")
+	}
+}
+
+// Review #1883 P2-1: work/ is the container user's, so after the first start a FIFO or a link at .git/HEAD (or a link at .git) must give no branch at once: never a wait that hangs every
+// create_session{project}, never a read of what a link points at.
+func seededBranchWithin(t *testing.T, work string) string {
+	t.Helper()
+	got := make(chan string, 1)
+	go func() { got <- seededBranch(work) }()
+	select {
+	case b := <-got:
+		return b
+	case <-time.After(3 * time.Second):
+		t.Fatal("seededBranch blocked (a FIFO in work/ hangs the create)")
+		return ""
+	}
+}
+
+func TestAFifoAtHEADIsNoBranchAndNoWait(t *testing.T) {
+	work := t.TempDir()
+	if err := os.Mkdir(filepath.Join(work, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(work, ".git", "HEAD"), 0o644); err != nil {
+		t.Skipf("no FIFO here: %v", err)
+	}
+	if b := seededBranchWithin(t, work); b != "" {
+		t.Errorf("a FIFO has the branch %q", b)
+	}
+	// a FIFO that has data and a writer: the read would succeed, so only the regular-file check keeps it from being a branch
+	pipe := filepath.Join(work, ".git", "HEAD")
+	w, err := os.OpenFile(pipe, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.WriteString("ref: refs/heads/fromPipe\n"); err != nil {
+		t.Fatal(err)
+	}
+	if b := seededBranchWithin(t, work); b != "" {
+		t.Errorf("a FIFO with data gave the branch %q", b)
+	}
+}
+
+func TestALinkAtHEADIsNoBranchAndIsNotFollowed(t *testing.T) {
+	work := t.TempDir()
+	if err := os.Mkdir(filepath.Join(work, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(work, "real")
+	if err := os.WriteFile(real, []byte("ref: refs/heads/viaLink\n"), 0o644); err != nil { // inside work/: the root would follow it, O_NOFOLLOW must not
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../real", filepath.Join(work, ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	if b := seededBranchWithin(t, work); b != "" {
+		t.Errorf("a link at .git/HEAD gave the branch %q", b)
+	}
+	// a link to a FIFO: no wait either
+	_ = os.Remove(filepath.Join(work, ".git", "HEAD"))
+	if err := syscall.Mkfifo(filepath.Join(work, "pipe"), 0o644); err != nil {
+		t.Skipf("no FIFO here: %v", err)
+	}
+	if err := os.Symlink("../pipe", filepath.Join(work, ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	if b := seededBranchWithin(t, work); b != "" {
+		t.Errorf("a link to a FIFO gave the branch %q", b)
+	}
+}
+
+func TestALinkAtDotGitIsNoBranch(t *testing.T) {
+	work := t.TempDir()
+	real := filepath.Join(work, "elsewhere")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "HEAD"), []byte("ref: refs/heads/viaDotGit\n"), 0o644); err != nil { // inside work/: the root follows it, the Lstat must refuse it
+		t.Fatal(err)
+	}
+	if err := os.Symlink("elsewhere", filepath.Join(work, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if b := seededBranchWithin(t, work); b != "" {
+		t.Errorf("a link at .git gave the branch %q", b)
+	}
+	// a real .git directory with a regular HEAD still works (the control)
+	ok := t.TempDir()
+	_ = os.Mkdir(filepath.Join(ok, ".git"), 0o755)
+	_ = os.WriteFile(filepath.Join(ok, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+	if b := seededBranchWithin(t, ok); b != "main" {
+		t.Errorf("control: %q", b)
 	}
 }

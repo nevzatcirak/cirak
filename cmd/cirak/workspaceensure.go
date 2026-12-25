@@ -591,18 +591,29 @@ func (c createWorkspaces) ProjectWorkDir(ctx context.Context, root, subdir strin
 }
 
 // seededBranch is the branch name of the repository in work/ (`ref: refs/heads/<name>` in .git/HEAD), or "" when it is not one (a detached HEAD, a file of another shape, any error). The
-// work directory is the container user's, so what is in it is data: it is opened through os.Root (nothing leaves work/), read to at most 256 bytes and checked for its one shape.
+// work directory is the container user's, so what is in it is data, and the container may have put anything there after its first start: it is opened through os.Root (nothing leaves
+// work/), `.git` must be a real directory and `.git/HEAD` not a link by `Lstat` (a link is refused; `os.Root` would follow one inside work/), then it is opened without following a link and without blocking (a FIFO opens at once and is then refused, review #1883
+// P2-1), and only a regular file is read, to at most 256 bytes, for its one shape. Whatever else is there is "no branch", never an error and never a wait.
 func seededBranch(work string) string {
 	r, err := os.OpenRoot(work)
 	if err != nil {
 		return ""
 	}
 	defer r.Close()
-	f, err := r.Open(".git/HEAD")
+	if st, err := r.Lstat(".git"); err != nil || !st.IsDir() {
+		return ""
+	}
+	if st, err := r.Lstat(".git/HEAD"); err != nil || st.Mode()&os.ModeSymlink != 0 { // os.Root follows a link inside work/ by itself, so the link is refused here, not by O_NOFOLLOW alone
+		return ""
+	}
+	f, err := r.OpenFile(".git/HEAD", os.O_RDONLY|noFollowNonBlock, 0)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
 	buf := make([]byte, 256)
 	n, _ := io.ReadFull(f, buf)
 	line := strings.TrimSuffix(string(buf[:n]), "\n")
