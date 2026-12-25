@@ -71,6 +71,7 @@ case $T in
   apt-get)
     case "$1" in
       -s) [ "$2" = install ] && [ "$3" = -y ] && [ $# -ge 4 ] || refuse "$@"; shift 3
+          [ -z "${STUB_APT_UNKNOWN:-}" ] || { echo "E: Unable to locate package $STUB_APT_UNKNOWN" >&2; exit 100; }
           if [ -f "$W/aptplan" ]; then cat "$W/aptplan"; else for p in "$@"; do printf 'Inst %s (1.0 Ubuntu:24.04/noble [arm64])\nConf %s (1.0 Ubuntu:24.04/noble [arm64])\n' "$p" "$p"; done; fi ;;
       install) [ "$2" = -y ] && [ $# -ge 3 ] || refuse "$@"; [ "${DEBIAN_FRONTEND:-}" = noninteractive ] || refuse "no DEBIAN_FRONTEND" "$@"
           [ "${NEEDRESTART_MODE:-}" = l ] || refuse "needrestart may restart services of the host (NEEDRESTART_MODE is not l)" "$@"
@@ -174,6 +175,7 @@ case $T in
     esac ;;
   machinectl)
     [ "$1" = shell ] && [ "$2" = "$DAEMON_USER@" ] && [ "$3" = "$SETUPTOOL" ] && [ "$4" = install ] && [ $# = 4 ] || refuse "$@"
+    [ -z "${STUB_MACHINECTL_LIES:-}" ] || { echo "[ERROR] the setup tool failed" >&2; exit 0; } # machinectl shell reports success although the tool failed
     grep -q "enable-linger $DAEMON_USER" "$W/linger" 2>/dev/null || { echo "machinectl: no user manager" >&2; exit 1; }
     mkdir -p "$DAEMON_HOME/.config/systemd/user"; : > "$DAEMON_HOME/.config/systemd/user/docker.service"
     echo "[INFO] Installed docker.service successfully." ;;
@@ -192,7 +194,11 @@ case $T in
         case "$1" in
           cat) echo "Cannot use --machine= with cat" >&2; refuse "cat with --machine: $*" ;;
           daemon-reload) [ $# = 1 ] || refuse "$@" ;;
+          reset-failed) [ "$mach" = "$DAEMON_USER" ] && [ "$2" = docker ] && [ $# = 2 ] || refuse "$@"; echo reset-failed >> "$W/units.log" ;;
+          is-active) [ "$mach" = "$DAEMON_USER" ] && [ "$2" = --quiet ] && [ "$3" = docker ] && [ $# = 3 ] || refuse "$@"; [ -f "$W/run/docker-active" ] ;;
           restart) [ "$mach" = "$DAEMON_USER" ] && [ "$2" = docker ] && [ $# = 2 ] || refuse "restart of anything but cirak-ws's docker: $mach $*"
+            if [ -n "${STUB_START_LIMIT:-}" ] && ! grep -q '^reset-failed' "$W/units.log" 2>/dev/null; then echo "Job for docker.service failed: start request repeated too quickly" >&2; exit 1; fi
+            [ -z "${STUB_DAEMON_NO_START:-}" ] || exit 0 # the unit is "started" and the daemon dies: nothing is active, no socket is made
             mkdir -p "$W/run"; touch "$W/run/docker-active"
             set_meta "$SOCK_DIR" "$DAEMON_USER" "$DAEMON_USER" 710 directory
             set_meta "$SOCK" "$DAEMON_USER" "$DAEMON_USER" 660 socket
@@ -200,13 +206,21 @@ case $T in
             [ -z "${STUB_MOVE_DOCKER:-}" ] || printf 'MainPID=999\nActiveEnterTimestampMonotonic=777\n' > "$W/units/docker.service.show"
             [ -z "${STUB_MOVE_MANAGER:-}" ] || printf 'MainPID=998\nActiveEnterTimestampMonotonic=7\n' > "$W/units/user@1000.service.show"
             [ -z "${STUB_MOVE_FIREWALL:-}" ] || { echo "chain forward {}" >> "$W/nft.rules"; echo "-A FORWARD -j DROP" >> "$W/iptables.rules"; } ;;
-          enable) [ "$mach" = "$DAEMON_USER" ] && [ "$2" = docker ] && [ $# = 2 ] || refuse "$@"; touch "$W/run/docker-enabled" ;;
+          enable) [ "$mach" = "$DAEMON_USER" ] && [ "$2" = docker ] && [ $# = 2 ] || refuse "$@"; mkdir -p "$W/run"; touch "$W/run/docker-enabled" ;;
           is-enabled) [ "$mach" = "$DAEMON_USER" ] && [ "$2" = --quiet ] && [ "$3" = docker ] && [ $# = 3 ] || refuse "$@"; [ -f "$W/run/docker-enabled" ] ;;
           disable) [ "$mach" = "$DAEMON_USER" ] && [ "$2" = --now ] && [ "$3" = docker ] && [ $# = 3 ] || refuse "$@"; /bin/rm -f "$W/run/docker-enabled" "$W/run/docker-active" ;;
           *) refuse "$@" ;;
         esac ;;
       *) refuse "$@" ;;
     esac ;;
+  journalctl)
+    [ "$1" = --user ] && [ "$2" = "--machine=$DAEMON_USER@.host" ] && [ "$3" = -u ] && [ "$4" = docker ] && [ "$5" = -n ] && [ "$6" = 25 ] && [ "$7" = --no-pager ] && [ $# = 7 ] || refuse "$@"
+    [ -f "$W/journal" ] && cat "$W/journal"; exit 0 ;;
+  dockerd)
+    [ "$1" = --version ] && [ $# = 1 ] || refuse "$@"
+    [ "$(who)" = "$DAEMON_USER" ] || refuse "dockerd run by $(who)"
+    [ "${STUB_DOCKERD_VERSION:-29.1.3}" != none ] || { echo "dockerd: command not found" >&2; exit 127; }
+    printf 'Docker version %s, build 0123abc\n' "${STUB_DOCKERD_VERSION:-29.1.3}" ;;
   docker)
     [ "${DOCKER_HOST:-}" = "unix://$SOCK" ] || refuse "DOCKER_HOST=${DOCKER_HOST:-}"
     can_path "$(who)" r "$SOCK" && can_path "$(who)" w "$SOCK" || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }
@@ -224,7 +238,7 @@ case $T in
   cirak)
     # a program the Bridge's user can replace is never run by root
     [ "$(who)" != root ] || refuse "cirak run as root: $*"
-    [ "$1" = doctor ] && [ "$2" = --from-unit ] && [ $# = 3 ] || refuse "$@"
+    [ "$1" = doctor ] && [ $# = 1 ] || refuse "$@" # plain doctor: --from-unit asks the system manager, and the Bridge is a user unit
     [ -f "$W/doctor.out" ] && cat "$W/doctor.out"
     exit "${STUB_DOCTOR_EXIT:-0}" ;;
   # nft without -s prints the counters of every rule, and they move with every packet: the script must ask for the stateless listing

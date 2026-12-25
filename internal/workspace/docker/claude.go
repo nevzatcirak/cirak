@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"path/filepath"
 	"regexp"
@@ -282,11 +283,19 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 			return nil, err
 		}
 	}
+	// the processes that are there before this run: they are not its (ADR-038 A7). A list that cannot be read leaves the baseline nil, and the witness then proves nothing.
+	var baseline reapBaseline
+	if s.witness == nil && s.p.cfg.ReapFromOutside {
+		var berr error
+		if baseline, berr = s.p.reapSnapshot(ctx, s.id); berr != nil {
+			log.Printf("workspace: reap baseline unavailable, this run cannot be proven ended: %v", berr) // the error text is the engine's constant text, never the daemon's
+		}
+	}
 	id, err := s.eng.CreateExec(ctx, ContainerName(s.id), body)
 	if err != nil {
 		return nil, fail(err)
 	}
-	s.p.ownAdd(id)
+	s.p.ownAddRun(id)
 	conn, br, err := s.eng.StartExec(ctx, id)
 	if err != nil {
 		s.p.ownDrop(id)
@@ -294,9 +303,13 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	}
 	c := newChild(s.eng, id, conn, br)
 	c.release = func() { s.p.ownDrop(id) }
-	if s.witness != nil {
+	switch {
+	case s.witness != nil:
 		ws, w := s.id, s.witness
 		c.witness = func(ctx context.Context) (bool, error) { return w(ctx, ws) }
+	case s.p.cfg.ReapFromOutside:
+		ws, p, base := s.id, s.p, baseline
+		c.witness = func(ctx context.Context) (bool, error) { return p.reapedFromOutside(ctx, ws, base) }
 	}
 	if i, err := s.eng.InspectExec(ctx, id); err == nil {
 		c.pid = i.Pid

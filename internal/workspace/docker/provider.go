@@ -50,6 +50,10 @@ type Config struct {
 	// released only when the marker, the wrapper's normal exit and this witness all agree. nil (the mechanism is a maintainer decision, task #1173 DESIGN-QUESTION) means
 	// no run is ever proven reaped: its execution ends unknown and the guard stays held.
 	ClaudeReapWitness func(ctx context.Context, id workspace.ID) (bool, error)
+	// ReapFromOutside makes the provider prove a Claude run's end itself, from the daemon's process list of the container (reap.go, ADR-038 A7): the baseline is taken when the run
+	// starts and the rule is applied when it ended. It is what the running Bridge sets. ClaudeReapWitness, when set, is used instead (a test's witness); with neither, no run is ever
+	// proven ended and its execution ends unknown.
+	ReapFromOutside bool
 	// OpenCode is slice W3's; nil keeps the provider as W2 built it.
 	OpenCode *OpenCodeConfig
 	// Egress is the egress proxy for every template whose harness calls a model (D106); nil means OpenCode's ProxyImage is read, and without either there is no proxy.
@@ -79,6 +83,7 @@ type Provider struct {
 	relayQ    []string
 	relaySet  map[string]struct{}
 	ownMu     sync.Mutex
+	ownRun    map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
 	own       map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
 	fmu       sync.Mutex
 	fwds      map[workspace.ID]Forwarder // the open forwarders (W3)

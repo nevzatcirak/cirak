@@ -541,3 +541,9 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 .tr-md pre { overflow-x: auto; padding: var(--space-2); background: var(--surface-low); border: 1px solid var(--hairline); white-space: pre; }
 .tr-md code { overflow-wrap: anywhere; }
 .tr-md pre code { overflow-wrap: normal; }
+
+/* ADR-038 A6 TF1b: the workspace pages. Cards and chips of the session pages; nothing here fixes a width. */
+.ws-card h2 { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
+.ws-card ul { margin: 0; padding-left: var(--space-4); }
+.ws-card code, .ws-meta { overflow-wrap: anywhere; }
+.ws-meta { margin: 0 0 var(--space-2); }

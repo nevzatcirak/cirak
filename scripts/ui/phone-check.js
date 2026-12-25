@@ -16,9 +16,9 @@ const { chromium } = require('playwright-core');
 
 const BASE = process.env.BASE || 'http://127.0.0.1:18616';
 const U = process.env.SESSION || '716f2b8a-1c3d-4e5f-8a9b-0c1d2e3f4a5b';
-const pages = ['/', '/sessions', '/sessions?archived=1', '/executions', '/catalog', '/audit', '/health', '/profiles', '/profiles/default', '/workers/add',
+const pages = ['/', '/sessions', '/sessions?archived=1', '/executions', '/catalog', '/audit', '/health', '/profiles', '/profiles/default', '/workspaces', '/workspaces/ws_aaaaaaaaaaaaaaaaaaaaaaaaaa', '/workspaces/ws_cccccccccccccccccccccccccc', '/workers/add',
   '/workers/b/extensions', '/session/claudecode/' + U, '/session/claudecode/' + U + '/transcript', '/session/opencode/ses_demo0001'];
-const widths = (process.argv[2] || '390,320').split(',').map(Number);
+const widths = (process.argv[2] || '390,360,320').split(',').map(Number);
 const shotDir = process.argv[3] || '';
 const verbose = process.argv[4] === 'v';
 
