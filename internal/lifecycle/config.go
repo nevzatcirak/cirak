@@ -38,9 +38,12 @@ const (
 
 // Defaults (ADR-022 section 8, accepted as proposed by D16 Q3).
 const (
-	DefaultCreatePerHour   = 10
-	DefaultArchivePerHour  = 10
-	DefaultMaxSessions     = 20
+	DefaultCreatePerHour  = 10
+	DefaultArchivePerHour = 10
+	DefaultMaxSessions    = 20
+	// BoundRootMaxDepth is the subdirectory depth of the root of a workspace bound to a cloned project (ADR-022 A1 WP1): a project is one repository, so a session may start in it or
+	// two levels below it.
+	BoundRootMaxDepth      = 2
 	DefaultMaxTotalSession = 50
 	// ADR-036 guards 5 and 8 (D65 Q1, Q5): the archive-first window and the hourly cap in SESSIONS removed.
 	DefaultDeletePerHour          = 20
@@ -115,6 +118,9 @@ type Root struct {
 	// Template is ADR-038 section 6.6's `template`: the name of a workspace template of workspace.templates_file. Empty is a host root. Only the
 	// name's shape is checked here; that the provider is not host and that the template exists is the cross-check of internal/workspace.
 	Template string
+	// Bound is true only for the root of a workspace that is bound to a cloned project (ADR-022 A1 WP1): it is made by the binding layer at call time, never read from the
+	// configuration file, and it is not one of Config.Roots. Its path is <projects.clone_root>/<project>.
+	Bound bool
 }
 
 // Allows reports whether the root grants mode.

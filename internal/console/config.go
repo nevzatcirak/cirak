@@ -19,6 +19,8 @@ const (
 	EnvProjectsSocket   = "CIRAK_CONSOLE_PROJECTS_SOCKET"
 	EnvExtensionsSocket = "CIRAK_CONSOLE_EXTENSIONS_SOCKET"
 	EnvProfilesSocket   = "CIRAK_CONSOLE_PROFILES_SOCKET"
+	// EnvWorkspacesSocket is console.workspaces_socket (ADR-038 A6 TF1c): the Bridge's dedicated workspace start and stop socket.
+	EnvWorkspacesSocket = "CIRAK_CONSOLE_WORKSPACES_SOCKET"
 	// EnvGitHubClientID is console.github_client_id: the public client id of the maintainer's OAuth app for the GitHub device flow (ADR-038 A4 CN5). Not a secret; read by the Bridge.
 	EnvGitHubClientID    = "CIRAK_CONSOLE_GITHUB_CLIENT_ID"
 	EnvWorkersSocket     = "CIRAK_CONSOLE_WORKERS_SOCKET"
@@ -36,6 +38,7 @@ type Config struct {
 	ProjectsSocket   string     // console.projects_socket: the Bridge's projects socket (ADR-033 S5); empty means the gate is read-only
 	ExtensionsSocket string     // console.extensions_socket: the Bridge's worker-extension approval socket (D85 item 4); empty means that one template is off
 	ProfilesSocket   string     // console.profiles_socket: the Bridge's harness profile socket (ADR-038 A2 HP1); empty means the two profile templates are off
+	WorkspacesSocket string     // console.workspaces_socket: the Bridge's workspace start and stop socket (ADR-038 A6 TF1c); empty means the two workspace templates are off
 	WorkersSocket    string     // console.workers_socket: the Bridge's add-worker socket (D91, task #1448); empty means that one template is off
 	Hosts            []string   // console.hosts: lower-case DNS names
 	GateSecretFile   string     // console.gate_secret_file
@@ -45,7 +48,7 @@ type Config struct {
 // ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
 // It parses the structured value and lower-cases the hosts; Validate is the start refusal.
 func ConfigFromEnv(env func(string) string) (Config, error) {
-	c := Config{Listen: env(EnvListen), TLSCert: env(EnvTLSCert), TLSKey: env(EnvTLSKey), Socket: env(EnvSocket), ProjectsSocket: env(EnvProjectsSocket), ExtensionsSocket: env(EnvExtensionsSocket), WorkersSocket: env(EnvWorkersSocket), ProfilesSocket: env(EnvProfilesSocket), GateSecretFile: env(EnvGateSecretFile)}
+	c := Config{Listen: env(EnvListen), TLSCert: env(EnvTLSCert), TLSKey: env(EnvTLSKey), Socket: env(EnvSocket), ProjectsSocket: env(EnvProjectsSocket), ExtensionsSocket: env(EnvExtensionsSocket), WorkersSocket: env(EnvWorkersSocket), ProfilesSocket: env(EnvProfilesSocket), WorkspacesSocket: env(EnvWorkspacesSocket), GateSecretFile: env(EnvGateSecretFile)}
 	if h := env(EnvHosts); h != "" {
 		for _, e := range strings.Split(h, ",") {
 			c.Hosts = append(c.Hosts, strings.ToLower(strings.TrimSpace(e)))
@@ -111,6 +114,16 @@ func (c Config) Validate() error {
 		}
 		if c.ProfilesSocket == c.Socket || c.ProfilesSocket == c.ProjectsSocket || c.ProfilesSocket == c.ExtensionsSocket { // the workers socket's check above already refuses the same path both ways
 			return errors.New("console.profiles_socket must not be the dashboard, projects or extensions socket (nor the workers socket): each write surface has its own socket")
+		}
+	}
+	if c.WorkspacesSocket != "" {
+		if !filepath.IsAbs(c.WorkspacesSocket) || filepath.Clean(c.WorkspacesSocket) != c.WorkspacesSocket {
+			return errors.New("console.workspaces_socket must be an absolute, clean path")
+		}
+		for _, other := range []string{c.Socket, c.ProjectsSocket, c.ExtensionsSocket, c.WorkersSocket, c.ProfilesSocket} {
+			if c.WorkspacesSocket == other {
+				return errors.New("console.workspaces_socket must not be the dashboard, projects, extensions, workers or profiles socket: each write surface has its own socket")
+			}
 		}
 	}
 	if len(c.Hosts) == 0 {

@@ -312,8 +312,8 @@ func TestAnUnreachableOrOversizeProjectsSocketIsABadGateway(t *testing.T) {
 	}
 }
 
-func TestOnlyNinePostTemplatesExist(t *testing.T) {
-	if got := WriteTemplates(); len(got) != 9 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/workers/{name}/extensions/approve" || got[3] != "/workers/add" || got[4] != "/profiles/{name}" || got[5] != "/profiles/{name}/secrets/{secret}" || got[6] != "/profiles/{name}/opencode" || got[7] != "/profiles/{name}/connect/{account}" || got[8] != "/profiles/{name}/connect/{account}/cancel" {
+func TestOnlyElevenPostTemplatesExist(t *testing.T) {
+	if got := WriteTemplates(); len(got) != 11 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/workers/{name}/extensions/approve" || got[3] != "/workers/add" || got[4] != "/profiles/{name}" || got[5] != "/profiles/{name}/secrets/{secret}" || got[6] != "/profiles/{name}/opencode" || got[7] != "/profiles/{name}/connect/{account}" || got[8] != "/profiles/{name}/connect/{account}/cancel" || got[9] != "/workspaces/{id}/start" || got[10] != "/workspaces/{id}/stop" {
 		t.Fatalf("write templates: %v", got)
 	}
 	// every path the gate allows for a read, and a spread of neighbours, refuses a POST without a call to either socket; the only POSTs that reach the

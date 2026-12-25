@@ -249,6 +249,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pw.Close()
+	wireProjectBindings(lc, wsrt, pw, claude, policy) // ADR-022 A1 WP1: the workspaces of cloned projects
 	pw.apply(mcpServer, projectSessionsEnabled(env, pw), claudeRootCheck(env, nil, claude != nil, policy, cfgLoaded.path))
 	log.Print(pw.summary())
 	if pw != nil {
@@ -307,6 +308,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer prsock.Close()
+	// ADR-038 A6 TF1c: the dedicated workspaces socket for the console's two workspace templates (start, stop); inert unless console.workspaces_socket is set.
+	wspsock, err := openWorkspacesSocket(env, workspacesServiceFromEnv(env, wsrt), cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer wspsock.Close()
 	// D91 (task #1448): the add-worker socket, and the end of an add whose restart brought this Bridge up.
 	wsvc := workerAddServiceFromEnv(env, cfg.readOnly)
 	wsock, err := openWorkersSocket(env, wsvc, cfg.readOnly)

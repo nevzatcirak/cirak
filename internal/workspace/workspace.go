@@ -79,6 +79,8 @@ type Spec struct {
 	Root     string // the lifecycle root path the sessions live under (a host path): absolute and clean
 	Template string // a name from workspace.templates_file; empty for a host root (a root without a template stays host mode)
 	Worker   string // optional: the ADR-035 worker the secrets belong to
+	// Binding is ADR-022 A1 WP1: set when the workspace is the one of a cloned project (Root is then <projects.clone_root>/<Project>); the zero value for a configured templated root.
+	Binding Binding
 }
 
 // Workspace is a created workspace.
@@ -91,6 +93,8 @@ type Workspace struct {
 	Status   Status
 	// Orphaned is true for a container that carries this Bridge's labels but is unknown to workspaces.json (ADR-038 7.3): reported, never deleted.
 	Orphaned bool
+	// Binding is the project the workspace is bound to (ADR-022 A1 WP1); the zero value when it is the workspace of a configured templated root.
+	Binding Binding
 }
 
 // Endpoint is where a workspace's OpenCode server is reached: the URL and a REFERENCE to its credential (a name or a file path),

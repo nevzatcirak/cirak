@@ -54,6 +54,12 @@ type WorkspaceRecord struct {
 	Profile        string
 	ProfileVersion int
 	ProfileFiles   []string
+	// ADR-022 A1 WP1: the binding to a cloned project: its registry name, the `remote` when it was bound and the identity of the project directory then. Empty: the workspace of a
+	// configured templated root, which is every earlier file.
+	Project       string
+	ProjectRemote string
+	RootDev       uint64
+	RootIno       uint64
 }
 
 // EffectiveTemplateVersion is the recorded template version, 1 for a record that never stored one.
@@ -81,6 +87,11 @@ type workspaceEntry struct {
 	Profile        string   `json:"profile,omitempty"`
 	ProfileVersion int      `json:"profile_version,omitempty"`
 	ProfileFiles   []string `json:"profile_files,omitempty"`
+	// the binding is written only when there is one, so a record without it is byte-identical to every earlier file
+	Project       string `json:"project,omitempty"`
+	ProjectRemote string `json:"project_remote,omitempty"`
+	RootDev       uint64 `json:"root_dev,omitempty"`
+	RootIno       uint64 `json:"root_ino,omitempty"`
 }
 
 type workspacesFile struct {
@@ -95,6 +106,8 @@ var (
 	wsOptionPattern   = regexp.MustCompile(`^[a-z]+(:[a-z0-9._/-]+)+$`)
 	wsProfilePattern  = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 	wsProfileFilePat  = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+	wsProjectPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	wsRemotePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 	wsStates          = map[string]bool{"creating": true, "running": true, "stopped": true, "dormant": true, "deleted": true, "failed": true}
 )
 
@@ -118,6 +131,9 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 		return errors.New("bad template version")
 	}
 	if err := validProfileState(r); err != nil {
+		return err
+	}
+	if err := validBindingState(r); err != nil {
 		return err
 	}
 	if err := validOptionSet(r.Options); err != nil {
@@ -144,6 +160,21 @@ func validProfileState(r WorkspaceRecord) error {
 		if !wsProfileFilePat.MatchString(n) || (i > 0 && r.ProfileFiles[i-1] >= n) {
 			return errors.New("bad profile file list")
 		}
+	}
+	return nil
+}
+
+// validBindingState accepts no binding at all, or a project name with its remote, and the identity of the project directory: an inode is never zero, and the root of a bound workspace
+// is exactly `<dir>/<project>`, so a record whose root does not end in its project name is refused.
+func validBindingState(r WorkspaceRecord) error {
+	if r.Project == "" {
+		if r.ProjectRemote != "" || r.RootDev != 0 || r.RootIno != 0 {
+			return errors.New("binding state without a project")
+		}
+		return nil
+	}
+	if !wsProjectPattern.MatchString(r.Project) || r.Project == "." || r.Project == ".." || !wsRemotePattern.MatchString(r.ProjectRemote) || r.RootIno == 0 || filepath.Base(r.Root) != r.Project {
+		return errors.New("bad binding state")
 	}
 	return nil
 }
@@ -366,7 +397,8 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 		c, err1 := time.Parse(timeLayout, e.CreatedAt)
 		u, err2 := time.Parse(timeLayout, e.UpdatedAt)
 		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt,
-			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain, Profile: e.Profile, ProfileVersion: e.ProfileVersion, ProfileFiles: e.ProfileFiles}
+			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain, Profile: e.Profile, ProfileVersion: e.ProfileVersion, ProfileFiles: e.ProfileFiles,
+			Project: e.Project, ProjectRemote: e.ProjectRemote, RootDev: e.RootDev, RootIno: e.RootIno}
 		if err1 != nil || err2 != nil || validWorkspaceRecord(r) != nil {
 			return errors.New("bad entry")
 		}
@@ -383,7 +415,8 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 	for _, r := range sortedWorkspaces(recs) {
 		out.Workspaces = append(out.Workspaces, workspaceEntry{ID: r.ID, Template: r.Template, Root: r.Root, Worker: r.Worker, State: r.State,
 			CreatedAt: r.CreatedAt.UTC().Format(timeLayout), UpdatedAt: r.UpdatedAt.UTC().Format(timeLayout), Receipt: r.Receipt,
-			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles})
+			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
+			Project: r.Project, ProjectRemote: r.ProjectRemote, RootDev: r.RootDev, RootIno: r.RootIno})
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
