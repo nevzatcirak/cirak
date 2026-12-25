@@ -74,7 +74,7 @@ func (f *fakeWS) Create(_ context.Context, s workspace.Spec) (workspace.Workspac
 	if f.quota {
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
 	}
-	w := workspace.Workspace{ID: s.ID, Root: s.Root, Template: s.Template, Status: workspace.StatusStopped}
+	w := workspace.Workspace{ID: s.ID, Root: s.Root, Template: s.Template, Status: workspace.StatusStopped, Binding: s.Binding}
 	f.byID[s.ID] = w
 	if f.failNext != nil {
 		e := f.failNext

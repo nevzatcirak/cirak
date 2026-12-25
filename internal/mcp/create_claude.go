@@ -77,8 +77,11 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		if !root.Allows(lifecycle.ModeCreate) {
 			return refuse(execution.Fail("FORBIDDEN", "the root does not allow create_session"))
 		}
-		if err := c.auth.CheckRoot(ctx, root.Path); err != nil {
-			return refuse(authRefusal(err))
+		// a root bound to a cloned project was admitted by the binding layer at the top of this call (its record, the registry, the directory identity); CheckRoot is the configured roots'
+		if !root.Bound {
+			if err := c.auth.CheckRoot(ctx, root.Path); err != nil {
+				return refuse(authRefusal(err))
+			}
 		}
 	} else if grant, err = c.auth.Authorize(ctx, dir, lifecycle.ModeCreate); err != nil {
 		return refuse(authRefusal(err))
@@ -188,14 +191,25 @@ func (c *CreateConfig) checkClaudeCaps(ctx context.Context, s *Server, target *l
 		return sessionLimit("the number of existing Claude sessions could not be established (cap state unknown); no session was created")
 	}
 	perRoot, total := 0, 0
-	for _, sess := range list {
-		dir := sess.Root
-		if c.ws != nil { // a session in a workspace counts under the root whose workspace it is (WIRE-1e)
-			if r, ok := c.ws.RootOf(dir); ok {
-				dir = r
+	var rootOf func(string) (string, bool)
+	if c.ws != nil {
+		rootOf = c.ws.RootOf
+		if rr, ok := c.ws.(RootResolvers); ok {
+			var err error
+			if rootOf, err = rr.RootResolver(ctx); err != nil { // the bound workspaces are read once, not once per session
+				return sessionLimit("the sessions of the bound workspaces could not be counted (cap state unknown); no session was created")
 			}
 		}
+	}
+	for _, sess := range list {
+		dir := sess.Root
 		in := false
+		if rootOf != nil { // a session in a workspace counts under the root whose workspace it is (WIRE-1e), a bound project's root (ADR-022 A1) included
+			if r, ok := rootOf(dir); ok {
+				dir = r
+				in = true // RootOf answers only for the workspace of a configured templated root or of a bound project
+			}
+		}
 		for _, r := range c.cfg.Roots {
 			if within(r.Path, dir) {
 				in = true

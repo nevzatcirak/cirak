@@ -9,6 +9,18 @@ import (
 // ADR-038 section 6.4 (W1): the registry is the provider-neutral face of workspaces.json. A state file that is unreadable or corrupt refuses every
 // workspace operation (fail closed, with a closed reason and never the file's text) and leaves host roots unaffected: a host root never reads it.
 
+// Binding is ADR-022 A1's binding of a workspace to a cloned project (WP1, task #1810): the project's name, the registry's `remote` when it was bound and the identity of the project
+// directory then. The zero value means none: the workspace is the one of a configured templated root.
+type Binding struct {
+	Project string // the registry name; the root is always <projects.clone_root>/<Project>
+	Remote  string // "<org>/<repo>" as the registry held it when the project was bound
+	Dev     uint64 // st_dev and st_ino of the project directory when it was bound
+	Ino     uint64
+}
+
+// Bound reports whether the workspace is bound to a project.
+func (b Binding) Bound() bool { return b.Project != "" }
+
 // Record is one stored workspace.
 type Record struct {
 	ID        ID
@@ -23,6 +35,8 @@ type Record struct {
 	Profile        string
 	ProfileVersion int
 	ProfileFiles   []string
+	// ADR-022 A1 WP1: the binding to a cloned project; the zero value for the workspace of a configured templated root.
+	Binding Binding
 }
 
 // StateStore is the persistent store of records; internal/overlay's Store is the production one (wired by the first provider that creates workspaces).
