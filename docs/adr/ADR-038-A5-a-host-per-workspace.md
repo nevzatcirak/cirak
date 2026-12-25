@@ -497,7 +497,9 @@ bounds and the 20 requests per second are **starting values** chosen here to be 
   of `internal/workspace/portrule/testdata/rule.txt`, the table the rule and the record are tested against.
 - **`cirak-ws-run listening`** (no argument; anything else is 125) reads `/proc/net/tcp` and `/proc/net/tcp6` of the container's own network namespace and prints the local ports in
   state `0A` (LISTEN) that the rule accepts, sorted, each once, at most 32, one per line, nothing else (no address, process or inode); no readable table is exit 1 and one fixed line, an empty
-  answer is exit 0. Nothing calls it yet (the card's **Scan**, PT9).
+  answer is exit 0. Nothing calls it yet (the card's **Scan**, PT9). **The cap keeps the 32 lowest ports, and that stays** (FIX-1818, R1818-E #1830 P3-1 on #1819): a process in the
+  container that listens on 32 low ports can crowd an application out of the card's suggestions, but the list is a hint only (the record decides what opens, and the operator can type a
+  port), and a "more than 32" word would change the subcommand's answer that PT9 is still to read; PT9 may ask for it then.
 - **`cirak-ws-run version` prints `cirak-ws-run 2`**: the start probe (VP1) asks for exit 0 only, so an old volume still starts workspaces, and the number is how the operator tells the two
   wrappers apart. The runbook (`docs/runbooks/ADR-038-A1-docker-live-check.md` 3.3) says how to see which wrapper a volume holds, that an old one answers `relay 3000` and `listening` with
   `refused command line` and exit 125 (fail closed), and that a workspace keeps the directory its container was made with (`Start` reuses the container).
