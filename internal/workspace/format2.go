@@ -12,7 +12,7 @@ import (
 // validated strictly (unknown, duplicate, miscased and null are refused, as in format 1) and a format 1 file loads exactly as before (the new keys are unknown to it).
 // Nothing here calls a daemon or a registry: it is parsing and state.
 
-var templateKeys2 = []string{"version", "image", "harnesses", "limits", "egress", "secrets", "provider", "description_for_chat", "hidden_from_chat", "toolchain", "registries", "apps",
+var templateKeys2 = []string{"version", "image", "harnesses", "limits", "egress", "egress_sets", "secrets", "provider", "description_for_chat", "hidden_from_chat", "toolchain", "registries", "apps",
 	"lifecycle", "ready_pool", "questions", "profile", "rights"}
 
 const (
