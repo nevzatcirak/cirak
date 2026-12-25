@@ -268,6 +268,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkExtensionsSocketOwner(rep, env, uid, extensionsProcNet)
 	checkProfiles(rep, env, uid, extensionsProcNet, time.Now())
 	checkWorkersSocketOwner(rep, env, uid, extensionsProcNet)
+	checkWorkspacesSocket(rep, env, uid, extensionsProcNet)
 	checkDoctorAcknowledge(rep, env)
 	checkPermission(rep, env)
 	checkLiveness(rep, env)
@@ -692,7 +693,7 @@ func contains(list []string, want string) bool {
 // secret, the TLS key and certificate, and the console socket. The live ~/.config 0775 refusal of the gate was not caught before.
 func checkConsolePaths(rep *report, env func(string) string, uid int) {
 	for _, k := range []struct{ name, env string }{{"console.gate_secret_file", "CIRAK_CONSOLE_GATE_SECRET_FILE"}, {"console.tls_key", "CIRAK_CONSOLE_TLS_KEY"},
-		{"console.tls_cert", "CIRAK_CONSOLE_TLS_CERT"}, {"console.socket", "CIRAK_CONSOLE_SOCKET"}, {"console.projects_socket", "CIRAK_CONSOLE_PROJECTS_SOCKET"}, {"console.extensions_socket", "CIRAK_CONSOLE_EXTENSIONS_SOCKET"}, {"console.workers_socket", "CIRAK_CONSOLE_WORKERS_SOCKET"}} {
+		{"console.tls_cert", "CIRAK_CONSOLE_TLS_CERT"}, {"console.socket", "CIRAK_CONSOLE_SOCKET"}, {"console.projects_socket", "CIRAK_CONSOLE_PROJECTS_SOCKET"}, {"console.extensions_socket", "CIRAK_CONSOLE_EXTENSIONS_SOCKET"}, {"console.workers_socket", "CIRAK_CONSOLE_WORKERS_SOCKET"}, {"console.workspaces_socket", "CIRAK_CONSOLE_WORKSPACES_SOCKET"}} {
 		p := env(k.env)
 		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
 			continue // unset, or refused by the console's own validation

@@ -1,0 +1,242 @@
+package main
+
+// ADR-038 A6 TF1c: the Bridge's half of the console's workspace start and stop. The dedicated workspaces socket (console.workspaces_socket) has TWO templates,
+// POST /workspaces/{id}/start and POST /workspaces/{id}/stop, and nothing else: no create, no delete, no wake, no page. It asks the lifecycle manager (wslife.Manager.StartNow
+// and StopNow), which keeps the start cap, the health check, the busy refusal and its own transition audit lines. Everything the socket says is a closed word. No MCP tool reaches
+// it, and the Claude deny list names its directory (it changes what runs on the host as the Bridge's user).
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/admin"
+	"github.com/nevzatcirak/cirak/internal/console"
+	"github.com/nevzatcirak/cirak/internal/profiles"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// workspaceActor is the whole of what the socket may ask: the two calls of the lifecycle manager. It has no delete, no wake and no create.
+type workspaceActor interface {
+	StartNow(ctx context.Context, id workspace.ID) error
+	StopNow(ctx context.Context, id workspace.ID) error
+}
+
+// workspacesAudit is one AUDIT line of an action (ADR-033 section 2 shape): who, which workspace, its template, the closed action, the outcome and a closed reason. Never a path, a
+// container, a daemon text or a body.
+type workspacesAudit struct {
+	Operator, Workspace, Template, Action, Outcome, Reason string
+}
+
+func slogWorkspacesAudit(a workspacesAudit) {
+	attrs := []any{"event", "workspace_action", "source", "console_socket", "operator", a.Operator, "workspace", a.Workspace, "action", a.Action, "outcome", a.Outcome}
+	for _, kv := range [][2]string{{"template", a.Template}, {"reason", a.Reason}} {
+		if kv[1] != "" {
+			attrs = append(attrs, kv[0], kv[1])
+		}
+	}
+	slog.Info("workspace console", attrs...)
+}
+
+type workspacesService struct {
+	actor    workspaceActor
+	audit    func(workspacesAudit)
+	userGate func() (word, detail string)
+	// template names the record's template for the audit line; "" when it cannot be read (the line then has none).
+	template func(context.Context, workspace.ID) string
+}
+
+// workspacesServiceFromEnv is nil, never a typed nil, without a docker runtime and its lifecycle manager: a workspace cannot be started by a Bridge that has none.
+func workspacesServiceFromEnv(env func(string) string, rt *workspaceRuntime) *workspacesService {
+	actor := rt.Actions()
+	if actor == nil {
+		return nil
+	}
+	svc := &workspacesService{actor: actor, audit: slogWorkspacesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet)}
+	svc.template = registryTemplate(rt.Registry().Get)
+	return svc
+}
+
+// registryTemplate names a workspace's template for the audit line: the record's, when it can be read and has the template-name shape, else "" (a line without one).
+func registryTemplate(get func(context.Context, workspace.ID) (workspace.Record, error)) func(context.Context, workspace.ID) string {
+	return func(ctx context.Context, id workspace.ID) string {
+		r, err := get(ctx, id)
+		if err != nil || !wsTemplateShape.MatchString(r.Template) {
+			return ""
+		}
+		return r.Template
+	}
+}
+
+// Actions is the manager's two calls, or nil when there is no runtime or no manager.
+func (r *workspaceRuntime) Actions() workspaceActor {
+	if r == nil || r.life == nil || r.life.mgr == nil {
+		return nil
+	}
+	return r.life.mgr
+}
+
+func (s *workspacesService) ownerGate() (word, detail string) {
+	if s.userGate == nil {
+		return gateOwnerUnknown, "no same-user gate is configured"
+	}
+	return s.userGate()
+}
+
+var (
+	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop)$`)
+	wsTemplateShape = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	wsReasonShape   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
+)
+
+const wsBodyMax = 4 << 10
+
+// ServeHTTP is the whole socket: every check before the manager is asked.
+func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a := workspacesAudit{}
+	refuse := func(status int, code, reason string) {
+		a.Outcome, a.Reason = "refused", reason
+		s.audit(a)
+		writeExtJSON(w, status, map[string]any{"error_code": code, "reason": reason})
+	}
+	if op := r.Header.Get("X-Cirak-Operator"); profOperatorShape.MatchString(op) {
+		a.Operator = op
+	}
+	m := wsPath.FindStringSubmatch(r.URL.Path)
+	if m == nil || r.URL.RawQuery != "" || r.URL.RawPath != "" {
+		a.Outcome, a.Reason = "refused", "path"
+		s.audit(a)
+		writeExtJSON(w, http.StatusNotFound, map[string]any{"error_code": "NOT_FOUND", "reason": "path"})
+		return
+	}
+	a.Workspace, a.Action = m[1], m[2]
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		refuse(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method")
+		return
+	}
+	if a.Operator == "" {
+		refuse(http.StatusForbidden, "FORBIDDEN", "operator")
+		return
+	}
+	// ADR-040 3.1, asked on every action: a deployment that became same-user after the start refuses (fail closed). The harness that could reach this socket is the reason.
+	if word, detail := s.ownerGate(); word != "" {
+		log.Printf("workspaces socket: action refused (%s): %s", word, detail)
+		refuse(http.StatusForbidden, "FORBIDDEN", word)
+		return
+	}
+	if ct := r.Header.Values("Content-Type"); len(ct) != 1 || ct[0] != "application/json" {
+		refuse(http.StatusBadRequest, "INVALID_INPUT", "content_type")
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wsBodyMax))
+	if err != nil {
+		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
+		return
+	}
+	if !profiles.DecodeConnect(raw) { // exactly `{}`
+		refuse(http.StatusBadRequest, "INVALID_INPUT", "json")
+		return
+	}
+	id := workspace.ID(a.Workspace)
+	// the action runs on a context of its own: a browser or a gate that hangs up must not abort a start half way (its health wait is the manager's own bound)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), lifeStartTimeout)
+	defer cancel()
+	if s.template != nil {
+		a.Template = s.template(ctx, id)
+	}
+	if a.Action == "start" {
+		err = s.actor.StartNow(ctx, id)
+	} else {
+		err = s.actor.StopNow(ctx, id)
+	}
+	if err != nil {
+		status, code, reason := workspaceErrorAnswer(err)
+		refuse(status, code, reason)
+		return
+	}
+	a.Outcome = "accepted"
+	s.audit(a)
+	writeExtJSON(w, http.StatusOK, map[string]any{})
+}
+
+// workspaceErrorAnswer maps a manager error to a status, a closed code and a closed reason; an error that is not a workspace error, a code outside the table and a reason of another
+// shape are all workspace_unavailable: nothing a daemon or a check said is passed on.
+func workspaceErrorAnswer(err error) (int, string, string) {
+	var we *workspace.Error
+	if !errors.As(err, &we) {
+		return http.StatusInternalServerError, "INTERNAL", "workspace_unavailable"
+	}
+	reason := we.Reason
+	if !wsReasonShape.MatchString(reason) {
+		reason = "workspace_unavailable"
+	}
+	switch we.Code {
+	case workspace.CodeForbidden:
+		if reason == workspace.ReasonUnknown {
+			return http.StatusNotFound, "NOT_FOUND", reason
+		}
+		return http.StatusConflict, "CONFLICT", reason
+	case workspace.CodeInvalid:
+		return http.StatusBadRequest, "INVALID_INPUT", reason
+	case workspace.CodeUpstream:
+		return http.StatusServiceUnavailable, "UPSTREAM_FAILURE", reason
+	}
+	return http.StatusInternalServerError, "INTERNAL", "workspace_unavailable"
+}
+
+type workspacesSocket struct{ srv *http.Server }
+
+// openWorkspacesSocket serves the workspaces socket when console.workspaces_socket is set. Unset: nil, nil. Set without a docker runtime: an error (a socket that can start nothing
+// is a misconfiguration), except in a read-only process, which opens no write socket and is ignored with a log line, as is a deployment the same-user rule refuses (ADR-040 3.1): the
+// gate's POST then answers 502.
+func openWorkspacesSocket(env func(string) string, svc *workspacesService, readOnly bool) (*workspacesSocket, error) {
+	path := env(console.EnvWorkspacesSocket)
+	if path == "" {
+		return nil, nil
+	}
+	for _, other := range []string{"CIRAK_ADMIN_SOCKET", "CIRAK_DASHBOARD_SOCKET", console.EnvProjectsSocket, console.EnvExtensionsSocket, console.EnvProfilesSocket, console.EnvWorkersSocket} {
+		if env(other) == path {
+			return nil, errors.New("console.workspaces_socket must not be the admin, dashboard, projects, extensions, profiles or workers socket: every write surface has its own socket")
+		}
+	}
+	if readOnly {
+		log.Printf("console.workspaces_socket ignored: a read-only process opens no write socket")
+		return nil, nil
+	}
+	if svc == nil {
+		return nil, errors.New("console.workspaces_socket is set but workspace.provider is not docker (or its lifecycle manager is not running): nothing can be started")
+	}
+	if word, detail := svc.ownerGate(); word != "" {
+		log.Printf("console.workspaces_socket not opened (%s): %s", word, detail)
+		return nil, nil
+	}
+	ln, err := admin.Listen(path, os.Geteuid())
+	if err != nil {
+		return nil, err
+	}
+	// the write bound is longer than the manager's own (a start waits for the health check), so that the answer of a slow start is still written
+	srv := &http.Server{Handler: svc, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: lifeStartTimeout + 30*time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
+	go func(ln net.Listener) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("workspaces socket: %v", err)
+		}
+	}(ln)
+	log.Printf("workspaces socket (ADR-038 A6 TF1c, two POST templates) listening on %s", path)
+	return &workspacesSocket{srv: srv}, nil
+}
+
+// Close stops serving. It is safe on a nil value.
+func (p *workspacesSocket) Close() {
+	if p == nil {
+		return
+	}
+	_ = p.srv.Close()
+}
