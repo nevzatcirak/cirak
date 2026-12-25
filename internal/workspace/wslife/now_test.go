@@ -3,6 +3,7 @@ package wslife
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -254,5 +255,57 @@ func TestStopNowWithoutAnAuditLineStopsNothing(t *testing.T) {
 	w.auditErr["attempt"] = errors.New("disk full")
 	if err := w.m.StopNow(context.Background(), wsA); err == nil || w.has("stop") != 0 {
 		t.Fatalf("err %v log %v", err, w.log)
+	}
+}
+
+// FIX-1821 (R1821-C P2-1, R1820-E P2-1): a start guard refuses to start a stopped workspace whose seed is not finished (a workspace that was created and not yet seeded cannot be
+// seeded once it has run). The guard is asked in the one place every start passes, before the cap, the daemon and the health check; the refusal is a closed word and an audit line, and
+// nothing the guard said is passed on.
+func TestAStartGuardRefusesBeforeTheCapTheDaemonAndTheHealthCheck(t *testing.T) {
+	w := newWorld(t, Config{WorkspaceStartPerHour: 1})
+	ctx := context.Background()
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	var asked []workspace.ID
+	guardErr := errors.New("/srv/clone/secret-path says no")
+	w.m.d.StartGuard = func(_ context.Context, id workspace.ID) error { asked = append(asked, id); return guardErr }
+	for name, call := range map[string]func() error{
+		"StartNow": func() error { return w.m.StartNow(ctx, wsA) },
+		"Prompt": func() error {
+			return w.m.Prompt(ctx, wsA, func(context.Context) error { t.Error("a prompt was sent"); return nil })
+		},
+	} {
+		err := call()
+		wantReason(t, err, workspace.CodeForbidden, ReasonNotSeeded)
+		if err != nil && strings.Contains(err.Error(), "secret-path") {
+			t.Errorf("%s: the guard's text reached the caller: %v", name, err)
+		}
+	}
+	if len(asked) != 2 || asked[0] != wsA {
+		t.Fatalf("asked %v", asked)
+	}
+	if w.has("start") != 0 || w.has("health") != 0 || w.status_(wsA) != workspace.StatusStopped {
+		t.Fatalf("log %v status %s: a refused start reached the daemon", w.log, w.status_(wsA))
+	}
+	if len(w.audit) != 2 || w.audit[0] != "refused start refused not_seeded" || w.audit[1] != "refused start refused not_seeded" {
+		t.Fatalf("audit %q", w.audit)
+	}
+	// the refusals did not use the cap (one start an hour): with the guard gone the start goes through
+	w.m.d.StartGuard = nil
+	if err := w.m.StartNow(ctx, wsA); err != nil {
+		t.Fatalf("after the guard: %v", err)
+	}
+}
+
+// A workspace that already runs needs no start, so the guard is not asked: a seed cannot be undone by a call that starts nothing.
+func TestAStartGuardIsNotAskedForAWorkspaceThatRuns(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, time.Hour)
+	asked := 0
+	w.m.d.StartGuard = func(context.Context, workspace.ID) error { asked++; return errors.New("no") }
+	if err := w.m.StartNow(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 0 {
+		t.Fatalf("asked %d times", asked)
 	}
 }

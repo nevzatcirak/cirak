@@ -29,6 +29,10 @@ type Deps struct {
 	// Kind is the provider's kind ("host" or "docker"); a host workspace is never deleted.
 	Kind        string
 	ArtifactDir string
+	// StartGuard is asked before a stopped workspace is started, by every start the manager makes (a prompt's autostart and the console's Start), before the start cap, the daemon and the
+	// health check. A non-nil answer refuses the start as FORBIDDEN workspace_not_seeded and one audit line; what the guard said is never passed on (ADR-022 A1 WP2: a created, unseeded
+	// workspace that is started can never be seeded). Nil asks nothing.
+	StartGuard  func(ctx context.Context, id workspace.ID) error
 	Health      func(ctx context.Context, id workspace.ID) error // nil refuses every start: no prompt is ever sent to a workspace nobody checked
 	HealthWait  time.Duration                                    // 60 s when zero (section 6.2)
 	HealthEvery time.Duration                                    // the poll interval, 1 s when zero
@@ -407,6 +411,10 @@ func (m *Manager) ensureRunning(ctx context.Context, id workspace.ID, reason str
 			}
 		}
 	case workspace.StatusStopped:
+		if g := m.d.StartGuard; g != nil && g(ctx, id) != nil {
+			_ = m.line(ctx, PhaseRefused, Line{Transition: "start", Outcome: "refused", Reason: "not_seeded", Workspace: id})
+			return &workspace.Error{Code: workspace.CodeForbidden, Reason: ReasonNotSeeded}
+		}
 		if !m.allowStart() {
 			_ = m.line(ctx, PhaseRefused, Line{Transition: "start", Outcome: "refused", Reason: "start_cap", Workspace: id})
 			return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
