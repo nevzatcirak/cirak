@@ -11,6 +11,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nevzatcirak/cirak/internal/claudewire"
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -70,11 +71,29 @@ func TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart(t *tes
 	id := workspaceIDFor(e2eBridge, project)
 	wsDir := filepath.Join(r.state, string(id))
 
-	// 1. create_session on the clone's path: bound, seeded between the create and the first start, then the session
-	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "root": project, "idempotency_key": "rehearsal-proj-0001"})
+	// 0. Chat is offered the project by name: bindable (a clone, a default template and a wired seeder). The rig's Bridge has no OpenCode upstream, so list_catalog itself cannot answer
+	// here (it lists native sessions first, UPSTREAM_FAILURE); the source the tool calls is asked directly, and the tool's own filter is pinned in internal/mcp.
+	var catalog mcp.ProjectOpenLister
+	listed := func() []mcp.CatalogProject { t.Helper(); return catalog.ChatProjects(context.Background()) }
+	catalog = chatProjects{b: wsbind.New(cloneRoot, []string{"acme"}, reg, workspace.NewRegistry(r.store), nil), reg: listReg{reg}, tpl: "go-worker", wired: func() bool { return r.ens.seederWired() }}
+	if ps := listed(); len(ps) != 1 || ps[0] != (mcp.CatalogProject{Name: "api", State: "bindable"}) {
+		t.Fatalf("the catalog's projects before the create: %v", ps)
+	}
+
+	// 1. create_session{project: "api"} (a name, never a path): bound, seeded between the create and the first start, then the session; the answer tells what Chat may be told
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "rehearsal-proj-0001"})
 	sid, _ := created["session_id"].(string)
 	if !strings.HasPrefix(sid, "claudecode:") {
 		t.Fatalf("create_session = %v", created)
+	}
+	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "main" || w["can_push"] == true || w["created"] != true || w["id"] != string(id) {
+		t.Errorf("the workspace of the answer: %v", created["workspace"])
+	}
+	if _, has := created["root"]; has {
+		t.Errorf("the project form told a root: %v", created)
+	}
+	if ps := listed(); len(ps) != 1 || ps[0] != (mcp.CatalogProject{Name: "api", State: "bound"}) {
+		t.Errorf("the catalog's projects after the create: %v", ps)
 	}
 	if b, _ := os.ReadFile(filepath.Join(wsDir, "seed")); strings.TrimSpace(string(b)) != "done" {
 		t.Fatalf("the seed marker is %q", b)

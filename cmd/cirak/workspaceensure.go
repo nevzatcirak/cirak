@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -198,13 +199,26 @@ var errEnsureRefused = &workspace.Error{Code: workspace.CodeInvalid, Reason: wor
 // WorkDir makes sure the root's workspace exists and runs, and returns the host path of the session directory in it, with the workspace ID. The workspace is found in the
 // provider's own list first (a lost answer never makes a second one) and created only when it is not there; a stopped one is started.
 func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (string, workspace.ID, error) {
+	dir, id, _, err := e.workDir(ctx, root, subdir)
+	return dir, id, err
+}
+
+// ensured is what one WorkDir learned of the workspace: whether this call made it, its template and its status after the start.
+type ensured struct {
+	created  bool
+	template string
+	status   workspace.Status
+}
+
+func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (string, workspace.ID, ensured, error) {
+	var got ensured
 	tpl, ok := e.roots[root]
 	bound := false
 	if !ok && e.isBoundRoot(root) {
 		ok, bound = true, true
 	}
 	if !ok || !filepath.IsAbs(root) || filepath.Clean(root) != root || !cleanSubdir(subdir) {
-		return "", "", errEnsureRefused
+		return "", "", got, errEnsureRefused
 	}
 	id := workspaceIDFor(e.bridge, root)
 	l := e.lockOf(root, bound)
@@ -212,14 +226,14 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 	case l <- struct{}{}:
 		defer func() { <-l }()
 	case <-ctx.Done():
-		return "", "", ctx.Err()
+		return "", "", got, ctx.Err()
 	}
 	parent := ctx
 	ctx, cancel := context.WithTimeout(parent, e.timeout)
 	defer cancel()
 	list, err := e.p.List(ctx)
 	if err != nil {
-		return "", "", err
+		return "", "", got, err
 	}
 	var have *workspace.Workspace
 	for i := range list {
@@ -233,15 +247,15 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		name, _ := e.binder.NameOf(root)
 		var err error
 		if cand, err = e.binder.Resolve(name); err != nil {
-			return "", "", err
+			return "", "", got, err
 		}
 		if have != nil {
 			tpl = have.Template
 		} else if tpl = e.bindTemplate; tpl == "" {
-			return "", "", &wsbind.Refusal{Reason: ReasonNotBound}
+			return "", "", got, &wsbind.Refusal{Reason: ReasonNotBound}
 		}
 		if !e.seederWired() { // new or existing: a bound workspace is served only where its seed can be checked and, when it is not done, made
-			return "", "", &wsbind.Refusal{Reason: ReasonSeederNotWired}
+			return "", "", got, &wsbind.Refusal{Reason: ReasonSeederNotWired}
 		}
 		if have == nil {
 			n := 0
@@ -251,25 +265,26 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 				}
 			}
 			if n >= e.maxProjects {
-				return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
+				return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
 			}
 		}
 	}
 	if have != nil && (have.Root != root || have.Template != tpl || have.Binding != cand.Binding) {
 		// the fixed ID names this root's workspace; another root or template under it is not this workspace's: fail closed, never started or used (review #1539 P3-2)
-		return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
+		return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 	}
 	if have == nil {
 		if bound {
 			if e.bindAudit == nil || e.bindAudit(ctx, cand.Binding.Project, tpl, e.bindOrigin) != nil {
-				return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+				return "", "", got, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 			}
 		}
 		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl, Binding: cand.Binding})
 		if err != nil {
-			return "", "", withReasonWords(err)
+			return "", "", got, withReasonWords(err)
 		}
 		have = &w
+		got.created = true
 	}
 	// the seed has a bound of its own (Seeder.Timeout, ten minutes by default): a copy may take longer than the ensure's two minutes, and what follows it gets a fresh bound
 	var seedCand *wsbind.Candidate
@@ -278,17 +293,20 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 	}
 	ran, err := e.seedBeforeStart(parent, id, seedCand, have.Status)
 	if err != nil {
-		return "", "", err
+		return "", "", got, err
 	}
 	if ran {
 		var c2 context.CancelFunc
 		ctx, c2 = context.WithTimeout(parent, e.timeout)
 		defer c2()
 	}
+	got.template = have.Template
+	got.status = have.Status
 	if have.Status != workspace.StatusRunning {
 		if err := e.p.Start(ctx, id); err != nil {
-			return "", "", err
+			return "", "", got, err
 		}
+		got.status = workspace.StatusRunning
 	}
 	work := filepath.Join(e.state, string(id), "work")
 	dir := work
@@ -298,15 +316,15 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		if e.cuid != nil {
 			c, err := e.cuid(ctx, id)
 			if err != nil {
-				return "", "", err
+				return "", "", got, err
 			}
 			want = docker.WorkDefaultACL(e.bridgeUID, c)
 		}
 		if err := e.mkSub(work, subdir, want); err != nil {
-			return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+			return "", "", got, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 		}
 	}
-	return dir, id, nil
+	return dir, id, got, nil
 }
 
 // seedBeforeStart makes sure a project's workspace holds its repository before it is started (ADR-022 A1 section 5): the order is Create, seed, Start, and the container has never run
@@ -531,17 +549,68 @@ type createWorkspaces struct{ e *workspaceEnsurer }
 func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {
 	dir, id, err := c.e.WorkDir(ctx, root, subdir)
 	if err != nil {
-		var rf *wsbind.Refusal
-		if errors.As(err, &rf) {
-			return "", "", &mcp.WorkspaceError{Reason: rf.Reason, Err: err}
-		}
-		var we *workspace.Error
-		if errors.As(err, &we) {
-			return "", "", &mcp.WorkspaceError{Reason: we.Reason, Err: err}
-		}
-		return "", "", err
+		return "", "", c.refusal(err)
 	}
 	return dir, string(id), nil
+}
+
+func (c createWorkspaces) refusal(err error) error {
+	var rf *wsbind.Refusal
+	if errors.As(err, &rf) {
+		return &mcp.WorkspaceError{Reason: rf.Reason, Err: err}
+	}
+	var we *workspace.Error
+	if errors.As(err, &we) {
+		return &mcp.WorkspaceError{Reason: we.Reason, Err: err}
+	}
+	return err
+}
+
+// ProjectWorkDir is WorkDir for a project's workspace and says what the Chat answer says of it (mcp.ProjectWorkspaces). Nothing is seeded before WP2, so Seeded is false and no
+// branch is told; a push needs a seeded repository, so CanPush is false too.
+func (c createWorkspaces) ProjectWorkDir(ctx context.Context, root, subdir string) (string, string, mcp.WorkspaceView, error) {
+	dir, id, got, err := c.e.workDir(ctx, root, subdir)
+	if err != nil {
+		return "", "", mcp.WorkspaceView{}, c.refusal(err)
+	}
+	// Seeded is what the marker says NOW (never assumed from the call having returned): `done`. The branch is the one the seed's clone has, read from the new .git/HEAD; the container
+	// user owns that file, so it is read through os.Root, at most 256 bytes, only as `ref: refs/heads/<name>`, and mcp.SafeBranch still checks it before it is told. CanPush stays false:
+	// a push needs a login in the profile, which nothing here reads (DQ of #1835): a seeded workspace says `no_github_login`, an untrusted one `untrusted_template`.
+	v := mcp.WorkspaceView{State: string(got.status), Created: got.created, Reason: "not_seeded"}
+	if sd := c.e.seeder; sd != nil && sd.seeded != nil {
+		state := filepath.Join(c.e.state, string(id))
+		if ok, err := sd.seeded(state); err == nil && ok {
+			v.Seeded, v.Reason = true, "no_github_login" // nothing reads a profile login yet: a seeded workspace cannot push
+			v.Branch = seededBranch(filepath.Join(state, "work"))
+			if workspace.IsUntrusted(got.template) {
+				v.Reason = "untrusted_template"
+			}
+		}
+	}
+	return dir, string(id), v, nil
+}
+
+// seededBranch is the branch name of the repository in work/ (`ref: refs/heads/<name>` in .git/HEAD), or "" when it is not one (a detached HEAD, a file of another shape, any error). The
+// work directory is the container user's, so what is in it is data: it is opened through os.Root (nothing leaves work/), read to at most 256 bytes and checked for its one shape.
+func seededBranch(work string) string {
+	r, err := os.OpenRoot(work)
+	if err != nil {
+		return ""
+	}
+	defer r.Close()
+	f, err := r.Open(".git/HEAD")
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	buf := make([]byte, 256)
+	n, _ := io.ReadFull(f, buf)
+	line := strings.TrimSuffix(string(buf[:n]), "\n")
+	name, ok := strings.CutPrefix(line, "ref: refs/heads/")
+	if !ok || name == "" || strings.ContainsAny(name, "\r\n\x00") {
+		return ""
+	}
+	return name
 }
 
 func (c createWorkspaces) RootOf(dir string) (string, bool) { return c.e.RootOf(dir) }

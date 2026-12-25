@@ -656,3 +656,52 @@ func TestNoToolTakesOrReturnsASecretOrAProfileBody(t *testing.T) {
 		}
 	}
 }
+
+// ADR-022 A1 WP3: list_catalog lists the projects Chat may open: a name and one state word, nothing else.
+type fakeProjectList struct{ in []CatalogProject }
+
+func (f fakeProjectList) ChatProjects(context.Context) []CatalogProject { return f.in }
+
+func TestCatalogListsProjectsByNameAndOneStateWordOnly(t *testing.T) {
+	e := newCatalogEnv(t, nil)
+	if c := e.mustCall(args{}); c.Projects != nil {
+		t.Errorf("a catalog without a lister has projects: %+v", c.Projects)
+	} else if b, _ := json.Marshal(c); strings.Contains(string(b), "projects") {
+		t.Errorf("the key is present without projects: %s", b)
+	}
+	in := []CatalogProject{{Name: "api", State: "bound"}, {Name: "db", State: "bindable"}, {Name: "../etc", State: "bound"}, {Name: "x", State: "/srv/clones/x"}, {Name: "y", State: ""}, {Name: "A b", State: "bindable"}}
+	for i := 0; i < 250; i++ {
+		in = append(in, CatalogProject{Name: fmt.Sprintf("p%d", i), State: "bindable"})
+	}
+	e.s.Catalog.Projects = fakeProjectList{in}
+	c := e.mustCall(args{})
+	if len(c.Projects) != maxCatalogProjects || c.Projects[0] != (CatalogProject{Name: "api", State: "bound"}) || c.Projects[1] != (CatalogProject{Name: "db", State: "bindable"}) || c.Projects[2].Name != "p0" {
+		t.Errorf("projects: %d %+v", len(c.Projects), c.Projects[:3])
+	}
+	b, _ := json.Marshal(c)
+	var generic map[string]any
+	_ = json.Unmarshal(b, &generic)
+	for _, p := range generic["projects"].([]any) {
+		for k := range p.(map[string]any) {
+			if k != "name" && k != "state" {
+				t.Errorf("a project carries the key %q", k)
+			}
+		}
+	}
+	if ty := reflect.TypeOf(CatalogProject{}); ty.NumField() != 2 {
+		t.Errorf("CatalogProject has %d fields", ty.NumField())
+	}
+	if lt := reflect.TypeOf((*ProjectOpenLister)(nil)).Elem(); lt.NumMethod() != 1 || lt.Method(0).Name != "ChatProjects" {
+		t.Errorf("the lister has a method beyond the list")
+	}
+}
+
+// Review #1870 P3-3: a source that is hostile (a name that is not a project name, a state that is not one of the two words) is filtered by the catalog itself, not trusted.
+func TestTheCatalogFiltersAHostileProjectSource(t *testing.T) {
+	e := newCatalogEnv(t, nil)
+	e.s.Catalog.Projects = fakeProjectList{[]CatalogProject{{Name: "../x", State: "bound"}, {Name: "ok", State: "secret"}, {Name: "fine", State: "bindable"}}}
+	c := e.mustCall(args{})
+	if len(c.Projects) != 1 || c.Projects[0] != (CatalogProject{Name: "fine", State: "bindable"}) {
+		t.Errorf("%+v", c.Projects)
+	}
+}

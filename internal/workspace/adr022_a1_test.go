@@ -68,9 +68,9 @@ func TestADR022A1StatesTheDecisionsTheTaskNames(t *testing.T) {
 		// the review round (#1799, #1800, task #1803)
 		"cannot be archived today", "`causeNoRoot`", "`WorkspaceSessions.RootOf(sess.Root)`", "**do not call `Authorize` on the workspace path**", "no new D-item and no new DESIGN-QUESTION", "**WP4**",
 		"an injected conversation onboards an attacker's repository and binds it", "`onboard_repository`", "`projects.remote_allow`", "never a wide list", "**This is why the recommended default is `untrusted`**",
-		"a tracked symlink or FIFO", "`ProjectRemote`", "per-project lock", "`git --version`", "**2.45.1**", "`git_too_old`", "No `transfer.fsckObjects` here", "`--no-local`",
+		"a tracked symlink or FIFO", "`ProjectRemote`", "per-project lock", "`git --version`", "`git_too_old`", "No `transfer.fsckObjects` here", "`--no-local`",
 		"`Nlink > 1`", "one mapped uid for every workspace", "D115", "`filter=evil`", "**will** run git by absolute path", "`--no-pager --no-ext-diff --no-textconv`", "`GIT_CONFIG_GLOBAL=/dev/null`",
-		"`^[A-Za-z0-9._/-]{1,100}$`", "`cirak config check` **warns**", "(D114 decided that Chat may bind; this is not reopened.)",
+		"`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`", "`cirak config check` **warns**", "(D114 decided that Chat may bind; this is not reopened.)",
 		// D117 (task #1810)
 		"**D117**", "**not the maintainer's answers**", "**Decided by D117: the key option**", "**Decided by D117: (a)**", "**Decided by D117: accepted for WP2**", "**WP5**", "has **no login** in it", "**unset in the product**")
 	if strings.Contains(s, "(a) **No**: only the console binds") {
@@ -88,7 +88,7 @@ func TestADR022A1StatesTheDecisionsTheTaskNames(t *testing.T) {
 			recipe = l
 		}
 	}
-	for _, w := range []string{" clone --no-hardlinks --template= --no-tags --single-branch -- ", "-c protocol.file.allow=always", "-c core.hooksPath=/dev/null", "-c core.fsmonitor=false"} {
+	for _, w := range []string{" clone --no-local --no-hardlinks --template= --no-tags --single-branch -- ", "-c protocol.file.allow=always", "-c core.hooksPath=/dev/null", "-c core.fsmonitor=false"} {
 		if !strings.Contains(recipe, w) {
 			t.Errorf("the recipe command lacks %q: %s", w, recipe)
 		}
@@ -191,6 +191,9 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		}
 	}
 	sec12 := s[strings.Index(s, "## 12. As built"):]
+	if i := strings.Index(sec12, "\n## 13."); i > 0 {
+		sec12 = sec12[:i]
+	}
 	for _, w := range []string{"## 12. As built: WP1 (task #1810)", "`Policy.AllowsBoundWorkspace`", "never reaches `Authorizer.Authorize` or `CheckRoot`", "`workspace_bind`", "`workspace_not_bound`",
 		"`root_replaced`", "**Not built (and where it goes).**", "**Not verified here.**", "byte-identical to every earlier file", "`lifecycle.BoundRootMaxDepth` = 2", "`Seeded`, `Branch` and anything else of WP2 are **not** in the record"} {
 		if !strings.Contains(sec12, w) {
@@ -236,6 +239,58 @@ func TestADR022A1IsPointedToFromA6(t *testing.T) {
 	a22Need(t, "A6", string(b), "ADR-022-A1-workspaces-for-cloned-projects.md", "task #1796", "templated-root step")
 }
 
+// Review #1809 (task #1817): each of these is pinned in the section that says it, as a whole sentence, so that an edit that removes it from there cannot hide behind the same words elsewhere.
+func a22Between(t *testing.T, s, from, to string) string {
+	t.Helper()
+	i := strings.Index(s, from)
+	if i < 0 {
+		t.Fatalf("no %q", from)
+	}
+	r := s[i+len(from):]
+	j := strings.Index(r, to)
+	if j < 0 {
+		t.Fatalf("no %q after %q", to, from)
+	}
+	return r[:j]
+}
+
+func TestADR022A1TheReview1809PointsAreInTheSectionsThatOwnThem(t *testing.T) {
+	s := a22Text(t)
+	sec2 := a22Between(t, s, "\n## 2. The binding", "\n## 3.")
+	sec3 := a22Between(t, s, "\n## 3. What a hostile input", "\n## 4.")
+	sec5 := a22Between(t, s, "\n## 5. The content", "\n## 6.")
+	sec6 := a22Between(t, s, "\n## 6. Chat", "\n## 7.")
+	sec8 := a22Between(t, s, "\n## 8. Slices", "\n## 9.")
+	// P3-2: the two sentences A's mutants removed
+	a22Need(t, "section 2 (admission)", sec2, "its `remote` still passes `projects.remote_allow` **and equals `ProjectRemote`** (a registry entry that now names another remote is a different project: inert)")
+	a22Need(t, "section 2 (archive)", sec2, "**So a workspace's sessions cannot be archived today**, for a configured templated root or any other")
+	a22Need(t, "section 3 (row)", sec3, "`remote` is compared with `ProjectRemote` at every admission: a different one is **inert**")
+	// P2-1: the mechanism of the version question, and what is gone
+	a22Need(t, "section 5 (version)", sec5, "no security floor; the seed clones with `--no-local`", "Ubuntu 24.04 prints `2.43.0`", "a **feature floor fixed in the code, 2.30**", "**not** a security floor", "No operator key, no `dpkg-query`",
+		"**UNVERIFIED (from memory, not run, no network):**", "`workspace.min_git`", "clone --no-local --no-hardlinks --template=")
+	if strings.Contains(s, "2.45.1") && !strings.Contains(sec5, "refused `git --version` below 2.45.1") {
+		t.Error("2.45.1 is still a floor somewhere")
+	}
+	// P3-1: WP4's plumbing
+	row := a22Between(t, sec8, "| **WP4** |", "\n")
+	a22Need(t, "the WP4 row", row, "`ArchiveConfig`", "`internal/mcp/archive.go:56-64`", "`CreateConfig.SetWorkspaces`", "`Catalog.Roots.RootOf`", "`catalog.go:235`", "adds that source rather than reuse")
+	// P3-3: the branch
+	a22Need(t, "section 6", sec6, "`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`", "`branch_unknown: true`", "text chosen by whoever controls the remote", "never inside a sentence it writes")
+	// P3-4: what the lock protects
+	row2 := a22Between(t, sec8, "| **WP2** |", "\n")
+	a22Need(t, "the WP2 row", row2, "it protects **a second seed of the same project**", "a fake git that counts clones and expects 1", "accepted for `2.43.0`")
+}
+
+func TestADR022A1Section13RecordsWP3(t *testing.T) {
+	s := a22Text(t)
+	i := strings.Index(s, "\n## 13. As built: WP3 (task #1835)")
+	if i < 0 {
+		t.Fatal("no section 13")
+	}
+	a22Need(t, "section 13", s[i:], "`project` with `root` is `INVALID_INPUT`", "**false**", "`not_seeded`", "`SafeBranch`", "**Tool contract.**", "`bindable` only when `workspace.default_template` is set",
+		"**After FIX-1825 (task #1844).**", "**The form is part of the idempotency fingerprint", "`IDEMPOTENCY_CONFLICT`", "`seeder_not_wired`", "DESIGN-QUESTIONs on #1835", "**Not built.**", "never reported as having the repository when it does not")
+}
+
 func TestADR022A1Section12FailsClosedUntilASeederExists(t *testing.T) {
 	s := a22Text(t)
 	i := strings.Index(s, "## 12. As built: WP1")
@@ -252,5 +307,5 @@ func TestADR022A1Section14RecordsTheJoin(t *testing.T) {
 		t.Fatal("no section 14")
 	}
 	a22Need(t, "section 14", s[i:], "`workspaceSeeder.source` is gone", "`wsbind.Candidate`", "**Readiness is derived, there is no setter**", "seederWired()", "`useSeeder` and the `seederReady` flag are removed",
-		"**closed by default (D120; closes P2-X of #1847)**", "`Binder.BoundIDs`", "**no marker** is refused", "**and in `Wake`**", "**What WP3 (#1839) still has to do**", "`TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart`", "**No new branch is made**", "**UNVERIFIED:**")
+		"**closed by default (D120; closes P2-X of #1847)**", "`Binder.BoundIDs`", "**no marker** is refused", "**and in `Wake`**", "**What WP3 (#1839) still had to do, and now does (task #1877, JOIN-WP3).**", "`seededBranch`", "`chatProjects.wired`", "`TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart`", "**No new branch is made**", "**UNVERIFIED:**")
 }
