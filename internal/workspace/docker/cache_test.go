@@ -337,3 +337,70 @@ func TestClearCacheEmptiesOnlyTheCacheOfAStoppedWorkspace(t *testing.T) {
 	// an unknown workspace
 	wantErr(t, r.p.ClearCache(ctx, wsB), workspace.CodeForbidden, workspace.ReasonUnknown)
 }
+
+// the mount is the cache only when it is this workspace's own directory, read-write, bound: anything else at that path is not "has a cache"
+func TestCacheStateCountsOnlyTheWorkspacesOwnReadWriteBind(t *testing.T) {
+	ctx := context.Background()
+	for name, mod := range map[string]func(map[string]any){
+		"another source": func(m map[string]any) { m["Source"] = filepath.Join(state, string(wsB), "cache") },
+		"read-only":      func(m map[string]any) { m["ReadOnly"] = true },
+		"a volume":       func(m map[string]any) { m["Type"] = "volume" },
+	} {
+		r := newWorkRig(t, "work")
+		hc := hostCfg(r.container())
+		for _, m := range hc["Mounts"].([]any) {
+			if mm := m.(map[string]any); mm["Target"] == ContainerCache {
+				mod(mm)
+			}
+		}
+		if st, err := r.p.CacheState(ctx, wsA); err != nil || st.Mounted {
+			t.Errorf("%s: %+v %v", name, st, err)
+		}
+	}
+}
+
+// the production file system: the walk stops at the limit and never follows a link, and clearing keeps the directory, removes what is inside and never follows a link out
+func TestTheProductionFileSystemTotalsAndClearsATreeWithoutFollowingLinks(t *testing.T) {
+	if _, ok := OSFS().(TreeSizer); !ok {
+		t.Skip("no tree total on this platform")
+	}
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, make([]byte, 5000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(root, "cache")
+	if err := os.MkdirAll(filepath.Join(cache, "a", "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"a/one", "a/b/two"} {
+		if err := os.WriteFile(filepath.Join(cache, f), make([]byte, 1000), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(cache, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(outside), filepath.Join(cache, "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	ts := OSFS().(TreeSizer)
+	if n, err := ts.TreeBytes(cache, 1<<30); err != nil || n != 2000 {
+		t.Fatalf("total %d %v: files only, links not followed", n, err)
+	}
+	if n, err := ts.TreeBytes(cache, 1000); err != nil || n < 1000 || n > 1000 {
+		t.Fatalf("a walk that stops at the limit: %d %v", n, err)
+	}
+	if err := OSFS().(CacheClearer).ClearDir(cache); err != nil {
+		t.Fatal(err)
+	}
+	if es, err := os.ReadDir(cache); err != nil || len(es) != 0 {
+		t.Fatalf("after clearing: %v %v: the directory stays and is empty", es, err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("clearing followed a link out: %v", err)
+	}
+	if err := OSFS().(CacheClearer).ClearDir(filepath.Join(root, "missing")); err == nil {
+		t.Error("clearing a directory that is not there says nothing")
+	}
+}

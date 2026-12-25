@@ -1052,6 +1052,7 @@ func TestASecretMountSourceMustBeInsideTheWorkspaceDirectory(t *testing.T) {
 		"a relative path":                "opencode.password",
 		"the Docker socket":              "/var/run/docker.sock",
 		"an unclean path inside":         state + "/" + string(wsA) + "//opencode.password",
+		"inside the cache (HOME-CACHE)":  state + "/" + string(wsA) + "/cache/opencode.password", // a container writes there: a link planted in it could make the daemon bind another file
 	} {
 		r := newRig(t, func(c *Config) { c.SecretPath = func(workspace.ID) (string, bool) { return src, true } })
 		_, err := r.p.Create(ctx, spec)
