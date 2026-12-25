@@ -539,7 +539,11 @@ func (e *Executor) preflight(r *run) error {
 	r.root = s.Root
 	if r.ctr != nil {
 		// D101 item 3: the CLI in the container reports its own cwd, so the identity check is against the container path
-		r.m = claudecode.NewMachine(claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools})
+		cfg := claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools}
+		if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and permission mode dontAsk
+			cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), "dontAsk"
+		}
+		r.m = claudecode.NewMachine(cfg)
 	}
 	return nil
 }
@@ -571,7 +575,8 @@ func (e *Executor) containerViewOf(dir string) (ContainerView, bool, error) {
 		return ContainerView{}, true, refused
 	}
 	v, ok := cm.ContainerView(dir)
-	if !ok || !claudecode.ContainerWorkDir(v.Dir) || !filepath.IsAbs(v.ClaudeHost) || filepath.Clean(v.ClaudeHost) != v.ClaudeHost || v.ClaudeHost == "/" {
+	if !ok || !claudecode.ContainerWorkDir(v.Dir) || !filepath.IsAbs(v.ClaudeHost) || filepath.Clean(v.ClaudeHost) != v.ClaudeHost || v.ClaudeHost == "/" ||
+		(v.Rights != "" && v.Rights != RightsRead && v.Rights != RightsWork) {
 		return ContainerView{}, true, refused
 	}
 	return v, true, nil

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,20 @@ func rehearsalClaude() int {
 		_, _ = f.Write(append(b, '\n'))
 	}
 	reply := fmt.Sprintf("seen %d earlier turn(s) in %s", earlier, ccwd)
+	wrote, ran := false, false
+	if prompt == "write a file and run a command" && mode == "dontAsk" && slicesHas(tools, "Bash") && slicesHas(tools, "Write") { // a work run (WS-WRITE): the work tool set under dontAsk, as the init event reports it
+		wrote = os.WriteFile(filepath.Join(cwd, "made.txt"), []byte("written by the run\n"), 0o644) == nil
+		ran = exec.Command("/bin/sh", "-c", "echo ran > ran.txt").Run() == nil
+		reply = fmt.Sprintf("%s; wrote=%v ran=%v", reply, wrote, ran)
+	} else if prompt == "what files are here" {
+		names := ""
+		if es, err := os.ReadDir(cwd); err == nil {
+			for _, e := range es {
+				names += e.Name() + " "
+			}
+		}
+		reply += "; files: " + names
+	}
 	rec("user", prompt)
 	rec("assistant", reply)
 	_ = f.Close()
@@ -117,6 +132,9 @@ func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 	t.Helper()
 	c := newCSCheck(t)
 	c.roots = []string{r.root}
+	if r.readRoot != "" {
+		c.roots = append(c.roots, r.readRoot)
+	}
 	locks := filepath.Join(realDir(t), "locks")
 	if err := os.Mkdir(locks, 0o700); err != nil {
 		t.Fatal(err)
@@ -140,7 +158,7 @@ func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 	rt.installInto(harness)
 	policy, err := newPolicy(func(k string) string {
 		if k == "CIRAK_ALLOWED_ROOTS" {
-			return r.root
+			return strings.Join(c.roots, string(os.PathListSeparator))
 		}
 		return ""
 	})
@@ -150,7 +168,7 @@ func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 	wireClaudeRootAdmission(harness, policy)
 
 	cfgPath := filepath.Join(realDir(t), "lifecycle.json")
-	if err := os.WriteFile(cfgPath, []byte(`{"roots":[{"path":"`+r.root+`","modes":["create"],"template":"go-worker","max_depth":2}]}`), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(`{"roots":[`+lifecycleRoots(r)+`]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	lc, err := openLifecycle(func(k string) string {
@@ -341,4 +359,22 @@ func TestRehearsalAWorkspaceSessionFromCreateToInterruptOverMCP(t *testing.T) {
 	prompt(cs2, "rehearsal-send-0005", "after the interrupt")
 }
 
+func slicesHas(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
 var _ = runner.ExecSpawner{}
+
+// lifecycleRoots is the roots of the rehearsal's lifecycle configuration: the rig's root (go-worker) and, when it has one, its read root (go-read).
+func lifecycleRoots(r *e2eRig) string {
+	s := `{"path":"` + r.root + `","modes":["create"],"template":"go-worker","max_depth":2}`
+	if r.readRoot != "" {
+		s += `,{"path":"` + r.readRoot + `","modes":["create"],"template":"go-read","max_depth":2}`
+	}
+	return s
+}

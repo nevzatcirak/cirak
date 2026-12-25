@@ -395,7 +395,16 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]string{"message": "no such container"})
 			return
 		}
-		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels}, "State": d.stateOf(c)}
+		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels, "User": c.Body["User"], "Cmd": c.Body["Cmd"], "Entrypoint": c.Body["Entrypoint"]}, "State": d.stateOf(c)}
+		if hc, ok := c.Body["HostConfig"].(map[string]any); ok { // what a daemon reports of the settings the container was created with
+			rep := map[string]any{}
+			for _, k := range []string{"Privileged", "CapAdd", "CapDrop", "SecurityOpt", "ReadonlyRootfs", "NetworkMode", "PidMode", "IpcMode", "UsernsMode", "Devices", "Binds"} {
+				if v, ok := hc[k]; ok {
+					rep[k] = v
+				}
+			}
+			out["HostConfig"] = rep
+		}
 		var mounts []any // the mount points as a daemon reports them, from the create body's mounts
 		if hc, ok := c.Body["HostConfig"].(map[string]any); ok {
 			ms, _ := hc["Mounts"].([]any)

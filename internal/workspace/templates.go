@@ -52,6 +52,26 @@ type Template struct {
 	Questions          []Question
 	// Profile is the harness profile the template names (ADR-038 A2 HP2, D92.4); empty means the profile default (ProfileName).
 	Profile string
+	// Rights is what a Claude session in a workspace made from the template may do (WS-WRITE, D119): RightsRead (also "", the default) reads files, RightsWork also writes files and
+	// runs commands in the workspace, with the container as the only boundary. It is opt-in per template and is stated on the workspace when it is created: see Writes.
+	Rights string
+}
+
+// The two rights of a template. A template that states none has RightsRead.
+const (
+	RightsRead = "read"
+	RightsWork = "work"
+)
+
+// Writes reports whether a Claude session of a workspace made from the template may write files and run commands (D119). Only the exact word "work" does.
+func (t Template) Writes() bool { return t.Rights == RightsWork }
+
+// EffectiveRights is the template's rights as a word: RightsWork for exactly "work", RightsRead for everything else, the absent key included.
+func (t Template) EffectiveRights() string {
+	if t.Writes() {
+		return RightsWork
+	}
+	return RightsRead
 }
 
 // Templates is a parsed templates file.
