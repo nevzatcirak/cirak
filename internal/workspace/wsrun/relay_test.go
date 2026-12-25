@@ -17,16 +17,20 @@ import (
 
 type dialRec struct {
 	mu     sync.Mutex
-	asked  []string // network+" "+addr, as the relay asked
-	target string   // where a permitted address leads (a test listener); empty: every dial fails
+	asked  []string               // network+" "+addr, as the relay asked
+	target string                 // where a permitted address leads (a test listener); empty: every dial fails
+	allow  func(addr string) bool // which addresses lead to target; nil: 127.0.0.1:4096 and 127.0.0.1:8080
 }
 
 func (d *dialRec) dial(network, addr string) (net.Conn, error) {
 	d.mu.Lock()
 	d.asked = append(d.asked, network+" "+addr)
-	t := d.target
+	t, allow := d.target, d.allow
 	d.mu.Unlock()
-	if t == "" || (addr != "127.0.0.1:4096" && addr != "127.0.0.1:8080") {
+	if allow == nil {
+		allow = func(a string) bool { return a == "127.0.0.1:4096" || a == "127.0.0.1:8080" }
+	}
+	if t == "" || !allow(addr) {
 		return nil, errors.New("DIALSECRET no route")
 	}
 	return net.Dial("tcp", t)
@@ -102,13 +106,13 @@ func (r *relayRun) wait(t *testing.T, bound time.Duration) int {
 	}
 }
 
-// Only the two ports of the closed list, as the exact decimal text, with nothing after them: everything else is refused with 125 and nothing is dialled.
+// Only one of the Bridge's two ports or an application port of the rule (A5 PT5: 4095 and 8081 are application ports now, TestTheRelayFollowsTheOneTableOfThePortRule), as the
+// exact decimal text, with nothing after it: everything else is refused with 125 and nothing is dialled.
 func TestTheRelayRefusesAnythingButTheTwoPortsAndDialsNothing(t *testing.T) {
 	for name, argv := range map[string][]string{
 		"no port":           {"relay"},
 		"ssh":               {"relay", "22"},
-		"the port below":    {"relay", "4095"},
-		"the port above":    {"relay", "8081"},
+		"a privileged port": {"relay", "1023"},
 		"zero":              {"relay", "0"},
 		"too big":           {"relay", "65536"},
 		"extra argument":    {"relay", "4096", "x"},

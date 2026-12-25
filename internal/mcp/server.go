@@ -101,6 +101,7 @@ type args struct {
 	IncludeArchived bool
 	// create_session (ADR-022 4.1; Harness: ADR-035 S1).
 	Harness      string
+	Project      string // ADR-022 A1 WP3: a project name instead of Root
 	Subdirectory string
 	Title        string
 	// delete_session (ADR-036 S1).
@@ -518,8 +519,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if s.Create != nil {
-			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, read_only profile, no title stored) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission, agent or model, makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
-				return args{Harness: a.Harness, Root: a.Root, Subdirectory: a.Subdirectory, Title: a.Title, IdempotencyKey: a.IdempotencyKey}
+			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, read_only profile, no title stored) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission, agent or model, makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, and whether Claude Code can push (can_push); workspace.reason is one closed word (not_seeded, no_github_login, untrusted_template). A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
+				return args{Harness: a.Harness, Root: a.Root, Project: a.Project, Subdirectory: a.Subdirectory, Title: a.Title, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
 		if s.Archive != nil {
@@ -637,6 +638,9 @@ func validateArgs(name string, a args) error {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "read_session_history" && a.Parts != "" {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "create_session" && a.Project != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "onboard_repository" && (a.Name != "" || a.Remote != "" || len(a.Harnesses) != 0) {

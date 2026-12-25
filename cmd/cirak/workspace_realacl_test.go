@@ -42,6 +42,7 @@ func (realListFS) FreeBytes(string) (uint64, error) { return 200 << 30, nil }
 func realPinnedState(t *testing.T) (state string, fs realListFS, d *dockerfake.Daemon, env func(string) string) {
 	t.Helper()
 	d = dockerfake.New(t, dockerfake.Paths{APIVersion: docker.APIVersion, WrapperPath: docker.WrapperPath, ClaudePath: docker.ClaudePath, AgentPath: docker.AgentPath, AppsMount: docker.AppsMount})
+	d.ImageStays = true // this template has no Cirak part, so no main process of ours: the image's own command is what stays up (IDLE-MAIN)
 	tf := filepath.Join(realDir(t), "templates.json")
 	if err := os.WriteFile(tf, []byte(`{"formatVersion":2,"templates":{"go-worker":`+wp1Tpl("")+`}}`), 0o600); err != nil {
 		t.Fatal(err)

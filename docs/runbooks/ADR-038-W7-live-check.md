@@ -311,6 +311,18 @@ Verdict line: `2.3: docker configuration accepted | FAIL (<line>)`.
 
 ### 3.1 Create one workspace
 
+**IDLE-MAIN (task #1840, D118): the container's main process is `/opt/cirak/bin/cirak-ws-run idle`.** The provider names it (and clears the image's `ENTRYPOINT`); a workspace no longer depends on the image's
+own command. **The parts volume must be rebuilt and pinned again** (A1 runbook 3.1: `cirak workspace apps build`, the new `sha256:` into `apps.volume` and `workspace.apps_dir`, restart the Bridge): an
+older wrapper has no `idle`, the container ends at once with the wrapper's refusal and the start answers **`wrapper_old`** (the console says to rebuild the volume); any other early end is
+**`container_exited`**. A workspace **made before this release** has a container with the old body, and a container's command cannot be changed. **To see which body a workspace has**
+(read-only, as the Docker user): `docker inspect cirak-ws-<id> --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}'`. The new body prints `[] ["/opt/cirak/bin/cirak-ws-run","idle"]`
+(OpenCode: `[] ["opencode","serve",...]`); anything else, for example `null ["bash"]` or no `idle`, is the old body. What to do depends on what that container does:
+(a) the old body on the worker image (Debian: its own command `bash` ends at once) never stays up, so the start answers **`container_exited`** (the console says: stop, start once, then delete and make it again);
+it **never ran anything**, so nothing is lost: **delete that workspace (console or `workspace delete`, which needs the delete gate) and make it again**;
+(b) the old body on an image whose own command stays up (an operator's `sleep infinity` image) **keeps working and needs no re-creation**; it did start, may hold work, and if you do delete it the delete
+gates (stashes, export) apply as for any workspace. The provider does not detect the old body itself (it names no word of its own for it: it only sees the container end). By hand, the check that the new body holds: `docker top cirak-ws-<id>` shows `cirak-ws-run idle`
+as its only process, and `docker stop` ends it at once (exit 0). UNVERIFIED on a real daemon until this step is run. The start reads the container's state once, right after `StartContainer`, and again only when a probe fails (**best effort**): an image command that ends a moment later is seen by the next probe or health check, not by this start.
+
 **RUNNABLE** (WIRE-1e-2, task #1621). Who: `cirak` (a **throwaway** Bridge on a scratch config, loopback only, never the live service), driven through the Cirak MCP tools. Console: yes
 (creating, listing and stopping a workspace is the first row of the A2 table).
 

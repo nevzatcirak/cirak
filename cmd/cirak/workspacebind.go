@@ -1,0 +1,152 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"sort"
+
+	"github.com/nevzatcirak/cirak/internal/audit"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/wsbind"
+)
+
+// ADR-022 A1 WP1 (task #1810, D114, D117): the wiring of the workspace of a cloned project. The rules are internal/wsbind's; the ensurer makes the workspace; this file joins them to
+// create_session (mcp.Bindings), to the run-time directory check of the Claude harness, and to the audit.
+
+// projectBindings is mcp.Bindings over the binding rules: create_session asks it, at every call, whether a root that is not a configured lifecycle root is the root of a project's workspace.
+type projectBindings struct {
+	b   *wsbind.Binder
+	tpl string // workspace.default_template: the template of a NEW binding; "" refuses one
+}
+
+// Bound answers for a root directly under projects.clone_root. A workspace bound there that is admitted now is returned with its own template; a project that has no workspace yet is
+// returned with the operator's default template when it passes the rules of a binding; anything that fails is a closed word and nothing is started.
+func (p projectBindings) Bound(ctx context.Context, root string) (lifecycle.Root, bool, string) {
+	name, ok := p.b.NameOf(root)
+	if !ok {
+		return lifecycle.Root{}, false, ""
+	}
+	r := lifecycle.Root{Path: root, Modes: []string{lifecycle.ModeCreate}, MaxSessions: lifecycle.DefaultMaxSessions, MaxDepth: lifecycle.BoundRootMaxDepth, Bound: true}
+	rec, err := p.b.Lookup(ctx, root)
+	switch {
+	case err == nil:
+		r.Template = rec.Template
+		return r, true, ""
+	case errors.Is(err, wsbind.ErrNotBound):
+		if _, err := p.b.Resolve(name); err != nil {
+			return lifecycle.Root{}, true, wsbind.ReasonOf(err)
+		}
+		if p.tpl == "" {
+			return lifecycle.Root{}, true, ReasonNotBound
+		}
+		r.Template = p.tpl
+		return r, true, ""
+	case ctx.Err() != nil:
+		return lifecycle.Root{}, true, wsbind.ReasonUnavailable
+	}
+	return lifecycle.Root{}, true, wsbind.ReasonOf(err)
+}
+
+// ProjectRoot is the root of a project's workspace: <projects.clone_root>/<name>, built from a valid name.
+func (p projectBindings) ProjectRoot(name string) (string, bool) {
+	r, err := p.b.RootOf(name)
+	return r, err == nil
+}
+
+var _ mcp.Bindings = projectBindings{}
+
+// projectLister is the part of the projects registry the catalog list needs.
+type projectLister interface {
+	List() []projects.Entry
+	wsbind.Registry
+}
+
+// chatProjects is mcp.ProjectOpenLister (ADR-022 A1 WP3): the projects Chat may name, as a name and `bound` (a workspace is bound and admitted now) or `bindable` (cloned, no workspace
+// yet, and workspace.default_template is set so a create can make one). A project whose binding is inert, or that is not cloned, is not listed. It reads the registry and the records at
+// each call and returns nothing else.
+type chatProjects struct {
+	b   *wsbind.Binder
+	reg projectLister
+	tpl string
+}
+
+func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
+	var out []mcp.CatalogProject
+	for _, e := range c.reg.List() {
+		if projects.ValidName(e.Name) != nil || ctx.Err() != nil {
+			continue
+		}
+		root, err := c.b.RootOf(e.Name)
+		if err != nil {
+			continue
+		}
+		switch _, err := c.b.Lookup(ctx, root); {
+		case err == nil:
+			out = append(out, mcp.CatalogProject{Name: e.Name, State: "bound"})
+		case errors.Is(err, wsbind.ErrNotBound):
+			if _, err := c.b.Resolve(e.Name); err == nil && c.tpl != "" {
+				out = append(out, mcp.CatalogProject{Name: e.Name, State: "bindable"})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// setBindings turns the workspaces of cloned projects on, for create_session and for the ensurer. It is called once, after the projects registry is open. A nil binder, runtime or
+// create tool changes nothing: a root that is not configured stays refused.
+func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, maxProjects int) {
+	if w == nil || w.create == nil || rt == nil || rt.Ensurer() == nil || b == nil {
+		return
+	}
+	rt.Ensurer().useBindings(b, rt.defaultTemplate, maxProjects, "chat", bindAuditLine) // create_session is the only caller today: Chat
+	w.create.SetBindings(projectBindings{b: b, tpl: rt.defaultTemplate})
+}
+
+// bindAuditLine is the `workspace_bind` line: the project's registry name, the template and who asked. Never a path, a URL or a value.
+func bindAuditLine(ctx context.Context, project, template, origin string) error {
+	return audit.Default().Write(ctx, audit.Fields{"tool": "workspace_bind", "project": project, "template": template, "origin": origin})
+}
+
+// boundWorkspaceCheck wraps the Policy's run-time directory check of a workspace session (D101 item 1) for the root of a project's workspace. The Policy knows only the approved roots;
+// the clone root is under none of them, so a bound workspace's sessions would be refused at every run. The Policy answers first; a root it does not allow is allowed only when the
+// session gate and the relative path pass and the binding rules admit the root right now (the record, the registry, the remote, the directory identity).
+func boundWorkspaceCheck(policy *security.Policy, admit func(ctx context.Context, root string) bool) claudewire.WorkspaceRootCheckFunc {
+	return func(ctx context.Context, id, root, rel string) (bool, error) {
+		ok, err := policy.AllowsWorkspace(ctx, id, root, rel)
+		if ok || err != nil {
+			return ok, err
+		}
+		return policy.AllowsBoundWorkspace(ctx, id, root, rel, admit), nil
+	}
+}
+
+// admitsBound is the admission of the run-time check: a record bound at root, admitted now.
+func admitsBound(b *wsbind.Binder) func(ctx context.Context, root string) bool {
+	return func(ctx context.Context, root string) bool {
+		rec, err := b.Lookup(ctx, root)
+		return err == nil && rec.Binding.Bound() && rec.Status != workspace.StatusDeleted && rec.Status != workspace.StatusFailed
+	}
+}
+
+// wireProjectBindings joins the workspaces of cloned projects to the process (ADR-022 A1 WP1): the binding rules over the projects registry and the workspace records, the
+// create_session admission, the ensurer, and the run-time directory check of the Claude harness. It does nothing without projects, a workspace runtime or the create tool, and in
+// the two-user mode the harness keeps refusing a workspace root it does not know.
+func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projectsWiring, claude *claudewire.Harness, policy *security.Policy) {
+	if lc == nil || rt == nil || pw == nil || pw.cfg == nil || pw.reg == nil || rt.Registry() == nil {
+		return
+	}
+	b := wsbind.New(pw.cfg.CloneRoot, pw.cfg.RemoteAllow, pw.reg, rt.Registry(), nil)
+	lc.setBindings(rt, b, pw.cfg.MaxProjects)
+	if lc.catalog != nil {
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate}
+	}
+	if claude != nil && claude.RootAdmission() && policy != nil {
+		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
+	}
+}

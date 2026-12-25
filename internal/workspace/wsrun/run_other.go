@@ -32,3 +32,10 @@ func serveCode(_ []string, o Options) int {
 	}
 	return 127
 }
+
+func idle(_ []string, o Options) int {
+	if o.Stderr != nil {
+		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: Linux only\n")
+	}
+	return 127
+}

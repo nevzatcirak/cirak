@@ -42,7 +42,7 @@ func TestADR022A1HasItsSectionsInOrderAndIsProposed(t *testing.T) {
 	a22Need(t, "the status", head, "**PROPOSED**", "task #1796", "**D114**", "UNVERIFIED", "two security reviews")
 	last := -1
 	for _, h := range []string{"## 0. Summary", "## 1. What exists", "## 2. The binding", "## 3. What a hostile input", "## 4. Which template", "## 5. The content", "## 6. Chat",
-		"## 7. Threat rows", "## 8. Slices", "## 9. What changes in ADR-038 A6", "## 10. DESIGN-QUESTIONs", "## 11. Facts and their sources"} {
+		"## 7. Threat rows", "## 8. Slices", "## 9. What changes in ADR-038 A6", "## 10. DESIGN-QUESTIONs", "## 11. Facts and their sources", "## 12. As built: WP1"} {
 		i := strings.Index(s, "\n"+h)
 		if i < 0 {
 			t.Fatalf("no section %q", h)
@@ -70,7 +70,9 @@ func TestADR022A1StatesTheDecisionsTheTaskNames(t *testing.T) {
 		"an injected conversation onboards an attacker's repository and binds it", "`onboard_repository`", "`projects.remote_allow`", "never a wide list", "**This is why the recommended default is `untrusted`**",
 		"a tracked symlink or FIFO", "`ProjectRemote`", "per-project lock", "`git --version`", "`git_too_old`", "No `transfer.fsckObjects` here", "`--no-local`",
 		"`Nlink > 1`", "one mapped uid for every workspace", "D115", "`filter=evil`", "**will** run git by absolute path", "`--no-pager --no-ext-diff --no-textconv`", "`GIT_CONFIG_GLOBAL=/dev/null`",
-		"`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`", "`cirak config check` **warns**", "(D114 decided that Chat may bind; this is not reopened.)")
+		"`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`", "`cirak config check` **warns**", "(D114 decided that Chat may bind; this is not reopened.)",
+		// D117 (task #1810)
+		"**D117**", "**not the maintainer's answers**", "**Decided by D117: the key option**", "**Decided by D117: (a)**", "**Decided by D117: accepted for WP2**", "**WP5**", "has **no login** in it", "**unset in the product**")
 	if strings.Contains(s, "(a) **No**: only the console binds") {
 		t.Error("WP-DQ-1 offers the option D114 closed")
 	}
@@ -145,7 +147,7 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		"internal/workspace/docker/grant_linux.go": {"func GrantTree(", "O_NOFOLLOW", "SameFile"},
 		"internal/mcp/archive_claude.go":           {"c.auth.Authorize(ctx, sess.Root, lifecycle.ModeArchive)"},
 		"internal/mcp/archive.go":                  {"c.auth.Authorize(ctx, v.Directory, lifecycle.ModeArchive)"},
-		"internal/mcp/create_claude.go":            {"c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf(dir)"},
+		"internal/mcp/create_claude.go":            {"c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf"},
 		"internal/lifecycle/authz.go":              {"causeRootReplaced", "root_replaced", "causeNoRoot", "func (a *Authorizer) CheckRoot"},
 		"internal/lifecycle/config.go":             {"DefaultMaxSessions", "DefaultCreatePerHour", "DefaultMaxTotalSession", "ModeOnboard", "ModeDelete"},
 	} {
@@ -158,16 +160,45 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 	}
 	// the record is a proposal: none of what it proposes exists yet. When a slice is built this list shrinks and the record gains an "As built" section.
 	for file, words := range map[string][]string{
-		"internal/workspace/registry.go":           {"RootDev", "Seeded", "ProjectRemote"},
+		"internal/workspace/registry.go":           {"RootDev", "Seeded", "ProjectRemote", "Branch"},
 		"internal/workspace/docker/grant_linux.go": {"Nlink"},
 		"cmd/cirak/workspaceensure.go":             {"seed_too_large", "no-hardlinks"},
-		"internal/config/schema.go":                {"default_template"},
 	} {
 		src := read(file)
 		for _, w := range words {
 			if strings.Contains(src, w) {
 				t.Errorf("%s has %q: the record says it is not built", file, w)
 			}
+		}
+	}
+	// WP1 (task #1810) is built: what section 12 says is there, in the file it names
+	for file, words := range map[string][]string{
+		"internal/workspace/registry.go":        {"type Binding struct", "Binding Binding"},
+		"internal/wsbind/wsbind.go":             {"ReasonRootChanged", "func (b *Binder) Admit", "func (b *Binder) Resolve"},
+		"internal/mcp/create.go":                {"c.bind.Bound(ctx, a.Root)", "type Bindings interface"},
+		"internal/mcp/create_claude.go":         {"if !root.Bound {"},
+		"cmd/cirak/workspaceensure.go":          {"ReasonNotBound", "e.bindAudit(ctx"},
+		"cmd/cirak/workspacebind.go":            {"boundWorkspaceCheck", "workspace_bind"},
+		"internal/security/policy.go":           {"func (p *Policy) AllowsBoundWorkspace"},
+		"internal/lifecycle/config.go":          {"BoundRootMaxDepth"},
+		"internal/overlay/workspaces.go":        {"validBindingState", "project_remote"},
+		"internal/workspace/docker/provider.go": {"r.Binding != spec.Binding"},
+	} {
+		src := read(file)
+		for _, w := range words {
+			if !strings.Contains(src, w) {
+				t.Errorf("%s has no %q, which section 12 says WP1 built", file, w)
+			}
+		}
+	}
+	sec12 := s[strings.Index(s, "## 12. As built"):]
+	if i := strings.Index(sec12, "\n## 13."); i > 0 {
+		sec12 = sec12[:i]
+	}
+	for _, w := range []string{"## 12. As built: WP1 (task #1810)", "`Policy.AllowsBoundWorkspace`", "never reaches `Authorizer.Authorize` or `CheckRoot`", "`workspace_bind`", "`workspace_not_bound`",
+		"`root_replaced`", "**Not built (and where it goes).**", "**Not verified here.**", "byte-identical to every earlier file", "`lifecycle.BoundRootMaxDepth` = 2", "`Seeded`, `Branch` and anything else of WP2 are **not** in the record"} {
+		if !strings.Contains(sec12, w) {
+			t.Errorf("section 12 lost %q", w)
 		}
 	}
 	if !strings.Contains(read("internal/workspace/docker/grant_linux.go"), "func GrantTree") {
@@ -249,4 +280,23 @@ func TestADR022A1TheReview1809PointsAreInTheSectionsThatOwnThem(t *testing.T) {
 	// P3-4: what the lock protects
 	row2 := a22Between(t, sec8, "| **WP2** |", "\n")
 	a22Need(t, "the WP2 row", row2, "it protects **a second seed of the same project**", "a fake git that counts clones and expects 1", "accepted for `2.43.0`")
+}
+
+func TestADR022A1Section13RecordsWP3(t *testing.T) {
+	s := a22Text(t)
+	i := strings.Index(s, "\n## 13. As built: WP3 (task #1835)")
+	if i < 0 {
+		t.Fatal("no section 13")
+	}
+	a22Need(t, "section 13", s[i:], "`project` with `root` is `INVALID_INPUT`", "**false**", "`not_seeded`", "`SafeBranch`", "**Tool contract.**", "`bindable` only when `workspace.default_template` is set",
+		"**After FIX-1825 (task #1844).**", "**The form is part of the idempotency fingerprint", "`IDEMPOTENCY_CONFLICT`", "`seeder_not_wired`", "DESIGN-QUESTIONs on #1835", "**Not built.**", "never reported as having the repository when it does not")
+}
+
+func TestADR022A1Section12FailsClosedUntilASeederExists(t *testing.T) {
+	s := a22Text(t)
+	i := strings.Index(s, "## 12. As built: WP1")
+	sec := s[i:]
+	a22Need(t, "section 12", sec, "**Fail closed until a seeder exists", "`seeder_not_wired`", "`workspaceEnsurer.seederReady`", "**in this build no project can be bound**", "do **not** rely on setting it before WP2 is joined",
+		"`workspaceSeeder.source`", "**WP2 (#1821, Worker E) wires it**", "**the tombstone case:**", "`docker/delete.go:131`", "`spec_conflict`", "**DESIGN-QUESTION (task #1837, not decided here): re-bind a tombstone, or ship WP1 and WP2 together?**",
+		"**keeps its slot**", "written **before** `Create`", "**given by the wiring**", "`(dev, ino)`", "**once per call**")
 }

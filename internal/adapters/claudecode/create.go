@@ -5,7 +5,10 @@ package claudecode
 // the checkers accepts another's argv.
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
+	"strings"
 )
 
 // CirakBootstrapPrompt is the fixed prompt of the create bootstrap (ADR-035 2.2 item 3): one sentence that names the session
@@ -92,6 +95,66 @@ func CheckArgvCreate(argv []string, home string, deny []string) error {
 	return nil
 }
 
+// IsToolless is the closed rule for "this run has no tool that can execute or write", decided from the argv alone (SANDBOX-CREATE, task #1841): it is true only for the exact shape of
+// the create bootstrap (BuildCreateArgv, the shape CheckArgvCreate pins) with `--tools ""`, `--disallowedTools mcp__*`, `--strict-mcp-config`, `--max-turns 1`, no flag and no word
+// beyond it, and a `--settings` document that is exactly the pinned single-user document's shape (no hook, no sandbox, no allow rule, no helper: a field outside the document, a
+// second value or a changed switch refuses). It does not know the home or the deny list, so it is a shape rule, not the allow-pattern (CheckArgvCreate still runs before the exec).
+// The container start asks a run that is not this one for its tool sandbox; everything this rule does not know is that run. It is never decided by the absence of a word.
+func IsToolless(argv []string) bool {
+	i := 0
+	expect := func(want ...string) bool {
+		for _, w := range want {
+			if i >= len(argv) || argv[i] != w {
+				return false
+			}
+			i++
+		}
+		return true
+	}
+	if !expect("-p", "--session-id") || i >= len(argv) || !ValidUUID(argv[i]) {
+		return false
+	}
+	i++
+	if !expect("--output-format", "stream-json", "--verbose") {
+		return false
+	}
+	if i < len(argv) && argv[i] == "--model" {
+		if i+1 >= len(argv) || !modelPattern.MatchString(argv[i+1]) {
+			return false
+		}
+		i += 2
+	}
+	if !expect("--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--settings") || i >= len(argv) {
+		return false
+	}
+	doc := argv[i]
+	i++
+	if !expect("--tools", "", "--disallowedTools", "mcp__*", "--max-turns", "1") || i != len(argv) {
+		return false
+	}
+	return toollessSettings(doc)
+}
+
+// toollessSettings is true for a settings document of exactly the single-user document's fields with its protective switches as they are rendered: hooks disabled, reads outside
+// the working directory blocked, the account's connectors and plugins off, the two disable variables of the environment and nothing else in it. Deny rules only narrow, so their
+// content is the allow-pattern's business.
+func toollessSettings(s string) bool {
+	if len(s) == 0 || len(s) > maxSingleSettingsBytes {
+		return false
+	}
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	var d singleSettingsDoc
+	if dec.Decode(&d) != nil {
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return false
+	}
+	return d.DisableAllHooks && len(d.ClaudeMdExcludes) == len(claudeMdNames) && !d.AutoMemoryEnabled && !d.FileCheckpointingEnabled && d.DisableClaudeAiConnectors && !d.SyncClaudeAiPlugins &&
+		len(d.Env) == 2 && d.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" && d.Env["CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"] == "1" && d.Permissions.BlockReadsOutsideWorkingDirectories
+}
+
 // CreateParams is one create_session for claudecode, as the MCP layer hands it to the adapter.
 type CreateParams struct {
 	Dir       string // the authorized, canonical directory (the lifecycle grant)
@@ -104,6 +167,7 @@ type CreateParams struct {
 type CreateResult struct {
 	SessionID        string // claudecode:<uuid> once a uuid was drawn
 	Redraw           bool   // the first uuid collided and one new uuid was drawn
+	Refusal          string // the closed word of a refusal before any exec existed (Started false), "" otherwise
 	Started          bool   // a bootstrap child may have run
 	Outcome          string // the bootstrap verdict state: completed, failed, interrupted, unknown ("" when not started)
 	IdentityMismatch bool   // the init event named another session or directory

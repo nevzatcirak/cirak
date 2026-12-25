@@ -70,27 +70,46 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if a.Subdirectory != "" {
 		dir = root.Path + "/" + a.Subdirectory
 	}
+	display := dir
 	var grant *lifecycle.Grant
 	var err error
+	var wsID string
+	var view WorkspaceView
+	if a.Project != "" {
+		display = a.Subdirectory // the clone root is never told to a client
+	}
 	if root.Template != "" {
 		// a workspace root (WIRE-1e): the root itself must still be the configured directory and allow create; the session lives in the workspace, not in the root's host directory
 		if !root.Allows(lifecycle.ModeCreate) {
 			return refuse(execution.Fail("FORBIDDEN", "the root does not allow create_session"))
 		}
-		if err := c.auth.CheckRoot(ctx, root.Path); err != nil {
-			return refuse(authRefusal(err))
+		// a root bound to a cloned project was admitted by the binding layer at the top of this call (its record, the registry, the directory identity); CheckRoot is the configured roots'
+		if !root.Bound {
+			if err := c.auth.CheckRoot(ctx, root.Path); err != nil {
+				return refuse(authRefusal(err))
+			}
 		}
 	} else if grant, err = c.auth.Authorize(ctx, dir, lifecycle.ModeCreate); err != nil {
 		return refuse(authRefusal(err))
 	}
-	createDir, display := "", dir
+	createDir := ""
 	if grant == nil {
 		// a workspace root (WIRE-1e-2, #1614 P3-5): the workspace is made before the one create slot is taken, so a workspace that is slow to make (up to the ensurer's own
 		// timeout) does not hold the create of every other root. The limits are checked first, so a create over them makes no workspace, and again under the slot below.
 		if err := c.createLimits(ctx, s, root, ev); err != nil {
 			return refuse(err)
 		}
-		wdir, _, werr := c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
+		var wdir string
+		var werr error
+		if a.Project != "" {
+			pw, ok := c.ws.(ProjectWorkspaces)
+			if !ok {
+				return refuse(execution.Fail("FORBIDDEN", "workspace_not_bound: projects cannot be opened in a workspace on this bridge"))
+			}
+			wdir, wsID, view, werr = pw.ProjectWorkDir(ctx, root.Path, a.Subdirectory)
+		} else {
+			wdir, _, werr = c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
+		}
 		if werr != nil {
 			return refuse(workspaceRefusal(werr))
 		}
@@ -119,6 +138,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	ev.posted = true
 	res, cerr := cr.CreateSession(ctx, claudecode.CreateParams{Dir: createDir, Principal: s.auditPrincipal(), KeyHash: keyHash[:16]})
 	ev.uuidRedraw = res.Redraw
+	ev.refusal = res.Refusal
 	if id, ok := claudeCanonical(res.SessionID); ok {
 		ev.sessionID = id
 	}
@@ -161,6 +181,10 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		profile = profileWorker
 	}
 	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile}
+	if a.Project != "" {
+		out.Root = ""
+		out.Workspace = workspaceInfoOf(wsID, view)
+	}
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil
@@ -187,14 +211,25 @@ func (c *CreateConfig) checkClaudeCaps(ctx context.Context, s *Server, target *l
 		return sessionLimit("the number of existing Claude sessions could not be established (cap state unknown); no session was created")
 	}
 	perRoot, total := 0, 0
-	for _, sess := range list {
-		dir := sess.Root
-		if c.ws != nil { // a session in a workspace counts under the root whose workspace it is (WIRE-1e)
-			if r, ok := c.ws.RootOf(dir); ok {
-				dir = r
+	var rootOf func(string) (string, bool)
+	if c.ws != nil {
+		rootOf = c.ws.RootOf
+		if rr, ok := c.ws.(RootResolvers); ok {
+			var err error
+			if rootOf, err = rr.RootResolver(ctx); err != nil { // the bound workspaces are read once, not once per session
+				return sessionLimit("the sessions of the bound workspaces could not be counted (cap state unknown); no session was created")
 			}
 		}
+	}
+	for _, sess := range list {
+		dir := sess.Root
 		in := false
+		if rootOf != nil { // a session in a workspace counts under the root whose workspace it is (WIRE-1e), a bound project's root (ADR-022 A1) included
+			if r, ok := rootOf(dir); ok {
+				dir = r
+				in = true // RootOf answers only for the workspace of a configured templated root or of a bound project
+			}
+		}
 		for _, r := range c.cfg.Roots {
 			if within(r.Path, dir) {
 				in = true

@@ -185,6 +185,8 @@ Verdict line: `2.2: image <digest or id>, user <uid>, go <version>`.
 
 ### 3.1 Build the apps directory and compute its pin
 
+**From task #1840 (IDLE-MAIN, D118) the wrapper in this directory is also the container's main process (`cirak-ws-run idle`): a volume built before it must be rebuilt and pinned again.** An old one makes the start answer `wrapper_old`. A workspace made before it keeps its old container: `docker inspect cirak-ws-<id> --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}'` shows no `idle` for the old body; see the W7 runbook 3.1 for what to do (delete and make it again when it ends; one whose image command stays up needs nothing).
+
 **RUNNABLE**.
 
 Who: `cirak` (the Bridge's user owns the directory; it must be outside `workspace.state_dir`, clean, absolute, not group- or world-writable, with no link, set-uid bit or device inside, VP1).
@@ -238,11 +240,42 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --us
   -v <dir>:/opt/cirak:ro <image> sh -c 'touch /opt/cirak/x 2>&1; echo "exit=$?"'
 ```
 
-**Expected:** the first prints `cirak-ws-run 1` and exits 0 (VP1's start probe); the second prints `cirak-ws-agent 1`; the third prints the pinned CLI's version and exits 0; the fourth prints a `Read-only file system` error and `exit=1`. If the CLI does not start (a missing shared library), **record the library**: that is the "an app that cannot run is refused, never installed into the image" outcome (`FORBIDDEN app_cannot_run`).
+**Expected:** the first prints `cirak-ws-run 2` and exits 0 (VP1's start probe; `cirak-ws-run 1` is a wrapper built before ADR-038 A5 PT5, task #1812: see 3.3); the second prints `cirak-ws-agent 1`; the third prints the pinned CLI's version and exits 0; the fourth prints a `Read-only file system` error and `exit=1`. If the CLI does not start (a missing shared library), **record the library**: that is the "an app that cannot run is refused, never installed into the image" outcome (`FORBIDDEN app_cannot_run`).
 
 This step verifies: VP1 UNVERIFIED (1), "each app really running from a read-only volume in an arbitrary image" for the three programs that exist, and `<app> --version` as the start probe's contract. `code-server` stays BLOCKED (DQ-3).
 
 Verdict line: `3.2: wrapper PASS|FAIL, agent PASS|FAIL, claude PASS|FAIL (<missing library>), read-only PASS|FAIL`.
+
+### 3.3 A new wrapper needs a new parts volume (ADR-038 A5 PT5)
+
+**RUNNABLE** (by hand; nothing here is wired to a console button yet).
+
+Who: `cirak-ws` for the `docker` lines, `cirak` for the build and the configuration.
+
+From task #1812 the wrapper relays **application ports** (the one rule of `internal/workspace/portrule`: 1024 to 65535, not 4096 or 8080) besides OpenCode's and the editor's, falls back
+to `[::1]` when `127.0.0.1` does not answer, and has `cirak-ws-run listening`. The wrapper lives on the pinned read-only volume, so **none of that exists in a workspace until the volume is
+rebuilt, re-pinned and the workspace's container is made again**; an old wrapper is not a failure of the workspace, it is a wrapper that refuses the new commands (fail closed).
+
+**How the operator sees which wrapper a volume holds.** As `cirak-ws`, with `<dir>` the directory `apps.volume` pins:
+
+```
+# cirak-ws
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user <uid-of-the-image-user> \
+  -v <dir>:/opt/cirak:ro <image> /opt/cirak/bin/cirak-ws-run version
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --user <uid-of-the-image-user> \
+  -v <dir>:/opt/cirak:ro <image> /opt/cirak/bin/cirak-ws-run listening; echo "exit=$?"
+```
+
+**Expected from a new volume:** `cirak-ws-run 2`; then `listening` prints nothing (nothing listens in that throw-away container) and `exit=0`. **What an old volume answers:** `cirak-ws-run 1`;
+then `cirak-ws-run: refused command line` and `exit=125`, and in a workspace `cirak-ws-run relay 3000` gives the same line and `exit=125` with **nothing dialled**. The start probe
+(VP1) asks only for exit 0, so an old volume still starts workspaces: OpenCode and the editor keep working, and only application ports are refused.
+
+**To move to the new wrapper:** build a new directory (3.1: `cirak workspace apps build --out <new dir> ...` from a release that has task #1812, or the `go build` lines from a checkout),
+put its new `sha256:` pin into `apps.volume` and `<new dir>` into `workspace.apps_dir`, restart the Bridge. While the pin and the directory disagree the Bridge refuses with
+`apps_volume`. A workspace keeps the directory its container was **made** with: `Start` reuses the container, so stop and start do not change it; make the workspace again (or keep the old
+directory until it is). To check a running workspace: `docker exec <container> /opt/cirak/bin/cirak-ws-run version` (as `cirak-ws`).
+
+Verdict line: `3.3: new volume says 2 and listening exit 0: yes | no; old volume refuses relay 3000 with 125: yes | no`.
 
 ## 4. A real workspace from the `dev` template (the goal of the sitting)
 
