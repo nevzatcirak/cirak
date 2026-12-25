@@ -16,6 +16,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 	"github.com/nevzatcirak/cirak/internal/wsbind"
 )
 
@@ -134,6 +135,14 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 	if err != nil || rec.Binding.Project != "api" || rec.Binding.Remote != "acme/api" || rec.Template != "go-worker" {
 		t.Errorf("the record %+v %v", rec, err)
 	}
+	// HOME-CACHE (D124): the seeded workspace has its cache directory, the seed did not put anything in it, and it is not inside the work tree the seed filled
+	cacheDir := docker.CacheDir(r.state, id)
+	if es, err := os.ReadDir(cacheDir); err != nil || len(es) != 0 {
+		t.Fatalf("the cache of a seeded workspace: %v %v (a directory the seed did not touch)", es, err)
+	}
+	if strings.HasPrefix(cacheDir, filepath.Join(wsDir, "work")+"/") {
+		t.Fatal("the cache is inside the work tree")
+	}
 	uuid := strings.TrimPrefix(sid, "claudecode:")
 	transcript := filepath.Join(wsDir, "claude", "projects", "-work", uuid+".jsonl")
 	last := func() string {
@@ -184,6 +193,21 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 			t.Errorf("get_session: %v", got)
 		}
 		extra = 2
+		// the same workspace has the cache of D124: a run downloads a module, it lands in the workspace's cache directory and not in the repository the seed made
+		prompt(cs, "rehearsal-proj-0013", "download a module")
+		if l := last(); !strings.Contains(l, "downloaded=true") {
+			t.Fatalf("the work run could not write the cache of the seeded workspace: %s", l)
+		}
+		if _, err := os.Stat(filepath.Join(cacheDir, "go-mod", "example.com", "m@v1.0.0", "go.mod")); err != nil {
+			t.Fatalf("the module is not in the workspace's cache directory: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(wsDir, "work", "example.com")); err == nil {
+			t.Fatal("the cache reached the repository")
+		}
+		if b, _ := os.ReadFile(filepath.Join(wsDir, "seed")); strings.TrimSpace(string(b)) != "done" {
+			t.Errorf("the seed marker after a cache write is %q", b)
+		}
+		extra = 3
 	}
 	if err := os.WriteFile(filepath.Join(wsDir, "work", "scratch.txt"), []byte("kept\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -205,6 +229,10 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 		t.Fatalf("after a restart: %s", l)
 	}
 	if rights == "work" {
+		prompt(cs2, "rehearsal-proj-0014", "use the module")
+		if l := last(); !strings.Contains(l, "found=true") {
+			t.Fatalf("after a restart the cache of the seeded workspace is gone: %s", l)
+		}
 		prompt(cs2, "rehearsal-proj-0012", "last commit")
 		if l := last(); !strings.Contains(l, "last commit: a change by the run") {
 			t.Fatalf("after a restart the commit is gone: %s", l)
