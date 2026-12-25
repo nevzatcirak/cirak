@@ -23,6 +23,9 @@ const (
 	// EnvEgressProxyImage (EGRESS-CLAUDE, task #1700, D106) is the eighth key, workspace.egress_proxy_image: the egress proxy's image, pinned by digest. A workspace whose template has
 	// a harness that calls a model (`claudecode` or `opencode`) reaches the model's API only through it, so the docker provider needs it.
 	EnvEgressProxyImage = "CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE"
+	// EnvCodeServerExecRelay (CS2-START, ADR-038 A1 CS2) is the ninth key, workspace.code_server_exec_relay: "1" lets the editor of a workspace whose template has `apps.code_server` be
+	// started on the first connection and reached through the wrapper's relay exec; "0" or unset keeps it closed. Docker provider only.
+	EnvCodeServerExecRelay = "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -40,6 +43,8 @@ type Settings struct {
 	ProfileGate bool
 	// EgressProxyImage is workspace.egress_proxy_image (D106): name@sha256:<64 hex>. Empty: no proxy, and CheckEgressProxy refuses a docker start that has a template to serve.
 	EgressProxyImage string
+	// CodeServerExecRelay is workspace.code_server_exec_relay (CS2): the editor is reachable. Default false.
+	CodeServerExecRelay bool
 	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
 	RegistryAllow []string
 	OwnRegistries []OwnRegistry
@@ -104,6 +109,16 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		s.ProfileGate = true
 	default:
 		return Settings{}, errors.New("workspace.profile_secrets must be 1 or 0")
+	}
+	switch env(EnvCodeServerExecRelay) {
+	case "", "0":
+	case "1":
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.code_server_exec_relay is only for workspace.provider docker")
+		}
+		s.CodeServerExecRelay = true
+	default:
+		return Settings{}, errors.New("workspace.code_server_exec_relay must be 1 or 0")
 	}
 	var err error
 	if s.RegistryAllow, err = parseRegistryAllow(env(EnvRegistryAllow)); err != nil {

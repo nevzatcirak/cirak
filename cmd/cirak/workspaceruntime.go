@@ -192,10 +192,13 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	if s.EgressProxyImage != "" {
 		egress = &docker.EgressConfig{ProxyImage: s.EgressProxyImage}
 	}
+	// CS2 (workspace.code_server_exec_relay, off by default): the editor's upstream is the wrapper's relay exec, and the editor is started on the first connection. Unset, code-server
+	// stays unreachable (CS1's nil). This is the one place in the Bridge that selects the exec relay (the test in workspace_wire_test.go holds it to this).
 	p, err := docker.New(docker.Config{
-		Egress: egress,
-		UIDMap: uidMapOf(d), // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
-		Socket: strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
+		Egress:     egress,
+		UIDMap:     uidMapOf(d), // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
+		CodeServer: codeServerConfig(s),
+		Socket:     strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {
@@ -217,6 +220,15 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
 	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: ens,
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}})}, nil
+}
+
+// codeServerConfig is the provider's code-server configuration: nil (code-server unreachable, CS1's default) unless workspace.code_server_exec_relay is on (CS2). The one place the Bridge
+// selects the exec relay.
+func codeServerConfig(s workspace.Settings) *docker.CodeServerConfig {
+	if s.CodeServerExecRelay {
+		return &docker.CodeServerConfig{ExecRelay: true}
+	}
+	return nil
 }
 
 func uidMapOf(d workspaceDeps) docker.UIDMapSource {

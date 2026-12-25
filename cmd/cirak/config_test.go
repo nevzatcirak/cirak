@@ -24,6 +24,10 @@ func privDir(t *testing.T) string {
 	return d
 }
 
+// withoutDir cuts a test's own directory out of an output before a short value is searched for in it: t.TempDir()'s name
+// holds random digits, and a value such as 9191 or 2001 would be "found" in the path of the test's own file.
+func withoutDir(out, dir string) string { return strings.ReplaceAll(out, dir, "<dir>") }
+
 func writeFile(t *testing.T, path, body string, mode os.FileMode) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
