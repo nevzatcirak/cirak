@@ -106,7 +106,7 @@ type TreeSizer interface {
 
 // CacheState is what the provider knows of a workspace's cache.
 type CacheState struct {
-	// Mounted is false for a workspace made before this release: its container has no cache mount and cannot be changed (delete it and create it again to have one).
+	// Mounted is false for a read workspace made before this release (a work container without the mount is refused, FIX-1910): its container has no cache mount and cannot be changed (delete it and create it again to have one).
 	Mounted bool
 	// Bytes is the size of the cache directory (-1: not measured), Limit the size at which a start is refused.
 	Bytes, Limit int64
@@ -202,17 +202,17 @@ type CacheClearer interface {
 
 // cacheBodyIsPinned is the work check's part for the cache (D124). A container WITH the cache mount carries exactly the closed environment, every value as fixed and once; and, for the
 // workspace's own proxy (withProxy, which a work workspace always has: workRights has just required it), exactly the composed proxy values, so another proxy host or another port in
-// them is refused; without a proxy the proxy-dependent names are absent. One WITHOUT the mount (made before this release) is only refused when a name points into the cache path it does
-// not have: the image's own values of these names (a Go image's GOPATH) are its own business there. Anything else (a name moved into /work, half the list, a cache mounted
-// read-only, another source) is not the body the Bridge made: a tool of a work run would then write where the Bridge never pinned.
-func cacheBodyIsPinned(env []string, mounted bool, id workspace.ID, withProxy bool) bool {
+// them is refused; without a proxy the proxy-dependent names are absent. Anything else (a name moved into /work, half the list, another proxy, another source) is not the body the Bridge
+// made: a tool of a work run would then write where the Bridge never pinned. There is no relaxed branch for a body without the mount: no released version made a container with rights
+// work (it came with #1868, after rc.20), so pinnedWorkBody has already refused a work container with no cache mount before this is called (FIX-1910, #1910 P2-1').
+func cacheBodyIsPinned(env []string, id workspace.ID, withProxy bool) bool {
 	names := map[string]bool{}
 	for _, n := range cacheEnvNames() {
 		names[n] = true
 	}
 	have := map[string]string{}
 	for _, kv := range env {
-		k, v, ok := strings.Cut(kv, "=")
+		k, _, ok := strings.Cut(kv, "=")
 		if !ok || !names[k] {
 			continue
 		}
@@ -220,12 +220,6 @@ func cacheBodyIsPinned(env []string, mounted bool, id workspace.ID, withProxy bo
 			return false
 		}
 		have[k] = kv
-		if !mounted && strings.Contains(v, ContainerCache) {
-			return false
-		}
-	}
-	if !mounted {
-		return true
 	}
 	want := append([]string(nil), cacheEnv...)
 	if withProxy {

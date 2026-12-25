@@ -236,34 +236,59 @@ func dropEnv(c *containerInfo, k string) {
 	c.Config.Env = out
 }
 
-// a workspace made before this release has no cache mount and none of its variables: it still runs as a work workspace and says it has no cache
-func TestAWorkspaceMadeBeforeTheCacheKeepsWorkingAndSaysSo(t *testing.T) {
-	r := newWorkRig(t, "work")
-	ctx := context.Background()
-	st, err := r.p.CacheState(ctx, wsA)
-	if err != nil || !st.Mounted {
-		t.Fatalf("a new workspace: %+v %v", st, err)
-	}
-	c := r.container()
-	hc := hostCfg(c)
-	var kept []any
-	for _, m := range hc["Mounts"].([]any) {
-		if m.(map[string]any)["Target"] != ContainerCache {
-			kept = append(kept, m)
+// FIX-1910 (#1910 P2-1'): no released version ever made a container with rights work (it came with #1868, after rc.20), so a WORK container with no cache mount is not one of ours: it is
+// refused, whatever its environment says. A READ workspace made before the cache has no mount and none of the names, never comes through the work check, and stays usable.
+func TestAWorkContainerWithNoCacheMountIsRefusedAndAnOlderReadWorkspaceStaysUsable(t *testing.T) {
+	strip := func(r *execRig, env []string) {
+		c := r.container()
+		hc := hostCfg(c)
+		var kept []any
+		for _, m := range hc["Mounts"].([]any) {
+			if m.(map[string]any)["Target"] != ContainerCache {
+				kept = append(kept, m)
+			}
+		}
+		hc["Mounts"] = kept
+		if env == nil {
+			delete(c.Body, "Env")
+		} else {
+			c.Body["Env"] = env
 		}
 	}
-	hc["Mounts"] = kept
-	delete(c.Body, "Env")
-	st, err = r.p.CacheState(ctx, wsA)
-	if err != nil || st.Mounted {
-		t.Fatalf("an old workspace: %+v %v", st, err)
+	ctx := context.Background()
+	for name, env := range map[string][]string{
+		"no environment":                     nil,
+		"the image's own GOPATH":             {"GOPATH=/go", "PATH=/usr/bin"},
+		"another proxy for the JVM":          {"JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=evil.example -Dhttps.proxyPort=3128"},
+		"another proxy for Yarn":             {"YARN_HTTPS_PROXY=http://evil.example:3128"},
+		"GOFLAGS of the image":               {"GOFLAGS=-mod=mod"},
+		"names into the cache not mounted":   {"GOPATH=/home/ws/.cache/go"},
+		"the whole list with the mount gone": append(CacheEnv(), proxyComposed(wsA)...),
+	} {
+		r := newWorkRig(t, "work")
+		strip(r, env)
+		if st, err := r.p.CacheState(ctx, wsA); err != nil || st.Mounted {
+			t.Fatalf("%s: %+v %v", name, st, err)
+		}
+		_, err := r.p.ClaudeSpawner(wsA)
+		wantErr(t, err, workspace.CodeForbidden, workspace.ReasonWorkBody)
+		if err != nil {
+			continue
+		}
+		t.Errorf("%s: a work container with no cache mount is accepted", name)
+	}
+	// an older READ workspace: no mount, no names, still a read run, and it says it has no cache
+	r := newWorkRig(t, "read")
+	strip(r, nil)
+	if st, err := r.p.CacheState(ctx, wsA); err != nil || st.Mounted {
+		t.Fatalf("an older read workspace: %+v %v", st, err)
 	}
 	sp, err := r.p.ClaudeSpawner(wsA)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("an older read workspace is refused: %v", err)
 	}
-	if w, ok := sp.(interface{ Rights() string }); !ok || w.Rights() != "work" {
-		t.Errorf("an old work workspace lost its rights: %v", sp)
+	if w, ok := sp.(interface{ Rights() string }); !ok || w.Rights() != "read" {
+		t.Errorf("an older read workspace: %v", sp)
 	}
 }
 
@@ -484,7 +509,7 @@ func TestTheBodyCheckExpectsTheComposedProxyValuesExactly(t *testing.T) {
 		}
 		return b.Env
 	}
-	if !cacheBodyIsPinned(compose(wsA, true), true, wsA, true) || !cacheBodyIsPinned(compose(wsA, false), true, wsA, false) {
+	if !cacheBodyIsPinned(compose(wsA, true), wsA, true) || !cacheBodyIsPinned(compose(wsA, false), wsA, false) {
 		t.Fatal("a body as the Bridge makes it is not accepted")
 	}
 	with := func(env []string, k, v string) []string {
@@ -513,24 +538,17 @@ func TestTheBodyCheckExpectsTheComposedProxyValuesExactly(t *testing.T) {
 		"GOFLAGS missing":                with(good, "GOFLAGS", ""),
 		"MAVEN_OPTS without the switch":  with(good, "MAVEN_OPTS", "-Dmaven.repo.local=/home/ws/.cache/maven/repository"),
 	} {
-		if cacheBodyIsPinned(env, true, wsA, true) {
+		if cacheBodyIsPinned(env, wsA, true) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 	// with no proxy the proxy-dependent names are not there at all
-	if cacheBodyIsPinned(good, true, wsA, false) {
+	if cacheBodyIsPinned(good, wsA, false) {
 		t.Error("proxy values in a body that is checked as having no proxy")
 	}
 	// the composed values of another workspace are not this one's
-	if cacheBodyIsPinned(compose(wsB, true), true, wsA, true) {
+	if cacheBodyIsPinned(compose(wsB, true), wsA, true) {
 		t.Error("the values of another workspace's proxy are accepted")
-	}
-	// a body with no cache mount (made before this release): the image's own values of these names are its own, a value that points into a cache it does not have is not
-	if !cacheBodyIsPinned([]string{"GOPATH=/go", "PATH=/usr/bin"}, false, wsA, true) {
-		t.Error("an old body with the image's own GOPATH is refused")
-	}
-	if cacheBodyIsPinned([]string{"GOPATH=/home/ws/.cache/go"}, false, wsA, true) {
-		t.Error("an environment that points into a cache that is not mounted is accepted")
 	}
 }
 
