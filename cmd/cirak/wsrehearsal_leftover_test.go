@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // rehearsalServer is the dev server a work run of the rehearsal leaves behind: it listens on a port of its own, says where in `server.port` of its working directory, and answers every
@@ -107,5 +108,49 @@ func TestRehearsalAWorkRunsDevServerDoesNotHoldItsSessionAndAStopEndsIt(t *testi
 	}
 	if done := send("rehearsal-left-0005", "reach the server"); done["state"] != "completed" || !strings.Contains(last(), "no server") {
 		t.Fatalf("after the stop the server answers: %v %s", done, last())
+	}
+}
+
+// D122 with HOME-CACHE (task #1912): one work run downloads into the workspace's cache AND leaves a server behind. The run is completed with one process left, the cache is where the
+// pinned work body sends it, the next prompt (no waiting, no held guard) finds both the module and the server, and the workspace's stop ends the server while the cache stays.
+func TestRehearsalARunThatDownloadsAndLeavesAServerBehindIsFoundByTheNextPrompt(t *testing.T) {
+	r := newE2ERig(t, func(r *e2eRig) {
+		r.d.ClaudeMode = "rehearsal"
+		r.rights, r.egress = "work", true
+	})
+	cs := rehearsalBridge(t, r)
+	wid := r.id()
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "root": r.root, "subdirectory": "proj", "idempotency_key": "rehearsal-both-0001"})
+	sid, _ := created["session_id"].(string)
+	send := func(key, text string) (map[string]any, string) {
+		t.Helper()
+		sent := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid, "prompt": text, "idempotency_key": key})
+		done := rawait(t, cs, sent["execution_id"].(string))
+		b, err := os.ReadFile(filepath.Join(r.state, string(wid), "claude", "projects", "-work-proj", strings.TrimPrefix(sid, "claudecode:")+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		return done, ls[len(ls)-1]
+	}
+	done, out := send("rehearsal-both-0002", "download a module and start a server")
+	if done["state"] != "completed" || done["unresolved"] != nil || done["left_processes"] != float64(1) || !strings.Contains(out, "downloaded=true") || !strings.Contains(out, "server started=true") {
+		t.Fatalf("the run: %v %s", done, out)
+	}
+	if _, err := os.Stat(filepath.Join(docker.CacheDir(r.state, wid), "go-mod", "example.com", "m@v1.0.0", "go.mod")); err != nil {
+		t.Fatalf("the module is not in the workspace's cache: %v", err)
+	}
+	done, out = send("rehearsal-both-0003", "use the module and reach the server")
+	if done["state"] != "completed" || !strings.Contains(out, "found=true") || !strings.Contains(out, "server says pong") {
+		t.Fatalf("the next prompt: %v %s", done, out)
+	}
+	if err := r.p.Stop(t.Context(), wid); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(t.Context(), wid); err != nil {
+		t.Fatal(err)
+	}
+	if done, out = send("rehearsal-both-0004", "use the module and reach the server"); done["state"] != "completed" || !strings.Contains(out, "found=true") || !strings.Contains(out, "no server") {
+		t.Fatalf("after a stop the module stays and the server is gone: %v %s", done, out)
 	}
 }

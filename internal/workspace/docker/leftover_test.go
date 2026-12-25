@@ -276,3 +276,40 @@ func TestTheLeftCountIsBoundedAndNeverBelowOne(t *testing.T) {
 		}
 	}
 }
+
+// R1907-D P3-2 (mutant J9): a look in which an own exec ended while the list was read is not the answer: the count asks again, as reapedFromOutside does. The number may be the same, so
+// the proof is that the list was read twice.
+func TestTheLeftoverCountAsksAgainWhenAnOwnExecEndedDuringTheLook(t *testing.T) {
+	old := reapGap
+	reapGap = 5 * time.Millisecond
+	t.Cleanup(func() { reapGap = old })
+	r := workOutsideRig(t)
+	ctx := context.Background()
+	base, err := r.p.reapSnapshot(ctx, wsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, end := r.startBlockedExec(t)
+	r.setExtra(dockerfake.TopRow{Pid: 777001, PPid: dockerfake.InitPid, Stat: "Ss", Start: "t1"}, dockerfake.TopRow{Pid: 777002, PPid: dockerfake.InitPid, Stat: "Sl", Start: "t2"})
+	var once bool
+	r.d.Mu.Lock()
+	r.d.AfterTop = func() {
+		r.d.Mu.Lock()
+		fire := !once
+		once = true
+		r.d.Mu.Unlock()
+		if fire {
+			end()
+			time.Sleep(200 * time.Millisecond) // the blocked exec's end is recorded by the fake
+		}
+	}
+	r.d.Mu.Unlock()
+	n0 := r.d.Count("GET", "/top")
+	n, err := r.p.leftoverCount(ctx, wsA, base)
+	if err != nil || n != 2 {
+		t.Fatalf("the count: %d %v", n, err)
+	}
+	if reads := r.d.Count("GET", "/top") - n0; reads < 2 {
+		t.Fatalf("%d list read: a look whose own execs changed was taken as it was", reads)
+	}
+}

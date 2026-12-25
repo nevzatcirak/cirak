@@ -888,10 +888,11 @@ Verdict line: `8.4: gate opened after 8.1 shape <n>, profile with a secret creat
 6. An idle workspace with a leftover is stopped after 240 minutes of silence, not ten (the configured idle time is shorter): check the lifecycle's audit line `idle_stop` and its time.
 7. Ask for a nested `claude -p` left running in the background on the same session's transcript: the next run's start is refused `workspace_session_held` (the holder check), and the run that
    left it was `unknown`. If it ended `completed`, the agent's holder scan did not see it: record it.
+8. D126: a **copied** Claude binary left running in the work directory (`cp $(which claude) /tmp/c && setsid /tmp/c -p --resume <uuid> ...`) and a Claude **started later** by a leftover (`(sleep 60; claude -p ...) &`): the run ends `completed`; the agent does not see either (expected, A8 6a). Record whether the next prompt then meets a second writer on the transcript; the record accepts it for trusted repositories only.
 
 PASS: steps 1, 2, 5 and 6 as written; steps 4 and 7 are recorded whichever way they go (they decide whether the wrapper must hand its pipes to a drain, and whether the holder scan is enough).
 
-Verdict line: `8.5: left_processes <n>, next prompt reached the server yes|no, stop ended it yes|no, pipe held by the server ended it yes|no, nested claude refused yes|no, idle 240 minutes yes|no`.
+Verdict line: `8.5: left_processes <n>, next prompt reached the server yes|no, stop ended it yes|no, pipe held by the server ended it yes|no, nested claude refused yes|no, copied or later claude seen yes|no, idle 240 minutes yes|no`.
 
 ## Cleanup
 

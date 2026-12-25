@@ -97,6 +97,12 @@ says so.
   none stayed). Every other case keeps A7: no marker, a wrapper that did not exit 0, an agent that cannot answer or finds a holder, a marker that says nothing stayed while the list cannot be
   read or disagrees, a read-only run, a host run: the end is **not proven**, the run is `UNKNOWN_OUTCOME` and its **guard stays held** (A7 section 5). Nothing is killed and nothing is signalled:
   what stayed belongs to the workspace.
+  - *When the agent is not asked.* One path releases the guard without the agent: the marker says the group is busy and the daemon's own process list, read fresh and stable, says **nothing**
+    of the run is left (the independent evidence agrees the group is gone, so there is no second CLI to find). Every path that leaves something running asks the agent (R1907-D P3-1).
+  - *What the agent's "none" does not cover (D126).* The agent finds a Claude by its installed binary: a copied or renamed Claude binary, or a Claude that a leftover starts **later** (a
+    `sleep 600; claude ...` left behind), is not seen by it and not by any check at the instant of the next start; such a process can write the same transcript as a later run. What it can do is
+    what a work run can already do in the foreground inside the container (D119): damage its own session's transcript and the workspace, never another workspace or the host. D122 is for
+    **trusted repositories and prompts only**; this record does not claim that a second Claude on one transcript is impossible after a release. (R1907-D P2-1, answered by D126.)
   - *The wrapper.* It stops waiting for its group once the group's live members have not changed for one second (`Options.Settle`), not for the whole group wait, and after the CLI was reaped it
     never signals what is left of the group: not the deadline that falls late, not an interrupt or terminate frame that arrives late, not the stop that follows them. Its marker says
     `group=busy left=N` (N from 1; no count when the group is empty; an older wrapper's marker has none and is read as before).
