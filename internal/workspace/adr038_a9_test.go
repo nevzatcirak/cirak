@@ -60,8 +60,8 @@ func TestADR038A9EveryFactIsMarkedVerifiedOrUnverified(t *testing.T) {
 			t.Errorf("%s has no VERIFIED or UNVERIFIED mark: %s", cells[0], st)
 		}
 	}
-	if rows != 15 {
-		t.Errorf("%d fact rows, want 15 (F1 to F15)", rows)
+	if rows != 21 {
+		t.Errorf("%d fact rows, want 21 (F1 to F21)", rows)
 	}
 }
 
@@ -70,25 +70,33 @@ func TestADR038A9TheAttackTableIsCompleteAndTheOfficialQuotesAreThere(t *testing
 	att := a9Section(t, s, "## 3. The attacks")
 	rows := 0
 	for _, l := range strings.Split(att, "\n") {
-		if regexp.MustCompile(`^\| [a-i] \|`).MatchString(l) {
+		if regexp.MustCompile(`^\| [a-j] \|`).MatchString(l) {
 			rows++
 			if n := len(strings.Split(strings.Trim(l, "| "), " | ")); n != 7 {
 				t.Errorf("an attack row has %d cells, want 7: %.60s", n, l)
 			}
 		}
 	}
-	if rows != 9 {
-		t.Errorf("%d attack rows, want 9 (a to i)", rows)
+	if rows != 10 {
+		t.Errorf("%d attack rows, want 10 (a to j)", rows)
 	}
 	facts := a9Section(t, s, "## 2. Facts")
 	a9Need(t, "section 2", facts,
-		`"strip credentials from the environments of the subprocesses Claude Code starts"`,
-		`"use it as one layer alongside narrow permission rules rather than as the only control"`,
-		`"A `+"`claude -p`"+` run inside a hook or Bash command doesn't inherit `+"`CLAUDE_CODE_OAUTH_TOKEN`"+`, even with the scrub off."`,
-		`"a saved claude.ai login remains the active credential"`,
-		`"route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users"`,
-		`"developers may not collect, store, or intermediate Claude.ai credentials or session tokens"`,
-		`"a one-year OAuth token"`, `"Processes that are not dumpable can not be attached via ptrace(2) PTRACE_ATTACH"`,
+		"\"strip credentials from the environments of the subprocesses Claude Code starts\"",
+		"On Linux, the scrub also runs Bash subprocesses in an isolated PID namespace so they can't read host process environments through `/proc`.",
+		"`bubblewrap is required for subprocess env scrubbing and isolation",
+		"#50167", "#73786", "#96664",
+		"**no Anthropic maintainer confirmed or fixed any of the three**",
+		"A `claude -p` run inside a hook or Bash command doesn't inherit `CLAUDE_CODE_OAUTH_TOKEN`, even with the scrub off.",
+		"\"a saved claude.ai login remains the active credential\"",
+		"\"route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users\"",
+		"\"developers may not collect, store, or intermediate Claude.ai credentials or session tokens\"",
+		"`CLAUDE_CODE_SHELL_PREFIX` exists:",
+		"so the wrapper must re-evaluate `$1` with a shell, for example `exec bash -c \"$1\"`.",
+		"PowerShell hooks and exec-form hooks run without the prefix",
+		"`/etc/claude-code/managed-settings.json`",
+		"\"Read and Edit deny rules apply to Claude's built-in file tools\"",
+		"\"a one-year OAuth token\"", "\"Processes that are not dumpable can not be attached via ptrace(2) PTRACE_ATTACH\"",
 		"is reset by the exec", "LD_PRELOAD", "`EACCES`", "ptrace_scope", "**0** (run)", "no container, no daemon, a fake token string")
 }
 
@@ -123,10 +131,15 @@ func TestADR038A9TheSlicesCarryAnAcceptanceAndTheQuestionsStayQuestions(t *testi
 			t.Errorf("slice %s has no acceptance", id)
 		}
 	}
-	a9Need(t, "section 5", rec, "Already built in PR #1868 (WS-WRITE, ADR-038 A8).", "`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`", "**TH5 (L, blocked): the gateway**", "Do not build the gateway yet", "**UNVERIFIED for the real CLI until each layer's live check is done**")
+	a9Need(t, "section 5", rec, "**TH1 (S): a shell prefix that needs no namespace", "`cirak-ws-clean`", "`CLAUDE_CODE_SHELL_PREFIX`", "removes a closed list of credential variables", "it never falls back to an unscrubbed shell", "carries it in its `env`", "**PR #1868's `ScrubEnv` must not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123);**", "`abad5bed`", "**TH1 is not credited with closing d until that live check is done.**", "**TH5 (L, blocked): the gateway**", "Do not build the gateway yet", "**UNVERIFIED for the real CLI until each layer's live check is done**")
 	dq := a9Section(t, s, "## 7. DESIGN-QUESTIONs")
-	a9Need(t, "section 7", dq, "**TH-DQ-1:**", "**TH-DQ-2:**", "**TH-DQ-3:**", "**TH-DQ-4:**", "none is decided here")
-	a9Need(t, "the head", s, "# ADR-038 A9: keeping the Claude token away", "Status: **PROPOSED**", "**D119**", "task #1859", "It changes **no D-item**", "**Numbered A9:** A8 is WS-WRITE (D121")
+	a9Need(t, "section 7", dq, "**TH-DQ-1:**", "**TH-DQ-2:**", "**TH-DQ-3:**", "**TH-DQ-4:**", "**TH-DQ-5:**", "`/etc/claude-code/managed-settings.json`, F20, outranking everything", "none is decided here")
+	a9Need(t, "the head", s, "# ADR-038 A9: keeping the Claude token away", "Status: **PROPOSED**", "**D119**", "task #1859", "It changes **no D-item**", "**Numbered A9:** A8 is WS-WRITE (D121", "**Corrected by task #1889 (D123):**", "must **not** be set for a run in a workspace")
+	for _, gone := range []string{"Already built in PR #1868", "it is the Bridge that sets it", "ADR-038 A8: keeping", "ADR-038 A8: the Claude token", "cheap, adopt**.\n"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("a withdrawn or wrong statement is back: %q", gone)
+		}
+	}
 	for _, bad := range []string{"sk-ant-", "oat01", "Bearer sk"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("a secret-shaped string: %q", bad)
