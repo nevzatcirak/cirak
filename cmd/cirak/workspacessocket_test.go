@@ -171,6 +171,7 @@ func TestTheWorkspacesSocketAnswersOnlyClosedWords(t *testing.T) {
 		{"unknown workspace", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonUnknown}, 404, "NOT_FOUND", "workspace_unknown"},
 		{"the start cap", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}, 503, "UPSTREAM_FAILURE", "workspace_quota"},
 		{"unavailable", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonUnavailable}, 503, "UPSTREAM_FAILURE", "workspace_unavailable"},
+		{"an invalid input", &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}, 400, "INVALID_INPUT", "invalid_spec"},
 		{"a reason with a path in it", &workspace.Error{Code: workspace.CodeForbidden, Reason: wspCanary}, 409, "CONFLICT", "workspace_unavailable"},
 		{"an error that is not a workspace error", errors.New(wspCanary), 500, "INTERNAL", "workspace_unavailable"},
 		{"a code the table does not know", &workspace.Error{Code: wspCanary, Reason: "workspace_busy"}, 500, "INTERNAL", "workspace_unavailable"},
@@ -305,6 +306,9 @@ func TestAWorkspacesServiceNeedsTheDockerRuntimeAndHoldsOnlyTwoCalls(t *testing.
 	if (&workspaceRuntime{}).Actions() != nil {
 		t.Error("a runtime without a lifecycle manager has actions")
 	}
+	if (&workspaceRuntime{life: &workspaceLife{}}).Actions() != nil {
+		t.Error("a lifecycle without a manager has actions (a typed nil in the interface)")
+	}
 }
 
 func wspCheck(t *testing.T, m map[string]string, read func(string) ([]byte, error)) (*report, string) {
@@ -403,5 +407,19 @@ func TestMainOpensTheWorkspacesSocketWithTheDockerRuntimesService(t *testing.T) 
 		if !strings.Contains(string(b), want) {
 			t.Errorf("main.go lacks %q", want)
 		}
+	}
+}
+
+// `cirak config check` and `cirak doctor` reach the workspaces socket's check: a key without the docker provider is a refusal of the whole check. A temporary home: the real one is
+// never looked at.
+func TestTheWholeConfigCheckRunsTheWorkspacesSocketCheck(t *testing.T) {
+	d := privDir(t)
+	noSystemFile(t, d)
+	env := map[string]string{"CIRAK_CONSOLE_WORKSPACES_SOCKET": "/run/user/1000/cirak/workspaces.sock"}
+	var out bytes.Buffer
+	rep := &report{out: &out}
+	checkConfigurationHome(rep, serveFlags{}, envFn(env), nil, os.Geteuid(), false, home(filepath.Join(d, "home", "svc")), false, nil)
+	if !strings.Contains(out.String(), "console.workspaces_socket is set but workspace.provider is not docker") {
+		t.Errorf("the check did not reach the workspaces socket rule:\n%s", out.String())
 	}
 }
