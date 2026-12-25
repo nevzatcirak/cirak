@@ -120,7 +120,7 @@ func TestImportWritesTheUnitSettingsAsAConfigFileAndShowsNoValue(t *testing.T) {
 	}
 	// value-free in every output: the listen address, the session IDs and the URL's credential never appear
 	for _, bad := range []string{urlCanary, "9191", "ses_a", "ses_b", c.f.token, "evil.example"} {
-		if strings.Contains(all, bad) {
+		if strings.Contains(withoutDir(all, c.f.dir), bad) {
 			t.Errorf("a value reached the output: %q", bad)
 		}
 	}
@@ -239,7 +239,7 @@ func TestImportErrorsStopTheImportAndWriteNothing(t *testing.T) {
 			if exists(out) || c.stage != "" {
 				t.Error("something was written or staged")
 			}
-			if strings.Contains(c.all(), "9191") {
+			if strings.Contains(withoutDir(c.all(), c.f.dir), "9191") {
 				t.Error("a value reached the output")
 			}
 		})
@@ -616,5 +616,16 @@ func TestImportRefusesAStagingDirectoryWithANewline(t *testing.T) {
 	}
 	if exists(filepath.Join(bad, "config.json")) || strings.Contains(c.all(), "install -o root") {
 		t.Fatalf("something was staged or a root command printed:\n%s", c.all())
+	}
+}
+
+// withoutDir removes the digits of a random temp path and nothing else: a value that really reaches the output is still found.
+func TestWithoutDirKeepsARealValueAndDropsThePath(t *testing.T) {
+	dir := "/tmp/TestX9191y2001/001"
+	if got := withoutDir("read "+dir+"/unit.env", dir); strings.Contains(got, "9191") || strings.Contains(got, "2001") {
+		t.Errorf("the path was not cut out: %q", got)
+	}
+	if got := withoutDir("listening on 127.0.0.1:9191 (read "+dir+"/unit.env)", dir); !strings.Contains(got, "9191") {
+		t.Errorf("a value that reached the output was hidden: %q", got)
 	}
 }
