@@ -773,6 +773,7 @@ func TestACopyThatGrowsPastTheBoundIsStopped(t *testing.T) {
 	r := newRig(t, g)
 	r.plainSource()
 	r.s.MaxBytes = 1 << 20
+	r.s.Timeout = 20 * time.Second // a monitor that does not fire ends the test by the timeout, not by the clock of the whole package
 	g.run = func(ctx context.Context, n int, spec projects.RunSpec) (projects.RunResult, error) {
 		os.WriteFile(filepath.Join(r.work, "BIG"), make([]byte, 2<<20), 0o644)
 		<-ctx.Done()
@@ -850,5 +851,18 @@ func TestARefusalNeverCarriesAPathOrGitsText(t *testing.T) {
 	known := map[string]bool{ReasonInvalid: true, ReasonSource: true, ReasonTooLarge: true, ReasonGitOld: true, ReasonGitUnavail: true, ReasonFailed: true, ReasonTimeout: true, ReasonStarted: true, ReasonNotEmpty: true, ReasonMarker: true}
 	if !known[reason(err)] {
 		t.Errorf("an unknown word: %v", err)
+	}
+}
+
+// A source that is not the Bridge's own is refused (a second user is not available to a test, so the owner of an entry is a seam).
+func TestASourceOfAnotherUserIsRefused(t *testing.T) {
+	g := &fakeGit{}
+	r := newRig(t, g)
+	r.plainSource()
+	old := ownerOf
+	ownerOf = func(fs.FileInfo) uint32 { return uint32(os.Geteuid()) + 1 }
+	defer func() { ownerOf = old }()
+	if err := r.s.Seed(context.Background(), r.req()); reason(err) != ReasonSource || g.runs() != 0 || r.marker() != "" {
+		t.Fatalf("%v", err)
 	}
 }

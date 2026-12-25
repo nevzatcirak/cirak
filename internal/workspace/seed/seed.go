@@ -307,7 +307,7 @@ func (s *Seeder) checkSource(cloneRoot, name string) error {
 	}
 	defer parent.Close()
 	fi, err := parent.Lstat(name)
-	if err != nil || fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() || ownerUID(fi) != s.BridgeUID {
+	if err != nil || fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() || ownerOf(fi) != s.BridgeUID {
 		return refuse(ReasonSource)
 	}
 	src, err := parent.OpenRoot(name)
@@ -425,6 +425,9 @@ func (s *Seeder) clone(ctx context.Context, req Request, work, home string, env 
 	}
 	return nil
 }
+
+// ownerOf is the owner of an entry (a test replaces it: a second user is not available to a test).
+var ownerOf = ownerUID
 
 func ownerUID(i fs.FileInfo) uint32 {
 	if st, ok := i.Sys().(*syscall.Stat_t); ok {
