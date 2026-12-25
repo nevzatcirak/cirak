@@ -62,7 +62,10 @@ type Daemon struct {
 	// ImageStays makes the image's own command a long-lived one (an operator's `sleep infinity` image); the default is a Debian image, whose `bash` ends at once without a terminal.
 	ImageStays bool
 	// OldWrapper makes the volume's wrapper one that has no `idle` command: a container whose main process is `cirak-ws-run idle` ends at once with the wrapper's refusal, 125.
-	OldWrapper     bool
+	OldWrapper bool
+	// Clean answers a cleaner container (WS-CLEAN: its command is the wrapper's `clean <word>`): it is called with the word and the mounts of the create body when the container is
+	// started, and its result is the exit code the container ends with (a negative one: it does not end); nil ends it at once with 0 and touches nothing.
+	Clean          func(word string, mounts []map[string]any) int
 	FailOn         string // "METHOD /path-suffix": answer 500 to that request
 	FailExecStart  bool   // the start of every exec answers 500
 	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
@@ -152,12 +155,12 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /images/[a-z0-9][a-z0-9._:/@-]*/json$`),
 	regexp.MustCompile(`^POST /networks/create$`),
 	regexp.MustCompile(`^POST /containers/create$`),
-	regexp.MustCompile(`^POST /containers/cirak-(ws|px)-ws_[a-z2-7]{26}/(start|stop)$`),
+	regexp.MustCompile(`^POST /containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}/(start|stop)$`),
 	regexp.MustCompile(`^GET /containers/json$`),
-	regexp.MustCompile(`^GET /containers/cirak-(ws|px)-ws_[a-z2-7]{26}/json$`),
+	regexp.MustCompile(`^GET /containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}/json$`),
 	regexp.MustCompile(`^GET /networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`),
 	regexp.MustCompile(`^POST /networks/cirak-eg-ws_[a-z2-7]{26}/connect$`),
-	regexp.MustCompile(`^DELETE /containers/cirak-(ws|px)-ws_[a-z2-7]{26}$`),
+	regexp.MustCompile(`^DELETE /containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}$`),
 	regexp.MustCompile(`^DELETE /networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`),
 	// W4: exec in the workspace's own harness container, its start and its inspect; never resize, never the proxy, never another container
 	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/exec$`),
