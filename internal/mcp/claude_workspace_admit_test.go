@@ -32,7 +32,7 @@ func (f *fakeWsClaude) work() string { return wsAdmitState + "/work" }
 func (f *fakeWsClaude) CheckRoot(_ context.Context, _, dir string) (bool, error) {
 	f.asked = append(f.asked, dir)
 	if dir == f.work() || strings.HasPrefix(dir, f.work()+"/") {
-		return f.allow && f.checkEr == nil, f.checkEr
+		return f.allow, f.checkEr // an adapter that says yes and an error at once: the error is never an admission
 	}
 	return false, nil // a host directory: the host's check is the Policy's, which this fake does not install
 }
