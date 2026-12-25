@@ -1,7 +1,9 @@
 package workspace
 
 import (
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -56,13 +58,42 @@ func TestADR022A1StatesTheDecisionsTheTaskNames(t *testing.T) {
 	s := a22Text(t)
 	a22Need(t, "the record", s,
 		// part 1: the binding
-		"the workspace record itself", "never opens a host directory", "**never** `Authorizer.Authorize`", "`create` and `archive` and **never `delete` or `onboard`**", "exactly as long as its workspace record",
+		"the workspace record itself", "never becomes a session directory", "never a session directory", "**never** `Authorizer.Authorize`", "**will** grant `create` (WP1) and `archive` (WP4, below) and **never `delete` or `onboard`**", "exactly as long as its workspace record",
 		"`root_replaced`", "`ValidName`", "inert", "never changed", "`workspace.default_template`", "unset by default", "`untrusted`", "ReasonProfileUntrusted", "trust statement",
 		// part 2: the content
 		"git clone --no-hardlinks", "GrantTree", "shares the inode", "https URL built from the registry's `remote`", "never again", "before the first start", "`objects/info/alternates`",
 		"`seed_too_large`", "submodule", "LFS", "origin", "One clone per workspace, at `/work` itself", "(b)", "not recommended now", "`core.fsmonitor`", "hooks",
 		// part 3: Chat
-		"`project`", "`created`", "`branch`", "`can_push`", "**No new free field.**", "`workspace_not_bound`")
+		"`project`", "`created`", "`branch`", "`can_push`", "**No new free field.**", "`workspace_not_bound`",
+		// the review round (#1799, #1800, task #1803)
+		"cannot be archived today", "`causeNoRoot`", "`WorkspaceSessions.RootOf(sess.Root)`", "**do not call `Authorize` on the workspace path**", "no new D-item and no new DESIGN-QUESTION", "**WP4**",
+		"an injected conversation onboards an attacker's repository and binds it", "`onboard_repository`", "`projects.remote_allow`", "never a wide list", "**This is why the recommended default is `untrusted`**",
+		"a tracked symlink or FIFO", "`ProjectRemote`", "per-project lock", "`git --version`", "**2.45.1**", "`git_too_old`", "No `transfer.fsckObjects` here", "`--no-local`",
+		"`Nlink > 1`", "one mapped uid for every workspace", "D115", "`filter=evil`", "**will** run git by absolute path", "`--no-pager --no-ext-diff --no-textconv`", "`GIT_CONFIG_GLOBAL=/dev/null`",
+		"`^[A-Za-z0-9._/-]{1,100}$`", "`cirak config check` **warns**", "(D114 decided that Chat may bind; this is not reopened.)")
+	if strings.Contains(s, "(a) **No**: only the console binds") {
+		t.Error("WP-DQ-1 offers the option D114 closed")
+	}
+	// the recipe is pinned as a command, not as a phrase: the exact line of section 5 carries the token that makes the copy a copy
+	i := strings.Index(s, "\n## 5. The content")
+	j := strings.Index(s, "\n## 6. Chat")
+	if i < 0 || j < i {
+		t.Fatal("section 5 or 6 not found")
+	}
+	var recipe string
+	for _, l := range strings.Split(s[i:j], "\n") {
+		if strings.HasPrefix(l, "`git -c protocol.allow=never") {
+			recipe = l
+		}
+	}
+	for _, w := range []string{" clone --no-hardlinks --template= --no-tags --single-branch -- ", "-c protocol.file.allow=always", "-c core.hooksPath=/dev/null", "-c core.fsmonitor=false"} {
+		if !strings.Contains(recipe, w) {
+			t.Errorf("the recipe command lacks %q: %s", w, recipe)
+		}
+	}
+	if strings.Contains(recipe, "transfer.fsckObjects") {
+		t.Error("the recipe claims fsck for a local copy")
+	}
 }
 
 func TestADR022A1DesignQuestionsAreAtMostThreeAndEachHasARecommendation(t *testing.T) {
@@ -111,8 +142,11 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		"internal/projects/credential.go":          {"func CheckCloneRoot"},
 		"internal/workspace/registry.go":           {"ProfileFiles"},
 		"internal/workspace/workspace.go":          {"ReasonSpecConflict", "ReasonProfileUntrusted", "ReasonQuota"},
-		"internal/workspace/docker/grant_linux.go": {"func GrantTree"},
-		"internal/lifecycle/authz.go":              {"causeRootReplaced", "root_replaced"},
+		"internal/workspace/docker/grant_linux.go": {"func GrantTree(", "O_NOFOLLOW", "SameFile"},
+		"internal/mcp/archive_claude.go":           {"c.auth.Authorize(ctx, sess.Root, lifecycle.ModeArchive)"},
+		"internal/mcp/archive.go":                  {"c.auth.Authorize(ctx, v.Directory, lifecycle.ModeArchive)"},
+		"internal/mcp/create_claude.go":            {"c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf(dir)"},
+		"internal/lifecycle/authz.go":              {"causeRootReplaced", "root_replaced", "causeNoRoot", "func (a *Authorizer) CheckRoot"},
 		"internal/lifecycle/config.go":             {"DefaultMaxSessions", "DefaultCreatePerHour", "DefaultMaxTotalSession", "ModeOnboard", "ModeDelete"},
 	} {
 		src := read(file)
@@ -124,9 +158,10 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 	}
 	// the record is a proposal: none of what it proposes exists yet. When a slice is built this list shrinks and the record gains an "As built" section.
 	for file, words := range map[string][]string{
-		"internal/workspace/registry.go": {"RootDev", "Seeded"},
-		"cmd/cirak/workspaceensure.go":   {"seed_too_large", "no-hardlinks"},
-		"internal/config/schema.go":      {"default_template"},
+		"internal/workspace/registry.go":           {"RootDev", "Seeded", "ProjectRemote"},
+		"internal/workspace/docker/grant_linux.go": {"Nlink"},
+		"cmd/cirak/workspaceensure.go":             {"seed_too_large", "no-hardlinks"},
+		"internal/config/schema.go":                {"default_template"},
 	} {
 		src := read(file)
 		for _, w := range words {
@@ -139,6 +174,31 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		t.Error("GrantTree is gone")
 	}
 	a22Need(t, "the record", s, "has no caller")
+	// "GrantTree has no caller" is pinned against the code, not only as a phrase: no non-test Go file outside its own definition files calls it.
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasPrefix(filepath.Base(path), "grant") {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if tl := strings.TrimSpace(l); !strings.HasPrefix(tl, "//") && strings.Contains(tl, "GrantTree(") {
+				t.Errorf("%s calls GrantTree: the record says it has no caller (update the record with the slice that adds one)", path)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestADR022A1IsPointedToFromA6(t *testing.T) {
