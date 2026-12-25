@@ -412,3 +412,20 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 		t.Fatalf("the second prompt did not continue the session: %v %s", err, b)
 	}
 }
+
+// TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt is the same path one level down: no MCP, one run through the router and the real wrapper, with what the wrapper's end looked like
+// when it did not end well (the closed fields of the exit, never the daemon's text).
+func TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt(t *testing.T) {
+	r := newRealRig(t)
+	dir, _, err := r.workDir(context.Background(), "proj")
+	if err != nil {
+		t.Fatalf("the workspace: %v", err)
+	}
+	out, err := r.run(t, dir, r.transcriptOf("/work/proj"), "first prompt")
+	if err != nil {
+		t.Fatalf("one run: %v\nstdout: %s", err, out)
+	}
+	if !strings.Contains(out, `"cwd":"/work/proj"`) && !strings.Contains(out, `"cwd": "/work/proj"`) {
+		t.Errorf("the stand-in did not run in the container's /work/proj: %s", out)
+	}
+}
