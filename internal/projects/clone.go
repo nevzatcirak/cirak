@@ -354,3 +354,9 @@ func diskUse(dir string) (int64, error) {
 	}
 	return total, err
 }
+
+// VerifyClone is verifyClone for a caller that copies a clone (the workspace seed, ADR-022 A1 WP2): the same checks of the destination, its .git, its single origin and its hooks.
+func VerifyClone(dest string, rem Remote) *Error { return verifyClone(dest, rem) }
+
+// DiskUse is the bytes under dir, measured without following links (the bound of a clone, and of a seed).
+func DiskUse(dir string) (int64, error) { return diskUse(dir) }

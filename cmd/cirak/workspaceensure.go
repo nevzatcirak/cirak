@@ -6,14 +6,17 @@ import (
 	"encoding/base32"
 	"errors"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/seed"
 )
 
 // WIRE-1b (task #1528, D95 item 1): a session of a templated root lives in `<state_dir>/<id>/work[/<subdir>]`; there is one workspace per templated root, made lazily by the
@@ -46,6 +49,18 @@ type workspaceEnsurer struct {
 	// cuid is the container user's mapped uid of a workspace (the provider's own answer, CONTAINER-UID #1763); the directory a session gets inherits the Bridge's and that uid's entries.
 	cuid      func(ctx context.Context, id workspace.ID) (uint32, error)
 	bridgeUID uint32
+	// seeder puts a project's repository into a new workspace's work directory before its first start (ADR-022 A1 WP2). Nil: no workspace is seeded, which is every workspace until
+	// WP1's binding says which root is a project's.
+	seeder *workspaceSeeder
+}
+
+// workspaceSeeder is the seam of WP2: "seed this workspace from this project directory". source says whether a root is a project's clone (WP1 supplies it; nothing does yet);
+// seed is seed.Seeder.Seed; neverStarted is docker.Provider.NeverStarted; seeded is seed.Seeded.
+type workspaceSeeder struct {
+	source       func(root string) (src string, rem projects.Remote, ok bool)
+	seed         func(ctx context.Context, req seed.Request) error
+	neverStarted func(ctx context.Context, id workspace.ID) (bool, error)
+	seeded       func(dir string) (bool, error)
 }
 
 const ensureTimeout = 2 * time.Minute
@@ -133,6 +148,9 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		}
 		have = &w
 	}
+	if err := e.seedBeforeStart(ctx, id, root, have.Status); err != nil {
+		return "", "", err
+	}
 	if have.Status != workspace.StatusRunning {
 		if err := e.p.Start(ctx, id); err != nil {
 			return "", "", err
@@ -155,6 +173,55 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		}
 	}
 	return dir, id, nil
+}
+
+// seedBeforeStart makes sure a project's workspace holds its repository before it is started (ADR-022 A1 section 5): the order is Create, seed, Start, and the container has never run
+// while the seed writes. A root that is not a project's is not touched. A project's workspace that is already running and is not seeded is refused (the seed cannot be made once the
+// container may have run); a seed that fails is refused with the existing storage word and its closed reason goes to the journal.
+func (e *workspaceEnsurer) seedBeforeStart(ctx context.Context, id workspace.ID, root string, st workspace.Status) error {
+	sd := e.seeder
+	if sd == nil || sd.source == nil {
+		return nil
+	}
+	src, rem, ok := sd.source(root)
+	if !ok {
+		return nil
+	}
+	refused := &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+	dir := filepath.Join(e.state, string(id))
+	done, err := sd.seeded(dir)
+	if err != nil {
+		log.Printf("workspace seed: the marker of %s is not readable (%v)", id, err)
+		return refused
+	}
+	if done {
+		return nil
+	}
+	if st == workspace.StatusRunning {
+		log.Printf("workspace seed: %s runs and is not seeded (%s)", id, seed.ReasonStarted)
+		return refused
+	}
+	never, err := sd.neverStarted(ctx, id)
+	if err != nil {
+		return err
+	}
+	if e.cuid == nil {
+		return refused // no daemon user: the grant cannot name the container's user
+	}
+	c, err := e.cuid(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := sd.seed(ctx, seed.Request{Dir: dir, Source: src, Remote: rem, ContainerUID: c, NeverStarted: never}); err != nil {
+		var se *seed.Error
+		if errors.As(err, &se) {
+			log.Printf("workspace seed: %s refused: %s", id, se.Reason)
+		} else {
+			log.Printf("workspace seed: %s failed", id)
+		}
+		return refused
+	}
+	return nil
 }
 
 // RootOf maps a session directory inside a registered workspace's work directory back to the lifecycle root whose workspace it is: the caps of create_session count sessions by
