@@ -115,6 +115,9 @@ type Root struct {
 	// Template is ADR-038 section 6.6's `template`: the name of a workspace template of workspace.templates_file. Empty is a host root. Only the
 	// name's shape is checked here; that the provider is not host and that the template exists is the cross-check of internal/workspace.
 	Template string
+	// Bound is true only for the root of a workspace that is bound to a cloned project (ADR-022 A1 WP1): it is made by the binding layer at call time, never read from the
+	// configuration file, and it is not one of Config.Roots. Its path is <projects.clone_root>/<project>.
+	Bound bool
 }
 
 // Allows reports whether the root grants mode.
