@@ -52,6 +52,14 @@ func e2eClaude(mode string) int {
 			resume = os.Args[i+1]
 		}
 	}
+	if resume == "" { // the create bootstrap (--session-id, no transcript yet): the CLI makes the session's transcript under its cwd, in the container's terms
+		for i, a := range os.Args {
+			if a == "--session-id" && i+1 < len(os.Args) {
+				wd, _ := os.Getwd()
+				resume = claudecode.ContainerClaude + "/projects/" + e2eEncode("/work"+strings.TrimPrefix(wd, filepath.Join(filepath.Dir(cfg), "work"))) + "/" + os.Args[i+1] + ".jsonl"
+			}
+		}
+	}
 	if !strings.HasPrefix(resume, claudecode.ContainerClaude+"/projects/") || cfg == "" {
 		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"error","why":"not a container transcript"}` + "\n")
 		return 3
@@ -642,5 +650,58 @@ func TestTheInstalledHarnessRefusesAStrayDirectoryUnderTheStateDirectory(t *test
 	}
 	if ok, err := h.CheckRoot(context.Background(), "claudecode:"+e2eUUID, r.root); !ok || err != nil {
 		t.Errorf("a host directory: %v %v", ok, err)
+	}
+}
+
+// SANDBOX-CREATE (task #1841), as live on rc.20: the sandbox probe fails in the container (bubblewrap cannot make namespaces with every capability dropped), yet a create with no
+// tool succeeds, and the two prompts that follow (the read-only profile, whose argv says --permission-mode default) continue the same session. The bootstrap is never probed.
+func TestE2EACreateWithNoToolIsNotProbedAndTwoPromptsFollowWhileTheProbeFails(t *testing.T) {
+	r := newE2ERig(t, func(r *e2eRig) { r.d.ProbeMode = "false" })
+	dir, _, err := r.workDir(context.Background(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, ok := r.spawner().ContainerView(dir)
+	if !ok {
+		t.Fatal("no container view")
+	}
+	argv, err := claudecode.BuildCreateArgv(claudecode.CreateArgvConfig{UUID: e2eUUID, Root: view.Dir, Home: claudecode.ContainerHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claudecode.CheckArgvCreate(argv, claudecode.ContainerHome, nil); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=/usr/bin:/bin", "HOME=/home/ws", "LANG=C.UTF-8", "TERM=dumb", "CLAUDE_CONFIG_DIR=" + view.ClaudeHost}
+	ch, err := r.spawner().Start(runner.Spec{Path: "/opt/claude/bin/claude", Argv: argv, Env: env, Dir: dir})
+	if err != nil {
+		t.Fatalf("the create bootstrap was refused with the probe failing: %v", err)
+	}
+	if _, err := ch.WriteStdin([]byte(claudecode.CirakBootstrapPrompt)); err != nil {
+		t.Fatal(err)
+	}
+	_ = ch.CloseStdin()
+	out, _ := io.ReadAll(ch.Stdout())
+	if x := ch.Wait(); x.Unknown || x.Code != 0 || !strings.Contains(string(out), `"cwd":"/work/proj"`) {
+		t.Fatalf("the bootstrap: %+v %s", x, out)
+	}
+	tr := r.transcriptOf("/work/proj")
+	if b, err := os.ReadFile(tr); err != nil || !strings.Contains(string(b), "created by Cirak") {
+		t.Fatalf("the bootstrap made no transcript: %q %v", b, err)
+	}
+	for i, prompt := range []string{"first prompt", "second prompt"} {
+		out, err := r.run(t, dir, tr, prompt)
+		if err != nil {
+			t.Fatalf("prompt %d: %v (%s)", i, err, out)
+		}
+	}
+	b, _ := os.ReadFile(tr)
+	if !strings.Contains(string(b), "first prompt") || !strings.Contains(string(b), "second prompt") {
+		t.Fatalf("the prompts are not the session's: %q", b)
+	}
+	for _, e := range r.d.ExecCmds() {
+		if len(e) > 1 && e[1] == "probe-sandbox" {
+			t.Fatalf("a sandbox probe ran: %v", r.d.ExecCmds())
+		}
 	}
 }
