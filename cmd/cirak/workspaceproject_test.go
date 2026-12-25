@@ -207,3 +207,15 @@ func TestCreateSessionProjectIsRefusedSeederNotWiredWhileNoSeederIsWired(t *test
 		t.Fatalf("with a seeder: %v", err)
 	}
 }
+
+// The wiring gives the catalog the list of projects with the ensurer's own readiness (source pin: wireProjectBindings needs a projects registry and a runtime): without it the list
+// would offer projects that a create refuses `seeder_not_wired` (review #1870 P3-1).
+func TestTheWiringGivesTheCatalogTheEnsurersSeederReadiness(t *testing.T) {
+	b, err := os.ReadFile("workspacebind.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired}") {
+		t.Error("workspacebind.go does not give the catalog's project list the ensurer's seederWired")
+	}
+}

@@ -324,3 +324,15 @@ func TestACreateWithNeitherProjectNorRootIsInvalidInputThatSaysWhatToGive(t *tes
 		t.Fatalf("%v creates %d workspaces %d asked %v", err, f.n(), w.n(), b.asked)
 	}
 }
+
+// Review #1870 P3-4: the refusal of a workspace that cannot be made does not say "of the root": a project's caller never gave a root.
+func TestTheWorkspaceRefusalNamesNoRootForAProject(t *testing.T) {
+	for _, err := range []error{&WorkspaceError{Reason: "workspace_quota"}, &WorkspaceError{}, context.DeadlineExceeded} {
+		if got := workspaceRefusal(err).Error(); strings.Contains(got, "of the root") || strings.Contains(got, "/") {
+			t.Errorf("%v: %q", err, got)
+		}
+	}
+	if got := workspaceRefusal(&WorkspaceError{Reason: "workspace_quota"}).Error(); !strings.Contains(got, "workspace_quota") {
+		t.Errorf("the closed reason is not told: %q", got)
+	}
+}
