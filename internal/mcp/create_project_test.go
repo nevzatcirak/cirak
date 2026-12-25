@@ -289,3 +289,28 @@ func TestTheWorkspaceObjectHasExactlyTheFieldsOfTheADR(t *testing.T) {
 }
 
 var _ = claudecode.Session{}
+
+// Task #1860 (review #1845 P3-1): the idempotency fingerprint carries the FORM. The same key with a root and then a project (or the other way) is a different request: IDEMPOTENCY_CONFLICT,
+// never a replay that hands the project's caller the root form (with its path) or the root's caller a workspace object.
+func TestTheSameKeyInTheRootFormAndTheProjectFormIsAConflictBothWays(t *testing.T) {
+	for _, projectFirst := range []bool{true, false} {
+		e, f, w, _ := projEnv(t, "")
+		proj := args{Project: "api", IdempotencyKey: "key-proj-0030"}
+		root := args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-proj-0030"}
+		first, second := root, proj
+		if projectFirst {
+			first, second = proj, root
+		}
+		if _, err := e.create(first); err != nil {
+			t.Fatalf("project first %v: %v", projectFirst, err)
+		}
+		bootstraps, calls := f.n(), w.n()
+		out, err := e.create(second)
+		if err == nil || codeOf(err) != "IDEMPOTENCY_CONFLICT" || out.Replay {
+			t.Errorf("project first %v: %+v %v", projectFirst, out, err)
+		}
+		if f.n() != bootstraps || w.n() != calls {
+			t.Errorf("project first %v: the second form started work", projectFirst)
+		}
+	}
+}

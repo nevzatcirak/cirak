@@ -198,5 +198,6 @@ WP1 is the **binding** and nothing after it: no seed, no branch, no chat input, 
 
 **After FIX-1825 (task #1844).** `create_session{project}` for a project that has **no workspace yet** is refused with the closed word `seeder_not_wired` while no seeder is wired (section 12): nothing is created or started, the answer is the `WorkspaceError` word like the others, and a project whose workspace exists is served as before; a tombstoned one stays `project_not_live`.
 
-**Not built.** The seed, `Seeded`, a real `branch` (WP2); archive (WP4); the console form.
+**The form is part of the idempotency fingerprint (review #1845 P3-1, task #1860).** The same key with `project` and then with the `root` it resolves to (or the other way) is `IDEMPOTENCY_CONFLICT`, never a replay: the root form answers with a path and the project form never does, so one must not be replayed as the other.
 
+**Not built.** The seed, `Seeded`, a real `branch` (WP2); archive (WP4); the console form.

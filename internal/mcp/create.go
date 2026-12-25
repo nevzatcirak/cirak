@@ -537,8 +537,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	sum := sha256.Sum256([]byte(a.IdempotencyKey))
 	keyHash := hex.EncodeToString(sum[:])
 	// ADR-035 2.3: the harness is part of the request, so the same key with another harness is
-	// IDEMPOTENCY_CONFLICT (the default and an explicit opencode are the same request).
-	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness}, "\x00")))
+	// IDEMPOTENCY_CONFLICT (the default and an explicit opencode are the same request). The form is part of it too (review #1845 P3-1): a project and the root it resolves to are
+	// different requests, so one answer never replays as the other (the root form carries a path, the project form never does).
+	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness, "project:" + a.Project}, "\x00")))
 	rec, owner, err := c.reg.reserve(keyHash, fp)
 	if err != nil {
 		return nil, err
