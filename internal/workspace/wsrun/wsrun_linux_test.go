@@ -68,6 +68,9 @@ func helper(mode string) int {
 	case "quick":
 		time.Sleep(300 * time.Millisecond)
 		return 0
+	case "idle-arg": // IDLE-MAIN: `idle` with an argument must end by itself with the wrapper's refusal; if it did not, the parent's timeout says so
+		var errb bytes.Buffer
+		return Run([]string{"idle", os.Getenv("WSRUN_IDLE_ARG")}, Options{Stderr: &errb})
 	case "idle-orphans": // IDLE-MAIN: the wrapper's `idle`, which once its signals are in place has two orphans reparented to it
 		var out, errb bytes.Buffer
 		code := Run([]string{"idle"}, Options{Stdout: &out, Stderr: &errb, IdleReady: func() {

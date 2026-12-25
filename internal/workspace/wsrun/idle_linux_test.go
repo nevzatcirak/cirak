@@ -145,10 +145,23 @@ func TestIdleIgnoresEveryOtherSignal(t *testing.T) {
 
 // `idle` takes no argument: any other command line is the wrapper's refusal (nothing runs, the exit code 125 that the provider reads as "an old wrapper" when it is the main process).
 func TestIdleWithAnArgumentIsRefused(t *testing.T) {
-	for _, argv := range [][]string{{"idle", "x"}, {"idle", "--help"}, {"idle", ""}} {
-		var errb strings.Builder
-		if code := Run(argv, Options{Stderr: &errb}); code != 125 {
-			t.Errorf("%v: exit %d, want 125", argv, code)
+	for _, arg := range []string{"x", "--help", ""} {
+		c := exec.Command(os.Args[0])
+		c.Env = []string{"WSRUN_HELPER=idle-arg", "WSRUN_IDLE_ARG=" + arg}
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.Wait() }()
+		select {
+		case err := <-done:
+			if code := exitCodeOf(err); code != 125 {
+				t.Errorf("idle %q: exit %d, want 125", arg, code)
+			}
+		case <-time.After(5 * time.Second): // a wrapper that took the argument would idle for ever: that is a failure of this test, not a hang of the package
+			_ = c.Process.Kill()
+			<-done
+			t.Errorf("idle %q did not refuse: it kept running", arg)
 		}
 	}
 }

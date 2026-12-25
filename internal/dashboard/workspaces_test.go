@@ -400,3 +400,13 @@ func TestAWorkspaceTheDaemonCallsFailedIsFailedWhateverTheRecordSays(t *testing.
 		t.Errorf("page:\n%s", b)
 	}
 }
+
+// IDLE-MAIN (R1849-D P2-1): the sentence of `container_exited` does not only say to stop and start again: it leads to the act that works for a workspace made with the old body.
+func TestTheSentenceOfAContainerThatEndedLeadsToDeletingAnOldWorkspace(t *testing.T) {
+	s := workspaceReasonSentences["container_exited"]
+	for _, w := range []string{"start it again once", "deleted and made again", "cannot be changed"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the sentence of container_exited lacks %q: %s", w, s)
+		}
+	}
+}

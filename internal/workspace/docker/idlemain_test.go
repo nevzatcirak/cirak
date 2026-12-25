@@ -72,6 +72,18 @@ func TestOpenCodeKeepsItsOwnCommandAndNeverAnImagesEntrypoint(t *testing.T) {
 	}
 }
 
+// An OpenCode template with no apps has no volume: the entrypoint line of openCodeBody is the only thing that clears the image's ENTRYPOINT there.
+func TestOpenCodeWithNoAppsStillClearsTheImagesEntrypoint(t *testing.T) {
+	b := openCodeBody(BuildBody(goTemplate(t), wsA, bridg, state, "10001", "", ""), wsA)
+	m := idleBodyJSON(t, b)
+	if cmd := strs(m["Cmd"]); len(cmd) == 0 || cmd[0] != "opencode" {
+		t.Errorf("OpenCode's command is %v", cmd)
+	}
+	if ep, ok := m["Entrypoint"].([]any); !ok || len(ep) != 0 {
+		t.Errorf("OpenCode's Entrypoint with no apps %#v, want the empty list", m["Entrypoint"])
+	}
+}
+
 func TestAClaudeWorkspaceStaysUpAfterItsStartOnAnImageWhoseOwnCommandEnds(t *testing.T) {
 	r := newAppsRig(t, allAppsJSON, nil) // the fake image is a Debian one: its own command ends at once
 	ctx := context.Background()
