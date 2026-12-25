@@ -1,11 +1,11 @@
-# ADR-038 Amendment A10: Java, Node, Python and Go in a workspace, and the version the repository names (D124, D84)
+# ADR-038 Amendment A11: Java, Node, Python and Go in a workspace, and the version the repository names (D124, D84)
 
-Date: 2026-12-25. Status: **PROPOSED** (task #1891, TOOLCHAIN-1, rc.22). Extends ADR-038 A1 section 3 (toolchain from the repository, presets) and D124 (packages are fetched when a workspace is first opened and
+Date: 2026-12-25. Status: **PROPOSED** (task #1891, TOOLCHAIN-1, rc.22; numbered A11 and amended by task #1903 after review R1896-D and D125 on #117: A10 is HOME-CACHE, `ADR-038-A10-what-a-workspace-downloads.md`, PR #1895). Extends ADR-038 A1 section 3 (toolchain from the repository, presets) and D124 (packages are fetched when a workspace is first opened and
 not again after a stop). It replaces nothing. Facts are marked **VERIFIED** (read or measured on 2026-12-25, the source said) or **UNVERIFIED** (from memory, or not tried). Questions for the maintainer are
 **DESIGN-QUESTION**s at the end; nothing here changes a D-item.
 
 This record has a short design part (sections 1 to 6) and the code that is not blocked by a question: the `polyglot` image variant (section 2) and the named egress sets (section 5). The installer of section 3 and
-the library fetch of section 6 are **designed here and not built**: they wait on HOME-CACHE (#1890, Worker C) and on the answers of section 8.
+the library fetch of section 6 are **designed here and not built**: they wait on HOME-CACHE (ADR-038 A10, #1890, PR #1895) and on its environment variables. The seven questions of section 8 are **answered by D125** (the planner, under the delegation; the maintainer may change it).
 
 ## 1. What D124 already decided, and what is left
 
@@ -33,9 +33,14 @@ Measured sizes (**VERIFIED**: downloaded from the vendors on this host, hash che
 | Maven 3.9.16 | 9 278 065 | 10 869 833 |
 | Python 3.13.5 (Debian) | **UNVERIFIED**: no trixie on this host | estimated 50 to 70 MB |
 
-The default set (Go, Java 21 and 25, Node 22 and 24, Maven) unpacked on arm64 by the real installer: **1 260 MiB** (**VERIFIED**). With Debian's own packages the image is about 2.4 GB against about 1 GB for the Go-only
-image (the 2.4 figure is an **estimate**: the image was not built here, there is no daemon). The host has about 18 GB free, so one polyglot image and its build cache (about 5 GB) fit; two images per operator do. JDK
-17 is pinned in the manifest and is added with `--build-arg TOOLCHAINS="... temurin/17"`; it is not in the default because 21 and 25 cover the long-term versions in use and each JDK costs about 0.35 GB.
+**The default set is Go, Java 21, Node 24, Maven and Python (D125)**: `TOOLCHAINS` defaults to `go temurin/21 node/24 maven/3.9.16`, Python is Debian's. Java 17 and 25 and Node 22 are added by naming them in
+`TOOLCHAINS` (all pinned in the manifest, both architectures). The default four unpack to **810 766 728 bytes (773 MiB) on arm64 and 819 186 615 bytes (781 MiB) on amd64**: the sum of their rows above
+(**VERIFIED**; the same kind of sum for the larger set I first built, 1 260 MiB, was confirmed by running the real installer on the real downloads). Go is already in the Go-only image, so the polyglot image adds
+about 0.5 GiB of toolchains and Python (50 to 70 MB, **UNVERIFIED**) to it: about **1.7 GB** against about 1 GB, an **estimate** (the image was not built, there is no daemon). Each added JDK is about 0.33 GiB, Node 22 about
+0.18 GiB. The host has about 18 GB free and **workspaces stop at 10 GiB free** (D125), so the polyglot image and its build cache are a modest part of what is above that line. `PATH` and `JAVA_HOME` name Java 21, Node 24,
+Maven and Go; the tools stage of the build **stops with a line that says which one and what to do** when `TOOLCHAINS` lacks one of them or its program (`bin/java`, `bin/node`, `bin/npm`, `bin/corepack`, `bin/mvn`,
+`bin/go`) is not there. What the installer unpacks is not owned by the vendor's uid and is not writable by group or others (`--no-same-owner`, `chmod -R go-w`: R1896-D P3-1), a redirect may not leave https
+(`--proto-redir`: P3-2), and a manifest row must have exactly eight columns (an empty hash cell no longer shifts the others: P3-3).
 Adoptium lists 8, 11, 17, 21 and 25 as long-term (**VERIFIED**, its API). The current Node long-term lines are 22 and 24; 26 became long-term on 2026-12-17 and is **not** pinned yet (**VERIFIED** date; the choice
 is DQ-T3). Gradle is not in the image: a Gradle project carries its wrapper (section 4) and the wrapper downloads the version the project names, which needs the hosts of the `gradle` set.
 
@@ -85,7 +90,7 @@ the step reports it.
 
 Inside the workspace container, as the numeric user, under the workspace's own egress (section 5), with the kept directory as the only place it writes (HOME-CACHE, D124). It does not touch the host, systemd,
 Docker or the Bridge. It runs **before the first prompt is answered** because the first prompt may want to build; a long install shows `preparing` and the prompt waits (a bound, DQ-T5). It sees the repository
-files and no secret (no key, no token: A9 keeps the harness secrets out of reach of the tool process). A hostile `.tool-versions` can name any version string and nothing else: the string is validated
+files and no secret (the installer holds no token of its own; what the Claude process itself holds, and whether a command of a `work` run can read it, is A8's and A9's open question, not settled here: R1896-D P3-5). A hostile `.tool-versions` can name any version string and nothing else: the string is validated
 (`^[0-9A-Za-z._+-]{1,40}$` and a known-tool word), looked up in the vendor's list, and only a version the vendor lists is downloaded. The `untrusted` template turns the whole step off (A1 3.7).
 
 ## 5. Egress: named sets (built here)
@@ -134,14 +139,20 @@ installer to exist.
 
 ## 8. Design questions
 
-- **DQ-T1.** Own installer (recommended) or mise in the image for the first-open step? The own installer covers Java, Node, Python, Go; a sixth language costs a row and a review. The mise choice costs about
-  200 MB per operator and a switch list kept current.
-- **DQ-T2.** Libraries: the agent on the first build (recommended), or Cirak at first open with scripts off (`npm ci --ignore-scripts`, offline Maven resolve) per template?
-- **DQ-T3.** Which versions are in the default image: Java 21 and 25 and Node 22 and 24 (as built), or also Java 17 and Node 26 (26 became long-term on 2026-12-17)? Each Java is about 0.35 GB.
-- **DQ-T4.** Is a verification of the signature of Node's `SHASUMS256.txt` (a pinned release key) wanted, or is the hash from nodejs.org over TLS enough, as for the other vendors?
-- **DQ-T5.** How long may `preparing` hold the first prompt (proposed: 10 minutes, then the prompt runs and the step goes on), and what is the size bound of one toolchain download (proposed 600 MB)?
-- **DQ-T6.** `github.com` and `release-assets.githubusercontent.com` in the sets of `gradle`, `java-versions` and `python-versions` are wide hosts. Accept, or leave Gradle and Java versions to the operator's explicit `egress`?
-- **DQ-T7.** Is Debian's `python3` (3.13) the right default, or should the image carry a pinned python-build-standalone like the others (a hash from the same project, one more archive, a version not tied to Debian)?
+All seven are **answered by D125** (on #117, the planner under the delegation; the maintainer may change any of them); the question is kept above its answer.
+
+- **DQ-T1 (answered (D125): an installer of our own, not mise).** Own installer or mise in the image for the first-open step? The own installer covers Java, Node, Python, Go; a sixth language costs a row and a
+  review. The mise choice costs about 200 MB per operator and a switch list kept current.
+- **DQ-T2 (answered (D125): the agent fetches the libraries at its first build; Cirak runs no repository script by itself; they stay in the kept cache).** Libraries: the agent on the first build, or Cirak at first
+  open with scripts off (`npm ci --ignore-scripts`, offline Maven resolve) per template?
+- **DQ-T3 (answered (D125): Go, Java 21, Node 24, Maven, Python; Java 17 and 25 and Node 22 by naming them in `TOOLCHAINS`; Node 26 in the manifest when its long-term line has had some releases).** Which versions are
+  in the default image? Each Java is about 0.35 GB.
+- **DQ-T4 (answered (D125): the hash over TLS is enough now, as for the others; a signature check may come later).** Is a verification of the signature of Node's `SHASUMS256.txt` (a pinned release key) wanted?
+- **DQ-T5 (answered (D125): 10 minutes, 600 MB).** How long may `preparing` hold the first prompt, and what is the size bound of one toolchain download?
+- **DQ-T6 (answered (D125): accepted in the named sets, because the operator chooses a set by name and `github.com` is in the normal template already).** `github.com` and
+  `release-assets.githubusercontent.com` in the sets of `gradle`, `java-versions` and `python-versions` are wide hosts. (Review R1896-D suggested a separate `github-releases` set so that naming `gradle` does not
+  widen to GitHub by accident; D125 did not take it, so the sets stay as built.)
+- **DQ-T7 (answered (D125): Debian's `python3`).** Is Debian's `python3` (3.13) the right default, or a pinned python-build-standalone like the others?
 
 ## 9. Not in this slice
 

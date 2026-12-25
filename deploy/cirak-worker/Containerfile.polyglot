@@ -1,4 +1,4 @@
-# The polyglot image of a Cirak worker's workspace (ADR-038 A10, task #1891, D124): the Go-only image of deploy/cirak-worker/Containerfile plus common long-term versions of Java
+# The polyglot image of a Cirak worker's workspace (ADR-038 A11, task #1891, D124): the Go-only image of deploy/cirak-worker/Containerfile plus common long-term versions of Java
 # (Eclipse Temurin), Node (with npm and corepack), Python and Maven. The Go-only image stays; a template names the image it wants by digest.
 #
 # Every download is pinned in deploy/cirak-worker/toolchains.tsv by the hash the VENDOR publishes and checked by install-toolchains.sh before it is unpacked; the build stops on a
@@ -8,14 +8,14 @@
 #   docker build -f deploy/cirak-worker/Containerfile.polyglot \
 #     --build-arg BASE=debian:trixie-slim@sha256:<64 hex> deploy/cirak-worker -t cirak-worker-polyglot:1
 #
-# TOOLCHAINS (optional) is the list of `dest` names of toolchains.tsv to install; the default is below. Fewer is smaller: see the sizes in deploy/cirak-worker/README.md.
+# TOOLCHAINS (optional) is the list of `dest` names of toolchains.tsv to install; the default (D125) is below and adding is by naming: --build-arg TOOLCHAINS="go temurin/21 temurin/25 node/22 node/24 maven/3.9.16". Sizes: deploy/cirak-worker/README.md.
 
 ARG BASE
 
 # ---- stage 1: the pinned toolchains, downloaded and verified ----
 FROM ${BASE} AS tools
 ARG BASE
-ARG TOOLCHAINS="go temurin/21 temurin/25 node/22 node/24 maven/3.9.16"
+ARG TOOLCHAINS="go temurin/21 node/24 maven/3.9.16"
 ARG TARGETARCH
 COPY toolchains.tsv install-toolchains.sh /build/
 RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1; } \
@@ -23,7 +23,10 @@ RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE mus
  && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
  && arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
  && install -d /opt/toolchains \
- && sh /build/install-toolchains.sh /build/toolchains.tsv "${arch}" /opt/toolchains ${TOOLCHAINS}
+ && sh /build/install-toolchains.sh /build/toolchains.tsv "${arch}" /opt/toolchains ${TOOLCHAINS} \
+ && for t in temurin/21:bin/java node/24:bin/node node/24:bin/npm node/24:bin/corepack maven/3.9.16:bin/mvn go:bin/go; do \
+      [ -x "/opt/toolchains/${t%%:*}/${t#*:}" ] || { echo "TOOLCHAINS=\"${TOOLCHAINS}\" lacks ${t%%:*}/${t#*:}, which PATH and JAVA_HOME name in the final stage: add ${t%%:*} to TOOLCHAINS, or edit ENV PATH and JAVA_HOME in Containerfile.polyglot" >&2; exit 1; }; \
+    done
 
 # ---- stage 2: the workspace image ----
 FROM ${BASE}
@@ -40,7 +43,7 @@ RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE mus
 
 COPY --from=tools /opt/toolchains /opt/toolchains
 
-# The defaults: Java 21 (the version most repositories build with; 25 is there too) and the active Node (24) in the image, Maven and Go. A version the repository names that is not here is the first-open installer's (ADR-038 A10 section 4).
+# The defaults (D125): Go, Java 21, Node 24 and Maven, and Python from Debian. Java 17 and 25 and Node 22 are added by naming them in TOOLCHAINS (README); PATH and JAVA_HOME name the four above, and the tools stage stops the build with a line that says so when TOOLCHAINS lacks one of them. A version the repository names that is not here is the first-open installer's (ADR-038 A11 section 4).
 # GOTOOLCHAIN=local: a workspace has no route out unless its template adds one, so Go must never try to fetch another toolchain by itself.
 ENV HOME=/home/ws \
     GOTOOLCHAIN=local \

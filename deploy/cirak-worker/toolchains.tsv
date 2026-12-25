@@ -1,6 +1,6 @@
 # name	version	arch	algo	hash	strip	dest	url
 # Every download of the polyglot image (deploy/cirak-worker/Containerfile.polyglot), pinned: the hash is the one the VENDOR publishes (Adoptium API, nodejs.org SHASUMS256.txt, go.dev/dl JSON,
-# archive.apache.org .sha512), read on 2026-12-25 and checked against the downloaded file (ADR-038 A10). install-toolchains.sh refuses any row whose file does not match.
+# archive.apache.org .sha512), read on 2026-12-25 and checked against the downloaded file (ADR-038 A11). install-toolchains.sh refuses any row whose file does not match.
 go	1.27.5	amd64	sha256	174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91	1	go	https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
 go	1.27.5	arm64	sha256	6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb	1	go	https://go.dev/dl/go1.27.5.linux-arm64.tar.gz
 temurin	17.0.21.1+2	amd64	sha256	0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4	1	temurin/17	https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz

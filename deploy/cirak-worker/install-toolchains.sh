@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the pinned toolchains of the polyglot image (ADR-038 A10; task #1891) from deploy/cirak-worker/toolchains.tsv. It runs at IMAGE BUILD time, as root in a build stage, never in
+# Installs the pinned toolchains of the polyglot image (ADR-038 A11; task #1891) from deploy/cirak-worker/toolchains.tsv. It runs at IMAGE BUILD time, as root in a build stage, never in
 # a workspace. Every download is checked against the hash the manifest pins before anything is unpacked; a mismatch, an unknown selection, a manifest row that is malformed, a URL that is not
 # https or a destination that could leave the target directory stops the build.
 #
@@ -20,27 +20,36 @@ case "$arch" in arm64|amd64) ;; *) die "arch must be arm64 or amd64" ;; esac
 [ -d "$target" ] || die "no target directory $target"
 
 fetch() {
-  if [ -n "${FETCH:-}" ]; then "$FETCH" "$1" "$2"; else curl -fsSL --proto '=https' --tlsv1.2 --max-time 900 -o "$2" "$1"; fi
+  if [ -n "${FETCH:-}" ]; then "$FETCH" "$1" "$2"; else curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 900 -o "$2" "$1"; fi
 }
 
-tab=$(printf '\t')
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+
+# row LINE: splits a manifest line into its eight tab-separated cells with cut, so that an EMPTY cell stays empty (read with a tab IFS would collapse it and shift the next cells left);
+# a line that does not have exactly eight cells is refused, with the line number's text.
+row() {
+  [ "$(printf '%s' "$1" | tr -cd '\t' | wc -c)" -eq 7 ] || die "a manifest row does not have exactly eight tab-separated columns: $(printf '%s' "$1" | cut -c1-60)"
+  name=$(printf '%s' "$1" | cut -f1); version=$(printf '%s' "$1" | cut -f2); rowarch=$(printf '%s' "$1" | cut -f3); algo=$(printf '%s' "$1" | cut -f4)
+  hash=$(printf '%s' "$1" | cut -f5); strip=$(printf '%s' "$1" | cut -f6); dest=$(printf '%s' "$1" | cut -f7); url=$(printf '%s' "$1" | cut -f8)
+  case "$rowarch" in arm64|amd64|any) ;; *) die "a manifest row names an architecture that is not arm64, amd64 or any: $rowarch" ;; esac
+}
 
 for want in "$@"; do
   # exactly one row must fit the selection and the architecture, before anything is downloaded
   count=0
-  while IFS="$tab" read -r name version rowarch algo hash strip dest url extra; do
-    case "$name" in ''|'#'*) continue ;; esac
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue ;; esac
+    row "$line"
     [ "$dest" = "$want" ] || continue
     [ "$rowarch" = "$arch" ] || [ "$rowarch" = any ] || continue
     count=$((count + 1))
   done < "$manifest"
   [ "$count" -eq 1 ] || die "$count manifest rows for $want on $arch, want exactly one"
   found=0
-  while IFS="$tab" read -r name version rowarch algo hash strip dest url extra; do
-    case "$name" in ''|'#'*) continue ;; esac
-    [ -z "${extra:-}" ] || die "a manifest row has more than eight columns: $name $version"
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue ;; esac
+    row "$line"
     [ "$dest" = "$want" ] || continue
     [ "$rowarch" = "$arch" ] || [ "$rowarch" = any ] || continue
     # the row is checked as strictly as the selection
@@ -64,10 +73,12 @@ for want in "$@"; do
     [ ! -e "$out" ] || die "$out exists already"
     mkdir -p "$out"
     case "$url" in
-      *.tar.gz|*.tgz) tar -xzf "$file" -C "$out" --strip-components="$strip" ;;
-      *.tar.xz) tar -xJf "$file" -C "$out" --strip-components="$strip" ;;
+      *.tar.gz|*.tgz) tar -xzf "$file" -C "$out" --strip-components="$strip" --no-same-owner ;;
+      *.tar.xz) tar -xJf "$file" -C "$out" --strip-components="$strip" --no-same-owner ;;
       *) die "an archive that is not .tar.gz, .tgz or .tar.xz: $url" ;;
     esac
+    # the build runs as root: whatever owner and mode the vendor's archive has, nothing is writable by group or others afterwards (the workspace user is a different, numeric uid)
+    chmod -R go-w "$out"
     rm -f "$file"
     echo "installed $name $version ($arch) in $out"
   done < "$manifest"

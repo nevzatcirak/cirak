@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,7 +10,7 @@ import (
 	"testing"
 )
 
-// Task #1891 (ADR-038 A10): the polyglot image. It cannot be built here (no daemon), so these tests pin what can be checked without one: the manifest of pinned downloads, the
+// Task #1891 (ADR-038 A11): the polyglot image. It cannot be built here (no daemon), so these tests pin what can be checked without one: the manifest of pinned downloads, the
 // Containerfile that uses it, and, by running it against archives made in the test, the installer script that verifies every download before it unpacks anything.
 
 const (
@@ -135,6 +136,16 @@ func TestThePolyglotContainerfileIsPinnedVerifiedAndNotRoot(t *testing.T) {
 			t.Errorf("the default toolchain %q is not pinned for both architectures", d)
 		}
 	}
+	// D125 (on #117): the default is exactly Go, Java 21, Node 24 and Maven; the others are added by naming them
+	if got := strings.Join(strings.Fields(m[1]), " "); got != "go temurin/21 node/24 maven/3.9.16" {
+		t.Errorf("the default TOOLCHAINS is %q (D125)", got)
+	}
+	// the build stops, with a line that says what to do, when a chosen set lacks what PATH names (stage 1), and checks the programs too
+	for _, w := range []string{"which PATH and JAVA_HOME name", "bin/java", "bin/node", "bin/corepack", "bin/mvn", "bin/go"} {
+		if !strings.Contains(s[:i], w) {
+			t.Errorf("the tools stage does not check %q", w)
+		}
+	}
 	// PATH and JAVA_HOME point at dests that are in the default selection
 	for _, d := range []string{"temurin/21", "node/24", "maven/3.9.16", "go"} {
 		if !strings.Contains(m[1], d) || !strings.Contains(final, "/opt/toolchains/"+d) {
@@ -180,6 +191,11 @@ func installerRun(t *testing.T, manifest string, files map[string]string, args .
 
 func fakeArchive(t *testing.T, name string) (path, sha256, sha512 string) {
 	t.Helper()
+	return fakeArchiveMode(t, name, 0o755)
+}
+
+func fakeArchiveMode(t *testing.T, name string, mode os.FileMode) (path, sha256, sha512 string) {
+	t.Helper()
 	if _, err := exec.LookPath("tar"); err != nil {
 		t.Skip("no tar")
 	}
@@ -188,7 +204,13 @@ func fakeArchive(t *testing.T, name string) (path, sha256, sha512 string) {
 	if err := os.MkdirAll(top, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(top, name), []byte("#!/bin/sh\necho "+name+"\n"), 0o755); err != nil {
+	if err := os.Chmod(filepath.Dir(top), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(top, name), []byte("#!/bin/sh\necho "+name+"\n"), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(top, name), mode); err != nil {
 		t.Fatal(err)
 	}
 	path = filepath.Join(dir, name+".tar.gz")
@@ -203,6 +225,42 @@ func fakeArchive(t *testing.T, name string) (path, sha256, sha512 string) {
 		return strings.Fields(string(out))[0]
 	}
 	return path, h("sha256sum"), h("sha512sum")
+}
+
+// R1896-D P3-1 and P3-2: what the build unpacks as root is never writable by the workspace user whatever the vendor's archive says, and a redirect may not leave https either.
+func TestTheInstallerLeavesNothingWritableByGroupOrOthersAndFollowsRedirectsOnlyOverHTTPS(t *testing.T) {
+	b, err := os.ReadFile(polyInstaller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"--proto-redir '=https'", "--no-same-owner", "chmod -R go-w"} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("install-toolchains.sh lacks %q", w)
+		}
+	}
+	if n := strings.Count(string(b), "--no-same-owner"); n != 2 {
+		t.Errorf("--no-same-owner is on %d of the two tar commands", n)
+	}
+	arc, s256, _ := fakeArchiveMode(t, "tool", 0o777)
+	man := strings.Join([]string{"tool", "1.0", "arm64", "sha256", s256, "1", "tool/1", "https://vendor.example/tool.tar.gz"}, "\t") + "\n"
+	out, target, err := installerRun(t, man, map[string]string{"https://vendor.example/tool.tar.gz": arc}, "tool/1")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	bad := false
+	_ = filepath.Walk(filepath.Join(target, "tool/1"), func(p string, info os.FileInfo, err error) error {
+		if err == nil && info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("%s is writable by group or others: %v", p, info.Mode())
+			bad = true
+		}
+		return nil
+	})
+	if bad {
+		return
+	}
+	if fi, err := os.Stat(filepath.Join(target, "tool/1/bin/tool")); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		t.Errorf("the program lost its execute bit: %v %v", fi, err)
+	}
 }
 
 func TestTheInstallerVerifiesEveryDownloadBeforeItUnpacksAndRefusesWhatIsNotPinned(t *testing.T) {
@@ -241,8 +299,48 @@ func TestTheInstallerVerifiesEveryDownloadBeforeItUnpacksAndRefusesWhatIsNotPinn
 	refuse("a destination that leaves the target", row("tool", "arm64", "sha256", s256, "1", "tool/../evil", "https://vendor.example/tool.tar.gz"), "tool/../evil")
 	refuse("an upper-case hash", row("tool", "arm64", "sha256", strings.ToUpper(s256), "1", "tool/1", "https://vendor.example/tool.tar.gz"), "tool/1")
 	refuse("an unknown algorithm", row("tool", "arm64", "md5", s256, "1", "tool/1", "https://vendor.example/tool.tar.gz"), "tool/1")
+	// R1896-D P3-3: an empty hash cell (tab-separated fields must not shift into each other), a row with a missing column, an architecture that is not arm64 or amd64
+	refuse("an empty hash cell", row("tool", "arm64", "sha256", "", "1", "tool/1", "https://vendor.example/tool.tar.gz"), "tool/1")
+	refuse("a row with a missing column", "tool\t1.0\tarm64\tsha256\t"+s256+"\t1\ttool/1\n", "tool/1")
+	refuse("a row with an extra column", row("tool", "arm64", "sha256", s256, "1", "tool/1", "https://vendor.example/tool.tar.gz")[:len(row("tool", "arm64", "sha256", s256, "1", "tool/1", "https://vendor.example/tool.tar.gz"))-1]+"\textra\n", "tool/1")
 	refuse("a selection that is in no row", ok, "nothing/9")
 	refuse("an archive that is not a tar", row("tool", "arm64", "sha256", s256, "1", "tool/1", "https://vendor.example/tool.zip"), "tool/1")
 	refuse("two rows for one destination", row("tool", "arm64", "sha256", s256, "1", "tool/1", "https://vendor.example/tool.tar.gz")+row("tool", "any", "sha256", s256, "1", "tool/1", "https://vendor.example/tool.tar.gz"), "tool/1")
 	refuse("an unreachable url", row("tool", "arm64", "sha256", s256, "1", "tool/1", "https://vendor.example/missing.tar.gz"), "tool/1")
+}
+
+// D125 and R1896-D P3-6: the record is ADR-038 A11 (A10 is HOME-CACHE), its questions are marked answered, and it no longer promises what A9 has not built.
+func TestTheToolchainRecordIsA11WithTheD125AnswersAndNoPromiseOfA9(t *testing.T) {
+	if _, err := os.Stat("../../docs/adr/ADR-038-A10-toolchains-in-a-workspace.md"); err == nil {
+		t.Error("the record is still numbered A10 (A10 is HOME-CACHE)")
+	}
+	b, err := os.ReadFile("../../docs/adr/ADR-038-A11-toolchains-in-a-workspace.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, w := range []string{"# ADR-038 Amendment A11:", "D125", "answered by D125", "10 GiB free", "go temurin/21 node/24 maven/3.9.16", "ADR-038 A10"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the record lacks %q", w)
+		}
+	}
+	for _, bad := range []string{"A9 keeps the harness secrets out of reach of the tool process", "Amendment A10"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("the record still says %q", bad)
+		}
+	}
+	for q := 1; q <= 7; q++ {
+		if !strings.Contains(s, fmt.Sprintf("**DQ-T%d (answered", q)) {
+			t.Errorf("DQ-T%d is not marked answered", q)
+		}
+	}
+	r, err := os.ReadFile(polyDir + "README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"workspaces stop at 10 GiB free", "go temurin/21 node/24 maven/3.9.16", "TOOLCHAINS", "773"} {
+		if !strings.Contains(string(r), w) {
+			t.Errorf("the image README lacks %q", w)
+		}
+	}
 }

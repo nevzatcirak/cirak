@@ -39,36 +39,48 @@ show the command), then `cirak workspace apps build --out ... --claude ... --arc
 The base is pinned by digest and the Go toolchain by a sha256 you give; **the Debian packages are not**: `apt-get install` takes what the mirror serves on the day of the build (no snapshot date, no package versions), so two
 builds of one Containerfile are not byte-identical. Treat the image as "this base, this Go, that day's packages", and pin the result by its own digest (DQ-3 below).
 
-## The polyglot variant (ADR-038 A10, task #1891)
+## The polyglot variant (ADR-038 A11, task #1891)
 
-`Containerfile.polyglot` is the Go-only image plus common long-term versions of **Java** (Eclipse Temurin 21 and 25), **Node** (22 and 24, each with npm and corepack), **Maven** (3.9.16) and
-**Python** (Debian's own `python3` 3.13, `python3-venv`, `python3-pip`). The Go-only image above stays; a template names whichever image it wants by digest.
+`Containerfile.polyglot` is the Go-only image plus **Java** (Eclipse Temurin 21), **Node** 24 (with npm and corepack), **Maven** 3.9.16 and **Python** (Debian's own `python3` 3.13, `python3-venv`,
+`python3-pip`). That is the default (D125, the planner's answer under the delegation): Go, Java 21, Node 24, Maven, Python. The Go-only image above stays; a template names whichever image it wants by digest.
 
 ```
 docker build -f deploy/cirak-worker/Containerfile.polyglot --build-arg BASE=debian:trixie-slim@sha256:<64 hex> -t cirak-worker-polyglot:1 deploy/cirak-worker
 ```
 
-**Every download is pinned.** `toolchains.tsv` holds, for each toolchain and each architecture, the URL and **the hash the vendor publishes** (Adoptium's API, nodejs.org `SHASUMS256.txt`, go.dev's JSON,
-the `.sha512` file of archive.apache.org), read on 2026-12-25 and checked against the downloaded file. `install-toolchains.sh` refuses to unpack anything whose hash does not match, a URL that is not
-https, a destination that could leave the target directory, and a selection that is not exactly one row; the build stops. `TOOLCHAINS` (a build argument, default `go temurin/21 temurin/25 node/22
-node/24 maven/3.9.16`) chooses what is installed; `temurin/17` is pinned in the manifest too and is added by naming it. **Nothing is downloaded when a workspace runs**: the version a repository names
-that is not here is the first-open installer's (A10 section 4), not the image's.
+**Adding the others is naming them.** `TOOLCHAINS` is a build argument, default `go temurin/21 node/24 maven/3.9.16`. For Java 17 and 25 and Node 22 name them as well (all three are pinned in
+`toolchains.tsv`, both architectures):
 
-**Sizes, measured on 2026-12-25** (the archive as downloaded, and unpacked, in bytes; arm64 and amd64 are within 1 percent of each other):
+```
+--build-arg TOOLCHAINS="go temurin/17 temurin/21 temurin/25 node/22 node/24 maven/3.9.16"
+```
+
+`PATH` and `JAVA_HOME` of the image name Java 21, Node 24, Maven and Go. If `TOOLCHAINS` lacks one of them the build **stops** with a line that says which one and what to do (add it, or edit `ENV PATH`
+and `JAVA_HOME` in the Containerfile); an added JDK or Node is reached by its path (`/opt/toolchains/temurin/25/bin/java`, `/opt/toolchains/node/22/bin/node`).
+
+**Every download is pinned.** `toolchains.tsv` holds, for each toolchain and each architecture, the URL and **the hash the vendor publishes** (Adoptium's API, nodejs.org `SHASUMS256.txt`, go.dev's JSON,
+the `.sha512` file of archive.apache.org), read on 2026-12-25 and checked against the downloaded file. `install-toolchains.sh` refuses to unpack anything whose hash does not match, a row that is not exactly
+eight columns, a URL that is not https (a redirect must stay on https too), a destination that could leave the target directory, and a selection that is not exactly one row; the build stops. What it unpacks
+is not owned by the vendor's uid and is not writable by group or others. **Nothing is downloaded when a workspace runs**: a version the repository names that is not here is the first-open installer's
+(A11 section 4), not the image's.
+
+**Sizes, measured on 2026-12-25** (the archive as downloaded and unpacked, in bytes; arm64 and amd64 are within 1 percent of each other):
 
 | Part | Download | Unpacked (arm64) | Unpacked (amd64) |
 |---|---|---|---|
-| Temurin 17.0.21.1 | 192 MB | 334 656 931 | 332 698 638 |
-| Temurin 21.0.13.1 | 206 MB | 362 372 577 | 361 808 918 |
-| Temurin 25.0.5.1 | 140 MB | 316 869 362 | 316 681 319 |
-| Node 22.24.0 | 30 MB | 193 679 142 | 196 212 586 |
-| Node 24.24.0 | 31 MB | 198 413 525 | 201 911 937 |
-| Go 1.27.5 | 67 MB | 239 110 793 | 244 595 927 |
-| Maven 3.9.16 | 9 MB | 10 869 833 | 10 869 833 |
+| Go 1.27.5 (default) | 67 MB | 239 110 793 | 244 595 927 |
+| Temurin 21.0.13.1 (default) | 206 MB | 362 372 577 | 361 808 918 |
+| Node 24.24.0 (default) | 31 MB | 198 413 525 | 201 911 937 |
+| Maven 3.9.16 (default) | 9 MB | 10 869 833 | 10 869 833 |
+| Temurin 17.0.21.1 (added by naming) | 192 MB | 334 656 931 | 332 698 638 |
+| Temurin 25.0.5.1 (added by naming) | 140 MB | 316 869 362 | 316 681 319 |
+| Node 22.24.0 (added by naming) | 30 MB | 193 679 142 | 196 212 586 |
 
-The default set (Go, Java 21 and 25, Node 22 and 24, Maven) unpacks to **1 260 MiB** on arm64 (measured by running the installer on the real downloads, not by adding the table). Go is already in the
-Go-only image, so the polyglot image adds about **1 GiB** of toolchains to it, plus Debian's Python (**not measured**: this host has no Debian trixie to ask; about 50 to 70 MB is an estimate).
-The build leaves the same again in build cache until `docker builder prune`. The host has about 18 GB free: the polyglot image and its cache are about 5 GB of it.
+The **default set unpacks to 810 766 728 bytes (773 MiB) on arm64 and 819 186 615 bytes (781 MiB) on amd64** (the sum of the four default rows above; the same sums for the earlier, larger set matched a run of the
+real installer on the real downloads, 1 260 MiB). Go is already in the Go-only image, so the polyglot image adds about **0.5 GiB** of toolchains to it, plus Debian's Python (**not measured**: no Debian trixie on
+the measuring host; about 50 to 70 MB is an estimate), so the image is **about 1.7 GB** against about 1 GB for the Go-only one (an **estimate**: the image was not built, there is no daemon here). The build leaves
+the same again in build cache until `docker builder prune`. Each added JDK is about 0.33 GiB and Node 22 about 0.18 GiB. **Disk:** the host has about 18 GB free and **workspaces stop at 10 GiB free** (D125),
+so a polyglot image with its cache is a modest part of what is left above that line.
 
 ## Release follow-up
 

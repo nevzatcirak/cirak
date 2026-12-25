@@ -8,7 +8,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
 
-// Task #1891 item 3 (ADR-038 A10): named egress sets. A template adds the hosts a language needs with one word instead of twenty lines; the sets are a closed registry of exact
+// Task #1891 item 3 (ADR-038 A11): named egress sets. A template adds the hosts a language needs with one word instead of twenty lines; the sets are a closed registry of exact
 // host names (the egress proxy takes exact names only), and a template with an unknown, repeated or null set is refused.
 
 func f2Sets(egress, sets string) string {

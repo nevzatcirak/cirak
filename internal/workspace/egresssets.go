@@ -5,12 +5,12 @@ import (
 	"sort"
 )
 
-// Named egress sets (task #1891, ADR-038 A10): the exact hosts a language's tools need, so an operator adds `"egress_sets": ["node", "maven"]` to a format 2 template instead of
+// Named egress sets (task #1891, ADR-038 A11): the exact hosts a language's tools need, so an operator adds `"egress_sets": ["node", "maven"]` to a format 2 template instead of
 // listing the hosts. The egress proxy takes exact names only (ADR-038 7.4), so every entry is an exact host name; the registry is closed (a set is code, reviewed, not a file the
 // operator or a repository writes) and a set can only add hosts, never a wildcard.
 //
 // `<language>` is what the language's own tools fetch while they build (packages and plugins); `<language>-versions` is what fetching ANOTHER version of the language needs
-// (the first-open installer, ADR-038 A10 section 4). They are separate so a workspace that never changes the language's version does not open the version hosts. The hosts were read
+// (the first-open installer, ADR-038 A11 section 4). They are separate so a workspace that never changes the language's version does not open the version hosts. The hosts were read
 // off the redirect chains of the vendors' own download URLs on 2026-12-25 (curl -IL): see the record, section 3.
 var egressSets = map[string][]string{
 	"go":              {"proxy.golang.org", "sum.golang.org"},
