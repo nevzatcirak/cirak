@@ -1,0 +1,258 @@
+package wslife
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+const wsB workspace.ID = "ws_bbcdefghijklmnopqrstuvwxyz"
+
+// ADR-038 A6 TF1a (task #1752): the two calls behind the console's Start and Stop buttons. Both are the manager's own transitions: StartNow is the autostart without a prompt (the same
+// cap, the same health check, the same audit lines), StopNow is the idle stop without the idle time and with the same evidence (D112 DQ-3 (a): a workspace with a run is not stopped).
+
+func TestStartNowStartsAStoppedWorkspaceAndAnswersOnlyAfterTheHealthCheck(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.health = []error{errors.New("not yet"), errors.New("not yet")}
+	if err := w.m.StartNow(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	firstOK, healths := -1, 0
+	for i, l := range w.log {
+		if l == "health" {
+			healths++
+			if healths == 3 {
+				firstOK = i
+			}
+		}
+	}
+	if iStart := indexOf(w.log, "start"); iStart < 0 || firstOK < iStart {
+		t.Fatalf("order %v: the answer must follow a healthy check", w.log)
+	}
+	if w.status_(wsA) != workspace.StatusRunning {
+		t.Fatalf("status %s", w.status_(wsA))
+	}
+	if len(w.audit) != 2 || w.audit[0] != "attempt start  operator_start" || w.audit[1] != "result start done operator_start" {
+		t.Fatalf("audit %q", w.audit)
+	}
+}
+
+func TestStartNowIsCountedAgainstTheSameStartsPerHourAsAPrompt(t *testing.T) {
+	w := newWorld(t, Config{WorkspaceStartPerHour: 2})
+	ctx := context.Background()
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	if err := w.m.Prompt(ctx, wsA, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	if err := w.m.StartNow(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	starts, lines := w.has("start"), len(w.audit)
+	err := w.m.StartNow(ctx, wsA)
+	wantReason(t, err, workspace.CodeUpstream, workspace.ReasonQuota)
+	if w.has("start") != starts {
+		t.Fatal("the capped start was sent")
+	}
+	if len(w.audit) != lines+1 || w.audit[len(w.audit)-1] != "refused start refused start_cap" {
+		t.Fatalf("audit %q: a refused start is one line", w.audit)
+	}
+	w.now = w.now.Add(61 * time.Minute)
+	if err := w.m.StartNow(ctx, wsA); err != nil {
+		t.Fatalf("after the hour: %v", err)
+	}
+}
+
+func TestStartNowThatIsNotHealthyLeavesTheWorkspaceStoppedAndFailed(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	for i := 0; i < 400; i++ {
+		w.health = append(w.health, errors.New("no"))
+	}
+	err := w.m.StartNow(context.Background(), wsA)
+	wantReason(t, err, workspace.CodeUpstream, workspace.ReasonUnavailable)
+	if w.status_(wsA) != workspace.StatusFailed || w.has("stop") != 1 {
+		t.Fatalf("status %s log %v", w.status_(wsA), w.log)
+	}
+	if len(w.audit) != 2 || w.audit[1] != "result start failed health_failed" {
+		t.Fatalf("audit %q", w.audit)
+	}
+}
+
+func TestStartNowOfADormantOrUnknownWorkspaceStartsNothing(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusDormant, time.Hour)
+	wantReason(t, w.m.StartNow(context.Background(), wsA), workspace.CodeForbidden, ReasonDormant)
+	wantReason(t, w.m.StartNow(context.Background(), wsB), workspace.CodeForbidden, workspace.ReasonUnknown)
+	w.add(wsB, workspace.StatusFailed, time.Hour)
+	wantReason(t, w.m.StartNow(context.Background(), wsB), workspace.CodeUpstream, workspace.ReasonUnavailable)
+	if w.has("start") != 0 || len(w.audit) != 0 {
+		t.Fatalf("log %v audit %q", w.log, w.audit)
+	}
+}
+
+func TestStartNowOfARunningWorkspaceDoesNothing(t *testing.T) {
+	w := newWorld(t, Config{WorkspaceStartPerHour: 1})
+	w.add(wsA, workspace.StatusRunning, time.Hour)
+	for i := 0; i < 3; i++ {
+		if err := w.m.StartNow(context.Background(), wsA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.has("start") != 0 || len(w.audit) != 0 || w.has("health") != 0 {
+		t.Fatalf("log %v audit %q: a workspace that runs is not started, counted or audited", w.log, w.audit)
+	}
+}
+
+func TestStartNowChecksARunningWorkspaceTheRecordCallsStopped(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.status[wsA] = workspace.StatusRunning // the daemon's word
+	if err := w.m.StartNow(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if w.has("health") == 0 || w.has("start") != 0 || w.status_(wsA) != workspace.StatusRunning {
+		t.Fatalf("log %v status %s", w.log, w.status_(wsA))
+	}
+	if len(w.audit) != 2 || w.audit[0] != "attempt start  health_recheck" {
+		t.Fatalf("audit %q", w.audit)
+	}
+}
+
+func TestStartNowWithoutAnAuditLineStartsNothing(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.auditErr["attempt"] = errors.New("disk full")
+	if err := w.m.StartNow(context.Background(), wsA); err == nil || w.has("start") != 0 {
+		t.Fatalf("err %v log %v", err, w.log)
+	}
+}
+
+func TestTwoStartNowCallsStartOnce(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.startDelay = 40 * time.Millisecond
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := w.m.StartNow(context.Background(), wsA); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if w.has("start") != 1 {
+		t.Fatalf("log %v", w.log)
+	}
+}
+
+// ---- StopNow ----
+
+func TestStopNowStopsAnIdleWorkspaceAtOnceWhateverTheIdleTime(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 600})
+	w.add(wsA, workspace.StatusRunning, time.Minute) // used a minute ago: the idle rule would wait
+	w.act[wsA] = Activity{LastActive: w.now.Add(-time.Minute)}
+	if err := w.m.StopNow(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if w.has("stop") != 1 || w.status_(wsA) != workspace.StatusStopped {
+		t.Fatalf("log %v status %s", w.log, w.status_(wsA))
+	}
+	if len(w.audit) != 2 || w.audit[0] != "attempt stop  operator_stop" || w.audit[1] != "result stop done operator_stop" {
+		t.Fatalf("audit %q", w.audit)
+	}
+	if i := indexOf(w.log, "audit attempt stop"); i < 0 || i > indexOf(w.log, "stop") {
+		t.Fatalf("the intent line must come before the stop: %v", w.log)
+	}
+}
+
+func TestStopNowRefusesWhileAnythingHoldsTheWorkspaceAndStopsNothing(t *testing.T) {
+	for name, set := range map[string]func(*world){
+		"an execution running":              func(w *world) { w.act[wsA] = Activity{Running: 1} },
+		"an execution submitting":           func(w *world) { w.act[wsA] = Activity{Submitting: 1} },
+		"an execution waiting for approval": func(w *world) { w.act[wsA] = Activity{WaitingForPermission: 1} },
+		"an execution of unknown state":     func(w *world) { w.act[wsA] = Activity{Unknown: 1} },
+		"a held guard":                      func(w *world) { w.act[wsA] = Activity{GuardHeld: true} },
+		"an attached human":                 func(w *world) { w.humans[wsA] = 1 },
+		"attachment that cannot be read":    func(w *world) { w.reliable = false },
+		"attachment that fails":             func(w *world) { w.humErr = errors.New("daemon") },
+		"evidence that fails":               func(w *world) { w.actErr = errors.New("store") },
+	} {
+		w := newWorld(t, Config{})
+		w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+		set(w)
+		err := w.m.StopNow(context.Background(), wsA)
+		var we *workspace.Error
+		if !errors.As(err, &we) || we.Code != workspace.CodeForbidden || we.Reason != workspace.ReasonBusy {
+			t.Errorf("%s: %v", name, err)
+		}
+		if w.has("stop") != 0 || w.status_(wsA) != workspace.StatusRunning {
+			t.Errorf("%s: stopped (log %v)", name, w.log)
+		}
+		if len(w.audit) != 1 || w.audit[0] != "refused stop refused busy" {
+			t.Errorf("%s: audit %q", name, w.audit)
+		}
+	}
+}
+
+func TestStopNowWithoutEvidenceStopsNothing(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.m.d.Evidence, w.m.d.Humans = nil, nil
+	wantReason(t, w.m.StopNow(context.Background(), wsA), workspace.CodeForbidden, workspace.ReasonBusy)
+	if w.has("stop") != 0 {
+		t.Fatal("stopped")
+	}
+}
+
+func TestStopNowReadsTheEvidenceAgainAfterTheIntentLine(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.actSeq = []Activity{{}, {Running: 1}} // idle at the first look, a run by the second
+	wantReason(t, w.m.StopNow(context.Background(), wsA), workspace.CodeForbidden, workspace.ReasonBusy)
+	if w.has("stop") != 0 || len(w.audit) != 2 || w.audit[1] != "result stop failed became_busy" {
+		t.Fatalf("log %v audit %q", w.log, w.audit)
+	}
+}
+
+func TestStopNowThatFailsIsUnavailableAndAuditedAsFailed(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.stopErr = errors.New("daemon down")
+	wantReason(t, w.m.StopNow(context.Background(), wsA), workspace.CodeUpstream, workspace.ReasonUnavailable)
+	if len(w.audit) != 2 || w.audit[1] != "result stop failed stop_failed" {
+		t.Fatalf("audit %q", w.audit)
+	}
+}
+
+func TestStopNowOfAWorkspaceThatIsNotRunningDoesNothing(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.add(wsB, workspace.StatusDormant, time.Hour)
+	for _, id := range []workspace.ID{wsA, wsB} {
+		if err := w.m.StopNow(context.Background(), id); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	if w.has("stop") != 0 || len(w.audit) != 0 {
+		t.Fatalf("log %v audit %q", w.log, w.audit)
+	}
+	wantReason(t, w.m.StopNow(context.Background(), "ws_nobody"), workspace.CodeForbidden, workspace.ReasonUnknown)
+}
+
+func TestStopNowWithoutAnAuditLineStopsNothing(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.auditErr["attempt"] = errors.New("disk full")
+	if err := w.m.StopNow(context.Background(), wsA); err == nil || w.has("stop") != 0 {
+		t.Fatalf("err %v log %v", err, w.log)
+	}
+}

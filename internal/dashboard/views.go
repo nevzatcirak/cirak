@@ -399,16 +399,17 @@ func fitPatches(p *page, budget int) {
 // dash carries what the handlers share: the read-only Source, the redactor and
 // the diff cache. It holds no state of a session and writes nothing.
 type dash struct {
-	src    Source
-	audit  AuditSource // read-only; nil when the audit feed is not enabled
-	red    *Redactor
-	cache  *diffCache
-	models *flightCache[modelResult]
-	now    func() time.Time
-	modMu  sync.Mutex
-	mod    map[string]modStamp
-	label  string // the instance label of the top bar
-	hc     healthCache
+	src           Source
+	audit         AuditSource // read-only; nil when the audit feed is not enabled
+	red           *Redactor
+	cache         *diffCache
+	models        *flightCache[modelResult]
+	now           func() time.Time
+	modMu         sync.Mutex
+	mod           map[string]modStamp
+	label         string // the instance label of the top bar
+	codeToStarter bool   // the profile page may draw a device code for its starter (the socket listener only)
+	hc            healthCache
 	// codeLink builds the deep link of a session's root (Options.CodeLink); nil when the feature is not configured.
 	codeLink func(admittedRoots []string, root string) (string, bool)
 	// dataNotice is Options.DataNotice (task #1090).
@@ -434,7 +435,7 @@ func newDash(src Source, opts Options) *dash {
 	if now == nil {
 		now = time.Now
 	}
-	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label,
+	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label, codeToStarter: opts.CodeToStarter,
 		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, profiles: opts.Profiles}
 }
 

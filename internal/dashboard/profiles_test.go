@@ -45,7 +45,7 @@ func pfModel() ProfilesModel {
 
 func pfGet(t *testing.T, src ProfilesSource, target string) *httptest.ResponseRecorder {
 	t.Helper()
-	h := NewHandlerOptions(NullSource{}, nil, Options{Profiles: src, Label: "box"})
+	h := NewHandlerOptions(NullSource{}, nil, Options{Profiles: src, Label: "box", CodeToStarter: true}) // as Open builds it for the gate's socket (the TCP listener draws no code: codetransport_test.go)
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	req.Header.Set(operatorHeader, "nevzat")
 	rec := httptest.NewRecorder()

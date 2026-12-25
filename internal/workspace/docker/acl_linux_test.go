@@ -81,15 +81,15 @@ func TestRealListsAreWrittenReadBackAndInheritedByWhatIsMadeInside(t *testing.T)
 	if i, err := fs.Lstat(state); err != nil || i.Mode.Perm() != 0o710 || !i.Access.Equal(TraverseACL(daemon)) || len(i.Default) != 0 || i.ACLUnknown {
 		t.Fatalf("the state directory reads back as %+v %v (the kernel moves the group bits to the mask: 0710)", i, err)
 	}
-	if err := PinDirs(fs, state, wsA, daemon, me); err != nil {
+	if err := PinDirs(fs, state, wsA, daemon, me, tCont); err != nil {
 		t.Fatal(err)
 	}
-	if err := PinDirs(fs, state, wsA, daemon, me); err != nil { // a second call only verifies
+	if err := PinDirs(fs, state, wsA, daemon, me, tCont); err != nil { // a second call only verifies
 		t.Fatal(err)
 	}
 	work := filepath.Join(state, string(wsA), "work")
 	i, err := fs.Lstat(work)
-	if err != nil || i.Mode.Perm() != 0o770 || i.Mode&os.ModeSetgid != 0 || !i.Access.Equal(WorkACL(daemon)) || !i.Default.Equal(WorkDefaultACL(me, daemon)) {
+	if err != nil || i.Mode.Perm() != 0o770 || i.Mode&os.ModeSetgid != 0 || !i.Access.Equal(WorkACL(daemon, tCont)) || !i.Default.Equal(WorkDefaultACL(me, tCont)) {
 		t.Fatalf("work: %+v %v", i, err)
 	}
 	// a file and a directory made inside, by anybody, carry the Bridge's and the daemon's entries and no group: the default list, whatever the umask
@@ -115,7 +115,7 @@ func TestRealListsAreWrittenReadBackAndInheritedByWhatIsMadeInside(t *testing.T)
 					t.Errorf("umask %o: a made %s names a group: %+v", umask, name, got.Access)
 				case ACLUser:
 					named++
-					if e.ID != me && e.ID != daemon {
+					if e.ID != me && e.ID != tCont {
 						t.Errorf("umask %o: a made %s names user %d", umask, name, e.ID)
 					}
 				case ACLOther:
@@ -125,16 +125,16 @@ func TestRealListsAreWrittenReadBackAndInheritedByWhatIsMadeInside(t *testing.T)
 				}
 			}
 			if named != 2 {
-				t.Errorf("umask %o: a made %s carries %d named entries, want the Bridge's and the daemon's: %+v", umask, name, named, got.Access)
+				t.Errorf("umask %o: a made %s carries %d named entries, want the Bridge's and the container user's: %+v", umask, name, named, got.Access)
 			}
 		}
 	}
 	// a changed list is seen: an extra user on the work directory is refused by the pin
-	extra := append(WorkACL(daemon), ACLEntry{ACLUser, PermR, 4343})
+	extra := append(WorkACL(daemon, tCont), ACLEntry{ACLUser, PermR, 4343})
 	if err := fs.SetACL(work, false, extra); err != nil {
 		t.Fatal(err)
 	}
-	wantErrNamed(t, "an extra user on the real work directory", PinDirs(fs, state, wsA, daemon, me))
+	wantErrNamed(t, "an extra user on the real work directory", PinDirs(fs, state, wsA, daemon, me, tCont))
 	// and a state directory made with the old private mode, no list, is refused too
 	old := filepath.Join(root, "old")
 	if err := os.Mkdir(old, 0o700); err != nil {
@@ -176,12 +176,12 @@ func TestAForwarderOpensInThePinnedWorkspaceDirectoryAndInNoOtherShape(t *testin
 		t.Error("the pinned 0710 workspace directory was refused")
 	}
 	for name, setup := range map[string]func(d string){
-		"the daemon may write": func(d string) { _ = fs.SetACL(d, false, WorkACL(4242)) },
+		"the daemon may write": func(d string) { _ = fs.SetACL(d, false, WorkACL(4242, tCont)) },
 		"two named users":      func(d string) { _ = fs.SetACL(d, false, append(TraverseACL(4242), ACLEntry{ACLUser, PermX, 4343})) },
 		"a named group":        func(d string) { _ = fs.SetACL(d, false, append(TraverseACL(4242), ACLEntry{ACLGroup, PermX, 2000})) },
 		"a default list as well": func(d string) {
 			_ = fs.SetACL(d, false, TraverseACL(4242))
-			_ = fs.SetACL(d, true, WorkDefaultACL(1, 4242))
+			_ = fs.SetACL(d, true, WorkDefaultACL(1, tCont))
 		},
 		"0710 with no list": func(d string) { _ = os.Chmod(d, 0o710) },
 		"0700 with a list":  func(d string) { _ = fs.SetACL(d, false, TraverseACL(4242)); _ = os.Chmod(d, 0o700) },
@@ -206,7 +206,7 @@ func TestTheDefaultEntryNamesTheBridgeButTheCreatorsModeBoundsWhatItAllows(t *te
 	if err := os.Mkdir(work, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := fs.SetACL(work, true, WorkDefaultACL(me, daemon)); err != nil {
+	if err := fs.SetACL(work, true, WorkDefaultACL(me, tCont)); err != nil {
 		aclSkip(t, "this process cannot set a list here: %v", err)
 	}
 	maskOf := func(p string) uint16 {

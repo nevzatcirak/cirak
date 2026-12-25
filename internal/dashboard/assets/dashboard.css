@@ -503,6 +503,8 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 .conn { min-width: 0; max-width: 40rem; margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
 .conn p { margin: 0 0 var(--space-1); }
 .conn .field-hint { color: var(--text-muted); font-size: var(--fs-0); }
+.conn-code { margin: var(--space-2) 0; }
+.conn-code code { font-size: 1.75rem; overflow-wrap: anywhere; }
 .conn-keys { min-width: 0; margin: 0 0 var(--space-4); padding-left: var(--space-4); overflow-wrap: anywhere; }
 #pf-providers .pform { max-width: 40rem; }
 

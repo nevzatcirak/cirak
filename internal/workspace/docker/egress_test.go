@@ -586,3 +586,19 @@ func TestAContainerOfTheProxysNameThatIsNotOursIsRefused(t *testing.T) {
 		t.Fatal("a container that is not ours was started")
 	}
 }
+
+// ADR-038 A6 TF1a: a proxy that cannot be started is a reason of its own (workspace_proxy), not the general workspace_unavailable, and the workspace's own container is not started
+// without it: the harness has no other way out.
+func TestAProxyThatCannotBeStartedIsWorkspaceProxyAndTheWorkspaceIsNotStarted(t *testing.T) {
+	r, _ := newEgressRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, specOf("claude-only")); err != nil {
+		t.Fatal(err)
+	}
+	r.d.FailOn = "POST /containers/cirak-px-" + string(wsA) + "/start"
+	err := r.p.Start(ctx, wsA)
+	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonProxy)
+	if got := ordered(r, "POST", "/start"); len(got) != 0 && got[len(got)-1] == "cirak-"+string(wsA) {
+		t.Fatalf("the workspace was started without its proxy: %v", got)
+	}
+}

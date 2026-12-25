@@ -141,7 +141,9 @@ func run(deadline time.Duration, path string, args []string, o Options) int {
 	timer := time.AfterFunc(deadline, stop)
 	defer timer.Stop()
 
+	stopRepair := startRepair(o.RepairDir, o.RepairTick)
 	status, ok := reap(g, proc.Pid, exited, o.GroupWait)
+	stopRepair() // the last pass is made once the child is reaped and before the marker is written
 	res := Result{GroupEmpty: ok && g.empty()}
 	switch {
 	case !ok:

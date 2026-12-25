@@ -134,6 +134,7 @@ var Keys = []Key{
 	{Path: "console.projects_socket", Env: "CIRAK_CONSOLE_PROJECTS_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "console.extensions_socket", Env: "CIRAK_CONSOLE_EXTENSIONS_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "console.profiles_socket", Env: "CIRAK_CONSOLE_PROFILES_SOCKET", Guarded: true, AbsPath: true},
+	{Path: "console.github_client_id", Env: "CIRAK_CONSOLE_GITHUB_CLIENT_ID", Guarded: true}, // ADR-038 A4 CN5: public (not a secret): the client id of the OAuth app of the GitHub device flow
 	{Path: "console.workers_socket", Env: "CIRAK_CONSOLE_WORKERS_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "console.hosts", Env: "CIRAK_CONSOLE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	{Path: "console.gate_secret_file", Env: "CIRAK_CONSOLE_GATE_SECRET_FILE", Guarded: true, Secret: true, AbsPath: true},

@@ -39,6 +39,11 @@ const (
 	tmplProfileSecret = "/profiles/{name}/secrets/{secret}"
 	// tmplProfileOpenCode is the seventh (ADR-038 A2 HP4): set or clear the profile's OpenCode body (references to secrets, never a value), proxied ONLY to console.profiles_socket.
 	tmplProfileOpenCode = "/profiles/{name}/opencode"
+	// tmplConnectStart and tmplConnectCancel are the eighth and ninth (ADR-038 A4 CN5, D100 item 3): start and cancel a connect of the profile's account, on the profiles socket
+	// with the secret forms' checks. CN5 builds the one account `github` (the Bridge's device flow); `claude` and `claude_login` stay refused until CN3 and CN4 add their handlers.
+	// The body is exactly `{}`: the account and the profile are in the path, and no link, code or token is ever in a request.
+	tmplConnectStart  = "/profiles/{name}/connect/{account}"
+	tmplConnectCancel = "/profiles/{name}/connect/{account}/cancel"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -56,7 +61,7 @@ const (
 // WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly seven: the two project templates (projects
 // socket), the extension approval (extensions socket), the add-worker template (workers socket, D91) and the three profile templates (profiles socket, ADR-038 A2 HP1 and HP4).
 func WriteTemplates() []string {
-	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode}
+	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -115,6 +120,15 @@ func matchWrite(raw string) (writeTarget, bool) {
 		}
 		if tail == "opencode" {
 			return writeTarget{path: profilesPrefix + name + "/opencode", template: tmplProfileOpenCode, event: "profile_opencode", name: name, query: hasQuery, prof: true}, true
+		}
+		if acct, ok := strings.CutPrefix(tail, "connect/"); ok {
+			if acct == connectGitHub {
+				return writeTarget{path: profilesPrefix + name + "/connect/" + acct, template: tmplConnectStart, event: "profile_connect", name: name, query: hasQuery, prof: true}, true
+			}
+			if acct == connectGitHub+"/cancel" {
+				return writeTarget{path: profilesPrefix + name + "/connect/" + acct, template: tmplConnectCancel, event: "profile_connect_cancel", name: name, query: hasQuery, prof: true}, true
+			}
+			return writeTarget{}, false
 		}
 		if sec, ok := strings.CutPrefix(tail, "secrets/"); ok && profiles.ValidSecretName(sec) {
 			return writeTarget{path: profilesPrefix + name + "/secrets/" + sec, template: tmplProfileSecret, event: "profile_secret", name: name, secret: sec, query: hasQuery, prof: true}, true
@@ -307,6 +321,9 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 			b, err := profiles.EncodeFields(req)
 			return b, "", err == nil
 		}
+		if wt.template == tmplConnectStart || wt.template == tmplConnectCancel {
+			return profiles.EncodeConnect(), "", profiles.DecodeConnect(raw)
+		}
 		if wt.template == tmplProfileOpenCode {
 			req, ok := profiles.DecodeOpenCode(raw)
 			if !ok {
@@ -359,9 +376,18 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 }
 
 // profileAction is the closed action word of an already validated body: "update" for the fields route, set, replace or delete for a secret.
+// connectGitHub is the one account CN5 builds; the other two ids of A4 3.4 stay unmatched (a 404) until their slices exist.
+const connectGitHub = "github"
+
 func profileAction(wt writeTarget, raw []byte) string {
 	if wt.template == tmplProfileFields {
 		return "update"
+	}
+	if wt.template == tmplConnectStart {
+		return "connect_github"
+	}
+	if wt.template == tmplConnectCancel {
+		return "connect_cancel"
 	}
 	if wt.template == tmplProfileOpenCode {
 		if req, ok := profiles.DecodeOpenCode(raw); ok && req.Body == nil {

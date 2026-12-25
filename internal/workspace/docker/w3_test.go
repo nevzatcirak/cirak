@@ -175,8 +175,8 @@ func TestCreateMakesThePasswordFileAndKeepsTheSecretOutOfEverythingElse(t *testi
 	if got := string(r.o.data[file]); got != pw {
 		t.Fatalf("the password file holds %q, want the first password", got)
 	}
-	if i := r.fs.files[file]; i.Mode.Perm() != 0o600 || i.UID != 1000 || i.Mode&os.ModeType != 0 {
-		t.Fatalf("the password file is %+v: it must be a regular file, 0600, the Bridge's", i)
+	if i := r.fs.files[file]; i.Mode.Perm() != 0o640 || i.UID != 1000 || i.Mode&os.ModeType != 0 || !i.Access.Equal(FileACL(tCont, false)) {
+		t.Fatalf("the password file is %+v: it must be a regular file of the Bridge, 0640, with exactly the container user's read entry (CONTAINER-UID)", i)
 	}
 	// it is mounted read-only at /run/secrets/opencode, and that is the only place it goes
 	c := r.d.Containers["cirak-ws-"+string(wsA)]

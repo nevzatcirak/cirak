@@ -14,6 +14,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // WIRE-1b (task #1528, D95 item 1): one workspace per templated root, made lazily by the first create_session. The ensurer is tested against a fake provider that
@@ -111,7 +112,7 @@ const ensureState = "/var/lib/cirak/ws-state"
 
 func newEnsurer(f *fakeWS, bridge string) *workspaceEnsurer {
 	e := newWorkspaceEnsurer(f, bridge, ensureState, map[string]string{"/srv/go": "go-worker", "/srv/py": "py-worker"})
-	e.mkSub = func(string, string) error { return nil } // the state directory of these tests does not exist
+	e.mkSub = func(string, string, docker.ACL) error { return nil } // the state directory of these tests does not exist
 	return e
 }
 
@@ -363,7 +364,7 @@ func TestTheSubdirectoryIsMadeInsideTheWorkDirectoryAndNeverThroughALink(t *test
 	state := realDir(t)
 	f := newFakeWS()
 	e := newWorkspaceEnsurer(f, "b1", state, map[string]string{"/srv/go": "go-worker"})
-	e.verify = func(*os.File) error { return nil } // the lists are the subject of TestASubdirectoryMustInheritExactlyTheWorkDirectorysList
+	e.verify = func(*os.File, docker.ACL) error { return nil } // the lists are the subject of TestASubdirectoryMustInheritExactlyTheWorkDirectorysList
 	id := workspaceIDFor("b1", "/srv/go")
 	work := filepath.Join(state, string(id), "work")
 	if err := os.MkdirAll(work, 0o770); err != nil {
