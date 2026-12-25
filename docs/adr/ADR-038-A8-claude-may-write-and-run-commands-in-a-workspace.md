@@ -101,7 +101,7 @@ says so.
     of the run is left (the independent evidence agrees the group is gone, so there is no second CLI to find). Every path that leaves something running asks the agent (R1907-D P3-1).
   - *What the agent's "none" covers and does not (D126, HARDEN-1909).* The agent finds a Claude by its installed binary **and, since #1922, any same-uid process whose command line resumes a
     session (`--resume`, `-r` or `--session-id` with a uuid) and whose directory is the run's, below it or above it, whatever its binary** (`HolderScan.NamesSession`, reason `names_session`; it
-    over-counts, which only withholds): a copied or renamed Claude that resumes a session is found. It does **not** find a copied or renamed Claude that is started without naming a session, or
+    over-counts, which only withholds): a copied or renamed Claude that resumes a session is found. It does **not** find a copied or renamed Claude binary that is started without naming a session, or
     a Claude that a leftover starts **later** (a `sleep 600; claude ...` left behind), at the instant of the next start or at any other; such a process can write the same transcript as a later run. What it can do is
     what a work run can already do in the foreground inside the container (D119): damage its own session's transcript and the workspace, never another workspace or the host. D122 is for
     **trusted repositories and prompts only**; this record does not claim that a second Claude on one transcript is impossible after a release. (R1907-D P2-1, answered by D126.)
