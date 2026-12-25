@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -392,8 +393,11 @@ func TestTheCloneIsRefreshedBeforeTheFirstSeedAndNotAfter(t *testing.T) {
 }
 
 func TestARefreshThatFailsStillSeedsAndStartsAndSaysSoWithTheAge(t *testing.T) {
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	r := newSeedRig(t).withRefresh(func(context.Context, string, projects.Remote) (time.Duration, error) {
-		return 50 * time.Hour, errors.New("git fetch failed: https://github.com/acme/api.git token=SECRET")
+		return 50 * time.Hour, &projects.Error{Code: "UPSTREAM_FAILURE", Reason: projects.ReasonRefreshFailed, Message: "git fetch failed: https://github.com/acme/api.git token=SECRET"}
 	})
 	_, _, got, err := r.e.workDir(context.Background(), seedProject, "")
 	if err != nil {
@@ -404,6 +408,10 @@ func TestARefreshThatFailsStillSeedsAndStartsAndSaysSoWithTheAge(t *testing.T) {
 	}
 	if !got.refreshFailed || got.staleAge != 50*time.Hour {
 		t.Errorf("%+v", got)
+	}
+	// the journal gets no text of the error (no URL, no token): the closed reason when the error is the refresh's own, a fixed line otherwise
+	if strings.Contains(logged.String(), "SECRET") || strings.Contains(logged.String(), "github.com") || !strings.Contains(logged.String(), "the clone was not refreshed: "+projects.ReasonRefreshFailed) {
+		t.Errorf("the journal line: %q", logged.String())
 	}
 	// the sentence is built from the closed values only: not from the error's text
 	_, _, v, err := (createWorkspaces{e: r.e}).ProjectWorkDir(context.Background(), seedProject, "")

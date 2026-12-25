@@ -120,11 +120,19 @@ func TestARefreshThatFailsLeavesTheClosedReasonAndTheAgeOfTheCloneAndTouchesNoth
 		"git cannot be started":     {func(context.Context, RunSpec) (RunResult, error) { return RunResult{}, ErrNotStarted }, ReasonRefreshGit},
 		"git runs past the time":    {func(ctx context.Context, _ RunSpec) (RunResult, error) { <-ctx.Done(); return RunResult{}, ctx.Err() }, ReasonRefreshTimeout},
 		"the fetch grows the clone": {nil, ReasonRefreshTooBig},
+		"the fetch grows the clone and ends before the next look": {func(context.Context, RunSpec) (RunResult, error) { return RunResult{}, nil }, ReasonRefreshTooBig},
 	} {
 		g := newRefreshRig(t)
 		g.h.cfg.CloneTimeout = 150 * time.Millisecond
 		g.h.cfg.CloneMaxBytes = 1 << 20
 		g.run.fn = c.fn
+		if strings.Contains(name, "ends before") {
+			g.r.poll = time.Hour // only the measure after the run can see it
+			g.run.fn = func(context.Context, RunSpec) (RunResult, error) {
+				_ = os.WriteFile(filepath.Join(g.dest, ".git", "big"), make([]byte, 2<<20), 0o644)
+				return RunResult{}, nil
+			}
+		}
 		if c.fn == nil {
 			g.run.fn = func(ctx context.Context, _ RunSpec) (RunResult, error) {
 				_ = os.WriteFile(filepath.Join(g.dest, ".git", "big"), make([]byte, 2<<20), 0o644)
@@ -172,6 +180,7 @@ func TestARefreshRefusesAClonePastTheCloneChecksBeforeAnyGitRuns(t *testing.T) {
 		"a detached HEAD":                     {put(".git/HEAD", "0123456789012345678901234567890123456789\n", 0o644), ReasonRefreshBranch},
 		"a HEAD of another shape":             {put(".git/HEAD", "ref: refs/remotes/origin/main\n", 0o644), ReasonRefreshBranch},
 		"a branch that is an option":          {put(".git/HEAD", "ref: refs/heads/--upload-pack=x\n", 0o644), ReasonRefreshBranch},
+		"a branch that starts with a dash":    {put(".git/HEAD", "ref: refs/heads/-f\n", 0o644), ReasonRefreshBranch},
 		"a branch with a revision operator":   {put(".git/HEAD", "ref: refs/heads/a..b\n", 0o644), ReasonRefreshBranch},
 		"a branch with a space":               {put(".git/HEAD", "ref: refs/heads/a b\n", 0o644), ReasonRefreshBranch},
 		"a clone past the size bound":         {put("big", strings.Repeat("x", 2<<20), 0o644), ReasonRefreshTooBig},
