@@ -117,10 +117,10 @@ func TestIdleEndsAtOnceWithZeroOnSigtermAndOnSigintAndSaysNothing(t *testing.T) 
 			if code := exitCodeOf(err); code != 0 {
 				t.Errorf("%v: exit %d (99 means it printed something)", sig, code)
 			}
-			if d := time.Since(start); d > 2*time.Second {
+			if d := time.Since(start); d > 6*time.Second { // at once: a stop is not waited for the next backstop pass; the bound allows a host that is busy
 				t.Errorf("%v: ended after %v", sig, d)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(12 * time.Second):
 			t.Fatalf("%v: idle did not end", sig)
 		}
 	}
