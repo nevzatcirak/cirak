@@ -227,6 +227,8 @@ type lifeDeps struct {
 	records wslife.Records
 	audit   wslife.Audit
 	now     func() time.Time
+	// startGuard refuses the start of a workspace whose seed is not finished (ADR-022 A1 WP2); nil asks nothing. The production guard is seedStartGuard.
+	startGuard func(context.Context, workspace.ID) error
 	// healthWait and healthEvery are a test's: zero is wslife's own 60 s and 1 s
 	healthWait, healthEvery time.Duration
 }
@@ -239,7 +241,7 @@ func newWorkspaceLife(d lifeDeps) *workspaceLife {
 	}
 	act := newWorkspaceActivity(d.now)
 	m := wslife.New(wslife.Deps{Config: c, Controls: d.provider, Records: d.records, Evidence: act, Humans: d.provider, Audit: d.audit, Kind: "docker",
-		Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now})
+		StartGuard: d.startGuard, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now})
 	ctx, cancel := context.WithCancel(context.Background())
 	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx}
 }

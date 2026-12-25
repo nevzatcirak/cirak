@@ -323,3 +323,36 @@ func TestGrantTreeRefusesAFileReplacedBetweenItsLookupAndItsOpening(t *testing.T
 		t.Errorf("the file put in its place was granted: %+v", i)
 	}
 }
+
+// WP2 (ADR-022 A1 section 5): a regular file with more than one link shares its inode with another name, so a list set on it would land on the other name too (the Bridge's own clone, when
+// a seed shared objects by link). GrantTree refuses such a file and does not change it.
+func TestGrantTreeRefusesAFileWithMoreThanOneLinkAndDoesNotChangeIt(t *testing.T) {
+	root := aclDir(t)
+	me := uint32(os.Geteuid())
+	cont := uint32(437680)
+	fs := OSFS()
+	work := filepath.Join(root, "work")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.SetACL(work, true, WorkDefaultACL(me, cont)); err != nil {
+		aclSkip(t, "this process cannot set a list here: %v", err)
+	}
+	outside := filepath.Join(root, "bridge-clone-object")
+	if err := os.WriteFile(outside, []byte("o"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(work, "obj")
+	if err := os.Link(outside, inside); err != nil {
+		t.Fatal(err)
+	}
+	_, err := GrantTree(work, me, cont, 0)
+	if !errors.Is(err, ErrGrantLinked) {
+		t.Fatalf("a file with two links was not refused: %v", err)
+	}
+	for _, p := range []string{outside, inside} {
+		if i, e := fs.Lstat(p); e != nil || hasWrite(i.Access, cont) || len(i.Access) != 0 {
+			t.Fatalf("%s was changed: %+v %v", p, i.Access, e)
+		}
+	}
+}

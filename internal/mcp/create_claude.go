@@ -302,9 +302,9 @@ func workspaceRefusal(err error) error {
 	var we *WorkspaceError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the workspace of the root is not ready yet; retry", Retryable: true}
+		return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the workspace is not ready yet; retry", Retryable: true}
 	case errors.As(err, &we) && we.Reason != "":
-		return execution.Fail("FORBIDDEN", we.Reason+": the workspace of the root could not be made or started")
+		return execution.Fail("FORBIDDEN", we.Reason+": the workspace could not be made or started")
 	}
-	return execution.Fail("UPSTREAM_FAILURE", "the workspace of the root could not be made or started")
+	return execution.Fail("UPSTREAM_FAILURE", "the workspace could not be made or started")
 }

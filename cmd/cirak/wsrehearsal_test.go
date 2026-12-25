@@ -20,8 +20,10 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
+	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -118,6 +120,22 @@ func rehearsalClaude() int {
 		} else {
 			reply += "; found=false"
 		}
+	} else if prompt == "commit a change" && mode == "dontAsk" && slicesHas(tools, "Bash") && slicesHas(tools, "Write") { // a work run in a project's workspace: change a file of the repository and commit it
+		f, err := os.OpenFile(filepath.Join(cwd, "README.md"), os.O_APPEND|os.O_WRONLY, 0)
+		if err == nil {
+			_, err = f.WriteString("changed by the run\n")
+			_ = f.Close()
+		}
+		sh := exec.Command("/bin/sh", "-c", "git -c user.name=run -c user.email=run@example.invalid commit -q -am 'a change by the run'")
+		sh.Dir = cwd
+		sh.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		reply = fmt.Sprintf("%s; changed=%v committed=%v", reply, err == nil, sh.Run() == nil)
+	} else if prompt == "last commit" {
+		sh := exec.Command("/bin/sh", "-c", "git log -1 --format=%s")
+		sh.Dir = cwd
+		sh.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, _ := sh.Output()
+		reply += "; last commit: " + strings.TrimSpace(string(out))
 	} else if prompt == "what files are here" {
 		names := ""
 		if es, err := os.ReadDir(cwd); err == nil {
@@ -126,6 +144,13 @@ func rehearsalClaude() int {
 			}
 		}
 		reply += "; files: " + names
+	} else if file, ok := strings.CutPrefix(prompt, "read "); ok { // a prompt that reads a file of the repository, as the container's Read tool would (the cwd is the work directory on the host here)
+		b, err := os.ReadFile(filepath.Join(cwd, filepath.Clean("/"+file)))
+		if err != nil {
+			reply += "; no such file"
+		} else {
+			reply += "; file says: " + strings.TrimSpace(string(b))
+		}
 	}
 	rec("user", prompt)
 	rec("assistant", reply)
@@ -139,6 +164,12 @@ func rehearsalClaude() int {
 // rehearsalBridge assembles the Bridge's Claude side over the rig as main does (the same functions, in main's order): the single-user harness with the container router as its
 // spawner, the runtime's registry view installed into it, the root admission, the lifecycle configuration with the rig's root as a templated root, the MCP server. It returns a client.
 func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
+	t.Helper()
+	return rehearsalBridgeWith(t, r, nil)
+}
+
+// rehearsalBridgeWith is rehearsalBridge with a step of wiring after the lifecycle is set up (the join of the workspaces of cloned projects, JOIN-SEED).
+func rehearsalBridgeWith(t *testing.T, r *e2eRig, extra func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy)) *sdk.ClientSession {
 	t.Helper()
 	c := newCSCheck(t)
 	c.roots = []string{r.root}
@@ -192,6 +223,9 @@ func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 	}
 	t.Cleanup(lc.Close)
 	lc.setWorkspaces(rt)
+	if extra != nil {
+		extra(lc, rt, harness, policy)
+	}
 
 	oc, err := opencode.New("http://127.0.0.1:1", "", "")
 	if err != nil {
