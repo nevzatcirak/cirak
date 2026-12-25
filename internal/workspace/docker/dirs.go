@@ -12,8 +12,8 @@ func refuseOwnership() error {
 }
 
 // WorkDirs are the host directories a workspace's container is given (7.5); `opencode/` is W3's, `code/` is CS2's (code-server's settings and extensions: only a template with
-// `apps.code_server` has it mounted).
-var workDirs = []string{"work", "claude", "opencode", "code"}
+// `apps.code_server` has it mounted), `cache/` is HOME-CACHE's (D124: what the workspace downloads; every container made from that release on mounts it).
+var workDirs = []string{"work", "claude", "opencode", "code", CacheDirName}
 
 // PinDirs is ADR-038 7.1's ownership pin through access lists (W7-ACL, D103). `<state_dir>` and `<state_dir>/<id>` belong to the Bridge and the daemon's user (daemon, the owner of the
 // socket) may only search them: mode 0710 with exactly one named entry, `daemon:--x`. Each of work/, claude/, opencode/ and code/ belongs to the Bridge, mode 0770 with exactly

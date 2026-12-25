@@ -183,7 +183,13 @@ func TestATemplateWithBothHarnessesHasOneProxyAndOpenCodeKeepsItsOwnParts(t *tes
 		t.Fatal("no OpenCode password for a template that has OpenCode")
 	}
 	env := strings.Join(bodyEnv(t, or.d.Containers["cirak-ws-"+string(wsA)].Body), " ")
-	if strings.Count(env, "HTTPS_PROXY=") != 1 {
+	nProxy := 0
+	for _, kv := range strings.Fields(env) {
+		if strings.HasPrefix(kv, "HTTPS_PROXY=") {
+			nProxy++
+		}
+	}
+	if nProxy != 1 {
 		t.Fatalf("env %q", env)
 	}
 	raw, _ := json.Marshal(or.d.Containers["cirak-ws-"+string(wsA)].Body)

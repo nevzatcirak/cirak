@@ -843,6 +843,9 @@
                     "string"
                   ]
                 },
+                "left_processes": {
+                  "type": "integer"
+                },
                 "liveness": {
                   "additionalProperties": false,
                   "properties": {
@@ -1603,6 +1606,9 @@
                 "null",
                 "string"
               ]
+            },
+            "left_processes": {
+              "type": "integer"
             },
             "liveness": {
               "additionalProperties": false,
@@ -2704,6 +2710,9 @@
                 "null",
                 "string"
               ]
+            },
+            "left_processes": {
+              "type": "integer"
             },
             "liveness": {
               "additionalProperties": false,
@@ -4343,6 +4352,9 @@
                 "string"
               ]
             },
+            "left_processes": {
+              "type": "integer"
+            },
             "liveness": {
               "additionalProperties": false,
               "properties": {
@@ -4877,6 +4889,9 @@
                     "null",
                     "string"
                   ]
+                },
+                "left_processes": {
+                  "type": "integer"
                 },
                 "liveness": {
                   "additionalProperties": false,

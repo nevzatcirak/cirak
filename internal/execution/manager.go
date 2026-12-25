@@ -117,6 +117,9 @@ type Execution struct {
 	PermissionDenials []PermissionDenial `json:"permission_denials,omitempty"`
 	CostUSDReported   float64            `json:"cost_usd_reported,omitempty"`
 	Exit              *ExitInfo          `json:"exit,omitempty"`
+	// LeftProcesses is how many processes a WORK run left behind in its workspace (D122: a dev server, `nohup`, `setsid`) when the run ended as proven: a number, never a name or a command
+	// line. Claude Code harness, work runs in a workspace's container only; omitted when none stayed and for every other run.
+	LeftProcesses int `json:"left_processes,omitempty"`
 	// StopReason names why the Bridge itself ended the run, when it did (ADR-035 S3: concurrent_writer, an interactive claude appeared on the
 	// session during the run). Claude Code harness only; omitted otherwise.
 	StopReason string `json:"stop_reason,omitempty"`

@@ -8,6 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,6 +21,7 @@ import (
 type group struct {
 	mu   sync.Mutex
 	pgid int
+	gone bool // the leader was reaped: what is left of the group is never signalled again (D122)
 }
 
 func (g *group) signal(sig syscall.Signal) {
@@ -26,12 +30,55 @@ func (g *group) signal(sig syscall.Signal) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.gone {
+		return
+	}
 	_ = syscall.Kill(-g.pgid, sig)
+}
+
+// leaderGone is called when the leader was reaped, under the group's lock: a signal sent before it is sent, a signal asked after it is not (the pgid may even be reused).
+func (g *group) leaderGone() {
+	g.mu.Lock()
+	g.gone = true
+	g.mu.Unlock()
 }
 
 // empty reports whether no process of the group exists: kill(-pgid, 0) answers ESRCH only then (EPERM or success mean members exist).
 func (g *group) empty() bool {
 	return syscall.Kill(-g.pgid, 0) == syscall.ESRCH
+}
+
+// members is the live (not zombie) processes whose process group is this group, by a read of /proc; ok is false when /proc cannot be read. A zombie is not counted: it runs nothing, and
+// a lone zombie is no leftover (ADR-038 A7).
+func (g *group) members() ([]int, bool) {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, false
+	}
+	var out []int
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid < 1 {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+		if err != nil {
+			continue // gone while it was read
+		}
+		i := strings.LastIndexByte(string(b), ')') // the command name may hold spaces and parentheses: the fields follow the last one
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(string(b)[i+1:])
+		if len(f) < 3 || f[0] == "Z" || f[0] == "X" {
+			continue
+		}
+		if pg, err := strconv.Atoi(f[2]); err == nil && pg == g.pgid {
+			out = append(out, pid)
+		}
+	}
+	sort.Ints(out)
+	return out, true
 }
 
 func run(deadline time.Duration, path string, args []string, o Options) int {
@@ -91,6 +138,11 @@ func run(deadline time.Duration, path string, args []string, o Options) int {
 	var stopOnce sync.Once
 	stop := func() { // the wrapper's own stop (deadline, lost Bridge): SIGINT, then SIGTERM after the grace while anything of the group is left
 		stopOnce.Do(func() {
+			select {
+			case <-exited: // D122: the child is gone; what stays of its group is not signalled, by the deadline or by a lost Bridge or by anything
+				return
+			default:
+			}
 			go func() {
 				g.signal(syscall.SIGINT)
 				select {
@@ -142,9 +194,12 @@ func run(deadline time.Duration, path string, args []string, o Options) int {
 	defer timer.Stop()
 
 	stopRepair := startRepair(o.RepairDir, o.RepairTick)
-	status, ok := reap(g, proc.Pid, exited, o.GroupWait)
+	status, ok, left := reap(g, proc.Pid, exited, o.GroupWait, o.Settle)
 	stopRepair() // the last pass is made once the child is reaped and before the marker is written
 	res := Result{GroupEmpty: ok && g.empty()}
+	if ok && !res.GroupEmpty {
+		res.Left = min(max(left, 1), MaxLeft) // the group stays: at least one member is there, whatever the read of /proc said
+	}
 	switch {
 	case !ok:
 		res.Code = 125 // the child's status was not read: nothing is proved
@@ -174,9 +229,10 @@ func run(deadline time.Duration, path string, args []string, o Options) int {
 	return 0
 }
 
-// reap waits for the child (the group leader) and reaps every other member of its group that is the wrapper's child (an orphan, with the subreaper), then waits up to
-// bound for the group to empty. It returns the child's own status.
-func reap(g *group, pid int, exited chan struct{}, bound time.Duration) (syscall.WaitStatus, bool) {
+// reap waits for the child (the group leader) and reaps every other member of its group that is the wrapper's child (an orphan, with the subreaper), then waits for the group to
+// empty: up to bound, and no longer than settle once its live members have stopped changing (D122: a group that stays is not waited for to the end of bound). It returns the child's
+// own status and, when the group stays, how many live members it counted.
+func reap(g *group, pid int, exited chan struct{}, bound, settle time.Duration) (syscall.WaitStatus, bool, int) {
 	var status syscall.WaitStatus
 	ok := false
 	for {
@@ -186,23 +242,35 @@ func reap(g *group, pid int, exited chan struct{}, bound time.Duration) (syscall
 			continue
 		}
 		if err != nil {
-			return status, false // the leader was not reaped by this loop: nothing is known
+			return status, false, 0 // the leader was not reaped by this loop: nothing is known
 		}
 		if wpid == pid {
 			status, ok = ws, true
+			g.leaderGone()
 			close(exited)
 			break
 		}
 	}
 	end := time.Now().Add(bound)
+	var seen []int
+	since := time.Now()
+	left := 0
 	for !g.empty() && time.Now().Before(end) {
 		var ws syscall.WaitStatus
 		if wpid, err := syscall.Wait4(-g.pgid, &ws, syscall.WNOHANG, nil); err == nil && wpid > 0 {
 			continue
 		}
+		if m, readable := g.members(); readable {
+			left = len(m)
+			if !slices.Equal(m, seen) {
+				seen, since = m, time.Now()
+			} else if len(m) > 0 && time.Since(since) >= settle {
+				break // the same live members for the whole settle time: they stay
+			}
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	return status, ok
+	return status, ok, left
 }
 
 func waitBounded(wg *sync.WaitGroup, d time.Duration) bool {

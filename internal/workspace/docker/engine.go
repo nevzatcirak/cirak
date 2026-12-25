@@ -290,6 +290,7 @@ type containerInfo struct {
 	Config  struct {
 		Labels map[string]string `json:"Labels"`
 		User   string            `json:"User"`
+		Env    []string          `json:"Env"` // the container's own environment (HOME-CACHE: the work check reads the cache names)
 		// Cmd and Entrypoint are the container's main process as the daemon reports it (IDLE-MAIN, D118): the work check reads them, no other code does.
 		Cmd        []string `json:"Cmd"`
 		Entrypoint []string `json:"Entrypoint"`

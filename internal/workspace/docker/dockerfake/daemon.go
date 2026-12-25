@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -395,7 +396,7 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]string{"message": "no such container"})
 			return
 		}
-		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels, "User": c.Body["User"], "Cmd": c.Body["Cmd"], "Entrypoint": c.Body["Entrypoint"]}, "State": d.stateOf(c)}
+		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels, "User": c.Body["User"], "Cmd": c.Body["Cmd"], "Entrypoint": c.Body["Entrypoint"], "Env": c.Body["Env"]}, "State": d.stateOf(c)}
 		if hc, ok := c.Body["HostConfig"].(map[string]any); ok { // what a daemon reports of the settings the container was created with
 			rep := map[string]any{}
 			for _, k := range []string{"Privileged", "CapAdd", "CapDrop", "SecurityOpt", "ReadonlyRootfs", "NetworkMode", "PidMode", "IpcMode", "UsernsMode", "Devices", "Binds"} {
@@ -474,9 +475,29 @@ func (d *Daemon) SetState(name, state string) {
 
 // closeStop ends the fake long-running processes of a container (d.Mu held).
 func (d *Daemon) closeStop(name string) {
+	d.killProcs(name)
 	if ch, ok := d.stopCh[name]; ok {
 		close(ch)
 		delete(d.stopCh, name)
+	}
+}
+
+// killProcs ends the real processes that the container's execs started (the marked ones of top.go: a leftover of a run, a `setsid` one included): a container that stops takes every
+// process in it with it (D122: the stop of a workspace ends what a run left behind). d.Mu is held.
+func (d *Daemon) killProcs(name string) {
+	ids := map[string]bool{}
+	for id, e := range d.Execs {
+		if e != nil && e.Container == name {
+			ids[id] = true
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	for _, pr := range realProcs() {
+		if ids[pr.exec] {
+			_ = syscall.Kill(pr.pid, syscall.SIGKILL)
+		}
 	}
 }
 

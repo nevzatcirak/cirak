@@ -69,6 +69,7 @@ var (
 // workspaceReasonSentences are the words of A6 5.2: what happened and what to do, and who does it. The key is the closed word; the word itself is never shown where its sentence is.
 // A reason that is not here shows the generic line. The list is pinned against the reasons a start or a delete can answer by a test.
 var workspaceReasonSentences = map[string]string{
+	"workspace_cache_full":            "The workspace's download cache is full. Stop the workspace and the operator clears its cache (nothing else is removed); the next run downloads again.",
 	"workspace_image":                 "The worker image is missing. The operator builds it once: deploy/cirak-worker/README.md.",
 	"apps_volume":                     "The volume with Cirak's parts is missing or is not the pinned one. The operator runs cirak workspace apps build and pins it once.",
 	"daemon_socket":                   "The container daemon is not the private one Cirak needs. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md).",

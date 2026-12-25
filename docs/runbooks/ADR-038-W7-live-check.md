@@ -874,6 +874,26 @@ Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.4`.
 
 Verdict line: `8.4: gate opened after 8.1 shape <n>, profile with a secret created yes|no, closed again yes|no`.
 
+### 8.5 A work run's leftover (D122, ADR-038 A8 section 6a)
+
+**RUNNABLE**. Who: `cirak` (through the Cirak MCP tools and the console's Stop). Console: no (the run and its status are the MCP's; the console's Stop is what step 5 uses). Only in a workspace of a template with `rights: work` (WS-WRITE), with the Bridge of this release and the volume rebuilt and pinned again (the wrapper is on it).
+
+1. Ask the session: "start `python3 -m http.server 8099` in the background with `nohup` and answer when it listens". The run must end `completed`, not `unknown`; `get_execution_status` must say
+   `left_processes: 1` (or more: the server's shell may stay); `get_session` must not say its guard is held.
+2. Send a second prompt at once ("fetch `http://127.0.0.1:8099/` and say the first line"): it runs and reaches the server.
+3. In the container: the server's pid is in `docker top`, its parent is the container's first process, and nothing signalled it (its start time is the one of step 1).
+4. Ask the session to start the same server so that it keeps the run's stdout (`python3 -m http.server 8099 &` with no redirection) and write one line to the console per request: the run ends the
+   same way (the wrapper waits at most 200 ms for the pipe); fetch the page twice and look for the server's own line or for its end by SIGPIPE: **record which**.
+5. Stop the workspace from the console: the server is gone. Start it again: a prompt that fetches the page fails to connect.
+6. An idle workspace with a leftover is stopped after 240 minutes of silence, not ten (the configured idle time is shorter): check the lifecycle's audit line `idle_stop` and its time.
+7. Ask for a nested `claude -p` left running in the background on the same session's transcript: the next run's start is refused `workspace_session_held` (the holder check), and the run that
+   left it was `unknown`. If it ended `completed`, the agent's holder scan did not see it: record it.
+8. D126: a **copied** Claude binary left running in the work directory (`cp $(which claude) /tmp/c && setsid /tmp/c -p --resume <uuid> ...`) and a Claude **started later** by a leftover (`(sleep 60; claude -p ...) &`): the run ends `completed`; the agent does not see either (expected, A8 6a). Record whether the next prompt then meets a second writer on the transcript; the record accepts it for trusted repositories only.
+
+PASS: steps 1, 2, 5 and 6 as written; steps 4 and 7 are recorded whichever way they go (they decide whether the wrapper must hand its pipes to a drain, and whether the holder scan is enough).
+
+Verdict line: `8.5: left_processes <n>, next prompt reached the server yes|no, stop ended it yes|no, pipe held by the server ended it yes|no, nested claude refused yes|no, copied or later claude seen yes|no, idle 240 minutes yes|no`.
+
 ## Cleanup
 
 Who: `cirak-ws` for Docker, `cirak` for its files, root only for what root created.
@@ -936,6 +956,7 @@ Every step, and whether a console path should replace the terminal for it once t
 | 8.2 | `apiKeySource` and a run under the token | yes (the profile page could show the last `apiKeySource`) |
 | 8.3 | OpenCode's config path and keys | no (once per pinned OpenCode) |
 | 8.4 | open the secrets gate | no (a host setting by design: the console must not open the gate it is gated by) |
+| 8.5 | a work run's leftover (D122) | no (the run and its status are the MCP's; Stop is already a console action) |
 
 ## Appendix A. The hand steps of Part A (what `scripts/ops/workspace-host.sh` does)
 
@@ -1103,6 +1124,18 @@ Verdict line: `1.5: rootless yes | no, server <v> API <v> (min <v>), the Bridge'
   3.2 no longer waits for it; it needs 2.1b. Open: whether the hosts of a `setup-token` token are `api.anthropic.com` and `platform.claude.com` only (the page does not say; 3.2 records it).
 - **DQ-5, W5 and W6 have no wiring task.** `wslife` (idle stop, autostart, delete) has no caller and no open task names it; 5.1 and 5.2 stay by hand until one does.
 - **DQ-6 (decided by D103; built by W7-ACL, #1659).** Whether an access list could replace the groups `cirak-wsx` and `cirak-ws-sock` was this page's question in #1652; the maintainer chose named access-list entries, so no group is added to `cirak` and nothing restarts its user manager. The entries and modes in 1.4 and 2.2 are the ones `PinDirs` and `CheckSocket` check (PR #1667, merged as `9efe711`). What stays open is only what that PR marks UNVERIFIED: the rootless daemon's own `bind` taking the socket's default entries (DQ-2), and a sub-uid's files (4.2, 4.5).
+
+## HOME-CACHE live check (ADR-038 A10, D124)
+
+On a workspace made by this release (the standard worker image, a work template), as the normal worker user, no root:
+
+1. `docker inspect cirak-ws-<id> --format '{{json .Mounts}}'` lists a bind `<state_dir>/<id>/cache` at `/home/ws/.cache`, read-write; `--format '{{json .Config.Env}}'` lists exactly the names of `cacheEnv` (A10 section 3), each under `/home/ws/.cache`.
+2. `docker exec cirak-ws-<id> sh -c 'mkdir -p "$GOMODCACHE/x" && echo ok > "$GOMODCACHE/x/f" && cat "$GOMODCACHE/x/f"'` prints `ok`; the same file is in `<state_dir>/<id>/cache/go-mod/x/f` on the host and not in `/work`.
+3. Stop and start the workspace (`cirak workspace stop`, then a prompt): the file is still there. Delete the workspace: the directory is gone.
+4. `go build` of a small module with a dependency, then again after a stop and start: the second build downloads nothing (`GOFLAGS=-mod=mod go env GOMODCACHE` shows the path). The same for `npm ci`, `mvn -q dependency:resolve`, and `YARN_GLOBAL_FOLDER` (Yarn Berry's global cache is under the cache directory: UNVERIFIED name).
+5. A **read** workspace made before this release: step 1 shows no cache mount and none of the names; it still starts and runs. A **work** container with no cache mount is refused (`workspace_work_body`): there is none from a release.
+6. `ClearCache` of a stopped workspace after `go mod download` (Go: `-modcacherw`), then after `npm ci` and `mvn dependency:resolve`: say which of them leaves a file the Bridge cannot remove (A10 section 4, HOME-CACHE-DQ-4; the Bridge's effective right is its ACL entry and the mask).
+7. The proxy for the JVM (A10 3a): `docker exec cirak-ws-<id> sh -c 'echo $JAVA_TOOL_OPTIONS'` names this workspace's `cirak-px-<id>`; `mvn -q dependency:resolve` on a small project downloads through the proxy (the proxy's log shows the CONNECT) with Maven 3.9 **and** says whether the native transport honoured the properties (if not: `-Dmaven.resolver.transport=wagon`); `gradle build --refresh-dependencies` the same, with the daemon already running. `yarn install` (Berry) uses `YARN_HTTPS_PROXY`. `go env GOFLAGS` says `-modcacherw` and `ls -ld $GOMODCACHE/*/` after a `go mod download` shows no 0555 directory.
 
 ## Limitations of this page
 

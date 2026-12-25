@@ -36,7 +36,7 @@ func TestFramesRoundTripAndRefuseWhatIsNotAFrame(t *testing.T) {
 }
 
 func TestOnlyAWellFormedMarkerIsAMarker(t *testing.T) {
-	for _, r := range []Result{{0, 0, true}, {130, 2, true}, {143, 15, false}, {3, 0, true}} {
+	for _, r := range []Result{{Code: 0, GroupEmpty: true}, {Code: 130, Signal: 2, GroupEmpty: true}, {Code: 143, Signal: 15}, {Code: 3, GroupEmpty: true}, {Code: 0, Left: 3}} {
 		got, ok := ParseMarker(Marker(r))
 		if !ok || got != r {
 			t.Fatalf("%+v -> %+v %v", r, got, ok)

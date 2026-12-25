@@ -29,7 +29,7 @@ func TestConfigCheckWarnsForEveryWorkTemplateAndNoOther(t *testing.T) {
 			t.Errorf("a warning for %s:\n%s", n, got)
 		}
 	}
-	for _, w := range []string{"container is the only boundary", "no tool sandbox", "push right", "its Claude token as a file and in the environment of its commands", "a process a run leaves behind (a dev server, nohup, setsid) holds the session's guard until the Bridge restarts", "keeps the rights it was made with"} {
+	for _, w := range []string{"container is the only boundary", "no tool sandbox", "push right", "its Claude token as a file and in the environment of its commands", "a process a run leaves behind (a dev server, nohup, setsid) stays in the workspace and does not hold the session (D122)", "the result says how many processes stayed", "the workspace's stop ends them", "240 minutes, whichever is longer", "keeps the rights it was made with"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("the warning does not say %q:\n%s", w, got)
 		}

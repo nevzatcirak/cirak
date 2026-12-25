@@ -321,6 +321,15 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	}
 	c := newChild(s.eng, id, conn, br)
 	c.release = func() { s.p.ownDrop(id) }
+	if claudecode.IsWorkArgv(sp.Argv) { // D122: only a work run may end as proven with a process of its own left behind, and only on the agent's fresh "none"
+		wd := body.WorkingDir
+		c.work = true
+		c.holders = func(ctx context.Context) error { _, err := s.p.agentCheck(s.id).Holders(ctx, wd); return err }
+		if s.witness == nil && s.p.cfg.ReapFromOutside {
+			ws, p, base := s.id, s.p, baseline
+			c.count = func(ctx context.Context) (int, error) { return p.leftoverCount(ctx, ws, base) }
+		}
+	}
 	switch {
 	case s.witness != nil:
 		ws, w := s.id, s.witness
@@ -424,6 +433,12 @@ type execChild struct {
 	pid     int
 	witness func(context.Context) (bool, error)
 	release func() // forgets the exec id when the stream ended (W5)
+
+	// D122, a work run only (WS-WRITE): work is set, holders is the agent's holder question for the run's directory (nil error: a fresh "none") and count is the number of processes
+	// the daemon's list shows that are not the run's, not an own exec's and not in the baseline (nil: no list). A run that left something behind and is proven by them has Exit.Left.
+	work    bool
+	holders func(context.Context) error
+	count   func(context.Context) (int, error)
 
 	wmu       sync.Mutex // the frames to the wrapper
 	stdinDone bool
@@ -563,7 +578,7 @@ func (c *execChild) Wait() runner.Exit {
 	_ = c.conn.Close()
 	c.exit = runner.Exit{Unknown: true}
 	res, ok := wsrun.ParseMarker(string(c.marker))
-	if c.streamErr != nil || c.seps != 1 || c.trailing || !ok || !strings.HasSuffix(string(c.marker), "\n") || !res.GroupEmpty {
+	if c.streamErr != nil || c.seps != 1 || c.trailing || !ok || !strings.HasSuffix(string(c.marker), "\n") || (!res.GroupEmpty && !c.work) {
 		x := c.exit
 		c.mu.Unlock()
 		return x
@@ -574,13 +589,20 @@ func (c *execChild) Wait() runner.Exit {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	i, err := c.eng.InspectExec(ctx, c.id)
-	if err != nil || i.Running || i.ExitCode != 0 || c.witness == nil { // the wrapper did not end normally (a signal, a kill): its marker proves nothing; no witness, no proof
+	if err != nil || i.Running || i.ExitCode != 0 || (c.witness == nil && !c.work) { // the wrapper did not end normally (a signal, a kill): its marker proves nothing; no witness, no proof
 		return runner.Exit{Unknown: true}
 	}
-	if empty, err := c.witness(ctx); err != nil || !empty {
+	left := 0
+	if c.work {
+		l, proven := c.proveWork(ctx, res)
+		if !proven {
+			return runner.Exit{Unknown: true}
+		}
+		left = l
+	} else if empty, err := c.witness(ctx); err != nil || !empty {
 		return runner.Exit{Unknown: true}
 	}
-	x := runner.Exit{Code: res.Code}
+	x := runner.Exit{Code: res.Code, Left: left}
 	if res.Signal != 0 {
 		x.Signal = syscall.Signal(res.Signal).String()
 	}
@@ -588,6 +610,40 @@ func (c *execChild) Wait() runner.Exit {
 	c.exit, c.reaped = x, true
 	c.mu.Unlock()
 	return x
+}
+
+// proveWork is the end of a WORK run (D122): the wrapper reaped the CLI itself and ended normally with its marker (checked by the caller), and then
+//
+//   - the daemon's own list shows nothing of the run left (the witness, as for every run): proven, nothing stayed; or
+//   - something stayed (the marker says its group is busy, or the list shows a process that is not the run's, not an own exec's and not in the baseline) and the workspace agent
+//     answers a fresh "none" for Claude holders of the run's directory, which is the check that stands before every start: a second CLI on the same transcript is what the guard is for.
+//     Proven, with how many stayed.
+//
+// Every other case is not proven (the guard stays held): a marker that says nothing stayed while the list cannot be read or disagrees, an agent that cannot answer or finds a holder, a
+// work run with no way to ask the agent. Nothing is signalled and nothing is killed: what stayed belongs to the workspace and ends with its stop.
+func (c *execChild) proveWork(ctx context.Context, res wsrun.Result) (int, bool) {
+	if res.GroupEmpty && c.witness != nil {
+		if empty, err := c.witness(ctx); err == nil && empty {
+			return 0, true
+		}
+	}
+	n, cerr := 0, errors.New("docker: no process list to count from")
+	if c.count != nil {
+		n, cerr = c.count(ctx)
+	}
+	if res.GroupEmpty && (cerr != nil || n == 0) { // the marker says nothing stayed: a list that cannot say otherwise, or that disagrees with the witness, proves nothing
+		return 0, false
+	}
+	if !res.GroupEmpty && cerr == nil && n == 0 { // the marker said something stayed and the list says it is gone: the independent evidence agrees with a clean end
+		return 0, true
+	}
+	if c.holders == nil || c.holders(ctx) != nil {
+		return 0, false
+	}
+	if cerr != nil || n < 1 {
+		n = max(res.Left, 1) // the wrapper's own count of its group, and never less than one: something stayed
+	}
+	return min(n, wsrun.MaxLeft), true
 }
 
 // GroupEmpty is true only after Wait proved the reap: the marker, the wrapper's normal exit and the witness outside the container all agree.
