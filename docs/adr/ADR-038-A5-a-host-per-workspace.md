@@ -458,3 +458,24 @@ This revision (task #1760) changes the text only, after the reviews #1748 and #1
 memory and differ by version; the relay's behaviour on a rootless daemon for ports other than 4096 and 8080 is inferred from A3's reading; the cost of one exec per request is unmeasured (D96 waits for W7
 step 3); whether a personal domain is accepted into the Public Suffix List is not known. The code the slices describe does not exist. The 8-port cap, the 8-hour cookie, the 128 MiB, 16 MiB and 1 MiB
 bounds and the 20 requests per second are **starting values** chosen here to be small, not measured ones.
+
+## As built: PT3, the port rule and the record (task #1812)
+
+- **`internal/workspace/portrule`** is the one rule of 3.2, with no import at all (a test parses it): `App(p)` is 1024 to 65535 and not in the refused set; `Parse` reads a canonical decimal (one to
+  five ASCII digits, no leading zero, no sign, no space); `AppText` is both, the wrapper's one check (PT5). The refused set is `{OpenCode 4096, CodeServer 8080}`, returned as a copy. **One table**,
+  `internal/workspace/portrule/testdata/rule.txt` (35 rows), is read by the tests of `portrule` and of `ports`, and PT5's relay test reads the same file. A test of the docker package pins
+  `OpenCodePort` and `CodeServerPort` to the rule's constants and scans every `const <Name>Port = <n>` of that package: a part that gains a listening port fails it until the rule lists it.
+  `ProxyPort` (3128) is named as not a port of the workspace's own container (the egress proxy is a container of its own, 7.4).
+- **`internal/workspace/ports`**: `Decode` is the one strict decoder (the provider and the gate will both call `Store.Read`): exactly the shape of section 4, each entry exactly its seven keys, no
+  duplicate key at any depth, at most 4 KiB and 8 ports, every port under the rule and none twice, every time RFC 3339 in UTC to the second, `by` in `[A-Za-z0-9:_.-]{1,64}`, `host_header` one of
+  `original` and `localhost`, `siblings` a literal boolean; anything else is `ErrUnreadable`, which means every port of that workspace is closed. The file is read through a directory opened
+  `O_NOFOLLOW` and `openat` `O_NOFOLLOW`, and must be a regular file of the Bridge's uid, mode exactly `0600`, one link. `ByMCP` makes `mcp:<client>` with the name cut to the charset.
+- **The single writer** is `Store.update` under one process lock: `Open` (an open port is a no-op that says "already", so its `by` and `confirmed` stay), `Close` (removes the entry, and the token
+  file first), `Confirm`, `Settings`, `Publish`, `Unpublish`, `Stopped` (public reverts to private, opened ports stay) and `Expire` all end there; the write is a `0600` temporary file made
+  `O_EXCL|O_NOFOLLOW` in the same directory, `fsync`, `renameat`, `fsync` of the directory. A test holds every write of a file of the record to those functions and finds no other non-test file of
+  the repository naming `ports.json`.
+- **Choices made here, inside section 4 and 5:** (1) `<state_dir>/public/<token>` is `{"v":1,"id":"ws_…","port":3000,"until":"<RFC3339>"}`, `0600`, in `public/` (`0700`, made at the first
+  publication and refused when it is not the Bridge's private directory). (2) D112's one public port: `Publish` first removes every token file and clears the `public_until` of the records they
+  name, writes the record, and writes the new token file **last**, so a token never names a record that does not say so. (3) An unreadable record is **never overwritten** by a change (every
+  change answers `ErrUnreadable`); it stays closed until the operator removes it. (4) The package logs nothing: "logged once" of section 4 is the caller's (PT6, PT7).
+- **Not wired yet:** nothing calls the store (the ports socket PT4, the provider PT6, the gate PT7 and the MCP tools PT10 will). No D-item was changed.
