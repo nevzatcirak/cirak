@@ -1379,6 +1379,18 @@ input schema has no other property: a `prompt`, `permission`, `agent`, `model`, 
 `workspaceID` is rejected before the handler runs (the first prompt needs the O2
 flag and slice S9, D16 Q7). `harness` is optional, `opencode` (the default) or `claudecode` (below).
 
+**ADR-022 A1 WP3: `project` instead of `root`.** `create_session {project, subdirectory?, title?, idempotency_key}` opens a Claude Code session in the workspace of a cloned project
+(`harness` defaults to `claudecode` when `project` is given; `opencode` stays `workspace_opencode_not_wired`). `project` is a name from `list_catalog`'s `projects`, validated by
+`projects.ValidName`; a path, a URL or a bad name is `INVALID_INPUT`, and **`project` with `root` is `INVALID_INPUT`** (`give project or root, not both`). `root` is no longer a required property
+of the schema: one of the two is. The answer for a project has **no `root`** (the clone root is operator configuration), `directory` is the subdirectory (or absent), and gains
+`workspace {id, state, reason?, created, seeded, branch?, branch_unknown?, can_push}`: `state` one of `creating running stopped dormant unknown`; `created` true when this call made the
+workspace (a replay returns the recorded object); `seeded` is **false until the seed (WP2) exists** and `reason` is then `not_seeded` whatever else a source says (`no_github_login` and
+`untrusted_template` appear only for a seeded workspace); `branch` only for a seeded workspace and only when it matches `^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$` without `..`, `//`, `@{`
+or a trailing `/`, `.` or `.lock`, else `branch_unknown: true`; `can_push` is false unless seeded, a GitHub login is in the profile and the template is not `untrusted`. A project with no workspace
+gets one only when `workspace.default_template` is set; otherwise `FORBIDDEN workspace_not_bound`, and so when no binding layer is wired. A binding that is not admitted now answers its
+closed word (`root_replaced`, `project_state`, ...; see the project binding audit above). `list_catalog` gains `projects: [{name, state}]`, `state` `bound` or `bindable`, sorted by name,
+at most 200, omitted when empty; a `bindable` project is listed only when a default template is set. No path, URL, remote, template or profile is in either answer.
+
 **ADR-030 section 5 worker flow.** The create stays bare: the model/agent are chosen on the
 **first `send_prompt`** of the returned session, after `get_harness_capabilities` has shown the
 allowed models/agents and each agent's permission summary. The first prompt takes the same

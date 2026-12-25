@@ -1,7 +1,10 @@
 package docker
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -276,4 +279,44 @@ func dropMount(r *execRig, dst string) {
 		}
 	}
 	hostCfg(r.container())["Mounts"] = keep
+}
+
+// M1868-2 (task #1879): the workspace of a bound project (ADR-022 A1, a Binding on its record) gets its rights from its template like any other: a work template gives work, a read or
+// absent key gives read, and the binding changes nothing about it either way.
+func TestABoundProjectsWorkspaceGetsItsRightsFromItsTemplateLikeAnyOther(t *testing.T) {
+	for _, c := range []struct{ rights, want string }{{"work", "work"}, {"read", "read"}, {"", "read"}} {
+		rights := c.rights
+		r := newExecRig(t, func(cf *Config) {
+			cf.Templates = workTemplates(t, rights)
+			cf.Egress = &EgressConfig{ProxyImage: proxyImage}
+			cf.CheckRoot = func(_ context.Context, root string) error { // the rig's own root and the bound project's clone root
+				if root == "/srv/work/proj" || root == "/srv/clones/api" {
+					return nil
+				}
+				return errors.New("no")
+			}
+		})
+		for _, d := range []string{"work/sub", "claude"} {
+			if err := os.MkdirAll(filepath.Join(r.dir, string(wsB), d), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx := context.Background()
+		if _, err := r.p.Create(ctx, workspace.Spec{ID: wsB, Template: "claude-ws", Root: "/srv/clones/api", Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}}); err != nil {
+			t.Fatalf("%q: %v", c.rights, err)
+		}
+		if err := r.p.Start(ctx, wsB); err != nil {
+			t.Fatalf("%q: %v", c.rights, err)
+		}
+		sp, err := r.p.ClaudeSpawner(wsB)
+		if err != nil {
+			t.Fatalf("%q: a bound project's workspace is refused: %v", c.rights, err)
+		}
+		if got := sp.(interface{ Rights() string }).Rights(); got != c.want {
+			t.Errorf("template rights %q: the bound workspace says %q, want %q", c.rights, got, c.want)
+		}
+		if _, has := r.d.Containers[ContainerName(wsB)].Labels[LabelRights]; has != (c.want == "work") {
+			t.Errorf("template rights %q: the label is there %v", c.rights, has)
+		}
+	}
 }
