@@ -301,6 +301,9 @@ func (s *Server) auditCreate(ctx context.Context, ev *createEvidence, a args, ou
 	if ev.replay && err != nil {
 		attrs = append(attrs, "replay", true)
 	}
+	if ev.refusal != "" {
+		attrs = append(attrs, "refusal", ev.refusal) // a closed word of the workspace provider, never free text
+	}
 	attrs = append(attrs, "principal", s.auditPrincipal())
 	slog.Info("session create", attrs...)
 }

@@ -67,6 +67,7 @@ type createEvidence struct {
 	identityMismatch bool
 	profile          string // the profile the adapter selected (ADR-035 3.1); "" before the adapter answered
 	uuidRedraw       bool
+	refusal          string // the closed word of a workspace refusal before any exec (SANDBOX-CREATE); "" otherwise
 }
 
 type createEvKey struct{}
