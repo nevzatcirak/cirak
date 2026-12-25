@@ -289,7 +289,7 @@ func (d *Daemon) ServeHolders(args []string, so, se io.Writer) int {
 	if pfs == nil {
 		pfs = AgentProc{}
 	}
-	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: []string{d.P.AppsMount + "/bin"}}, Self: 1, Now: time.Now}
+	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: []string{d.P.AppsMount + "/bin"}, NamesSession: true}, Self: 1, Now: time.Now}
 	answer := func(dir, nonce, verdict string, at time.Time) {
 		b, _ := json.Marshal(wsagent.Answer{V: wsagent.Version, Dir: dir, Nonce: nonce, Verdict: verdict, At: at.UTC().Format(time.RFC3339Nano)})
 		_, _ = so.Write(append(b, '\n'))

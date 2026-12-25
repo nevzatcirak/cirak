@@ -18,6 +18,6 @@ import (
 const appsBin = "/opt/cirak/bin"
 
 func main() {
-	a := wsagent.Agent{Scan: claudecode.HolderScan{FS: procfs.OSProcFS{}, UID: uint32(os.Getuid()), Families: []string{appsBin}}, Self: os.Getpid(), Now: time.Now}
+	a := wsagent.Agent{Scan: claudecode.HolderScan{FS: procfs.OSProcFS{}, UID: uint32(os.Getuid()), Families: []string{appsBin}, NamesSession: true}, Self: os.Getpid(), Now: time.Now}
 	os.Exit(wsagent.Main(os.Args[1:], os.Stdout, a))
 }

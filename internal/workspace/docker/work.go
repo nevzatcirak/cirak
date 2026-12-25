@@ -97,7 +97,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 	if p.cfg.AppsDir != "" {
 		allowed[AppsMount] = &want{src: p.cfg.AppsDir}
 	}
-	allowed[ContainerCache] = &want{src: CacheDir(p.cfg.StateDir, id), rw: true} // HOME-CACHE: optional (a workspace made before it has none), exactly this one when present
+	allowed[ContainerCache] = &want{src: CacheDir(p.cfg.StateDir, id), rw: true} // HOME-CACHE: required for work (checked below, FIX-1910), exactly this one
 	for _, m := range c.Mounts {
 		w := allowed[m.Destination]
 		if w == nil || w.seen || m.Type != "bind" || m.RW != w.rw {

@@ -21,7 +21,7 @@ func TestTheWorkRightsRecordIsA8AndSaysWhatItMust(t *testing.T) {
 		t.Errorf("title: %q", strings.SplitN(s, "\n", 2)[0])
 	}
 	for _, w := range []string{ReasonWorkOff, ReasonWorkProxy, ReasonWorkBody, "WS-WRITE-DQ-1", "WS-WRITE-DQ-2", "WS-WRITE-DQ-3", "WS-WRITE-DQ-4", "D121", "D119",
-		"guard stays held", "UNKNOWN_OUTCOME", "D122", "`left_processes`", "fresh \"none\"", "240 minutes", "`group=busy left=N`", "WS-WRITE-DQ-4 (answered by D122, built in #1902)", "EPIPE", "D126", "a copied or renamed Claude binary", "trusted repositories and prompts only", "When the agent is not asked", "never signals what is left of the group", "back** to a container that carries the label", "ADR-038 A9 (#1867, TOKEN-HIDE)", "dontAsk", "No push right", "D123", "No `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in a workspace"} {
+		"guard stays held", "UNKNOWN_OUTCOME", "D122", "`left_processes`", "fresh \"none\"", "240 minutes", "`group=busy left=N`", "WS-WRITE-DQ-4 (answered by D122, built in #1902)", "EPIPE", "D126", "`names_session`", "NamesSession", "a copied or renamed Claude binary", "trusted repositories and prompts only", "When the agent is not asked", "never signals what is left of the group", "back** to a container that carries the label", "ADR-038 A9 (#1867, TOKEN-HIDE)", "dontAsk", "No push right", "D123", "No `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in a workspace"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}

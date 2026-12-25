@@ -59,6 +59,9 @@ type HolderScan struct {
 	MaxPIDs  int
 	Bound    time.Duration
 	Now      func() time.Time
+	// NamesSession (D126, the workspace agent): a same-uid process whose command line resumes any session (--resume, -r or --session-id with a uuid, or the --resume=<uuid> form) and whose
+	// cwd is related to d counts whatever its binary is, so that a copied or renamed Claude is found. It over-counts (another session's Claude in the same directory): that only withholds.
+	NamesSession bool
 }
 
 // Holders counts the processes that could hold the session directory d: a candidate is a same-uid process whose exe is an installed claude (or node
@@ -88,9 +91,10 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 // The reasons a process counts (D93 item 1): its exe is in a family directory, it is node running a family file, or one of its owner, exe, cwd or
 // node command line could not be read and the D82 rule counts it.
 const (
-	HolderReasonFamilyExe  = "family_exe"
-	HolderReasonNodeClaude = "node_claude"
-	HolderReasonUnreadable = "unreadable"
+	HolderReasonFamilyExe    = "family_exe"
+	HolderReasonNodeClaude   = "node_claude"
+	HolderReasonUnreadable   = "unreadable"
+	HolderReasonNamesSession = "names_session"
 )
 
 // HolderHit is one counted process: its pid, its comm (the 15-byte /proc/<pid>/comm cleaned to printable ASCII, empty when it cannot be read) and the
@@ -171,6 +175,11 @@ func (s HolderScan) HolderHits(ctx context.Context, d string, own map[int]bool, 
 			continue
 		}
 		reason, unreadable := s.claudeReason(pid, exe)
+		if reason == "" && !unreadable && s.NamesSession {
+			if args, err := s.FS.Cmdline(pid); err == nil && namesAnySession(args) {
+				reason = HolderReasonNamesSession
+			}
+		}
 		if reason == "" && !unreadable {
 			continue
 		}

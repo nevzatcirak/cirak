@@ -164,6 +164,26 @@ func namesSession(args []string, uuid string) bool {
 	return false
 }
 
+// namesAnySession is namesSession for any session: a uuid (the form ValidUUID accepts) as the value of --resume, -r or --session-id, or as --resume=<uuid> / --session-id=<uuid>.
+func namesAnySession(args []string) bool {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		if v, ok := strings.CutPrefix(a, "--resume="); ok && ValidUUID(v) {
+			return true
+		}
+		if v, ok := strings.CutPrefix(a, "--session-id="); ok && ValidUUID(v) {
+			return true
+		}
+		if ValidUUID(a) {
+			switch args[i-1] {
+			case "--resume", "-r", "--session-id":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func nodeRunsClaude(args []string, families []string) bool {
 	for _, a := range args {
 		if path.IsAbs(a) && underAny(path.Clean(a), families) {
