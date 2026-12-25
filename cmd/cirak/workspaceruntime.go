@@ -50,7 +50,9 @@ type workspaceRuntime struct {
 	life       *workspaceLife // WIRE-1f: the lifecycle manager (idle stop, autostart, health, audit); nil in a test that builds a runtime without one
 	runMax     time.Duration
 	gateOpen   bool
-	once       sync.Once
+	// defaultTemplate is workspace.default_template (ADR-022 A1 WP1): the template of a NEW binding of a cloned project; "" refuses one.
+	defaultTemplate string
+	once            sync.Once
 }
 
 func (r *workspaceRuntime) Provider() *docker.Provider    { return r.provider }
@@ -192,6 +194,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	if s.EgressProxyImage != "" {
 		egress = &docker.EgressConfig{ProxyImage: s.EgressProxyImage}
 	}
+	var ens *workspaceEnsurer // set below; CheckRoot reads it at call time
 	p, err := docker.New(docker.Config{
 		Egress: egress,
 		UIDMap: uidMapOf(d), // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
@@ -199,7 +202,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {
-			if roots[root] == "" {
+			if roots[root] == "" && !ens.isBoundRoot(root) { // the root of a cloned project is admitted by the binding rules (WorkDir), which ran before this
 				return errors.New("not a templated lifecycle root")
 			}
 			if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
@@ -213,9 +216,9 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		store.Close()
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
-	ens := newWorkspaceEnsurer(p, id, s.StateDir, roots)
+	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: ens,
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: ens, defaultTemplate: s.DefaultTemplate,
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}})}, nil
 }
 

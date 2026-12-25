@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -188,4 +189,26 @@ func (b *Binder) Lookup(ctx context.Context, root string) (workspace.Record, err
 		}
 	}
 	return workspace.Record{}, ErrNotBound
+}
+
+// RootOfID is the root of the bound workspace with this ID, from the records, or false. It is for counting sessions under their root (create_session's caps): an inert binding still
+// has its root, so its sessions are still counted.
+func (b *Binder) RootOfID(id workspace.ID) (string, bool) {
+	if b.recs == nil {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	list, err := b.recs.List(ctx)
+	if err != nil {
+		return "", false
+	}
+	for _, r := range list {
+		if r.ID == id && r.Binding.Bound() && r.Status != workspace.StatusDeleted {
+			if _, ok := b.NameOf(r.Root); ok {
+				return r.Root, true
+			}
+		}
+	}
+	return "", false
 }

@@ -38,9 +38,12 @@ const (
 
 // Defaults (ADR-022 section 8, accepted as proposed by D16 Q3).
 const (
-	DefaultCreatePerHour   = 10
-	DefaultArchivePerHour  = 10
-	DefaultMaxSessions     = 20
+	DefaultCreatePerHour  = 10
+	DefaultArchivePerHour = 10
+	DefaultMaxSessions    = 20
+	// BoundRootMaxDepth is the subdirectory depth of the root of a workspace bound to a cloned project (ADR-022 A1 WP1): a project is one repository, so a session may start in it or
+	// two levels below it.
+	BoundRootMaxDepth      = 2
 	DefaultMaxTotalSession = 50
 	// ADR-036 guards 5 and 8 (D65 Q1, Q5): the archive-first window and the hourly cap in SESSIONS removed.
 	DefaultDeletePerHour          = 20

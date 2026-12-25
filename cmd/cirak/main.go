@@ -249,6 +249,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pw.Close()
+	wireProjectBindings(lc, wsrt, pw, claude, policy) // ADR-022 A1 WP1: the workspaces of cloned projects
 	pw.apply(mcpServer, projectSessionsEnabled(env, pw), claudeRootCheck(env, nil, claude != nil, policy, cfgLoaded.path))
 	log.Print(pw.summary())
 	if pw != nil {

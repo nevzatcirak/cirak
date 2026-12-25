@@ -9,11 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/wsbind"
 )
 
 // WIRE-1b (task #1528, D95 item 1): a session of a templated root lives in `<state_dir>/<id>/work[/<subdir>]`; there is one workspace per templated root, made lazily by the
@@ -46,6 +48,53 @@ type workspaceEnsurer struct {
 	// cuid is the container user's mapped uid of a workspace (the provider's own answer, CONTAINER-UID #1763); the directory a session gets inherits the Bridge's and that uid's entries.
 	cuid      func(ctx context.Context, id workspace.ID) (uint32, error)
 	bridgeUID uint32
+	// ADR-022 A1 WP1: the workspaces of cloned projects. binder nil: none is admitted. The workspace of a project is made like a templated root's, under the same fixed ID rule, with the
+	// binding in its Spec; its lock is made on first use (the set of projects is not fixed).
+	binder       projectBinder
+	bindTemplate string // workspace.default_template; "" refuses a new binding (workspace_not_bound)
+	maxProjects  int    // projects.max_projects: no more live bound workspaces than this (0: no extra bound)
+	bindAudit    func(ctx context.Context, project, template, origin string) error
+	dynMu        sync.Mutex
+	dynLocks     map[string]chan struct{}
+}
+
+// projectBinder is what the ensurer needs of the binding rules (wsbind.Binder).
+type projectBinder interface {
+	NameOf(root string) (string, bool)
+	Resolve(name string) (wsbind.Candidate, error)
+	RootOfID(id workspace.ID) (string, bool)
+}
+
+// useBindings turns the workspaces of cloned projects on: b decides the binding, template is workspace.default_template, max is projects.max_projects, audit writes the
+// `workspace_bind` line (an error refuses the bind before anything is made).
+func (e *workspaceEnsurer) useBindings(b projectBinder, template string, max int, audit func(ctx context.Context, project, template, origin string) error) {
+	e.binder, e.bindTemplate, e.maxProjects, e.bindAudit = b, template, max, audit
+}
+
+// isBoundRoot says whether root is the root of a project the binding rules know by name (a directory directly under projects.clone_root with a valid name). It decides nothing else.
+func (e *workspaceEnsurer) isBoundRoot(root string) bool {
+	if e == nil || e.binder == nil {
+		return false
+	}
+	_, ok := e.binder.NameOf(root)
+	return ok
+}
+
+func (e *workspaceEnsurer) lockOf(root string, bound bool) chan struct{} {
+	if !bound {
+		return e.locks[root]
+	}
+	e.dynMu.Lock()
+	defer e.dynMu.Unlock()
+	if e.dynLocks == nil {
+		e.dynLocks = map[string]chan struct{}{}
+	}
+	l, ok := e.dynLocks[root]
+	if !ok {
+		l = make(chan struct{}, 1)
+		e.dynLocks[root] = l
+	}
+	return l
 }
 
 const ensureTimeout = 2 * time.Minute
@@ -90,6 +139,9 @@ func workspaceIDFor(bridgeID, root string) workspace.ID {
 	return workspace.ID("ws_" + strings.ToLower(idEnc.EncodeToString(sum[:16])))
 }
 
+// ReasonNotBound is the closed word of a new binding that has no template to use: workspace.default_template is not set (ADR-022 A1 section 4).
+const ReasonNotBound = "workspace_not_bound"
+
 var errEnsureRefused = &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 
 // The subdirectory's depth against the root's max_depth is NOT checked here: create_session checks it first (internal/mcp/create.go), and the call from create_session to this
@@ -99,11 +151,15 @@ var errEnsureRefused = &workspace.Error{Code: workspace.CodeInvalid, Reason: wor
 // provider's own list first (a lost answer never makes a second one) and created only when it is not there; a stopped one is started.
 func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (string, workspace.ID, error) {
 	tpl, ok := e.roots[root]
+	bound := false
+	if !ok && e.isBoundRoot(root) {
+		ok, bound = true, true
+	}
 	if !ok || !filepath.IsAbs(root) || filepath.Clean(root) != root || !cleanSubdir(subdir) {
 		return "", "", errEnsureRefused
 	}
 	id := workspaceIDFor(e.bridge, root)
-	l := e.locks[root]
+	l := e.lockOf(root, bound)
 	select {
 	case l <- struct{}{}:
 		defer func() { <-l }()
@@ -122,12 +178,42 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 			have = &list[i]
 		}
 	}
-	if have != nil && (have.Root != root || have.Template != tpl) {
+	var cand wsbind.Candidate
+	if bound {
+		// ADR-022 A1: the binding is decided again here, under the lock, from the registry and the directory as they are now; the workspace of an existing binding keeps its own template
+		name, _ := e.binder.NameOf(root)
+		var err error
+		if cand, err = e.binder.Resolve(name); err != nil {
+			return "", "", err
+		}
+		if have != nil {
+			tpl = have.Template
+		} else if tpl = e.bindTemplate; tpl == "" {
+			return "", "", &wsbind.Refusal{Reason: ReasonNotBound}
+		}
+		if have == nil {
+			n := 0
+			for i := range list {
+				if list[i].Binding.Bound() && list[i].Status != workspace.StatusDeleted {
+					n++
+				}
+			}
+			if n >= e.maxProjects {
+				return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
+			}
+		}
+	}
+	if have != nil && (have.Root != root || have.Template != tpl || have.Binding != cand.Binding) {
 		// the fixed ID names this root's workspace; another root or template under it is not this workspace's: fail closed, never started or used (review #1539 P3-2)
 		return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 	}
 	if have == nil {
-		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl})
+		if bound {
+			if e.bindAudit == nil || e.bindAudit(ctx, cand.Binding.Project, tpl, "chat") != nil {
+				return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+			}
+		}
+		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl, Binding: cand.Binding})
 		if err != nil {
 			return "", "", withReasonWords(err)
 		}
@@ -168,6 +254,9 @@ func (e *workspaceEnsurer) RootOf(dir string) (string, bool) {
 		return "", false
 	}
 	root, ok := e.ids[workspace.ID(parts[0])]
+	if !ok && e.binder != nil {
+		root, ok = e.binder.RootOfID(workspace.ID(parts[0]))
+	}
 	return root, ok
 }
 
@@ -254,6 +343,10 @@ type createWorkspaces struct{ e *workspaceEnsurer }
 func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {
 	dir, id, err := c.e.WorkDir(ctx, root, subdir)
 	if err != nil {
+		var rf *wsbind.Refusal
+		if errors.As(err, &rf) {
+			return "", "", &mcp.WorkspaceError{Reason: rf.Reason, Err: err}
+		}
 		var we *workspace.Error
 		if errors.As(err, &we) {
 			return "", "", &mcp.WorkspaceError{Reason: we.Reason, Err: err}

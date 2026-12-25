@@ -1,0 +1,299 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/wsbind"
+)
+
+// ADR-022 A1 WP1 (task #1810): the workspace of a cloned project, through the ensurer, the create_session admission and the run-time directory check, over fakes.
+
+const bindClone = "/srv/clones"
+
+type bindReg map[string]projects.Entry
+
+func (r bindReg) Get(n string) (projects.Entry, bool) { e, ok := r[n]; return e, ok }
+
+type bindRecs struct{ ws *fakeWS }
+
+func (r bindRecs) List(ctx context.Context) ([]workspace.Record, error) {
+	l, err := r.ws.List(ctx)
+	var out []workspace.Record
+	for _, w := range l {
+		out = append(out, workspace.Record{ID: w.ID, Root: w.Root, Template: w.Template, Status: w.Status, Binding: w.Binding})
+	}
+	return out, err
+}
+
+type bindFx struct {
+	ws    *fakeWS
+	reg   bindReg
+	ino   uint64
+	e     *workspaceEnsurer
+	b     *wsbind.Binder
+	lines []string
+}
+
+func newBindFx(t *testing.T, tpl string, max int) *bindFx {
+	t.Helper()
+	x := &bindFx{ws: newFakeWS(), reg: bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}, "db": {Name: "db", Remote: "acme/db", State: projects.StateSessionReady}}, ino: 99}
+	x.b = wsbind.New(bindClone, []string{"acme"}, x.reg, bindRecs{x.ws}, func(string, string) (uint64, uint64, error) { return 7, x.ino, nil })
+	x.e = newEnsurer(x.ws, "b1")
+	x.e.useBindings(x.b, tpl, max, func(_ context.Context, project, template, origin string) error {
+		x.lines = append(x.lines, project+"|"+template+"|"+origin)
+		return nil
+	})
+	return x
+}
+
+func reasonOfErr(err error) string {
+	var rf *wsbind.Refusal
+	var we *workspace.Error
+	switch {
+	case errors.As(err, &rf):
+		return rf.Reason
+	case errors.As(err, &we):
+		return we.Reason
+	}
+	return ""
+}
+
+func TestTheFirstCreateOnAProjectRootMakesOneBoundWorkspaceAndAuditsIt(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	dir, id, err := x.e.WorkDir(context.Background(), bindClone+"/api", "pkg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != workspaceIDFor("b1", bindClone+"/api") || dir != ensureState+"/"+string(id)+"/work/pkg" {
+		t.Errorf("%s %s", id, dir)
+	}
+	w := x.ws.byID[id]
+	if w.Template != "untrusted" || w.Root != bindClone+"/api" || w.Binding != (workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}) {
+		t.Errorf("%+v", w)
+	}
+	if len(x.lines) != 1 || x.lines[0] != "api|untrusted|chat" {
+		t.Errorf("audit lines %v", x.lines)
+	}
+	// the second create finds it: no second workspace, no second audit line, RootOf names the project root
+	if _, id2, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err != nil || id2 != id || x.ws.creates != 1 || len(x.lines) != 1 {
+		t.Errorf("%v %s creates %d lines %v", err, id2, x.ws.creates, x.lines)
+	}
+	if r, ok := x.e.RootOf(dir); !ok || r != bindClone+"/api" {
+		t.Errorf("RootOf %q %v", r, ok)
+	}
+}
+
+func TestANewBindingWithNoDefaultTemplateIsRefusedAndMakesNothing(t *testing.T) {
+	x := newBindFx(t, "", 4)
+	_, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", "")
+	if reasonOfErr(err) != ReasonNotBound || x.ws.creates != 0 || len(x.lines) != 0 {
+		t.Fatalf("%v creates %d lines %v", err, x.ws.creates, x.lines)
+	}
+}
+
+func TestABindingThatFailsTheRulesIsRefusedWithItsWordAndMakesNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mod  func(*bindFx)
+		root string
+		want string
+	}{
+		"unknown project": {func(x *bindFx) {}, bindClone + "/nope", wsbind.ReasonUnknown},
+		"paused": {func(x *bindFx) {
+			x.reg["api"] = projects.Entry{Name: "api", Remote: "acme/api", State: projects.StatePaused}
+		}, bindClone + "/api", wsbind.ReasonState},
+		"remote": {func(x *bindFx) {
+			x.reg["api"] = projects.Entry{Name: "api", Remote: "evil/api", State: projects.StateCloned}
+		}, bindClone + "/api", wsbind.ReasonRemote},
+	} {
+		x := newBindFx(t, "untrusted", 4)
+		tc.mod(x)
+		_, _, err := x.e.WorkDir(context.Background(), tc.root, "")
+		if reasonOfErr(err) != tc.want || x.ws.creates != 0 || len(x.lines) != 0 {
+			t.Errorf("%s: %v creates %d lines %v", name, err, x.ws.creates, x.lines)
+		}
+	}
+}
+
+func TestARootThatIsNotDirectlyUnderTheCloneRootIsNobodysAndNothingIsMade(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	for _, root := range []string{bindClone, bindClone + "/api/sub", bindClone + "/../etc", "/srv/other/api", bindClone + "/Api", bindClone + "/api/", "api", ""} {
+		if _, _, err := x.e.WorkDir(context.Background(), root, ""); err == nil {
+			t.Errorf("%q accepted", root)
+		}
+	}
+	if x.ws.creates != 0 {
+		t.Error("a workspace was made")
+	}
+	// without bindings at all the same root is refused
+	e := newEnsurer(newFakeWS(), "b1")
+	if _, _, err := e.WorkDir(context.Background(), bindClone+"/api", ""); err == nil {
+		t.Error("an ensurer without bindings made a workspace")
+	}
+}
+
+func TestTheDirectoryBeingReplacedMakesTheBoundWorkspaceInertNotRebound(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	x.ino = 100 // deleted and cloned again: another directory under the same name
+	_, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", "")
+	if err == nil || x.ws.creates != 1 {
+		t.Fatalf("%v creates %d", err, x.ws.creates)
+	}
+	if got := reasonOfErr(x.workspaceConflict()); got != "" && got != workspace.ReasonSpecConflict {
+		t.Errorf("%s", got)
+	}
+}
+
+// workspaceConflict is the second create again, to read its word: the identity differs from the recorded one, which is spec_conflict (Resolve itself passes: the directory is a safe one).
+func (x *bindFx) workspaceConflict() error {
+	_, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", "")
+	if reasonOfErr(err) != workspace.ReasonSpecConflict {
+		return errors.New("not a spec conflict: " + reasonOfErr(err))
+	}
+	return nil
+}
+
+func TestTheTemplateOfAnExistingBindingIsNeverChangedByTheDefault(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	_, id, err := x.e.WorkDir(context.Background(), bindClone+"/api", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.e.bindTemplate = "go-worker" // the operator changed the key
+	if _, id2, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err != nil || id2 != id || x.ws.byID[id].Template != "untrusted" {
+		t.Errorf("%v %s %+v", err, id2, x.ws.byID[id])
+	}
+	// a second project gets the new default
+	if _, id3, err := x.e.WorkDir(context.Background(), bindClone+"/db", ""); err != nil || x.ws.byID[id3].Template != "go-worker" {
+		t.Errorf("%v %+v", err, x.ws.byID[id3])
+	}
+}
+
+func TestTheBoundWorkspacesAreBoundedByMaxProjects(t *testing.T) {
+	x := newBindFx(t, "untrusted", 1)
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := x.e.WorkDir(context.Background(), bindClone+"/db", "")
+	if reasonOfErr(err) != workspace.ReasonQuota || x.ws.creates != 1 {
+		t.Fatalf("%v creates %d", err, x.ws.creates)
+	}
+	// the first is still served
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", "x"); err != nil {
+		t.Errorf("the existing binding is refused at the cap: %v", err)
+	}
+	x0 := newBindFx(t, "untrusted", 0)
+	if _, _, err := x0.e.WorkDir(context.Background(), bindClone+"/api", ""); reasonOfErr(err) != workspace.ReasonQuota {
+		t.Errorf("max 0: %v", err)
+	}
+}
+
+func TestAnAuditFailureRefusesTheBindBeforeAnythingIsMade(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	x.e.bindAudit = func(context.Context, string, string, string) error { return errors.New("disk") }
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err == nil || x.ws.creates != 0 {
+		t.Fatalf("%v creates %d", err, x.ws.creates)
+	}
+	x.e.bindAudit = nil
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err == nil || x.ws.creates != 0 {
+		t.Fatalf("no audit hook: %v creates %d", err, x.ws.creates)
+	}
+}
+
+func TestProjectBindingsAnswerForCreateSessionFromTheRulesAtEachCall(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	p := projectBindings{b: x.b, tpl: "untrusted"}
+	ctx := context.Background()
+	r, found, why := p.Bound(ctx, bindClone+"/api")
+	if !found || why != "" || !r.Bound || r.Template != "untrusted" || r.Path != bindClone+"/api" || len(r.Modes) != 1 || r.Modes[0] != lifecycle.ModeCreate ||
+		r.MaxSessions != lifecycle.DefaultMaxSessions || r.MaxDepth != lifecycle.BoundRootMaxDepth || r.Allows(lifecycle.ModeArchive) || r.Allows(lifecycle.ModeDelete) || r.Allows(lifecycle.ModeOnboard) {
+		t.Fatalf("%+v %v %q", r, found, why)
+	}
+	if _, found, _ := p.Bound(ctx, "/srv/work/root"); found {
+		t.Error("a configured-looking root was claimed")
+	}
+	if _, found, why := p.Bound(ctx, bindClone+"/nope"); !found || why != wsbind.ReasonUnknown {
+		t.Errorf("unknown: %v %q", found, why)
+	}
+	if _, found, why := (projectBindings{b: x.b}).Bound(ctx, bindClone+"/api"); !found || why != ReasonNotBound {
+		t.Errorf("no template: %v %q", found, why)
+	}
+	// once bound, the template is the workspace's own and the rules run again
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	r, found, why = (projectBindings{b: x.b, tpl: "other"}).Bound(ctx, bindClone+"/api")
+	if !found || why != "" || r.Template != "untrusted" {
+		t.Errorf("%+v %v %q", r, found, why)
+	}
+	x.ino = 5
+	if _, found, why := p.Bound(ctx, bindClone+"/api"); !found || why != wsbind.ReasonRootChanged {
+		t.Errorf("replaced: %v %q", found, why)
+	}
+	x.ino = 99
+	x.reg["api"] = projects.Entry{Name: "api", Remote: "acme/api", State: projects.StatePaused}
+	if _, found, why := p.Bound(ctx, bindClone+"/api"); !found || why != wsbind.ReasonState {
+		t.Errorf("paused: %v %q", found, why)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, found, why := p.Bound(cctx, bindClone+"/api"); !found || why == "" {
+		t.Errorf("cancelled: %v %q", found, why)
+	}
+}
+
+func TestTheWholePathFromCreateSessionToTheEnsurerNeverNamesAPathInARefusal(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	w := createWorkspaces{x.e}
+	_, _, err := w.WorkDir(context.Background(), bindClone+"/nope", "")
+	var we *mcp.WorkspaceError
+	if !errors.As(err, &we) || we.Reason != wsbind.ReasonUnknown || strings.Contains(err.Error(), bindClone) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestTheRunTimeCheckAllowsABoundRootOnlyWhenThePolicyGateAndTheBindingAgree(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	pol := &security.Policy{Sessions: map[string]bool{"ses_ok": true}}
+	check := boundWorkspaceCheck(pol, admitsBound(x.b))
+	ctx := context.Background()
+	if ok, err := check(ctx, "ses_ok", bindClone+"/api", "pkg"); err != nil || !ok {
+		t.Errorf("the good case: %v %v", ok, err)
+	}
+	for name, c := range map[string]struct{ id, root, rel string }{
+		"a session the policy does not admit": {"ses_other", bindClone + "/api", ""},
+		"an unclean relative path":            {"ses_ok", bindClone + "/api", "../x"},
+		"an absolute relative path":           {"ses_ok", bindClone + "/api", "/etc"},
+		"a root nobody bound":                 {"ses_ok", bindClone + "/db", ""},
+		"a configured-looking root":           {"ses_ok", "/srv/work", ""},
+	} {
+		if ok, _ := check(ctx, c.id, c.root, c.rel); ok {
+			t.Errorf("%s: allowed", name)
+		}
+	}
+	x.ino = 1 // the directory was replaced
+	if ok, _ := check(ctx, "ses_ok", bindClone+"/api", ""); ok {
+		t.Error("an inert binding is allowed at run time")
+	}
+	x.ino = 99
+	x.reg["api"] = projects.Entry{Name: "api", Remote: "acme/api", State: projects.StateCloneFailed}
+	if ok, _ := check(ctx, "ses_ok", bindClone+"/api", ""); ok {
+		t.Error("a project that is no longer cloned is allowed at run time")
+	}
+	if ok, _ := boundWorkspaceCheck(pol, nil)(ctx, "ses_ok", bindClone+"/api", ""); ok {
+		t.Error("no binding layer: allowed")
+	}
+}
