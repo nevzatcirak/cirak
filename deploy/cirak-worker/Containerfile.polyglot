@@ -1,0 +1,55 @@
+# The polyglot image of a Cirak worker's workspace (ADR-038 A10, task #1891, D124): the Go-only image of deploy/cirak-worker/Containerfile plus common long-term versions of Java
+# (Eclipse Temurin), Node (with npm and corepack), Python and Maven. The Go-only image stays; a template names the image it wants by digest.
+#
+# Every download is pinned in deploy/cirak-worker/toolchains.tsv by the hash the VENDOR publishes and checked by install-toolchains.sh before it is unpacked; the build stops on a
+# mismatch. Python is Debian's own package (apt verifies the repository's signatures; 3.13 on trixie). No secret, no login, no harness CLI, no Docker is in this image, and the user is
+# numeric and not root, as in the Go-only image. The kept directory of a workspace (HOME-CACHE, D124) and the choice of another version at the first open are not part of the image.
+#
+#   docker build -f deploy/cirak-worker/Containerfile.polyglot \
+#     --build-arg BASE=debian:trixie-slim@sha256:<64 hex> deploy/cirak-worker -t cirak-worker-polyglot:1
+#
+# TOOLCHAINS (optional) is the list of `dest` names of toolchains.tsv to install; the default is below. Fewer is smaller: see the sizes in deploy/cirak-worker/README.md.
+
+ARG BASE
+
+# ---- stage 1: the pinned toolchains, downloaded and verified ----
+FROM ${BASE} AS tools
+ARG BASE
+ARG TOOLCHAINS="go temurin/21 temurin/25 node/22 node/24 maven/3.9.16"
+ARG TARGETARCH
+COPY toolchains.tsv install-toolchains.sh /build/
+RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1; } \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+ && arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+ && install -d /opt/toolchains \
+ && sh /build/install-toolchains.sh /build/toolchains.tsv "${arch}" /opt/toolchains ${TOOLCHAINS}
+
+# ---- stage 2: the workspace image ----
+FROM ${BASE}
+ARG BASE
+# As the Go-only image (bubblewrap and socat are the wrapper's own, gcc and libc6-dev are for `go test -race`), plus Python from Debian: python3, its venv module and pip (Debian marks
+# its Python as externally managed, so a project uses a virtual environment).
+RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1; } \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git gh ripgrep jq bubblewrap socat gcc libc6-dev python3 python3-venv python3-pip \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --gid 10001 ws \
+ && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /home/ws --shell /bin/bash ws \
+ && install -d -o 10001 -g 10001 -m 0755 /home/ws /work
+
+COPY --from=tools /opt/toolchains /opt/toolchains
+
+# The defaults: Java 21 (the version most repositories build with; 25 is there too) and the active Node (24) in the image, Maven and Go. A version the repository names that is not here is the first-open installer's (ADR-038 A10 section 4).
+# GOTOOLCHAIN=local: a workspace has no route out unless its template adds one, so Go must never try to fetch another toolchain by itself.
+ENV HOME=/home/ws \
+    GOTOOLCHAIN=local \
+    JAVA_HOME=/opt/toolchains/temurin/21 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PATH=/opt/toolchains/temurin/21/bin:/opt/toolchains/node/24/bin:/opt/toolchains/maven/3.9.16/bin:/opt/toolchains/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+USER 10001:10001
+WORKDIR /work
+
+# As the Go-only image: the provider gives a workspace's container its own main process and clears the ENTRYPOINT; this CMD only keeps a by-hand `docker run` alive.
+CMD ["sleep", "infinity"]

@@ -39,6 +39,37 @@ show the command), then `cirak workspace apps build --out ... --claude ... --arc
 The base is pinned by digest and the Go toolchain by a sha256 you give; **the Debian packages are not**: `apt-get install` takes what the mirror serves on the day of the build (no snapshot date, no package versions), so two
 builds of one Containerfile are not byte-identical. Treat the image as "this base, this Go, that day's packages", and pin the result by its own digest (DQ-3 below).
 
+## The polyglot variant (ADR-038 A10, task #1891)
+
+`Containerfile.polyglot` is the Go-only image plus common long-term versions of **Java** (Eclipse Temurin 21 and 25), **Node** (22 and 24, each with npm and corepack), **Maven** (3.9.16) and
+**Python** (Debian's own `python3` 3.13, `python3-venv`, `python3-pip`). The Go-only image above stays; a template names whichever image it wants by digest.
+
+```
+docker build -f deploy/cirak-worker/Containerfile.polyglot --build-arg BASE=debian:trixie-slim@sha256:<64 hex> -t cirak-worker-polyglot:1 deploy/cirak-worker
+```
+
+**Every download is pinned.** `toolchains.tsv` holds, for each toolchain and each architecture, the URL and **the hash the vendor publishes** (Adoptium's API, nodejs.org `SHASUMS256.txt`, go.dev's JSON,
+the `.sha512` file of archive.apache.org), read on 2026-12-25 and checked against the downloaded file. `install-toolchains.sh` refuses to unpack anything whose hash does not match, a URL that is not
+https, a destination that could leave the target directory, and a selection that is not exactly one row; the build stops. `TOOLCHAINS` (a build argument, default `go temurin/21 temurin/25 node/22
+node/24 maven/3.9.16`) chooses what is installed; `temurin/17` is pinned in the manifest too and is added by naming it. **Nothing is downloaded when a workspace runs**: the version a repository names
+that is not here is the first-open installer's (A10 section 4), not the image's.
+
+**Sizes, measured on 2026-12-25** (the archive as downloaded, and unpacked, in bytes; arm64 and amd64 are within 1 percent of each other):
+
+| Part | Download | Unpacked (arm64) | Unpacked (amd64) |
+|---|---|---|---|
+| Temurin 17.0.21.1 | 192 MB | 334 656 931 | 332 698 638 |
+| Temurin 21.0.13.1 | 206 MB | 362 372 577 | 361 808 918 |
+| Temurin 25.0.5.1 | 140 MB | 316 869 362 | 316 681 319 |
+| Node 22.24.0 | 30 MB | 193 679 142 | 196 212 586 |
+| Node 24.24.0 | 31 MB | 198 413 525 | 201 911 937 |
+| Go 1.27.5 | 67 MB | 239 110 793 | 244 595 927 |
+| Maven 3.9.16 | 9 MB | 10 869 833 | 10 869 833 |
+
+The default set (Go, Java 21 and 25, Node 22 and 24, Maven) unpacks to **1 260 MiB** on arm64 (measured by running the installer on the real downloads, not by adding the table). Go is already in the
+Go-only image, so the polyglot image adds about **1 GiB** of toolchains to it, plus Debian's Python (**not measured**: this host has no Debian trixie to ask; about 50 to 70 MB is an estimate).
+The build leaves the same again in build cache until `docker builder prune`. The host has about 18 GB free: the polyglot image and its cache are about 5 GB of it.
+
 ## Release follow-up
 
 **NOT changed by the pull request (task #1693): the provenance attestation, the draft's required-asset list, the independent rebuild and the clean-binary gate do not cover `cirak-ws-parts_linux_<arch>.tar.gz` yet.**
