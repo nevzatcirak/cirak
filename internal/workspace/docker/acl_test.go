@@ -220,3 +220,45 @@ func TestTheSocketCheckNeedsExactlyTheBridgesEntryOnTheSocketAndItsDirectory(t *
 		}
 	}
 }
+
+// FIX-CS2-3 (task #1802, review #1793 P2-1): the code/ directory of CS2 (code-server's settings and extensions) is pinned like work/, claude/ and opencode/ with the container user's
+// MAPPED uid: the daemon may only search it, the container user reads and writes it, the default list names the Bridge and the container user, and nothing else (no group, no other
+// user). code-server runs as the container user, so it reaches exactly what it reached before CONTAINER-UID: its own directory, no wider.
+func TestTheCodeDirectoryIsPinnedWithTheMappedContainerUidAndNothingWider(t *testing.T) {
+	f := newFakeFS()
+	if err := PinDirs(f, state, wsA, tDaemon, tBridge, tCont); err != nil {
+		t.Fatal(err)
+	}
+	i, ok := f.files[workID()+"/code"]
+	if !ok || !i.Mode.IsDir() || i.Mode.Perm() != 0o770 || i.Mode&os.ModeSetgid != 0 || i.UID != tBridge {
+		t.Fatalf("code/: %+v", i)
+	}
+	if !i.Access.Equal(WorkACL(tDaemon, tCont)) || !i.Default.Equal(WorkDefaultACL(tBridge, tCont)) {
+		t.Errorf("code/ lists: %v / %v", i.Access, i.Default)
+	}
+	if hasNamedGroup(i.Access) || hasNamedGroup(i.Default) {
+		t.Error("code/ names a group")
+	}
+	for _, l := range []ACL{i.Access, i.Default} {
+		for _, e := range l {
+			if e.Tag == ACLUser && e.ID != tDaemon && e.ID != tBridge && e.ID != tCont {
+				t.Errorf("an unexpected user %d in code/", e.ID)
+			}
+			if e.Tag == ACLUser && e.ID == tDaemon && e.Perm != PermX {
+				t.Errorf("the daemon has more than search on code/: %v", e)
+			}
+		}
+	}
+	// the list is the same as work/'s: code/ is not a wider directory than the others
+	w := f.files[workID()+"/work"]
+	if !i.Access.Equal(w.Access) || !i.Default.Equal(w.Default) {
+		t.Error("code/ differs from work/")
+	}
+	// a code/ that a pre-CONTAINER-UID Bridge made (the daemon named with write, no container user) is refused, never repaired
+	f.files[workID()+"/code"] = FileInfo{Mode: i.Mode, UID: tBridge, Access: ACL{{ACLUserObj, PermR | PermW | PermX, 0}, {ACLUser, PermR | PermW | PermX, tDaemon}, {ACLGroupObj, 0, 0}, {ACLMask, PermR | PermW | PermX, 0}, {ACLOther, 0, 0}}, Default: i.Default}
+	f.setACLs = nil
+	wantErrNamed(t, "a code/ of the old layout", PinDirs(f, state, wsA, tDaemon, tBridge, tCont))
+	if len(f.setACLs) != 0 {
+		t.Errorf("the old directory was repaired: %v", f.setACLs)
+	}
+}

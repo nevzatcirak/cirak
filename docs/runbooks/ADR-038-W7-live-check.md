@@ -703,6 +703,39 @@ Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `7.5`, as A3 se
 
 Verdict line: `7.5: BLOCKED (UP2 #1566)`.
 
+### 7.7 code-server starts on the first connection and stops when idle (ADR-038 A1 CS2, task #1735)
+
+**Read first (FIX-CS2, #1759):** a terminal in the editor reads every `/run/secrets/<name>` of the workspace's profile, **the profile's `/home/ws/.config/opencode/opencode.json` (which holds a provider key by VALUE, not by reference)** and its `/home/ws/.gitconfig` (identity only) (the container user's files, the same ones the runs read): open the editor only as an operator you trust with that profile's secrets (ADR-038 A1, "What a terminal inside code-server can read", CS2-DQ-A). A workspace made before CS2 has no `code/` bind: make it again. After a Bridge restart count the `serve-code` processes in the container (`ps`): each restart can leave one waiting.
+
+**RUNNABLE** by hand for the wrapper's half (`serve-code`) once a code-server tree is on the volume (DQ-3 of the A1 runbook; the binary is **not** built by `main` yet, see the DESIGN-QUESTION
+of #1735); **BLOCKED** through the Bridge: it needs `workspace.code_server_exec_relay` set to `1` (off by default) on a scratch config, the console's code host and a real code-server.
+Everything here is on the throwaway container of 7.1; nothing touches a live workspace.
+Waits for: #1735 item 4 (code-server's tree on the volume, DQ-3 of the A1 runbook) and the code host of CS1.
+
+Who: `cirak-ws` (through `ws`). Console: the editor page, once the gate is wired.
+
+```
+# the wrapper's half: start, wait for the port, print one line, stay while code-server runs; the idle time is the one argument (300 to 28800 seconds)
+ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run serve-code 299 </dev/null; echo "rc=$?"
+( ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run serve-code 300 </dev/null & ) ; sleep 20
+ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 8080 </dev/null | head -c 200
+# nothing connected for 300 s and 5 s of polling: code-server and the supervising exec are gone
+sleep 330; ws docker exec cirak-w7-relay ls /proc | wc -l
+```
+
+PASS: (by hand): `serve-code 299` prints `cirak-ws-run: refused command line` and `rc=125`; with a code-server on the volume the first exec prints exactly `ready` once the port answers, `relay 8080`
+returns code-server's HTTP answer, and after the idle time the supervising exec ends with `rc=0` and no code-server process remains (a second `serve-code 300` starts a new one). A code-server
+that cannot start ends the exec with `rc=1`, no `ready`, and one fixed line on stderr (`cirak-ws-run: code-server did not start`).
+
+PASS: (once the key is on, through the Bridge): the first connection to a running workspace's editor starts it once (the container's process list shows one `serve-code` exec and one code-server),
+a second connection while it starts waits for the same start, `Attached` stays `0` with no editor open and `1` for each open editor connection, an open editor keeps the workspace past
+`lifecycle.idle_stop_minutes`, a closed editor does not (the workspace stops at its own idle time and code-server's supervisor ends by its own), a refused start is the page's closed
+reason `workspace_code_server_start`, and an extension installed from the editor is still there after `stop` and `start` of the workspace (it lives in the workspace's `code/` directory, bound at `/home/ws/.cirak-code`).
+
+Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `7.7`.
+
+Verdict line: `7.7: serve-code refusals rc=125 yes|no, ready yes|no|INCONCLUSIVE (no code-server tree), idle stop yes|no; through the Bridge BLOCKED (key off, no code-server tree)`.
+
 ### 7.6 Option B or C instead
 
 **BLOCKED**. Waits for: D96 (the maintainer chose option A on 2026-12-22; this step runs only if D96 is reopened for B or C).
@@ -886,6 +919,7 @@ Every step, and whether a console path should replace the terminal for it once t
 | 7.4 | a restart with a relay open | yes (the restart button) |
 | 7.5 | the allowlist counter | yes (show `Engine.Refused()` on the health page) |
 | 7.6 | option B or C | no (only if D96 is reopened) |
+| 7.7 | code-server starts on the first connection and stops when idle | yes (the editor page's closed reason `workspace_code_server_start`, the workspace's attached count) |
 | 8.1 | a secret file the container user reads | no (once per host: it decides `SecretGroup`) |
 | 8.2 | `apiKeySource` and a run under the token | yes (the profile page could show the last `apiKeySource`) |
 | 8.3 | OpenCode's config path and keys | no (once per pinned OpenCode) |

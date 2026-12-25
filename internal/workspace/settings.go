@@ -26,6 +26,9 @@ const (
 	// EnvDefaultTemplate (ADR-022 A1 WP1, task #1810, D117) is workspace.default_template: the template of a workspace that Chat binds to a cloned project, which names none
 	// (a template is not Chat's choice). Unset in the product: Chat then opens only projects that are already bound. Docker provider only.
 	EnvDefaultTemplate = "CIRAK_WORKSPACE_DEFAULT_TEMPLATE"
+	// EnvCodeServerExecRelay (CS2-START, ADR-038 A1 CS2) is the ninth key, workspace.code_server_exec_relay: "1" lets the editor of a workspace whose template has `apps.code_server` be
+	// started on the first connection and reached through the wrapper's relay exec; "0" or unset keeps it closed. Docker provider only.
+	EnvCodeServerExecRelay = "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -46,6 +49,8 @@ type Settings struct {
 	// DefaultTemplate is workspace.default_template (ADR-022 A1, D117): a template name of the templates file, or empty (the product's default). A name other than `untrusted` is the
 	// operator's statement that he trusts the build files of every project under projects.remote_allow (config check says so).
 	DefaultTemplate string
+	// CodeServerExecRelay is workspace.code_server_exec_relay (CS2): the editor is reachable. Default false.
+	CodeServerExecRelay bool
 	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
 	RegistryAllow []string
 	OwnRegistries []OwnRegistry
@@ -142,6 +147,16 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		s.ProfileGate = true
 	default:
 		return Settings{}, errors.New("workspace.profile_secrets must be 1 or 0")
+	}
+	switch env(EnvCodeServerExecRelay) {
+	case "", "0":
+	case "1":
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.code_server_exec_relay is only for workspace.provider docker")
+		}
+		s.CodeServerExecRelay = true
+	default:
+		return Settings{}, errors.New("workspace.code_server_exec_relay must be 1 or 0")
 	}
 	var err error
 	if s.RegistryAllow, err = parseRegistryAllow(env(EnvRegistryAllow)); err != nil {
