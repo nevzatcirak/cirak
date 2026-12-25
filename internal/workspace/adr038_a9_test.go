@@ -7,21 +7,21 @@ import (
 	"testing"
 )
 
-// ADR-038 A8 (task #1859): a docs-only design record. This test pins its shape and its honesty: every fact is marked VERIFIED or UNVERIFIED, the attack table is complete, the
+// ADR-038 A9 (task #1859): a docs-only design record. This test pins its shape and its honesty: every fact is marked VERIFIED or UNVERIFIED, the attack table is complete, the
 // official quotes and the host experiments it rests on are in it, the code it cites exists, the slices carry an acceptance, the questions stay questions, and no secret-shaped string.
 
-const a8File = "../../docs/adr/ADR-038-A8-the-claude-token-and-a-runs-commands.md"
+const a9File = "../../docs/adr/ADR-038-A9-the-claude-token-and-a-runs-commands.md"
 
-func a8Text(t *testing.T) string {
+func a9Text(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(a8File)
+	b, err := os.ReadFile(a9File)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b)
 }
 
-func a8Section(t *testing.T, s, heading string) string {
+func a9Section(t *testing.T, s, heading string) string {
 	t.Helper()
 	i := strings.Index(s, "\n"+heading)
 	if i < 0 {
@@ -34,7 +34,7 @@ func a8Section(t *testing.T, s, heading string) string {
 	return rest
 }
 
-func a8Need(t *testing.T, where, s string, words ...string) {
+func a9Need(t *testing.T, where, s string, words ...string) {
 	t.Helper()
 	for _, w := range words {
 		if !strings.Contains(s, w) {
@@ -43,8 +43,8 @@ func a8Need(t *testing.T, where, s string, words ...string) {
 	}
 }
 
-func TestADR038A8EveryFactIsMarkedVerifiedOrUnverified(t *testing.T) {
-	sec := a8Section(t, a8Text(t), "## 2. Facts")
+func TestADR038A9EveryFactIsMarkedVerifiedOrUnverified(t *testing.T) {
+	sec := a9Section(t, a9Text(t), "## 2. Facts")
 	rows := 0
 	for _, l := range strings.Split(sec, "\n") {
 		if !regexp.MustCompile(`^\| F\d+ \|`).MatchString(l) {
@@ -65,9 +65,9 @@ func TestADR038A8EveryFactIsMarkedVerifiedOrUnverified(t *testing.T) {
 	}
 }
 
-func TestADR038A8TheAttackTableIsCompleteAndTheOfficialQuotesAreThere(t *testing.T) {
-	s := a8Text(t)
-	att := a8Section(t, s, "## 3. The attacks")
+func TestADR038A9TheAttackTableIsCompleteAndTheOfficialQuotesAreThere(t *testing.T) {
+	s := a9Text(t)
+	att := a9Section(t, s, "## 3. The attacks")
 	rows := 0
 	for _, l := range strings.Split(att, "\n") {
 		if regexp.MustCompile(`^\| [a-i] \|`).MatchString(l) {
@@ -80,8 +80,8 @@ func TestADR038A8TheAttackTableIsCompleteAndTheOfficialQuotesAreThere(t *testing
 	if rows != 9 {
 		t.Errorf("%d attack rows, want 9 (a to i)", rows)
 	}
-	facts := a8Section(t, s, "## 2. Facts")
-	a8Need(t, "section 2", facts,
+	facts := a9Section(t, s, "## 2. Facts")
+	a9Need(t, "section 2", facts,
 		`"strip credentials from the environments of the subprocesses Claude Code starts"`,
 		`"use it as one layer alongside narrow permission rules rather than as the only control"`,
 		`"A `+"`claude -p`"+` run inside a hook or Bash command doesn't inherit `+"`CLAUDE_CODE_OAUTH_TOKEN`"+`, even with the scrub off."`,
@@ -92,7 +92,7 @@ func TestADR038A8TheAttackTableIsCompleteAndTheOfficialQuotesAreThere(t *testing
 		"is reset by the exec", "LD_PRELOAD", "`EACCES`", "ptrace_scope", "**0** (run)", "no container, no daemon, a fake token string")
 }
 
-func TestADR038A8TheCodeItCitesExists(t *testing.T) {
+func TestADR038A9TheCodeItCitesExists(t *testing.T) {
 	read := func(p string) string {
 		b, err := os.ReadFile("../../" + p)
 		if err != nil {
@@ -100,15 +100,15 @@ func TestADR038A8TheCodeItCitesExists(t *testing.T) {
 		}
 		return string(b)
 	}
-	a8Need(t, "wsrun/run.go", read("internal/workspace/wsrun/run.go"), "ClaudeTokenFile", "ClaudeTokenEnv", "func readToken", "--claude-token-file")
-	a8Need(t, "claudecode/state.go", read("internal/adapters/claudecode/state.go"), `i.APIKeySource != "none"`)
-	a8Need(t, "egressproxy", read("internal/workspace/egressproxy/proxy.go"), "HTTP CONNECT proxy")
-	a8Need(t, "wsrun frames", read("internal/workspace/wsrun/protocol.go"), "FrameData", "FrameEOF")
+	a9Need(t, "wsrun/run.go", read("internal/workspace/wsrun/run.go"), "ClaudeTokenFile", "ClaudeTokenEnv", "func readToken", "--claude-token-file")
+	a9Need(t, "claudecode/state.go", read("internal/adapters/claudecode/state.go"), `i.APIKeySource != "none"`)
+	a9Need(t, "egressproxy", read("internal/workspace/egressproxy/proxy.go"), "HTTP CONNECT proxy")
+	a9Need(t, "wsrun frames", read("internal/workspace/wsrun/protocol.go"), "FrameData", "FrameEOF")
 }
 
-func TestADR038A8TheSlicesCarryAnAcceptanceAndTheQuestionsStayQuestions(t *testing.T) {
-	s := a8Text(t)
-	rec := a8Section(t, s, "## 5. Recommendation")
+func TestADR038A9TheSlicesCarryAnAcceptanceAndTheQuestionsStayQuestions(t *testing.T) {
+	s := a9Text(t)
+	rec := a9Section(t, s, "## 5. Recommendation")
 	for _, id := range []string{"TH1", "TH2", "TH3", "TH4"} {
 		i := strings.Index(rec, "**"+id+" (")
 		if i < 0 {
@@ -123,10 +123,10 @@ func TestADR038A8TheSlicesCarryAnAcceptanceAndTheQuestionsStayQuestions(t *testi
 			t.Errorf("slice %s has no acceptance", id)
 		}
 	}
-	a8Need(t, "section 5", rec, "**TH5 (L, blocked): the gateway**", "Do not build the gateway yet", "**UNVERIFIED for the real CLI until each layer's live check is done**")
-	dq := a8Section(t, s, "## 7. DESIGN-QUESTIONs")
-	a8Need(t, "section 7", dq, "**TH-DQ-1:**", "**TH-DQ-2:**", "**TH-DQ-3:**", "**TH-DQ-4:**", "none is decided here")
-	a8Need(t, "the head", s, "Status: **PROPOSED**", "**D119**", "task #1859", "It changes **no D-item**")
+	a9Need(t, "section 5", rec, "Already built in PR #1868 (WS-WRITE, ADR-038 A8).", "`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`", "**TH5 (L, blocked): the gateway**", "Do not build the gateway yet", "**UNVERIFIED for the real CLI until each layer's live check is done**")
+	dq := a9Section(t, s, "## 7. DESIGN-QUESTIONs")
+	a9Need(t, "section 7", dq, "**TH-DQ-1:**", "**TH-DQ-2:**", "**TH-DQ-3:**", "**TH-DQ-4:**", "none is decided here")
+	a9Need(t, "the head", s, "# ADR-038 A9: keeping the Claude token away", "Status: **PROPOSED**", "**D119**", "task #1859", "It changes **no D-item**", "**Numbered A9:** A8 is WS-WRITE (D121")
 	for _, bad := range []string{"sk-ant-", "oat01", "Bearer sk"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("a secret-shaped string: %q", bad)
