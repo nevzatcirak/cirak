@@ -55,6 +55,8 @@ type seedRig struct {
 	reqs   []seed.Request
 	never  bool
 	failBy error
+
+	refreshed []string
 }
 
 func newSeedRig(t *testing.T) *seedRig {
@@ -352,5 +354,107 @@ func TestTheEnsurersBoundIDsAreTheBoundRecordsAndNothingElse(t *testing.T) {
 	}
 	if got, err := (&workspaceEnsurer{}).boundIDs(ctx); got != nil || err != nil {
 		t.Errorf("no binder: %v %v", got, err)
+	}
+}
+
+// WP5 (ADR-033 A1, D117): the Bridge's clone is refreshed before the FIRST seed of a project's workspace and never otherwise; a refresh that fails never stops the workspace, and the answer
+// says so with the age of the copy.
+
+func (r *seedRig) withRefresh(fn func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error)) *seedRig {
+	r.e.seeder.refresh = func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error) {
+		r.ws.rec("refresh")
+		r.refreshed = append(r.refreshed, name+"|"+rem.String())
+		return fn(ctx, name, rem)
+	}
+	return r
+}
+
+func TestTheCloneIsRefreshedBeforeTheFirstSeedAndNotAfter(t *testing.T) {
+	r := newSeedRig(t).withRefresh(func(context.Context, string, projects.Remote) (time.Duration, error) { return 0, nil })
+	_, _, got, err := r.e.workDir(context.Background(), seedProject, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev := r.ws.events(); ev != "create,refresh,seed,start" {
+		t.Fatalf("the order is %q", ev)
+	}
+	if len(r.refreshed) != 1 || r.refreshed[0] != "api|acme/api" {
+		t.Fatalf("refreshed %q", r.refreshed)
+	}
+	if got.refreshFailed || got.staleAge != 0 {
+		t.Errorf("a refresh that worked says %+v", got)
+	}
+	// a second call finds the workspace seeded: no refresh, no seed, no start, and no sentence
+	_, _, got, err = r.e.workDir(context.Background(), seedProject, "")
+	if err != nil || len(r.refreshed) != 1 || r.ws.events() != "create,refresh,seed,start" || got.refreshFailed {
+		t.Fatalf("a second call: %v %q %+v", err, r.ws.events(), got)
+	}
+}
+
+func TestARefreshThatFailsStillSeedsAndStartsAndSaysSoWithTheAge(t *testing.T) {
+	r := newSeedRig(t).withRefresh(func(context.Context, string, projects.Remote) (time.Duration, error) {
+		return 50 * time.Hour, errors.New("git fetch failed: https://github.com/acme/api.git token=SECRET")
+	})
+	_, _, got, err := r.e.workDir(context.Background(), seedProject, "")
+	if err != nil {
+		t.Fatalf("a refresh that failed stopped the workspace: %v", err)
+	}
+	if ev := r.ws.events(); ev != "create,refresh,seed,start" {
+		t.Fatalf("the order is %q", ev)
+	}
+	if !got.refreshFailed || got.staleAge != 50*time.Hour {
+		t.Errorf("%+v", got)
+	}
+	// the sentence is built from the closed values only: not from the error's text
+	_, _, v, err := (createWorkspaces{e: r.e}).ProjectWorkDir(context.Background(), seedProject, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.RefreshFailed || v.RepoAgeSeconds != 0 { // the first call is gone: this is a second call on a seeded workspace, which says nothing
+		t.Errorf("a second call says %+v", v)
+	}
+}
+
+func TestTheFirstOpenOfAProjectCarriesTheStaleSentenceInItsView(t *testing.T) {
+	r := newSeedRig(t).withRefresh(func(context.Context, string, projects.Remote) (time.Duration, error) {
+		return 50 * time.Hour, errors.New("lost")
+	})
+	_, _, v, err := (createWorkspaces{e: r.e}).ProjectWorkDir(context.Background(), seedProject, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.RefreshFailed || v.RepoAgeSeconds != int64((50*time.Hour)/time.Second) || !v.Seeded {
+		t.Errorf("%+v", v)
+	}
+}
+
+func TestNoRefreshForARootThatIsNotAProjectsOrForASeedThatIsDoneOrRefused(t *testing.T) {
+	r := newSeedRig(t).withRefresh(func(context.Context, string, projects.Remote) (time.Duration, error) { return 0, nil })
+	if _, _, err := r.e.WorkDir(context.Background(), "/srv/py", ""); err != nil || len(r.refreshed) != 0 {
+		t.Fatalf("a root that is not a project's: %v %q", err, r.refreshed)
+	}
+	// the container may have run: nothing is seeded, so nothing is refreshed either
+	r2 := newSeedRig(t).withRefresh(func(context.Context, string, projects.Remote) (time.Duration, error) { return 0, nil })
+	r2.never = false
+	r2.failBy = &seed.Error{Reason: seed.ReasonStarted}
+	if _, _, err := r2.e.WorkDir(context.Background(), seedProject, ""); err == nil {
+		t.Fatal("a workspace that may have run was seeded")
+	}
+	if len(r2.refreshed) != 0 {
+		t.Errorf("refreshed for a seed that cannot be made: %q", r2.refreshed)
+	}
+	// a seed that is already done: the existing workspace's work/ is never touched and the clone is not fetched for it
+	r3 := newSeedRig(t).withRefresh(func(context.Context, string, projects.Remote) (time.Duration, error) { return 0, nil })
+	id := workspaceIDFor("b1", seedProject)
+	r3.done["/var/lib/cirak/ws-state/"+string(id)] = true
+	if _, _, err := r3.e.WorkDir(context.Background(), seedProject, ""); err != nil || len(r3.refreshed) != 0 || len(r3.reqs) != 0 {
+		t.Errorf("a done seed: %v %q %d", err, r3.refreshed, len(r3.reqs))
+	}
+}
+
+func TestAnEnsurerWithNoRefreshStillSeeds(t *testing.T) {
+	r := newSeedRig(t)
+	if _, _, got, err := r.e.workDir(context.Background(), seedProject, ""); err != nil || got.refreshFailed || len(r.reqs) != 1 {
+		t.Fatalf("%v %+v %d", err, got, len(r.reqs))
 	}
 }
