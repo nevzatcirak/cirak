@@ -1,0 +1,206 @@
+// Command realclaude is the stand-in for Claude Code in the real-Docker test (REAL-DOCKER, #1931): a small static program the test builds and puts in the parts volume as
+// bin/claude. It holds no secret and needs no login. It does what the rehearsal's stand-in does (wsrehearsal_test.go), but in the container's own terms: it is run by the real
+// wrapper in a real container, so its cwd, CLAUDE_CONFIG_DIR and files are the container's, with no mapping.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Println("2.1.325 (Claude Code stand-in)")
+		return
+	}
+	if os.Getenv("REALCLAUDE_SERVER") != "" {
+		server()
+		return
+	}
+	os.Exit(run())
+}
+
+// server is the dev server a run leaves behind: it writes its port into server.port in its cwd and answers "alive" to whoever connects.
+func server() {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		os.Exit(2)
+	}
+	_ = os.WriteFile("server.port", []byte(fmt.Sprint(l.Addr().(*net.TCPAddr).Port)), 0o644)
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = c.Write([]byte("alive"))
+		_ = c.Close()
+	}
+}
+
+func encode(p string) string {
+	b := []byte(p)
+	for i, c := range b {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			b[i] = '-'
+		}
+	}
+	return string(b)
+}
+
+func has(l []string, s string) bool {
+	for _, v := range l {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func run() int {
+	in, _ := io.ReadAll(os.Stdin)
+	prompt := strings.TrimSpace(string(in))
+	cfg := os.Getenv("CLAUDE_CONFIG_DIR")
+	cwd, _ := os.Getwd()
+	uuid, host := "", ""
+	mode, tools := "dontAsk", []string{}
+	for i, a := range os.Args {
+		switch {
+		case a == "--permission-mode" && i+1 < len(os.Args):
+			mode = os.Args[i+1]
+		case a == "--tools" && i+1 < len(os.Args) && os.Args[i+1] != "":
+			tools = strings.Split(os.Args[i+1], ",")
+		case a == "--session-id" && i+1 < len(os.Args):
+			uuid = os.Args[i+1]
+			host = filepath.Join(cfg, "projects", encode(cwd), uuid+".jsonl")
+		case a == "--resume" && i+1 < len(os.Args) && strings.HasPrefix(os.Args[i+1], cfg+"/projects/"):
+			host = os.Args[i+1]
+			uuid = strings.TrimSuffix(filepath.Base(host), ".jsonl")
+		}
+	}
+	out := func(v map[string]any) {
+		b, _ := json.Marshal(v)
+		_, _ = os.Stdout.Write(append(b, '\n'))
+	}
+	if host == "" || uuid == "" || cfg == "" {
+		out(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "num_turns": 0})
+		return 3
+	}
+	if err := os.MkdirAll(filepath.Dir(host), 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, "realclaude: the transcript directory:", err)
+		return 2
+	}
+	earlier := 0
+	if b, err := os.ReadFile(host); err == nil {
+		earlier = strings.Count(string(b), `"type":"user"`)
+	}
+	out(map[string]any{"type": "system", "subtype": "init", "session_id": uuid, "cwd": cwd, "permissionMode": mode, "apiKeySource": "none",
+		"claude_code_version": "2.1.325", "tools": tools, "mcp_servers": []string{}, "plugins": []string{}})
+	if prompt == "hang" {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		select {
+		case <-sig:
+			out(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools", "num_turns": earlier + 1, "session_id": uuid})
+			return 0
+		case <-time.After(40 * time.Second):
+		}
+	}
+	reply := fmt.Sprintf("seen %d earlier turn(s) in %s", earlier, cwd)
+	work := mode == "dontAsk" && has(tools, "Bash") && has(tools, "Write")
+	sh := func(script string) ([]byte, error) {
+		c := exec.Command("/bin/sh", "-c", script)
+		c.Dir = cwd
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		return c.CombinedOutput()
+	}
+	switch {
+	case prompt == "write a file and run a command" && work:
+		wrote := os.WriteFile(filepath.Join(cwd, "made.txt"), []byte("written by the run\n"), 0o644) == nil
+		_, rerr := sh("echo ran > ran.txt")
+		reply = fmt.Sprintf("%s; wrote=%v ran=%v", reply, wrote, rerr == nil)
+	case prompt == "start a server" && work:
+		srv := exec.Command(os.Args[0])
+		srv.Dir, srv.Env = cwd, append(os.Environ(), "REALCLAUDE_SERVER=1")
+		ok := srv.Start() == nil
+		for i := 0; ok && i < 200; i++ {
+			if _, err := os.Stat(filepath.Join(cwd, "server.port")); err == nil {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		reply = fmt.Sprintf("%s; server started=%v", reply, ok)
+	case prompt == "reach the server":
+		reply += "; no server"
+		if b, err := os.ReadFile(filepath.Join(cwd, "server.port")); err == nil {
+			if c, err := net.DialTimeout("tcp", "127.0.0.1:"+strings.TrimSpace(string(b)), time.Second); err == nil {
+				_ = c.SetDeadline(time.Now().Add(time.Second))
+				buf := make([]byte, 16)
+				n, _ := c.Read(buf)
+				_ = c.Close()
+				reply = fmt.Sprintf("%s; server says %s", strings.TrimSuffix(reply, "; no server"), strings.TrimSpace(string(buf[:n])))
+			}
+		}
+	case prompt == "download a module" || prompt == "use the module":
+		f := filepath.Join(os.Getenv("GOMODCACHE"), "example.com", "m@v1.0.0", "go.mod")
+		if prompt == "download a module" && work {
+			ok := os.MkdirAll(filepath.Dir(f), 0o770) == nil && os.WriteFile(f, []byte("module example.com/m\n"), 0o660) == nil
+			reply = fmt.Sprintf("%s; downloaded=%v", reply, ok)
+		} else if b, err := os.ReadFile(f); err == nil && strings.Contains(string(b), "example.com/m") && os.Getenv("GOMODCACHE") != "" {
+			reply += "; found=true"
+		} else {
+			reply += "; found=false"
+		}
+	case prompt == "commit a change" && work:
+		f, err := os.OpenFile(filepath.Join(cwd, "README.md"), os.O_APPEND|os.O_WRONLY, 0)
+		if err == nil {
+			_, err = f.WriteString("changed by the run\n")
+			_ = f.Close()
+		}
+		o, cerr := sh("git -c user.name=run -c user.email=run@example.invalid commit -q -am 'a change by the run'")
+		reply = fmt.Sprintf("%s; changed=%v committed=%v %s", reply, err == nil, cerr == nil, strings.TrimSpace(string(o)))
+	case prompt == "last commit":
+		o, _ := sh("git log -1 --format=%s")
+		reply += "; last commit: " + strings.TrimSpace(string(o))
+	case prompt == "what files are here":
+		names := ""
+		if es, err := os.ReadDir(cwd); err == nil {
+			for _, e := range es {
+				names += e.Name() + " "
+			}
+		}
+		reply += "; files: " + names
+	case strings.HasPrefix(prompt, "read "):
+		b, err := os.ReadFile(filepath.Join(cwd, filepath.Clean("/"+strings.TrimPrefix(prompt, "read "))))
+		if err != nil {
+			reply += "; no such file"
+		} else {
+			reply += "; file says: " + strings.TrimSpace(string(b))
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	f, err := os.OpenFile(host, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "realclaude: the transcript:", err)
+		return 2
+	}
+	rec := func(role, text string) {
+		b, _ := json.Marshal(map[string]any{"type": role, "sessionId": uuid, "cwd": cwd, "timestamp": now, "message": map[string]any{"role": role, "content": text}})
+		_, _ = f.Write(append(b, '\n'))
+	}
+	rec("user", prompt)
+	rec("assistant", reply)
+	_ = f.Close()
+	out(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": reply}}}})
+	out(map[string]any{"type": "result", "subtype": "success", "is_error": false, "num_turns": earlier + 1, "result": reply, "session_id": uuid,
+		"terminal_reason": "completed", "total_cost_usd": 0.001, "permission_denials": []string{}})
+	return 0
+}
