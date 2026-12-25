@@ -376,3 +376,32 @@ func TestTheWorkspacesSocketDirectoryIsInTheClaudeDenyList(t *testing.T) {
 		t.Errorf("a relative path was added: %v", l)
 	}
 }
+
+func TestTheAuditTemplateIsTheRecordsOwnAndOnlyInItsShape(t *testing.T) {
+	get := func(tpl string, err error) func(context.Context, workspace.ID) (workspace.Record, error) {
+		return func(context.Context, workspace.ID) (workspace.Record, error) {
+			return workspace.Record{Template: tpl}, err
+		}
+	}
+	for tpl, want := range map[string]string{"standard": "standard", "node-18_x": "node-18_x", "": "", "Standard": "", "../x": "", "a b": "", wspCanary: "", "a\nb": ""} {
+		if got := registryTemplate(get(tpl, nil))(context.Background(), wspA); got != want {
+			t.Errorf("template %q: %q, want %q", tpl, got, want)
+		}
+	}
+	if got := registryTemplate(get("standard", errors.New("gone")))(context.Background(), wspA); got != "" {
+		t.Errorf("an unreadable record gave %q", got)
+	}
+}
+
+// The wiring in main() is not reachable from a unit test: the source says the socket is opened with the service of the docker runtime and closed at the end.
+func TestMainOpensTheWorkspacesSocketWithTheDockerRuntimesService(t *testing.T) {
+	b, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"openWorkspacesSocket(env, workspacesServiceFromEnv(env, wsrt), cfg.readOnly)", "defer wspsock.Close()"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("main.go lacks %q", want)
+		}
+	}
+}

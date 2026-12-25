@@ -4,8 +4,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ADR-038 A6 TF1c: the gate's two workspace templates, POST /workspaces/{id}/start and POST /workspaces/{id}/stop, proxied ONLY to console.workspaces_socket. Every ADR-033 S5
@@ -316,5 +318,52 @@ func TestTheWorkspacesSocketIsADistinctSocketOfItsOwn(t *testing.T) {
 	})
 	if err != nil || got.WorkspacesSocket != "/s/ws.sock" || EnvWorkspacesSocket != "CIRAK_CONSOLE_WORKSPACES_SOCKET" {
 		t.Errorf("env: %+v %v", got, err)
+	}
+}
+
+// A start waits for the workspace's health check: the gate's bound for the two workspace templates is longer than the 60 s of the others and than the Bridge's own 3 minutes.
+func TestTheWorkspaceActionBoundOfTheGateIsLongerThanTheBridgesOwn(t *testing.T) {
+	rig := newWsGate(t, true)
+	serve(rig.g, wreq("/workspaces/"+wsGateA+"/start", `{}`))
+	serve(rig.g, wreq("/projects", `{"name":"shyntr","remote":"shyntr/shyntr","harnesses":["opencode"],"idempotency_key":"key-0000-0001"}`))
+	if rig.wsp.count() != 1 || rig.proj.count() != 1 {
+		t.Fatalf("calls: workspaces %d projects %d", rig.wsp.count(), rig.proj.count())
+	}
+	dl, ok := rig.wsp.calls[0].Context().Deadline()
+	if !ok || time.Until(dl) < 3*time.Minute+30*time.Second || time.Until(dl) > 4*time.Minute {
+		t.Errorf("the workspace bound: %v %v", time.Until(dl), ok)
+	}
+	if dl2, ok := rig.proj.calls[0].Context().Deadline(); !ok || time.Until(dl2) > time.Minute {
+		t.Errorf("the other templates keep their 60 s: %v %v", time.Until(dl2), ok)
+	}
+}
+
+func TestTheGateTakesTheWorkspacesSocketFromItsPathOrRefusesARelativeOne(t *testing.T) {
+	base := Options{Hosts: []string{testHost}, Secret: []byte(testSecret), Identity: Identity{User: testUser, Email: testEmail}, Transport: &fakeUpstream{}}
+	rel := base
+	rel.WorkspacesSocketPath = "ws.sock"
+	if _, err := NewGate(rel); err == nil || !strings.Contains(err.Error(), "console.workspaces_socket") {
+		t.Errorf("a relative path: %v", err)
+	}
+	abs := base
+	abs.WorkspacesSocketPath = "/nonexistent-dir/ws.sock"
+	g, err := NewGate(abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the template exists (the socket is configured) and the dial fails: a bad gateway, not a 404
+	if w := serve(g, wreq("/workspaces/"+wsGateA+"/start", `{}`)); w.Code != 502 {
+		t.Errorf("a configured socket that is down: %d", w.Code)
+	}
+}
+
+// Open is not reachable without a certificate: the source says the configuration's key reaches the gate (the same check as for the other sockets' keys).
+func TestTheServerHandsTheWorkspacesSocketToTheGate(t *testing.T) {
+	b, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "WorkspacesSocketPath: cfg.WorkspacesSocket") {
+		t.Error("server.go does not pass console.workspaces_socket to the gate")
 	}
 }

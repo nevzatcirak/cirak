@@ -60,14 +60,19 @@ func workspacesServiceFromEnv(env func(string) string, rt *workspaceRuntime) *wo
 		return nil
 	}
 	svc := &workspacesService{actor: actor, audit: slogWorkspacesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet)}
-	svc.template = func(ctx context.Context, id workspace.ID) string {
-		r, err := rt.Registry().Get(ctx, id)
+	svc.template = registryTemplate(rt.Registry().Get)
+	return svc
+}
+
+// registryTemplate names a workspace's template for the audit line: the record's, when it can be read and has the template-name shape, else "" (a line without one).
+func registryTemplate(get func(context.Context, workspace.ID) (workspace.Record, error)) func(context.Context, workspace.ID) string {
+	return func(ctx context.Context, id workspace.ID) string {
+		r, err := get(ctx, id)
 		if err != nil || !wsTemplateShape.MatchString(r.Template) {
 			return ""
 		}
 		return r.Template
 	}
-	return svc
 }
 
 // Actions is the manager's two calls, or nil when there is no runtime or no manager.
