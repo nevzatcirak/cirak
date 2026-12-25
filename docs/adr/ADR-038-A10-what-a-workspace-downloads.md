@@ -36,7 +36,10 @@ One list in one place (`cacheEnv` in `internal/workspace/docker/cache.go`), ever
 | `PNPM_HOME` | pnpm | VERIFIED on pnpm.io/settings/store: the store is `$PNPM_HOME/store` when it is set. pnpm 13 does NOT read `npm_config_*`, so no `npm_config_store_dir` is set (it would be a dead name) |
 | `YARN_CACHE_FOLDER` | Yarn classic and Berry | VERIFIED (yarnpkg.com: "YARN_CACHE_FOLDER will set the cache folder") |
 | `YARN_GLOBAL_FOLDER` | Yarn Berry (`globalFolder`, where the global cache goes by default) | **UNVERIFIED by example**: Yarn documents the rule "prefix `YARN_` and write the setting in snake case" and only gives `YARN_CACHE_FOLDER` as the example; W7 shows it |
-| `MAVEN_OPTS=-Dmaven.repo.local=/home/ws/.cache/maven/repository` | Maven | VERIFIED: `maven.repo.local` is the local repository property (user or system property, `-D`); `MAVEN_OPTS` is passed to the JVM. `MAVEN_ARGS` (Maven 3.9+) is not used: not confirmed on the pages read |
+| `MAVEN_OPTS=-Dmaven.repo.local=/home/ws/.cache/maven/repository -Daether.connector.http.useSystemProperties=true -Daether.transport.apache.useSystemProperties=true` | Maven | VERIFIED: `maven.repo.local` is the local repository property (user or system property, `-D`); `MAVEN_OPTS` is passed to the JVM. The two `aether...useSystemProperties` switches are the proxy part, see 3a. `MAVEN_ARGS` (Maven 3.9+) is not used: not confirmed on the pages read |
+| `GOFLAGS=-modcacherw` | Go | VERIFIED: `-modcacherw` is a build flag ("leave newly-created directories in the module cache read-write instead of making them read-only") and `GOFLAGS` applies a flag to a go command when the command knows it. Without it `go mod` makes the module cache read-only (0555 directories) and the Bridge's uid cannot empty it (`ClearCache`). **GOFLAGS is replaced, not merged**: a repository cannot set it (only the environment and the user's `go env -w` file can, and `$HOME` is read-only); a run's own `export GOFLAGS=...` in its shell replaces ours for that command, which only costs the read-write cache. |
+| `JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=<this workspace's proxy> -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost\|127.*\|[::1]` | every JVM tool (Maven, the Gradle client and its daemon, javac) | **set only for a workspace with an egress proxy**, composed from its own proxy's name (3a). The JVM reads this variable at every start (the JVM's own rule: UNVERIFIED on a page here; a JVM prints "Picked up JAVA_TOOL_OPTIONS" to stderr). |
+| `YARN_HTTPS_PROXY=http://<this workspace's proxy>:3128` | Yarn Berry (`httpsProxy`) | composed with the proxy (3a); name by the naming rule, **UNVERIFIED by example** |
 | `GRADLE_USER_HOME` | Gradle | Gradle's documented user home (its caches and wrapper dists) |
 | `PIP_CACHE_DIR` | pip | pip's cache directory variable |
 | `UV_CACHE_DIR` | uv | uv's cache directory variable |
@@ -44,6 +47,25 @@ One list in one place (`cacheEnv` in `internal/workspace/docker/cache.go`), ever
 | `CIRAK_TOOLS_DIR` | Cirak: the **next slice's** tools directory (TOOLCHAIN) | nothing reads it yet |
 
 Rows without "VERIFIED" were not re-fetched here; they are the tools' long-standing variables, and the W7 live check lists each as a one-line command. A name that is not in the list is not set.
+
+### 3a. The proxy, for the tools that do not read `HTTPS_PROXY` (M1895)
+
+The workspace's only way out is its egress proxy, told by `HTTPS_PROXY`/`https_proxy` (`ProxyEnv`). Who reads that, from the tools' own pages (25 Dec 2026):
+
+| Tool | Reads `HTTPS_PROXY`? | What is set |
+|---|---|---|
+| Go | yes (`net/http` `ProxyFromEnvironment`; `go help environment`) | nothing more; not re-fetched |
+| npm | **yes** ("If the HTTPS_PROXY or https_proxy or HTTP_PROXY or http_proxy environment variables are set, proxy settings will be honored by the underlying make-fetch-happen library", docs.npmjs.com config) | nothing more |
+| pnpm | **yes**, as the fallback of `httpsProxy` ("then the HTTPS_PROXY or https_proxy environment variable", pnpm.io/settings/network) | nothing more |
+| Yarn Berry | **no**: the documented route is the `httpsProxy` setting (yarnpkg.com/configuration/yarnrc), no environment variable is documented | `YARN_HTTPS_PROXY` (the `YARN_` + snake-case rule: UNVERIFIED by example) |
+| Yarn classic | UNVERIFIED | nothing |
+| pip | **yes** ("by setting the standard environment-variables http_proxy, https_proxy and no_proxy", pip user guide) | nothing more |
+| uv | **yes** (`HTTPS_PROXY`, uv environment variables page, since 0.1.38) | nothing more |
+| Cargo | **yes** (`http.proxy` is read from `CARGO_HTTP_PROXY`, `HTTPS_PROXY`, `https_proxy`, `http_proxy`; The Cargo Book) | nothing more |
+| **Maven 3.9** | **no**: the documented routes are `settings.xml` proxies; system properties only through the HTTP transport's switch. Maven 3.9 uses the native transport by default (Resolver 1.9, Apache HttpClient) and "`aether.connector.http.useSystemProperties`: Apache HttpClient will use system properties as well to configure itself (typically used to set up HTTP Proxy via Java system properties)" (maven.apache.org/resolver/configuration.html; renamed `aether.transport.apache.useSystemProperties` in Resolver 2 / Maven 4) | the JVM proxy properties (below) **and the switch, both names**, in `MAVEN_OPTS`. **Chosen over a `settings.xml`** because a settings file needs a file the read-only `$HOME` does not have (a mount, or a path in the parts volume that changes the volume's pin) and one more thing the work body check must pin; system properties are two variables. The page itself calls system properties "not the recommended way"; whether the native transport then honours `https.proxyHost` is **UNVERIFIED** (the pages do not say; Resolver 1.9.27 in Maven 3.9.13 fixed proxy handling of this transport). Fallback if W7 shows it does not: `-Dmaven.resolver.transport=wagon` (3.9 accepts `native`, `wagon`, `auto`) |
+| **Gradle** | **no**: "standard JVM system properties", or `systemProp.https.proxyHost` in `gradle.properties` (docs.gradle.org networking) | the JVM properties in `JAVA_TOOL_OPTIONS`, which every JVM the container starts reads, so the Gradle daemon too. Why not `GRADLE_OPTS`: it configures the client JVM only. Whether the daemon keeps the properties is **UNVERIFIED** (W7) |
+
+The JVM properties: `https.proxyHost` (this workspace's proxy name, **composed**, never a fixed value), `https.proxyPort` (3128), and `http.nonProxyHosts=localhost|127.*|[::1]` (the loopback stays direct; the JVM uses this list for the https handler too). **No `http.proxyHost`**: the proxy is an HTTP CONNECT proxy (https only), so a plain-http repository would be refused by it anyway. They are set by `proxyEnv`, after the cache list, only for a workspace that has a proxy; **`pinnedWorkBody` expects the composed values exactly** (with a proxy: this workspace's name and port, nothing appended; without one: the names are absent), so another proxy host, another port, a wider non-proxy list or an extra JVM option in `JAVA_TOOL_OPTIONS` is `workspace_work_body`.
 
 **The Claude run's environment rules** (`containerEnvRules`): every name of the list is `drop` for the Spec's environment, so a worker run's host value of the same name (`GOCACHE`, `GOMODCACHE`
 exist there) is never passed, and the container's own value is what the run sees; nothing of the host's reaches the container. **The work body check** (`pinnedWorkBody`, A8): a container with the

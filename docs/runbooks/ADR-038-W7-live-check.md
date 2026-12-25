@@ -1113,6 +1113,7 @@ On a workspace made by this release (the standard worker image, a work template)
 3. Stop and start the workspace (`cirak workspace stop`, then a prompt): the file is still there. Delete the workspace: the directory is gone.
 4. `go build` of a small module with a dependency, then again after a stop and start: the second build downloads nothing (`GOFLAGS=-mod=mod go env GOMODCACHE` shows the path). The same for `npm ci`, `mvn -q dependency:resolve`, and `YARN_GLOBAL_FOLDER` (Yarn Berry's global cache is under the cache directory: UNVERIFIED name).
 5. A workspace made before this release: step 1 shows no cache mount and none of the names; it still starts and runs.
+6. The proxy for the JVM (A10 3a): `docker exec cirak-ws-<id> sh -c 'echo $JAVA_TOOL_OPTIONS'` names this workspace's `cirak-px-<id>`; `mvn -q dependency:resolve` on a small project downloads through the proxy (the proxy's log shows the CONNECT) with Maven 3.9 **and** says whether the native transport honoured the properties (if not: `-Dmaven.resolver.transport=wagon`); `gradle build --refresh-dependencies` the same, with the daemon already running. `yarn install` (Berry) uses `YARN_HTTPS_PROXY`. `go env GOFLAGS` says `-modcacherw` and `ls -ld $GOMODCACHE/*/` after a `go mod download` shows no 0555 directory.
 
 ## Limitations of this page
 

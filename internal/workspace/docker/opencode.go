@@ -162,14 +162,19 @@ func ProxyEnv(id workspace.ID) []string {
 }
 
 func proxyEnv(b ContainerBody, id workspace.ID) ContainerBody {
-	// after the rest of the environment (HOME-CACHE's), never in place of it; applied twice (the proxy and OpenCode both) it still names the proxy once
-	env := make([]string, 0, len(b.Env)+2)
+	// after the rest of the environment (HOME-CACHE's), never in place of it; applied twice (the proxy and OpenCode both) it still names the proxy once. A workspace with a proxy also
+	// gets the entries whose value is that proxy and that the tools read in place of HTTPS_PROXY (the JVM's properties, Yarn Berry's setting).
+	drop := map[string]bool{"HTTPS_PROXY": true, "https_proxy": true}
+	for _, n := range proxyDependent {
+		drop[n] = true
+	}
+	env := make([]string, 0, len(b.Env)+4)
 	for _, kv := range b.Env {
-		if !strings.HasPrefix(kv, "HTTPS_PROXY=") && !strings.HasPrefix(kv, "https_proxy=") {
+		if k, _, _ := strings.Cut(kv, "="); !drop[k] {
 			env = append(env, kv)
 		}
 	}
-	b.Env = append(env, ProxyEnv(id)...)
+	b.Env = append(append(env, ProxyEnv(id)...), proxyComposed(id)...)
 	return b
 }
 

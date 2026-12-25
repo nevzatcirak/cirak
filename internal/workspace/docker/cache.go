@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -38,7 +39,12 @@ var cacheEnv = []string{
 	"PNPM_HOME=" + ContainerCache + "/pnpm",
 	"YARN_CACHE_FOLDER=" + ContainerCache + "/yarn",
 	"YARN_GLOBAL_FOLDER=" + ContainerCache + "/yarn-global",
-	"MAVEN_OPTS=-Dmaven.repo.local=" + ContainerCache + "/maven/repository",
+	// Maven: the repository, and the switch that makes Maven 3.9's native HTTP transport (Resolver 1.9, Apache HttpClient) read the JVM's proxy properties (the key was renamed
+	// in Resolver 2 / Maven 4; both are set, an unknown -D is ignored). The proxy itself is in JAVA_TOOL_OPTIONS below.
+	"MAVEN_OPTS=-Dmaven.repo.local=" + ContainerCache + "/maven/repository -Daether.connector.http.useSystemProperties=true -Daether.transport.apache.useSystemProperties=true",
+	// Go: the module cache is made read-write, so that the Bridge's own uid can empty it (ClearCache); Go makes it read-only (0555 directories) otherwise. A repository cannot set
+	// GOFLAGS (only the environment and the user's go env file can, and $HOME is read-only), so nothing of a repository is replaced.
+	"GOFLAGS=-modcacherw",
 	"GRADLE_USER_HOME=" + ContainerCache + "/gradle",
 	"PIP_CACHE_DIR=" + ContainerCache + "/pip",
 	"UV_CACHE_DIR=" + ContainerCache + "/uv",
@@ -55,17 +61,32 @@ func init() {
 	}
 }
 
+// proxyDependent are the names of the environment whose value is the workspace's own egress proxy (its container name): the JVM's proxy properties, which Maven, Gradle and every other
+// JVM tool read and the variable HTTPS_PROXY they do not, and Yarn Berry's own setting, which does not read HTTPS_PROXY either. They are set only for a workspace that has a proxy
+// (proxyEnv), after the list above, and a work body carries exactly the composed values (cacheBodyIsPinned).
+var proxyDependent = []string{"JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY"}
+
+// proxyComposed returns the proxy-dependent entries for a workspace's proxy. JAVA_TOOL_OPTIONS is read by every JVM the container starts (Maven, the Gradle client and its daemon, javac), as the
+// JVM's own rule says; http.nonProxyHosts keeps the loopback direct (it is also the exclusion list of the https handler).
+func proxyComposed(id workspace.ID) []string {
+	h := ProxyName(id)
+	return []string{
+		"JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=" + h + " -Dhttps.proxyPort=" + strconv.Itoa(ProxyPort) + " -Dhttp.nonProxyHosts=localhost|127.*|[::1]",
+		"YARN_HTTPS_PROXY=http://" + h + ":" + strconv.Itoa(ProxyPort),
+	}
+}
+
 // CacheEnv returns the list (a copy).
 func CacheEnv() []string { return append([]string(nil), cacheEnv...) }
 
 // cacheEnvNames are the names of cacheEnv.
 func cacheEnvNames() []string {
-	out := make([]string, 0, len(cacheEnv))
+	out := make([]string, 0, len(cacheEnv)+len(proxyDependent))
 	for _, kv := range cacheEnv {
 		k, _, _ := strings.Cut(kv, "=")
 		out = append(out, k)
 	}
-	return out
+	return append(out, proxyDependent...)
 }
 
 // cacheLimitBytes is what the cache may hold before a start says `workspace_cache_full`: half of the template's disk (the other half is the work tree and the profile). The disk
@@ -177,29 +198,41 @@ type CacheClearer interface {
 	ClearDir(path string) error
 }
 
-// cacheBodyIsPinned is the work check's part for the cache (D124): a container with the cache mount carries exactly the closed environment, every value as fixed; one without the mount
-// (made before this release) carries none of those names. Anything else (a name moved to another path, half the list, a value of the image's own for one of the names) is not the
-// body the Bridge made: a tool of a work run would then write where the Bridge never pinned.
-func cacheBodyIsPinned(env []string, mounted bool) bool {
+// cacheBodyIsPinned is the work check's part for the cache (D124). A container WITH the cache mount carries exactly the closed environment, every value as fixed and once; and, for the
+// workspace's own proxy (withProxy, which a work workspace always has: workRights has just required it), exactly the composed proxy values, so another proxy host or another port in
+// them is refused; without a proxy the proxy-dependent names are absent. One WITHOUT the mount (made before this release) is only refused when a name points into the cache path it does
+// not have: the image's own values of these names (a Go image's GOPATH) are its own business there. Anything else (a name moved into /work, half the list, a cache mounted
+// read-only, another source) is not the body the Bridge made: a tool of a work run would then write where the Bridge never pinned.
+func cacheBodyIsPinned(env []string, mounted bool, id workspace.ID, withProxy bool) bool {
+	names := map[string]bool{}
+	for _, n := range cacheEnvNames() {
+		names[n] = true
+	}
 	have := map[string]string{}
 	for _, kv := range env {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || !names[k] {
 			continue
 		}
-		for _, n := range cacheEnvNames() {
-			if k == n {
-				if _, dup := have[k]; dup {
-					return false
-				}
-				have[k] = kv
-			}
+		if _, dup := have[k]; dup {
+			return false
+		}
+		have[k] = kv
+		if !mounted && strings.Contains(v, ContainerCache) {
+			return false
 		}
 	}
 	if !mounted {
-		return len(have) == 0
+		return true
 	}
-	for _, kv := range cacheEnv {
+	want := append([]string(nil), cacheEnv...)
+	if withProxy {
+		want = append(want, proxyComposed(id)...)
+	}
+	if len(have) != len(want) {
+		return false
+	}
+	for _, kv := range want {
 		k, _, _ := strings.Cut(kv, "=")
 		if have[k] != kv {
 			return false

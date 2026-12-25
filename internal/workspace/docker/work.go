@@ -116,7 +116,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 			return false
 		}
 	}
-	return cacheBodyIsPinned(c.Config.Env, allowed[ContainerCache].seen)
+	return cacheBodyIsPinned(c.Config.Env, allowed[ContainerCache].seen, id, true) // a work workspace has its own proxy: workRights required it before this check
 }
 
 // Rights is the rights of the runs this spawner starts, as the runner's container view states them: "work" when the checks of workRights passed, "read" otherwise.

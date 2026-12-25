@@ -42,15 +42,15 @@ func TestEveryContainersBodyMountsTheCacheAtOneFixedPathOutsideWork(t *testing.T
 }
 
 func TestTheCacheEnvironmentIsOneClosedListUnderTheMount(t *testing.T) {
-	want := []string{"XDG_CACHE_HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "npm_config_cache", "PNPM_HOME", "YARN_CACHE_FOLDER", "YARN_GLOBAL_FOLDER", "MAVEN_OPTS",
-		"GRADLE_USER_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "CARGO_HOME", "CIRAK_TOOLS_DIR"}
+	want := []string{"XDG_CACHE_HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "npm_config_cache", "PNPM_HOME", "YARN_CACHE_FOLDER", "YARN_GLOBAL_FOLDER", "MAVEN_OPTS", "GOFLAGS",
+		"GRADLE_USER_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "CARGO_HOME", "CIRAK_TOOLS_DIR", "JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY"}
 	if got := cacheEnvNames(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the list\n got %v\nwant %v", got, want)
 	}
 	seen := map[string]bool{}
 	for _, kv := range CacheEnv() {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || seen[k] || !strings.Contains(v, ContainerCache) || strings.Contains(v, "/work") || strings.ContainsAny(kv, " \n\x00") && k != "MAVEN_OPTS" {
+		if !ok || seen[k] || k != "GOFLAGS" && !strings.Contains(v, ContainerCache) || strings.Contains(v, "/work") || strings.ContainsAny(kv, " \n\x00") && k != "MAVEN_OPTS" {
 			t.Errorf("entry %q", kv)
 		}
 		seen[k] = true
@@ -59,9 +59,9 @@ func TestTheCacheEnvironmentIsOneClosedListUnderTheMount(t *testing.T) {
 			t.Errorf("%s: the environment rule is %+v, want a drop", k, r)
 		}
 	}
-	// MAVEN_OPTS holds exactly the repository setting, nothing else for the JVM
+	// MAVEN_OPTS holds exactly the repository setting and the two switches of the resolver, nothing else for the JVM
 	for _, kv := range CacheEnv() {
-		if strings.HasPrefix(kv, "MAVEN_OPTS=") && kv != "MAVEN_OPTS=-Dmaven.repo.local=/home/ws/.cache/maven/repository" {
+		if strings.HasPrefix(kv, "MAVEN_OPTS=") && kv != "MAVEN_OPTS=-Dmaven.repo.local=/home/ws/.cache/maven/repository -Daether.connector.http.useSystemProperties=true -Daether.transport.apache.useSystemProperties=true" {
 			t.Errorf("MAVEN_OPTS %q", kv)
 		}
 	}
@@ -402,5 +402,120 @@ func TestTheProductionFileSystemTotalsAndClearsATreeWithoutFollowingLinks(t *tes
 	}
 	if err := OSFS().(CacheClearer).ClearDir(filepath.Join(root, "missing")); err == nil {
 		t.Error("clearing a directory that is not there says nothing")
+	}
+}
+
+// M1895 (D125 reply on #1895): the workspace's only way out is its egress proxy, and a JVM does not read HTTPS_PROXY. A workspace with a proxy has the JVM's properties, composed from
+// ITS proxy's name, and Yarn Berry's setting; one without a proxy has none of them; applied twice (the proxy and OpenCode both) they are still named once.
+func TestAWorkspaceWithAProxyHasTheProxyInTheFormTheJVMAndYarnBerryRead(t *testing.T) {
+	px := ProxyName(wsA)
+	wantJVM := "JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=" + px + " -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|[::1]"
+	tpl := goTemplate(t)
+	plain := BuildBody(tpl, wsA, bridg, state, "10001", "", "")
+	for _, kv := range plain.Env {
+		for _, n := range proxyDependent {
+			if strings.HasPrefix(kv, n+"=") {
+				t.Errorf("a body with no proxy carries %s", kv)
+			}
+		}
+	}
+	b := proxyEnv(plain, wsA)
+	b = proxyEnv(b, wsA) // OpenCode applies it again
+	got := map[string]int{}
+	val := map[string]string{}
+	for _, kv := range b.Env {
+		k, _, _ := strings.Cut(kv, "=")
+		got[k]++
+		val[k] = kv
+	}
+	for _, n := range append([]string{"HTTPS_PROXY", "https_proxy", "GOCACHE", "MAVEN_OPTS"}, proxyDependent...) {
+		if got[n] != 1 {
+			t.Errorf("%s is in the body %d times", n, got[n])
+		}
+	}
+	if val["JAVA_TOOL_OPTIONS"] != wantJVM || val["YARN_HTTPS_PROXY"] != "YARN_HTTPS_PROXY=http://"+px+":3128" {
+		t.Errorf("composed values: %q %q", val["JAVA_TOOL_OPTIONS"], val["YARN_HTTPS_PROXY"])
+	}
+	// the host the JVM is told is the one ProxyEnv tells everything else
+	if !strings.Contains(strings.Join(ProxyEnv(wsA), " "), "http://"+px+":3128") {
+		t.Errorf("ProxyEnv: %v", ProxyEnv(wsA))
+	}
+	// Maven's native transport reads the properties only with its switch; both names of the switch (Resolver 1.x, 2.x) are in the fixed MAVEN_OPTS
+	for _, w := range []string{"-Daether.connector.http.useSystemProperties=true", "-Daether.transport.apache.useSystemProperties=true", "-Dmaven.repo.local=/home/ws/.cache/maven/repository"} {
+		if !strings.Contains(val["MAVEN_OPTS"], w) {
+			t.Errorf("MAVEN_OPTS lacks %s: %s", w, val["MAVEN_OPTS"])
+		}
+	}
+	// the module cache is read-write, so the Bridge's own uid can empty it (go makes it 0555 otherwise)
+	if val["GOFLAGS"] != "GOFLAGS=-modcacherw" {
+		t.Errorf("GOFLAGS %q", val["GOFLAGS"])
+	}
+}
+
+// The body check expects the composed values exactly: with the proxy, without it, and for no other proxy host, port or extra JVM option.
+func TestTheBodyCheckExpectsTheComposedProxyValuesExactly(t *testing.T) {
+	compose := func(id workspace.ID, withProxy bool) []string {
+		b := BuildBody(goTemplate(t), id, bridg, state, "10001", "", "")
+		if withProxy {
+			b = proxyEnv(b, id)
+		}
+		return b.Env
+	}
+	if !cacheBodyIsPinned(compose(wsA, true), true, wsA, true) || !cacheBodyIsPinned(compose(wsA, false), true, wsA, false) {
+		t.Fatal("a body as the Bridge makes it is not accepted")
+	}
+	with := func(env []string, k, v string) []string {
+		out := []string(nil)
+		for _, kv := range env {
+			if !strings.HasPrefix(kv, k+"=") {
+				out = append(out, kv)
+			}
+		}
+		if v != "" {
+			out = append(out, k+"="+v)
+		}
+		return out
+	}
+	good := compose(wsA, true)
+	for name, env := range map[string][]string{
+		"another workspace's proxy host": with(good, "JAVA_TOOL_OPTIONS", "-Dhttps.proxyHost="+ProxyName(wsB)+" -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|[::1]"),
+		"an outside proxy host":          with(good, "JAVA_TOOL_OPTIONS", "-Dhttps.proxyHost=evil.example -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|[::1]"),
+		"another port":                   with(good, "JAVA_TOOL_OPTIONS", "-Dhttps.proxyHost="+ProxyName(wsA)+" -Dhttps.proxyPort=8080 -Dhttp.nonProxyHosts=localhost|127.*|[::1]"),
+		"an extra JVM option":            with(good, "JAVA_TOOL_OPTIONS", "-Dhttps.proxyHost="+ProxyName(wsA)+" -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|[::1] -Xmx9g"),
+		"a wider non-proxy list":         with(good, "JAVA_TOOL_OPTIONS", "-Dhttps.proxyHost="+ProxyName(wsA)+" -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=*"),
+		"Yarn's proxy elsewhere":         with(good, "YARN_HTTPS_PROXY", "http://evil.example:3128"),
+		"the JVM entry missing":          with(good, "JAVA_TOOL_OPTIONS", ""),
+		"Yarn's entry missing":           with(good, "YARN_HTTPS_PROXY", ""),
+		"GOFLAGS changed":                with(good, "GOFLAGS", "-mod=mod"),
+		"GOFLAGS missing":                with(good, "GOFLAGS", ""),
+		"MAVEN_OPTS without the switch":  with(good, "MAVEN_OPTS", "-Dmaven.repo.local=/home/ws/.cache/maven/repository"),
+	} {
+		if cacheBodyIsPinned(env, true, wsA, true) {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// with no proxy the proxy-dependent names are not there at all
+	if cacheBodyIsPinned(good, true, wsA, false) {
+		t.Error("proxy values in a body that is checked as having no proxy")
+	}
+	// the composed values of another workspace are not this one's
+	if cacheBodyIsPinned(compose(wsB, true), true, wsA, true) {
+		t.Error("the values of another workspace's proxy are accepted")
+	}
+	// a body with no cache mount (made before this release): the image's own values of these names are its own, a value that points into a cache it does not have is not
+	if !cacheBodyIsPinned([]string{"GOPATH=/go", "PATH=/usr/bin"}, false, wsA, true) {
+		t.Error("an old body with the image's own GOPATH is refused")
+	}
+	if cacheBodyIsPinned([]string{"GOPATH=/home/ws/.cache/go"}, false, wsA, true) {
+		t.Error("an environment that points into a cache that is not mounted is accepted")
+	}
+}
+
+// a worker run's host value of the new names never reaches the container
+func TestTheNewNamesAreDroppedFromAHostValue(t *testing.T) {
+	for _, n := range []string{"GOFLAGS", "JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY"} {
+		if r, ok := containerEnvRules[n]; !ok || r.kind != envDrop {
+			t.Errorf("%s: %+v", n, r)
+		}
 	}
 }
