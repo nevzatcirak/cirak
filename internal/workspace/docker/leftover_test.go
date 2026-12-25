@@ -3,6 +3,7 @@ package docker
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"syscall"
@@ -251,4 +252,27 @@ func TestTheLeftoverCountIsTheListsAndNothingMore(t *testing.T) {
 		t.Fatalf("a stopped container: %d %v", n, err)
 	}
 	_ = workspace.StatusStopped
+}
+
+// D122: whatever the list or the wrapper says, the count a result carries never exceeds wsrun.MaxLeft (a number the console and a status can show), and a count is never less than one
+// when something stayed.
+func TestTheLeftCountIsBoundedAndNeverBelowOne(t *testing.T) {
+	ok := func(context.Context) error { return nil }
+	for name, c := range map[string]struct {
+		res  wsrun.Result
+		n    int
+		cerr error
+		want int
+	}{
+		"a huge list is capped":                      {wsrun.Result{Code: 0}, 100000, nil, wsrun.MaxLeft},
+		"the list wins over the wrapper's own count": {wsrun.Result{Left: 2}, 7, nil, 7},
+		"no list: the wrapper's own count":           {wsrun.Result{Left: 3}, 0, errors.New("no list"), 3},
+		"no list, no count: at least one stayed":     {wsrun.Result{}, 0, errors.New("no list"), 1},
+	} {
+		ch := &execChild{work: true, holders: ok, count: func(context.Context) (int, error) { return c.n, c.cerr }}
+		got, proven := ch.proveWork(context.Background(), c.res)
+		if !proven || got != c.want {
+			t.Errorf("%s: %d proven %v, want %d", name, got, proven, c.want)
+		}
+	}
 }
