@@ -42,7 +42,7 @@ func TestADR022A1HasItsSectionsInOrderAndIsProposed(t *testing.T) {
 	a22Need(t, "the status", head, "**PROPOSED**", "task #1796", "**D114**", "UNVERIFIED", "two security reviews")
 	last := -1
 	for _, h := range []string{"## 0. Summary", "## 1. What exists", "## 2. The binding", "## 3. What a hostile input", "## 4. Which template", "## 5. The content", "## 6. Chat",
-		"## 7. Threat rows", "## 8. Slices", "## 9. What changes in ADR-038 A6", "## 10. DESIGN-QUESTIONs", "## 11. Facts and their sources"} {
+		"## 7. Threat rows", "## 8. Slices", "## 9. What changes in ADR-038 A6", "## 10. DESIGN-QUESTIONs", "## 11. Facts and their sources", "## 12. As built: WP1"} {
 		i := strings.Index(s, "\n"+h)
 		if i < 0 {
 			t.Fatalf("no section %q", h)
@@ -70,7 +70,9 @@ func TestADR022A1StatesTheDecisionsTheTaskNames(t *testing.T) {
 		"an injected conversation onboards an attacker's repository and binds it", "`onboard_repository`", "`projects.remote_allow`", "never a wide list", "**This is why the recommended default is `untrusted`**",
 		"a tracked symlink or FIFO", "`ProjectRemote`", "per-project lock", "`git --version`", "**2.45.1**", "`git_too_old`", "No `transfer.fsckObjects` here", "`--no-local`",
 		"`Nlink > 1`", "one mapped uid for every workspace", "D115", "`filter=evil`", "**will** run git by absolute path", "`--no-pager --no-ext-diff --no-textconv`", "`GIT_CONFIG_GLOBAL=/dev/null`",
-		"`^[A-Za-z0-9._/-]{1,100}$`", "`cirak config check` **warns**", "(D114 decided that Chat may bind; this is not reopened.)")
+		"`^[A-Za-z0-9._/-]{1,100}$`", "`cirak config check` **warns**", "(D114 decided that Chat may bind; this is not reopened.)",
+		// D117 (task #1810)
+		"**D117**", "**not the maintainer's answers**", "**Decided by D117: the key option**", "**Decided by D117: (a)**", "**Decided by D117: accepted for WP2**", "**WP5**", "has **no login** in it", "**unset in the product**")
 	if strings.Contains(s, "(a) **No**: only the console binds") {
 		t.Error("WP-DQ-1 offers the option D114 closed")
 	}
