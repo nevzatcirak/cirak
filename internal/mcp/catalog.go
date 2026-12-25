@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
 
@@ -54,7 +55,24 @@ type CatalogConfig struct {
 	// Profiles lists the harness profiles by name and description only (ADR-038 A2 HP1, 2.5). Nil: the catalog has no "profiles". It has no write method and the
 	// type it returns has no field in which a secret or a profile body could travel; no tool of this package creates, changes or reads a profile.
 	Profiles ProfileLister
+	// Projects lists the projects Chat may open by name (ADR-022 A1 WP3): a name and a state word, nothing else. Nil: the catalog has no "projects".
+	Projects ProjectOpenLister
 }
+
+// CatalogProject is one project Chat may name in create_session{project}: its registry name and one state word, `bound` (it has a workspace that is admitted now) or `bindable`
+// (it is cloned and a new workspace can be made for it). No path, URL, remote, template or profile.
+type CatalogProject struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// ProjectOpenLister is the read-only source of that list.
+type ProjectOpenLister interface {
+	ChatProjects(ctx context.Context) []CatalogProject
+}
+
+// maxCatalogProjects bounds the list.
+const maxCatalogProjects = 200
 
 // CatalogProfile is one profile as Chat sees it: a name and one short description, nothing else.
 type CatalogProfile struct {
@@ -139,7 +157,9 @@ type Catalog struct {
 	// Code, which list_catalog does not list) is omitted, not guessed.
 	Harnesses []string `json:"harnesses"`
 	// Profiles are the harness profiles Chat may name, by name and description only (ADR-038 A2 HP1 2.5).
-	Profiles   []CatalogProfile  `json:"profiles,omitempty"`
+	Profiles []CatalogProfile `json:"profiles,omitempty"`
+	// Projects are the projects create_session may open by name (ADR-022 A1 WP3), sorted by name.
+	Projects   []CatalogProject  `json:"projects,omitempty"`
 	Sessions   []CatalogEntry    `json:"sessions"`
 	NextOffset *int              `json:"next_offset,omitempty"`
 	Aggregates CatalogAggregates `json:"aggregates"`
@@ -287,6 +307,17 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 				break
 			}
 			out.Profiles = append(out.Profiles, CatalogProfile{Name: p.Name, Description: p.Description}) // rebuilt field by field
+		}
+	}
+	if s.Catalog.Projects != nil {
+		for _, p := range s.Catalog.Projects.ChatProjects(ctx) {
+			if len(out.Projects) >= maxCatalogProjects {
+				break
+			}
+			if projects.ValidName(p.Name) != nil || (p.State != "bound" && p.State != "bindable") {
+				continue // a source can say nothing but a valid name and one of two words
+			}
+			out.Projects = append(out.Projects, CatalogProject{Name: p.Name, State: p.State}) // rebuilt field by field
 		}
 	}
 	if end < len(matched) {

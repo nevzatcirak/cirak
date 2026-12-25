@@ -163,13 +163,26 @@ var errEnsureRefused = &workspace.Error{Code: workspace.CodeInvalid, Reason: wor
 // WorkDir makes sure the root's workspace exists and runs, and returns the host path of the session directory in it, with the workspace ID. The workspace is found in the
 // provider's own list first (a lost answer never makes a second one) and created only when it is not there; a stopped one is started.
 func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (string, workspace.ID, error) {
+	dir, id, _, err := e.workDir(ctx, root, subdir)
+	return dir, id, err
+}
+
+// ensured is what one WorkDir learned of the workspace: whether this call made it, its template and its status after the start.
+type ensured struct {
+	created  bool
+	template string
+	status   workspace.Status
+}
+
+func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (string, workspace.ID, ensured, error) {
+	var got ensured
 	tpl, ok := e.roots[root]
 	bound := false
 	if !ok && e.isBoundRoot(root) {
 		ok, bound = true, true
 	}
 	if !ok || !filepath.IsAbs(root) || filepath.Clean(root) != root || !cleanSubdir(subdir) {
-		return "", "", errEnsureRefused
+		return "", "", got, errEnsureRefused
 	}
 	id := workspaceIDFor(e.bridge, root)
 	l := e.lockOf(root, bound)
@@ -177,13 +190,13 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 	case l <- struct{}{}:
 		defer func() { <-l }()
 	case <-ctx.Done():
-		return "", "", ctx.Err()
+		return "", "", got, ctx.Err()
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 	list, err := e.p.List(ctx)
 	if err != nil {
-		return "", "", err
+		return "", "", got, err
 	}
 	var have *workspace.Workspace
 	for i := range list {
@@ -197,15 +210,15 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		name, _ := e.binder.NameOf(root)
 		var err error
 		if cand, err = e.binder.Resolve(name); err != nil {
-			return "", "", err
+			return "", "", got, err
 		}
 		if have != nil {
 			tpl = have.Template
 		} else if tpl = e.bindTemplate; tpl == "" {
-			return "", "", &wsbind.Refusal{Reason: ReasonNotBound}
+			return "", "", got, &wsbind.Refusal{Reason: ReasonNotBound}
 		}
 		if have == nil && !e.seederReady {
-			return "", "", &wsbind.Refusal{Reason: ReasonSeederNotWired}
+			return "", "", got, &wsbind.Refusal{Reason: ReasonSeederNotWired}
 		}
 		if have == nil {
 			n := 0
@@ -215,30 +228,34 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 				}
 			}
 			if n >= e.maxProjects {
-				return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
+				return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
 			}
 		}
 	}
 	if have != nil && (have.Root != root || have.Template != tpl || have.Binding != cand.Binding) {
 		// the fixed ID names this root's workspace; another root or template under it is not this workspace's: fail closed, never started or used (review #1539 P3-2)
-		return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
+		return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 	}
 	if have == nil {
 		if bound {
 			if e.bindAudit == nil || e.bindAudit(ctx, cand.Binding.Project, tpl, e.bindOrigin) != nil {
-				return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+				return "", "", got, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 			}
 		}
 		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl, Binding: cand.Binding})
 		if err != nil {
-			return "", "", withReasonWords(err)
+			return "", "", got, withReasonWords(err)
 		}
 		have = &w
+		got.created = true
 	}
+	got.template = have.Template
+	got.status = have.Status
 	if have.Status != workspace.StatusRunning {
 		if err := e.p.Start(ctx, id); err != nil {
-			return "", "", err
+			return "", "", got, err
 		}
+		got.status = workspace.StatusRunning
 	}
 	work := filepath.Join(e.state, string(id), "work")
 	dir := work
@@ -248,15 +265,15 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		if e.cuid != nil {
 			c, err := e.cuid(ctx, id)
 			if err != nil {
-				return "", "", err
+				return "", "", got, err
 			}
 			want = docker.WorkDefaultACL(e.bridgeUID, c)
 		}
 		if err := e.mkSub(work, subdir, want); err != nil {
-			return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+			return "", "", got, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 		}
 	}
-	return dir, id, nil
+	return dir, id, got, nil
 }
 
 // RootOf maps a session directory inside a registered workspace's work directory back to the lifecycle root whose workspace it is: the caps of create_session count sessions by
@@ -383,17 +400,35 @@ type createWorkspaces struct{ e *workspaceEnsurer }
 func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {
 	dir, id, err := c.e.WorkDir(ctx, root, subdir)
 	if err != nil {
-		var rf *wsbind.Refusal
-		if errors.As(err, &rf) {
-			return "", "", &mcp.WorkspaceError{Reason: rf.Reason, Err: err}
-		}
-		var we *workspace.Error
-		if errors.As(err, &we) {
-			return "", "", &mcp.WorkspaceError{Reason: we.Reason, Err: err}
-		}
-		return "", "", err
+		return "", "", c.refusal(err)
 	}
 	return dir, string(id), nil
+}
+
+func (c createWorkspaces) refusal(err error) error {
+	var rf *wsbind.Refusal
+	if errors.As(err, &rf) {
+		return &mcp.WorkspaceError{Reason: rf.Reason, Err: err}
+	}
+	var we *workspace.Error
+	if errors.As(err, &we) {
+		return &mcp.WorkspaceError{Reason: we.Reason, Err: err}
+	}
+	return err
+}
+
+// ProjectWorkDir is WorkDir for a project's workspace and says what the Chat answer says of it (mcp.ProjectWorkspaces). Nothing is seeded before WP2, so Seeded is false and no
+// branch is told; a push needs a seeded repository, so CanPush is false too.
+func (c createWorkspaces) ProjectWorkDir(ctx context.Context, root, subdir string) (string, string, mcp.WorkspaceView, error) {
+	dir, id, got, err := c.e.workDir(ctx, root, subdir)
+	if err != nil {
+		return "", "", mcp.WorkspaceView{}, c.refusal(err)
+	}
+	reason := "not_seeded"
+	if workspace.IsUntrusted(got.template) {
+		reason = "untrusted_template"
+	}
+	return dir, string(id), mcp.WorkspaceView{State: string(got.status), Created: got.created, Seeded: false, Reason: reason, CanPush: false}, nil
 }
 
 func (c createWorkspaces) RootOf(dir string) (string, bool) { return c.e.RootOf(dir) }

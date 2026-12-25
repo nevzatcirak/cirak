@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
 
@@ -121,6 +123,76 @@ type RootResolvers interface {
 // the binding layer (Bound true, mode create, the default caps, the binding's template).
 type Bindings interface {
 	Bound(ctx context.Context, root string) (r lifecycle.Root, found bool, reason string)
+	// ProjectRoot is the root of the workspace of a project name: <projects.clone_root>/<name>, built, never taken from a request. false: the name is not a valid project name.
+	ProjectRoot(name string) (root string, ok bool)
+}
+
+// WorkspaceView is what the workspace source says of the workspace a project's session runs in (ADR-022 A1 section 6). Every field is a closed word or a flag; Branch is
+// the one the seed recorded and is checked by SafeBranch before it is told.
+type WorkspaceView struct {
+	State   string // the workspace's status word
+	Created bool   // this call made the workspace
+	Seeded  bool   // the project's files are in work/ (WP2); false until the seed exists
+	Reason  string // why the workspace lacks something: one of workspaceReasons, "" when it lacks nothing
+	Branch  string // the seed's recorded branch; "" when none
+	CanPush bool   // seeded, a GitHub login in the profile and a template that is not untrusted
+}
+
+// ProjectWorkspaces is the workspace source for a project: WorkDir and the view of the workspace. A WorkspaceSessions that does not implement it cannot open a project.
+type ProjectWorkspaces interface {
+	ProjectWorkDir(ctx context.Context, root, subdir string) (dir, workspaceID string, v WorkspaceView, err error)
+}
+
+// WorkspaceInfo is the `workspace` object of the answer of create_session{project}: no path, no URL, no template, no profile, no secret.
+type WorkspaceInfo struct {
+	ID            string `json:"id"`
+	State         string `json:"state"`
+	Reason        string `json:"reason,omitempty"`
+	Created       bool   `json:"created"`
+	Seeded        bool   `json:"seeded"`
+	Branch        string `json:"branch,omitempty"`
+	BranchUnknown bool   `json:"branch_unknown,omitempty"`
+	CanPush       bool   `json:"can_push"`
+}
+
+// workspaceReasons are the only words `reason` can carry: not_seeded (the project's files are not in the workspace: nothing seeds it yet), no_github_login (the profile has no
+// GitHub login), untrusted_template (the template is untrusted and holds no secret).
+var workspaceReasons = map[string]bool{"not_seeded": true, "no_github_login": true, "untrusted_template": true}
+
+var workspaceStates = map[string]bool{"creating": true, "running": true, "stopped": true, "dormant": true, "unknown": true}
+
+var branchPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
+
+// SafeBranch is the branch name as Chat may be told it (ADR-022 A1 section 6): the name comes from a remote the operator allowed but did not write, so it is returned only when it is
+// 1 to 100 characters of letters, digits, `.`, `_`, `/` and `-`, starts with a letter or a digit, has no `..`, `//` or `@{`, does not end in `/`, `.` or `.lock`. Otherwise ok is false
+// and the answer says branch_unknown. An empty name is not unknown: there is none.
+func SafeBranch(b string) (name string, unknown bool) {
+	if b == "" {
+		return "", false
+	}
+	if !branchPattern.MatchString(b) || strings.Contains(b, "..") || strings.Contains(b, "//") || strings.Contains(b, "@{") ||
+		strings.HasSuffix(b, "/") || strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") {
+		return "", true
+	}
+	return b, false
+}
+
+// workspaceInfoOf builds the answer's object from the source's view: every word is checked against its closed set, so a source can never put free text in front of Chat.
+func workspaceInfoOf(id string, v WorkspaceView) *WorkspaceInfo {
+	w := &WorkspaceInfo{ID: id, State: v.State, Created: v.Created, Seeded: v.Seeded, CanPush: v.Seeded && v.CanPush}
+	if !workspaceStates[w.State] {
+		w.State = "unknown"
+	}
+	if workspaceReasons[v.Reason] {
+		w.Reason = v.Reason
+	}
+	if !w.Seeded {
+		w.Reason = "not_seeded" // the truth, whatever the source said: a session is never reported as having the repository when it does not
+	}
+	if w.Seeded {
+		w.Branch, w.BranchUnknown = SafeBranch(v.Branch)
+	}
+	return w
 }
 
 // SetBindings installs the project bindings, before the tool is served. nil (never set) keeps every root that is not configured refused.
@@ -153,8 +225,10 @@ func NewCreateConfig(cfg *lifecycle.Config) (*CreateConfig, error) {
 // model, parentID or workspaceID: the generated input schema rejects any other property. Harness
 // is opencode (the default) or claudecode (ADR-035 S1).
 type CreateInput struct {
-	Harness        string `json:"harness,omitempty"`
-	Root           string `json:"root"`
+	Harness string `json:"harness,omitempty"`
+	Root    string `json:"root,omitempty"`
+	// Project is a project name from list_catalog's projects (ADR-022 A1 WP3), instead of root; never a path or a URL. Giving both is INVALID_INPUT.
+	Project        string `json:"project,omitempty"`
 	Subdirectory   string `json:"subdirectory,omitempty"`
 	Title          string `json:"title,omitempty"`
 	IdempotencyKey string `json:"idempotency_key"`
@@ -163,8 +237,10 @@ type CreateInput struct {
 // CreateOutput is the create_session result.
 type CreateOutput struct {
 	SessionID string `json:"session_id"`
-	Root      string `json:"root"`
-	Directory string `json:"directory"`
+	// Root and Directory are omitted for a session opened by project: the clone root is operator configuration and is never shown (ADR-033 list_projects), and the
+	// session's directory is in its workspace.
+	Root      string `json:"root,omitempty"`
+	Directory string `json:"directory,omitempty"`
 	Title     string `json:"title"`
 	Created   bool   `json:"created"`
 	// Replay is true only on an answer that is a recorded outcome returned again for the same
@@ -174,6 +250,8 @@ type CreateOutput struct {
 	// Profile is the tool profile a claudecode session runs with (ADR-035 3.1): worker under a worker root, otherwise read_only.
 	// Omitted for opencode.
 	Profile string `json:"profile,omitempty"`
+	// Workspace says where a session opened by project runs (ADR-022 A1 section 6). Omitted for every other create.
+	Workspace *WorkspaceInfo `json:"workspace,omitempty"`
 }
 
 // createError is an *execution.Error that also carries the evidence the audit line of slice S5
@@ -391,6 +469,26 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	default:
 		return nil, execution.Fail("INVALID_INPUT", "harness must be opencode or claudecode")
 	}
+	if a.Project != "" {
+		// ADR-022 A1 section 6: a project name instead of a root. The root is built from the name by the binding layer; nothing else is accepted.
+		if a.Root != "" {
+			return nil, execution.Fail("INVALID_INPUT", "give project or root, not both")
+		}
+		if projects.ValidName(a.Project) != nil {
+			return nil, execution.Fail("INVALID_INPUT", "project must be a project name from list_catalog")
+		}
+		if a.Harness == "" {
+			harness = harnessClaudeCode // a project's workspace runs Claude Code only (D95 item 3)
+			a.Harness = harnessClaudeCode
+		}
+		var rok bool
+		if c.bind != nil {
+			a.Root, rok = c.bind.ProjectRoot(a.Project)
+		}
+		if !rok {
+			return nil, execution.Fail("FORBIDDEN", "workspace_not_bound: projects cannot be opened in a workspace on this bridge")
+		}
+	}
 	createEv(ctx).harness = harness
 	depth, ok := subdirDepth(a.Subdirectory)
 	if !ok {
@@ -419,6 +517,10 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	if root == nil {
 		return nil, execution.Fail("FORBIDDEN", "root is not a configured lifecycle root")
 	}
+	if a.Project != "" && !root.Bound {
+		// a project is opened only through its binding; a configured root that happens to have the project's path is not one
+		return nil, execution.Fail("FORBIDDEN", "workspace_not_bound: the project has no workspace binding")
+	}
 	// WIRE-1b (task #1528): a templated root is a workspace root (ADR-038 6.6). The create path that makes its workspace and its session directory is not wired in this
 	// build, and this tool must never create a session in the host directory of such a root: refused before the key is reserved or anything is started.
 	if root.Template != "" {
@@ -436,8 +538,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	sum := sha256.Sum256([]byte(a.IdempotencyKey))
 	keyHash := hex.EncodeToString(sum[:])
 	// ADR-035 2.3: the harness is part of the request, so the same key with another harness is
-	// IDEMPOTENCY_CONFLICT (the default and an explicit opencode are the same request).
-	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness}, "\x00")))
+	// IDEMPOTENCY_CONFLICT (the default and an explicit opencode are the same request). The form is part of it too (review #1845 P3-1): a project and the root it resolves to are
+	// different requests, so one answer never replays as the other (the root form carries a path, the project form never does).
+	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness, "project:" + a.Project}, "\x00")))
 	rec, owner, err := c.reg.reserve(keyHash, fp)
 	if err != nil {
 		return nil, err
