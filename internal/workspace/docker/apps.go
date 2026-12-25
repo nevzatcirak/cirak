@@ -265,6 +265,40 @@ func (p *Provider) startApps(ctx context.Context, id workspace.ID, tpl workspace
 	if err == nil {
 		return nil
 	}
+	if gone, _ := p.containerEnd(ctx, id); gone != nil { // IDLE-MAIN: the probe met a container that ended meanwhile: say that, not that an app cannot run
+		err = gone
+	}
 	_ = p.Stop(ctx, id) // best effort: the refusal is what the caller needs; a stop that fails leaves the record as Status reads it from the daemon
 	return err
 }
+
+// stillRunning reads the container's state from the daemon and refuses a container that is not running (IDLE-MAIN): ReasonWrapperOld when it ended with the wrapper's own refusal
+// of a command line it does not know (125: the volume's wrapper has no `idle`), ReasonContainerExited for any other end. The daemon's own words and the exit code never leave. A
+// daemon that cannot be asked is unavailable. The caller stops the workspace again.
+func (p *Provider) stillRunning(ctx context.Context, id workspace.ID) error {
+	gone, err := p.containerEnd(ctx, id)
+	if err != nil {
+		return fail(err)
+	}
+	return gone
+}
+
+// containerEnd is the reason a container that is not running gives, or nil when it runs; the second answer is the daemon's, when it could not be asked.
+func (p *Provider) containerEnd(ctx context.Context, id workspace.ID) (gone error, asked error) {
+	ictx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	info, err := p.eng.InspectContainer(ictx, ContainerName(id))
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case info.State.Status == "running":
+		return nil, nil
+	case info.State.Status == "exited" && info.State.ExitCode == wsrunRefusal:
+		return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWrapperOld}, nil
+	}
+	return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonContainerExited}, nil
+}
+
+// wsrunRefusal is the wrapper's exit code for a command line it refuses (internal/workspace/wsrun: 125).
+const wsrunRefusal = 125

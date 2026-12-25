@@ -162,6 +162,14 @@ func parseExtras2(f map[string]json.RawMessage, t *Template) error {
 			return errors.New(`rights must be "read" or "work"`)
 		}
 		t.Rights = r
+		// D121 (on #117): a work workspace's shell can read whatever its container holds, and an OpenCode harness holds the provider keys: the two are never one template
+		if r == RightsWork {
+			for _, h := range t.Harnesses {
+				if h == "opencode" {
+					return errors.New(`rights "work" is refused with the opencode harness (D121): its provider keys would be readable by the shell`)
+				}
+			}
+		}
 	}
 	if _, ok := f["hidden_from_chat"]; ok {
 		if err := field(f, "hidden_from_chat", &t.HiddenFromChat); err != nil {

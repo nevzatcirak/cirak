@@ -1,0 +1,36 @@
+# The one table of the port rule (ADR-038 A5 3.2, PT3/PT5). Each line: a Go-quoted text and its verdict, "app" (may be opened as an application port) or "no".
+# Read by the tests of portrule, of the record (internal/workspace/ports) and of the wrapper's relay (internal/workspace/wsrun), so that the three cannot drift.
+"1024" app
+"3000" app
+"4095" app
+"4097" app
+"5173" app
+"8079" app
+"8081" app
+"65535" app
+"4096" no
+"8080" no
+"1023" no
+"22" no
+"80" no
+"443" no
+"1" no
+"0" no
+"65536" no
+"99999" no
+"100000" no
+"01024" no
+"03000" no
+"+3000" no
+"-3000" no
+" 3000" no
+"3000 " no
+"3000\n" no
+"30 00" no
+"" no
+"3e3" no
+"0x10" no
+"3000.0" no
+"٣٠٠٠" no
+"３０００" no
+"3000\x00" no

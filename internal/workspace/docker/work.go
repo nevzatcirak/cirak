@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
-// WS-WRITE (task #1858, D119, ADR-038 A8): a Claude run in a workspace that may write files and run commands has no tool sandbox; the container is the boundary. So the rights are
+// WS-WRITE (task #1858, D119, ADR-038 A9): a Claude run in a workspace that may write files and run commands has no tool sandbox; the container is the boundary. So the rights are
 // not read from the argv: they are decided from the workspace's own record and its inspected container, before an exec exists, with a closed word for each refusal:
 //   - workspace_work_off: the container was not made with the rights (no cirak.rights=work label), or the template does not state them any more (the rights only narrow after the
 //     creation, never widen: the effective rights are the least of the container's and the template's);
@@ -70,6 +71,11 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 	}
 	if !numericUser.MatchString(c.Config.User) {
 		return false
+	}
+	if p.cfg.AppsDir != "" { // IDLE-MAIN (D118): the main process is the wrapper's idle from the volume and nothing of the image's own (no ENTRYPOINT, no other command)
+		if !reflect.DeepEqual(c.Config.Cmd, []string{WrapperPath, wsrun.IdleCommand}) || len(c.Config.Entrypoint) != 0 {
+			return false
+		}
 	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
 	type want struct {

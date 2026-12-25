@@ -79,6 +79,8 @@ type Spec struct {
 	Root     string // the lifecycle root path the sessions live under (a host path): absolute and clean
 	Template string // a name from workspace.templates_file; empty for a host root (a root without a template stays host mode)
 	Worker   string // optional: the ADR-035 worker the secrets belong to
+	// Binding is ADR-022 A1 WP1: set when the workspace is the one of a cloned project (Root is then <projects.clone_root>/<Project>); the zero value for a configured templated root.
+	Binding Binding
 }
 
 // Workspace is a created workspace.
@@ -91,6 +93,8 @@ type Workspace struct {
 	Status   Status
 	// Orphaned is true for a container that carries this Bridge's labels but is unknown to workspaces.json (ADR-038 7.3): reported, never deleted.
 	Orphaned bool
+	// Binding is the project the workspace is bound to (ADR-022 A1 WP1); the zero value when it is the workspace of a configured templated root.
+	Binding Binding
 }
 
 // Endpoint is where a workspace's OpenCode server is reached: the URL and a REFERENCE to its credential (a name or a file path),
@@ -160,9 +164,11 @@ const (
 	ReasonDaemonAPITooOld   = "daemon_api_too_old"   // the daemon's newest Engine API is older than DockerAPIVersion (Docker 24 and older; task #1755)
 	ReasonDaemonAPITooNew   = "daemon_api_too_new"   // the daemon's oldest Engine API is newer than DockerAPIVersion (a Docker that dropped it)
 	ReasonAppsVolume        = "apps_volume"          // the volume of Cirak's parts is missing, is not the template's pin, is not a clean tree, or the template asks for an app it cannot have (VP1)
+	ReasonContainerExited   = "container_exited"     // the workspace's container ended right after it started (IDLE-MAIN): its main process is not the one the provider names, or it was stopped from outside; never the daemon's text
+	ReasonWrapperOld        = "wrapper_old"          // the volume's wrapper is older than the provider (it has no `idle`): rebuild the volume and pin it again (IDLE-MAIN, ADR-038 7.3)
 	ReasonWorkOff           = "workspace_work_off"   // a run that may write and run commands in a workspace that was not made with those rights (WS-WRITE, D119): never widened after the fact
 	ReasonWorkProxy         = "workspace_work_proxy" // such a run in a workspace with no running egress proxy of its own
-	ReasonWorkBody          = "workspace_work_body"  // such a run in a container that is not the pinned one (capabilities, no-new-privileges, user, network, mounts)
+	ReasonWorkBody          = "workspace_work_body"  // such a run in a container that is not the pinned one (capabilities, no-new-privileges, user, network, mounts, command)
 	ReasonAppCannotRun      = "app_cannot_run"       // an app of the template does not run from the volume in this workspace's image: refused at start, nothing is installed into the image (VP1)
 	ReasonProfileMissing    = "profile_missing"      // the template names a profile that does not exist (HP2), or the provider has no profile store
 	ReasonProfileUntrusted  = "profile_untrusted"    // the untrusted template and a profile that holds a secret (D92.3)

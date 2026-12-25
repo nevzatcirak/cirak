@@ -11,7 +11,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace/docker/dockerfake"
 )
 
-// WS-WRITE (task #1858, D119, ADR-038 A8): the work rights of a workspace are decided from its record and its inspected container, before an exec exists, with a closed word per
+// WS-WRITE (task #1858, D119, ADR-038 A9): the work rights of a workspace are decided from its record and its inspected container, before an exec exists, with a closed word per
 // refusal. The body of a work template carries the rights label and no-new-privileges; nothing of that is in the body of any other template.
 
 func workTemplates(t *testing.T, rights string) *workspace.Templates {
@@ -129,6 +129,10 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 		{"the host user namespace", pinned, func(r *execRig) { hostCfg(r.container())["UsernsMode"] = "host" }, workspace.ReasonWorkBody},
 		{"a device", pinned, func(r *execRig) { hostCfg(r.container())["Devices"] = []any{map[string]any{"PathOnHost": "/dev/kvm"}} }, workspace.ReasonWorkBody},
 		{"a bind list", pinned, func(r *execRig) { hostCfg(r.container())["Binds"] = []any{"/:/host"} }, workspace.ReasonWorkBody},
+		{"another main process", pinned, func(r *execRig) { r.container().Body["Cmd"] = []string{"/bin/bash"} }, workspace.ReasonWorkBody},
+		{"the idle command with an argument", pinned, func(r *execRig) { r.container().Body["Cmd"] = []string{WrapperPath, "idle", "x"} }, workspace.ReasonWorkBody},
+		{"no main process of ours", pinned, func(r *execRig) { delete(r.container().Body, "Cmd") }, workspace.ReasonWorkBody},
+		{"an image entrypoint", pinned, func(r *execRig) { r.container().Body["Entrypoint"] = []string{"/entry.sh"} }, workspace.ReasonWorkBody},
 		{"root", pinned, func(r *execRig) { r.container().Body["User"] = "0" }, workspace.ReasonWorkBody},
 		{"root with a group", pinned, func(r *execRig) { r.container().Body["User"] = "0:0" }, workspace.ReasonWorkBody},
 		{"no user", pinned, func(r *execRig) { r.container().Body["User"] = "" }, workspace.ReasonWorkBody},

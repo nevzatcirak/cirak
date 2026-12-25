@@ -51,7 +51,8 @@ var createAfterPostHook func()
 // createEvidence is what one create_session call learned, for its audit line (ADR-022 4.3). It
 // is written only by the call's own goroutine and read by the audit after the call returns.
 type createEvidence struct {
-	rootIdx           int // index of the configured root, -1 until it is resolved
+	rootIdx           int    // index of the configured root, -1 until it is resolved
+	project           string // the project name of a bound root (ADR-022 A1), "" for a configured one
 	rootMax, totalMax int
 	hour, hourMax     int
 	hourKnown         bool
@@ -68,6 +69,7 @@ type createEvidence struct {
 	profile          string // the profile the adapter selected (ADR-035 3.1); "" before the adapter answered
 	uuidRedraw       bool
 	rights           string // the rights of the workspace the session was made in (WS-WRITE); "" for a host session
+	refusal          string // the closed word of a workspace refusal before any exec (SANDBOX-CREATE); "" otherwise
 }
 
 type createEvKey struct{}
@@ -98,6 +100,7 @@ type CreateConfig struct {
 	sem  chan struct{} // one create at a time: the caps hold under concurrency
 	now  func() time.Time
 	ws   WorkspaceSessions // WIRE-1e: the workspaces of the templated roots; nil keeps a templated root refused
+	bind Bindings          // ADR-022 A1 WP1: the roots of workspaces bound to a cloned project, next to the configured ones; nil: none
 }
 
 // WorkspaceSessions is what create_session needs of the Docker workspaces (ADR-038, D95 item 1): WorkDir makes the one workspace of a templated root when it is not there, and
@@ -105,6 +108,27 @@ type CreateConfig struct {
 type WorkspaceSessions interface {
 	WorkDir(ctx context.Context, root, subdir string) (dir, workspaceID string, err error)
 	RootOf(dir string) (root string, ok bool)
+}
+
+// RootResolvers is the optional part of WorkspaceSessions that reads the bound workspaces once per call: the caps then ask it for every session of the listing instead of RootOf
+// reading the records for each one.
+type RootResolvers interface {
+	RootResolver(ctx context.Context) (func(dir string) (root string, ok bool), error)
+}
+
+// Bindings is what create_session needs of the project bindings (ADR-022 A1 WP1, D114): a root that is not a configured lifecycle root may be the root of a workspace bound to a cloned
+// project. Bound says, at call time and never from a cache: found is false when no workspace is bound at that path (another rule decides it); found with a reason (a closed word of
+// internal/wsbind) means a binding exists but is not admitted now (inert), and the call is refused with that word; found without a reason is the root to use, a lifecycle.Root made by
+// the binding layer (Bound true, mode create, the default caps, the binding's template).
+type Bindings interface {
+	Bound(ctx context.Context, root string) (r lifecycle.Root, found bool, reason string)
+}
+
+// SetBindings installs the project bindings, before the tool is served. nil (never set) keeps every root that is not configured refused.
+func (c *CreateConfig) SetBindings(b Bindings) {
+	if c != nil {
+		c.bind = b
+	}
 }
 
 // SetWorkspaces installs the workspace source, before the tool is served. nil (never set) keeps every templated root refused.
@@ -381,6 +405,18 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 		if c.cfg.Roots[i].Path == a.Root {
 			root = &c.cfg.Roots[i]
 			ev.rootIdx = i
+		}
+	}
+	if root == nil && c.bind != nil {
+		// ADR-022 A1: the root of a workspace bound to a cloned project is admitted next to the configured roots, from the records at this call. A binding that is not admitted now (the
+		// project paused or gone, its directory replaced, its remote changed) is refused with the closed word and never used.
+		br, found, reason := c.bind.Bound(ctx, a.Root)
+		switch {
+		case found && reason != "":
+			return nil, execution.Fail("FORBIDDEN", "the project of this root is not admitted for a workspace: "+reason)
+		case found && br.Bound && br.Path == a.Root && br.Template != "":
+			root = &br
+			ev.project = filepath.Base(br.Path)
 		}
 	}
 	if root == nil {

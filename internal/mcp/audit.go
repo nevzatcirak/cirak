@@ -262,6 +262,9 @@ func (s *Server) auditCreate(ctx context.Context, ev *createEvidence, a args, ou
 	if ev.rootIdx >= 0 {
 		attrs = append(attrs, "root_id", ev.rootIdx)
 	}
+	if ev.project != "" { // ADR-022 A1: the project of a bound root (a registry name, never a path)
+		attrs = append(attrs, "project", ev.project)
+	}
 	sessionID := ""
 	if o, ok := out.(CreateOutput); ok {
 		sessionID = auditSession(o.SessionID)
@@ -308,6 +311,9 @@ func (s *Server) auditCreate(ctx context.Context, ev *createEvidence, a args, ou
 	}
 	if ev.replay && err != nil {
 		attrs = append(attrs, "replay", true)
+	}
+	if ev.refusal != "" {
+		attrs = append(attrs, "refusal", ev.refusal) // a closed word of the workspace provider, never free text
 	}
 	attrs = append(attrs, "principal", s.auditPrincipal())
 	slog.Info("session create", attrs...)

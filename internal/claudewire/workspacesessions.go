@@ -352,25 +352,26 @@ func (h *Harness) SetWorkspaceRootCheck(f WorkspaceRootCheckFunc) {
 	}
 }
 
-// checkWorkspaceRoot is the workspace half of CheckRoot (D101 item 1). With workspaces it reads the registry on this call: a directory that is a registered workspace's work
-// directory, or below it, is asked of the Policy as the record's root plus the relative path; anything else inside a registered workspace's directory (its claude directory,
-// its own directory, an unclean spelling) is refused without asking. mine false: the directory is no registered workspace's and the host's check decides it.
-func (h *Harness) checkWorkspaceRoot(ctx context.Context, session, dir string) (ok, mine bool, err error) {
+// locateWorkspaceDir finds the registered workspace whose directory holds dir (D101 item 1). With workspaces it reads the registry on this call. mine false: dir is no registered
+// workspace's and the host's own rules decide it. mine true with ok false: dir is inside a workspace's state directory but is not a directory the workspace check may be asked about (its
+// claude directory, its own directory, an unclean spelling, a registry that cannot be read, an entry that is not the fixed shape): refused without asking anyone. ok true: root and rel
+// are the record's lifecycle root and the path below the work directory.
+func (h *Harness) locateWorkspaceDir(ctx context.Context, dir string) (root, rel string, ok, mine bool, err error) {
 	src := h.workspaceSource()
 	if src == nil {
-		return false, false, nil
+		return "", "", false, false, nil
 	}
 	if !cleanAbs(dir) { // a relative or unclean spelling is nobody's directory: never handed to the host's check while workspaces exist
-		return false, true, nil
+		return "", "", false, true, nil
 	}
 	dirs, err := src(ctx)
 	if err != nil {
-		return false, true, errWorkspaces
+		return "", "", false, true, errWorkspaces
 	}
 	known := h.stateDirsKnown()
 	for _, w := range dirs {
 		if !w.valid() && !known { // without the state directories a malformed entry cannot be fenced off: closed
-			return false, true, errWorkspaces
+			return "", "", false, true, errWorkspaces
 		}
 	}
 	for _, w := range dirs {
@@ -381,21 +382,48 @@ func (h *Harness) checkWorkspaceRoot(ctx context.Context, session, dir string) (
 		if dir != base && !strings.HasPrefix(dir, base+"/") {
 			continue
 		}
-		rel, inWork := strings.CutPrefix(dir, w.Work)
-		if !inWork || rel != "" && rel[0] != '/' || !cleanAbs(w.Root) || w.Root == "/" {
-			return false, true, nil
+		r, inWork := strings.CutPrefix(dir, w.Work)
+		if !inWork || r != "" && r[0] != '/' || !cleanAbs(w.Root) || w.Root == "/" {
+			return "", "", false, true, nil
 		}
-		f, _ := h.wsRootCheck.Load().(WorkspaceRootCheckFunc)
-		if f == nil {
-			return false, true, nil
-		}
-		ok, err := f(ctx, session, w.Root, strings.TrimPrefix(rel, "/"))
-		return ok, true, err
+		return w.Root, strings.TrimPrefix(r, "/"), true, true, nil
 	}
 	if h.underStateDir(dir) { // under the state directory but no registered workspace's work directory: refused, never the host's to decide (#1647 P3-1)
+		return "", "", false, true, nil
+	}
+	return "", "", false, false, nil
+}
+
+// checkWorkspaceRoot is the workspace half of CheckRoot (D101 item 1): a directory that is a registered workspace's work directory, or below it, is asked of the Policy as the record's
+// root plus the relative path; anything else inside a registered workspace's directory is refused without asking. mine false: the directory is no registered workspace's and the host's
+// check decides it.
+func (h *Harness) checkWorkspaceRoot(ctx context.Context, session, dir string) (ok, mine bool, err error) {
+	root, rel, found, mine, err := h.locateWorkspaceDir(ctx, dir)
+	if !mine || err != nil || !found {
+		return false, mine, err
+	}
+	f, _ := h.wsRootCheck.Load().(WorkspaceRootCheckFunc)
+	if f == nil {
 		return false, true, nil
 	}
-	return false, false, nil
+	ok, err = f(ctx, session, root, rel)
+	return ok, true, err
+}
+
+// ClientDir is the directory a client is told for a session directory (task #1842): a registered workspace's session directory is shown as its lifecycle root plus the path below the
+// work directory, `<root>[/<rel>]`, which is the directory the session has in the container's own terms and the one the lifecycle caps count under; a directory that is no workspace's
+// is itself; a directory inside a workspace's state directory that cannot be translated is "", never the state directory's path (the Bridge's own layout is not told to a client).
+func (h *Harness) ClientDir(ctx context.Context, dir string) string {
+	root, rel, ok, mine, err := h.locateWorkspaceDir(ctx, dir)
+	switch {
+	case err != nil || mine && !ok:
+		return ""
+	case !mine:
+		return dir
+	case rel == "":
+		return root
+	}
+	return root + "/" + rel
 }
 
 // inWorkspaceClaudeDir reports whether a transcript path lies under `projects/` of a registered workspace's claude directory. It asks the registry on every call: a workspace that

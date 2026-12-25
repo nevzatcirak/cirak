@@ -41,22 +41,28 @@ type Container struct {
 	Image  string
 	State  string // created, running, exited, dead
 	Body   map[string]any
+	// ExitCode is what a container that has ended answers (State.ExitCode of its inspect).
+	ExitCode int
 }
 
 type Daemon struct {
-	t              *testing.T
-	P              Paths
-	Socket         string
-	Mu             sync.Mutex
-	Reqs           []Request
-	Containers     map[string]*Container
-	stopCh         map[string]chan struct{} // closed when the container stops (ContainerDone)
-	Networks       map[string]map[string]any
-	Connected      map[string][]string // network name -> the containers connected to it after creation
-	Rootless       bool
-	ImageUser      string
-	NoImage        bool
-	FailAll        bool
+	t          *testing.T
+	P          Paths
+	Socket     string
+	Mu         sync.Mutex
+	Reqs       []Request
+	Containers map[string]*Container
+	stopCh     map[string]chan struct{} // closed when the container stops (ContainerDone)
+	Networks   map[string]map[string]any
+	Connected  map[string][]string // network name -> the containers connected to it after creation
+	Rootless   bool
+	ImageUser  string
+	NoImage    bool
+	FailAll    bool
+	// ImageStays makes the image's own command a long-lived one (an operator's `sleep infinity` image); the default is a Debian image, whose `bash` ends at once without a terminal.
+	ImageStays bool
+	// OldWrapper makes the volume's wrapper one that has no `idle` command: a container whose main process is `cirak-ws-run idle` ends at once with the wrapper's refusal, 125.
+	OldWrapper     bool
 	FailOn         string // "METHOD /path-suffix": answer 500 to that request
 	FailExecStart  bool   // the start of every exec answers 500
 	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
@@ -348,6 +354,10 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.State = "running"
+		if code, ends := d.endsAtOnce(c); ends { // IDLE-MAIN: a body with no long-lived command ends right after its start, as a daemon's container does
+			c.State, c.ExitCode = "exited", code
+			d.closeStop(c.Name)
+		}
 		w.WriteHeader(204)
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/stop"):
 		c := d.Containers[strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/stop")]
@@ -385,7 +395,7 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]string{"message": "no such container"})
 			return
 		}
-		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels, "User": c.Body["User"]}, "State": d.stateOf(c)}
+		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels, "User": c.Body["User"], "Cmd": c.Body["Cmd"], "Entrypoint": c.Body["Entrypoint"]}, "State": d.stateOf(c)}
 		if hc, ok := c.Body["HostConfig"].(map[string]any); ok { // what a daemon reports of the settings the container was created with
 			rep := map[string]any{}
 			for _, k := range []string{"Privileged", "CapAdd", "CapDrop", "SecurityOpt", "ReadonlyRootfs", "NetworkMode", "PidMode", "IpcMode", "UsernsMode", "Devices", "Binds"} {

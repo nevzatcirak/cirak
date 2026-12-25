@@ -22,6 +22,7 @@ type run struct {
 	model                string                // the effective per-run model (ADR-030 S3), "" when none is configured
 	transcript           string                // single-user mode: the admitted transcript path (the --resume value)
 	adm                  *claudecode.Admitted  // single-user root admission: the resolved directory, transcript and chain
+	startRefusal         string                // the closed word of a Spawner refusal before any exec (StartRefusal); read only after done
 	create               bool                  // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
 	workerRoot           string                // ADR-035 S2: the worker root of a worker run or of a create under a worker root, "" otherwise
 	worker               *claudecode.WorkerRun // ADR-035 S2: the worker run computed by the preflight; nil for every read-only run
@@ -449,6 +450,10 @@ func (e *Executor) work(r *run, prompt string) {
 	}
 	child, err := e.cfg.Spawner.Start(Spec{Path: e.cfg.Wrapper, Argv: argv, Env: env, Dir: r.root})
 	if err != nil {
+		var sr StartRefusal
+		if errors.As(err, &sr) {
+			r.startRefusal = sr.StartRefusedWord()
+		}
 		r.feed(claudecode.Step{Kind: claudecode.StepSpawnFailed})
 		return
 	}

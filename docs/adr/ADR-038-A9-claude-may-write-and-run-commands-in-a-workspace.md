@@ -1,7 +1,7 @@
-# ADR-038 Amendment A8: Claude may write and run commands in a workspace, by template (D119)
+# ADR-038 Amendment A9: Claude may write and run commands in a workspace, by template (D119)
 
-Date: 2026-12-25. Status: **PROPOSED** (task #1858, WS-WRITE). Decision D119 on #117: **in a workspace the container is the boundary; no bubblewrap there. The host rule does not change.** It
-extends ADR-038 A2 (the Claude spawner in the container) and ADR-038 U6 (the in-container sandbox probe); it replaces nothing for any run that is not a `work` run. Not for rc.21: the next release.
+Date: 2026-12-25. Status: **PROPOSED** (task #1858, WS-WRITE; renumbered A8 to A9 by task #1872 so it merges beside ADR-038 A8 of #1867, the design record for hiding the Claude token; amended by task #1873: D121, the main-process check). Decision D119 on #117: **in a workspace the container is the boundary; no bubblewrap there. The host rule does not change.** It
+extends ADR-038 A2 (the Claude spawner in the container) and ADR-038 U6 (the in-container sandbox probe); it replaces nothing for any run that is not a `work` run. Decision D121 on #117: `rights: work` with the OpenCode harness is refused at load.
 
 ## 1. What changes, in one paragraph
 
@@ -12,6 +12,7 @@ argv that is not the work argv.
 ## 2. The key, and how rights change
 
 - `templates.json` (format 2) takes one closed key, `rights`: `"read"` (the default when the key is absent) or `"work"`. Any other value, a number, `null` or a second spelling is a load error.
+- A template with `rights: work` and the `opencode` harness is a **load error** (D121): the OpenCode provider keys would be readable by the shell. `claudecode` alone loads.
 - `cirak config check` prints one **warning** per `work` template and says the D119 risk (section 6). It is a warning, not an error: it is the operator's choice.
 - A workspace keeps the rights it was made with. The container carries the label `cirak.rights=work` from its creation. **Effective rights = the label says `work` AND the template still says
   `work`.** So a template changed to `read` narrows every workspace at the next run; a template changed to `work` widens **nothing** that exists: a workspace made as read-only never becomes
@@ -25,7 +26,7 @@ The decision is made from the workspace's record (label, template) and the **ins
 |---|---|
 | `workspace_work_off` | the workspace has no `work` rights (label missing or template not `work`), or the run is a **host** run: the router refuses the work argv on any route that is not a Docker workspace |
 | `workspace_work_proxy` | the provider has no egress proxy, or the workspace's proxy container is not there |
-| `workspace_work_body` | the container is not the pinned work body: capabilities not all dropped, `no-new-privileges` missing, a user that is not the numeric non-root one, a mount that is not on the allowlist (below), a writable settings file, a privileged or host-namespace setting |
+| `workspace_work_body` | the container is not the pinned work body: capabilities not all dropped, `no-new-privileges` missing, a user that is not the numeric non-root one, a main process that is not the provider's (`cirak-ws-run idle` as Cmd and no ENTRYPOINT, IDLE-MAIN D118, read from the inspected container whenever the provider has the parts volume), a mount that is not on the allowlist (below), a writable settings file, a privileged or host-namespace setting |
 
 The pinned work body adds `no-new-privileges` (read-only workspaces keep their body, so their containers do not change). The mount allowlist is exact: `/work` (read-write), `/home/ws/.claude`
 (read-write), its `settings.json` (read-only), `/run/secrets/opencode`, `/run/secrets/claude_oauth_token`, `/home/ws/.gitconfig`, the code directory when the template serves code, the apps mount.
@@ -69,16 +70,17 @@ says so.
 
 ## 7. DESIGN-QUESTIONS (not decided here)
 
-- **WS-WRITE-DQ-1: the work profile can read the workspace's own credentials.** The Claude token file is mounted because the CLI needs it, and a shell can print it. Options: (1) accept it,
-  with the token scoped to the workspace's own account and rotated, as D119 reads *(recommended now; this PR)*; (2) deliver the token through a local helper the CLI calls (`apiKeyHelper`) so no
-  file holds it, which needs a verified CLI behaviour and a slice of its own; (3) refuse `work` for a profile that has any secret other than the token. This PR does (1): the allowlist of section 3 admits the token file and the OpenCode secret mount, and nothing else under `/run/secrets`.
-- **WS-WRITE-DQ-2: a `work` profile that mounts OpenCode provider keys.** The rendered OpenCode config (with inlined provider keys) is on the allowlist, so a work run's shell can read it. Say
-  whether a `work` template may carry the `opencode` harness at all (recommended: no; refuse it at load, a small follow-up), or whether the keys are accepted like the Claude token.
+- **WS-WRITE-DQ-1: the work profile can read the workspace's own credentials.** The Claude token file is mounted because the wrapper needs it, and a shell can print it. This is the risk
+  D119 accepted. ADR-038 A8 (#1867, TOKEN-HIDE) is the follow-up: TH1 (the scrub, which this PR already sets in the run's environment), TH2 (the token by frame, no file: the allowlist here
+  does not require the token mount, so it stays valid when TH2 removes it), TH3 (non-dumpable CLI), TH4 (limits). Nothing here contradicts A8; nothing of TH2 to TH4 is built here.
+  Recommendation: accept D119's state and take A8's slices in its order.
+- **WS-WRITE-DQ-2 (answered by D121).** A `work` template with the `opencode` harness is refused at load; the rendered OpenCode config is therefore never in a work workspace.
 - **WS-WRITE-DQ-3: limits for coding runs.** A coding run needs more turns than a read-only one. This PR keeps the read-only defaults so nothing widens silently; a template-level `max_turns`
   would be a second key and is left to the maintainer.
 
-## 8. Known conflicts
+## 8. Tests, and a note on conflicts
 
-PR #1853 (SANDBOX-CREATE) changes the same probe condition in `spawner.Start`: it reads `!singleUser && !IsToolless` there, and this PR adds the work branch before it
-(`if IsWorkArgv { checkWorkStart } else if !singleUser {probe}`); the two merge as a textual conflict of one line, not a logical one (a toolless create is neither). The rehearsal test of #1850 is
-not on `main`; the rehearsal here is `cmd/cirak/wse2e_test.go`'s own.
+The work step of the whole-path rehearsal (#1842, `cmd/cirak/wsrehearsal_work_test.go`, over the MCP client): a work template creates, a prompt writes a file and runs a command in the container,
+a second prompt sees the file, a restart still does; a read template in the same Bridge cannot write, says `read`, and the work argv is refused `workspace_work_off` before an exec; a workspace
+whose container has no rights label (made before this release, or by hand) says `read`. #1853's tool-less create (no probe) and this PR's work branch are a union in `spawner.Start`: tool-less
+create and work runs are not probed, every other argv still is. `cmd/cirak/wse2e_test.go` keeps its own tests; the work-rights ones are in the rehearsal file.

@@ -118,6 +118,9 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if err := workspace.CheckEgressProxy(s, ts); err != nil { // D106: the last check, so that every older refusal keeps its own words
 		return workspace.Settings{}, nil, err
 	}
+	if err := workspace.CheckDefaultTemplate(s, ts); err != nil { // ADR-022 A1 WP1 (D117)
+		return workspace.Settings{}, nil, err
+	}
 	return s, ts, nil
 }
 
@@ -146,6 +149,19 @@ func nestedOrSame(a, b string) bool {
 	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/") || strings.HasPrefix(b, strings.TrimSuffix(a, "/")+"/")
 }
 
+// defaultTemplateLines says what workspace.default_template means (ADR-022 A1 section 4, D117). Unset is the product's default and says what that costs Chat. A template other than
+// `untrusted` is a warning: every project under projects.remote_allow would be built with that template's build files, which is the operator's trust statement about them.
+func defaultTemplateLines(rep *report, s workspace.Settings) {
+	switch {
+	case s.DefaultTemplate == "":
+		rep.ok("workspace.default_template is not set: Chat opens only the projects that are already bound to a workspace")
+	case workspace.DefaultTemplateTrustsBuildFiles(s):
+		rep.warn("workspace.default_template %s is not untrusted: every project under projects.remote_allow that Chat binds is built with this template's build files (devcontainer.json, Dockerfile, hooks), which is your statement that you trust them; keep projects.remote_allow to the organisations you trust, or use untrusted (build files ignored, no secret, so no push)", s.DefaultTemplate)
+	default:
+		rep.ok("workspace.default_template untrusted: a project that Chat binds ignores its own build files and holds no secret (Claude Code has no login in it)")
+	}
+}
+
 func checkWorkspace(rep *report, env func(string) string, uid int) {
 	checkWorkspaceWith(rep, env, uid, prodWorkspaceDeps())
 }
@@ -158,6 +174,7 @@ func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspa
 	}
 	warnWorkRights(rep, ts)
 	if s.Provider == "docker" {
+		defaultTemplateLines(rep, s)
 		profileSecretsGateLines(rep, s.ProfileGate)
 		checkWorkspaceProfiles(rep, env, ts, s.ProfileGate)
 		rep.ok("workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)")

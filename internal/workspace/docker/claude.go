@@ -282,22 +282,24 @@ func singleUser(argv []string) bool {
 func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	body, err := s.mapSpec(sp)
 	if err != nil {
-		return nil, err
+		return nil, refusedBeforeExec(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	// AG1: no Claude starts in a workspace without the agent's fresh "none" for the run's own directory (fail closed, before any exec of the run).
 	if _, err := s.p.agentCheck(s.id).Holders(ctx, body.WorkingDir); err != nil {
-		return nil, holderRefusal(err)
+		return nil, refusedBeforeExec(holderRefusal(err))
 	}
+	// The tool sandbox is asked for by a run that can execute or write. The single-user profile has its own settings document; the create bootstrap has no tool at all
+	// (claudecode.IsToolless, a closed rule over the whole argv); a work run (WS-WRITE, D119) has the container as its boundary and its own checks instead of the probe.
+	// Everything else, including every argv none of these rules knows, is probed.
 	if claudecode.IsWorkArgv(sp.Argv) {
-		// WS-WRITE (D119): no tool sandbox in a workspace, the container is the boundary; the rights were decided from the record and the container when this spawner was made
 		if err := s.checkWorkStart(sp.Argv); err != nil {
 			return nil, err
 		}
-	} else if !singleUser(sp.Argv) {
+	} else if !singleUser(sp.Argv) && !claudecode.IsToolless(sp.Argv) {
 		if err := s.probe(ctx); err != nil {
-			return nil, err
+			return nil, refusedBeforeExec(err)
 		}
 	}
 	// the processes that are there before this run: they are not its (ADR-038 A7). A list that cannot be read leaves the baseline nil, and the witness then proves nothing.
@@ -332,6 +334,22 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 		c.pid = i.Pid
 	}
 	return c, nil
+}
+
+// startRefused is a refusal before any exec of the run existed (runner.StartRefusal): its closed word is the workspace error's reason.
+type startRefused struct{ we *workspace.Error }
+
+func (e *startRefused) Error() string            { return e.we.Error() }
+func (e *startRefused) Unwrap() error            { return e.we }
+func (e *startRefused) StartRefusedWord() string { return e.we.Reason }
+
+// refusedBeforeExec marks a closed workspace error returned before the run's own exec was created; any other error is returned as it is.
+func refusedBeforeExec(err error) error {
+	var we *workspace.Error
+	if errors.As(err, &we) && we.Reason != "" {
+		return &startRefused{we}
+	}
+	return err
 }
 
 var errSandbox = &workspace.Error{Code: workspace.CodeForbidden, Reason: "workspace_sandbox"}

@@ -59,6 +59,14 @@ type Spawner interface {
 	Start(Spec) (Child, error)
 }
 
+// StartRefusal is the error of a Spawner.Start that was refused BEFORE any exec of the run existed (SANDBOX-CREATE, task #1841): nothing ran and nothing can have been written, so
+// the refusal is definite and carries a closed word. A create the Spawner refuses so starts no bootstrap child and may be retried with the same key; every other Start error
+// keeps its meaning (a child may exist).
+type StartRefusal interface {
+	error
+	StartRefusedWord() string
+}
+
 // ContainerPreflighter is a Spawner that sends some runs into a container (D97 item 2, task #1585). ContainerPreflight reports whether a run in dir is one of them and, if
 // so, the check that replaces the host command file check for it: the preflight of what the container really gets. A dir it does not send anywhere but the host is not
 // its (ok false), and the runner's host checks apply unchanged.

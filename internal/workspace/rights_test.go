@@ -35,3 +35,29 @@ func TestTheRightsKeyIsClosedAndReadByDefault(t *testing.T) {
 		t.Error("format 1 accepted rights")
 	}
 }
+
+// D121 (on #117): a template that may write and run commands never carries the opencode harness, at load; the same template with rights read, or work with claudecode alone, loads.
+func TestRightsWorkIsRefusedWithTheOpenCodeHarnessAtLoad(t *testing.T) {
+	file := func(harnesses, rights string) []byte {
+		return []byte(`{"formatVersion":2,"templates":{"t":{"version":1,"image":"registry.example/x@sha256:` + strings.Repeat("a", 64) + `","harnesses":` + harnesses + `,` +
+			`"limits":{"cpus":1,"memory_mib":512,"pids":64,"disk_gib":1}` + rights + `}}}`)
+	}
+	for _, c := range []struct {
+		h, r string
+		ok   bool
+	}{
+		{`["claudecode"]`, `,"rights":"work"`, true},
+		{`["opencode"]`, `,"rights":"work"`, false},
+		{`["claudecode","opencode"]`, `,"rights":"work"`, false},
+		{`["opencode","claudecode"]`, `,"rights":"work"`, false},
+		{`["opencode"]`, `,"rights":"read"`, true},
+		{`["claudecode","opencode"]`, ``, true},
+	} {
+		_, err := ParseTemplates(file(c.h, c.r))
+		if (err == nil) != c.ok {
+			t.Errorf("%s %s: %v", c.h, c.r, err)
+		} else if err != nil && !strings.Contains(err.Error(), "D121") {
+			t.Errorf("%s %s: the refusal does not name D121: %v", c.h, c.r, err)
+		}
+	}
+}

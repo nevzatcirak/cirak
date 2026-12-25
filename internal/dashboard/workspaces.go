@@ -83,6 +83,8 @@ var workspaceReasonSentences = map[string]string{
 	"workspace_busy":                  "An agent is still working in it. Wait, or stop the run first.",
 	"workspace_ownership":             "The folders of this workspace are not owned the way Cirak expects, so it was not started. The operator checks the state directory once (docs/runbooks/ADR-038-A1-docker-live-check.md). A workspace made before CONTAINER-UID shows this too: delete it and create it again.",
 	"app_cannot_run":                  "A Cirak part does not run in this workspace's image, so it was not started. Pick a template with the standard worker image, or have the operator rebuild the image (deploy/cirak-worker/README.md).",
+	"container_exited":                "The workspace's container ended right after it started, so nothing was run by this start. Stop it and start it again once; if it ends again, the operator checks the worker image and the parts volume, and a workspace made before this release is deleted and made again, because its container cannot be changed (docs/runbooks/ADR-038-W7-live-check.md 3.1).",
+	"wrapper_old":                     "The parts volume holds an older wrapper that cannot be the container's main process. The operator rebuilds the volume, pins it again and makes the workspace again (docs/runbooks/ADR-038-A1-docker-live-check.md 3.1).",
 	"profile_invalid":                 "A setting of the profile is outside what a workspace accepts. Open the profile, fix the field named there, then start again.",
 	"workspace_has_stashes":           "Delete is blocked: the workspace has stashed changes. Nothing was removed.",
 	"workspace_export_unverified":     "Delete is blocked: the export of its files could not be verified. Nothing was removed.",

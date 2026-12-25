@@ -214,6 +214,16 @@ func (p *Policy) AllowsWorkspace(ctx context.Context, id, root, rel string) (boo
 	return p.AllowsContext(ctx, id, root)
 }
 
+// AllowsBoundWorkspace is AllowsWorkspace for the workspace of a cloned project (ADR-022 A1 WP1): its root is <projects.clone_root>/<name>, under no approved root, so the Policy's
+// directory check cannot decide it. The session gate (Admits) and the clean relative path stay the Policy's; the decision about the root is the caller's admit, which the binding
+// layer answers from the registry, the remote and the directory identity at this call.
+func (p *Policy) AllowsBoundWorkspace(ctx context.Context, id, root, rel string, admit func(ctx context.Context, root string) bool) bool {
+	if p == nil || admit == nil || !p.Admits(id) || !cleanRelative(rel) {
+		return false
+	}
+	return admit(ctx, root)
+}
+
 // cleanRelative accepts "" or a clean relative path that does not leave its base: no leading "/", no "." or ".." component, no NUL.
 func cleanRelative(rel string) bool {
 	if rel == "" {

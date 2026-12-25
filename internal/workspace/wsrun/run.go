@@ -33,9 +33,11 @@ type Options struct {
 	ProbeCmd     []string
 	// TokenFile is where this process reads the token file (ADR-038 A2 HP3, option A); empty means ClaudeTokenFile, the only path the command line may name. Tests give their own.
 	TokenFile string
-	// Dial is how `relay` reaches its port (ADR-038 A3 UP1); nil means the real dial. The relay asks it for exactly "tcp" and 127.0.0.1:<port> of the closed list, nothing else:
-	// it is the seam for tests, which answer that one address with a listener of their own.
+	// Dial is how `relay` reaches its port (ADR-038 A3 UP1); nil means the real dial. The relay asks it for exactly "tcp" and 127.0.0.1:<port>, then [::1]:<port> only when that
+	// failed (A5 PT5), nothing else: it is the seam for tests, which answer those addresses with a listener of their own.
 	Dial func(network, addr string) (net.Conn, error)
+	// ProcNet is the socket tables `listening` reads (A5 PT5); nil means ProcNetTables, the container's own. Tests give fixtures.
+	ProcNet []string
 	// The CodeXxx fields are the seams of `serve-code` (A1 CS2); all zero in production. CodeBin is the program (default CodeServerBin); CodeEstablished counts the connections to
 	// code-server's port (default: the kernel's table); CodeTick is the polling step (default 5 s), CodeStartBound how long code-server may take to answer (default 60 s) and
 	// CodeIdleScale shortens the idle time of the command line (a test's: 0.001 makes 300 s last 0.3 s).
@@ -48,6 +50,8 @@ type Options struct {
 	// the pass interval, zero means half a second.
 	RepairDir  string
 	RepairTick time.Duration
+	// IdleReady is called once by `idle` after its signal handling is in place (a seam for tests that must create children after that moment; nil in production).
+	IdleReady func()
 	// RelayIdle ends a relay in which nothing crossed either way for this long. Zero means DefaultRelayIdle.
 	RelayIdle time.Duration
 }
@@ -91,8 +95,9 @@ const MaxDeadline = 7 * 24 * 3600
 // Run is the wrapper. argv is `run --deadline-seconds N -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code: 0 when it reaped the child and
 // wrote its marker (the child's own code, 128+n for a signal, is in the marker), 125 for a command line it refuses (nothing started) or a child whose status it could not
 // read, 127 for a child that did not start.
-// VersionLine is what `cirak-ws-run version` prints: the provider runs it in a started workspace to prove the wrapper runs from the volume in that image (ADR-038 A1 VP1).
-const VersionLine = "cirak-ws-run 1"
+// VersionLine is what `cirak-ws-run version` prints: the provider runs it in a started workspace to prove the wrapper runs from the volume in that image (ADR-038 A1 VP1). The start
+// probe asks only for exit 0; the number tells the operator which wrapper a volume holds: 2 relays application ports and has `listening` (ADR-038 A5 PT5), 1 does neither.
+const VersionLine = "cirak-ws-run 2"
 
 func Run(argv []string, o Options) int {
 	if len(argv) == 1 && argv[0] == "version" { // VP1: the start-time check that the wrapper itself runs from the volume in this image
@@ -104,11 +109,17 @@ func Run(argv []string, o Options) int {
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
 	}
+	if len(argv) > 0 && argv[0] == IdleCommand { // IDLE-MAIN: the container's main process: it waits, reaps what is reparented to it and ends on SIGTERM or SIGINT
+		return idle(argv, o)
+	}
 	if len(argv) > 0 && argv[0] == "serve-code" { // ADR-038 A1 CS2: serve-code <idle-seconds>, code-server started and stopped by this process
 		return serveCode(argv, o)
 	}
-	if len(argv) > 0 && argv[0] == "relay" { // ADR-038 A3 UP1: relay <port>, the port from the closed list, nothing else
+	if len(argv) > 0 && argv[0] == "relay" { // ADR-038 A3 UP1: relay <port>, one of the Bridge's two or an application port of the rule (A5 PT5), nothing else
 		return relay(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == "listening" { // ADR-038 A5 PT5: the application ports something listens on, for the card's suggestions
+		return listening(argv, o)
 	}
 	if len(argv) < 5 || argv[0] != "run" || argv[1] != "--deadline-seconds" {
 		return refuse(o)
@@ -199,3 +210,6 @@ func (f *sepFilter) seal(r Result) {
 func formatExit(err error) string {
 	return fmt.Sprintf("cirak-ws-run: the child did not start: %v\n", err)
 }
+
+// IdleCommand is the wrapper's command that is the main process of a workspace's container (IDLE-MAIN, ADR-038 7.3): `cirak-ws-run idle`.
+const IdleCommand = "idle"
