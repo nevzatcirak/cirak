@@ -43,7 +43,12 @@ type Registries struct {
 type Apps struct {
 	CodeServer, Agent, ClaudeCLI bool
 	Volume                       string
+	// CodeServerIdleMinutes is how long code-server runs with no open connection before it stops itself (ADR-038 A1 CS2): 5 to 480, 0 is not stated (DefaultCodeServerIdleMinutes).
+	CodeServerIdleMinutes int
 }
+
+// DefaultCodeServerIdleMinutes is the idle time of code-server when the template states none.
+const DefaultCodeServerIdleMinutes = 30
 
 var volumePin = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
@@ -184,7 +189,7 @@ func parseExtras2(f map[string]json.RawMessage, t *Template) error {
 		t.Registries = &r
 	}
 	if raw, ok := f["apps"]; ok {
-		m, err := strictObject(raw, []string{"code_server", "agent", "claude_cli", "volume"}, false)
+		m, err := strictObject(raw, []string{"code_server", "code_server_idle_minutes", "agent", "claude_cli", "volume"}, false)
 		if err != nil {
 			return errors.New("apps: " + err.Error())
 		}
@@ -193,12 +198,20 @@ func parseExtras2(f map[string]json.RawMessage, t *Template) error {
 				return errors.New("apps.volume must be a sha256 digest (sha256:<64 lower-case hex digits>)")
 			}
 		}
+		if _, ok := m["code_server_idle_minutes"]; ok {
+			if err := field(m, "code_server_idle_minutes", &t.Apps.CodeServerIdleMinutes); err != nil || t.Apps.CodeServerIdleMinutes < 5 || t.Apps.CodeServerIdleMinutes > 480 {
+				return errors.New("apps.code_server_idle_minutes must be a whole number of minutes from 5 to 480")
+			}
+		}
 		for k, dst := range map[string]*bool{"code_server": &t.Apps.CodeServer, "agent": &t.Apps.Agent, "claude_cli": &t.Apps.ClaudeCLI} {
 			if _, ok := m[k]; ok {
 				if err := field(m, k, dst); err != nil {
 					return errors.New("apps." + k + " must be true or false")
 				}
 			}
+		}
+		if t.Apps.CodeServerIdleMinutes > 0 && !t.Apps.CodeServer {
+			return errors.New("apps.code_server_idle_minutes needs apps.code_server to be true")
 		}
 	}
 	if raw, ok := f["lifecycle"]; ok {

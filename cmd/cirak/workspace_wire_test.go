@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -506,8 +508,11 @@ func TestTheRuntimeHasAnEnsurerForItsTemplatedRoots(t *testing.T) {
 	}
 }
 
-// ADR-038 A3 UP2: the exec relay is built in the provider and selected by nothing here: the Bridge never sets ExecRelay, so OpenCode and code-server stay refused until W7 shows the
-// daemon's exec behaviour. A change that wires it is a change of this test, with the review that goes with it.
+// ADR-038 A3 UP2, changed by A1 CS2: the exec relay is built in the provider and selected in exactly one place of the Bridge: the code-server key (workspace.code_server_exec_relay, off by
+// default), in workspaceruntime.go, for code-server only. OpenCode stays refused (workspace_opencode_not_wired, D95). A change that wires it elsewhere is a change of this test, with the
+// review that goes with it.
+var execRelayField = regexp.MustCompile(`\bExecRelay\b`)
+
 func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
 	ents, err := os.ReadDir(".")
 	if err != nil {
@@ -521,9 +526,44 @@ func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(b), "ExecRelay") {
+		n := strings.Count(string(b), "ExecRelay")
+		if e.Name() == "workspaceruntime.go" {
+			// exactly the code-server place: the key's value, the one field set from it, and no other mention
+			if n != 2 || !strings.Contains(string(b), "docker.CodeServerConfig{ExecRelay: true}") || !strings.Contains(string(b), "if s.CodeServerExecRelay {") {
+				t.Errorf("%s selects the exec relay in more than the code-server place (%d mentions)", e.Name(), n)
+			}
+			continue
+		}
+		if n != 0 {
 			t.Errorf("%s selects the exec relay", e.Name())
 		}
+	}
+	// the claim is about the whole Bridge, not only this directory (review #1746 P3-5): outside the provider's own package, the field is named nowhere else
+	root := "../../"
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || p == root+"internal/workspace/docker" || p == root+"cmd/cirak" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if execRelayField.Match(b) { // the provider's field CodeServerConfig.ExecRelay, not the setting's names (CodeServerExecRelay, EnvCodeServerExecRelay)
+			t.Errorf("%s mentions ExecRelay: the exec relay is selected in cmd/cirak/workspaceruntime.go only", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -558,5 +598,23 @@ func TestMainGivesTheClaudeHarnessTheRegisteredWorkspaces(t *testing.T) {
 	// task #1657: through installInto, which also gives it both spellings of the state directory
 	if !strings.Contains(readSource(t, "main.go"), "wsrt.installInto(claude)") || !strings.Contains(readSource(t, "workspaceruntime.go"), "c.SetWorkspaces(r.WorkspaceDirs)") {
 		t.Error("serve does not hand the registry's workspaces to the Claude harness")
+	}
+}
+
+// ADR-038 A1 CS2: the key is what turns the editor's exec relay on; unset or "0" leaves code-server unreachable, and nothing else of the configuration changes.
+func TestTheCodeServerKeyIsTheOnlyThingThatSelectsTheExecRelay(t *testing.T) {
+	if got := codeServerConfig(workspace.Settings{Provider: "docker"}); got != nil {
+		t.Fatalf("the key is off: %+v", got)
+	}
+	got := codeServerConfig(workspace.Settings{Provider: "docker", CodeServerExecRelay: true})
+	if got == nil || !got.ExecRelay || got.Upstream != nil || got.Listen != nil {
+		t.Fatalf("the key is on: %+v", got)
+	}
+	s, err := workspace.SettingsFromEnv(func(k string) string {
+		return map[string]string{"CIRAK_WORKSPACE_PROVIDER": "docker", "CIRAK_WORKSPACE_STATE_DIR": "/s", "CIRAK_WORKSPACE_ARTIFACT_DIR": "/a", "CIRAK_WORKSPACE_TEMPLATES_FILE": "/t.json",
+			"CIRAK_WORKSPACE_DOCKER_HOST": "unix:///run/user/1005/docker.sock", "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY": "1"}[k]
+	})
+	if err != nil || codeServerConfig(s) == nil {
+		t.Fatalf("%v %+v", err, s)
 	}
 }
