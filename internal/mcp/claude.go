@@ -60,6 +60,38 @@ type ClaudeRootAdmitter interface {
 	ListByRoot(ctx context.Context) ([]claudecode.Session, error)
 }
 
+// ClaudeRootChecker is the optional seam of an adapter that has its own identity check of a session directory (claudewire.Harness.CheckRoot): the workspace of a Docker workspace first (the
+// record's lifecycle root plus the path below its work directory, security.Policy.AllowsWorkspace), then the host's (security.Policy.AllowsContext). It is the check the runner applies to a
+// start, so the MCP server must ask the same one: asked of the Policy alone, a workspace's directory (`<state_dir>/<id>/work`, under no ACL root by design) is never allowed (task #1842).
+// An adapter without it is checked by the Policy as before.
+type ClaudeRootChecker interface {
+	CheckRoot(ctx context.Context, session, dir string) (bool, error)
+}
+
+// ClaudeDirTranslator is the optional seam that says what a client is told for a session's directory (claudewire.Harness.ClientDir): a workspace's session directory is its lifecycle root plus
+// the path below its work directory, never a path of the state directory; "" when it cannot be translated. An adapter without it is shown as it is.
+type ClaudeDirTranslator interface {
+	ClientDir(ctx context.Context, dir string) string
+}
+
+// claudeDirAllowed is the one admission of a Claude session's resolved directory, for the get, the send, the listing, the catalog, the dashboard and the archive: the adapter's own check when
+// it has one (the workspace's first, then the host's), the Policy's otherwise. Nothing is admitted that the workspace's own lifecycle root does not allow.
+func (s *Server) claudeDirAllowed(ctx context.Context, id, dir string) (bool, error) {
+	if rc, ok := s.Claude.(ClaudeRootChecker); ok {
+		return rc.CheckRoot(ctx, id, dir)
+	}
+	return s.Policy.AllowsContext(ctx, id, dir)
+}
+
+// claudeClientDir is the directory told to a client for a session directory: the adapter's translation when it has one (a workspace's session is shown under its root), else the directory.
+// The raw directory stays the one the server itself works with (the instruction files, the holder scan, the repository check); only what a client reads goes through here.
+func (s *Server) claudeClientDir(ctx context.Context, dir string) string {
+	if t, ok := s.Claude.(ClaudeDirTranslator); ok {
+		return t.ClientDir(ctx, dir)
+	}
+	return dir
+}
+
 // claudeSession authorizes a Claude session. A session on the operator allowlist must also be in the per-session ACL
 // (NOT_FOUND / FORBIDDEN otherwise, with no spawn; the Executor enforces the same at construction). In the single-user mode
 // a session that is not on the list may be admitted by root: the adapter resolves it per call, and the workspace check of
@@ -87,7 +119,7 @@ func (s *Server) claudeSession(ctx context.Context, id string) (claudecode.Sessi
 	default:
 		return claudecode.Session{}, execution.Fail("UPSTREAM_FAILURE", "the Claude Code session discovery could not complete within its budget")
 	}
-	allowed, e := s.Policy.AllowsContext(ctx, id, sess.Root)
+	allowed, e := s.claudeDirAllowed(ctx, id, sess.Root)
 	if e != nil {
 		return claudecode.Session{}, workspaceCheckUnavailable()
 	}
@@ -101,7 +133,7 @@ func (s *Server) claudeSession(ctx context.Context, id string) (claudecode.Sessi
 }
 
 func (s *Server) claudeView(ctx context.Context, sess claudecode.Session) Session {
-	v := Session{SessionID: sess.ID, NativeID: sess.UUID(), Harness: "claudecode", Directory: sess.Root, Title: sess.Label, State: s.Claude.State(sess.ID)}
+	v := Session{SessionID: sess.ID, NativeID: sess.UUID(), Harness: "claudecode", Directory: s.claudeClientDir(ctx, sess.Root), Title: sess.Label, State: s.Claude.State(sess.ID)}
 	// D70: a session that reads idle and whose native transcript ends with an unanswered question is waiting for input. Only "idle" is refined: a run of this Bridge, or
 	// an unknown outcome, is already a stronger statement and the transcript is not even read.
 	if v.State == "idle" {
@@ -136,7 +168,7 @@ func (s *Server) claudeRootSessions(ctx context.Context) ([]claudecode.Session, 
 		if !s.Policy.Admits(sess.ID) {
 			continue
 		}
-		if allowed, e := s.Policy.AllowsContext(ctx, sess.ID, sess.Root); e != nil || !allowed {
+		if allowed, e := s.claudeDirAllowed(ctx, sess.ID, sess.Root); e != nil || !allowed {
 			continue
 		}
 		out = append(out, sess)

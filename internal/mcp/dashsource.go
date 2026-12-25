@@ -628,11 +628,22 @@ func (d *dashSource) ClaudeTranscript(ctx context.Context, harness, id string) (
 	return out, nil
 }
 
+// clientDir is the directory a dashboard page is told for a Claude session directory: a workspace's session is shown under its lifecycle root, never under the state directory (task #1842).
+// The bound is the registry read of the adapter's translation; a directory that cannot be translated is shown as nothing.
+func (d *dashSource) clientDir(dir string) string {
+	if d.cl == nil || d.cl.Claude == nil {
+		return dir
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return d.cl.claudeClientDir(ctx, dir)
+}
+
 // claudeRow builds one Claude dashboard row: the directory, the title (the native label, else the first prompt), the live state,
 // the lifecycle root and the last activity, over the manager snapshot for the guard and the current execution.
 func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Session {
 	r := v.row("claudecode", sess.UUID(), sess.ID)
-	r.Root = sess.Root
+	r.Root = d.clientDir(sess.Root)
 	r.Title = sess.Label
 	title, at, execs, sumErr := d.claudeSummary(sess.ID)
 	if !at.IsZero() {
@@ -647,7 +658,7 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 		r.LastActivity = sess.Admitted.MTime
 	}
 	if d.roots != nil {
-		r.LifecycleRoot = d.roots.RootOf(sess.Root)
+		r.LifecycleRoot = d.roots.RootOf(r.Root) // the told directory: a workspace's session counts under its lifecycle root
 	}
 	r.Usage = d.claudeUsage(sess.ID)
 	r.Branch, r.Head = d.claudeBranchHead(sess)
