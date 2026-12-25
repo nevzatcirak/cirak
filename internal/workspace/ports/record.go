@@ -114,7 +114,9 @@ func ByMCP(client string) string {
 	return string(b)
 }
 
-// FromMCP reports whether the port was opened by Chat: its first visit is asked (ADR-038 A5 section 4, the interstitial) until Confirmed is set.
+// FromMCP reports whether the port was opened by Chat: its first visit is asked (ADR-038 A5 section 4, the interstitial) until Confirmed is set. It reads only the prefix, so every
+// writer of a port Chat opened (PT4, PT10) must use ByMCP, never a login: a Chat port written without `mcp:` would skip the interstitial (#1830 P3-3). A login spelled `mcp:x` is read
+// as Chat's, the stricter side.
 func (p Port) FromMCP() bool { return len(p.By) > 4 && p.By[:4] == "mcp:" }
 
 type wirePort struct {
@@ -127,7 +129,23 @@ type wirePort struct {
 	PublicUntil *string `json:"public_until"`
 }
 
-var portKeys = []string{"port", "opened", "by", "host_header", "siblings", "confirmed", "public_until"}
+var (
+	topKeys  = []string{"v", "ports"}
+	portKeys = []string{"port", "opened", "by", "host_header", "siblings", "confirmed", "public_until"}
+)
+
+// exactKeys is true when m has exactly the keys named, spelled exactly so: the count is part of the check (a key in another case is one more key, never the same one).
+func exactKeys(m map[string]json.RawMessage, names []string) bool {
+	if len(m) != len(names) {
+		return false
+	}
+	for _, k := range names {
+		if _, ok := m[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
 
 // Decode is the one strict decoder of the record: exactly `{"v":1,"ports":[...]}`, each entry exactly its seven keys, no duplicate key anywhere, at most MaxBytes and MaxPorts, every port
 // under the rule and none twice, every time an RFC 3339 instant in UTC to the second, `by` in its charset, host_header one of its two words. Anything else is ErrUnreadable.
@@ -135,16 +153,20 @@ func Decode(raw []byte) (Record, error) {
 	if len(raw) > MaxBytes || noDuplicateKeys(raw) != nil {
 		return Record{}, ErrUnreadable
 	}
-	var top struct {
-		V     *int               `json:"v"`
-		Ports *[]json.RawMessage `json:"ports"`
+	// the keys are read through a map, never a struct: encoding/json matches a struct's keys without regard to case and lets the last spelling win ("Ports", "portſ"), so the
+	// exact key set is checked here, as it is for an entry
+	var top map[string]json.RawMessage
+	if strictDecode(raw, &top) != nil || !exactKeys(top, topKeys) {
+		return Record{}, ErrUnreadable
 	}
-	if strictDecode(raw, &top) != nil || top.V == nil || *top.V != version || top.Ports == nil || len(*top.Ports) > MaxPorts {
+	var v int
+	var ports []json.RawMessage
+	if strictDecode(top["v"], &v) != nil || v != version || string(top["ports"]) == "null" || strictDecode(top["ports"], &ports) != nil || len(ports) > MaxPorts {
 		return Record{}, ErrUnreadable
 	}
 	var r Record
 	seen := map[int]bool{}
-	for _, pr := range *top.Ports {
+	for _, pr := range ports {
 		p, err := decodePort(pr)
 		if err != nil || seen[p.Port] {
 			return Record{}, ErrUnreadable
@@ -158,18 +180,14 @@ func Decode(raw []byte) (Record, error) {
 
 func decodePort(raw json.RawMessage) (Port, error) {
 	var keys map[string]json.RawMessage
-	if strictDecode(raw, &keys) != nil || len(keys) != len(portKeys) {
+	if strictDecode(raw, &keys) != nil || !exactKeys(keys, portKeys) {
 		return Port{}, ErrUnreadable
-	}
-	for _, k := range portKeys {
-		if _, ok := keys[k]; !ok {
-			return Port{}, ErrUnreadable
-		}
 	}
 	// a JSON null decodes as the zero value: for port, opened, by and host_header that value fails its own check below; siblings has no failing zero, so it must be a literal boolean
 	if s := string(keys["siblings"]); s != "true" && s != "false" {
 		return Port{}, ErrUnreadable
 	}
+	// the struct decoder folds case, but exactKeys has already held that the object has exactly the seven names, spelled exactly so: there is no other spelling for it to fold
 	var w wirePort
 	if strictDecode(raw, &w) != nil || !portrule.App(w.Port) || !ValidBy(w.By) || (w.HostHeader != HostOriginal && w.HostHeader != HostLocalhost) {
 		return Port{}, ErrUnreadable

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // ContainerBody is the create body of ADR-038 7.3, and nothing else: the struct has no field for a port, a device, a capability to add, a privileged flag, a network mode other
@@ -50,14 +51,14 @@ type mount struct {
 }
 
 // SecretInside reports whether a secret file's host path is a clean absolute path strictly inside the workspace's own directory `<state_dir>/<id>/` (review #1162 F3) and not
-// inside (or at) `work/` or `claude/`, the two directories the container writes to: a link planted there could make the daemon bind another file (review #1164 G1, D72 item 3).
+// inside (or at) `work/`, `claude/` or `code/`, the directories the container writes to: a link planted there could make the daemon bind another file (review #1164 G1, D72 item 3).
 func SecretInside(stateDir string, id workspace.ID, secret string) bool {
 	dir := filepath.Join(stateDir, string(id)) + "/"
 	if !(filepath.IsAbs(secret) && filepath.Clean(secret) == secret && len(secret) > len(dir) && secret[:len(dir)] == dir) {
 		return false
 	}
 	first, _, _ := strings.Cut(secret[len(dir):], "/")
-	return first != "work" && first != "claude"
+	return first != "work" && first != "claude" && first != "code"
 }
 
 // ContainerName and NetworkName are the names of a workspace's container and of its internal network.
@@ -78,6 +79,10 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 	}
 	if secret != "" {
 		m = append(m, mount{Type: "bind", Source: secret, Target: "/run/secrets/opencode", ReadOnly: true})
+	}
+	if t.Apps.CodeServer {
+		// CS2: code-server's settings, extensions and state survive a restart of the container, in the workspace's own directory; nothing is preinstalled in it
+		m = append(m, mount{Type: "bind", Source: filepath.Join(dir, "code"), Target: wsrun.CodeDataDir})
 	}
 	if appsDir != "" {
 		// VP1: Cirak's parts, read-only at a fixed path: a workspace can never write the volume, and any image works

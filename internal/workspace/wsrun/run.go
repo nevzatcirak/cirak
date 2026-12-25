@@ -38,6 +38,14 @@ type Options struct {
 	Dial func(network, addr string) (net.Conn, error)
 	// ProcNet is the socket tables `listening` reads (A5 PT5); nil means ProcNetTables, the container's own. Tests give fixtures.
 	ProcNet []string
+	// The CodeXxx fields are the seams of `serve-code` (A1 CS2); all zero in production. CodeBin is the program (default CodeServerBin); CodeEstablished counts the connections to
+	// code-server's port (default: the kernel's table); CodeTick is the polling step (default 5 s), CodeStartBound how long code-server may take to answer (default 60 s) and
+	// CodeIdleScale shortens the idle time of the command line (a test's: 0.001 makes 300 s last 0.3 s).
+	CodeBin         string
+	CodeEstablished func(port int) (int, error)
+	CodeTick        time.Duration
+	CodeStartBound  time.Duration
+	CodeIdleScale   float64
 	// RepairDir is the transcript tree whose group read bits the wrapper repairs while a run lives and before its end marker (CONTAINER-UID, repair_linux.go); empty: none. RepairTick is
 	// the pass interval, zero means half a second.
 	RepairDir  string
@@ -98,6 +106,9 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
+	}
+	if len(argv) > 0 && argv[0] == "serve-code" { // ADR-038 A1 CS2: serve-code <idle-seconds>, code-server started and stopped by this process
+		return serveCode(argv, o)
 	}
 	if len(argv) > 0 && argv[0] == "relay" { // ADR-038 A3 UP1: relay <port>, one of the Bridge's two or an application port of the rule (A5 PT5), nothing else
 		return relay(argv, o)

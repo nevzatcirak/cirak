@@ -26,6 +26,8 @@ func TestMain(m *testing.M) {
 
 func helper(mode string) int {
 	switch mode {
+	case "code-standin": // ADR-038 A1 CS2: the stand-in for code-server (servecode_linux_test.go)
+		return codeStandIn()
 	case "echo": // the child's stdin to its stdout, then exit 0
 		b, _ := io.ReadAll(os.Stdin)
 		_, _ = os.Stdout.Write(b)

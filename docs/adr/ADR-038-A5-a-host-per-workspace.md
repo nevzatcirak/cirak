@@ -478,6 +478,15 @@ bounds and the 20 requests per second are **starting values** chosen here to be 
   publication and refused when it is not the Bridge's private directory). (2) D112's one public port: `Publish` first removes every token file and clears the `public_until` of the records they
   name, writes the record, and writes the new token file **last**, so a token never names a record that does not say so. (3) An unreadable record is **never overwritten** by a change (every
   change answers `ErrUnreadable`); it stays closed until the operator removes it. (4) The package logs nothing: "logged once" of section 4 is the caller's (PT6, PT7).
+- **Review fixes (FIX-1818, task #1836; R1818-E #1830 and R1818-C #1829):** (1) **Key names are exact in case at every level.** `encoding/json`'s struct decoder matches keys without
+  regard to case and lets the last spelling win (`{"v":1,"ports":[],"Ports":[…]}` was read with the entry, `"portſ"` folds to `ports`), and the duplicate-key walker is exact, so neither saw it.
+  The top object and each entry are now read into a map whose key set must be exactly `v`, `ports` (and the seven entry keys); a key in another case is one more key, so the
+  struct that then reads an entry has no other spelling to fold. The count check is part of that and is pinned (`{…,"PORT":9999}` is a row). (2) The order "record first, token file last" is pinned by a `Publish` whose record write
+  fails: no token file exists. (3) **One check of the public directory on every path** (`openPublicDir`: no link at its last element, the Bridge's uid, mode exactly `0700`): `ReadPublic`,
+  `Expire`, the removals of a change and the write; before, only the write checked owner and mode. (4) The temporary files a crashed token write leaves in `public/` are not counted toward the
+  64-token bound (at most 1 024 names are read at all), and `Expire`, which runs under the one lock, removes them; any other name stays. (5) **For PT4, PT7 and PT10:** `FromMCP` is "the `by`
+  starts with `mcp:`", so a port Chat opens must always be written with `ByMCP` (never with a login), or it would skip the interstitial; a login spelled `mcp:x` is read as Chat's port, the
+  stricter side.
 - **Not wired yet:** nothing calls the store (the ports socket PT4, the provider PT6, the gate PT7 and the MCP tools PT10 will). No D-item was changed.
 
 ## As built: PT5, the wrapper's half (task #1812)

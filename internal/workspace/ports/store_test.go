@@ -3,6 +3,7 @@ package ports
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -557,5 +558,113 @@ func TestTheRecordHasOneWriterAndNothingElseWritesIt(t *testing.T) {
 	})
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
+	}
+}
+
+// FIX-1818 (#1830 P3-1, #1829 P3-3): the record is written first and the token file last, so a reader never finds a token whose record does not say so. A record write that fails
+// leaves no token file.
+func TestAPublishWhoseRecordWriteFailsLeavesNoTokenFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	s := newStore(t, wsA)
+	if _, err := s.Open(wsA, 3000, "nevzat", t0); err != nil {
+		t.Fatal(err)
+	}
+	before := mustRead(t, recPath(s, wsA))
+	dir := filepath.Join(s.StateDir, wsA)
+	_ = os.Chmod(dir, 0o500)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := s.Publish(wsA, 3000, tok, t0.Add(30*time.Minute), t0); err != ErrStore {
+		t.Errorf("publish with a record that cannot be written: %v", err)
+	}
+	_ = os.Chmod(dir, 0o700)
+	if _, err := os.Lstat(filepath.Join(s.StateDir, PublicDir, tok)); !os.IsNotExist(err) {
+		t.Errorf("a token file exists for a record that does not say so: %v", err)
+	}
+	if !bytes.Equal(before, mustRead(t, recPath(s, wsA))) {
+		t.Error("the record changed")
+	}
+	noTemp(t, dir)
+}
+
+// FIX-1818 (#1830 P3-2, #1829 P3-6): the public directory's owner and mode are checked on every path that opens it (ReadPublic, Expire, the removals of a change, the write),
+// not only when a token is written.
+func TestEveryPathRefusesAPublicDirectoryThatIsNotThePrivateOneOfTheBridge(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, pd string){
+		"mode 0755": func(t *testing.T, pd string) { _ = os.Chmod(pd, 0o755) },
+		"mode 0710": func(t *testing.T, pd string) { _ = os.Chmod(pd, 0o710) },
+		"another owner": func(t *testing.T, pd string) {
+			old := euid
+			euid = func() int { return old() + 1 }
+			t.Cleanup(func() { euid = old })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t, wsA)
+			if _, err := s.Open(wsA, 3000, "x", t0); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Publish(wsA, 3000, tok, t0.Add(time.Hour), t0); err != nil {
+				t.Fatal(err)
+			}
+			pd := filepath.Join(s.StateDir, PublicDir)
+			t.Cleanup(func() { _ = os.Chmod(pd, 0o700) })
+			spoil(t, pd)
+			if _, err := s.ReadPublic(tok); err != ErrUnreadable {
+				t.Errorf("ReadPublic: %v", err)
+			}
+			if err := s.Expire(t0.Add(2 * time.Hour)); err != ErrUnreadable {
+				t.Errorf("Expire: %v", err)
+			}
+			if err := s.Unpublish(wsA, 3000); err != ErrUnreadable {
+				t.Errorf("Unpublish (the removal of a change): %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(pd, tok)); err != nil {
+				t.Errorf("a path removed a token file of a directory it should not trust: %v", err)
+			}
+		})
+	}
+}
+
+// FIX-1818 (#1829 P3-5): the temporary files a crashed write leaves in the public directory are not counted toward the bound of its tokens, and Expire, which runs under the one
+// lock (so no write of this Bridge is in flight), removes them.
+func TestLeftoverTemporaryFilesNeitherFillTheBoundNorStay(t *testing.T) {
+	s := newStore(t, wsA)
+	if _, err := s.Open(wsA, 3000, "x", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Publish(wsA, 3000, tok, t0.Add(time.Hour), t0); err != nil {
+		t.Fatal(err)
+	}
+	pd := filepath.Join(s.StateDir, PublicDir)
+	for i := 0; i < maxPublicEntries+6; i++ {
+		name := fmt.Sprintf(".%s.%012x.tmp", tok, i)
+		if err := os.WriteFile(filepath.Join(pd, name), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.ReadPublic(tok); err != nil {
+		t.Errorf("ReadPublic: %v", err)
+	}
+	if err := s.Expire(t0); err != nil {
+		t.Fatalf("Expire with leftovers: %v", err)
+	}
+	ents, _ := os.ReadDir(pd)
+	if len(ents) != 1 || ents[0].Name() != tok {
+		t.Errorf("after Expire the public directory holds %d names, want only the token", len(ents))
+	}
+	if err := s.Unpublish(wsA, 3000); err != nil {
+		t.Errorf("Unpublish: %v", err)
+	}
+	// another name that is neither a token nor a temporary file of a write is not removed and not counted as a token
+	if err := os.WriteFile(filepath.Join(pd, "README"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Expire(t0); err != nil {
+		t.Errorf("Expire: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(pd, "README")); err != nil {
+		t.Errorf("a name that is not a leftover was removed: %v", err)
 	}
 }
