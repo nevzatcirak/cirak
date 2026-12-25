@@ -145,7 +145,8 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		"internal/workspace/registry.go":           {"ProfileFiles"},
 		"internal/workspace/workspace.go":          {"ReasonSpecConflict", "ReasonProfileUntrusted", "ReasonQuota"},
 		"internal/workspace/docker/grant_linux.go": {"func GrantTree(", "O_NOFOLLOW", "SameFile"},
-		"internal/mcp/archive_claude.go":           {"c.auth.Authorize(ctx, sess.Root, lifecycle.ModeArchive)"},
+		"internal/mcp/archive_claude.go":           {"c.admitArchive(ctx, name, sess.Root, ev)"}, // WP4: it was c.auth.Authorize(ctx, sess.Root, ...) before
+		"internal/mcp/archive_workspace.go":        {"c.auth.Authorize(ctx, dir, lifecycle.ModeArchive)", "c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf"},
 		"internal/mcp/archive.go":                  {"c.auth.Authorize(ctx, v.Directory, lifecycle.ModeArchive)"},
 		"internal/mcp/create_claude.go":            {"c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf"},
 		"internal/lifecycle/authz.go":              {"causeRootReplaced", "root_replaced", "causeNoRoot", "func (a *Authorizer) CheckRoot"},
