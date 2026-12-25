@@ -695,3 +695,13 @@ func TestCatalogListsProjectsByNameAndOneStateWordOnly(t *testing.T) {
 		t.Errorf("the lister has a method beyond the list")
 	}
 }
+
+// Review #1870 P3-3: a source that is hostile (a name that is not a project name, a state that is not one of the two words) is filtered by the catalog itself, not trusted.
+func TestTheCatalogFiltersAHostileProjectSource(t *testing.T) {
+	e := newCatalogEnv(t, nil)
+	e.s.Catalog.Projects = fakeProjectList{[]CatalogProject{{Name: "../x", State: "bound"}, {Name: "ok", State: "secret"}, {Name: "fine", State: "bindable"}}}
+	c := e.mustCall(args{})
+	if len(c.Projects) != 1 || c.Projects[0] != (CatalogProject{Name: "fine", State: "bindable"}) {
+		t.Errorf("%+v", c.Projects)
+	}
+}

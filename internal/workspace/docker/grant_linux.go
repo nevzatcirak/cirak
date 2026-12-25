@@ -156,6 +156,9 @@ func (g *granter) entry(r *os.Root, rel, name string) error {
 	if !os.SameFile(li, fi) || !fi.Mode().IsRegular() {
 		return ErrGrantSwapped
 	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || uint64(st.Nlink) != 1 { // on the descriptor, not on the name: a link made after the lookup is seen too
+		return ErrGrantLinked
+	}
 	perm := PermR | PermW
 	if fi.Mode().Perm()&0o100 != 0 {
 		perm |= PermX
