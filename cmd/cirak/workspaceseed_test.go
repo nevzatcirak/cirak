@@ -247,8 +247,17 @@ func TestTheSeedStartGuardRefusesACopyingOrUnreadableMarkerAndNothingElse(t *tes
 	if err := g(ctx, id); err == nil {
 		t.Error("a link as the marker was not refused")
 	}
-	if err := g(ctx, "../../etc"); err == nil {
-		t.Error("an invalid ID was not refused")
+	// an ID that is not an ID is never joined to the state directory: a sibling directory with a `done` marker must not be read through "../"
+	sib := state + "-sibling"
+	if err := os.Mkdir(sib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(sib)
+	os.WriteFile(filepath.Join(sib, "seed"), []byte("done\n"), 0o600)
+	for _, bad := range []workspace.ID{workspace.ID("../" + filepath.Base(sib)), "../../etc", "", "ws_short"} {
+		if err := g(ctx, bad); err == nil {
+			t.Errorf("the invalid ID %q was not refused", bad)
+		}
 	}
 	if err := g(ctx, workspaceIDFor("b1", "/srv/py")); err == nil {
 		t.Error("a workspace with no directory was not refused")

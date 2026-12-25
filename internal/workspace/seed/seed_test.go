@@ -910,7 +910,7 @@ func TestAStartDuringTheSeedIsSeenBeforeTheGrantAndBeforeDone(t *testing.T) {
 				asks++
 				if asks == startedAt {
 					if errMode {
-						return false, errors.New("the daemon cannot say")
+						return true, errors.New("the daemon cannot say") // an answer with an error is not a proof, whatever the bool says
 					}
 					return false, nil
 				}
