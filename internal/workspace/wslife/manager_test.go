@@ -1426,3 +1426,20 @@ func TestAStartOfAStoppedWorkspaceForgetsTheLeftoverAndAHealthRecheckDoesNot(t *
 		t.Fatalf("log %v left %d", w.log, w.act[wsA].Left)
 	}
 }
+
+// The health re-check of a container that has been running (the record says otherwise) is a "start" line too, but nothing started anew: what a run left is still there.
+func TestAHealthRecheckOfARunningContainerKeepsTheLeftover(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.status[wsA] = workspace.StatusRunning // the daemon says it runs; the record is behind
+	w.act[wsA] = Activity{LastActive: w.now, Left: 2}
+	if err := w.m.Prompt(context.Background(), wsA, func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if len(w.audit) == 0 || !strings.Contains(strings.Join(w.audit, "|"), "health_recheck") {
+		t.Fatalf("the re-check did not run: %q", w.audit)
+	}
+	if w.act[wsA].Left != 2 || w.has("forget") != 0 {
+		t.Fatalf("left %d, log %v", w.act[wsA].Left, w.log)
+	}
+}
