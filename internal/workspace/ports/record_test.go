@@ -85,6 +85,15 @@ func TestEveryOtherShapeIsUnreadable(t *testing.T) {
 		"empty":                ``,
 		"over 4 KiB":           big,
 		"entry not an object":  `{"v":1,"ports":[3000]}`,
+		// FIX-1818 (#1830 P2-1, #1829 P3-1/P3-2): keys are exact in case at every level; encoding/json's struct decoder folds case and lets the last spelling win
+		"top V twice in two cases":   `{"v":1,"ports":[],"V":1}`,
+		"top Ports replaces ports":   `{"v":1,"ports":[],"Ports":[` + goodEntry + `]}`,
+		"top Ports only":             `{"Ports":[` + goodEntry + `],"v":1}`,
+		"top long s folds to ports":  `{"v":1,"ports":[` + goodEntry + `],"port\u017f":[]}`,
+		"top V only":                 `{"V":1,"ports":[]}`,
+		"top PORTS only":             `{"v":1,"PORTS":[]}`,
+		"entry PORT replaces port":   rec(strings.Replace(goodEntry, `"public_until":null`, `"public_until":null,"PORT":9999`, 1)),
+		"entry Port instead of port": rec(strings.Replace(goodEntry, `"port":3000`, `"Port":3000`, 1)),
 	} {
 		if _, err := Decode([]byte(raw)); err != ErrUnreadable {
 			t.Errorf("%s: %v", name, err)

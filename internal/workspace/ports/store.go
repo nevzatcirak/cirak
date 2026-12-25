@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"sync"
 	"time"
@@ -65,7 +66,7 @@ func (s Store) ReadPublic(token string) (Public, error) {
 	if !wshost.ValidToken(token) {
 		return Public{}, ErrToken
 	}
-	dfd, err := openDir(filepath.Join(s.StateDir, PublicDir))
+	dfd, err := s.openPublicDir()
 	if errors.Is(err, unix.ENOENT) {
 		return Public{}, ErrNotOpen
 	}
@@ -213,12 +214,14 @@ func (s Store) Stopped(id string) error {
 	})
 }
 
-// Expire ends every publication whose end time is not after now, and removes a token file that is unreadable or names no open port. It is the Bridge timer's step; the gate also
-// asks Public.Active on every new connection, so a missed step cannot extend a public port.
+// Expire ends every publication whose end time is not after now (its token file is removed and the record's public_until cleared), removes a token file that is unreadable, and
+// removes the temporary files a crashed token write left. A readable token file that has not ended stays, even when its record no longer names the port open: the gate asks the
+// record too, so such a file serves nothing, and the change that closed the port removed its file. It is the Bridge timer's step; the gate also asks Public.Active on every new
+// connection, so a missed step cannot extend a public port.
 func (s Store) Expire(now time.Time) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	pdfd, err := openDir(filepath.Join(s.StateDir, PublicDir))
+	pdfd, err := s.openPublicDir()
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
@@ -226,9 +229,15 @@ func (s Store) Expire(now time.Time) error {
 		return ErrUnreadable
 	}
 	defer unix.Close(pdfd)
-	names, err := tokenNames(pdfd)
+	names, leftovers, err := tokenNames(pdfd)
 	if err != nil {
 		return err
+	}
+	// writeMu is held, so no token write of this Bridge is in flight: a temporary file of one is what a crash left
+	for _, n := range leftovers {
+		if err := unlinkAt(pdfd, n); err != nil {
+			return err
+		}
 	}
 	for _, t := range names {
 		raw, rerr := readPrivate(pdfd, t)
@@ -308,7 +317,7 @@ func (pub *publics) removeAll(s Store, id string, r *Record) error {
 
 // each removes the token files for which match is true; an unreadable token file is removed too (fail closed: it cannot name a port).
 func (pub *publics) each(match func(Public) bool) error {
-	pdfd, err := openDir(filepath.Join(pub.s.StateDir, PublicDir))
+	pdfd, err := pub.s.openPublicDir()
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
@@ -316,7 +325,7 @@ func (pub *publics) each(match func(Public) bool) error {
 		return ErrUnreadable
 	}
 	defer unix.Close(pdfd)
-	names, err := tokenNames(pdfd)
+	names, _, err := tokenNames(pdfd)
 	if err != nil {
 		return err
 	}
@@ -404,16 +413,30 @@ func (s Store) writePublic(f pubFile) error {
 	if err := unix.Mkdir(dir, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
 		return ErrStore
 	}
-	pdfd, err := openDir(dir)
+	pdfd, err := s.openPublicDir()
 	if err != nil {
 		return ErrStore
 	}
 	defer unix.Close(pdfd)
-	var st unix.Stat_t
-	if unix.Fstat(pdfd, &st) != nil || st.Uid != uint32(euid()) || uint32(st.Mode)&0o7777 != 0o700 {
-		return ErrStore
-	}
 	return writeAt(pdfd, f.token, raw)
+}
+
+// errNotPrivate is a public directory that exists but is not the Bridge's private one; every caller maps it to its own closed error.
+var errNotPrivate = errors.New("the public directory is not the private directory of the Bridge")
+
+// openPublicDir is the one way the public directory is opened (FIX-1818, #1830 P3-2): never through a link at its last element, and only when it is the Bridge's, mode exactly
+// 0700. Every path checks this, not only the write: a reader or a removal must not trust a directory a writer would refuse. A directory that does not exist is unix.ENOENT.
+func (s Store) openPublicDir() (int, error) {
+	fd, err := openDir(filepath.Join(s.StateDir, PublicDir))
+	if err != nil {
+		return -1, err
+	}
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Uid != uint32(euid()) || uint32(st.Mode)&0o7777 != 0o700 {
+		unix.Close(fd)
+		return -1, errNotPrivate
+	}
+	return fd, nil
 }
 
 // openDir opens a directory, never through a link at its last element.
@@ -497,30 +520,42 @@ func unlinkAt(dfd int, name string) error {
 	return nil
 }
 
-// maxPublicEntries bounds the names read from the public directory: it holds one token in normal use.
-const maxPublicEntries = 64
+// maxPublicEntries bounds the tokens read from the public directory: it holds one token in normal use. maxPublicNames bounds every name read from it, so a directory full of
+// other names cannot make a read long; the temporary files a crashed write leaves are not tokens and are not counted toward maxPublicEntries (FIX-1818, #1829 P3-5).
+const (
+	maxPublicEntries = 64
+	maxPublicNames   = 1024
+)
 
-// tokenNames lists the names of the public directory that are tokens, sorted; anything else there (a temporary file of a write) is not a token and is left alone.
-func tokenNames(dfd int) ([]string, error) {
+// leftoverName is the shape of writeAt's temporary file of a token file.
+var leftoverName = regexp.MustCompile(`^\.([a-z2-7]+)\.[0-9a-f]{12}\.tmp$`)
+
+// tokenNames lists the names of the public directory that are tokens, sorted, and the temporary files of token writes; anything else there is neither and is left alone.
+func tokenNames(dfd int) (tokens, leftovers []string, err error) {
 	nfd, err := unix.Dup(dfd)
 	if err != nil {
-		return nil, ErrUnreadable
+		return nil, nil, ErrUnreadable
 	}
 	d := os.NewFile(uintptr(nfd), PublicDir)
 	defer d.Close()
-	names, err := d.Readdirnames(maxPublicEntries + 1)
+	names, err := d.Readdirnames(maxPublicNames + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, ErrUnreadable
+		return nil, nil, ErrUnreadable
 	}
-	if len(names) > maxPublicEntries {
-		return nil, ErrUnreadable
+	if len(names) > maxPublicNames {
+		return nil, nil, ErrUnreadable
 	}
-	var out []string
 	for _, n := range names {
-		if wshost.ValidToken(n) {
-			out = append(out, n)
+		switch {
+		case wshost.ValidToken(n):
+			tokens = append(tokens, n)
+		case leftoverName.MatchString(n) && wshost.ValidToken(leftoverName.FindStringSubmatch(n)[1]):
+			leftovers = append(leftovers, n)
 		}
 	}
-	sort.Strings(out)
-	return out, nil
+	if len(tokens) > maxPublicEntries {
+		return nil, nil, ErrUnreadable
+	}
+	sort.Strings(tokens)
+	return tokens, leftovers, nil
 }
