@@ -79,6 +79,8 @@ The form: **Repository** (a name from the list of projects the Bridge already kn
 - **(b) The console creates only for a templated root the operator already configured.** The form's repository list is the configured templated roots. No authorizer change; but each new repository still needs the operator to edit the lifecycle file by hand, which **breaks the goal** (set up once).
 - **(c) The console writes the lifecycle file.** Refused: the live configuration is the operator's (D91), and a write surface that changes what Chat may create is the largest one the console could have.
 
+**The rules of the binding, the content step and the Chat input are in [ADR-022 A1](ADR-022-A1-workspaces-for-cloned-projects.md) (task #1796, D114), which also corrects the wording "the authorizer admits": it is the templated-root step of `create_session`.**
+
 **Recommendation (DESIGN-QUESTION 1): (a)**, with the recorded binding limited to a project under `projects.clone_root` and a template of the file, and the number of such workspaces bounded by the existing `workspace_quota` and `projects.max_projects`.
 
 ### 3.3 Typed confirmation, in general
