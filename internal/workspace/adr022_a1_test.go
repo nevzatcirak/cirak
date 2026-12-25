@@ -160,7 +160,7 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 	}
 	// the record is a proposal: none of what it proposes exists yet. When a slice is built this list shrinks and the record gains an "As built" section.
 	for file, words := range map[string][]string{
-		"internal/workspace/registry.go":           {"RootDev", "Seeded", "ProjectRemote"},
+		"internal/workspace/registry.go":           {"RootDev", "Seeded", "ProjectRemote", "Branch"},
 		"internal/workspace/docker/grant_linux.go": {"Nlink"},
 		"cmd/cirak/workspaceensure.go":             {"seed_too_large", "no-hardlinks"},
 	} {
@@ -169,6 +169,33 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 			if strings.Contains(src, w) {
 				t.Errorf("%s has %q: the record says it is not built", file, w)
 			}
+		}
+	}
+	// WP1 (task #1810) is built: what section 12 says is there, in the file it names
+	for file, words := range map[string][]string{
+		"internal/workspace/registry.go":        {"type Binding struct", "Binding Binding"},
+		"internal/wsbind/wsbind.go":             {"ReasonRootChanged", "func (b *Binder) Admit", "func (b *Binder) Resolve"},
+		"internal/mcp/create.go":                {"c.bind.Bound(ctx, a.Root)", "type Bindings interface"},
+		"internal/mcp/create_claude.go":         {"if !root.Bound {"},
+		"cmd/cirak/workspaceensure.go":          {"ReasonNotBound", "e.bindAudit(ctx"},
+		"cmd/cirak/workspacebind.go":            {"boundWorkspaceCheck", "workspace_bind"},
+		"internal/security/policy.go":           {"func (p *Policy) AllowsBoundWorkspace"},
+		"internal/lifecycle/config.go":          {"BoundRootMaxDepth"},
+		"internal/overlay/workspaces.go":        {"validBindingState", "project_remote"},
+		"internal/workspace/docker/provider.go": {"r.Binding != spec.Binding"},
+	} {
+		src := read(file)
+		for _, w := range words {
+			if !strings.Contains(src, w) {
+				t.Errorf("%s has no %q, which section 12 says WP1 built", file, w)
+			}
+		}
+	}
+	sec12 := s[strings.Index(s, "## 12. As built"):]
+	for _, w := range []string{"## 12. As built: WP1 (task #1810)", "`Policy.AllowsBoundWorkspace`", "never reaches `Authorizer.Authorize` or `CheckRoot`", "`workspace_bind`", "`workspace_not_bound`",
+		"`root_replaced`", "**Not built (and where it goes).**", "**Not verified here.**", "byte-identical to every earlier file", "`lifecycle.BoundRootMaxDepth` = 2", "`Seeded`, `Branch` and anything else of WP2 are **not** in the record"} {
+		if !strings.Contains(sec12, w) {
+			t.Errorf("section 12 lost %q", w)
 		}
 	}
 	if !strings.Contains(read("internal/workspace/docker/grant_linux.go"), "func GrantTree") {
