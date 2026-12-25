@@ -191,13 +191,16 @@ func (b *Binder) Lookup(ctx context.Context, root string) (workspace.Record, err
 	return workspace.Record{}, ErrNotBound
 }
 
+// RecordsBound is the one bound of a read of the workspace records by this package (RootOfID, BoundRoots, BoundIDs): review #1847 P3-W1-1, one constant, not two.
+const RecordsBound = 2 * time.Second
+
 // RootOfID is the root of the bound workspace with this ID, from the records, or false. It is for counting sessions under their root (create_session's caps): an inert binding still
 // has its root, so its sessions are still counted.
 func (b *Binder) RootOfID(id workspace.ID) (string, bool) {
 	if b.recs == nil {
 		return "", false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), RecordsBound)
 	defer cancel()
 	list, err := b.recs.List(ctx)
 	if err != nil {
@@ -220,7 +223,7 @@ func (b *Binder) BoundRoots(ctx context.Context) (map[workspace.ID]string, error
 	if b.recs == nil {
 		return out, nil
 	}
-	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, RecordsBound)
 	defer cancel()
 	list, err := b.recs.List(cctx)
 	if err != nil {
@@ -231,6 +234,28 @@ func (b *Binder) BoundRoots(ctx context.Context) (map[workspace.ID]string, error
 			if _, ok := b.NameOf(r.Root); ok {
 				out[r.ID] = r.Root
 			}
+		}
+	}
+	return out, nil
+}
+
+// BoundIDs is the ID of every workspace whose record carries a binding and is not deleted, read once (bounded by ctx and RecordsBound). Unlike BoundRoots it does NOT ask whether the
+// record's root is still a valid project directory: it is for a refusal (the start guard of a workspace whose seed is not done, ADR-022 A1 D120), where a record that is bound but no
+// longer admitted must still be held, never let go. A read that fails is an error: the caller refuses.
+func (b *Binder) BoundIDs(ctx context.Context) (map[workspace.ID]bool, error) {
+	out := map[workspace.ID]bool{}
+	if b.recs == nil {
+		return out, nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, RecordsBound)
+	defer cancel()
+	list, err := b.recs.List(cctx)
+	if err != nil {
+		return nil, refuse(ReasonUnavailable)
+	}
+	for _, r := range list {
+		if r.Binding.Bound() && r.Status != workspace.StatusDeleted {
+			out[r.ID] = true
 		}
 	}
 	return out, nil

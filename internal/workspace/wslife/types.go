@@ -101,4 +101,6 @@ var ErrOverBound = errors.New("wslife: the export is over its bound")
 // Closed reasons of this slice.
 const (
 	ReasonDormant = "workspace_dormant" // a prompt to a dormant workspace: FORBIDDEN
+	// ReasonNotSeeded is a start refused by Deps.StartGuard: the workspace is being seeded (or its seed marker cannot be read), and a container that has run can no longer be seeded (ADR-022 A1 WP2): FORBIDDEN
+	ReasonNotSeeded = "workspace_not_seeded"
 )

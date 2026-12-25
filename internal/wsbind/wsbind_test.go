@@ -295,3 +295,22 @@ func TestAnUnbindableTombstoneIsNotLiveAndBoundRootsLeavesItOut(t *testing.T) {
 		t.Errorf("%v %v", r, err)
 	}
 }
+
+// JOIN-SEED, D120: BoundIDs is every bound record that is not deleted, whatever its root is now (a refusal holds what the binding rules no longer admit); an unreadable source is an error.
+func TestBoundIDsAreEveryBoundNotDeletedRecordWhateverItsRoot(t *testing.T) {
+	live := boundRec()
+	gone := workspace.Record{ID: "ws_gggggggggggggggggggggggggg", Root: cloneRoot + "/old", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "old", Remote: "acme/old", Dev: 1, Ino: 1}}
+	moved := workspace.Record{ID: "ws_hhhhhhhhhhhhhhhhhhhhhhhhhh", Root: "/not/the/clone/root", Status: workspace.StatusStopped, Binding: workspace.Binding{Project: "x", Remote: "acme/x", Dev: 1, Ino: 1}}
+	plain := workspace.Record{ID: "ws_iiiiiiiiiiiiiiiiiiiiiiiiii", Root: "/srv/cfg/root", Status: workspace.StatusRunning}
+	b := newB(fakeReg{"api": api()}, &fakeRecs{list: []workspace.Record{live, gone, moved, plain}}, idOf(7, 99, nil))
+	ids, err := b.BoundIDs(context.Background())
+	if err != nil || len(ids) != 2 || !ids[live.ID] || !ids[moved.ID] {
+		t.Errorf("%v %v", ids, err)
+	}
+	if _, err := newB(nil, &fakeRecs{err: errors.New("x")}, nil).BoundIDs(context.Background()); err == nil || ReasonOf(err) != ReasonUnavailable {
+		t.Errorf("%v", err)
+	}
+	if r, err := New(cloneRoot, nil, nil, nil, nil).BoundIDs(context.Background()); err != nil || len(r) != 0 {
+		t.Errorf("%v %v", r, err)
+	}
+}

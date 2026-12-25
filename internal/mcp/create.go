@@ -464,6 +464,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	if n := len(a.IdempotencyKey); n < 8 || n > 128 {
 		return nil, execution.Fail("INVALID_INPUT", "idempotency_key must be 8 to 128 bytes")
 	}
+	if a.Project == "" && a.Root == "" { // either-or, said as such (review #1870 P3-2): the schema no longer requires root, so the call says what is missing
+		return nil, execution.Fail("INVALID_INPUT", "give project (a name from list_catalog) or root")
+	}
 	harness := a.Harness
 	switch harness {
 	case "", harnessOpenCode:
