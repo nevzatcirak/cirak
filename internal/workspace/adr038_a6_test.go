@@ -98,12 +98,12 @@ func TestADR038A6DesignQuestionsAreAtMostThreeAndEachHasARecommendation(t *testi
 	}
 }
 
-// Every closed reason of the workspace package that a start or a delete can answer (the 18 of this list; the other Reason* constants are answers of other paths and show the generic
+// Every closed reason of the workspace package that a start or a delete can answer (the 20 of this list; the other Reason* constants are answers of other paths and show the generic
 // line, section 5.2) has a sentence in section 5, so a new reason of a start or a delete cannot be added silently: add it here in the same change.
 func TestADR038A6EveryClosedReasonOfAStartOrDeleteHasASentence(t *testing.T) {
 	sec := a6Section(t, a6Text(t), "## 5.")
 	for _, r := range []string{ReasonImage, ReasonAppsVolume, ReasonDaemonSocket, ReasonDaemonNotRootless, ReasonProfileMissing, ReasonSecretExpired, ReasonSecretMissing, ReasonProfileUntrusted,
-		ReasonProfileSecrets, ReasonClaudeAuthDefault, ReasonOwnership, ReasonAppCannotRun, ReasonProfileInvalid, ReasonQuota, ReasonBusy, ReasonStashes, ReasonExportUnverified, ReasonSessionsNotArchived} {
+		ReasonProfileSecrets, ReasonClaudeAuthDefault, ReasonOwnership, ReasonAppCannotRun, ReasonContainerExited, ReasonWrapperOld, ReasonProfileInvalid, ReasonQuota, ReasonBusy, ReasonStashes, ReasonExportUnverified, ReasonSessionsNotArchived} {
 		found := false
 		for _, line := range strings.Split(sec, "\n") { // a row of the table, not the prose around it
 			if strings.HasPrefix(line, "|") && strings.Contains(line, "`"+r+"`") {

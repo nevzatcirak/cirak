@@ -31,7 +31,7 @@ import (
 // What is real here: the MCP server and its tools, the Claude harness in the single-user mode with its workspace discovery and root admission, the Policy, the lifecycle configuration,
 // the runtime (ensurer, Docker provider, wrapper in the fake's exec) assembled by the same functions main calls. What is not (and where it is covered): the daemon is dockerfake, the
 // container's `claude` is this test binary (rehearsalClaude, which writes its transcript and its stream the way the real one does), and the real binaries cirak-ws-run and cirak-ws-agent, a
-// container with no main process (#1840), the bubblewrap probe (#1841) and the mapped uid of new files are the live check's (docs/runbooks/ADR-038-W7-live-check.md); the `serve` function
+// container's own main process is the provider's `cirak-ws-run idle` (#1840: the rig's fake daemon ends a container whose body names no command, so nothing here keeps it up but that body), the bubblewrap probe (#1841) and the mapped uid of new files are the live check's (docs/runbooks/ADR-038-W7-live-check.md); the `serve` function
 // itself is main(), which a test cannot call.
 
 // rehearsalClaude is the container's claude of the rehearsal. -p --session-id U (the bootstrap of create) or -p --resume <container transcript> (a prompt), the prompt on stdin. It

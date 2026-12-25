@@ -185,6 +185,8 @@ Verdict line: `2.2: image <digest or id>, user <uid>, go <version>`.
 
 ### 3.1 Build the apps directory and compute its pin
 
+**From task #1840 (IDLE-MAIN, D118) the wrapper in this directory is also the container's main process (`cirak-ws-run idle`): a volume built before it must be rebuilt and pinned again.** An old one makes the start answer `wrapper_old`. A workspace made before it keeps its old container: `docker inspect cirak-ws-<id> --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}'` shows no `idle` for the old body; see the W7 runbook 3.1 for what to do (delete and make it again when it ends; one whose image command stays up needs nothing).
+
 **RUNNABLE**.
 
 Who: `cirak` (the Bridge's user owns the directory; it must be outside `workspace.state_dir`, clean, absolute, not group- or world-writable, with no link, set-uid bit or device inside, VP1).

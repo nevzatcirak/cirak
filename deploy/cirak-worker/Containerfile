@@ -49,3 +49,7 @@ ENV HOME=/home/ws \
 
 USER 10001:10001
 WORKDIR /work
+
+# A second line only (ADR-038 7.3, IDLE-MAIN): the provider gives a workspace's container its own main process (`/opt/cirak/bin/cirak-ws-run idle` from the parts volume) and clears
+# the image's ENTRYPOINT, so this CMD is never what runs in a workspace. It keeps a by-hand `docker run` of this image (the live checks, a person's look) from ending at once as a shell does.
+CMD ["sleep", "infinity"]

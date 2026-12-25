@@ -27,7 +27,27 @@ func (d *Daemon) stateOf(c *Container) map[string]any {
 	if c.State == "running" {
 		st["Pid"] = InitPid
 	}
+	if c.State == "exited" {
+		st["ExitCode"] = c.ExitCode
+	}
 	return st
+}
+
+// endsAtOnce says whether a container that was just started ends right away, and with which code (d.Mu held). A container has a long-lived main process when its create body
+// names a command (the wrapper's `idle`, OpenCode's server) or when it is the egress proxy, whose image has its own. A body with no command runs the image's own, which for a
+// workspace image is a shell that ends at once without a terminal (the live finding of IDLE-MAIN, rc.20). With OldWrapper the wrapper does not know `idle` and refuses it (125).
+func (d *Daemon) endsAtOnce(c *Container) (int, bool) {
+	if c.Labels["cirak.role"] == "egress-proxy" {
+		return 0, false
+	}
+	cmd := Strs(c.Body["Cmd"])
+	if len(cmd) == 0 {
+		return 0, !d.ImageStays
+	}
+	if d.OldWrapper && len(cmd) == 2 && cmd[0] == d.P.WrapperPath && cmd[1] == "idle" {
+		return 125, true
+	}
+	return 0, false
 }
 
 func (d *Daemon) serveTop(w http.ResponseWriter, r *http.Request, name string) bool {
