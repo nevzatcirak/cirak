@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -295,5 +298,33 @@ func TestTheRunTimeCheckAllowsABoundRootOnlyWhenThePolicyGateAndTheBindingAgree(
 	}
 	if ok, _ := boundWorkspaceCheck(pol, nil)(ctx, "ses_ok", bindClone+"/api", ""); ok {
 		t.Error("no binding layer: allowed")
+	}
+}
+
+func TestTheBindingSurvivesTheStateStoreOfTheRuntime(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := overlay.Open(dir, overlay.Options{Writer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := workspace.NewRegistry(wsStateStore{st})
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	want := workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}
+	rec := workspace.Record{ID: workspaceIDFor("b1", "/srv/clones/api"), Template: "untrusted", Root: "/srv/clones/api", Status: workspace.StatusStopped, CreatedAt: now, UpdatedAt: now, Binding: want}
+	if err := reg.Put(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	// a status change by the provider (Put again) never drops the binding of the record it carries, and a read gives it back
+	rec.Status = workspace.StatusRunning
+	if err := reg.Put(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	got, err := reg.List(context.Background())
+	if err != nil || len(got) != 1 || got[0].Binding != want || got[0].Status != workspace.StatusRunning {
+		t.Fatalf("%+v %v", got, err)
 	}
 }

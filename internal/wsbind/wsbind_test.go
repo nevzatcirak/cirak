@@ -257,3 +257,15 @@ func TestTheRealFileSystemIdentityRefusesALinkAReplacedDirectoryAndAnUnsafeRoot(
 		t.Errorf("a link as the clone root: %v", err)
 	}
 }
+
+func TestNameOfIsOnlyADirectChildOfTheCloneRootWithAValidName(t *testing.T) {
+	b := newB(fakeReg{}, &fakeRecs{}, idOf(7, 99, nil))
+	if n, ok := b.NameOf(cloneRoot + "/api"); !ok || n != "api" {
+		t.Errorf("%q %v", n, ok)
+	}
+	for _, root := range []string{"", cloneRoot, cloneRoot + "/", cloneRoot + "/api/sub", cloneRoot + "/api/", "/srv/clones2/api", "/srv/other/api", "/api", cloneRoot + "/Api", cloneRoot + "/..", cloneRoot + "/a b", "api", cloneRoot + "/../clones/api"} {
+		if n, ok := b.NameOf(root); ok {
+			t.Errorf("%q gave %q", root, n)
+		}
+	}
+}

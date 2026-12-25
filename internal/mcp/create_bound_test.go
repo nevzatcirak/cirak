@@ -93,8 +93,8 @@ func TestABindingLayerThatAnswersAnotherPathOrAnUntemplatedRootIsNotTrusted(t *t
 		t.Errorf("a bound root with no template was used: %v", err)
 	}
 	b.root.Template, b.root.Bound = "untrusted", false
-	if _, err := e.create(args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-bound-0006"}); err == nil || f.n() != 0 {
-		t.Errorf("a root that is not marked bound was used: %v", err)
+	if _, err := e.create(args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-bound-0006"}); err == nil || f.n() != 0 || !strings.Contains(err.Error(), "not a configured lifecycle root") {
+		t.Errorf("a root that is not marked bound was not refused as an unconfigured root: %v", err)
 	}
 }
 
@@ -115,6 +115,16 @@ func TestACapCountsTheSessionsOfABoundWorkspaceAndStopsBeforeAWorkspaceIsMade(t 
 	f.list = []claudecode.Session{{ID: "claudecode:" + createdUUID, Root: wsStateDir + "/" + wsID + "/work/other"}}
 	_, err := e.create(args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-bound-0008"})
 	if err == nil || !strings.Contains(err.Error(), "max_sessions") || w.n() != 0 {
+		t.Fatalf("%v, %d workspace calls", err, w.n())
+	}
+}
+
+func TestTheTotalCapCountsTheSessionsOfABoundWorkspace(t *testing.T) {
+	e, f, w, _ := boundEnv(t, "")
+	e.cc.cfg.MaxTotalSessions = 1
+	f.list = []claudecode.Session{{ID: "claudecode:" + createdUUID, Root: wsStateDir + "/" + wsID + "/work/other"}}
+	_, err := e.create(args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-bound-0009"})
+	if err == nil || !strings.Contains(err.Error(), "max_total_sessions") || w.n() != 0 {
 		t.Fatalf("%v, %d workspace calls", err, w.n())
 	}
 }
