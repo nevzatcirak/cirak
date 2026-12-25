@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +40,24 @@ func TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart(t *tes
 	}
 	r := newE2ERig(t)
 	r.d.ClaudeMode = "rehearsal"
+	rehearseAProject(t, r, "")
+}
+
+// M1821-2 (task #1894): each half was tested without the other, WS-WRITE (a work template) and WP2 (a project's seeded workspace). Here a project's workspace whose template has rights
+// work: the create says seeded and rights work, a work run changes a file of the repository and commits it, a second prompt sees the commit, a restart of the Bridge and a prompt
+// that still sees it. The pinned work body check (D119) accepts the seeded workspace, or the run would never start.
+func TestRehearsalAProjectsWorkspaceWithWorkRightsChangesTheRepositoryAndCommitsAcrossARestart(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git on this machine")
+	}
+	r := newE2ERig(t, func(r *e2eRig) { r.rights, r.egress = "work", true })
+	r.d.ClaudeMode = "rehearsal"
+	rehearseAProject(t, r, "work")
+}
+
+// rehearseAProject is the rehearsal of #1850 with a project; rights is "" for the read template of the rig and "work" for the one with rights work, which adds the commit steps.
+func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
+	t.Helper()
 	cloneRoot := filepath.Join(realDir(t), "clones")
 	project := filepath.Join(cloneRoot, "api")
 	if err := os.MkdirAll(project, 0o700); err != nil {
@@ -89,6 +108,13 @@ func TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart(t *tes
 	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "main" || w["can_push"] == true || w["created"] != true || w["id"] != string(id) {
 		t.Errorf("the workspace of the answer: %v", created["workspace"])
 	}
+	wantRights := "read"
+	if rights != "" {
+		wantRights = rights
+	}
+	if created["rights"] != wantRights {
+		t.Errorf("the rights of the answer: %v, want %s", created["rights"], wantRights)
+	}
 	if _, has := created["root"]; has {
 		t.Errorf("the project form told a root: %v", created)
 	}
@@ -136,11 +162,38 @@ func TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart(t *tes
 	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s) in /work") {
 		t.Fatalf("the second prompt: %s", l)
 	}
+	extra := 0
+	if rights == "work" {
+		// a work run in the seeded workspace: it changes a file of the repository and commits it (the pinned body check accepted the seeded workspace, or Start would have refused), the
+		// next prompt sees the commit, and the project's own clone, which only the seed read, is untouched
+		prompt(cs, "rehearsal-proj-0010", "commit a change")
+		if l := last(); !strings.Contains(l, "changed=true committed=true") {
+			t.Fatalf("the work run did not change the repository and commit: %s", l)
+		}
+		prompt(cs, "rehearsal-proj-0011", "last commit")
+		if l := last(); !strings.Contains(l, "last commit: a change by the run") {
+			t.Fatalf("the next prompt does not see the commit: %s", l)
+		}
+		if b, _ := os.ReadFile(filepath.Join(wsDir, "work", "README.md")); string(b) != "the api project\nchanged by the run\n" {
+			t.Errorf("the workspace's README.md: %q", b)
+		}
+		if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
+			t.Errorf("the project's own clone changed: %q", b)
+		}
+		if got := rcall(t, cs, "get_session", map[string]any{"session_id": sid}); got["rights"] != "work" {
+			t.Errorf("get_session: %v", got)
+		}
+		extra = 2
+	}
 	if err := os.WriteFile(filepath.Join(wsDir, "work", "scratch.txt"), []byte("kept\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if r.creates() != 1 {
-		t.Errorf("%d container creates, want 1", r.creates())
+	wantCreates := 1 // a work template has an egress proxy: its container is the second create, made once for the workspace
+	if rights == "work" {
+		wantCreates = 2
+	}
+	if r.creates() != wantCreates {
+		t.Errorf("%d container creates, want %d", r.creates(), wantCreates)
 	}
 
 	// 4. the Bridge restarts: the same workspace, seeded once (the marker and the file written after the seed are still there), and the third prompt continues the session
@@ -148,13 +201,22 @@ func TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart(t *tes
 	r.ens.useACL(uint32(os.Getuid()), r.p.ContainerUID)
 	cs2 := rehearsalBridgeWith(t, r, wire)
 	prompt(cs2, "rehearsal-proj-0004", "read README.md")
-	if l := last(); !strings.Contains(l, "seen 3 earlier turn(s) in /work") || !strings.Contains(l, "file says: the api project") {
+	if l := last(); !strings.Contains(l, fmt.Sprintf("seen %d earlier turn(s) in /work", 3+extra)) || !strings.Contains(l, "file says: the api project") {
 		t.Fatalf("after a restart: %s", l)
+	}
+	if rights == "work" {
+		prompt(cs2, "rehearsal-proj-0012", "last commit")
+		if l := last(); !strings.Contains(l, "last commit: a change by the run") {
+			t.Fatalf("after a restart the commit is gone: %s", l)
+		}
+		if got := rcall(t, cs2, "get_session", map[string]any{"session_id": sid}); got["rights"] != "work" {
+			t.Errorf("get_session after a restart: %v", got)
+		}
 	}
 	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "scratch.txt")); err != nil || string(b) != "kept\n" {
 		t.Errorf("a restart seeded the workspace again: %q %v", b, err)
 	}
-	if r.creates() != 1 {
-		t.Errorf("a restart made %d container creates, want 1", r.creates())
+	if r.creates() != wantCreates {
+		t.Errorf("a restart made %d container creates, want %d", r.creates(), wantCreates)
 	}
 }

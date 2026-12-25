@@ -110,6 +110,22 @@ func rehearsalClaude() int {
 		wrote = os.WriteFile(filepath.Join(cwd, "made.txt"), []byte("written by the run\n"), 0o644) == nil
 		ran = exec.Command("/bin/sh", "-c", "echo ran > ran.txt").Run() == nil
 		reply = fmt.Sprintf("%s; wrote=%v ran=%v", reply, wrote, ran)
+	} else if prompt == "commit a change" && mode == "dontAsk" && slicesHas(tools, "Bash") && slicesHas(tools, "Write") { // a work run in a project's workspace: change a file of the repository and commit it
+		f, err := os.OpenFile(filepath.Join(cwd, "README.md"), os.O_APPEND|os.O_WRONLY, 0)
+		if err == nil {
+			_, err = f.WriteString("changed by the run\n")
+			_ = f.Close()
+		}
+		sh := exec.Command("/bin/sh", "-c", "git -c user.name=run -c user.email=run@example.invalid commit -q -am 'a change by the run'")
+		sh.Dir = cwd
+		sh.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		reply = fmt.Sprintf("%s; changed=%v committed=%v", reply, err == nil, sh.Run() == nil)
+	} else if prompt == "last commit" {
+		sh := exec.Command("/bin/sh", "-c", "git log -1 --format=%s")
+		sh.Dir = cwd
+		sh.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, _ := sh.Output()
+		reply += "; last commit: " + strings.TrimSpace(string(out))
 	} else if prompt == "what files are here" {
 		names := ""
 		if es, err := os.ReadDir(cwd); err == nil {
