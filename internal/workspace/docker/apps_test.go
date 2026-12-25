@@ -199,6 +199,7 @@ func newAppsRig(t *testing.T, apps string, mod func(*Config)) *appsRig {
 		}
 	})
 	ar.rig = r
+	r.d.ImageStays = false // a Debian image: its own command (`bash`) ends at once, so only a body that names its main process stays up (IDLE-MAIN)
 	return ar
 }
 
@@ -452,6 +453,7 @@ func TestAnAppProbeThatTheDaemonCannotRunIsUnavailableNotTheAppsFault(t *testing
 
 func TestATemplateWithoutAppsIsStartedWithoutAProbe(t *testing.T) {
 	r := newAppsRig(t, allAppsJSON, nil)
+	r.d.ImageStays = true // the template names no main process of ours: only an image whose own command stays up keeps it running (IDLE-MAIN)
 	ctx := context.Background()
 	if _, err := r.p.Create(ctx, workspace.Spec{ID: wsA, Root: "/srv/work/proj", Template: "plain"}); err != nil {
 		t.Fatal(err)

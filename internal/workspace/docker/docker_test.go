@@ -375,6 +375,7 @@ type rig struct {
 func newRig(t *testing.T, mod func(*Config)) *rig {
 	t.Helper()
 	d := newFakeDaemon(t)
+	d.ImageStays = true // these fixtures have no Cirak part and no OpenCode: the image's own command is what stays up (IDLE-MAIN: a Debian image's would not)
 	f := newFakeFS()
 	f.socket(d.Socket, 1005)
 	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{"go-worker":{"image":"` + image + `","harnesses":["opencode"],"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20}}}`))

@@ -723,3 +723,22 @@ func TestNeverStartedIsTrueOnlyForACreatedContainer(t *testing.T) {
 		t.Errorf("a cancelled context: %v %v", got, err)
 	}
 }
+
+// IDLE-MAIN: the container's first process is now the wrapper's `idle`, a PID 1 that reaps what is reparented to it. A zombie of the run is therefore gone at once (the row is absent, not
+// `Z`), and a leftover that still runs is still a leftover: the witness's answer is the same either way.
+func TestAFirstProcessThatReapsLeavesTheWitnessesAnswersAsTheyAre(t *testing.T) {
+	old := reapGap
+	reapGap = 5 * time.Millisecond
+	t.Cleanup(func() { reapGap = old })
+	r := outsideRig(t) // the run's descendants ended and were reaped: no row of them is left
+	b := r.startB(t)
+	if x := r.waitB(t, b); x.Unknown {
+		t.Errorf("a run whose descendants were all reaped is not proven: %+v", x)
+	}
+	r2 := outsideRig(t) // a descendant that still runs, reparented to the first process, is a leftover whoever reaps
+	b2 := r2.startB(t)
+	r2.setExtra(dockerfake.TopRow{Pid: 777002, PPid: dockerfake.InitPid, Stat: "S", Start: "tz"})
+	if x := r2.waitB(t, b2); !x.Unknown {
+		t.Errorf("a leftover that runs was proven away: %+v", x)
+	}
+}

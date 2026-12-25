@@ -268,7 +268,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 	reasons := []string{
 		workspace.ReasonImage, workspace.ReasonAppsVolume, workspace.ReasonDaemonSocket, workspace.ReasonDaemonNotRootless, workspace.ReasonProfileMissing, workspace.ReasonSecretExpired,
 		workspace.ReasonSecretMissing, workspace.ReasonProfileUntrusted, workspace.ReasonProfileSecrets, workspace.ReasonClaudeAuthDefault, workspace.ReasonQuota, workspace.ReasonBusy,
-		workspace.ReasonOwnership, workspace.ReasonAppCannotRun, workspace.ReasonProfileInvalid, workspace.ReasonStashes, workspace.ReasonExportUnverified, workspace.ReasonSessionsNotArchived,
+		workspace.ReasonOwnership, workspace.ReasonAppCannotRun, workspace.ReasonContainerExited, workspace.ReasonWrapperOld, workspace.ReasonProfileInvalid, workspace.ReasonStashes, workspace.ReasonExportUnverified, workspace.ReasonSessionsNotArchived,
 		workspace.ReasonProxy,
 	}
 	seen := map[string]string{}
@@ -283,7 +283,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 		}
 		seen[r] = s
 	}
-	if len(reasons) != 19 {
+	if len(reasons) != 21 {
 		t.Errorf("the list holds %d reasons", len(reasons))
 	}
 	for r := range workspaceReasonSentences {
@@ -398,5 +398,15 @@ func TestAWorkspaceTheDaemonCallsFailedIsFailedWhateverTheRecordSays(t *testing.
 	b := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces/"+wsA).Body.String()
 	if !strings.Contains(b, "Failed") || !strings.Contains(b, "An agent is still working in it.") || strings.Contains(b, "Not found in the daemon") {
 		t.Errorf("page:\n%s", b)
+	}
+}
+
+// IDLE-MAIN (R1849-D P2-1): the sentence of `container_exited` does not only say to stop and start again: it leads to the act that works for a workspace made with the old body.
+func TestTheSentenceOfAContainerThatEndedLeadsToDeletingAnOldWorkspace(t *testing.T) {
+	s := workspaceReasonSentences["container_exited"]
+	for _, w := range []string{"start it again once", "deleted and made again", "cannot be changed"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the sentence of container_exited lacks %q: %s", w, s)
+		}
 	}
 }
