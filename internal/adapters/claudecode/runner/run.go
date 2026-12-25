@@ -531,7 +531,7 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		// WS-WRITE (D119): a run that may write and run commands, in a workspace whose container is the boundary
 		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.ctr.Dir, Transcript: r.ctrTranscript})
-		envCfg.SingleUser, envCfg.ContainerWork = true, true
+		envCfg.SingleUser = true // no CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (D123): it would make every Bash command ask for bubblewrap, which the container cannot give
 		return argv, envCfg, err
 	case r.ctr != nil:
 		// D101 item 2: a read-only resume in a workspace's container: the transcript and the settings as the container sees them

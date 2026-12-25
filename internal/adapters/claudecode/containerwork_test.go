@@ -162,25 +162,23 @@ func mustContainerEntries(t *testing.T) []string {
 	return e
 }
 
-func TestAContainerWorkRunsEnvironmentScrubsTheShellsCredentials(t *testing.T) {
-	base := EnvConfig{Home: "/home/ws", Lang: "C.UTF-8", SingleUser: true}
-	plain, err := ScrubEnv(nil, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.Contains(plain, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1") {
-		t.Fatal("a read-only run carries the scrub variable")
-	}
-	base.ContainerWork = true
-	work, err := ScrubEnv(nil, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(work, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1") || !slices.Contains(work, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") || len(work) != len(plain)+1 {
-		t.Fatalf("work env %q vs %q", work, plain)
-	}
-	only := EnvConfig{Home: "/home/ws", Lang: "C.UTF-8", ContainerWork: true}
-	if e, err := ScrubEnv(nil, only); err != nil || !slices.Contains(e, "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1") {
-		t.Fatalf("ContainerWork alone must imply the single-user variables: %q %v", e, err)
+// D123 (on #117): a work run's environment has NO CLAUDE_CODE_SUBPROCESS_ENV_SCRUB. On Linux the variable runs every Bash command in an isolated PID namespace (and turns on the
+// sandbox's credential handling), which a container with no capabilities cannot make: a work run could not run one command. The token in the shell's environment is part of the
+// risk D119 accepted (ADR-038 A8). No EnvConfig produces the variable, and the work run's environment is the read-only container run's.
+func TestAContainerWorkRunsEnvironmentHasNoSubprocessScrub(t *testing.T) {
+	for _, c := range []EnvConfig{
+		{Home: "/home/ws", Lang: "C.UTF-8", SingleUser: true},
+		{Home: "/home/ws", Lang: "C.UTF-8"},
+		{Home: "/home/ws", Lang: "C.UTF-8", CreateConfigDir: ContainerClaude},
+	} {
+		e, err := ScrubEnv([]string{"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1", "PATH=/x"}, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kv := range e {
+			if strings.HasPrefix(kv, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB") {
+				t.Errorf("%+v: the environment has %q", c, kv)
+			}
+		}
 	}
 }

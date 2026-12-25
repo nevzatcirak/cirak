@@ -116,7 +116,7 @@ func TestRehearsalAWorkTemplateWritesAndRunsACommandAndAReadTemplateInTheSameBri
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = r.spawner().Start(runner.Spec{Path: "/opt/claude/bin/claude", Argv: argv, Env: []string{"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1"}, Dir: rdir})
+	_, err = r.spawner().Start(runner.Spec{Path: "/opt/claude/bin/claude", Argv: argv, Env: []string{"HOME=/home/ws"}, Dir: rdir})
 	var we *workspace.Error // the refusal is a StartRefusal wrapping the closed workspace error (R1868-C P3-2)
 	if !errors.As(err, &we) || we.Reason != workspace.ReasonWorkOff {
 		t.Fatalf("the work argv in a read workspace: %v", err)

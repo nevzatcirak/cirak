@@ -80,13 +80,20 @@ func TestAWorkWorkspaceMayRunTheWorkArgvWithNoSandboxProbe(t *testing.T) {
 	}
 	s := r.spec()
 	s.Argv = workArgv(t)
-	// the work run's environment carries the subprocess scrub (exactly "1", the env rule is a fixed value) and the spawner takes it
-	bad := s
-	bad.Env = append(append([]string(nil), s.Env...), "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0")
-	if _, err := sp.Start(bad); err == nil {
-		t.Fatal("a scrub value other than 1 was accepted")
+	// D123: a Spec that carries the subprocess scrub, with any value, is refused as an unknown variable, before any exec: the variable would make every Bash command of the run ask
+	// for bubblewrap, which the container cannot give
+	for _, v := range []string{"1", "0", ""} {
+		bad := s
+		bad.Env = append(append([]string(nil), s.Env...), "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="+v)
+		if _, err := sp.Start(bad); err == nil {
+			t.Fatalf("a Spec with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=%q was accepted", v)
+		}
 	}
-	s.Env = append(append([]string(nil), s.Env...), "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
+	for _, b := range r.execBodies() {
+		if strs(b["Cmd"])[1] == "run" {
+			t.Fatalf("a run exec was made for a refused Spec: %v", b)
+		}
+	}
 	c, err := sp.Start(s)
 	if err != nil {
 		t.Fatalf("a work run was refused: %v", err)

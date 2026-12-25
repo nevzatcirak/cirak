@@ -21,7 +21,7 @@ func TestTheWorkRightsRecordIsA8AndSaysWhatItMust(t *testing.T) {
 		t.Errorf("title: %q", strings.SplitN(s, "\n", 2)[0])
 	}
 	for _, w := range []string{ReasonWorkOff, ReasonWorkProxy, ReasonWorkBody, "WS-WRITE-DQ-1", "WS-WRITE-DQ-2", "WS-WRITE-DQ-3", "WS-WRITE-DQ-4", "D121", "D119",
-		"guard stays held", "UNKNOWN_OUTCOME", "back** to a container that carries the label", "ADR-038 A9 (#1867, TOKEN-HIDE)", "dontAsk", "No push right"} {
+		"guard stays held", "UNKNOWN_OUTCOME", "back** to a container that carries the label", "ADR-038 A9 (#1867, TOKEN-HIDE)", "dontAsk", "No push right", "D123", "No `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in a workspace"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}

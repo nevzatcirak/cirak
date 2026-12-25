@@ -179,12 +179,11 @@ type envRule struct {
 // containerEnvRules is the closed allowlist of a Claude run in a container (D97 item 2, #1528 DQ-6): every variable claudecode.ScrubEnv can set has a rule, and a name
 // that is not here refuses the run before an exec exists; nothing is passed through unclassified. W7 may correct the list.
 var containerEnvRules = map[string]envRule{
-	"HOME":                             {envSet, containerHome},   // the container's home, never the host's
-	"CLAUDE_CONFIG_DIR":                {envSet, containerClaude}, // U3's bind target; the Spec's value, when it has one, must be the workspace's own claude directory
-	"PATH":                             {kind: envDrop},           // the image's PATH: the host's never reaches the container
-	"LANG":                             {kind: envLang},
-	"TERM":                             {envFixed, "dumb"},
-	"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": {envFixed, "1"}, // WS-WRITE: only strips credentials from the shell's environment, so it is accepted for any run
+	"HOME":              {envSet, containerHome},   // the container's home, never the host's
+	"CLAUDE_CONFIG_DIR": {envSet, containerClaude}, // U3's bind target; the Spec's value, when it has one, must be the workspace's own claude directory
+	"PATH":              {kind: envDrop},           // the image's PATH: the host's never reaches the container
+	"LANG":              {kind: envLang},
+	"TERM":              {envFixed, "dumb"},
 	// the CLI's switches the runner sets (ADR-021, ADR-035, ADR-036): only their fixed value
 	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": {envFixed, "1"},
 	"DISABLE_ERROR_REPORTING":                  {envFixed, "1"},

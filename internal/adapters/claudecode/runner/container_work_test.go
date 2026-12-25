@@ -58,8 +58,13 @@ func TestAWorkViewRunsTheContainerWorkShape(t *testing.T) {
 	if got := argAfter(spec.Argv, "--allowedTools"); !strings.Contains(got, "Edit(//work/sub/**)") || strings.Contains(got, "Edit(//work/**)") {
 		t.Errorf("--allowedTools %q", got)
 	}
-	if !slicesContains(spec.Env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1") {
-		t.Errorf("the work run's environment %q has no subprocess scrub", spec.Env)
+	for _, kv := range spec.Env { // D123: the variable forces bubblewrap for every Bash command on Linux, which cannot run in the container: a work run must not carry it
+		if strings.HasPrefix(kv, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB") {
+			t.Errorf("the work run's environment has %q (D123)", kv)
+		}
+	}
+	if !slicesContains(spec.Env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
+		t.Errorf("the work run's environment %q lacks the single-user variables", spec.Env)
 	}
 }
 

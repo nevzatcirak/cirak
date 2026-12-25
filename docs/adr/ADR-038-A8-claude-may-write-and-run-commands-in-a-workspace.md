@@ -48,8 +48,27 @@ is not enough (it approves only a few file commands and still asks for a shell) 
 a call outside the allowlist is denied and the model is told so. Limits are the existing ones: `--max-turns`, the budget, and the run's time limit (`ClaudeRunMax`), which ends a run with the
 reap proof of A7. Same defaults as a read-only run (DQ-3).
 
-`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` is set for a work run (https://code.claude.com/docs/en/env-vars). It is **one layer, not the boundary**: the page does not list every variable it removes, and the
-files below are not variables.
+**No `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in a workspace (D123 on #117).** The first version of this record set it as "one layer". It must not be set: on Linux the page says the scrub "runs Bash
+subprocesses in an isolated PID namespace" and, with it on, the CLI ignores the sandbox's `excludedCommands` (https://code.claude.com/docs/en/env-vars, https://code.claude.com/docs/en/sandbox-setup);
+a container with every capability dropped cannot make that namespace, so a work run could not run one command. The variable is gone from the run's environment (`claudecode.EnvConfig` has no
+field for it), the container's env rules refuse a Spec that carries it, with any value, as an unknown variable, and tests pin both. The consequence is part of the risk D119 accepted: **a command
+can read the Claude token** from its own environment (`CLAUDE_CODE_OAUTH_TOKEN`, put there by the wrapper for the CLI) as well as from the file; `config check` says so.
+
+**The rest of the run, checked for the same trap** (pages read 2026-12-25 through a web-fetch helper, which marks what it read as a summary):
+- *Is Bash sandboxed by default?* No: "Sandboxing is off until you turn it on" (https://code.claude.com/docs/en/sandboxing). The keys that turn it on or require it are `sandbox.enabled`,
+  `sandbox.failIfUnavailable` (refuse to start when the sandbox cannot) and managed settings that require it (https://code.claude.com/docs/en/sandbox-setup, settings reference). The pinned
+  settings document of the work run has **no `sandbox` key**; a document that had one is refused by `CheckArgvContainerWork` (test: "settings with sandbox"). No environment variable on the
+  pages read turns the sandbox on; the scrub was the only one found, and it is gone.
+- *`--permission-mode dontAsk --permission-prompts none`* do not turn the sandbox on or off: they deny what would prompt (permission-modes, cli-reference, headless pages). With the sandbox off,
+  Bash runs as allowed by `--allowedTools` (bare `Bash` is in the list).
+- *The settings document's other keys* (`disableAllHooks`, `claudeMdExcludes`, `autoMemoryEnabled`, `fileCheckpointingEnabled`, `disableClaudeAiConnectors`, `syncClaudeAiPlugins`, the two
+  `env` entries, `permissions.blockReadsOutsideWorkingDirectories` and the deny list) are documented as file-tool, memory, plugin and connector switches; none is documented to need the
+  sandbox. `blockReadsOutsideWorkingDirectories` refuses reads of Claude's file tools outside the working directories; for Bash, "recognized file-reading commands" are denied under `dontAsk`
+  when they would prompt. The docs say a `Grep(...)` deny rule does not stop Grep and `Read(...)` is the form to use; the deny list is the single-user document's and is not changed here.
+- **UNVERIFIED, for the W7 live check:** that a work run's `Bash` runs a command (`echo ok`) with no sandbox in the real container; that `/status` shows no "Sandbox not running" line; that the
+  image has no `~/.claude/settings.json` of its own or managed settings (`/etc/claude-code/managed-settings.json`) with `sandbox.enabled` (the work run reads `--setting-sources user`, whose
+  file is the Bridge's pinned one, read-only); that `printenv` in a Bash command shows `CLAUDE_CODE_OAUTH_TOKEN` or not (F3 of ADR-038 A9 says a nested `claude -p` does not inherit it; for a plain
+  command the pages do not say); that the CLI accepts `--permission-prompts none` with `dontAsk`.
 
 ## 5. Create, prompt, resume, restart, and what is told
 
@@ -85,14 +104,14 @@ says so.
   `spawn_failed` as for every other refusal of `Start`; the closed word itself reaches the person on a create, which is never a work run.
 - **Not checked by the body check:** the container's resource limits (PidsLimit, Memory, NanoCpus): the Bridge sets them from the template at create; a container made without them would pass
   (R1868-B P3-4, recorded). `get_session` builds a spawner per call to read the rights (a daemon round trip and the token-file read each); a cache is a follow-up (R1868-C P3-4, recorded).
-- **UNVERIFIED against the real CLI and daemon** (fakes only): the CLI accepts `--permission-mode dontAsk --permission-prompts none` and the scrub variable (a CLI that rejects either fails the run
+- **UNVERIFIED against the real CLI and daemon** (fakes only): the CLI accepts `--permission-mode dontAsk --permission-prompts none` (a CLI that rejects either fails the run
   closed); a real `docker inspect` lists no tmpfs in `Mounts`, reports `SecurityOpt` as exactly `no-new-privileges`, and an empty `Entrypoint` override as `[]` or `null` (all three fail closed as
   `workspace_work_body` if they differ). The W7 live check shows each.
 
 ## 7. DESIGN-QUESTIONS (not decided here)
 
 - **WS-WRITE-DQ-1: the work profile can read the workspace's own credentials.** The Claude token file is mounted because the wrapper needs it, and a shell can print it. This is the risk
-  D119 accepted. ADR-038 A9 (#1867, TOKEN-HIDE) is the follow-up: TH1 (the scrub, which this PR already sets in the run's environment), TH2 (the token by frame, no file: the allowlist here
+  D119 accepted. ADR-038 A9 (#1867, TOKEN-HIDE) is the follow-up: TH1 (the scrub: **not available in a work run**, D123, see section 4; A9's owner should read that before building it), TH2 (the token by frame, no file: the allowlist here
   does not require the token mount, so it stays valid when TH2 removes it), TH3 (non-dumpable CLI), TH4 (limits). Nothing here contradicts A9; nothing of TH2 to TH4 is built here.
   Recommendation: accept D119's state and take A9's slices in its order.
 - **WS-WRITE-DQ-2 (answered by D121).** A `work` template with the `opencode` harness is refused at load; the rendered OpenCode config is therefore never in a work workspace.
