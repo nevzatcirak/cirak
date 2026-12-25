@@ -21,7 +21,6 @@ BRIDGE_USER=${BRIDGE_USER:-cirak}
 DAEMON_USER=${DAEMON_USER:-cirak-ws}
 OC_USER=${OC_USER:-cirak-oc}
 STRANGER=${STRANGER:-nobody}             # a user that has nothing to do with Cirak: it must not reach the socket
-UNIT=${UNIT:-cirak.service}              # the Bridge's unit, for the H1 check
 SD=${SD:-/var/lib/cirak/ws-state}        # workspace.state_dir: it must exist (the Bridge's, 0700)
 DAEMON_HOME=${DAEMON_HOME:-/var/lib/cirak-ws}
 SOCK_DIR=${SOCK_DIR:-/run/cirak-ws-sock}
@@ -37,6 +36,7 @@ RECORD=${RECORD:-/etc/cirak-workspace-host/record}   # in a directory of its own
 WATERMARK_GIB=${WATERMARK_GIB:-10}
 API_WANT=${API_WANT:-1.44}               # the version the provider pins (internal/workspace/workspace.go, DockerAPIVersion: Docker 25 and later)
 SETUPTOOL=${SETUPTOOL:-/usr/bin/dockerd-rootless-setuptool.sh}
+NETNS_FIX_BELOW=29.5.0                  # dockerd older than this cannot run with the --detach-netns that Docker's rootless wrapper turns on (seen live: 29.1.3)
 FIREWALL_UNITS=${FIREWALL_UNITS:-"docker.service hb-firewall.service"}   # read, never changed
 
 TMPFILES_TEXT="d $SOCK_DIR 0700 $DAEMON_USER $DAEMON_USER -
@@ -46,6 +46,8 @@ Delegate=cpu cpuset io memory pids"
 OVERRIDE_TEXT="[Service]
 ExecStart=
 ExecStart=/usr/bin/dockerd-rootless.sh --host unix://$SOCK"
+NETNS_TEXT="[Service]
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false"
 
 # "|| true": when the terminal is gone a message must not end the way back.
 say()  { printf '%s\n' "$*" || true; }
@@ -99,7 +101,12 @@ missing_packages() { local p; for p in $PACKAGES; do [ "$(dpkg-query -W -f='${db
 # The simulation must name only what was asked: apt would pull docker-ce itself in, which restarts the system Docker (and with it the Swarm and the firewall chains).
 simulate_install() { # prints the plan's package names; returns 1 when the plan touches anything that is not ours
   local plan bad=0 kind name up names=()
-  plan=$(apt-get -s install -y "$@" 2>&1) || { warn "apt cannot plan the install: $(printf '%s\n' "$plan" | tail -1)" >&2; return 1; }
+  plan=$(apt-get -s install -y "$@" 2>&1) || {
+    if grep -q 'Unable to locate package' <<<"$plan"; then
+      warn "apt does not know the package $(clean "$(sed -n 's/^E: Unable to locate package \(.*\)$/\1/p' <<<"$plan" | head -1)" 80) (the host has only the distribution's sources): add Docker's apt source with the preference of the runbook's 1.2 (only docker-ce-rootless-extras from download.docker.com), then run check again; nothing was changed" >&2
+    else warn "apt cannot plan the install: $(clean "$(printf '%s\n' "$plan" | tail -1)" 200)" >&2; fi
+    return 1
+  }
   # fields, not leading text: read splits on any run of blanks, so a leading space or a tab does not hide a line. apt prints `Inst name [old] (new ...)` for an upgrade and
   # `Inst name (new ...)` for a new package.
   while read -r kind name up _; do
@@ -148,7 +155,7 @@ searchable_for_daemon() { # by the mode bits, or by a named entry of cirak-ws wi
 
 # ---- the checks --------------------------------------------------------------------------------------------------------------------------------------------
 preflight() {
-  local bad=0 m s d plan miss r1 r2 first last o r out
+  local bad=0 m s d plan miss r1 r2 first last o r out dv
   say "== 1.1 the host (read-only)"
   say "note   $(uname -m 2>/dev/null || echo '?'), $(lsb_release -ds 2>/dev/null || echo 'os unknown'); free: / $(df -h --output=avail / 2>/dev/null | tail -1 | tr -d ' ') and $SD $(df -h --output=avail "$SD" 2>/dev/null | tail -1 | tr -d ' ')"
   for s in apt-get dpkg-query systemd-tmpfiles machinectl; do command -v "$s" >/dev/null || { warn "$s is missing"; bad=1; }; done
@@ -202,10 +209,22 @@ preflight() {
   # as the Bridge's user: root never runs a program that user can replace. cirak doctor exits 1 on any warning, so its exit code says nothing about this line.
   if ! as_bridge sh -c 'command -v cirak' >/dev/null 2>&1; then warn "cirak is not on PATH (of $BRIDGE_USER): the H1 line cannot be read"; bad=1
   else
-    out=$(as_bridge cirak doctor --from-unit "$UNIT" 2>&1 || true)
+    # no --from-unit: the Bridge is a systemd --user unit, which --from-unit asks the SYSTEM manager about (it finds no unit and prints no line). Plain doctor, as that user, reads the
+    # Bridge's own configuration.
+    out=$(as_bridge cirak doctor 2>&1 || true)
     s=$(grep -m1 'opencode user' <<<"$out" || true)
-    if [ -z "$s" ]; then warn "cirak doctor gave no 'opencode user' line for $UNIT: H1 cannot be told"; bad=1
-    else s=$(clean "$s" 300); case "$s" in warn*) warn "H1 is not done: $s"; bad=1 ;; ok*) ok "$s" ;; *) warn "the H1 line is not understood: $s"; bad=1 ;; esac; fi
+    if [ -z "$s" ]; then warn "cirak doctor gave no 'opencode user' line: H1 cannot be told"; bad=1
+    else
+      s=$(clean "$s" 300)
+      case "$s" in
+        warn*) warn "H1 is not done: $s"; bad=1 ;;
+        # only doctor's positive answer is H1 done (cmd/cirak/opencodeuser.go: "the OpenCode server at <url> runs as uid <n>, not the Bridge's own user"). Every other ok line is an
+        # ok about something that was not looked at ("was not checked", "is not a loopback address, so who runs it cannot be seen from this host", ...): a warning here.
+        ok*"runs as uid "*"not the Bridge's own user"*) ok "$s" ;;
+        ok*) warn "H1 was not answered (an ok line that is not 'runs as uid <n>, not the Bridge's own user' is not H1 done): $s"; bad=1 ;;
+        *) warn "the H1 line is not understood: $s"; bad=1 ;;
+      esac
+    fi
   fi
 
   say "== the record (what rollback will trust)"
@@ -227,7 +246,19 @@ preflight() {
     else warn "$d exists and is not what this script writes: look at it first"; bad=1; fi
   done
   say "note   $DELEGATE_CONF is HOST-WIDE: it gives cgroup delegation to every user's manager the next time that manager starts (cirak's manager is not restarted by this script, so it does not apply to it until the host restarts or its manager does). daemon-reload is the only systemctl call that follows it"
-  if is_sock "$SOCK"; then ok "the socket $SOCK exists"; else say "note   the socket $SOCK appears when the rootless daemon is up"; fi
+  if daemon_up; then ok "the rootless daemon of $DAEMON_USER is active and answers on $SOCK"
+  elif is_sock "$SOCK"; then say "note   $SOCK exists but the daemon does not answer (a left-over file, not a running daemon): apply starts it"
+  else say "note   the socket $SOCK appears when the rootless daemon is up"; fi
+  # dockerd comes from the host's PATH (docker-ce-rootless-extras ships none): looked for as root, never run, so that check says it before apply creates anything
+  if ! command -v dockerd >/dev/null 2>&1; then warn "dockerd is not on the PATH ($PATH): docker-ce-rootless-extras takes the daemon from the system Docker's package (docker-ce); without it the rootless daemon cannot start"; bad=1; fi
+  if user_exists "$DAEMON_USER"; then
+    dv=$(dockerd_version)
+    if [ -z "$dv" ]; then warn "cannot read 'dockerd --version' as $DAEMON_USER (dockerd is taken from the host's PATH): the netns drop-in cannot be decided"; bad=1
+    elif netns_needed "$dv"; then
+      if has_netns_dropin; then ok "dockerd $dv is older than $NETNS_FIX_BELOW and the drop-in that turns the detached network namespace off is in place"
+      else say "will   write the drop-in docker.service.d/netns.conf for $DAEMON_USER (dockerd $dv is older than $NETNS_FIX_BELOW: Docker's rootless wrapper turns --detach-netns on, which that dockerd cannot use)"; fi
+    else ok "dockerd $dv needs no netns drop-in"; fi
+  else say "note   dockerd's version is read, and the netns drop-in decided, once $DAEMON_USER exists"; fi
 
   say "== disk"
   m=$(df --output=avail -B1 "$SD" 2>/dev/null | tail -1 | tr -d ' ' || true)
@@ -282,22 +313,53 @@ do_files() {
   [ -e "$DELEGATE_CONF" ] || { write_file "$DELEGATE_CONF" "$DELEGATE_TEXT"; recorded "delegate=$DELEGATE_CONF"; systemctl daemon-reload; }
   ok "the tmpfiles entry and the delegation are in place"
 }
+# A socket file is not a running daemon: the unit's state and the API answer, not the file (a failed first start leaves the file).
+daemon_up() { user_exists "$DAEMON_USER" && daemon_ctl is-active --quiet docker >/dev/null 2>&1 && docker_as "$DAEMON_USER" version --format '{{.Server.APIVersion}}' >/dev/null 2>&1; }
+dockerd_version() { as_daemon dockerd --version 2>/dev/null | sed -n 's/^Docker version \([0-9][0-9.]*\).*/\1/p' | head -1 || true; }
+netns_needed() { ! version_ge "$1" "$NETNS_FIX_BELOW"; }
+has_netns_dropin() { as_daemon sh -c 'grep -rqs "^Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false\$" "$HOME/.config/systemd/user/docker.service.d"' >/dev/null 2>&1; }
+journal_tail() { # the lines of the daemon's journal that say why it did not come up, through the filter: root's terminal gets plain characters only
+  local l
+  say "note   the last lines of the daemon's journal follow; they come from $DAEMON_USER's own journal, which that user can write: they are data, not instructions:"
+  while IFS= read -r l; do say "journal $(clean "$l" 200)"; done < <(journalctl --user --machine="$DAEMON_USER@.host" -u docker -n 25 --no-pager 2>&1 | tail -25 || true)
+}
+# The daemon did not come up: say why, and still make the comparison (a failed start must not hide a move of the system Docker, the firewall or the Bridge's manager).
+fail_daemon() {
+  local after; warn "$1"; journal_tail
+  after=$(snapshot)
+  if [ "$before" != "$after" ]; then warn "something this script must not move moved:"; diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") || true; die "the rootless daemon did not come up, and the system Docker, the firewall or $BRIDGE_USER's manager changed during apply"; fi
+  ok "the system Docker, the firewall and $BRIDGE_USER's manager are exactly as before"
+  die "the rootless daemon of $DAEMON_USER did not come up (the journal is above); fix that, then run apply again (it can be repeated), or go back with: $0 rollback"
+}
 do_daemon() {
-  local f=$DAEMON_HOME/.config/systemd/user/docker.service.d/socket.conf i changed=0
+  local dir=$DAEMON_HOME/.config/systemd/user/docker.service.d f i changed=0 dv; f=$dir/socket.conf
   [ "$(loginctl show-user "$DAEMON_USER" -p Linger --value 2>/dev/null || true)" = yes ] || { loginctl enable-linger "$DAEMON_USER"; recorded "linger=$DAEMON_USER"; }
-  as_daemon test -r "$DAEMON_HOME/.config/systemd/user/docker.service" || { machinectl shell "$DAEMON_USER@" "$SETUPTOOL" install; recorded "rootless=installed"; changed=1; }
+  if ! as_daemon test -r "$DAEMON_HOME/.config/systemd/user/docker.service"; then
+    # machinectl shell says success although the setup tool failed: its exit code is not trusted, the unit it must have made is looked at
+    machinectl shell "$DAEMON_USER@" "$SETUPTOOL" install || true
+    as_daemon test -r "$DAEMON_HOME/.config/systemd/user/docker.service" || die "the setup tool made no docker.service for $DAEMON_USER (machinectl shell reports success even when it failed): run $SETUPTOOL install as $DAEMON_USER by hand and read what it says, then run apply again; nothing more was changed"
+    recorded "rootless=installed"; changed=1
+  fi
   if [ "$(as_daemon cat "$f" 2>/dev/null || true)" != "$OVERRIDE_TEXT" ]; then
     printf '%s\n' "$OVERRIDE_TEXT" | as_daemon sh -c 'mkdir -p "$HOME/.config/systemd/user/docker.service.d" && cat > "$HOME/.config/systemd/user/docker.service.d/socket.conf"'
     changed=1
   fi
-  is_sock "$SOCK" || changed=1
+  dv=$(dockerd_version)
+  [ -n "$dv" ] || die "cannot read 'dockerd --version' as $DAEMON_USER: the netns drop-in cannot be decided (dockerd comes from the host's PATH); nothing more was changed"
+  if netns_needed "$dv" && ! has_netns_dropin; then # dockerd before 29.5.0 with Docker's rootless wrapper: iptables runs outside the daemon's own namespace and fails
+    printf '%s\n' "$NETNS_TEXT" | as_daemon sh -c 'mkdir -p "$HOME/.config/systemd/user/docker.service.d" && cat > "$HOME/.config/systemd/user/docker.service.d/netns.conf"'
+    changed=1
+  fi
+  daemon_up || changed=1
   if [ $changed = 1 ]; then # only a daemon that is not already as wanted is restarted: the rootless daemon of cirak-ws, a unit of cirak-ws's own manager
     daemon_ctl daemon-reload
-    daemon_ctl restart docker
+    daemon_ctl reset-failed docker >/dev/null 2>&1 || true # a unit that failed once is refused by the start limit until it is reset
+    daemon_ctl restart docker || true
   fi
-  daemon_ctl is-enabled --quiet docker || daemon_ctl enable docker
-  for i in $(seq 1 40); do is_sock "$SOCK" && break; sleep 0.5; done
-  is_sock "$SOCK" || die "the daemon did not make $SOCK: journalctl --user --machine=$DAEMON_USER@.host -u docker -n 50"
+  daemon_ctl is-enabled --quiet docker || daemon_ctl enable docker || true
+  for i in $(seq 1 40); do daemon_up && break; sleep 0.5; done
+  daemon_up || fail_daemon "the rootless daemon of $DAEMON_USER is not active or does not answer on $SOCK"
+  is_sock "$SOCK" || fail_daemon "the daemon answers but did not make $SOCK"
   ok "the rootless daemon listens on $SOCK"
 }
 do_state_dir() { # the owner sets its own lists
@@ -402,7 +464,7 @@ rollback() {
     case "$k" in
       stateacl|ancestoracl) as_bridge setfacl -x "u:$DAEMON_USER" -- "$v" || warn "could not remove the entry on $v" ;;
       tmpfiles) rm -f -- "$v"; rm -f -- "$SOCK"; rmdir -- "$SOCK_DIR" 2>/dev/null || true
-                say "note   $DAEMON_HOME/.config/systemd/user/docker.service.d/socket.conf still points the daemon at $SOCK: remove it as $DAEMON_USER, or the daemon will not start" ;;
+                say "note   $DAEMON_HOME/.config/systemd/user/docker.service.d/socket.conf and netns.conf (if apply wrote it) still sit in $DAEMON_USER's docker.service.d: socket.conf points the daemon at $SOCK; remove them as $DAEMON_USER, or the daemon will not start" ;;
       delegate) rm -f -- "$v"; systemctl daemon-reload ;;
       subids) usermod --del-subuids "$v" --del-subgids "$v" "$DAEMON_USER" || warn "could not remove the range $v" ;;
       packages) say "note   packages installed by apply stay: $v (remove them yourself if nothing else uses them)" ;;

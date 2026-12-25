@@ -78,7 +78,7 @@ scripts/ops/workspace-host.sh verify     # the probes of 1.5 and 2.2: rootless, 
 scripts/ops/workspace-host.sh rollback   # undoes only what apply recorded (a record in /etc/cirak-workspace-host/record, a directory only root can write; it refuses a record or a line it did not write); never a package, never a user or its home
 ```
 
-Its settings are environment variables with the live host's values as defaults (`SD` `/var/lib/cirak/ws-state`, `UNIT` `cirak.service`, `BRIDGE_USER` `cirak`, `DAEMON_USER` `cirak-ws`, `OC_USER` `cirak-oc`, `STRANGER` `nobody`).
+Its settings are environment variables with the live host's values as defaults (`SD` `/var/lib/cirak/ws-state`, `BRIDGE_USER` `cirak`, `DAEMON_USER` `cirak-ws`, `OC_USER` `cirak-oc`, `STRANGER` `nobody`).
 **What it never does:** restart `cirak`'s user manager, the Bridge, the console or OpenCode (nothing in it asks that manager for a change); touch the system Docker, its Swarm, its containers or the firewall; run
 as root what a file's owner must do (`setfacl` on `state_dir` runs as `cirak`; the rootless setup and the daemon's override run as `cirak-ws`); run as root a program the Bridge's user can replace (`cirak doctor`
 runs as `cirak`); print a secret. **What could change the system Docker, its Swarm and
@@ -117,7 +117,9 @@ Sections 2 to 8 change nothing on the host outside `$SD`, `$S`, the apps directo
 **RUNNABLE**. Who: `cirak-ws`. Console: no (the operator's image choice; ADR-038 10.3: the Bridge never pulls).
 
 The image is the operator's. It must be pinned by a **repository digest** (`name@sha256:<64 hex>`: a locally built image has none until pushed to a registry, DQ-3) and declare
-a **numeric user that is not root** (the provider refuses anything else, ADR-038 7.3). Pull it once by digest, then check:
+a **numeric user that is not root** (the provider refuses anything else, ADR-038 7.3). Pull it once by digest, then check.
+
+**No registry is needed on this host** (seen live, DQ-3 answered): the rootless daemon of a current Docker uses the containerd image store, so an image built with `docker build` as `cirak-ws` has a repository digest of its own that the pin can name.
 
 ```
 # root starts; runs as cirak-ws
@@ -313,7 +315,7 @@ Verdict line: `2.3: docker configuration accepted | FAIL (<line>)`.
 (creating, listing and stopping a workspace is the first row of the A2 table).
 
 Before: 2.1 to 2.3 passed; the A1 runbook's step 3.1 printed the pin of the apps volume (`cirak-ws-run`, `cirak-ws-agent` and the pinned `claude`). The template of 2.2 needs the apps
-for a Claude run (without them a run is refused `apps_volume`), and `workspace.apps_dir` names the volume's host directory. Fill `<APPS>` (that directory) and `<PIN>` (its
+for a Claude run (without them a run is refused `apps_volume`), and `workspace.apps_dir` names the volume's host directory. `/var/lib/cirak` is root's, so the parts volume lives in `/var/lib/cirak/parts`, made by root for `cirak` (`install -d -o cirak -g cirak -m 0750 /var/lib/cirak/parts`). Fill `<APPS>` (that directory) and `<PIN>` (its
 `sha256:` digest):
 
 ```
@@ -648,9 +650,9 @@ Who: root (`systemctl show`, read-only) and `cirak-ws`. Console: yes (the relay 
 
 ```
 # root starts; the stand-in of 7.1 is up
-systemctl --user --machine=cirak-ws@.host show docker -p MemoryCurrent
+systemctl --user --machine=cirak-ws@.host show docker -p MemoryCurrent --no-pager
 time for i in $(seq 200); do printf 'GET / HTTP/1.0\r\n\r\n' | ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 >/dev/null; done
-systemctl --user --machine=cirak-ws@.host show docker -p MemoryCurrent
+systemctl --user --machine=cirak-ws@.host show docker -p MemoryCurrent --no-pager
 ws docker inspect --format '{{len .ExecIDs}}' cirak-w7-relay
 # 64 relays at once, each held open for 120 s, against the container's PidsLimit (256) and memory (1024m)
 time ( for i in $(seq 64); do ( sleep 120 | ws docker exec -i cirak-w7-relay /opt/cirak/bin/cirak-ws-run relay 4096 >/dev/null 2>&1; echo "rc=$?" ) & done; \
@@ -960,6 +962,13 @@ grep '^cirak-ws:' /etc/subuid /etc/subgid || echo "no range: add one with usermo
 id cirak; id cirak-ws; id cirak-oc
 ```
 
+**`docker-ce-rootless-extras` is not in the distribution's sources.** If `apt-get install` says `Unable to locate package docker-ce-rootless-extras` (the script's `check` says it in
+one line and stops), add Docker's apt source **with a preference**, so that nothing else from it can replace the system's Docker: everything from `download.docker.com` at priority
+-1 and only `docker-ce-rootless-extras` at 500, in `/etc/apt/preferences.d/docker-rootless` (`Package: *` / `Pin: origin download.docker.com` / `Pin-Priority: -1`, then `Package:
+docker-ce-rootless-extras` / `Pin: origin download.docker.com` / `Pin-Priority: 500`). Then `apt-get update` and `apt-get -s install -y docker-ce-rootless-extras libsubid4 uidmap`: the plan
+must name only those (the script's check refuses any other `docker-*`). The package depends on `dbus-user-session`, **conflicts with `rootlesskit`** (remove that one if the host has it) and takes
+`dockerd` from the host's `PATH` (it ships no daemon of its own: the system Docker's `dockerd` is the one that runs, as `cirak-ws`).
+
 PASS: one `/etc/subuid` and one `/etc/subgid` line for `cirak-ws` with at least 65,536 ids that overlap no other user's range; `id cirak`, `id cirak-ws` and `id cirak-oc` show no group made
 for this work. `useradd --system` most likely allocates no range (UNVERIFIED): add one and run the `grep` again. The running Bridge needs nothing from this step: **no restart of
 anything is part of this sitting**, and no step of Part A restarts a user manager (`daemon-reload` and `loginctl enable-linger cirak-ws` do not restart `cirak`'s).
@@ -977,8 +986,11 @@ H1 comes before any secret enters the workspace plane (ADR-038 section 11 step 2
 
 ```
 # root
-cirak doctor --from-unit $UNIT | grep 'opencode user'
+runuser -u cirak -- env -i HOME=/var/lib/cirak/home PATH=/var/lib/cirak/home/.local/bin:/usr/local/bin:/usr/bin:/bin cirak doctor | grep 'opencode user'
 ```
+
+Plain `cirak doctor`, as the Bridge's user, without `--from-unit`: the Bridge is a `systemd --user` unit and `--from-unit` asks the **system** manager, which does not have it (no `opencode user`
+line). Plain `doctor` reads the Bridge's own `config.json`. Only doctor's positive answer, `runs as uid <n>, not the Bridge's own user`, is H1 done: **every other `ok` line is a warning here** (`was not checked`, `is not a loopback address, so who runs it cannot be seen from this host`, and any wording doctor may add). Under `env -i` the plain `doctor` reads the Bridge's own `config.json`, **not** the unit's `Environment=` lines (UNVERIFIED for this host: if the OpenCode URL lives only in the unit's environment, doctor says it cannot see who runs the server, which is a warning; set it in `config.json`).
 
 PASS: `ok       opencode user: ... not the Bridge's own user`. A `warn` line is a FAIL of H1, and 2.3 will then stop with
 `is refused while the OpenCode server runs as the Bridge's own user`.
@@ -1002,15 +1014,16 @@ systemd-tmpfiles --create /etc/tmpfiles.d/cirak-ws-sock.conf
 # root: cgroup v2 delegation, so that --cpus, --memory and --pids-limit work (a host-wide change of the user manager: your decision)
 mkdir -p /etc/systemd/system/user@.service.d
 printf '[Service]\nDelegate=cpu cpuset io memory pids\n' > /etc/systemd/system/user@.service.d/delegate.conf
-systemctl daemon-reload
+systemctl daemon-reload --no-pager
 # root starts it; the install runs as cirak-ws (never through su: rootlesskit then cannot see systemd)
 loginctl enable-linger cirak-ws
 machinectl shell cirak-ws@ /usr/bin/dockerd-rootless-setuptool.sh install
 # as cirak-ws: the daemon listens on the dedicated socket only
 runuser -u cirak-ws -- sh -c 'mkdir -p /var/lib/cirak-ws/.config/systemd/user/docker.service.d && printf "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd-rootless.sh --host unix:///run/cirak-ws-sock/docker.sock\n" > /var/lib/cirak-ws/.config/systemd/user/docker.service.d/socket.conf'
-systemctl --user --machine=cirak-ws@.host daemon-reload
-systemctl --user --machine=cirak-ws@.host restart docker
-systemctl --user --machine=cirak-ws@.host enable docker
+systemctl --user --machine=cirak-ws@.host daemon-reload --no-pager
+systemctl --user --machine=cirak-ws@.host reset-failed docker --no-pager
+systemctl --user --machine=cirak-ws@.host restart docker --no-pager
+systemctl --user --machine=cirak-ws@.host enable docker --no-pager
 ls -la /run/cirak-ws-sock
 stat -c '%a %U:%G %F %n' $SOCK /run/cirak-ws-sock /run /
 getfacl -p $SOCK /run/cirak-ws-sock
@@ -1022,12 +1035,23 @@ PASS:
 - the socket is `660 cirak-ws:cirak-ws socket` and `getfacl` shows exactly `user::rw-`, `user:cirak:rw-`, `group::---`, `mask::rw-`, `other::---` (a different list, or none, and `cirak` cannot connect or the Bridge refuses it: record it, DQ-2);
 - `/run/cirak-ws-sock` is `710 cirak-ws:cirak-ws` with exactly `user::rwx`, `user:cirak:--x`, `group::---`, `mask::--x`, `other::---` (and the default list of the line above), `/run` and `/` are root's and not group- or world-writable.
 
+**`dockerd --version` (as `cirak-ws`) older than 29.5.0 needs a second drop-in.** Docker's rootless wrapper turns `--detach-netns` on; before 29.5.0 the daemon then fails with
+`failed to create NAT chain DOCKER: iptables ... (nf_tables): Could not fetch rule set generation id: Permission denied`. The script writes `docker.service.d/netns.conf` (as `cirak-ws`) with
+`[Service]` and `Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false` for such a daemon, and `check` says so (`will   write the drop-in`) or that it is in place. By hand, the same text, then `daemon-reload` and `restart`. **After a Docker upgrade run `check` again**: the system Docker's `dockerd` is the one that runs, and an upgrade can cross the 29.5.0 line (the drop-in then is no longer needed, or newly is).
+The daemon's **minimum API version** needs no drop-in: the provider asks for 1.44 and every Docker from 29.0 answers it (29.0 to 29.2 answer only 1.44 and up, 29.3.0 lowered it to 1.40); `verify` compares the daemon's range with 1.44.
+
+**A left-over socket file is not a running daemon.** The script asks the unit (`is-active`) and the API (`docker version` as `cirak-ws`), never the file. Before a start it runs `systemctl --user --machine=cirak-ws@.host reset-failed docker --no-pager`
+(a unit that failed once is otherwise refused by the start limit), it does not trust `machinectl shell`'s exit code (it says success when the setup tool failed: the unit file is looked at), and when the daemon does not come up it prints the
+last lines of its journal and still makes the before/after comparison of the system Docker, the firewall and the Bridge's manager.
+
+Every pasted `systemctl` and `journalctl` line of this runbook takes `--no-pager`.
+
 The `restart` matters (review #1460 P2-1): the setup tool most likely **starts** `docker.service` on its default socket under `$XDG_RUNTIME_DIR` already (UNVERIFIED: Docker's
 rootless page shows it printing how to control the service, not whether it started it), and `enable --now` does nothing to a unit that is active, so without the restart the
 daemon would stay on the default socket and `/run/cirak-ws-sock` would be empty. `restart` is harmless when the unit was not running. If `ls -la /run/user/$(id -u cirak-ws)`
 (as root, read-only) still shows a `docker.sock` after the restart, the override did not apply: record it.
 
-If the daemon does not start, `journalctl --user --machine=cirak-ws@.host -u docker -n 50` (as root, read-only) says why; record the line. rootlesskit runs the daemon with
+If the daemon does not start, `journalctl --user --machine=cirak-ws@.host -u docker -n 50 --no-pager` (as root, read-only) says why; record the line. rootlesskit runs the daemon with
 `/run` copied up: a socket created in an **existing** subdirectory of `/run` should land on the host (UNVERIFIED, DQ-2).
 
 Changes on the host: two files under `/etc` (the tmpfiles entry and the delegation of every user manager), `/run/cirak-ws-sock`, linger for `cirak-ws` and its user unit (the 1.4

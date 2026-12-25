@@ -37,6 +37,7 @@ func TestPhoneServe(t *testing.T) {
 	o.CodeLink = func(_ []string, root string) (string, bool) { return "vscode://x?folder=" + root, true }
 	o.Profiles = &fakeProfiles{model: ProfilesModel{SecretsGate: "open", Profiles: []ProfileRow{{Name: "default", Description: "the default", Version: 4, Model: "claude-opus-5-5", GitName: "Cirak Worker", GitEmail: "w@users.noreply.github.com", Secrets: []ProfileSecretRow{
 		{Name: "github_token", Fingerprint: "0a1b2c3d", SetAt: pfNow.Add(-day), Expires: pfNow.Add(5 * day)}}}, {Name: "work", Version: 1}}}}
+	o.Workspaces = &fakeWorkspaces{model: wsModel()} // ADR-038 A6 TF1b: the list and the pages of a running, a stopped and a failed workspace
 	o.Extensions = &fakeExt{model: approvableModel()}
 	o.WorkerAdd = &fakeAdd{model: WorkerAddModel{Job: goodJob("waiting_for_github")}}
 	h := NewHandlerOptions(src, nil, o)
