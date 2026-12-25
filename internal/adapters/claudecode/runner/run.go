@@ -502,7 +502,7 @@ func (e *Executor) work(r *run, prompt string) {
 		groupEmpty = r.waitGroupEmpty(child)
 	}
 	r.markExited(x, groupEmpty)
-	if !x.Unknown && groupEmpty && x.Left > 0 { // D122: said before the terminal state is, so the first status that says the run ended says how many processes stayed
+	if !x.Unknown && groupEmpty && x.Left > 0 && r.ctr != nil && r.ctr.Works() { // D122: only a work run in a workspace's container has a count; a host run or a read-only run never does, whatever its child says: said before the terminal state is, so the first status that says the run ended says how many processes stayed
 		r.mu.Lock()
 		r.view.LeftProcesses = x.Left
 		r.mu.Unlock()
