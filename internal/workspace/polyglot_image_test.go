@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -319,7 +320,7 @@ func TestTheToolchainRecordIsA11WithTheD125AnswersAndNoPromiseOfA9(t *testing.T)
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, w := range []string{"# ADR-038 Amendment A11:", "D125", "answered by D125", "10 GiB free", "go temurin/21 node/24 maven/3.9.16", "ADR-038 A10"} {
+	for _, w := range []string{"# ADR-038 Amendment A11:", "D125", "answered by D125", "`cirak-ws-run prepare-tools <absolute repo dir>`", "A start that finds everything present makes no request", "**Not built (slice 2):**", "10 GiB free", "go temurin/21 node/24 maven/3.9.16", "ADR-038 A10"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record lacks %q", w)
 		}
@@ -342,5 +343,114 @@ func TestTheToolchainRecordIsA11WithTheD125AnswersAndNoPromiseOfA9(t *testing.T)
 		if !strings.Contains(string(r), w) {
 			t.Errorf("the image README lacks %q", w)
 		}
+	}
+}
+
+// R1896-D2 P3-B: the tools stage's check loop is RUN, not only read. It is cut out of the Containerfile and executed with sh against a fake tree: the default set passes, and each missing
+// program stops it with a line that names the program and says what to do. The directories of ENV PATH are exactly the ones the loop checks.
+func TestTheToolsStageCheckLoopRunsAndStopsOnEachMissingProgram(t *testing.T) {
+	b, err := os.ReadFile(polyContainer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "for t in ")
+	j := strings.Index(s[i:], "done")
+	if i < 0 || j < 0 || i > strings.LastIndex(s, "\nFROM ") {
+		t.Fatal("no check loop in the tools stage")
+	}
+	loop := strings.ReplaceAll(strings.ReplaceAll(s[i:i+j+4], "\\\n", " "), "/opt/toolchains/", "$ROOT/")
+	items := regexp.MustCompile(`([a-z0-9./-]+):(bin/[a-z]+)`).FindAllStringSubmatch(loop[:strings.Index(loop, ";")], -1)
+	if len(items) != 6 {
+		t.Fatalf("the loop names %d programs: %v", len(items), items)
+	}
+	dests := map[string]bool{}
+	for _, it := range items {
+		dests[it[1]] = true
+	}
+	// ENV PATH holds exactly these directories (before the system ones), and JAVA_HOME is one of them
+	pm := regexp.MustCompile(`PATH=([^\n]*)`).FindStringSubmatch(s[strings.LastIndex(s, "\nFROM "):])
+	if pm == nil {
+		t.Fatal("no ENV PATH")
+	}
+	onPath := map[string]bool{}
+	for _, p := range strings.Split(strings.TrimSpace(strings.TrimSuffix(pm[1], "\\")), ":") {
+		if d, ok := strings.CutPrefix(p, "/opt/toolchains/"); ok {
+			onPath[strings.TrimSuffix(d, "/bin")] = true
+		}
+	}
+	if !reflect.DeepEqual(onPath, dests) {
+		t.Errorf("PATH names %v, the loop checks %v", onPath, dests)
+	}
+	if !strings.Contains(s, "JAVA_HOME=/opt/toolchains/temurin/21 ") || !dests["temurin/21"] {
+		t.Error("JAVA_HOME is not a directory the loop checks")
+	}
+	run := func(root string) (int, string) {
+		cmd := exec.Command("sh", "-c", `TOOLCHAINS="go temurin/21 node/24 maven/3.9.16"; `+loop)
+		cmd.Env = append(os.Environ(), "ROOT="+root)
+		out, err := cmd.CombinedOutput()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return code, string(out)
+	}
+	tree := func(skip string) string {
+		root := t.TempDir()
+		for _, it := range items {
+			if it[1]+"/"+it[2] == skip {
+				continue
+			}
+			p := filepath.Join(root, it[1], it[2])
+			_ = os.MkdirAll(filepath.Dir(p), 0o755)
+			_ = os.WriteFile(p, []byte("x"), 0o755)
+		}
+		return root
+	}
+	if code, out := run(tree("")); code != 0 {
+		t.Fatalf("the full tree was refused: %d %s", code, out)
+	}
+	for _, it := range items {
+		code, out := run(tree(it[1] + "/" + it[2]))
+		if code == 0 || !strings.Contains(out, it[1]+"/"+it[2]) || !strings.Contains(out, "which PATH and JAVA_HOME name") || !strings.Contains(out, "add "+it[1]+" to TOOLCHAINS") {
+			t.Errorf("without %s/%s: %d %q", it[1], it[2], code, out)
+		}
+	}
+	// a file that is there but not executable is not a program
+	root := tree("")
+	_ = os.Chmod(filepath.Join(root, "go/bin/go"), 0o644)
+	if code, _ := run(root); code == 0 {
+		t.Error("a program without the execute bit passed")
+	}
+}
+
+// R1896-D2 P3-A: tar run as root keeps the setuid and setgid bits of an archive and chmod go-w does not clear them. The test puts a `tar` on the PATH that behaves like root's (it
+// sets the bits after the real one), and the installer must leave none.
+func TestTheInstallerClearsSetuidAndSetgidWhateverTarKept(t *testing.T) {
+	real, err := exec.LookPath("tar")
+	if err != nil {
+		t.Skip("no tar")
+	}
+	shimDir := t.TempDir()
+	shim := "#!/bin/sh\n" + real + ` "$@" || exit 1
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "-C" ] && out="$a"; prev="$a"; done
+chmod u+s,g+s "$out/bin/tool"
+`
+	if err := os.WriteFile(filepath.Join(shimDir, "tar"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	arc, s256, _ := fakeArchive(t, "tool")
+	man := strings.Join([]string{"tool", "1.0", "arm64", "sha256", s256, "1", "tool/1", "https://vendor.example/tool.tar.gz"}, "\t") + "\n"
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, target, err := installerRun(t, man, map[string]string{"https://vendor.example/tool.tar.gz": arc}, "tool/1")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	fi, err := os.Stat(filepath.Join(target, "tool/1/bin/tool"))
+	if err != nil || fi.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 || fi.Mode().Perm()&0o111 == 0 {
+		t.Errorf("bin/tool: %v %v", fi, err)
 	}
 }

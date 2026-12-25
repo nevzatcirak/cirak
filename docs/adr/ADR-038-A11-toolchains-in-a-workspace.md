@@ -154,13 +154,41 @@ All seven are **answered by D125** (on #117, the planner under the delegation; t
   widen to GitHub by accident; D125 did not take it, so the sets stay as built.)
 - **DQ-T7 (answered (D125): Debian's `python3`).** Is Debian's `python3` (3.13) the right default, or a pinned python-build-standalone like the others?
 
-## 9. Not in this slice
+## 9. What is built, and what is not
 
-The installer, the `preparing` state in Chat and the console, the library fetch, HOME-CACHE and the environment it sets, `devcontainer.json` build and the build of the image on a daemon (no daemon here: the
-Containerfile is pinned and tested for its checks, not built). The slice is the pinned image recipe, its manifest and installer script (tested with local archives), the named egress sets and this record.
+**Built by task #1891 (PR #1896):** the pinned image recipe, its manifest and installer script (tested with local archives), the named egress sets and this record.
+
+**Built by task #1920 (TOOLCHAIN-2, slice 1: the detection and the installer in `cirak-ws-run`):** `internal/workspace/toolinstall` and the command `cirak-ws-run prepare-tools <absolute repo dir>`.
+- **Detection** (`Detect`) reads the files of section 3 through an `os.Root` of the seeded repository: a regular file of at most 64 KiB, no link followed, no directory read, nothing executed. Per file a closed
+  grammar (a single dotted number after the prefixes `v`, `^`, `~`, `>=`, `=`, a vendor word before or after a Java number, `1.8` is Java 8); anything else (an `lts/*` alias, `20 || 22`, a range, a
+  pre-release, a shell word) is a `Note` and not used. When two files disagree about one tool the first file in the fixed order wins and the other one is noted. Maven's `pom.xml` properties and Gradle's
+  `JavaLanguageVersion.of(N)` give a Java **major**; a Java update number is not honoured (the vendor's newest of that major is installed, and the image's Java of that major satisfies it).
+- **What the image has** is looked up, never run: Java and Node by major (`/opt/toolchains/temurin/<major>/bin/java`, `/opt/toolchains/node/<major>/bin/node`; a newer update of the same major is the same line), Go by
+  "at least" against `/opt/toolchains/go/VERSION` (a `go 1.25` line is a minimum, `GOTOOLCHAIN=local`), Python by major.minor against `usr/lib/python3.*`. What an earlier start installed is found in
+  `<CIRAK_TOOLS_DIR>/<tool>/<version>` by its marker file `.cirak-ok`, which is written last. **A start that finds everything present makes no request** (a test counts them).
+- **The fetch** goes only to the vendor endpoints of section 3, through the egress proxy the environment names (`HTTPS_PROXY`), https only (a redirect to http is refused too; five hops at most): Adoptium's
+  `assets/latest` (its sha256), nodejs.org `index.json` and `SHASUMS256.txt`, go.dev's JSON (its sha256), python-build-standalone's `releases/latest` redirect and `SHA256SUMS` (the tag must be eight digits).
+  Each answer shape was read off the live vendor on 2026-12-25 (**VERIFIED**; the Adoptium one is the array `[{release_name, binary:{package:{checksum, link}}}]`). A download is at most **600 MB** and
+  the whole preparation at most **10 minutes** (D125), written to `<tools>/.dl`, hashed while it is written, and kept only if the sha256 is the vendor's.
+- **The unpack** (`unpackTarGz`) goes through an `os.Root` of a fresh directory: no absolute or `..` name, no control byte, no link that leaves the tree (a hard link is only to a file already unpacked inside),
+  no device or fifo, at most 200 000 entries and 3 GiB; the setuid, setgid and sticky bits are dropped and group and others never get write permission; the result is renamed into place only after the marker
+  is written, and a directory with no marker (a crash) is replaced. A lock file (`flock`) makes two starts at once fetch an archive once.
+- **What it says:** the result is one JSON line (`present`, `installed`, `problems`, `notes`; every list an array) and the exit code is 0 whatever was found, because the workspace opens anyway. A problem has a
+  closed `reason` (`no_network`, `unknown_version`, `bad_hash`, `too_big`, `timeout`, `bad_archive`, `not_https`, `no_tools_dir`, `failed`) and one sentence, for example `Node 22.99.0 (named by .nvmrc) was not
+  installed: its vendor lists no such version; check the version file.` For `no_network` the sentence names the egress set to add (`node-versions`, `go-versions`, `java-versions`, `python-versions`); a test
+  checks that every host the installer uses is inside the set of its tool.
+- **#1911 (R1896-D2):** the installer script also clears the setuid and setgid and sticky bits (P3-A; tested with a `tar` that keeps them as root's does), and the check loop of the Containerfile's tools stage is
+  **run** by a test against a fake tree, with the `ENV PATH` directories compared with the ones it names (P3-B).
+
+**Not built (slice 2):** (a) the Bridge running `prepare-tools` in the container after the seed and **before the first prompt is answered**, and refusing to run it on a wrapper that does not have the command
+(the wrapper's number, `cirak-ws-run 2`, does not say; slice 2 either bumps it, moving the PT5 pins of A5, or probes the command); (b) the state `preparing`, and the sentence of a problem, in Chat and the console;
+(c) how a later run finds what was installed: the wrapper's `run` putting `<tools>/<tool>/<version>/bin` first on the child's `PATH` (and `JAVA_HOME` for Java), which changes the environment of every Claude run and
+therefore the pinned work body (D119) and is a design question of its own; (d) the library fetch (section 6: the agent, at its first build, D125); (e) `devcontainer.json` build; (f) the build of the image on a daemon
+(no daemon here).
 
 ## 10. Tests
 
-`internal/workspace/egresssets_test.go` (the registry: exact hosts, bound, copy; the template key: expansion, order, no repeats, refusals, format 1) and `internal/workspace/polyglot_image_test.go` (the manifest:
-vendor hosts, https, hash form, both architectures; the Containerfile: digest-pinned base, no pipe into a shell, not root, defaults in the manifest; the installer script run against archives made in the test: a
-wrong sha256 and sha512, a non-https URL, a path out of the target, an upper-case hash, an unknown algorithm, two rows, an unknown selection, an unreachable URL: nothing is unpacked).
+`internal/workspace/egresssets_test.go` (the registry: exact hosts, bound, copy; the template key: expansion, order, no repeats, refusals, format 1; the installer's hosts inside the sets), `internal/workspace/polyglot_image_test.go`
+(the manifest, the Containerfile, the installer script and the check loop run against archives and a tree made in the test), `internal/workspace/toolinstall/*_test.go` (detection by file; hostile files, links and sizes; hostile
+archives; a fake vendor world on a loopback port: install, second start with no request, a wrong hash, a false size, a timeout, an unreachable vendor, an unknown version, https only, two starts at once, the newest of a line,
+a crash leftover, a bad tag) and `internal/workspace/wsrun/tools_test.go` (`prepare-tools`: one JSON line, exit 0, a refused command line).
