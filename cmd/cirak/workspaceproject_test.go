@@ -119,3 +119,19 @@ func TestTheCatalogListsBoundAndBindableProjectsOnly(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// Task #1844: create_session{project} on a NEW bound workspace is refused `seeder_not_wired` while no seeder is wired (FIX-1825); nothing is created or started, and an existing one is served.
+func TestCreateSessionProjectIsRefusedSeederNotWiredWhileNoSeederIsWired(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	x.e.seederReady = false
+	creates, starts, lines := x.ws.creates, x.ws.starts, len(x.lines)
+	_, _, _, err := (createWorkspaces{x.e}).ProjectWorkDir(context.Background(), bindClone+"/api", "")
+	var we *mcp.WorkspaceError
+	if !errors.As(err, &we) || we.Reason != ReasonSeederNotWired || x.ws.creates != creates || x.ws.starts != starts || len(x.lines) != lines {
+		t.Fatalf("%v creates %d starts %d lines %d", err, x.ws.creates, x.ws.starts, len(x.lines))
+	}
+	x.e.useSeeder()
+	if _, _, _, err := (createWorkspaces{x.e}).ProjectWorkDir(context.Background(), bindClone+"/api", ""); err != nil {
+		t.Fatalf("with a seeder: %v", err)
+	}
+}

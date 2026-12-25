@@ -25,9 +25,15 @@ type bindReg map[string]projects.Entry
 
 func (r bindReg) Get(n string) (projects.Entry, bool) { e, ok := r[n]; return e, ok }
 
-type bindRecs struct{ ws *fakeWS }
+type bindRecs struct {
+	ws    *fakeWS
+	calls *int // how many times the records were listed
+}
 
 func (r bindRecs) List(ctx context.Context) ([]workspace.Record, error) {
+	if r.calls != nil {
+		*r.calls++
+	}
 	l, err := r.ws.List(ctx)
 	var out []workspace.Record
 	for _, w := range l {
@@ -43,14 +49,16 @@ type bindFx struct {
 	e     *workspaceEnsurer
 	b     *wsbind.Binder
 	lines []string
+	lists int // List calls of the record source
 }
 
 func newBindFx(t *testing.T, tpl string, max int) *bindFx {
 	t.Helper()
 	x := &bindFx{ws: newFakeWS(), reg: bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}, "db": {Name: "db", Remote: "acme/db", State: projects.StateSessionReady}}, ino: 99}
-	x.b = wsbind.New(bindClone, []string{"acme"}, x.reg, bindRecs{x.ws}, func(string, string) (uint64, uint64, error) { return 7, x.ino, nil })
+	x.b = wsbind.New(bindClone, []string{"acme"}, x.reg, bindRecs{x.ws, &x.lists}, func(string, string) (uint64, uint64, error) { return 7, x.ino, nil })
 	x.e = newEnsurer(x.ws, "b1")
-	x.e.useBindings(x.b, tpl, max, func(_ context.Context, project, template, origin string) error {
+	x.e.useSeeder() // WP2 wires it; the tests of the binding itself run with one
+	x.e.useBindings(x.b, tpl, max, "chat", func(_ context.Context, project, template, origin string) error {
 		x.lines = append(x.lines, project+"|"+template+"|"+origin)
 		return nil
 	})
@@ -328,3 +336,118 @@ func TestTheBindingSurvivesTheStateStoreOfTheRuntime(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+// Task #1837 (reviews #1831 P2-1, #1832 P3-1/P3-2/P3-3/P3-5): a new bound workspace needs a seeder; a tombstone answers today's word; the quota counts what it says; the caps read the
+// records once; the audit origin is the wiring's.
+
+func TestANewBoundWorkspaceIsRefusedWhileNoSeederIsWiredAndAnExistingOneIsStillServed(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	ctx := context.Background()
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	x.e.seederReady = false
+	starts, creates, lines := x.ws.starts, x.ws.creates, len(x.lines)
+	_, _, err := x.e.WorkDir(ctx, bindClone+"/db", "")
+	if reasonOfErr(err) != ReasonSeederNotWired || ReasonSeederNotWired != "seeder_not_wired" || x.ws.creates != creates || x.ws.starts != starts || len(x.lines) != lines {
+		t.Fatalf("%v creates %d starts %d lines %d", err, x.ws.creates, x.ws.starts, len(x.lines))
+	}
+	if _, ok := x.ws.byID[workspaceIDFor("b1", bindClone+"/db")]; ok {
+		t.Error("a workspace was made")
+	}
+	// the one that exists is not a new bind: it is served
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", "sub"); err != nil {
+		t.Errorf("an existing binding is refused: %v", err)
+	}
+	// the default product has no seeder: a fresh ensurer refuses
+	e := newEnsurer(newFakeWS(), "b1")
+	e.useBindings(x.b, "untrusted", 4, "chat", func(context.Context, string, string, string) error { return nil })
+	if _, _, err := e.WorkDir(ctx, bindClone+"/api", ""); reasonOfErr(err) != ReasonSeederNotWired {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestATombstoneOfABoundWorkspaceIsRefusedNotLiveWhateverTheStateOfTheRest(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	id := workspaceIDFor("b1", bindClone+"/api")
+	x.ws.byID[id] = workspace.Workspace{ID: id, Root: bindClone + "/api", Template: "untrusted", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}}
+	// today's answer (the provider keeps the record of a deleted workspace under its fixed ID): the binding layer says project_not_live, so create_session on it is refused for ever
+	// until a rule for re-binding exists (ADR-022 A1 section 12, DESIGN-QUESTION)
+	if _, found, why := (projectBindings{b: x.b, tpl: "untrusted"}).Bound(context.Background(), bindClone+"/api"); !found || why != wsbind.ReasonRecord {
+		t.Errorf("found %v, reason %q", found, why)
+	}
+}
+
+func TestADeletedBoundRecordFreesItsSlotAndAFailedOneKeepsIt(t *testing.T) {
+	ctx := context.Background()
+	x := newBindFx(t, "untrusted", 1)
+	id := workspaceIDFor("b1", bindClone+"/api")
+	x.ws.byID[id] = workspace.Workspace{ID: id, Root: bindClone + "/api", Template: "untrusted", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}}
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/db", ""); err != nil {
+		t.Fatalf("a deleted record ate the quota: %v", err)
+	}
+	x = newBindFx(t, "untrusted", 1)
+	x.ws.byID[id] = workspace.Workspace{ID: id, Root: bindClone + "/api", Template: "untrusted", Status: workspace.StatusFailed, Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}}
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/db", ""); reasonOfErr(err) != workspace.ReasonQuota {
+		t.Errorf("a failed record frees its slot: %v", err)
+	}
+}
+
+func TestTheBindAuditOriginIsTheWiringsAndNothingElse(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	x.e.useBindings(x.b, "untrusted", 4, "console", func(_ context.Context, project, template, origin string) error {
+		x.lines = append(x.lines, project+"|"+template+"|"+origin)
+		return nil
+	})
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err != nil || len(x.lines) != 1 || x.lines[0] != "api|untrusted|console" {
+		t.Errorf("%v %v", err, x.lines)
+	}
+}
+
+func TestTheCapsReadTheBoundWorkspacesOnceNotOncePerSession(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	ctx := context.Background()
+	if _, id, err := x.e.WorkDir(ctx, bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	} else {
+		x.lists = 0
+		resolve, err := x.e.RootResolver(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 8; i++ {
+			dir := ensureState + "/" + string(id) + "/work/s" + string(rune('a'+i))
+			if r, ok := resolve(dir); !ok || r != bindClone+"/api" {
+				t.Errorf("%s: %q %v", dir, r, ok)
+			}
+		}
+		if _, ok := resolve(ensureState + "/ws_zzzzzzzzzzzzzzzzzzzzzzzzzz/work"); ok {
+			t.Error("an unknown workspace has a root")
+		}
+		if _, ok := resolve("/etc/passwd"); ok {
+			t.Error("a path outside the state directory has a root")
+		}
+		if x.lists != 1 {
+			t.Errorf("the records were read %d times for the caps of one call, want 1", x.lists)
+		}
+		// the same through the per-directory RootOf: one read each, which is what the resolver replaces
+		x.lists = 0
+		for i := 0; i < 3; i++ {
+			x.e.RootOf(ensureState + "/" + string(id) + "/work")
+		}
+		if x.lists != 3 {
+			t.Errorf("RootOf read %d times for 3 directories", x.lists)
+		}
+	}
+	// an unreadable record source is an error, never an empty set
+	bad := wsbind.New(bindClone, []string{"acme"}, x.reg, failingRecs{}, nil)
+	e := newEnsurer(newFakeWS(), "b1")
+	e.useBindings(bad, "untrusted", 4, "chat", nil)
+	if _, err := e.RootResolver(ctx); err == nil {
+		t.Error("an unreadable record source gave a resolver")
+	}
+}
+
+type failingRecs struct{}
+
+func (failingRecs) List(context.Context) ([]workspace.Record, error) { return nil, errors.New("disk") }

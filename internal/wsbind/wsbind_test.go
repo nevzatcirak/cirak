@@ -269,3 +269,29 @@ func TestNameOfIsOnlyADirectChildOfTheCloneRootWithAValidName(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnbindableTombstoneIsNotLiveAndBoundRootsLeavesItOut(t *testing.T) {
+	tomb := boundRec()
+	tomb.Status = workspace.StatusDeleted
+	other := workspace.Record{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Root: cloneRoot + "/db", Status: workspace.StatusRunning, Binding: workspace.Binding{Project: "db", Remote: "acme/db", Dev: 7, Ino: 5}}
+	plain := workspace.Record{ID: "ws_cccccccccccccccccccccccccc", Root: "/srv/cfg/root", Status: workspace.StatusRunning}
+	nested := workspace.Record{ID: "ws_dddddddddddddddddddddddddd", Root: cloneRoot + "/db/sub", Status: workspace.StatusRunning, Binding: workspace.Binding{Project: "db", Remote: "acme/db", Dev: 7, Ino: 5}}
+	recs := &fakeRecs{list: []workspace.Record{tomb, other, plain, nested}}
+	b := newB(fakeReg{"api": api()}, recs, idOf(7, 99, nil))
+	// today's answer: a deleted record at the root is found and refused project_not_live; nothing re-binds it
+	got, err := b.Lookup(context.Background(), cloneRoot+"/api")
+	reasonIs(t, "a tombstone", err, ReasonRecord)
+	if got.ID != tomb.ID {
+		t.Errorf("%+v", got)
+	}
+	roots, err := b.BoundRoots(context.Background())
+	if err != nil || len(roots) != 1 || roots[other.ID] != cloneRoot+"/db" {
+		t.Errorf("%v %v", roots, err)
+	}
+	if _, err := newB(nil, &fakeRecs{err: errors.New("x")}, nil).BoundRoots(context.Background()); err == nil || ReasonOf(err) != ReasonUnavailable {
+		t.Errorf("%v", err)
+	}
+	if r, err := New(cloneRoot, nil, nil, nil, nil).BoundRoots(context.Background()); err != nil || len(r) != 0 {
+		t.Errorf("%v %v", r, err)
+	}
+}

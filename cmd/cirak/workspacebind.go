@@ -104,7 +104,7 @@ func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, ma
 	if w == nil || w.create == nil || rt == nil || rt.Ensurer() == nil || b == nil {
 		return
 	}
-	rt.Ensurer().useBindings(b, rt.defaultTemplate, maxProjects, bindAuditLine)
+	rt.Ensurer().useBindings(b, rt.defaultTemplate, maxProjects, "chat", bindAuditLine) // create_session is the only caller today: Chat
 	w.create.SetBindings(projectBindings{b: b, tpl: rt.defaultTemplate})
 }
 

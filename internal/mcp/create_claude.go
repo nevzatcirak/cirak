@@ -210,11 +210,21 @@ func (c *CreateConfig) checkClaudeCaps(ctx context.Context, s *Server, target *l
 		return sessionLimit("the number of existing Claude sessions could not be established (cap state unknown); no session was created")
 	}
 	perRoot, total := 0, 0
+	var rootOf func(string) (string, bool)
+	if c.ws != nil {
+		rootOf = c.ws.RootOf
+		if rr, ok := c.ws.(RootResolvers); ok {
+			var err error
+			if rootOf, err = rr.RootResolver(ctx); err != nil { // the bound workspaces are read once, not once per session
+				return sessionLimit("the sessions of the bound workspaces could not be counted (cap state unknown); no session was created")
+			}
+		}
+	}
 	for _, sess := range list {
 		dir := sess.Root
 		in := false
-		if c.ws != nil { // a session in a workspace counts under the root whose workspace it is (WIRE-1e), a bound project's root (ADR-022 A1) included
-			if r, ok := c.ws.RootOf(dir); ok {
+		if rootOf != nil { // a session in a workspace counts under the root whose workspace it is (WIRE-1e), a bound project's root (ADR-022 A1) included
+			if r, ok := rootOf(dir); ok {
 				dir = r
 				in = true // RootOf answers only for the workspace of a configured templated root or of a bound project
 			}

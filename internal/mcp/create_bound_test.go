@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -19,12 +20,19 @@ type fakeBindings struct {
 	root   lifecycle.Root
 	found  bool
 	reason string
+	// other, when set, makes the layer answer with ANOTHER path than the one asked about (a hostile or mistaken answer): the call must not trust it
+	other string
 }
 
 func (f *fakeBindings) Bound(_ context.Context, root string) (lifecycle.Root, bool, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, root)
+	if f.other != "" {
+		r := f.root
+		r.Path = f.other
+		return r, true, ""
+	}
 	if !f.found || root != f.root.Path {
 		return lifecycle.Root{}, false, ""
 	}
@@ -134,5 +142,51 @@ func TestTheTotalCapCountsTheSessionsOfABoundWorkspace(t *testing.T) {
 	_, err := e.create(args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-bound-0009"})
 	if err == nil || !strings.Contains(err.Error(), "max_total_sessions") || w.n() != 0 {
 		t.Fatalf("%v, %d workspace calls", err, w.n())
+	}
+}
+
+func TestABindingLayerThatAnswersAnotherPathIsNotTrustedWithOrWithoutATemplate(t *testing.T) {
+	for _, tpl := range []string{"untrusted", ""} {
+		e, f, w, b := boundEnv(t, "")
+		b.other = "/srv/clones/elsewhere"
+		b.root.Template = tpl
+		_, err := e.create(args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-bound-0020"})
+		if err == nil || !strings.Contains(err.Error(), "not a configured lifecycle root") || f.n() != 0 || w.n() != 0 {
+			t.Errorf("template %q: %v, %d bootstraps, %d workspace calls", tpl, err, f.n(), w.n())
+		}
+	}
+}
+
+type resolverWS struct {
+	*fakeWorkspaces
+	err   error
+	calls int
+}
+
+func (r *resolverWS) RootResolver(context.Context) (func(string) (string, bool), error) {
+	r.calls++
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.fakeWorkspaces.RootOf, nil
+}
+
+func TestTheCapsAskTheResolverOncePerCallAndFailClosedWhenItFails(t *testing.T) {
+	e, f, w, _ := boundEnv(t, "")
+	f.list = []claudecode.Session{{ID: "claudecode:" + createdUUID, Root: wsStateDir + "/" + wsID + "/work/a"}, {ID: "claudecode:11111111-2222-4333-8444-555555555555", Root: wsStateDir + "/" + wsID + "/work/b"}}
+	rw := &resolverWS{fakeWorkspaces: w}
+	e.cc.SetWorkspaces(rw)
+	if _, err := e.create(args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-bound-0021"}); err != nil {
+		t.Fatal(err)
+	}
+	if rw.calls < 1 || rw.calls > 2 { // the limits are checked before the workspace and again under the slot: once each, never once per session
+		t.Errorf("the resolver was asked %d times", rw.calls)
+	}
+	e2, f2, w2, _ := boundEnv(t, "")
+	rw2 := &resolverWS{fakeWorkspaces: w2, err: errors.New("disk")}
+	e2.cc.SetWorkspaces(rw2)
+	_, err := e2.create(args{Harness: "claudecode", Root: boundRoot, IdempotencyKey: "key-bound-0022"})
+	if codeOf(err) != "SESSION_LIMIT" || f2.n() != 0 || w2.n() != 0 {
+		t.Errorf("%v, %d bootstraps, %d workspace calls", err, f2.n(), w2.n())
 	}
 }

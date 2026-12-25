@@ -16,8 +16,8 @@ func TestTheEnvironmentNamesAreTheSchemasNames(t *testing.T) {
 		"workspace.docker.host":            EnvDockerHost,
 		"workspace.apps_dir":               EnvAppsDir,
 		"workspace.egress_proxy_image":     EnvEgressProxyImage,
-		"workspace.code_server_exec_relay": EnvCodeServerExecRelay,
 		"workspace.default_template":       EnvDefaultTemplate,
+		"workspace.code_server_exec_relay": EnvCodeServerExecRelay,
 	} {
 		k, ok := config.Lookup(path)
 		if !ok || k.Env != env || !k.Guarded {
