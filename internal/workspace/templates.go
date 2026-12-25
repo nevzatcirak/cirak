@@ -39,7 +39,9 @@ type Template struct {
 	PIDs      int
 	DiskGiB   int
 	Egress    []string
-	Secrets   map[string]string
+	// EgressSets are the named sets (egresssets.go) the template added to Egress, in the order written; Egress holds their hosts already (format 2 only, task #1891).
+	EgressSets []string
+	Secrets    map[string]string
 
 	Provider           string
 	DescriptionForChat string
@@ -116,6 +118,7 @@ func (t *Templates) Names() []string {
 func copyTemplate(x Template) Template {
 	x.Harnesses = append([]string(nil), x.Harnesses...)
 	x.Egress = append([]string(nil), x.Egress...)
+	x.EgressSets = append([]string(nil), x.EgressSets...)
 	m := make(map[string]string, len(x.Secrets))
 	for k, v := range x.Secrets {
 		m[k] = v
@@ -266,6 +269,17 @@ func parseTemplate(body json.RawMessage, format int) (Template, error) {
 			seenHost[h] = true
 		}
 		t.Egress = append([]string{}, eg...)
+	}
+	if raw, ok := f["egress_sets"]; ok && format == 2 {
+		var sets []string
+		if isNull(raw) || json.Unmarshal(raw, &sets) != nil {
+			return Template{}, errors.New("egress_sets must be a list of names from the closed registry")
+		}
+		hosts, err := expandEgressSets(t.Egress, sets)
+		if err != nil {
+			return Template{}, err
+		}
+		t.Egress, t.EgressSets = hosts, append([]string(nil), sets...)
 	}
 	t.Secrets = map[string]string{}
 	if raw, ok := f["secrets"]; ok {
