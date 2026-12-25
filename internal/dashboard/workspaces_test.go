@@ -392,3 +392,11 @@ func TestAHostileReasonAndHostileFileNamesAreNotPrinted(t *testing.T) {
 		t.Errorf("the one good name is gone:\n%s", b)
 	}
 }
+
+func TestAWorkspaceTheDaemonCallsFailedIsFailedWhateverTheRecordSays(t *testing.T) {
+	m := WorkspacesModel{Rows: []WorkspaceRow{{ID: wsA, Name: "a", Record: "running", Daemon: "failed", DaemonKnown: true, Reason: "workspace_busy"}}}
+	b := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces/"+wsA).Body.String()
+	if !strings.Contains(b, "Failed") || !strings.Contains(b, "An agent is still working in it.") || strings.Contains(b, "Not found in the daemon") {
+		t.Errorf("page:\n%s", b)
+	}
+}
