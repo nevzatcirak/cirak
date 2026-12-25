@@ -100,7 +100,7 @@ func helper(mode string) int {
 		c := exec.Command(os.Args[0])
 		c.Env = []string{"WSRUN_HELPER=quick0"}
 		_ = c.Start()
-		time.Sleep(3 * time.Second)
+		time.Sleep(10 * time.Second)
 		return 0
 	case "quick0":
 		return 0
@@ -531,20 +531,25 @@ func TestAZombieOfTheGroupIsNotAMember(t *testing.T) {
 	}
 	defer func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() }()
 	g := &group{pgid: cmd.Process.Pid}
-	time.Sleep(800 * time.Millisecond) // the quick child has ended and is a zombie by now
-	var zombies int
-	ents, _ := os.ReadDir("/proc")
-	for _, e := range ents {
-		if b, err := os.ReadFile("/proc/" + e.Name() + "/stat"); err == nil {
-			if i := strings.LastIndexByte(string(b), ')'); i > 0 {
-				if f := strings.Fields(string(b)[i+1:]); len(f) > 3 && f[0] == "Z" && f[1] == strconv.Itoa(cmd.Process.Pid) {
-					zombies++
+	zombies := func() int {
+		n := 0
+		ents, _ := os.ReadDir("/proc")
+		for _, e := range ents {
+			if b, err := os.ReadFile("/proc/" + e.Name() + "/stat"); err == nil {
+				if i := strings.LastIndexByte(string(b), ')'); i > 0 {
+					if f := strings.Fields(string(b)[i+1:]); len(f) > 3 && f[0] == "Z" && f[1] == strconv.Itoa(cmd.Process.Pid) {
+						n++
+					}
 				}
 			}
 		}
+		return n
 	}
-	if zombies != 1 {
-		t.Fatalf("the test's own premise: %d zombies of the parent, want 1", zombies)
+	for i := 0; i < 400 && zombies() == 0; i++ { // the quick child has ended and is a zombie (a slow start under -race: wait for it, do not guess)
+		time.Sleep(25 * time.Millisecond)
+	}
+	if n := zombies(); n != 1 {
+		t.Fatalf("the test's own premise: %d zombies of the parent, want 1", n)
 	}
 	m, ok := g.members()
 	if !ok || len(m) != 1 || m[0] != cmd.Process.Pid {
