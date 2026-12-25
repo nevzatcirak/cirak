@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +58,39 @@ func TestADirectoryInsideAWorkspaceThatCannotBeTranslatedIsToldAsNothing(t *test
 	var none Harness
 	if got := none.ClientDir(ctx, "/srv/host/app"); got != "/srv/host/app" {
 		t.Errorf("without workspaces: %q", got)
+	}
+}
+
+// Task #1882: a bound workspace's Root is the Bridge's clone of the project (`<projects.clone_root>/<name>`), operator configuration that ADR-022 A1 says a client is never told. Its
+// sessions are told as the path below the project, relative, and nothing else; a configured templated root keeps `<root>[/<rel>]`.
+func TestABoundWorkspacesSessionDirectoryIsRelativeAndNeverTheCloneRoot(t *testing.T) {
+	const clone = "/srv/cirak-clones/api"
+	h, _, state := checkRig(t)
+	h.SetWorkspaces(func(context.Context) ([]WorkspaceDir, error) {
+		return []WorkspaceDir{
+			{ID: wsA, Work: filepath.Join(state, wsA, "work"), Claude: filepath.Join(state, wsA, "claude"), Root: clone, Project: "api"},
+			{ID: wsB, Work: filepath.Join(state, wsB, "work"), Claude: filepath.Join(state, wsB, "claude"), Root: "/srv/go"},
+		}, nil
+	})
+	ctx := context.Background()
+	for dir, want := range map[string]string{
+		filepath.Join(state, wsA, "work"):               "",    // the project's own root: nothing below it
+		filepath.Join(state, wsA, "work") + "/pkg":      "pkg", // a path below it, relative
+		filepath.Join(state, wsA, "work") + "/pkg/sub":  "pkg/sub",
+		filepath.Join(state, wsB, "work") + "/proj/sub": "/srv/go/proj/sub", // a configured root: unchanged (task #1842)
+	} {
+		got := h.ClientDir(ctx, dir)
+		if got != want || (want != "" && strings.Contains(got, clone)) || strings.Contains(got, state) {
+			t.Errorf("ClientDir(%q) = %q, want %q", dir, got, want)
+		}
+	}
+	// the Policy is still asked as the record's root plus the path: the translation is for what a client reads, not for what is allowed
+	var asked rootCall
+	h.SetWorkspaceRootCheck(func(_ context.Context, session, root, rel string) (bool, error) {
+		asked = rootCall{session: session, root: root, rel: rel}
+		return true, nil
+	})
+	if ok, err := h.CheckRoot(ctx, "claudecode:"+wsU1, filepath.Join(state, wsA, "work")+"/pkg"); err != nil || !ok || asked.root != clone || asked.rel != "pkg" {
+		t.Errorf("CheckRoot of a bound workspace: %v %v %+v", ok, err, asked)
 	}
 }
