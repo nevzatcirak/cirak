@@ -212,3 +212,26 @@ func (b *Binder) RootOfID(id workspace.ID) (string, bool) {
 	}
 	return "", false
 }
+
+// BoundRoots is the root of every bound workspace that is not deleted, by workspace ID, read once from the records (bounded by ctx). Nothing is admitted by it: it is for counting
+// sessions under their root. A read that fails is an error, so a cap that cannot be established fails closed instead of leaving bound sessions uncounted.
+func (b *Binder) BoundRoots(ctx context.Context) (map[workspace.ID]string, error) {
+	out := map[workspace.ID]string{}
+	if b.recs == nil {
+		return out, nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	list, err := b.recs.List(cctx)
+	if err != nil {
+		return nil, refuse(ReasonUnavailable)
+	}
+	for _, r := range list {
+		if r.Binding.Bound() && r.Status != workspace.StatusDeleted {
+			if _, ok := b.NameOf(r.Root); ok {
+				out[r.ID] = r.Root
+			}
+		}
+	}
+	return out, nil
+}

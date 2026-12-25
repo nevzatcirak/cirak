@@ -147,7 +147,7 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		"internal/workspace/docker/grant_linux.go": {"func GrantTree(", "O_NOFOLLOW", "SameFile"},
 		"internal/mcp/archive_claude.go":           {"c.auth.Authorize(ctx, sess.Root, lifecycle.ModeArchive)"},
 		"internal/mcp/archive.go":                  {"c.auth.Authorize(ctx, v.Directory, lifecycle.ModeArchive)"},
-		"internal/mcp/create_claude.go":            {"c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf(dir)"},
+		"internal/mcp/create_claude.go":            {"c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf"},
 		"internal/lifecycle/authz.go":              {"causeRootReplaced", "root_replaced", "causeNoRoot", "func (a *Authorizer) CheckRoot"},
 		"internal/lifecycle/config.go":             {"DefaultMaxSessions", "DefaultCreatePerHour", "DefaultMaxTotalSession", "ModeOnboard", "ModeDelete"},
 	} {
@@ -235,4 +235,13 @@ func TestADR022A1IsPointedToFromA6(t *testing.T) {
 		t.Fatal(err)
 	}
 	a22Need(t, "A6", string(b), "ADR-022-A1-workspaces-for-cloned-projects.md", "task #1796", "templated-root step")
+}
+
+func TestADR022A1Section12FailsClosedUntilASeederExists(t *testing.T) {
+	s := a22Text(t)
+	i := strings.Index(s, "## 12. As built: WP1")
+	sec := s[i:]
+	a22Need(t, "section 12", sec, "**Fail closed until a seeder exists", "`seeder_not_wired`", "`workspaceEnsurer.seederReady`", "**in this build no project can be bound**", "do **not** rely on setting it before WP2 is joined",
+		"`workspaceSeeder.source`", "**WP2 (#1821, Worker E) wires it**", "**the tombstone case:**", "`docker/delete.go:131`", "`spec_conflict`", "**DESIGN-QUESTION (task #1837, not decided here): re-bind a tombstone, or ship WP1 and WP2 together?**",
+		"**keeps its slot**", "written **before** `Create`", "**given by the wiring**", "`(dev, ino)`", "**once per call**")
 }

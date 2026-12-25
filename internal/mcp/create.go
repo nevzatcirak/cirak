@@ -108,6 +108,12 @@ type WorkspaceSessions interface {
 	RootOf(dir string) (root string, ok bool)
 }
 
+// RootResolvers is the optional part of WorkspaceSessions that reads the bound workspaces once per call: the caps then ask it for every session of the listing instead of RootOf
+// reading the records for each one.
+type RootResolvers interface {
+	RootResolver(ctx context.Context) (func(dir string) (root string, ok bool), error)
+}
+
 // Bindings is what create_session needs of the project bindings (ADR-022 A1 WP1, D114): a root that is not a configured lifecycle root may be the root of a workspace bound to a cloned
 // project. Bound says, at call time and never from a cache: found is false when no workspace is bound at that path (another rule decides it); found with a reason (a closed word of
 // internal/wsbind) means a binding exists but is not admitted now (inert), and the call is refused with that word; found without a reason is the root to use, a lifecycle.Root made by

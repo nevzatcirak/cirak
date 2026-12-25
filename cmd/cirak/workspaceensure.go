@@ -54,8 +54,12 @@ type workspaceEnsurer struct {
 	bindTemplate string // workspace.default_template; "" refuses a new binding (workspace_not_bound)
 	maxProjects  int    // projects.max_projects: no more live bound workspaces than this (0: no extra bound)
 	bindAudit    func(ctx context.Context, project, template, origin string) error
-	dynMu        sync.Mutex
-	dynLocks     map[string]chan struct{}
+	bindOrigin   string // who asks, for the `workspace_bind` line: `chat` or `console`, set by the wiring that owns the ensurer (review #1832 P3-5)
+	// seederReady is true only when a seeder is wired (ADR-022 A1 WP2). WP1 has none, so a NEW bound workspace is refused (`seeder_not_wired`): a workspace made and started without
+	// a seed is born with an empty work/ and can never be seeded (the seed writes only before the first start), review #1831 P2-1. WP2's wiring calls useSeeder.
+	seederReady bool
+	dynMu       sync.Mutex
+	dynLocks    map[string]chan struct{}
 }
 
 // projectBinder is what the ensurer needs of the binding rules (wsbind.Binder).
@@ -63,13 +67,20 @@ type projectBinder interface {
 	NameOf(root string) (string, bool)
 	Resolve(name string) (wsbind.Candidate, error)
 	RootOfID(id workspace.ID) (string, bool)
+	BoundRoots(ctx context.Context) (map[workspace.ID]string, error)
 }
 
 // useBindings turns the workspaces of cloned projects on: b decides the binding, template is workspace.default_template, max is projects.max_projects, audit writes the
 // `workspace_bind` line (an error refuses the bind before anything is made).
-func (e *workspaceEnsurer) useBindings(b projectBinder, template string, max int, audit func(ctx context.Context, project, template, origin string) error) {
-	e.binder, e.bindTemplate, e.maxProjects, e.bindAudit = b, template, max, audit
+func (e *workspaceEnsurer) useBindings(b projectBinder, template string, max int, origin string, audit func(ctx context.Context, project, template, origin string) error) {
+	e.binder, e.bindTemplate, e.maxProjects, e.bindOrigin, e.bindAudit = b, template, max, origin, audit
 }
+
+// useSeeder says that a seeder is wired, so a new bound workspace may be made (ADR-022 A1 WP2). Until then it is refused.
+func (e *workspaceEnsurer) useSeeder() { e.seederReady = true }
+
+// ReasonSeederNotWired is the closed word of a new binding refused because nothing can seed its workspace yet (ADR-022 A1 section 12).
+const ReasonSeederNotWired = "seeder_not_wired"
 
 // isBoundRoot says whether root is the root of a project the binding rules know by name (a directory directly under projects.clone_root with a valid name). It decides nothing else.
 func (e *workspaceEnsurer) isBoundRoot(root string) bool {
@@ -80,6 +91,8 @@ func (e *workspaceEnsurer) isBoundRoot(root string) bool {
 	return ok
 }
 
+// lockOf: the lock of a bound root is made on first use and kept. The set is bounded: WorkDir is reached only from create_session after the binding layer admitted the root (the name is
+// in the projects registry, which is capped by projects.max_projects, and the project is cloned), so there is one lock per registered project name at most (review #1832 P3-3).
 func (e *workspaceEnsurer) lockOf(root string, bound bool) chan struct{} {
 	if !bound {
 		return e.locks[root]
@@ -191,6 +204,9 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		} else if tpl = e.bindTemplate; tpl == "" {
 			return "", "", &wsbind.Refusal{Reason: ReasonNotBound}
 		}
+		if have == nil && !e.seederReady {
+			return "", "", &wsbind.Refusal{Reason: ReasonSeederNotWired}
+		}
 		if have == nil {
 			n := 0
 			for i := range list {
@@ -209,7 +225,7 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 	}
 	if have == nil {
 		if bound {
-			if e.bindAudit == nil || e.bindAudit(ctx, cand.Binding.Project, tpl, "chat") != nil {
+			if e.bindAudit == nil || e.bindAudit(ctx, cand.Binding.Project, tpl, e.bindOrigin) != nil {
 				return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 			}
 		}
@@ -246,6 +262,30 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 // RootOf maps a session directory inside a registered workspace's work directory back to the lifecycle root whose workspace it is: the caps of create_session count sessions by
 // root, and a workspace session's directory is not under the root's path. Anything else (the claude directory, another prefix, an unknown workspace) is not a root's.
 func (e *workspaceEnsurer) RootOf(dir string) (string, bool) {
+	return e.rootOf(dir, func(id workspace.ID) (string, bool) {
+		if e.binder == nil {
+			return "", false
+		}
+		return e.binder.RootOfID(id)
+	})
+}
+
+// RootResolver is RootOf with the bound workspaces read ONCE: the caps of create_session ask for every session of the listing, and a registry read per session was O(sessions x records)
+// on the serialized create path (review #1831 P3-3). The read is bounded by ctx.
+func (e *workspaceEnsurer) RootResolver(ctx context.Context) (func(dir string) (string, bool), error) {
+	var bound map[workspace.ID]string
+	if e.binder != nil {
+		var err error
+		if bound, err = e.binder.BoundRoots(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return func(dir string) (string, bool) {
+		return e.rootOf(dir, func(id workspace.ID) (string, bool) { r, ok := bound[id]; return r, ok })
+	}, nil
+}
+
+func (e *workspaceEnsurer) rootOf(dir string, boundRoot func(workspace.ID) (string, bool)) (string, bool) {
 	if dir == "" || filepath.Clean(dir) != dir || !strings.HasPrefix(dir, e.state+"/") {
 		return "", false
 	}
@@ -254,8 +294,8 @@ func (e *workspaceEnsurer) RootOf(dir string) (string, bool) {
 		return "", false
 	}
 	root, ok := e.ids[workspace.ID(parts[0])]
-	if !ok && e.binder != nil {
-		root, ok = e.binder.RootOfID(workspace.ID(parts[0]))
+	if !ok {
+		root, ok = boundRoot(workspace.ID(parts[0]))
 	}
 	return root, ok
 }
@@ -357,5 +397,9 @@ func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (str
 }
 
 func (c createWorkspaces) RootOf(dir string) (string, bool) { return c.e.RootOf(dir) }
+
+func (c createWorkspaces) RootResolver(ctx context.Context) (func(string) (string, bool), error) {
+	return c.e.RootResolver(ctx)
+}
 
 var _ mcp.WorkspaceSessions = createWorkspaces{}
