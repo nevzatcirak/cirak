@@ -84,6 +84,7 @@ func rehearsalClaude() int {
 	if prompt == "hang" { // a run that does not end by itself: on the interrupt it acknowledges as the real CLI does (an aborted result), then ends
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		_ = os.WriteFile(filepath.Join(filepath.Dir(cfg), "hang-ready"), nil, 0o600) // the handler is installed: the test may interrupt now (a signal before this kills the process unacknowledged)
 		select {
 		case <-sig:
 			out(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools", "num_turns": earlier + 1, "session_id": uuid})
@@ -319,9 +320,16 @@ func TestRehearsalAWorkspaceSessionFromCreateToInterruptOverMCP(t *testing.T) {
 	// 5. interrupt: a run that does not end by itself is stopped, and the session is usable afterwards
 	hang := rcall(t, cs2, "send_prompt", map[string]any{"session_id": sid, "prompt": "hang", "idempotency_key": "rehearsal-send-0004"})
 	hid := hang["execution_id"].(string)
+	ready := filepath.Join(r.state, string(r.id()), "hang-ready")
 	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) && rcall(t, cs2, "get_execution_status", map[string]any{"execution_id": hid})["state"] != "running" {
-		time.Sleep(50 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatalf("the run never reached its interrupt handler: %v", err)
 	}
 	rcall(t, cs2, "interrupt_execution", map[string]any{"execution_id": hid})
 	ended := rawait(t, cs2, hid)
