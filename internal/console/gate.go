@@ -97,6 +97,11 @@ type Options struct {
 	WorkersSocketPath string
 	// WorkersTransport is the round tripper of that template (a test seam).
 	WorkersTransport http.RoundTripper
+	// WorkspacesSocketPath is the Bridge's workspace socket (console.workspaces_socket, ADR-038 A6 TF1c). Setting it, or WorkspacesTransport, turns the two workspace POST
+	// templates (start and stop) on; it is never another write socket.
+	WorkspacesSocketPath string
+	// WorkspacesTransport is the round tripper of those templates (a test seam).
+	WorkspacesTransport http.RoundTripper
 	// ProjectAudit receives one record per write-surface request (event project_register or project_onboard). Nil uses the process slog logger.
 	ProjectAudit func(ProjectAudit)
 	// Code turns the per-workspace code-server surface on (ADR-031 amendment, ADR-038 A1 CS1). nil leaves the gate as it was.
@@ -119,7 +124,9 @@ type Gate struct {
 	// profRT is the profiles socket's round tripper; nil means the two profile templates are off (ADR-038 A2 HP1).
 	profRT http.RoundTripper
 	// workRT is the add-worker socket's round tripper; nil means the add template is off (D91, task #1448).
-	workRT       http.RoundTripper
+	workRT http.RoundTripper
+	// wspRT is the workspaces socket's round tripper; nil means the two workspace templates are off (ADR-038 A6 TF1c).
+	wspRT        http.RoundTripper
 	projectAudit func(ProjectAudit)
 	// code is the per-workspace code-server surface (ADR-038 A1 CS1); nil means it is off.
 	code *codeSurface
@@ -212,7 +219,16 @@ func NewGate(o Options) (*Gate, error) {
 		}
 		g.workRT = socketTransport(o.WorkersSocketPath)
 	}
-	if g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil {
+	switch {
+	case o.WorkspacesTransport != nil:
+		g.wspRT = o.WorkspacesTransport
+	case o.WorkspacesSocketPath != "":
+		if !strings.HasPrefix(o.WorkspacesSocketPath, "/") {
+			return nil, errors.New("console.workspaces_socket must be an absolute path")
+		}
+		g.wspRT = socketTransport(o.WorkspacesSocketPath)
+	}
+	if g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil {
 		g.projectAudit = o.ProjectAudit
 		if g.projectAudit == nil {
 			g.projectAudit = slogProjectAudit

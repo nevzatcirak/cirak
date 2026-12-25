@@ -145,10 +145,12 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 		var mu sync.Mutex
 		so, se := muxWriter{&mu, conn, 1}, muxWriter{&mu, conn, 2}
 		var code int
+		scripted := false // a test's ExecScript: it never reads the client's frames (wsrun.Run and the relay do, in their own goroutines, and own the reader until they end)
 		if cmd := Strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == d.P.AgentPath && cmd[1] == "holders" {
 			code = d.ServeHolders(cmd[1:], so, se)
 		} else if script != nil {
 			code = script(so, se, conn)
+			scripted = true
 		} else {
 			cmd := Strs(e.Body["Cmd"])
 			if len(cmd) == 2 && cmd[0] != d.P.WrapperPath && strings.HasPrefix(cmd[0], d.P.AppsMount+"/bin/") && cmd[1] == "--version" { // VP1: an app's probe
@@ -194,6 +196,14 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 		d.Mu.Lock()
 		e.Running, e.Exit = false, code
 		d.Mu.Unlock()
+		// End a scripted stream the way a daemon does (task #1838): a FIN first, then read what the client sent until it closes. Closing a socket that still holds the client's unread stdin frame
+		// (a script that never reads stdin leaves it there) makes the kernel answer the client's next read with "connection reset by peer", after the marker, and the client rightly
+		// refuses to prove a run whose stream it did not read to a clean end. The wait is bounded; the client closes at its Wait.
+		if cw, ok := conn.(interface{ CloseWrite() error }); ok && scripted {
+			_ = cw.CloseWrite()
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			_, _ = io.Copy(io.Discard, rw.Reader)
+		}
 		return true
 	}
 	return false
