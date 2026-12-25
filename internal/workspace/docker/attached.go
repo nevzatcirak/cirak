@@ -100,6 +100,36 @@ func (p *Provider) ownSnapshot() map[string]struct{} {
 	return out
 }
 
+// execKind says what the Bridge started an exec for. The zero value is a service exec: a new kind of exec is closed until it is made a run on purpose (review #1768 P2-1).
+type execKind uint8
+
+const (
+	execService execKind = iota // a relay, the agent, a probe, code-server, OpenCode, a connect shell: its root process only
+	execRun                     // a Claude run, started by the Claude spawner (claude.go): its whole tree
+)
+
+// ownLive is the execs the Bridge has made and not yet seen end, with their kinds (the ended relays that only stay ours for the human count are not in it).
+func (p *Provider) ownLive() map[string]execKind {
+	p.ownMu.Lock()
+	defer p.ownMu.Unlock()
+	out := make(map[string]execKind, len(p.own))
+	for k := range p.own {
+		out[k] = p.ownRun[k]
+	}
+	return out
+}
+
+// ownAddRun is ownAdd for a Claude run: the one place an exec becomes a run (a test pins that it is the only one).
+func (p *Provider) ownAddRun(id string) {
+	p.ownAdd(id)
+	p.ownMu.Lock()
+	defer p.ownMu.Unlock()
+	if p.ownRun == nil {
+		p.ownRun = map[string]execKind{}
+	}
+	p.ownRun[id] = execRun
+}
+
 func (p *Provider) ownAdd(id string) {
 	p.ownMu.Lock()
 	defer p.ownMu.Unlock()
@@ -113,4 +143,5 @@ func (p *Provider) ownDrop(id string) {
 	p.ownMu.Lock()
 	defer p.ownMu.Unlock()
 	delete(p.own, id)
+	delete(p.ownRun, id)
 }

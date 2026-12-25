@@ -62,12 +62,18 @@ type Daemon struct {
 	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
 	// ServeCode (ADR-038 A1 CS2) answers the wrapper's `serve-code <seconds>` exec instead of the real wrapper: it writes to the exec's stdout and stderr and returns the exit code when
 	// the exec ends; nil runs the real wrapper (which attaches to whatever RelayDial answers for 127.0.0.1:8080).
-	ServeCode    func(args []string, stdout, stderr io.Writer, done <-chan struct{}) int
-	RelayDial    func(network, addr string) (net.Conn, error) // UP1: what the relay of an exec dials (the container's own loopback port, answered by a listener of the test)
-	NoExecIDs    bool                                         // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
-	AfterInspect func()                                       // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale
-	OnStop       func()                                       // called when a workspace container's stop arrives, before the container changes state
-	BackingFS    string
+	ServeCode      func(args []string, stdout, stderr io.Writer, done <-chan struct{}) int
+	RelayDial      func(network, addr string) (net.Conn, error) // UP1: what the relay of an exec dials (the container's own loopback port, answered by a listener of the test)
+	TopDropRunning int                                          // the next n process lists leave out the rows of the execs that run (a run that starts at that moment: the list is read between its create and its process)
+	AfterTop       func()                                       // called after a process list was answered (a test changes the daemon's state between the two reads of a look)
+	TopExtra       []TopRow                                     // rows added to every process list (top.go)
+	TopNoInit      bool                                         // the process lists leave out the container's first process
+	TopFail        bool                                         // the process list answers 500
+	PidSeq         int                                          // the synthetic pids of the execs (top.go)
+	NoExecIDs      bool                                         // the daemon's container inspect has no ExecIDs key (it cannot list the exec instances)
+	AfterInspect   func()                                       // called after an inspect read the container's state and before it answers (the lock is released around it): what the caller sees is then stale
+	OnStop         func()                                       // called when a workspace container's stop arrives, before the container changes state
+	BackingFS      string
 	// Task #1755: the daemon's Engine API range, "major.minor" (empty: Docker 29.2's, 1.44 to 1.52). A versioned call outside it is answered 400 before any route, as a real
 	// daemon does; the unversioned GET /version answers the range, or VersionBody verbatim when set. FailInfo400 answers 400 to GET /info for another reason.
 	APIMin, APIMax string
@@ -91,6 +97,7 @@ type Daemon struct {
 }
 
 type Exec struct {
+	Pid       int // the pid the daemon reports for the exec's process (synthetic: the wrapper runs in this test process); see top.go
 	Container string
 	Body      map[string]any
 	Running   bool
@@ -122,6 +129,9 @@ func New(t *testing.T, p Paths) *Daemon {
 			for _, re := range testAllowed {
 				ok = ok || re.MatchString(key)
 			}
+			if strings.HasSuffix(r.Path, "/top") && r.Query != "ps_args=-eo+pid%2Cppid%2Cstat%2Cnlwp%2Clstart" {
+				ok = false
+			}
 			if !ok || strings.Contains(r.Path, "prune") || r.Query != "" && r.Method == "DELETE" {
 				t.Errorf("the daemon was sent a call that is not on the allowlist: %s", key)
 			}
@@ -147,6 +157,7 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/exec$`),
 	regexp.MustCompile(`^POST /exec/[0-9a-f]{64}/start$`),
 	regexp.MustCompile(`^GET /exec/[0-9a-f]{64}/json$`),
+	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/top$`), // ADR-038 A7: the reap witness; the query is checked below, written out here
 }
 
 var reVersioned = regexp.MustCompile(`^/v([0-9]+\.[0-9]+)/`)
@@ -374,7 +385,7 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]string{"message": "no such container"})
 			return
 		}
-		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels}, "State": map[string]any{"Status": c.State}}
+		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels}, "State": d.stateOf(c)}
 		var mounts []any // the mount points as a daemon reports them, from the create body's mounts
 		if hc, ok := c.Body["HostConfig"].(map[string]any); ok {
 			ms, _ := hc["Mounts"].([]any)

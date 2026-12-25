@@ -93,7 +93,8 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 		var b map[string]any
 		_ = json.Unmarshal(body, &b)
 		id := newExecID()
-		d.Execs[id] = &Exec{Container: name, Body: b}
+		d.PidSeq++
+		d.Execs[id] = &Exec{Container: name, Body: b, Pid: ExecPidBase + d.PidSeq}
 		writeJSON(w, 201, map[string]string{"Id": id})
 		return true
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/json"):
@@ -108,11 +109,14 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 		if c := Strs(e.Body["Cmd"]); len(c) >= 2 && c[0] == d.P.AgentPath && c[1] == "holders" {
 			question = true
 		}
-		writeJSON(w, 200, map[string]any{"Running": e.Running || d.ExecRunning && !question, "ExitCode": e.Exit, "Pid": 4242})
+		writeJSON(w, 200, map[string]any{"Running": e.Running || d.ExecRunning && !question, "ExitCode": e.Exit, "Pid": e.Pid})
 		return true
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/top"):
+		return d.serveTop(w, r, strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/top"))
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/start"):
 		d.Mu.Lock()
-		e := d.Execs[strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/start")]
+		eid := strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/start")
+		e := d.Execs[eid]
 		var c *Container
 		if e != nil {
 			c = d.Containers[e.Container]
@@ -183,7 +187,7 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 					k, v, _ := strings.Cut(kv, "=")
 					o.Env = append(o.Env, k+"="+mapPath(c, v))
 				}
-				o.Env = append(o.Env, "DOCKER_HELPER="+mode)
+				o.Env = append(o.Env, "DOCKER_HELPER="+mode, ExecMarker+"="+eid)
 				code = wsrun.Run(args, o)
 			}
 		}
