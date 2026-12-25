@@ -363,7 +363,28 @@ func newRealRig(t *testing.T) *e2eRig {
 	r.ens = newWorkspaceEnsurer(r.p, realBridge, r.state, r.templated())
 	r.ens.useACL(uint32(os.Getuid()), r.p.ContainerUID)
 	r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
+	t.Cleanup(func() { realDiagnose(t, r) })
 	return r
+}
+
+// realDiagnose prints what a person would look at when the test failed: the Bridge's containers, their logs, and the workspace directory as the files really are (owner, mode, list).
+// It runs only on failure and prints nothing that is a secret (there is none in this test).
+func realDiagnose(t *testing.T, r *e2eRig) {
+	if !t.Failed() {
+		return
+	}
+	t.Logf("docker ps -a:\n%s", dockerQuiet("ps", "-a", "--filter", "label="+realLabel, "--format", "{{.Names}} {{.Status}} {{.Image}}"))
+	for _, id := range strings.Fields(dockerQuiet("ps", "-aq", "--filter", "label="+realLabel)) {
+		t.Logf("logs of %s:\n%s", id, dockerQuiet("logs", "--tail", "40", id))
+	}
+	out, _ := exec.Command("ls", "-lanR", filepath.Join(r.state)).CombinedOutput()
+	if len(out) > 6000 {
+		out = out[:6000]
+	}
+	t.Logf("state tree:\n%s", out)
+	if o, err := exec.Command("getfacl", "-p", "-R", filepath.Join(r.state)).CombinedOutput(); err == nil && len(o) < 8000 {
+		t.Logf("access lists:\n%s", o)
+	}
 }
 
 func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
