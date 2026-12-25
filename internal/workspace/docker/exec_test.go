@@ -84,6 +84,31 @@ func dockerHelper(mode string) int {
 		}
 		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","pid":` + strconv.Itoa(cmd.Process.Pid) + "}\n")
 		return 0
+	case "cache-write", "cache-read": // HOME-CACHE: a run's tool writes (or reads) what its cache variables name, and says what the environment gave it
+		_, _ = io.ReadAll(os.Stdin)
+		out := map[string]any{"type": "result", "subtype": "success"}
+		for _, kv := range os.Environ() {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				for _, n := range cacheEnvNames() {
+					if k == n {
+						out[k] = v
+					}
+				}
+			}
+		}
+		f := filepath.Join(os.Getenv("GOMODCACHE"), "example.com", "m@v1.0.0", "go.mod")
+		if mode == "cache-write" {
+			if err := os.MkdirAll(filepath.Dir(f), 0o770); err != nil || os.WriteFile(f, []byte("module example.com/m\n"), 0o660) != nil {
+				return 2
+			}
+		} else if b, err := os.ReadFile(f); err != nil {
+			return 7
+		} else {
+			out["seen"] = string(b)
+		}
+		b, _ := json.Marshal(out)
+		_, _ = os.Stdout.Write(append(b, '\n'))
+		return 0
 	case "sleep":
 		time.Sleep(60 * time.Second)
 		return 0
@@ -127,7 +152,7 @@ func newExecRig(t *testing.T, mod func(*Config)) *execRig {
 		}
 	})
 	r.fs.files[dir] = stateDirInfo()
-	for _, d := range []string{"work/sub", "claude"} {
+	for _, d := range []string{"work/sub", "claude", "cache"} {
 		if err := os.MkdirAll(filepath.Join(dir, string(wsA), d), 0o700); err != nil {
 			t.Fatal(err)
 		}

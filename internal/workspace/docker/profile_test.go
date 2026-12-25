@@ -222,8 +222,8 @@ func TestAProfileWithSecretsIsBoundReadOnlyAndNeverReachesTheDaemonAsAValue(t *t
 		t.Error("the container as the daemon holds it carries a value")
 	}
 	// no Env, no Cmd, no secret in a label, and the Bridge's own environment holds none
-	if _, has := c.Body["Env"]; has {
-		t.Errorf("the create body has an Env: %v", c.Body["Env"])
+	if !reflect.DeepEqual(strs(c.Body["Env"]), CacheEnv()) { // HOME-CACHE: the closed cache list, never a value of a secret or of the host
+		t.Errorf("the create body's Env is not the cache list: %v", c.Body["Env"])
 	}
 	if _, has := c.Body["Cmd"]; has {
 		t.Errorf("the create body has a Cmd: %v", c.Body["Cmd"])

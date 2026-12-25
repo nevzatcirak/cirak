@@ -1124,6 +1124,18 @@ Verdict line: `1.5: rootless yes | no, server <v> API <v> (min <v>), the Bridge'
 - **DQ-5, W5 and W6 have no wiring task.** `wslife` (idle stop, autostart, delete) has no caller and no open task names it; 5.1 and 5.2 stay by hand until one does.
 - **DQ-6 (decided by D103; built by W7-ACL, #1659).** Whether an access list could replace the groups `cirak-wsx` and `cirak-ws-sock` was this page's question in #1652; the maintainer chose named access-list entries, so no group is added to `cirak` and nothing restarts its user manager. The entries and modes in 1.4 and 2.2 are the ones `PinDirs` and `CheckSocket` check (PR #1667, merged as `9efe711`). What stays open is only what that PR marks UNVERIFIED: the rootless daemon's own `bind` taking the socket's default entries (DQ-2), and a sub-uid's files (4.2, 4.5).
 
+## HOME-CACHE live check (ADR-038 A10, D124)
+
+On a workspace made by this release (the standard worker image, a work template), as the normal worker user, no root:
+
+1. `docker inspect cirak-ws-<id> --format '{{json .Mounts}}'` lists a bind `<state_dir>/<id>/cache` at `/home/ws/.cache`, read-write; `--format '{{json .Config.Env}}'` lists exactly the names of `cacheEnv` (A10 section 3), each under `/home/ws/.cache`.
+2. `docker exec cirak-ws-<id> sh -c 'mkdir -p "$GOMODCACHE/x" && echo ok > "$GOMODCACHE/x/f" && cat "$GOMODCACHE/x/f"'` prints `ok`; the same file is in `<state_dir>/<id>/cache/go-mod/x/f` on the host and not in `/work`.
+3. Stop and start the workspace (`cirak workspace stop`, then a prompt): the file is still there. Delete the workspace: the directory is gone.
+4. `go build` of a small module with a dependency, then again after a stop and start: the second build downloads nothing (`GOFLAGS=-mod=mod go env GOMODCACHE` shows the path). The same for `npm ci`, `mvn -q dependency:resolve`, and `YARN_GLOBAL_FOLDER` (Yarn Berry's global cache is under the cache directory: UNVERIFIED name).
+5. A workspace made before this release: step 1 shows no cache mount and none of the names; it still starts and runs.
+6. `ClearCache` of a stopped workspace after `go mod download` (Go: `-modcacherw`), then after `npm ci` and `mvn dependency:resolve`: say which of them leaves a file the Bridge cannot remove (A10 section 4, HOME-CACHE-DQ-4; the Bridge's effective right is its ACL entry and the mask).
+7. The proxy for the JVM (A10 3a): `docker exec cirak-ws-<id> sh -c 'echo $JAVA_TOOL_OPTIONS'` names this workspace's `cirak-px-<id>`; `mvn -q dependency:resolve` on a small project downloads through the proxy (the proxy's log shows the CONNECT) with Maven 3.9 **and** says whether the native transport honoured the properties (if not: `-Dmaven.resolver.transport=wagon`); `gradle build --refresh-dependencies` the same, with the daemon already running. `yarn install` (Berry) uses `YARN_HTTPS_PROXY`. `go env GOFLAGS` says `-modcacherw` and `ls -ld $GOMODCACHE/*/` after a `go mod download` shows no 0555 directory.
+
 ## Limitations of this page
 
 - No step was run by its author; every expected output is UNVERIFIED.
