@@ -114,6 +114,8 @@ var Keys = []Key{
 	{Path: "workspace.docker.host", Env: "CIRAK_WORKSPACE_DOCKER_HOST", Guarded: true},
 	{Path: "workspace.apps_dir", Env: "CIRAK_WORKSPACE_APPS_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.egress_proxy_image", Env: "CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE", Guarded: true}, // D106: the egress proxy's image, name@sha256:<64 hex> (public: not a secret)
+	// ADR-022 A1 WP1 (D117): the template of a workspace that Chat binds to a cloned project. Unset in the product: Chat then opens only projects that are already bound.
+	{Path: "workspace.default_template", Env: "CIRAK_WORKSPACE_DEFAULT_TEMPLATE", Guarded: true},
 	// SECRETS-KEY (D98): opens the secrets gate of ADR-038 A2 section 5 for the docker provider. Off by default; turn it on only after the two probes of the W7 runbook.
 	{Path: "workspace.profile_secrets", Env: "CIRAK_WORKSPACE_PROFILE_SECRETS", Kind: Bool, Guarded: true, Default: "0"},
 	// ADR-038 A1 RG1: the global registry allowlist (hosts) and the operator's own registries (a JSON array of {host, credential_file}; a credential is only a file reference).

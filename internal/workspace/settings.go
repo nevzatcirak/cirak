@@ -23,6 +23,9 @@ const (
 	// EnvEgressProxyImage (EGRESS-CLAUDE, task #1700, D106) is the eighth key, workspace.egress_proxy_image: the egress proxy's image, pinned by digest. A workspace whose template has
 	// a harness that calls a model (`claudecode` or `opencode`) reaches the model's API only through it, so the docker provider needs it.
 	EnvEgressProxyImage = "CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE"
+	// EnvDefaultTemplate (ADR-022 A1 WP1, task #1810, D117) is workspace.default_template: the template of a workspace that Chat binds to a cloned project, which names none
+	// (a template is not Chat's choice). Unset in the product: Chat then opens only projects that are already bound. Docker provider only.
+	EnvDefaultTemplate = "CIRAK_WORKSPACE_DEFAULT_TEMPLATE"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -40,10 +43,15 @@ type Settings struct {
 	ProfileGate bool
 	// EgressProxyImage is workspace.egress_proxy_image (D106): name@sha256:<64 hex>. Empty: no proxy, and CheckEgressProxy refuses a docker start that has a template to serve.
 	EgressProxyImage string
+	// DefaultTemplate is workspace.default_template (ADR-022 A1, D117): a template name of the templates file, or empty (the product's default). A name other than `untrusted` is the
+	// operator's statement that he trusts the build files of every project under projects.remote_allow (config check says so).
+	DefaultTemplate string
 	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
 	RegistryAllow []string
 	OwnRegistries []OwnRegistry
 }
+
+var defaultTemplatePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 var egressImagePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
 
@@ -63,6 +71,27 @@ func CheckEgressProxy(s Settings, t *Templates) error {
 		}
 	}
 	return nil
+}
+
+// CheckDefaultTemplate is the start-time cross-check of workspace.default_template: it must name a template of the templates file (a name that is not there would make every Chat
+// bind fail late). Unset passes. Without a templates file there is nothing to name.
+func CheckDefaultTemplate(s Settings, t *Templates) error {
+	if s.DefaultTemplate == "" {
+		return nil
+	}
+	if t == nil {
+		return errors.New("workspace.default_template needs workspace.templates_file")
+	}
+	if _, ok := t.Lookup(s.DefaultTemplate); !ok {
+		return errors.New("workspace.default_template names a template that is not in workspace.templates_file")
+	}
+	return nil
+}
+
+// DefaultTemplateTrustsBuildFiles says whether the key, when set, is the operator's trust statement about build files: every template but `untrusted` reads a project's own
+// devcontainer.json, Dockerfile and hooks (ADR-022 A1 section 4). The configuration check warns on it.
+func DefaultTemplateTrustsBuildFiles(s Settings) bool {
+	return s.DefaultTemplate != "" && !IsUntrusted(s.DefaultTemplate)
 }
 
 var dockerSocketPath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]+$`)
@@ -94,6 +123,15 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 			return Settings{}, errors.New("workspace.egress_proxy_image must be an image pinned by digest: name@sha256:<64 hex>")
 		}
 		s.EgressProxyImage = v
+	}
+	if v := env(EnvDefaultTemplate); v != "" {
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.default_template is only for workspace.provider docker")
+		}
+		if !defaultTemplatePattern.MatchString(v) {
+			return Settings{}, errors.New("workspace.default_template must be a template name: a lower-case letter, then at most 31 of a-z 0-9 _ -")
+		}
+		s.DefaultTemplate = v
 	}
 	switch env(EnvProfileSecrets) {
 	case "", "0":

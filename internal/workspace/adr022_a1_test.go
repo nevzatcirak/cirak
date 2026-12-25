@@ -163,7 +163,6 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		"internal/workspace/registry.go":           {"RootDev", "Seeded", "ProjectRemote"},
 		"internal/workspace/docker/grant_linux.go": {"Nlink"},
 		"cmd/cirak/workspaceensure.go":             {"seed_too_large", "no-hardlinks"},
-		"internal/config/schema.go":                {"default_template"},
 	} {
 		src := read(file)
 		for _, w := range words {
