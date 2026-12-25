@@ -185,7 +185,8 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 					mode = probeMode
 					o.Bwrap, o.Socat, o.ProbeCmd = os.Args[0], os.Args[0], []string{"/bin/true"}
 				}
-				for _, kv := range Strs(e.Body["Env"]) {
+				// a real exec starts with the container's own environment and the exec's own values replace it by name: the container's first, the exec's after (the last of a name wins)
+				for _, kv := range append(Strs(c.Body["Env"]), Strs(e.Body["Env"])...) {
 					k, v, _ := strings.Cut(kv, "=")
 					o.Env = append(o.Env, k+"="+mapPath(c, v))
 				}

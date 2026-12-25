@@ -49,7 +49,7 @@ func TestPinDirsMakesTheDirectoriesWithExactlyTheExpectedLists(t *testing.T) {
 	if !root.Mode.IsDir() || root.Mode.Perm() != 0o710 || !root.Access.Equal(TraverseACL(tDaemon)) || len(root.Default) != 0 || root.UID != tBridge {
 		t.Errorf("the workspace directory: %+v", root)
 	}
-	for _, d := range []string{"work", "claude", "opencode"} {
+	for _, d := range []string{"work", "claude", "opencode", "cache"} {
 		i, ok := f.files[workID()+"/"+d]
 		if !ok || !i.Mode.IsDir() || i.Mode.Perm() != 0o770 || i.Mode&os.ModeSetgid != 0 || !i.Access.Equal(WorkACL(tDaemon, tCont)) || !i.Default.Equal(WorkDefaultACL(tBridge, tCont)) {
 			t.Errorf("%s: %+v", d, i)

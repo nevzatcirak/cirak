@@ -110,6 +110,16 @@ func rehearsalClaude() int {
 		wrote = os.WriteFile(filepath.Join(cwd, "made.txt"), []byte("written by the run\n"), 0o644) == nil
 		ran = exec.Command("/bin/sh", "-c", "echo ran > ran.txt").Run() == nil
 		reply = fmt.Sprintf("%s; wrote=%v ran=%v", reply, wrote, ran)
+	} else if prompt == "download a module" || prompt == "use the module" { // HOME-CACHE (D124): a tool writes (or reads) where the container's environment sends it, never a path of its own
+		f := filepath.Join(os.Getenv("GOMODCACHE"), "example.com", "m@v1.0.0", "go.mod")
+		if prompt == "download a module" && mode == "dontAsk" && slicesHas(tools, "Bash") {
+			ok := os.MkdirAll(filepath.Dir(f), 0o770) == nil && os.WriteFile(f, []byte("module example.com/m\n"), 0o660) == nil
+			reply = fmt.Sprintf("%s; downloaded=%v", reply, ok)
+		} else if b, err := os.ReadFile(f); err == nil && strings.Contains(string(b), "example.com/m") && os.Getenv("GOMODCACHE") != "" {
+			reply += "; found=true"
+		} else {
+			reply += "; found=false"
+		}
 	} else if prompt == "commit a change" && mode == "dontAsk" && slicesHas(tools, "Bash") && slicesHas(tools, "Write") { // a work run in a project's workspace: change a file of the repository and commit it
 		f, err := os.OpenFile(filepath.Join(cwd, "README.md"), os.O_APPEND|os.O_WRONLY, 0)
 		if err == nil {

@@ -57,7 +57,7 @@ func TestAContainerRunGetsTheContainersOwnHomeAndConfigDirAndNoHostPath(t *testi
 		t.Fatalf("exec Env\n got %q\nwant %q", got, want)
 	}
 	for _, rq := range r.d.Reqs {
-		for _, bad := range []string{"/home/hostuser", claudecode.DefaultChildPath, "PATH="} {
+		for _, bad := range []string{"/home/hostuser", claudecode.DefaultChildPath, `"PATH=`} {
 			if strings.Contains(string(rq.Body), bad) {
 				t.Errorf("%s %s carries %q", rq.Method, rq.Path, bad)
 			}

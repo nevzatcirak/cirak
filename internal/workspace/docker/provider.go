@@ -507,6 +507,9 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template)); err != nil {
 		return err
 	}
+	if err := p.checkCacheRoom(r); err != nil { // HOME-CACHE (D124): a cache that has reached its limit is told, never grown without end
+		return err
+	}
 	if err := p.refreshProfile(ctx, &r); err != nil { // HP2: a missing profile or an expired secret refuses the start before anything runs
 		return err
 	}
