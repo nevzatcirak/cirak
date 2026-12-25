@@ -504,6 +504,14 @@ func TestSeederReadinessIsDerivedFromEveryPartOfTheSeeder(t *testing.T) {
 	if !x.e.seederWired() {
 		t.Error("a full seeder with a daemon user and a binder is not ready")
 	}
+	// an EXISTING bound workspace is refused the same way when the daemon user is gone: the closed word of readiness, not the storage word of a seed that then fails
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	x.e.cuid = nil
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); reasonOfErr(err) != ReasonSeederNotWired {
+		t.Errorf("an existing workspace with no daemon user: %v", err)
+	}
 }
 
 // The source of a seed is the admitted binding: the clone's root and the registry's remote, nothing else, and a project's workspace is seeded once and not seeded again.
