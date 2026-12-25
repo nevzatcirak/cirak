@@ -87,7 +87,7 @@ func TestCheckLocalExpiryRules(t *testing.T) {
 	}
 	f.write(t, body("2001-01-01T00:00:00Z", ""))
 	out, code := check(t, f, nil, "--config", f.cfg)
-	if code != 1 || strings.Count(out, "CIRAK_TOKEN_EXPIRES has passed") != 1 || strings.Contains(out, "2001") {
+	if code != 1 || strings.Count(out, "CIRAK_TOKEN_EXPIRES has passed") != 1 || strings.Contains(withoutDir(out, f.dir), "2001") {
 		t.Fatalf("a passed deadline warns once without the value: exit %d\n%s", code, out)
 	}
 	f.write(t, body("next-week", ""))
