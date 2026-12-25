@@ -246,7 +246,7 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 		"Labels": map[string]any{"cirak.workspace": string(wsA), "cirak.bridge": bridg},
 		"Env":    anyStrs(CacheEnv()), // HOME-CACHE (D124): the closed list of the cache's environment and nothing else
 		"HostConfig": map[string]any{
-			"NetworkMode": "cirak-ws-" + string(wsA), "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Tmpfs": map[string]any{"/tmp": "size=1g"},
+			"NetworkMode": "cirak-ws-" + string(wsA), "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Tmpfs": map[string]any{"/tmp": "rw,exec,nosuid,nodev,size=1g"},
 			"PidsLimit": float64(1024), "Memory": float64(4096 << 20), "NanoCpus": float64(2e9), "RestartPolicy": map[string]any{"Name": "no"},
 			"Mounts": []any{
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/work", "Target": "/work"},

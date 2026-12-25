@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -538,5 +540,25 @@ func TestARemoteOfABindingIsSplitIntoTwoPartsOnly(t *testing.T) {
 		if r, got := remoteOf(in); got != ok || ok && r.String() != in {
 			t.Errorf("%q: %v %v", in, r, got)
 		}
+	}
+}
+
+// HOTFIX-HOLDER part B (#1930): bindAuditLine goes through the REAL process writer, not a fake: the line is accepted and carries the project, the template and the origin only.
+func TestBindAuditLineIsAcceptedByTheRealWriterAndCarriesNoPathOrURL(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	if err := bindAuditLine(context.Background(), "api", "go-worker", "chat"); err != nil {
+		t.Fatalf("the real writer refused the bind line: %v", err)
+	}
+	line := buf.String()
+	for _, want := range []string{"event=workspace_bind", "tool=workspace_bind", "project=api", "template=go-worker", "origin=chat"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the line lacks %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "/srv") || strings.Contains(line, "http") {
+		t.Errorf("a path or URL in the line: %s", line)
 	}
 }
