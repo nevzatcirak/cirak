@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"sort"
 
 	"github.com/nevzatcirak/cirak/internal/audit"
@@ -12,6 +14,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/seed"
 	"github.com/nevzatcirak/cirak/internal/wsbind"
 )
 
@@ -73,6 +76,8 @@ type chatProjects struct {
 	b   *wsbind.Binder
 	reg projectLister
 	tpl string
+	// wired says whether a new bound workspace can be made at all (the ensurer's seederWired); nil is "no": a project is not offered as bindable that the build would refuse
+	wired func() bool
 }
 
 func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
@@ -89,7 +94,8 @@ func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
 		case err == nil:
 			out = append(out, mcp.CatalogProject{Name: e.Name, State: "bound"})
 		case errors.Is(err, wsbind.ErrNotBound):
-			if _, err := c.b.Resolve(e.Name); err == nil && c.tpl != "" {
+			// bindable means a create would make the workspace: a default template, and a seeder wired (review #1870 P3-1), else the list would offer what the build refuses
+			if _, err := c.b.Resolve(e.Name); err == nil && c.tpl != "" && c.wired != nil && c.wired() {
 				out = append(out, mcp.CatalogProject{Name: e.Name, State: "bindable"})
 			}
 		}
@@ -100,12 +106,24 @@ func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
 
 // setBindings turns the workspaces of cloned projects on, for create_session and for the ensurer. It is called once, after the projects registry is open. A nil binder, runtime or
 // create tool changes nothing: a root that is not configured stays refused.
-func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, maxProjects int) {
+func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, maxProjects int, sd *workspaceSeeder) {
 	if w == nil || w.create == nil || rt == nil || rt.Ensurer() == nil || b == nil {
 		return
 	}
 	rt.Ensurer().useBindings(b, rt.defaultTemplate, maxProjects, "chat", bindAuditLine) // create_session is the only caller today: Chat
+	rt.Ensurer().setSeeder(sd)
 	w.create.SetBindings(projectBindings{b: b, tpl: rt.defaultTemplate})
+}
+
+// projectSeeder is the seeder of the process (ADR-022 A1 WP2, JOIN-SEED): the real git run directly (no shell), the Bridge's own private git homes under the registry directory, the
+// clone size bound of projects.clone_max_bytes, the Docker provider's proof that a container never ran. nil when a part is missing (no provider, no git): then nothing can be seeded and
+// seederWired is false. The source of a seed is never set here: it is the admitted binding.
+func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, uid int) *workspaceSeeder {
+	if rt == nil || rt.Provider() == nil || cfg == nil || gitPath == "" || uid < 0 {
+		return nil
+	}
+	s := &seed.Seeder{Git: &seed.ExecGit{ExecRunner: projects.ExecRunner{Path: gitPath}}, HomeDir: cfg.RegistryDir, MaxBytes: cfg.CloneMaxBytes, BridgeUID: uint32(uid)}
+	return &workspaceSeeder{seed: s.Seed, neverStarted: rt.Provider().NeverStarted, seeded: seed.Seeded}
 }
 
 // bindAuditLine is the `workspace_bind` line: the project's registry name, the template and who asked. Never a path, a URL or a value.
@@ -142,9 +160,10 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 		return
 	}
 	b := wsbind.New(pw.cfg.CloneRoot, pw.cfg.RemoteAllow, pw.reg, rt.Registry(), nil)
-	lc.setBindings(rt, b, pw.cfg.MaxProjects)
+	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
+	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
 	if lc.catalog != nil {
-		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate}
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))

@@ -124,6 +124,8 @@ type Session struct {
 	// LifecycleRoot is the ADR-022 lifecycle root that contains the session directory, as a
 	// LABEL only (D17 Q6): it widens nothing. Empty when no lifecycle root contains it.
 	LifecycleRoot string
+	// Rights is what a Claude session of a Docker workspace may do (WS-WRITE, D119): "read" or "work"; empty for every other session. The detail page only.
+	Rights string
 	// Archived marks an overlay-archived session (D17 Q7); such sessions are listed only
 	// when the request asks for them (WithArchived).
 	Archived bool

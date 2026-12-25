@@ -692,6 +692,38 @@ func TestAZombieWithThreadsStillRunningIsALeftoverAndAStoppedProcessToo(t *testi
 	}
 }
 
+// WP2 (ADR-022 A1 section 5): NeverStarted is true only while the daemon says `created`; every other state, an unknown record and an invalid ID are "not known" (false and an error, or false).
+func TestNeverStartedIsTrueOnlyForACreatedContainer(t *testing.T) {
+	for state, want := range map[string]bool{"created": true, "running": false, "exited": false, "paused": false, "restarting": false, "dead": false, "removing": false, "weird": false} {
+		r := outsideRig(t)
+		r.d.Mu.Lock()
+		r.d.Containers[ContainerName(wsA)].State = state
+		r.d.Mu.Unlock()
+		got, err := r.p.NeverStarted(context.Background(), wsA)
+		if err != nil || got != want {
+			t.Errorf("%q: %v %v, want %v", state, got, err, want)
+		}
+	}
+	r := outsideRig(t)
+	if got, err := r.p.NeverStarted(context.Background(), "ws_zzzzzzzzzzzzzzzzzzzzzzzzzz"); got || err == nil {
+		t.Errorf("an unknown record: %v %v", got, err)
+	}
+	if got, err := r.p.NeverStarted(context.Background(), "bad"); got || err == nil {
+		t.Errorf("an invalid ID: %v %v", got, err)
+	}
+	r.d.Mu.Lock()
+	delete(r.d.Containers, ContainerName(wsA))
+	r.d.Mu.Unlock()
+	if got, err := r.p.NeverStarted(context.Background(), wsA); got || err == nil {
+		t.Errorf("a record without a container: %v %v", got, err)
+	}
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, err := r.p.NeverStarted(cctx, wsA); got || err == nil {
+		t.Errorf("a cancelled context: %v %v", got, err)
+	}
+}
+
 // IDLE-MAIN: the container's first process is now the wrapper's `idle`, a PID 1 that reaps what is reparented to it. A zombie of the run is therefore gone at once (the row is absent, not
 // `Z`), and a leftover that still runs is still a leftover: the witness's answer is the same either way.
 func TestAFirstProcessThatReapsLeavesTheWitnessesAnswersAsTheyAre(t *testing.T) {

@@ -81,6 +81,17 @@ func (r *workspaceRuntime) WorkspaceDirs(ctx context.Context) ([]claudewire.Work
 func (r *workspaceRuntime) installInto(c *claudewire.Harness) {
 	c.SetWorkspaces(r.WorkspaceDirs)
 	c.SetWorkspaceStateDirs(r.state, filepath.Clean(r.configured))
+	// WS-WRITE (D119): get_session tells the rights of a workspace's session; the word is the router's view of the directory, which is the provider's spawner's own
+	c.SetWorkspaceRights(func(dir string) string {
+		v, ok := newWorkspaceRouter(r.state, nil, r.provider.ClaudeSpawner, r.configured).ContainerView(dir)
+		switch {
+		case !ok:
+			return ""
+		case v.Rights == workspace.RightsWork:
+			return workspace.RightsWork
+		}
+		return workspace.RightsRead
+	})
 }
 
 // Ensurer makes the lazy workspace of a templated root and names its session directory (D95 item 1).
@@ -222,7 +233,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
 	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: ens, defaultTemplate: s.DefaultTemplate,
-		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}})}, nil
+		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs)})}, nil
 }
 
 // codeServerConfig is the provider's code-server configuration: nil (code-server unreachable, CS1's default) unless workspace.code_server_exec_relay is on (CS2). The one place the Bridge

@@ -1,0 +1,130 @@
+# ADR-038 Amendment A8: Claude may write and run commands in a workspace, by template (D119)
+
+Date: 2026-12-25. Status: **PROPOSED** (task #1858, WS-WRITE; amended by task #1873: D121, the main-process check; amended by task #1880 after reviews R1868-B and R1868-C). D121 numbers this record **A8**; the token record of #1867 (TOKEN-HIDE) is **A9**. Decision D119 on #117: **in a workspace the container is the boundary; no bubblewrap there. The host rule does not change.** It
+extends ADR-038 A2 (the Claude spawner in the container) and ADR-038 U6 (the in-container sandbox probe); it replaces nothing for any run that is not a `work` run. Decision D121 on #117: `rights: work` with the OpenCode harness is refused at load.
+
+## 1. What changes, in one paragraph
+
+A template may say `"rights": "work"`. A Claude Code session in a workspace made from such a template may then use the file tools and the shell (`Read, Glob, Grep, Edit, Write, Bash`) inside
+the container, with no tool sandbox. Every other template, and every workspace made before this key existed, stays read-only exactly as before. The sandbox rule of U6 still holds for every
+argv that is not the work argv.
+
+## 2. The key, and how rights change
+
+- `templates.json` (format 2) takes one closed key, `rights`: `"read"` (the default when the key is absent) or `"work"`. Any other value, a number, `null` or a second spelling is a load error.
+- A template with `rights: work` and the `opencode` harness is a **load error** (D121): the OpenCode provider keys would be readable by the shell. `claudecode` alone loads.
+- `cirak config check` prints one **warning** per `work` template and says the D119 risk (section 6). It is a warning, not an error: it is the operator's choice.
+- A workspace keeps the rights it was made with. The container carries the label `cirak.rights=work` from its creation. **Effective rights = the label says `work` AND the template still says
+  `work`.** So a template changed to `read` narrows every workspace at the next run; a template changed to `work` widens **nothing** that exists: a workspace made as read-only never becomes
+  `work` (no silent widening). To widen, make a new workspace (delete the old one, or use a new root). This is the only way rights go up.
+
+## 3. Refusals (closed words, before an exec exists)
+
+The decision is made from the workspace's record (label, template) and the **inspected container**, never from the argv alone. A work argv that is refused starts nothing and carries one word:
+
+| Word | When |
+|---|---|
+| `workspace_work_off` | the workspace has no `work` rights (label missing or template not `work`), or the run is a **host** run: the router refuses the work argv on any route that is not a Docker workspace |
+| `workspace_work_proxy` | the provider has no egress proxy, or the workspace's proxy container is not there |
+| `workspace_work_body` | the container is not the pinned work body: capabilities not all dropped, `no-new-privileges` missing, a user that is not the numeric non-root one, a main process that is not the provider's (`cirak-ws-run idle` as Cmd and no ENTRYPOINT, IDLE-MAIN D118, read from the inspected container whenever the provider has the parts volume), a mount that is not on the allowlist (below), a writable settings file, a privileged or host-namespace setting |
+
+The pinned work body adds `no-new-privileges` (read-only workspaces keep their body, so their containers do not change). The mount allowlist is exact: `/work` (read-write), `/home/ws/.claude`
+(read-write), its `settings.json` (read-only), `/run/secrets/claude_oauth_token`, `/home/ws/.gitconfig`, the code directory when the template serves code, the apps mount.
+A container that shows any other bind, volume or device is `workspace_work_body`. Earlier checks of the spawner (ownership of the settings file, the proxy running) keep their own words.
+
+## 4. The run
+
+A closed argv of its own (`claudecode.BuildContainerWorkArgv`, checked by `CheckArgvContainerWork` before the spawn and by `IsWorkArgv` in the docker spawner): `-p`, the container transcript,
+`stream-json`, the model, `--permission-mode dontAsk --permission-prompts none`, `--setting-sources user`, `--strict-mcp-config` (no MCP server is given), the pinned `--settings` document
+(single-user, container home, hooks off), `--tools Read,Glob,Grep,Edit,Write,Bash`, `--allowedTools` for exactly those (Edit and Write only under the session's root), `--disallowedTools mcp__*`,
+`--max-turns`, `--max-budget-usd` when set. Anything else in the argv, an extra flag, a second settings document, a different root, is refused.
+
+**Permission mode (from the current official pages).** `dontAsk` is the mode in which "anything that would prompt is denied", and tools in `--allowedTools` run
+(https://code.claude.com/docs/en/permission-modes, https://code.claude.com/docs/en/permissions); `--permission-prompts none` states the same for the print mode (CLI reference,
+https://code.claude.com/docs/en/cli-reference); denials appear as `permission_denied` system messages and in the result's `permission_denials` (https://code.claude.com/docs/en/headless). `acceptEdits`
+is not enough (it approves only a few file commands and still asks for a shell) and `bypassPermissions` is refused outright.
+
+**What still asks: nothing.** A run cannot stop at a question nobody can answer, so `waiting_for_permission` never occurs for a work run, and Chat has nothing to answer with `reply_permission`;
+a call outside the allowlist is denied and the model is told so. Limits are the existing ones: `--max-turns`, the budget, and the run's time limit (`ClaudeRunMax`), which ends a run with the
+reap proof of A7. Same defaults as a read-only run (DQ-3).
+
+**No `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in a workspace (D123 on #117).** The first version of this record set it as "one layer". It must not be set: on Linux the page says the scrub "runs Bash
+subprocesses in an isolated PID namespace" and, with it on, the CLI ignores the sandbox's `excludedCommands` (https://code.claude.com/docs/en/env-vars, https://code.claude.com/docs/en/sandbox-setup);
+a container with every capability dropped cannot make that namespace, so a work run could not run one command. The variable is gone from the run's environment (`claudecode.EnvConfig` has no
+field for it), the container's env rules refuse a Spec that carries it, with any value, as an unknown variable, and tests pin both. The consequence is part of the risk D119 accepted: **a command
+can read the Claude token** from its own environment (`CLAUDE_CODE_OAUTH_TOKEN`, put there by the wrapper for the CLI) as well as from the file; `config check` says so.
+
+**The rest of the run, checked for the same trap** (pages read 2026-12-25 through a web-fetch helper, which marks what it read as a summary):
+- *Is Bash sandboxed by default?* No: "Sandboxing is off until you turn it on" (https://code.claude.com/docs/en/sandboxing). The keys that turn it on or require it are `sandbox.enabled`,
+  `sandbox.failIfUnavailable` (refuse to start when the sandbox cannot) and managed settings that require it (https://code.claude.com/docs/en/sandbox-setup, settings reference). The pinned
+  settings document of the work run has **no `sandbox` key**; a document that had one is refused by `CheckArgvContainerWork` (test: "settings with sandbox"). No environment variable on the
+  pages read turns the sandbox on; the scrub was the only one found, and it is gone.
+- *`--permission-mode dontAsk --permission-prompts none`* do not turn the sandbox on or off: they deny what would prompt (permission-modes, cli-reference, headless pages). With the sandbox off,
+  Bash runs as allowed by `--allowedTools` (bare `Bash` is in the list).
+- *The settings document's other keys* (`disableAllHooks`, `claudeMdExcludes`, `autoMemoryEnabled`, `fileCheckpointingEnabled`, `disableClaudeAiConnectors`, `syncClaudeAiPlugins`, the two
+  `env` entries, `permissions.blockReadsOutsideWorkingDirectories` and the deny list) are documented as file-tool, memory, plugin and connector switches; none is documented to need the
+  sandbox. `blockReadsOutsideWorkingDirectories` refuses reads of Claude's file tools outside the working directories; for Bash, "recognized file-reading commands" are denied under `dontAsk`
+  when they would prompt. The docs say a `Grep(...)` deny rule does not stop Grep and `Read(...)` is the form to use; the deny list is the single-user document's and is not changed here.
+- **UNVERIFIED, for the W7 live check:** that a work run's `Bash` runs a command (`echo ok`) with no sandbox in the real container; that `/status` shows no "Sandbox not running" line; that the
+  image has no `~/.claude/settings.json` of its own or managed settings (`/etc/claude-code/managed-settings.json`) with `sandbox.enabled` (the work run reads `--setting-sources user`, whose
+  file is the Bridge's pinned one, read-only); that `printenv` in a Bash command shows `CLAUDE_CODE_OAUTH_TOKEN` or not (F3 of ADR-038 A9 says a nested `claude -p` does not inherit it; for a plain
+  command the pages do not say); that the CLI accepts `--permission-prompts none` with `dontAsk`.
+
+## 5. Create, prompt, resume, restart, and what is told
+
+Create, prompt and resume keep the profile because the profile is the workspace's (label + template), read again at every run; a Bridge restart reads the same two things. A create in a
+workspace stays the toolless bootstrap whatever the rights are. `get_session` has `rights` (`read` or `work`; absent for a session that is not a workspace's), `create_session` returns it, the
+console session page has a Rights row, and the audit lines of `create_session` and `send_prompt` carry `rights=`.
+
+**git.** Commits work: the container has the profile's `.gitconfig` (identity only). **No push right comes with this slice:** no credential helper, token or SSH key is mounted for git. A
+`push` needs a credential the slice does not give; if a profile mounts one, the operator has put it where the shell can read it (section 6).
+
+## 6. The risk, stated (D119)
+
+With no tool sandbox, the shell runs as the container's user and can: read `/run/secrets/claude_oauth_token` (the Claude token the CLI itself needs), every other file under `/run/secrets` the
+profile mounted, the rendered OpenCode configuration with its provider keys when the profile has one, `/home/ws/.gitconfig`; read and **rewrite** `/home/ws/.claude` (its own transcripts and the
+session store) and anything under `/work`; reach whatever the workspace's egress proxy allows. The ADR-038 A2 line "the worker sandbox is what kept tools from reading the environment" does not
+hold in a work run. That is the price D119 accepts; the container (no capabilities, no-new-privileges, the proxy, the quota, the user namespace) is what is left, and the `config check` warning
+says so.
+
+## 6a. What is left behind, and what this record does not claim
+
+- **A process a run leaves behind** (`nohup x &`, a dev server, `setsid`): the wrapper waits up to its group wait at a normal end and signals nothing; the witness (the daemon's process list)
+  sees a process that is neither the run's nor in the baseline, so the end is **not proven**, the run is `UNKNOWN_OUTCOME` and its **guard stays held** (A7 section 5): the next `send_prompt` to
+  that session meets a held guard until the Bridge restarts. Under D119 this is availability and bookkeeping, not an escape: the container is still the boundary. Another session of the same
+  workspace is not held (the leftover is in its baseline). An interrupt reaches the run's process group, not a `setsid` process. `config check` says so for every work template. This slice
+  does **not** change A7 section 5's guard release and does not make the wrapper end the group: that is **WS-WRITE-DQ-4**.
+- **One uid, one trust domain** (A7): a work shell can hide or rename a process from the agent's `/proc` holder scan, and can leave and return around the reap proof. The consequence stays inside
+  the workspace (two writers on one transcript); it is the same trust domain A7 already names.
+- **Re-widening.** The rights are the label and the template, the lesser of the two at the time of each run. A template narrowed to `read` and later set to `work` again gives the work rights
+  **back** to a container that carries the label. A container made without the label never has them.
+- **The exec targets the container by name**, after the inspect that decided the rights. A container replaced under the same name in between would keep the decision; only the Bridge and the
+  daemon's user can do that and the window is short. Binding the exec to the inspected container ID needs the engine's allowlist and the fake daemon to know ids: recorded, not built (R1868-C P3-3).
+- **A refused work argv** (`workspace_work_off` from `Start`) is a `StartRefusal`: a definite failure with no child and no held guard; for a prompt the person reads the generic class
+  `spawn_failed` as for every other refusal of `Start`; the closed word itself reaches the person on a create, which is never a work run.
+- **Not checked by the body check:** the container's resource limits (PidsLimit, Memory, NanoCpus): the Bridge sets them from the template at create; a container made without them would pass
+  (R1868-B P3-4, recorded). `get_session` builds a spawner per call to read the rights (a daemon round trip and the token-file read each); a cache is a follow-up (R1868-C P3-4, recorded).
+- **UNVERIFIED against the real CLI and daemon** (fakes only): the CLI accepts `--permission-mode dontAsk --permission-prompts none` (a CLI that rejects either fails the run
+  closed); a real `docker inspect` lists no tmpfs in `Mounts`, reports `SecurityOpt` as exactly `no-new-privileges`, and an empty `Entrypoint` override as `[]` or `null` (all three fail closed as
+  `workspace_work_body` if they differ). The W7 live check shows each.
+
+## 7. DESIGN-QUESTIONS (not decided here)
+
+- **WS-WRITE-DQ-1: the work profile can read the workspace's own credentials.** The Claude token file is mounted because the wrapper needs it, and a shell can print it. This is the risk
+  D119 accepted. ADR-038 A9 (#1867, TOKEN-HIDE) is the follow-up: TH1 (the scrub: **not available in a work run**, D123, see section 4; A9's owner should read that before building it), TH2 (the token by frame, no file: the allowlist here
+  does not require the token mount, so it stays valid when TH2 removes it), TH3 (non-dumpable CLI), TH4 (limits). Nothing here contradicts A9; nothing of TH2 to TH4 is built here.
+  Recommendation: accept D119's state and take A9's slices in its order.
+- **WS-WRITE-DQ-2 (answered by D121).** A `work` template with the `opencode` harness is refused at load; the rendered OpenCode config is therefore never in a work workspace.
+- **WS-WRITE-DQ-3: limits for coding runs.** A coding run needs more turns than a read-only one. This PR keeps the read-only defaults so nothing widens silently; a template-level `max_turns`
+  would be a second key and is left to the maintainer.
+
+- **WS-WRITE-DQ-4: a work run that leaves a process behind holds its session's guard** (6a). Should the wrapper end the run's process group at the end of a work run, and should A7 section 5's held
+  guard be released on a proof that the workspace was stopped? Both change A7 and are the maintainer's. **Recommendation:** release on a stop-of-the-workspace proof (it is a proof, the
+  process cannot survive its container) and leave the wrapper alone: ending the group would kill a dev server the person asked for; until then the warning and this record say it.
+
+## 8. Tests, and a note on conflicts
+
+The work step of the whole-path rehearsal (#1842, `cmd/cirak/wsrehearsal_work_test.go`, over the MCP client): a work template creates, a prompt writes a file and runs a command in the container,
+a second prompt sees the file, a restart still does; a read template in the same Bridge cannot write, says `read`, and the work argv is refused `workspace_work_off` before an exec; a workspace
+whose container has no rights label (made before this release, or by hand) says `read`. #1853's tool-less create (no probe) and this PR's work branch are a union in `spawner.Start`: tool-less
+create and work runs are not probed, every other argv still is. `cmd/cirak/wse2e_test.go` keeps its own tests; the work-rights ones are in the rehearsal file.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -19,8 +20,10 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
+	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -102,6 +105,43 @@ func rehearsalClaude() int {
 		_, _ = f.Write(append(b, '\n'))
 	}
 	reply := fmt.Sprintf("seen %d earlier turn(s) in %s", earlier, ccwd)
+	wrote, ran := false, false
+	if prompt == "write a file and run a command" && mode == "dontAsk" && slicesHas(tools, "Bash") && slicesHas(tools, "Write") { // a work run (WS-WRITE): the work tool set under dontAsk, as the init event reports it
+		wrote = os.WriteFile(filepath.Join(cwd, "made.txt"), []byte("written by the run\n"), 0o644) == nil
+		ran = exec.Command("/bin/sh", "-c", "echo ran > ran.txt").Run() == nil
+		reply = fmt.Sprintf("%s; wrote=%v ran=%v", reply, wrote, ran)
+	} else if prompt == "commit a change" && mode == "dontAsk" && slicesHas(tools, "Bash") && slicesHas(tools, "Write") { // a work run in a project's workspace: change a file of the repository and commit it
+		f, err := os.OpenFile(filepath.Join(cwd, "README.md"), os.O_APPEND|os.O_WRONLY, 0)
+		if err == nil {
+			_, err = f.WriteString("changed by the run\n")
+			_ = f.Close()
+		}
+		sh := exec.Command("/bin/sh", "-c", "git -c user.name=run -c user.email=run@example.invalid commit -q -am 'a change by the run'")
+		sh.Dir = cwd
+		sh.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		reply = fmt.Sprintf("%s; changed=%v committed=%v", reply, err == nil, sh.Run() == nil)
+	} else if prompt == "last commit" {
+		sh := exec.Command("/bin/sh", "-c", "git log -1 --format=%s")
+		sh.Dir = cwd
+		sh.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, _ := sh.Output()
+		reply += "; last commit: " + strings.TrimSpace(string(out))
+	} else if prompt == "what files are here" {
+		names := ""
+		if es, err := os.ReadDir(cwd); err == nil {
+			for _, e := range es {
+				names += e.Name() + " "
+			}
+		}
+		reply += "; files: " + names
+	} else if file, ok := strings.CutPrefix(prompt, "read "); ok { // a prompt that reads a file of the repository, as the container's Read tool would (the cwd is the work directory on the host here)
+		b, err := os.ReadFile(filepath.Join(cwd, filepath.Clean("/"+file)))
+		if err != nil {
+			reply += "; no such file"
+		} else {
+			reply += "; file says: " + strings.TrimSpace(string(b))
+		}
+	}
 	rec("user", prompt)
 	rec("assistant", reply)
 	_ = f.Close()
@@ -115,8 +155,17 @@ func rehearsalClaude() int {
 // spawner, the runtime's registry view installed into it, the root admission, the lifecycle configuration with the rig's root as a templated root, the MCP server. It returns a client.
 func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 	t.Helper()
+	return rehearsalBridgeWith(t, r, nil)
+}
+
+// rehearsalBridgeWith is rehearsalBridge with a step of wiring after the lifecycle is set up (the join of the workspaces of cloned projects, JOIN-SEED).
+func rehearsalBridgeWith(t *testing.T, r *e2eRig, extra func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy)) *sdk.ClientSession {
+	t.Helper()
 	c := newCSCheck(t)
 	c.roots = []string{r.root}
+	if r.readRoot != "" {
+		c.roots = append(c.roots, r.readRoot)
+	}
 	locks := filepath.Join(realDir(t), "locks")
 	if err := os.Mkdir(locks, 0o700); err != nil {
 		t.Fatal(err)
@@ -140,7 +189,7 @@ func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 	rt.installInto(harness)
 	policy, err := newPolicy(func(k string) string {
 		if k == "CIRAK_ALLOWED_ROOTS" {
-			return r.root
+			return strings.Join(c.roots, string(os.PathListSeparator))
 		}
 		return ""
 	})
@@ -150,7 +199,7 @@ func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 	wireClaudeRootAdmission(harness, policy)
 
 	cfgPath := filepath.Join(realDir(t), "lifecycle.json")
-	if err := os.WriteFile(cfgPath, []byte(`{"roots":[{"path":"`+r.root+`","modes":["create"],"template":"go-worker","max_depth":2}]}`), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(`{"roots":[`+lifecycleRoots(r)+`]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	lc, err := openLifecycle(func(k string) string {
@@ -164,6 +213,9 @@ func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 	}
 	t.Cleanup(lc.Close)
 	lc.setWorkspaces(rt)
+	if extra != nil {
+		extra(lc, rt, harness, policy)
+	}
 
 	oc, err := opencode.New("http://127.0.0.1:1", "", "")
 	if err != nil {
@@ -341,4 +393,22 @@ func TestRehearsalAWorkspaceSessionFromCreateToInterruptOverMCP(t *testing.T) {
 	prompt(cs2, "rehearsal-send-0005", "after the interrupt")
 }
 
+func slicesHas(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
 var _ = runner.ExecSpawner{}
+
+// lifecycleRoots is the roots of the rehearsal's lifecycle configuration: the rig's root (go-worker) and, when it has one, its read root (go-read).
+func lifecycleRoots(r *e2eRig) string {
+	s := `{"path":"` + r.root + `","modes":["create"],"template":"go-worker","max_depth":2}`
+	if r.readRoot != "" {
+		s += `,{"path":"` + r.readRoot + `","modes":["create"],"template":"go-read","max_depth":2}`
+	}
+	return s
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/seed"
 	"github.com/nevzatcirak/cirak/internal/wsbind"
 )
 
@@ -43,13 +44,16 @@ func (r bindRecs) List(ctx context.Context) ([]workspace.Record, error) {
 }
 
 type bindFx struct {
-	ws    *fakeWS
-	reg   bindReg
-	ino   uint64
-	e     *workspaceEnsurer
-	b     *wsbind.Binder
-	lines []string
-	lists int // List calls of the record source
+	ws      *fakeWS
+	reg     bindReg
+	ino     uint64
+	e       *workspaceEnsurer
+	b       *wsbind.Binder
+	lines   []string
+	lists   int // List calls of the record source
+	seeds   []seed.Request
+	seedErr error
+	done    map[string]bool
 }
 
 func newBindFx(t *testing.T, tpl string, max int) *bindFx {
@@ -57,12 +61,32 @@ func newBindFx(t *testing.T, tpl string, max int) *bindFx {
 	x := &bindFx{ws: newFakeWS(), reg: bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}, "db": {Name: "db", Remote: "acme/db", State: projects.StateSessionReady}}, ino: 99}
 	x.b = wsbind.New(bindClone, []string{"acme"}, x.reg, bindRecs{x.ws, &x.lists}, func(string, string) (uint64, uint64, error) { return 7, x.ino, nil })
 	x.e = newEnsurer(x.ws, "b1")
-	x.e.useSeeder() // WP2 wires it; the tests of the binding itself run with one
+	x.e.useACL(1000, func(context.Context, workspace.ID) (uint32, error) { return 437680, nil })
+	x.e.setSeeder(x.seeder()) // the tests of the binding itself run with a fake seeder that marks done
 	x.e.useBindings(x.b, tpl, max, "chat", func(_ context.Context, project, template, origin string) error {
 		x.lines = append(x.lines, project+"|"+template+"|"+origin)
 		return nil
 	})
 	return x
+}
+
+// seeder is a fake seeder: it marks the workspace directory done and records the request.
+func (x *bindFx) seeder() *workspaceSeeder {
+	return &workspaceSeeder{
+		seed: func(_ context.Context, q seed.Request) error {
+			x.seeds = append(x.seeds, q)
+			if x.seedErr != nil {
+				return x.seedErr
+			}
+			if x.done == nil {
+				x.done = map[string]bool{}
+			}
+			x.done[q.Dir] = true
+			return nil
+		},
+		neverStarted: func(context.Context, workspace.ID) (bool, error) { return true, nil },
+		seeded:       func(dir string) (bool, error) { return x.done[dir], nil },
+	}
 }
 
 func reasonOfErr(err error) string {
@@ -340,13 +364,13 @@ func TestTheBindingSurvivesTheStateStoreOfTheRuntime(t *testing.T) {
 // Task #1837 (reviews #1831 P2-1, #1832 P3-1/P3-2/P3-3/P3-5): a new bound workspace needs a seeder; a tombstone answers today's word; the quota counts what it says; the caps read the
 // records once; the audit origin is the wiring's.
 
-func TestANewBoundWorkspaceIsRefusedWhileNoSeederIsWiredAndAnExistingOneIsStillServed(t *testing.T) {
+func TestABoundWorkspaceIsRefusedWhileNoSeederIsWiredNewOrExisting(t *testing.T) {
 	x := newBindFx(t, "untrusted", 4)
 	ctx := context.Background()
 	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", ""); err != nil {
 		t.Fatal(err)
 	}
-	x.e.seederReady = false
+	x.e.setSeeder(nil)
 	starts, creates, lines := x.ws.starts, x.ws.creates, len(x.lines)
 	_, _, err := x.e.WorkDir(ctx, bindClone+"/db", "")
 	if reasonOfErr(err) != ReasonSeederNotWired || ReasonSeederNotWired != "seeder_not_wired" || x.ws.creates != creates || x.ws.starts != starts || len(x.lines) != lines {
@@ -355,9 +379,9 @@ func TestANewBoundWorkspaceIsRefusedWhileNoSeederIsWiredAndAnExistingOneIsStillS
 	if _, ok := x.ws.byID[workspaceIDFor("b1", bindClone+"/db")]; ok {
 		t.Error("a workspace was made")
 	}
-	// the one that exists is not a new bind: it is served
-	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", "sub"); err != nil {
-		t.Errorf("an existing binding is refused: %v", err)
+	// the one that exists is refused too: without a seeder its seed cannot be checked, so it is not served (JOIN-SEED: closed by default)
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", "sub"); reasonOfErr(err) != ReasonSeederNotWired {
+		t.Errorf("an existing binding is served with no seeder: %v", err)
 	}
 	// the default product has no seeder: a fresh ensurer refuses
 	e := newEnsurer(newFakeWS(), "b1")
@@ -451,3 +475,68 @@ func TestTheCapsReadTheBoundWorkspacesOnceNotOncePerSession(t *testing.T) {
 type failingRecs struct{}
 
 func (failingRecs) List(context.Context) ([]workspace.Record, error) { return nil, errors.New("disk") }
+
+// JOIN-SEED (#1863, review #1847 P3-J1): readiness is derived from what the seeder has; there is no setter that flips it. A seeder missing any part, or an ensurer with no daemon user,
+// is `seeder_not_wired` and nothing is created.
+func TestSeederReadinessIsDerivedFromEveryPartOfTheSeeder(t *testing.T) {
+	full := func(x *bindFx) *workspaceSeeder { return x.seeder() }
+	for name, mod := range map[string]func(x *bindFx, sd *workspaceSeeder){
+		"no seed":         func(x *bindFx, sd *workspaceSeeder) { sd.seed = nil },
+		"no neverStarted": func(x *bindFx, sd *workspaceSeeder) { sd.neverStarted = nil },
+		"no seeded":       func(x *bindFx, sd *workspaceSeeder) { sd.seeded = nil },
+		"no daemon user":  func(x *bindFx, sd *workspaceSeeder) { x.e.cuid = nil },
+		"no binder":       func(x *bindFx, sd *workspaceSeeder) { x.e.binder = nil },
+	} {
+		x := newBindFx(t, "untrusted", 4)
+		sd := full(x)
+		mod(x, sd)
+		x.e.setSeeder(sd)
+		creates := x.ws.creates
+		_, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", "")
+		if x.e.binder == nil {
+			continue // no binder: the root is not a bound one; the ensurer's other tests cover it
+		}
+		if reasonOfErr(err) != ReasonSeederNotWired || x.ws.creates != creates || x.ws.starts != 0 {
+			t.Errorf("%s: %v creates %d starts %d", name, err, x.ws.creates, x.ws.starts)
+		}
+	}
+	x := newBindFx(t, "untrusted", 4)
+	if !x.e.seederWired() {
+		t.Error("a full seeder with a daemon user and a binder is not ready")
+	}
+	// an EXISTING bound workspace is refused the same way when the daemon user is gone: the closed word of readiness, not the storage word of a seed that then fails
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	x.e.cuid = nil
+	if _, _, err := x.e.WorkDir(context.Background(), bindClone+"/api", ""); reasonOfErr(err) != ReasonSeederNotWired {
+		t.Errorf("an existing workspace with no daemon user: %v", err)
+	}
+}
+
+// The source of a seed is the admitted binding: the clone's root and the registry's remote, nothing else, and a project's workspace is seeded once and not seeded again.
+func TestTheSeedOfAProjectIsGivenTheAdmittedBindingsRootAndRemote(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	ctx := context.Background()
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(x.seeds) != 1 || x.seeds[0].Source != bindClone+"/api" || x.seeds[0].Remote.URL() != "https://github.com/acme/api.git" {
+		t.Fatalf("%+v", x.seeds)
+	}
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", ""); err != nil || len(x.seeds) != 1 {
+		t.Errorf("%v: the second call seeded again (%d)", err, len(x.seeds))
+	}
+	x.seedErr = errors.New("git")
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/db", ""); err == nil || x.ws.starts != 1 {
+		t.Errorf("a failed seed started the container or was served: %v, starts %d", err, x.ws.starts)
+	}
+}
+
+func TestARemoteOfABindingIsSplitIntoTwoPartsOnly(t *testing.T) {
+	for in, ok := range map[string]bool{"acme/api": true, "acme": false, "/api": false, "acme/": false, "a/b/c": false, "": false} {
+		if r, got := remoteOf(in); got != ok || ok && r.String() != in {
+			t.Errorf("%q: %v %v", in, r, got)
+		}
+	}
+}

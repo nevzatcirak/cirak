@@ -55,6 +55,21 @@ func claudeCanonical(raw string) (string, bool) {
 // by root, on every call, by the names-only resolution. AdmitByRoot refuses with an error matching
 // claudecode.ErrNotAdmitted or fails closed with claudecode.ErrBudget; the returned session's Root is the one resolved
 // project directory.
+// ClaudeRightsSource is an adapter that says which rights the workspace of a session directory has (WS-WRITE, D119): "read", "work", or "" for a directory that is no workspace's.
+type ClaudeRightsSource interface {
+	SessionRights(dir string) string
+}
+
+// sessionRights is the adapter's word for a session's directory, "" when it has none.
+func (s *Server) sessionRights(dir string) string {
+	if rs, ok := s.Claude.(ClaudeRightsSource); ok {
+		if w := rs.SessionRights(dir); w == "read" || w == "work" {
+			return w
+		}
+	}
+	return ""
+}
+
 type ClaudeRootAdmitter interface {
 	AdmitByRoot(ctx context.Context, id string) (claudecode.Session, error)
 	ListByRoot(ctx context.Context) ([]claudecode.Session, error)
@@ -227,6 +242,7 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	switch name {
 	case "get_session":
 		out := s.claudeView(ctx, sess)
+		out.Rights = s.sessionRights(sess.Root)
 		out.Instructions = s.instructionsAt(sess.Root, projects.HarnessClaude)
 		out.DeletePreview = s.claudeDeletePreview(sess)
 		return out, nil
@@ -248,6 +264,7 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	model, e := s.resolveClaudeModel(a.Model)
 	if record != nil {
 		record.model = model
+		record.rights = s.sessionRights(sess.Root)
 	}
 	if e != nil {
 		return nil, e

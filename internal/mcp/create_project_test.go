@@ -314,3 +314,25 @@ func TestTheSameKeyInTheRootFormAndTheProjectFormIsAConflictBothWays(t *testing.
 		}
 	}
 }
+
+// Review #1870 P3-2: with `root` no longer required by the schema, a call with neither `project` nor `root` is INVALID_INPUT with the sentence that says what to give, not
+// FORBIDDEN from the root check, and nothing is asked of the bindings, the workspace source or the harness.
+func TestACreateWithNeitherProjectNorRootIsInvalidInputThatSaysWhatToGive(t *testing.T) {
+	e, f, w, b := projEnv(t, "")
+	_, err := e.create(args{IdempotencyKey: "key-proj-0042"})
+	if codeOf(err) != "INVALID_INPUT" || !strings.Contains(err.Error(), "give project") || !strings.Contains(err.Error(), "or root") || f.n() != 0 || w.n() != 0 || len(b.asked) != 0 {
+		t.Fatalf("%v creates %d workspaces %d asked %v", err, f.n(), w.n(), b.asked)
+	}
+}
+
+// Review #1870 P3-4: the refusal of a workspace that cannot be made does not say "of the root": a project's caller never gave a root.
+func TestTheWorkspaceRefusalNamesNoRootForAProject(t *testing.T) {
+	for _, err := range []error{&WorkspaceError{Reason: "workspace_quota"}, &WorkspaceError{}, context.DeadlineExceeded} {
+		if got := workspaceRefusal(err).Error(); strings.Contains(got, "of the root") || strings.Contains(got, "/") {
+			t.Errorf("%v: %q", err, got)
+		}
+	}
+	if got := workspaceRefusal(&WorkspaceError{Reason: "workspace_quota"}).Error(); !strings.Contains(got, "workspace_quota") {
+		t.Errorf("the closed reason is not told: %q", got)
+	}
+}

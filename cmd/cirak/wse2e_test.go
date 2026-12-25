@@ -187,6 +187,11 @@ type e2eRig struct {
 	sp e2eSpawner
 	// witness, when set, is the reap witness (the daemon's view after the wrapper ended); nil sees nothing left
 	witness func(context.Context, workspace.ID) (bool, error)
+	// rights is the rights key of the template go-worker ("" none), egress gives the provider its egress proxy, readRoot is a second templated root made from the template go-read
+	// (no rights key) in the same Bridge (WS-WRITE, task #1858)
+	rights   string
+	egress   bool
+	readRoot string
 }
 
 func e2eTree() fstest.MapFS {
@@ -228,8 +233,13 @@ func (r *e2eRig) boot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rightsKey := ""
+	if r.rights != "" {
+		rightsKey = `,"rights":"` + r.rights + `"`
+	}
 	img := "registry.example/cirak-ws-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"go-worker":{"version":1,"image":"` + img + `","harnesses":["claudecode"],"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20},"toolchain":{"source":"image"},"apps":{"claude_cli":true,"agent":true,"volume":"` + pin + `"}}}}`))
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"go-worker":{"version":1,"image":"` + img + `","harnesses":["claudecode"],"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20},"toolchain":{"source":"image"},"apps":{"claude_cli":true,"agent":true,"volume":"` + pin + `"}` + rightsKey + `},` +
+		`"go-read":{"version":1,"image":"` + img + `","harnesses":["claudecode"],"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20},"toolchain":{"source":"image"},"apps":{"claude_cli":true,"agent":true,"volume":"` + pin + `"}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +251,9 @@ func (r *e2eRig) boot(t *testing.T) {
 		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 30 * time.Second,
 		ReapFromOutside: r.witness == nil, // as production builds it: the daemon's own process list (review #1769 P3-4)
 	}
+	if r.egress {
+		cfg.Egress = &docker.EgressConfig{ProxyImage: testEgressProxyImage}
+	}
 	if r.witness != nil { // a test that wants its own witness sets it before the Bridge is built
 		cfg.ClaudeReapWitness = r.witness
 	}
@@ -248,7 +261,7 @@ func (r *e2eRig) boot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.ens = newWorkspaceEnsurer(r.p, e2eBridge, r.state, map[string]string{r.root: "go-worker"})
+	r.ens = newWorkspaceEnsurer(r.p, e2eBridge, r.state, r.templated())
 	r.ens.verify = func(*os.File, docker.ACL) error { return nil } // the lists live in the rig's overlay, not on the real directory: what the real ensurer checks is TestASubdirectoryMustInheritExactlyTheWorkDirectorysList
 	r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
 }
@@ -712,4 +725,13 @@ func TestE2EACreateWithNoToolIsNotProbedAndTwoPromptsFollowWhileTheProbeFails(t 
 			t.Fatalf("a sandbox probe ran: %v", r.d.ExecCmds())
 		}
 	}
+}
+
+// templated is the roots the ensurer makes workspaces for: the rig's root from go-worker and, when set, readRoot from go-read.
+func (r *e2eRig) templated() map[string]string {
+	m := map[string]string{r.root: "go-worker"}
+	if r.readRoot != "" {
+		m[r.readRoot] = "go-read"
+	}
+	return m
 }

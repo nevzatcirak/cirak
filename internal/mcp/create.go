@@ -70,6 +70,7 @@ type createEvidence struct {
 	identityMismatch bool
 	profile          string // the profile the adapter selected (ADR-035 3.1); "" before the adapter answered
 	uuidRedraw       bool
+	rights           string // the rights of the workspace the session was made in (WS-WRITE); "" for a host session
 	refusal          string // the closed word of a workspace refusal before any exec (SANDBOX-CREATE); "" otherwise
 }
 
@@ -236,6 +237,8 @@ type CreateInput struct {
 
 // CreateOutput is the create_session result.
 type CreateOutput struct {
+	// Rights is the rights of the workspace the session was made in ("read" or "work", WS-WRITE); empty for a session that is not a workspace's.
+	Rights    string `json:"rights,omitempty"`
 	SessionID string `json:"session_id"`
 	// Root and Directory are omitted for a session opened by project: the clone root is operator configuration and is never shown (ADR-033 list_projects), and the
 	// session's directory is in its workspace.
@@ -460,6 +463,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	}
 	if n := len(a.IdempotencyKey); n < 8 || n > 128 {
 		return nil, execution.Fail("INVALID_INPUT", "idempotency_key must be 8 to 128 bytes")
+	}
+	if a.Project == "" && a.Root == "" { // either-or, said as such (review #1870 P3-2): the schema no longer requires root, so the call says what is missing
+		return nil, execution.Fail("INVALID_INPUT", "give project (a name from list_catalog) or root")
 	}
 	harness := a.Harness
 	switch harness {

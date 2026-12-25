@@ -138,6 +138,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	ev.posted = true
 	res, cerr := cr.CreateSession(ctx, claudecode.CreateParams{Dir: createDir, Principal: s.auditPrincipal(), KeyHash: keyHash[:16]})
 	ev.uuidRedraw = res.Redraw
+	ev.rights = res.Rights
 	ev.refusal = res.Refusal
 	if id, ok := claudeCanonical(res.SessionID); ok {
 		ev.sessionID = id
@@ -180,7 +181,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if res.Profile == profileWorker { // ADR-035 3.1: the adapter selected the worker profile from the directory
 		profile = profileWorker
 	}
-	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile}
+	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile, Rights: rightsWord(res.Rights)}
 	if a.Project != "" {
 		out.Root = ""
 		out.Workspace = workspaceInfoOf(wsID, view)
@@ -188,6 +189,14 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil
+}
+
+// rightsWord is the rights word of a create or a session as it is told to a client and written to the audit line: "read", "work", or "" (not a workspace's).
+func rightsWord(w string) string {
+	if w == "read" || w == "work" {
+		return w
+	}
+	return ""
 }
 
 func outcomeWord(o string) string {
@@ -293,9 +302,9 @@ func workspaceRefusal(err error) error {
 	var we *WorkspaceError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the workspace of the root is not ready yet; retry", Retryable: true}
+		return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the workspace is not ready yet; retry", Retryable: true}
 	case errors.As(err, &we) && we.Reason != "":
-		return execution.Fail("FORBIDDEN", we.Reason+": the workspace of the root could not be made or started")
+		return execution.Fail("FORBIDDEN", we.Reason+": the workspace could not be made or started")
 	}
-	return execution.Fail("UPSTREAM_FAILURE", "the workspace of the root could not be made or started")
+	return execution.Fail("UPSTREAM_FAILURE", "the workspace could not be made or started")
 }

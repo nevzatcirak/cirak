@@ -20,3 +20,7 @@ var ErrGrantTooMany = errors.New("docker: the tree has too many entries")
 
 // ErrGrantSwapped is an entry that changed between its lookup and its opening: the walk stops.
 var ErrGrantSwapped = errors.New("docker: an entry changed while the tree was walked")
+
+// ErrGrantLinked is a regular file with more than one link: its inode has another name (WP2, ADR-022 A1 section 5), so a list set on it would also land on that name. The walk stops and
+// the file is not changed.
+var ErrGrantLinked = errors.New("docker: a file of the tree has more than one link")
