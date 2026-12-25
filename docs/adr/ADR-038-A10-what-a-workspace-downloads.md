@@ -90,6 +90,7 @@ call from code only, and a person can delete the workspace instead. **What the B
 
 ## 5. What this does not do
 
+- **Clearing the cache may fail on tool-made read-only files (R1895-E P2-1, UNVERIFIED).** No fake can show it (one uid here); `ClearCache` and the walk fail closed (`workspace_storage`). Not widened: the Bridge's rights stay as A10 section 4 says; W7 step 6 checks it, HOME-CACHE-DQ-4 decides the cure. `ClearCache` must take the workspace's lock when the console wires it (no caller yet).
 - **The work body check pins only its own names.** Other environment of the container (`GOPROXY`, `LD_PRELOAD`, `BASH_ENV`, anything the image has) is not looked at and cannot be exactly (the daemon merges the image's own with the create body's); it rests on the container's name and `cirak.*` labels and on only the Bridge's daemon user creating containers, as A8 already does (R1895-E P3-4).
 - **The create body's `Env` replaces an image's own value of the same name** (an image's `MAVEN_OPTS` flags, a Go image's `GOPATH`, `GOFLAGS`, `JAVA_TOOL_OPTIONS`), because the daemon merges by name: the template author's image loses that setting (R1895-E P3-5).
 
