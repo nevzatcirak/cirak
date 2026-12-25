@@ -251,7 +251,7 @@ func TestAnAbsurdNumberOfRowsAndOverlongFieldsAreBounded(t *testing.T) {
 		m.Rows = append(m.Rows, WorkspaceRow{ID: wsA, Name: strings.Repeat("n", 500), Record: "running", Daemon: "running", DaemonKnown: true})
 	}
 	body := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces").Body.String()
-	if n := strings.Count(body, "ws-card"); n > maxWorkspaceRows*3 {
+	if n := strings.Count(body, `class="card ws-card"`); n > maxWorkspaceRows || n == 0 {
 		t.Errorf("%d cards", n)
 	}
 	if strings.Contains(body, strings.Repeat("n", 100)) {
@@ -332,5 +332,63 @@ func TestTheWorkspacePagesKeepTheCSSUnderItsCapAndFitAPhone(t *testing.T) {
 	body := wsGet(t, &fakeWorkspaces{model: wsModel()}, "/workspaces").Body.String()
 	if !strings.Contains(body, `name="viewport" content="width=device-width, initial-scale=1"`) {
 		t.Error("no viewport")
+	}
+}
+
+func TestAProfileNameOutsideItsShapeIsNeverALinkAndADaemonWordWithoutAnAnswerIsNotUsed(t *testing.T) {
+	m := WorkspacesModel{Rows: []WorkspaceRow{
+		{ID: wsA, Name: "a", Record: "running", Daemon: "running", DaemonKnown: true, Profile: "../../etc/passwd", ProfileVersion: 2},
+		{ID: wsB, Name: "b", Record: "running", Daemon: "running", DaemonKnown: false}, // a stale word from a source that could not ask
+	}}
+	page := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces/"+wsA).Body.String()
+	if strings.Contains(page, "/profiles/..") || strings.Contains(page, "etc/passwd") {
+		t.Errorf("a profile name outside its shape reached the page:\n%s", page)
+	}
+	if !strings.Contains(page, "a name this page does not show") {
+		t.Errorf("no plain sentence for it:\n%s", page)
+	}
+	b := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces/"+wsB).Body.String()
+	if strings.Contains(b, ">Running<") || !strings.Contains(b, "Not found in the daemon") {
+		t.Errorf("the daemon's word was used without an answer:\n%s", b)
+	}
+}
+
+func TestTheWorkspacePagesAreNotCachedAndAreHTML(t *testing.T) {
+	rec := wsGet(t, &fakeWorkspaces{model: wsModel()}, "/workspaces")
+	if rec.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("headers: %v", rec.Header())
+	}
+}
+
+func TestARowWithAMalformedIDIsNotListedAndHasNoPage(t *testing.T) {
+	m := WorkspacesModel{Rows: []WorkspaceRow{{ID: `<script>x</script>`, Name: "evil", Record: "running"}, {ID: wsA, Name: "fine", Record: "running", Daemon: "running", DaemonKnown: true}}}
+	body := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces").Body.String()
+	if strings.Contains(body, "evil") || strings.Contains(body, "<script>x") || !strings.Contains(body, "fine") {
+		t.Errorf("the list:\n%s", body)
+	}
+	if rec := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces/ws_zzzzzzzzzzzzzzzzzzzzzzzzzz"); rec.Code != 404 {
+		t.Errorf("a page for an ID that is no workspace: %d", rec.Code)
+	}
+}
+
+// The two fields the canary test cannot reach through a hostile state: a failed workspace's reason, and the file names of a valid profile.
+func TestAHostileReasonAndHostileFileNamesAreNotPrinted(t *testing.T) {
+	m := WorkspacesModel{Rows: []WorkspaceRow{
+		{ID: wsA, Name: "a", Record: "failed", Daemon: "unknown", Reason: "image pull failed: /var/lib/cirak/ws-state token=canary-secret"},
+		{ID: wsB, Name: "b", Record: "running", Daemon: "running", DaemonKnown: true, Profile: "default", ProfileVersion: 1, ProfileFiles: []string{"/etc/shadow", "<i>x</i>", "ok_name", "a b", strings.Repeat("n", 200)}},
+	}}
+	for _, target := range []string{"/workspaces", "/workspaces/" + wsA, "/workspaces/" + wsB} {
+		body := wsGet(t, &fakeWorkspaces{model: m}, target).Body.String()
+		for _, leak := range []string{"canary-secret", "/var/lib/cirak", "image pull failed", "/etc/shadow", "<i>x", "a b", strings.Repeat("n", 100)} {
+			if strings.Contains(body, leak) {
+				t.Errorf("%s: %q reached the page", target, leak)
+			}
+		}
+	}
+	if b := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces/"+wsA).Body.String(); !strings.Contains(b, "Reason not recorded.") {
+		t.Errorf("no plain line for a reason that is no closed word:\n%s", b)
+	}
+	if b := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces/"+wsB).Body.String(); !strings.Contains(b, "<code>ok_name</code>") {
+		t.Errorf("the one good name is gone:\n%s", b)
 	}
 }
