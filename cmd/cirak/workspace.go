@@ -19,6 +19,8 @@ type workspaceDeps struct {
 	procNet func(string) ([]byte, error)
 	// peer answers who is on the other end of the daemon's socket; nil is the real one (SO_PEERCRED). Only a test sets it (WIRE-1p).
 	peer func(net.Conn) (uint32, error)
+	// uidMap is the daemon's uid map (CONTAINER-UID, #1763); nil is the real one (SO_PEERCRED and /proc/<pid>/uid_map). Only a test sets it.
+	uidMap docker.UIDMapSource
 }
 
 func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }

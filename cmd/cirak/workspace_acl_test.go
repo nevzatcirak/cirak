@@ -62,7 +62,7 @@ func TestAStateDirectoryThatExistsMustBeExactlyThePinnedOne(t *testing.T) {
 	for name, bad := range map[string]docker.FileInfo{
 		"the old private mode, no list":   {Mode: os.ModeDir | 0o700, UID: bridge, GID: bridge},
 		"the old group mode":              {Mode: os.ModeDir | os.ModeSetgid | 0o770, UID: bridge, GID: 2000},
-		"the daemon may write":            {Mode: os.ModeDir | 0o710, UID: bridge, GID: bridge, Access: docker.WorkACL(1005)},
+		"the daemon may write":            {Mode: os.ModeDir | 0o710, UID: bridge, GID: bridge, Access: docker.WorkACL(1005, 437680)},
 		"another user named as well":      {Mode: os.ModeDir | 0o710, UID: bridge, GID: bridge, Access: extra},
 		"a group named":                   {Mode: os.ModeDir | 0o710, UID: bridge, GID: bridge, Access: group},
 		"another owner":                   {Mode: os.ModeDir | 0o710, UID: 4242, GID: 4242, Access: docker.TraverseACL(1005)},
@@ -87,10 +87,11 @@ func realACLDir(t *testing.T) string {
 
 // A session directory the Bridge makes inherits the work directory's default list, whatever the umask; the Bridge checks it did, on the open directory.
 func TestASubdirectoryMustInheritExactlyTheWorkDirectorysList(t *testing.T) {
-	bridge, daemon := uint32(os.Geteuid()), uint32(4242)
+	bridge, daemon, cont := uint32(os.Geteuid()), uint32(4242), uint32(437680)
 	fs := docker.OSFS()
 	e := newWorkspaceEnsurer(newFakeWS(), "b1", "/x", nil)
-	e.useACL(bridge, daemon)
+	e.useACL(bridge, func(context.Context, workspace.ID) (uint32, error) { return cont, nil })
+	want := docker.WorkDefaultACL(bridge, cont)
 	mkWork := func(def docker.ACL) string {
 		w := filepath.Join(realACLDir(t), "work")
 		if err := os.Mkdir(w, 0o700); err != nil {
@@ -104,32 +105,32 @@ func TestASubdirectoryMustInheritExactlyTheWorkDirectorysList(t *testing.T) {
 		return w
 	}
 	// the pinned default list: the directory is made, with exactly the inherited list, at every depth
-	w := mkWork(docker.WorkDefaultACL(bridge, daemon))
-	if err := e.mkSub(w, "proj/sub"); err != nil {
+	w := mkWork(docker.WorkDefaultACL(bridge, cont))
+	if err := e.mkSub(w, "proj/sub", want); err != nil {
 		t.Fatalf("the pinned work directory: %v", err)
 	}
 	for _, p := range []string{"proj", "proj/sub"} {
 		i, err := fs.Lstat(filepath.Join(w, p))
-		if err != nil || !i.Access.Equal(docker.WorkDefaultACL(bridge, daemon)) || !i.Default.Equal(docker.WorkDefaultACL(bridge, daemon)) || i.Mode&os.ModeSetgid != 0 {
+		if err != nil || !i.Access.Equal(docker.WorkDefaultACL(bridge, cont)) || !i.Default.Equal(docker.WorkDefaultACL(bridge, cont)) || i.Mode&os.ModeSetgid != 0 {
 			t.Errorf("%s: %+v %v", p, i, err)
 		}
 	}
 	// a directory that exists is not made again and is not checked (it may be the container's)
-	if err := e.mkSub(w, "proj/sub"); err != nil {
+	if err := e.mkSub(w, "proj/sub", want); err != nil {
 		t.Errorf("again: %v", err)
 	}
 	// every other default list refuses what is made: none, an extra user, a group, the daemon only
-	grp := append(docker.WorkDefaultACL(bridge, daemon), docker.ACLEntry{Tag: docker.ACLGroup, Perm: docker.PermR, ID: 2000})
-	usr := append(docker.WorkDefaultACL(bridge, daemon), docker.ACLEntry{Tag: docker.ACLUser, Perm: docker.PermR, ID: 4343})
+	grp := append(docker.WorkDefaultACL(bridge, cont), docker.ACLEntry{Tag: docker.ACLGroup, Perm: docker.PermR, ID: 2000})
+	usr := append(docker.WorkDefaultACL(bridge, cont), docker.ACLEntry{Tag: docker.ACLUser, Perm: docker.PermR, ID: 4343})
 	onlyDaemon := docker.ACL{{Tag: docker.ACLUserObj, Perm: 7}, {Tag: docker.ACLUser, Perm: 7, ID: daemon}, {Tag: docker.ACLGroupObj}, {Tag: docker.ACLMask, Perm: 7}, {Tag: docker.ACLOther}}
 	for name, def := range map[string]docker.ACL{"no default list": nil, "an extra user": usr, "a named group": grp, "the Bridge not named": onlyDaemon} {
 		w := mkWork(def)
-		if err := e.mkSub(w, "p"); err == nil {
+		if err := e.mkSub(w, "p", want); err == nil {
 			t.Errorf("%s: a directory was accepted", name)
 		}
 	}
 	// an ensurer that was never given the daemon's user refuses to make anything
-	if err := newWorkspaceEnsurer(newFakeWS(), "b1", "/x", nil).mkSub(mkWork(docker.WorkDefaultACL(bridge, daemon)), "p"); err == nil {
+	if err := newWorkspaceEnsurer(newFakeWS(), "b1", "/x", nil).mkSub(mkWork(docker.WorkDefaultACL(bridge, cont)), "p", want); err == nil {
 		t.Error("an ensurer without the daemon's uid made a directory")
 	}
 }

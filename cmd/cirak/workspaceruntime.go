@@ -196,6 +196,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	// stays unreachable (CS1's nil). This is the one place in the Bridge that selects the exec relay (the test in workspace_wire_test.go holds it to this).
 	p, err := docker.New(docker.Config{
 		Egress:     egress,
+		UIDMap:     uidMapOf(d), // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
 		CodeServer: codeServerConfig(s),
 		Socket:     strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax,
@@ -217,7 +218,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
 	ens := newWorkspaceEnsurer(p, id, s.StateDir, roots)
-	ens.useACL(uint32(uid), p.DaemonUID()) // W7-ACL (D103): a session directory it makes must inherit the work directory's list
+	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
 	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: ens,
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}})}, nil
 }
@@ -229,6 +230,13 @@ func codeServerConfig(s workspace.Settings) *docker.CodeServerConfig {
 		return &docker.CodeServerConfig{ExecRelay: true}
 	}
 	return nil
+}
+
+func uidMapOf(d workspaceDeps) docker.UIDMapSource {
+	if d.uidMap != nil {
+		return d.uidMap
+	}
+	return procUIDMap
 }
 
 // ensureBridgeID reads the bridge identity file of the state directory, or makes it: 16 random bytes in hex, mode 0600, never through a link. It is written to a temporary
