@@ -126,17 +126,20 @@ func TestIdleEndsAtOnceWithZeroOnSigtermAndOnSigintAndSaysNothing(t *testing.T) 
 	}
 }
 
-// PID 1 ignores a signal it has no handler for; idle keeps that: a hangup or a user signal does not end the container.
+// PID 1 ignores a signal it has no handler for; idle keeps that: a hangup or a user signal does not end the container. Each signal gets a wrapper of its own, so one that did end it
+// cannot hide another.
 func TestIdleIgnoresEveryOtherSignal(t *testing.T) {
-	c, done := startIdle(t)
-	time.Sleep(300 * time.Millisecond)
-	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGALRM} {
-		_ = c.Process.Signal(sig)
-	}
-	select {
-	case err := <-done:
-		t.Fatalf("a signal that is not a stop ended idle: %v", err)
-	case <-time.After(700 * time.Millisecond):
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGALRM} {
+		c, done := startIdle(t)
+		time.Sleep(300 * time.Millisecond)
+		if err := c.Process.Signal(sig); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			t.Errorf("%v ended idle: %v", sig, err)
+		case <-time.After(400 * time.Millisecond):
+		}
 	}
 }
 
