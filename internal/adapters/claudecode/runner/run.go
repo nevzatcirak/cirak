@@ -502,6 +502,11 @@ func (e *Executor) work(r *run, prompt string) {
 		groupEmpty = r.waitGroupEmpty(child)
 	}
 	r.markExited(x, groupEmpty)
+	if !x.Unknown && groupEmpty && x.Left > 0 { // D122: said before the terminal state is, so the first status that says the run ended says how many processes stayed
+		r.mu.Lock()
+		r.view.LeftProcesses = x.Left
+		r.mu.Unlock()
+	}
 	if !groupEmpty {
 		// A known wrapper exit with the group still populated: the exit status of the wrapper
 		// does not prove the run ended (ADR-021 §4 process tree). The machine gets an unknown

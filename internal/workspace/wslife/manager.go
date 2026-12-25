@@ -131,6 +131,15 @@ func (m *Manager) busy(ctx context.Context, id workspace.ID) (bool, time.Time) {
 	return false, a.LastActive
 }
 
+// idleTime is how long a workspace is quiet before the idle stop: the configured time, and when the last work run left processes behind (D122) at least LeftoverIdleMinutes.
+func (m *Manager) idleTime(ctx context.Context, id workspace.ID) time.Duration {
+	d := time.Duration(m.d.Config.IdleStopMinutes) * time.Minute
+	if a, err := m.d.Evidence.Activity(ctx, id); err == nil && a.Left > 0 {
+		d = max(d, LeftoverIdleMinutes*time.Minute)
+	}
+	return d
+}
+
 // line writes one audit line; a nil Audit or a failed write is an error, and a transition that cannot be written does not run.
 func (m *Manager) line(ctx context.Context, phase string, l Line) error {
 	if m.d.Audit == nil {
@@ -145,6 +154,11 @@ func (m *Manager) transition(ctx context.Context, id workspace.ID, name, reason 
 		return false, err // fail closed: nothing ran
 	}
 	fr, files, bytes := act()
+	if fr == "" && (name == "stop" || name == "dormant" || name == "delete") { // the container is stopped (or gone): what a run left in it ended with it (D122)
+		if f, ok := m.d.Evidence.(LeftoverForgetter); ok {
+			f.ForgetLeftover(id)
+		}
+	}
 	l := Line{Transition: name, Outcome: "done", Reason: reason, Workspace: id, Files: files, Bytes: bytes}
 	if fr != "" {
 		l.Outcome, l.Reason, l.Files, l.Bytes = "failed", fr, 0, 0
@@ -194,7 +208,7 @@ func (m *Manager) idle(ctx context.Context, id workspace.ID) {
 	if last.After(since) {
 		since = last
 	}
-	if m.d.Now().Sub(since) < time.Duration(m.d.Config.IdleStopMinutes)*time.Minute {
+	if m.d.Now().Sub(since) < m.idleTime(ctx, id) {
 		return
 	}
 	_, _ = m.transition(ctx, id, "stop", "idle_stop", func() (string, int, int64) {

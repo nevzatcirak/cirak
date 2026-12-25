@@ -25,6 +25,9 @@ type Options struct {
 	Grace time.Duration
 	// GroupWait bounds how long the wrapper waits for the child's process group to empty after the child exited. Zero means 5 s.
 	GroupWait time.Duration
+	// Settle is how long the child's group may stay unchanged after the child was reaped before the wrapper stops waiting for it (D122): a group whose members do not change for this long
+	// is a group that stays (a dev server), and waiting the rest of GroupWait for it would only delay the end of the run. Zero means 1 s, never more than GroupWait.
+	Settle time.Duration
 	// Subreaper makes the wrapper the reaper of the child's orphaned descendants (PR_SET_CHILD_SUBREAPER), so a descendant that outlives its parent is reaped by the
 	// wrapper, not left a zombie that keeps the group busy. Only the real wrapper process sets it: it changes the whole process.
 	Subreaper bool
@@ -141,6 +144,12 @@ func Run(argv []string, o Options) int {
 	}
 	if o.GroupWait <= 0 {
 		o.GroupWait = 5 * time.Second
+	}
+	if o.Settle <= 0 {
+		o.Settle = time.Second
+	}
+	if o.Settle > o.GroupWait {
+		o.Settle = o.GroupWait
 	}
 	if flagSeen { // the flag, not its value, decides: an empty value is a refusal, never a run without the token
 		if tokenPath != ClaudeTokenFile { // the command line names the one path; where the file really is in this process is the Options' business (tests)

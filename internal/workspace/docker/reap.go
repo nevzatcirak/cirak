@@ -138,41 +138,68 @@ func (p *Provider) reapedFromOutside(ctx context.Context, id workspace.ID, base 
 				return false, ctx.Err()
 			}
 		}
-		done, stable, err := p.reapOnce(ctx, id, base)
+		left, stable, err := p.reapOnce(ctx, id, base)
 		if err != nil {
 			return false, err
 		}
-		if done && stable {
+		if left == 0 && stable {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// reapOnce is one look: done is true when nothing of the run is left in it, stable when the own execs it relied on were the same before and after the list was read.
-func (p *Provider) reapOnce(ctx context.Context, id workspace.ID, base reapBaseline) (done, stable bool, err error) {
+// leftoverCount is how many processes of the container are not the run's, not an own exec's, not in the baseline and not a lone zombie: what a work run left behind (D122), counted by
+// the same rule and the same list as reapedFromOutside, never by the container. It is asked again (at most reapAttempts looks) until a look is stable; a list that cannot be read or never
+// settles is an error, never a number. A container that has no process has none.
+func (p *Provider) leftoverCount(ctx context.Context, id workspace.ID, base reapBaseline) (int, error) {
+	if base == nil {
+		return 0, errors.New("docker: no baseline of the container's processes was taken when the run started")
+	}
+	for attempt := 0; attempt < reapAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-time.After(reapGap):
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}
+		left, stable, err := p.reapOnce(ctx, id, base)
+		if err != nil {
+			return 0, err
+		}
+		if stable && left >= 0 {
+			return left, nil
+		}
+	}
+	return 0, errors.New("docker: the container's process list did not settle")
+}
+
+// reapOnce is one look: left is how many processes of the list are the run's leftovers (0: nothing of the run is left in it; -1: the look could not say, an own exec was not in the
+// list), stable when the own execs it relied on were the same before and after the list was read.
+func (p *Provider) reapOnce(ctx context.Context, id workspace.ID, base reapBaseline) (left int, stable bool, err error) {
 	name := ContainerName(id)
 	c, err := p.eng.InspectContainer(ctx, name)
 	if err != nil {
-		return false, false, fail(err)
+		return 0, false, fail(err)
 	}
 	switch stateOf(c.State.Status) {
 	case workspace.StatusStopped:
-		return true, true, nil // a container that is created or exited has no process
+		return 0, true, nil // a container that is created or exited has no process
 	case workspace.StatusRunning:
 	default:
-		return false, false, errors.New("docker: the container's state is not one that says it has no process") // dead, removing, or a state the Bridge does not know (B's P3-1)
+		return 0, false, errors.New("docker: the container's state is not one that says it has no process") // dead, removing, or a state the Bridge does not know (B's P3-1)
 	}
 	if c.State.Pid <= 0 || c.ExecIDs == nil {
-		return false, false, errors.New("docker: the daemon cannot say which process is the container's first, or which execs it holds")
+		return 0, false, errors.New("docker: the daemon cannot say which process is the container's first, or which execs it holds")
 	}
 	live, err := p.ownLiveExecs(ctx, c)
 	if err != nil {
-		return false, false, err
+		return 0, false, err
 	}
 	rows, err := p.eng.ContainerTop(ctx, name)
 	if err != nil {
-		return false, false, fail(err)
+		return 0, false, fail(err)
 	}
 	byPid := make(map[int]procRow, len(rows))
 	kids := map[int][]int{}
@@ -181,13 +208,13 @@ func (p *Provider) reapOnce(ctx context.Context, id workspace.ID, base reapBasel
 		kids[r.ppid] = append(kids[r.ppid], r.pid)
 	}
 	if _, ok := byPid[c.State.Pid]; !ok {
-		return false, false, errors.New("docker: the container's first process is not in its own process list")
+		return 0, false, errors.New("docker: the container's first process is not in its own process list")
 	}
 	allowed := map[int]bool{c.State.Pid: true}
 	for _, ex := range live {
 		pid := ex.pid
 		if _, ok := byPid[pid]; !ok {
-			return false, false, nil // an own exec that is not in the list (yet or any more): look again
+			return -1, false, nil // an own exec that is not in the list (yet or any more): look again
 		}
 		allowed[pid] = true
 		if !ex.run {
@@ -206,7 +233,7 @@ func (p *Provider) reapOnce(ctx context.Context, id workspace.ID, base reapBasel
 			stack = append(stack, kids[x]...)
 		}
 	}
-	left := false
+	n := 0
 	for _, r := range rows {
 		if allowed[r.pid] || r.zombie() {
 			continue
@@ -214,14 +241,13 @@ func (p *Provider) reapOnce(ctx context.Context, id workspace.ID, base reapBasel
 		if _, there := base[procKey{r.pid, r.start}]; there {
 			continue
 		}
-		left = true
-		break
+		n++
 	}
 	after, err := p.ownLiveExecs(ctx, c)
 	if err != nil {
-		return false, false, err
+		return 0, false, err
 	}
-	return !left, samePids(pidsOf(live), pidsOf(after)), nil
+	return n, samePids(pidsOf(live), pidsOf(after)), nil
 }
 
 func pidsOf(l []liveExec) []int {

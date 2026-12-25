@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -64,6 +65,27 @@ func helper(mode string) int {
 		return 0
 	case "sleep4":
 		time.Sleep(4 * time.Second)
+		return 0
+	case "sleep8":
+		time.Sleep(8 * time.Second)
+		return 0
+	case "leave-server", "leave-server-quiet": // D122: starts a descendant in the child's group (a dev server: it stays), prints its pid and exits at once; "-quiet" gives it no pipe of ours
+		c := exec.Command(os.Args[0])
+		c.Env = []string{"WSRUN_HELPER=sleep8"}
+		if mode == "leave-server" {
+			c.Stdout, c.Stderr = nil, nil
+		}
+		if err := c.Start(); err != nil {
+			return 2
+		}
+		_, _ = os.Stdout.WriteString(strconv.Itoa(c.Process.Pid) + "\n")
+		return 0
+	case "leave-two": // two descendants that stay
+		for i := 0; i < 2; i++ {
+			c := exec.Command(os.Args[0])
+			c.Env = []string{"WSRUN_HELPER=sleep8"}
+			_ = c.Start()
+		}
 		return 0
 	case "quick":
 		time.Sleep(300 * time.Millisecond)
@@ -362,5 +384,87 @@ func TestADescendantOutsideTheGroupHoldingAPipeCannotHangTheWrapper(t *testing.T
 	}
 	if d := time.Since(began); d > 2500*time.Millisecond {
 		t.Fatalf("the wrapper waited %v", d)
+	}
+}
+
+// D122: a group that stays (a dev server the run left behind) is not waited for to the end of GroupWait: once its live members have not changed for the settle time the wrapper writes
+// its marker (busy, with the count) and exits 0. The child's own exit code is in the marker as always.
+func TestAGroupThatStaysIsNotWaitedForToTheEndOfTheGroupWait(t *testing.T) {
+	r := start(t, "leave-two", "60", Options{GroupWait: 6 * time.Second, Settle: 300 * time.Millisecond})
+	r.send(t, FrameEOF, nil)
+	began := time.Now()
+	code, res := r.wait(t, 5*time.Second)
+	if d := time.Since(began); d > 3*time.Second {
+		t.Fatalf("the wrapper waited %v for a group that stays", d)
+	}
+	if code != 0 || res.Code != 0 || res.GroupEmpty || res.Left != 2 {
+		t.Fatalf("code %d, %+v: want a normal exit, a busy group and two left", code, res)
+	}
+	if !strings.Contains(r.stderr.String(), " group=busy left=2\n") {
+		t.Fatalf("the marker: %q", r.stderr.String())
+	}
+}
+
+// D122: a group that is only slow to end is still waited for: its members change, so the settle time never runs out, and the marker says empty with no count.
+func TestAGroupThatIsEndingIsStillWaitedFor(t *testing.T) {
+	r := start(t, "leave-quick", "60", Options{GroupWait: 3 * time.Second, Settle: 2 * time.Second})
+	r.send(t, FrameEOF, nil)
+	_, res := r.wait(t, 10*time.Second)
+	if !res.GroupEmpty || res.Left != 0 {
+		t.Fatalf("a descendant that ends was not waited for: %+v", res)
+	}
+	if strings.Contains(r.stderr.String(), "left=") {
+		t.Fatalf("an empty group carries a count: %q", r.stderr.String())
+	}
+}
+
+// D122: nothing signals what stays: not the deadline that fires after the child was reaped, not a SIGINT or SIGTERM frame that arrives after it, not the stop that follows them.
+func TestTheWrapperNeverSignalsWhatStaysOfTheGroup(t *testing.T) {
+	r := start(t, "leave-server", "2", Options{GroupWait: 6 * time.Second, Settle: 2500 * time.Millisecond, Grace: 100 * time.Millisecond})
+	r.send(t, FrameEOF, nil)
+	var pid int
+	for i := 0; i < 100 && pid == 0; i++ {
+		pid, _ = strconv.Atoi(strings.TrimSpace(r.stdout.String()))
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pid == 0 {
+		t.Fatal("the child did not name its descendant")
+	}
+	r.send(t, FrameInt, nil)
+	r.send(t, FrameTerm, nil)
+	_, res := r.wait(t, 8*time.Second) // the deadline (2 s) falls inside the settle time
+	if res.Left != 1 || res.GroupEmpty {
+		t.Fatalf("%+v", res)
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("what stayed of the group was signalled: %v", err)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
+// D122: the count is of live members; and a marker with a count is read back exactly, a count with an empty group or out of range is not a marker.
+func TestTheMarkerCarriesTheCountOfWhatStayedAndNothingElse(t *testing.T) {
+	line := Marker(Result{Code: 3, Signal: 0, GroupEmpty: false, Left: 2})
+	if line != "\x1ecirak-ws-run reaped exit=3 signal=0 group=busy left=2\n" {
+		t.Fatalf("%q", line)
+	}
+	if got, ok := ParseMarker(line); !ok || got != (Result{Code: 3, Left: 2}) {
+		t.Fatalf("%+v %v", got, ok)
+	}
+	if Marker(Result{GroupEmpty: true}) != "\x1ecirak-ws-run reaped exit=0 signal=0 group=empty\n" || Marker(Result{}) != "\x1ecirak-ws-run reaped exit=0 signal=0 group=busy\n" {
+		t.Fatal("a marker with no count changed")
+	}
+	for _, bad := range []string{
+		"\x1ecirak-ws-run reaped exit=0 signal=0 group=empty left=1\n",
+		"\x1ecirak-ws-run reaped exit=0 signal=0 group=busy left=0\n",
+		"\x1ecirak-ws-run reaped exit=0 signal=0 group=busy left=-1\n",
+		"\x1ecirak-ws-run reaped exit=0 signal=0 group=busy left=4097\n",
+		"\x1ecirak-ws-run reaped exit=0 signal=0 group=busy left=x\n",
+		"\x1ecirak-ws-run reaped exit=0 signal=0 group=busy count=1\n",
+		"\x1ecirak-ws-run reaped exit=0 signal=0 group=busy left=1 more=1\n",
+	} {
+		if _, ok := ParseMarker(bad); ok {
+			t.Errorf("%q parsed", bad)
+		}
 	}
 }

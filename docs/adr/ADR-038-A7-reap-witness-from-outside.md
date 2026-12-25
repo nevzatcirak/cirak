@@ -94,6 +94,11 @@ workspace are not held by it: it is in their baseline. To end the session's guar
 What this slice does not do is release the held guard of the first run on that later proof: the runner's release needs a known exit (`releaseFactsLocked`), and a change there is a
 runner decision. **Open for the maintainer (DESIGN-QUESTION on the issue):** release a held guard on a later stop-of-workspace proof, or keep it held until the Bridge restarts.
 
+**Changed by D122 (task #1902, ADR-038 A8 section 6a) for a WORK run only.** A work run that left a process behind is proven ended, and its guard is released, when the wrapper reaped
+the CLI itself and ended normally with its marker and the workspace agent then answers a fresh "none" for Claude holders of the run's directory; the result says how many processes
+stayed (`left_processes`). Everything above stands for every other run (a read-only run, a host run, a work run without that proof): a leftover is not proven, the run is `UNKNOWN_OUTCOME` and its
+guard stays held until the Bridge restarts. The wrapper no longer waits the whole group wait for a group that stays and never signals it.
+
 ## 6. Where it is
 
 `internal/workspace/docker/reap.go` (rule), `engine.go` (the allowlist entry and `State.Pid`), `Config.ReapFromOutside` (set by `openWorkspaceRuntime`; a test's

@@ -874,6 +874,25 @@ Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.4`.
 
 Verdict line: `8.4: gate opened after 8.1 shape <n>, profile with a secret created yes|no, closed again yes|no`.
 
+### 8.5 A work run's leftover (D122, ADR-038 A8 section 6a)
+
+**RUNNABLE** only in a workspace of a template with `rights: work` (WS-WRITE), with the Bridge of this release and the volume rebuilt and pinned again (the wrapper is on it).
+
+1. Ask the session: "start `python3 -m http.server 8099` in the background with `nohup` and answer when it listens". The run must end `completed`, not `unknown`; `get_execution_status` must say
+   `left_processes: 1` (or more: the server's shell may stay); `get_session` must not say its guard is held.
+2. Send a second prompt at once ("fetch `http://127.0.0.1:8099/` and say the first line"): it runs and reaches the server.
+3. In the container: the server's pid is in `docker top`, its parent is the container's first process, and nothing signalled it (its start time is the one of step 1).
+4. Ask the session to start the same server so that it keeps the run's stdout (`python3 -m http.server 8099 &` with no redirection) and write one line to the console per request: the run ends the
+   same way (the wrapper waits at most 200 ms for the pipe); fetch the page twice and look for the server's own line or for its end by SIGPIPE: **record which**.
+5. Stop the workspace from the console: the server is gone. Start it again: a prompt that fetches the page fails to connect.
+6. An idle workspace with a leftover is stopped after 240 minutes of silence, not ten (the configured idle time is shorter): check the lifecycle's audit line `idle_stop` and its time.
+7. Ask for a nested `claude -p` left running in the background on the same session's transcript: the next run's start is refused `workspace_session_held` (the holder check), and the run that
+   left it was `unknown`. If it ended `completed`, the agent's holder scan did not see it: record it.
+
+PASS: steps 1, 2, 5 and 6 as written; steps 4 and 7 are recorded whichever way they go (they decide whether the wrapper must hand its pipes to a drain, and whether the holder scan is enough).
+
+Verdict line: `8.5: left_processes <n>, next prompt reached the server yes|no, stop ended it yes|no, pipe held by the server ended it yes|no, nested claude refused yes|no, idle 240 minutes yes|no`.
+
 ## Cleanup
 
 Who: `cirak-ws` for Docker, `cirak` for its files, root only for what root created.

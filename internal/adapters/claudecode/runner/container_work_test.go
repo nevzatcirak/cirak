@@ -201,3 +201,59 @@ func TestAWorkRunTheSpawnerRefusesBeforeAnyExecIsADefiniteFailureAndFreesTheSess
 		t.Fatalf("the next prompt ended %q", z.State)
 	}
 }
+
+// D122: a work run whose child ended as proven with processes left behind is a completed run, its guard is released and the status and the result say how many stayed; a run
+// that left nothing, and every run that is not a proven end, say nothing.
+func TestAWorkRunThatLeftProcessesBehindCompletesFreesItsSessionAndSaysHowManyStayed(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		exit Exit
+		want int
+	}{
+		{"two stayed", Exit{Code: 0, Left: 2}, 2},
+		{"nothing stayed", Exit{Code: 0}, 0},
+	} {
+		h, _, w := wsHarness(t, nil)
+		fakeRights(h, "work")
+		dir, _ := w.wsSession(t, "sub", rootUUID)
+		x, _, err := h.send(rootUUID, "start a dev server", "key-wswork-000020")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := h.sp.child(t, dir)
+		ch.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+		ch.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
+		ch.finish(c.exit)
+		y := h.wait(x.ID)
+		if y.State != "completed" || y.Unresolved != nil || y.LeftProcesses != c.want {
+			t.Fatalf("%s: %q unresolved %+v left %d", c.name, y.State, y.Unresolved, y.LeftProcesses)
+		}
+		if got, err := h.ex.Get(x.ID); err != nil || got.LeftProcesses != c.want {
+			t.Fatalf("%s: get_execution_status says %+v %v", c.name, got.LeftProcesses, err)
+		}
+		if held, _ := h.ex.SessionGuard("claudecode:" + rootUUID); held {
+			t.Fatalf("%s: the session's guard is held", c.name)
+		}
+	}
+}
+
+// An exit that is not known carries no count whatever the child said: the run is unknown and holds its guard.
+func TestAnUnknownExitOfAWorkRunSaysNothingOfLeftovers(t *testing.T) {
+	h, _, w := wsHarness(t, nil)
+	fakeRights(h, "work")
+	dir, _ := w.wsSession(t, "sub", rootUUID)
+	x, _, err := h.send(rootUUID, "start a dev server", "key-wswork-000021")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := h.sp.child(t, dir)
+	ch.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+	ch.finish(Exit{Unknown: true, Left: 4})
+	y := h.wait(x.ID)
+	if y.LeftProcesses != 0 || y.State != "unknown" {
+		t.Fatalf("%q left %d", y.State, y.LeftProcesses)
+	}
+	if held, _ := h.ex.SessionGuard("claudecode:" + rootUUID); !held {
+		t.Fatal("an unknown run released its guard")
+	}
+}

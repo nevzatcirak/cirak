@@ -1347,3 +1347,68 @@ func TestARecheckThatWritesNoRecordStillForgetsThePendingExport(t *testing.T) {
 		t.Fatalf("exports %v: the old one stays untouched and a new one is made", d)
 	}
 }
+
+// D122: what a work run left behind (a dev server) never makes a workspace busy and never keeps it up for ever: its idle time is the configured one or LeftoverIdleMinutes, whichever
+// is longer, counted from its last activity; a stop of the workspace ends what was left and the manager says so.
+func (e evid) ForgetLeftover(id workspace.ID) {
+	e.w.mu.Lock()
+	defer e.w.mu.Unlock()
+	a := e.w.act[id]
+	a.Left = 0
+	e.w.act[id] = a
+	e.w.log = append(e.w.log, "forget")
+}
+
+func TestAWorkspaceWhoseLastRunLeftProcessesIsIdleStoppedAfterTheLongerIdleTime(t *testing.T) {
+	for name, c := range map[string]struct {
+		idle       int
+		quiet      time.Duration
+		left       int
+		wantStopAt bool
+	}{
+		"nothing left, quiet 61 minutes":             {60, 61 * time.Minute, 0, true},
+		"a leftover, quiet 61 minutes":               {60, 61 * time.Minute, 2, false},
+		"a leftover, quiet 3 hours":                  {60, 3 * time.Hour, 1, false},
+		"a leftover, quiet 239 minutes":              {60, 239 * time.Minute, 1, false},
+		"a leftover, quiet exactly the limit":        {60, LeftoverIdleMinutes * time.Minute, 1, true},
+		"a leftover, quiet 5 hours":                  {60, 5 * time.Hour, 1, true},
+		"a longer configured time is not shortened":  {600, 5 * time.Hour, 1, false},
+		"a longer configured time still ends it":     {600, 11 * time.Hour, 1, true},
+		"a configured day is a day":                  {1440, 25 * time.Hour, 1, true},
+		"a leftover and the configured time is less": {10, 11 * time.Minute, 1, false},
+	} {
+		w := newWorld(t, Config{IdleStopMinutes: c.idle})
+		w.add(wsA, workspace.StatusRunning, 48*time.Hour)
+		w.act[wsA] = Activity{LastActive: w.now.Add(-c.quiet), Left: c.left}
+		if err := w.m.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.has("stop") == 1; got != c.wantStopAt {
+			t.Errorf("%s: stopped=%v want %v (log %v)", name, got, c.wantStopAt, w.log)
+		}
+		if c.wantStopAt && c.left > 0 && w.has("forget") != 1 {
+			t.Errorf("%s: the stop did not tell the evidence that what was left ended: %v", name, w.log)
+		}
+	}
+}
+
+func TestAnOperatorStopIsNotRefusedForALeftoverAndForgetsIt(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, time.Minute)
+	w.act[wsA] = Activity{LastActive: w.now, Left: 3}
+	if err := w.m.StopNow(context.Background(), wsA); err != nil {
+		t.Fatalf("a leftover blocks the operator's stop: %v", err)
+	}
+	if w.status_(wsA) != workspace.StatusStopped || w.act[wsA].Left != 0 || w.has("forget") != 1 {
+		t.Fatalf("status %s, left %d, log %v", w.status_(wsA), w.act[wsA].Left, w.log)
+	}
+	// a stop that failed forgets nothing
+	w2 := newWorld(t, Config{IdleStopMinutes: 60})
+	w2.add(wsA, workspace.StatusRunning, 48*time.Hour)
+	w2.act[wsA] = Activity{LastActive: w2.now.Add(-48 * time.Hour), Left: 1}
+	w2.stopErr = errors.New("daemon says no")
+	_ = w2.m.Tick(context.Background())
+	if w2.has("forget") != 0 || w2.act[wsA].Left != 1 {
+		t.Fatalf("a failed stop forgot the leftover: %v", w2.log)
+	}
+}

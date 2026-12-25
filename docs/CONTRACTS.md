@@ -1064,7 +1064,9 @@ no child"; weaker than OpenCode's `idle`).
   `permission_denials`, `liveness` (not served yet), `child_unconfirmed` (rows 0, 9, 6a, 6b only, see
   `unresolved.reason` above), `cost_usd_reported` (informational, never used for correctness)
   and `exit` (`class` only: `zero`, `nonzero`, `signal`, `unknown`). `permission_denials` is a list of
-  `{tool_name, input}` (a bounded, redacted summary). **`liveness` is defined but not served yet.**
+  `{tool_name, input}` (a bounded, redacted summary). **`liveness` is defined but not served yet.** Additive optional `left_processes` (D122, ADR-038 A8 section 6a): an integer, how many
+  processes a **work** run left behind in its workspace's container (a dev server, `nohup`, `setsid`) when the run ended as proven; omitted when none stayed and for every other run; never a
+  name or a command line.
 - **Unresolved reasons.** Existing: `MONITOR_EXPIRED`, `SUBMISSION_UNCONFIRMED`,
   `ABORT_UNCONFIRMED`, `IDENTITY_MISMATCH`, `MANAGER_CLOSED`. Additive for this harness:
   `EXIT_UNCONFIRMED`, `PROCESS_ENDED_WITHOUT_RESULT`, `UNKNOWN_OUTCOME` (no named reason).

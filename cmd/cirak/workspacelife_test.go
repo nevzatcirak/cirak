@@ -567,3 +567,59 @@ func TestIdleTicksRacingWithRunsNeverSendToAStoppedWorkspace(t *testing.T) {
 		t.Errorf("activity after every run ended %+v", a)
 	}
 }
+
+// D122: a work run that ended as proven with processes left behind keeps its workspace up for the longer idle time (never for ever), a later run that left nothing does not
+// lower that (it never saw the earlier run's leftovers), and the stop of the workspace forgets them.
+func TestAWorkRunsLeftoverLengthensTheIdleTimeUntilTheWorkspaceIsStopped(t *testing.T) {
+	ctx := context.Background()
+	r := newLifeRig(t, workspace.StatusRunning)
+	r.inner.child.exit = runner.Exit{Left: 2}
+	c, err := r.sp.Start(r.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Wait()
+	if a, _ := r.life.act.Activity(ctx, r.id); a.Left != 2 || a.GuardHeld || a.Running != 0 || a.Unknown != 0 {
+		t.Fatalf("a run that left two processes and ended as proven: %+v", a)
+	}
+	r.inner.child = &lifeChild{} // a later run that leaves nothing of its own
+	c2, err := r.sp.Start(r.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2.Wait()
+	if a, _ := r.life.act.Activity(ctx, r.id); a.Left != 2 {
+		t.Fatalf("a later run lowered what the workspace still holds: %+v", a)
+	}
+	r.advance(3 * time.Hour)
+	if err := r.life.mgr.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusRunning {
+		t.Fatal("a workspace with a leftover was stopped at the ordinary idle time")
+	}
+	r.advance(2 * time.Hour)
+	if err := r.life.mgr.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := r.d.Status(ctx, r.id); s != workspace.StatusStopped {
+		t.Fatal("a leftover kept the workspace up for ever")
+	}
+	if a, _ := r.life.act.Activity(ctx, r.id); a.Left != 0 {
+		t.Fatalf("the stop did not forget what was left: %+v", a)
+	}
+}
+
+// An unknown end is never a count: the guard stays held and the workspace busy, as before.
+func TestAnUnknownEndNeverCountsALeftover(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusRunning)
+	r.inner.child.exit = runner.Exit{Unknown: true, Left: 5}
+	c, err := r.sp.Start(r.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Wait()
+	if a, _ := r.life.act.Activity(context.Background(), r.id); a.Left != 0 || !a.GuardHeld {
+		t.Fatalf("%+v", a)
+	}
+}
