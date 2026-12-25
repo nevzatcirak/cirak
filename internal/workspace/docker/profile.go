@@ -17,7 +17,7 @@ import (
 )
 
 // ADR-038 A2 HP2 (D90, D92): the harness profile render at workspace create and at restart. The values of a profile's secrets are copied from the store's one reader into
-// 0600 files of the workspace's own private directory `<state>/<id>/profile/` and reach the container only as read-only binds under /run/secrets/<name>. They are never in
+// 0600 files of the workspace's own private directory `<state>/<id>/profile/` and reach the container only as read-only binds: the secrets under /run/secrets/<name>, the rendered OpenCode configuration (a key inlined by value) at /home/ws/.config/opencode/opencode.json, the git identity at /home/ws/.gitconfig (a seeded Claude credentials file goes into the claude directory instead). Every process of the container user reads them, the editor's terminal included (ADR-038 A1 CS2). They are never in
 // the create body's environment, command or labels, never in an exec, an argument, a log line or the Bridge's own environment. The template can only NAME a profile; a
 // workspace has no override of its own (D92.2).
 

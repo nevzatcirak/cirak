@@ -81,6 +81,9 @@ type Provider struct {
 	relayMu   sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
 	relayN    map[workspace.ID]int
 	relayQ    []string
+	codeN     map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
+	csMu      sync.Mutex           // CS2: the code-server starts, one per workspace
+	cs        map[workspace.ID]*codeRun
 	relaySet  map[string]struct{}
 	ownMu     sync.Mutex
 	ownRun    map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
@@ -566,6 +569,7 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 		return fail(err)
 	}
 	p.closeCodeForwarder(id) // a call that landed while the container still ran may have opened another: a stopped workspace has no way in
+	p.codeServerGone(id)     // CS2: the container's processes are gone with it; the next connection starts code-server afresh
 	if px {
 		if err := p.eng.StopContainer(ctx, ProxyName(id)); err != nil && status(err) != http.StatusNotModified && status(err) != http.StatusNotFound { // a proxy that is gone is stopped
 			return fail(err)
