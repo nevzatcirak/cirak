@@ -38,7 +38,7 @@ const (
 	ReasonInvalid       = "seed_invalid_request"   // the request itself is not clean (a path, a name, a remote)
 	ReasonSource        = "seed_source_unsafe"     // the project's clone is not a plain clone the seed will copy
 	ReasonTooLarge      = "seed_too_large"         // the source, or the copy while it was made, passed the bound
-	ReasonGitOld        = "git_too_old"            // git is below the floor
+	ReasonGitOld        = "git_too_old"            // git cannot run the seed's argv: its version does not parse or is below the feature floor 2.30 (not a security floor)
 	ReasonGitUnavail    = "git_unavailable"        // git could not be started
 	ReasonFailed        = "seed_failed"            // git, the check of its result or the grant failed
 	ReasonTimeout       = "seed_timeout"           // the seed did not finish in time (the half-made copy is removed at the next call)
@@ -106,7 +106,7 @@ type Seeder struct {
 	MaxBytes  int64         // projects.clone_max_bytes
 	Timeout   time.Duration // 0: ten minutes
 	BridgeUID uint32        // the uid that owns the source and the copy
-	// Floor says whether a git version is new enough. Nil is the floor of FloorOK. Only a test sets it.
+	// Floor says whether a git version can run the argv. Nil is FloorOK, the feature floor 2.30. Only a test sets it.
 	Floor func(major, minor, patch int) bool
 	// Poll is how often the copy is measured while git runs (0: 250 ms).
 	Poll time.Duration
@@ -122,27 +122,21 @@ type Request struct {
 	Remote       projects.Remote // the registry's remote: its https address becomes `origin`
 	ContainerUID uint32          // the container user's mapped uid (docker.ContainerUID)
 	NeverStarted bool            // the caller's proof that the container has never run (docker.Provider.NeverStarted)
+	// Recheck asks that proof again. The seed calls it after the copy and before the grant, and again before the marker `done`: a start in between (the console's Start, any other starter)
+	// ends the seed as seed_started, with the marker left `copying` and no grant or `done` written. A request without it is not clean; an error from it is "started" (fail closed).
+	Recheck func(ctx context.Context) (neverStarted bool, err error)
 }
 
 var versionLine = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)\.([0-9]+)(?:[.-][A-Za-z0-9._-]*)?$`)
 
-// FloorOK is the lowest git the seed accepts: the releases that carry the 2024 fixes of the local clone (CVE-2024-32002, -32004, -32020, -32021, -32465: the 2.45.1 release and its
-// maintenance releases 2.44.1, 2.43.4, 2.42.2, 2.41.1, 2.40.2 and 2.39.4; **from memory of git's release notes, UNVERIFIED here**: the notes were not reachable from this machine). A
-// distribution build that carries the fixes under an older number (Ubuntu 24.04 reports 2.43.0) is refused: the number is all the seed can read. The source preflight does not depend on
-// the version.
+// FloorOK is the feature floor: 2.30, the lowest git that can run the seed's argv. It is NOT a security floor. A distribution backports the 2024 fixes of the local clone (CVE-2024-32002,
+// -32004, -32020, -32021, -32465) and keeps the upstream number (Ubuntu 24.04 prints 2.43.0), so a number cannot say whether a git is patched; the seed does not depend on one: it clones
+// with --no-local (the objects go through git's transport, no raw copy of objects/ and no link of the source's objects/ is read as a file) and its preflight refuses alternates, shallow, grafts,
+// commondir and any link under .git (ADR-022 A1 section 5 as amended by PR #1797 at b23ea8a, FIX-1797-2). 2.30 is a round number chosen as older than every flag of the argv: UNVERIFIED
+// that each flag exists from 2.30 (from memory, no network), and UNVERIFIED what each version does with --no-local on a hostile source; the real-git tests run this machine's git only.
 func FloorOK(major, minor, patch int) bool {
-	switch {
-	case major > 2:
-		return true
-	case major < 2:
-		return false
-	}
-	need := map[int]int{39: 4, 40: 2, 41: 1, 42: 2, 43: 4, 44: 1, 45: 1}
-	if minor > 45 {
-		return true
-	}
-	p, ok := need[minor]
-	return ok && patch >= p
+	_ = patch
+	return major > 2 || major == 2 && minor >= 30
 }
 
 func (s *Seeder) lockFor(dir string) *sync.Mutex {
@@ -165,7 +159,7 @@ func cleanAbs(p string) bool { return p != "" && filepath.IsAbs(p) && filepath.C
 // with an empty `work/` is seeded again, but only while the container has never run: a half-made copy is removed with an os.Root and nothing else is ever removed. Any other state is a
 // closed refusal and nothing is written.
 func (s *Seeder) Seed(ctx context.Context, req Request) error {
-	if s.Git == nil || !cleanAbs(s.HomeDir) || s.MaxBytes <= 0 || !cleanAbs(req.Dir) || !cleanAbs(req.Source) || req.ContainerUID == 0 || req.ContainerUID == s.BridgeUID {
+	if s.Git == nil || !cleanAbs(s.HomeDir) || s.MaxBytes <= 0 || !cleanAbs(req.Dir) || !cleanAbs(req.Source) || req.ContainerUID == 0 || req.ContainerUID == s.BridgeUID || req.Recheck == nil {
 		return refuse(ReasonInvalid)
 	}
 	if _, err := projects.ParseRemote(req.Remote.String(), []string{req.Remote.Org}); err != nil {
@@ -247,13 +241,43 @@ func (s *Seeder) Seed(ctx context.Context, req Request) error {
 	if projects.VerifyClone(work, req.Remote) != nil {
 		return refuse(ReasonFailed)
 	}
+	_ = workRoot.RemoveAll(".git/logs")                   // belt and braces for core.logAllRefUpdates=false: a reflog would name the source path and the Bridge host's identity
+	if err := s.stillNeverStarted(ctx, req); err != nil { // the proof is a snapshot: a start since it was taken leaves the copy as it is
+		return err
+	}
 	if _, err := docker.GrantTree(work, s.BridgeUID, req.ContainerUID, 0); err != nil {
 		return refuse(ReasonFailed)
+	}
+	if err := s.stillNeverStarted(ctx, req); err != nil {
+		return err
 	}
 	if err := writeMarker(wsRoot, markerDone); err != nil {
 		return refuse(ReasonFailed)
 	}
 	return nil
+}
+
+// stillNeverStarted asks the request's Recheck: false, or an error, is seed_started (nothing is removed and the marker stays `copying`).
+func (s *Seeder) stillNeverStarted(ctx context.Context, req Request) error {
+	never, err := req.Recheck(ctx)
+	if err != nil || !never {
+		return refuse(ReasonStarted)
+	}
+	return nil
+}
+
+// State is the marker's word of a workspace directory: "" (no marker), "copying" (a seed is running or crashed) or "done". An unreadable or unknown marker is an error (seed_marker),
+// never "none": the start guard refuses a start on it.
+func State(dir string) (string, error) {
+	if !cleanAbs(dir) {
+		return "", refuse(ReasonInvalid)
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", refuse(ReasonInvalid)
+	}
+	defer r.Close()
+	return readMarker(r)
 }
 
 // Seeded reports whether the workspace's marker says `done`. A missing marker is false; an unreadable one is an error.
@@ -394,13 +418,17 @@ func (s *Seeder) clone(ctx context.Context, req Request, work, home string, env 
 			}
 		}
 	}()
-	// The one local clone: only `file` is allowed, and only for this call; no hook, no fsmonitor, no credential helper; no hard link to the Bridge's own objects.
+	// The one local clone: only `file` is allowed, and only for this call; no hook, no fsmonitor, no credential helper; --no-local sends the objects through git's transport (no raw copy of
+	// objects/), --no-hardlinks keeps that true if a git ever copies; no reflog (it would carry the source path and the Bridge host's identity).
 	clone := projects.RunSpec{Dir: home, Env: env, Argv: []string{"git",
 		"-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper=",
-		"clone", "--no-hardlinks", "--template=", "--no-tags", "--single-branch", "--", req.Source, work}}
+		"-c", "core.logAllRefUpdates=false", "clone", "--no-local", "--no-hardlinks", "--template=", "--no-tags", "--single-branch", "--", req.Source, work}}
 	res, rerr := s.Git.Run(rctx, clone)
 	close(stop)
 	wg.Wait()
+	if n, derr := projects.DiskUse(work); derr == nil && n > s.MaxBytes { // the monitor polls: a copy that passed the bound between two polls is measured once more here
+		over.Store(true)
+	}
 	switch {
 	case errors.Is(rerr, projects.ErrNotStarted):
 		return refuse(ReasonGitUnavail)

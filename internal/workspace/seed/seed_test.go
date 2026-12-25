@@ -75,7 +75,7 @@ func newRig(t *testing.T, g Git) *rig {
 }
 
 func (r *rig) req() Request {
-	return Request{Dir: r.ws, Source: r.source, Remote: testRemote, ContainerUID: cuid, NeverStarted: true}
+	return Request{Dir: r.ws, Source: r.source, Remote: testRemote, ContainerUID: cuid, NeverStarted: true, Recheck: func(context.Context) (bool, error) { return true, nil }}
 }
 
 func (r *rig) marker() string {
@@ -174,7 +174,9 @@ func (r *rig) fillSource(sentinel string) {
 		}
 	}
 	cfg := "[core]\n\tfsmonitor = " + filepath.Join(r.source, ".git", "hooks", "fsmonitor-watchman") + "\n\thooksPath = " + filepath.Join(r.source, ".git", "hooks") + "\n" +
-		"[filter \"evil\"]\n\tsmudge = touch " + sentinel + "\n\tclean = touch " + sentinel + "\n[diff \"evil\"]\n\ttextconv = touch " + sentinel + "\n"
+		"[filter \"evil\"]\n\tsmudge = touch " + sentinel + "\n\tclean = touch " + sentinel + "\n[diff \"evil\"]\n\ttextconv = touch " + sentinel + "\n" +
+		"[uploadpack]\n\tpackObjectsHook = " + filepath.Join(r.source, ".git", "hooks", "post-merge") + "\n[core]\n\talternateRefsCommand = " + filepath.Join(r.source, ".git", "hooks", "post-merge") +
+		"\n\tgitProxy = " + filepath.Join(r.source, ".git", "hooks", "post-merge") + "\n\tsshCommand = " + filepath.Join(r.source, ".git", "hooks", "post-merge") + "\n[transfer]\n\thideRefs = refs/none\n"
 	f, err := os.OpenFile(filepath.Join(r.source, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -225,6 +227,22 @@ func TestSeedCopiesTheRepositoryWithItsOriginAndNothingHostile(t *testing.T) {
 			t.Errorf(".git/config holds %q:\n%s", bad, cfg)
 		}
 	}
+	// FIX-1821 (R1821-A P3-1, R1821-C P3-1): no file of the copy's .git (outside the object store, which holds git's own compressed objects) names the Bridge's clone, and there is no reflog
+	// (it would hold `clone: from <path>` and the Bridge host's user and host name)
+	if _, err := os.Lstat(filepath.Join(r.work, ".git", "logs")); err == nil {
+		t.Error(".git/logs exists: a reflog carries the source path and the host identity")
+	}
+	host, _ := os.Hostname()
+	filepath.WalkDir(filepath.Join(r.work, ".git"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() || strings.Contains(p, "/.git/objects/") {
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		if strings.Contains(string(b), r.source) || strings.Contains(string(b), "clone: from") || (host != "" && len(host) > 3 && strings.Contains(string(b), "@"+host)) {
+			t.Errorf("%s names the source or the host: %.200q", p, b)
+		}
+		return nil
+	})
 	hooks, _ := os.ReadDir(filepath.Join(r.work, ".git", "hooks"))
 	for _, h := range hooks {
 		i, _ := h.Info()
@@ -433,7 +451,7 @@ func TestTheSeedsGitIsHardenedAndRunsOnceInTheNewTree(t *testing.T) {
 		t.Fatalf("calls: %+v", g.calls)
 	}
 	wantClone := []string{"git", "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper=",
-		"clone", "--no-hardlinks", "--template=", "--no-tags", "--single-branch", "--", r.source, r.work}
+		"-c", "core.logAllRefUpdates=false", "clone", "--no-local", "--no-hardlinks", "--template=", "--no-tags", "--single-branch", "--", r.source, r.work}
 	if got := g.calls[1].spec.Argv; strings.Join(got, "\x00") != strings.Join(wantClone, "\x00") {
 		t.Errorf("clone argv:\n%q\nwant\n%q", got, wantClone)
 	}
@@ -538,17 +556,22 @@ func TestASourceOverTheBoundIsRefusedWithNothingWritten(t *testing.T) {
 
 // The floor of git, and every other way the version can be wrong, refuse before anything is written.
 func TestTheGitFloor(t *testing.T) {
+	// ADR-022 A1 as amended by #1797 (b23ea8a, FIX-1797-2): git_too_old means only "git cannot run the seed's argv": a version that does not parse, or below the feature floor 2.30. It
+	// is not a security floor (a distribution backports the 2024 fixes and keeps the number: Ubuntu 24.04 prints 2.43.0), so 2.43.0 and 2.45.1 are accepted.
 	for v, want := range map[string]bool{
-		"git version 2.45.1": true, "git version 2.45.0": false, "git version 2.46.0": true, "git version 2.50.1": true, "git version 3.0.0": true,
-		"git version 2.44.1": true, "git version 2.44.0": false, "git version 2.43.4": true, "git version 2.43.0": false, "git version 2.42.2": true, "git version 2.42.1": false,
-		"git version 2.41.1": true, "git version 2.40.2": true, "git version 2.40.1": false, "git version 2.39.4": true, "git version 2.39.3": false, "git version 2.38.9": false, "git version 1.9.9": false,
-		"git version 2.45.1.windows.1": true, "git version 2.39.5 (Apple Git-154)": false, " ": false, "not git": false, "git version 2.x.1": false,
+		"git version 2.43.0": true, "git version 2.45.1": true, "git version 2.45.0": true, "git version 2.44.0": true, "git version 2.39.3": true, "git version 2.50.1": true, "git version 3.0.0": true,
+		"git version 2.30.0": true, "git version 2.30.9": true, "git version 2.31.0": true, "git version 2.45.1.windows.1": true,
+		"git version 2.29.9": false, "git version 2.29.0": false, "git version 2.0.0": false, "git version 1.9.9": false, "git version 0.9.9": false,
+		"git version 2.39.5 (Apple Git-154)": false, " ": false, "not git": false, "git version 2.x.1": false, "": false,
 	} {
 		g := &fakeGit{version: v}
 		r := newRig(t, g)
 		r.plainSource()
 		g.run = goodRun(t)
 		aclOK(t)
+		if v == "" {
+			g.version = " " // an empty version defaults to a good one in the fake
+		}
 		err := r.s.Seed(context.Background(), r.req())
 		got := err == nil
 		if got != want {
@@ -557,6 +580,10 @@ func TestTheGitFloor(t *testing.T) {
 		if !want && (reason(err) != ReasonGitOld || r.marker() != "" || g.runs() != 0) {
 			t.Errorf("%q: %v marker %q runs %d", v, err, r.marker(), g.runs())
 		}
+	}
+	// the floor of production is the feature floor and nothing else
+	if !FloorOK(2, 30, 0) || FloorOK(2, 29, 99) || !FloorOK(2, 43, 0) || !FloorOK(3, 0, 0) || FloorOK(1, 99, 99) {
+		t.Error("FloorOK is not the feature floor 2.30")
 	}
 	g := &fakeGit{vErr: projects.ErrNotStarted}
 	r := newRig(t, g)
@@ -864,5 +891,114 @@ func TestASourceOfAnotherUserIsRefused(t *testing.T) {
 	defer func() { ownerOf = old }()
 	if err := r.s.Seed(context.Background(), r.req()); reason(err) != ReasonSource || g.runs() != 0 || r.marker() != "" {
 		t.Fatalf("%v", err)
+	}
+}
+
+// FIX-1821 (R1821-C P2-1, R1820-E P2-1): the proof that the container never ran is asked again after the copy and before the grant, and again before the marker `done`. A start in
+// between (the console's Start with TF1c, any other starter) leaves the marker `copying`, writes no grant and no `done`.
+func TestAStartDuringTheSeedIsSeenBeforeTheGrantAndBeforeDone(t *testing.T) {
+	aclOK(t)
+	for name, startedAt := range map[string]int{"after the copy, before the grant": 1, "after the grant, before done": 2} {
+		for _, errMode := range []bool{false, true} {
+			g := &fakeGit{}
+			r := newRig(t, g)
+			g.run = goodRun(t)
+			r.plainSource()
+			asks := 0
+			req := r.req()
+			req.Recheck = func(context.Context) (bool, error) {
+				asks++
+				if asks == startedAt {
+					if errMode {
+						return false, errors.New("the daemon cannot say")
+					}
+					return false, nil
+				}
+				return true, nil
+			}
+			err := r.s.Seed(context.Background(), req)
+			if reason(err) != ReasonStarted || r.marker() != markerCopying || asks != startedAt {
+				t.Fatalf("%s (error %v): %v, marker %q, asked %d", name, errMode, err, r.marker(), asks)
+			}
+			if i, lerr := docker.OSFS().Lstat(r.work); startedAt == 1 && lerr == nil {
+				for _, e := range i.Access {
+					if e.Tag == docker.ACLUser && e.ID == cuid {
+						t.Errorf("%s: the grant was written before the check", name)
+					}
+				}
+			}
+			if ok, _ := Seeded(r.ws); ok {
+				t.Errorf("%s: the workspace says it is seeded", name)
+			}
+			// the half-made copy is left as it is: the container may have written into it
+			if _, serr := os.Stat(filepath.Join(r.work, ".git")); serr != nil {
+				t.Errorf("%s: the copy was removed after a start: %v", name, serr)
+			}
+		}
+	}
+	// a healthy seed asks twice
+	g := &fakeGit{}
+	r := newRig(t, g)
+	g.run = goodRun(t)
+	r.plainSource()
+	asks := 0
+	req := r.req()
+	req.Recheck = func(context.Context) (bool, error) { asks++; return true, nil }
+	if err := r.s.Seed(context.Background(), req); err != nil || asks != 2 {
+		t.Fatalf("%v, asked %d", err, asks)
+	}
+}
+
+// A request without the re-check is not clean: the snapshot alone is not the proof.
+func TestARequestWithoutTheRecheckIsRefused(t *testing.T) {
+	g := &fakeGit{}
+	r := newRig(t, g)
+	r.plainSource()
+	req := r.req()
+	req.Recheck = nil
+	if err := r.s.Seed(context.Background(), req); reason(err) != ReasonInvalid || g.runs() != 0 || r.marker() != "" {
+		t.Fatalf("%v", err)
+	}
+}
+
+// FIX-1821 (R1821-A P3-4, R1821-C P3-2): the copy is measured once more after git ends, so a copy that passed the bound between two polls is still refused.
+func TestACopyThatPassedTheBoundBetweenTwoPollsIsRefused(t *testing.T) {
+	aclOK(t)
+	g := &fakeGit{}
+	r := newRig(t, g)
+	r.plainSource()
+	r.s.MaxBytes = 1 << 20
+	r.s.Poll = time.Hour // the monitor never looks
+	good := goodRun(t)
+	g.run = func(ctx context.Context, n int, spec projects.RunSpec) (projects.RunResult, error) {
+		res, err := good(ctx, n, spec)
+		if n == 1 {
+			os.WriteFile(filepath.Join(r.work, "BIG"), make([]byte, 2<<20), 0o644)
+		}
+		return res, err
+	}
+	if err := r.s.Seed(context.Background(), r.req()); reason(err) != ReasonTooLarge || r.marker() != markerCopying {
+		t.Fatalf("%v marker %q", err, r.marker())
+	}
+}
+
+// State is the marker's word for the start guard: "" (none), "copying" or "done"; an unreadable marker is an error, never "none".
+func TestTheSeedStateIsTheMarkersWordAndAnUnreadableMarkerIsAnError(t *testing.T) {
+	r := newRig(t, &fakeGit{})
+	if st, err := State(r.ws); err != nil || st != "" {
+		t.Fatalf("no marker: %q %v", st, err)
+	}
+	for _, w := range []string{"copying", "done"} {
+		os.WriteFile(filepath.Join(r.ws, "seed"), []byte(w+"\n"), 0o600)
+		if st, err := State(r.ws); err != nil || st != w {
+			t.Fatalf("%s: %q %v", w, st, err)
+		}
+	}
+	os.WriteFile(filepath.Join(r.ws, "seed"), []byte("garbage\n"), 0o600)
+	if _, err := State(r.ws); reason(err) != ReasonMarker {
+		t.Fatalf("garbage: %v", err)
+	}
+	if _, err := State("relative"); reason(err) != ReasonInvalid {
+		t.Fatalf("relative: %v", err)
 	}
 }
