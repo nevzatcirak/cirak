@@ -160,9 +160,8 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 	}
 	// the record is a proposal: none of what it proposes exists yet. When a slice is built this list shrinks and the record gains an "As built" section.
 	for file, words := range map[string][]string{
-		"internal/workspace/registry.go":           {"RootDev", "Seeded", "ProjectRemote", "Branch"},
-		"internal/workspace/docker/grant_linux.go": {"Nlink"},
-		"cmd/cirak/workspaceensure.go":             {"seed_too_large", "no-hardlinks"},
+		"internal/workspace/registry.go": {"RootDev", "Seeded", "ProjectRemote", "Branch"},
+		"cmd/cirak/workspaceensure.go":   {"seed_too_large", "no-hardlinks"},
 	} {
 		src := read(file)
 		for _, w := range words {
@@ -202,7 +201,7 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		t.Error("GrantTree is gone")
 	}
 	a22Need(t, "the record", s, "has no caller")
-	// "GrantTree has no caller" is pinned against the code, not only as a phrase: no non-test Go file outside its own definition files calls it.
+	// "GrantTree has no caller" is the record's reading of `main` when it was written; WP2 added ONE caller, the seed, and this pins that it is the only one (JOIN-SEED, section 14).
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -210,7 +209,7 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasPrefix(filepath.Base(path), "grant") {
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasPrefix(filepath.Base(path), "grant") || strings.HasSuffix(filepath.ToSlash(path), "internal/workspace/seed/seed.go") {
 			return nil
 		}
 		b, err := os.ReadFile(path)
@@ -219,7 +218,7 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		}
 		for _, l := range strings.Split(string(b), "\n") {
 			if tl := strings.TrimSpace(l); !strings.HasPrefix(tl, "//") && strings.Contains(tl, "GrantTree(") {
-				t.Errorf("%s calls GrantTree: the record says it has no caller (update the record with the slice that adds one)", path)
+				t.Errorf("%s calls GrantTree: only the seed does (update the record with the slice that adds another)", path)
 			}
 		}
 		return nil
@@ -252,6 +251,6 @@ func TestADR022A1Section14RecordsTheJoin(t *testing.T) {
 	if i < 0 {
 		t.Fatal("no section 14")
 	}
-	a22Need(t, "section 14", s[i:], "`workspaceSeeder.source` is gone", "`wsbind.Candidate`", "**Readiness is derived, there is no setter**", "`seederWired()`", "`useSeeder` and the `seederReady` flag are removed",
+	a22Need(t, "section 14", s[i:], "`workspaceSeeder.source` is gone", "`wsbind.Candidate`", "**Readiness is derived, there is no setter**", "seederWired()", "`useSeeder` and the `seederReady` flag are removed",
 		"**closed by default (D120; closes P2-X of #1847)**", "`Binder.BoundIDs`", "**no marker** is refused", "**and in `Wake`**", "**What WP3 (#1839) still has to do**", "`TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart`", "**No new branch is made**", "**UNVERIFIED:**")
 }
