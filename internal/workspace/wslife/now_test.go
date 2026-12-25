@@ -309,3 +309,31 @@ func TestAStartGuardIsNotAskedForAWorkspaceThatRuns(t *testing.T) {
 		t.Fatalf("asked %d times", asked)
 	}
 }
+
+// JOIN-SEED, D120: the wake of a dormant workspace starts the container too, so it asks the same guard, before it unarchives anything or starts anything; a refused wake is the closed
+// word and an audit line.
+func TestAStartGuardRefusesAWakeBeforeAnythingIsUnarchivedOrStarted(t *testing.T) {
+	w := newWorld(t, Config{})
+	ctx := context.Background()
+	w.add(wsA, workspace.StatusDormant, time.Hour)
+	var asked []workspace.ID
+	w.m.d.StartGuard = func(_ context.Context, id workspace.ID) error {
+		asked = append(asked, id)
+		return errors.New("/srv/clone/secret-path says no")
+	}
+	err := w.m.Wake(ctx, wsA)
+	wantReason(t, err, workspace.CodeForbidden, ReasonNotSeeded)
+	if err != nil && strings.Contains(err.Error(), "secret-path") {
+		t.Errorf("the guard's text reached the caller: %v", err)
+	}
+	if len(asked) != 1 || asked[0] != wsA || w.has("start") != 0 || w.has("unarchive") != 0 || w.status_(wsA) != workspace.StatusDormant {
+		t.Fatalf("asked %v log %v status %s", asked, w.log, w.status_(wsA))
+	}
+	if len(w.audit) != 1 || w.audit[0] != "refused wake refused not_seeded" {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w.m.d.StartGuard = nil
+	if err := w.m.Wake(ctx, wsA); err != nil {
+		t.Fatalf("after the guard: %v", err)
+	}
+}

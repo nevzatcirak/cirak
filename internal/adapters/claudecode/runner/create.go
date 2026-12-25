@@ -130,6 +130,11 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 		res.Outcome = "unknown" // the child goes on under its own cap; the caller learns nothing more
 		return res, nil
 	}
+	if r.startRefusal != "" {
+		// the Spawner refused before any exec existed: no bootstrap child ran, so this is a definite refusal with the closed word, not an unknown outcome
+		res.Started, res.Refusal = false, r.startRefusal
+		return res, execution.Fail("FORBIDDEN", r.startRefusal+": the workspace refused to start the bootstrap child; no session was made")
+	}
 	v := r.verdictCopy()
 	res.Outcome = v.State
 	if !v.Decided {

@@ -12,7 +12,9 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 	"github.com/nevzatcirak/cirak/internal/workspace/seed"
+	"github.com/nevzatcirak/cirak/internal/wsbind"
 )
 
 // WP2 (ADR-022 A1 section 5): the order is Create, seed, Start; the container never runs before the seed is done; a root that is not a project's is not touched.
@@ -58,16 +60,14 @@ type seedRig struct {
 func newSeedRig(t *testing.T) *seedRig {
 	t.Helper()
 	ws := &orderWS{fakeWS: newFakeWS()}
-	e := newWorkspaceEnsurer(ws, "b1", "/var/lib/cirak/ws-state", map[string]string{"/srv/go": "go-worker", "/srv/py": "py-worker"})
+	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
+	b := wsbind.New(bindClone, []string{"acme"}, reg, bindRecs{ws: ws.fakeWS}, func(string, string) (uint64, uint64, error) { return 7, 99, nil })
+	e := newWorkspaceEnsurer(ws, "b1", "/var/lib/cirak/ws-state", map[string]string{"/srv/py": "py-worker"})
+	e.mkSub = func(string, string, docker.ACL) error { return nil }
 	e.useACL(1000, func(context.Context, workspace.ID) (uint32, error) { return 437680, nil })
+	e.useBindings(b, "untrusted", 4, "chat", func(context.Context, string, string, string) error { return nil })
 	r := &seedRig{ws: ws, e: e, done: map[string]bool{}, never: true}
-	e.seeder = &workspaceSeeder{
-		source: func(root string) (string, projects.Remote, bool) {
-			if root == "/srv/go" {
-				return "/clones/widgets", projects.Remote{Org: "acme", Repo: "widgets"}, true
-			}
-			return "", projects.Remote{}, false
-		},
+	e.setSeeder(&workspaceSeeder{
 		seed: func(_ context.Context, q seed.Request) error {
 			ws.rec("seed")
 			r.reqs = append(r.reqs, q)
@@ -79,25 +79,28 @@ func newSeedRig(t *testing.T) *seedRig {
 		},
 		neverStarted: func(context.Context, workspace.ID) (bool, error) { return r.never, nil },
 		seeded:       func(dir string) (bool, error) { return r.done[dir], nil },
-	}
+	})
 	return r
 }
 
+// the project of the rig: its clone is bindClone/api and its workspace is bound to it (the source of the seed is the admitted binding, never a second answer)
+const seedProject = bindClone + "/api"
+
 func TestAProjectsWorkspaceIsSeededBetweenItsCreateAndItsFirstStart(t *testing.T) {
 	r := newSeedRig(t)
-	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+	if _, _, err := r.e.WorkDir(context.Background(), seedProject, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.ws.events(); got != "create,seed,start" {
 		t.Fatalf("the order is %q", got)
 	}
 	q := r.reqs[0]
-	id := workspaceIDFor("b1", "/srv/go")
-	if q.Dir != "/var/lib/cirak/ws-state/"+string(id) || q.Source != "/clones/widgets" || q.Remote.URL() != "https://github.com/acme/widgets.git" || q.ContainerUID != 437680 || !q.NeverStarted {
+	id := workspaceIDFor("b1", seedProject)
+	if q.Dir != "/var/lib/cirak/ws-state/"+string(id) || q.Source != seedProject || q.Remote.URL() != "https://github.com/acme/api.git" || q.ContainerUID != 437680 || !q.NeverStarted {
 		t.Fatalf("the request: %+v", q)
 	}
 	// a second call finds it seeded and running: nothing is seeded or started again
-	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+	if _, _, err := r.e.WorkDir(context.Background(), seedProject, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.ws.events(); got != "create,seed,start" {
@@ -121,7 +124,7 @@ func TestARootThatIsNotAProjectsIsNeverSeeded(t *testing.T) {
 func TestAFailedSeedNeverStartsTheContainerAndTheNextCallSeedsAgain(t *testing.T) {
 	r := newSeedRig(t)
 	r.failBy = &seed.Error{Reason: seed.ReasonFailed}
-	_, _, err := r.e.WorkDir(context.Background(), "/srv/go", "")
+	_, _, err := r.e.WorkDir(context.Background(), seedProject, "")
 	var we *workspace.Error
 	if !errors.As(err, &we) || we.Reason != workspace.ReasonStorage {
 		t.Fatalf("%v", err)
@@ -133,7 +136,7 @@ func TestAFailedSeedNeverStartsTheContainerAndTheNextCallSeedsAgain(t *testing.T
 		t.Fatalf("a container was started after a failed seed: %q", got)
 	}
 	r.failBy = nil
-	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+	if _, _, err := r.e.WorkDir(context.Background(), seedProject, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.ws.events(); got != "create,seed,seed,start" {
@@ -145,7 +148,7 @@ func TestAContainerThatMayHaveRunIsNeverSeededAndNeverHandedOut(t *testing.T) {
 	r := newSeedRig(t)
 	r.never = false
 	r.failBy = &seed.Error{Reason: seed.ReasonStarted} // what the real seeder answers when it is told the container ran
-	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err == nil {
+	if _, _, err := r.e.WorkDir(context.Background(), seedProject, ""); err == nil {
 		t.Fatal("a workspace whose container may have run was handed out unseeded")
 	}
 	if r.reqs[0].NeverStarted || r.ws.fakeWS.starts != 0 {
@@ -153,9 +156,9 @@ func TestAContainerThatMayHaveRunIsNeverSeededAndNeverHandedOut(t *testing.T) {
 	}
 	// and a workspace that already runs and is not seeded is refused without a seed attempt
 	r2 := newSeedRig(t)
-	id := workspaceIDFor("b1", "/srv/go")
-	r2.ws.byID[id] = workspace.Workspace{ID: id, Root: "/srv/go", Template: "go-worker", Status: workspace.StatusRunning}
-	if _, _, err := r2.e.WorkDir(context.Background(), "/srv/go", ""); err == nil || len(r2.reqs) != 0 || r2.ws.fakeWS.starts != 0 {
+	id := workspaceIDFor("b1", seedProject)
+	r2.ws.byID[id] = workspace.Workspace{ID: id, Root: seedProject, Template: "untrusted", Status: workspace.StatusRunning, Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}}
+	if _, _, err := r2.e.WorkDir(context.Background(), seedProject, ""); err == nil || len(r2.reqs) != 0 || r2.ws.fakeWS.starts != 0 {
 		t.Fatalf("%v %d %d", err, len(r2.reqs), r2.ws.fakeWS.starts)
 	}
 }
@@ -163,7 +166,7 @@ func TestAContainerThatMayHaveRunIsNeverSeededAndNeverHandedOut(t *testing.T) {
 func TestAnEnsurerWithoutADaemonUserNeverSeeds(t *testing.T) {
 	r := newSeedRig(t)
 	r.e.cuid = nil
-	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err == nil || len(r.reqs) != 0 {
+	if _, _, err := r.e.WorkDir(context.Background(), seedProject, ""); err == nil || len(r.reqs) != 0 {
 		t.Fatalf("%v %d", err, len(r.reqs))
 	}
 	if r.ws.fakeWS.starts != 0 {
@@ -174,7 +177,7 @@ func TestAnEnsurerWithoutADaemonUserNeverSeeds(t *testing.T) {
 // FIX-1821 (R1821-C P2-1): the request carries the question again, and it asks the daemon, not a copy of the first answer.
 func TestTheSeedIsGivenTheQuestionAgain(t *testing.T) {
 	r := newSeedRig(t)
-	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+	if _, _, err := r.e.WorkDir(context.Background(), seedProject, ""); err != nil {
 		t.Fatal(err)
 	}
 	q := r.reqs[0]
@@ -204,7 +207,7 @@ func TestASeedLongerThanTheEnsureTimeoutIsNotCutAndTheStartAfterItHasAFreshBound
 		}
 		return inner(ctx, q)
 	}
-	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+	if _, _, err := r.e.WorkDir(context.Background(), seedProject, ""); err != nil {
 		t.Fatalf("a slow seed was cut by the ensure's bound: %v", err)
 	}
 	if got := r.ws.events(); got != "create,seed,start" || r.ws.startCtxErr() != nil {
@@ -214,7 +217,7 @@ func TestASeedLongerThanTheEnsureTimeoutIsNotCutAndTheStartAfterItHasAFreshBound
 	r2 := newSeedRig(t)
 	r2.e.seedTimeout = 60 * time.Millisecond
 	r2.e.seeder.seed = func(ctx context.Context, q seed.Request) error { <-ctx.Done(); return ctx.Err() }
-	if _, _, err := r2.e.WorkDir(context.Background(), "/srv/go", ""); err == nil || r2.ws.events() != "create" {
+	if _, _, err := r2.e.WorkDir(context.Background(), seedProject, ""); err == nil || r2.ws.events() != "create" {
 		t.Fatalf("a hung seed: %v %q", err, r2.ws.events())
 	}
 }
@@ -222,12 +225,12 @@ func TestASeedLongerThanTheEnsureTimeoutIsNotCutAndTheStartAfterItHasAFreshBound
 // FIX-1821 (R1821-C P2-1, R1820-E P2-1): the production guard of the lifecycle's start, on real marker files.
 func TestTheSeedStartGuardRefusesACopyingOrUnreadableMarkerAndNothingElse(t *testing.T) {
 	state := t.TempDir()
-	id := workspaceIDFor("b1", "/srv/go")
+	id := workspaceIDFor("b1", seedProject)
 	dir := filepath.Join(state, string(id))
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	g := seedStartGuard(state)
+	g := seedStartGuard(state, nil)
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, marker string
@@ -270,8 +273,8 @@ func TestTheRuntimeGivesTheLifecycleTheSeedStartGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "startGuard: seedStartGuard(s.StateDir)") {
-		t.Error("workspaceruntime.go does not pass seedStartGuard(s.StateDir) to the lifecycle")
+	if !strings.Contains(string(b), "startGuard: seedStartGuard(s.StateDir, ens.boundIDs)") {
+		t.Error("workspaceruntime.go does not pass seedStartGuard(s.StateDir, ens.boundIDs) to the lifecycle")
 	}
 	l, err := os.ReadFile("workspacelife.go")
 	if err != nil {
@@ -279,5 +282,75 @@ func TestTheRuntimeGivesTheLifecycleTheSeedStartGuard(t *testing.T) {
 	}
 	if !strings.Contains(string(l), "StartGuard: d.startGuard") {
 		t.Error("workspacelife.go does not give wslife.Deps the StartGuard")
+	}
+}
+
+// JOIN-SEED, D120 (closed by default): a bound workspace is started by the lifecycle only with the marker `done`; no marker, `copying`, garbage and an unreadable bound set refuse; a workspace
+// that is not bound keeps the older rule (no marker is not held).
+func TestTheSeedStartGuardHoldsABoundWorkspaceToADoneMarker(t *testing.T) {
+	state := t.TempDir()
+	bound := workspaceIDFor("b1", seedProject)
+	plain := workspaceIDFor("b1", "/srv/py")
+	for _, id := range []workspace.ID{bound, plain} {
+		if err := os.Mkdir(filepath.Join(state, string(id)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := map[workspace.ID]bool{bound: true}
+	var setErr error
+	g := seedStartGuard(state, func(context.Context) (map[workspace.ID]bool, error) { return set, setErr })
+	ctx := context.Background()
+	marker := func(id workspace.ID, m string) {
+		p := filepath.Join(state, string(id), "seed")
+		os.Remove(p)
+		if m != "" {
+			os.WriteFile(p, []byte(m), 0o600)
+		}
+	}
+	for _, tc := range []struct {
+		name, marker       string
+		boundWant, plainOK bool // bound refused?, plain refused?
+	}{
+		{"no marker", "", true, false}, {"done", "done\n", false, false}, {"copying", "copying\n", true, true}, {"garbage", "garbage\n", true, true},
+	} {
+		marker(bound, tc.marker)
+		marker(plain, tc.marker)
+		if err := g(ctx, bound); (err != nil) != tc.boundWant {
+			t.Errorf("bound, %s: %v, refused want %v", tc.name, err, tc.boundWant)
+		}
+		if err := g(ctx, plain); (err != nil) != tc.plainOK {
+			t.Errorf("plain, %s: %v, refused want %v", tc.name, err, tc.plainOK)
+		}
+	}
+	// an unreadable bound set refuses every start, even of a seeded workspace
+	marker(bound, "done\n")
+	setErr = errors.New("records")
+	if err := g(ctx, bound); err == nil {
+		t.Error("an unreadable bound set did not refuse")
+	}
+	if err := g(ctx, plain); err == nil {
+		t.Error("an unreadable bound set let a workspace start")
+	}
+}
+
+// The guard's set is what the binder reads from the records: every bound, not-deleted record, whatever its root is now; the ensurer has none without a binder.
+func TestTheEnsurersBoundIDsAreTheBoundRecordsAndNothingElse(t *testing.T) {
+	x := newBindFx(t, "untrusted", 4)
+	ctx := context.Background()
+	if _, _, err := x.e.WorkDir(ctx, bindClone+"/api", ""); err != nil {
+		t.Fatal(err)
+	}
+	gone := workspace.ID("ws_dddddddddddddddddddddddddd")
+	x.ws.byID[gone] = workspace.Workspace{ID: gone, Root: bindClone + "/old", Template: "untrusted", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "old", Remote: "acme/old", Dev: 1, Ino: 1}}
+	moved := workspace.ID("ws_eeeeeeeeeeeeeeeeeeeeeeeeee")
+	x.ws.byID[moved] = workspace.Workspace{ID: moved, Root: "/not/under/the/clone/root", Template: "untrusted", Status: workspace.StatusStopped, Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 1, Ino: 1}}
+	plain := workspace.ID("ws_ffffffffffffffffffffffffff")
+	x.ws.byID[plain] = workspace.Workspace{ID: plain, Root: "/srv/go", Template: "go-worker", Status: workspace.StatusStopped}
+	ids, err := x.e.boundIDs(ctx)
+	if err != nil || !ids[workspaceIDFor("b1", bindClone+"/api")] || !ids[moved] || ids[gone] || ids[plain] || len(ids) != 2 {
+		t.Errorf("%v %v", ids, err)
+	}
+	if got, err := (&workspaceEnsurer{}).boundIDs(ctx); got != nil || err != nil {
+		t.Errorf("no binder: %v %v", got, err)
 	}
 }

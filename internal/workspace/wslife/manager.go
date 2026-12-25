@@ -458,6 +458,10 @@ func (m *Manager) Wake(ctx context.Context, id workspace.ID) error {
 	if r.Status != workspace.StatusDormant || m.d.Sessions == nil {
 		return &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 	}
+	if g := m.d.StartGuard; g != nil && g(ctx, id) != nil { // a wake starts the container too: the same guard as every other start (ADR-022 A1 D120)
+		_ = m.line(ctx, PhaseRefused, Line{Transition: "wake", Outcome: "refused", Reason: "not_seeded", Workspace: id})
+		return &workspace.Error{Code: workspace.CodeForbidden, Reason: ReasonNotSeeded}
+	}
 	ok, err := m.transition(ctx, id, "wake", "wake_manual", func() (string, int, int64) {
 		if err := m.d.Sessions.UnarchiveAll(ctx, id); err != nil {
 			return "unarchive_failed", 0, 0

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
@@ -17,6 +18,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 	"github.com/nevzatcirak/cirak/internal/workspace/seed"
+	"github.com/nevzatcirak/cirak/internal/wsbind"
 )
 
 // WIRE-1b (task #1528, D95 item 1): a session of a templated root lives in `<state_dir>/<id>/work[/<subdir>]`; there is one workspace per templated root, made lazily by the
@@ -51,18 +53,93 @@ type workspaceEnsurer struct {
 	// cuid is the container user's mapped uid of a workspace (the provider's own answer, CONTAINER-UID #1763); the directory a session gets inherits the Bridge's and that uid's entries.
 	cuid      func(ctx context.Context, id workspace.ID) (uint32, error)
 	bridgeUID uint32
-	// seeder puts a project's repository into a new workspace's work directory before its first start (ADR-022 A1 WP2). Nil: no workspace is seeded, which is every workspace until
-	// WP1's binding says which root is a project's.
+	// seeder puts a project's repository into a new workspace's work directory before its first start (ADR-022 A1 WP2). A bound workspace is made and served only while seederWired says
+	// it can be seeded (JOIN-SEED, D120): there is no flag to flip, so a half-wired seeder is not a ready one.
 	seeder *workspaceSeeder
+	// ADR-022 A1 WP1: the workspaces of cloned projects. binder nil: none is admitted. The workspace of a project is made like a templated root's, under the same fixed ID rule, with the
+	// binding in its Spec; its lock is made on first use (the set of projects is not fixed).
+	binder       projectBinder
+	bindTemplate string // workspace.default_template; "" refuses a new binding (workspace_not_bound)
+	maxProjects  int    // projects.max_projects: no more live bound workspaces than this (0: no extra bound)
+	bindAudit    func(ctx context.Context, project, template, origin string) error
+	bindOrigin   string // who asks, for the `workspace_bind` line: `chat` or `console`, set by the wiring that owns the ensurer (review #1832 P3-5)
+	dynMu        sync.Mutex
+	dynLocks     map[string]chan struct{}
 }
 
-// workspaceSeeder is the seam of WP2: "seed this workspace from this project directory". source says whether a root is a project's clone (WP1 supplies it; nothing does yet);
-// seed is seed.Seeder.Seed; neverStarted is docker.Provider.NeverStarted; seeded is seed.Seeded.
+// workspaceSeeder is the seam of WP2: "seed this workspace from this project's clone". The source is not a field: it is the admitted binding (wsbind.Candidate: the clone's root and the
+// registry's remote, decided again under the root's lock), so no second answer can name another directory (JOIN-SEED, review #1847 P3-J1). seed is seed.Seeder.Seed; neverStarted is
+// docker.Provider.NeverStarted; seeded is seed.Seeded.
 type workspaceSeeder struct {
-	source       func(root string) (src string, rem projects.Remote, ok bool)
 	seed         func(ctx context.Context, req seed.Request) error
 	neverStarted func(ctx context.Context, id workspace.ID) (bool, error)
 	seeded       func(dir string) (bool, error)
+}
+
+// projectBinder is what the ensurer needs of the binding rules (wsbind.Binder).
+type projectBinder interface {
+	NameOf(root string) (string, bool)
+	Resolve(name string) (wsbind.Candidate, error)
+	RootOfID(id workspace.ID) (string, bool)
+	BoundRoots(ctx context.Context) (map[workspace.ID]string, error)
+	BoundIDs(ctx context.Context) (map[workspace.ID]bool, error)
+}
+
+// useBindings turns the workspaces of cloned projects on: b decides the binding, template is workspace.default_template, max is projects.max_projects, audit writes the
+// `workspace_bind` line (an error refuses the bind before anything is made).
+func (e *workspaceEnsurer) useBindings(b projectBinder, template string, max int, origin string, audit func(ctx context.Context, project, template, origin string) error) {
+	e.binder, e.bindTemplate, e.maxProjects, e.bindOrigin, e.bindAudit = b, template, max, origin, audit
+}
+
+// setSeeder gives the ensurer the seeder of the process (ADR-022 A1 WP2; main wires it with the binding rules). It is not a switch: whether a bound workspace may be made is derived
+// from what the seeder really has (seederWired).
+func (e *workspaceEnsurer) setSeeder(sd *workspaceSeeder) { e.seeder = sd }
+
+// seederWired is true only when a bound workspace can really be seeded: a binder to decide the source, every function of the seeder, and the container user's uid for the grant. It is
+// derived, never set (JOIN-SEED, D120, review #1847 P3-J1): a caller that wires a seeder without one of these gets `seeder_not_wired`, not a workspace that was made and started empty.
+func (e *workspaceEnsurer) seederWired() bool {
+	sd := e.seeder
+	return e.binder != nil && sd != nil && sd.seed != nil && sd.neverStarted != nil && sd.seeded != nil && e.cuid != nil
+}
+
+// boundIDs is the set the start guard holds to a finished seed: every workspace whose record carries a binding (not deleted). An ensurer with no binder has none; one that cannot read
+// the records is an error, and the guard refuses on it.
+func (e *workspaceEnsurer) boundIDs(ctx context.Context) (map[workspace.ID]bool, error) {
+	if e == nil || e.binder == nil {
+		return nil, nil
+	}
+	return e.binder.BoundIDs(ctx)
+}
+
+// ReasonSeederNotWired is the closed word of a new binding refused because nothing can seed its workspace yet (ADR-022 A1 section 12).
+const ReasonSeederNotWired = "seeder_not_wired"
+
+// isBoundRoot says whether root is the root of a project the binding rules know by name (a directory directly under projects.clone_root with a valid name). It decides nothing else.
+func (e *workspaceEnsurer) isBoundRoot(root string) bool {
+	if e == nil || e.binder == nil {
+		return false
+	}
+	_, ok := e.binder.NameOf(root)
+	return ok
+}
+
+// lockOf: the lock of a bound root is made on first use and kept. The set is bounded: WorkDir is reached only from create_session after the binding layer admitted the root (the name is
+// in the projects registry, which is capped by projects.max_projects, and the project is cloned), so there is one lock per registered project name at most (review #1832 P3-3).
+func (e *workspaceEnsurer) lockOf(root string, bound bool) chan struct{} {
+	if !bound {
+		return e.locks[root]
+	}
+	e.dynMu.Lock()
+	defer e.dynMu.Unlock()
+	if e.dynLocks == nil {
+		e.dynLocks = map[string]chan struct{}{}
+	}
+	l, ok := e.dynLocks[root]
+	if !ok {
+		l = make(chan struct{}, 1)
+		e.dynLocks[root] = l
+	}
+	return l
 }
 
 const ensureTimeout = 2 * time.Minute
@@ -110,6 +187,9 @@ func workspaceIDFor(bridgeID, root string) workspace.ID {
 	return workspace.ID("ws_" + strings.ToLower(idEnc.EncodeToString(sum[:16])))
 }
 
+// ReasonNotBound is the closed word of a new binding that has no template to use: workspace.default_template is not set (ADR-022 A1 section 4).
+const ReasonNotBound = "workspace_not_bound"
+
 var errEnsureRefused = &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 
 // The subdirectory's depth against the root's max_depth is NOT checked here: create_session checks it first (internal/mcp/create.go), and the call from create_session to this
@@ -119,11 +199,15 @@ var errEnsureRefused = &workspace.Error{Code: workspace.CodeInvalid, Reason: wor
 // provider's own list first (a lost answer never makes a second one) and created only when it is not there; a stopped one is started.
 func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (string, workspace.ID, error) {
 	tpl, ok := e.roots[root]
+	bound := false
+	if !ok && e.isBoundRoot(root) {
+		ok, bound = true, true
+	}
 	if !ok || !filepath.IsAbs(root) || filepath.Clean(root) != root || !cleanSubdir(subdir) {
 		return "", "", errEnsureRefused
 	}
 	id := workspaceIDFor(e.bridge, root)
-	l := e.locks[root]
+	l := e.lockOf(root, bound)
 	select {
 	case l <- struct{}{}:
 		defer func() { <-l }()
@@ -143,19 +227,56 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 			have = &list[i]
 		}
 	}
-	if have != nil && (have.Root != root || have.Template != tpl) {
+	var cand wsbind.Candidate
+	if bound {
+		// ADR-022 A1: the binding is decided again here, under the lock, from the registry and the directory as they are now; the workspace of an existing binding keeps its own template
+		name, _ := e.binder.NameOf(root)
+		var err error
+		if cand, err = e.binder.Resolve(name); err != nil {
+			return "", "", err
+		}
+		if have != nil {
+			tpl = have.Template
+		} else if tpl = e.bindTemplate; tpl == "" {
+			return "", "", &wsbind.Refusal{Reason: ReasonNotBound}
+		}
+		if !e.seederWired() { // new or existing: a bound workspace is served only where its seed can be checked and, when it is not done, made
+			return "", "", &wsbind.Refusal{Reason: ReasonSeederNotWired}
+		}
+		if have == nil {
+			n := 0
+			for i := range list {
+				if list[i].Binding.Bound() && list[i].Status != workspace.StatusDeleted {
+					n++
+				}
+			}
+			if n >= e.maxProjects {
+				return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
+			}
+		}
+	}
+	if have != nil && (have.Root != root || have.Template != tpl || have.Binding != cand.Binding) {
 		// the fixed ID names this root's workspace; another root or template under it is not this workspace's: fail closed, never started or used (review #1539 P3-2)
 		return "", "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 	}
 	if have == nil {
-		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl})
+		if bound {
+			if e.bindAudit == nil || e.bindAudit(ctx, cand.Binding.Project, tpl, e.bindOrigin) != nil {
+				return "", "", &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+			}
+		}
+		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl, Binding: cand.Binding})
 		if err != nil {
 			return "", "", withReasonWords(err)
 		}
 		have = &w
 	}
 	// the seed has a bound of its own (Seeder.Timeout, ten minutes by default): a copy may take longer than the ensure's two minutes, and what follows it gets a fresh bound
-	ran, err := e.seedBeforeStart(parent, id, root, have.Status)
+	var seedCand *wsbind.Candidate
+	if bound {
+		seedCand = &cand
+	}
+	ran, err := e.seedBeforeStart(parent, id, seedCand, have.Status)
 	if err != nil {
 		return "", "", err
 	}
@@ -191,14 +312,18 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 // seedBeforeStart makes sure a project's workspace holds its repository before it is started (ADR-022 A1 section 5): the order is Create, seed, Start, and the container has never run
 // while the seed writes. A root that is not a project's is not touched. A project's workspace that is already running and is not seeded is refused (the seed cannot be made once the
 // container may have run); a seed that fails is refused with the existing storage word and its closed reason goes to the journal.
-func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.ID, root string, st workspace.Status) (ran bool, err error) {
-	sd := e.seeder
-	if sd == nil || sd.source == nil {
-		return false, nil
+func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.ID, cand *wsbind.Candidate, st workspace.Status) (ran bool, err error) {
+	if cand == nil {
+		return false, nil // a root that is not a project's is never seeded
 	}
-	src, rem, ok := sd.source(root)
+	sd := e.seeder
+	if sd == nil || sd.seed == nil || sd.neverStarted == nil || sd.seeded == nil {
+		return false, &wsbind.Refusal{Reason: ReasonSeederNotWired}
+	}
+	src := cand.Root
+	rem, ok := remoteOf(cand.Binding.Remote)
 	if !ok {
-		return false, nil
+		return false, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 	}
 	refused := &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 	dir := filepath.Join(e.state, string(id))
@@ -243,17 +368,37 @@ func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.
 	return true, nil
 }
 
-// seedStartGuard is wslife.Deps.StartGuard for a state directory: a workspace whose seed marker says `copying` (a seed is running, or crashed and not yet repeated), or whose marker cannot
-// be read, is not started by the lifecycle (a prompt's autostart, the console's Start): a container that has run can no longer be seeded (ADR-022 A1 WP2; R1821-C P2-1, R1820-E P2-1).
-// A workspace with no marker or with `done` is not held. WHICH workspace is a project's and has no marker YET (created, not yet seeded) is WP1's data (#1825): until it supplies it, only
-// the seed's own ensure starts a workspace between its create and its seed, and the seed asks again before it grants (Request.Recheck).
-func seedStartGuard(stateDir string) func(context.Context, workspace.ID) error {
-	return func(_ context.Context, id workspace.ID) error {
+// remoteOf is the registry's remote ("org/repo", as Binding.Remote records it) as the seed takes it: two non-empty parts and nothing else. The binding was admitted against
+// projects.remote_allow already (wsbind.Resolve); this only splits it.
+func remoteOf(s string) (projects.Remote, bool) {
+	org, repo, ok := strings.Cut(s, "/")
+	if !ok || org == "" || repo == "" || strings.Contains(repo, "/") {
+		return projects.Remote{}, false
+	}
+	return projects.Remote{Org: org, Repo: repo}, true
+}
+
+// seedStartGuard is wslife.Deps.StartGuard for a state directory (ADR-022 A1 WP2, D120): closed by default. A workspace whose record carries a binding (bound: the set is read now) is
+// started by the lifecycle (a prompt's autostart, the console's Start, a wake) only when its seed marker says `done`: no marker, `copying`, an unreadable or unknown marker are all
+// refused, and so is a bound set that cannot be read. A container that has run can no longer be seeded, and a workspace that was created and never seeded must not be the one that runs
+// first (R1821-C P2-X). A workspace that is not bound keeps the older rule: `copying` or an unreadable marker refuse, no marker is not held. bound may be nil (no binding rules).
+func seedStartGuard(stateDir string, bound func(context.Context) (map[workspace.ID]bool, error)) func(context.Context, workspace.ID) error {
+	return func(ctx context.Context, id workspace.ID) error {
 		if !workspace.ValidID(string(id)) {
 			return errNotSeeded
 		}
+		var set map[workspace.ID]bool
+		if bound != nil {
+			var err error
+			if set, err = bound(ctx); err != nil {
+				return errNotSeeded
+			}
+		}
 		st, err := seed.State(filepath.Join(stateDir, string(id)))
 		if err != nil || st == "copying" {
+			return errNotSeeded
+		}
+		if set[id] && st != "done" {
 			return errNotSeeded
 		}
 		return nil
@@ -265,6 +410,30 @@ var errNotSeeded = errors.New("the workspace is not seeded")
 // RootOf maps a session directory inside a registered workspace's work directory back to the lifecycle root whose workspace it is: the caps of create_session count sessions by
 // root, and a workspace session's directory is not under the root's path. Anything else (the claude directory, another prefix, an unknown workspace) is not a root's.
 func (e *workspaceEnsurer) RootOf(dir string) (string, bool) {
+	return e.rootOf(dir, func(id workspace.ID) (string, bool) {
+		if e.binder == nil {
+			return "", false
+		}
+		return e.binder.RootOfID(id)
+	})
+}
+
+// RootResolver is RootOf with the bound workspaces read ONCE: the caps of create_session ask for every session of the listing, and a registry read per session was O(sessions x records)
+// on the serialized create path (review #1831 P3-3). The read is bounded by ctx.
+func (e *workspaceEnsurer) RootResolver(ctx context.Context) (func(dir string) (string, bool), error) {
+	var bound map[workspace.ID]string
+	if e.binder != nil {
+		var err error
+		if bound, err = e.binder.BoundRoots(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return func(dir string) (string, bool) {
+		return e.rootOf(dir, func(id workspace.ID) (string, bool) { r, ok := bound[id]; return r, ok })
+	}, nil
+}
+
+func (e *workspaceEnsurer) rootOf(dir string, boundRoot func(workspace.ID) (string, bool)) (string, bool) {
 	if dir == "" || filepath.Clean(dir) != dir || !strings.HasPrefix(dir, e.state+"/") {
 		return "", false
 	}
@@ -273,6 +442,9 @@ func (e *workspaceEnsurer) RootOf(dir string) (string, bool) {
 		return "", false
 	}
 	root, ok := e.ids[workspace.ID(parts[0])]
+	if !ok {
+		root, ok = boundRoot(workspace.ID(parts[0]))
+	}
 	return root, ok
 }
 
@@ -359,6 +531,10 @@ type createWorkspaces struct{ e *workspaceEnsurer }
 func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (string, string, error) {
 	dir, id, err := c.e.WorkDir(ctx, root, subdir)
 	if err != nil {
+		var rf *wsbind.Refusal
+		if errors.As(err, &rf) {
+			return "", "", &mcp.WorkspaceError{Reason: rf.Reason, Err: err}
+		}
 		var we *workspace.Error
 		if errors.As(err, &we) {
 			return "", "", &mcp.WorkspaceError{Reason: we.Reason, Err: err}
@@ -369,5 +545,9 @@ func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (str
 }
 
 func (c createWorkspaces) RootOf(dir string) (string, bool) { return c.e.RootOf(dir) }
+
+func (c createWorkspaces) RootResolver(ctx context.Context) (func(string) (string, bool), error) {
+	return c.e.RootResolver(ctx)
+}
 
 var _ mcp.WorkspaceSessions = createWorkspaces{}

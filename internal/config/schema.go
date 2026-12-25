@@ -114,6 +114,8 @@ var Keys = []Key{
 	{Path: "workspace.docker.host", Env: "CIRAK_WORKSPACE_DOCKER_HOST", Guarded: true},
 	{Path: "workspace.apps_dir", Env: "CIRAK_WORKSPACE_APPS_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.egress_proxy_image", Env: "CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE", Guarded: true}, // D106: the egress proxy's image, name@sha256:<64 hex> (public: not a secret)
+	// ADR-022 A1 WP1 (D117): the template of a workspace that Chat binds to a cloned project. Unset in the product: Chat then opens only projects that are already bound.
+	{Path: "workspace.default_template", Env: "CIRAK_WORKSPACE_DEFAULT_TEMPLATE", Guarded: true},
 	// ADR-038 A1 CS2: lets the editor of a workspace be reached (code-server started on the first connection, reached through the wrapper's relay exec). Off by default.
 	{Path: "workspace.code_server_exec_relay", Env: "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY", Kind: Bool, Guarded: true, Default: "0"},
 	// SECRETS-KEY (D98): opens the secrets gate of ADR-038 A2 section 5 for the docker provider. Off by default; turn it on only after the two probes of the W7 runbook.
@@ -138,6 +140,7 @@ var Keys = []Key{
 	{Path: "console.profiles_socket", Env: "CIRAK_CONSOLE_PROFILES_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "console.github_client_id", Env: "CIRAK_CONSOLE_GITHUB_CLIENT_ID", Guarded: true}, // ADR-038 A4 CN5: public (not a secret): the client id of the OAuth app of the GitHub device flow
 	{Path: "console.workers_socket", Env: "CIRAK_CONSOLE_WORKERS_SOCKET", Guarded: true, AbsPath: true},
+	{Path: "console.workspaces_socket", Env: "CIRAK_CONSOLE_WORKSPACES_SOCKET", Guarded: true, AbsPath: true}, // ADR-038 A6 TF1c: the workspace start and stop socket
 	{Path: "console.hosts", Env: "CIRAK_CONSOLE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	{Path: "console.gate_secret_file", Env: "CIRAK_CONSOLE_GATE_SECRET_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "console.allowed_identities", Env: "CIRAK_CONSOLE_ALLOWED_IDENTITIES", Guarded: true},

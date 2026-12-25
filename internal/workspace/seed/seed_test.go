@@ -1002,3 +1002,36 @@ func TestTheSeedStateIsTheMarkersWordAndAnUnreadableMarkerIsAnError(t *testing.T
 		t.Fatalf("relative: %v", err)
 	}
 }
+
+// reflogGit is the real git that, after its clone, leaves a reflog in the new .git as a git that ignored core.logAllRefUpdates=false would (review #1847 P3-W2-1).
+type reflogGit struct{ *ExecGit }
+
+func (g reflogGit) Run(ctx context.Context, spec projects.RunSpec) (projects.RunResult, error) {
+	res, err := g.ExecGit.Run(ctx, spec)
+	for _, a := range spec.Argv {
+		if a == "clone" && err == nil && res.ExitCode == 0 {
+			work := spec.Argv[len(spec.Argv)-1]
+			_ = os.MkdirAll(filepath.Join(work, ".git", "logs", "refs", "heads"), 0o755)
+			_ = os.WriteFile(filepath.Join(work, ".git", "logs", "HEAD"), []byte("0 0 root <root@host> 0 +0000\tclone: from "+work+"\n"), 0o644)
+		}
+	}
+	return res, err
+}
+
+// The removal of .git/logs is pinned on its own: the config switch is one defence, this is the other, and a git that wrote a reflog anyway must not leave it in the workspace.
+func TestAReflogThatGitWroteAnywayIsRemovedFromTheCopy(t *testing.T) {
+	aclOK(t)
+	r := newRig(t, nil)
+	r.real()
+	r.s.Git = reflogGit{realGit(t)}
+	r.fillSource(filepath.Join(r.root, "SENTINEL"))
+	if err := r.s.Seed(context.Background(), r.req()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.work, ".git", "logs")); err == nil {
+		t.Error(".git/logs survived the seed")
+	}
+	if r.marker() != "done" {
+		t.Errorf("marker %q", r.marker())
+	}
+}

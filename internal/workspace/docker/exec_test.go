@@ -604,6 +604,34 @@ func TestEveryConditionOfTheProofIsNeeded(t *testing.T) {
 	}
 }
 
+// FLAKE-PROOF (#1838): the positive control above failed one run in about fifteen under load, and the cause was the fake daemon, not the proof. The client sends its stdin EOF frame
+// right after Start; a script that never reads stdin leaves that frame unread in the fake's socket, and the fake used to close the hijacked connection like that: the kernel then
+// answers the client's next read with "connection reset by peer" after the marker, the stream is "not understood" and the proof is (correctly, fail closed) not given. A real daemon
+// ends a stream with a FIN after it has read what the client sent. This test makes the old interleaving certain instead of rare: the frame is written first and only then does the
+// script finish. It must hold the full proof on every run.
+func TestAFullProofSurvivesAClientFrameTheFakeNeverReads(t *testing.T) {
+	good := wsrun.Marker(wsrun.Result{Code: 0, GroupEmpty: true})
+	frameSent := make(chan struct{})
+	r := newExecRig(t, func(c *Config) { c.ClaudeReapWitness = sees(true) })
+	r.d.ExecScript = func(so, se, _ io.Writer) int {
+		<-frameSent // the script ends only after the client's EOF frame is in the socket, unread
+		_, _ = se.Write([]byte(good))
+		return 0
+	}
+	c, err := r.spawner(t).Start(r.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	close(frameSent)
+	x := waitExit(t, c, 20*time.Second)
+	if empty, _ := c.GroupEmpty(); x.Unknown || !empty {
+		t.Fatalf("the full proof with an unread client frame: exit %+v, group empty %v", x, empty)
+	}
+}
+
 // F7: the spawner asserts the rootless daemon (/info) before its first exec, like every other call.
 func TestTheSpawnerAssertsTheRootlessDaemonFirst(t *testing.T) {
 	r := newExecRig(t, nil)

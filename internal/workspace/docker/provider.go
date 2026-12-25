@@ -275,7 +275,7 @@ func (p *Provider) disk(t string) int {
 }
 
 func workspaceOf(r workspace.Record) workspace.Workspace {
-	return workspace.Workspace{ID: r.ID, Root: r.Root, Template: r.Template, Worker: r.Worker, Kind: "docker", Status: r.Status}
+	return workspace.Workspace{ID: r.ID, Root: r.Root, Template: r.Template, Worker: r.Worker, Kind: "docker", Status: r.Status, Binding: r.Binding}
 }
 
 func (p *Provider) put(ctx context.Context, r workspace.Record, st workspace.Status) (workspace.Record, error) {
@@ -327,7 +327,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	}
 	for _, r := range recs {
 		if r.ID == spec.ID {
-			if r.Root != spec.Root || r.Template != spec.Template || r.Worker != spec.Worker {
+			if r.Root != spec.Root || r.Template != spec.Template || r.Worker != spec.Worker || r.Binding != spec.Binding {
 				return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 			}
 			return workspaceOf(r), nil
@@ -385,7 +385,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		pxHosts = h
 	}
 	now := p.cfg.Now()
-	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now}
+	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding}
 	if plan != nil {
 		rec.Profile, rec.ProfileVersion, rec.ProfileFiles = plan.data.Name, plan.data.Version, plan.files
 	}
