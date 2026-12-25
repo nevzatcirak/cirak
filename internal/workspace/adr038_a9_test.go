@@ -131,7 +131,24 @@ func TestADR038A9TheSlicesCarryAnAcceptanceAndTheQuestionsStayQuestions(t *testi
 			t.Errorf("slice %s has no acceptance", id)
 		}
 	}
-	a9Need(t, "section 5", rec, "**TH1 (S): a shell prefix that needs no namespace", "`cirak-ws-clean`", "`CLAUDE_CODE_SHELL_PREFIX`", "removes a closed list of credential variables", "it never falls back to an unscrubbed shell", "carries it in its `env`", "**PR #1868's `ScrubEnv` must not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123);**", "`abad5bed`", "**TH1 is not credited with closing d until that live check is done.**", "**TH5 (L, blocked): the gateway**", "Do not build the gateway yet", "**UNVERIFIED for the real CLI until each layer's live check is done**")
+	a9Need(t, "section 5", rec, "**TH1 (S): a shell prefix that needs no namespace", "`cirak-ws-clean`", "`CLAUDE_CODE_SHELL_PREFIX`", "removes a closed list of credential variables", "it never falls back to an unscrubbed shell", "carries it in its `env`", "Merged #1868 (`82324ac`) does not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123); a Spec carrying it is refused**", "**TH1 is not credited with closing d until that live check is done.**", "**TH5 (L, blocked): the gateway**", "Do not build the gateway yet", "**UNVERIFIED for the real CLI until each layer's live check is done**")
+	// R1867-C2 P2-1: what exists today in main and what TH1 changes (four items), checked against the merged files
+	a9Need(t, "section 5, what exists today", rec, "**What exists today in `main` (merged #1868, `82324ac`), and what TH1 changes.**",
+		"`containerEnvRules`", "default-deny", "set `CLAUDE_CODE_SHELL_PREFIX` itself", "no `Spec` rule",
+		"`checkSingleSettings`", "`settingsRootOf`", "`DisallowUnknownFields`", "new fields and a new check", "shared with the host worker's argv",
+		"`rights: work`", "stays true until TH2", "appsbuild.go", "closed list", "rebuilding and pinning the parts volume again")
+	// R1867-C2 P3-3: the survivors, pinned
+	a9Need(t, "section 5, TH1 survivors", rec, "`ANTHROPIC_AUTH_TOKEN`", "together with a `Read(//proc/**)` deny rule (F21)", "`exec bash -c \"$1\"`", "does not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123)")
+	facts := a9Section(t, s, "## 2. Facts")
+	// R1867-C2 P3-2 and P3-3: F20's precedence order, and its premise as it is in this stack
+	a9Need(t, "F20", facts, "managed settings, command line, project local, shared project, user", "pinned read-only bind", "`--setting-sources user`", "only without the pinned file")
+	a9Need(t, "F1 re-read", facts, "Read again for task #1905", "match the quotes above word for word", "**UNVERIFIED** since #1889")
+	a9Need(t, "section 7, TH-DQ-5", a9Section(t, s, "## 7. DESIGN-QUESTIONs"), "nice to have")
+	for _, stale := range []string{"as of #1868 at `abad5bed`", "must not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (D123);**"} {
+		if strings.Contains(s, stale) {
+			t.Errorf("a sentence that merged #1868 made stale is back: %q", stale)
+		}
+	}
 	dq := a9Section(t, s, "## 7. DESIGN-QUESTIONs")
 	a9Need(t, "section 7", dq, "**TH-DQ-1:**", "**TH-DQ-2:**", "**TH-DQ-3:**", "**TH-DQ-4:**", "**TH-DQ-5:**", "`/etc/claude-code/managed-settings.json`, F20, outranking everything", "none is decided here")
 	a9Need(t, "the head", s, "# ADR-038 A9: keeping the Claude token away", "Status: **PROPOSED**", "**D119**", "task #1859", "It changes **no D-item**", "**Numbered A9:** A8 is WS-WRITE (D121", "**Corrected by task #1889 (D123):**", "must **not** be set for a run in a workspace")
