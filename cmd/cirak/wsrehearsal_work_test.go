@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,7 +117,8 @@ func TestRehearsalAWorkTemplateWritesAndRunsACommandAndAReadTemplateInTheSameBri
 		t.Fatal(err)
 	}
 	_, err = r.spawner().Start(runner.Spec{Path: "/opt/claude/bin/claude", Argv: argv, Env: []string{"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1"}, Dir: rdir})
-	if we, ok := err.(*workspace.Error); !ok || we.Reason != workspace.ReasonWorkOff {
+	var we *workspace.Error // the refusal is a StartRefusal wrapping the closed workspace error (R1868-C P3-2)
+	if !errors.As(err, &we) || we.Reason != workspace.ReasonWorkOff {
 		t.Fatalf("the work argv in a read workspace: %v", err)
 	}
 	for _, c := range r.runExecs() {
