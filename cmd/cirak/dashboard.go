@@ -21,6 +21,11 @@ import (
 // dashboard is enabled, so a disabled dashboard builds nothing and makes no native
 // request. A nil source (tests) serves the NullSource.
 func openDashboard(env func(string) string, source func() dashboard.Source) (*dashboard.Server, error) {
+	return openDashboardWith(env, source, nil)
+}
+
+// openDashboardWith is openDashboard with the workspace pages' reader (ADR-038 A6 TF1b): nil without the docker provider.
+func openDashboardWith(env func(string) string, source func() dashboard.Source, workspaces dashboard.WorkspacesSource) (*dashboard.Server, error) {
 	cfg, err := dashboard.ConfigFromEnv(env)
 	if err != nil {
 		return nil, err
@@ -49,7 +54,7 @@ func openDashboard(env func(string) string, source func() dashboard.Source) (*da
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), startNotices), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env)})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), startNotices), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env), Workspaces: workspaces})
 	if err != nil {
 		return nil, err
 	}

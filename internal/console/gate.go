@@ -590,6 +590,22 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	"/api/state/session/": matchStateSessionPath,
 	workersPrefix:         matchWorkerPath,
 	profilesPrefix:        matchProfilePath,
+	workspacesPrefix:      matchWorkspacePath,
+}
+
+// workspacesPrefix is the dashboard's workspace route (ADR-038 A6 TF1b); its page is GET /workspaces/{id} (the list is the exact route /workspaces). Read-only: no POST template exists.
+const workspacesPrefix = "/workspaces/"
+
+const tmplWorkspace = "/workspaces/{id}"
+
+var workspaceIDPattern = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
+
+// matchWorkspacePath accepts exactly "<id>" in the workspace ID's closed shape. The upstream path is built from it.
+func matchWorkspacePath(rest string) (string, string, string, bool) {
+	if !workspaceIDPattern.MatchString(rest) {
+		return "", "", "", false
+	}
+	return workspacesPrefix + rest, tmplWorkspace, "", true
 }
 
 // profilesPrefix is the dashboard's profile route (ADR-038 A2 HP1); its page is GET /profiles/{name} (the list is the exact route /profiles).

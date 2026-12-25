@@ -2,6 +2,7 @@ package console
 
 import (
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/dashboard"
@@ -73,9 +74,9 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 	wantExact := []string{
 		"/", "/api/audit", "/api/state", "/api/state/catalog", "/api/state/executions",
 		"/api/state/health", "/api/state/overview", "/audit", "/catalog", "/dashboard-audit.js", "/dashboard-connections.js", "/dashboard-detail.js",
-		"/dashboard-extensions.js", "/dashboard-list.js", "/dashboard-profiles.js", "/dashboard-transcript.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/profiles", "/sessions", "/theme.js",
+		"/dashboard-extensions.js", "/dashboard-list.js", "/dashboard-profiles.js", "/dashboard-transcript.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/profiles", "/sessions", "/theme.js", "/workspaces",
 	}
-	wantPrefixes := []string{"/api/session/", "/api/state/session/", "/profiles/", "/session/", "/workers/"}
+	wantPrefixes := []string{"/api/session/", "/api/state/session/", "/profiles/", "/session/", "/workers/", "/workspaces/"}
 	if !equal(exact, wantExact) {
 		t.Fatalf("exact routes\n gate: %v\n want: %v", exact, wantExact)
 	}
@@ -84,5 +85,18 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 	}
 	if len(aheadRoutes) != 0 { // ADR-041 T5: the dashboard serves the transcript script, so nothing is named ahead of it any more
 		t.Fatalf("routes named ahead of the dashboard: %v", aheadRoutes)
+	}
+}
+
+// ADR-038 A6 TF1b: /workspaces/{id} is a read route with the workspace ID's closed shape and no other; there is no write template for workspaces yet.
+func TestTheWorkspacePrefixAcceptsOnlyAWorkspaceID(t *testing.T) {
+	good := "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if p, tm, _, ok := matchWorkspacePath(good); !ok || p != "/workspaces/"+good || tm != "/workspaces/{id}" {
+		t.Errorf("%q: %q %q %v", good, p, tm, ok)
+	}
+	for _, bad := range []string{"", "x", good + "/", good + "/start", "../profiles", "WS_AAAAAAAAAAAAAAAAAAAAAAAAAA", "ws_" + strings.Repeat("a", 27), "ws_" + strings.Repeat("1", 26), good + "?x=1", " " + good} {
+		if _, _, _, ok := matchWorkspacePath(bad); ok {
+			t.Errorf("%q was accepted", bad)
+		}
 	}
 }
