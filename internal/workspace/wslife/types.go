@@ -26,6 +26,19 @@ type Activity struct {
 	Running, Submitting, WaitingForPermission, Unknown int
 	GuardHeld                                          bool
 	LastActive                                         time.Time
+	// Left is how many processes the last work run of the workspace left behind and that have not ended with a stop of the workspace since (D122): a dev server. It never makes the
+	// workspace busy; it only lengthens the idle time, up to LeftoverIdleMinutes.
+	Left int
+}
+
+// LeftoverIdleMinutes is the idle time of a workspace whose last work run left processes behind (D122): the configured idle time or this, whichever is longer. A dev server the person
+// is using is not stopped in ten minutes; one nobody has used for four hours is. A leftover alone never keeps a workspace up longer than this after its last activity, and the
+// number is the Manager's, not a setting (a setting is a later key).
+const LeftoverIdleMinutes = 240
+
+// LeftoverForgetter is the optional half of Evidence that forgets what a run left behind once the workspace was stopped (the stop ended it).
+type LeftoverForgetter interface {
+	ForgetLeftover(id workspace.ID)
 }
 
 // Evidence is where the Manager reads Activity.

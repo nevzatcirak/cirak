@@ -34,6 +34,7 @@ const lifeStartTimeout = 3 * time.Minute
 
 type workspaceCount struct {
 	submitting, running, unknown int
+	left                         int // D122: the most a work run left behind since the workspace was last stopped (a later run does not see the earlier one's leftovers, so it never lowers this)
 	last                         time.Time
 }
 
@@ -71,7 +72,16 @@ func (a *workspaceActivity) Activity(_ context.Context, id workspace.ID) (wslife
 	if c == nil {
 		return wslife.Activity{}, nil
 	}
-	return wslife.Activity{Running: c.running, Submitting: c.submitting, Unknown: c.unknown, GuardHeld: c.unknown > 0, LastActive: c.last}, nil
+	return wslife.Activity{Running: c.running, Submitting: c.submitting, Unknown: c.unknown, GuardHeld: c.unknown > 0, LastActive: c.last, Left: c.left}, nil
+}
+
+// ForgetLeftover is wslife.LeftoverForgetter: the workspace was stopped, and what a run left in its container ended with it.
+func (a *workspaceActivity) ForgetLeftover(id workspace.ID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if c := a.m[id]; c != nil {
+		c.left = 0
+	}
 }
 
 // lifeSpawner is the Spawner of the Bridge once the lifecycle manager is on: a run in a workspace's work directory goes through Manager.Prompt (start the workspace and wait for it
@@ -158,6 +168,8 @@ func (c *trackedChild) Wait() runner.Exit {
 			w.running--
 			if x.Unknown {
 				w.unknown++
+			} else if x.Left > w.left {
+				w.left = x.Left
 			}
 		})
 	})

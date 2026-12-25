@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -474,9 +475,29 @@ func (d *Daemon) SetState(name, state string) {
 
 // closeStop ends the fake long-running processes of a container (d.Mu held).
 func (d *Daemon) closeStop(name string) {
+	d.killProcs(name)
 	if ch, ok := d.stopCh[name]; ok {
 		close(ch)
 		delete(d.stopCh, name)
+	}
+}
+
+// killProcs ends the real processes that the container's execs started (the marked ones of top.go: a leftover of a run, a `setsid` one included): a container that stops takes every
+// process in it with it (D122: the stop of a workspace ends what a run left behind). d.Mu is held.
+func (d *Daemon) killProcs(name string) {
+	ids := map[string]bool{}
+	for id, e := range d.Execs {
+		if e != nil && e.Container == name {
+			ids[id] = true
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	for _, pr := range realProcs() {
+		if ids[pr.exec] {
+			_ = syscall.Kill(pr.pid, syscall.SIGKILL)
+		}
 	}
 }
 

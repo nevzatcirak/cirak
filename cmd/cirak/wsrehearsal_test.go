@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -106,7 +107,37 @@ func rehearsalClaude() int {
 	}
 	reply := fmt.Sprintf("seen %d earlier turn(s) in %s", earlier, ccwd)
 	wrote, ran := false, false
-	if prompt == "write a file and run a command" && mode == "dontAsk" && slicesHas(tools, "Bash") && slicesHas(tools, "Write") { // a work run (WS-WRITE): the work tool set under dontAsk, as the init event reports it
+	if prompt == "download a module and start a server" && mode == "dontAsk" && slicesHas(tools, "Bash") { // D122 with HOME-CACHE: one run writes its cache AND leaves a dev server behind
+		f := filepath.Join(os.Getenv("GOMODCACHE"), "example.com", "m@v1.0.0", "go.mod")
+		ok := os.MkdirAll(filepath.Dir(f), 0o770) == nil && os.WriteFile(f, []byte("module example.com/m\n"), 0o660) == nil
+		srv := exec.Command(os.Args[0])
+		srv.Dir, srv.Env = cwd, append(os.Environ(), "DOCKER_HELPER=rehearsal-server")
+		started := srv.Start() == nil
+		for i := 0; started && i < 200; i++ {
+			if _, err := os.Stat(filepath.Join(cwd, "server.port")); err == nil {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		reply = fmt.Sprintf("%s; downloaded=%v server started=%v", reply, ok, started)
+	} else if prompt == "use the module and reach the server" { // the next prompt finds both: the module in the cache and the server the earlier run left
+		f := filepath.Join(os.Getenv("GOMODCACHE"), "example.com", "m@v1.0.0", "go.mod")
+		if b, err := os.ReadFile(f); err == nil && strings.Contains(string(b), "example.com/m") && os.Getenv("GOMODCACHE") != "" {
+			reply += "; found=true"
+		} else {
+			reply += "; found=false"
+		}
+		reply += "; no server"
+		if b, err := os.ReadFile(filepath.Join(cwd, "server.port")); err == nil {
+			if c, err := net.DialTimeout("tcp", "127.0.0.1:"+strings.TrimSpace(string(b)), time.Second); err == nil {
+				_ = c.SetDeadline(time.Now().Add(time.Second))
+				buf := make([]byte, 16)
+				n, _ := c.Read(buf)
+				_ = c.Close()
+				reply = fmt.Sprintf("%s; server says %s", strings.TrimSuffix(reply, "; no server"), strings.TrimSpace(string(buf[:n])))
+			}
+		}
+	} else if prompt == "write a file and run a command" && mode == "dontAsk" && slicesHas(tools, "Bash") && slicesHas(tools, "Write") { // a work run (WS-WRITE): the work tool set under dontAsk, as the init event reports it
 		wrote = os.WriteFile(filepath.Join(cwd, "made.txt"), []byte("written by the run\n"), 0o644) == nil
 		ran = exec.Command("/bin/sh", "-c", "echo ran > ran.txt").Run() == nil
 		reply = fmt.Sprintf("%s; wrote=%v ran=%v", reply, wrote, ran)
@@ -136,6 +167,28 @@ func rehearsalClaude() int {
 		sh.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 		out, _ := sh.Output()
 		reply += "; last commit: " + strings.TrimSpace(string(out))
+	} else if prompt == "start a server" && mode == "dontAsk" && slicesHas(tools, "Bash") { // D122: a work run leaves a dev server behind: a child of the run's own group that outlives it
+		srv := exec.Command(os.Args[0])
+		srv.Dir, srv.Env = cwd, append(os.Environ(), "DOCKER_HELPER=rehearsal-server")
+		ok := srv.Start() == nil
+		for i := 0; ok && i < 200; i++ { // the server says where it listens by writing its port file
+			if _, err := os.Stat(filepath.Join(cwd, "server.port")); err == nil {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		reply = fmt.Sprintf("%s; server started=%v", reply, ok)
+	} else if prompt == "reach the server" { // the next prompt: a client of the server the earlier run started
+		reply += "; no server"
+		if b, err := os.ReadFile(filepath.Join(cwd, "server.port")); err == nil {
+			if c, err := net.DialTimeout("tcp", "127.0.0.1:"+strings.TrimSpace(string(b)), time.Second); err == nil {
+				_ = c.SetDeadline(time.Now().Add(time.Second))
+				buf := make([]byte, 16)
+				n, _ := c.Read(buf)
+				_ = c.Close()
+				reply = fmt.Sprintf("%s; server says %s", strings.TrimSuffix(reply, "; no server"), strings.TrimSpace(string(buf[:n])))
+			}
+		}
 	} else if prompt == "what files are here" {
 		names := ""
 		if es, err := os.ReadDir(cwd); err == nil {

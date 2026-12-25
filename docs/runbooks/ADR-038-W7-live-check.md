@@ -874,6 +874,26 @@ Recorded in: `docs/evidence/ADR038_EVIDENCE_<date>.md`, the line `8.4`.
 
 Verdict line: `8.4: gate opened after 8.1 shape <n>, profile with a secret created yes|no, closed again yes|no`.
 
+### 8.5 A work run's leftover (D122, ADR-038 A8 section 6a)
+
+**RUNNABLE**. Who: `cirak` (through the Cirak MCP tools and the console's Stop). Console: no (the run and its status are the MCP's; the console's Stop is what step 5 uses). Only in a workspace of a template with `rights: work` (WS-WRITE), with the Bridge of this release and the volume rebuilt and pinned again (the wrapper is on it).
+
+1. Ask the session: "start `python3 -m http.server 8099` in the background with `nohup` and answer when it listens". The run must end `completed`, not `unknown`; `get_execution_status` must say
+   `left_processes: 1` (or more: the server's shell may stay); `get_session` must not say its guard is held.
+2. Send a second prompt at once ("fetch `http://127.0.0.1:8099/` and say the first line"): it runs and reaches the server.
+3. In the container: the server's pid is in `docker top`, its parent is the container's first process, and nothing signalled it (its start time is the one of step 1).
+4. Ask the session to start the same server so that it keeps the run's stdout (`python3 -m http.server 8099 &` with no redirection) and write one line to the console per request: the run ends the
+   same way (the wrapper waits at most 200 ms for the pipe); fetch the page twice and look for the server's own line or for its end by SIGPIPE: **record which**.
+5. Stop the workspace from the console: the server is gone. Start it again: a prompt that fetches the page fails to connect.
+6. An idle workspace with a leftover is stopped after 240 minutes of silence, not ten (the configured idle time is shorter): check the lifecycle's audit line `idle_stop` and its time.
+7. Ask for a nested `claude -p` left running in the background on the same session's transcript: the next run's start is refused `workspace_session_held` (the holder check), and the run that
+   left it was `unknown`. If it ended `completed`, the agent's holder scan did not see it: record it.
+8. D126: a **copied** Claude binary left running in the work directory (`cp $(which claude) /tmp/c && setsid /tmp/c -p --resume <uuid> ...`) and a Claude **started later** by a leftover (`(sleep 60; claude -p ...) &`): the run ends `completed`; the agent does not see either (expected, A8 6a). Record whether the next prompt then meets a second writer on the transcript; the record accepts it for trusted repositories only.
+
+PASS: steps 1, 2, 5 and 6 as written; steps 4 and 7 are recorded whichever way they go (they decide whether the wrapper must hand its pipes to a drain, and whether the holder scan is enough).
+
+Verdict line: `8.5: left_processes <n>, next prompt reached the server yes|no, stop ended it yes|no, pipe held by the server ended it yes|no, nested claude refused yes|no, copied or later claude seen yes|no, idle 240 minutes yes|no`.
+
 ## Cleanup
 
 Who: `cirak-ws` for Docker, `cirak` for its files, root only for what root created.
@@ -936,6 +956,7 @@ Every step, and whether a console path should replace the terminal for it once t
 | 8.2 | `apiKeySource` and a run under the token | yes (the profile page could show the last `apiKeySource`) |
 | 8.3 | OpenCode's config path and keys | no (once per pinned OpenCode) |
 | 8.4 | open the secrets gate | no (a host setting by design: the console must not open the gate it is gated by) |
+| 8.5 | a work run's leftover (D122) | no (the run and its status are the MCP's; Stop is already a console action) |
 
 ## Appendix A. The hand steps of Part A (what `scripts/ops/workspace-host.sh` does)
 

@@ -197,7 +197,8 @@ func warnWorkRights(rep *report, ts *workspace.Templates) {
 		if t, ok := ts.Lookup(n); ok && t.Writes() {
 			rep.warn("workspace template %s has rights work (D119): a Claude session in its workspaces may write files and run commands there, and the container is the only boundary: no tool sandbox, no read-only mode; "+
 				"it can read what the container's user can read (the workspace tree, its Claude token as a file and in the environment of its commands, and its profile files), and reach what its egress proxy allows; it gets no push right; "+
-				"a process a run leaves behind (a dev server, nohup, setsid) holds the session's guard until the Bridge restarts (the next prompt meets a held guard); a workspace made before this key keeps the rights it was made with", n)
+				"a process a run leaves behind (a dev server, nohup, setsid) stays in the workspace and does not hold the session (D122): the run ends as completed, the result says how many processes stayed, the next prompt works, "+
+				"and the workspace's stop ends them (an idle workspace with one is stopped after the configured idle time or 240 minutes, whichever is longer); a workspace made before this key keeps the rights it was made with", n)
 		}
 	}
 }

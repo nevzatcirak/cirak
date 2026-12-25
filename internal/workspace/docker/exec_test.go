@@ -75,6 +75,15 @@ func dockerHelper(mode string) int {
 		}
 		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","pid":` + strconv.Itoa(cmd.Process.Pid) + "}\n")
 		return 0
+	case "leftover-group": // D122: the same dev server, left in the run's own process group (`cmd &`), with no pipe of the run's
+		_, _ = io.ReadAll(os.Stdin)
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "DOCKER_HELPER=sleep")
+		if err := cmd.Start(); err != nil {
+			return 2
+		}
+		_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","pid":` + strconv.Itoa(cmd.Process.Pid) + "}\n")
+		return 0
 	case "cache-write", "cache-read": // HOME-CACHE: a run's tool writes (or reads) what its cache variables name, and says what the environment gave it
 		_, _ = io.ReadAll(os.Stdin)
 		out := map[string]any{"type": "result", "subtype": "success"}

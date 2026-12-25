@@ -19,6 +19,9 @@ type Exit struct {
 	Code    int
 	Signal  string // non-empty when the child died of a signal
 	Unknown bool   // the status could not be obtained
+	// Left is how many processes of a WORK run stayed in its workspace after the run ended (D122: a dev server, `nohup`, `setsid`). Only a work run in a workspace's container ever sets it;
+	// it is a number, never a name or a command line, and it is not a leftover of the run's own group: the run itself is proven ended.
+	Left int
 }
 
 // Signal is a signal the runner sends to the child's process group: SigInt (the §3

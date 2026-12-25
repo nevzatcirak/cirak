@@ -89,11 +89,34 @@ says so.
 
 ## 6a. What is left behind, and what this record does not claim
 
-- **A process a run leaves behind** (`nohup x &`, a dev server, `setsid`): the wrapper waits up to its group wait at a normal end and signals nothing; the witness (the daemon's process list)
-  sees a process that is neither the run's nor in the baseline, so the end is **not proven**, the run is `UNKNOWN_OUTCOME` and its **guard stays held** (A7 section 5): the next `send_prompt` to
-  that session meets a held guard until the Bridge restarts. Under D119 this is availability and bookkeeping, not an escape: the container is still the boundary. Another session of the same
-  workspace is not held (the leftover is in its baseline). An interrupt reaches the run's process group, not a `setsid` process. `config check` says so for every work template. This slice
-  does **not** change A7 section 5's guard release and does not make the wrapper end the group: that is **WS-WRITE-DQ-4**.
+- **A process a run leaves behind** (`nohup x &`, a dev server, `setsid`), **D122** (the answer to WS-WRITE-DQ-4, built in #1902). For a **work** run only, the run ends as **proven** when (1) the
+  wrapper reaped the CLI itself and ended normally with its marker (its exit 0; the marker's group may say `busy`), and (2) the workspace agent then answers a **fresh "none"** for Claude holders
+  of the run's directory, which is the check that already stands before every start: a second CLI on the same transcript is what the guard is for. The run is then an ordinary completed run, its
+  guard is released, the next `send_prompt` works, and the result and `get_execution_status` carry **`left_processes`**: how many processes stayed (the daemon's list of the container minus the
+  run's own, the Bridge's own execs, the baseline and lone zombies; or the wrapper's own count of its group when the list cannot be read; a number, never a name or a command line, omitted when
+  none stayed). Every other case keeps A7: no marker, a wrapper that did not exit 0, an agent that cannot answer or finds a holder, a marker that says nothing stayed while the list cannot be
+  read or disagrees, a read-only run, a host run: the end is **not proven**, the run is `UNKNOWN_OUTCOME` and its **guard stays held** (A7 section 5). Nothing is killed and nothing is signalled:
+  what stayed belongs to the workspace.
+  - *When the agent is not asked.* One path releases the guard without the agent: the marker says the group is busy and the daemon's own process list, read fresh and stable, says **nothing**
+    of the run is left (the independent evidence agrees the group is gone, so there is no second CLI to find). Every path that leaves something running asks the agent (R1907-D P3-1).
+  - *What the agent's "none" does not cover (D126).* The agent finds a Claude by its installed binary: a copied or renamed Claude binary, or a Claude that a leftover starts **later** (a
+    `sleep 600; claude ...` left behind), is not seen by it and not by any check at the instant of the next start; such a process can write the same transcript as a later run. What it can do is
+    what a work run can already do in the foreground inside the container (D119): damage its own session's transcript and the workspace, never another workspace or the host. D122 is for
+    **trusted repositories and prompts only**; this record does not claim that a second Claude on one transcript is impossible after a release. (R1907-D P2-1, answered by D126.)
+  - *The wrapper.* It stops waiting for its group once the group's live members have not changed for one second (`Options.Settle`), not for the whole group wait, and after the CLI was reaped it
+    never signals what is left of the group: not the deadline that falls late, not an interrupt or terminate frame that arrives late, not the stop that follows them. Its marker says
+    `group=busy left=N` (N from 1; no count when the group is empty; an older wrapper's marker has none and is read as before).
+  - *The output pipes.* A leftover that inherited the run's stdout or stderr keeps the wrapper from reading their end: the wrapper waits at most 200 ms for them, closes its read ends and writes the
+    marker as the last line, so the Bridge's stream ends cleanly with the marker and the CLI's own output is complete. The leftover is not given a reader: its next write to such a pipe gets
+    EPIPE (SIGPIPE ends a process that does not ignore it). The CLI's shell commands are not expected to use the wrapper's pipes (**UNVERIFIED** against the real CLI: if the live check shows
+    a server ended by its first log line, the wrapper must hand its pipes to a drain).
+  - *The next run* takes the leftovers into its baseline (A7): they are not its own, do not hold it and are not counted for it; its interrupt and terminate reach its own process group only, and
+    no run ever signals a leftover.
+  - *Stop and idle.* The stop of the workspace ends what stayed (the container's processes end with it). A leftover never makes a workspace busy and never keeps it up for ever: a workspace whose
+    last work run left processes is idle-stopped after the configured idle time or **240 minutes** (`wslife.LeftoverIdleMinutes`), whichever is longer, counted from its last activity; the stop
+    forgets the count. The count is the Bridge's memory: after a Bridge restart the ordinary idle time applies.
+  - Under D119 this is availability and bookkeeping, not an escape: the container is still the boundary. Another session of the same workspace was never held (the leftover is in its baseline).
+    `config check` says all of it for every work template.
 - **One uid, one trust domain** (A7): a work shell can hide or rename a process from the agent's `/proc` holder scan, and can leave and return around the reap proof. The consequence stays inside
   the workspace (two writers on one transcript); it is the same trust domain A7 already names.
 - **Re-widening.** The rights are the label and the template, the lesser of the two at the time of each run. A template narrowed to `read` and later set to `work` again gives the work rights
@@ -118,9 +141,9 @@ says so.
 - **WS-WRITE-DQ-3: limits for coding runs.** A coding run needs more turns than a read-only one. This PR keeps the read-only defaults so nothing widens silently; a template-level `max_turns`
   would be a second key and is left to the maintainer.
 
-- **WS-WRITE-DQ-4: a work run that leaves a process behind holds its session's guard** (6a). Should the wrapper end the run's process group at the end of a work run, and should A7 section 5's held
-  guard be released on a proof that the workspace was stopped? Both change A7 and are the maintainer's. **Recommendation:** release on a stop-of-the-workspace proof (it is a proof, the
-  process cannot survive its container) and leave the wrapper alone: ending the group would kill a dev server the person asked for; until then the warning and this record say it.
+- **WS-WRITE-DQ-4 (answered by D122, built in #1902): a work run that leaves a process behind does not hold its session** (6a). The recommendation of this record's first version (release on a
+  proof, leave the wrapper's group alone) is what D122 decided, with the proof of 6a (the wrapper's own normal end and the agent's fresh "none") in place of a stop-of-the-workspace proof, and an
+  idle limit for what stays.
 
 ## 8. Tests, and a note on conflicts
 

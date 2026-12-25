@@ -37,6 +37,9 @@ const Sep = 0x1e
 
 const markerHead = "\x1ecirak-ws-run reaped "
 
+// MaxLeft bounds the count a marker may carry (a larger count is written as this number, and a larger one in a marker is not a marker).
+const MaxLeft = 4096
+
 // SandboxActive is the line the sandbox probe prints when bubblewrap could build its namespaces inside the container (ADR-038 U6).
 const SandboxActive = "cirak-ws-run: sandbox active"
 
@@ -76,6 +79,9 @@ type Result struct {
 	Code       int
 	Signal     int
 	GroupEmpty bool
+	// Left is the number of live processes of the child's group that stayed after the child was reaped (D122): a dev server, a `nohup`, a `cmd &`. It is only ever counted when the group
+	// stayed, and says nothing of a process outside the group (a `setsid`), which the Bridge sees from outside. Zero is "none counted", never "none".
+	Left int
 }
 
 // Marker is the wrapper's last stderr line.
@@ -83,6 +89,9 @@ func Marker(r Result) string {
 	g := "busy"
 	if r.GroupEmpty {
 		g = "empty"
+	}
+	if r.Left > 0 { // D122: the count follows only when something stayed; every other marker is the line it always was
+		return fmt.Sprintf("%sexit=%d signal=%d group=%s left=%d\n", markerHead, r.Code, r.Signal, g, r.Left)
 	}
 	return fmt.Sprintf("%sexit=%d signal=%d group=%s\n", markerHead, r.Code, r.Signal, g)
 }
@@ -94,8 +103,16 @@ func ParseMarker(line string) (Result, bool) {
 		return Result{}, false
 	}
 	f := strings.Fields(line[len(markerHead):])
-	if len(f) != 3 || !strings.HasPrefix(f[0], "exit=") || !strings.HasPrefix(f[1], "signal=") || !strings.HasPrefix(f[2], "group=") {
+	if len(f) != 3 && len(f) != 4 || !strings.HasPrefix(f[0], "exit=") || !strings.HasPrefix(f[1], "signal=") || !strings.HasPrefix(f[2], "group=") {
 		return Result{}, false
+	}
+	left := 0
+	if len(f) == 4 { // D122: `left=N`, N from 1 to MaxLeft, only on a busy group
+		n, err := strconv.Atoi(strings.TrimPrefix(f[3], "left="))
+		if !strings.HasPrefix(f[3], "left=") || err != nil || n < 1 || n > MaxLeft || f[2] != "group=busy" {
+			return Result{}, false
+		}
+		left = n
 	}
 	code, err1 := strconv.Atoi(f[0][5:])
 	sig, err2 := strconv.Atoi(f[1][7:])
@@ -103,5 +120,5 @@ func ParseMarker(line string) (Result, bool) {
 	if err1 != nil || err2 != nil || code < 0 || code > 255 || sig < 0 || sig > 64 || g != "empty" && g != "busy" {
 		return Result{}, false
 	}
-	return Result{Code: code, Signal: sig, GroupEmpty: g == "empty"}, true
+	return Result{Code: code, Signal: sig, GroupEmpty: g == "empty", Left: left}, true
 }

@@ -43,6 +43,8 @@ func e2eClaude(mode string) int {
 	switch mode {
 	case "rehearsal": // the whole-path rehearsal of task #1842 (wsrehearsal_test.go)
 		return rehearsalClaude()
+	case "rehearsal-server": // D122: the dev server a work run leaves behind (wsrehearsal_leftover_test.go)
+		return rehearsalServer()
 	case "true": // the fake daemon's sandbox probe: bubblewrap and socat of the image answer yes (dockerfake ProbeMode, as in internal/workspace/docker's helper)
 		return 0
 	case "false":
