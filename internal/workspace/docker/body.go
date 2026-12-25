@@ -12,12 +12,14 @@ import (
 // than the workspace's own, a PID or user namespace, an extra security option or a bind list, so a body cannot carry them. The default seccomp profile stays on (no SecurityOpt);
 // `no-new-privileges` is added once U5 is settled.
 type ContainerBody struct {
-	Image      string            `json:"Image"`
-	User       string            `json:"User"`
-	Labels     map[string]string `json:"Labels"`
-	Env        []string          `json:"Env,omitempty"`
-	Cmd        []string          `json:"Cmd,omitempty"`
-	HostConfig hostConfig        `json:"HostConfig"`
+	Image  string            `json:"Image"`
+	User   string            `json:"User"`
+	Labels map[string]string `json:"Labels"`
+	Env    []string          `json:"Env,omitempty"`
+	Cmd    []string          `json:"Cmd,omitempty"`
+	// Entrypoint is set only to the EMPTY list: an image's own ENTRYPOINT must not wrap the main process the provider names (IDLE-MAIN). nil leaves the field out of the body.
+	Entrypoint *[]string  `json:"Entrypoint,omitempty"`
+	HostConfig hostConfig `json:"HostConfig"`
 }
 
 type hostConfig struct {
@@ -88,7 +90,7 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 		// VP1: Cirak's parts, read-only at a fixed path: a workspace can never write the volume, and any image works
 		m = append(m, mount{Type: "bind", Source: appsDir, Target: AppsMount, ReadOnly: true})
 	}
-	return ContainerBody{
+	body := ContainerBody{
 		Image:  t.Image,
 		User:   user,
 		Labels: map[string]string{"cirak.workspace": string(id), "cirak.bridge": bridgeID},
@@ -97,4 +99,13 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 			PidsLimit: t.PIDs, Memory: int64(t.MemoryMiB) << 20, NanoCpus: int64(t.CPUs) * 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"}, Mounts: m,
 		},
 	}
+	if appsDir != "" {
+		// IDLE-MAIN (D118): the container's main process is the wrapper's `idle` from the volume, never the image's own command (a Debian image's `bash` ends at once without a terminal)
+		// and never its ENTRYPOINT: the provider names the process, so no image has to.
+		body.Cmd, body.Entrypoint = []string{WrapperPath, wsrun.IdleCommand}, noEntrypoint()
+	}
+	return body
 }
+
+// noEntrypoint is the empty entrypoint list: a body that sets it and a Cmd runs exactly that Cmd.
+func noEntrypoint() *[]string { return &[]string{} }

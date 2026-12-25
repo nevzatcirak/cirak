@@ -110,6 +110,7 @@ func TestCodeServerHasNoEndpointWithoutTheAppTheMechanismOrTheConfiguration(t *t
 	ctx := context.Background()
 	// a template that does not enable code_server
 	r := newCSRig(t, nil)
+	r.d.ImageStays = true // `plain` has no part of ours, so no main process of ours (IDLE-MAIN)
 	if _, err := r.p.Create(ctx, workspace.Spec{ID: wsA, Root: "/srv/work/proj", Template: "plain"}); err != nil {
 		t.Fatal(err)
 	}
@@ -263,6 +264,7 @@ func TestStartOpensTheCodeForwarder(t *testing.T) {
 	}
 	// a template without the app opens none
 	r2 := newCSRig(t, nil)
+	r2.d.ImageStays = true // `plain` has no part of ours, so no main process of ours (IDLE-MAIN)
 	if _, err := r2.p.Create(context.Background(), workspace.Spec{ID: wsA, Root: "/srv/work/proj", Template: "plain"}); err != nil {
 		t.Fatal(err)
 	}

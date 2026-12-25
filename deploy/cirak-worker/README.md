@@ -5,6 +5,8 @@ pin. Nothing here contacts a daemon on its own, installs anything on the host or
 
 ## What is in the image, and what is not
 
+**A workspace's container does not run this image's own command** (ADR-038 7.3, IDLE-MAIN): the provider names `cirak-ws-run idle` from the parts volume and clears the `ENTRYPOINT`. The image's `CMD ["sleep","infinity"]` is a second line only, for a by-hand `docker run`.
+
 `Containerfile`: a Debian base **pinned by digest**, `git`, `gh`, `ca-certificates`, `ripgrep`, `jq`, `bubblewrap` and `socat` (the wrapper `cirak-ws-run` execs `/usr/bin/bwrap` and `/usr/bin/socat`),
 `gcc` and `libc6-dev` (`go test -race` needs cgo), and Go from go.dev, **verified against a sha256 you give**. The user is `10001:10001` (numeric, not root: the provider refuses any other), `HOME` is
 `/home/ws`, `GOTOOLCHAIN=local` (a workspace has no route out). It builds for the architecture of the machine it is built on (arm64 or amd64).

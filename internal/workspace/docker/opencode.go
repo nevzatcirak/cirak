@@ -171,6 +171,7 @@ func proxyEnv(b ContainerBody, id workspace.ID) ContainerBody {
 func openCodeBody(b ContainerBody, id workspace.ID) ContainerBody {
 	b = proxyEnv(b, id)
 	b.Cmd = []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"}
+	b.Entrypoint = noEntrypoint() // IDLE-MAIN: an image's ENTRYPOINT would receive the command as its arguments, so `opencode` would not be the main process
 	return b
 }
 
