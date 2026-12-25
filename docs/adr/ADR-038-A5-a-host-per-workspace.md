@@ -479,3 +479,21 @@ bounds and the 20 requests per second are **starting values** chosen here to be 
   name, writes the record, and writes the new token file **last**, so a token never names a record that does not say so. (3) An unreadable record is **never overwritten** by a change (every
   change answers `ErrUnreadable`); it stays closed until the operator removes it. (4) The package logs nothing: "logged once" of section 4 is the caller's (PT6, PT7).
 - **Not wired yet:** nothing calls the store (the ports socket PT4, the provider PT6, the gate PT7 and the MCP tools PT10 will). No D-item was changed.
+
+## As built: PT5, the wrapper's half (task #1812)
+
+- **`cirak-ws-run relay <port>`** reaches one of the Bridge's two own ports (`RelayPorts`, `4096` and `8080`, as before) **or an application port of the rule** (`portrule.AppText`, the one
+  function the record holds ports to): 3.2's closed list is widened by the rule, not replaced by it (PT5-DQ-1 below). Anything else is still `refuse`, exit 125, nothing dialled. It dials
+  `127.0.0.1:<port>` and, **only when that fails**, `[::1]:<port>` (`RelayHost6`); both failing is the one fixed line and exit 1, with no address printed. A test runs the relay over every row
+  of `internal/workspace/portrule/testdata/rule.txt`, the table the rule and the record are tested against.
+- **`cirak-ws-run listening`** (no argument; anything else is 125) reads `/proc/net/tcp` and `/proc/net/tcp6` of the container's own network namespace and prints the local ports in
+  state `0A` (LISTEN) that the rule accepts, sorted, each once, at most 32, one per line, nothing else (no address, process or inode); no readable table is exit 1 and one fixed line, an empty
+  answer is exit 0. Nothing calls it yet (the card's **Scan**, PT9).
+- **`cirak-ws-run version` prints `cirak-ws-run 2`**: the start probe (VP1) asks for exit 0 only, so an old volume still starts workspaces, and the number is how the operator tells the two
+  wrappers apart. The runbook (`docs/runbooks/ADR-038-A1-docker-live-check.md` 3.3) says how to see which wrapper a volume holds, that an old one answers `relay 3000` and `listening` with
+  `refused command line` and exit 125 (fail closed), and that a workspace keeps the directory its container was made with (`Start` reuses the container).
+- **PT5-DQ-1 (DESIGN-QUESTION).** Section 3.2 says the closed list "is replaced by a rule" that refuses 4096 and 8080, and that the wrapper refuses them. Read literally, that would end the
+  relays the Bridge uses today for OpenCode (4096) and the editor (8080, task #1742), which go through this same subcommand. PT5 keeps the two in the wrapper's closed list and refuses them
+  **as application ports** (the record can never name them, PT3), which is what the rest of 3.2 asks for ("the console cannot open an OpenCode or code-server port as an application").
+  Whether the editor and OpenCode should move to a subcommand of their own, so that `relay` takes application ports only, is the maintainer's choice; nothing of a D-item was changed.
+- **Not changed:** the provider's own closed list (`relayUpstream`, `upstream.go:45`) still opens only 4096 and 8080, so no application port is reachable until PT6 changes both layers together.

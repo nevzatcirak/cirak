@@ -33,9 +33,11 @@ type Options struct {
 	ProbeCmd     []string
 	// TokenFile is where this process reads the token file (ADR-038 A2 HP3, option A); empty means ClaudeTokenFile, the only path the command line may name. Tests give their own.
 	TokenFile string
-	// Dial is how `relay` reaches its port (ADR-038 A3 UP1); nil means the real dial. The relay asks it for exactly "tcp" and 127.0.0.1:<port> of the closed list, nothing else:
-	// it is the seam for tests, which answer that one address with a listener of their own.
+	// Dial is how `relay` reaches its port (ADR-038 A3 UP1); nil means the real dial. The relay asks it for exactly "tcp" and 127.0.0.1:<port>, then [::1]:<port> only when that
+	// failed (A5 PT5), nothing else: it is the seam for tests, which answer those addresses with a listener of their own.
 	Dial func(network, addr string) (net.Conn, error)
+	// ProcNet is the socket tables `listening` reads (A5 PT5); nil means ProcNetTables, the container's own. Tests give fixtures.
+	ProcNet []string
 	// RepairDir is the transcript tree whose group read bits the wrapper repairs while a run lives and before its end marker (CONTAINER-UID, repair_linux.go); empty: none. RepairTick is
 	// the pass interval, zero means half a second.
 	RepairDir  string
@@ -83,8 +85,9 @@ const MaxDeadline = 7 * 24 * 3600
 // Run is the wrapper. argv is `run --deadline-seconds N -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code: 0 when it reaped the child and
 // wrote its marker (the child's own code, 128+n for a signal, is in the marker), 125 for a command line it refuses (nothing started) or a child whose status it could not
 // read, 127 for a child that did not start.
-// VersionLine is what `cirak-ws-run version` prints: the provider runs it in a started workspace to prove the wrapper runs from the volume in that image (ADR-038 A1 VP1).
-const VersionLine = "cirak-ws-run 1"
+// VersionLine is what `cirak-ws-run version` prints: the provider runs it in a started workspace to prove the wrapper runs from the volume in that image (ADR-038 A1 VP1). The start
+// probe asks only for exit 0; the number tells the operator which wrapper a volume holds: 2 relays application ports and has `listening` (ADR-038 A5 PT5), 1 does neither.
+const VersionLine = "cirak-ws-run 2"
 
 func Run(argv []string, o Options) int {
 	if len(argv) == 1 && argv[0] == "version" { // VP1: the start-time check that the wrapper itself runs from the volume in this image
@@ -96,8 +99,11 @@ func Run(argv []string, o Options) int {
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
 	}
-	if len(argv) > 0 && argv[0] == "relay" { // ADR-038 A3 UP1: relay <port>, the port from the closed list, nothing else
+	if len(argv) > 0 && argv[0] == "relay" { // ADR-038 A3 UP1: relay <port>, one of the Bridge's two or an application port of the rule (A5 PT5), nothing else
 		return relay(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == "listening" { // ADR-038 A5 PT5: the application ports something listens on, for the card's suggestions
+		return listening(argv, o)
 	}
 	if len(argv) < 5 || argv[0] != "run" || argv[1] != "--deadline-seconds" {
 		return refuse(o)
