@@ -268,7 +268,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 	reasons := []string{
 		workspace.ReasonImage, workspace.ReasonAppsVolume, workspace.ReasonDaemonSocket, workspace.ReasonDaemonNotRootless, workspace.ReasonProfileMissing, workspace.ReasonSecretExpired,
 		workspace.ReasonSecretMissing, workspace.ReasonProfileUntrusted, workspace.ReasonProfileSecrets, workspace.ReasonClaudeAuthDefault, workspace.ReasonQuota, workspace.ReasonBusy,
-		workspace.ReasonOwnership, workspace.ReasonAppCannotRun, workspace.ReasonProfileInvalid, workspace.ReasonStashes, workspace.ReasonExportUnverified, workspace.ReasonSessionsNotArchived,
+		workspace.ReasonOwnership, workspace.ReasonAppCannotRun, workspace.ReasonContainerExited, workspace.ReasonWrapperOld, workspace.ReasonProfileInvalid, workspace.ReasonStashes, workspace.ReasonExportUnverified, workspace.ReasonSessionsNotArchived,
 		workspace.ReasonProxy,
 	}
 	seen := map[string]string{}
@@ -283,7 +283,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 		}
 		seen[r] = s
 	}
-	if len(reasons) != 19 {
+	if len(reasons) != 21 {
 		t.Errorf("the list holds %d reasons", len(reasons))
 	}
 	for r := range workspaceReasonSentences {

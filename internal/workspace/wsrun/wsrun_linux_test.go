@@ -68,6 +68,24 @@ func helper(mode string) int {
 	case "quick":
 		time.Sleep(300 * time.Millisecond)
 		return 0
+	case "idle-orphans": // IDLE-MAIN: the wrapper's `idle`, which once its signals are in place has two orphans reparented to it
+		var out, errb bytes.Buffer
+		code := Run([]string{"idle"}, Options{Stdout: &out, Stderr: &errb, IdleReady: func() {
+			for i := 0; i < 2; i++ {
+				c := exec.Command(os.Args[0])
+				c.Env = []string{"WSRUN_HELPER=orphan-maker"}
+				_ = c.Run()
+			}
+		}})
+		if out.Len() != 0 || errb.Len() != 0 {
+			return 99 // idle prints nothing
+		}
+		return code
+	case "orphan-maker": // a child that starts a descendant and ends at once: the descendant is an orphan
+		c := exec.Command(os.Args[0])
+		c.Env = []string{"WSRUN_HELPER=quick"}
+		_ = c.Start()
+		return 0
 	case "tokenenv": // prints what the child sees of the Claude token (ADR-038 A2 HP3)
 		n := 0
 		for _, kv := range os.Environ() {

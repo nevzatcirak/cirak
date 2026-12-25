@@ -160,6 +160,8 @@ const (
 	ReasonDaemonAPITooOld   = "daemon_api_too_old"  // the daemon's newest Engine API is older than DockerAPIVersion (Docker 24 and older; task #1755)
 	ReasonDaemonAPITooNew   = "daemon_api_too_new"  // the daemon's oldest Engine API is newer than DockerAPIVersion (a Docker that dropped it)
 	ReasonAppsVolume        = "apps_volume"         // the volume of Cirak's parts is missing, is not the template's pin, is not a clean tree, or the template asks for an app it cannot have (VP1)
+	ReasonContainerExited   = "container_exited"    // the workspace's container ended right after it started (IDLE-MAIN): its main process is not the one the provider names, or it was stopped from outside; never the daemon's text
+	ReasonWrapperOld        = "wrapper_old"         // the volume's wrapper is older than the provider (it has no `idle`): rebuild the volume and pin it again (IDLE-MAIN, ADR-038 7.3)
 	ReasonAppCannotRun      = "app_cannot_run"      // an app of the template does not run from the volume in this workspace's image: refused at start, nothing is installed into the image (VP1)
 	ReasonProfileMissing    = "profile_missing"     // the template names a profile that does not exist (HP2), or the provider has no profile store
 	ReasonProfileUntrusted  = "profile_untrusted"   // the untrusted template and a profile that holds a secret (D92.3)

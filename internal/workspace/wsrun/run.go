@@ -48,6 +48,8 @@ type Options struct {
 	// the pass interval, zero means half a second.
 	RepairDir  string
 	RepairTick time.Duration
+	// IdleReady is called once by `idle` after its signal handling is in place (a seam for tests that must create children after that moment; nil in production).
+	IdleReady func()
 	// RelayIdle ends a relay in which nothing crossed either way for this long. Zero means DefaultRelayIdle.
 	RelayIdle time.Duration
 }
@@ -103,6 +105,9 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) == 1 && argv[0] == "probe-sandbox" {
 		return probe(o)
+	}
+	if len(argv) > 0 && argv[0] == IdleCommand { // IDLE-MAIN: the container's main process: it waits, reaps what is reparented to it and ends on SIGTERM or SIGINT
+		return idle(argv, o)
 	}
 	if len(argv) > 0 && argv[0] == "serve-code" { // ADR-038 A1 CS2: serve-code <idle-seconds>, code-server started and stopped by this process
 		return serveCode(argv, o)
@@ -199,3 +204,6 @@ func (f *sepFilter) seal(r Result) {
 func formatExit(err error) string {
 	return fmt.Sprintf("cirak-ws-run: the child did not start: %v\n", err)
 }
+
+// IdleCommand is the wrapper's command that is the main process of a workspace's container (IDLE-MAIN, ADR-038 7.3): `cirak-ws-run idle`.
+const IdleCommand = "idle"

@@ -529,6 +529,10 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err := p.eng.StartContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
 		return fail(err)
 	}
+	if err := p.stillRunning(ctx, id); err != nil { // IDLE-MAIN: a container that has ended already is told as that, before any probe races it
+		_ = p.Stop(ctx, id)
+		return err
+	}
 	if haveTpl && hasApps(tpl.Apps) { // VP1: an app that cannot run from the volume in this image refuses the start
 		if err := p.startApps(ctx, id, tpl); err != nil {
 			return err

@@ -311,6 +311,13 @@ Verdict line: `2.3: docker configuration accepted | FAIL (<line>)`.
 
 ### 3.1 Create one workspace
 
+**IDLE-MAIN (task #1840, D118): the container's main process is `/opt/cirak/bin/cirak-ws-run idle`.** The provider names it (and clears the image's `ENTRYPOINT`); a workspace no longer depends on the image's
+own command. **The parts volume must be rebuilt and pinned again** (A1 runbook 3.1: `cirak workspace apps build`, the new `sha256:` into `apps.volume` and `workspace.apps_dir`, restart the Bridge): an
+older wrapper has no `idle`, the container ends at once with the wrapper's refusal and the start answers **`wrapper_old`** (the console says to rebuild the volume); any other early end is
+**`container_exited`**. A workspace **made before this release** has a container with the old body; a container's command cannot be changed, so **delete that workspace (console or `workspace delete`, which
+needs the delete gate) and make it again**; it never ran anything, so there is nothing to export. By hand, the check that the new body holds: `docker top cirak-ws-<id>` shows `cirak-ws-run idle`
+as its only process, and `docker stop` ends it at once (exit 0). UNVERIFIED on a real daemon until this step is run.
+
 **RUNNABLE** (WIRE-1e-2, task #1621). Who: `cirak` (a **throwaway** Bridge on a scratch config, loopback only, never the live service), driven through the Cirak MCP tools. Console: yes
 (creating, listing and stopping a workspace is the first row of the A2 table).
 
