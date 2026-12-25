@@ -250,8 +250,8 @@ func TestProjectBindingsAnswerForCreateSessionFromTheRulesAtEachCall(t *testing.
 	p := projectBindings{b: x.b, tpl: "untrusted"}
 	ctx := context.Background()
 	r, found, why := p.Bound(ctx, bindClone+"/api")
-	if !found || why != "" || !r.Bound || r.Template != "untrusted" || r.Path != bindClone+"/api" || len(r.Modes) != 1 || r.Modes[0] != lifecycle.ModeCreate ||
-		r.MaxSessions != lifecycle.DefaultMaxSessions || r.MaxDepth != lifecycle.BoundRootMaxDepth || r.Allows(lifecycle.ModeArchive) || r.Allows(lifecycle.ModeDelete) || r.Allows(lifecycle.ModeOnboard) {
+	if !found || why != "" || !r.Bound || r.Template != "untrusted" || r.Path != bindClone+"/api" || len(r.Modes) != 2 || !r.Allows(lifecycle.ModeCreate) || !r.Allows(lifecycle.ModeArchive) ||
+		r.MaxSessions != lifecycle.DefaultMaxSessions || r.MaxDepth != lifecycle.BoundRootMaxDepth || r.Allows(lifecycle.ModeDelete) || r.Allows(lifecycle.ModeOnboard) {
 		t.Fatalf("%+v %v %q", r, found, why)
 	}
 	if _, found, _ := p.Bound(ctx, "/srv/work/root"); found {

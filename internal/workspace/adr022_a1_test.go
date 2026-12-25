@@ -309,3 +309,9 @@ func TestADR022A1Section14RecordsTheJoin(t *testing.T) {
 	a22Need(t, "section 14", s[i:], "`workspaceSeeder.source` is gone", "`wsbind.Candidate`", "**Readiness is derived, there is no setter**", "seederWired()", "`useSeeder` and the `seederReady` flag are removed",
 		"**closed by default (D120; closes P2-X of #1847)**", "`Binder.BoundIDs`", "**no marker** is refused", "**and in `Wake`**", "**What WP3 (#1839) still had to do, and now does (task #1877, JOIN-WP3).**", "`seededBranch`", "`chatProjects.wired`", "**Fix of the review #1883 P2-1 (task #1885).**", "**A branch name is the remote owner's text:**", "`TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart`", "**No new branch is made**", "**UNVERIFIED:**")
 }
+
+// WP4 (task #1923): the record says what the archive of a workspace's session does, where it stops and what it does not run.
+func TestADR022A1SaysWhatWP4Built(t *testing.T) {
+	a22Need(t, "section 15", a22Text(t), "## 15. As built: WP4 (task #1923)", "`SetWorkspaces`", "`SetBindings`", "**`Authorize` is never called on a workspace path**", "**No host git.**",
+		"`create` and `archive` (never `delete` or `onboard`)", "the re-check before the write is this admission again", "not seen by it", "lists OpenCode sessions only")
+}

@@ -169,10 +169,11 @@ func openLifecycle(env func(string) string, uid int, readOnly bool) (*lifecycleW
 // ensurer and runs the bootstrap in it. Without the create tool (a read-only process) or without a runtime (the host provider) nothing is set and a templated root stays refused
 // (workspace_create_not_wired); OpenCode on a templated root is refused either way (D95 item 3).
 func (w *lifecycleWiring) setWorkspaces(rt *workspaceRuntime) {
-	if w == nil || w.create == nil || rt == nil || rt.Ensurer() == nil {
+	if w == nil || rt == nil || rt.Ensurer() == nil {
 		return
 	}
-	w.create.SetWorkspaces(createWorkspaces{rt.Ensurer()})
+	w.create.SetWorkspaces(createWorkspaces{rt.Ensurer()})  // a nil create (a read-only ingress) is a no-op
+	w.archive.SetWorkspaces(createWorkspaces{rt.Ensurer()}) // WP4: the archive tools admit a workspace's session through its root (a nil archive is a no-op)
 }
 
 // Close stops the archive poller and releases the overlay. It is safe on a nil wiring, for concurrent
