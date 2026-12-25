@@ -70,8 +70,14 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if a.Subdirectory != "" {
 		dir = root.Path + "/" + a.Subdirectory
 	}
+	display := dir
 	var grant *lifecycle.Grant
 	var err error
+	var wsID string
+	var view WorkspaceView
+	if a.Project != "" {
+		display = a.Subdirectory // the clone root is never told to a client
+	}
 	if root.Template != "" {
 		// a workspace root (WIRE-1e): the root itself must still be the configured directory and allow create; the session lives in the workspace, not in the root's host directory
 		if !root.Allows(lifecycle.ModeCreate) {
@@ -86,14 +92,24 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	} else if grant, err = c.auth.Authorize(ctx, dir, lifecycle.ModeCreate); err != nil {
 		return refuse(authRefusal(err))
 	}
-	createDir, display := "", dir
+	createDir := ""
 	if grant == nil {
 		// a workspace root (WIRE-1e-2, #1614 P3-5): the workspace is made before the one create slot is taken, so a workspace that is slow to make (up to the ensurer's own
 		// timeout) does not hold the create of every other root. The limits are checked first, so a create over them makes no workspace, and again under the slot below.
 		if err := c.createLimits(ctx, s, root, ev); err != nil {
 			return refuse(err)
 		}
-		wdir, _, werr := c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
+		var wdir string
+		var werr error
+		if a.Project != "" {
+			pw, ok := c.ws.(ProjectWorkspaces)
+			if !ok {
+				return refuse(execution.Fail("FORBIDDEN", "workspace_not_bound: projects cannot be opened in a workspace on this bridge"))
+			}
+			wdir, wsID, view, werr = pw.ProjectWorkDir(ctx, root.Path, a.Subdirectory)
+		} else {
+			wdir, _, werr = c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
+		}
 		if werr != nil {
 			return refuse(workspaceRefusal(werr))
 		}
@@ -165,6 +181,10 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		profile = profileWorker
 	}
 	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile}
+	if a.Project != "" {
+		out.Root = ""
+		out.Workspace = workspaceInfoOf(wsID, view)
+	}
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil

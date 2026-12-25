@@ -176,7 +176,7 @@
     }
   },
   {
-    "description": "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, read_only profile, no title stored) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission, agent or model, makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Unavailable under BRIDGE_READ_ONLY.",
+    "description": "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, read_only profile, no title stored) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission, agent or model, makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, and whether Claude Code can push (can_push); workspace.reason is one closed word (not_seeded, no_github_login, untrusted_template). A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -190,6 +190,9 @@
         "idempotency_key": {
           "maxLength": 128,
           "minLength": 8,
+          "type": "string"
+        },
+        "project": {
           "type": "string"
         },
         "root": {
@@ -207,7 +210,6 @@
         }
       },
       "required": [
-        "root",
         "idempotency_key"
       ],
       "type": "object"
@@ -238,12 +240,50 @@
             },
             "title": {
               "type": "string"
+            },
+            "workspace": {
+              "additionalProperties": false,
+              "properties": {
+                "branch": {
+                  "type": "string"
+                },
+                "branch_unknown": {
+                  "type": "boolean"
+                },
+                "can_push": {
+                  "type": "boolean"
+                },
+                "created": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "seeded": {
+                  "type": "boolean"
+                },
+                "state": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "created",
+                "seeded",
+                "can_push"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
             }
           },
           "required": [
             "session_id",
-            "root",
-            "directory",
             "title",
             "created"
           ],
@@ -3154,6 +3194,28 @@
                 },
                 "required": [
                   "name"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "projects": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "state"
                 ],
                 "type": "object"
               },
