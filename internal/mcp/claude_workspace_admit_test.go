@@ -158,3 +158,25 @@ func TestTheListingAdmitsAWorkspaceSessionByTheHarnessCheckAndShowsItsRoot(t *te
 		}
 	}
 }
+
+// The dashboard row of a workspace session tells its root too (task #1842): the page is a client, and the state directory is not told to it.
+func TestTheDashboardRowOfAWorkspaceSessionIsToldUnderItsRootAndCountsThere(t *testing.T) {
+	d, _ := histSource(t, &histReader{hist: map[string]claudecode.ReadResult{}, calls: map[string]int{}})
+	bridge := d.cl
+	f, id := enableWsClaude(t, bridge, "pkg")
+	sess := claudecode.Session{ID: id, Root: f.work() + "/pkg"}
+	r := d.claudeRow(liveView(), sess)
+	if r.Root != f.root+"/pkg" {
+		t.Fatalf("the row's root = %q, want %q", r.Root, f.root+"/pkg")
+	}
+	if strings.Contains(r.Root, "test-ws-state") {
+		t.Fatalf("the dashboard row tells the state directory: %q", r.Root)
+	}
+	// a host session is shown as it is, and a directory the adapter cannot translate is shown as nothing, never as the state path
+	if r := d.claudeRow(liveView(), claudecode.Session{ID: id, Root: "/srv/proj"}); r.Root != "/srv/proj" {
+		t.Errorf("a host directory: %q", r.Root)
+	}
+	if r := d.claudeRow(liveView(), claudecode.Session{ID: id, Root: wsAdmitState + "/claude"}); r.Root != "" {
+		t.Errorf("an untranslatable state directory: %q", r.Root)
+	}
+}

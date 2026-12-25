@@ -40,6 +40,14 @@ const (
 // e2eClaude is the fake in-image CLI. It maps the container paths it is given back through CLAUDE_CONFIG_DIR (which the fake's exec maps to the host, as the bind mount does),
 // appends its prompt to the transcript --resume names, and answers one result line naming the cwd it saw in the container's terms.
 func e2eClaude(mode string) int {
+	switch mode {
+	case "rehearsal": // the whole-path rehearsal of task #1842 (wsrehearsal_test.go)
+		return rehearsalClaude()
+	case "true": // the fake daemon's sandbox probe: bubblewrap and socat of the image answer yes (dockerfake ProbeMode, as in internal/workspace/docker's helper)
+		return 0
+	case "false":
+		return 1
+	}
 	if mode == "e2e-sleeper" { // the dev server a run leaves behind (reapwitness_test.go)
 		time.Sleep(60 * time.Second)
 		return 0
