@@ -81,6 +81,17 @@ func (r *workspaceRuntime) WorkspaceDirs(ctx context.Context) ([]claudewire.Work
 func (r *workspaceRuntime) installInto(c *claudewire.Harness) {
 	c.SetWorkspaces(r.WorkspaceDirs)
 	c.SetWorkspaceStateDirs(r.state, filepath.Clean(r.configured))
+	// WS-WRITE (D119): get_session tells the rights of a workspace's session; the word is the router's view of the directory, which is the provider's spawner's own
+	c.SetWorkspaceRights(func(dir string) string {
+		v, ok := newWorkspaceRouter(r.state, nil, r.provider.ClaudeSpawner, r.configured).ContainerView(dir)
+		switch {
+		case !ok:
+			return ""
+		case v.Rights == workspace.RightsWork:
+			return workspace.RightsWork
+		}
+		return workspace.RightsRead
+	})
 }
 
 // Ensurer makes the lazy workspace of a templated root and names its session directory (D95 item 1).

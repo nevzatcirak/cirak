@@ -289,7 +289,25 @@ type containerInfo struct {
 	Mounts  []mountPoint    `json:"Mounts"`  // what the daemon reports as mounted in the container
 	Config  struct {
 		Labels map[string]string `json:"Labels"`
+		User   string            `json:"User"`
+		// Cmd and Entrypoint are the container's main process as the daemon reports it (IDLE-MAIN, D118): the work check reads them, no other code does.
+		Cmd        []string `json:"Cmd"`
+		Entrypoint []string `json:"Entrypoint"`
 	} `json:"Config"`
+	// HostConfig is what the daemon reports of the container's own settings: the rights check of WS-WRITE reads them, no other code does.
+	HostConfig struct {
+		Privileged     bool            `json:"Privileged"`
+		CapAdd         []string        `json:"CapAdd"`
+		CapDrop        []string        `json:"CapDrop"`
+		SecurityOpt    []string        `json:"SecurityOpt"`
+		ReadonlyRootfs bool            `json:"ReadonlyRootfs"`
+		NetworkMode    string          `json:"NetworkMode"`
+		PidMode        string          `json:"PidMode"`
+		IpcMode        string          `json:"IpcMode"`
+		UsernsMode     string          `json:"UsernsMode"`
+		Devices        json.RawMessage `json:"Devices"`
+		Binds          []string        `json:"Binds"`
+	} `json:"HostConfig"`
 }
 
 type mountPoint struct {

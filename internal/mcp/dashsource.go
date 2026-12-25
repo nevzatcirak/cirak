@@ -746,6 +746,7 @@ func (d *dashSource) SessionDetail(ctx context.Context, harness, id string) (das
 		}
 		row := d.claudeRow(snap, sess)
 		row.Archived = archived
+		row.Rights = d.srv.sessionRights(sess.Root) // WS-WRITE: the detail page says it; the list does not ask the provider once per row
 		return dashboard.SessionDetail{Session: row, Executions: d.claudeExecutions(sess.ID)}, nil
 	}
 	v, _, err := d.authorizedOpenCode(ctx, harness, id)

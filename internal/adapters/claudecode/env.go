@@ -106,6 +106,8 @@ func ScrubEnv(parent []string, c EnvConfig) ([]string, error) {
 	if c.SingleUser || c.Worker != nil {
 		out = append(out, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1")
 	}
+	// D123 (on #117): there is no CLAUDE_CODE_SUBPROCESS_ENV_SCRUB here, for any run. On Linux the variable runs every Bash command in an isolated PID namespace, which a container with
+	// no capabilities cannot make: a work run (ADR-038 A8) could not run one command. The Claude token in the shell's environment is part of the risk D119 accepted.
 	if c.CreateConfigDir != "" {
 		if c.Worker != nil || !validSettingsPath(c.CreateConfigDir) || strings.ContainsAny(c.CreateConfigDir, "=:") {
 			return nil, errors.New("claudecode: invalid create config directory")

@@ -172,6 +172,7 @@ func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspa
 		rep.refuse("workspace: %v", err)
 		return
 	}
+	warnWorkRights(rep, ts)
 	if s.Provider == "docker" {
 		defaultTemplateLines(rep, s)
 		profileSecretsGateLines(rep, s.ProfileGate)
@@ -184,4 +185,19 @@ func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspa
 		return
 	}
 	rep.ok("workspace provider host")
+}
+
+// warnWorkRights is the warning of WS-WRITE (task #1858, D119): a template with rights "work" lets a Claude session in its workspaces write files and run commands, with the
+// container as the only boundary. It is a warning, not an error: it is the operator's choice, and it states what that choice is.
+func warnWorkRights(rep *report, ts *workspace.Templates) {
+	if ts == nil {
+		return
+	}
+	for _, n := range ts.Names() {
+		if t, ok := ts.Lookup(n); ok && t.Writes() {
+			rep.warn("workspace template %s has rights work (D119): a Claude session in its workspaces may write files and run commands there, and the container is the only boundary: no tool sandbox, no read-only mode; "+
+				"it can read what the container's user can read (the workspace tree, its Claude token as a file and in the environment of its commands, and its profile files), and reach what its egress proxy allows; it gets no push right; "+
+				"a process a run leaves behind (a dev server, nohup, setsid) holds the session's guard until the Bridge restarts (the next prompt meets a held guard); a workspace made before this key keeps the rights it was made with", n)
+		}
+	}
 }

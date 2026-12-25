@@ -77,8 +77,17 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 	if err != nil {
 		return nil, err
 	}
+	// WS-WRITE (D119): the work rights are decided here from the container's own label and body and the template, before any exec of a run exists
+	ci, err := p.eng.InspectContainer(ctx, ContainerName(id))
+	if err != nil {
+		return nil, fail(err)
+	}
+	work, err := p.workRights(ctx, id, tpl, ci)
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
-	return &spawner{token: token, p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness, proxy: px}, nil
+	return &spawner{writes: work, token: token, p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness, proxy: px}, nil
 }
 
 // checkSettings is the container-side counterpart of the runner's host settings check (D97 item 2, task #1585): the CLI in the container reads the Bridge-pinned
@@ -121,6 +130,7 @@ type spawner struct {
 	deadline     int
 	token        bool // HP3 option A: the workspace was created with the profile's Claude token bound; the wrapper is told the PATH of the file, never the value
 	witness      func(context.Context, workspace.ID) (bool, error)
+	writes       bool // WS-WRITE (D119): the workspace was made with the work rights and every refusal of workRights passed; set only by ClaudeSpawner
 	proxy        bool // D106: the workspace has an egress proxy; every run's environment names it (never an argument)
 }
 
@@ -280,8 +290,13 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 		return nil, refusedBeforeExec(holderRefusal(err))
 	}
 	// The tool sandbox is asked for by a run that can execute or write. The single-user profile has its own settings document; the create bootstrap has no tool at all
-	// (claudecode.IsToolless, a closed rule over the whole argv). Everything else, including every argv the rule does not know, is probed.
-	if !singleUser(sp.Argv) && !claudecode.IsToolless(sp.Argv) {
+	// (claudecode.IsToolless, a closed rule over the whole argv); a work run (WS-WRITE, D119) has the container as its boundary and its own checks instead of the probe.
+	// Everything else, including every argv none of these rules knows, is probed.
+	if claudecode.IsWorkArgv(sp.Argv) {
+		if err := s.checkWorkStart(sp.Argv); err != nil {
+			return nil, refusedBeforeExec(err) // a closed word before any exec, like every other refusal of Start (R1868-C P3-2)
+		}
+	} else if !singleUser(sp.Argv) && !claudecode.IsToolless(sp.Argv) {
 		if err := s.probe(ctx); err != nil {
 			return nil, refusedBeforeExec(err)
 		}

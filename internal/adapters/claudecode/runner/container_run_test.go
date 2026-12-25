@@ -69,6 +69,7 @@ type viewSpawner struct {
 	*fakeSpawner
 	w        *wsWorld
 	noView   bool
+	rights   string
 	preCalls atomic.Int32
 }
 
@@ -87,7 +88,7 @@ func (s *viewSpawner) ContainerView(dir string) (ContainerView, bool) {
 	if !s.mine(dir) || s.noView {
 		return ContainerView{}, false
 	}
-	return ContainerView{Dir: "/work" + strings.TrimPrefix(dir, s.w.work), ClaudeHost: s.w.claude}, true
+	return ContainerView{Dir: "/work" + strings.TrimPrefix(dir, s.w.work), ClaudeHost: s.w.claude, Rights: s.rights}, true
 }
 
 func (s *viewSpawner) Inside(p string) bool {

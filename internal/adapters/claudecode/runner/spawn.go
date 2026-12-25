@@ -79,7 +79,20 @@ type ContainerPreflighter interface {
 // (the only place the transcript of such a run may be).
 type ContainerView struct {
 	Dir, ClaudeHost string
+	// Rights is what the workspace's container lets a Claude run do (WS-WRITE, D119): "" or "read" the read-only run, "work" the run that may write files and run commands
+	// (claudecode.BuildContainerWorkArgv). Any other word refuses the run. The Spawner states it from the workspace's record and its container; the runner only chooses the
+	// shape, and the Spawner decides again before an exec (it never runs the work shape in a workspace that does not have the rights).
+	Rights string
 }
+
+// Rights of a container view.
+const (
+	RightsRead = "read"
+	RightsWork = "work"
+)
+
+// Works reports whether the view is a work view.
+func (v ContainerView) Works() bool { return v.Rights == RightsWork }
 
 // ContainerMapper is a ContainerPreflighter that knows the container view of the runs it sends into a container. ContainerView answers for exactly the directories
 // ContainerPreflight calls its own (ok false for any other); Inside reports whether a path lies in the tree the workspaces live in (the state directory): the transcript of a

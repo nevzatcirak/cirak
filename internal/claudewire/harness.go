@@ -64,6 +64,8 @@ type Harness struct {
 	wsState atomic.Value
 	// WIRE-1d (D97 item 1): the registered workspaces' sessions (workspacesessions.go); nothing set means the host discovery alone, as before. home is the caller's real HOME.
 	wsrc atomic.Value // WorkspaceSource
+	// wsRights says the rights word of a session directory (WS-WRITE, SetWorkspaceRights); not installed: no workspace has any
+	wsRights atomic.Value
 	// WIRE-1g (D101 item 4): the closed reason each workspace was last left out of an answer (WorkspaceProblems), and the seams of its one rate-limited log line (nil: log.Printf, time.Now).
 	wsmu     sync.Mutex
 	wsProb   map[string]string

@@ -84,6 +84,10 @@ type Session struct {
 	// session reads submitting/running (the existing conservative value, no new state).
 	GuardReason string `json:"guard_reason,omitempty"`
 
+	// Rights is what a Claude Code session of a Docker workspace may do (WS-WRITE, D119): "read" or "work" (it may write files and run commands, the container being the only
+	// boundary). get_session only; empty for a session that is not a workspace's.
+	Rights string `json:"rights,omitempty"`
+
 	// Instructions is the ADR-033 S4 block (absent/file/unsafe for AGENTS.md and CLAUDE.md), set by get_session only, only for a session whose directory
 	// is exactly a registered project's root.
 	Instructions *Instructions `json:"instructions,omitempty"`

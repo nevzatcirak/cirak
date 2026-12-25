@@ -489,3 +489,25 @@ func (h *Harness) stateDirsKnown() bool {
 	ds, _ := h.wsState.Load().([]string)
 	return len(ds) > 0
 }
+
+// WorkspaceRightsFunc says the rights of the workspace a session directory belongs to (WS-WRITE, D119): "read" or "work", and "" for a directory that is no workspace's.
+type WorkspaceRightsFunc func(dir string) string
+
+// SetWorkspaceRights installs the rights source; nothing installed (the default) says nothing for every directory.
+func (h *Harness) SetWorkspaceRights(f WorkspaceRightsFunc) {
+	if h != nil {
+		h.wsRights.Store(f)
+	}
+}
+
+// SessionRights is mcp.ClaudeRightsSource: the workspace's rights word for a session's directory, "" when none is installed or the directory is no workspace's.
+func (h *Harness) SessionRights(dir string) string {
+	if h == nil {
+		return ""
+	}
+	f, _ := h.wsRights.Load().(WorkspaceRightsFunc)
+	if f == nil {
+		return ""
+	}
+	return f(dir)
+}
