@@ -876,7 +876,7 @@ Verdict line: `8.4: gate opened after 8.1 shape <n>, profile with a secret creat
 
 ### 8.5 A work run's leftover (D122, ADR-038 A8 section 6a)
 
-**RUNNABLE** only in a workspace of a template with `rights: work` (WS-WRITE), with the Bridge of this release and the volume rebuilt and pinned again (the wrapper is on it).
+**RUNNABLE**. Who: `cirak` (through the Cirak MCP tools and the console's Stop). Console: no (the run and its status are the MCP's; the console's Stop is what step 5 uses). Only in a workspace of a template with `rights: work` (WS-WRITE), with the Bridge of this release and the volume rebuilt and pinned again (the wrapper is on it).
 
 1. Ask the session: "start `python3 -m http.server 8099` in the background with `nohup` and answer when it listens". The run must end `completed`, not `unknown`; `get_execution_status` must say
    `left_processes: 1` (or more: the server's shell may stay); `get_session` must not say its guard is held.
@@ -955,6 +955,7 @@ Every step, and whether a console path should replace the terminal for it once t
 | 8.2 | `apiKeySource` and a run under the token | yes (the profile page could show the last `apiKeySource`) |
 | 8.3 | OpenCode's config path and keys | no (once per pinned OpenCode) |
 | 8.4 | open the secrets gate | no (a host setting by design: the console must not open the gate it is gated by) |
+| 8.5 | a work run's leftover (D122) | no (the run and its status are the MCP's; Stop is already a console action) |
 
 ## Appendix A. The hand steps of Part A (what `scripts/ops/workspace-host.sh` does)
 

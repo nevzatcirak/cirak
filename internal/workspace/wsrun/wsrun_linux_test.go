@@ -78,7 +78,7 @@ func helper(mode string) int {
 		if err := c.Start(); err != nil {
 			return 2
 		}
-		_, _ = os.Stdout.WriteString(strconv.Itoa(c.Process.Pid) + "\n")
+		_, _ = os.Stdout.WriteString(strconv.Itoa(c.Process.Pid) + " " + strconv.Itoa(os.Getpid()) + "\n") // the descendant, then the child itself
 		return 0
 	case "leave-two": // two descendants that stay
 		for i := 0; i < 2; i++ {
@@ -422,13 +422,23 @@ func TestAGroupThatIsEndingIsStillWaitedFor(t *testing.T) {
 func TestTheWrapperNeverSignalsWhatStaysOfTheGroup(t *testing.T) {
 	r := start(t, "leave-server", "2", Options{GroupWait: 6 * time.Second, Settle: 2500 * time.Millisecond, Grace: 100 * time.Millisecond})
 	r.send(t, FrameEOF, nil)
-	var pid int
+	var pid, child int
 	for i := 0; i < 100 && pid == 0; i++ {
-		pid, _ = strconv.Atoi(strings.TrimSpace(r.stdout.String()))
+		if f := strings.Fields(r.stdout.String()); len(f) == 2 {
+			pid, _ = strconv.Atoi(f[0])
+			child, _ = strconv.Atoi(f[1])
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if pid == 0 {
 		t.Fatal("the child did not name its descendant")
+	}
+	// the frames must arrive after the child was reaped (its /proc entry is gone). Sent at once, or after a fixed sleep, they signalled the live child on a loaded host or under -race (seen).
+	for i := 0; i < 500; i++ {
+		if _, err := os.Stat("/proc/" + strconv.Itoa(child)); err != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	r.send(t, FrameInt, nil)
 	r.send(t, FrameTerm, nil)
