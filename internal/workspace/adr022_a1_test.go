@@ -288,7 +288,7 @@ func TestADR022A1Section13RecordsWP3(t *testing.T) {
 		t.Fatal("no section 13")
 	}
 	a22Need(t, "section 13", s[i:], "`project` with `root` is `INVALID_INPUT`", "**false**", "`not_seeded`", "`SafeBranch`", "**Tool contract.**", "`bindable` only when `workspace.default_template` is set",
-		"**After FIX-1825 (task #1844).**", "**The form is part of the idempotency fingerprint", "`IDEMPOTENCY_CONFLICT`", "`seeder_not_wired`", "DESIGN-QUESTIONs on #1835", "**Not built.**", "never reported as having the repository when it does not")
+		"**After FIX-1825 (task #1844).**", "**The form is part of the idempotency fingerprint", "`IDEMPOTENCY_CONFLICT`", "`seeder_not_wired`", "**A project's sessions never tell the clone root", "`Harness.ClientDir` answers, for a bound workspace, **the path below the project, relative, and `\"\"` at the project's own root**", "**DESIGN-QUESTION (task #1882, not decided): the form of `directory` for a project's session.**", "**keep the relative path**", "DESIGN-QUESTIONs on #1835", "**Not built.**", "never reported as having the repository when it does not")
 }
 
 func TestADR022A1Section12FailsClosedUntilASeederExists(t *testing.T) {
