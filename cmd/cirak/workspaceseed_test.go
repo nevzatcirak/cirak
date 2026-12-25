@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -16,8 +19,9 @@ import (
 
 type orderWS struct {
 	*fakeWS
-	mu  sync.Mutex
-	log []string
+	mu       sync.Mutex
+	log      []string
+	startErr error
 }
 
 func (o *orderWS) rec(s string) { o.mu.Lock(); o.log = append(o.log, s); o.mu.Unlock() }
@@ -30,8 +34,15 @@ func (o *orderWS) Create(ctx context.Context, s workspace.Spec) (workspace.Works
 	o.rec("create")
 	return o.fakeWS.Create(ctx, s)
 }
+
+// startErr is the state of the context the last Start was given.
+func (o *orderWS) startCtxErr() error { o.mu.Lock(); defer o.mu.Unlock(); return o.startErr }
+
 func (o *orderWS) Start(ctx context.Context, id workspace.ID) error {
 	o.rec("start")
+	o.mu.Lock()
+	o.startErr = ctx.Err()
+	o.mu.Unlock()
 	return o.fakeWS.Start(ctx, id)
 }
 
@@ -157,5 +168,107 @@ func TestAnEnsurerWithoutADaemonUserNeverSeeds(t *testing.T) {
 	}
 	if r.ws.fakeWS.starts != 0 {
 		t.Fatal("started")
+	}
+}
+
+// FIX-1821 (R1821-C P2-1): the request carries the question again, and it asks the daemon, not a copy of the first answer.
+func TestTheSeedIsGivenTheQuestionAgain(t *testing.T) {
+	r := newSeedRig(t)
+	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+		t.Fatal(err)
+	}
+	q := r.reqs[0]
+	if q.Recheck == nil {
+		t.Fatal("no Recheck in the request")
+	}
+	if never, err := q.Recheck(context.Background()); err != nil || !never {
+		t.Fatalf("%v %v", never, err)
+	}
+	r.never = false // the container has run since
+	if never, err := q.Recheck(context.Background()); err != nil || never {
+		t.Fatalf("a started container was still never started: %v %v", never, err)
+	}
+}
+
+// FIX-1821 (R1821-A P3-2): the ensure's two minutes do not bound the seed, and what follows the seed has a fresh bound.
+func TestASeedLongerThanTheEnsureTimeoutIsNotCutAndTheStartAfterItHasAFreshBound(t *testing.T) {
+	r := newSeedRig(t)
+	r.e.timeout = 80 * time.Millisecond
+	r.e.seedTimeout = 5 * time.Second
+	inner := r.e.seeder.seed
+	r.e.seeder.seed = func(ctx context.Context, q seed.Request) error {
+		select {
+		case <-time.After(250 * time.Millisecond): // three times the ensure's bound
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return inner(ctx, q)
+	}
+	if _, _, err := r.e.WorkDir(context.Background(), "/srv/go", ""); err != nil {
+		t.Fatalf("a slow seed was cut by the ensure's bound: %v", err)
+	}
+	if got := r.ws.events(); got != "create,seed,start" || r.ws.startCtxErr() != nil {
+		t.Fatalf("events %q, the start's context: %v", got, r.ws.startCtxErr())
+	}
+	// and the seed has a bound of its own
+	r2 := newSeedRig(t)
+	r2.e.seedTimeout = 60 * time.Millisecond
+	r2.e.seeder.seed = func(ctx context.Context, q seed.Request) error { <-ctx.Done(); return ctx.Err() }
+	if _, _, err := r2.e.WorkDir(context.Background(), "/srv/go", ""); err == nil || r2.ws.events() != "create" {
+		t.Fatalf("a hung seed: %v %q", err, r2.ws.events())
+	}
+}
+
+// FIX-1821 (R1821-C P2-1, R1820-E P2-1): the production guard of the lifecycle's start, on real marker files.
+func TestTheSeedStartGuardRefusesACopyingOrUnreadableMarkerAndNothingElse(t *testing.T) {
+	state := t.TempDir()
+	id := workspaceIDFor("b1", "/srv/go")
+	dir := filepath.Join(state, string(id))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	g := seedStartGuard(state)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, marker string
+		want         bool // refused
+	}{{"no marker", "", false}, {"done", "done\n", false}, {"copying", "copying\n", true}, {"garbage", "garbage\n", true}} {
+		os.Remove(filepath.Join(dir, "seed"))
+		if tc.marker != "" {
+			os.WriteFile(filepath.Join(dir, "seed"), []byte(tc.marker), 0o600)
+		}
+		if err := g(ctx, id); (err != nil) != tc.want {
+			t.Errorf("%s: %v, refused want %v", tc.name, err, tc.want)
+		}
+	}
+	// a marker that is a link is not read through
+	os.Remove(filepath.Join(dir, "seed"))
+	os.Symlink("/etc/hostname", filepath.Join(dir, "seed"))
+	if err := g(ctx, id); err == nil {
+		t.Error("a link as the marker was not refused")
+	}
+	if err := g(ctx, "../../etc"); err == nil {
+		t.Error("an invalid ID was not refused")
+	}
+	if err := g(ctx, workspaceIDFor("b1", "/srv/py")); err == nil {
+		t.Error("a workspace with no directory was not refused")
+	}
+}
+
+// The runtime gives the lifecycle the guard (source pin: the runtime needs a daemon).
+func TestTheRuntimeGivesTheLifecycleTheSeedStartGuard(t *testing.T) {
+	b, err := os.ReadFile("workspaceruntime.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "startGuard: seedStartGuard(s.StateDir)") {
+		t.Error("workspaceruntime.go does not pass seedStartGuard(s.StateDir) to the lifecycle")
+	}
+	l, err := os.ReadFile("workspacelife.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(l), "StartGuard: d.startGuard") {
+		t.Error("workspacelife.go does not give wslife.Deps the StartGuard")
 	}
 }

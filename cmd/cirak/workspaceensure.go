@@ -36,6 +36,8 @@ type workspaceEnsurer struct {
 	roots  map[string]string // templated lifecycle root path -> template name
 	// timeout bounds the provider calls of one ensure, whatever the caller's context is (a Docker call that hangs must not hold a root's lock for ever).
 	timeout time.Duration
+	// seedTimeout bounds the seed step alone: a copy of a large project takes longer than timeout (R1821-A P3-2), and what follows the seed gets a fresh timeout.
+	seedTimeout time.Duration
 	// locks: one per templated root, made at construction (the root set is fixed). The provider's create is idempotent by ID, but two concurrent first creates of the
 	// SAME root must not race inside it; another root's ensure does not wait for this one (review #1539 P3-1). A lock is a one-slot channel so that the wait for it ends with the
 	// caller's context (review #1553 P3-1): a create that hangs holds a root's lock for the ensure's own timeout, never for ever, and nobody queues behind it past their deadline.
@@ -65,6 +67,9 @@ type workspaceSeeder struct {
 
 const ensureTimeout = 2 * time.Minute
 
+// seedEnsureTimeout is the bound of the seed step of one ensure: above the seed's own ten minutes (seed.Seeder.Timeout), so that the seed's closed seed_timeout is what a slow copy answers.
+const seedEnsureTimeout = 12 * time.Minute
+
 func newWorkspaceEnsurer(p workspaceCreator, bridgeID, stateDir string, roots map[string]string) *workspaceEnsurer {
 	cp := make(map[string]string, len(roots))
 	for k, v := range roots {
@@ -76,7 +81,7 @@ func newWorkspaceEnsurer(p workspaceCreator, bridgeID, stateDir string, roots ma
 		locks[k] = make(chan struct{}, 1)
 		ids[workspaceIDFor(bridgeID, k)] = k
 	}
-	e := &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, locks: locks, ids: ids}
+	e := &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, seedTimeout: seedEnsureTimeout, locks: locks, ids: ids}
 	e.verify = func(*os.File, docker.ACL) error { return errors.New("no daemon user") }
 	e.mkSub = func(work, sub string, want docker.ACL) error {
 		return makeSubdir(work, sub, func(d *os.File) error { return e.verify(d, want) })
@@ -125,7 +130,8 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 	case <-ctx.Done():
 		return "", "", ctx.Err()
 	}
-	ctx, cancel := context.WithTimeout(ctx, e.timeout)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, e.timeout)
 	defer cancel()
 	list, err := e.p.List(ctx)
 	if err != nil {
@@ -148,8 +154,15 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 		}
 		have = &w
 	}
-	if err := e.seedBeforeStart(ctx, id, root, have.Status); err != nil {
+	// the seed has a bound of its own (Seeder.Timeout, ten minutes by default): a copy may take longer than the ensure's two minutes, and what follows it gets a fresh bound
+	ran, err := e.seedBeforeStart(parent, id, root, have.Status)
+	if err != nil {
 		return "", "", err
+	}
+	if ran {
+		var c2 context.CancelFunc
+		ctx, c2 = context.WithTimeout(parent, e.timeout)
+		defer c2()
 	}
 	if have.Status != workspace.StatusRunning {
 		if err := e.p.Start(ctx, id); err != nil {
@@ -178,51 +191,76 @@ func (e *workspaceEnsurer) WorkDir(ctx context.Context, root, subdir string) (st
 // seedBeforeStart makes sure a project's workspace holds its repository before it is started (ADR-022 A1 section 5): the order is Create, seed, Start, and the container has never run
 // while the seed writes. A root that is not a project's is not touched. A project's workspace that is already running and is not seeded is refused (the seed cannot be made once the
 // container may have run); a seed that fails is refused with the existing storage word and its closed reason goes to the journal.
-func (e *workspaceEnsurer) seedBeforeStart(ctx context.Context, id workspace.ID, root string, st workspace.Status) error {
+func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.ID, root string, st workspace.Status) (ran bool, err error) {
 	sd := e.seeder
 	if sd == nil || sd.source == nil {
-		return nil
+		return false, nil
 	}
 	src, rem, ok := sd.source(root)
 	if !ok {
-		return nil
+		return false, nil
 	}
 	refused := &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 	dir := filepath.Join(e.state, string(id))
 	done, err := sd.seeded(dir)
 	if err != nil {
 		log.Printf("workspace seed: the marker of %s is not readable (%v)", id, err)
-		return refused
+		return false, refused
 	}
 	if done {
-		return nil
+		return false, nil
 	}
 	if st == workspace.StatusRunning {
 		log.Printf("workspace seed: %s runs and is not seeded (%s)", id, seed.ReasonStarted)
-		return refused
+		return false, refused
 	}
-	never, err := sd.neverStarted(ctx, id)
+	pre, cancelPre := context.WithTimeout(parent, e.timeout) // the questions before the seed keep the ensure's own bound
+	defer cancelPre()
+	never, err := sd.neverStarted(pre, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if e.cuid == nil {
-		return refused // no daemon user: the grant cannot name the container's user
+		return false, refused // no daemon user: the grant cannot name the container's user
 	}
-	c, err := e.cuid(ctx, id)
+	c, err := e.cuid(pre, id)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if err := sd.seed(ctx, seed.Request{Dir: dir, Source: src, Remote: rem, ContainerUID: c, NeverStarted: never}); err != nil {
+	// the proof is asked again after the copy and before the grant and the marker `done` (Request.Recheck): a start during the seed is seen
+	recheck := func(rc context.Context) (bool, error) { return sd.neverStarted(rc, id) }
+	sctx, cancelSeed := context.WithTimeout(parent, e.seedTimeout)
+	defer cancelSeed()
+	if err := sd.seed(sctx, seed.Request{Dir: dir, Source: src, Remote: rem, ContainerUID: c, NeverStarted: never, Recheck: recheck}); err != nil {
 		var se *seed.Error
 		if errors.As(err, &se) {
 			log.Printf("workspace seed: %s refused: %s", id, se.Reason)
 		} else {
 			log.Printf("workspace seed: %s failed", id)
 		}
-		return refused
+		return true, refused
 	}
-	return nil
+	return true, nil
 }
+
+// seedStartGuard is wslife.Deps.StartGuard for a state directory: a workspace whose seed marker says `copying` (a seed is running, or crashed and not yet repeated), or whose marker cannot
+// be read, is not started by the lifecycle (a prompt's autostart, the console's Start): a container that has run can no longer be seeded (ADR-022 A1 WP2; R1821-C P2-1, R1820-E P2-1).
+// A workspace with no marker or with `done` is not held. WHICH workspace is a project's and has no marker YET (created, not yet seeded) is WP1's data (#1825): until it supplies it, only
+// the seed's own ensure starts a workspace between its create and its seed, and the seed asks again before it grants (Request.Recheck).
+func seedStartGuard(stateDir string) func(context.Context, workspace.ID) error {
+	return func(_ context.Context, id workspace.ID) error {
+		if !workspace.ValidID(string(id)) {
+			return errNotSeeded
+		}
+		st, err := seed.State(filepath.Join(stateDir, string(id)))
+		if err != nil || st == "copying" {
+			return errNotSeeded
+		}
+		return nil
+	}
+}
+
+var errNotSeeded = errors.New("the workspace is not seeded")
 
 // RootOf maps a session directory inside a registered workspace's work directory back to the lifecycle root whose workspace it is: the caps of create_session count sessions by
 // root, and a workspace session's directory is not under the root's path. Anything else (the claude directory, another prefix, an unknown workspace) is not a root's.
