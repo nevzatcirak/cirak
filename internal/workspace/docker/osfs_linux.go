@@ -5,6 +5,7 @@ package docker
 import (
 	"bufio"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,4 +184,47 @@ func ReadACLFile(f *os.File) (access, def ACL, unknown bool) {
 	access, ua = read(aclAccessAttr)
 	def, ud = read(aclDefaultAttr)
 	return access, def, ua || ud
+}
+
+// TreeBytes totals the size of the regular files below p (a link is counted as itself and never followed, a directory by its own entry); it stops once the sum is above limit
+// (HOME-CACHE: a cache that is full needs no exact total).
+func (osFS) TreeBytes(p string, limit int64) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // removed while it was read
+			}
+			return err
+		}
+		i, err := d.Info()
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if i.Mode().IsRegular() {
+			total += i.Size()
+		}
+		if limit > 0 && total >= limit {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return total, err
+}
+
+// ClearDir removes everything inside the directory p and keeps p itself; a link inside is removed as a link and never followed.
+func (osFS) ClearDir(p string) error {
+	es, err := os.ReadDir(p)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		if err := os.RemoveAll(filepath.Join(p, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }

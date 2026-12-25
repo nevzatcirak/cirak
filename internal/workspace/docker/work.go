@@ -97,6 +97,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 	if p.cfg.AppsDir != "" {
 		allowed[AppsMount] = &want{src: p.cfg.AppsDir}
 	}
+	allowed[ContainerCache] = &want{src: CacheDir(p.cfg.StateDir, id), rw: true} // HOME-CACHE: optional (a workspace made before it has none), exactly this one when present
 	for _, m := range c.Mounts {
 		w := allowed[m.Destination]
 		if w == nil || w.seen || m.Type != "bind" || m.RW != w.rw {
@@ -115,7 +116,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 			return false
 		}
 	}
-	return true
+	return cacheBodyIsPinned(c.Config.Env, allowed[ContainerCache].seen)
 }
 
 // Rights is the rights of the runs this spawner starts, as the runner's container view states them: "work" when the checks of workRights passed, "read" otherwise.

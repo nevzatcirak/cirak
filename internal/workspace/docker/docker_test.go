@@ -42,6 +42,10 @@ type fakeFS struct {
 	lstatErr  map[string]error // a path whose Lstat fails with this error (W6: an error that is not "does not exist")
 	setACLErr map[string]error // a path whose SetACL fails with this error (the Claude seed's file shape)
 	aclErr    error            // ACLSupported's answer
+	tree      map[string]int64 // TreeBytes' answers by path (HOME-CACHE); a path not here is empty
+	cleared   []string         // ClearDir calls
+	clearErr  error
+	noTree    bool // the file system has no TreeBytes answer (an error): the cache check is then not made
 }
 
 // idDirInfo is `<state>/<id>` as PinDirs leaves it: the Bridge's, 0710, exactly the daemon's search entry.
@@ -126,6 +130,16 @@ func (f *fakeFS) SetACL(p string, def bool, a ACL) error {
 	return nil
 }
 func (f *fakeFS) ACLSupported(string) error { return f.aclErr }
+func (f *fakeFS) TreeBytes(p string, limit int64) (int64, error) {
+	if f.noTree {
+		return 0, errors.New("no")
+	}
+	return f.tree[p], nil
+}
+func (f *fakeFS) ClearDir(p string) error {
+	f.cleared = append(f.cleared, p)
+	return f.clearErr
+}
 func (f *fakeFS) RemoveAll(p string) error {
 	f.removed = append(f.removed, p)
 	for k := range f.files {
@@ -229,6 +243,7 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 		"Image":  image,
 		"User":   "10001",
 		"Labels": map[string]any{"cirak.workspace": string(wsA), "cirak.bridge": bridg},
+		"Env":    anyStrs(CacheEnv()), // HOME-CACHE (D124): the closed list of the cache's environment and nothing else
 		"HostConfig": map[string]any{
 			"NetworkMode": "cirak-ws-" + string(wsA), "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Tmpfs": map[string]any{"/tmp": "size=1g"},
 			"PidsLimit": float64(1024), "Memory": float64(4096 << 20), "NanoCpus": float64(2e9), "RestartPolicy": map[string]any{"Name": "no"},
@@ -236,6 +251,7 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/work", "Target": "/work"},
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/claude", "Target": "/home/ws/.claude"},
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/claude/settings.json", "Target": "/home/ws/.claude/settings.json", "ReadOnly": true},
+				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/cache", "Target": "/home/ws/.cache"}, // HOME-CACHE
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/opencode.password", "Target": "/run/secrets/opencode", "ReadOnly": true},
 			},
 		},
@@ -243,11 +259,19 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 	if g, w := mustJSON(got), mustJSON(want); g != w {
 		t.Fatalf("body\n got %s\nwant %s", g, w)
 	}
-	// without a secret file (W3 makes it) there is no secret mount: three mounts, nothing else changes
+	// without a secret file (W3 makes it) there is no secret mount: four mounts (the cache is one), nothing else changes
 	no := bodyJSON(t, "")
-	if m := no["HostConfig"].(map[string]any)["Mounts"].([]any); len(m) != 3 {
+	if m := no["HostConfig"].(map[string]any)["Mounts"].([]any); len(m) != 4 {
 		t.Fatalf("mounts without a secret: %d", len(m))
 	}
+}
+
+func anyStrs(in []string) []any {
+	out := make([]any, len(in))
+	for i, s := range in {
+		out[i] = s
+	}
+	return out
 }
 
 func mustJSON(v any) string {
@@ -261,7 +285,7 @@ func TestTheCreateBodyNeverHasWhatSection73Forbids(t *testing.T) {
 		raw := mustJSON(bodyJSON(t, secret))
 		for _, bad := range []string{
 			`"Privileged":true`, `"NetworkMode":"host"`, `"NetworkMode":"bridge"`, `"NetworkMode":"container:`, `"PidMode"`, `"IpcMode"`, `"UsernsMode"`, `"UTSMode"`, `"PortBindings"`, `"PublishAllPorts"`, `"ExposedPorts"`,
-			`"Devices"`, `"DeviceCgroupRules"`, `"CapAdd"`, `"Binds"`, `"Sysctls"`, `"SecurityOpt"`, `"Cgroup"`, `"Links"`, `"VolumesFrom"`, `docker.sock`, `/var/run`, `"Volumes"`, `"Env"`, `"Cmd"`, `"Entrypoint"`,
+			`"Devices"`, `"DeviceCgroupRules"`, `"CapAdd"`, `"Binds"`, `"Sysctls"`, `"SecurityOpt"`, `"Cgroup"`, `"Links"`, `"VolumesFrom"`, `docker.sock`, `/var/run`, `"Volumes"`, `"Cmd"`, `"Entrypoint"`,
 		} {
 			if strings.Contains(raw, bad) {
 				t.Errorf("the body contains %s: %s", bad, raw)
@@ -1041,7 +1065,7 @@ func TestASecretMountSourceMustBeInsideTheWorkspaceDirectory(t *testing.T) {
 		t.Fatalf("a secret inside the directory: %v", err)
 	}
 	mounts := r.d.Containers["cirak-ws-"+string(wsA)].Body["HostConfig"].(map[string]any)["Mounts"].([]any)
-	if len(mounts) != 4 {
+	if len(mounts) != 5 {
 		t.Fatalf("mounts %d", len(mounts))
 	}
 }

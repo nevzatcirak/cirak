@@ -162,7 +162,14 @@ func ProxyEnv(id workspace.ID) []string {
 }
 
 func proxyEnv(b ContainerBody, id workspace.ID) ContainerBody {
-	b.Env = ProxyEnv(id)
+	// after the rest of the environment (HOME-CACHE's), never in place of it; applied twice (the proxy and OpenCode both) it still names the proxy once
+	env := make([]string, 0, len(b.Env)+2)
+	for _, kv := range b.Env {
+		if !strings.HasPrefix(kv, "HTTPS_PROXY=") && !strings.HasPrefix(kv, "https_proxy=") {
+			env = append(env, kv)
+		}
+	}
+	b.Env = append(env, ProxyEnv(id)...)
 	return b
 }
 
