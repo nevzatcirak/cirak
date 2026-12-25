@@ -247,4 +247,3 @@ Bridge's reservation (its own runs) and that archive only writes a label; a left
 
 **Tests.** `internal/mcp/archive_workspace_test.go` (both kinds of root, the refusals, the second admission, the guards that stay, no host git); `cmd/cirak` rehearsals: a templated root's session over the MCP client and
 the bound project's rehearsal (`archive_session`, `unarchive_session`).
-
