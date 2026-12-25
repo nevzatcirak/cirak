@@ -138,6 +138,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	ev.posted = true
 	res, cerr := cr.CreateSession(ctx, claudecode.CreateParams{Dir: createDir, Principal: s.auditPrincipal(), KeyHash: keyHash[:16]})
 	ev.uuidRedraw = res.Redraw
+	ev.refusal = res.Refusal
 	if id, ok := claudeCanonical(res.SessionID); ok {
 		ev.sessionID = id
 	}
