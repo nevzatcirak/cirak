@@ -123,6 +123,12 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 		return reject(execution.Fail("UPSTREAM_FAILURE", "history store unavailable"))
 	}
 	res.Started = true
+	if r.ctr != nil { // a create in a workspace's container: the rights word of that workspace (WS-WRITE); the bootstrap itself has no tool in any case
+		res.Rights = RightsRead
+		if r.ctr.Works() {
+			res.Rights = RightsWork
+		}
+	}
 	go e.work(r, claudecode.CirakBootstrapPrompt)
 	select {
 	case <-r.done:

@@ -116,6 +116,7 @@ type sessionRow struct {
 	PathShort             string // the shortened path of the Repository and path column (A1.4 item 1)
 	RootLabel             string // the group label (the root relative to the lifecycle root, else the short path; disambiguated)
 	LifecycleRoot         string // the ADR-022 lifecycle root label ("" when none)
+	RightsLabel           string // the workspace session's rights as a sentence ("" for any other session): the detail page only
 	Archived              bool
 	State                 string // the closed session state word (also the title of the chip and the JSON)
 	StateLabel            string // the sentence-case label of the chip
@@ -165,7 +166,7 @@ func toRow(s Session) sessionRow {
 	return sessionRow{
 		Harness: label, HarnessClass: class, HarnessName: harnessName(label),
 		ID: truncRunes(s.ID, 128), Title: sessionTitle(s.Title, s.Root, s.ID), Root: root, PathShort: shortPath(root),
-		LifecycleRoot: truncRunes(s.LifecycleRoot, maxRootRunes), Archived: s.Archived,
+		LifecycleRoot: truncRunes(s.LifecycleRoot, maxRootRunes), Archived: s.Archived, RightsLabel: rightsLabel(s.Rights),
 		State: state, StateLabel: c.Label, StateTone: c.Tone, StateClass: chipClass(c.Tone), Guard: g, GuardText: guardText(g),
 		Current:      truncRunes(s.CurrentExecution, 128),
 		LastActivity: fmtTime(s.LastActivity), LastISO: isoTime(s.LastActivity),
@@ -846,4 +847,15 @@ func headModelAgent(rows []execRow) (model, agent string) {
 		}
 	}
 	return model, agent
+}
+
+// rightsLabel is the sentence the detail page shows for a workspace session's rights (WS-WRITE, D119); any other word, the empty one included, shows nothing.
+func rightsLabel(w string) string {
+	switch w {
+	case "read":
+		return "Read only: the session reads files and cannot run commands"
+	case "work":
+		return "Work: the session may write files and run commands in its workspace; the container is the only boundary"
+	}
+	return ""
 }

@@ -71,7 +71,12 @@ func e2eClaude(mode string) int {
 	ccwd := "/work" + strings.TrimPrefix(cwd, work)
 	// the root of the run's settings (its CLAUDE.md patterns in the argv) must be the directory the CLI runs in, in the container's terms
 	rootOK := strings.Contains(strings.Join(os.Args, " "), `"`+ccwd+`/CLAUDE.md"`)
-	_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","cwd":"` + ccwd + `","root_ok":` + fmt.Sprint(rootOK) + `,"mode":"` + mode + `"}` + "\n")
+	wrote, ran := false, false
+	if strings.Contains(strings.Join(os.Args, " "), "--permission-mode dontAsk") { // a work run (WS-WRITE): it writes a file and runs a command, in the cwd it was given
+		wrote = os.WriteFile(filepath.Join(cwd, "made.txt"), []byte("written by the run\n"), 0o644) == nil
+		ran = exec.Command("/bin/sh", "-c", "echo ran > ran.txt").Run() == nil
+	}
+	_, _ = os.Stdout.WriteString(`{"type":"result","subtype":"success","wrote":` + fmt.Sprint(wrote) + `,"ran":` + fmt.Sprint(ran) + `,"cwd":"` + ccwd + `","root_ok":` + fmt.Sprint(rootOK) + `,"mode":"` + mode + `"}` + "\n")
 	if mode == "e2e-leftover" { // a child in a session of its own, which outlives the run
 		c := exec.Command(os.Args[0])
 		c.Env = append(os.Environ(), "DOCKER_HELPER=e2e-sleeper")
@@ -171,6 +176,9 @@ type e2eRig struct {
 	sp e2eSpawner
 	// witness, when set, is the reap witness (the daemon's view after the wrapper ended); nil sees nothing left
 	witness func(context.Context, workspace.ID) (bool, error)
+	// rights is the template's rights key ("" none); egress gives the provider its egress proxy (WS-WRITE, task #1858)
+	rights string
+	egress bool
 }
 
 func e2eTree() fstest.MapFS {
@@ -212,8 +220,12 @@ func (r *e2eRig) boot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rightsKey := ""
+	if r.rights != "" {
+		rightsKey = `,"rights":"` + r.rights + `"`
+	}
 	img := "registry.example/cirak-ws-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"go-worker":{"version":1,"image":"` + img + `","harnesses":["claudecode"],"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20},"toolchain":{"source":"image"},"apps":{"claude_cli":true,"agent":true,"volume":"` + pin + `"}}}}`))
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"go-worker":{"version":1,"image":"` + img + `","harnesses":["claudecode"],"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20},"toolchain":{"source":"image"},"apps":{"claude_cli":true,"agent":true,"volume":"` + pin + `"}` + rightsKey + `}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +236,9 @@ func (r *e2eRig) boot(t *testing.T) {
 		Peer: func(net.Conn) (uint32, error) { return 1005, nil }, CheckRoot: func(context.Context, string) error { return nil },
 		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 30 * time.Second,
 		ReapFromOutside: r.witness == nil, // as production builds it: the daemon's own process list (review #1769 P3-4)
+	}
+	if r.egress {
+		cfg.Egress = &docker.EgressConfig{ProxyImage: testEgressProxyImage}
 	}
 	if r.witness != nil { // a test that wants its own witness sets it before the Bridge is built
 		cfg.ClaudeReapWitness = r.witness
@@ -642,5 +657,114 @@ func TestTheInstalledHarnessRefusesAStrayDirectoryUnderTheStateDirectory(t *test
 	}
 	if ok, err := h.CheckRoot(context.Background(), "claudecode:"+e2eUUID, r.root); !ok || err != nil {
 		t.Errorf("a host directory: %v %v", ok, err)
+	}
+}
+
+// runWork is one prompt of a work run as the runner makes it: the same view and spawner as run, with the closed work argv, its pre-exec check, and the environment the work
+// profile gets (the scrub variable included).
+func (r *e2eRig) runWork(t *testing.T, dir, transcript, prompt string) (string, error) {
+	t.Helper()
+	view, ok := r.spawner().ContainerView(dir)
+	if !ok {
+		return "", errors.New("no container view")
+	}
+	ctr, ok := claudecode.ContainerTranscript(view.ClaudeHost, transcript)
+	if !ok {
+		return "", fmt.Errorf("the transcript %s is not this workspace's", transcript)
+	}
+	argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: e2eUUID, MaxTurns: 3, Root: view.Dir, Transcript: ctr})
+	if err != nil {
+		return "", err
+	}
+	if err := claudecode.CheckArgvContainerWork(argv); err != nil {
+		return "", err
+	}
+	env := []string{"PATH=/usr/bin:/bin", "HOME=/home/ws", "LANG=C.UTF-8", "TERM=dumb", "CLAUDE_CONFIG_DIR=" + view.ClaudeHost, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1"}
+	ch, err := r.spawner().Start(runner.Spec{Path: "/opt/claude/bin/claude", Argv: argv, Env: env, Dir: dir})
+	if err != nil {
+		return "", err
+	}
+	if _, err := ch.WriteStdin([]byte(prompt)); err != nil {
+		return "", err
+	}
+	_ = ch.CloseStdin()
+	out, _ := io.ReadAll(ch.Stdout())
+	ex := ch.Wait()
+	if ex.Unknown || ex.Signal != "" || ex.Code != 0 {
+		return string(out), fmt.Errorf("exit %+v", ex)
+	}
+	return string(out), nil
+}
+
+// WS-WRITE (task #1858, D119): the rehearsal. A work template's workspace is created, a work run writes a file and runs a command in the container, the view says work, a second
+// prompt continues the same session, and the files are in the workspace's work directory on the host. Nothing ran on the host.
+func TestE2EAWorkTemplateRunsACommandAndWritesAFileInTheContainerAndNowhereElse(t *testing.T) {
+	r := newE2ERig(t, func(r *e2eRig) { r.rights, r.egress = "work", true })
+	dir, _, err := r.workDir(context.Background(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := r.transcriptOf("/work/proj")
+	for i, prompt := range []string{"first work prompt", "second work prompt"} {
+		out, err := r.runWork(t, dir, tr, prompt)
+		if err != nil {
+			t.Fatalf("prompt %d: %v (%s)", i, err, out)
+		}
+		if !strings.Contains(out, `"wrote":true,"ran":true,"cwd":"/work/proj"`) {
+			t.Errorf("prompt %d: the run did not write and run in the container's /work/proj: %s", i, out)
+		}
+	}
+	for _, f := range []string{"made.txt", "ran.txt"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("%s is not in the workspace's work directory: %v", f, err)
+		}
+	}
+	if b, err := os.ReadFile(tr); err != nil || !strings.Contains(string(b), "first work prompt") || !strings.Contains(string(b), "second work prompt") {
+		t.Errorf("the prompts are not one session's transcript: %q %v", b, err)
+	}
+	if v, ok := r.spawner().ContainerView(dir); !ok || v.Rights != "work" {
+		t.Errorf("the view says %q, want work (%v)", v.Rights, ok)
+	}
+	if r.host.n() != 0 {
+		t.Errorf("the host spawner was used: %v", r.host.dirs)
+	}
+	for _, d := range []string{r.root, filepath.Join(r.root, "proj")} {
+		for _, f := range []string{"made.txt", "ran.txt"} {
+			if _, err := os.Stat(filepath.Join(d, f)); err == nil {
+				t.Errorf("%s reached the host's root directory", filepath.Join(d, f))
+			}
+		}
+	}
+	// the work argv has no read-only twin: the read-only argv of the same workspace still runs, and the work argv on a host directory is refused with no host spawn
+	if out, err := r.run(t, dir, tr, "a read prompt"); err != nil || strings.Contains(out, `"wrote":true`) {
+		t.Errorf("the read-only run of a work workspace: %v %s", err, out)
+	}
+	hostDir := filepath.Join(r.root, "x")
+	argv, _ := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: e2eUUID, MaxTurns: 3, Root: "/work/x", Transcript: claudecode.ContainerClaude + "/projects/-work-x/" + e2eUUID + ".jsonl"})
+	_, err = r.spawner().Start(runner.Spec{Path: "/opt/claude/bin/claude", Argv: argv, Env: []string{"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1"}, Dir: hostDir})
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Reason != workspace.ReasonWorkOff || r.host.n() != 0 {
+		t.Errorf("a host run with the work argv: %v (host spawns %d)", err, r.host.n())
+	}
+}
+
+// A workspace of a template without the key (or with read) never runs the work argv: the closed word, no exec in the container for it.
+func TestE2EAReadTemplateRefusesTheWorkArgvWithTheClosedWord(t *testing.T) {
+	for _, rights := range []string{"", "read"} {
+		r := newE2ERig(t, func(r *e2eRig) { r.rights, r.egress = rights, true })
+		dir, _, err := r.workDir(context.Background(), "proj")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.runWork(t, dir, r.transcriptOf("/work/proj"), "p")
+		var we *workspace.Error
+		if !errors.As(err, &we) || we.Reason != workspace.ReasonWorkOff {
+			t.Errorf("%q: %v", rights, err)
+		}
+		for _, c := range r.runExecs() { // the pre-run holder check (the agent) is not a run: no wrapper, no CLI
+			if len(c) > 0 && c[0] != docker.AgentPath {
+				t.Errorf("%q: a refused work run made an exec: %v", rights, c)
+			}
+		}
 	}
 }

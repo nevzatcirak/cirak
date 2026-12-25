@@ -17,6 +17,10 @@ type EnvConfig struct {
 	// SingleUser adds the two fixed disable variables of ADR-021 A1 section 2.5 item 5 (auto memory and file
 	// checkpointing off) to the child environment, and nothing else.
 	SingleUser bool
+	// ContainerWork is a run of a workspace's container that may write files and run commands (WS-WRITE, D119). It implies SingleUser and adds the one variable that strips credentials
+	// from the environments of the subprocesses the CLI starts (its Bash tool): CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 (https://code.claude.com/docs/en/env-vars). That is a layer, not
+	// the boundary: a file the run can read is still readable (ADR-038 A8).
+	ContainerWork bool
 	// Worker adds, for a worker run only (ADR-035 3.4 item 6), the closed list of Bridge-derived entries: the Go caches in d,
 	// the short per-worker temp directory, the per-worker GitHub configuration (Q3) and the per-worker CLAUDE_CONFIG_DIR
 	// (Q7 a). It implies SingleUser. Nil is every other run, unchanged.
@@ -103,8 +107,11 @@ func ScrubEnv(parent []string, c EnvConfig) ([]string, error) {
 		out = append(out, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 	}
 	out = append(out, "DISABLE_AUTOUPDATER=1", "DISABLE_UPDATES=1")
-	if c.SingleUser || c.Worker != nil {
+	if c.SingleUser || c.Worker != nil || c.ContainerWork {
 		out = append(out, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1")
+	}
+	if c.ContainerWork {
+		out = append(out, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
 	}
 	if c.CreateConfigDir != "" {
 		if c.Worker != nil || !validSettingsPath(c.CreateConfigDir) || strings.ContainsAny(c.CreateConfigDir, "=:") {

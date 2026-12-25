@@ -35,6 +35,8 @@ type auditRecord struct {
 	// admitted is the rule that admitted the request (ADR-029 A1): set once the session gate and the workspace
 	// check passed, empty for a request that was refused before that.
 	admitted admission
+	// rights is the rights word of the workspace a Claude prompt was sent to (WS-WRITE); empty for a host session and every other tool.
+	rights string
 	// preamble is true when send_prompt appended the ADR-033 S4 instruction preamble (the explicit, per-project choice is audited).
 	preamble bool
 }
@@ -208,6 +210,9 @@ func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err
 		if r.agent != "" {
 			attrs = append(attrs, "agent", r.agent)
 		}
+		if w := rightsWord(r.rights); w != "" {
+			attrs = append(attrs, "rights", w)
+		}
 		if r.preamble {
 			attrs = append(attrs, "preamble", true)
 		}
@@ -295,6 +300,9 @@ func (s *Server) auditCreate(ctx context.Context, ev *createEvidence, a args, ou
 			attrs = append(attrs, "bootstrap_outcome", outcomeWord(ev.bootstrapOutcome))
 		}
 		attrs = append(attrs, "identity_mismatch", ev.identityMismatch, "uuid_redraw", ev.uuidRedraw)
+		if w := rightsWord(ev.rights); w != "" {
+			attrs = append(attrs, "rights", w)
+		}
 	} else if ev.harness == harnessOpenCode {
 		attrs = append(attrs, "harness", harnessOpenCode)
 	}

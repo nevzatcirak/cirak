@@ -1,0 +1,186 @@
+package claudecode
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// WS-WRITE (task #1858, D119): the argv of a run that may write files and run commands in a workspace's container. A closed shape of its own: the resume argv of the container with
+// the worker's tool set, dontAsk (nothing asks, whatever is not allowed is denied), an allow list that is the closed function of the run's directory, hooks and MCP off.
+
+const cwUUID = "0b7d6c1e-4f5a-4b8c-9d2e-1a2b3c4d5e6f"
+
+func cwConfig() ContainerWorkArgvConfig {
+	return ContainerWorkArgvConfig{UUID: cwUUID, MaxTurns: 40, Root: "/work/proj", Transcript: ContainerClaude + "/projects/-work-proj/" + cwUUID + ".jsonl"}
+}
+
+func cwBuild(t *testing.T) []string {
+	t.Helper()
+	argv, err := BuildContainerWorkArgv(cwConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return argv
+}
+
+func TestTheContainerWorkArgvShapeIsPinned(t *testing.T) {
+	argv := cwBuild(t)
+	settings, err := renderSingleSettings("/work/proj", mustContainerEntries(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-p", "--resume", cwConfig().Transcript, "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+		"--setting-sources", "user", "--strict-mcp-config", "--settings", settings, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+		"--allowedTools", "Read,Glob,Grep,Bash,Edit(//work/proj/**),Write(//work/proj/**)", "--disallowedTools", "mcp__*", "--max-turns", "40"}
+	if !slices.Equal(argv, want) {
+		t.Fatalf("argv\n got %q\nwant %q", argv, want)
+	}
+	if err := CheckArgvContainerWork(argv); err != nil || !IsWorkArgv(argv) {
+		t.Fatalf("the built argv fails its own check: %v", err)
+	}
+	c := cwConfig()
+	c.Model, c.MaxBudgetUSD = "claude-sonnet-5-5", "2.50"
+	full, err := BuildContainerWorkArgv(c)
+	if err != nil || CheckArgvContainerWork(full) != nil || !slices.Contains(full, "--model") || full[len(full)-2] != "--max-budget-usd" {
+		t.Fatalf("with a model and a budget: %q %v", full, err)
+	}
+	c.Root = "/work"
+	if a, err := BuildContainerWorkArgv(c); err != nil || !strings.Contains(strings.Join(a, " "), "Edit(//work/**),Write(//work/**)") {
+		t.Fatalf("the root /work: %q %v", a, err)
+	}
+	// nothing else of this package accepts it and it accepts nothing else
+	if CheckArgvContainer(argv) == nil || CheckArgvSingleUser(argv, ContainerHome, nil) == nil || CheckArgvCreate(argv, ContainerHome, nil) == nil {
+		t.Fatal("another shape's check accepts the work argv")
+	}
+	ro, err := BuildContainerArgv(ContainerArgvConfig{UUID: cwUUID, MaxTurns: 3, Root: "/work/proj", Tools: []string{"Read"}, Transcript: cwConfig().Transcript})
+	if err != nil || IsWorkArgv(ro) || CheckArgvContainerWork(ro) == nil {
+		t.Fatal("the read-only resume argv passes as the work argv")
+	}
+}
+
+func TestTheContainerWorkArgvRefusesWhatIsNotThatShape(t *testing.T) {
+	canon := cwBuild(t)
+	at := func(w string) int {
+		for i, a := range canon {
+			if a == w {
+				return i
+			}
+		}
+		t.Fatalf("no %q", w)
+		return -1
+	}
+	set := func(i int, v string) func([]string) []string { return func(a []string) []string { a[i] = v; return a } }
+	cases := map[string]func([]string) []string{
+		"default mode":          set(at("--permission-mode")+1, "default"),
+		"acceptEdits":           set(at("--permission-mode")+1, "acceptEdits"),
+		"bypass":                set(at("--permission-mode")+1, "bypassPermissions"),
+		"prompts asked":         set(at("--permission-prompts")+1, "stdio"),
+		"a tool more":           set(at("--tools")+1, "Read,Glob,Grep,Edit,Write,Bash,WebFetch"),
+		"a tool less":           set(at("--tools")+1, "Read,Glob,Grep,Edit,Write"),
+		"another order":         set(at("--tools")+1, "Bash,Read,Glob,Grep,Edit,Write"),
+		"web search":            set(at("--tools")+1, "Read,Glob,Grep,Edit,Write,Bash,WebSearch"),
+		"allow everything":      set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit,Write"),
+		"allow another dir":     set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//work/**),Write(//work/**)"),
+		"allow the host":        set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//**),Write(//**)"),
+		"allow a web tool":      set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//work/proj/**),Write(//work/proj/**),WebFetch"),
+		"mcp not disallowed":    set(at("--disallowedTools")+1, "none"),
+		"project settings":      set(at("--setting-sources")+1, "user,project"),
+		"turns zero":            set(at("--max-turns")+1, "0"),
+		"turns word":            set(at("--max-turns")+1, "many"),
+		"turns past the limit":  set(at("--max-turns")+1, "100000"),
+		"a host transcript":     set(at("--resume")+1, "/home/u/.claude/projects/-work-proj/"+cwUUID+".jsonl"),
+		"transcript not .jsonl": set(at("--resume")+1, ContainerClaude+"/projects/-work-proj/"+cwUUID),
+		"an extra flag":         func(a []string) []string { return append(a, "--dangerously-skip-permissions") },
+		"a second allowed list": func(a []string) []string { return append(a, "--allowedTools", "WebFetch") },
+		"a trailing word":       func(a []string) []string { return append(a, "x") },
+		"a bad budget":          func(a []string) []string { return append(a, "--max-budget-usd", "lots") },
+		"a word after a budget": func(a []string) []string { return append(a, "--max-budget-usd", "2.50", "x") },
+		"a second budget":       func(a []string) []string { return append(a, "--max-budget-usd", "2.50", "--max-budget-usd", "3") },
+		"a bad model": func(a []string) []string {
+			i := at("--verbose") + 1
+			return append(append(append([]string{}, a[:i]...), "--model", "x y"), a[i:]...)
+		},
+		"turns over the limit but four digits": set(at("--max-turns")+1, "5000"),
+		"a root with a comma in both places": func(a []string) []string {
+			a[at("--settings")+1] = strings.ReplaceAll(a[at("--settings")+1], "/work/proj", "/work/a,b")
+			a[at("--allowedTools")+1] = "Read,Glob,Grep,Bash,Edit(//work/a,b/**),Write(//work/a,b/**)"
+			return a
+		},
+		"an unclean root in both places": func(a []string) []string {
+			a[at("--settings")+1] = strings.ReplaceAll(a[at("--settings")+1], "/work/proj", "/work/x/../proj")
+			a[at("--allowedTools")+1] = "Read,Glob,Grep,Bash,Edit(//work/x/../proj/**),Write(//work/x/../proj/**)"
+			return a
+		},
+		"nil":     func([]string) []string { return nil },
+		"-p only": func([]string) []string { return []string{"-p"} },
+		"strict mcp dropped": func(a []string) []string {
+			i := at("--strict-mcp-config")
+			return append(append([]string{}, a[:i]...), a[i+1:]...)
+		},
+		"settings with a hook":   set(at("--settings")+1, strings.Replace(canon[at("--settings")+1], `"disableAllHooks":true`, `"disableAllHooks":false`, 1)),
+		"settings with sandbox":  set(at("--settings")+1, strings.Replace(canon[at("--settings")+1], `{"disableAllHooks":true`, `{"sandbox":{"enabled":false},"disableAllHooks":true`, 1)),
+		"settings outside /work": set(at("--settings")+1, strings.ReplaceAll(canon[at("--settings")+1], "/work/proj", "/etc")),
+		"settings with an allow": set(at("--settings")+1, strings.Replace(canon[at("--settings")+1], `"permissions":{`, `"permissions":{"allow":["Bash(*)"],`, 1)),
+	}
+	for name, mod := range cases {
+		if err := CheckArgvContainerWork(mod(append([]string(nil), canon...))); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// the builder refuses what the checker would
+	for name, mod := range map[string]func(*ContainerWorkArgvConfig){
+		"a root outside /work": func(c *ContainerWorkArgvConfig) { c.Root = "/etc" },
+		"a root with a comma":  func(c *ContainerWorkArgvConfig) { c.Root = "/work/a,b" },
+		"a root with a paren":  func(c *ContainerWorkArgvConfig) { c.Root = "/work/a)b" },
+		"a root with a space":  func(c *ContainerWorkArgvConfig) { c.Root = "/work/a b" },
+		"a root with ..":       func(c *ContainerWorkArgvConfig) { c.Root = "/work/../etc" },
+		"a bad uuid":           func(c *ContainerWorkArgvConfig) { c.UUID = "x" },
+		"turns zero":           func(c *ContainerWorkArgvConfig) { c.MaxTurns = 0 },
+		"turns past the limit": func(c *ContainerWorkArgvConfig) { c.MaxTurns = 5000 },
+		"another session's transcript": func(c *ContainerWorkArgvConfig) {
+			c.Transcript = ContainerClaude + "/projects/-work-proj/1b7d6c1e-4f5a-4b8c-9d2e-1a2b3c4d5e6f.jsonl"
+		},
+		"a transcript of other": func(c *ContainerWorkArgvConfig) { c.Transcript = ContainerClaude + "/projects/-work-proj/other.jsonl" },
+		"a host transcript":     func(c *ContainerWorkArgvConfig) { c.Transcript = "/home/u/.claude/projects/-w/" + cwUUID + ".jsonl" },
+		"a bad model":           func(c *ContainerWorkArgvConfig) { c.Model = "x y" },
+	} {
+		c := cwConfig()
+		mod(&c)
+		if _, err := BuildContainerWorkArgv(c); err == nil {
+			t.Errorf("builder: %s: accepted", name)
+		}
+	}
+}
+
+func mustContainerEntries(t *testing.T) []string {
+	t.Helper()
+	e, err := denyEntries(ContainerHome, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestAContainerWorkRunsEnvironmentScrubsTheShellsCredentials(t *testing.T) {
+	base := EnvConfig{Home: "/home/ws", Lang: "C.UTF-8", SingleUser: true}
+	plain, err := ScrubEnv(nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(plain, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1") {
+		t.Fatal("a read-only run carries the scrub variable")
+	}
+	base.ContainerWork = true
+	work, err := ScrubEnv(nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(work, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1") || !slices.Contains(work, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") || len(work) != len(plain)+1 {
+		t.Fatalf("work env %q vs %q", work, plain)
+	}
+	only := EnvConfig{Home: "/home/ws", Lang: "C.UTF-8", ContainerWork: true}
+	if e, err := ScrubEnv(nil, only); err != nil || !slices.Contains(e, "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1") {
+		t.Fatalf("ContainerWork alone must imply the single-user variables: %q %v", e, err)
+	}
+}

@@ -230,6 +230,9 @@
             "replay": {
               "type": "boolean"
             },
+            "rights": {
+              "type": "string"
+            },
             "root": {
               "type": "string"
             },
@@ -576,6 +579,9 @@
                       "null",
                       "object"
                     ]
+                  },
+                  "rights": {
+                    "type": "string"
                   },
                   "session_id": {
                     "type": "string"
@@ -2472,6 +2478,9 @@
                 "object"
               ]
             },
+            "rights": {
+              "type": "string"
+            },
             "session_id": {
               "type": "string"
             },
@@ -3592,6 +3601,9 @@
                       "null",
                       "object"
                     ]
+                  },
+                  "rights": {
+                    "type": "string"
                   },
                   "session_id": {
                     "type": "string"

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
@@ -76,8 +77,17 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 	if err != nil {
 		return nil, err
 	}
+	// WS-WRITE (D119): the work rights are decided here from the container's own label and body and the template, before any exec of a run exists
+	ci, err := p.eng.InspectContainer(ctx, ContainerName(id))
+	if err != nil {
+		return nil, fail(err)
+	}
+	work, err := p.workRights(ctx, id, tpl, ci)
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(p.cfg.StateDir, string(id))
-	return &spawner{token: token, p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness, proxy: px}, nil
+	return &spawner{writes: work, token: token, p: p, eng: p.eng, id: id, work: filepath.Join(dir, "work"), claude: filepath.Join(dir, "claude"), deadline: secs, witness: p.cfg.ClaudeReapWitness, proxy: px}, nil
 }
 
 // checkSettings is the container-side counterpart of the runner's host settings check (D97 item 2, task #1585): the CLI in the container reads the Bridge-pinned
@@ -120,6 +130,7 @@ type spawner struct {
 	deadline     int
 	token        bool // HP3 option A: the workspace was created with the profile's Claude token bound; the wrapper is told the PATH of the file, never the value
 	witness      func(context.Context, workspace.ID) (bool, error)
+	writes       bool // WS-WRITE (D119): the workspace was made with the work rights and every refusal of workRights passed; set only by ClaudeSpawner
 	proxy        bool // D106: the workspace has an egress proxy; every run's environment names it (never an argument)
 }
 
@@ -168,11 +179,12 @@ type envRule struct {
 // containerEnvRules is the closed allowlist of a Claude run in a container (D97 item 2, #1528 DQ-6): every variable claudecode.ScrubEnv can set has a rule, and a name
 // that is not here refuses the run before an exec exists; nothing is passed through unclassified. W7 may correct the list.
 var containerEnvRules = map[string]envRule{
-	"HOME":              {envSet, containerHome},   // the container's home, never the host's
-	"CLAUDE_CONFIG_DIR": {envSet, containerClaude}, // U3's bind target; the Spec's value, when it has one, must be the workspace's own claude directory
-	"PATH":              {kind: envDrop},           // the image's PATH: the host's never reaches the container
-	"LANG":              {kind: envLang},
-	"TERM":              {envFixed, "dumb"},
+	"HOME":                             {envSet, containerHome},   // the container's home, never the host's
+	"CLAUDE_CONFIG_DIR":                {envSet, containerClaude}, // U3's bind target; the Spec's value, when it has one, must be the workspace's own claude directory
+	"PATH":                             {kind: envDrop},           // the image's PATH: the host's never reaches the container
+	"LANG":                             {kind: envLang},
+	"TERM":                             {envFixed, "dumb"},
+	"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": {envFixed, "1"}, // WS-WRITE: only strips credentials from the shell's environment, so it is accepted for any run
 	// the CLI's switches the runner sets (ADR-021, ADR-035, ADR-036): only their fixed value
 	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": {envFixed, "1"},
 	"DISABLE_ERROR_REPORTING":                  {envFixed, "1"},
@@ -278,7 +290,12 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	if _, err := s.p.agentCheck(s.id).Holders(ctx, body.WorkingDir); err != nil {
 		return nil, holderRefusal(err)
 	}
-	if !singleUser(sp.Argv) {
+	if claudecode.IsWorkArgv(sp.Argv) {
+		// WS-WRITE (D119): no tool sandbox in a workspace, the container is the boundary; the rights were decided from the record and the container when this spawner was made
+		if err := s.checkWorkStart(sp.Argv); err != nil {
+			return nil, err
+		}
+	} else if !singleUser(sp.Argv) {
 		if err := s.probe(ctx); err != nil {
 			return nil, err
 		}

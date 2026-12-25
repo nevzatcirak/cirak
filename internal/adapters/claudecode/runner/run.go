@@ -522,6 +522,12 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		argv, err := claudecode.BuildContainerCreateArgv(claudecode.CreateArgvConfig{UUID: r.uuid, Model: r.model, Root: r.ctr.Dir})
 		envCfg.SingleUser = true
 		return argv, envCfg, err
+	case r.ctr != nil && r.ctr.Works():
+		// WS-WRITE (D119): a run that may write and run commands, in a workspace whose container is the boundary
+		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+			Root: r.ctr.Dir, Transcript: r.ctrTranscript})
+		envCfg.SingleUser, envCfg.ContainerWork = true, true
+		return argv, envCfg, err
 	case r.ctr != nil:
 		// D101 item 2: a read-only resume in a workspace's container: the transcript and the settings as the container sees them
 		argv, err := claudecode.BuildContainerArgv(claudecode.ContainerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
@@ -565,6 +571,8 @@ func (e *Executor) checkArgv(r *run, argv []string) error {
 		return claudecode.CheckArgv(argv)
 	case r.create && r.ctr != nil:
 		return claudecode.CheckArgvContainerCreate(argv)
+	case r.ctr != nil && r.ctr.Works():
+		return claudecode.CheckArgvContainerWork(argv)
 	case r.ctr != nil:
 		return claudecode.CheckArgvContainer(argv)
 	case r.create:

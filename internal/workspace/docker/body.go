@@ -31,6 +31,7 @@ type hostConfig struct {
 	RestartPolicy  restartPolicy     `json:"RestartPolicy"`
 	Mounts         []mount           `json:"Mounts"`
 	LogConfig      *logConfig        `json:"LogConfig,omitempty"`
+	SecurityOpt    []string          `json:"SecurityOpt,omitempty"` // only for a template with rights "work" (WS-WRITE): no-new-privileges
 }
 
 // logConfig bounds a container's log (EGRESS-CLAUDE review P2-1): the proxy logs one line per refused CONNECT and nothing else reads it.
@@ -61,6 +62,9 @@ func SecretInside(stateDir string, id workspace.ID, secret string) bool {
 	return first != "work" && first != "claude" && first != "code"
 }
 
+// LabelRights is the label of a container made for a template with rights "work" (WS-WRITE, D119), with that word as its value. A container without it has the read rights.
+const LabelRights = "cirak.rights"
+
 // ContainerName and NetworkName are the names of a workspace's container and of its internal network.
 func ContainerName(id workspace.ID) string { return "cirak-ws-" + string(id) }
 func NetworkName(id workspace.ID) string   { return "cirak-ws-" + string(id) }
@@ -88,13 +92,21 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 		// VP1: Cirak's parts, read-only at a fixed path: a workspace can never write the volume, and any image works
 		m = append(m, mount{Type: "bind", Source: appsDir, Target: AppsMount, ReadOnly: true})
 	}
+	labels := map[string]string{"cirak.workspace": string(id), "cirak.bridge": bridgeID}
+	var secOpt []string
+	if t.Writes() {
+		// WS-WRITE (D119): the rights a workspace is made with are on the container itself, which cannot be changed afterwards; the container is the boundary of such a run, so it
+		// also gets no-new-privileges (a workspace made without the label never has these rights, whatever its template says later)
+		labels[LabelRights] = workspace.RightsWork
+		secOpt = []string{"no-new-privileges"}
+	}
 	return ContainerBody{
 		Image:  t.Image,
 		User:   user,
-		Labels: map[string]string{"cirak.workspace": string(id), "cirak.bridge": bridgeID},
+		Labels: labels,
 		HostConfig: hostConfig{
 			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "size=1g"},
-			PidsLimit: t.PIDs, Memory: int64(t.MemoryMiB) << 20, NanoCpus: int64(t.CPUs) * 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"}, Mounts: m,
+			PidsLimit: t.PIDs, Memory: int64(t.MemoryMiB) << 20, NanoCpus: int64(t.CPUs) * 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"}, Mounts: m, SecurityOpt: secOpt,
 		},
 	}
 }

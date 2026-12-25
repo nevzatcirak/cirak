@@ -104,6 +104,7 @@ type CreateParams struct {
 type CreateResult struct {
 	SessionID        string // claudecode:<uuid> once a uuid was drawn
 	Redraw           bool   // the first uuid collided and one new uuid was drawn
+	Rights           string // the rights of the workspace container the bootstrap ran in ("read" or "work", WS-WRITE); "" for a host run
 	Started          bool   // a bootstrap child may have run
 	Outcome          string // the bootstrap verdict state: completed, failed, interrupted, unknown ("" when not started)
 	IdentityMismatch bool   // the init event named another session or directory

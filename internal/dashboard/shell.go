@@ -220,7 +220,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <dt>Title</dt><dd data-f="title">{{.Title}}</dd>
 <dt>Path</dt><dd data-f="root"><code>{{.Root}}</code></dd>
 <dt>Lifecycle root</dt><dd data-f="lifecycle">{{if .LifecycleRoot}}<code>{{.LifecycleRoot}}</code>{{else}}-{{end}}</dd>
-<dt>State</dt><dd data-f="state"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></dd>
+{{if .RightsLabel}}<dt>Rights</dt><dd data-f="rights">{{.RightsLabel}}</dd>
+{{end}}<dt>State</dt><dd data-f="state"><span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></dd>
 <dt>Guard</dt><dd data-f="guard">{{.GuardText}}</dd>
 <dt>Current execution</dt><dd data-f="current">{{if .Current}}<code>{{.Current}}</code>{{else}}None{{end}}</dd>
 <dt>Last activity</dt><dd data-f="last">{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastActivity}}">{{.LastRel}}</time>, {{.LastActivity}}{{else}}-{{end}}</dd>

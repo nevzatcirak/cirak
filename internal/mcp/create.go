@@ -67,6 +67,7 @@ type createEvidence struct {
 	identityMismatch bool
 	profile          string // the profile the adapter selected (ADR-035 3.1); "" before the adapter answered
 	uuidRedraw       bool
+	rights           string // the rights of the workspace the session was made in (WS-WRITE); "" for a host session
 }
 
 type createEvKey struct{}
@@ -138,6 +139,8 @@ type CreateInput struct {
 
 // CreateOutput is the create_session result.
 type CreateOutput struct {
+	// Rights is the rights of the workspace the session was made in ("read" or "work", WS-WRITE); empty for a session that is not a workspace's.
+	Rights    string `json:"rights,omitempty"`
 	SessionID string `json:"session_id"`
 	Root      string `json:"root"`
 	Directory string `json:"directory"`

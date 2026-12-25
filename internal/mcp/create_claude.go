@@ -119,6 +119,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	ev.posted = true
 	res, cerr := cr.CreateSession(ctx, claudecode.CreateParams{Dir: createDir, Principal: s.auditPrincipal(), KeyHash: keyHash[:16]})
 	ev.uuidRedraw = res.Redraw
+	ev.rights = res.Rights
 	if id, ok := claudeCanonical(res.SessionID); ok {
 		ev.sessionID = id
 	}
@@ -160,10 +161,18 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if res.Profile == profileWorker { // ADR-035 3.1: the adapter selected the worker profile from the directory
 		profile = profileWorker
 	}
-	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile}
+	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile, Rights: rightsWord(res.Rights)}
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil
+}
+
+// rightsWord is the rights word of a create or a session as it is told to a client and written to the audit line: "read", "work", or "" (not a workspace's).
+func rightsWord(w string) string {
+	if w == "read" || w == "work" {
+		return w
+	}
+	return ""
 }
 
 func outcomeWord(o string) string {

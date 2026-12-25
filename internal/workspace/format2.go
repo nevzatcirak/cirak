@@ -13,7 +13,7 @@ import (
 // Nothing here calls a daemon or a registry: it is parsing and state.
 
 var templateKeys2 = []string{"version", "image", "harnesses", "limits", "egress", "secrets", "provider", "description_for_chat", "hidden_from_chat", "toolchain", "registries", "apps",
-	"lifecycle", "ready_pool", "questions", "profile"}
+	"lifecycle", "ready_pool", "questions", "profile", "rights"}
 
 const (
 	// MaxTemplateVersion bounds a template's own version (an integer the operator raises when any field changes).
@@ -155,6 +155,13 @@ func parseExtras2(f map[string]json.RawMessage, t *Template) error {
 			return errors.New("profile must be the name of a harness profile: lower-case letters, digits and hyphens, 1 to 32 characters")
 		}
 		t.Profile = p
+	}
+	if _, ok := f["rights"]; ok {
+		var r string
+		if err := field(f, "rights", &r); err != nil || (r != RightsRead && r != RightsWork) {
+			return errors.New(`rights must be "read" or "work"`)
+		}
+		t.Rights = r
 	}
 	if _, ok := f["hidden_from_chat"]; ok {
 		if err := field(f, "hidden_from_chat", &t.HiddenFromChat); err != nil {
