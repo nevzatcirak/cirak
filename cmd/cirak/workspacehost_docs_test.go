@@ -139,7 +139,7 @@ func TestRunbookSaysWhatTheFirstRealApplyTaught(t *testing.T) {
 	for _, want := range []string{
 		"docker-ce-rootless-extras` is not in the distribution's sources", "Pin-Priority: -1", "conflicts with `rootlesskit`", "libsubid4 uidmap",
 		"without `--from-unit`", "was not checked", "older than 29.5.0", "DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false",
-		"needs no drop-in", "No registry is needed on this host", "/var/lib/cirak/parts", "A left-over socket file is not a running daemon", "reset-failed docker", "machinectl shell",
+		"needs no drop-in", "every other `ok` line is a warning here", "not** the unit's `Environment=` lines", "After a Docker upgrade run `check` again", "No registry is needed on this host", "/var/lib/cirak/parts", "A left-over socket file is not a running daemon", "reset-failed docker", "machinectl shell",
 	} {
 		if !strings.Contains(rb, want) {
 			t.Errorf("the runbook lacks %q", want)

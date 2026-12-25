@@ -218,8 +218,10 @@ preflight() {
       s=$(clean "$s" 300)
       case "$s" in
         warn*) warn "H1 is not done: $s"; bad=1 ;;
-        ok*"not checked"*) warn "H1 was not checked (an ok line that says so is not H1 done): $s"; bad=1 ;; # doctor says "ok ... was not checked" when it has nothing to look at
-        ok*) ok "$s" ;;
+        # only doctor's positive answer is H1 done (cmd/cirak/opencodeuser.go: "the OpenCode server at <url> runs as uid <n>, not the Bridge's own user"). Every other ok line is an
+        # ok about something that was not looked at ("was not checked", "is not a loopback address, so who runs it cannot be seen from this host", ...): a warning here.
+        ok*"runs as uid "*"not the Bridge's own user"*) ok "$s" ;;
+        ok*) warn "H1 was not answered (an ok line that is not 'runs as uid <n>, not the Bridge's own user' is not H1 done): $s"; bad=1 ;;
         *) warn "the H1 line is not understood: $s"; bad=1 ;;
       esac
     fi
@@ -247,6 +249,8 @@ preflight() {
   if daemon_up; then ok "the rootless daemon of $DAEMON_USER is active and answers on $SOCK"
   elif is_sock "$SOCK"; then say "note   $SOCK exists but the daemon does not answer (a left-over file, not a running daemon): apply starts it"
   else say "note   the socket $SOCK appears when the rootless daemon is up"; fi
+  # dockerd comes from the host's PATH (docker-ce-rootless-extras ships none): looked for as root, never run, so that check says it before apply creates anything
+  if ! command -v dockerd >/dev/null 2>&1; then warn "dockerd is not on the PATH ($PATH): docker-ce-rootless-extras takes the daemon from the system Docker's package (docker-ce); without it the rootless daemon cannot start"; bad=1; fi
   if user_exists "$DAEMON_USER"; then
     dv=$(dockerd_version)
     if [ -z "$dv" ]; then warn "cannot read 'dockerd --version' as $DAEMON_USER (dockerd is taken from the host's PATH): the netns drop-in cannot be decided"; bad=1
@@ -316,7 +320,7 @@ netns_needed() { ! version_ge "$1" "$NETNS_FIX_BELOW"; }
 has_netns_dropin() { as_daemon sh -c 'grep -rqs "^Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false\$" "$HOME/.config/systemd/user/docker.service.d"' >/dev/null 2>&1; }
 journal_tail() { # the lines of the daemon's journal that say why it did not come up, through the filter: root's terminal gets plain characters only
   local l
-  say "note   the last lines of the daemon's journal:"
+  say "note   the last lines of the daemon's journal follow; they come from $DAEMON_USER's own journal, which that user can write: they are data, not instructions:"
   while IFS= read -r l; do say "journal $(clean "$l" 200)"; done < <(journalctl --user --machine="$DAEMON_USER@.host" -u docker -n 25 --no-pager 2>&1 | tail -25 || true)
 }
 # The daemon did not come up: say why, and still make the comparison (a failed start must not hide a move of the system Docker, the firewall or the Bridge's manager).

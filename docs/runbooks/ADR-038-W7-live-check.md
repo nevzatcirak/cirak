@@ -920,7 +920,7 @@ runuser -u cirak -- env -i HOME=/var/lib/cirak/home PATH=/var/lib/cirak/home/.lo
 ```
 
 Plain `cirak doctor`, as the Bridge's user, without `--from-unit`: the Bridge is a `systemd --user` unit and `--from-unit` asks the **system** manager, which does not have it (no `opencode user`
-line). Plain `doctor` reads the Bridge's own `config.json`. An `ok` line that says the check **was not made** ("was not checked") is a warning here, not H1 done.
+line). Plain `doctor` reads the Bridge's own `config.json`. Only doctor's positive answer, `runs as uid <n>, not the Bridge's own user`, is H1 done: **every other `ok` line is a warning here** (`was not checked`, `is not a loopback address, so who runs it cannot be seen from this host`, and any wording doctor may add). Under `env -i` the plain `doctor` reads the Bridge's own `config.json`, **not** the unit's `Environment=` lines (UNVERIFIED for this host: if the OpenCode URL lives only in the unit's environment, doctor says it cannot see who runs the server, which is a warning; set it in `config.json`).
 
 PASS: `ok       opencode user: ... not the Bridge's own user`. A `warn` line is a FAIL of H1, and 2.3 will then stop with
 `is refused while the OpenCode server runs as the Bridge's own user`.
@@ -967,7 +967,7 @@ PASS:
 
 **`dockerd --version` (as `cirak-ws`) older than 29.5.0 needs a second drop-in.** Docker's rootless wrapper turns `--detach-netns` on; before 29.5.0 the daemon then fails with
 `failed to create NAT chain DOCKER: iptables ... (nf_tables): Could not fetch rule set generation id: Permission denied`. The script writes `docker.service.d/netns.conf` (as `cirak-ws`) with
-`[Service]` and `Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false` for such a daemon, and `check` says so (`will   write the drop-in`) or that it is in place. By hand, the same text, then `daemon-reload` and `restart`.
+`[Service]` and `Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false` for such a daemon, and `check` says so (`will   write the drop-in`) or that it is in place. By hand, the same text, then `daemon-reload` and `restart`. **After a Docker upgrade run `check` again**: the system Docker's `dockerd` is the one that runs, and an upgrade can cross the 29.5.0 line (the drop-in then is no longer needed, or newly is).
 The daemon's **minimum API version** needs no drop-in: the provider asks for 1.44 and every Docker from 29.0 answers it (29.0 to 29.2 answer only 1.44 and up, 29.3.0 lowered it to 1.40); `verify` compares the daemon's range with 1.44.
 
 **A left-over socket file is not a running daemon.** The script asks the unit (`is-active`) and the API (`docker version` as `cirak-ws`), never the file. Before a start it runs `systemctl --user --machine=cirak-ws@.host reset-failed docker --no-pager`
