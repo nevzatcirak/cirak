@@ -99,12 +99,9 @@ type projPage struct {
 	ScriptName string
 }
 
-const projectReachText = "A change reaches a workspace that is made afterwards. A workspace that already exists keeps the limits it was made with until it is made again; changing a running one is not built yet."
+const projectReachText = "A change reaches a workspace that is made afterwards. A workspace that already exists keeps the limits it was made with until it is made again; changing a running one is not built yet. The number of agents at once is the exception: it counts at the next run, in the same container."
 
 func limitInForce(i int, l ProjectLimit) string {
-	if i == limRuns && l.Value == 0 {
-		return "not set (not enforced yet)"
-	}
 	s := strconv.Itoa(clampInt(l.Value, 0, 1<<30))
 	if u := projectLimitLabels[i].Unit; u != "" {
 		s += " " + u
@@ -161,9 +158,6 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 					for i, l := range row.Limits {
 						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
 							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l)}
-						if i == limRuns {
-							lv.Source = "not set"
-						}
 						if l.FromProject {
 							lv.Source = "set for this project"
 							lv.Own = strconv.Itoa(clampInt(l.Value, 0, 1<<30))

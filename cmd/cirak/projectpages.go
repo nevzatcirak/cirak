@@ -43,7 +43,7 @@ func (p *projectPages) ProjectPages(context.Context) (dashboard.ProjectPagesMode
 	own, ceil := workspace.TemplateLimits(tpl), tpl.Ceilings()
 	for _, e := range p.reg.List() {
 		row := dashboard.ProjectPageRow{Name: e.Name, Remote: e.Remote, State: e.State}
-		vals := [5]int{own.MemoryMiB, own.CPUs, own.PIDs, own.DiskGiB, 0}
+		vals := [5]int{own.MemoryMiB, own.CPUs, own.PIDs, own.DiskGiB, tpl.RunsLimit()} // agents at once: the template's value (its max_runs or the default) unless the project sets one
 		ceils := [5]int{ceil.MemoryMiB, ceil.CPUs, ceil.PIDs, ceil.DiskGiB, projects.MaxLimitRuns}
 		set := [5]bool{}
 		if l := e.Limits; l != nil {

@@ -3,6 +3,7 @@ package runner
 import (
 	"io"
 	"regexp"
+	"strconv"
 	"sync"
 )
 
@@ -77,6 +78,14 @@ type StartRefusal interface {
 const WorkBodySentence = "This workspace's container is not the one Cirak makes for runs that write and run commands (for example it was made before the /tmp fix), so no run starts in it. Its files are kept. " +
 	"Delete the workspace and create it again: the console's Delete or `cirak workspace delete` (both need the delete gate; where delete is not switched on yet the operator removes it on the host)."
 
+// RunsFullSentence is what a person is told when a run is refused with `workspace_runs_full` (SHARE-1, ADR-022 A2 2.5): the limit, and the two ways out. There is no queue (DQ-3).
+func RunsFullSentence(limit int) string {
+	return "The workspace already runs " + strconv.Itoa(limit) + " agents at once, its limit; try again when one has finished, or split the project's agents over two workspaces."
+}
+
+// StartRefusalLimit is optional on a StartRefusal: the limit a workspace_runs_full refusal was made against.
+type StartRefusalLimit interface{ StartRefusedLimit() int }
+
 // WorkOldSentence is what a person is told when a run is refused with `workspace_work_old` (WS-UPGRADE slice 1, ADR-038 A15): the container is one this Bridge made under another release of Cirak.
 // It is refused like any other container that is not the current pinned body, but the sentence says whose it is. The console shows the same text (the dashboard's test holds the two equal).
 const WorkOldSentence = "This workspace's container was made by another release of Cirak (its parts folder, its /tmp, its git setup or its swap differ from what this release makes), so no run starts in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. " +
@@ -85,9 +94,15 @@ const WorkOldSentence = "This workspace's container was made by another release 
 var startRefusalWord = regexp.MustCompile(`^[a-z0-9_]{1,48}$`)
 
 // StartRefusalText is the text the run's failure carries for a closed refusal word of the Spawner: the sentence of a word that has one, else the word itself (a closed shape only).
-func StartRefusalText(word string) string {
+func StartRefusalText(word string) string { return StartRefusalTextLimit(word, 0) }
+
+// StartRefusalTextLimit is StartRefusalText with the limit of a workspace_runs_full refusal (0: not known, the sentence then says "its limit" without the number).
+func StartRefusalTextLimit(word string, limit int) string {
 	if word == "workspace_work_body" {
 		return word + ": " + WorkBodySentence
+	}
+	if word == "workspace_runs_full" && limit > 0 {
+		return word + ": " + RunsFullSentence(limit)
 	}
 	if word == "workspace_work_old" {
 		return word + ": " + WorkOldSentence
