@@ -3,7 +3,9 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -397,6 +399,121 @@ func TestTheReMakeRefusesAMissingDirectoryBeforeAnythingIsMade(t *testing.T) {
 	}
 	for _, s := range r.since(n) {
 		t.Errorf("a call was made after the refusal: %q", s)
+	}
+}
+
+// Review #2018 P3-1: a source named as an install names it but in ANOTHER directory is somebody's own mount: never replaced, no call at all.
+func TestAPartsSourceWithAnInstallsNameInAnotherDirectoryIsNeverReplaced(t *testing.T) {
+	for _, src := range []string{"/home/x/apps-rc22", "/opt/other/apps", "/srv/sub/apps-rc22"} {
+		r := newWorkRig(t, "work")
+		if err := r.p.Stop(context.Background(), wsA); err != nil {
+			t.Fatal(err)
+		}
+		setMountSource(r, AppsMount, src)
+		n := len(r.d.Requests())
+		if err := r.p.Start(context.Background(), wsA); err != nil {
+			t.Fatal(err)
+		}
+		if s := r.since(n); len(s) != 0 {
+			t.Errorf("%s: replaced: %q", src, s)
+		}
+		if got := refusalOf(t, r); got != workspace.ReasonWorkBody {
+			t.Errorf("%s: %q", src, got)
+		}
+	}
+}
+
+// Review #2018 P3-2 (R4): the roll back renames `-old` to the main name only when it is this Bridge's own for this workspace: another Bridge's container under the name is left alone.
+func TestARollBackNeverTakesAnOldContainerThatIsNotOurs(t *testing.T) {
+	r := newWorkRig(t, "work")
+	makeItOld(t, r)
+	c := r.container()
+	delete(r.d.Containers, mainName) // the main name is free, as after the first rename of a swap
+	r.d.Containers[oldName] = c
+	c.Name = oldName
+	c.Labels["cirak.bridge"] = "somebody-else"
+	n := len(r.d.Requests())
+	_ = r.p.Start(context.Background(), wsA) // fails: there is no container under the main name
+	for _, s := range r.since(n) {
+		if strings.Contains(s, "rename") || strings.HasPrefix(s, "DELETE") {
+			t.Errorf("a container that is not ours was handled: %q", s)
+		}
+	}
+	if r.d.Containers[oldName] == nil || r.d.Containers[mainName] != nil {
+		t.Errorf("the names moved: %v", r.names())
+	}
+}
+
+// Review #2018 P3-2 (R5): a leftover `-old` of a current container is removed only when it is not running; a running one is never removed (the start refuses).
+func TestARunningLeftoverIsNeverRemoved(t *testing.T) {
+	r := newWorkRig(t, "work")
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.d.Plant(oldName, string(wsA), r.p.cfg.BridgeID, "running") // ours, labelled so, and running
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err == nil {
+		t.Error("the start went on over a running leftover")
+	}
+	for _, s := range r.since(n) {
+		if strings.HasPrefix(s, "DELETE") {
+			t.Errorf("a running container was removed: %q", s)
+		}
+	}
+	if r.d.Containers[oldName] == nil {
+		t.Error("it is gone")
+	}
+}
+
+// Review #2018 P3-3: a re-make refused with workspace_ownership tells the audit hook WHICH check refused (a closed word, never a path), and makes nothing.
+func TestARemakeRefusedForOwnershipNamesTheCheckAndMakesNothing(t *testing.T) {
+	root := func(r *execRig) string { return r.dir + "/" + string(wsA) }
+	file := func(r *execRig, rel string, f func(i FileInfo) FileInfo) {
+		p := root(r) + "/" + rel
+		r.fs.files[p] = f(r.fs.files[p])
+	}
+	cases := []struct {
+		name, want string
+		spoil      func(r *execRig)
+	}{
+		{"work owned by another", "dir_work_owner", func(r *execRig) { file(r, "work", func(i FileInfo) FileInfo { i.UID = 4242; return i }) }},
+		{"claude a link", "dir_claude_link", func(r *execRig) { file(r, "claude", func(i FileInfo) FileInfo { i.Mode |= os.ModeSymlink; return i }) }},
+		{"opencode a file", "dir_opencode_not_dir", func(r *execRig) { file(r, "opencode", func(i FileInfo) FileInfo { i.Mode = 0o600; return i }) }},
+		{"code gone", "dir_code_missing", func(r *execRig) { delete(r.fs.files, root(r)+"/code") }},
+		{"cache owned by another", "dir_cache_owner", func(r *execRig) { file(r, CacheDirName, func(i FileInfo) FileInfo { i.UID = 4242; return i }) }},
+		{"settings file of another owner", "settings_file", func(r *execRig) {
+			file(r, "claude/settings.json", func(i FileInfo) FileInfo { i.UID = 4242; return i })
+		}},
+		{"a secret outside the workspace", "secret_path", func(r *execRig) {
+			r.p.cfg.SecretPath = func(workspace.ID) (string, bool) { return "/etc/elsewhere/secret", true }
+		}},
+		{"git file of another mode", "git_file", func(r *execRig) {
+			file(r, "claude/"+gitConfigFile, func(i FileInfo) FileInfo { i.Mode = 0o666; return i })
+		}},
+	}
+	for _, c := range cases {
+		r := newWorkRig(t, "work")
+		var told []string
+		r.p.cfg.OnRemake = func(_ workspace.ID, o string, _ bool) { told = append(told, o) }
+		makeItOld(t, r)
+		c.spoil(r)
+		n := len(r.d.Requests())
+		err := r.p.Start(context.Background(), wsA)
+		var we *workspace.Error
+		if !errors.As(err, &we) || we.Reason != workspace.ReasonOwnership {
+			t.Errorf("%s: %v, want workspace_ownership", c.name, err)
+		}
+		if len(told) != 1 || told[0] != RemakeRefusedPrefix+c.want {
+			t.Errorf("%s: told %q, want one %q", c.name, told, RemakeRefusedPrefix+c.want)
+		}
+		if s := r.since(n); len(s) != 0 {
+			t.Errorf("%s: something was made: %q", c.name, s)
+		}
+		for _, o := range told {
+			if strings.ContainsAny(o, "/ ") || strings.Contains(o, r.dir) {
+				t.Errorf("%s: the word is not closed: %q", c.name, o)
+			}
+		}
 	}
 }
 

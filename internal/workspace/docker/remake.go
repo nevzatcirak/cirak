@@ -28,6 +28,31 @@ const (
 	RemakeStrayGone = "stray_removed" // a leftover transitional container of this workspace was removed
 )
 
+// RemakeRefusedPrefix starts the outcome of a re-make that was refused with workspace_ownership before anything was made (review #2018 P3-3): the word after it names the check that refused, from the
+// closed set of RefusalChecks (a directory of the workspace and what was wrong with it, one of the two pinned files, the secret path), never a path.
+const RemakeRefusedPrefix = "refused_"
+
+// refuseAt tells the audit hook which check refused and returns the ownership refusal the start always answered.
+func (p *Provider) refuseAt(id workspace.ID, check string) error {
+	p.remakeNote(id, RemakeRefusedPrefix+check, false)
+	return refuseOwnership()
+}
+
+// dirCheck is the word of what is wrong with a directory of the workspace, "" when it is as a re-make needs it (a real directory of the Bridge).
+func dirCheck(i FileInfo, err error, owner uint32) string {
+	switch {
+	case err != nil:
+		return "missing"
+	case i.Mode&os.ModeSymlink != 0:
+		return "link"
+	case !i.Mode.IsDir():
+		return "not_dir"
+	case i.UID != owner:
+		return "owner"
+	}
+	return ""
+}
+
 func (p *Provider) remakeNote(id workspace.ID, outcome string, oldParts bool) {
 	if p.cfg.OnRemake != nil {
 		p.cfg.OnRemake(id, outcome, oldParts)
@@ -193,11 +218,15 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 	}
 	root := filepath.Join(p.cfg.StateDir, string(id))
 	for _, d := range workDirs { // the directories exist as they were made (they hold what the person made and are not pinned again); only the two files of claude/ are made good
-		if i, err := p.cfg.FS.Lstat(filepath.Join(root, d)); err != nil || i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.UID != p.cfg.BridgeUID {
-			return ContainerBody{}, refuseOwnership()
+		i, err := p.cfg.FS.Lstat(filepath.Join(root, d))
+		if w := dirCheck(i, err, p.cfg.BridgeUID); w != "" {
+			return ContainerBody{}, p.refuseAt(id, "dir_"+d+"_"+w)
 		}
 	}
-	if err := pinFiles(p.cfg.FS, root, p.cfg.BridgeUID, cuid); err != nil {
+	if check, err := pinFilesAt(p.cfg.FS, root, p.cfg.BridgeUID, cuid); err != nil {
+		if check != "" {
+			return ContainerBody{}, p.refuseAt(id, check)
+		}
 		return ContainerBody{}, err
 	}
 	if err := p.writeGitConfig(id); err != nil {
@@ -207,7 +236,7 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 	if p.cfg.SecretPath != nil {
 		if s, ok := p.cfg.SecretPath(id); ok {
 			if !SecretInside(p.cfg.StateDir, id, s) {
-				return ContainerBody{}, refuseOwnership()
+				return ContainerBody{}, p.refuseAt(id, "secret_path")
 			}
 			secret = s
 		}

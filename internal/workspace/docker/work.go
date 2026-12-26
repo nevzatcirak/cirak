@@ -87,6 +87,13 @@ func (p *Provider) madeByAnotherRelease(id workspace.ID, tpl workspace.Template,
 		n.Mounts = append(n.Mounts, mountPoint{Type: "bind", Source: filepath.Join(p.cfg.StateDir, string(id), "claude", gitConfigFile), Destination: GitConfigPath})
 		undone++
 	}
+	// P1-1 of #2043 (task #2051): rc.22 made a work container with Memory and NO MemorySwap; a daemon that accounts swap stores that as 2 x Memory. Exactly that, with the Memory the limits in
+	// force say, is a difference of an earlier release (alone, too) and is undone to the swap this host stores for the limit (swapFor). Any other swap value, or a Memory that is not the one in
+	// force, is somebody else's change and stays workspace_work_body.
+	if mem := int64(lim.MemoryMiB) << 20; lim.MemoryMiB >= 1 && c.HostConfig.Memory == mem && c.HostConfig.MemorySwap == 2*mem && p.swapFor(mem) != 2*mem {
+		n.HostConfig.MemorySwap = p.swapFor(mem)
+		undone++
+	}
 	return undone > 0 && p.pinnedWorkBody(id, tpl, lim, n)
 }
 
