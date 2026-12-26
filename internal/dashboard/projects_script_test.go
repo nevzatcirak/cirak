@@ -15,7 +15,7 @@ const plNodeHarness = `
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const cfg = JSON.parse(process.argv[3]);
-const calls = []; let reloads = 0;
+const calls = []; let reloads = 0; const delays = [];
 function el(id, attrs) {
   return { id, attrs: attrs || {}, disabled: false, hidden: true, value: '', textContent: '', handlers: {},
     getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; }, addEventListener(e, f) { this.handlers[e] = f; } };
@@ -34,14 +34,15 @@ function fetch(url, opts) {
   if (r.network) { return Promise.reject(new Error('down')); }
   return Promise.resolve({ ok: r.status < 300, status: r.status, text() { return Promise.resolve(r.body); } });
 }
-new Function('document', 'window', 'fetch', 'console', src)(document, window, fetch, { log() {}, error() {}, warn() {} });
+const fakeTimer = (f, ms) => { delays.push(ms); f(); };
+new Function('document', 'window', 'fetch', 'console', 'setTimeout', src)(document, window, fetch, { log() {}, error() {}, warn() {} }, fakeTimer);
 (async () => {
   const f = els['pl-form'];
   const handled = !!f.handlers.submit;
   let prevented = false;
   if (handled) { f.handlers.submit({ preventDefault() { prevented = true; } }); }
   await new Promise(r => setTimeout(r, 30));
-  console.log(JSON.stringify({ calls, reloads, handled, prevented, shown: !els['pl-go'].hidden, out: els['pl-result'].textContent, disabled: els['pl-go'].disabled }));
+  console.log(JSON.stringify({ calls, reloads, delays, handled, prevented, shown: !els['pl-go'].hidden, out: els['pl-result'].textContent, disabled: els['pl-go'].disabled }));
 })();
 `
 
@@ -54,6 +55,7 @@ type plRun struct {
 		}
 	}
 	Reloads            int
+	Delays             []int
 	Handled, Prevented bool
 	Shown, Disabled    bool
 	Out                string
@@ -117,10 +119,10 @@ func TestARefusalIsSaidInPlainWordsWithTheNumbers(t *testing.T) {
 		{400, `{"error_code":"INVALID_INPUT","reason":"over_ceiling","field":"cpus","limit":4}`, []string{"CPUs", "ceiling of 4."}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"below_floor","field":"memory_mib","limit":512}`, []string{"The memory must be at least 512 MiB for a workspace to work"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"below_floor","field":"pids","limit":64}`, []string{"The processes must be at least 64 for a workspace to work"}},
-		{400, `{"error_code":"INVALID_INPUT","reason":"host_full","limit":12288,"need":14336}`, []string{"would need 14336 MiB of memory together and the host allows 12288 MiB", "reaches only a workspace made afterwards"}},
+		{400, `{"error_code":"INVALID_INPUT","reason":"host_full","limit":12288,"need":14336}`, []string{"would need 14336 MiB of memory together and the host allows 12288 MiB"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"no_template"}`, []string{"workspace.default_template"}},
-		{403, `{"error_code":"FORBIDDEN","reason":"limits_disabled"}`, []string{"no limits to set"}},
-		{404, `{"error_code":"NOT_FOUND","reason":"project_unknown"}`, []string{"Reload"}},
+		{403, `{"error_code":"FORBIDDEN","reason":"limits_disabled"}`, []string{"runs no workspaces"}},
+		{404, `{"error_code":"NOT_FOUND","reason":"project_unknown"}`, []string{"no longer knows this project"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"range"}`, []string{"whole number"}},
 		{502, ``, []string{"cannot reach the Bridge"}},
 		{403, `{"reason":"csrf"}`, []string{"Refused (403, csrf)"}},
@@ -165,6 +167,36 @@ func TestTheScriptTakesTheNamesOfTheRegistryAndNoOther(t *testing.T) {
 	for _, n := range []string{"", ".x", "-x", "A", "a b", "a/b", "..", "a" + strings.Repeat("b", 64)} {
 		if r := runPlScript(t, map[string]any{"project": n, "values": map[string]any{"cpus": 1}}); r.Handled || len(r.Calls) != 0 {
 			t.Errorf("%q: %+v", n, r)
+		}
+	}
+}
+
+// LIMITS-2: a success says how many running workspaces were changed now, how many wait for a stop and start, how many were not changed, and then the page reloads.
+func TestASuccessSaysWhatWasAppliedAndThenReloads(t *testing.T) {
+	for _, c := range []struct {
+		body   string
+		want   []string
+		absent []string
+	}{
+		{`{"project":{},"applied":{"now":2,"waiting":1,"failed":3}}`, []string{"Saved.", "Running workspaces changed now: 2.", "Waiting for a stop and start (lower memory): 1.", "Not changed now: 3"}, nil},
+		{`{"project":{},"applied":{"now":0,"waiting":0,"failed":0}}`, []string{"Saved."}, []string{"Running workspaces changed now", "Waiting", "Not changed"}},
+		{`{"project":{}}`, []string{"Saved."}, []string{"Running workspaces changed now", "Waiting", "Not changed"}},
+		{`not json`, []string{"Saved."}, []string{"Running workspaces changed now"}},
+		{`{"applied":{"now":"<b>x</b>","waiting":-1,"failed":1e99}}`, []string{"Saved."}, []string{"<b>", "Waiting", "Running workspaces changed now", "Not changed", "e+"}},
+	} {
+		r := runPlScript(t, map[string]any{"values": map[string]any{"cpus": 1}, "response": map[string]any{"status": 200, "body": c.body}})
+		if r.Reloads != 1 || len(r.Delays) != 1 || r.Delays[0] < 1000 || r.Delays[0] > 3000 {
+			t.Errorf("%s: reloads %d delays %v", c.body, r.Reloads, r.Delays)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(r.Out, w) {
+				t.Errorf("%s: %q does not say %q", c.body, r.Out, w)
+			}
+		}
+		for _, a := range c.absent {
+			if strings.Contains(r.Out, a) {
+				t.Errorf("%s: %q says %q", c.body, r.Out, a)
+			}
 		}
 	}
 }

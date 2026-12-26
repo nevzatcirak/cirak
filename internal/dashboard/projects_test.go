@@ -58,7 +58,7 @@ func TestTheProjectPageShowsWhereEachLimitComesFromTheCeilingAndTheForm(t *testi
 	}
 	for _, want := range []string{"4096", "8192", "from the template", "set for this project", "go-worker", "12288",
 		`id="pl-form"`, `name="memory_mib"`, `name="cpus"`, `name="pids"`, `name="disk_gib"`, `name="max_runs"`, `data-project="api"`,
-		"reaches a workspace that is made afterwards", `<script src="/dashboard-projects.js">`} {
+		"A raised limit reaches a running workspace at once", "A lower memory waits", `<script src="/dashboard-projects.js">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page does not carry %q", want)
 		}
@@ -186,5 +186,57 @@ func TestTheProjectPagesTakeEveryNameTheRegistryAcceptsAndOnlyThose(t *testing.T
 		if err := projects.ValidName(n); err != nil {
 			t.Errorf("%q is not a registry name: %v", n, err)
 		}
+	}
+}
+
+// LIMITS-2 (ADR-022 A2 5.5): the one-project page shows what the running workspaces use against their limits, read when that page is asked for (never for the list).
+type fakeUseSource struct {
+	fakeProjectPages
+	u     ProjectUse
+	err   error
+	asked []string
+}
+
+func (f *fakeUseSource) ProjectUse(_ context.Context, name string) (ProjectUse, error) {
+	f.asked = append(f.asked, name)
+	return f.u, f.err
+}
+
+func getWithUse(t *testing.T, f *fakeUseSource, path string) (int, string) {
+	t.Helper()
+	h := NewHandlerOptions(NullSource{}, nil, Options{Projects: f})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+	return w.Code, w.Body.String()
+}
+
+func TestTheProjectPageShowsTheUseAgainstTheLimitsAndTheListNeverAsksForIt(t *testing.T) {
+	f := &fakeUseSource{fakeProjectPages: fakeProjectPages{m: projectModel()}, u: ProjectUse{Running: 2, MemoryMiB: 812, MemoryLimit: 8192, PIDs: 37, PIDsLimit: 2048}}
+	code, body := getWithUse(t, f, "/projects/api")
+	if code != 200 || !strings.Contains(body, "In use now: 812 of 8192 MiB of memory and 37 of 2048 processes, in 2 running workspaces.") || !strings.Contains(body, `id="pl-use"`) {
+		t.Fatalf("%d %s", code, body)
+	}
+	if len(f.asked) != 1 || f.asked[0] != "api" {
+		t.Errorf("asked %v", f.asked)
+	}
+	f.asked = nil
+	if code, body := getWithUse(t, f, "/projects"); code != 200 || len(f.asked) != 0 || strings.Contains(body, "In use now") {
+		t.Errorf("the list: %d %v", code, f.asked)
+	}
+	f.u = ProjectUse{Running: 1, MemoryMiB: 5, MemoryLimit: 6, PIDs: 7, PIDsLimit: 8}
+	if _, body := getWithUse(t, f, "/projects/api"); !strings.Contains(body, "in 1 running workspace.") {
+		t.Errorf("one workspace: %s", body)
+	}
+	f.u = ProjectUse{}
+	if _, body := getWithUse(t, f, "/projects/api"); !strings.Contains(body, "No workspace of this project is running") || strings.Contains(body, "In use now") {
+		t.Errorf("none running: %s", body)
+	}
+	f.err = context.DeadlineExceeded
+	if code, body := getWithUse(t, f, "/projects/api"); code != 200 || !strings.Contains(body, "The use could not be read just now.") || strings.Contains(body, "deadline") {
+		t.Errorf("a failing read: %d %s", code, body)
+	}
+	// a source that has no use to give: no line at all
+	if _, body := getProjects(t, projectModel(), "/projects/api"); strings.Contains(body, "pl-use") {
+		t.Error("a use line without a source of it")
 	}
 }

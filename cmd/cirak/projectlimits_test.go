@@ -275,3 +275,36 @@ func TestTheApplicationCountsEachWorkspaceOfTheProjectAndOnlyThose(t *testing.T)
 		t.Errorf("an unreadable registry: %+v", got)
 	}
 }
+
+func TestTheUseOfAProjectSumsTheRunningWorkspacesAgainstTheirRecordedLimits(t *testing.T) {
+	ts := policyOf(t, 6144, 0).templates
+	mk := func(id, project string, l workspace.Limits) workspace.Record {
+		return workspace.Record{ID: workspace.ID(id), Template: "go-worker", Binding: workspace.Binding{Project: project}, Limits: l}
+	}
+	recs := []workspace.Record{mk("ws_a", "api", workspace.Limits{MemoryMiB: 2048, CPUs: 1, PIDs: 256, DiskGiB: 10}), mk("ws_b", "api", workspace.Limits{}), mk("ws_c", "api", workspace.Limits{MemoryMiB: 512, CPUs: 1, PIDs: 64, DiskGiB: 1}),
+		mk("ws_o", "other", workspace.Limits{MemoryMiB: 9999, CPUs: 1, PIDs: 99, DiskGiB: 1})}
+	list := func(context.Context) ([]workspace.Record, error) { return recs, nil }
+	var asked []workspace.ID
+	got, err := projectUse(context.Background(), "api", ts, list, func(_ context.Context, id workspace.ID) (docker.Usage, bool, error) {
+		asked = append(asked, id)
+		switch id {
+		case "ws_a":
+			return docker.Usage{MemoryMiB: 100, PIDs: 10}, true, nil
+		case "ws_b":
+			return docker.Usage{MemoryMiB: 200, PIDs: 20}, true, nil
+		}
+		return docker.Usage{}, false, nil // ws_c does not run
+	})
+	// ws_b has no recorded limits: its template's own (4096 MiB, 1024 processes)
+	if err != nil || got != (dashboard.ProjectUse{Running: 2, MemoryMiB: 300, MemoryLimit: 2048 + 4096, PIDs: 30, PIDsLimit: 256 + 1024}) || len(asked) != 3 {
+		t.Errorf("%+v %v %v", got, err, asked)
+	}
+	if _, err := projectUse(context.Background(), "api", ts, list, func(context.Context, workspace.ID) (docker.Usage, bool, error) {
+		return docker.Usage{}, false, errors.New("daemon")
+	}); err == nil {
+		t.Error("a failing sample gave a partial number")
+	}
+	if _, err := projectUse(context.Background(), "api", ts, func(context.Context) ([]workspace.Record, error) { return nil, errors.New("x") }, nil); err == nil {
+		t.Error("an unreadable registry")
+	}
+}
