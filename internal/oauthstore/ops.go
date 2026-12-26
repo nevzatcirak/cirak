@@ -125,6 +125,21 @@ func (s *Store) ClientSecretOK(clientID, secret string) bool {
 	return false
 }
 
+// RedirectOK says whether redirect is one of the exact redirect URIs the client was registered with (byte for byte). An unknown client is false.
+func (s *Store) RedirectOK(clientID, redirect string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reloadIfChanged() != nil {
+		return false
+	}
+	for _, c := range s.data.Clients {
+		if c.ID == clientID {
+			return c.hasRedirect(redirect)
+		}
+	}
+	return false
+}
+
 func (c clientRec) hasRedirect(r string) bool {
 	for _, x := range c.Redirects {
 		if x == r {

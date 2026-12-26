@@ -16,6 +16,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/oauthstore"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
@@ -32,6 +33,8 @@ type Server struct {
 	ReadOnly bool
 	// Remote binds one expiring credential to this server instance and ACL.
 	Remote *security.Remote
+	// OAuth is the authorization side of ADR-039 S2 (the consent and the pairing); nil leaves /authorize answering 404, and it stays nil in bearer mode.
+	OAuth  *oauthstore.Authorizer
 	Policy *security.Policy
 	// Locks is the lazy writer ownership of root admission (ADR-029 A1): with no explicit session list the
 	// session IDs are not known at start, so the lock of a session is taken at its first mutation. Unused (nil)
@@ -670,7 +673,7 @@ func (s *Server) challenge(w http.ResponseWriter, mode security.AuthMode, invali
 }
 
 // serveOAuthPath answers the paths of ADR-039 that are not /mcp, after the boundary admitted them (both and oauth modes only). The two metadata documents are public and
-// GET only; /authorize and /token are S2 and S3 and answer 404 until they are built. It reports whether it answered.
+// GET only; /authorize is S2 (the consent), /token is S3 and answers 404 until it is built. It reports whether it answered.
 func (s *Server) serveOAuthPath(w http.ResponseWriter, r *http.Request) bool {
 	var doc []byte
 	switch r.URL.Path {
@@ -680,6 +683,9 @@ func (s *Server) serveOAuthPath(w http.ResponseWriter, r *http.Request) bool {
 		doc = security.ProtectedResourceMetadata(s.Remote.Origin())
 	case security.PathAuthorizationServer:
 		doc = security.AuthorizationServerMetadata(s.Remote.Origin())
+	case security.PathAuthorize:
+		s.serveAuthorize(w, r)
+		return true
 	default:
 		http.NotFound(w, r)
 		return true
