@@ -680,8 +680,8 @@ func (p *Provider) List(ctx context.Context) ([]workspace.Workspace, error) {
 			if r.Status == workspace.StatusCreating && w.Status == workspace.StatusStopped {
 				w.Status = workspace.StatusStopped
 			}
-		} else if r.Status != workspace.StatusCreating {
-			w.Status = workspace.StatusFailed
+		} else if r.Status != workspace.StatusCreating && r.Status != workspace.StatusDeleted && r.Status != workspace.StatusDormant {
+			w.Status = workspace.StatusFailed // a record that should have a container and has none; a tombstone and a dormant workspace have none by definition (WS-DELETE, #1986)
 		}
 		seen[r.ID] = true
 		out = append(out, w)

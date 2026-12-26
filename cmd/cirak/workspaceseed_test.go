@@ -491,6 +491,16 @@ func TestAProjectWhoseWorkspaceWasRemovedGetsAFreshOneSeededAgain(t *testing.T) 
 	if !got.created {
 		t.Error("the tombstone was handed out as the workspace")
 	}
+	// review #1983 P2-1 (ADR-038 A5 section 3): the new workspace has another id; the old one stays a tombstone
+	newID := workspaceIDFor("b1", seedProject)
+	for k := range r.ws.byID {
+		if k != id {
+			newID = k
+		}
+	}
+	if newID == id || r.ws.byID[id].Status != workspace.StatusDeleted {
+		t.Errorf("the id of the removed workspace was issued again: new %s old %s (%s)", newID, id, r.ws.byID[id].Status)
+	}
 	if ev := r.ws.events(); ev != "create,seed,start,create,seed,start" {
 		t.Fatalf("the order is %q", ev)
 	}

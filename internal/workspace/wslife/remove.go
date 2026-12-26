@@ -6,7 +6,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// WS-DELETE (task #1973, ADR-038 A13): the operator's removal of a workspace. It is no new rule: it is the transitions of 6.2 in one order, on request, each with its own audit lines
+// WS-DELETE (task #1973, ADR-038 A14): the operator's removal of a workspace. It is no new rule: it is the transitions of 6.2 in one order, on request, each with its own audit lines
 // (reason operator_remove): a running workspace is stopped under the evidence of a stop (an execution, a guard, an attached human or unreadable evidence refuses it), a stopped one gets
 // the export of 6.3 and its sessions archived and is recorded dormant, and the provider's Delete (which re-verifies the export, refuses stashes and removes the compute, the networks and
 // the state directory) ends it. Whatever refuses, refuses the removal, and the workspace is as it was. Removal exists only when the whole chain is wired: a Deleter, a Source, Sessions and
@@ -49,6 +49,8 @@ func (m *Manager) Remove(ctx context.Context, id workspace.ID) error {
 	switch {
 	case m.d.Deleter == nil:
 		return refuse("delete_off", workspace.ReasonDeleteOff)
+	case !deleteConfigured(m.d.Deleter):
+		return refuse("delete_off", workspace.ReasonDeleteOff) // the provider's own delete is not configured (an artifact directory it refused): found out before any step runs
 	case m.d.Kind == "" || m.d.Kind == "host":
 		return refuse("host_workspace", workspace.ReasonHostWorkspace)
 	case m.d.Source == nil || m.d.Sessions == nil || m.d.ArtifactDir == "":
@@ -109,4 +111,12 @@ func removeFailure(why string) error {
 		return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonExportOverBound}
 	}
 	return unavailable() // export_failed, archive_failed, record_failed: the person is told the workspace could not be removed now
+}
+
+// deleteConfigured asks the deleter whether its delete is on, when it can say (the Docker provider's DeleteEnabled); one that cannot say is taken as on and answers for itself at the end.
+func deleteConfigured(d Deleter) bool {
+	if e, ok := d.(interface{ DeleteEnabled() bool }); ok {
+		return e.DeleteEnabled()
+	}
+	return true
 }

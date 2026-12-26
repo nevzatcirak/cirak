@@ -12,7 +12,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
-// WS-DELETE (task #1973, ADR-038 A13), slice 1: the production wiring of a removal. The lifecycle manager of the Bridge is manual (no timer dormants or deletes: D67 Q2), the removal's
+// WS-DELETE (task #1973, ADR-038 A14), slice 1: the production wiring of a removal. The lifecycle manager of the Bridge is manual (no timer dormants or deletes: D67 Q2), the removal's
 // parts are installed when the harness and the overlay exist, and with no export source (the next slice) a removal is refused with a closed word and changes nothing.
 
 func TestTheProductionLifecycleNeverGoesDormantOrDeletesOnATimer(t *testing.T) {
@@ -46,7 +46,7 @@ func TestTheProductionManagerIsMadeManual(t *testing.T) {
 func TestRemovalIsRefusedInProductionUntilTheExportSourceExists(t *testing.T) {
 	r := newLifeRig(t, workspace.StatusStopped)
 	rt := &workspaceRuntime{life: r.life, state: r.state, artifactDir: "/var/lib/cirak/artifacts"}
-	rt.installRemoval(func(context.Context) ([]claudecode.Session, error) { return nil, nil }, &sessStore{archived: map[string]bool{}})
+	rt.installRemoval(func(context.Context) ([]claudecode.Session, map[string]string, error) { return nil, nil, nil }, &sessStore{archived: map[string]bool{}})
 	err := r.life.mgr.Remove(context.Background(), r.id)
 	var we *workspace.Error
 	if err == nil || !asWorkspaceError(err, &we) || we.Reason != workspace.ReasonDeleteOff && we.Reason != workspace.ReasonExportOff {
@@ -96,5 +96,16 @@ func asWorkspaceError(err error, out **workspace.Error) bool {
 }
 
 func wslifeRemovalForTest(r *lifeRig) wslife.Removal {
-	return wslife.Removal{Sessions: workspaceSessions{state: r.state, list: func(context.Context) ([]claudecode.Session, error) { return nil, nil }, store: &sessStore{archived: map[string]bool{}}, principal: "operator"}, ArtifactDir: "/var/lib/cirak/artifacts"}
+	return wslife.Removal{Sessions: workspaceSessions{state: r.state, list: func(context.Context) ([]claudecode.Session, map[string]string, error) { return nil, nil, nil }, store: &sessStore{archived: map[string]bool{}}, principal: "operator"}, ArtifactDir: "/var/lib/cirak/artifacts"}
+}
+
+func TestTheRemovalGetsTheValidatedArtifactDirectoryOnly(t *testing.T) {
+	if got := validArtifactDir(workspace.Settings{StateDir: "/var/lib/cirak/ws-state", ArtifactDir: "/var/lib/cirak/artifacts"}); got != "/var/lib/cirak/artifacts" {
+		t.Errorf("%q", got)
+	}
+	for _, art := range []string{"", "artifacts", "/var/lib/cirak/ws-state/art", "/var/lib/cirak"} {
+		if got := validArtifactDir(workspace.Settings{StateDir: "/var/lib/cirak/ws-state", ArtifactDir: art}); got != "" {
+			t.Errorf("%q gave %q", art, got)
+		}
+	}
 }

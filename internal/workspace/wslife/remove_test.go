@@ -11,7 +11,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// WS-DELETE (task #1973, ADR-038 A13): the operator's removal of a workspace. It is the existing transitions in one order, each with its own audit lines (reason operator_remove):
+// WS-DELETE (task #1973, ADR-038 A14): the operator's removal of a workspace. It is the existing transitions in one order, each with its own audit lines (reason operator_remove):
 // stop (a running one), dormant (the export of 6.3 and the archive of the sessions), delete (the provider's, which re-verifies the export). It adds no rule: a refusal of any of them is a
 // refusal of the removal, and what the export does not keep is the export's own list.
 
@@ -193,5 +193,31 @@ func TestAManualManagerDoesNotSweepDeletesEitherWhileAnExplicitRemovalOfADormant
 	}
 	if err := w.m.Remove(context.Background(), wsA); err != nil || w.status_(wsA) != workspace.StatusDeleted {
 		t.Fatalf("remove: %v %s", err, w.status_(wsA))
+	}
+}
+
+// review #1983 P3-2: a provider whose delete is not configured (an artifact directory it refuses) is found out FIRST: nothing is stopped, exported or archived to end in "delete off".
+type offDeleter struct{ fakeDeleter }
+
+func (offDeleter) DeleteEnabled() bool { return false }
+
+func TestARemovalWhoseProviderHasDeleteOffRefusesBeforeAnyStepRuns(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Minute)
+	d := &offDeleter{fakeDeleter{w: w}}
+	w.m.d.Deleter, w.m.d.Kind = d, "docker"
+	w.audit = nil
+	wantReason(t, w.m.Remove(context.Background(), wsA), workspace.CodeForbidden, workspace.ReasonDeleteOff)
+	if w.has("stop") != 0 || w.has("export") != 0 || w.has("archive") != 0 || w.status_(wsA) != workspace.StatusRunning || len(w.audit) != 1 {
+		t.Fatalf("something ran before the refusal: %v %q", w.log, w.audit)
+	}
+}
+
+// review #1983 P3-4: a failed workspace (its compute is down) is removable like a stopped one.
+func TestAFailedWorkspaceWhoseComputeIsDownCanBeRemoved(t *testing.T) {
+	w, d := removable(t, workspace.StatusFailed)
+	w.status[wsA] = workspace.StatusStopped // the daemon's word: nothing runs
+	if err := w.m.Remove(context.Background(), wsA); err != nil || w.status_(wsA) != workspace.StatusDeleted || len(d.calls) != 1 {
+		t.Fatalf("%v %s %v", err, w.status_(wsA), w.log)
 	}
 }

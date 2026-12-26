@@ -18,7 +18,7 @@ The task said "wire it": the provider's `Delete`, the lifecycle manager and the 
 
 ## 2. The rule of removal (no new rule)
 
-A removal is the transitions of 6.2 in one order, **on request**, each with its own audit lines (reason `operator_remove`), and **any refusal of any step refuses the removal and leaves the workspace as it was**:
+A removal is the transitions of 6.2 in one order, **on request**, each with its own audit lines (reason `operator_remove`), and **any refusal of any step refuses the removal**. The workspace is **unchanged, except that it is stopped (after step 1) and, after step 4, dormant with its sessions archived** if the provider's delete then refuses; the person is told which (the closed word of the refusal and the audit lines say how far it went). **A `failed` workspace whose compute is down is removable like a stopped one** (review #1983 P3-4); a `creating` one, a tombstone and one the daemon still reports running are refused:
 1. **Stop**, when it runs, under the evidence of a stop (an execution, a held guard, an attached human, or evidence that cannot be read refuses: `workspace_busy`, one refused line).
 2. **Export** (6.3) into `<artifact_dir>/<id>/<UTC stamp>/` with its manifest and `not_kept` list; bounded by `artifact_max_bytes` (over it: `workspace_export_over_bound`, the workspace stays stopped).
 3. **Stashes stop it** (`workspace_has_stashes`), before anything is archived: the export keeps its verified copy for the next try, nothing else changes.
@@ -39,12 +39,21 @@ The text is closed, built from the template's own list, and names what is lost a
 
 ## 4. The binding is released; retention (built in slice 1)
 
-A deleted record is a **tombstone** and a tombstone is **no workspace**: `Provider.Create` makes a fresh workspace over it (same ID, because the ID is derived from the root; the old status, receipt and
+A deleted record is a **tombstone** and a tombstone is **no workspace**: `Provider.Create` makes a fresh workspace over it (the old status, receipt and
 spec do not conflict with a workspace that is gone), the ensurer does not take it as `have`, and `Binder.Lookup` answers "not bound" for a deleted record (an inert **failed** one still holds its root).
 The seed marker and the state directory went with the delete, so the new workspace is seeded again from the clone. **Retention:** the tombstone stays in `workspaces.json` until the root is opened again
 (then it is replaced) and takes no slot of `max_workspaces`; the export directory is never removed; the audit lines (attempt and result for stop, dormant, delete) are the record. Tests:
 `TestCreateOverATombstoneMakesAFreshWorkspace`, `TestAProjectWhoseWorkspaceWasRemovedGetsAFreshOneSeededAgain`, `TestLookupTreatsADeletedRecordAsNoBinding`, and the old test that said a tombstone
 "binds" its root was changed to say the opposite (`TestATombstoneIsNotLiveReleasesItsRootAndBoundRootsLeavesItOut`).
+
+**A removed workspace's ID is never issued again (review #1983 P2-1, ADR-038 A5 section 3: "a name is never reused after a delete").** The ID of a root's workspace was derived from the Bridge and the root alone,
+so a new workspace after a removal had the **same** `ws_<26>`, host names, cookie scope, container and network names and artifact directory: a service worker, a cookie or a bookmark of the dead workspace would have met
+the new one. The ID now has a **generation**: generation 1 is today's derivation unchanged (**no workspace that exists changes its ID**), generation n adds n to the digest's input; a root's workspace is the first
+generation whose record is not a tombstone, and a tombstone's ID is never handed out again (a root can be removed and made again 63 times; the 64th removal leaves it refused with `workspace_quota`). Every generation
+of a configured root maps back to the root (`RootOf`), and a bound project's by its record, so a dead workspace's sessions are still its root's. The old host answers as unknown because its record is deleted (A5).
+**Found while fixing:** the daemon's `List` reported a record with no container as `failed`, so a tombstone looked like a live failed workspace to the ensurer and a dormant one like a failed one; a tombstone is now
+reported `deleted`, a dormant record `dormant` (a stopped record whose container vanished is still `failed`). The reconciler and every caller of `List` therefore see a long-lived tombstone as deleted and skip it; it
+costs one record, no slot and no container.
 
 ## 5. Timers stay off
 
@@ -80,6 +89,7 @@ deleted by this slice on a real Bridge. That is deliberate: the part that touche
 - **DQ-1: may a person remove a workspace whose export cannot be made?** (an export over the bound, stashes, a broken git) W6 and D67 Q2 say no: delete needs a verified export. A person with a full disk
   and a 5 GiB workspace of a throw-away experiment will want to. *Recommendation:* **no** in these slices; the person raises `artifact_max_bytes`, drops the stashes, or the maintainer decides a typed-confirmation
   removal without export as its own D-item (it would change D67 Q2).
+- **DQ-R1977: may a recreated workspace of the same project or root reuse the removed workspace's id, host name and cookie scope?** A5 says never, and this record follows A5 (the generation above): it is implemented as the recommendation, **not decided here**; the maintainer (D19: names and cookie scopes are an exposure) may decide otherwise. *Recommendation:* no reuse.
 - **DQ-2: should the timers (`dormant_after_days`, `delete_after_days`) ever be turned on?** They are inert today and stay inert (`Manual`). *Recommendation:* decide after a month of manual removals has shown what the export costs in disk.
 
 **Limitations of this record:** nothing ran against a real daemon; the helper container's behaviour on a Mac or Windows daemon is not considered here (ADR-042); Docker's refusal to remove a container that is still

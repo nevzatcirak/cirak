@@ -39,8 +39,12 @@ func (s *sessStore) Unarchive(_ context.Context, id string) (bool, error) {
 func (s *sessStore) Archived(_ context.Context, id string) (bool, error) { return s.archived[id], nil }
 
 func sessionsRig(list []claudecode.Session, listErr error) (workspaceSessions, *sessStore) {
+	return sessionsRigWith(list, nil, listErr)
+}
+
+func sessionsRigWith(list []claudecode.Session, problems map[string]string, listErr error) (workspaceSessions, *sessStore) {
 	st := &sessStore{archived: map[string]bool{}}
-	return workspaceSessions{state: wsSessState, list: func(context.Context) ([]claudecode.Session, error) { return list, listErr }, store: st, principal: "operator"}, st
+	return workspaceSessions{state: wsSessState, list: func(context.Context) ([]claudecode.Session, map[string]string, error) { return list, problems, listErr }, store: st, principal: "operator"}, st
 }
 
 const (
@@ -108,5 +112,33 @@ func TestSessionsThatCannotBeListedOrArchivedFailClosed(t *testing.T) {
 	ss, _ = sessionsRig([]claudecode.Session{{ID: sA, Root: wsSessState + "/" + string(id) + "/workX"}, {ID: sB, Root: wsSessState + "/" + string(id)}}, nil)
 	if n, err := ss.NotArchived(context.Background(), id); err != nil || n != 0 {
 		t.Errorf("a lookalike directory counted: %d %v", n, err)
+	}
+}
+
+// review #1983 P2-2: a listing that left THIS workspace out (its own listing failed, a duplicate dropped its copy, its entry is malformed) is not "no sessions": it is an error, in every
+// call, so the removal never goes on as if its sessions were archived. Another workspace's problem is not this one's.
+func TestAListingThatLeftTheWorkspaceOutIsAnErrorNotNone(t *testing.T) {
+	id := workspace.ID("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+	other := workspace.ID("ws_bbbbbbbbbbbbbbbbbbbbbbbbbb")
+	sess := []claudecode.Session{{ID: sA, Root: wsSessState + "/" + string(id) + "/work"}}
+	for _, reason := range []string{"unreadable", "duplicate", "budget", "malformed"} {
+		ss, st := sessionsRigWith(sess, map[string]string{string(id): reason}, nil)
+		ctx := context.Background()
+		if _, err := ss.NotArchived(ctx, id); err == nil {
+			t.Errorf("%s: NotArchived passed over a workspace the listing left out", reason)
+		}
+		if _, err := ss.ArchiveAll(ctx, id); err == nil {
+			t.Errorf("%s: ArchiveAll passed over it", reason)
+		}
+		if err := ss.UnarchiveAll(ctx, id); err == nil {
+			t.Errorf("%s: UnarchiveAll passed over it", reason)
+		}
+		if len(st.calls) != 0 {
+			t.Errorf("%s: the overlay was touched: %v", reason, st.calls)
+		}
+	}
+	ss, _ := sessionsRigWith(sess, map[string]string{string(other): "unreadable"}, nil)
+	if n, err := ss.NotArchived(context.Background(), id); err != nil || n != 1 {
+		t.Errorf("another workspace's problem stopped this one: %d %v", n, err)
 	}
 }

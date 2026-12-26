@@ -28,7 +28,7 @@ type Deps struct {
 	Deleter Deleter
 	// Cache is the provider's clear of a stopped workspace's cache (WS-CLEAN); nil refuses ClearCache. Slice 1 sets it nowhere: slice 2's surfaces do.
 	Cache CacheClearer
-	// Manual turns the timers off: no workspace goes dormant or is deleted because of dormant_after_days or delete_after_days (WS-DELETE, ADR-038 A13); only the operator's Remove exports,
+	// Manual turns the timers off: no workspace goes dormant or is deleted because of dormant_after_days or delete_after_days (WS-DELETE, ADR-038 A14); only the operator's Remove exports,
 	// archives and deletes. Idle stop and autostart are not timers of this kind and stay on.
 	Manual bool
 	// Kind is the provider's kind ("host" or "docker"); a host workspace is never deleted.

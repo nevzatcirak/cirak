@@ -521,3 +521,81 @@ func TestANameSwappedForALinkAfterItsCheckIsRefused(t *testing.T) {
 
 // noVerify accepts every new directory: the tests of the link and inode checks are not about the lists (TestASubdirectoryMustInheritExactlyTheWorkDirectorysList is).
 func noVerify(*os.File) error { return nil }
+
+// WS-DELETE, review #1983 P2-1 (ADR-038 A5 section 3: "a name is never reused after a delete"): the workspace made for a root after a removal has a NEW id, so the old host name, cookie
+// scope, container and network names and artifact directory are never met by a new workspace; the first workspace of a root keeps today's id; the old id stays a tombstone.
+func TestTheIDOfARemovedWorkspaceIsNeverIssuedAgain(t *testing.T) {
+	f := newFakeWS()
+	e := newEnsurer(f, "b1")
+	ctx := context.Background()
+	first := workspaceIDFor("b1", "/srv/go")
+	if got := workspaceIDForGen("b1", "/srv/go", 1); got != first {
+		t.Fatalf("generation 1 changed the id of every existing workspace: %s vs %s", got, first)
+	}
+	seen := map[workspace.ID]bool{first: true}
+	tombstone := func(id workspace.ID) {
+		f.mu.Lock()
+		w := f.byID[id]
+		w.Status = workspace.StatusDeleted
+		f.byID[id] = w
+		f.mu.Unlock()
+	}
+	cur := first
+	for gen := 1; gen <= 4; gen++ {
+		dir, id, _, err := e.workDir(ctx, "/srv/go", "")
+		if err != nil {
+			t.Fatalf("generation %d: %v", gen, err)
+		}
+		if id != cur && gen > 1 {
+			if seen[id] {
+				t.Fatalf("generation %d reuses the id %s", gen, id)
+			}
+			seen[id] = true
+			cur = id
+		}
+		if gen == 1 && id != first {
+			t.Fatalf("the first workspace changed its id: %s", id)
+		}
+		if want := ensureState + "/" + string(id) + "/work"; dir != want {
+			t.Fatalf("dir %q want %q", dir, want)
+		}
+		// the same open again finds the same workspace: no new id without a removal
+		if _, again, _, err := e.workDir(ctx, "/srv/go", ""); err != nil || again != id {
+			t.Fatalf("a second open of generation %d: %s %v", gen, again, err)
+		}
+		// the workspace's own directory maps back to the root (its sessions are found, archived and counted)
+		if root, ok := e.RootOf(ensureState + "/" + string(id) + "/work"); !ok || root != "/srv/go" {
+			t.Fatalf("generation %d: %q %v", gen, root, ok)
+		}
+		tombstone(id)
+	}
+	if len(seen) != 4 {
+		t.Fatalf("%d distinct ids", len(seen))
+	}
+	// every tombstone still maps to its root (a session of the dead workspace is still its root's), and no tombstone was handed out
+	for id := range seen {
+		if f.byID[id].Status != workspace.StatusDeleted {
+			t.Errorf("%s is not a tombstone: %s", id, f.byID[id].Status)
+		}
+		if root, ok := e.RootOf(ensureState + "/" + string(id) + "/work"); !ok || root != "/srv/go" {
+			t.Errorf("%s: %q %v", id, root, ok)
+		}
+	}
+}
+
+func TestARootWithEveryGenerationRemovedIsRefusedWithAClosedWord(t *testing.T) {
+	f := newFakeWS()
+	e := newEnsurer(f, "b1")
+	for g := 1; g <= maxGenerations; g++ {
+		id := workspaceIDForGen("b1", "/srv/go", g)
+		f.byID[id] = workspace.Workspace{ID: id, Root: "/srv/go", Template: "go-worker", Status: workspace.StatusDeleted}
+	}
+	_, _, _, err := e.workDir(context.Background(), "/srv/go", "")
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Reason != workspace.ReasonQuota {
+		t.Fatalf("the generations ran out: %v", err)
+	}
+	if atomic.LoadInt32(&f.creates) != 0 {
+		t.Error("a workspace was made")
+	}
+}

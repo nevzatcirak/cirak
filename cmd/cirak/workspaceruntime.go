@@ -213,7 +213,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	// stays unreachable (CS1's nil). This is the one place in the Bridge that selects the exec relay (the test in workspace_wire_test.go holds it to this).
 	p, err := docker.New(docker.Config{
 		Egress:     egress,
-		Delete:     deleteConfigOf(s), // WS-DELETE (ADR-038 A13): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
+		Delete:     deleteConfigOf(s), // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
 		UIDMap:     uidMapOf(d),       // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
 		CodeServer: codeServerConfig(s),
 		Socket:     strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
@@ -236,7 +236,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	}
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: s.ArtifactDir, ensurer: ens, defaultTemplate: s.DefaultTemplate,
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate,
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs)})}, nil
 }
 
@@ -425,7 +425,7 @@ func pinnedStateDirCheck(daemon uint32) func(*os.File) error {
 	}
 }
 
-// deleteConfigOf is the provider's delete configuration (ADR-038 A13): the artifact directory, when it is one the provider accepts (an absolute clean path that is not, lies inside or
+// deleteConfigOf is the provider's delete configuration (ADR-038 A14): the artifact directory, when it is one the provider accepts (an absolute clean path that is not, lies inside or
 // contains the state directory: an export is never deleted with its workspace). Anything else leaves delete off (nil), so a configuration the provider would refuse never stops the
 // Bridge from starting; the removal then answers workspace_delete_off.
 func deleteConfigOf(s workspace.Settings) *docker.DeleteConfig {
@@ -435,12 +435,24 @@ func deleteConfigOf(s workspace.Settings) *docker.DeleteConfig {
 	return &docker.DeleteConfig{ArtifactDir: s.ArtifactDir}
 }
 
+// validArtifactDir is the artifact directory only when the provider accepts it (deleteConfigOf), so that the removal never exports into a directory its delete would then refuse.
+func validArtifactDir(s workspace.Settings) string {
+	if dc := deleteConfigOf(s); dc != nil {
+		return dc.ArtifactDir
+	}
+	return ""
+}
+
 // installRemoval gives the lifecycle manager the parts of a removal that open after the runtime: the sessions of a workspace (the Claude harness's listing and the overlay's archive
 // label) and the artifact directory. The export's source is not installed here (the next slice), so Remove still answers workspace_export_off in production: nothing is exported,
 // archived or deleted by this call. nil list or store keeps the removal off.
-func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudecode.Session, error), store sessionOverlay) {
+func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudecode.Session, map[string]string, error), store sessionOverlay) {
 	if r == nil || r.life == nil || list == nil || store == nil {
 		return
 	}
-	r.life.mgr.SetRemoval(wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, Deleter: r.provider, ArtifactDir: r.artifactDir})
+	rem := wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, ArtifactDir: r.artifactDir}
+	if r.provider != nil { // never a typed nil in the interface
+		rem.Deleter = r.provider
+	}
+	r.life.mgr.SetRemoval(rem)
 }

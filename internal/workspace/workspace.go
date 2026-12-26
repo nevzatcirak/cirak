@@ -188,7 +188,7 @@ const (
 	ReasonAgentAnswer = "workspace_agent_answer" // the agent did not answer, answered malformed, stale or replayed, or could not complete its scan: refused (fail closed)
 	// W6 (delete, section 6.2): every refusal is one of these
 	ReasonDeleteOff           = "workspace_delete_off"            // the operator has not turned delete on (the default)
-	ReasonExportOff           = "workspace_export_off"            // removal needs the export and the archive of the sessions wired, and one of them is not (WS-DELETE, ADR-038 A13)
+	ReasonExportOff           = "workspace_export_off"            // removal needs the export and the archive of the sessions wired, and one of them is not (WS-DELETE, ADR-038 A14)
 	ReasonExportOverBound     = "workspace_export_over_bound"     // the export would be over artifact_max_bytes: nothing is removed, the workspace stays stopped (WS-DELETE)
 	ReasonReceipt             = "workspace_receipt"               // no receipt, or one that is not this workspace's dormant export
 	ReasonNotDormant          = "workspace_not_dormant"           // only a dormant workspace whose compute is down is deleted

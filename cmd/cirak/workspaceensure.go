@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -160,7 +161,9 @@ func newWorkspaceEnsurer(p workspaceCreator, bridgeID, stateDir string, roots ma
 	ids := make(map[workspace.ID]string, len(cp))
 	for k := range cp {
 		locks[k] = make(chan struct{}, 1)
-		ids[workspaceIDFor(bridgeID, k)] = k
+		for g := 1; g <= maxGenerations; g++ { // every generation of the root maps back to it: a removed workspace's sessions are still its root's
+			ids[workspaceIDForGen(bridgeID, k, g)] = k
+		}
 	}
 	e := &workspaceEnsurer{p: p, bridge: bridgeID, state: stateDir, roots: cp, timeout: ensureTimeout, seedTimeout: seedEnsureTimeout, locks: locks, ids: ids}
 	e.verify = func(*os.File, docker.ACL) error { return errors.New("no daemon user") }
@@ -189,6 +192,36 @@ var idEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
 func workspaceIDFor(bridgeID, root string) workspace.ID {
 	sum := sha256.Sum256([]byte("cirak-workspace-v1\x00" + bridgeID + "\x00" + root))
 	return workspace.ID("ws_" + strings.ToLower(idEnc.EncodeToString(sum[:16])))
+}
+
+// maxGenerations bounds how many times a root's workspace can be removed and made again (WS-DELETE, ADR-038 A14 section 4): each removal leaves a tombstone whose id is never issued
+// again (ADR-038 A5 section 3: "a name is never reused after a delete"), so the next workspace of the root has the next generation's id. The first generation's id is today's
+// (workspaceIDFor), so no workspace that exists changes its id.
+const maxGenerations = 64
+
+// workspaceIDForGen is the ID of the gen-th workspace of a root: generation 1 is workspaceIDFor, the others add the generation to the digest's input.
+func workspaceIDForGen(bridgeID, root string, gen int) workspace.ID {
+	if gen <= 1 {
+		return workspaceIDFor(bridgeID, root)
+	}
+	sum := sha256.Sum256([]byte("cirak-workspace-v1\x00" + bridgeID + "\x00" + root + "\x00" + strconv.Itoa(gen)))
+	return workspace.ID("ws_" + strings.ToLower(idEnc.EncodeToString(sum[:16])))
+}
+
+// currentWorkspaceID is the ID of the root's workspace now: the first generation whose record is not a tombstone, or, when every earlier generation is a tombstone, the next one
+// that has no record. ok is false when all maxGenerations generations are tombstones.
+func currentWorkspaceID(bridgeID, root string, list []workspace.Workspace) (workspace.ID, bool) {
+	byID := make(map[workspace.ID]workspace.Status, len(list))
+	for _, w := range list {
+		byID[w.ID] = w.Status
+	}
+	for g := 1; g <= maxGenerations; g++ {
+		id := workspaceIDForGen(bridgeID, root, g)
+		if st, ok := byID[id]; !ok || st != workspace.StatusDeleted {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // ReasonNotBound is the closed word of a new binding that has no template to use: workspace.default_template is not set (ADR-022 A1 section 4).
@@ -226,7 +259,6 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 	if !ok || !filepath.IsAbs(root) || filepath.Clean(root) != root || !cleanSubdir(subdir) {
 		return "", "", got, errEnsureRefused
 	}
-	id := workspaceIDFor(e.bridge, root)
 	l := e.lockOf(root, bound)
 	select {
 	case l <- struct{}{}:
@@ -241,9 +273,14 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 	if err != nil {
 		return "", "", got, err
 	}
+	// a deleted workspace is a tombstone (WS-DELETE, task #1973) and its id is never issued again (A5 section 3): the root's workspace is the first generation that is not one
+	id, found := currentWorkspaceID(e.bridge, root, list)
+	if !found {
+		return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
+	}
 	var have *workspace.Workspace
 	for i := range list {
-		if list[i].ID == id && list[i].Status != workspace.StatusDeleted { // a deleted workspace is a tombstone (WS-DELETE, task #1973): the root is opened again as new
+		if list[i].ID == id {
 			have = &list[i]
 		}
 	}

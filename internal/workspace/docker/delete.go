@@ -49,6 +49,10 @@ func refuse(reason string) error {
 	return &workspace.Error{Code: workspace.CodeForbidden, Reason: reason}
 }
 
+// DeleteEnabled says whether the provider's delete is configured (an artifact directory it accepted): the removal asks first, so that nothing is stopped, exported or archived to end in
+// workspace_delete_off (WS-DELETE, review #1983 P3-2).
+func (p *Provider) DeleteEnabled() bool { return p.cfg.Delete != nil }
+
 // Delete removes a dormant workspace the provider created. Default off: without Config.Delete nothing is sent or removed. Every refusal is a closed reason; a failure after the
 // first removal leaves the record dormant, and the same call can be repeated (what is already gone is not an error).
 func (p *Provider) Delete(ctx context.Context, id workspace.ID, r workspace.Receipt) error {
