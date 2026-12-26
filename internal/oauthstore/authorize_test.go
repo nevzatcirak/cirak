@@ -142,13 +142,13 @@ func TestAWrongCodeRefusesWithOneWordAndTheThirdKillsTheRequest(t *testing.T) {
 			t.Fatalf("try %d: %v", i, err)
 		}
 	}
-	if _, _, ok := a.Show(info.ID); !ok {
+	if _, _, ok := a.Show(info.ID, ft); !ok {
 		t.Fatal("the request died before the third wrong try")
 	}
 	if _, err := a.Approve(info.ID, ft, wrong); err != ErrRefused {
 		t.Fatal(err)
 	}
-	if _, _, ok := a.Show(info.ID); ok {
+	if _, _, ok := a.Show(info.ID, ft); ok {
 		t.Error("the third wrong try left the request alive")
 	}
 	if _, err := a.Approve(info.ID, ft, good); err != ErrRefused {
@@ -349,5 +349,158 @@ func TestTheADRRecordsTheBoundsAndTheOpenQuestionOfS2(t *testing.T) {
 	c, _ := os.ReadFile("../../docs/CONTRACTS.md")
 	if !strings.Contains(string(c), "**`/authorize` (S2,") {
 		t.Error("docs/CONTRACTS.md does not describe /authorize")
+	}
+}
+
+// FIX-2019 (review #2028 P2-1): the consent page is shown again only for the form token of its own request; the request id alone gets nothing.
+func TestShowGivesThePageBackOnlyForTheTokenOfItsOwnRequest(t *testing.T) {
+	a, _, _, cid := newAuth(t)
+	info, ft, _ := a.Begin(goodReq(cid, "v"))
+	other, ft2, _ := a.Begin(goodReq(cid, "w"))
+	if _, tok, ok := a.Show(info.ID, ft); !ok || tok != ft {
+		t.Fatalf("the right token: %v", ok)
+	}
+	for name, tok := range map[string]string{"none": "", "garbage": "x", "another request's": ft2, "one byte off": ft[:len(ft)-1] + "0"} {
+		if _, got, ok := a.Show(info.ID, tok); ok || got != "" {
+			t.Errorf("%s: the page was given back (%q)", name, got)
+		}
+	}
+	if _, _, ok := a.Show(other.ID, ft); ok {
+		t.Error("a token of one request showed another")
+	}
+}
+
+// The token is bound to the request id and to its PKCE challenge (the stated binding; a mutant that dropped the challenge survived review #2028).
+func TestAFormTokenIsBoundToItsRequestAndItsChallenge(t *testing.T) {
+	a, _, _, _ := newAuth(t)
+	base := a.formToken("req1", "chal1")
+	if a.formToken("req1", "chal1") != base {
+		t.Error("the token is not stable")
+	}
+	if a.formToken("req2", "chal1") == base {
+		t.Error("the token does not depend on the request")
+	}
+	if a.formToken("req1", "chal2") == base {
+		t.Error("the token does not depend on the challenge")
+	}
+}
+
+// FIX-2019 (D143): a request nobody has paired lives two minutes; pairing keeps it to the ten it always had, counted from its start.
+func TestAnUnpairedRequestEndsAfterTwoMinutesAndAPairedOneKeepsItsTen(t *testing.T) {
+	if UnpairedLife != 2*time.Minute || RequestLife != 10*time.Minute {
+		t.Fatalf("the lives (%v, %v) no longer match D143 (2 min, 10 min)", UnpairedLife, RequestLife)
+	}
+	a, _, c, cid := newAuth(t)
+	start := c.t
+	infoA, ftA, _ := a.Begin(goodReq(cid, "a"))
+	infoB, _, _ := a.Begin(goodReq(cid, "b"))
+	if !infoA.Expires.Equal(start.Add(UnpairedLife)) {
+		t.Errorf("a new request ends at %v, want %v", infoA.Expires, start.Add(UnpairedLife))
+	}
+	c.t = start.Add(UnpairedLife - time.Second)
+	if n := len(a.Pending()); n != 2 {
+		t.Fatalf("%d waiting just before two minutes, want 2", n)
+	}
+	code, err := a.Pair(infoA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got PendingInfo
+	for _, p := range a.Pending() {
+		if p.ID == infoA.ID {
+			got = p
+		}
+	}
+	if !got.Expires.Equal(start.Add(RequestLife)) {
+		t.Errorf("a paired request ends at %v, want %v", got.Expires, start.Add(RequestLife))
+	}
+	c.t = start.Add(UnpairedLife)
+	pend := a.Pending()
+	if len(pend) != 1 || pend[0].ID != infoA.ID {
+		t.Fatalf("at two minutes: %+v (the unpaired one must be gone, the paired one kept)", pend)
+	}
+	if _, err := a.Pair(infoB.ID); err != ErrNoRequest {
+		t.Errorf("pairing an ended request: %v", err)
+	}
+	c.t = start.Add(RequestLife - time.Second)
+	if _, err := a.Approve(infoA.ID, ftA, code); err != nil {
+		t.Errorf("the paired request just before ten minutes: %v", err)
+	}
+}
+
+func TestAPairedRequestEndsAtTenMinutesFromItsStartNotFromItsPairing(t *testing.T) {
+	a, _, c, cid := newAuth(t)
+	start := c.t
+	info, ft, _ := a.Begin(goodReq(cid, "a"))
+	c.t = start.Add(UnpairedLife - time.Second)
+	code, _ := a.Pair(info.ID)
+	c.t = start.Add(RequestLife)
+	if _, err := a.Approve(info.ID, ft, code); err != ErrRefused {
+		t.Errorf("at ten minutes from the start: %v, want ErrRefused", err)
+	}
+}
+
+// FIX-2019 (D143): the operator drops a waiting request; its slot is free at once and its pairing code is dead.
+func TestDropEndsOneRequestAndItsCodeAndFreesItsSlot(t *testing.T) {
+	a, _, _, cid := newAuth(t)
+	var ids [MaxPending]string
+	var toks [MaxPending]string
+	for i := 0; i < MaxPending; i++ {
+		info, ft, err := a.Begin(goodReq(cid, string(rune('a'+i))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i], toks[i] = info.ID, ft
+	}
+	code, _ := a.Pair(ids[1])
+	if _, _, err := a.Begin(goodReq(cid, "z")); err != ErrTooManyPending {
+		t.Fatalf("full: %v", err)
+	}
+	if err := a.Drop(ids[1]); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	if n := len(a.Pending()); n != MaxPending-1 {
+		t.Errorf("%d waiting after a drop, want %d", n, MaxPending-1)
+	}
+	if _, err := a.Approve(ids[1], toks[1], code); err != ErrRefused {
+		t.Errorf("the code of a dropped request: %v", err)
+	}
+	if _, _, ok := a.Show(ids[1], toks[1]); ok {
+		t.Error("a dropped request is shown")
+	}
+	a.pair.mu.Lock()
+	_, held := a.pair.codes[ids[1]]
+	a.pair.mu.Unlock()
+	if held {
+		t.Error("the pairing code of a dropped request is still held in memory")
+	}
+	if err := a.Drop(ids[1]); err != ErrNoRequest {
+		t.Errorf("a second drop: %v", err)
+	}
+	if err := a.Drop("nopenopenopenope"); err != ErrNoRequest {
+		t.Errorf("an unknown id: %v", err)
+	}
+	if _, _, err := a.Begin(goodReq(cid, "z")); err != nil {
+		t.Errorf("the freed slot: %v", err)
+	}
+	if err := a.Drop(ids[0]); err != nil || len(a.Pending()) != MaxPending-1 {
+		t.Errorf("another drop: %v, %d waiting", err, len(a.Pending()))
+	}
+}
+
+// A drop is not a wrong try: it never counts toward the lockout.
+func TestADropDoesNotCountTowardTheLockout(t *testing.T) {
+	a, s, _, cid := newAuth(t)
+	for i := 0; i < 5; i++ {
+		info, _, err := a.Begin(goodReq(cid, string(rune('a'+i))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Drop(info.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if locked, err := s.Locked(); err != nil || locked {
+		t.Errorf("locked after drops: %v %v", locked, err)
 	}
 }

@@ -22,8 +22,11 @@ import (
 const (
 	// MaxPending is the number of authorization requests waiting at once; a fourth is refused.
 	MaxPending = 3
-	// RequestLife is how long a pending request, and so its pairing code, lives.
+	// RequestLife is how long a pending request that the operator has paired, and so its pairing code, lives, counted from the request's start.
 	RequestLife = 10 * time.Minute
+	// UnpairedLife is how long a request that nobody has paired lives (D143, review #2028 P2-2): short, so an anonymous caller who fills the waiting list holds it for two minutes, not ten.
+	// Pairing it gives it the RequestLife.
+	UnpairedLife = 2 * time.Minute
 	// CodeLifeAuth is the life of the authorization code the consent yields (the code exchange of S3 spends it once).
 	CodeLifeAuth = 60 * time.Second
 )
@@ -52,6 +55,7 @@ type PendingInfo struct {
 type pending struct {
 	PendingInfo
 	challenge, rawState, scope string
+	started                    time.Time
 }
 
 // AuthCode is what one approved consent yields; S3 spends it once at /token.
@@ -165,8 +169,8 @@ func (a *Authorizer) Begin(r AuthRequest) (PendingInfo, string, error) {
 	if err != nil {
 		return PendingInfo{}, "", err
 	}
-	p := &pending{PendingInfo: PendingInfo{ID: id, ClientID: r.ClientID, Redirect: r.Redirect, Resource: r.Resource, Fingerprint: fingerprint(r.Challenge), Expires: now.Add(RequestLife)},
-		challenge: r.Challenge, rawState: r.RawState, scope: r.Scope}
+	p := &pending{PendingInfo: PendingInfo{ID: id, ClientID: r.ClientID, Redirect: r.Redirect, Resource: r.Resource, Fingerprint: fingerprint(r.Challenge), Expires: now.Add(UnpairedLife)},
+		challenge: r.Challenge, rawState: r.RawState, scope: r.Scope, started: now}
 	a.pending[id] = p
 	return p.PendingInfo, a.formToken(id, r.Challenge), nil
 }
@@ -205,8 +209,9 @@ func (a *Authorizer) Pending() []PendingInfo {
 	return out
 }
 
-// Show returns the pending request of a consent page again (a wrong code shows the page once more).
-func (a *Authorizer) Show(id string) (PendingInfo, string, bool) {
+// Show returns the pending request of a consent page again (a wrong code shows the page once more), and only to a caller that holds the request's own form token: the request id is not a
+// secret (it is in the journal and in the operator's listing), so the id alone gets nothing, and the token is never handed to a caller that did not present it (review #2028 P2-1).
+func (a *Authorizer) Show(id, formToken string) (PendingInfo, string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sweep(a.cfg.Now())
@@ -214,7 +219,25 @@ func (a *Authorizer) Show(id string) (PendingInfo, string, bool) {
 	if p == nil {
 		return PendingInfo{}, "", false
 	}
-	return p.PendingInfo, a.formToken(id, p.challenge), true
+	want := a.formToken(id, p.challenge)
+	if subtle.ConstantTimeCompare([]byte(formToken), []byte(want)) != 1 {
+		return PendingInfo{}, "", false
+	}
+	return p.PendingInfo, want, true
+}
+
+// Drop ends one waiting request and its pairing code at once (D143, `cirak oauth pair --drop`): the operator's act, through the admin socket only. It is not a wrong try and counts toward
+// no lockout. An unknown or ended request is ErrNoRequest.
+func (a *Authorizer) Drop(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sweep(a.cfg.Now())
+	if a.pending[id] == nil {
+		return ErrNoRequest
+	}
+	delete(a.pending, id)
+	a.pair.Forget(id)
+	return nil
 }
 
 // Pair issues the pairing code of one pending request and returns it: the operator's act, made only through the admin socket (Pairing.Issue resets the try count, so no request of the
@@ -231,6 +254,8 @@ func (a *Authorizer) Pair(id string) (string, error) {
 		return "", err
 	}
 	a.pair.Issue(id, code)
+	p := a.pending[id]
+	p.Expires = p.started.Add(RequestLife) // a paired request keeps the ten minutes it always had, from its start
 	return code, nil
 }
 
@@ -304,3 +329,18 @@ func (a *Authorizer) TakeCode(code string) (AuthCode, bool) {
 
 // Locked says /authorize must answer 429 (three killed codes in an hour, until `cirak oauth unlock`).
 func (a *Authorizer) Locked() (bool, error) { return a.st.Locked() }
+
+// ShortID is a request id as the logs name it: its first six characters, and only when the value has the shape of an id (16 characters of a-z and 2-7); anything else is "". A request id
+// is not a secret, but the logs hold the short form only (review #2028 P3-2), so a journal reader has no whole id to work with.
+func ShortID(id string) string {
+	if len(id) != 16 {
+		return ""
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= '2' && c <= '7') {
+			return ""
+		}
+	}
+	return id[:6]
+}

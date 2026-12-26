@@ -15,11 +15,13 @@ import (
 // never to the store file.
 
 const oauthPairUsage = `usage: cirak oauth pair [--socket <path>] [<fingerprint>]
+       cirak oauth pair [--socket <path>] --drop <fingerprint>
 
   (no argument)   list the authorization requests the Bridge is holding: id, fingerprint, client, redirect, expiry
   <fingerprint>   print the pairing code of the request whose fingerprint (the 8 characters on the consent page) is given
+  --drop <fp>     end the waiting request(s) with that fingerprint at once (a request nobody paired ends by itself after two minutes)
 
-The code is shown once, works once, belongs to that one request and ends with it (ten minutes at most). Type it into the consent page in the browser.
+The code is shown once, works once, belongs to that one request and ends with it (ten minutes after the request began, at the latest). Type it into the consent page in the browser.
 `
 
 type oauthPairCaller func(ctx context.Context, socket string, req admin.Request) (admin.Response, error)
@@ -28,11 +30,12 @@ func runOAuthPair(args []string, env func(string) string, fromConfig func() (str
 	fs := flag.NewFlagSet("oauth pair", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, oauthPairUsage) }
+	drop := fs.Bool("drop", false, "end the waiting request(s) with the given fingerprint instead of pairing it")
 	socketFlag := fs.String("socket", "", "admin socket path (default: CIRAK_ADMIN_SOCKET, then writer.admin_socket of the configuration)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() > 1 {
+	if fs.NArg() > 1 || *drop && fs.NArg() != 1 {
 		fmt.Fprint(stderr, oauthPairUsage)
 		return 2
 	}
@@ -69,6 +72,29 @@ func runOAuthPair(args []string, env func(string) string, fromConfig func() (str
 			hit = append(hit, r)
 		}
 	}
+	if *drop {
+		if len(hit) == 0 {
+			fmt.Fprintln(stderr, "oauth pair: no waiting request has that fingerprint")
+			return 1
+		}
+		for _, h := range hit {
+			r, err := call(ctx, socket, admin.Request{Op: admin.OpOAuthDrop, RequestID: h.ID})
+			if err != nil {
+				fmt.Fprintln(stderr, "oauth pair:", err)
+				return 1
+			}
+			if r.Outcome != "dropped" {
+				msg := "refused"
+				if r.Error != nil {
+					msg = r.Error.Message
+				}
+				fmt.Fprintln(stderr, "oauth pair:", msg)
+				return 1
+			}
+		}
+		fmt.Fprintf(stdout, "dropped %d request(s) with fingerprint %s\n", len(hit), want)
+		return 0
+	}
 	if len(hit) != 1 {
 		if len(hit) == 0 {
 			fmt.Fprintln(stderr, "oauth pair: no waiting request has that fingerprint")
@@ -90,6 +116,6 @@ func runOAuthPair(args []string, env func(string) string, fromConfig func() (str
 		fmt.Fprintln(stderr, "oauth pair:", msg)
 		return 1
 	}
-	fmt.Fprintf(stdout, "pairing code for %s (client %s, redirect %s): %s\nType it into the consent page. It works once and ends with the request at %s.\n", hit[0].Fingerprint, hit[0].ClientID, hit[0].Redirect, r.PairingCode, hit[0].ExpiresAt)
+	fmt.Fprintf(stdout, "pairing code for %s (client %s, redirect %s): %s\nType it into the consent page. It works once and ends with the request, ten minutes after the request began at the latest.\n", hit[0].Fingerprint, hit[0].ClientID, hit[0].Redirect, r.PairingCode)
 	return 0
 }

@@ -15,16 +15,27 @@ type stubPairer struct {
 	pending []PendingRequest
 	codes   map[string]string
 	paired  []string
+	dropped []string
+	tried   []string // every Pair call, accepted or not
 }
 
 func (p *stubPairer) PendingRequests() []PendingRequest { return p.pending }
 func (p *stubPairer) Pair(id string) (string, error) {
+	p.tried = append(p.tried, id)
 	c, ok := p.codes[id]
 	if !ok {
 		return "", errors.New("no such request")
 	}
 	p.paired = append(p.paired, id)
 	return c, nil
+}
+
+func (p *stubPairer) Drop(id string) error {
+	p.dropped = append(p.dropped, id)
+	if id != reqA {
+		return errors.New("no such request")
+	}
+	return nil
 }
 
 const reqA = "abcdefghijklmnop"
@@ -56,7 +67,7 @@ func TestOAuthPairReturnsTheCodeOnceAndTheLogNeverHasIt(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	line := onlyLine(t, h)
-	wantFields(t, line, map[string]any{"event": "oauth_pair", "outcome": "paired", "request_id": reqA, "principal": principal})
+	wantFields(t, line, map[string]any{"event": "oauth_pair", "outcome": "paired", "request_id": reqA[:6], "principal": principal})
 	if strings.Contains(h.logs.b.String(), "7K3M9XQ2RT") {
 		t.Error("the pairing code is in the log")
 	}
@@ -98,8 +109,8 @@ func TestWithoutAnAuthorizationServerTheOAuthOpsAreUnsupportedAndNotListed(t *te
 			found++
 		}
 	}
-	if found != 2 {
-		t.Errorf("hello lists %d oauth ops, want 2", found)
+	if found != 3 {
+		t.Errorf("hello lists %d oauth ops, want 3", found)
 	}
 	refused(t, call(t, h2, Request{Op: OpHello, RequestID: reqA}), "INVALID_INPUT")
 }
@@ -121,4 +132,50 @@ func validWithRequestID() Request {
 	r := validRequest()
 	r.RequestID = reqA
 	return r
+}
+
+// FIX-2019 (D143): the operator drops one waiting request.
+func TestOAuthDropEndsOneRequestAndWritesOneAuditLineWithTheShortIdAndNoCode(t *testing.T) {
+	h, p := startOAuth(t)
+	r := call(t, h, Request{Op: OpOAuthDrop, RequestID: reqA})
+	if r.Outcome != "dropped" || r.PairingCode != "" || len(p.dropped) != 1 || p.dropped[0] != reqA {
+		t.Fatalf("%+v dropped=%v", r, p.dropped)
+	}
+	line := onlyLine(t, h)
+	wantFields(t, line, map[string]any{"event": "oauth_drop", "outcome": "dropped", "request_id": reqA[:6], "principal": principal})
+	if strings.Contains(h.logs.b.String(), reqA) {
+		t.Error("the whole request id is in the log")
+	}
+}
+
+func TestOAuthDropRefusesABadIdAnExtraFieldAndAnUnknownRequestAndNeverCallsTheAuthorizerForABadId(t *testing.T) {
+	h, p := startOAuth(t)
+	for name, req := range map[string]Request{
+		"no id":          {Op: OpOAuthDrop},
+		"a short id":     {Op: OpOAuthDrop, RequestID: "abc"},
+		"upper case id":  {Op: OpOAuthDrop, RequestID: strings.ToUpper(reqA)},
+		"a long id":      {Op: OpOAuthDrop, RequestID: reqA + "a"},
+		"an extra field": {Op: OpOAuthDrop, RequestID: reqA, Ticket: "T1"},
+		"a workspace id": {Op: OpOAuthDrop, RequestID: reqA, WorkspaceID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"},
+	} {
+		if r := call(t, h, req); r.Outcome != "refused" {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	if len(p.dropped) != 0 {
+		t.Errorf("a malformed drop reached the authorizer: %v", p.dropped)
+	}
+	refused(t, call(t, h, Request{Op: OpOAuthDrop, RequestID: "zzzzzzzzzzzzzzzz"}), "NOT_FOUND")
+	// the pairing refuses a malformed id before the authorizer, too (review #2028 P3-1, W3)
+	for _, id := range []string{"abc", strings.ToUpper(reqA), reqA + "a"} {
+		call(t, h, Request{Op: OpOAuthPair, RequestID: id})
+	}
+	if len(p.tried) != 0 {
+		t.Errorf("a malformed pairing reached the authorizer: %v", p.tried)
+	}
+}
+
+func TestWithoutAnAuthorizationServerDropIsUnsupported(t *testing.T) {
+	h := start(t, os.Geteuid(), &stubReleaser{})
+	refused(t, call(t, h, Request{Op: OpOAuthDrop, RequestID: reqA}), "INVALID_INPUT")
 }

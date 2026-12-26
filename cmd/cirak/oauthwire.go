@@ -56,3 +56,5 @@ func (p oauthPairer) PendingRequests() []admin.PendingRequest {
 }
 
 func (p oauthPairer) Pair(id string) (string, error) { return p.az.Pair(id) }
+
+func (p oauthPairer) Drop(id string) error { return p.az.Drop(id) }

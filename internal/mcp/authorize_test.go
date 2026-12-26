@@ -343,7 +343,86 @@ func TestNoSecretReachesTheLog(t *testing.T) {
 			t.Errorf("the log holds %q", secret)
 		}
 	}
-	if !strings.Contains(log, "approved") || !strings.Contains(log, rid) {
+	if !strings.Contains(log, "approved") || !strings.Contains(log, "request_id="+rid[:6]) {
 		t.Errorf("the log does not name the approval: %s", log)
+	}
+}
+
+// FIX-2019 (review #2028 P2-1): the request id is not a secret (it is in the journal and in `cirak oauth pair`), so a POST with the id and no valid form token must neither be given the
+// token back nor spend a try of the operator's code.
+func TestARefusedPostWithoutTheFormTokenGetsNoPageNoTokenAndSpendsNoTry(t *testing.T) {
+	f := newOAuthFixture(t, security.ModeOAuth)
+	_, _, page := f.get(t, f.query(nil))
+	rid, ft := consentFields(t, page)
+	pair, _ := f.az.Pair(rid)
+	wrong := "ZZZZZZZZZZ"
+	if pair == wrong {
+		wrong = "YYYYYYYYYY"
+	}
+	for name, tok := range map[string]string{"garbage": "garbage", "empty": "", "one byte off": ft[:len(ft)-1] + "0"} {
+		for i := 0; i < oauthstore.MaxTries+2; i++ { // more than the tries a code has
+			code, hdr, body := f.send(t, http.MethodPost, "/authorize", formType, formBody(rid, tok, wrong))
+			if code != 403 {
+				t.Fatalf("%s: %d", name, code)
+			}
+			if strings.Contains(body, ft) || strings.Contains(body, `name="ft"`) || strings.Contains(body, "Fingerprint") || !strings.HasPrefix(hdr.Get("Content-Type"), "text/plain") {
+				t.Fatalf("%s: the refusal gives the page or the token back: %q (%s)", name, body, hdr.Get("Content-Type"))
+			}
+		}
+	}
+	if code, _, _ := f.send(t, http.MethodPost, "/authorize", formType, formBody(rid, ft, pair)); code != http.StatusSeeOther {
+		t.Errorf("the operator's right code with the right token after a flood of tokenless tries: %d, want 303", code)
+	}
+}
+
+// The third wrong code (with the right token) ends the request: the answer is the plain closed one, not the consent page of a dead request (a mutant that rendered the page survived review #2028).
+func TestTheThirdWrongCodeAnswersPlainAndTheDeadRequestIsGone(t *testing.T) {
+	f := newOAuthFixture(t, security.ModeOAuth)
+	_, _, page := f.get(t, f.query(nil))
+	rid, ft := consentFields(t, page)
+	pair, _ := f.az.Pair(rid)
+	wrong := "ZZZZZZZZZZ"
+	if pair == wrong {
+		wrong = "YYYYYYYYYY"
+	}
+	var hdr http.Header
+	var body string
+	for i := 0; i < oauthstore.MaxTries; i++ {
+		_, hdr, body = f.send(t, http.MethodPost, "/authorize", formType, formBody(rid, ft, wrong))
+	}
+	if !strings.HasPrefix(hdr.Get("Content-Type"), "text/plain") || strings.Contains(body, "Fingerprint") || strings.Contains(body, "<form") || !strings.Contains(body, "closed") {
+		t.Errorf("the closing answer: %s %q", hdr.Get("Content-Type"), body)
+	}
+	if n := len(f.az.Pending()); n != 0 {
+		t.Errorf("%d requests waiting after the third wrong code", n)
+	}
+}
+
+// FIX-2019 (review #2028 P3-2): the request id is logged shortened, never whole, and the page says what the lives are.
+func TestTheLogNamesTheRequestShortenedAndNeverWhole(t *testing.T) {
+	var buf strings.Builder
+	old := slogDefault(&buf)
+	defer old()
+	f := newOAuthFixture(t, security.ModeOAuth)
+	_, _, page := f.get(t, f.query(nil))
+	rid, ft := consentFields(t, page)
+	pair, _ := f.az.Pair(rid)
+	f.send(t, http.MethodPost, "/authorize", formType, formBody(rid, ft, "WRONGWRONG"))
+	f.send(t, http.MethodPost, "/authorize", formType, formBody(rid, "garbage", "WRONGWRONG"))
+	f.send(t, http.MethodPost, "/authorize", formType, formBody(rid, ft, pair))
+	log := buf.String()
+	if strings.Contains(log, rid) {
+		t.Errorf("the whole request id is in the log:\n%s", log)
+	}
+	if n := strings.Count(log, "request_id="+rid[:6]); n != 4 {
+		t.Errorf("%d lines name the request by its first six characters, want 4 (pending, two refusals, approved):\n%s", n, log)
+	}
+}
+
+func TestTheConsentPageSaysTwoMinutesUnpairedAndTenAtMost(t *testing.T) {
+	f := newOAuthFixture(t, security.ModeOAuth)
+	_, _, page := f.get(t, f.query(nil))
+	if !strings.Contains(page, "two minutes") || !strings.Contains(page, "ten minutes") || strings.Contains(page, "This request ends after ten minutes.") {
+		t.Errorf("the page does not state the lives:\n%s", page)
 	}
 }

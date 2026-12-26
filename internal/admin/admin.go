@@ -35,6 +35,8 @@ const (
 	// Bridge runs an authorization server (auth.mode both or oauth); in bearer mode they are not in the hello list and are refused as unsupported.
 	OpOAuthPending = "oauth_pending"
 	OpOAuthPair    = "oauth_pair"
+	// OpOAuthDrop ends one waiting authorization request at once (D143, `cirak oauth pair --drop`).
+	OpOAuthDrop = "oauth_drop"
 	// OpHello is the versioned handshake of ADR-032 item 2: the request is exactly {"op":"hello"}, the answer names the protocol,
 	// the version and the operations this server serves. It is read-only and writes no audit line.
 	OpHello = "hello"
@@ -86,6 +88,7 @@ type PendingRequest struct {
 type OAuthPairer interface {
 	PendingRequests() []PendingRequest
 	Pair(id string) (string, error)
+	Drop(id string) error
 }
 
 // Status is the read-only answer of OpStatus (ADR-029 S3).
@@ -406,11 +409,11 @@ func (s *Server) Handle(ctx context.Context, req Request, principal string) Resp
 		}
 		list := append([]string(nil), ops...)
 		if s.OAuth != nil {
-			list = append(list, OpOAuthPending, OpOAuthPair)
+			list = append(list, OpOAuthPending, OpOAuthPair, OpOAuthDrop)
 		}
 		return Response{Outcome: "ok", Protocol: Protocol, Version: s.Version, Ops: list}
 	}
-	if (req.Op == OpOAuthPending || req.Op == OpOAuthPair) && s.OAuth != nil {
+	if (req.Op == OpOAuthPending || req.Op == OpOAuthPair || req.Op == OpOAuthDrop) && s.OAuth != nil {
 		return s.handleOAuth(req, principal)
 	}
 	if req.Op == OpStatus {
@@ -452,7 +455,15 @@ func (s *Server) Handle(ctx context.Context, req Request, principal string) Resp
 
 var requestIDPattern = regexp.MustCompile(`^[a-z2-7]{16}$`)
 
-// handleOAuth is the operator's side of the consent (ADR-039 S2). Listing is read-only and writes no audit line; pairing writes one, with the request id and never the code.
+// shortRequestID is the request id as the audit names it: its first six characters (the id is not a secret, and the logs still keep no whole one; review #2028 P3-2).
+func shortRequestID(id string) string {
+	if len(id) < 6 {
+		return ""
+	}
+	return id[:6]
+}
+
+// handleOAuth is the operator's side of the consent (ADR-039 S2). Listing is read-only and writes no audit line; pairing and dropping write one each, with the short request id and never the code.
 func (s *Server) handleOAuth(req Request, principal string) Response {
 	if req.Op == OpOAuthPending {
 		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.RequestID != "" || req.WorkspaceID != "" {
@@ -468,12 +479,20 @@ func (s *Server) handleOAuth(req Request, principal string) Response {
 		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "refused", "error_code", "INVALID_INPUT")
 		return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "oauth_pair takes one request_id"}}
 	}
+	if req.Op == OpOAuthDrop {
+		if err := s.OAuth.Drop(req.RequestID); err != nil {
+			log.Info("oauth drop", "event", "oauth_drop", "tool", "admin", "principal", principal, "outcome", "refused", "request_id", shortRequestID(req.RequestID), "error_code", "NOT_FOUND")
+			return Response{Outcome: "refused", Error: &execution.Error{Code: "NOT_FOUND", Message: "no such pending request (it may have expired)"}}
+		}
+		log.Info("oauth drop", "event", "oauth_drop", "tool", "admin", "principal", principal, "outcome", "dropped", "request_id", shortRequestID(req.RequestID))
+		return Response{Outcome: "dropped"}
+	}
 	code, err := s.OAuth.Pair(req.RequestID)
 	if err != nil {
-		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "refused", "request_id", req.RequestID, "error_code", "NOT_FOUND")
+		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "refused", "request_id", shortRequestID(req.RequestID), "error_code", "NOT_FOUND")
 		return Response{Outcome: "refused", Error: &execution.Error{Code: "NOT_FOUND", Message: "no such pending request (it may have expired)"}}
 	}
-	log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "paired", "request_id", req.RequestID)
+	log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "paired", "request_id", shortRequestID(req.RequestID))
 	return Response{Outcome: "paired", PairingCode: code}
 }
 

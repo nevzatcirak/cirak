@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/admin"
+	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/oauthstore"
 	"github.com/nevzatcirak/cirak/internal/security"
@@ -24,10 +25,12 @@ import (
 // ADR-039 S2: `cirak oauth pair` and the wiring of the authorizer.
 
 type fakeBridge struct {
-	pending []admin.PendingRequest
-	paired  []string
-	refuse  bool
-	err     error
+	pending    []admin.PendingRequest
+	paired     []string
+	dropped    []string
+	refuse     bool
+	refuseDrop bool
+	err        error
 }
 
 func (f *fakeBridge) call(_ context.Context, _ string, req admin.Request) (admin.Response, error) {
@@ -40,6 +43,12 @@ func (f *fakeBridge) call(_ context.Context, _ string, req admin.Request) (admin
 			return admin.Response{Outcome: "refused"}, nil
 		}
 		return admin.Response{Outcome: "ok", OAuthPending: f.pending}, nil
+	case admin.OpOAuthDrop:
+		f.dropped = append(f.dropped, req.RequestID)
+		if f.refuseDrop {
+			return admin.Response{Outcome: "refused", Error: &execution.Error{Code: "NOT_FOUND", Message: "no such pending request (it may have expired)"}}, nil
+		}
+		return admin.Response{Outcome: "dropped"}, nil
 	case admin.OpOAuthPair:
 		f.paired = append(f.paired, req.RequestID)
 		return admin.Response{Outcome: "paired", PairingCode: "7K3M9XQ2RT"}, nil
@@ -235,5 +244,38 @@ func TestMainOpensTheStoreAndAttachesIt(t *testing.T) {
 	}
 	if strings.Index(src, "attachOAuth(") > strings.Index(src, "newMCPHTTPServer(") {
 		t.Error("the authorizer is attached after the server is built")
+	}
+}
+
+// FIX-2019 (D143): `cirak oauth pair --drop <fingerprint>` ends the waiting request with that fingerprint; it never pairs.
+func TestPairDropEndsTheRequestWithThatFingerprintAndPairsNothing(t *testing.T) {
+	f := &fakeBridge{pending: twoPending}
+	code, out, errs := runPair(f, "--drop", "wxyz5678")
+	if code != 0 || len(f.dropped) != 1 || f.dropped[0] != "bbbbbbbbbbbbbbbb" || len(f.paired) != 0 || strings.Contains(out, "7K3M") || !strings.Contains(out, "dropped") {
+		t.Fatalf("%d %q %q dropped=%v paired=%v", code, out, errs, f.dropped, f.paired)
+	}
+}
+
+func TestPairDropOfASharedFingerprintDropsEveryRequestWithItAndAnUnknownOneDropsNothing(t *testing.T) {
+	dup := &fakeBridge{pending: []admin.PendingRequest{twoPending[0], {ID: "cccccccccccccccc", ClientID: "cli_one", Redirect: twoPending[0].Redirect, Fingerprint: "ABCD1234"}, twoPending[1]}}
+	if code, _, errs := runPair(dup, "--drop", "ABCD1234"); code != 0 || len(dup.dropped) != 2 {
+		t.Errorf("shared: %d %q dropped=%v", code, errs, dup.dropped)
+	}
+	f := &fakeBridge{pending: twoPending}
+	if code, _, errs := runPair(f, "--drop", "NOPE0000"); code != 1 || !strings.Contains(errs, "no waiting request") || len(f.dropped) != 0 {
+		t.Errorf("unknown: %d %q %v", code, errs, f.dropped)
+	}
+	if code, _, _ := runPair(f, "--drop"); code != 2 || len(f.dropped) != 0 {
+		t.Errorf("no fingerprint: %d", code)
+	}
+	if code, _, _ := runPair(f, "--drop", "a", "b"); code != 2 || len(f.dropped) != 0 {
+		t.Errorf("two fingerprints: %d", code)
+	}
+}
+
+func TestPairDropSaysSoWhenTheBridgeRefusesTheDrop(t *testing.T) {
+	f := &fakeBridge{pending: twoPending, refuseDrop: true}
+	if code, _, errs := runPair(f, "--drop", "ABCD1234"); code != 1 || errs == "" {
+		t.Errorf("%d %q", code, errs)
 	}
 }

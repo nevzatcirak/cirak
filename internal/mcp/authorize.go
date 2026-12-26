@@ -29,7 +29,7 @@ var consentPage = template.Must(template.New("consent").Parse(`<!doctype html>
 {{if .Refused}}<p class="n" role="alert">The code was refused.</p>{{end}}
 <form method="post" action="/authorize" autocomplete="off"><input type="hidden" name="rid" value="{{.ID}}"><input type="hidden" name="ft" value="{{.Token}}">
 <p><input name="code" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" required autofocus> <button type="submit">Approve</button></p></form>
-<p>This request ends after ten minutes.</p></body></html>
+<p>This request ends after two minutes unless the operator pairs it, and after ten minutes at the latest.</p></body></html>
 `))
 
 type consentView struct {
@@ -129,7 +129,7 @@ func (s *Server) authorizeGet(w http.ResponseWriter, r *http.Request) {
 		s.plain(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
-	slog.Info("oauth", "event", "oauth_authorize", "outcome", "pending", "request_id", info.ID, "client_id", info.ClientID)
+	slog.Info("oauth", "event", "oauth_authorize", "outcome", "pending", "request_id", oauthstore.ShortID(info.ID), "client_id", info.ClientID)
 	s.renderConsent(w, http.StatusOK, consentView{PendingInfo: info, Token: token})
 }
 
@@ -179,28 +179,16 @@ func (s *Server) authorizePost(w http.ResponseWriter, r *http.Request) {
 	}
 	ap, err := s.OAuth.Approve(rid, ft, code)
 	if err != nil {
-		slog.Info("oauth", "event", "oauth_authorize", "outcome", "code_refused", "request_id", ridForLog(rid))
-		if info, token, live := s.OAuth.Show(rid); live {
+		slog.Info("oauth", "event", "oauth_authorize", "outcome", "code_refused", "request_id", oauthstore.ShortID(rid))
+		// the page comes back only for the request's own form token: a caller that knows the id and not the token gets the plain answer and nothing of the request (review #2028 P2-1)
+		if info, token, live := s.OAuth.Show(rid, ft); live {
 			s.renderConsent(w, http.StatusForbidden, consentView{PendingInfo: info, Token: token, Refused: true})
 			return
 		}
 		s.plain(w, http.StatusForbidden, "refused; this request is closed, start again from the client")
 		return
 	}
-	slog.Info("oauth", "event", "oauth_authorize", "outcome", "approved", "request_id", ap.Request, "client_id", ap.ClientID, "approved_by", "pairing_code")
+	slog.Info("oauth", "event", "oauth_authorize", "outcome", "approved", "request_id", oauthstore.ShortID(ap.Request), "client_id", ap.ClientID, "approved_by", "pairing_code")
 	w.Header().Set("Location", ap.Location)
 	w.WriteHeader(http.StatusSeeOther)
-}
-
-// ridForLog keeps a request id in the log only when it has the shape of one (a typed value is never logged as it came).
-func ridForLog(id string) string {
-	if len(id) != 16 {
-		return ""
-	}
-	for _, c := range id {
-		if !(c >= 'a' && c <= 'z' || c >= '2' && c <= '7') {
-			return ""
-		}
-	}
-	return id
 }
