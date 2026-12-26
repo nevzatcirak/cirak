@@ -110,7 +110,7 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 		Labels: labels,
 		Env:    CacheEnv(), // HOME-CACHE: the tools write below the cache mount (a root file system that is read-only gives them nowhere else)
 		HostConfig: hostConfig{
-			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "size=1g"},
+			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": WorkTmpfsOptions},
 			PidsLimit: t.PIDs, Memory: int64(t.MemoryMiB) << 20, NanoCpus: int64(t.CPUs) * 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"}, Mounts: m, SecurityOpt: secOpt,
 		},
 	}
