@@ -128,9 +128,14 @@ func run() int {
 		_, rerr := sh("echo ran > ran.txt")
 		reply = fmt.Sprintf("%s; wrote=%v ran=%v", reply, wrote, rerr == nil)
 	case prompt == "start a server" && work:
-		srv := exec.Command(os.Args[0])
+		// the dev server is not a Claude: it runs from a copy of this program under another name, as a real server (node, go run) is another program than the CLI
+		self, _ := os.Executable()
+		bin, rerr := os.ReadFile(self)
+		copyPath := filepath.Join(cwd, ".devserver")
+		werr := os.WriteFile(copyPath, bin, 0o755)
+		srv := exec.Command(copyPath)
 		srv.Dir, srv.Env = cwd, append(os.Environ(), "REALCLAUDE_SERVER=1")
-		ok := srv.Start() == nil
+		ok := rerr == nil && werr == nil && srv.Start() == nil
 		for i := 0; ok && i < 200; i++ {
 			if _, err := os.Stat(filepath.Join(cwd, "server.port")); err == nil {
 				break
