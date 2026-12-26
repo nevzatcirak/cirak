@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/execution"
-	"github.com/nevzatcirak/cirak/internal/lifecycle"
 )
 
 // ADR-025 A1 (D77): archive_session and unarchive_session for a Claude Code session. The overlay entry is the canonical claudecode:<uuid>; the
@@ -41,12 +40,10 @@ func (s *Server) claudeArchiveCall(ctx context.Context, name, id string, ev *arc
 	if e != nil {
 		return nil, e
 	}
-	grant, err := c.auth.Authorize(ctx, sess.Root, lifecycle.ModeArchive)
+	adm, err := c.admitArchive(ctx, name, sess.Root, ev) // a workspace's session through its root (ADR-022 A1 WP4), any other through Authorize
 	if err != nil {
-		ev.rootIdx = c.rootIndex(sess.Root)
-		return nil, archiveAuthRefusal(name, err)
+		return nil, err
 	}
-	ev.rootIdx = c.rootIndex(grant.Root)
 	scan, scans := s.Claude.(claudeHolderScan)
 	reserver, reserves := s.Claude.(claudeLifecycleReserver)
 	if !scans || !reserves {
@@ -74,8 +71,8 @@ func (s *Server) claudeArchiveCall(ctx context.Context, name, id string, ev *arc
 		return nil, err
 	}
 	// The re-check immediately before the write: the authorization, the admission (same directory) and the scan again.
-	if err := grant.Recheck(ctx); err != nil {
-		return nil, archiveAuthRefusal(name, err)
+	if err := adm.recheck(ctx); err != nil {
+		return nil, err
 	}
 	again, e := s.claudeSession(ctx, id)
 	if e != nil {
