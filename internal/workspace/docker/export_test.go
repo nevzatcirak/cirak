@@ -341,13 +341,13 @@ func TestTheReaderRefusesWhatTheHelperCouldNotHaveWritten(t *testing.T) {
 		},
 		"a file with two links": func(d string) { _ = os.Link(filepath.Join(d, "untracked.tar"), filepath.Join(d, "other")) },
 		"a file over the bound": func(d string) {
-			_ = os.WriteFile(filepath.Join(d, "untracked.tar"), bytes.Repeat([]byte("x"), 100), 0o660)
+			_ = os.WriteFile(filepath.Join(d, "untracked.tar"), bytes.Repeat([]byte("x"), 4000), 0o660)
 		},
 	}
 	for name, spoil := range cases {
 		s := scratchWith(t, base)
 		spoil(s)
-		if _, _, _, err := readAll(t, s, claudeWith(t), 50); err == nil {
+		if _, _, _, err := readAll(t, s, claudeWith(t), 3000); err == nil {
 			t.Errorf("%s: read", name)
 		}
 	}
@@ -373,4 +373,22 @@ func TestTheTranscriptsAreNeverReadThroughALinkOrBeyondTheBound(t *testing.T) {
 		t.Error("a transcript over the bound was read")
 	}
 	_ = syscall.Getpid
+}
+
+func TestAControlReadWithTheSameBoundAndNoSpoilIsAccepted(t *testing.T) {
+	s := scratchWith(t, map[string]string{"work.bundle": "B", "working-tree.diff": "D", "untracked.tar": "U", "stashes": "0\n"})
+	if _, _, _, err := readAll(t, s, claudeWith(t), 3000); err != nil {
+		t.Fatalf("the refusals above would be vacuous if a clean read were refused at this bound: %v", err)
+	}
+}
+
+func TestAStaleHelperOfOursIsRemovedAndTheExportGoesOn(t *testing.T) {
+	r := stoppedExportRig(t)
+	r.d.Plant(ExporterName(wsA), string(wsA), r.p.cfg.BridgeID, "exited")
+	r.d.Containers[ExporterName(wsA)].Labels["cirak.role"] = "export"
+	r.d.Export = (&exportSeen{}).hook(0)
+	r.p.readExport = fakeRead(map[string]string{"working-tree.diff": "D"}, 0, new([]string))
+	if got, _, err := exportAll(r, 1000); err != nil || got["working-tree.diff"] != "D" {
+		t.Fatalf("a stale helper of ours stopped the export: %v %v", got, err)
+	}
 }

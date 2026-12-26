@@ -159,9 +159,12 @@ func TestExportRunsNothingARepositoryNamesAsACommand(t *testing.T) {
 	write(t, filepath.Join(w, "b.dat"), "b2\n")
 	write(t, filepath.Join(w, "c.dat"), "c2\n")
 	write(t, filepath.Join(w, ".gitattributes"), "*.txt diff=evil filter=evil\nb.dat filter=ev.il\nc.dat filter=p\n")
-	code, _, se := runExport(t, w, 1<<20)
+	code, s, se := runExport(t, w, 1<<20)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, se)
+	}
+	if d, _ := os.ReadFile(filepath.Join(s, ExportDiff)); !strings.Contains(string(d), "+b2") || !strings.Contains(string(d), "+c2") {
+		t.Errorf("a filter driver replaced by `cat` must leave the working files' content in the diff:\n%s", d)
 	}
 	if _, err := os.Stat(marker); err == nil {
 		b, _ := os.ReadFile(marker)
@@ -237,5 +240,25 @@ func TestExportNeverFollowsAnUntrackedLinkOrReadsOutsideTheTree(t *testing.T) {
 	n := tarNames(t, filepath.Join(s, ExportUntracked))
 	if n["to-secret"] == nil || n["to-secret"].Typeflag != tar.TypeSymlink || n["dirlink"] == nil || n["dirlink"].Typeflag != tar.TypeSymlink {
 		t.Errorf("links: %v", n)
+	}
+}
+
+// the closed command line and environment, pinned as they are (some of them can fire nothing today and are what the next command of the export would depend on)
+func TestTheExportsGitIsGivenAClosedEnvironmentAndTheClosedConfiguration(t *testing.T) {
+	g := &exportGit{git: "git", work: "/work"}
+	env := strings.Join(g.env(), "\n")
+	for _, k := range []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/nonexistent", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat"} {
+		if !strings.Contains(env, k) {
+			t.Errorf("the environment lacks %s", k)
+		}
+	}
+	args := strings.Join(g.args("diff"), " ")
+	for _, k := range []string{"-C /work", "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.pager=cat", "safe.directory=/work", "diff.external=", "protocol.allow=never", "--no-pager"} {
+		if !strings.Contains(args, k) {
+			t.Errorf("the command line lacks %s: %s", k, args)
+		}
+	}
+	if len(g.env()) != 10 {
+		t.Errorf("the environment is not the closed one: %v", g.env())
 	}
 }
