@@ -51,7 +51,7 @@ func TestRehearsalAProjectsWorkspaceWithWorkRightsChangesTheRepositoryAndCommits
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git on this machine")
 	}
-	r := newE2ERig(t, func(r *e2eRig) { r.rights, r.egress = "work", true })
+	r := newE2ERig(t, func(r *e2eRig) { r.rights, r.egress, r.archive = "work", true, true })
 	r.d.ClaudeMode = "rehearsal"
 	rehearseAProject(t, r, "work")
 }
@@ -175,6 +175,15 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 	prompt(cs, "rehearsal-proj-0003", "again")
 	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s) in /work") {
 		t.Fatalf("the second prompt: %s", l)
+	}
+	if r.archive {
+		// WP4: the session of the bound project's workspace is archived and unarchived (its directory lies under no configured root; the binding's root is admitted instead, at this call)
+		if out := rcall(t, cs, "archive_session", map[string]any{"session_id": sid}); out["archived"] != true || out["changed"] != true {
+			t.Fatalf("archive_session of a bound project's session: %v", out)
+		}
+		if out := rcall(t, cs, "unarchive_session", map[string]any{"session_id": sid}); out["changed"] != true {
+			t.Fatalf("unarchive_session of a bound project's session: %v", out)
+		}
 	}
 	extra := 0
 	if rights == "work" {

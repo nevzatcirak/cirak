@@ -35,7 +35,7 @@ func (p projectBindings) Bound(ctx context.Context, root string) (lifecycle.Root
 	if !ok {
 		return lifecycle.Root{}, false, ""
 	}
-	r := lifecycle.Root{Path: root, Modes: []string{lifecycle.ModeCreate}, MaxSessions: lifecycle.DefaultMaxSessions, MaxDepth: lifecycle.BoundRootMaxDepth, Bound: true}
+	r := lifecycle.Root{Path: root, Modes: []string{lifecycle.ModeCreate, lifecycle.ModeArchive}, MaxSessions: lifecycle.DefaultMaxSessions, MaxDepth: lifecycle.BoundRootMaxDepth, Bound: true}
 	rec, err := p.b.Lookup(ctx, root)
 	switch {
 	case err == nil:
@@ -114,6 +114,7 @@ func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, ma
 	rt.Ensurer().useBindings(b, rt.defaultTemplate, maxProjects, "chat", bindAuditLine) // create_session is the only caller today: Chat
 	rt.Ensurer().setSeeder(sd)
 	w.create.SetBindings(projectBindings{b: b, tpl: rt.defaultTemplate})
+	w.archive.SetBindings(projectBindings{b: b, tpl: rt.defaultTemplate}) // WP4
 }
 
 // projectSeeder is the seeder of the process (ADR-022 A1 WP2, JOIN-SEED): the real git run directly (no shell), the Bridge's own private git homes under the registry directory, the

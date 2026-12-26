@@ -58,6 +58,8 @@ type ArchiveConfig struct {
 	auth  *lifecycle.Authorizer
 	store ArchiveStore
 	now   func() time.Time
+	ws    WorkspaceSessions // ADR-022 A1 WP4: the workspaces of the templated and bound roots; nil keeps their sessions refused
+	bind  Bindings          // the roots of workspaces bound to a cloned project; nil: none
 
 	mu     sync.Mutex
 	window []time.Time // the hourly cap shared by the three tools (memory-only, like create_per_hour)
