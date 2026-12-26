@@ -101,10 +101,11 @@ says so.
     of the run is left (the independent evidence agrees the group is gone, so there is no second CLI to find). Every path that leaves something running asks the agent (R1907-D P3-1).
   - *What the agent's "none" covers and does not (D126, HARDEN-1909).* The agent finds a Claude by its installed binary **and, since #1922, any same-uid process whose command line resumes a
     session (`--resume`, `-r` or `--session-id` with a uuid) and whose directory is the run's, below it or above it, whatever its binary** (`HolderScan.NamesSession`, reason `names_session`; it
-    over-counts, which only withholds): a copied or renamed Claude that resumes a session is found. It does **not** find a copied or renamed Claude binary that is started without naming a session, or
+    over-counts, which only withholds): a copied or renamed Claude that resumes a session is found. It does **not** find a copied or renamed Claude binary that is started without naming a session (`--continue` and `-c` resume the latest session of the directory and name no uuid: **not found**), or
     a Claude that a leftover starts **later** (a `sleep 600; claude ...` left behind), at the instant of the next start or at any other; such a process can write the same transcript as a later run. What it can do is
     what a work run can already do in the foreground inside the container (D119): damage its own session's transcript and the workspace, never another workspace or the host. D122 is for
     **trusted repositories and prompts only**; this record does not claim that a second Claude on one transcript is impossible after a release. (R1907-D P2-1, answered by D126.)
+    The check **reads the process's own argv** (`/proc/<pid>/cmdline`), which the process can rewrite after it started: a hostile process can hide the uuid. A command line that **cannot be read** (too long, denied, a read error) of a same-uid process in, below or above the run's directory is **counted** (reason `unreadable`, whatever its comm), never skipped (FIX-1925 P2-1); one that vanished is not.
   - *The wrapper.* It stops waiting for its group once the group's live members have not changed for one second (`Options.Settle`), not for the whole group wait, and after the CLI was reaped it
     never signals what is left of the group: not the deadline that falls late, not an interrupt or terminate frame that arrives late, not the stop that follows them. Its marker says
     `group=busy left=N` (N from 1; no count when the group is empty; an older wrapper's marker has none and is read as before).

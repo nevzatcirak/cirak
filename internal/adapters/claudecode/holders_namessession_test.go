@@ -2,6 +2,8 @@ package claudecode
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"testing"
 )
 
@@ -22,6 +24,10 @@ func TestACopiedClaudeThatResumesASessionIsFoundByTheAgentScanOnly(t *testing.T)
 		"no session in the command line":     {[]string{"/tmp/c", "-p", "hello"}, holderDir, false},
 		"a uuid that is only a prompt":       {[]string{"/tmp/c", "-p", d93UUID}, holderDir, false},
 		"--resume with something not a uuid": {[]string{"/tmp/c", "--resume", "latest"}, holderDir, false},
+		"copied binary, --session-id <uuid>": {[]string{"/tmp/c", "--session-id", d93UUID}, holderDir, true}, // the separated form (FIX-1925 P3-3)
+		"argv[0] is not a flag":              {[]string{"--resume", d93UUID}, holderDir, false},              // P3-4
+		"--continue names no uuid":           {[]string{"/tmp/c", "--continue"}, holderDir, false},           // P3-1: resume with no uuid is not found, a limit stated in A8 6a
+		"-c names no uuid":                   {[]string{"/tmp/c", "-c", "-p", "x"}, holderDir, false},
 		"uuid inside a longer element":       {[]string{"/tmp/c", "--resume=" + d93UUID + "x"}, holderDir, false},
 	} {
 		procs := map[int]fakeProcess{500: {uid: 1000, exe: "/tmp/c", cmdline: c.args, cwd: c.cwd, ppid: 1, comm: "c"}}
@@ -44,5 +50,35 @@ func TestACopiedClaudeThatResumesASessionIsFoundByTheAgentScanOnly(t *testing.T)
 	procs = map[int]fakeProcess{500: {uid: 1000, exe: "/tmp/c", cmdline: []string{"/tmp/c", "--resume", d93UUID}, cwd: holderDir, ppid: 1, comm: "c"}}
 	if hits, _ := (HolderScan{FS: newFakeProc(procs), UID: 1000, NamesSession: true}).HolderHits(context.Background(), holderDir, map[int]bool{500: true}, OwnRun{}); len(hits) != 0 {
 		t.Errorf("an own pid: %+v", hits)
+	}
+}
+
+// FIX-1925 P2-1 (review #1929): a command line that cannot be read of a same-uid candidate that is not a Claude (any comm) and whose cwd is related is COUNTED as unreadable, in the agent
+// scan: it might resume any session. A process that vanished is not, another directory is not, another uid is not, and the host scan (NamesSession off) is unchanged.
+func TestAnUnreadableCommandLineOfACandidateIsCountedByTheAgentScan(t *testing.T) {
+	tooLong := errors.New("procfs: command line over the bound")
+	for name, c := range map[string]struct {
+		p     fakeProcess
+		found bool
+	}{
+		"too long, bash, in the directory":    {fakeProcess{uid: 1000, exe: "/usr/bin/bash", cmdErr: tooLong, cwd: holderDir, comm: "bash"}, true},
+		"denied, below the directory":         {fakeProcess{uid: 1000, exe: "/usr/bin/python3", cmdErr: fs.ErrPermission, cwd: holderDir + "/sub", comm: "python3"}, true},
+		"too long and no comm":                {fakeProcess{uid: 1000, exe: "/usr/bin/x", cmdErr: tooLong, cwd: holderDir, commErr: fs.ErrPermission}, true},
+		"too long and cwd unreadable":         {fakeProcess{uid: 1000, exe: "/usr/bin/bash", cmdErr: tooLong, cwdErr: fs.ErrPermission, comm: "bash"}, true},
+		"vanished (command line gone)":        {fakeProcess{uid: 1000, exe: "/usr/bin/bash", cmdErr: fs.ErrNotExist, cwd: holderDir, comm: "bash"}, false},
+		"too long, another directory":         {fakeProcess{uid: 1000, exe: "/usr/bin/bash", cmdErr: tooLong, cwd: "/srv/elsewhere", comm: "bash"}, false},
+		"too long, another uid":               {fakeProcess{uid: 1001, exe: "/usr/bin/bash", cmdErr: tooLong, cwd: holderDir, comm: "bash"}, false},
+		"readable line that names no session": {fakeProcess{uid: 1000, exe: "/usr/bin/bash", cmdline: []string{"bash"}, cwd: holderDir, comm: "bash"}, false},
+	} {
+		agent := HolderScan{FS: newFakeProc(map[int]fakeProcess{500: c.p}), UID: 1000, Families: []string{"/home/u/.local/share/claude/versions"}, NamesSession: true}
+		hits, err := agent.HolderHits(context.Background(), holderDir, nil, OwnRun{})
+		if err != nil || (len(hits) == 1) != c.found || (c.found && hits[0].Reason != HolderReasonUnreadable) {
+			t.Errorf("%s: agent scan %+v %v, want found=%v", name, hits, err, c.found)
+		}
+		host := agent
+		host.NamesSession = false
+		if hits, _ := host.HolderHits(context.Background(), holderDir, nil, OwnRun{}); len(hits) != 0 {
+			t.Errorf("%s: the host scan counts it: %+v", name, hits)
+		}
 	}
 }

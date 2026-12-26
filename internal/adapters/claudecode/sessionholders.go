@@ -174,7 +174,7 @@ func namesAnySession(args []string) bool {
 		if v, ok := strings.CutPrefix(a, "--session-id="); ok && ValidUUID(v) {
 			return true
 		}
-		if ValidUUID(a) {
+		if ValidUUID(a) && i >= 2 { // args[0] is the program, never a flag (FIX-1925 P3-4)
 			switch args[i-1] {
 			case "--resume", "-r", "--session-id":
 				return true

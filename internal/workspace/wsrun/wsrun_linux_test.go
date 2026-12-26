@@ -100,7 +100,7 @@ func helper(mode string) int {
 		c := exec.Command(os.Args[0])
 		c.Env = []string{"WSRUN_HELPER=quick0"}
 		_ = c.Start()
-		time.Sleep(10 * time.Second)
+		time.Sleep(30 * time.Second) // longer than the test's poll for its premise (FIX-1925 P3-4 of review #1928); the test kills it
 		return 0
 	case "quick0":
 		return 0

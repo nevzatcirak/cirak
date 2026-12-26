@@ -175,15 +175,25 @@ func (s HolderScan) HolderHits(ctx context.Context, d string, own map[int]bool, 
 			continue
 		}
 		reason, unreadable := s.claudeReason(pid, exe)
+		forced := false // a command line that cannot be read counts whatever the comm says (FIX-1925 P2-1)
 		if reason == "" && !unreadable && s.NamesSession {
-			if args, err := s.FS.Cmdline(pid); err == nil && namesAnySession(args) {
+			// The agent scan reads the command line of every same-uid candidate. A line it cannot read (too long, denied, a read error) might resume any session and the comm is
+			// the process's own to set, so it is not a reason to skip: it counts as unreadable (a process that vanished does not). The check reads the process's own argv, which it
+			// can rewrite after it started (a limit, stated in ADR-038 A8 6a).
+			args, err := s.FS.Cmdline(pid)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				continue
+			case err != nil:
+				reason, forced = HolderReasonUnreadable, true
+			case namesAnySession(args):
 				reason = HolderReasonNamesSession
 			}
 		}
 		if reason == "" && !unreadable {
 			continue
 		}
-		if unreadable {
+		if unreadable && !forced {
 			if !s.unreadableCounts(pid) {
 				continue // a node whose command line cannot be read, by comm not a claude (or vanished)
 			}
@@ -194,7 +204,7 @@ func (s HolderScan) HolderHits(ctx context.Context, d string, own map[int]bool, 
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			if s.unreadableCounts(pid) {
+			if forced || s.unreadableCounts(pid) {
 				hit(pid, HolderReasonUnreadable)
 			}
 			continue
