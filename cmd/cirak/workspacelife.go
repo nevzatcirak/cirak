@@ -24,7 +24,7 @@ import (
 //   - Health: the daemon says the container runs and can list its exec instances (healthOf).
 //   - Audit: one line per transition on the attempt writer (workspaceAudit), the same writer and latch as the permission lines.
 //
-// Dormancy and delete stay off: wslife is given its Source, Sessions and Deleter only for the operator's removal (installRemoval, WS-DELETE-2), so a stopped workspace is never exported, archived or deleted by a timer (D67 Q2, W6).
+// Dormancy and delete stay off: wslife is given no Source, no Sessions and no Deleter here (the operator's removal installs them later, installRemoval), so a stopped workspace is never exported, archived or deleted by a timer (D67 Q2, W6).
 
 // lifeTick is how often the idle check runs. The idle limit itself is lifecycle's idle_stop_minutes (10 to 1440): a minute is fine grained enough for it.
 const lifeTick = time.Minute

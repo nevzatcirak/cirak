@@ -108,6 +108,7 @@ func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRem
 		}
 	}
 	gitHere(t, filepath.Join(wsDir, "work"), "add", "staged.txt")
+	gitHere(t, filepath.Join(wsDir, "work"), "branch", "side") // a second branch that exists only in the workspace: the bundle must hold it
 	ctx := context.Background()
 	if err := r.p.Stop(ctx, id); err != nil {
 		t.Fatalf("Stop: %v", err)
@@ -192,8 +193,9 @@ func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRem
 	if done := rawait(t, cs, sent2["execution_id"].(string)); done["state"] != "completed" {
 		t.Fatalf("the run in the new workspace ended %v", done)
 	}
-	if names := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "label=cirak.bridge="+realBridge, "--filter", "label=cirak.role!=export", "--format", "{{.Names}}")); len(names) == 0 {
-		t.Error("no container of the new workspace")
+	nowNames := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "name=^cirak-ws-", "--format", "{{.Names}}"))
+	if len(nowNames) != 1 || nowNames[0] == name {
+		t.Errorf("the containers of the new workspace: %v (the removed one was %s)", nowNames, name)
 	}
 }
 
