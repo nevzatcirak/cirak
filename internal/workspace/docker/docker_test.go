@@ -30,6 +30,7 @@ const (
 // ---- a fake file system ---------------------------------------------------------------------------------------------------------------------------------------
 
 type fakeFS struct {
+	written   map[string][]byte // D133: what WriteFile was given, by path
 	files     map[string]FileInfo
 	free      uint64
 	fstype    string
@@ -95,6 +96,13 @@ func (f *fakeFS) Mkdir(p string, perm os.FileMode) error {
 	}
 	f.mkdirs = append(f.mkdirs, p)
 	f.files[p] = FileInfo{Mode: os.ModeDir | perm, UID: 1000, GID: 1000}
+	return nil
+}
+func (f *fakeFS) WriteFile(p string, data []byte, _ os.FileMode) error {
+	if f.written == nil {
+		f.written = map[string][]byte{}
+	}
+	f.written[p] = append([]byte(nil), data...)
 	return nil
 }
 func (f *fakeFS) CreateFile(p string, perm os.FileMode) error {
@@ -252,7 +260,8 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/work", "Target": "/work"},
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/claude", "Target": "/home/ws/.claude"},
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/claude/settings.json", "Target": "/home/ws/.claude/settings.json", "ReadOnly": true},
-				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/cache", "Target": "/home/ws/.cache"}, // HOME-CACHE
+				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/claude/gitconfig", "Target": "/home/ws/.claude/gitconfig", "ReadOnly": true}, // D133
+				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/cache", "Target": "/home/ws/.cache"},                                         // HOME-CACHE
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/opencode.password", "Target": "/run/secrets/opencode", "ReadOnly": true},
 			},
 		},
@@ -260,9 +269,9 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 	if g, w := mustJSON(got), mustJSON(want); g != w {
 		t.Fatalf("body\n got %s\nwant %s", g, w)
 	}
-	// without a secret file (W3 makes it) there is no secret mount: four mounts (the cache is one), nothing else changes
+	// without a secret file (W3 makes it) there is no secret mount: five mounts (the cache and the git configuration are two), nothing else changes
 	no := bodyJSON(t, "")
-	if m := no["HostConfig"].(map[string]any)["Mounts"].([]any); len(m) != 4 {
+	if m := no["HostConfig"].(map[string]any)["Mounts"].([]any); len(m) != 5 {
 		t.Fatalf("mounts without a secret: %d", len(m))
 	}
 }
@@ -1067,7 +1076,7 @@ func TestASecretMountSourceMustBeInsideTheWorkspaceDirectory(t *testing.T) {
 		t.Fatalf("a secret inside the directory: %v", err)
 	}
 	mounts := r.d.Containers["cirak-ws-"+string(wsA)].Body["HostConfig"].(map[string]any)["Mounts"].([]any)
-	if len(mounts) != 5 {
+	if len(mounts) != 6 {
 		t.Fatalf("mounts %d", len(mounts))
 	}
 }

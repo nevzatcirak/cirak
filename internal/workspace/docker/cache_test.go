@@ -43,14 +43,14 @@ func TestEveryContainersBodyMountsTheCacheAtOneFixedPathOutsideWork(t *testing.T
 
 func TestTheCacheEnvironmentIsOneClosedListUnderTheMount(t *testing.T) {
 	want := []string{"XDG_CACHE_HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "npm_config_cache", "PNPM_HOME", "YARN_CACHE_FOLDER", "YARN_GLOBAL_FOLDER", "MAVEN_OPTS", "GOFLAGS",
-		"GRADLE_USER_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "CARGO_HOME", "CIRAK_TOOLS_DIR", "JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY"}
+		"GRADLE_USER_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "CARGO_HOME", "CIRAK_TOOLS_DIR", "GIT_CONFIG_GLOBAL", "JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY"}
 	if got := cacheEnvNames(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the list\n got %v\nwant %v", got, want)
 	}
 	seen := map[string]bool{}
 	for _, kv := range CacheEnv() {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || seen[k] || k != "GOFLAGS" && !strings.Contains(v, ContainerCache) || strings.Contains(v, "/work") || strings.ContainsAny(kv, " \n\x00") && k != "MAVEN_OPTS" {
+		if !ok || seen[k] || k != "GOFLAGS" && k != "GIT_CONFIG_GLOBAL" && !strings.Contains(v, ContainerCache) || strings.Contains(v, "/work") || strings.ContainsAny(kv, " \n\x00") && k != "MAVEN_OPTS" {
 			t.Errorf("entry %q", kv)
 		}
 		seen[k] = true
@@ -201,12 +201,14 @@ func TestTheWorkBodyCheckKnowsTheCacheMountAndItsEnvironment(t *testing.T) {
 		"MAVEN_OPTS with another flag": func(c *containerInfo) {
 			setEnv(c, "MAVEN_OPTS", "-Dmaven.repo.local=/home/ws/.cache/maven/repository -Xmx9g")
 		},
-		"a name twice":                      func(c *containerInfo) { c.Config.Env = append(c.Config.Env, "GOCACHE=/home/ws/.cache/go-build") },
-		"a name of the list missing":        func(c *containerInfo) { dropEnv(c, "CARGO_HOME") },
-		"the mount with no environment":     func(c *containerInfo) { c.Config.Env = nil },
-		"the environment with no mount":     func(c *containerInfo) { c.Mounts = append(c.Mounts[:cacheIdx:cacheIdx], c.Mounts[cacheIdx+1:]...) },
-		"the tools directory moved":         func(c *containerInfo) { setEnv(c, "CIRAK_TOOLS_DIR", "/work/tools") },
-		"the cache path inside the profile": func(c *containerInfo) { c.Mounts[cacheIdx].Destination = containerClaude + "/cache" },
+		"a name twice":                       func(c *containerInfo) { c.Config.Env = append(c.Config.Env, "GOCACHE=/home/ws/.cache/go-build") },
+		"a name of the list missing":         func(c *containerInfo) { dropEnv(c, "CARGO_HOME") },
+		"the mount with no environment":      func(c *containerInfo) { c.Config.Env = nil },
+		"the environment with no mount":      func(c *containerInfo) { c.Mounts = append(c.Mounts[:cacheIdx:cacheIdx], c.Mounts[cacheIdx+1:]...) },
+		"GIT_CONFIG_GLOBAL elsewhere (D133)": func(c *containerInfo) { setEnv(c, "GIT_CONFIG_GLOBAL", "/work/.gitconfig") },
+		"GIT_CONFIG_GLOBAL missing (D133)":   func(c *containerInfo) { dropEnv(c, "GIT_CONFIG_GLOBAL") },
+		"the tools directory moved":          func(c *containerInfo) { setEnv(c, "CIRAK_TOOLS_DIR", "/work/tools") },
+		"the cache path inside the profile":  func(c *containerInfo) { c.Mounts[cacheIdx].Destination = containerClaude + "/cache" },
 	} {
 		c := cp()
 		mod(&c)

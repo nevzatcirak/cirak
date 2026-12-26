@@ -88,6 +88,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 		"/work":                            {src: filepath.Join(dir, "work"), rw: true},
 		containerClaude:                    {src: filepath.Join(dir, "claude"), rw: true},
 		containerClaude + "/settings.json": {src: filepath.Join(dir, "claude", "settings.json")},
+		GitConfigPath:                      {src: filepath.Join(dir, "claude", gitConfigFile)},
 		secretsTarget + claudeTokenName:    {in: filepath.Join(dir, profileDirName, "secrets") + "/"},
 		gitconfigTarget:                    {in: filepath.Join(dir, profileDirName) + "/"},
 	}
@@ -111,7 +112,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 			return false
 		}
 	}
-	for _, d := range []string{"/work", containerClaude, containerClaude + "/settings.json"} {
+	for _, d := range []string{"/work", containerClaude, containerClaude + "/settings.json", GitConfigPath} { // D133: the git configuration is there like the settings
 		if !allowed[d].seen { // the three binds every workspace has must be there
 			return false
 		}

@@ -369,6 +369,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid); err != nil {
 		return workspace.Workspace{}, err
 	}
+	if err := p.writeGitConfig(spec.ID); err != nil { // D133
+		return workspace.Workspace{}, err
+	}
 	if useOC {
 		s, err := p.prepareOpenCodeFiles(spec.ID, cuid)
 		if err != nil {
