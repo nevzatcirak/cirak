@@ -6,7 +6,7 @@ package audit
 
 import "fmt"
 
-const bindTool = "workspace_bind"
+const bindTool = "workspace_bindx"
 
 var bindMessages = map[string]string{PhaseAttempt: "workspace bind attempt"}
 
