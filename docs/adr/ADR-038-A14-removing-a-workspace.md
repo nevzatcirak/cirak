@@ -86,7 +86,7 @@ It writes under `/scratch`, each file cut off at the bound: `work.bundle` (every
 
 ## 8. Slices
 
-- **Slice 2: the export source (built, section 7a).** A short-lived **helper container** from the template's image (as the cleaner of A12), the workspace's uid, no network, the root file system read-only, the work tree mounted
+- **Slice 2: the export source.** (Built: section 7a.) A short-lived **helper container** from the template's image (as the cleaner of A12), the workspace's uid, no network, the root file system read-only, the work tree mounted
   **read-only**, a scratch directory writable under the workspace's cache, running a new `cirak-ws-run export` that runs git **inside the container, not on the host** (6.3, ADR-023 F1) with a closed
   environment: `core.hooksPath=/dev/null`, `core.fsmonitor=false`, no external diff or textconv, `safe.directory` for `/work` (D133); it writes the bundle of every branch, the diff, a tar of the untracked
   files and the stash count; the Bridge reads the scratch files (no link followed, bounded), adds the transcripts from `claude/`, and writes the export of 6.3. Tested against the fake daemon and real git.
