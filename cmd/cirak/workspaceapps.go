@@ -33,6 +33,9 @@ type appsDeps struct {
 	// fetch is the https client of the fixed release base and verify checks the Sigstore bundle over checksums.txt, as for `cirak console install-extension --from-release`.
 	fetch  func(ctx context.Context, base, tag, name string) ([]byte, error)
 	verify func(bundle, checksums []byte) (*release.Verified, error)
+	// env and adminConfig resolve the admin socket of `cirak workspace cache clear` (WS-CLEAN-2), as release-guard does; nil consults nothing.
+	env         func(string) string
+	adminConfig func() (string, string, error)
 }
 
 func productionAppsDeps(ctx context.Context, stdout, stderr io.Writer) appsDeps {
@@ -42,8 +45,11 @@ func productionAppsDeps(ctx context.Context, stdout, stderr io.Writer) appsDeps 
 		}}
 }
 
-// runWorkspace is `cirak workspace`: only `apps` exists.
+// runWorkspace is `cirak workspace`: `apps build|pin` and `cache clear` (WS-CLEAN-2).
 func runWorkspace(args []string, d appsDeps) int {
+	if len(args) >= 1 && args[0] == "cache" {
+		return runCacheClear(args[1:], d)
+	}
 	if len(args) < 2 || args[0] != "apps" {
 		fmt.Fprint(d.stderr, appsUsage)
 		return 2

@@ -1,8 +1,9 @@
 package main
 
-// ADR-038 A6 TF1c: the Bridge's half of the console's workspace start and stop. The dedicated workspaces socket (console.workspaces_socket) has TWO templates,
-// POST /workspaces/{id}/start and POST /workspaces/{id}/stop, and nothing else: no create, no delete, no wake, no page. It asks the lifecycle manager (wslife.Manager.StartNow
-// and StopNow), which keeps the start cap, the health check, the busy refusal and its own transition audit lines. Everything the socket says is a closed word. No MCP tool reaches
+// ADR-038 A6 TF1c: the Bridge's half of the console's workspace start and stop. The dedicated workspaces socket (console.workspaces_socket) has THREE templates,
+// POST /workspaces/{id}/start, POST /workspaces/{id}/stop and (WS-CLEAN-2, ADR-038 A12 section 4) POST /workspaces/{id}/clear-cache, and nothing else: no create, no delete, no
+// wake, no page. It asks the lifecycle manager (wslife.Manager.StartNow, StopNow and ClearCache), which keeps the start cap, the health check, the busy refusal, the workspace's
+// lock and its own transition audit lines. Everything the socket says is a closed word. No MCP tool reaches
 // it, and the Claude deny list names its directory (it changes what runs on the host as the Bridge's user).
 
 import (
@@ -23,10 +24,12 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// workspaceActor is the whole of what the socket may ask: the two calls of the lifecycle manager. It has no delete, no wake and no create.
+// workspaceActor is the whole of what the socket may ask: the three calls of the lifecycle manager. It has no delete, no wake and no create. ClearCache empties the download
+// cache of a STOPPED workspace (the provider refuses a running one, workspace_busy) and nothing else of it.
 type workspaceActor interface {
 	StartNow(ctx context.Context, id workspace.ID) error
 	StopNow(ctx context.Context, id workspace.ID) error
+	ClearCache(ctx context.Context, id workspace.ID) error
 }
 
 // workspacesAudit is one AUDIT line of an action (ADR-033 section 2 shape): who, which workspace, its template, the closed action, the outcome and a closed reason. Never a path, a
@@ -75,7 +78,7 @@ func registryTemplate(get func(context.Context, workspace.ID) (workspace.Record,
 	}
 }
 
-// Actions is the manager's two calls, or nil when there is no runtime or no manager.
+// Actions is the manager's three calls, or nil when there is no runtime or no manager.
 func (r *workspaceRuntime) Actions() workspaceActor {
 	if r == nil || r.life == nil || r.life.mgr == nil {
 		return nil
@@ -91,12 +94,15 @@ func (s *workspacesService) ownerGate() (word, detail string) {
 }
 
 var (
-	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop)$`)
+	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop|clear-cache)$`)
 	wsTemplateShape = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	wsReasonShape   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 )
 
 const wsBodyMax = 4 << 10
+
+// wsActions maps the path's verb to the closed action word of the audit line.
+var wsActions = map[string]string{"start": "start", "stop": "stop", "clear-cache": "clear_cache"}
 
 // ServeHTTP is the whole socket: every check before the manager is asked.
 func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +122,7 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeExtJSON(w, http.StatusNotFound, map[string]any{"error_code": "NOT_FOUND", "reason": "path"})
 		return
 	}
-	a.Workspace, a.Action = m[1], m[2]
+	a.Workspace, a.Action = m[1], wsActions[m[2]]
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		refuse(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method")
@@ -152,10 +158,15 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.template != nil {
 		a.Template = s.template(ctx, id)
 	}
-	if a.Action == "start" {
+	switch a.Action {
+	case "start":
 		err = s.actor.StartNow(ctx, id)
-	} else {
+	case "stop":
 		err = s.actor.StopNow(ctx, id)
+	case "clear_cache": // bounded by the same context: a cleaner still running at its end is stopped and removed by the provider, and the answer is workspace_storage
+		err = s.actor.ClearCache(ctx, id)
+	default:
+		err = &workspace.Error{Code: workspace.CodeInvalid, Reason: "path"}
 	}
 	if err != nil {
 		status, code, reason := workspaceErrorAnswer(err)
@@ -229,7 +240,7 @@ func openWorkspacesSocket(env func(string) string, svc *workspacesService, readO
 			log.Printf("workspaces socket: %v", err)
 		}
 	}(ln)
-	log.Printf("workspaces socket (ADR-038 A6 TF1c, two POST templates) listening on %s", path)
+	log.Printf("workspaces socket (ADR-038 A6 TF1c and A12, three POST templates) listening on %s", path)
 	return &workspacesSocket{srv: srv}, nil
 }
 

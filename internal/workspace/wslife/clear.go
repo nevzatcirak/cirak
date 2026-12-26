@@ -8,7 +8,7 @@ import (
 
 // WS-CLEAN (task #1913, ADR-038 A12): the clear of a stopped workspace's download cache goes through the Manager, so that it holds the workspace's lock (no start, stop, export
 // or delete of the same workspace runs while the cache is emptied, and the provider's cleaner container is the only one of that workspace) and leaves an attempt and an outcome
-// line. Slice 1 has no caller: the console button and `cirak workspace cache clear` are slice 2 (DQ-3), and they call this.
+// line. Its callers (slice 2, DQ-3) are the console's button (the workspaces socket) and `cirak workspace cache clear` (the admin socket).
 
 // CacheClearer is the provider's clear of a stopped workspace's cache (the docker provider's ClearCache, which falls back to a cleaner run as the workspace's own uid).
 type CacheClearer interface {

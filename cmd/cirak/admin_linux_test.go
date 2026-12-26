@@ -43,14 +43,14 @@ func envOf(m map[string]string) func(string) string { return func(k string) stri
 // ADR-020 group 9: the admin socket is never opened in read-only mode.
 func TestAdminSocketNotOpenedReadOnly(t *testing.T) {
 	path := filepath.Join(adminDir(t), "admin.sock")
-	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), true, &countingReleaser{}, nil)
+	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), true, &countingReleaser{}, nil, nil)
 	if err != nil || srv != nil {
 		t.Fatalf("read-only: srv=%v err=%v", srv, err)
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("socket created in read-only mode: %v", err)
 	}
-	if srv, err := openAdmin(envOf(nil), false, &countingReleaser{}, nil); err != nil || srv != nil {
+	if srv, err := openAdmin(envOf(nil), false, &countingReleaser{}, nil, nil); err != nil || srv != nil {
 		t.Fatalf("unset socket: srv=%v err=%v", srv, err)
 	}
 }
@@ -60,7 +60,7 @@ func TestAdminSocketUnsafeDirectoryFailsStartup(t *testing.T) {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": filepath.Join(dir, "admin.sock")}), false, &countingReleaser{}, nil); err == nil {
+	if srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": filepath.Join(dir, "admin.sock")}), false, &countingReleaser{}, nil, nil); err == nil {
 		srv.Close()
 		t.Fatal("0755 directory accepted")
 	}
@@ -69,7 +69,7 @@ func TestAdminSocketUnsafeDirectoryFailsStartup(t *testing.T) {
 func TestAdminCLIReleaseGuard(t *testing.T) {
 	path := filepath.Join(adminDir(t), "admin.sock")
 	runs := &countingReleaser{}
-	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, runs, nil)
+	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, runs, nil, nil)
 	if err != nil || srv == nil {
 		t.Fatalf("writer: srv=%v err=%v", srv, err)
 	}
@@ -128,7 +128,7 @@ func TestAdminStatusIsUnknownWhenClaudeEnabled(t *testing.T) {
 	for name, rel := range map[string]admin.ClaudeReleaser{"off": nil, "on": &claudeStub{}} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(adminDir(t), "admin.sock")
-			srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 2}, rel)
+			srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 2}, rel, nil)
 			if err != nil || srv == nil {
 				t.Fatalf("openAdmin: srv=%v err=%v", srv, err)
 			}
@@ -162,7 +162,7 @@ func (c *claudeCounting) InFlight() int { return c.n }
 // (fail closed), never a misleading zero.
 func TestAdminStatusCountsClaudeExecutionsWhenTheAdapterReports(t *testing.T) {
 	path := filepath.Join(adminDir(t), "admin.sock")
-	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 2}, &claudeCounting{n: 3})
+	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 2}, &claudeCounting{n: 3}, nil)
 	if err != nil || srv == nil {
 		t.Fatalf("openAdmin: srv=%v err=%v", srv, err)
 	}
@@ -175,7 +175,7 @@ func TestAdminStatusCountsClaudeExecutionsWhenTheAdapterReports(t *testing.T) {
 	}
 	// a Claude-only deployment (the OpenCode side reports nothing in flight)
 	path2 := filepath.Join(adminDir(t), "admin2.sock")
-	srv2, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path2}), false, &statusReleaser{n: 0}, &claudeCounting{n: 1})
+	srv2, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path2}), false, &statusReleaser{n: 0}, &claudeCounting{n: 1}, nil)
 	if err != nil || srv2 == nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func (c *claudeUnresolved) UnresolvedExited() []execution.UnresolvedRun { return
 func TestAdminStatusCarriesTheClaudeAdaptersUnresolvedList(t *testing.T) {
 	path := filepath.Join(adminDir(t), "admin.sock")
 	want := execution.UnresolvedRun{SessionID: "claudecode:ee47ece4-ff62-423e-9b27-67c9401e5c60", ExecutionID: "112bc40e64d7f9b9f28cd647847fb2e2"}
-	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 0}, &claudeUnresolved{claudeCounting{n: 1}, []execution.UnresolvedRun{want}})
+	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &statusReleaser{n: 0}, &claudeUnresolved{claudeCounting{n: 1}, []execution.UnresolvedRun{want}}, nil)
 	if err != nil || srv == nil {
 		t.Fatalf("openAdmin: srv=%v err=%v", srv, err)
 	}

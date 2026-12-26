@@ -301,9 +301,9 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 			t.Errorf("%s is the answer of another path and shows the generic line", r)
 		}
 	}
-	// WS-CLEAN (ADR-038 A12, R1895-B P3-2): the full cache says what a person can do today, the runbook's step on the host, and that no button does it yet
-	if c := seen[workspace.ReasonCacheFull]; !strings.Contains(c, "the runbook's step") || !strings.Contains(c, "no button for this yet") || strings.Contains(c, "the operator clears its cache") {
-		t.Errorf("the full cache sentence promises what nothing does: %q", c)
+	// WS-CLEAN-2 (ADR-038 A12 section 4): the full cache names the button and the command that clear it (workspaces_clear_test.go pins the words)
+	if c := seen[workspace.ReasonCacheFull]; !strings.Contains(c, "Clear downloads") || !strings.Contains(c, "cirak workspace cache clear") {
+		t.Errorf("the full cache sentence does not name the button and the command: %q", c)
 	}
 	// the version of the ownership word that A6 asks for: made before CONTAINER-UID
 	if !strings.Contains(seen[workspace.ReasonOwnership], "delete it and create it again") {
