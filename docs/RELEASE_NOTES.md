@@ -3,6 +3,63 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
+## v0.1.0-rc.23 (what main holds at the cut-off; see the last part for what is not in it)
+
+This part is written for the person who runs Cirak and its workspaces. The names of the records behind each item are in the last part, "For the reader of the records".
+
+### Before you upgrade
+
+1. **Copy two files.** This release writes new fields into `workspaces.json` (in the overlay directory under `workspace.state_dir`) and `projects.json` (in the projects directory). An older release cannot read them. Before you upgrade, in each of those two directories:
+   `cp workspaces.json workspaces.json.rc22` and `cp projects.json projects.json.rc22`.
+2. **Going back.** To go back to rc.22: stop the service, install the older release, put the two copies back, start it. Without the copies the older release refuses the files (no workspace can be listed, started or stopped, and a Bridge with projects does not start): it is a refusal, nothing is lost. A workspace made after the upgrade, and a limit set in the console, are not in the copies; the older release does not know that workspace, its container stays.
+3. **Disk.** Every new workspace needs at least **10 GiB free** on the disk of `workspace.state_dir` (more for a template with a large disk setting: twice its `disk_gib`) at the time it is made and each time it starts, and so does every new agent copied into a workspace. A start that cannot have it is refused with `workspace_storage` and nothing is made.
+4. **Parts folder.** Build and pin the new parts folder as you did for rc.22 (`cirak workspace apps build`, then the template's pin). Existing workspaces are no longer refused for it (see "A workspace survives an upgrade").
+
+### Several agents of a project in one container
+
+A project's workspace now holds each agent in its own directory (`/work/<agent>`), with its own clone of the project and its own branch (`cirak/<agent>`). `create_session` for a project takes an optional `agent` name (lowercase letters, digits and `-`, at most 16): a name that is there is that agent, a new name copies a new agent in (the project's clone is refreshed first; when the refresh fails the copy is made from what is there and the answer says so), and no name starts a new one. `list_catalog` names the workspaces and their agents. At most `max_runs` runs go at once in one workspace (a template key, default 4, at most 16); one more is refused with `workspace_runs_full` and a plain sentence, it is not queued.
+**Who is affected.** Everyone who opens a project from Chat. **What to do.** Nothing. A workspace that was made before this release keeps its old shape (the repository is `/work` itself, one agent, `main`) and any other agent name is refused there with `workspace_agent_layout`; an existing project's workspace is not converted in this release, and removing one to make it again is not available yet (see the last part).
+
+### Limits of a project, set in the console
+
+The console has a **Projects** page (when the Bridge runs the Docker provider and `console.projects_socket` is set): for each project it shows memory, CPUs, processes, disk and the number of runs at once, whether each comes from the template or was set for the project, and the most the template allows; a form changes them. The Bridge checks the numbers again (the template's ceilings, and the sum of the memory limits of the running workspaces against `workspace.host_memory_mib`, default three quarters of the host's memory) and answers with the numbers when it refuses. A new key `workspace.host_memory_mib` bounds that sum; a start that would pass it is refused with `workspace_host_full`. Templates may name ceilings (`max_memory_mib`, `max_cpus`, `max_pids`, `max_disk_gib`).
+**Be aware.** A change reaches a workspace **made afterwards**; a workspace that already exists keeps what it was made with. A container is made with a memory limit and no extra swap (on a host whose kernel does not account swap, the daemon's own rule applies).
+**What to do.** Nothing; set limits only if you want other values than the template's.
+
+### A workspace survives an upgrade
+
+After an upgrade the workspaces of the earlier release are no longer refused because Cirak's own parts folder changed (`apps-rcNN`) or its container shape changed. A **stopped** workspace whose container another release made is built again, from its record and today's configuration, **at its next start**; a running one is never touched. What is lost by it: `/tmp` and processes left running. What is kept: the files and uncommitted changes in `/work`, the Claude sessions, the downloads cache, the editor data. A container that someone else changed is never replaced; it stays refused (`workspace_work_body`), and a container of an earlier release that still waits is refused with the plainer `workspace_work_old` until it is stopped and started.
+**What to do.** Nothing, except that a workspace you have not stopped yet is replaced the first time it is stopped and started. A container of rc.22 that differs from the new shape only in its swap setting counts as an earlier release's too, and is built again the same way.
+
+### Clear a workspace's downloads
+
+A stopped workspace's page in the console has a **Downloads** part (size and limit) and a **Clear downloads** button (the console's workspaces socket must be on); the command is `cirak workspace cache clear <id> --ticket <ticket>`, run as the service user. It empties the package caches (Go modules, npm, Maven, pip) and the installed toolchains with the workspace's own user, so read-only trees a tool made are removed too. Nothing else of the workspace changes.
+
+### Toolchains by version (the first half)
+
+The workspace's wrapper has a command that reads a project's version files (`.tool-versions`, `.nvmrc`, `.node-version`, `.java-version`, `.sdkmanrc`, `.python-version`, `go.mod`, `package.json`, `pom.xml`, Gradle files) and installs the Java, Node, Python or Go the project asks for into the workspace's downloads, through the egress proxy, from the vendors' own addresses only (https, a checksum checked, at most 600 MB and ten minutes). **This release does not run it by itself yet**: see "What is not in this release".
+
+### Sign-in with OAuth is there, and off
+
+The pieces of an OAuth sign-in (a store of grants with an owner, the pairing-code page of `/authorize`, `cirak oauth pair`) are in, behind `auth.mode` (`both` or `oauth`) and `auth.oauth_store`. With the default `auth.mode: bearer` nothing changes: `/authorize` is refused as before and no store file is opened. **What to do.** Nothing; do not turn it on yet, it is not complete (no token endpoint).
+
+### A container run starts again (hotfix)
+
+On rc.22 every run in a workspace container could be refused at its start (`IDENTITY_MISMATCH`, four plugins) because the Claude CLI reports its own four built-in plugins. A run now accepts exactly those; an MCP server or an unknown plugin is still refused.
+
+### What is not in this release
+
+- **Removing a workspace** (a person's act, with an export of the work tree first): the Bridge's removal chain is in but is still refused in production (`workspace_export_off`), because the export source and the console button are not merged.
+- **A second workspace for the same project** (splitting agents over two workspaces) and **the project page's list of agents**.
+- **A limit changed in place** on a running workspace, the use against the limit on the page, the out-of-memory sentence and the CPU check of `workspace-host.sh verify`.
+- **Toolchains installed at the first open** (the half that runs the command above by itself and puts the toolchain on the PATH of a run).
+- **Sign-in with another provider (OIDC)**, and the OAuth token endpoint.
+This list is rebuilt from the open pull requests at tag time; anything merged by then moves into a part above.
+
+### For the reader of the records
+
+Several agents: ADR-022 A2 (SHARE-1). Limits: ADR-022 A2 section 10 (LIMITS-1, LIMITS-FORM), `docs/CONTRACTS.md`. Upgrade: ADR-038 A15 (WS-UPGRADE, `workspace_work_old`). Downloads: ADR-038 A12 (WS-CLEAN-2). Toolchains: ADR-038 A11 (slice 1). Removal: ADR-038 A14 (slice 1). OAuth: ADR-039 (S1, S2). Going back: `docs/QUICKSTART.md` section 8.
+
 ## v0.1.0-rc.15 (what main holds at the cut-off; the rest is listed as upcoming)
 
 Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 2026-12-20 19:02 +03:00). The cut-off takes whatever is merged by then, so the last entry is a list of work that is **not in this release** and may change.
