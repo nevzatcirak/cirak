@@ -314,9 +314,9 @@ func TestAnUnreachableOrOversizeProjectsSocketIsABadGateway(t *testing.T) {
 	}
 }
 
-// (the name is the docs' pin: LIMITS-1 made the count twelve)
-func TestOnlyElevenPostTemplatesExist(t *testing.T) {
-	if got := WriteTemplates(); len(got) != 12 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/projects/{name}/limits" || got[3] != "/workers/{name}/extensions/approve" || got[4] != "/workers/add" || got[5] != "/profiles/{name}" || got[6] != "/profiles/{name}/secrets/{secret}" || got[7] != "/profiles/{name}/opencode" || got[8] != "/profiles/{name}/connect/{account}" || got[9] != "/profiles/{name}/connect/{account}/cancel" || got[10] != "/workspaces/{id}/start" || got[11] != "/workspaces/{id}/stop" {
+// (the name is the one main has; LIMITS-1 made the count thirteen)
+func TestOnlyTwelvePostTemplatesExist(t *testing.T) {
+	if got := WriteTemplates(); len(got) != 13 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/projects/{name}/limits" || got[3] != "/workers/{name}/extensions/approve" || got[4] != "/workers/add" || got[5] != "/profiles/{name}" || got[6] != "/profiles/{name}/secrets/{secret}" || got[7] != "/profiles/{name}/opencode" || got[8] != "/profiles/{name}/connect/{account}" || got[9] != "/profiles/{name}/connect/{account}/cancel" || got[10] != "/workspaces/{id}/start" || got[11] != "/workspaces/{id}/stop" || got[12] != "/workspaces/{id}/clear-cache" {
 		t.Fatalf("write templates: %v", got)
 	}
 	// every path the gate allows for a read, and a spread of neighbours, refuses a POST without a call to either socket; the only POSTs that reach the
