@@ -171,16 +171,17 @@ func (h *hostSpy) Start(sp runner.Spec) (runner.Child, error) {
 func (h *hostSpy) n() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.dirs) }
 
 type e2eRig struct {
-	d      *dockerfake.Daemon
-	bridge string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
-	state  string
-	root   string
-	store  *keepStore
-	free   *uint64
-	fsmu   *sync.Mutex
-	apps   string
-	tree   fstest.MapFS
-	p      *docker.Provider
+	d         *dockerfake.Daemon
+	bridge    string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
+	state     string
+	artifacts string // the real-Docker rig: the artifact directory of a removal (WS-DELETE-2); empty leaves delete off
+	root      string
+	store     *keepStore
+	free      *uint64
+	fsmu      *sync.Mutex
+	apps      string
+	tree      fstest.MapFS
+	p         *docker.Provider
 	// rebuild, in the real-Docker rig, makes the provider, the ensurer and the router again over another parts directory (an upgrade); nil elsewhere
 	rebuild func(appsDir string)
 	ens     *workspaceEnsurer

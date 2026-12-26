@@ -17,6 +17,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/egressproxy"
+	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
 // Config is what the Docker provider needs. The wiring supplies the real file system (OSFS), the registry over workspaces.json and the admission check of ADR-022.
@@ -67,6 +68,8 @@ type Config struct {
 	// CleanTimeout bounds one cleaner run (WS-CLEAN, ADR-038 A12: the removal by the workspace's own uid when the Bridge's failed); zero means ten minutes. CleanPoll is how often
 	// the cleaner's end is asked for; zero means a quarter of a second.
 	CleanTimeout, CleanPoll time.Duration
+	// ExportTimeout bounds one export run (WS-DELETE-2, ADR-038 A14 slice 2: the helper container that reads the work tree); zero means thirty minutes.
+	ExportTimeout time.Duration
 }
 
 var (
@@ -76,28 +79,29 @@ var (
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg       Config
-	daemonUID uint32 // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
-	eng       *Engine
-	mu        sync.Mutex
-	ok        bool       // the daemon was seen to be rootless
-	appsMu    sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
-	appsSeen  map[string]appsStamp
-	relayMu   sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
-	relayN    map[workspace.ID]int
-	relayQ    []string
-	codeN     map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
-	csMu      sync.Mutex           // CS2: the code-server starts, one per workspace
-	cs        map[workspace.ID]*codeRun
-	relaySet  map[string]struct{}
-	ownMu     sync.Mutex
-	ownRun    map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
-	own       map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
-	fmu       sync.Mutex
-	fwds      map[workspace.ID]Forwarder // the open forwarders (W3)
-	cuidMu    sync.Mutex
-	cuser     map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
-	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	cfg        Config
+	readExport func(scratch, claudeDir string, max int64, emit func(wslife.Item) error) (wslife.NotKept, error) // a test replaces it (the fake daemon writes no files); nil is the real reader
+	daemonUID  uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
+	eng        *Engine
+	mu         sync.Mutex
+	ok         bool       // the daemon was seen to be rootless
+	appsMu     sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
+	appsSeen   map[string]appsStamp
+	relayMu    sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
+	relayN     map[workspace.ID]int
+	relayQ     []string
+	codeN      map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
+	csMu       sync.Mutex           // CS2: the code-server starts, one per workspace
+	cs         map[workspace.ID]*codeRun
+	relaySet   map[string]struct{}
+	ownMu      sync.Mutex
+	ownRun     map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
+	own        map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
+	fmu        sync.Mutex
+	fwds       map[workspace.ID]Forwarder // the open forwarders (W3)
+	cuidMu     sync.Mutex
+	cuser      map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
+	cfwds      map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
 }
 
 // DaemonUID is the owner of the daemon's socket, the one named user of the workspace plane besides the Bridge (W7-ACL, D103).

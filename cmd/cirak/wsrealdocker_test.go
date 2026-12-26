@@ -413,6 +413,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 			Peer: func(net.Conn) (uint32, error) { return realDaemonUID, nil }, CheckRoot: func(context.Context, string) error { return nil },
 			AppsDir: appsDir, AppsFS: func(string) fs.FS { return tr }, ClaudeRunMax: 60 * time.Second,
 			Egress:          &docker.EgressConfig{ProxyImage: pxImg},
+			Delete:          deleteOfRig(r.artifacts),
 			ReapFromOutside: true, // as production builds it: the daemon's own process list is the witness of a run's end
 		})
 		if err != nil {
@@ -928,4 +929,12 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s)") || !strings.Contains(l, "file says: package main") {
 		t.Errorf("the run after the upgrade does not see the earlier turns: %s", l)
 	}
+}
+
+// deleteOfRig is the provider's delete switch of a rig that has an artifact directory (WS-DELETE-2); none leaves delete off, as every other real case has it.
+func deleteOfRig(artifacts string) *docker.DeleteConfig {
+	if artifacts == "" {
+		return nil
+	}
+	return &docker.DeleteConfig{ArtifactDir: artifacts}
 }

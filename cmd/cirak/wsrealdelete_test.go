@@ -1,0 +1,228 @@
+//go:build linux
+
+package main
+
+import (
+	"archive/tar"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/claudewire"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
+	"github.com/nevzatcirak/cirak/internal/wsbind"
+)
+
+// WS-DELETE-2 (task #2049, ADR-038 A14 slice 2), REAL-DOCKER: a project workspace with an uncommitted change is exported by the helper container of the real daemon, the export is
+// verified, the workspace is removed, and a new one is made in its place. Runs only where the real-Docker cases run (GitHub Actions); skipped everywhere else.
+
+type quietEvidence struct{}
+
+func (quietEvidence) Activity(context.Context, workspace.ID) (wslife.Activity, error) {
+	return wslife.Activity{}, nil
+}
+
+type sessionsDone struct{ archived int }
+
+func (s *sessionsDone) ArchiveAll(context.Context, workspace.ID) (int, error) {
+	s.archived++
+	return 1, nil
+}
+func (*sessionsDone) UnarchiveAll(context.Context, workspace.ID) error       { return nil }
+func (*sessionsDone) NotArchived(context.Context, workspace.ID) (int, error) { return 0, nil }
+
+type lineLog struct{ lines []string }
+
+func (l *lineLog) Line(_ context.Context, phase string, x wslife.Line) error {
+	l.lines = append(l.lines, phase+":"+x.Transition+":"+x.Outcome+":"+x.Reason)
+	return nil
+}
+
+func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRemovedAndMadeAgain(t *testing.T) {
+	r := newRealRigApps(t, "apps-rc23")
+	art := filepath.Join(filepath.Dir(r.state), "artifacts")
+	if err := os.Mkdir(art, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.artifacts = art
+	r.rebuild(r.apps) // the provider again, with delete on
+	cloneRoot := filepath.Join(realDir(t), "clones")
+	project := filepath.Join(cloneRoot, "api")
+	if err := os.MkdirAll(filepath.Join(project, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(project, "README.md"), []byte("the api project\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "add", "-A")
+	gitHere(t, project, "commit", "-q", "-m", "init")
+	gitHere(t, project, "branch", "side")
+	githome := filepath.Join(realDir(t), "githome")
+	if err := os.Mkdir(githome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
+	wire := func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
+		rt.defaultTemplate = "go-worker"
+		b := wsbind.New(cloneRoot, []string{"acme"}, reg, rt.Registry(), nil)
+		git, _ := exec.LookPath("git")
+		cfg := &projects.Config{CloneRoot: cloneRoot, RegistryDir: githome, CloneMaxBytes: 1 << 30}
+		lc.setBindings(rt, b, 4, projectSeeder(rt, cfg, git, os.Getuid()))
+		rt.Ensurer().useBindings(b, rt.defaultTemplate, 4, "chat", bindAuditLine)
+		if harness.RootAdmission() {
+			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
+		}
+	}
+	cs := rehearsalBridgeWith(t, r, wire)
+	id := workspaceIDFor(realBridge, project)
+	wsDir := filepath.Join(r.state, string(id))
+	name := docker.ContainerName(id)
+
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-del-0001"})
+	sid, _ := created["session_id"].(string)
+	if !strings.HasPrefix(sid, "claudecode:") {
+		t.Fatalf("create_session = %v", created)
+	}
+	sent := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid, "prompt": "read src/main.go", "idempotency_key": "realdocker-del-0002"})
+	if done := rawait(t, cs, sent["execution_id"].(string)); done["state"] != "completed" {
+		t.Fatalf("the first run ended %v", done)
+	}
+	// what the person made: a tracked change, a staged file and an untracked file (and an ignored one, which is not kept)
+	for p, s := range map[string]string{"README.md": "the api project\nchanged by the agent\n", "staged.txt": "staged\n", "untracked.txt": "not added\n", "src/new.go": "package main // new\n"} {
+		if err := os.WriteFile(filepath.Join(wsDir, "work", p), []byte(s), 0o644); err != nil {
+			t.Fatalf("the change in /work: %v", err)
+		}
+	}
+	gitHere(t, filepath.Join(wsDir, "work"), "add", "staged.txt")
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	aud := &lineLog{}
+	sess := &sessionsDone{}
+	mgr := wslife.New(wslife.Deps{Config: wslife.Config{ArtifactMaxBytes: 1 << 30}, Controls: r.p, Records: workspace.NewRegistry(r.store), Evidence: quietEvidence{}, Humans: r.p,
+		Sessions: sess, Source: r.p.ExportSource(1 << 30), Audit: aud, Deleter: r.p, Manual: true, Kind: "docker", ArtifactDir: art, Now: time.Now, Health: func(context.Context, workspace.ID) error { return nil }})
+	if err := mgr.Remove(ctx, id); err != nil {
+		t.Fatalf("Remove: %v\naudit: %v", err, aud.lines)
+	}
+
+	// the export: four items and a manifest, verified by the code the provider's delete used
+	stamps, err := os.ReadDir(filepath.Join(art, string(id)))
+	if err != nil || len(stamps) != 1 {
+		t.Fatalf("the export directory: %v %v", stamps, err)
+	}
+	exp := filepath.Join(art, string(id), stamps[0].Name())
+	var man struct {
+		Files []struct{ Name string } `json:"files"`
+	}
+	mb, err := os.ReadFile(filepath.Join(exp, "manifest.json"))
+	if err != nil || json.Unmarshal(mb, &man) != nil {
+		t.Fatalf("the manifest: %v", err)
+	}
+	var names []string
+	for _, f := range man.Files {
+		names = append(names, f.Name)
+	}
+	if strings.Join(names, ",") != "transcripts.tar,untracked.tar,work.bundle,working-tree.diff" && strings.Join(names, ",") != "work.bundle,working-tree.diff,untracked.tar,transcripts.tar" {
+		t.Errorf("the export's files: %v", names)
+	}
+	if out := gitHere2(t, project, "bundle", "list-heads", filepath.Join(exp, "work.bundle")); !strings.Contains(out, "refs/heads/main") || !strings.Contains(out, "refs/heads/side") {
+		t.Errorf("the bundle does not hold every branch:\n%s", out)
+	}
+	if d, _ := os.ReadFile(filepath.Join(exp, "working-tree.diff")); !strings.Contains(string(d), "+changed by the agent") || !strings.Contains(string(d), "staged.txt") {
+		t.Errorf("the diff:\n%s", d)
+	}
+	un := tarEntries(t, filepath.Join(exp, "untracked.tar"))
+	if !un["untracked.txt"] || !un["src/new.go"] || un["README.md"] || un["staged.txt"] {
+		t.Errorf("the untracked files: %v", un)
+	}
+	tr := tarEntries(t, filepath.Join(exp, "transcripts.tar"))
+	found := false
+	for n := range tr {
+		if strings.HasSuffix(n, strings.TrimPrefix(sid, "claudecode:")+".jsonl") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the transcript of %s is not in the export: %v", sid, tr)
+	}
+
+	// removed: no container, no state directory, the sessions archived, the record a tombstone
+	if names := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "name=^"+name, "--format", "{{.Names}}")); len(names) != 0 {
+		t.Errorf("containers of the removed workspace: %v", names)
+	}
+	if left := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "label=cirak.workspace="+string(id), "--format", "{{.Names}}")); len(left) != 0 {
+		t.Errorf("helper containers left: %v", left)
+	}
+	if _, err := os.Stat(wsDir); err == nil {
+		t.Error("the workspace's state directory is still there")
+	}
+	if sess.archived != 1 {
+		t.Errorf("sessions archived %d times", sess.archived)
+	}
+	if rec, err := workspace.NewRegistry(r.store).Get(ctx, id); err != nil || rec.Status != workspace.StatusDeleted {
+		t.Errorf("the record: %+v %v", rec, err)
+	}
+	// the export is kept after the workspace is gone
+	if _, err := os.Stat(filepath.Join(exp, "work.bundle")); err != nil {
+		t.Errorf("the export was removed with the workspace: %v", err)
+	}
+
+	// a new workspace is made in its place: another id, a container, the project seeded again from the clone
+	again := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-del-0003"})
+	if s2, _ := again["session_id"].(string); !strings.HasPrefix(s2, "claudecode:") {
+		t.Fatalf("create_session after the removal = %v", again)
+	}
+	sent2 := rcall(t, cs, "send_prompt", map[string]any{"session_id": again["session_id"], "prompt": "read src/main.go", "idempotency_key": "realdocker-del-0004"})
+	if done := rawait(t, cs, sent2["execution_id"].(string)); done["state"] != "completed" {
+		t.Fatalf("the run in the new workspace ended %v", done)
+	}
+	if names := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "label=cirak.bridge="+realBridge, "--filter", "label=cirak.role!=export", "--format", "{{.Names}}")); len(names) == 0 {
+		t.Error("no container of the new workspace")
+	}
+}
+
+func gitHere2(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	b, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, b)
+	}
+	return string(b)
+}
+
+func tarEntries(t *testing.T, p string) map[string]bool {
+	t.Helper()
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	out := map[string]bool{}
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[h.Name] = true
+	}
+}

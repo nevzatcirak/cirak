@@ -1,0 +1,241 @@
+//go:build linux
+
+package wsrun
+
+import (
+	"archive/tar"
+	"bytes"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// WS-DELETE-2 (ADR-038 A14 slice 2): the export command runs real git over a work tree and writes four files; what a repository can make git run is turned off.
+
+func needGit(t *testing.T) string {
+	t.Helper()
+	g, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	return g
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)...)
+	c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	b, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, b)
+	}
+	return string(b)
+}
+
+func write(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// workTree is a repository with two branches, a tracked change, a staged one, an untracked file, a link, an ignored file and one stash.
+func workTree(t *testing.T) string {
+	t.Helper()
+	w := filepath.Join(t.TempDir(), "work")
+	if err := os.Mkdir(w, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, w, "init", "-q")
+	write(t, filepath.Join(w, ".gitignore"), "ignored.txt\n")
+	write(t, filepath.Join(w, "a.txt"), "one\n")
+	gitIn(t, w, "add", "-A")
+	gitIn(t, w, "commit", "-q", "-m", "first")
+	gitIn(t, w, "branch", "side")
+	write(t, filepath.Join(w, "a.txt"), "one\ntwo\n")
+	gitIn(t, w, "stash", "push", "-q")
+	write(t, filepath.Join(w, "a.txt"), "one\nchanged\n")
+	write(t, filepath.Join(w, "staged.txt"), "staged\n")
+	gitIn(t, w, "add", "staged.txt")
+	write(t, filepath.Join(w, "new", "untracked.txt"), "untracked\n")
+	write(t, filepath.Join(w, "ignored.txt"), "ignored\n")
+	if err := os.Symlink("/etc/passwd", filepath.Join(w, "link")); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func runExport(t *testing.T, w string, max int64) (int, string, string) {
+	t.Helper()
+	g := needGit(t)
+	s := t.TempDir()
+	var se bytes.Buffer
+	return exportUnder(w, s, max, g, Options{Stderr: &se}), s, se.String()
+}
+
+func tarNames(t *testing.T, p string) map[string]*tar.Header {
+	t.Helper()
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	out := map[string]*tar.Header{}
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[h.Name] = h
+	}
+}
+
+func TestExportWritesTheBundleTheDiffTheUntrackedFilesAndTheStashCount(t *testing.T) {
+	w := workTree(t)
+	code, s, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	if out := gitIn(t, w, "bundle", "verify", filepath.Join(s, ExportBundle)); !strings.Contains(out, "okay") {
+		t.Errorf("bundle verify: %s", out)
+	}
+	if heads := gitIn(t, w, "bundle", "list-heads", filepath.Join(s, ExportBundle)); !strings.Contains(heads, "refs/heads/main") || !strings.Contains(heads, "refs/heads/side") {
+		t.Errorf("the bundle does not hold every branch:\n%s", heads)
+	}
+	d, _ := os.ReadFile(filepath.Join(s, ExportDiff))
+	if !strings.Contains(string(d), "+changed") || !strings.Contains(string(d), "staged.txt") {
+		t.Errorf("the diff misses the tracked and the staged change:\n%s", d)
+	}
+	names := tarNames(t, filepath.Join(s, ExportUntracked))
+	if names["new/untracked.txt"] == nil || names["link"] == nil || names["link"].Typeflag != tar.TypeSymlink || names["link"].Linkname != "/etc/passwd" {
+		t.Errorf("the untracked tar: %v", names)
+	}
+	if names["ignored.txt"] != nil || names["a.txt"] != nil || names["staged.txt"] != nil {
+		t.Errorf("the untracked tar holds ignored or tracked files: %v", names)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s, ExportStashes)); string(b) != "1\n" {
+		t.Errorf("stashes: %q", b)
+	}
+	for _, n := range []string{ExportBundle, ExportDiff, ExportUntracked, ExportStashes} {
+		if i, err := os.Lstat(filepath.Join(s, n)); err != nil || i.Mode().Perm() != 0o660 {
+			t.Errorf("%s: %v %v", n, i, err)
+		}
+	}
+}
+
+func TestExportRunsNothingARepositoryNamesAsACommand(t *testing.T) {
+	w := workTree(t)
+	write(t, filepath.Join(w, "b.dat"), "b\n") // committed BEFORE the hostile configuration exists: the test's own git must not run it
+	write(t, filepath.Join(w, "c.dat"), "c\n")
+	gitIn(t, w, "add", "b.dat", "c.dat")
+	gitIn(t, w, "commit", "-q", "-m", "dat")
+	marker := filepath.Join(t.TempDir(), "RAN")
+	script := filepath.Join(t.TempDir(), "x.sh")
+	write(t, script, "#!/bin/sh\necho ran >> "+marker+"\nexit 0\n")
+	_ = os.Chmod(script, 0o755)
+	hooks := filepath.Join(t.TempDir(), "hooks")
+	for _, h := range []string{"pre-commit", "post-checkout", "reference-transaction", "pre-auto-gc", "fsmonitor-watchman"} {
+		write(t, filepath.Join(hooks, h), "#!/bin/sh\necho ran >> "+marker+"\nexit 0\n")
+		_ = os.Chmod(filepath.Join(hooks, h), 0o755)
+	}
+	cfg := "\n[core]\n\tfsmonitor = " + script + "\n\thooksPath = " + hooks + "\n\tpager = " + script + "\n\tsshCommand = " + script + "\n[diff]\n\texternal = " + script +
+		"\n[diff \"evil\"]\n\ttextconv = " + script + "\n\tcommand = " + script + "\n[filter \"evil\"]\n\tclean = " + script + "\n\tsmudge = " + script + "\n[filter \"ev.il\"]\n\tclean = " + script + "\n\trequired = true\n[filter \"p\"]\n\tprocess = " + script + "\n\trequired = true\n[alias]\n\tstash = !" + script + "\n"
+	f, err := os.OpenFile(filepath.Join(w, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(cfg)
+	_ = f.Close()
+	write(t, filepath.Join(w, "b.dat"), "b2\n")
+	write(t, filepath.Join(w, "c.dat"), "c2\n")
+	write(t, filepath.Join(w, ".gitattributes"), "*.txt diff=evil filter=evil\nb.dat filter=ev.il\nc.dat filter=p\n")
+	code, _, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		b, _ := os.ReadFile(marker)
+		t.Fatalf("something the repository names was run: %s", b)
+	}
+}
+
+func TestExportOfARepositoryWithNoCommitHasNoBundleAndTheStagedDiff(t *testing.T) {
+	w := filepath.Join(t.TempDir(), "work")
+	_ = os.Mkdir(w, 0o755)
+	gitIn(t, w, "init", "-q")
+	write(t, filepath.Join(w, "s.txt"), "staged\n")
+	gitIn(t, w, "add", "s.txt")
+	write(t, filepath.Join(w, "u.txt"), "u\n")
+	code, s, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	if _, err := os.Lstat(filepath.Join(s, ExportBundle)); err == nil {
+		t.Error("a bundle of a repository with no ref")
+	}
+	if d, _ := os.ReadFile(filepath.Join(s, ExportDiff)); !strings.Contains(string(d), "s.txt") {
+		t.Errorf("diff: %s", d)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s, ExportStashes)); string(b) != "0\n" {
+		t.Errorf("stashes %q", b)
+	}
+}
+
+func TestExportThatWouldPassItsBoundEndsWithTheOverBoundCode(t *testing.T) {
+	w := workTree(t)
+	write(t, filepath.Join(w, "big.bin"), strings.Repeat("x", 4096))
+	for _, max := range []int64{200, 1500} {
+		if code, _, _ := runExport(t, w, max); code != ExitExportOverBound {
+			t.Errorf("max %d: exit %d, want %d", max, code, ExitExportOverBound)
+		}
+	}
+}
+
+func TestExportRefusesAScratchThatIsNotEmptyAndACommandLineThatIsNotItsOwn(t *testing.T) {
+	g := needGit(t)
+	w := workTree(t)
+	s := t.TempDir()
+	write(t, filepath.Join(s, "left"), "x")
+	if code := exportUnder(w, s, 1<<20, g, Options{}); code != 1 {
+		t.Errorf("a scratch with a file: %d", code)
+	}
+	for _, argv := range [][]string{{"export"}, {"export", "0"}, {"export", "-1"}, {"export", "010"}, {"export", "5", "6"}, {"export", "x"}} {
+		if code := export(argv, Options{}); code != 125 {
+			t.Errorf("%v: %d, want 125", argv, code)
+		}
+	}
+}
+
+func TestExportNeverFollowsAnUntrackedLinkOrReadsOutsideTheTree(t *testing.T) {
+	w := workTree(t)
+	secret := filepath.Join(t.TempDir(), "secret")
+	write(t, secret, "SECRET")
+	if err := os.Symlink(secret, filepath.Join(w, "to-secret")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(secret), filepath.Join(w, "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	code, s, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	b, _ := os.ReadFile(filepath.Join(s, ExportUntracked))
+	if bytes.Contains(b, []byte("SECRET")) {
+		t.Error("a link was followed")
+	}
+	n := tarNames(t, filepath.Join(s, ExportUntracked))
+	if n["to-secret"] == nil || n["to-secret"].Typeflag != tar.TypeSymlink || n["dirlink"] == nil || n["dirlink"].Typeflag != tar.TypeSymlink {
+		t.Errorf("links: %v", n)
+	}
+}
