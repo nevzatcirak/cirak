@@ -26,7 +26,7 @@ type Deps struct {
 	Audit    Audit
 	// Deleter turns delete on (W6): nil, the default, means nothing is ever deleted. It is the provider's Delete.
 	Deleter Deleter
-	// Cache is the provider's clear of a stopped workspace's cache (WS-CLEAN); nil refuses ClearCache. Slice 1 sets it nowhere: slice 2's surfaces do.
+	// Cache is the provider's clear of a stopped workspace's cache (WS-CLEAN); nil refuses ClearCache. The Bridge sets it to the docker provider (WS-CLEAN-2).
 	Cache CacheClearer
 	// Kind is the provider's kind ("host" or "docker"); a host workspace is never deleted.
 	Kind        string
