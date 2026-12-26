@@ -78,8 +78,8 @@ read-only, another source) is `workspace_work_body`. `MAVEN_OPTS` holds the one 
 ## 4. A full cache
 
 The cache limit is **half of the template's `disk_gib`** (the other half is the work tree, the profile and what the tools write elsewhere). A start whose cache has reached it is refused with the closed
-word **`workspace_cache_full`**; the console sentence (as corrected by A12 section 4, R1895-B P3-2): "The workspace's download cache is full. Stop the workspace; the operator then empties its cache on the host
-(the runbook's step, nothing else is removed). There is no button for this yet; the next run downloads again." Nothing is deleted by itself. The size is read by a bounded walk (it stops at the limit) when the file system can total a tree; one that cannot has no cache check and the file system's own limit still
+word **`workspace_cache_full`**; the console sentence (as corrected by A12 section 4, R1895-B P3-2, and again by WS-CLEAN-2 when the button and the command exist): "The workspace's download cache is full. Stop the
+workspace, then clear its downloads: the Clear downloads button on its page, or `cirak workspace cache clear <id>` as the service user (nothing else is removed; the next run downloads again)." Nothing is deleted by itself. The size is read by a bounded walk (it stops at the limit) when the file system can total a tree; one that cannot has no cache check and the file system's own limit still
 applies (a tool then fails with its own "no space").
 
 **A walk that met a directory it could not read** returns the sum so far with its error: a sum already over the limit is full, below it the tree is unmeasured and the start goes on (R1895-E P3-1). The size is apparent file sizes only (no inodes, hard links twice, sparse files full size).
