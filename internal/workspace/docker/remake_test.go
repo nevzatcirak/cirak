@@ -384,3 +384,17 @@ func TestTheReMakeRefusesADirectoryThatIsNotTheBridgesBeforeAnythingIsMade(t *te
 		t.Errorf("a call was made after the refusal: %q", s)
 	}
 }
+
+// A directory of the workspace that is not there is refused too (a re-make never makes the workspace's directories: they hold what the person made).
+func TestTheReMakeRefusesAMissingDirectoryBeforeAnythingIsMade(t *testing.T) {
+	r := newWorkRig(t, "work")
+	makeItOld(t, r)
+	delete(r.fs.files, r.dir+"/"+string(wsA)+"/cache")
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err == nil {
+		t.Fatal("the start went on")
+	}
+	for _, s := range r.since(n) {
+		t.Errorf("a call was made after the refusal: %q", s)
+	}
+}
