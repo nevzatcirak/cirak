@@ -305,7 +305,7 @@ func TestARunRefusedForAContainerOfAnotherReleaseSaysSo(t *testing.T) {
 	if y.State != "failed" || !strings.Contains(y.Error, "workspace_work_old: "+WorkOldSentence) {
 		t.Fatalf("state %q error %q", y.State, y.Error)
 	}
-	for _, want := range []string{"another release of Cirak", "files", "delete the workspace and create it again", "export"} {
+	for _, want := range []string{"another release of Cirak", "files", "delete the workspace and create it again", "export", "Stop the workspace and start it again", "are lost"} {
 		if !strings.Contains(WorkOldSentence, want) {
 			t.Errorf("the sentence lacks %q: %q", want, WorkOldSentence)
 		}

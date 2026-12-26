@@ -72,7 +72,7 @@ const workBodySentence = "This workspace's container is not the one Cirak makes 
 	"Delete the workspace and create it again: the console's Delete or `cirak workspace delete` (both need the delete gate; where delete is not switched on yet the operator removes it on the host)."
 
 const workOldSentence = "This workspace's container was made by another release of Cirak (its parts folder, its /tmp or its git setup differ from what this release makes), so no run starts in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. " +
-	"Until Cirak can re-make it by itself, export what you need, then delete the workspace and create it again: the console's Delete or `cirak workspace delete` (delete is blocked while there are stashes or an unverified export)."
+	"Stop the workspace and start it again: Cirak then makes the container again (what is in /tmp and any process left running are lost; the files, sessions and download cache are kept). If it is still refused after that, export what you need, then delete the workspace and create it again: the console's Delete or `cirak workspace delete` (delete is blocked while there are stashes or an unverified export)."
 
 // workspaceReasonSentences are the words of A6 5.2: what happened and what to do, and who does it. The key is the closed word; the word itself is never shown where its sentence is.
 // A reason that is not here shows the generic line. The list is pinned against the reasons a start or a delete can answer by a test.

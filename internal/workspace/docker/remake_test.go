@@ -1,0 +1,279 @@
+package docker
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// WS-UPGRADE slice 2 (task #2017, ADR-038 A15 section 4): a stopped work workspace whose container another release made is re-made at its next start, from the record, the
+// configuration and the template exactly like a create; a running one, a read one and one that somebody else changed are never touched; and a failure at every step ends, at the next
+// start, with exactly one container under the workspace's name and none under the transitional ones.
+
+var mainName, newName, oldName = ContainerName(wsA), ContainerName(wsA) + "-new", ContainerName(wsA) + "-old"
+
+// bodyOf is the create body of the running container as JSON-decoded data, a copy.
+func bodyOf(t *testing.T, r *execRig) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(r.container().Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// makeItOld stops the workspace and makes its container what rc.22 made: the parts under another path, the /tmp of before D127 and no git configuration mount.
+func makeItOld(t *testing.T, r *execRig) {
+	t.Helper()
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+	hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"}
+	dropMount(r, GitConfigPath)
+}
+
+func (r *execRig) names() []string {
+	var out []string
+	for n := range r.d.Containers {
+		if strings.HasPrefix(n, "cirak-ws-") {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (r *execRig) since(n int) []string {
+	var out []string
+	for _, q := range r.d.Requests()[n:] {
+		if q.Method == "DELETE" || strings.HasSuffix(q.Path, "/rename") || strings.HasSuffix(q.Path, "/containers/create") {
+			out = append(out, q.Method+" "+strings.TrimPrefix(q.Path, "/"+APIVersion+"/containers/cirak-ws-"+string(wsA))+"?"+q.Query)
+		}
+	}
+	return out
+}
+
+func TestAStoppedWorkspaceWhoseContainerAnotherReleaseMadeIsRemadeLikeACreate(t *testing.T) {
+	r := newWorkRig(t, "work")
+	var told []string
+	r.p.cfg.OnRemake = func(_ workspace.ID, o string) { told = append(told, o) }
+	want := bodyOf(t, r)
+	makeItOld(t, r)
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if got := bodyOf(t, r); !reflect.DeepEqual(got, want) {
+		t.Errorf("the replacement is not the body a create makes:\n got %v\nwant %v", got, want)
+	}
+	if ns := r.names(); len(ns) != 1 {
+		t.Errorf("containers after: %v", ns)
+	}
+	steps := r.since(n)
+	wantSteps := []string{"POST /create?name=" + newName, "POST /rename?name=" + oldName, "POST -new/rename?name=" + mainName, "DELETE -old?"}
+	for i := range wantSteps { // the create's own path has no workspace in it
+		wantSteps[i] = strings.Replace(wantSteps[i], "POST /create", "POST /containers/create", 1)
+	}
+	if len(steps) != 4 || !strings.HasSuffix(steps[0], "create?name="+newName) || steps[1] != wantSteps[1] || steps[2] != wantSteps[2] || steps[3] != wantSteps[3] {
+		t.Errorf("the steps %q", steps)
+	}
+	if !reflect.DeepEqual(told, []string{RemakeMade}) {
+		t.Errorf("told %v", told)
+	}
+	if _, err := r.p.ClaudeSpawner(wsA); err != nil {
+		t.Errorf("the re-made container is refused: %v", err)
+	}
+	if r.container().State != "running" {
+		t.Errorf("state %q", r.container().State)
+	}
+}
+
+func TestARunningWorkspaceIsNeverReplacedAndASecondStartChangesNothing(t *testing.T) {
+	r := newWorkRig(t, "work")
+	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22") // an old parts folder, and the workspace is running
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.since(n); len(s) != 0 {
+		t.Errorf("a running workspace was touched: %q", s)
+	}
+	if got := refusalOf(t, r); got != reasonOld {
+		t.Errorf("a running old container: %q", got)
+	}
+}
+
+func TestAContainerSomebodyElseChangedIsNeverReplaced(t *testing.T) {
+	r := newWorkRig(t, "work")
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+	hostCfg(r.container())["CapAdd"] = []any{"SYS_ADMIN"}
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.since(n); len(s) != 0 {
+		t.Errorf("a changed container was replaced: %q", s)
+	}
+	if got := refusalOf(t, r); got != workspace.ReasonWorkBody {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestAReadWorkspaceIsNotReplaced(t *testing.T) {
+	r := newWorkRig(t, "read")
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.since(n); len(s) != 0 {
+		t.Errorf("a read workspace was touched: %q", s)
+	}
+}
+
+// A failure at every one of the four daemon calls of a replacement: the state it leaves (the table of ADR-038 A15 section 4) and the next start's repair.
+func TestAFailureAtEveryStepOfAReplacementIsRepairedAtTheNextStart(t *testing.T) {
+	steps := []struct {
+		name     string
+		failOn   string
+		left     []string // the harness container's names after the failure
+		wantTold string   // what the repairing start reports
+	}{
+		{"the new container is not made", "POST /containers/create", []string{mainName}, RemakeMade},
+		{"the old one is not renamed away", "POST /containers/" + mainName + "/rename", []string{mainName, newName}, RemakeMade},
+		{"the new one is not renamed in", "POST /containers/" + newName + "/rename", []string{oldName, newName}, RemakeForward},
+		{"the old one is not removed", "DELETE /containers/" + oldName, []string{mainName, oldName}, RemakeStrayGone},
+	}
+	for _, s := range steps {
+		t.Run(s.name, func(t *testing.T) {
+			r := newWorkRig(t, "work")
+			want := bodyOf(t, r)
+			makeItOld(t, r)
+			r.p.cfg.OnRemake = nil
+			r.d.FailOn = s.failOn
+			if s.failOn == "POST /containers/create" { // the proxy's and the cleaner's creates are not in this path: only the harness'
+				r.d.FailOn = "POST /containers/create"
+			}
+			if err := r.p.Start(context.Background(), wsA); err == nil {
+				t.Fatal("the start did not fail")
+			}
+			var left []string
+			for _, n := range r.names() {
+				if !strings.Contains(n, "-px-") && !strings.HasPrefix(n, "cirak-ws-") {
+					continue
+				}
+				left = append(left, n)
+			}
+			var harness []string
+			for _, n := range left {
+				if strings.HasPrefix(n, mainName) {
+					harness = append(harness, n)
+				}
+			}
+			if !sameNames(harness, s.left) {
+				t.Errorf("after the failure: %v, want %v", harness, s.left)
+			}
+			var told []string
+			r.p.cfg.OnRemake = func(_ workspace.ID, o string) { told = append(told, o) }
+			r.d.FailOn = ""
+			if err := r.p.Start(context.Background(), wsA); err != nil {
+				t.Fatalf("the repairing start: %v", err)
+			}
+			var after []string
+			for _, n := range r.names() {
+				if strings.HasPrefix(n, mainName) {
+					after = append(after, n)
+				}
+			}
+			if !sameNames(after, []string{mainName}) {
+				t.Errorf("after the repair: %v", after)
+			}
+			if got := bodyOf(t, r); !reflect.DeepEqual(got, want) {
+				t.Errorf("after the repair the body is not the create's")
+			}
+			if len(told) == 0 || told[0] != s.wantTold {
+				t.Errorf("told %v, want first %q", told, s.wantTold)
+			}
+			if _, err := r.p.ClaudeSpawner(wsA); err != nil {
+				t.Errorf("the repaired container is refused: %v", err)
+			}
+		})
+	}
+}
+
+func sameNames(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	m := map[string]bool{}
+	for _, x := range a {
+		m[x] = true
+	}
+	for _, x := range b {
+		if !m[x] {
+			return false
+		}
+	}
+	return true
+}
+
+// No complete new container and the old one under its transitional name: back, and the main name is the workspace's again (and, being old, it is then re-made in the same start).
+func TestAReplacementWithNoCompleteNewContainerIsRolledBack(t *testing.T) {
+	r := newWorkRig(t, "work")
+	want := bodyOf(t, r)
+	makeItOld(t, r)
+	c := r.container()
+	delete(r.d.Containers, mainName) // cut short after the old one was renamed away, with a -new that is not what this release makes
+	c.Name = oldName
+	r.d.Containers[oldName] = c
+	r.d.Plant(newName, string(wsA), r.p.cfg.BridgeID, "created") // labelled, but with no body at all: not the pinned one
+	var told []string
+	r.p.cfg.OnRemake = func(_ workspace.ID, o string) { told = append(told, o) }
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if ns := r.names(); len(ns) != 1 {
+		t.Errorf("containers %v", ns)
+	}
+	if got := bodyOf(t, r); !reflect.DeepEqual(got, want) {
+		t.Error("after the rollback and the re-make the body is not the create's")
+	}
+	if !reflect.DeepEqual(told, []string{RemakeBack, RemakeMade}) {
+		t.Errorf("told %v", told)
+	}
+}
+
+// Somebody else's container under a transitional name is never removed: the start refuses and nothing is deleted.
+func TestATransitionalNameOfAnotherBridgeIsNeverRemoved(t *testing.T) {
+	for _, suffix := range []string{"-old", "-new"} {
+		r := newWorkRig(t, "work")
+		makeItOld(t, r)
+		r.d.Plant(mainName+suffix, string(wsA), "somebody-else", "exited")
+		n := len(r.d.Requests())
+		if err := r.p.Start(context.Background(), wsA); err == nil {
+			t.Errorf("%s: the start went on over a container that is not ours", suffix)
+		}
+		for _, s := range r.since(n) {
+			if strings.HasPrefix(s, "DELETE") || strings.Contains(s, "create") {
+				t.Errorf("%s: %q", suffix, s)
+			}
+		}
+		if r.d.Containers[mainName+suffix] == nil {
+			t.Errorf("%s: it was removed", suffix)
+		}
+	}
+}

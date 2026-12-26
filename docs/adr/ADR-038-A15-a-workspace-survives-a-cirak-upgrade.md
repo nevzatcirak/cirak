@@ -1,6 +1,6 @@
 # ADR-038 Amendment A15: a workspace survives a Cirak upgrade (WS-UPGRADE)
 
-Date: 2026-12-26. Status: **PROPOSED** (task #2009; the record and slice 1; main is open again; the replacement is wanted in rc.23). **Numbering:** A13 is the stack-of-services record, A14 the removal of a workspace (WS-DELETE)
+Date: 2026-12-26. Status: **PROPOSED** (task #2009 the record and slice 1; task #2017 slice 2, built; main is open again; the replacement is wanted in rc.23). **Numbering:** A13 is the stack-of-services record, A14 the removal of a workspace (WS-DELETE)
 (PR #1947); this record takes A15. It changes **no D-item**; where it needs a decision it says so as a DESIGN-QUESTION (section 8).
 
 ## 1. The problem (found in the code at rc.22, not seen live)
@@ -49,22 +49,25 @@ outside the binds (nothing is installed there: the root is read-only). **Kept:**
 The person is told **before** (the workspace page: "made by release X; at its next start it is made again: /tmp and running processes are lost, your files, sessions and cache are kept") and **after** (the
 audit line `transition=remake` with the old and new body revisions, and the sentence of the start's answer).
 
-**A failure halfway (item 4).** The rule is: **at every moment at least one complete container of the workspace exists under a name from which the next start can decide**, and a marker in the workspace's
-record says which step was reached. The order, with the state after a crash at each step:
+**A failure halfway (item 4).** The rule is: **at every moment at least one complete container of the workspace exists under a name from which the next start can decide**. **The containers' own names are the marker (built in slice 2):**
+there is no field in the record, because the daemon's state is the truth and a record write cannot be atomic with a rename; `-new` and `-old` are the two transitional names. The order, with the state after a failure at each step:
 
 | # | Step | If the process dies here |
 |---|---|---|
 | 1 | classify (section 3), take the lock | nothing changed |
-| 2 | write the marker `remake{from, revision}` into the record, durably | marker, old container intact: the next start redoes step 3 |
-| 3 | create the new container under `cirak-ws-<id>-new` (labelled `cirak.remake`), not started | a stray `-new`: the next start removes it, then redoes 3 |
-| 4 | rename the old container to `cirak-ws-<id>-old` | **no container under the main name**: the next start sees marker + `-old` + `-new` and rolls **forward** (step 5) |
+| 2 | (no marker: the names are it) | |
+| 3 | create the new container under `cirak-ws-<id>-new`, not started (built like a create) | main and a stray `-new`: the next start keeps `-new` if it is still the pinned body of this release, else removes it, and goes on |
+| 4 | rename the old container to `cirak-ws-<id>-old` | **no container under the main name**: the next start sees `-old` and `-new` and rolls **forward** (step 5) |
 | 5 | rename `-new` to the main name | main name is the new one, `-old` remains: the next start removes `-old` |
-| 6 | remove `-old` | done; the marker remains until step 7 |
-| 7 | clear the marker; start normally | nothing to redo |
+| 6 | remove `-old` | done |
+| 7 | start normally | nothing to redo |
 
-The recovery rule is one sentence: **roll forward when `-new` is complete (it exists and has the current labels), otherwise roll back (rename `-old` to the main name, remove `-new`)**. A fault test crashes
-the provider before and after each of the six daemon calls (the repository's `appsbuild_fault_linux_test.go` is the pattern) and asserts the next start ends with exactly one container under the main name and no marker.
-The daemon's container rename (`POST /containers/{id}/rename`) is not in the engine's allowlist yet; slice 2 adds it, and whether it is inside `DockerAPIVersion`'s range is **UNVERIFIED** here.
+The recovery rule is one sentence: **roll forward when `-new` is complete (it is this Bridge's own for this workspace and is the pinned body of this release), otherwise roll back (rename `-old` to the main name, remove `-new`)**; after a
+recovery the start looks once more, so a container rolled back that is itself old is re-made in the same start. **Built in slice 2:** `settleRemake` runs at the start of every workspace before anything is started; the engine's allowlist gained
+`GET`/`DELETE` of the two transitional names and `POST /containers/{name}/rename?name=` (one query, one of the same workspace's three names, never the name it already has; never a start, stop or exec on a transitional name);
+the fault tests make each of the four daemon calls of a replacement fail (the create, the first rename, the second rename, the removal) and assert the state it leaves (this table) and that the next start ends with exactly one container under the main
+name, the create's body, and none under the transitional ones. A container under a transitional name that is **not this Bridge's own** is never removed: the start refuses. Only a **stopped, work-rights workspace whose template still exists** is touched.
+The daemon's container rename is in the Engine API since v1.25, below `DockerAPIVersion` (1.44); it was **not run against a real daemon** (UNVERIFIED).
 
 ## 5. Item 5: one stable parts path, who builds the parts, when old parts go (slice 3, not built)
 
@@ -85,7 +88,7 @@ by an explicit `cirak workspace apps gc` that lists what it would remove first. 
 ## 6. Item 6: the message until it is built (slice 1)
 
 `workspace_work_old` (closed word, `ReasonWorkOld`): "This workspace's container was made by another release of Cirak (its parts folder, its /tmp or its git setup differ from what this release makes), so no run starts
-in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. Until Cirak can re-make it by itself, export what you need, then delete the workspace and create it again: the
+in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. Stop the workspace and start it again: Cirak then makes the container again (what is in /tmp and any process left running are lost; the files, sessions and download cache are kept). If it is still refused after that, export what you need, then delete the workspace and create it again: the
 console's Delete or `cirak workspace delete` (delete is blocked while there are stashes or an unverified export)." The MCP answer of a refused run carries `workspace_work_old: <sentence>` (`runner.WorkOldSentence`);
 the console shows the same text for the word (`workspaceReasonSentences`); a test holds the two equal. ADR-038 A8's table gains the row.
 
@@ -100,14 +103,14 @@ the console shows the same text for the word (`workspaceReasonSentences`); a tes
 ## 8. DESIGN-QUESTIONs
 
 - **DQ-UP-1 (for the planner/maintainer).** The stable parts path: way 1, 2 or 3 of section 5. Recommendation 3, with 1 as the fallback; 2 only if the maintainer accepts a symlink in `checkAppsDir`.
-- **DQ-UP-2 (for the maintainer).** May the Bridge **replace a stopped workspace's container by itself** at its next start (the person typed nothing), or should the person press an "Update workspace" button? It deletes a
-  container, never data. Recommendation: by itself, with the audit line and the page's notice, because "nothing is typed" is the goal.
+- **DQ-UP-2 (decided by task #2017, "it is wanted in rc.23").** The Bridge **replaces a stopped workspace's container by itself** at its next start (the person typed nothing); it deletes a container, never data. The audit line
+  (`transition=remake`, one of `remade`, `completed`, `rolled_back`, `stray_removed`) is built; the **console's notice before the start is not built** (open: slice 2b).
 - **DQ-UP-3 (for the planner).** `cirak upgrade` and the Claude binary: it must be supplied to rebuild the parts. Remember the operator's last path, or ask for it each time?
 
 ## 9. The slices
 
 1. **This PR:** this record, the labels `cirak.body` and `cirak.parts` on every new container, the classification and the word `workspace_work_old` with its sentences. No behaviour is widened.
-2. The remake at start (section 4), the allowlist's rename, the fault test, the console's notice, the real-Docker case below, and the read workspace's rule.
+2. **Built (task #2017):** the remake at start (section 4), the allowlist's rename, the fault tests, the audit line. **Not built:** the console's notice before the start, the read workspace's rule (a read container is never replaced), the requirement of the parts mount in the pin, and the real-Docker case below.
 3. The stable parts path and `cirak workspace apps gc` (section 5).
 
 **A case for the real-Docker test (REAL-DOCKER, #1931), slice 2:** make a workspace, build a second parts directory, point `apps_dir` at it, open the workspace again: slice 1 expects `workspace_work_old`
