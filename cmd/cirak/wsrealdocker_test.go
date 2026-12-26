@@ -471,11 +471,16 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 	prompt("realdocker-send-0001", "first prompt")
 	prompt("realdocker-send-0002", "second prompt")
 
+	// FIX-2022-2: a daemon whose kernel has no swap accounting stores -1; the swap is the memory (no swap above the limit) only where `docker info` says SwapLimit true
+	wantSwap := "536870912"
+	if dockerQuiet("info", "-f", "{{.SwapLimit}}") != "true" {
+		wantSwap = "-1"
+	}
 	// LIMITS-1 (ADR-022 A2 section 5, D139 DQ-8): the limits the daemon reports are the recorded ones, and the swap is the memory (no swap above the limit). The raise and the lowering of a
 	// stopped or running container belong to PR 2 (the update call), which adds their cases here.
 	if got := strings.Fields(dockerQuiet("inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}", docker.ContainerName(r.id()))); len(got) != 4 ||
-		got[0] != "536870912" || got[1] != got[0] || got[2] != "1000000000" || got[3] != "256" {
-		t.Errorf("the container's limits (memory, swap, cpus, pids) = %v, want 512 MiB twice, one CPU and 256 processes", got)
+		got[0] != "536870912" || got[1] != wantSwap || got[2] != "1000000000" || got[3] != "256" {
+		t.Errorf("the container's limits (memory, swap, cpus, pids) = %v, want 512 MiB, swap %s, one CPU and 256 processes", got, wantSwap)
 	}
 	transcript := filepath.Join(r.state, string(r.id()), "claude", "projects", "-work-proj", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
 	last := func() string {
