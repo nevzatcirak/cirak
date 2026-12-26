@@ -20,6 +20,13 @@ const (
 	LimitsWaits   LimitsEffect = "waits"   // everything else was applied; a memory lowering waits for the next start (the container runs)
 )
 
+// SetWantedLimits sets Config.WantedLimits after the provider was made: the project registry is wired after the workspace runtime (LIMITS-2).
+func (p *Provider) SetWantedLimits(f func(ctx context.Context, r workspace.Record) (workspace.Limits, bool)) {
+	p.limMu.Lock()
+	defer p.limMu.Unlock()
+	p.cfg.WantedLimits = f
+}
+
 // ApplyWanted brings the container of one workspace to the limits Config.WantedLimits names for it.
 func (p *Provider) ApplyWanted(ctx context.Context, id workspace.ID) (LimitsEffect, error) {
 	if _, err := p.known(ctx, id); err != nil {

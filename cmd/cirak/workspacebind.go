@@ -173,7 +173,8 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	b := wsbind.New(pw.cfg.CloneRoot, pw.cfg.RemoteAllow, pw.reg, rt.Registry(), nil)
 	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
 	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
-	rt.Ensurer().setProjectLimits(registryLimits(pw.reg)) // LIMITS-1: a project's console limits go into the Create of its workspace
+	rt.Ensurer().setProjectLimits(registryLimits(pw.reg))             // LIMITS-1: a project's console limits go into the Create of its workspace
+	rt.Provider().SetWantedLimits(wantedLimits(pw.reg, rt.templates)) // LIMITS-2: and into a start of one that exists (a lower memory), the console's change reaches a running one through limitsApplier
 	if lc.catalog != nil {
 		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired}
 	}
