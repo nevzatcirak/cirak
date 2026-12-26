@@ -74,7 +74,7 @@ func TestARetryDoesNotHideAFileThatIsNotPrivate(t *testing.T) {
 	if _, err := s.List(); err != ErrNotPrivate {
 		t.Fatalf("err %v", err)
 	}
-	if looks != 1 {
-		t.Errorf("%d looks for a file that is plainly not private, want exactly 1", looks)
+	if looks != 0 {
+		t.Errorf("%d opens of a file that is plainly not private, want none (refused at the look)", looks)
 	}
 }
