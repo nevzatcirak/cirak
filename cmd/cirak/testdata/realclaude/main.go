@@ -199,6 +199,15 @@ func run() int {
 			cm := rc("git commit -q -am 'a change under the repository author'")
 			reply = fmt.Sprintf("%s; git commit=%s author=%s", reply, cm, out("git log -1 --format=%ae"))
 		}
+	case prompt == "run from tmp" && work:
+		// D127 item 2 under the real daemon: a program copied into /tmp runs (the tmpfs is not noexec)
+		src, rerr := os.ReadFile("/bin/busybox")
+		ok := rerr == nil && os.WriteFile("/tmp/bb-from-tmp", src, 0o755) == nil
+		if ok {
+			_, e := sh("/tmp/bb-from-tmp true")
+			ok = e == nil
+		}
+		reply += "; tmprun=" + map[bool]string{true: "ok", false: "FAIL"}[ok]
 	case prompt == "last commit":
 		o, _ := sh("git log -1 --format=%s")
 		reply += "; last commit: " + strings.TrimSpace(string(o))

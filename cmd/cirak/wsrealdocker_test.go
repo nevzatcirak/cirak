@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,12 +48,13 @@ import (
 //   - the daemon's own user is not another user (the socket check's owner and ACL answers are the test's: realFS.Lstat), and the peer check answers that user: the runner's
 //     socket is root's and the Bridge never accepts that;
 //   - the project quota (a project-quota file system) is not there: the disk watermark is the real free space of the runner;
-//   - the Bridge's own process is the test binary.
+//   - the Bridge's own process is the test binary;
+//   - the root admission (CheckRoot) is a stub that admits every root: the real check of a root's path against the configured roots is not exercised here.
 //
 // Not covered at all (listed plainly): Delete (W6 is off in the production Bridge), the onboarding clone over https from the forge (no network, no credential), the egress proxy's
 // allow list against real traffic (the proxy container is made and runs; nothing is fetched through it), OpenCode and code-server, a restart of the Bridge in the middle (the e2e rig has
 // that against the fake), the bubblewrap sandbox as the maintainer's kernel builds it (here the runner's: the probe passes in the image, the CLI's own sandbox is the stand-in's no-op),
-// and the quota of a project-quota file system.
+// the quota of a project-quota file system, and the negative step of a READ template (no write through the real access lists: only the fake rehearsal has it).
 //
 // Known real-host defects the test has found are recorded with knownDefect: the step runs, the failure is logged, and the day it passes the test fails and says to make it an ordinary
 // assertion. None today: RD-DQ-2 (git refusing the seeded tree as "dubious ownership") was fixed by #1965 and is an ordinary assertion now.
@@ -63,7 +65,24 @@ const (
 	realLabel     = "cirak.bridge=" + realBridge
 )
 
-// realDockerSocket is the runner's daemon socket, or "" with the reason the test is skipped.
+// realDockerStrict is true where the test must not skip for a missing daemon: GitHub Actions, linux, the plain (not -race) run, and no explicit escape. There a missing daemon, a
+// moved socket or a missing docker command is a FAILURE: a runner image that loses its daemon must not turn the whole check into a green skip (review #1960 P2-1, FIX-1940). The one
+// escape is CIRAK_REAL_DOCKER_OPTIONAL=1 (for a runner that is known to have no daemon); it is read nowhere else.
+func realDockerStrict() bool {
+	return os.Getenv("GITHUB_ACTIONS") == "true" && runtime.GOOS == "linux" && !realDockerRace && os.Getenv("CIRAK_REAL_DOCKER_OPTIONAL") != "1"
+}
+
+// realDockerMissing ends the test for a daemon (or the docker command) that is not there: a failure when realDockerStrict, a skip otherwise.
+func realDockerMissing(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if realDockerStrict() {
+		t.Fatalf("REAL-DOCKER: "+format+" (GITHUB_ACTIONS=true on linux: this must not skip; CIRAK_REAL_DOCKER_OPTIONAL=1 is the explicit escape)", args...)
+	}
+	t.Skipf("REAL-DOCKER: skipped: "+format, args...)
+}
+
+// realDockerSocket is the runner's daemon socket; a daemon that is not there is a failure in CI (realDockerStrict) and a skip elsewhere. CIRAK_REAL_DOCKER_SOCKET names another socket path
+// (the gate's own test points it at nothing).
 func realDockerSocket(t *testing.T) string {
 	t.Helper()
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
@@ -81,11 +100,11 @@ func realDockerSocket(t *testing.T) string {
 	}}, Timeout: 5 * time.Second}
 	resp, err := c.Get("http://docker/_ping")
 	if err != nil {
-		t.Skipf("REAL-DOCKER: skipped: no Docker daemon answers at %s (%v)", sock, err)
+		realDockerMissing(t, "no Docker daemon answers at %s (%v)", sock, err)
 	}
 	_ = resp.Body.Close()
 	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("REAL-DOCKER: skipped: no docker command to prepare the test image")
+		realDockerMissing(t, "no docker command to prepare the test image")
 	}
 	return sock
 }
@@ -483,6 +502,12 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 		t.Errorf("the next run does not reach the server the earlier run left: %s", l)
 	}
 
+	// D127 item 2: a program can be run from /tmp (it is mounted without noexec)
+	prompt("realdocker-send-0006b", "run from tmp")
+	if l := last(); !strings.Contains(l, "tmprun=ok") {
+		t.Errorf("a program could not be run from /tmp: %s", l)
+	}
+
 	// the cache (D124) is written by a run into the workspace's cache directory, and is kept across a stop and a start; a process left behind is not
 	prompt("realdocker-send-0007", "download a module")
 	if l := last(); !strings.Contains(l, "downloaded=true") {
@@ -688,4 +713,26 @@ func knownDefect(t *testing.T, what string, step func() bool) {
 		return
 	}
 	t.Logf("KNOWN DEFECT (not fixed by this test): %s", what)
+}
+
+// TestRealDockerGateFailsInCIWhenNoDaemonAnswers runs this very test binary with GITHUB_ACTIONS=true and a socket path that leads nowhere (no daemon of the machine is asked): the REAL-DOCKER
+// tests must FAIL, and with the named escape they skip (review #1960 P2-1).
+func TestRealDockerGateFailsInCIWhenNoDaemonAnswers(t *testing.T) {
+	if realDockerRace || runtime.GOOS != "linux" {
+		t.Skip("the gate is for the plain run on linux")
+	}
+	run := func(extra ...string) (string, error) {
+		c := exec.Command(os.Args[0], "-test.run", "^TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt$", "-test.v")
+		c.Env = append(os.Environ(), append([]string{"GITHUB_ACTIONS=true", "CIRAK_REAL_DOCKER_SOCKET=" + filepath.Join(t.TempDir(), "none.sock")}, extra...)...)
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	out, err := run("CIRAK_REAL_DOCKER_OPTIONAL=")
+	if err == nil || !strings.Contains(out, "--- FAIL: TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt") || !strings.Contains(out, "must not skip") {
+		t.Errorf("with no daemon in CI the test did not fail (err=%v): %s", err, out)
+	}
+	out, err = run("CIRAK_REAL_DOCKER_OPTIONAL=1")
+	if err != nil || !strings.Contains(out, "--- SKIP: TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt") {
+		t.Errorf("with the named escape the test did not skip (err=%v): %s", err, out)
+	}
 }
