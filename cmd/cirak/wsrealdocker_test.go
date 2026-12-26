@@ -422,7 +422,7 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
 		return ls[len(ls)-1]
 	}
-	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work/proj") {
+	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s) in /work/proj") { // the create's bootstrap and the first prompt are the two turns before it
 		t.Fatalf("the second prompt did not continue the session: %s", l)
 	}
 	wsDir := filepath.Join(r.state, string(r.id()))
