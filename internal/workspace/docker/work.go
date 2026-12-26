@@ -141,8 +141,15 @@ func pinnedTmpfs(m map[string]string) bool {
 	for _, o := range strings.Split(opts, ",") {
 		switch {
 		case o == "rw" || o == "exec" || o == "nosuid" || o == "nodev":
+			if seen[o] {
+				return false // a word once: a later one wins in a mount
+			}
 			seen[o] = true
 		case tmpfsSize.MatchString(o):
+			if seen["size"] {
+				return false
+			}
+			seen["size"] = true
 		default:
 			return false
 		}

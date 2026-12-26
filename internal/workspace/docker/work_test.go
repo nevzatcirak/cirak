@@ -144,6 +144,21 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,noexec,nosuid,nodev,size=1g"}
 		}, workspace.ReasonWorkBody},
 		{"the old /tmp with no exec word", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, workspace.ReasonWorkBody},
+		{"suid beside nosuid (a later option wins)", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,suid,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"dev beside nodev", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,dev,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"mode= widening", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,size=1g,mode=1777"}
+		}, workspace.ReasonWorkBody},
+		{"noexec beside exec", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,noexec,nosuid,nodev,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"a repeated word", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,exec,nosuid,nodev,size=1g"}
+		}, workspace.ReasonWorkBody},
 		{"a /tmp that does not say exec", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,nosuid,nodev,size=1g"} }, workspace.ReasonWorkBody},
 		{"a /tmp that does not say nodev", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,size=1g"} }, workspace.ReasonWorkBody},
 		{"a /tmp that does not say nosuid", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nodev,size=1g"} }, workspace.ReasonWorkBody},
@@ -408,5 +423,23 @@ func TestAWorkspacesTmpHasExecAndKeepsNosuidAndNodev(t *testing.T) {
 		if len(b.HostConfig.Tmpfs) != 1 || !slices.Contains(parts, "exec") || slices.Contains(parts, "noexec") || !slices.Contains(parts, "nosuid") || !slices.Contains(parts, "nodev") || !slices.Contains(parts, "size=1g") {
 			t.Errorf("rights %q: tmpfs %v", rights, b.HostConfig.Tmpfs)
 		}
+	}
+}
+
+// FIX-1945 (review #1952 P3): the pin accepts the Bridge's own form in any order and nothing wider.
+func TestPinnedTmpfsAcceptsTheBodyFormInAnyOrderAndNothingWider(t *testing.T) {
+	for _, ok := range []string{WorkTmpfsOptions, "size=1g,nodev,nosuid,exec,rw", "exec,nosuid,nodev,size=512m"} {
+		if !pinnedTmpfs(map[string]string{"/tmp": ok}) {
+			t.Errorf("%q is refused", ok)
+		}
+	}
+	for _, bad := range []string{"size=1g", "rw,noexec,nosuid,nodev,size=1g", "rw,exec,suid,nodev", "rw,exec,nosuid,dev", "rw,exec,nosuid,nodev,suid", "rw,exec,nosuid,nodev,dev", "rw,exec,nosuid,nodev,mode=1777",
+		"rw,exec,exec,nosuid,nodev", "rw,exec,nosuid,nodev,size=1g,size=2g", "rw,exec,nosuid,nodev,noexec", "", "rw,exec,nosuid,nodev,uid=0"} {
+		if pinnedTmpfs(map[string]string{"/tmp": bad}) {
+			t.Errorf("%q is accepted", bad)
+		}
+	}
+	if pinnedTmpfs(nil) || pinnedTmpfs(map[string]string{"/run": WorkTmpfsOptions}) || pinnedTmpfs(map[string]string{"/tmp": WorkTmpfsOptions, "/run": WorkTmpfsOptions}) {
+		t.Error("another tmpfs set is accepted")
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -79,7 +80,7 @@ func (r *workspaceRouter) Start(sp runner.Spec) (runner.Child, error) {
 	}
 	s, err := r.forWorkspace(id)
 	if err != nil {
-		return nil, err
+		return nil, routedRefusal(err)
 	}
 	return s.Start(sp)
 }
@@ -166,4 +167,20 @@ func (r *workspaceRouter) workDirOf(dir, clean string) (workspace.ID, bool) {
 		return "", false
 	}
 	return workspace.ID(parts[0]), true
+}
+
+// routedStartRefusal is a closed refusal of the workspace's spawner (a workspace the provider does not know, an apps volume that is not the pin, a container that is not the pinned work
+// body): nothing of the run existed, so it carries its closed word (runner.StartRefusal) and the run's failure can say which.
+type routedStartRefusal struct{ we *workspace.Error }
+
+func (e *routedStartRefusal) Error() string            { return e.we.Error() }
+func (e *routedStartRefusal) Unwrap() error            { return e.we }
+func (e *routedStartRefusal) StartRefusedWord() string { return e.we.Reason }
+
+func routedRefusal(err error) error {
+	var we *workspace.Error
+	if errors.As(err, &we) && we.Reason != "" {
+		return &routedStartRefusal{we}
+	}
+	return err
 }
