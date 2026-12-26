@@ -2,7 +2,11 @@ package docker
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -173,4 +177,161 @@ func TestASumThatEqualsTheHostBoundIsAllowedAndOneMebibyteOverIsNot(t *testing.T
 			wantErr(t, err, workspace.CodeUpstream, workspace.ReasonHostFull)
 		}
 	}
+}
+
+// FIX-2022 (review #2024 P2-1): the check of the host memory bound and the status `running` were two steps with the whole of Start between them, so two starts at once both passed. The
+// check now takes a reservation under a provider-wide lock, held until the start's record is `running` (or the start failed).
+
+func twoWorkspaces(t *testing.T, r *rig) {
+	t.Helper()
+	b := spec
+	b.ID, b.Root = wsB, "/srv/work/other"
+	for _, s := range []workspace.Spec{spec, b} {
+		if _, err := r.p.Create(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTwoStartsAtOnceCannotBothPassTheHostBound(t *testing.T) {
+	for round := 0; round < 5; round++ {
+		r := newRig(t, func(c *Config) {
+			c.CheckRoot = func(context.Context, string) error { return nil }
+			c.HostMemoryMiB = 6000 // one 4096 MiB workspace fits, two do not
+		})
+		twoWorkspaces(t, r)
+		var arrived int32
+		gate := make(chan struct{})
+		r.st.putHook = func(rec workspace.Record) { // both starts are held where their record would become running: the interleaving that lets both pass an unlocked check
+			if rec.Status != workspace.StatusRunning {
+				return
+			}
+			if atomic.AddInt32(&arrived, 1) == 2 {
+				close(gate)
+			}
+			select {
+			case <-gate:
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+		errs := make(chan error, 2)
+		for _, id := range []workspace.ID{wsA, wsB} {
+			go func(id workspace.ID) { errs <- r.p.Start(context.Background(), id) }(id)
+		}
+		var ok, full int
+		for i := 0; i < 2; i++ {
+			switch err := <-errs; {
+			case err == nil:
+				ok++
+			case isHostFull(err):
+				full++
+			default:
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		if ok != 1 || full != 1 {
+			t.Fatalf("round %d: %d started, %d refused: the bound was passed by two starts at once", round, ok, full)
+		}
+	}
+}
+
+func isHostFull(err error) bool {
+	var e *workspace.Error
+	return errors.As(err, &e) && e.Reason == workspace.ReasonHostFull
+}
+
+func TestAFailedStartGivesItsReservationBack(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, func(c *Config) {
+		c.CheckRoot = func(context.Context, string) error { return nil }
+		c.HostMemoryMiB = 6000
+	})
+	twoWorkspaces(t, r)
+	delete(r.d.Containers, "cirak-ws-"+string(wsA)) // A's start fails after its check
+	if err := r.p.Start(ctx, wsA); err == nil {
+		t.Fatal("the start of a workspace with no container worked")
+	}
+	if err := r.p.Start(ctx, wsB); err != nil {
+		t.Fatalf("the failed start kept its 4096 MiB reserved: %v", err)
+	}
+}
+
+func TestAReservationIsNotCountedTwiceWithItsRunningRecordAndASecondStartOfTheSameWorkspaceIsNotRefused(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, func(c *Config) { c.HostMemoryMiB = 4096 })
+	if _, err := r.p.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs <- r.p.Start(ctx, wsA) }()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("a start of the one workspace, with its own memory exactly the bound: %v", err)
+		}
+	}
+}
+
+func TestARunningWorkspaceWithASecondStartInFlightIsCountedOnce(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, func(c *Config) {
+		c.CheckRoot = func(context.Context, string) error { return nil }
+		c.HostMemoryMiB = 8192 // A and B together are exactly the bound
+	})
+	twoWorkspaces(t, r)
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	r.st.putHook = func(rec workspace.Record) {
+		if rec.ID == wsA && rec.Status == workspace.StatusRunning {
+			close(held)
+			<-release
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.p.Start(ctx, wsA) }() // A's second start, held with its reservation in place while its record already runs
+	<-held
+	r.st.putHook = nil
+	if err := r.p.Start(ctx, wsB); err != nil {
+		t.Errorf("B was refused although A (4096, running and reserved) and B (4096) are exactly the bound: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTwoStartsOfOneWorkspaceHoldOneShareUntilTheLastIsGivenBack(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, func(c *Config) {
+		c.CheckRoot = func(context.Context, string) error { return nil }
+		c.HostMemoryMiB = 6000
+	})
+	twoWorkspaces(t, r)
+	a, b := r.st.recs[wsA], r.st.recs[wsB]
+	rel1, err := r.p.reserveHostMemory(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel2, err := r.p.reserveHostMemory(ctx, a) // a second start of the same workspace: the same 4096 MiB, not 8192
+	if err != nil {
+		t.Fatalf("a second start of the workspace that holds the share: %v", err)
+	}
+	rel1()
+	rel1() // giving back twice is one give-back
+	if _, err := r.p.reserveHostMemory(ctx, b); !isHostFull(err) {
+		t.Fatalf("the share was gone while the second start of A was still in flight: %v", err)
+	}
+	rel2()
+	rel3, err := r.p.reserveHostMemory(ctx, b)
+	if err != nil {
+		t.Fatalf("after the last give-back: %v", err)
+	}
+	rel3()
 }

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -378,11 +379,15 @@ func TestTheWatermarkRefusesWhenTheFileSystemIsTooFull(t *testing.T) {
 // ---- the provider against the fake daemon ---------------------------------------------------------------------------------------------------------------------
 
 type memState struct {
-	recs map[workspace.ID]workspace.Record
-	err  error
+	mu      sync.Mutex // the provider's starts run at once in some tests (FIX-2022): the map is not touched by two of them together
+	recs    map[workspace.ID]workspace.Record
+	err     error
+	putHook func(workspace.Record) // called before a Put is stored, outside the lock (a test holds a start at the point where its record becomes running)
 }
 
 func (m *memState) Records(context.Context) ([]workspace.Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -394,6 +399,11 @@ func (m *memState) Records(context.Context) ([]workspace.Record, error) {
 	return out, nil
 }
 func (m *memState) Put(_ context.Context, r workspace.Record) error {
+	if h := m.putHook; h != nil {
+		h(r)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.err != nil {
 		return m.err
 	}
@@ -404,6 +414,8 @@ func (m *memState) Put(_ context.Context, r workspace.Record) error {
 	return nil
 }
 func (m *memState) Remove(_ context.Context, id workspace.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.err != nil {
 		return m.err
 	}
