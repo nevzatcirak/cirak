@@ -619,7 +619,7 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 	// -c user.*: the workspace's own global configuration trusts /work and gives the fallback author. (This was the known defect RD-DQ-2 and is now a hard assertion.)
 	prompt("realdocker-proj-0002b", "git first")
 	l := last()
-	for _, w := range []string{"status=ok", "log=ok", "add=ok", "commit=ok", "author=cirak-agent@workspace.invalid", "switch=ok", "branch=agent-branch", "cfg="+docker.GitConfigPath} {
+	for _, w := range []string{"status=ok", "log=ok", "add=ok", "commit=ok", "author=cirak-agent@workspace.invalid", "switch=ok", "branch=agent-branch", "cfg=" + docker.GitConfigPath} {
 		if !strings.Contains(l, w) {
 			t.Errorf("git in the seeded workspace: want %q in: %s", w, l)
 		}
