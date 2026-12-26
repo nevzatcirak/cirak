@@ -144,6 +144,9 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,noexec,nosuid,nodev,size=1g"}
 		}, workspace.ReasonWorkBody},
 		{"the old /tmp with no exec word", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, workspace.ReasonWorkBody},
+		{"a /tmp that does not say exec", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,nosuid,nodev,size=1g"} }, workspace.ReasonWorkBody},
+		{"a /tmp that does not say nodev", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,size=1g"} }, workspace.ReasonWorkBody},
+		{"a /tmp that does not say nosuid", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nodev,size=1g"} }, workspace.ReasonWorkBody},
 		{"a /tmp with suid", pinned, func(r *execRig) {
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,suid,nodev,size=1g"}
 		}, workspace.ReasonWorkBody},
