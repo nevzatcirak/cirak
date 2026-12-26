@@ -62,6 +62,8 @@ type Request struct {
 	ExecutionID             string `json:"execution_id"`
 	Ticket                  string `json:"ticket"`
 	AllowMissingUserMessage bool   `json:"allow_missing_user_message,omitempty"`
+	// WorkspaceID names the workspace of OpWorkspaceCacheClear (WS-CLEAN-2); every other operation refuses it.
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 // Status is the read-only answer of OpStatus (ADR-029 S3).
@@ -101,11 +103,12 @@ type Report struct {
 }
 
 // ops is the operation list of OpHello, in a fixed order.
-var ops = []string{OpHello, OpStatus, OpReleaseGuard}
+var ops = []string{OpHello, OpStatus, OpReleaseGuard, OpWorkspaceCacheClear}
 
 // Response is the JSON evidence returned to the operator.
 type Response struct {
 	Outcome     string                     `json:"outcome"`
+	WorkspaceID string                     `json:"workspace_id,omitempty"`
 	SessionID   string                     `json:"session_id,omitempty"`
 	ExecutionID string                     `json:"execution_id,omitempty"`
 	Status      *Status                    `json:"status,omitempty"`
@@ -151,6 +154,8 @@ type Server struct {
 	Status StatusReporter
 	// Claude releases claudecode: guards; nil refuses them ("not enabled").
 	Claude ClaudeReleaser
+	// Workspaces clears a stopped workspace's download cache (OpWorkspaceCacheClear, WS-CLEAN-2); nil refuses it.
+	Workspaces WorkspaceCacheClearer
 	// UID is the only peer UID accepted (the service user's effective UID).
 	UID int
 	// Settle overrides the release settle interval (0: the manager default).
@@ -285,11 +290,11 @@ func orDefault(d, def time.Duration) time.Duration {
 	return def
 }
 
-func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
+func (s *Server) serveConn(base context.Context, conn net.Conn) {
 	defer conn.Close()
 	handle := orDefault(s.HandleTimeout, 60*time.Second)
 	_ = conn.SetDeadline(time.Now().Add(handle))
-	ctx, cancel := context.WithTimeout(ctx, handle)
+	ctx, cancel := context.WithTimeout(base, handle)
 	defer cancel()
 	uid, err := peerUID(conn)
 	principal := "admin:uid=unknown"
@@ -307,6 +312,12 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
+	if req.Op == OpWorkspaceCacheClear { // a clear has its own bound (the provider's cleaner), longer than a release's: the connection lives that long, and a little more to answer
+		_ = conn.SetDeadline(time.Now().Add(WorkspaceClearTimeout + 15*time.Second))
+		cctx, ccancel := context.WithTimeout(base, WorkspaceClearTimeout+10*time.Second)
+		defer ccancel()
+		ctx = cctx
+	}
 	s.reply(conn, s.Handle(ctx, req, principal))
 }
 
@@ -361,7 +372,7 @@ func (s *Server) listener() *Listener {
 // exactly one audit line; the read-only hello and status operations write none.
 func (s *Server) Handle(ctx context.Context, req Request, principal string) Response {
 	if req.Op == OpHello {
-		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage {
+		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.WorkspaceID != "" {
 			// the hello request is exactly {"op":"hello"} on the server side too (#986 A P3-6): refused and audited
 			// like any malformed request
 			return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "hello takes no fields"))
@@ -378,8 +389,14 @@ func (s *Server) Handle(ctx context.Context, req Request, principal string) Resp
 		}
 		return Response{Outcome: "ok", Status: st}
 	}
+	if req.Op == OpWorkspaceCacheClear {
+		return s.handleWorkspaceClear(ctx, req, principal)
+	}
 	if req.Op != OpReleaseGuard {
 		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "unsupported operation"))
+	}
+	if req.WorkspaceID != "" {
+		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "release_guard takes no workspace"))
 	}
 	if !ValidTicket(req.Ticket) {
 		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "ticket must match [A-Za-z0-9._-]{1,64}"))

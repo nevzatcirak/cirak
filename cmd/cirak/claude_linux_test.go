@@ -125,7 +125,7 @@ func TestAdminGetsTheClaudeReleaserOnlyWhenEnabled(t *testing.T) {
 	const session, exec = "claudecode:00000000-0000-4000-8000-000000000001", "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 	for name, rel := range map[string]admin.ClaudeReleaser{"off": nil, "on": &claudeStub{}} {
 		path := filepath.Join(adminDir(t), "admin.sock")
-		srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &countingReleaser{}, rel)
+		srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &countingReleaser{}, rel, nil)
 		if err != nil || srv == nil {
 			t.Fatalf("%s: %v", name, err)
 		}

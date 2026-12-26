@@ -51,6 +51,21 @@ type WorkspacesSource interface {
 	Workspaces(ctx context.Context) (WorkspacesModel, error)
 }
 
+// WorkspaceCache is what the page of one workspace shows of its download cache (WS-CLEAN-2, ADR-038 A12 section 4). Bytes is -1 when not measured; ClearOn says that the console's
+// write socket for workspaces is on, so that the page may offer the Clear downloads button.
+type WorkspaceCache struct {
+	Mounted      bool
+	Bytes, Limit int64
+	Full         bool
+	ClearOn      bool
+}
+
+// WorkspaceCacheReader is the optional second read of a WorkspacesSource: the cache of ONE workspace, read only on that workspace's page (the list walks no cache). A source
+// without it shows no Downloads part.
+type WorkspaceCacheReader interface {
+	WorkspaceCache(ctx context.Context, id string) (WorkspaceCache, error)
+}
+
 const (
 	workspacesRoute   = "/workspaces"
 	workspacesPrefix  = "/workspaces/"
@@ -73,7 +88,7 @@ const workBodySentence = "This workspace's container is not the one Cirak makes 
 // workspaceReasonSentences are the words of A6 5.2: what happened and what to do, and who does it. The key is the closed word; the word itself is never shown where its sentence is.
 // A reason that is not here shows the generic line. The list is pinned against the reasons a start or a delete can answer by a test.
 var workspaceReasonSentences = map[string]string{
-	"workspace_cache_full":            "The workspace's download cache is full. Stop the workspace; the operator then empties its cache on the host (the runbook's step, nothing else is removed). There is no button for this yet; the next run downloads again.",
+	"workspace_cache_full":            "The workspace's download cache is full. Stop the workspace, then clear its downloads: the Clear downloads button on its page, or `cirak workspace cache clear <id>` as the service user (nothing else is removed; the next run downloads again).",
 	"workspace_image":                 "The worker image is missing. The operator builds it once: deploy/cirak-worker/README.md.",
 	"apps_volume":                     "The volume with Cirak's parts is missing or is not the pinned one. The operator runs cirak workspace apps build and pins it once.",
 	"daemon_socket":                   "The container daemon is not the private one Cirak needs. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md).",
@@ -181,6 +196,7 @@ type wsPage struct {
 
 type wsOne struct {
 	wsCard
+	Cache             *wsCache
 	Disk, ActionsText string
 	Profile           string
 	ProfileVersion    int
@@ -267,6 +283,9 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 					}
 					found = true
 					o := &wsOne{wsCard: d.workspaceCard(now, row), Disk: "not measured", ActionsText: "Start, stop and delete are not available from the console yet."}
+					if cr, ok := d.workspaces.(WorkspaceCacheReader); ok {
+						o.Cache = workspaceCacheView(r.Context(), cr, row)
+					}
 					switch {
 					case row.Profile == "":
 					case profileNameRe.MatchString(row.Profile):
@@ -342,7 +361,16 @@ var workspacesTemplate = template.Must(template.New("ws").Parse(`<!doctype html>
 <h2>Disk</h2>
 <p class="ws-meta"><span class="label">Disk</span> {{.One.Disk}}</p>
 </div>
-<div class="card">
+{{with .One.Cache}}<div class="card">
+<h2>Downloads</h2>
+<p class="ws-meta"><span class="label">Downloads</span> {{.Text}}</p>
+{{if .FullText}}<p class="chip chip--warn chip--wrap">{{.FullText}}</p>
+{{end}}{{if .Button}}<p class="label">What the workspace's tools downloaded (modules, packages): its tools download them again on their next run, and nothing else of the workspace is removed.</p>
+<p><button class="btn" type="button" id="ws-clear" data-ws="{{.ID}}" data-name="{{.Name}}" data-size="{{.Size}}">Clear downloads</button></p>
+<p class="label" id="ws-clear-out" role="status"></p>
+{{else if .Note}}<p class="label">{{.Note}}</p>
+{{end}}</div>
+{{end}}<div class="card">
 <h2>Sessions</h2>
 <p>{{.One.SessionsText}}</p>
 </div>
@@ -380,6 +408,60 @@ var workspacesTemplate = template.Must(template.New("ws").Parse(`<!doctype html>
 {{end}}</div>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
 </main>
-</body>
+{{if .One}}{{if .One.Cache}}{{if .One.Cache.Button}}<script src="/` + scriptWorkspaces + `"></script>
+{{end}}{{end}}{{end}}</body>
 </html>
 `))
+
+// wsCache is the Downloads part of one workspace's page.
+type wsCache struct {
+	Text, FullText, Note string
+	Button               bool
+	ID, Name, Size       string
+}
+
+// workspaceCacheView reads the cache of the workspace of the page and says what the page shows: the size, whether it is full, and the button only for a workspace the daemon
+// reports stopped (no drift), whose container mounts the cache, when the write socket is on. A reader's error is "not measured" and nothing of it is shown.
+func workspaceCacheView(ctx context.Context, cr WorkspaceCacheReader, row WorkspaceRow) *wsCache {
+	c, err := cr.WorkspaceCache(ctx, row.ID)
+	if err != nil {
+		return &wsCache{Text: "not measured"}
+	}
+	if !c.Mounted {
+		return &wsCache{Text: "none", Note: "This workspace has no download cache: it was made before the cache existed (delete it and create it again to have one)."}
+	}
+	v := &wsCache{Text: "not measured", Size: "an unmeasured amount"}
+	if c.Bytes >= 0 {
+		v.Size = byteText(c.Bytes)
+		v.Text = v.Size
+		if c.Limit > 0 {
+			v.Text += " of " + byteText(c.Limit)
+		}
+	}
+	if c.Full {
+		v.FullText = "The cache is full: the workspace will not start until its downloads are cleared."
+	}
+	stopped := row.DaemonKnown && row.Daemon == "stopped" && !row.Drift
+	switch {
+	case !c.ClearOn:
+		v.Note = "Clearing downloads from the console is not switched on (console.workspaces_socket). As the service user on the host: cirak workspace cache clear " + row.ID + " --ticket <ticket>."
+	case stopped:
+		v.Button, v.ID, v.Name = true, row.ID, capText(row.Name, maxWorkspaceName)
+	case row.DaemonKnown && row.Daemon == "running":
+		v.Note = "Stop the workspace to clear its downloads."
+	}
+	return v
+}
+
+// byteText is a size for a person: KiB, MiB or GiB with one decimal.
+func byteText(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
