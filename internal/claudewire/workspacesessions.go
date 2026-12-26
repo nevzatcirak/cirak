@@ -296,14 +296,22 @@ func (h *Harness) existsAll(ctx context.Context, uuid string) (bool, error) {
 // listWorkspaces lists the sessions of every registered workspace, with the host's own list. A workspace whose list fails contributes nothing and is reported. An id the host lists is the
 // host's (a workspace's copy is dropped and reported); an id two workspaces list is dropped, both reported.
 func (h *Harness) listWorkspaces(ctx context.Context, host []claudecode.Admitted) ([]claudecode.Admitted, error) {
+	out, _, err := h.listWorkspacesRound(ctx, host)
+	return out, err
+}
+
+// listWorkspacesRound is listWorkspaces that also returns the workspaces this very round left out and why (budget, unreadable, malformed, duplicate), as a copy that is the round's own:
+// a caller that must not act on a partial answer (the removal of a workspace, WS-DELETE) reads it from the round that made the list, never from the harness's last published state,
+// which another call may have replaced in between.
+func (h *Harness) listWorkspacesRound(ctx context.Context, host []claudecode.Admitted) ([]claudecode.Admitted, map[string]string, error) {
 	w := newWsRound()
 	discs, registry, err := h.workspaceDiscoveries(ctx, w)
 	if err != nil {
-		return host, err
+		return host, nil, err
 	}
 	if len(discs) == 0 {
 		h.apply(w, registry)
-		return host, nil
+		return host, roundProblems(w), nil
 	}
 	isHost := map[string]bool{}
 	for _, a := range host {
@@ -338,10 +346,19 @@ func (h *Harness) listWorkspaces(ctx context.Context, host []claudecode.Admitted
 	}
 	h.apply(w, registry)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out, roundProblems(w), nil
+}
+
+// roundProblems is a copy of what a round found wrong with each workspace.
+func roundProblems(w *wsRound) map[string]string {
+	out := make(map[string]string, len(w.prob))
+	for id, reason := range w.prob {
+		out[id] = reason
+	}
+	return out
 }
 
 // WorkspaceRootCheckFunc is the Policy's check of a workspace's session directory, translated to the record's root and the relative path

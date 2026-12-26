@@ -329,7 +329,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		return workspace.Workspace{}, fail(err)
 	}
 	for _, r := range recs {
-		if r.ID == spec.ID {
+		if r.ID == spec.ID && r.Status != workspace.StatusDeleted { // a deleted workspace is a tombstone (WS-DELETE, task #1973): a create for its ID makes a new workspace over it
 			if r.Root != spec.Root || r.Template != spec.Template || r.Worker != spec.Worker || r.Binding != spec.Binding {
 				return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 			}
@@ -680,8 +680,8 @@ func (p *Provider) List(ctx context.Context) ([]workspace.Workspace, error) {
 			if r.Status == workspace.StatusCreating && w.Status == workspace.StatusStopped {
 				w.Status = workspace.StatusStopped
 			}
-		} else if r.Status != workspace.StatusCreating {
-			w.Status = workspace.StatusFailed
+		} else if r.Status != workspace.StatusCreating && r.Status != workspace.StatusDeleted && r.Status != workspace.StatusDormant {
+			w.Status = workspace.StatusFailed // a record that should have a container and has none; a tombstone and a dormant workspace have none by definition (WS-DELETE, #1986)
 		}
 		seen[r.ID] = true
 		out = append(out, w)

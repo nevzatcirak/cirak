@@ -241,3 +241,57 @@ func TestTheReportIsOneRateLimitedLogLineWithNoPath(t *testing.T) {
 		}
 	}
 }
+
+// WS-DELETE, review #1983 P2-2: the removal needs the listing of ONE workspace to be whole. ListByRoot swallows a workspace's own failure (and drops the sessions of a duplicate) so
+// that the others keep working; ListByRootChecked says, in the same round, which workspaces were left out and why, so a caller that must not act on a partial answer can refuse.
+func TestTheCheckedListingNamesTheWorkspacesItLeftOutInTheSameRound(t *testing.T) {
+	r := newIsoRig(t)
+	r.hostSession()
+	_, claudeA, _ := r.ws(wsA, "proj")
+	_, claudeB, projB := r.ws(wsB, "proj")
+	r.transcript(claudeB, projB, wsU1)
+	r.h.tree = bloatTree{TreeFS: claudecode.OSTree{}, dir: filepath.Join(claudeA, "projects"), n: 250_000} // this workspace's own listing fails (its call budget)
+	list, problems, err := r.h.ListByRootChecked(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems[wsA] != "budget" || len(problems) != 1 {
+		t.Errorf("the problems of the round: %v", problems)
+	}
+	found := false
+	for _, s := range list {
+		if strings.HasSuffix(s.ID, wsU1) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the healthy workspace's session is missing: %+v", list)
+	}
+	// the plain listing is unchanged: no error, and the failed workspace's sessions are simply not there
+	if plain, err := r.h.ListByRoot(context.Background()); err != nil || len(plain) != len(list) {
+		t.Errorf("ListByRoot changed: %d vs %d %v", len(plain), len(list), err)
+	}
+}
+
+func TestTheCheckedListingReportsADuplicateAgainstTheWorkspaceWhoseCopyWasDropped(t *testing.T) {
+	r := newIsoRig(t)
+	r.hostSession()
+	_, claudeA, projA := r.ws(wsA, "proj")
+	r.transcript(claudeA, projA, wsHost) // the id the host lists: the workspace's copy is dropped
+	_, problems, err := r.h.ListByRootChecked(context.Background())
+	if err != nil || problems[wsA] != "duplicate" {
+		t.Fatalf("%v %v", problems, err)
+	}
+	// a healthy round reports nothing, and the map is the round's own copy (changing it changes nothing)
+	r2 := newIsoRig(t)
+	r2.hostSession()
+	r2.ws(wsA, "proj")
+	_, p2, err := r2.h.ListByRootChecked(context.Background())
+	if err != nil || len(p2) != 0 {
+		t.Fatalf("%v %v", p2, err)
+	}
+	p2["x"] = "y"
+	if got := r2.h.WorkspaceProblems(); len(got) != 0 {
+		t.Errorf("the round's map is the harness's own: %v", got)
+	}
+}
