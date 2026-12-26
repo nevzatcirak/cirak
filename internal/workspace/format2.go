@@ -83,7 +83,7 @@ func limitsObject(f map[string]json.RawMessage) (map[string]json.RawMessage, err
 	if !ok || isNull(raw) {
 		return nil, errors.New("limits is required: cpus, memory_mib, pids and disk_gib")
 	}
-	m, err := strictObject(raw, []string{"cpus", "memory_mib", "pids", "disk_gib"}, false)
+	m, err := strictObject(raw, []string{"cpus", "memory_mib", "pids", "disk_gib", "max_cpus", "max_memory_mib", "max_pids", "max_disk_gib"}, false)
 	if err != nil {
 		return nil, errors.New("limits: " + err.Error())
 	}

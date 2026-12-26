@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -270,7 +271,7 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 		"Env":    anyStrs(CacheEnv()), // HOME-CACHE (D124): the closed list of the cache's environment and nothing else
 		"HostConfig": map[string]any{
 			"NetworkMode": "cirak-ws-" + string(wsA), "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Tmpfs": map[string]any{"/tmp": "rw,exec,nosuid,nodev,size=1g"},
-			"PidsLimit": float64(1024), "Memory": float64(4096 << 20), "NanoCpus": float64(2e9), "RestartPolicy": map[string]any{"Name": "no"},
+			"PidsLimit": float64(1024), "Memory": float64(4096 << 20), "MemorySwap": float64(4096 << 20), "NanoCpus": float64(2e9), "RestartPolicy": map[string]any{"Name": "no"},
 			"Mounts": []any{
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/work", "Target": "/work"},
 				map[string]any{"Type": "bind", "Source": state + "/" + string(wsA) + "/claude", "Target": "/home/ws/.claude"},
@@ -329,7 +330,7 @@ func TestTheCreateBodyNeverHasWhatSection73Forbids(t *testing.T) {
 	big.CPUs, big.MemoryMiB, big.PIDs = 8, 32768, 4096
 	b := BuildBody(big, wsA, bridg, state, "10001", "", "")
 	hc := mustJSON(b)
-	for _, want := range []string{`"PidsLimit":4096`, `"NanoCpus":8000000000`, `"Memory":34359738368`} {
+	for _, want := range []string{`"PidsLimit":4096`, `"NanoCpus":8000000000`, `"Memory":34359738368`, `"MemorySwap":34359738368`} {
 		if !strings.Contains(hc, want) {
 			t.Errorf("the body lacks %s: %s", want, hc)
 		}
@@ -380,11 +381,15 @@ func TestTheWatermarkRefusesWhenTheFileSystemIsTooFull(t *testing.T) {
 // ---- the provider against the fake daemon ---------------------------------------------------------------------------------------------------------------------
 
 type memState struct {
-	recs map[workspace.ID]workspace.Record
-	err  error
+	mu      sync.Mutex // the provider's starts run at once in some tests (FIX-2022): the map is not touched by two of them together
+	recs    map[workspace.ID]workspace.Record
+	err     error
+	putHook func(workspace.Record) // called before a Put is stored, outside the lock (a test holds a start at the point where its record becomes running)
 }
 
 func (m *memState) Records(context.Context) ([]workspace.Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -396,6 +401,11 @@ func (m *memState) Records(context.Context) ([]workspace.Record, error) {
 	return out, nil
 }
 func (m *memState) Put(_ context.Context, r workspace.Record) error {
+	if h := m.putHook; h != nil {
+		h(r)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.err != nil {
 		return m.err
 	}
@@ -406,6 +416,8 @@ func (m *memState) Put(_ context.Context, r workspace.Record) error {
 	return nil
 }
 func (m *memState) Remove(_ context.Context, id workspace.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.err != nil {
 		return m.err
 	}

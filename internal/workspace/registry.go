@@ -37,6 +37,9 @@ type Record struct {
 	ProfileFiles   []string
 	// ADR-022 A1 WP1: the binding to a cloned project; the zero value for the workspace of a configured templated root.
 	Binding Binding
+	// Limits are the limits the workspace's container was made with (LIMITS-1, ADR-022 A2 section 5.1): the values applied, not the project's wish. The zero value is a workspace made
+	// before them, whose container carries its template's.
+	Limits Limits
 }
 
 // StateStore is the persistent store of records; internal/overlay's Store is the production one (wired by the first provider that creates workspaces).
@@ -102,7 +105,15 @@ func validRecord(x Record) bool {
 	default:
 		return false
 	}
-	return ValidID(string(x.ID)) && recordTemplate.MatchString(x.Template) && cleanAbs(x.Root) && !x.CreatedAt.IsZero() && !x.UpdatedAt.Before(x.CreatedAt)
+	return ValidID(string(x.ID)) && recordTemplate.MatchString(x.Template) && cleanAbs(x.Root) && !x.CreatedAt.IsZero() && !x.UpdatedAt.Before(x.CreatedAt) && validLimits(x.Limits)
+}
+
+// validLimits accepts no limits, or all four fields from 1 to the bound in code.
+func validLimits(l Limits) bool {
+	if l.IsZero() {
+		return true
+	}
+	return l.MemoryMiB >= 1 && l.MemoryMiB <= maxMemoryMiB && l.CPUs >= 1 && l.CPUs <= maxCPUs && l.PIDs >= 1 && l.PIDs <= maxPIDs && l.DiskGiB >= 1 && l.DiskGiB <= maxDiskGiB
 }
 
 // Put validates and stores a record.
