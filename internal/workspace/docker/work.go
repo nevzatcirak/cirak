@@ -128,7 +128,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, lim w
 	h := c.HostConfig
 	// LIMITS-1 (D139 DQ-8): the container carries exactly the recorded limits, and its swap is its memory: a container whose limits anyone else changed, or that was made before the swap
 	// was set, is not the pinned one (it is re-made, not trusted)
-	if mem := int64(lim.MemoryMiB) << 20; lim.MemoryMiB < 1 || h.Memory != mem || h.MemorySwap != mem || h.NanoCpus != int64(lim.CPUs)*1_000_000_000 || h.PidsLimit != lim.PIDs {
+	if mem := int64(lim.MemoryMiB) << 20; lim.MemoryMiB < 1 || h.Memory != mem || h.MemorySwap != p.swapFor(mem) || h.NanoCpus != int64(lim.CPUs)*1_000_000_000 || h.PidsLimit != lim.PIDs {
 		return false
 	}
 	if h.Privileged || len(h.CapAdd) != 0 || !hasWord(h.CapDrop, "ALL") || !h.ReadonlyRootfs || h.NetworkMode != NetworkName(id) {

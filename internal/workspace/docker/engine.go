@@ -213,6 +213,9 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 
 type info struct {
 	SecurityOptions []string `json:"SecurityOptions"`
+	// SwapLimit is whether the daemon's kernel accounts swap (moby api/types/system.Info). Without it the daemon stores MemorySwap -1 for a container that was asked for a memory limit
+	// (verifyPlatformContainerResources: "Memory limited without swap"), so the pinned value is -1 there and the memory limit (no swap above it) otherwise (LIMITS-1, FIX-2022-2).
+	SwapLimit bool `json:"SwapLimit"`
 }
 
 func (e *Engine) Info(ctx context.Context) (info, error) {

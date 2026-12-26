@@ -59,7 +59,7 @@ func TestSetLimitsRefusesWhatIsNotAProjectOrOutOfRangeAndWritesNothing(t *testin
 		"cpus over":       {CPUs: 9},
 		"pids over":       {PIDs: 4097},
 		"disk over":       {DiskGiB: 201},
-		"runs over":       {MaxRuns: 65},
+		"runs over":       {MaxRuns: 17},
 		"negative runs":   {MaxRuns: -2},
 	} {
 		if err := r.SetLimits("shyntr", l); err == nil {
@@ -197,5 +197,18 @@ func TestTheLimitsRouteIsClosedLikeTheOthers(t *testing.T) {
 	}
 	if e, _ := ch.reg.Get("shyntr"); e.Limits != nil {
 		t.Fatalf("a refused request stored %+v", e.Limits)
+	}
+}
+
+// FIX-2022-2 (review #2025 P3-3): max_runs is bounded at 16, the template's own bound (SHARE-1): 16 is the last accepted value.
+func TestMaxRunsIsBoundedAtSixteenLikeTheTemplates(t *testing.T) {
+	if err := (Limits{MaxRuns: 16}).Check(); err != nil {
+		t.Errorf("16: %v", err)
+	}
+	if err := (Limits{MaxRuns: 17}).Check(); err == nil {
+		t.Error("17 accepted")
+	}
+	if MaxLimitRuns != 16 {
+		t.Errorf("the bound is %d", MaxLimitRuns)
 	}
 }

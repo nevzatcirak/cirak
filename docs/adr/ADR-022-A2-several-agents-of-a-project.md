@@ -258,3 +258,20 @@ These questions are the maintainer's (D19): nothing above decides them.
 - **Not in PR 1.** A change of a project's limits reaches a workspace made **after** it; an existing container keeps what it was made with until it is re-made (the engine's update call, the out-of-memory sentence,
   the use on the page and the `cpu` delegation line of the host check are PR 2). `workspace.host_disk_gib` is slice 2 (the disk sum). The console form itself is **not** in PR 1: the console has no project page yet
   (the write surface is the route above; DESIGN-QUESTION in the report on #2011).
+
+- **Going back to a binary older than rc.23 (FIX-2022-2, review #2025 P2-1).** From this change every workspace record in `workspaces.json` carries a `limits` object (also when the project has no
+  settings) and `projects.json` an entry's `limits` once the console set one. Both files are read strictly (`DisallowUnknownFields`, version 1), and an older binary does not know the field.
+  **What the person sees:** the older binary refuses the whole `workspaces.json`: no workspace can be listed, started or stopped (its calls fail because the record cannot be read), and a malformed
+  `projects.json` is a refusal to start for a Bridge with projects configured. It fails closed and loses nothing. (Read from the strict decoders, not run with an old binary.) **How to go back:** before the upgrade, copy the two files (`cp workspaces.json workspaces.json.rc22` in `workspace.state_dir`'s overlay
+  directory, and `cp projects.json projects.json.rc22` in the projects directory); to go back, stop the service, install the older binary, put the two copies back and start it. A workspace made
+  after the upgrade is then unknown to the older binary (its container stays; the Bridge of that release does not list it), and a project's limits set in the console are gone with the copy.
+  There is **no version bump** of either file: an older binary would refuse a bumped file by name, but a reader that ignores `limits` is the one change that would make a rollback silent, and
+  that is not wanted. The same text is in `docs/QUICKSTART.md` section 8.
+- **Swap on a host without swap accounting (FIX-2022-2, review #2025 P3-5 and #2024 P3-3).** moby's `verifyPlatformContainerResources` stores `MemorySwap = -1` for a container made with a memory limit
+  when the kernel has no swap accounting ("Your kernel does not support swap limit capabilities ... Memory limited without swap"), so a pin of `MemorySwap == Memory` would refuse every work container
+  there and re-make it for ever. The Bridge reads `SwapLimit` from `GET /info` (already the one allowed read of the daemon's facts) when it checks that the daemon is rootless, makes the container with
+  `MemorySwap` = its memory where swap is accounted and `-1` where it is not (what the daemon would store), and `pinnedWorkBody` expects the same value. A container whose swap is anything else on
+  that host is not the pinned one.
+- **Floors and the `max_runs` bound (FIX-2022-2, review #2025 P3-2 and P3-3).** A value that is set must be at least 512 MiB of memory and 64 processes (0 still means the template's value), refused by
+  the console's check as `below_floor` with the field and the floor, so a project cannot be made unusable from the page. `max_runs` is bounded at **16**, the template's own bound in SHARE-1 (#2023),
+  so the two slices agree.

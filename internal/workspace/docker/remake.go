@@ -226,6 +226,7 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 	}
 	lim, _ := p.limitsOf(r)
 	body := BuildBody(withLimits(tpl, lim), id, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	body.HostConfig.MemorySwap = p.swapFor(body.HostConfig.Memory) // what this daemon stores for it (FIX-2022-2)
 	if len(r.ProfileFiles) > 0 {
 		body.HostConfig.Mounts = append(body.HostConfig.Mounts, profileMounts(p.cfg.StateDir, id, r.ProfileFiles)...)
 	}

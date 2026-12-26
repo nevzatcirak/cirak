@@ -69,3 +69,27 @@ func TestADR022A2SaysWhatItDecidesSlicesAndLeavesOpen(t *testing.T) {
 		t.Error("the slices are not limits, then names, then agents")
 	}
 }
+
+// FIX-2022-2 (task #2039): the record says what a rollback after LIMITS-1 looks like and how to go back, the swap value of a host without swap accounting, and the floors.
+func TestADR022A2SaysTheRollbackTheSwapOfAHostWithoutSwapAccountingAndTheFloors(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-022-A2-several-agents-of-a-project.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, w := range []string{"Going back to a binary older than rc.23", "`DisallowUnknownFields`", "**What the person sees:**", "**How to go back:**", "workspaces.json.rc22", "projects.json.rc22", "**no version bump**",
+		"`SwapLimit`", "`GET /info`", "`MemorySwap = -1`", "`-1` where it is not", "`below_floor`", "512 MiB of memory and 64 processes", "bounded at **16**"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the record does not say %q", w)
+		}
+	}
+	q, err := os.ReadFile("../../docs/QUICKSTART.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"Going back from rc.23 to an older release", "workspaces.json.rc22", "projects.json.rc22", "no workspace\ncan be listed, started or stopped"} {
+		if !strings.Contains(string(q), w) {
+			t.Errorf("QUICKSTART does not say %q", w)
+		}
+	}
+}
