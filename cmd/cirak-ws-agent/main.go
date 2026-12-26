@@ -15,7 +15,7 @@ import (
 )
 
 // appsBin is the family directory of the Claude CLI on Cirak's read-only volume (ADR-038 A1 VP1: /opt/cirak/bin/claude).
-const appsBin = "/opt/cirak/bin/claude" // TEMP (REAL-DOCKER): the family is the one file, as HOTFIX-HOLDER (1930) will make it; revert when that fix is on main
+const appsBin = "/opt/cirak/bin"
 
 func main() {
 	a := wsagent.Agent{Scan: claudecode.HolderScan{FS: procfs.OSProcFS{}, UID: uint32(os.Getuid()), Families: []string{appsBin}}, Self: os.Getpid(), Now: time.Now}
