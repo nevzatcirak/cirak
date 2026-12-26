@@ -21,7 +21,7 @@ import (
 // ExportScratch. Git runs HERE, in the workspace's own image and uid, never as a Bridge-host git over the files of an agent (ADR-038 6.3, ADR-023 F1), with a closed environment and a
 // command line that turns off everything a repository can make git run: no hooks (core.hooksPath=/dev/null), no fsmonitor, no external diff and no textconv, no global or system
 // configuration, safe.directory for the work tree only. It writes, under ExportScratch, each of which is at most max-bytes: work.bundle (every ref; absent when the repository has none),
-// working-tree.diff (tracked changes against HEAD, binary), untracked.tar (the untracked files that are not ignored: regular files and links as links, never followed), and stashes (the
+// working-tree.diff (tracked changes against HEAD, binary; nothing inside a nested repository: --ignore-submodules=all), untracked.tar (the untracked files that are not ignored: regular files and links as links, never followed), and stashes (the
 // number of stashes, a decimal and a newline). Exit 0: done; 1: failed; 3: a file would pass max-bytes; 125: a command line that is not this one (nothing touched).
 var errExportOver = errors.New("wsrun: an export file passed its bound")
 
@@ -143,7 +143,7 @@ func (g *exportGit) run(scratch string, max int64) error {
 			return err
 		}
 	}
-	diffArgs := []string{"diff", "--binary", "--no-ext-diff", "--no-textconv"}
+	diffArgs := []string{"diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"} // never look inside a nested repository: its own configuration names commands (review #2065 P2-1)
 	if _, err := g.out(ctx, 1<<10, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
 		diffArgs = append(diffArgs, "HEAD")
 	} else {

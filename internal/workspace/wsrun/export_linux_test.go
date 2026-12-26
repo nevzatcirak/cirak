@@ -262,3 +262,55 @@ func TestTheExportsGitIsGivenAClosedEnvironmentAndTheClosedConfiguration(t *test
 		t.Errorf("the environment is not the closed one: %v", g.env())
 	}
 }
+
+// FIX-2052 (P2-1 of review #2065): `git diff HEAD` over a gitlink (an embedded repository that was `git add`ed) runs `git status` inside it with THAT repository's own .git/config, so its
+// filter's clean command ran in the helper. The diff is made with --ignore-submodules=all: nothing inside the nested repository is looked at.
+func TestExportRunsNothingANestedRepositoryNamesAsACommand(t *testing.T) {
+	w := workTree(t)
+	sub := filepath.Join(w, "sub")
+	write(t, filepath.Join(sub, "x.dat"), "x\n")
+	gitIn(t, sub, "init", "-q")
+	gitIn(t, sub, "add", "x.dat")
+	gitIn(t, sub, "commit", "-q", "-m", "sub")
+	gitIn(t, w, "add", "sub") // a gitlink; no .gitmodules needed
+	gitIn(t, w, "commit", "-q", "-m", "gitlink")
+	marker := filepath.Join(t.TempDir(), "RAN")
+	script := filepath.Join(t.TempDir(), "x.sh")
+	write(t, script, "#!/bin/sh\necho ran >> "+marker+"\ncat\n")
+	_ = os.Chmod(script, 0o755)
+	f, err := os.OpenFile(filepath.Join(sub, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("\n[filter \"evil\"]\n\tclean = " + script + "\n[core]\n\tfsmonitor = " + script + "\n")
+	_ = f.Close()
+	write(t, filepath.Join(sub, ".gitattributes"), "x.dat filter=evil\n")
+	write(t, filepath.Join(sub, "x.dat"), "y\n") // a same-size change inside the nested repository: its status would run the filter
+	code, s, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		b, _ := os.ReadFile(marker)
+		t.Fatalf("a command named by the nested repository was run: %s", b)
+	}
+	if d, _ := os.ReadFile(filepath.Join(s, ExportDiff)); strings.Contains(string(d), "+y") || !strings.Contains(string(d), "+changed") {
+		t.Errorf("the diff must hold the parent's own change and nothing of the nested repository:\n%s", d)
+	}
+}
+
+// Every command that compares the work tree says so: the diff has --ignore-submodules=all (a test of the command line, since a nested repository's own configuration is what it guards).
+func TestTheExportsDiffIgnoresSubmodulesAndNoOtherCommandComparesTheTree(t *testing.T) {
+	b, err := os.ReadFile("export_linux.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"--ignore-submodules=all"`) {
+		t.Error("the export's diff does not ignore submodules")
+	}
+	for _, bad := range []string{`"status"`, `"add"`, `"checkout"`, `"submodule"`} {
+		if strings.Contains(string(b), bad) {
+			t.Errorf("the export runs git %s", bad)
+		}
+	}
+}
