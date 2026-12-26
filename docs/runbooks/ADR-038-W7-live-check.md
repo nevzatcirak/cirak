@@ -166,12 +166,12 @@ ws docker create --name pxprobe --network cirak-w7-pxin --cap-drop ALL --read-on
   --log-driver json-file --log-opt max-size=1m --log-opt max-file=3 -e CIRAK_PROXY_ALLOW=api.anthropic.com,platform.claude.com $PX
 ws docker network connect cirak-w7-pxout pxprobe; ws docker start pxprobe
 # allowed: a CONNECT answered 200, then the host's own TLS answer (any HTTP status, a 404 is fine)
-ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -w '%{http_code}\n' -x http://pxprobe:3128 https://api.anthropic.com/
+ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -w '%{http_code}\n' -x http://pxprobe:3128 https://api.anthropic.com/
 # refused: the proxy answers 403 to the CONNECT (curl: "CONNECT tunnel failed, response 403")
-ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -x http://pxprobe:3128 https://example.com/
+ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -x http://pxprobe:3128 https://example.com/
 # refused, an address literal and a plain-HTTP request
-ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -x http://pxprobe:3128 https://160.79.104.10/
-ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -w '%{http_code}\n' -x http://pxprobe:3128 http://api.anthropic.com/
+ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -x http://pxprobe:3128 https://160.79.104.10/
+ws docker run --rm --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no --network cirak-w7-pxin <client image> curl -sS -o /dev/null -w '%{http_code}\n' -x http://pxprobe:3128 http://api.anthropic.com/
 ws docker logs pxprobe
 ws docker rm -f pxprobe; ws docker network rm cirak-w7-pxin cirak-w7-pxout
 ```
@@ -427,7 +427,7 @@ install -d -o cirak -g cirak -m 0700 $SD/w7-probe $SD/w7-probe/work
 setfacl -m u:cirak-ws:--x $SD/w7-probe
 setfacl -m u:cirak-ws:rwx $SD/w7-probe/work; setfacl -d -m u:cirak:rwx,u:cirak-ws:rwx $SD/w7-probe/work
 ws docker network create --internal --label cirak.w7=probe cirak-w7-net
-ws docker run -d --name cirak-w7-probe --network cirak-w7-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g \
+ws docker run -d --name cirak-w7-probe --network cirak-w7-net --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g \
   --pids-limit 256 --memory 1024m --cpus 1 --restart no --mount type=bind,src=$SD/w7-probe/work,dst=/work $IMG sleep infinity
 ws docker inspect --format '{{json .NetworkSettings.Ports}} {{json .HostConfig.PortBindings}} {{.HostConfig.Privileged}} {{json .HostConfig.CapDrop}}' cirak-w7-probe
 ```
@@ -453,7 +453,7 @@ ws docker exec cirak-w7-probe sh -c 'echo y > /work/u600 && chmod 600 /work/u600
 EGRESS='if command -v nc >/dev/null 2>&1; then echo tool=nc; nc -z -w 5 1.1.1.1 80 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v bash >/dev/null 2>&1; then echo tool=bash; bash -c "exec 3<>/dev/tcp/1.1.1.1/80" 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v wget >/dev/null 2>&1; then echo tool=wget; wget -T 5 -O /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; elif command -v curl >/dev/null 2>&1; then echo tool=curl; curl -sS -m 5 -o /dev/null http://1.1.1.1/ 2>&1 && echo CONNECTED || echo "failed rc=$?"; else echo tool=none; fi'
 ws docker exec cirak-w7-probe sh -c "$EGRESS"
 # the positive control: the same image, flags and script on Docker's default bridge network (which has a route out)
-ws docker run --rm --name cirak-w7-control --network bridge --cap-drop ALL --read-only --tmpfs /tmp:size=1g \
+ws docker run --rm --name cirak-w7-control --network bridge --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g \
   --pids-limit 256 --memory 1024m --cpus 1 --restart no $IMG sh -c "$EGRESS"
 ```
 
@@ -605,7 +605,7 @@ Who: `cirak-ws` (through `ws`). Console: no (the relay is the console's own path
 # root starts; APPS is the apps directory of the A1 runbook's 3.1 (cirak's, readable by cirak-ws), mounted read-only where the provider mounts it
 APPS=<the apps directory of the A1 runbook, 3.1>
 ws docker network create --internal --label cirak.w7=relay cirak-w7-relay-net
-ws docker run -d --name cirak-w7-relay --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g \
+ws docker run -d --name cirak-w7-relay --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g \
   --pids-limit 256 --memory 1024m --cpus 1 --restart no --mount type=bind,src=$APPS,dst=/opt/cirak,readonly $IMG sleep infinity
 ws docker exec cirak-w7-relay id -u
 # the closed list: any other port is refused before anything is dialled
@@ -779,15 +779,15 @@ The shapes of A2 section 12, in its order: 0600 owned by `cirak` in 0700 directo
 br sh -c "umask 077; mkdir -p $SD/w7-prof/profile/secrets && printf 'w7-throwaway\n' > $SD/w7-prof/profile/secrets/x"
 stat -c '%a %U:%G %n' $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets $SD/w7-prof/profile/secrets/x
 # shape 1: 0600 cirak, directories 0700
-ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
+ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no \
   --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sh -c 'id -u; cat /run/secrets/x; echo "rc=$?"'
 # shape 2: 0640 with the container user's read entry (its mapped uid, 2.2), directories 0710 with the daemon's search entry (the shape the Bridge renders since #1763)
 CUID=$(( $(awk -F: '$1=="cirak-ws"{print $2}' /etc/subuid) + 10001 - 1 ))
 br sh -c "setfacl -m u:cirak-ws:--x $SD/w7-prof $SD/w7-prof/profile $SD/w7-prof/profile/secrets && setfacl -m u:$CUID:r-- $SD/w7-prof/profile/secrets/x"
-ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
+ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no \
   --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sh -c 'id -u; cat /run/secrets/x; echo "rc=$?"'
 # the restart: the render rewrites the file in place (same inode); does a started container see the new content?
-ws docker run -d --name cirak-w7-secret --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no \
+ws docker run -d --name cirak-w7-secret --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no \
   --mount type=bind,src=$SD/w7-prof/profile/secrets/x,dst=/run/secrets/x,readonly $IMG sleep infinity
 br sh -c "printf 'w7-second\n' > $SD/w7-prof/profile/secrets/x"
 ws docker restart -t 1 cirak-w7-secret; ws docker exec cirak-w7-secret cat /run/secrets/x
@@ -817,7 +817,7 @@ file's path (`--claude-token-file`), never its value. Use the shape 8.1 found re
 # root starts; cirak's file, 0600; the maintainer types the token at the silent prompt and presses Enter
 br bash -c "umask 077; mkdir -p $SD/w7-prof/token; IFS= read -rs T; printf '%s\n' \"\$T\" > $SD/w7-prof/token/claude_oauth_token; unset T"
 stat -c '%a %U:%G %s %n' $SD/w7-prof/token/claude_oauth_token
-ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no -e HOME=/tmp \
+ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no -e HOME=/tmp \
   --mount type=bind,src=$APPS,dst=/opt/cirak,readonly \
   --mount type=bind,src=$SD/w7-prof/token/claude_oauth_token,dst=/run/secrets/claude_oauth_token,readonly \
   $IMG /opt/cirak/bin/cirak-ws-run run --deadline-seconds 120 --claude-token-file /run/secrets/claude_oauth_token -- \
@@ -844,7 +844,7 @@ OpenCode's global configuration path, and it holds only if the image's user has 
 
 ```
 # root starts
-ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:size=1g --restart no $IMG \
+ws docker run --rm --network cirak-w7-relay-net --cap-drop ALL --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g --restart no $IMG \
   sh -c 'id -u; echo "HOME=$HOME XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-unset}"; command -v opencode && opencode --version'
 ```
 

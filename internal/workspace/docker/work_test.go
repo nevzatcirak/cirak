@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +140,44 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 		{"the host ipc namespace", pinned, func(r *execRig) { hostCfg(r.container())["IpcMode"] = "host" }, workspace.ReasonWorkBody},
 		{"the host user namespace", pinned, func(r *execRig) { hostCfg(r.container())["UsernsMode"] = "host" }, workspace.ReasonWorkBody},
 		{"a device", pinned, func(r *execRig) { hostCfg(r.container())["Devices"] = []any{map[string]any{"PathOnHost": "/dev/kvm"}} }, workspace.ReasonWorkBody},
+		{"no git configuration mount (D133)", pinned, func(r *execRig) { dropMount(r, GitConfigPath) }, workspace.ReasonWorkBody},
+		{"the git configuration of another workspace (D133)", pinned, func(r *execRig) { setMountSource(r, GitConfigPath, state+"/"+string(wsB)+"/claude/gitconfig") }, workspace.ReasonWorkBody},
+		{"the git configuration writable (D133)", pinned, func(r *execRig) { setMountRW(r, GitConfigPath, true) }, workspace.ReasonWorkBody},
+		{"a noexec /tmp (D127 item 2)", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,noexec,nosuid,nodev,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"the old /tmp with no exec word", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, workspace.ReasonWorkBody},
+		{"suid beside nosuid (a later option wins)", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,suid,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"dev beside nodev", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,dev,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"mode= widening", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,size=1g,mode=1777"}
+		}, workspace.ReasonWorkBody},
+		{"noexec beside exec", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,noexec,nosuid,nodev,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"a repeated word", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,exec,nosuid,nodev,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"a /tmp that does not say exec", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,nosuid,nodev,size=1g"} }, workspace.ReasonWorkBody},
+		{"a /tmp that does not say nodev", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,size=1g"} }, workspace.ReasonWorkBody},
+		{"a /tmp that does not say nosuid", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nodev,size=1g"} }, workspace.ReasonWorkBody},
+		{"a /tmp with suid", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,suid,nodev,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"a /tmp with dev", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,dev,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"a /tmp with an option of its own", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,mode=1777,size=1g"}
+		}, workspace.ReasonWorkBody},
+		{"another tmpfs beside /tmp", pinned, func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": WorkTmpfsOptions, "/run": "rw,exec,nosuid,nodev"}
+		}, workspace.ReasonWorkBody},
+		{"no tmpfs", pinned, func(r *execRig) { delete(hostCfg(r.container()), "Tmpfs") }, workspace.ReasonWorkBody},
 		{"a bind list", pinned, func(r *execRig) { hostCfg(r.container())["Binds"] = []any{"/:/host"} }, workspace.ReasonWorkBody},
 		{"the opencode secret mount (D121: a work workspace has none)", pinned, func(r *execRig) {
 			addMount(r, state+"/"+string(wsA)+"/opencode-secret", "/run/secrets/opencode", false)
@@ -374,5 +414,35 @@ func TestThePinnedWorkBodyRefusesAWritableSettingsFileAndAnOpenCodeSecretOnItsOw
 	oc.Mounts = append(append([]mountPoint(nil), good.Mounts...), mountPoint{Type: "bind", Source: filepath.Join(r.p.cfg.StateDir, string(wsA), "opencode-secret"), Destination: "/run/secrets/opencode"})
 	if r.p.pinnedWorkBody(wsA, tpl, oc) {
 		t.Error("an opencode secret mount passes the body check")
+	}
+}
+
+// D127 item 2 (HOTFIX #1930 part C): /tmp of a workspace is mounted with exec (Docker's default is noexec: Maven's jansi, go test, go run, netty and sqlite natives need it); nosuid and nodev stay.
+func TestAWorkspacesTmpHasExecAndKeepsNosuidAndNodev(t *testing.T) {
+	for _, rights := range []string{"", "read", "work"} {
+		b := BuildBody(func() workspace.Template { x, _ := workTemplates(t, rights).Lookup("claude-ws"); return x }(), wsA, "br", state, "10001", "", "")
+		got := b.HostConfig.Tmpfs["/tmp"]
+		parts := strings.Split(got, ",")
+		if len(b.HostConfig.Tmpfs) != 1 || !slices.Contains(parts, "exec") || slices.Contains(parts, "noexec") || !slices.Contains(parts, "nosuid") || !slices.Contains(parts, "nodev") || !slices.Contains(parts, "size=1g") {
+			t.Errorf("rights %q: tmpfs %v", rights, b.HostConfig.Tmpfs)
+		}
+	}
+}
+
+// FIX-1945 (review #1952 P3): the pin accepts the Bridge's own form in any order and nothing wider.
+func TestPinnedTmpfsAcceptsTheBodyFormInAnyOrderAndNothingWider(t *testing.T) {
+	for _, ok := range []string{WorkTmpfsOptions, "size=1g,nodev,nosuid,exec,rw", "exec,nosuid,nodev,size=512m"} {
+		if !pinnedTmpfs(map[string]string{"/tmp": ok}) {
+			t.Errorf("%q is refused", ok)
+		}
+	}
+	for _, bad := range []string{"size=1g", "rw,noexec,nosuid,nodev,size=1g", "rw,exec,suid,nodev", "rw,exec,nosuid,dev", "rw,exec,nosuid,nodev,suid", "rw,exec,nosuid,nodev,dev", "rw,exec,nosuid,nodev,mode=1777",
+		"rw,exec,exec,nosuid,nodev", "rw,exec,nosuid,nodev,size=1g,size=2g", "rw,exec,nosuid,nodev,noexec", "", "rw,exec,nosuid,nodev,uid=0"} {
+		if pinnedTmpfs(map[string]string{"/tmp": bad}) {
+			t.Errorf("%q is accepted", bad)
+		}
+	}
+	if pinnedTmpfs(nil) || pinnedTmpfs(map[string]string{"/run": WorkTmpfsOptions}) || pinnedTmpfs(map[string]string{"/tmp": WorkTmpfsOptions, "/run": WorkTmpfsOptions}) {
+		t.Error("another tmpfs set is accepted")
 	}
 }

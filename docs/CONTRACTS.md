@@ -1385,10 +1385,10 @@ flag and slice S9, D16 Q7). `harness` is optional, `opencode` (the default) or `
 (`harness` defaults to `claudecode` when `project` is given; `opencode` stays `workspace_opencode_not_wired`). `project` is a name from `list_catalog`'s `projects`, validated by
 `projects.ValidName`; a path, a URL or a bad name is `INVALID_INPUT`, and **`project` with `root` is `INVALID_INPUT`** (`give project or root, not both`). `root` is no longer a required property
 of the schema: one of the two is. The answer for a project has **no `root`** (the clone root is operator configuration), `directory` is the subdirectory (or absent), and gains
-`workspace {id, state, reason?, created, seeded, branch?, branch_unknown?, can_push}`: `state` one of `creating running stopped dormant unknown`; `created` true when this call made the
+`workspace {id, state, reason?, created, seeded, branch?, branch_unknown?, can_push, note?}`: `state` one of `creating running stopped dormant unknown`; `created` true when this call made the
 workspace (a replay returns the recorded object); `seeded` is **false until the seed (WP2) exists** and `reason` is then `not_seeded` whatever else a source says (`no_github_login` and
 `untrusted_template` appear only for a seeded workspace); `branch` only for a seeded workspace and only when it matches `^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$` without `..`, `//`, `@{`
-or a trailing `/`, `.` or `.lock`, else `branch_unknown: true`; `can_push` is false unless seeded, a GitHub login is in the profile and the template is not `untrusted`. A project with no workspace
+or a trailing `/`, `.` or `.lock`, else `branch_unknown: true`; `note` (WP5, ADR-033 A1) is **one fixed sentence**, present only when this call filled the workspace and the Bridge could not refresh its clone first: it says how old the copy is (rounded to minutes, hours or days; never git's words, a URL or a path); `can_push` is false unless seeded, a GitHub login is in the profile and the template is not `untrusted`. A project with no workspace
 gets one only when `workspace.default_template` is set; otherwise `FORBIDDEN workspace_not_bound`, and so when no binding layer is wired. A binding that is not admitted now answers its
 closed word (`root_replaced`, `project_state`, ...; see the project binding audit above). `list_catalog` gains `projects: [{name, state}]`, `state` `bound` or `bindable`, sorted by name,
 at most 200, omitted when empty; a `bindable` project is listed only when a default template is set. No path, URL, remote, template or profile is in either answer.

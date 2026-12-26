@@ -26,7 +26,11 @@ func cwBuild(t *testing.T) []string {
 
 func TestTheContainerWorkArgvShapeIsPinned(t *testing.T) {
 	argv := cwBuild(t)
-	settings, err := renderSingleSettings("/work/proj", mustContainerEntries(t))
+	entries, err := denyEntries(ContainerHome, []string{"/run/secrets"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := renderSettingsDoc("/work/proj", entries, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,5 +184,57 @@ func TestAContainerWorkRunsEnvironmentHasNoSubprocessScrub(t *testing.T) {
 				t.Errorf("%+v: the environment has %q", c, kv)
 			}
 		}
+	}
+}
+
+// D127 item 1 (HOTFIX #1930 part C): the settings document of a work run has NO read block (with it Bash was denied under dontAsk for a subshell and `python3 -c`), and denies
+// Read, Glob, Grep and Edit of //run/secrets and below. The checker accepts that document only, and the read-only container shape keeps its block.
+func TestTheWorkRunsSettingsHaveNoReadBlockAndDenyTheContainersSecrets(t *testing.T) {
+	argv := cwBuild(t)
+	var settings string
+	for i, a := range argv {
+		if a == "--settings" {
+			settings = argv[i+1]
+		}
+	}
+	var d singleSettingsDoc
+	if err := jsonUnmarshalStrict(settings, &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Permissions.BlockReadsOutsideWorkingDirectories {
+		t.Error("a work run's settings block reads outside the working directory (D127 item 1)")
+	}
+	for _, tool := range []string{"Read", "Glob", "Grep", "Edit"} {
+		for _, rule := range []string{tool + "(//run/secrets)", tool + "(//run/secrets/**)"} {
+			if !slices.Contains(d.Permissions.Deny, rule) {
+				t.Errorf("the deny list lacks %s", rule)
+			}
+		}
+	}
+	if root, err := settingsRootOf(settings); err != nil || root != "/work/proj" {
+		t.Errorf("settingsRootOf: %q %v", root, err)
+	}
+	swap := func(f func(string) string) []string {
+		out := slices.Clone(argv)
+		for i, a := range out {
+			if a == "--settings" {
+				out[i+1] = f(out[i+1])
+			}
+		}
+		return out
+	}
+	if err := CheckArgvContainerWork(swap(func(s string) string {
+		return strings.Replace(s, `"blockReadsOutsideWorkingDirectories":false`, `"blockReadsOutsideWorkingDirectories":true`, 1)
+	})); err == nil {
+		t.Error("the checker accepts a work run that blocks reads")
+	}
+	if err := CheckArgvContainerWork(swap(func(s string) string {
+		return strings.ReplaceAll(s, `"Read(//run/secrets)",`, "")
+	})); err == nil {
+		t.Error("the checker accepts a work run that does not deny //run/secrets")
+	}
+	ro, err := BuildContainerArgv(ContainerArgvConfig{UUID: cwUUID, MaxTurns: 3, Root: "/work/proj", Tools: []string{"Read"}, Transcript: cwConfig().Transcript})
+	if err != nil || !strings.Contains(strings.Join(ro, " "), `\"blockReadsOutsideWorkingDirectories\":true`) && !strings.Contains(strings.Join(ro, " "), `"blockReadsOutsideWorkingDirectories":true`) {
+		t.Errorf("the read-only container run lost its read block: %v", err)
 	}
 }

@@ -109,3 +109,22 @@ func TestAFailedWorkspaceLineLatchesTheSameWriter(t *testing.T) {
 		t.Fatalf("a delete line after a failed workspace line: %v", err)
 	}
 }
+
+// WS-CLEAN (ADR-038 A12): the clear of a cache is a transition of its own; a word that is not one is refused
+func TestTheClearOfACacheIsAnAllowedTransitionAndNothingNear(t *testing.T) {
+	w := newWriter()
+	var buf bytes.Buffer
+	capture(t, &buf)
+	ok := goodWS()
+	ok["transition"], ok["outcome"], ok["reason"] = "clear_cache", "failed", "clear_failed"
+	if err := w.WritePhase(context.Background(), PhaseResult, ok); err != nil {
+		t.Fatalf("a clear_cache line: %v", err)
+	}
+	for _, bad := range []string{"clear", "clear_cache_all", "clean", "clear_cache "} {
+		f := goodWS()
+		f["transition"] = bad
+		if err := w.WritePhase(context.Background(), PhaseAttempt, f); err == nil {
+			t.Errorf("transition %q was written", bad)
+		}
+	}
+}
