@@ -49,7 +49,7 @@ func TestTheWorkRightsRecordSaysHowGitWorksInWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"## 10. Git in /work (D133", "`GIT_CONFIG_GLOBAL`", "bound **read-only**", "`/work/*`", "from **git 2.46**", "the image's git is 2.47", "no real person", "A repository's own `user.name` and `user.email` win", "**includes** `/home/ws/.gitconfig` last",
+	for _, w := range []string{"## 10. Git in /work (D133", "still says \"dubious ownership\" there until the workspace is made again", "`GIT_CONFIG_GLOBAL`", "bound **read-only**", "`/work/*`", "from **git 2.46**", "the image's git is 2.47", "no real person", "A repository's own `user.name` and `user.email` win", "**includes** `/home/ws/.gitconfig` last",
 		"UNVERIFIED with two real uids", "#1931"} {
 		if !strings.Contains(string(b), w) {
 			t.Errorf("the record does not say %q", w)
