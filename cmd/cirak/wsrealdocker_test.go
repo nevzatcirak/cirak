@@ -55,7 +55,7 @@ import (
 // and the quota of a project-quota file system.
 //
 // Known real-host defects the test has found are recorded with knownDefect: the step runs, the failure is logged, and the day it passes the test fails and says to make it an ordinary
-// assertion. Today: git in a seeded project workspace refuses the tree as "dubious ownership" for the container user.
+// assertion. None today: RD-DQ-2 (git refusing the seeded tree as "dubious ownership") was fixed by #1965 and is an ordinary assertion now.
 const (
 	realBridge    = "bridge-realdocker"
 	realDaemonUID = 1005  // the daemon user the provider is told (the runner's socket is root's: see above)
@@ -499,6 +499,25 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(work, "made.txt")); err != nil || string(b) != "written by the run\n" {
 		t.Errorf("the work directory after a stop and a start: %q %v", b, err)
 	}
+
+	// WS-CLEAN (ADR-038 A12, #1918): a Go-shaped module cache (0555 directories of the container user) which the Bridge's uid cannot remove is emptied through the cleaner container
+	prompt("realdocker-send-0010", "make a read-only module cache")
+	if l := last(); !strings.Contains(l, "readonly cache=true") {
+		t.Fatalf("the run could not make a read-only cache: %s", l)
+	}
+	if err := r.p.Stop(ctx, r.id()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	cache := docker.CacheDir(r.state, r.id())
+	if err := os.RemoveAll(filepath.Join(cache, "go-mod", "ro.example")); err == nil {
+		t.Logf("note: the Bridge's own removal of the 0555 tree worked here, so the cleaner is not what is proven below")
+	}
+	if err := r.p.ClearCache(ctx, r.id()); err != nil {
+		t.Fatalf("ClearCache (the cleaner of a 0555 module cache): %v", err)
+	}
+	if es, err := os.ReadDir(cache); err != nil || len(es) != 0 {
+		t.Errorf("the cache after the clear: %v %v", es, err)
+	}
 }
 
 // TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt is the same path one level down: no MCP, one run through the router and the real wrapper, with what the wrapper's end looked like
@@ -596,28 +615,51 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work") || !strings.Contains(l, "file says: package main") {
 		t.Fatalf("the container user does not read the seeded repository: %s", l)
 	}
-	// the tree is the Bridge's (the seed ran as the Bridge); the container user is another uid. A write through the access lists works (the commit below); git itself refuses the tree
-	// as "dubious ownership" unless it is told to trust it. That refusal is a REAL-HOST defect the fake daemon could never show (both ends are one uid there): it is recorded as a known
-	// defect (see knownDefect) until it is fixed, and the commit is made with the tree trusted so that the rest of the path is still proven.
-	knownDefect(t, "git in a seeded project workspace refuses the tree as dubious ownership (the seed's files are the Bridge's uid, the container user is another)", func() bool {
-		prompt("realdocker-proj-0002b", "commit a change")
-		return strings.Contains(last(), "changed=true committed=true")
-	})
-	prompt("realdocker-proj-0003", "commit a change trusting the tree")
-	if l := last(); !strings.Contains(l, "changed=true committed=true") {
-		t.Fatalf("the run could not change the seeded repository and commit: %s", l)
+	// D133 (HOTFIX-GIT, #1965): the tree is the Bridge's (the seed ran as the Bridge) and the container user is another uid. Plain git works there with no -c safe.directory and no
+	// -c user.*: the workspace's own global configuration trusts /work and gives the fallback author. (This was the known defect RD-DQ-2 and is now a hard assertion.)
+	prompt("realdocker-proj-0002b", "git first")
+	l := last()
+	for _, w := range []string{"status=ok", "log=ok", "add=ok", "commit=ok", "author=cirak-agent@workspace.invalid", "switch=ok", "branch=agent-branch", "cfg="+docker.GitConfigPath} {
+		if !strings.Contains(l, w) {
+			t.Errorf("git in the seeded workspace: want %q in: %s", w, l)
+		}
+	}
+	// Stop and Start, then a second commit on the branch the first run made
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := r.p.Start(ctx, id); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	prompt("realdocker-proj-0003", "git again")
+	if l := last(); !strings.Contains(l, "commit=ok") || !strings.Contains(l, "branch=agent-branch") || !strings.Contains(l, "a second change after the restart | a change by the run") {
+		t.Errorf("the second commit after a stop and a start: %s", l)
+	}
+	// a repository's own author wins over the fallback
+	prompt("realdocker-proj-0003b", "git own author")
+	if l := last(); !strings.Contains(l, "commit=ok") || !strings.Contains(l, "author=owner@example.invalid") {
+		t.Errorf("the repository's own author does not win: %s", l)
 	}
 	prompt("realdocker-proj-0004", "last commit")
-	if l := last(); !strings.Contains(l, "last commit: a change by the run") {
+	if l := last(); !strings.Contains(l, "last commit: a change under the repository author") {
 		t.Fatalf("the next run does not see the commit: %s", l)
 	}
 	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
 		t.Errorf("the project's own clone changed: %q", b)
 	}
-	// the Bridge reads the repository the run committed in (its object store belongs to the container user's uid)
-	out, err := exec.Command("git", "-c", "safe.directory=*", "-C", filepath.Join(wsDir, "work"), "log", "-1", "--format=%s").CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "a change by the run" {
-		t.Errorf("the Bridge cannot read the run's commit: %v %s", err, out)
+	// the Bridge still reads what the run committed (a ref and the working tree, no git of the host on the container's tree) and can delete the tree it seeded
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", ".git", "refs", "heads", "agent-branch")); err != nil || len(strings.TrimSpace(string(b))) != 40 {
+		t.Errorf("the Bridge cannot read the run's branch: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
+		t.Errorf("the Bridge cannot read the run's change: %q %v", b, err)
+	}
+	if err := os.RemoveAll(filepath.Join(wsDir, "work", ".git")); err != nil {
+		t.Errorf("the Bridge cannot delete the repository the run wrote: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(wsDir, "work", "src")); err != nil {
+		t.Errorf("the Bridge cannot delete the tree it seeded: %v", err)
 	}
 }
 

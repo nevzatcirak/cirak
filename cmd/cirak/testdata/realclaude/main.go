@@ -119,7 +119,7 @@ func run() int {
 	sh := func(script string) ([]byte, error) {
 		c := exec.Command("/bin/sh", "-c", script)
 		c.Dir = cwd
-		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		c.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1") // GIT_CONFIG_GLOBAL is the workspace's own (D133), as the container pins it
 		return c.CombinedOutput()
 	}
 	switch {
@@ -164,21 +164,51 @@ func run() int {
 		} else {
 			reply += "; found=false"
 		}
-	case (prompt == "commit a change" || prompt == "commit a change trusting the tree") && work:
-		trust := ""
-		if prompt != "commit a change" {
-			trust = "-c safe.directory=* " // the tree belongs to another uid (the Bridge's): git refuses it unless told
+	case strings.HasPrefix(prompt, "git ") && work:
+		// D133 (HOTFIX-GIT): plain git as the container user in the Bridge-owned tree, no -c safe.directory, no -c user.*: the workspace's own global configuration must make it work
+		rc := func(script string) string {
+			if _, e := sh(script); e != nil {
+				return "FAIL"
+			}
+			return "ok"
 		}
-		f, err := os.OpenFile(filepath.Join(cwd, "README.md"), os.O_APPEND|os.O_WRONLY, 0)
-		if err == nil {
-			_, err = f.WriteString("changed by the run\n")
-			_ = f.Close()
+		out := func(script string) string { o, _ := sh(script); return strings.TrimSpace(string(o)) }
+		change := func() {
+			if f, e := os.OpenFile(filepath.Join(cwd, "README.md"), os.O_APPEND|os.O_WRONLY, 0); e == nil {
+				_, _ = f.WriteString("changed by the run\n")
+				_ = f.Close()
+			}
 		}
-		o, cerr := sh("git " + trust + "-c user.name=run -c user.email=run@example.invalid commit -q -am 'a change by the run'")
-		reply = fmt.Sprintf("%s; changed=%v committed=%v %s", reply, err == nil, cerr == nil, strings.TrimSpace(string(o)))
+		switch prompt {
+		case "git first":
+			st := rc("git status --porcelain")
+			lg := rc("git log -1 --format=%s")
+			change()
+			ad := rc("git add -A")
+			cm := rc("git commit -q -m 'a change by the run'")
+			au := out("git log -1 --format=%ae")
+			sw := rc("git switch -c agent-branch")
+			reply = fmt.Sprintf("%s; git status=%s log=%s add=%s commit=%s author=%s switch=%s branch=%s cfg=%s", reply, st, lg, ad, cm, au, sw, out("git rev-parse --abbrev-ref HEAD"), os.Getenv("GIT_CONFIG_GLOBAL"))
+		case "git again":
+			change()
+			cm := rc("git commit -q -am 'a second change after the restart'")
+			reply = fmt.Sprintf("%s; git commit=%s branch=%s log=%s", reply, cm, out("git rev-parse --abbrev-ref HEAD"), strings.ReplaceAll(out("git log -2 --format=%s"), "\n", " | "))
+		case "git own author":
+			_ = rc("git config user.name 'Repo Owner' && git config user.email owner@example.invalid")
+			change()
+			cm := rc("git commit -q -am 'a change under the repository author'")
+			reply = fmt.Sprintf("%s; git commit=%s author=%s", reply, cm, out("git log -1 --format=%ae"))
+		}
 	case prompt == "last commit":
-		o, _ := sh("git -c safe.directory=* log -1 --format=%s")
+		o, _ := sh("git log -1 --format=%s")
 		reply += "; last commit: " + strings.TrimSpace(string(o))
+	case prompt == "make a read-only module cache":
+		d := filepath.Join(os.Getenv("GOMODCACHE"), "ro.example", "m@v1.0.0", "sub")
+		ok := os.MkdirAll(d, 0o755) == nil && os.WriteFile(filepath.Join(d, "x.go"), []byte("package x\n"), 0o444) == nil
+		for _, q := range []string{d, filepath.Dir(d), filepath.Dir(filepath.Dir(d))} {
+			ok = os.Chmod(q, 0o555) == nil && ok // Go's own module cache shape: a 0555 directory its owner cannot even empty
+		}
+		reply += fmt.Sprintf("; readonly cache=%v", ok)
 	case prompt == "what files are here":
 		names := ""
 		if es, err := os.ReadDir(cwd); err == nil {
