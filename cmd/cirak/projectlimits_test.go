@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/dashboard"
@@ -220,5 +222,16 @@ func TestRegistryRunsReadsTheProjectsMaxRunsAndIsZeroWhenItIsNotSet(t *testing.T
 	f := registryRuns(reg)
 	if f("a") != 7 || f("b") != 0 || f("c") != 0 || f("zz") != 0 {
 		t.Errorf("a %d b %d c %d zz %d", f("a"), f("b"), f("c"), f("zz"))
+	}
+}
+
+// task #2044 (source pin, as the catalog's): the Bridge's wiring gives the provider the source of a project's max_runs, or a console value would be stored and never counted.
+func TestTheWiringGivesTheProviderTheProjectsMaxRuns(t *testing.T) {
+	b, err := os.ReadFile("workspacebind.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "rt.Provider().SetProjectRuns(registryRuns(pw.reg))") {
+		t.Error("workspacebind.go does not give the provider the registry's max_runs")
 	}
 }
