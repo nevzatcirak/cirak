@@ -262,3 +262,41 @@ func TestTheCodeDirectoryIsPinnedWithTheMappedContainerUidAndNothingWider(t *tes
 		t.Errorf("the old directory was repaired: %v", f.setACLs)
 	}
 }
+
+// Review #2018 P3-3: PinCheck says which check of PinDirs refuses, as a closed word and never a path.
+func TestPinCheckNamesTheFirstCheckThatRefuses(t *testing.T) {
+	ok := pinnedFS(t)
+	if w := PinCheck(ok, state, wsA, tDaemon, tBridge, tCont); w != "" {
+		t.Fatalf("a pinned workspace: %q", w)
+	}
+	if w := PinCheck(ok, state, wsA, tBridge, tBridge, tCont); w != "uids" { // the daemon's user is the Bridge's own
+		t.Errorf("the daemon is the Bridge: %q", w)
+	}
+	work := state + "/" + string(wsA) + "/work"
+	idDir := state + "/" + string(wsA)
+	cases := []struct {
+		name, want string
+		spoil      func(f *fakeFS)
+	}{
+		{"the same uid for daemon and container", "uids", nil},
+		{"state dir of another mode", "state_dir_mode", func(f *fakeFS) { i := f.files[state]; i.Mode = os.ModeDir | 0o755; f.files[state] = i }},
+		{"id dir of another owner", "id_dir_owner", func(f *fakeFS) { i := f.files[idDir]; i.UID = 4242; f.files[idDir] = i }},
+		{"work of another owner", "dir_work_owner", func(f *fakeFS) { i := f.files[work]; i.UID = 4242; f.files[work] = i }},
+		{"work of another mode", "dir_work_mode", func(f *fakeFS) { i := f.files[work]; i.Mode = os.ModeDir | 0o755; f.files[work] = i }},
+		{"work a link", "dir_work_type", func(f *fakeFS) { i := f.files[work]; i.Mode |= os.ModeSymlink; f.files[work] = i }},
+		{"work with another access list", "dir_work_access_acl", func(f *fakeFS) { i := f.files[work]; i.Access = TraverseACL(tDaemon); f.files[work] = i }},
+		{"work with no default list", "dir_work_default_acl", func(f *fakeFS) { i := f.files[work]; i.Default = nil; f.files[work] = i }},
+	}
+	for _, c := range cases {
+		f := pinnedFS(t)
+		daemon := uint32(tDaemon)
+		if c.spoil == nil {
+			daemon = tCont
+		} else {
+			c.spoil(f)
+		}
+		if w := PinCheck(f, state, wsA, daemon, tBridge, tCont); w != c.want {
+			t.Errorf("%s: %q, want %q", c.name, w, c.want)
+		}
+	}
+}

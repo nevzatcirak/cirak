@@ -207,3 +207,34 @@ func TestTheRuntimeWiresTheInstallerIntoTheEnsurer(t *testing.T) {
 		t.Error("workspaceruntime.go does not give the ensurer the provider's PrepareTools")
 	}
 }
+
+// MERGE-2057 (task #2073): with named workspaces of a project (#2054) the question is per workspace AND agent: each workspace is asked about its own id and its own /work/<agent>.
+func TestTheInstallerIsAskedPerWorkspaceAndAgent(t *testing.T) {
+	r := newAgentRig(t)
+	r.e.bindTemplate = "go-worker"
+	type ask struct {
+		id  workspace.ID
+		dir string
+	}
+	r.e.setProjectMaxWorkspaces(func(string) int { return 2 })
+	var asks []ask
+	r.e.useTools(func(_ context.Context, id workspace.ID, dir string) (docker.ToolsReport, error) {
+		asks = append(asks, ask{id, dir})
+		return docker.ToolsReport{}, nil
+	})
+	ctx := context.Background()
+	_, id1, _, err := r.e.workDirNamed(ctx, seedProject, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, id2, _, err := r.e.workDirNamed(ctx, seedProject, "second", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id1 == id2 {
+		t.Fatal("two names, one workspace")
+	}
+	if len(asks) != 2 || asks[0] != (ask{id1, "/work/main"}) || asks[1] != (ask{id2, "/work/main"}) {
+		t.Errorf("asked %v, want (%s /work/main) then (%s /work/main)", asks, id1, id2)
+	}
+}

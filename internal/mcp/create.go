@@ -138,6 +138,7 @@ type WorkspaceView struct {
 	Reason  string // why the workspace lacks something: one of workspaceReasons, "" when it lacks nothing
 	Branch  string // the seed's recorded branch; "" when none
 	Agent   string // SHARE-1: the agent the session runs in; "" for a workspace that is not shared (layout 1 has the one agent main)
+	Name    string // SPLIT-1: the workspace's name in its project; "" or anything that is not a name is told as `main`
 	Dir     string // SHARE-1: the session's directory in the container's own terms, /work[/<agent>][/<subdirectory>]
 	CanPush bool   // seeded, a GitHub login in the profile and a template that is not untrusted
 	// WP5 (ADR-033 A1): this call seeded the workspace from the Bridge's clone and the refresh of that clone did not happen, so the files are the Bridge's copy as of RepoAgeSeconds ago.
@@ -157,6 +158,12 @@ type ProjectWorkspaces interface {
 // when agent is empty. A source without it serves no agent (a create with `agent` is refused).
 type ProjectAgentWorkspaces interface {
 	ProjectAgentWorkDir(ctx context.Context, root, agent, subdir string) (dir, workspaceID string, v WorkspaceView, err error)
+}
+
+// ProjectNamedWorkspaces is the workspace source of a project with several named workspaces (SPLIT-1, ADR-022 A2 slice 2): ProjectAgentWorkDir in the workspace of the name `name`,
+// `main` when it is empty, made when it does not exist up to the project's number (D136). A source without it serves only `main` (a create naming another workspace is refused).
+type ProjectNamedWorkspaces interface {
+	ProjectNamedWorkDir(ctx context.Context, root, name, agent, subdir string) (dir, workspaceID string, v WorkspaceView, err error)
 }
 
 // agentName is an agent's name (ADR-022 A2 2.1): a directory name of the workspace's work/, never a path.
@@ -210,6 +217,9 @@ func SafeBranch(b string) (name string, unknown bool) {
 // workspaceInfoOf builds the answer's object from the source's view: every word is checked against its closed set, so a source can never put free text in front of Chat.
 func workspaceInfoOf(id string, v WorkspaceView) *WorkspaceInfo {
 	w := &WorkspaceInfo{ID: id, State: v.State, Name: "main", Created: v.Created, Seeded: v.Seeded, CanPush: v.Seeded && v.CanPush}
+	if agentName.MatchString(v.Name) { // a workspace's name has an agent's shape (A2 3.1)
+		w.Name = v.Name
+	}
 	if agentName.MatchString(v.Agent) {
 		w.Agent = v.Agent
 	}
@@ -309,7 +319,10 @@ type CreateInput struct {
 	Project string `json:"project,omitempty"`
 	// Agent (SHARE-1, ADR-022 A2 3.2) names the agent of the project's workspace the session runs in: a name that is an agent is that agent's directory (a second session of it), a new name
 	// is a new agent (its own copy and branch), none is a new agent (the first one, `main`, for a workspace made now). Only with project.
-	Agent          string `json:"agent,omitempty"`
+	Agent string `json:"agent,omitempty"`
+	// Workspace (SPLIT-1, ADR-022 A2 3.2) names the project's workspace the session runs in: `main` (the default) or a further name, made when it does not exist, up to the number of
+	// workspaces the person set for the project in the console (D136). Only with project.
+	Workspace      string `json:"workspace,omitempty"`
 	Subdirectory   string `json:"subdirectory,omitempty"`
 	Title          string `json:"title,omitempty"`
 	IdempotencyKey string `json:"idempotency_key"`
@@ -558,6 +571,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	if a.Agent != "" && (a.Project == "" || !agentName.MatchString(a.Agent)) {
 		return nil, execution.Fail("INVALID_INPUT", "agent is a name of 1 to 16 lower-case letters, digits and dashes, and goes with project")
 	}
+	if a.Workspace != "" && (a.Project == "" || !agentName.MatchString(a.Workspace)) {
+		return nil, execution.Fail("INVALID_INPUT", "workspace is a name of 1 to 16 lower-case letters, digits and dashes, and goes with project")
+	}
 	if a.Project != "" {
 		// ADR-022 A1 section 6: a project name instead of a root. The root is built from the name by the binding layer; nothing else is accepted.
 		if a.Root != "" {
@@ -629,7 +645,7 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	// ADR-035 2.3: the harness is part of the request, so the same key with another harness is
 	// IDEMPOTENCY_CONFLICT (the default and an explicit opencode are the same request). The form is part of it too (review #1845 P3-1): a project and the root it resolves to are
 	// different requests, so one answer never replays as the other (the root form carries a path, the project form never does).
-	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness, "project:" + a.Project, "agent:" + a.Agent}, "\x00")))
+	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness, "project:" + a.Project, "agent:" + a.Agent, "workspace:" + a.Workspace}, "\x00")))
 	rec, owner, err := c.reg.reserve(keyHash, fp)
 	if err != nil {
 		return nil, err

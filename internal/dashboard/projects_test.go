@@ -22,8 +22,8 @@ type fakeProjectPages struct {
 func (f fakeProjectPages) ProjectPages(context.Context) (ProjectPagesModel, error) { return f.m, f.err }
 
 func projectRow(name string) ProjectPageRow {
-	return ProjectPageRow{Name: name, Remote: "acme/" + name, State: "cloned", Limits: [5]ProjectLimit{
-		{Value: 4096, Ceiling: 8192}, {Value: 2, Ceiling: 4, FromProject: true}, {Value: 1024, Ceiling: 4096}, {Value: 20, Ceiling: 200}, {Value: 0, Ceiling: 64},
+	return ProjectPageRow{Name: name, Remote: "acme/" + name, State: "cloned", Limits: [6]ProjectLimit{
+		{Value: 4096, Ceiling: 8192}, {Value: 2, Ceiling: 4, FromProject: true}, {Value: 1024, Ceiling: 4096}, {Value: 20, Ceiling: 200}, {Value: 0, Ceiling: 64}, {Value: 1, Ceiling: 16},
 	}}
 }
 

@@ -400,6 +400,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.sock = sock
 	fsx := realFS{FS: docker.OSFS(), sock: sock}
 	if err := fsx.SetACL(r.state, false, docker.TraverseACL(realDaemonUID)); err != nil {
 		t.Fatalf("the state directory cannot hold an access list on this runner: %v", err)
@@ -648,7 +649,8 @@ func realProjectBridgeApps(t *testing.T, appsName string) (r *e2eRig, project st
 	if err := os.Mkdir(githome, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
+	// the project may have two workspaces (D136, SPLIT-1): what the console sets; a case that opens only `main` is not changed by it
+	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned, Limits: &projects.Limits{MaxWorkspaces: 2}}}
 	wire = func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
 		rt.defaultTemplate = "go-worker"
 		b := wsbind.New(cloneRoot, []string{"acme"}, reg, rt.Registry(), nil)
@@ -656,6 +658,7 @@ func realProjectBridgeApps(t *testing.T, appsName string) (r *e2eRig, project st
 		cfg := &projects.Config{CloneRoot: cloneRoot, RegistryDir: githome, CloneMaxBytes: 1 << 30}
 		lc.setBindings(rt, b, 4, projectSeeder(rt, cfg, git, os.Getuid()))
 		rt.Ensurer().useBindings(b, rt.defaultTemplate, 4, "chat", bindAuditLine) // the production audit line, not a stub
+		rt.Ensurer().setProjectMaxWorkspaces(registryMaxWorkspaces(reg))          // as wireProjectBindings
 		if harness.RootAdmission() {
 			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
 		}
@@ -839,6 +842,83 @@ func TestRealDockerTwoAgentsOfAProjectShareOneContainer(t *testing.T) {
 	}
 }
 
+// TestRealDockerTwoWorkspacesOfAProjectWithTwoAgentsEach is SPLIT-1 (task #2047, ADR-022 A2 slice 2, D128, D136): the 2+2 split. create_session{project, workspace} makes a second
+// container of the project (`b`, the v2 id) next to `main`; two agents in each; all four write, each in its own copy, and no workspace sees another's files. A third name is refused at
+// the project's number (2, set as the console sets it). This case runs in CI only (a daemon is needed).
+func TestRealDockerTwoWorkspacesOfAProjectWithTwoAgentsEach(t *testing.T) {
+	r, project, cs, id, wsDir := realProjectBridge(t)
+	idB := namedWorkspaceIDForGen(realBridge, project, "b", 1)
+	dirOf := map[workspace.ID]string{id: wsDir, idB: filepath.Join(r.state, string(idB))}
+	type sess struct {
+		ws    workspace.ID
+		agent string
+		sid   string
+	}
+	var all []sess
+	for i, name := range []string{"main", "main", "b", "b"} {
+		c := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "workspace": name, "idempotency_key": fmt.Sprintf("realdocker-split-%04d", i+1)})
+		w, _ := c["workspace"].(map[string]any)
+		wantID, wantAgent := id, []string{"main", "a2"}[i%2]
+		if name == "b" {
+			wantID = idB
+		}
+		if w == nil || w["name"] != name || w["id"] != string(wantID) || w["agent"] != wantAgent || w["directory"] != "/work/"+wantAgent || w["seeded"] != true {
+			t.Fatalf("session %d: the workspace of the answer is %v, want %s agent %s of %s", i+1, c["workspace"], name, wantAgent, wantID)
+		}
+		all = append(all, sess{ws: wantID, agent: wantAgent, sid: c["session_id"].(string)})
+	}
+	if idB == id {
+		t.Fatal("b has main's id")
+	}
+	// two containers of one project, each with the project's limits
+	for _, w := range []workspace.ID{id, idB} {
+		if out := dockerQuiet("ps", "-a", "--filter", "name="+docker.ContainerName(w), "--format", "{{.Names}}"); strings.TrimSpace(out) != docker.ContainerName(w) {
+			t.Errorf("the container of %s: %q", w, out)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dirOf[w], "layout")); strings.TrimSpace(string(b)) != "2" {
+			t.Errorf("the layout of %s is %q", w, b)
+		}
+		if got := dockerQuiet("inspect", "-f", "{{.HostConfig.Memory}}", docker.ContainerName(w)); strings.TrimSpace(got) != "536870912" {
+			t.Errorf("the memory of %s: %q", w, got)
+		}
+	}
+	// all four write: each run writes made.txt in its own agent's copy
+	for i, s := range all {
+		x := rcall(t, cs, "send_prompt", map[string]any{"session_id": s.sid, "prompt": "write a file and run a command", "idempotency_key": fmt.Sprintf("realdocker-split-w%03d", i+1)})
+		if done := rawait(t, cs, x["execution_id"].(string)); done["state"] != "completed" {
+			t.Fatalf("the run of %s/%s: %v", s.ws, s.agent, done)
+		}
+		if b, err := os.ReadFile(filepath.Join(dirOf[s.ws], "work", s.agent, "made.txt")); err != nil || string(b) != "written by the run\n" {
+			t.Errorf("%s work/%s/made.txt: %q %v", s.ws, s.agent, b, err)
+		}
+		for _, o := range all[i+1:] { // nobody after this one has written yet: its file is in no other copy
+			if _, err := os.Stat(filepath.Join(dirOf[o.ws], "work", o.agent, "made.txt")); err == nil {
+				t.Errorf("the write of %s/%s shows in %s/%s", s.ws, s.agent, o.ws, o.agent)
+			}
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
+		t.Errorf("the project's own clone changed: %q", b)
+	}
+	// a third name is over the project's number: refused with the number and where it is set, and no container is made
+	res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "create_session", Arguments: map[string]any{"harness": "claudecode", "project": "api", "workspace": "c", "idempotency_key": "realdocker-split-0099"}})
+	var said []string
+	if res != nil {
+		for _, c := range res.Content {
+			if tc, ok := c.(*sdk.TextContent); ok {
+				said = append(said, tc.Text)
+			}
+		}
+	}
+	if txt := strings.Join(said, " "); err != nil || res == nil || !res.IsError || !strings.Contains(txt, "workspace_names_full") || !strings.Contains(txt, "2 workspaces") {
+		t.Errorf("a third name: %v %q", err, txt)
+	}
+	idC := namedWorkspaceIDForGen(realBridge, project, "c", 1)
+	if out := dockerQuiet("ps", "-a", "--filter", "name="+docker.ContainerName(idC), "--format", "{{.Names}}"); strings.TrimSpace(out) != "" {
+		t.Errorf("a refused name made a container: %q", out)
+	}
+}
+
 // knownDefect runs a step that is known to fail today because of a defect only a real host shows. While it fails the test logs the defect and goes on; the day the step passes the test
 // FAILS, so that the marker is removed and the step becomes an ordinary assertion.
 func knownDefect(t *testing.T, what string, step func() bool) {
@@ -1007,6 +1087,34 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	if err := r.p.Stop(ctx, id); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
+	// review #2018 P3-3: the first run of this case was refused with workspace_ownership by a full PinDirs on a workspace that had lived; which of its checks refused was not read. It is read now and
+	// written to the job's log (a closed word, never a path); an empty word means every check of PinDirs passes on the runner's real daemon and directories.
+	if cuid, err := r.p.ContainerUID(ctx, id); err != nil {
+		t.Logf("pin check of the lived workspace: no container uid: %v", err)
+	} else {
+		t.Logf("pin check of the lived workspace: %q (empty: every check passes)", docker.PinCheck(realFS{FS: docker.OSFS(), sock: r.sock}, r.state, id, realDaemonUID, uint32(os.Getuid()), cuid))
+		if i, err := (realFS{FS: docker.OSFS(), sock: r.sock}).Lstat(filepath.Join(wsDir, "work")); err == nil { // entries and ids only, never a path
+			t.Logf("work/: mode %v uid %d access %+v default %+v; expected access %+v default %+v", i.Mode, i.UID, i.Access, i.Default, docker.WorkACL(realDaemonUID, cuid), docker.WorkDefaultACL(uint32(os.Getuid()), cuid))
+		}
+	}
+
+	// P1-1 of #2043 (task #2051): rc.22 made the container with Memory and no MemorySwap, which a daemon that accounts swap stores as 2 x Memory. Make this one look so (docker update on the
+	// stopped container: the daemon stores the value as it does for a create), so that the re-make has the swap of rc.22 to undo besides the old parts folder: without the swap row of
+	// madeByAnotherRelease the start below answers workspace_work_body.
+	swapAccounted := strings.TrimSpace(dockerCLI(t, "", "info", "--format", "{{.SwapLimit}}")) == "true"
+	if swapAccounted {
+		mem := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.Memory}}", name))
+		var memN int64
+		if _, err := fmt.Sscan(mem, &memN); err != nil || memN <= 0 {
+			t.Fatalf("the memory of the container: %q %v", mem, err)
+		}
+		dockerCLI(t, "", "update", "--memory", mem, "--memory-swap", fmt.Sprint(2*memN), name)
+		if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.MemorySwap}}", name)); got != fmt.Sprint(2*memN) {
+			t.Fatalf("the container does not carry the swap of rc.22: %s, want %d", got, 2*memN)
+		}
+	} else {
+		t.Log("the daemon does not account swap: the swap of rc.22 is not part of this case")
+	}
 
 	// the upgrade: a second parts directory, the same tree; the Bridge's provider is made again over it
 	newApps := filepath.Join(filepath.Dir(oldApps), "apps-rc23")
@@ -1027,6 +1135,12 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	}
 	if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", `{{index .Config.Labels "`+docker.LabelBody+`"}}`, name)); got != "2" {
 		t.Errorf("the body label of the re-made container: %q", got)
+	}
+	if swapAccounted { // the re-made container has the swap of a create: the memory itself
+		mem := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.Memory}}", name))
+		if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.MemorySwap}}", name)); got != mem {
+			t.Errorf("the swap of the re-made container: %s, want its memory %s", got, mem)
+		}
 	}
 	if b, err := os.ReadFile(change); err != nil || string(b) != "not committed\n" {
 		t.Errorf("the uncommitted change in /work: %q %v", b, err)

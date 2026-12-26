@@ -13,8 +13,10 @@ import (
 
 type limitsPolicy struct {
 	templates *workspace.Templates
-	template  string // workspace.default_template
-	hostMiB   int    // workspace.host_memory_mib, or the default read at start-up; 0 = not checked
+	template  string      // workspace.default_template
+	hostMiB   int         // workspace.host_memory_mib, or the default read at start-up; 0 = not checked
+	hostGiB   int         // workspace.host_disk_gib, or the default read at start-up; 0 = not checked (SPLIT-1)
+	quota     func() bool // an xfs project quota bounds each workspace: the disk sum is not counted
 	records   func(context.Context) ([]workspace.Record, error)
 }
 
@@ -47,12 +49,18 @@ func (p limitsPolicy) check(project string, l projects.Limits) *projects.LimitsR
 	if err != nil {
 		return &projects.LimitsRefusal{Reason: "bad_value"}
 	}
-	if p.hostMiB <= 0 {
+	if p.hostMiB <= 0 && p.hostGiB <= 0 {
 		return nil
 	}
 	recs, err := p.records(context.Background())
 	if err != nil {
 		return &projects.LimitsRefusal{Reason: "bad_value"}
+	}
+	if r := p.checkDisk(project, recs, eff.DiskGiB); r != nil {
+		return r
+	}
+	if p.hostMiB <= 0 {
+		return nil
 	}
 	// the sum after the change: every other running workspace as it is, the project's running ones at the new value (one, when none of them runs: the workspace that will start)
 	other, cur, mine := 0, 0, 0
@@ -83,12 +91,45 @@ func (p limitsPolicy) check(project string, l projects.Limits) *projects.LimitsR
 	return nil
 }
 
+// checkDisk is the disk sum of a project's setting (ADR-022 A2 section 5.4, SPLIT-1): the disk_gib of every workspace that is not deleted, the project's own at the new value (one, when it
+// has none yet: the workspace a create will make), against workspace.host_disk_gib. A change that does not raise the sum is never refused for a sum it already had.
+func (p limitsPolicy) checkDisk(project string, recs []workspace.Record, disk int) *projects.LimitsRefusal {
+	if p.hostGiB <= 0 || (p.quota != nil && p.quota()) {
+		return nil
+	}
+	other, cur, mine := 0, 0, 0
+	for _, r := range recs {
+		if r.Status == workspace.StatusDeleted {
+			continue
+		}
+		d := r.Limits.DiskGiB
+		if d == 0 {
+			if t, ok := p.templates.Lookup(r.Template); ok {
+				d = t.DiskGiB
+			}
+		}
+		cur += d
+		if r.Binding.Project == project {
+			mine++
+		} else {
+			other += d
+		}
+	}
+	if mine == 0 {
+		mine = 1
+	}
+	if need := other + mine*disk; need > p.hostGiB && need > cur {
+		return &projects.LimitsRefusal{Reason: "disk_full", Field: "disk_gib", Limit: p.hostGiB, Need: need}
+	}
+	return nil
+}
+
 // projectLimitsCheck is the check the projects socket's limits route is given: nil without a workspace runtime (no docker provider: there is no container to limit, so the route is
 // `limits_disabled`, never a value stored that nothing would apply).
 func projectLimitsCheck(rt *workspaceRuntime) projects.LimitsChecker {
 	if rt == nil || rt.templates == nil || rt.registry == nil {
 		return nil
 	}
-	p := limitsPolicy{templates: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB, records: rt.registry.List}
+	p := limitsPolicy{templates: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB, hostGiB: rt.hostDiskGiB, records: rt.registry.List, quota: rt.diskQuota}
 	return p.check
 }

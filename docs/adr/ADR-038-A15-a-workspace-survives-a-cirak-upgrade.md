@@ -24,9 +24,9 @@ looked like decides only **whether** to replace it, never **what the new one has
 A container that is not the pinned body today is one of two things, and only the first may ever be replaced:
 
 - **made by another release of Cirak:** it is this Bridge's own (`cirak.workspace` is this workspace, `cirak.bridge` is this Bridge, `cirak.rights=work`) **and** it becomes exactly the pinned body
-  once the **known differences of earlier releases are undone**. The table of known differences is in the code (`madeByAnotherRelease`) and has three rows today: the **parts folder** under another path
+  once the **known differences of earlier releases are undone**. The table of known differences is in the code (`madeByAnotherRelease`) and has four rows today: the **parts folder** under another path
   (a read-only bind of `/opt/cirak` whose source differs **and is a sibling of the configured parts directory named as the installation names them, `apps` or `apps-<release>`**: a source anywhere else is somebody's own mount, "changed by somebody else", and is never replaced, so the evidence stays: review #2015 P3-1); the **`/tmp` of before D127 item 2** (`size=1g`, or what the daemon reports of it: `rw,noexec,nosuid,nodev,size=1g`); the **git configuration mount**
-  absent (before D133). At least one must have been undone. A release that changes the body adds its own row (and raises `BodyRevision`). **Prepared, not applied (#2022 is not in main):** the missing swap value of rc.22 is one more row of the same kind: `MemorySwap` absent or equal to no limit is undone by setting it to what #2022 sets at create (`MemorySwap = Memory`), with the memory, CPU and process values still the ones that release set; the replacement takes the limits from the record or the template (layout 1 stays layout 1), so the row and the `containerInfo` fields it reads are one small commit on top of #2022;
+  absent (before D133). At least one must have been undone. A release that changes the body adds its own row (and raises `BodyRevision`). **The fourth row, the swap of rc.22 (built with #2022, task #2051, P1-1 of #2043):** rc.22 made a work container with `Memory` and no `MemorySwap`, which a daemon that accounts swap stores as **2 x `Memory`**. A container whose `Memory` equals the limits in force **and** whose `MemorySwap` is exactly 2 x that counts as a difference of an earlier release, **alone too**, and is undone to the swap this host stores for the limit (`swapFor`: the memory, `MemorySwap = Memory`, where swap is accounted, -1 where it is not). Any other swap value (3 x, 1.5 x, -1 where swap is accounted, zero) or a `Memory` that is not the one in force is somebody else's change and stays `workspace_work_body`; the replacement takes its limits from the record or the template, and layout 1 and layout 2 stay what they are;
 - **changed by somebody else:** anything else that differs (a capability, another source, a writable parts mount, an unknown `/tmp`, another user's work directory), **or a known difference together
   with an unknown one**. It stays `workspace_work_body`, as today, and is never replaced.
 
@@ -87,7 +87,7 @@ by an explicit `cirak workspace apps gc` that lists what it would remove first. 
 
 ## 6. Item 6: the message until it is built (slice 1)
 
-`workspace_work_old` (closed word, `ReasonWorkOld`): "This workspace's container was made by another release of Cirak (its parts folder, its /tmp or its git setup differ from what this release makes), so no run starts
+`workspace_work_old` (closed word, `ReasonWorkOld`): "This workspace's container was made by another release of Cirak (its parts folder, its /tmp, its git setup or its swap differ from what this release makes), so no run starts
 in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. Stop the workspace and start it again: Cirak then makes the container again (what is in /tmp and any process left running are lost; the files, sessions and download cache are kept). If it is still refused after that, export what you need, then delete the workspace and create it again: the
 console's Delete or `cirak workspace delete` (delete is blocked while there are stashes or an unverified export)." The MCP answer of a refused run carries `workspace_work_old: <sentence>` (`runner.WorkOldSentence`);
 the console shows the same text for the word (`workspaceReasonSentences`); a test holds the two equal. ADR-038 A8's table gains the row.
@@ -104,7 +104,8 @@ the console shows the same text for the word (`workspaceReasonSentences`); a tes
 
 - **DQ-UP-1 (for the planner/maintainer).** The stable parts path: way 1, 2 or 3 of section 5. Recommendation 3, with 1 as the fallback; 2 only if the maintainer accepts a symlink in `checkAppsDir`.
 - **DQ-UP-2 (decided by task #2017, "it is wanted in rc.23").** The Bridge **replaces a stopped workspace's container by itself** at its next start (the person typed nothing); it deletes a container, never data. The audit line
-  (`transition=remake`, one of `remade`, `completed`, `rolled_back`, `stray_removed`) is built; the **console's notice before the start is not built** (open: slice 2b).
+  (`transition=remake`, one of `remade`, `completed`, `rolled_back`, `stray_removed`, or `refused_<check>`: section 11) is built; the **console's notice before the start is not built** (open: slice 2b).
+- **DQ-UP-4 (for the planner, found by #2040).** `GrantTree` sets the default list as the access list of `work/` itself, so a seeded workspace no longer has the shape `PinDirs` pins (section 11). Which one changes?
 - **DQ-UP-3 (for the planner).** `cirak upgrade` and the Claude binary: it must be supplied to rebuild the parts. Remember the operator's last path, or ask for it each time?
 
 ## 9. The slices
@@ -124,3 +125,13 @@ cannot be run is not added blind.
 Nothing was run against a Docker daemon (none may be contacted from here); the classification is proved against the fake daemon, which reports what the real one reports for the fields used (`Mounts`, `HostConfig.Tmpfs`,
 `Config.Labels`), UNVERIFIED for the exact `Tmpfs` strings of a real rc.21 container (`size=1g` and `rw,noexec,nosuid,nodev,size=1g` are the two forms the repository's own tests use). `RENAME_EXCHANGE` and the daemon's rename were
 not tried.
+
+## 11. The cause of the `workspace_ownership` of the first real-Docker run (#2018 P3-3, found on the CI runner)
+
+The first run of the real-Docker case (#2034) was refused with `workspace_ownership` by a second full `PinDirs`; the directory was not named. A re-made container now writes `outcome=refused_<check>` in its audit line when it is refused for ownership, and `PinDirs` has a sibling, `PinCheck`, that returns the word of the first check that refuses (`dir_<name>_<missing|make|type|mode|owner|access_acl|default_acl>`, `state_dir_…`, `id_dir_…`, `settings_file`, `git_file`, `secret_path`; closed, never a path). The real-Docker case logs `PinCheck` of the workspace after it has lived, and the access list of `work/` beside the expected one. Read on the runner's real daemon (run 51996375401, head `c4d89ac966`):
+
+- `PinCheck` = **`dir_work_access_acl`**: only the access list of `work/` differs; mode 0770 and the owner are as pinned.
+- The access list of `work/` is **the default list**: `user:<bridge>:rwx` and `user:<container>:rwx`, mask `rwx`. The entry the create gives it, `user:<daemon>:--x`, is gone. The default list is as pinned.
+- The writer that sets an access list equal to the default list on `work/` is `GrantTree` (`seed.go` calls it on `work/` after the clone): it sets `dirList` as both the access and the default list of every directory it visits, **including the root**. So a workspace whose project was seeded no longer has the shape `PinDirs` verifies, and a second full `PinDirs` on it refuses. This is why re-make verifies the directories of a lived workspace by owner and type only and re-pins only the two files (§4).
+
+This is read on a runner, where the "daemon" is a stand-in (a socket proxy, uid 1005 that owns nothing); it is **not** known from here whether, on a host with a real rootless daemon, the missing `daemon:--x` on `work/` matters to the bind mount (the daemon reaches `work/` through the traversal entries of `<state_dir>/<id>`, and the container's user holds `rwx`). It is a **DESIGN-QUESTION** for the planner (not decided here): should `GrantTree` leave the root's own access list as `PinDirs` pins it (only the default list and what is below), or is the access list of a seeded `work/` meant to be the default list and `PinDirs` the thing to be relaxed for a workspace that has lived?
