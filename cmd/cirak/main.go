@@ -51,6 +51,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "token" {
 		os.Exit(runToken(os.Args[2:], productionTokenDeps(envOnly)))
 	}
+	// ADR-039 S1 (A1): the grant store's own commands; they read no configuration and touch only the store file.
+	if len(os.Args) > 1 && os.Args[1] == "oauth" {
+		os.Exit(runOAuth(os.Args[2:], os.Stdout, os.Stderr, time.Now))
+	}
 	// ADR-029 S3: the user service commands read the same effective configuration as the daemon, after the
 	// ADR-026 conflict rule. They never need --config (the default discovery is used), never run a shell and
 	// never run as root.
