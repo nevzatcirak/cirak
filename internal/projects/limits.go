@@ -1,11 +1,13 @@
 package projects
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
+	"time"
 )
 
 // Limits are a project's limits (ADR-022 A2 section 5.1, LIMITS-1): applied to every workspace of the project, set by the operator in the console and never through Chat. A zero field
@@ -129,6 +131,20 @@ type LimitsRefusal struct {
 	Need   int
 }
 
+// LimitsEffect says what the application of a project's limits to its existing workspaces did (LIMITS-2): changed at once, waiting for a stop (a lower memory), or not changed (the daemon
+// refused, the host sum would be passed, the workspace is unreachable).
+type LimitsEffect struct {
+	Now     int `json:"now"`
+	Waiting int `json:"waiting"`
+	Failed  int `json:"failed"`
+}
+
+// LimitsApplier brings the existing workspaces of a project to its stored limits; it is bounded by the context it is given.
+type LimitsApplier func(ctx context.Context, project string) LimitsEffect
+
+// limitsApplyTimeout bounds the whole application to one project's workspaces: the answer of the console's request does not wait for a slow daemon beyond it.
+const limitsApplyTimeout = 12 * time.Second
+
 // LimitsChecker decides whether the limits may be set on the project: nil means yes.
 type LimitsChecker func(name string, l Limits) *LimitsRefusal
 
@@ -172,7 +188,17 @@ func (h *consoleHandler) setLimits(w http.ResponseWriter, a ConsoleAudit, name s
 	a.Outcome = "limits_set"
 	h.audit(a)
 	e, _ := h.reg.Get(name)
-	h.write(w, http.StatusOK, map[string]any{"project": e})
+	out := map[string]any{"project": e}
+	if h.apply != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), limitsApplyTimeout)
+		eff := h.apply(ctx, name)
+		cancel()
+		if eff.Now < 0 || eff.Waiting < 0 || eff.Failed < 0 || eff.Now > 1<<16 || eff.Waiting > 1<<16 || eff.Failed > 1<<16 {
+			eff = LimitsEffect{}
+		}
+		out["applied"] = eff
+	}
+	h.write(w, http.StatusOK, out)
 }
 
 var limitFieldShape = regexp.MustCompile(`^(memory_mib|cpus|pids|disk_gib|max_runs)$`)
