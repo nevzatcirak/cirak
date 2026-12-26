@@ -20,7 +20,7 @@ file of the maintainer's (none was seen).
 |---|---|---|---|
 | 1 | Where a stack runs | **The Bridge runs it**, in the workspaces' rootless daemon, from a closed translation of Compose, through its own allowlisted Engine calls; a private internal network per stack | the Docker socket in a workspace; Docker-in-Docker; Sysbox; rootless Docker or Podman inside the workspace |
 | 2 | Which Compose | A **closed subset**; every other key is a named refusal **before** any start (`cirak stack check`, offline) | a silent drop; a partial start |
-| 3 | A module under work | The agent's workspace **answers under the service's name** through a small Cirak-owned **forwarder** per replaced service; a change set switches modules one by one | joining the workspace to the stack network and moving aliases by hand |
+| 3 | A module under work | The agent's workspace **answers under the service's name** through a small Cirak-owned **forwarder** per replaced service; a change set switches modules one by one | joining the workspace to the stack network and moving aliases by hand; (**STACK-DQ-ISO**: workspaces seeing each other is a question, section 3.1) |
 | 4 | One stack or several | **One stack running at a time** per host by default, a stack per change set when memory allows; its data and a baseline are the stack's own | a shared database between change sets |
 | 5 | Secrets, images, architecture | Names in Compose, values from the console's store; the operator **prepares** (pulls and pins by digest) before the first start; a wrong architecture is said **before** | a value in Chat; a pull at every start |
 | 6 | Seeing it | An entry host per stack (A5's way in), a read-only **stack view** service the agents `curl`, a **run record** of what was tried together | logs in the prompt; an unrecorded run |
@@ -29,7 +29,7 @@ file of the maintainer's (none was seen).
 ## 1. The stack: where it runs, and why not in the workspace
 
 **Facts.** A workspace is one container with the body of ADR-038 7.3 (every capability dropped, read-only root, no-new-privileges since A8, limits, a numeric non-root user), one internal network
-(`--internal`, so no route out and workspaces cannot reach each other) and an egress proxy for its allowlist (ADR-038 section 3 row 6, 7.3, 7.4). The daemon is **rootless**, under the dedicated user
+(`--internal`, so no route out and workspaces cannot reach each other; section 3.1 is the one place this record changes that, as a question) and an egress proxy for its allowlist (ADR-038 section 3 row 6, 7.3, 7.4). The daemon is **rootless**, under the dedicated user
 `cirak-ws`, never the rootful one (Q1). The Bridge talks to it through an **allowlist** of Engine calls (`internal/workspace/docker/engine.go`: the container, network and exec calls of the
 workspace's own names); the image is **inspected and never pulled** (ADR-038 section 6, Create). A workspace has no Engine socket.
 
@@ -61,7 +61,7 @@ replaced by the stack's own. A definition that names a file outside the reposito
 Accept a **closed list** of keys and values; refuse the rest **by name, before a single container is made**. `cirak stack check <stack.yaml>` runs the translation **offline** (no daemon, no network, no
 image pulled) and prints, per service, what it accepts and what it refuses and why, in the same words the console shows. It is the first thing built (section 8) because it needs nothing of the host and
 it tells the maintainer, on his real files, what his stack would need. The Compose semantics below are from memory of the specification, **UNVERIFIED** here: the one page read (the services reference)
-documents only part of the keys.
+documents only part of the keys. **Which decisions rest on that memory** are marked **†** in the table: a refusal does not (a key that is refused by name is refused whatever Compose does with it); an acceptance does, and `cirak stack check` (S2), run on real files, is what turns † into a fact.
 
 ### 2.2 The table
 
@@ -71,23 +71,23 @@ documents only part of the keys.
 | `build` | **refused in the first slices** | a build runs arbitrary `RUN` commands with a network; it is a second sandbox. Later: Cirak builds from the repository's Dockerfile with no network except the proxy and a time bound (section 8, S8) |
 | `command`, `entrypoint`, `working_dir`, `init`, `stop_signal`, `stop_grace_period` | accepted | bounded in length |
 | `environment`, `env_file` | accepted; values may be literal **or** `${secret:NAME}`; an `env_file` only **inside** the repository | a literal that looks like a secret is **warned**, not guessed |
-| `secrets` (Compose) | accepted as names of the console's store (section 5) | the file is written by the Bridge 0400 into a per-service directory mounted read-only at `/run/secrets/<name>` |
+| `secrets` (Compose) † | accepted as names of the console's store (section 5) | the file is written by the Bridge 0400 into a per-service directory mounted read-only at `/run/secrets/<name>` |
 | `ports` | **container ports only** become the service's declared ports; a **host** port is refused | the host's ports belong to the console and the gateway; the entry (section 6) is how a person reaches it |
 | `expose` | accepted | informational |
 | `networks` | accepted only as the stack's one network, with `aliases` | an `external` network is refused: the stack is the network |
 | `container_name` | **refused, with a rename** | the name is the Bridge's (`cirak-sk-<id>-<service>`); inside, the **service name** and its `aliases` resolve, which is what clients use |
-| `extra_hosts` | accepted **only** when the address is another service of the stack (becomes an alias); a host IP is refused | the "fixed host IP for the public name" becomes `hosts: {login.example.test: gateway}` (an alias of the entry service inside the network) |
+| `extra_hosts` † | accepted **only** when the address is another service of the stack (becomes an alias); a host IP is refused | the "fixed host IP for the public name" becomes `hosts: {login.example.test: gateway}` (an alias of the entry service inside the network) |
 | `volumes` | a **named volume** of the stack (section 4); a **bind** only of a path **inside the repository checkout, read-only** (for example SQL init scripts); `docker.sock`, any other host path and `tmpfs` over 256 MiB refused | `/var/run/docker.sock` is refused with the **gateway answer** below |
-| `depends_on` | accepted with the three conditions (`service_started`, `service_healthy`, `service_completed_successfully`: **UNVERIFIED**, the page read shows only `service_healthy`) | the order of start and the one-shot jobs (migrations, client bootstrap) |
-| `healthcheck` | accepted, bounded interval and timeout | needed for `service_healthy` and for the stack view |
-| `restart` | `no`, `on-failure` (bounded retries) | `always` is refused: a stack is stopped when idle |
-| `deploy.resources`, `mem_limit`, `cpus`, `pids_limit` | accepted as **requests**, clamped by `stack.max_*` | the sum is checked at start (section 4.2) |
-| `user` | numeric, not root **unless the image's own is root** (many database images start as root and drop) | the rootless daemon maps container root to a subordinate id; it is not host root |
+| `depends_on` † | accepted with the three conditions (`service_started`, `service_healthy`, `service_completed_successfully`: **UNVERIFIED**, the page read shows only `service_healthy`) | the order of start and the one-shot jobs (migrations, client bootstrap) |
+| `healthcheck` † | accepted, bounded interval and timeout | needed for `service_healthy` and for the stack view |
+| `restart` † | `no`, `on-failure` (bounded retries) | `always` is refused: a stack is stopped when idle |
+| `deploy.resources`, `mem_limit`, `cpus`, `pids_limit` † | accepted as **requests**, clamped by `stack.max_*` | the sum is checked at start (section 4.2) |
+| `user` † | numeric, not root **unless the image's own is root** (many database images start as root and drop) | the rootless daemon maps container root to a subordinate id; it is not host root |
 | `cap_add` | only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`, `NET_BIND_SERVICE`; `cap_drop: ALL` is the default | what entry scripts of database images need, nothing wider |
 | `read_only` | default **true** where the image allows; a service may declare `read_only: false` with a named writable volume | |
 | `privileged`, `devices`, `security_opt`, `sysctls`, `pid`, `ipc`, `userns_mode`, `cgroup_parent`, `network_mode`, `runtime`, `ulimits` over a bound | **refused** | each is a way out of the floor |
 | `platform` | `linux/arm64` accepted; `linux/amd64` on an arm64 host **refused unless emulation is enabled by the operator** (section 5.3) | |
-| `profiles`, `extends`, `include`, `x-*` | `profiles` and `extends`/`include` resolved **inside the repository** with a depth and size bound; `x-*` ignored | |
+| `profiles`, `extends`, `include`, `x-*` † | `profiles` and `extends`/`include` resolved **inside the repository** with a depth and size bound; `x-*` ignored | |
 | `labels` | a label starting with `cirak.` is **refused**; others are stored, not interpreted | a label must not forge the Bridge's `cirak.*` labels |
 | `logging`, `deploy.replicas > 1`, `scale` | `logging` driver dropped (the Bridge's own bounded log is used); replicas fixed to 1 | |
 
@@ -103,7 +103,7 @@ recommendation:
 
 ### 2.3 What every service gets
 
-Capabilities dropped (plus the six above if asked), no-new-privileges, pid, memory and CPU limits, a bounded json log, **no network but the stack's**, restart `no`/`on-failure`, a numeric user. Images
+Capabilities dropped (plus the six above **if the stack definition asks; only the definition, in the repository or the operator's templates directory, ever asks: never a prompt, a Chat tool or a console field**, and `cirak stack check` prints each one asked), no-new-privileges, pid, memory and CPU limits, a bounded json log, **no network but the stack's**, restart `no`/`on-failure`, a numeric user. Images
 that cannot run under this floor (a `chown` of their data directory on every start, a service that needs a capability not listed) fail at start with the **service name and the reason** in one line;
 a named profile per such image may be added to the catalog (section 8, S1) after a review, never from a repository's file.
 
@@ -117,10 +117,10 @@ A **switch** is a rewrite of that record: no container restarts, no alias moved 
 Why a forwarder and not "the workspace joins the stack network under the service's alias":
 - two modules in **one** workspace (SHARE-WS, #1932: several agents of a project in one container, or split over several) would both want port 8080 on one address; the forwarder remaps
   `alias:8080` to `workspace:3001` and `workspace:3002`;
-- the workspace never has to be **on** the stack network for the service side; only the **test runner** direction needs it (below), which is a separate and narrower decision;
+- no workspace is ever **on** the stack network itself: the test runner direction uses forwarders too (`reach`, 6.3);
 - the switch is atomic and visible; a Docker alias is not.
 
-**The workspace's side.** The agent runs its module in its workspace (a dev server, as D122 allows: a process left behind is found by the next prompt). The workspace must be able to be *reached* by the forwarder, so the workspace container is joined (after its create, as its egress network is, ADR-038 section 6) to a second, narrow network
+**The workspace's side** (**Option A** of section 3.1, **STACK-DQ-ISO**: written as A because it is the shorter text; B changes only which network the forwarder joins). The agent runs its module in its workspace (a dev server, as D122 allows: a process left behind is found by the next prompt). The workspace must be able to be *reached* by the forwarder, so the workspace container is joined (after its create, as its egress network is, ADR-038 section 6) to a second, narrow network
 **`cirak-sk-<id>-mods`** that holds **only the forwarders and the workspaces of the change set, not the services**. A forwarder is on **two** networks: the stack's (where it holds the service's alias,
 so the other services call it by the name they always used) and `mods` (where it reaches the workspace). A workspace on `mods` therefore reaches the forwarders and the other workspaces of the change
 set, and **not the database or the broker**. A module that must call a service itself (the module under work is a client of the database) gets a forwarder **in the other direction**
@@ -138,6 +138,33 @@ already use).
   (asked **through the exec relay as the workspace's own user**, `git rev-parse HEAD`; the Bridge never runs git on a `work/` directory on the host, A1 WP2's rule), for every ready service the **image
   digest**, the time, and the result the agent reports (an exit code and a one-line summary). The console and Chat show "tried together: A@abc1234 + B@def5678 + ready images";
 - **two change sets at once:** section 4.3.
+
+### 3.1 What this changes in earlier records, and the two ways (STACK-DQ-ISO)
+
+**This section changes ADR-038 and A5; it is not decided.** ADR-038 7.3 and 7.4 give every workspace **its own internal network**, so **a workspace cannot reach another workspace**, and the Engine
+allowlist (`internal/workspace/docker/engine.go`, `allowed`, `connectBodyOK`) lets the Bridge connect **one** thing to a network: the workspace's **own egress proxy**,
+`POST /networks/cirak-eg-<id>/connect` with exactly `{"Container":"cirak-px-<id>"}`. The mechanism above (**Option A**) puts the workspaces of a change set on one **`mods`** network, so it breaks both.
+Two ways, to be chosen by the maintainer:
+
+| | **Option A: the workspaces join `mods`** (the mechanism of section 3 as written) | **Option B: the forwarder joins the workspace's own network** |
+|---|---|---|
+| Who reaches whom | every workspace of the change set reaches **every other workspace** of it on **every port**, and the forwarders | a workspace reaches **only the forwarders** that were joined to its network, on the forwarded ports; **workspaces still cannot reach each other** |
+| Exception to ADR-038's isolation | **yes**: "workspaces cannot reach each other" is false inside a change set | **none for workspaces**; a Cirak-owned forwarder (no shell, read-only root, no capability) is a second occupant of the workspace's network, beside its proxy |
+| Allowlist change | new route `POST /networks/cirak-sk-<sid>-mods/connect` with the body **exactly** `{"Container":"cirak-ws-<wid>"}` (or `{"Container":"cirak-sk-<sid>-fwd-<name>"}`), one key, **no `EndpointConfig`, no `Aliases`, no `IPAMConfig`** (a workspace cannot take a service's alias; the forwarders get their aliases at create time); a function `connectModsBodyOK` beside `connectBodyOK`, which stays as it is; and `POST /networks/cirak-sk-<sid>-mods/disconnect` with exactly `{"Container":"cirak-ws-<wid>"}` and no `Force`; `<sid>` is `stk_` and 26 base32 characters | new route `POST /networks/cirak-ws-<wid>/connect` with the body **exactly** `{"Container":"cirak-sk-<sid>-fwd-<name>","EndpointConfig":{"Aliases":["<service>"]}}` (the one place an alias is allowed: a Cirak-owned forwarder, the service's own name, a checked name) and its `disconnect` of the same container; **no** route that joins a workspace to anything |
+| What the Bridge checks before it calls (not part of the allowlist, which is syntactic) | `<wid>` is named in the change set of that stack, the owner is the same, the network carries this Bridge's labels | the forwarder is of a stack whose change set names that workspace |
+| Cost | one `mods` network per change set, one forwarder per replaced service | one forwarder **per service and per workspace** (a static binary: a few MiB each), and more allowlist lines |
+
+**What the exception costs under A (the row in section 7):** a workspace of the change set (prompt-injected, or running a hostile dependency) reaches the **dev server, the debug port and the code-server
+port of the others** (code-server and OpenCode are behind a password, which it may try), and a request sent **through** another workspace's service uses **that** workspace's egress list, which may be
+wider than its own. The stack is already "one trust domain with the modules under work" (section 3), so A adds the workspaces **to each other**, not to the services; it is limited to the
+workspaces the person put in **one change set**, of one owner, **trusted repositories and prompts only**.
+
+**The end-to-end switch (6.3) no longer joins a workspace to the stack network.** It used a second exception (the whole stack, the database and the broker, reachable from a workspace). Changed here: a test
+runner reaches **only the services listed in `reach`** (typically the entry), through the same kind of forwarder (on `mods` under A, on the workspace's own network under B), so no workspace is ever
+connected to the stack network `cirak-sk-<id>` itself, and the allowlist has no route for it.
+
+**Recommendation (STACK-DQ-ISO, section 10): Option B**, because it keeps the rule of ADR-038 that workspaces cannot reach each other and costs only more small containers; **A if the maintainer wants
+fewer containers and accepts that workspaces of one change set see each other.** Nothing here is built; S5 (forwarders, one module) waits for the answer, because the first allowlist line depends on it.
 
 ## 4. One stack for all, or one per group
 
@@ -171,7 +198,7 @@ template, **no** edit of the definition and **no** secret). A person who is not 
 Compose names a secret (`${secret:CONFIG_REPO_TOKEN}` or a `secrets:` entry); the **value** is kept by the console's store (the place ADR-038 A4 keeps accounts' tokens; a **generic named secret** is a
 new use of it and is built in S3: **UNVERIFIED** that the store as it is can hold arbitrary names) and is written by the Bridge into the per-service directory 0400, owned by the service's user,
 mounted at `/run/secrets/<name>`; for an image that only reads environment variables the Bridge puts the value in the **create body's `Env`**, which the daemon user and `docker inspect` can read (the
-same trust as the workspace's own create body today, and **stated**). A value is **never** in Chat, in the answer of a tool, in the audit line (the name is), in the run record or in `stack.json`. The
+same trust as the workspace's own create body today, and **stated**). A value is **never** in Chat, in the answer of a tool, in the audit line (the name is), in the run record or in `stack.json`, and **the audit line and the run record never print a create body** (an `Env` included): they carry names, digests and counts. The
 stack view redacts **known values** from logs by exact match, a **best effort** (a derived value, such as a base64 of the secret, is not caught: stated).
 
 ### 5.2 Private images and the pull
@@ -197,7 +224,7 @@ reach those paths) and compares. A service whose image has **no arm64** build is
 
 The stack's `entry` service has a web face at `stk--<label>.<ws domain>` (the host scheme of A5, section 1: one DNS level under the workspace domain; `<label>` the stack id after `stk_`), through the
 **same** way in: Traefik wildcard router, the gate's login ticket and `__Host-` cookie, **one Bridge forwarder socket** to the stack's entry, **no** identity header on the stack host. Other services
-marked `web: true` in the definition get `<service>--<label>`. A service that is not marked is **not** reachable from the browser. **Public** exposure of a stack is out of scope (A5's public port
+marked `web: true` in the definition get `<service>--<label>`. A service that is not marked is **not** reachable from the browser. **No clash with A5's names** (`<port>--<label>`, `code--<label>`, `pub--<token>`): the stack's label is the 26 characters after `stk_`, a workspace's the 26 after `ws_`, both random, and the Bridge keeps **one table of hosts**; a stack host that is already in it is refused at start, the prefix `stk--` is reserved, and a service marked `web: true` whose name is `code`, `pub`, `stk` or only digits is refused by `cirak stack check`. **Public** exposure of a stack is out of scope (A5's public port
 rules do not apply; none is proposed).
 **Names that must be the same inside and outside** (an OAuth2 issuer, a login redirect): the definition's `hosts` makes the public name resolve **inside** the network to the entry service. Whether a
 service of the maintainer's needs **https** between services for that name (a private CA) is a question (DQ-S4); until answered the record assumes http inside.
@@ -210,9 +237,9 @@ workspace uses `curl`. **No mount is added to a running workspace** (Docker cann
 
 ### 6.3 End-to-end tests, and idle
 
-A test runner (a browser driver, an HTTP suite) runs **in the agent's workspace**, as every other command (A8). For it to reach services the workspace needs the **stack network**; the record's
-default is that the **test runner direction is a separate switch** per change set (`e2e: true`): the workspace is then joined to `cirak-sk-<id>` itself, on the same trust basis as above, and the
-run record notes that it was. A stack is **stopped when idle**: no joined workspace running, no connection through the entry for `stack.idle_stop_minutes` (default 30); a stop keeps the volumes and
+A test runner (a browser driver, an HTTP suite) runs **in the agent's workspace**, as every other command (A8). For it to reach services it needs **forwarders in the other direction** (`reach`, section 3), **never the stack network itself** (section 3.1: no workspace is connected to `cirak-sk-<id>`); the record's
+default is that the **test runner direction is a separate switch** per change set (`e2e: true`) that adds the entry service (and what the definition lists) to `reach`, on the same trust basis as above, and the
+run record notes that it did. A stack is **stopped when idle**: no joined workspace running, no connection through the entry for `stack.idle_stop_minutes` (default 30); a stop keeps the volumes and
 the records, and the console says "stopped, idle".
 
 ## 7. Threats
@@ -228,6 +255,7 @@ the records, and the console says "stopped, idle".
 | an image pulled by a start | start never pulls; prepare pins by digest | a daemon-fake that fails any pull at start |
 | a stack that eats the host | `max_running`, the memory sum, the disk watermark counting the stack's volumes, idle stop | the refusal tests |
 | a hostile repository's Compose | trusted repositories only; the offline check reads files inside the repository only, bounded | the check's size and depth bounds |
+| a workspace reaches another workspace of the change set (**STACK-DQ-ISO**, section 3.1) | **Option B: cannot**: a workspace sees only the forwarders joined to its own network. **Option A: stated exception**, limited to the workspaces of one change set of one owner, an `--internal` network, no route that joins a workspace to the stack network, a body with no alias; trusted repositories and prompts only | golden bodies for `connectModsBodyOK` (or the workspace-network route): only the one exact body passes; a test that **no** allowed call joins a workspace container to `cirak-sk-<id>` |
 | the module under work attacks the services | **not stopped** (one trust domain, section 3); trusted repositories and prompts only | stated in the console's confirmation |
 
 ## 8. Slices and the order
@@ -262,9 +290,12 @@ the memory of the maintainer's twelve containers are **unknown**.
 - **DQ-S4. The public name of your login page and OAuth2 server:** must services talk to each other by that name over **https**? (We can make the name resolve inside the stack; https between services
   needs a private certificate.) Recommendation: http inside the stack, https only at the entry, if your OAuth2 server allows it.
 - **DQ-S5. Private images and the configuration service's token:** from which registry, and is **one read-only token** acceptable? Recommendation: one token per registry host, stored by name in the console.
-- **DQ-S6 (for the planner, a rule of an earlier record).** ADR-038 says the Bridge **never pulls** an image; a stack needs `prepare` (section 5.2) to pull, by the operator's command, digest-pinned,
+- **STACK-DQ-ISO (for the maintainer, it changes an earlier record: ADR-038 7.3/7.4 "workspaces cannot reach each other", and the Engine allowlist of `connectBodyOK`).** Several of your agents'
+  workspaces take part in one change set. **May they see each other** (Option A, fewer containers), **or must each stay alone and only a small Cirak program of ours reach it** (Option B, more containers,
+  the rule stays)? Section 3.1 has the exact calls and bodies of both. Recommendation: **B**. Until you answer, no slice that joins anything to a workspace's network (S5, S6) is built.
+- **DQ-S6 (for the planner, a rule of an earlier record).** ADR-038 **section 6, "Create"** ("the image is inspected and never pulled") says the Bridge **never pulls** an image; the rule changed is that one; a stack needs `prepare` (section 5.2) to pull, by the operator's command, digest-pinned,
   bounded, audited. **Question: may the Bridge pull for a stack under those limits?** Recommendation: yes.
-- **DQ-S7 (for the planner).** The helper catalog (S1) is **reviewed code**, one profile per image (section 2.3). **May an operator add an entry to the catalog by a file** (a digest and the six
+- **DQ-S7 (for the planner).** It changes no rule of an earlier record, it is a rule of this one (2.3 and S1). The helper catalog (S1) is **reviewed code**, one profile per image (section 2.3). **May an operator add an entry to the catalog by a file** (a digest and the six
   capabilities at most), or only by a Cirak release? Recommendation: by a release, until S3.
 
 ## 11. What was read
