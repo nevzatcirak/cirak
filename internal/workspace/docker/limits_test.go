@@ -144,3 +144,33 @@ func TestADisksValueAtStartIsTheRecordedOne(t *testing.T) {
 	r.fs.free = 150 << 30
 	wantErr(t, r.p.Start(ctx, wsA), workspace.CodeUpstream, workspace.ReasonQuota)
 }
+
+func TestASumThatEqualsTheHostBoundIsAllowedAndOneMebibyteOverIsNot(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		bound int
+		ok    bool
+	}{{8192, true}, {8191, false}} {
+		r := newRig(t, func(cfg *Config) {
+			cfg.CheckRoot = func(context.Context, string) error { return nil }
+			cfg.HostMemoryMiB = c.bound
+		})
+		b := spec
+		b.ID, b.Root = wsB, "/srv/work/other"
+		for _, s := range []workspace.Spec{spec, b} {
+			if _, err := r.p.Create(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.p.Start(ctx, wsA); err != nil && c.bound >= 4096 {
+			t.Fatalf("bound %d, first start: %v", c.bound, err)
+		}
+		err := r.p.Start(ctx, wsB) // 4096 + 4096 = 8192
+		if c.ok && err != nil {
+			t.Errorf("bound %d: the sum equals the bound: %v", c.bound, err)
+		}
+		if !c.ok {
+			wantErr(t, err, workspace.CodeUpstream, workspace.ReasonHostFull)
+		}
+	}
+}
