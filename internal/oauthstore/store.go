@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -28,6 +29,11 @@ const (
 	MaxGrantsPerOwner = 3
 	maxGrants         = 64
 	maxClients        = 8
+	// TombstoneLife and TombstoneCount bound the dead records (revoked or expired grants) the store keeps for the audit: a dead grant is dropped when it has been dead for TombstoneLife, and only
+	// the TombstoneCount most recently dead are kept whatever their age, so dead records can never fill the store (FIX-1985 P2-3).
+	TombstoneLife     = 7 * 24 * time.Hour
+	TombstoneCount    = 16
+	lockWait          = 5 * time.Second
 	maxFileBytes      = 1 << 20
 	maxAccessPerGrant = 4
 )
@@ -42,7 +48,9 @@ var (
 	ErrExpired     = errors.New("oauth store: the token or the grant has expired")
 	ErrTooMany     = errors.New("oauth store: too many grants for this owner")
 	ErrPrevious    = errors.New("oauth store: this is the previous refresh token")
-	ErrBadRedirect = errors.New("oauth store: redirect URI is not one the client was registered with")
+	ErrBadRedirect = errors.New("oauth store: redirect URI is not valid, or not one the client was registered with")
+	ErrBusy        = errors.New("oauth store: another process holds the store's lock (waited 5 s)")
+	ErrFull        = errors.New("oauth store: the store holds its limit of live clients or grants; delete a client (cirak oauth client --delete) or revoke a grant")
 )
 
 type clientRec struct {
@@ -101,6 +109,8 @@ type Store struct {
 	glocks map[string]*sync.Mutex // one lock per grant id
 	// beforeCommit runs inside the write, after the temporary file is complete and before the rename (a test blocks here to prove serialisation).
 	beforeCommit func()
+	// syncDir makes the rename durable (a test makes it fail).
+	syncDir func(dir string) error
 }
 
 type fileStamp struct {
@@ -122,7 +132,7 @@ func Open(path string, owners []string, opts ...Option) (*Store, error) {
 	if !filepath.IsAbs(path) || len(owners) == 0 {
 		return nil, ErrNotPrivate
 	}
-	s := &Store{path: path, owners: map[string]bool{}, now: time.Now, rnd: rand.Reader, glocks: map[string]*sync.Mutex{}}
+	s := &Store{path: path, owners: map[string]bool{}, now: time.Now, rnd: rand.Reader, glocks: map[string]*sync.Mutex{}, syncDir: fsyncDir}
 	for _, o := range owners {
 		if o == "" {
 			return nil, ErrNoOwner
@@ -168,6 +178,9 @@ func (s *Store) load() error {
 		return ErrNotPrivate
 	}
 	defer f.Close()
+	if fi2, err := f.Stat(); err != nil || !os.SameFile(fi, fi2) { // what is read is the file that was checked
+		return ErrNotPrivate
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
 	if err != nil || len(b) > maxFileBytes {
 		return ErrCorrupt
@@ -182,7 +195,7 @@ func (s *Store) load() error {
 		if g.Owner == "" || !s.owners[g.Owner] {
 			return ErrNoOwner
 		}
-		if g.ID == "" || g.Refresh == "" {
+		if g.ID == "" || g.Refresh == "" || g.IdleExpires.After(g.AbsExpires) {
 			return ErrCorrupt
 		}
 	}
@@ -239,9 +252,9 @@ func (s *Store) write(d fileData) error {
 		return err
 	}
 	ok = true
-	if df, derr := os.Open(dir); derr == nil {
-		_ = df.Sync()
-		_ = df.Close()
+	// The rename is done. If making it durable fails the caller is told, memory is not committed and the stamp is left as it was, so the next call re-reads the file that is now there.
+	if err := s.syncDir(dir); err != nil {
+		return err
 	}
 	if fi, err := os.Lstat(s.path); err == nil {
 		s.stamp = stampOf(fi)
@@ -249,10 +262,22 @@ func (s *Store) write(d fileData) error {
 	return nil
 }
 
+func fsyncDir(dir string) error {
+	df, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer df.Close()
+	return df.Sync()
+}
+
 // reloadIfChanged re-reads the file when another process (the command line: revoke, unlock) replaced it, so a revocation takes effect without a restart. The caller holds s.mu.
 func (s *Store) reloadIfChanged() error {
 	fi, err := os.Lstat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
+		// A file that was there and is gone is an EMPTY store, never the old memory: an operator who deletes it to cut everything off has cut it off (FIX-1985 P2-2).
+		s.data = fileData{Version: Version}
+		s.stamp = fileStamp{}
 		return nil
 	}
 	if err != nil {
@@ -262,6 +287,66 @@ func (s *Store) reloadIfChanged() error {
 		return nil
 	}
 	return s.load()
+}
+
+// mutate is every change of the file: under s.mu, under the inter-process lock (flock on <store>.lock), it re-reads the file as it is NOW, lets fn change a copy, drops what is dead beyond its
+// bound, writes the copy atomically and only then commits it in memory. A change by another process (the command line) can therefore never be overwritten by a write that started from older
+// data (FIX-1985 P2-1). fn returns (changed, err): an unchanged copy is not written. The caller holds no lock.
+func (s *Store) mutate(fn func(d *fileData, now time.Time) (bool, error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := lockFile(s.path+".lock", lockWait)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := s.load(); err != nil {
+		return err
+	}
+	d := s.clone()
+	d.Version = Version
+	now := s.now().UTC()
+	changed, err := fn(&d, now)
+	if err != nil || !changed {
+		return err
+	}
+	prune(&d, now)
+	if err := s.write(d); err != nil {
+		return err
+	}
+	s.data = d
+	return nil
+}
+
+// prune drops the dead grants beyond the bound: dead for TombstoneLife or more, and all but the TombstoneCount most recently dead.
+func prune(d *fileData, now time.Time) {
+	type dead struct {
+		i int
+		t time.Time
+	}
+	var ds []dead
+	for i, g := range d.Grants {
+		if t, ok := g.deadSince(now); ok {
+			ds = append(ds, dead{i, t})
+		}
+	}
+	sort.Slice(ds, func(a, b int) bool { return ds[a].t.After(ds[b].t) })
+	drop := map[int]bool{}
+	for k, x := range ds {
+		if k >= TombstoneCount || now.Sub(x.t) >= TombstoneLife {
+			drop[x.i] = true
+		}
+	}
+	if len(drop) == 0 {
+		return
+	}
+	keep := d.Grants[:0:0]
+	for i, g := range d.Grants {
+		if !drop[i] {
+			keep = append(keep, g)
+		}
+	}
+	d.Grants = keep
 }
 
 func (s *Store) grantLock(id string) *sync.Mutex {

@@ -38,6 +38,17 @@ func TestOAuthCommandsWorkOnTheStoreAndPrintTheSecretOnce(t *testing.T) {
 	if code, _, _ := oauthRun(t, append(append([]string{"revoke"}, base...), "gnt_nope")...); code != 1 {
 		t.Errorf("revoke of an unknown grant: %d", code)
 	}
+	id := out[strings.Index(out, "cli_"):]
+	id = id[:strings.IndexAny(id, "\n ")]
+	if code, _, errs := oauthRun(t, append([]string{"client", "--delete", "cli_nope"}, base...)...); code != 1 {
+		t.Errorf("delete of an unknown client: %d %q", code, errs)
+	}
+	if code, out, _ := oauthRun(t, append([]string{"client", "--delete", id}, base...)...); code != 0 || !strings.Contains(out, "deleted") {
+		t.Errorf("delete: %d %q", code, out)
+	}
+	if code, _, _ := oauthRun(t, append([]string{"client", "--redirect", "http://claude.ai/cb"}, base...)...); code != 1 {
+		t.Errorf("a plain http redirect: %d", code)
+	}
 	if code, out, _ := oauthRun(t, append([]string{"unlock"}, base...)...); code != 0 || !strings.Contains(out, "unlocked") {
 		t.Errorf("unlock: %d %q", code, out)
 	}

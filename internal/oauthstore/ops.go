@@ -2,7 +2,9 @@ package oauthstore
 
 import (
 	"crypto/subtle"
+	"net/url"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -36,33 +38,76 @@ func (s *Store) clone() fileData {
 	return d
 }
 
-// CreateClient registers a confidential client with its exact redirect URIs and returns its id and secret. The secret is returned once and only its hash is kept (`cirak oauth client`).
+// CreateClient registers a confidential client with its exact redirect URIs and returns its id and secret. The secret is returned once and only its hash is kept (`cirak oauth client`). Every
+// redirect must be an absolute https URI (http only for a loopback host), without fragment or userinfo, and the list has no duplicate.
 func (s *Store) CreateClient(redirects []string) (id, secret string, err error) {
-	if len(redirects) == 0 {
-		return "", "", ErrBadRedirect
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadIfChanged(); err != nil {
+	if err := validRedirects(redirects); err != nil {
 		return "", "", err
 	}
-	if len(s.data.Clients) >= maxClients {
-		return "", "", ErrTooMany
-	}
-	if id, err = newID(s.rnd, prefixClient); err != nil {
+	err = s.mutate(func(d *fileData, now time.Time) (bool, error) {
+		if len(d.Clients) >= maxClients {
+			return false, ErrFull
+		}
+		var err error
+		if id, err = newID(s.rnd, prefixClient); err != nil {
+			return false, err
+		}
+		if secret, err = newSecret(s.rnd, prefixSecret); err != nil {
+			return false, err
+		}
+		d.Clients = append(d.Clients, clientRec{ID: id, SecretHash: hashOf(secret), Redirects: append([]string(nil), redirects...), Created: now})
+		return true, nil
+	})
+	if err != nil {
 		return "", "", err
 	}
-	if secret, err = newSecret(s.rnd, prefixSecret); err != nil {
-		return "", "", err
-	}
-	d := s.clone()
-	d.Version = Version
-	d.Clients = append(d.Clients, clientRec{ID: id, SecretHash: hashOf(secret), Redirects: append([]string(nil), redirects...), Created: s.now().UTC()})
-	if err := s.write(d); err != nil {
-		return "", "", err
-	}
-	s.data = d
 	return id, secret, nil
+}
+
+// DeleteClient retires a client (a leaked secret, a connector removed): the client goes and every grant of it is revoked at once, in one write.
+func (s *Store) DeleteClient(id string) error {
+	return s.mutate(func(d *fileData, now time.Time) (bool, error) {
+		at := -1
+		for i, c := range d.Clients {
+			if c.ID == id {
+				at = i
+			}
+		}
+		if at < 0 {
+			return false, ErrUnknown
+		}
+		d.Clients = append(d.Clients[:at:at], d.Clients[at+1:]...)
+		for i := range d.Grants {
+			if d.Grants[i].ClientID == id && !d.Grants[i].Revoked {
+				d.Grants[i].Revoked, d.Grants[i].RevokedAt, d.Grants[i].Access = true, now, nil
+			}
+		}
+		return true, nil
+	})
+}
+
+func validRedirects(rs []string) error {
+	if len(rs) == 0 || len(rs) > 8 {
+		return ErrBadRedirect
+	}
+	seen := map[string]bool{}
+	for _, r := range rs {
+		u, err := url.Parse(r)
+		if err != nil || len(r) > 2048 || seen[r] || !u.IsAbs() || u.Host == "" || u.User != nil || u.Fragment != "" || strings.Contains(r, "#") || u.Opaque != "" {
+			return ErrBadRedirect
+		}
+		switch u.Scheme {
+		case "https":
+		case "http":
+			if h := u.Hostname(); h != "localhost" && h != "127.0.0.1" && h != "::1" {
+				return ErrBadRedirect
+			}
+		default:
+			return ErrBadRedirect
+		}
+		seen[r] = true
+	}
+	return nil
 }
 
 // ClientSecretOK is a constant-time check of a presented secret against the stored hash.
@@ -102,6 +147,18 @@ func newPair(s *Store, now time.Time) (Pair, tokenRec, string, error) {
 	return Pair{Access: a, Refresh: r, AccessExpires: exp}, tokenRec{Hash: hashOf(a), Expires: exp}, hashOf(r), nil
 }
 
+// deadSince says when a grant stopped being live: the revoke, or the earlier of its two expiries.
+func (g *grantRec) deadSince(now time.Time) (time.Time, bool) {
+	if g.Revoked {
+		return g.RevokedAt, true
+	}
+	t := g.IdleExpires
+	if g.AbsExpires.Before(t) {
+		t = g.AbsExpires
+	}
+	return t, !now.Before(t)
+}
+
 func (g *grantRec) live(now time.Time) error {
 	switch {
 	case g.Revoked:
@@ -114,54 +171,53 @@ func (g *grantRec) live(now time.Time) error {
 
 // NewGrant makes a grant for owner from an approved authorization (the code exchange of S3 calls it) and returns its id and first pair. The owner must be one the configuration lists, the
 // redirect one of the client's, and the owner may hold at most MaxGrantsPerOwner live grants.
-func (s *Store) NewGrant(owner, clientID, redirect, resource string) (string, Pair, error) {
+func (s *Store) NewGrant(owner, clientID, redirect, resource string) (gid string, p Pair, err error) {
 	if !s.owners[owner] || owner == "" {
 		return "", Pair{}, ErrNoOwner
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadIfChanged(); err != nil {
-		return "", Pair{}, err
-	}
-	var cl *clientRec
-	for i := range s.data.Clients {
-		if s.data.Clients[i].ID == clientID {
-			cl = &s.data.Clients[i]
+	err = s.mutate(func(d *fileData, now time.Time) (bool, error) {
+		var cl *clientRec
+		for i := range d.Clients {
+			if d.Clients[i].ID == clientID {
+				cl = &d.Clients[i]
+			}
 		}
-	}
-	if cl == nil {
-		return "", Pair{}, ErrUnknown
-	}
-	if !cl.hasRedirect(redirect) || resource == "" {
-		return "", Pair{}, ErrBadRedirect
-	}
-	now := s.now().UTC()
-	live := 0
-	for _, g := range s.data.Grants {
-		if g.Owner == owner && g.live(now) == nil {
-			live++
+		if cl == nil {
+			return false, ErrUnknown
 		}
-	}
-	if live >= MaxGrantsPerOwner || len(s.data.Grants) >= maxGrants {
-		return "", Pair{}, ErrTooMany
-	}
-	id, err := newID(s.rnd, prefixGrant)
+		if !cl.hasRedirect(redirect) || resource == "" {
+			return false, ErrBadRedirect
+		}
+		prune(d, now) // dead records never count against the limits
+		live := 0
+		for _, g := range d.Grants {
+			if g.Owner == owner && g.live(now) == nil {
+				live++
+			}
+		}
+		if live >= MaxGrantsPerOwner {
+			return false, ErrTooMany
+		}
+		if len(d.Grants) >= maxGrants {
+			return false, ErrFull
+		}
+		id, err := newID(s.rnd, prefixGrant)
+		if err != nil {
+			return false, err
+		}
+		pr, acc, rh, err := newPair(s, now)
+		if err != nil {
+			return false, err
+		}
+		d.Grants = append(d.Grants, grantRec{ID: id, Owner: owner, ClientID: clientID, Redirect: redirect, Resource: resource, Created: now, LastUsed: now,
+			IdleExpires: now.Add(IdleLife), AbsExpires: now.Add(AbsoluteLife), Access: []tokenRec{acc}, Refresh: rh})
+		gid, p = id, pr
+		return true, nil
+	})
 	if err != nil {
 		return "", Pair{}, err
 	}
-	p, acc, rh, err := newPair(s, now)
-	if err != nil {
-		return "", Pair{}, err
-	}
-	d := s.clone()
-	d.Version = Version
-	d.Grants = append(d.Grants, grantRec{ID: id, Owner: owner, ClientID: clientID, Redirect: redirect, Resource: resource, Created: now, LastUsed: now,
-		IdleExpires: now.Add(IdleLife), AbsExpires: now.Add(AbsoluteLife), Access: []tokenRec{acc}, Refresh: rh})
-	if err := s.write(d); err != nil {
-		return "", Pair{}, err
-	}
-	s.data = d
-	return id, p, nil
+	return gid, p, nil
 }
 
 // Lookup finds the grant of an access token (S4's resource check): known, unexpired, unrevoked. It re-reads the file when the command line changed it, so a revoke needs no restart. The
@@ -202,47 +258,50 @@ func (s *Store) Rotate(refresh string) (GrantInfo, Pair, error) {
 	gl := s.grantLock(id)
 	gl.Lock()
 	defer gl.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadIfChanged(); err != nil {
-		return GrantInfo{}, Pair{}, err
-	}
-	d := s.clone()
-	var g *grantRec
-	for i := range d.Grants {
-		if d.Grants[i].ID == id {
-			g = &d.Grants[i]
+	var out GrantInfo
+	var p Pair
+	var prev bool
+	err = s.mutate(func(d *fileData, now time.Time) (bool, error) {
+		var g *grantRec
+		for i := range d.Grants {
+			if d.Grants[i].ID == id {
+				g = &d.Grants[i]
+			}
 		}
-	}
-	if g == nil {
-		return GrantInfo{}, Pair{}, ErrUnknown
-	}
-	now := s.now().UTC()
-	if err := g.live(now); err != nil {
-		return GrantInfo{}, Pair{}, err
-	}
-	switch {
-	case subtle.ConstantTimeCompare([]byte(g.Refresh), []byte(h)) == 1:
-	case g.Previous != "" && subtle.ConstantTimeCompare([]byte(g.Previous), []byte(h)) == 1:
-		return info(*g), Pair{}, ErrPrevious
-	default:
-		return GrantInfo{}, Pair{}, ErrUnknown
-	}
-	p, acc, rh, err := newPair(s, now)
+		if g == nil {
+			return false, ErrUnknown
+		}
+		if err := g.live(now); err != nil {
+			return false, err
+		}
+		switch {
+		case subtle.ConstantTimeCompare([]byte(g.Refresh), []byte(h)) == 1:
+		case g.Previous != "" && subtle.ConstantTimeCompare([]byte(g.Previous), []byte(h)) == 1:
+			out, prev = info(*g), true
+			return false, nil
+		default:
+			return false, ErrUnknown
+		}
+		pr, acc, rh, err := newPair(s, now)
+		if err != nil {
+			return false, err
+		}
+		g.Previous, g.Refresh, g.Rotated, g.LastUsed = g.Refresh, rh, now, now
+		g.IdleExpires = now.Add(IdleLife)
+		if g.IdleExpires.After(g.AbsExpires) {
+			g.IdleExpires = g.AbsExpires
+		}
+		g.Access = append(pruneAccess(g.Access, now), acc)
+		out, p = info(*g), pr
+		return true, nil
+	})
 	if err != nil {
 		return GrantInfo{}, Pair{}, err
 	}
-	g.Previous, g.Refresh, g.Rotated, g.LastUsed = g.Refresh, rh, now, now
-	g.IdleExpires = now.Add(IdleLife)
-	if g.IdleExpires.After(g.AbsExpires) {
-		g.IdleExpires = g.AbsExpires
+	if prev {
+		return out, Pair{}, ErrPrevious
 	}
-	g.Access = append(pruneAccess(g.Access, now), acc)
-	if err := s.write(d); err != nil {
-		return GrantInfo{}, Pair{}, err
-	}
-	s.data = d
-	return info(*g), p, nil
+	return out, p, nil
 }
 
 func pruneAccess(a []tokenRec, now time.Time) []tokenRec {
@@ -277,27 +336,18 @@ func (s *Store) Revoke(id string) error {
 	gl := s.grantLock(id)
 	gl.Lock()
 	defer gl.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadIfChanged(); err != nil {
-		return err
-	}
-	d := s.clone()
-	for i := range d.Grants {
-		if d.Grants[i].ID == id {
-			if d.Grants[i].Revoked {
-				return nil
+	return s.mutate(func(d *fileData, now time.Time) (bool, error) {
+		for i := range d.Grants {
+			if d.Grants[i].ID == id {
+				if d.Grants[i].Revoked {
+					return false, nil
+				}
+				d.Grants[i].Revoked, d.Grants[i].RevokedAt, d.Grants[i].Access = true, now, nil
+				return true, nil
 			}
-			d.Grants[i].Revoked, d.Grants[i].RevokedAt = true, s.now().UTC()
-			d.Grants[i].Access = nil
-			if err := s.write(d); err != nil {
-				return err
-			}
-			s.data = d
-			return nil
 		}
-	}
-	return ErrUnknown
+		return false, ErrUnknown
+	})
 }
 
 // List returns the grants, oldest first: ids, owner, client and times, never a token or a hash.
@@ -324,29 +374,21 @@ const (
 
 // RecordInvalidated notes one pairing code that was invalidated by its third wrong try, and reports whether /authorize is now locked.
 func (s *Store) RecordInvalidated() (locked bool, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadIfChanged(); err != nil {
-		return false, err
-	}
-	now := s.now().UTC()
-	d := s.clone()
-	var keep []time.Time
-	for _, t := range d.Lock.Failed {
-		if now.Sub(t) < LockWindow {
-			keep = append(keep, t)
+	err = s.mutate(func(d *fileData, now time.Time) (bool, error) {
+		var keep []time.Time
+		for _, t := range d.Lock.Failed {
+			if now.Sub(t) < LockWindow {
+				keep = append(keep, t)
+			}
 		}
-	}
-	d.Version = Version
-	d.Lock.Failed = append(keep, now)
-	if len(d.Lock.Failed) >= LockAfter {
-		d.Lock.Locked = true
-	}
-	if err := s.write(d); err != nil {
-		return false, err
-	}
-	s.data = d
-	return d.Lock.Locked, nil
+		d.Lock.Failed = append(keep, now)
+		if len(d.Lock.Failed) >= LockAfter {
+			d.Lock.Locked = true
+		}
+		locked = d.Lock.Locked
+		return true, nil
+	})
+	return locked, err
 }
 
 // Locked says /authorize must answer 429. Unlock clears it (and the count).
@@ -360,17 +402,8 @@ func (s *Store) Locked() (bool, error) {
 }
 
 func (s *Store) Unlock() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadIfChanged(); err != nil {
-		return err
-	}
-	d := s.clone()
-	d.Version = Version
-	d.Lock = lockRec{}
-	if err := s.write(d); err != nil {
-		return err
-	}
-	s.data = d
-	return nil
+	return s.mutate(func(d *fileData, now time.Time) (bool, error) {
+		d.Lock = lockRec{}
+		return true, nil
+	})
 }

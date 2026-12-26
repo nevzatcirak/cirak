@@ -1,7 +1,6 @@
 package oauthstore
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/hex"
@@ -51,5 +50,3 @@ func newSecret(r io.Reader, prefix string) (string, error) {
 	}
 	return prefix + t, nil
 }
-
-var _ = rand.Reader

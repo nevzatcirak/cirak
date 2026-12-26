@@ -63,9 +63,17 @@ func (p *Pairing) mac(code string) [32]byte {
 }
 
 // Issue binds code to requestID. A second Issue for the same request replaces the first.
+// Issue is called ONLY by the operator's own `cirak oauth pair` inside the Bridge process (S2; the key and the codes live in its memory, so the command line of this PR cannot): it replaces a live
+// code of the request and resets its wrong-try count, so no unauthenticated path (a page load, a request of the connector) may ever call it (FIX-1985 P3-3).
 func (p *Pairing) Issue(requestID, code string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	now := p.now()
+	for k, c := range p.codes { // the sweep: a code past its life is gone, so the map cannot grow without bound
+		if !now.Before(c.expires) {
+			delete(p.codes, k)
+		}
+	}
 	p.codes[requestID] = &pairCode{mac: p.mac(code), expires: p.now().Add(CodeLife)}
 }
 

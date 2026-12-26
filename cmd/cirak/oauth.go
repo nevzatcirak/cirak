@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -16,7 +15,8 @@ import (
 
 const oauthUsage = `usage: cirak oauth <client|list|revoke|unlock> --store <file> --owner <name> [options]
 
-  client --redirect <uri> [--redirect <uri>]   register a confidential client; prints its id and its secret ONCE (only a hash is kept)
+  client --redirect <uri> [--redirect <uri>]   register a confidential client; prints its id and its secret ONCE (only a hash is kept); https or loopback URIs only
+  client --delete <client-id>                  retire a client (a leaked secret) and revoke every grant of it
   list                                         grants: id, owner, client, times (never a token or a hash)
   revoke <grant-id>                            end one grant; a running Bridge sees it on its next request
   unlock                                       clear the lockout of /authorize (three invalidated pairing codes within an hour)
@@ -41,8 +41,10 @@ func runOAuth(args []string, stdout, stderr io.Writer, now func() time.Time) int
 	store := fs.String("store", "", "absolute path of the grant store")
 	owner := fs.String("owner", "", "the principal the grants belong to")
 	var redirects multiFlag
+	var del string
 	if sub == "client" {
 		fs.Var(&redirects, "redirect", "an exact redirect URI of the client (repeatable)")
+		fs.StringVar(&del, "delete", "", "retire the client with this id and revoke its grants")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
@@ -58,6 +60,18 @@ func runOAuth(args []string, stdout, stderr io.Writer, now func() time.Time) int
 	}
 	switch sub {
 	case "client":
+		if del != "" {
+			if fs.NArg() != 0 || len(redirects) != 0 {
+				fmt.Fprintln(stderr, "oauth client --delete: give the client id and nothing else")
+				return 2
+			}
+			if err := s.DeleteClient(del); err != nil {
+				fmt.Fprintln(stderr, "oauth client --delete:", err)
+				return 1
+			}
+			fmt.Fprintln(stdout, "client deleted and its grants revoked:", del)
+			return 0
+		}
 		if fs.NArg() != 0 || len(redirects) == 0 {
 			fmt.Fprintln(stderr, "oauth client: give at least one --redirect and no other argument")
 			return 2
@@ -103,5 +117,3 @@ func runOAuth(args []string, stdout, stderr io.Writer, now func() time.Time) int
 	}
 	return 0
 }
-
-var _ = os.Stdout
