@@ -103,3 +103,22 @@ func TestWithoutAnAuthorizationServerTheOAuthOpsAreUnsupportedAndNotListed(t *te
 	}
 	refused(t, call(t, h2, Request{Op: OpHello, RequestID: reqA}), "INVALID_INPUT")
 }
+
+// The fields of the other operations are refused by the OAuth ones and the other way round (WS-CLEAN-2 added workspace_id beside request_id).
+func TestTheOAuthAndWorkspaceFieldsDoNotCrossOperations(t *testing.T) {
+	h, p := startOAuth(t)
+	refused(t, call(t, h, Request{Op: OpOAuthPair, RequestID: reqA, WorkspaceID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"}), "INVALID_INPUT")
+	refused(t, call(t, h, Request{Op: OpOAuthPending, WorkspaceID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"}), "INVALID_INPUT")
+	refused(t, call(t, h, Request{Op: OpHello, WorkspaceID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"}), "INVALID_INPUT")
+	refused(t, call(t, h, validWithRequestID()), "INVALID_INPUT")
+	refused(t, call(t, h, Request{Op: OpWorkspaceCacheClear, WorkspaceID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Ticket: "T-1", RequestID: reqA}), "INVALID_INPUT")
+	if len(p.paired) != 0 {
+		t.Error("a crossed request paired")
+	}
+}
+
+func validWithRequestID() Request {
+	r := validRequest()
+	r.RequestID = reqA
+	return r
+}
