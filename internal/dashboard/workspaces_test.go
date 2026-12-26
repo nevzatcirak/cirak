@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -269,7 +270,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 		workspace.ReasonImage, workspace.ReasonAppsVolume, workspace.ReasonDaemonSocket, workspace.ReasonDaemonNotRootless, workspace.ReasonProfileMissing, workspace.ReasonSecretExpired,
 		workspace.ReasonSecretMissing, workspace.ReasonProfileUntrusted, workspace.ReasonProfileSecrets, workspace.ReasonClaudeAuthDefault, workspace.ReasonQuota, workspace.ReasonBusy,
 		workspace.ReasonOwnership, workspace.ReasonAppCannotRun, workspace.ReasonContainerExited, workspace.ReasonWrapperOld, workspace.ReasonProfileInvalid, workspace.ReasonStashes, workspace.ReasonExportUnverified, workspace.ReasonSessionsNotArchived,
-		workspace.ReasonProxy, workspace.ReasonCacheFull,
+		workspace.ReasonProxy, workspace.ReasonCacheFull, workspace.ReasonWorkBody,
 	}
 	seen := map[string]string{}
 	for _, r := range reasons {
@@ -283,7 +284,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 		}
 		seen[r] = s
 	}
-	if len(reasons) != 22 {
+	if len(reasons) != 23 {
 		t.Errorf("the list holds %d reasons", len(reasons))
 	}
 	for r := range workspaceReasonSentences {
@@ -412,5 +413,16 @@ func TestTheSentenceOfAContainerThatEndedLeadsToDeletingAnOldWorkspace(t *testin
 		if !strings.Contains(s, w) {
 			t.Errorf("the sentence of container_exited lacks %q: %s", w, s)
 		}
+	}
+}
+
+// FIX-1945 (review #1952 P2-1): the console's sentence for workspace_work_body is the one the MCP answer of the refused run carries, tells the person what to do, and does not show the word.
+func TestTheWorkBodySentenceIsTheRunnersAndSaysWhatToDo(t *testing.T) {
+	s := workspaceReasonText(workspace.ReasonWorkBody)
+	if s != runner.WorkBodySentence {
+		t.Fatalf("the console says %q, the MCP answer says %q", s, runner.WorkBodySentence)
+	}
+	if !strings.Contains(s, "Delete the workspace and create it again") || !strings.Contains(s, "/tmp") || strings.Contains(s, workspace.ReasonWorkBody) {
+		t.Errorf("the sentence: %q", s)
 	}
 }
