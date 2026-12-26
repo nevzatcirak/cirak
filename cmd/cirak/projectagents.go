@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -15,11 +16,11 @@ import (
 // agents of each workspace, the provider's run slots, the branch of each agent's repository and the newest session transcript of each agent. It is the same set the catalog gives Chat, plus the
 // branch and the last run, and no host path leaves it (the directories are the container's own, /work/<agent>).
 
-// projectWorkspaceBinder is the part of the binder the page needs (wsbind.Binder has both methods). A project has one workspace, `main`, until named workspaces (A2 slice 2, SPLIT-1) are in:
-// the reader then asks for every record of the root (LookupAll) instead of the one.
+// projectWorkspaceBinder is the part of the binder the page needs (wsbind.Binder has both methods): a project's name gives its root, and the root every live workspace bound there, one per name
+// (A2 slice 2, SPLIT-1).
 type projectWorkspaceBinder interface {
 	RootOf(name string) (string, error)
-	Lookup(ctx context.Context, root string) (workspace.Record, error)
+	LookupAll(ctx context.Context, root string) ([]workspace.Record, error)
 }
 
 // maxTranscriptDirs and maxTranscriptFiles bound the scan of a workspace's transcripts for the last run of its agents.
@@ -79,7 +80,7 @@ func lastRunByAgent(projectsDir string, agents []string, layout int) map[string]
 }
 
 // projectWorkspaces lists the workspaces of a project with their agents, for the project's page. running says whether a run holds a slot in a container
-// directory (docker.Provider.AgentRunning). A project whose workspace cannot be read lists none.
+// directory (docker.Provider.AgentRunning). A project whose workspaces cannot be read lists none. `main` comes first, then the further names in order.
 func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string, running func(id workspace.ID, dir string) bool) []dashboard.ProjectWorkspaceRow {
 	b, ok := e.binder.(projectWorkspaceBinder)
 	if !ok {
@@ -89,11 +90,16 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 	if err != nil {
 		return nil
 	}
-	rec0, err := b.Lookup(ctx, root)
+	recs, err := b.LookupAll(ctx, root)
 	if err != nil {
 		return nil
 	}
-	recs := []workspace.Record{rec0}
+	sort.SliceStable(recs, func(i, j int) bool { // `main` first, then the further names in order
+		if (recs[i].Binding.Workspace == "") != (recs[j].Binding.Workspace == "") {
+			return recs[i].Binding.Workspace == ""
+		}
+		return recs[i].Binding.Workspace < recs[j].Binding.Workspace
+	})
 	branchOf, lastRuns := e.branchOf, e.lastRuns
 	if branchOf == nil {
 		branchOf = seededBranch
@@ -116,7 +122,7 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 			names = append(names, a.Name)
 		}
 		last := lastRuns(filepath.Join(e.state, string(rec.ID), "claude", "projects"), names, layout)
-		row := dashboard.ProjectWorkspaceRow{Name: "main", State: string(rec.Status)}
+		row := dashboard.ProjectWorkspaceRow{Name: rec.Binding.Name(), State: string(rec.Status)}
 		for _, a := range agents {
 			repo := filepath.Join(e.state, string(rec.ID), "work")
 			if layout == 2 {

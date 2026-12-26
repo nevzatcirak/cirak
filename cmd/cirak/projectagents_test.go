@@ -162,3 +162,30 @@ func TestTheProjectPagesSourceIsGivenTheEnsurersReaderAndTheRunSlots(t *testing.
 		t.Error("projectpages.go does not give the page the agents of a project's workspaces")
 	}
 }
+
+// task #2075 (SPLIT-1 is in main): the page lists every workspace of the project, `main` first and then the further names in order, each with its own agents in its own directory.
+func TestTheProjectPageListsEveryWorkspaceOfTheProjectMainFirst(t *testing.T) {
+	r := newAgentRig(t)
+	r.e.setProjectMaxWorkspaces(func(string) int { return 3 })
+	ctx := context.Background()
+	for _, n := range []string{"", "", "c", "b", "b"} { // main with 2 agents, c with 1, b with 2 (made after c: the order of the page is by name)
+		if _, _, _, err := r.e.workDirNamed(ctx, seedProject, n, "", ""); err != nil {
+			t.Fatalf("%q: %v", n, err)
+		}
+	}
+	r.e.branchOf = func(repo string) string { return "cirak/" + filepath.Base(repo) }
+	r.e.lastRuns = func(string, []string, int) map[string]time.Time { return nil }
+	rows := r.e.projectWorkspaces(ctx, "api", func(workspace.ID, string) bool { return false })
+	if len(rows) != 3 || rows[0].Name != "main" || rows[1].Name != "b" || rows[2].Name != "c" {
+		t.Fatalf("workspaces %+v", rows)
+	}
+	for i, want := range []int{2, 2, 1} {
+		if len(rows[i].Agents) != want {
+			t.Errorf("%s has %d agents, want %d", rows[i].Name, len(rows[i].Agents), want)
+		}
+	}
+	// the directories are each workspace's own: the names repeat, the workspaces differ
+	if rows[0].Agents[0].Name != rows[1].Agents[0].Name {
+		t.Errorf("main and b should each have an a2 and a main: %+v %+v", rows[0].Agents, rows[1].Agents)
+	}
+}

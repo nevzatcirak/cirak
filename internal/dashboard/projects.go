@@ -21,19 +21,20 @@ type ProjectLimit struct {
 	Ceiling     int
 }
 
-// The five limits, in the order of ProjectPageRow.Limits.
+// The six values of the form, in the order of ProjectPageRow.Limits.
 const (
 	limMemory = iota
 	limCPUs
 	limPIDs
 	limDisk
 	limRuns
+	limWorkspaces // D136 (SPLIT-1): not a template's value; 1 unless the project sets more
 )
 
 // ProjectPageRow is one project. Remote is <org>/<repo>; State is the project's closed state word.
 type ProjectPageRow struct {
 	Name, Remote, State string
-	Limits              [5]ProjectLimit
+	Limits              [6]ProjectLimit
 	// Workspaces are the project's workspaces with their agents (SHARE-2, projects_agents.go); nil: the source tells none.
 	Workspaces []ProjectWorkspaceRow
 }
@@ -63,8 +64,9 @@ const (
 // one of the page's own made a project named my.repo or my_repo invisible).
 func projectName(n string) bool { return projects.ValidName(n) == nil }
 
-var projectLimitLabels = [5]struct{ Label, Field, Unit, Id string }{
+var projectLimitLabels = [6]struct{ Label, Field, Unit, Id string }{
 	{"Memory", "memory_mib", "MiB", "pl-memory"}, {"CPUs", "cpus", "", "pl-cpus"}, {"Processes", "pids", "", "pl-pids"}, {"Disk", "disk_gib", "GiB", "pl-disk"}, {"Agents at once", "max_runs", "", "pl-runs"},
+	{"Workspaces", "max_workspaces", "", "pl-workspaces"}, // D136 (SPLIT-1): how many containers Chat may make for the project; set here only
 }
 
 type projLimitView struct {
@@ -161,6 +163,9 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 					for i, l := range row.Limits {
 						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
 							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l)}
+						if i == limWorkspaces {
+							lv.Source = "the default"
+						}
 						if l.FromProject {
 							lv.Source = "set for this project"
 							lv.Own = strconv.Itoa(clampInt(l.Value, 0, 1<<30))

@@ -82,7 +82,7 @@ func TestSetLimitsRefusesWhatIsNotAProjectOrOutOfRangeAndWritesNothing(t *testin
 
 func TestAnEntryWithOutOfRangeLimitsIsIgnoredAtLoad(t *testing.T) {
 	cfg, dir := testConfig(t)
-	bad := strings.Replace(entry("shyntr", "shyntr/shyntr"), `"state"`, `"limits":{"memory_mib":999999,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1},"state"`, 1)
+	bad := strings.Replace(entry("shyntr", "shyntr/shyntr"), `"state"`, `"limits":{"memory_mib":999999,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1},"state"`, 1)
 	writeFile(t, dir, `{"v":1,"entries":[`+bad+`]}`, 0o600)
 	r := open(t, cfg, false)
 	if _, ok := r.Get("shyntr"); ok || len(r.Warnings()) == 0 {
@@ -90,12 +90,12 @@ func TestAnEntryWithOutOfRangeLimitsIsIgnoredAtLoad(t *testing.T) {
 	}
 }
 
-func TestDecodeLimitsTakesExactlyTheFiveWholeNumbers(t *testing.T) {
-	good := `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3}`
-	if l, why := DecodeLimits([]byte(good)); why != "" || l != (Limits{3072, 2, 512, 10, 3}) {
+func TestDecodeLimitsTakesExactlyTheSixWholeNumbers(t *testing.T) {
+	good := `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3,"max_workspaces":2}`
+	if l, why := DecodeLimits([]byte(good)); why != "" || l != (Limits{3072, 2, 512, 10, 3, 2}) {
 		t.Fatalf("%+v %q", l, why)
 	}
-	if string(EncodeLimits(Limits{3072, 2, 512, 10, 3})) != good {
+	if string(EncodeLimits(Limits{3072, 2, 512, 10, 3, 2})) != good {
 		t.Error("the canonical body")
 	}
 	for name, c := range map[string]struct{ body, why string }{
@@ -103,13 +103,15 @@ func TestDecodeLimitsTakesExactlyTheFiveWholeNumbers(t *testing.T) {
 		"an unknown field":    {`{"memory_mib":1,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"x":1}`, "body"},
 		"a duplicate field":   {`{"memory_mib":1,"memory_mib":2,"cpus":1,"pids":1,"disk_gib":1}`, "body"},
 		"data after":          {good + ` {}`, "body"},
-		"a fraction":          {`{"memory_mib":1.5,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1}`, "field"},
-		"an exponent":         {`{"memory_mib":1e3,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1}`, "field"},
-		"a string":            {`{"memory_mib":"1","cpus":1,"pids":1,"disk_gib":1,"max_runs":1}`, "field"},
-		"a leading zero":      {`{"memory_mib":01,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1}`, "body"},
-		"null":                {`{"memory_mib":null,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1}`, "field"},
-		"over the code bound": {`{"memory_mib":1,"cpus":9,"pids":1,"disk_gib":1,"max_runs":1}`, "range"},
-		"negative":            {`{"memory_mib":-1,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1}`, "range"},
+		"a fraction":          {`{"memory_mib":1.5,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "field"},
+		"the five of before":  {`{"memory_mib":1,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1}`, "body"}, // SPLIT-1: six fields, a page of before cannot reset the number
+		"17 workspaces":       {`{"memory_mib":0,"cpus":0,"pids":0,"disk_gib":0,"max_runs":0,"max_workspaces":17}`, "range"},
+		"an exponent":         {`{"memory_mib":1e3,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "field"},
+		"a string":            {`{"memory_mib":"1","cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "field"},
+		"a leading zero":      {`{"memory_mib":01,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "body"},
+		"null":                {`{"memory_mib":null,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "field"},
+		"over the code bound": {`{"memory_mib":1,"cpus":9,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "range"},
+		"negative":            {`{"memory_mib":-1,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "range"},
 		"not an object":       {`[1,2,3,4,5]`, "body"},
 	} {
 		if _, why := DecodeLimits([]byte(c.body)); why != c.why {
@@ -129,7 +131,7 @@ func limitsHarness(t *testing.T, check LimitsChecker) *consoleHarness {
 	return ch
 }
 
-const limitsBody = `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3}`
+const limitsBody = `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3,"max_workspaces":0}`
 
 func TestTheLimitsRouteStoresWhatTheBridgeAcceptsAndAuditsIt(t *testing.T) {
 	var asked []Limits
@@ -138,7 +140,7 @@ func TestTheLimitsRouteStoresWhatTheBridgeAcceptsAndAuditsIt(t *testing.T) {
 	if rec.Code != 200 || body["project"] == nil {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
-	if e, _ := ch.reg.Get("shyntr"); e.Limits == nil || *e.Limits != (Limits{3072, 2, 512, 10, 3}) || len(asked) != 1 {
+	if e, _ := ch.reg.Get("shyntr"); e.Limits == nil || *e.Limits != (Limits{3072, 2, 512, 10, 3, 0}) || len(asked) != 1 {
 		t.Fatalf("stored %+v, asked %v", e.Limits, asked)
 	}
 	if a := ch.audit[len(ch.audit)-1]; a.Event != "project_limits" || a.Outcome != "limits_set" || a.Project != "shyntr" || a.Route != "/projects/{name}/limits" {

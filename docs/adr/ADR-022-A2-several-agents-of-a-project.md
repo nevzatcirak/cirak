@@ -326,7 +326,7 @@ its name, its directory in the container's own terms (`/work/<agent>`, `/work` f
 `os.Root` as the Chat answer reads it, shown only when it has a safe shape), whether a run holds a **slot** in it now (`Provider.AgentRunning`) and when it **last ran** (the newest session
 transcript of the agent under `claude/projects/`: the encoded directory `-work-<agent>[-<subdirectory>]` belongs to the agent with the **longest** name that is its name or a prefix of it before
 a `-`; layout 1's transcripts are all `main`'s; a link is not followed and the scan is bounded). The source is read-only and every name, directory, branch and state is checked against its
-closed shape before it is written (an unsafe branch is "unknown", a name that is not one is left out); at most 16 workspaces and 32 agents of each are listed, with a count of the rest. No host
+closed shape before it is written (an unsafe branch is "unknown", a name that is not one is left out); at most 16 workspaces and 32 agents of each are listed, with a count of the rest. **The page lists every live workspace of the project** (SPLIT-1 is in: `LookupAll` of the root, `main` first and then the further names in order), each with its own agents. No host
 path leaves the reader.
 
 **Not built here (the second PR of the slice, or later).** The archive of one agent's directory (A2 section 6, after WP4); slice 1 (the project's limits and the
@@ -338,3 +338,55 @@ no cap of its own (the session caps of `create_session` count the project's sess
   `GitConfigText` already trusts `/work/*`. A template whose image has an older git would make every agent directory "dubious ownership"; **UNVERIFIED** here, and a template check is a later change.
 - The stage and the work directory are under one `<state>/<id>`; **UNVERIFIED** (no xfs here) is what a rename across two xfs project ids does (2.2).
 - The real-Docker test of this slice (two agents in one container, both write, neither sees the other's change, both run at once) runs in CI only: no daemon was touched while writing it.
+
+## 12. Slice 2 as built (SPLIT-1, task #2047, rc.23)
+
+The maintainer's words (D128): four workers of one project share and split 2+2; D136: Chat may open a further container for a project, up to the number the person sets in the console, set there
+only, and at the number the call names the limit and where it is set. This section says what the code does on top of slice 3 (section 11) and the project's limits (section 10), where it differs from
+3.1 to 3.3, and what is not built. It decides nothing D128, D136 and D139 did not.
+
+**Built.**
+- **The identity (3.1).** A workspace's name is `^[a-z][a-z0-9-]{0,15}$` (an agent's shape). `main` keeps the v1 id of today (`workspaceIDFor`, and its WS-DELETE generations), so every record that
+  exists is its project's `main` with nothing to do. Any other name is `ws_` and base32 of the first 16 bytes of `sha256("cirak-workspace-v2\0" + bridge_id + "\0" + root + "\0" + name)`; its later
+  generations (after a delete) add `"\0" + generation`, as v1 does (`namedWorkspaceIDForGen`). `workspace.Binding.Workspace` holds the name; **empty is `main`** and `main` is never stored by name.
+  `workspaces.json` writes it as `project_workspace` only for a further name (so every earlier record and every `main` keeps its bytes); the reader refuses `main`, a name that is not one and a name
+  without a project.
+- **The ensurer (3.1a).** `workDirNamed(root, name, agent, subdir)`; `workDirAgent` is `main`. The id is derived from the root and the name; a record found under it must carry the root, the template
+  and the whole binding, the name included, else `workspace_spec_conflict` (never used). **The lock stays one per root**, so the first creates of two names of one project are serialised (both seed
+  from one Bridge clone); it is held for the create, the seed and an agent's copy, never for a run. A further name gets a workspace of layout 2 and its first agent `main` (section 11), seeded from the
+  project's clone like the first. A configured templated root has only `main`: a name there is `workspace_name`, as is a name that is not one.
+- **The number (D136).** A project's console limits gain **`max_workspaces`** (`projects.json`, next to the five limits; 0 or none is **1**, so nothing changes until the person raises it; at most 16).
+  The project page shows it as "Workspaces" with its source ("the default" or "set for this project"), and the form posts **six** numbers (the gate and the projects socket decode exactly six). It is
+  set only there: Chat has no way to change it. A new name is refused when the project already has that many live workspaces (`main` counts; a tombstone does not), with the closed word
+  `workspace_names_full` and the sentence "the project already has N workspaces, the most it may have; the number is set in the Cirak console only, on the project's page (Workspaces, next to its
+  limits)". Lowering the number never takes a workspace away: an existing name is always served. **A further name needs a live `main`** (FIX-2054, P2-1 of review #2055): a create
+  under another name on a project without one is refused `workspace_main_first`, naming the names that exist (both refusals name them), so a Chat call cannot take the only slot of the default
+  `main` and lock it out of the number the person set. Refusing, rather than making `main` first, is the planner's default where A2, D128 and D136 do not settle it (DESIGN-QUESTION of #2062). **`projects.max_projects` counts projects**, not workspaces (3.3): a further name of a project that
+  has a live workspace is not a new project.
+- **Chat (3.2, section 6).** `create_session{project, workspace, agent}`: `workspace` (default `main`) has the agent's schema pattern and goes with `project`; it is in the idempotency key's
+  fingerprint. The answer's `workspace.name` is the workspace's name. `list_catalog` gives a bound project every admitted workspace, `main` first and then by name, each with its agents. The binding
+  layer's `Lookup` (the admission of the root: create_session's template of an existing binding and the run-time directory check) answers with `main` when it exists, else with the first other
+  name: the admission is the project's (its remote and its directory), the same for every name; `LookupAll` is every live record of the root.
+- **The session caps (3.1a, DQ-10).** Unchanged: the sessions of every name of a project count together under its root (`RootOf` maps any of its workspaces' directories to the root through the
+  records, `BoundRoots`).
+- **The host sums (5.4).** The memory sum already counted every running workspace, so several names of one project count once each. The **disk sum** is new: `workspace.host_disk_gib`
+  (`CIRAK_WORKSPACE_HOST_DISK_GIB`, docker only, 1 to 1048576 GiB, unset in the product: the state directory's file system size less 10 GiB, read once at start-up; a size that cannot be read is
+  1 GiB, which refuses every create, never "no limit"). A create whose `disk_gib` with that of every workspace that is not deleted (the record's own, the template's where it records none) would pass it
+  is refused `workspace_disk_full`; a console change of a project's `disk_gib` that would raise the sum past it (every workspace of the project at the new value, one when it has none) is refused
+  `disk_full` with the two numbers. Under an xfs project quota the sum is not counted (the quota is the bound), as 5.4 says.
+- **The real-Docker case** (`TestRealDockerTwoWorkspacesOfAProjectWithTwoAgentsEach`, CI only): two containers of one project (`main` and `b`, the v2 id), two agents in each, all four write in
+  their own copies, nobody sees another's file, each container has the project's memory, and a third name is refused with the number and no container.
+
+**Where this differs from the proposal.**
+- 3.3 proposed a host key `projects.max_workspaces_per_project` (default 4); D136 put the number in the console, per project, and the planner's task set its default to 1. There is no host key.
+- 3.1a proposed `WorkspaceOf(dir)` next to `RootOf` "for the pages and the per-name counts". With DQ-10 (counts together per project) and no page listing a project's workspaces yet, nothing needs it,
+  and it is not built.
+
+**Going back to an older binary.** Section 10's text holds and grows by two fields: a record of a further name carries `project_workspace`, and a project entry whose number was set carries
+`max_workspaces`; an older binary refuses both files as it refuses `limits`. A copy of the two files from before the upgrade has no further name and no number.
+
+**Not built, and unverified.**
+- The console's project page does not list the project's workspaces by name (section 6); the dashboard's workspace pages list every workspace as before, each under its id.
+- The disk sum is read from the records under the root's lock of one project: two first creates of two different projects at the same moment can both pass it once (as the watermark can); the memory
+  sum of a start has its own lock, the disk sum does not.
+- The real-Docker case runs in CI only: no daemon was touched while writing it.

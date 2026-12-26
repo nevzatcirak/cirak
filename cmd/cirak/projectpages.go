@@ -51,11 +51,11 @@ func (p *projectPages) ProjectPages(ctx context.Context) (dashboard.ProjectPages
 	own, ceil := workspace.TemplateLimits(tpl), tpl.Ceilings()
 	for _, e := range p.reg.List() {
 		row := dashboard.ProjectPageRow{Name: e.Name, Remote: e.Remote, State: e.State}
-		vals := [5]int{own.MemoryMiB, own.CPUs, own.PIDs, own.DiskGiB, tpl.RunsLimit()} // agents at once: the template's value (its max_runs or the default) unless the project sets one
-		ceils := [5]int{ceil.MemoryMiB, ceil.CPUs, ceil.PIDs, ceil.DiskGiB, projects.MaxLimitRuns}
-		set := [5]bool{}
+		vals := [6]int{own.MemoryMiB, own.CPUs, own.PIDs, own.DiskGiB, tpl.RunsLimit(), 1} // agents at once: the template's value (its max_runs or the default) unless the project sets one; workspaces: 1 (D136)
+		ceils := [6]int{ceil.MemoryMiB, ceil.CPUs, ceil.PIDs, ceil.DiskGiB, projects.MaxLimitRuns, projects.MaxLimitWorkspaces}
+		set := [6]bool{}
 		if l := e.Limits; l != nil {
-			for i, v := range [5]int{l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns} {
+			for i, v := range [6]int{l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns, l.MaxWorkspaces} {
 				if v > 0 {
 					vals[i], set[i] = v, true
 				}
