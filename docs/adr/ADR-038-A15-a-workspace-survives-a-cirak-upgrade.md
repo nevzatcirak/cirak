@@ -25,8 +25,8 @@ A container that is not the pinned body today is one of two things, and only the
 
 - **made by another release of Cirak:** it is this Bridge's own (`cirak.workspace` is this workspace, `cirak.bridge` is this Bridge, `cirak.rights=work`) **and** it becomes exactly the pinned body
   once the **known differences of earlier releases are undone**. The table of known differences is in the code (`madeByAnotherRelease`) and has three rows today: the **parts folder** under another path
-  (a read-only bind of `/opt/cirak`, source differs); the **`/tmp` of before D127 item 2** (`size=1g`, or what the daemon reports of it: `rw,noexec,nosuid,nodev,size=1g`); the **git configuration mount**
-  absent (before D133). At least one must have been undone. A release that changes the body adds its own row (and raises `BodyRevision`);
+  (a read-only bind of `/opt/cirak` whose source differs **and is a sibling of the configured parts directory named as the installation names them, `apps` or `apps-<release>`**: a source anywhere else is somebody's own mount, "changed by somebody else", and is never replaced, so the evidence stays: review #2015 P3-1); the **`/tmp` of before D127 item 2** (`size=1g`, or what the daemon reports of it: `rw,noexec,nosuid,nodev,size=1g`); the **git configuration mount**
+  absent (before D133). At least one must have been undone. A release that changes the body adds its own row (and raises `BodyRevision`). **Prepared, not applied (#2022 is not in main):** the missing swap value of rc.22 is one more row of the same kind: `MemorySwap` absent or equal to no limit is undone by setting it to what #2022 sets at create (`MemorySwap = Memory`), with the memory, CPU and process values still the ones that release set; the replacement takes the limits from the record or the template (layout 1 stays layout 1), so the row and the `containerInfo` fields it reads are one small commit on top of #2022;
 - **changed by somebody else:** anything else that differs (a capability, another source, a writable parts mount, an unknown `/tmp`, another user's work directory), **or a known difference together
   with an unknown one**. It stays `workspace_work_body`, as today, and is never replaced.
 
@@ -62,7 +62,7 @@ there is no field in the record, because the daemon's state is the truth and a r
 | 6 | remove `-old` | done |
 | 7 | start normally | nothing to redo |
 
-The recovery rule is one sentence: **roll forward when `-new` is complete (it is this Bridge's own for this workspace and is the pinned body of this release), otherwise roll back (rename `-old` to the main name, remove `-new`)**; after a
+The recovery rule is one sentence: **roll forward when `-new` is complete (it is this Bridge's own for this workspace and is the pinned body of this release), otherwise roll back (rename `-old` to the main name, remove `-new`)**; **the table and the rule say the same (review #2015 P3-3):** with the main name present, a `-new` that is the pinned body of this release is kept and used (the swap goes on from step 4), any other is removed and rebuilt; with the main name absent the rule above decides; after a
 recovery the start looks once more, so a container rolled back that is itself old is re-made in the same start. **Built in slice 2:** `settleRemake` runs at the start of every workspace before anything is started; the engine's allowlist gained
 `GET`/`DELETE` of the two transitional names and `POST /containers/{name}/rename?name=` (one query, one of the same workspace's three names, never the name it already has; never a start, stop or exec on a transitional name);
 the fault tests make each of the four daemon calls of a replacement fail (the create, the first rename, the second rename, the removal) and assert the state it leaves (this table) and that the next start ends with exactly one container under the main
@@ -96,8 +96,8 @@ the console shows the same text for the word (`workspaceReasonSentences`); a tes
 
 - **Read-rights workspaces** are not checked against `apps_dir` by `pinnedWorkBody`. A read workspace whose container mounts a parts directory that no longer exists runs with whatever the daemon still holds; slice 2
   must say what the start of such a workspace does (re-make it the same way). **Not decided here.**
-- A work container with **no parts mount at all** passes `pinnedWorkBody` today (the mount is allowed but not required): a pre-existing gap, found while writing the slice-1 tests; the run then fails at its first exec, never
-  with extra rights. Not changed in slice 1; to be required in slice 2.
+- A work container with **no parts mount at all** passed `pinnedWorkBody` (the mount was allowed but not required): a pre-existing gap, found while writing the slice-1 tests. **Closed in #2034 (D140, review #2015 P3-4):** the pin now requires the parts mount whenever the parts
+  directory is configured, as it requires the cache; such a container is `workspace_work_body`, never "old".
 - Nothing here removes a container, a directory or a parts tree. Slice 1 only labels new containers and names a refusal.
 
 ## 8. DESIGN-QUESTIONs
@@ -113,6 +113,8 @@ the console shows the same text for the word (`workspaceReasonSentences`); a tes
 2. **Built (task #2017):** the remake at start (section 4), the allowlist's rename, the fault tests, the audit line. **Not built:** the console's notice before the start, the read workspace's rule (a read container is never replaced), the requirement of the parts mount in the pin, and the real-Docker case below.
 3. The stable parts path and `cirak workspace apps gc` (section 5).
 
+**The real-Docker case (D140, #2034) is written** (`TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts` in `cmd/cirak/wsrealdocker_test.go`, GitHub CI only): a project workspace with a finished run, an uncommitted change in `/work` and a file in the cache is stopped; a second parts directory
+is made; the Bridge's provider is rebuilt over it; the workspace is started again; expected: one container under the main name, the new parts mounted, the change, the cache file and the session (a second prompt sees the first) there, and a run that works. Its first form (below) is kept for what it said:
 **A case for the real-Docker test (REAL-DOCKER, #1931), slice 2:** make a workspace, build a second parts directory, point `apps_dir` at it, open the workspace again: slice 1 expects `workspace_work_old`
 (and the run refused); slice 2 expects a run that works, the same `/work` files and the same Claude session. It is **not** added to the real-Docker test in slice 1: it cannot run on this host, and a case that
 cannot be run is not added blind.

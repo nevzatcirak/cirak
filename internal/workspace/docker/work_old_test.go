@@ -13,6 +13,9 @@ import (
 // parts in a new directory), the /tmp options before D127 item 2, and the git configuration mount before D133.
 const reasonOld = "workspace_work_old"
 
+// oldParts is the parts directory an earlier install made: a sibling of the configured one, named as the installation names them.
+func oldParts(release string) string { return "/srv/apps-" + release }
+
 func refusalOf(t *testing.T, r *execRig) string {
 	t.Helper()
 	_, err := r.p.ClaudeSpawner(wsA)
@@ -34,20 +37,29 @@ func TestAContainerMadeByAnotherReleaseIsToldApartFromOneThatWasChanged(t *testi
 		mut  func(r *execRig)
 		want string
 	}{
-		{"the parts folder of an earlier install", func(r *execRig) { setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22") }, reasonOld},
+		{"the parts folder of an earlier install", func(r *execRig) { setMountSource(r, AppsMount, oldParts("rc22")) }, reasonOld},
 		{"the /tmp of before D127 (Docker's default options)", func(r *execRig) {
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,noexec,nosuid,nodev,size=1g"}
 		}, reasonOld},
 		{"the /tmp of before D127 (only the size)", func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, reasonOld},
 		{"no git configuration mount (before D133)", func(r *execRig) { dropMount(r, GitConfigPath) }, reasonOld},
 		{"all three of an old release at once", func(r *execRig) {
-			setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc21")
+			setMountSource(r, AppsMount, oldParts("rc21"))
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"}
 			dropMount(r, GitConfigPath)
 		}, reasonOld},
+		// review #2015 P3-1: a parts source that is not an install's sibling is somebody's own mount; P3-2: a second tmpfs hides behind the old /tmp; P3-4: no parts mount at all
+		{"a parts source elsewhere (not a sibling of the configured directory)", func(r *execRig) { setMountSource(r, AppsMount, "/home/x/bin") }, workspace.ReasonWorkBody},
+		{"a parts source named otherwise in the same directory", func(r *execRig) { setMountSource(r, AppsMount, "/srv/mybin") }, workspace.ReasonWorkBody},
+		{"a parts source in a sibling's subdirectory", func(r *execRig) { setMountSource(r, AppsMount, "/srv/apps-rc22/bin") }, workspace.ReasonWorkBody},
+		{"a parts source that is not a clean path", func(r *execRig) { setMountSource(r, AppsMount, "/srv/../srv/apps-rc22") }, workspace.ReasonWorkBody},
+		{"the old /tmp AND a second tmpfs", func(r *execRig) {
+			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g", "/dev/shm": "rw,size=64m"}
+		}, workspace.ReasonWorkBody},
+		{"no parts mount at all", func(r *execRig) { dropMount(r, AppsMount) }, workspace.ReasonWorkBody},
 		// somebody else's change, or an old difference together with one: still the body word
 		{"an old parts folder AND a capability added", func(r *execRig) {
-			setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+			setMountSource(r, AppsMount, oldParts("rc22"))
 			hostCfg(r.container())["CapAdd"] = []any{"SYS_ADMIN"}
 		}, workspace.ReasonWorkBody},
 		{"an old /tmp AND another workspace's work", func(r *execRig) {
@@ -55,11 +67,11 @@ func TestAContainerMadeByAnotherReleaseIsToldApartFromOneThatWasChanged(t *testi
 			setMountSource(r, "/work", state+"/"+string(wsB)+"/work")
 		}, workspace.ReasonWorkBody},
 		{"the parts folder writable", func(r *execRig) {
-			setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+			setMountSource(r, AppsMount, oldParts("rc22"))
 			setMountRW(r, AppsMount, true)
 		}, workspace.ReasonWorkBody},
 		{"the parts folder as a volume", func(r *execRig) {
-			setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+			setMountSource(r, AppsMount, oldParts("rc22"))
 			setMountType(r, AppsMount, "volume")
 		}, workspace.ReasonWorkBody},
 		{"the git configuration of another workspace (not the absence)", func(r *execRig) {
@@ -69,11 +81,11 @@ func TestAContainerMadeByAnotherReleaseIsToldApartFromOneThatWasChanged(t *testi
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,noexec,nosuid,nodev,size=9g"}
 		}, workspace.ReasonWorkBody},
 		{"an old difference in a container of another Bridge", func(r *execRig) {
-			setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+			setMountSource(r, AppsMount, oldParts("rc22"))
 			r.container().Labels["cirak.bridge"] = "someone-else"
 		}, workspace.ReasonWorkBody},
 		{"an old difference in a container of another workspace", func(r *execRig) {
-			setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+			setMountSource(r, AppsMount, oldParts("rc22"))
 			r.container().Labels["cirak.workspace"] = string(wsB)
 		}, workspace.ReasonWorkBody},
 	}

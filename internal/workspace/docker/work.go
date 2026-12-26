@@ -65,7 +65,7 @@ func (p *Provider) madeByAnotherRelease(id workspace.ID, tpl workspace.Template,
 	undone := 0
 	if p.cfg.AppsDir != "" {
 		for i, m := range n.Mounts {
-			if m.Destination == AppsMount && m.Type == "bind" && !m.RW && m.Source != p.cfg.AppsDir {
+			if m.Destination == AppsMount && m.Type == "bind" && !m.RW && m.Source != p.cfg.AppsDir && p.installedPartsSibling(m.Source) {
 				n.Mounts[i].Source = p.cfg.AppsDir
 				undone++
 			}
@@ -80,6 +80,28 @@ func (p *Provider) madeByAnotherRelease(id workspace.ID, tpl workspace.Template,
 		undone++
 	}
 	return undone > 0 && p.pinnedWorkBody(id, tpl, n)
+}
+
+// partsSibling is the form an installation gives its parts directories: `apps` or `apps-<release>` (a word of letters, digits, dot, dash and underscore), next to each other in one directory.
+var partsSibling = regexp.MustCompile(`^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$`)
+
+// installedPartsSibling is whether src is a parts directory an earlier install of Cirak made: a sibling of the configured parts directory, named as the installation names them. A parts
+// source anywhere else (a directory somebody mounted by hand) is "changed by somebody else" and is never replaced (review #2015 P3-1: the proof of what was there must not be lost).
+func (p *Provider) installedPartsSibling(src string) bool {
+	if src == "" || filepath.Clean(src) != src || p.cfg.AppsDir == "" || src == p.cfg.AppsDir {
+		return false
+	}
+	return filepath.Dir(src) == filepath.Dir(p.cfg.AppsDir) && partsSibling.MatchString(filepath.Base(src))
+}
+
+// partsOld says whether the container's parts source is not the configured one (the audit line's closed yes or no: never the path).
+func (p *Provider) partsOld(c containerInfo) bool {
+	for _, m := range c.Mounts {
+		if m.Destination == AppsMount && m.Source != p.cfg.AppsDir {
+			return true
+		}
+	}
+	return false
 }
 
 func hasWord(list []string, want string) bool {
@@ -155,6 +177,9 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 		if !allowed[d].seen { // the three binds every workspace has must be there
 			return false
 		}
+	}
+	if p.cfg.AppsDir != "" && !allowed[AppsMount].seen { // D140 (review #2015 P3-4): the parts mount is required, as the cache is: a work container without it has no wrapper
+		return false
 	}
 	if !allowed[ContainerCache].seen { // FIX-1910: a work container has the cache mount; one without it is not one of ours (no released version made a work container before the cache)
 		return false

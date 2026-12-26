@@ -26,9 +26,9 @@ const (
 	RemakeStrayGone = "stray_removed" // a leftover transitional container of this workspace was removed
 )
 
-func (p *Provider) remakeNote(id workspace.ID, outcome string) {
+func (p *Provider) remakeNote(id workspace.ID, outcome string, oldParts bool) {
 	if p.cfg.OnRemake != nil {
-		p.cfg.OnRemake(id, outcome)
+		p.cfg.OnRemake(id, outcome, oldParts)
 	}
 }
 
@@ -57,7 +57,7 @@ func (p *Provider) dropStray(ctx context.Context, id workspace.ID, name string, 
 	if err := p.eng.DeleteContainer(ctx, name); err != nil && status(err) != http.StatusNotFound {
 		return fail(err)
 	}
-	p.remakeNote(id, RemakeStrayGone)
+	p.remakeNote(id, RemakeStrayGone, false)
 	return nil
 }
 
@@ -102,7 +102,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 					return false, fail(err)
 				}
 			}
-			p.remakeNote(id, RemakeForward)
+			p.remakeNote(id, RemakeForward, false)
 			return true, nil
 		case haveOld && p.ours(id, oc): // no complete new one: back
 			if err := p.eng.RenameContainer(ctx, oldName, main); err != nil {
@@ -111,7 +111,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 			if haveNew && p.ours(id, nc) && stateOf(nc.State.Status) != workspace.StatusRunning {
 				_ = p.eng.DeleteContainer(ctx, newName) // a leftover that is no longer wanted; the next start sees it again if this failed
 			}
-			p.remakeNote(id, RemakeBack)
+			p.remakeNote(id, RemakeBack, false)
 			return true, nil
 		}
 		return false, nil // nothing of ours: the start finds no container and says so as it always did
@@ -145,6 +145,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 		}
 		haveNew = false
 	}
+	oldParts := p.partsOld(mc)
 	if !haveNew {
 		body, err := p.replacementBody(ctx, id, r, tpl)
 		if err != nil {
@@ -166,7 +167,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 	if err := p.eng.DeleteContainer(ctx, oldName); err != nil && status(err) != http.StatusNotFound {
 		return false, fail(err) // the next start finds a current main and a leftover: removed
 	}
-	p.remakeNote(id, RemakeMade)
+	p.remakeNote(id, RemakeMade, oldParts)
 	return false, nil
 }
 

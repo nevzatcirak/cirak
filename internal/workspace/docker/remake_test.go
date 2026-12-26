@@ -36,7 +36,7 @@ func makeItOld(t *testing.T, r *execRig) {
 	if err := r.p.Stop(context.Background(), wsA); err != nil {
 		t.Fatal(err)
 	}
-	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+	setMountSource(r, AppsMount, oldParts("rc22"))
 	hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"}
 	dropMount(r, GitConfigPath)
 	delete(r.fs.written, r.dir+"/"+string(wsA)+"/claude/"+gitConfigFile) // rc.22 never wrote the git configuration file: the replacement must
@@ -65,7 +65,7 @@ func (r *execRig) since(n int) []string {
 func TestAStoppedWorkspaceWhoseContainerAnotherReleaseMadeIsRemadeLikeACreate(t *testing.T) {
 	r := newWorkRig(t, "work")
 	var told []string
-	r.p.cfg.OnRemake = func(_ workspace.ID, o string) { told = append(told, o) }
+	r.p.cfg.OnRemake = func(_ workspace.ID, o string, _ bool) { told = append(told, o) }
 	want := bodyOf(t, r)
 	makeItOld(t, r)
 	n := len(r.d.Requests())
@@ -100,9 +100,51 @@ func TestAStoppedWorkspaceWhoseContainerAnotherReleaseMadeIsRemadeLikeACreate(t 
 	}
 }
 
+// Review #2015 P3-1: a container whose parts source is a directory somebody mounted by hand is "changed by somebody else": never re-made, so the evidence stays.
+func TestAContainerWithAPartsSourceNobodyInstalledIsNeverReplaced(t *testing.T) {
+	r := newWorkRig(t, "work")
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	setMountSource(r, AppsMount, "/home/x/bin")
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.since(n); len(s) != 0 {
+		t.Errorf("a hand-mounted parts source was replaced: %q", s)
+	}
+}
+
+// The audit line says whether the old parts source was another directory, yes or no, never which.
+func TestTheRemadeOutcomeSaysWhetherTheOldPartsSourceDiffered(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		old  bool
+	}{{"another parts directory", true}, {"only the /tmp and the git mount", false}} {
+		r := newWorkRig(t, "work")
+		var yn []bool
+		r.p.cfg.OnRemake = func(_ workspace.ID, o string, parts bool) {
+			if o == RemakeMade {
+				yn = append(yn, parts)
+			}
+		}
+		makeItOld(t, r)
+		if !tc.old {
+			setMountSource(r, AppsMount, appsDir) // the current parts: only /tmp and the git mount are old
+		}
+		if err := r.p.Start(context.Background(), wsA); err != nil {
+			t.Fatal(err)
+		}
+		if len(yn) != 1 || yn[0] != tc.old {
+			t.Errorf("%s: %v", tc.name, yn)
+		}
+	}
+}
+
 func TestARunningWorkspaceIsNeverReplacedAndASecondStartChangesNothing(t *testing.T) {
 	r := newWorkRig(t, "work")
-	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22") // an old parts folder, and the workspace is running
+	setMountSource(r, AppsMount, oldParts("rc22")) // an old parts folder, and the workspace is running
 	n := len(r.d.Requests())
 	if err := r.p.Start(context.Background(), wsA); err != nil {
 		t.Fatal(err)
@@ -120,7 +162,7 @@ func TestAContainerSomebodyElseChangedIsNeverReplaced(t *testing.T) {
 	if err := r.p.Stop(context.Background(), wsA); err != nil {
 		t.Fatal(err)
 	}
-	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+	setMountSource(r, AppsMount, oldParts("rc22"))
 	hostCfg(r.container())["CapAdd"] = []any{"SYS_ADMIN"}
 	n := len(r.d.Requests())
 	if err := r.p.Start(context.Background(), wsA); err != nil {
@@ -139,7 +181,7 @@ func TestAReadWorkspaceIsNotReplaced(t *testing.T) {
 	if err := r.p.Stop(context.Background(), wsA); err != nil {
 		t.Fatal(err)
 	}
-	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
+	setMountSource(r, AppsMount, oldParts("rc22"))
 	n := len(r.d.Requests())
 	if err := r.p.Start(context.Background(), wsA); err != nil {
 		t.Fatal(err)
@@ -192,7 +234,7 @@ func TestAFailureAtEveryStepOfAReplacementIsRepairedAtTheNextStart(t *testing.T)
 				t.Errorf("after the failure: %v, want %v", harness, s.left)
 			}
 			var told []string
-			r.p.cfg.OnRemake = func(_ workspace.ID, o string) { told = append(told, o) }
+			r.p.cfg.OnRemake = func(_ workspace.ID, o string, _ bool) { told = append(told, o) }
 			r.d.FailOn = ""
 			if err := r.p.Start(context.Background(), wsA); err != nil {
 				t.Fatalf("the repairing start: %v", err)
@@ -246,7 +288,7 @@ func TestAReplacementWithNoCompleteNewContainerIsRolledBack(t *testing.T) {
 	r.d.Containers[oldName] = c
 	r.d.Plant(newName, string(wsA), r.p.cfg.BridgeID, "created") // labelled, but with no body at all: not the pinned one
 	var told []string
-	r.p.cfg.OnRemake = func(_ workspace.ID, o string) { told = append(told, o) }
+	r.p.cfg.OnRemake = func(_ workspace.ID, o string, _ bool) { told = append(told, o) }
 	if err := r.p.Start(context.Background(), wsA); err != nil {
 		t.Fatal(err)
 	}

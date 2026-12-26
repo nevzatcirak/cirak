@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
@@ -328,7 +330,11 @@ func realUIDMap(string, uint32) ([]docker.IDRange, error) {
 }
 
 // realRig is the Bridge's side over the runner's daemon, assembled as boot() of the e2e rig does it but with the real file system and no fake daemon.
-func newRealRig(t *testing.T) *e2eRig {
+func newRealRig(t *testing.T) *e2eRig { return newRealRigApps(t, "apps") }
+
+// newRealRigApps is newRealRig with the parts directory named appsName (a sibling of the others in the rig's base, as an installation names them: apps-rc22). r.rebuild(dir) makes the
+// Bridge's provider again over another parts directory with the same tree, as an upgrade does (WS-UPGRADE-REAL, #2034).
+func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 	t.Helper()
 	upstream := realDockerSocket(t)
 	t.Setenv("DOCKER_HOST", "unix://"+upstream)
@@ -347,7 +353,7 @@ func newRealRig(t *testing.T) *e2eRig {
 			_ = os.RemoveAll(base)
 		}
 	})
-	r := &e2eRig{state: filepath.Join(base, "state"), root: filepath.Join(base, "srv", "go"), apps: filepath.Join(base, "apps"), store: &keepStore{recs: map[workspace.ID]workspace.Record{}},
+	r := &e2eRig{state: filepath.Join(base, "state"), root: filepath.Join(base, "srv", "go"), apps: filepath.Join(base, appsName), store: &keepStore{recs: map[workspace.ID]workspace.Record{}},
 		host: &hostSpy{}, bridge: realBridge, rights: "work"}
 	for _, d := range []string{r.state, r.root, r.apps, filepath.Join(r.apps, "bin"), filepath.Join(base, "dsock")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -399,19 +405,26 @@ func newRealRig(t *testing.T) *e2eRig {
 	if err := fsx.SetACL(r.state, false, docker.TraverseACL(realDaemonUID)); err != nil {
 		t.Fatalf("the state directory cannot hold an access list on this runner: %v", err)
 	}
-	r.p, err = docker.New(docker.Config{UIDMap: realUIDMap, Socket: sock, BridgeID: realBridge, StateDir: r.state, BridgeUID: uint32(os.Getuid()),
-		Templates: ts, Registry: workspace.NewRegistry(r.store), MaxWorkspaces: 4, FS: fsx,
-		Peer: func(net.Conn) (uint32, error) { return realDaemonUID, nil }, CheckRoot: func(context.Context, string) error { return nil },
-		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 60 * time.Second,
-		Egress:          &docker.EgressConfig{ProxyImage: pxImg},
-		ReapFromOutside: true, // as production builds it: the daemon's own process list is the witness of a run's end
-	})
-	if err != nil {
-		t.Fatalf("the provider over the runner's daemon: %v", err)
+	build := func(appsDir string) {
+		tr := os.DirFS(appsDir)
+		var err error
+		r.p, err = docker.New(docker.Config{UIDMap: realUIDMap, Socket: sock, BridgeID: realBridge, StateDir: r.state, BridgeUID: uint32(os.Getuid()),
+			Templates: ts, Registry: workspace.NewRegistry(r.store), MaxWorkspaces: 4, FS: fsx,
+			Peer: func(net.Conn) (uint32, error) { return realDaemonUID, nil }, CheckRoot: func(context.Context, string) error { return nil },
+			AppsDir: appsDir, AppsFS: func(string) fs.FS { return tr }, ClaudeRunMax: 60 * time.Second,
+			Egress:          &docker.EgressConfig{ProxyImage: pxImg},
+			ReapFromOutside: true, // as production builds it: the daemon's own process list is the witness of a run's end
+		})
+		if err != nil {
+			t.Fatalf("the provider over the runner's daemon: %v", err)
+		}
+		r.apps = appsDir
+		r.ens = newWorkspaceEnsurer(r.p, realBridge, r.state, r.templated())
+		r.ens.useACL(uint32(os.Getuid()), r.p.ContainerUID)
+		r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
 	}
-	r.ens = newWorkspaceEnsurer(r.p, realBridge, r.state, r.templated())
-	r.ens.useACL(uint32(os.Getuid()), r.p.ContainerUID)
-	r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
+	build(r.apps)
+	r.rebuild = build
 	t.Cleanup(func() { realDiagnose(t, r) })
 	return r
 }
@@ -763,5 +776,156 @@ func TestRealDockerRefusesARunnerThatIsNotGithubHosted(t *testing.T) {
 			strings.Contains(string(out), "no Docker daemon answers") {
 			t.Errorf("%s: the guard did not fail before the socket (err=%v): %s", env, err, out)
 		}
+	}
+}
+
+// copyTree copies a directory tree (files, directories and modes; the rig's parts have no links).
+func copyTree(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		to := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(to, info.Mode().Perm())
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(to, b, info.Mode().Perm())
+	})
+	if err != nil {
+		t.Fatalf("copying the parts: %v", err)
+	}
+	if err := os.Chmod(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WS-UPGRADE-REAL (task #2034, D140: slice 2 is not mergeable without it): a workspace survives an upgrade of Cirak's parts. The container is made under one parts directory (apps-rc22), the
+// Bridge's provider is made again over a second, identical one (apps-rc23, as an upgrade does) and the workspace is started again: the old container is replaced by one made like a create,
+// with the new parts, and what the person made is where it was: the uncommitted change in /work, a file in the cache, the session (a second prompt sees the first), and a run works.
+func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
+	r := newRealRigApps(t, "apps-rc22")
+	oldApps := r.apps
+	cloneRoot := filepath.Join(realDir(t), "clones")
+	project := filepath.Join(cloneRoot, "api")
+	if err := os.MkdirAll(filepath.Join(project, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(project, "README.md"), []byte("the api project\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "add", "-A")
+	gitHere(t, project, "commit", "-q", "-m", "init")
+	githome := filepath.Join(realDir(t), "githome")
+	if err := os.Mkdir(githome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
+	wire := func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
+		rt.defaultTemplate = "go-worker"
+		b := wsbind.New(cloneRoot, []string{"acme"}, reg, rt.Registry(), nil)
+		git, _ := exec.LookPath("git")
+		cfg := &projects.Config{CloneRoot: cloneRoot, RegistryDir: githome, CloneMaxBytes: 1 << 30}
+		lc.setBindings(rt, b, 4, projectSeeder(rt, cfg, git, os.Getuid()))
+		rt.Ensurer().useBindings(b, rt.defaultTemplate, 4, "chat", bindAuditLine)
+		if harness.RootAdmission() {
+			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
+		}
+	}
+	cs := rehearsalBridgeWith(t, r, wire)
+	id := workspaceIDFor(realBridge, project)
+	wsDir := filepath.Join(r.state, string(id))
+	name := docker.ContainerName(id)
+
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-up-0001"})
+	sid, _ := created["session_id"].(string)
+	if !strings.HasPrefix(sid, "claudecode:") {
+		t.Fatalf("create_session = %v", created)
+	}
+	transcript := filepath.Join(wsDir, "claude", "projects", "-work", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
+	last := func() string {
+		t.Helper()
+		b, err := os.ReadFile(transcript)
+		if err != nil {
+			t.Fatalf("the transcript: %v", err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		return ls[len(ls)-1]
+	}
+	prompt := func(c *sdk.ClientSession, key, text string) {
+		t.Helper()
+		sent := rcall(t, c, "send_prompt", map[string]any{"session_id": sid, "prompt": text, "idempotency_key": key})
+		if done := rawait(t, c, sent["execution_id"].(string)); done["state"] != "completed" {
+			t.Fatalf("the execution of %q ended %v", text, done)
+		}
+	}
+	prompt(cs, "realdocker-up-0002", "read src/main.go")
+	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s)") {
+		t.Fatalf("the first run: %s", l)
+	}
+	// what the person made: an uncommitted change in /work and a file in the cache
+	change := filepath.Join(wsDir, "work", "UNCOMMITTED.txt")
+	if err := os.WriteFile(change, []byte("not committed\n"), 0o644); err != nil {
+		t.Fatalf("the change in /work: %v", err)
+	}
+	cacheFile := filepath.Join(wsDir, "cache", "upgrade-canary")
+	if err := os.WriteFile(cacheFile, []byte("cached\n"), 0o644); err != nil {
+		t.Fatalf("the file in the cache: %v", err)
+	}
+	mounts := func() string {
+		t.Helper()
+		return dockerCLI(t, "", "inspect", "-f", `{{range .Mounts}}{{.Destination}}={{.Source}}{{"\n"}}{{end}}`, name)
+	}
+	if m := mounts(); !strings.Contains(m, "/opt/cirak="+oldApps+"\n") {
+		t.Fatalf("the container is not made over %s:\n%s", oldApps, m)
+	}
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	// the upgrade: a second parts directory, the same tree; the Bridge's provider is made again over it
+	newApps := filepath.Join(filepath.Dir(oldApps), "apps-rc23")
+	copyTree(t, oldApps, newApps)
+	r.rebuild(newApps)
+	cs2 := rehearsalBridgeWith(t, r, wire)
+	if err := r.p.Start(ctx, id); err != nil {
+		t.Fatalf("Start over the new parts: %v", err)
+	}
+
+	// one container under the workspace's name, none under the transitional ones, the new parts
+	if names := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "name=^"+name, "--format", "{{.Names}}")); len(names) != 1 || names[0] != name {
+		t.Errorf("the harness containers of the workspace: %v", names)
+	}
+	m := mounts()
+	if !strings.Contains(m, "/opt/cirak="+newApps+"\n") || strings.Contains(m, oldApps) {
+		t.Errorf("the parts of the re-made container:\n%s", m)
+	}
+	if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", `{{index .Config.Labels "`+docker.LabelBody+`"}}`, name)); got != "2" {
+		t.Errorf("the body label of the re-made container: %q", got)
+	}
+	if b, err := os.ReadFile(change); err != nil || string(b) != "not committed\n" {
+		t.Errorf("the uncommitted change in /work: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(cacheFile); err != nil || string(b) != "cached\n" {
+		t.Errorf("the file in the cache: %q %v", b, err)
+	}
+	// the session: a second prompt sees the first, and a run works in the re-made container
+	prompt(cs2, "realdocker-up-0003", "read src/main.go")
+	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s)") || !strings.Contains(l, "file says: package main") {
+		t.Errorf("the run after the upgrade does not see the earlier turns: %s", l)
 	}
 }

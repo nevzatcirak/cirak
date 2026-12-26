@@ -39,8 +39,8 @@ type Config struct {
 	AppsFS  func(dir string) fs.FS
 	FS      FS
 	Now     func() time.Time
-	// OnRemake (WS-UPGRADE slice 2) is told the closed outcome (RemakeMade, RemakeForward, RemakeBack, RemakeStrayGone) of a replacement of a workspace's container; nil is not told.
-	OnRemake func(id workspace.ID, outcome string)
+	// OnRemake (WS-UPGRADE slice 2) is told the closed outcome (RemakeMade, RemakeForward, RemakeBack, RemakeStrayGone) of a replacement of a workspace's container and whether the old container's parts source was another directory than the configured one (yes or no, never the path); nil is not told.
+	OnRemake func(id workspace.ID, outcome string, oldParts bool)
 	// Profiles is the harness profile store (ADR-038 A2 HP2); nil: no profile, and a template that names one is refused profile_missing.
 	Profiles *ProfilesConfig
 	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
