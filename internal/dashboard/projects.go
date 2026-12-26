@@ -1,0 +1,265 @@
+package dashboard
+
+import (
+	"bytes"
+	"context"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"html/template"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+// LIMITS-FORM (task #2030, ADR-022 A2 section 5.1): the project pages. The dashboard READS the projects and their limits through a read-only source; a change is the page script's POST to
+// the console gate (`POST /projects/{name}/limits`), which forwards it to the Bridge's projects socket, where the Bridge checks every value again against the template's ceilings and the
+// host's memory. The pages carry the limits in force, where each comes from, its ceiling, and (when the write surface is on) the form.
+
+// ProjectLimit is one limit of a project as the page shows it: the value in force, whether the project set it (else the template's own value applies) and its ceiling.
+type ProjectLimit struct {
+	Value       int
+	FromProject bool
+	Ceiling     int
+}
+
+// The five limits, in the order of ProjectPageRow.Limits.
+const (
+	limMemory = iota
+	limCPUs
+	limPIDs
+	limDisk
+	limRuns
+)
+
+// ProjectPageRow is one project. Remote is <org>/<repo>; State is the project's closed state word.
+type ProjectPageRow struct {
+	Name, Remote, State string
+	Limits              [5]ProjectLimit
+}
+
+// ProjectPagesModel is what a source returns. Template is workspace.default_template (the template the limits are checked against; empty: none, so no form); HostMemoryMiB is the bound on the
+// sum of the running workspaces' memory limits (0: none); FormOn says that the console's write surface for projects is on.
+type ProjectPagesModel struct {
+	Rows          []ProjectPageRow
+	Template      string
+	HostMemoryMiB int
+	FormOn        bool
+}
+
+// ProjectPagesSource is the read-only reader of the project pages. Its method set is one read.
+type ProjectPagesSource interface {
+	ProjectPages(ctx context.Context) (ProjectPagesModel, error)
+}
+
+const (
+	projectsRoute      = "/projects"
+	projectsPrefix     = "/projects/"
+	maxProjectPageRows = 200
+	maxProjectField    = 64
+)
+
+// projectName is the registry's own name rule, the one the gate's routes use too (projects.ValidName): one pattern in the page, the script and the tests (review #2036 P2-1; a narrower
+// one of the page's own made a project named my.repo or my_repo invisible).
+func projectName(n string) bool { return projects.ValidName(n) == nil }
+
+var projectLimitLabels = [5]struct{ Label, Field, Unit, Id string }{
+	{"Memory", "memory_mib", "MiB", "pl-memory"}, {"CPUs", "cpus", "", "pl-cpus"}, {"Processes", "pids", "", "pl-pids"}, {"Disk", "disk_gib", "GiB", "pl-disk"}, {"Agents at once", "max_runs", "", "pl-runs"},
+}
+
+type projLimitView struct {
+	Label, Field, Id, Unit string
+	InForce, Source        string
+	Ceiling                string
+	Own                    string // the project's own value for the form: empty when the template's applies
+}
+
+type projCard struct {
+	Name, Href, Remote, State string
+	Summary                   string
+}
+
+type projOne struct {
+	Name, Remote, State string
+	Limits              []projLimitView
+}
+
+type projPage struct {
+	Title string
+	topBar
+	Note       string
+	Cards      []projCard
+	Empty      bool
+	One        *projOne
+	Template   string
+	HostText   string
+	FormOn     bool
+	FormNote   string
+	ReachText  string
+	More       string
+	Script     bool
+	ScriptName string
+}
+
+const projectReachText = "A change reaches a workspace that is made afterwards. A workspace that already exists keeps the limits it was made with until it is made again; changing a running one is not built yet. The number of agents at once is the exception: it counts at the next run, in the same container."
+
+func limitInForce(i int, l ProjectLimit) string {
+	s := strconv.Itoa(clampInt(l.Value, 0, 1<<30))
+	if u := projectLimitLabels[i].Unit; u != "" {
+		s += " " + u
+	}
+	return s
+}
+
+func limitCeiling(i int, l ProjectLimit) string {
+	s := strconv.Itoa(clampInt(l.Ceiling, 0, 1<<30))
+	if u := projectLimitLabels[i].Unit; u != "" {
+		s += " " + u
+	}
+	return s
+}
+
+func (d *dash) projectsHandler(one bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if d.projects == nil {
+			http.NotFound(w, r)
+			return
+		}
+		name := ""
+		if one {
+			name = strings.TrimPrefix(r.URL.Path, projectsPrefix)
+			if !projectName(name) {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		v := projPage{Title: "Projects - Cirak", topBar: d.topBarFor(r.Context(), "projects"), ReachText: projectReachText}
+		status := http.StatusOK
+		m, err := d.projects.ProjectPages(r.Context())
+		if err != nil {
+			v.Note = "The projects could not be read just now. Nothing was changed."
+			status = http.StatusServiceUnavailable
+		} else {
+			rows := m.Rows
+			if len(rows) > maxProjectPageRows {
+				v.More = strconv.Itoa(len(rows)-maxProjectPageRows) + " more projects are not listed."
+				rows = rows[:maxProjectPageRows]
+			}
+			v.Template = capText(m.Template, maxProjectField)
+			if m.HostMemoryMiB > 0 {
+				v.HostText = "The memory limits of the running workspaces may add up to " + strconv.Itoa(clampInt(m.HostMemoryMiB, 0, 1<<30)) + " MiB (workspace.host_memory_mib)."
+			}
+			if one {
+				found := false
+				for _, row := range rows {
+					if row.Name != name {
+						continue
+					}
+					found = true
+					o := &projOne{Name: row.Name, Remote: capText(row.Remote, maxProjectField), State: capText(row.State, 20)}
+					for i, l := range row.Limits {
+						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
+							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l)}
+						if l.FromProject {
+							lv.Source = "set for this project"
+							lv.Own = strconv.Itoa(clampInt(l.Value, 0, 1<<30))
+						}
+						o.Limits = append(o.Limits, lv)
+					}
+					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
+				}
+				if !found {
+					http.NotFound(w, r)
+					return
+				}
+				switch {
+				case m.Template == "":
+					v.FormNote = "No limits can be set: workspace.default_template is not set, so there is no template whose ceilings the values could be checked against."
+				case !m.FormOn:
+					v.FormNote = "Changing limits from the console is not switched on (console.projects_socket)."
+				default:
+					v.FormOn, v.Script, v.ScriptName = true, true, scriptProjects
+				}
+			} else {
+				for _, row := range rows {
+					if !projectName(row.Name) {
+						continue
+					}
+					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: capText(row.State, 20),
+						Summary: limitInForce(limMemory, row.Limits[limMemory]) + " memory, " + strconv.Itoa(clampInt(row.Limits[limCPUs].Value, 0, 1<<20)) + " CPUs"})
+				}
+				v.Empty = len(v.Cards) == 0
+			}
+		}
+		var buf bytes.Buffer
+		if projectsTemplate.Execute(&buf, v) != nil {
+			http.Error(w, "page unavailable", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(status)
+		_, _ = w.Write(buf.Bytes())
+	})
+}
+
+var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+{{if .Note}}<h1 id="h-main">Projects</h1>
+<div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
+{{else if .One}}<h1 id="h-main">{{.One.Name}}</h1>
+<p class="label"><a href="/projects">All projects</a> · {{.One.Remote}} · {{.One.State}}</p>
+<div class="card">
+<h2>Limits</h2>
+<p class="label">The limits of every workspace of this project{{if .Template}}, checked against the ceilings of the template <code>{{.Template}}</code>{{end}}.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pl-cap">
+<table class="sessions">
+<caption class="visually-hidden" id="pl-cap">Limits of {{.One.Name}}</caption>
+<thead><tr><th scope="col">Limit</th><th scope="col">In force</th><th scope="col">From</th><th scope="col">Ceiling</th></tr></thead>
+<tbody>
+{{range .One.Limits}}<tr><th scope="row">{{.Label}}</th><td>{{.InForce}}</td><td>{{.Source}}</td><td>{{.Ceiling}}</td></tr>
+{{end}}</tbody></table></div>
+{{if .HostText}}<p class="label">{{.HostText}}</p>
+{{end}}<p class="chip chip--wrap">{{.ReachText}}</p>
+</div>
+{{if .FormOn}}<div class="card">
+<form id="pl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform">
+<fieldset>
+<legend>Change the limits</legend>
+<p class="label">Leave a field empty, or 0, to use the template's own value.</p>
+{{range .One.Limits}}<div class="field"><label for="{{.Id}}">{{.Label}}{{if .Unit}} ({{.Unit}}){{end}}</label><input id="{{.Id}}" name="{{.Field}}" type="number" inputmode="numeric" min="0" step="1" value="{{.Own}}" autocomplete="off" class="input"></div>
+{{end}}<p><button class="btn btn--primary" type="submit" id="pl-go" hidden>Save the limits</button></p>
+</fieldset>
+</form>
+<p class="label" id="pl-result" role="status" aria-live="polite"></p>
+<noscript><p class="label">The form needs the page script.</p></noscript>
+</div>
+{{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
+{{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
+<div class="card"><div class="state"><h2>No project yet.</h2><p>Register a project to set its limits here.</p></div></div>
+{{else}}<h1 id="h-main">Projects</h1>
+<div class="card">
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pj-cap">
+<table class="sessions">
+<caption class="visually-hidden" id="pj-cap">Projects</caption>
+<thead><tr><th scope="col">Project</th><th scope="col">Repository</th><th scope="col">State</th><th scope="col">Limits in force</th></tr></thead>
+<tbody>
+{{range .Cards}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td>{{.Remote}}</td><td>{{.State}}</td><td>{{.Summary}}</td></tr>
+{{end}}</tbody></table></div>
+{{if .More}}<p class="label">{{.More}}</p>{{end}}
+</div>
+{{end}}</section>
+</main>
+{{if .Script}}<script src="/{{.ScriptName}}"></script>
+{{end}}</body>
+</html>
+`))

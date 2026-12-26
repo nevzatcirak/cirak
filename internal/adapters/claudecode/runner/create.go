@@ -139,6 +139,9 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 	if r.startRefusal != "" {
 		// the Spawner refused before any exec existed: no bootstrap child ran, so this is a definite refusal with the closed word, not an unknown outcome
 		res.Started, res.Refusal = false, r.startRefusal
+		if r.startRefusal == "workspace_runs_full" && r.startLimit > 0 {
+			return res, execution.Fail("FORBIDDEN", r.startRefusal+": "+RunsFullSentence(r.startLimit)+" No session was made.")
+		}
 		return res, execution.Fail("FORBIDDEN", r.startRefusal+": the workspace refused to start the bootstrap child; no session was made")
 	}
 	v := r.verdictCopy()

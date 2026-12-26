@@ -26,6 +26,9 @@ const (
 	maxMemoryMiB = 32 << 10
 	maxPIDs      = 4096
 	maxDiskGiB   = 200
+	// SHARE-1 (ADR-022 A2 2.5, D139 DQ-3): the runs of one workspace that may run at the same time. A format 2 template says it in `limits.max_runs`; one that does not gets the default.
+	DefaultMaxRuns = 4
+	MaxMaxRuns     = 16
 )
 
 // Template is one named template of the file. Version and everything after Secrets are format 2 (ADR-038 A1 section 2); a format 1 template has Version 1 and
@@ -38,7 +41,12 @@ type Template struct {
 	MemoryMiB int
 	PIDs      int
 	DiskGiB   int
-	Egress    []string
+	// MaxRuns is limits.max_runs of a format 2 template (1 to 16); 0 is not set, and RunsLimit gives the default then.
+	MaxRuns int
+	// MaxMemoryMiB, MaxCPUs, MaxPIDs and MaxDiskGiB are the ceilings of the template's `limits` object (format 2; LIMITS-1, ADR-022 A2 section 5.1): the largest value a project may
+	// set. Zero: not stated, and the bound in code is the ceiling (Ceilings).
+	MaxMemoryMiB, MaxCPUs, MaxPIDs, MaxDiskGiB int
+	Egress                                     []string
 	// EgressSets are the named sets (egresssets.go) the template added to Egress, in the order written; Egress holds their hosts already (format 2 only, task #1891).
 	EgressSets []string
 	Secrets    map[string]string
@@ -254,6 +262,30 @@ func parseTemplate(body json.RawMessage, format int) (Template, error) {
 		}
 		*r.dst = n
 	}
+	if raw, ok := limits["max_runs"]; ok && format == 2 {
+		var n int
+		if isNull(raw) || json.Unmarshal(raw, &n) != nil || n < 1 || n > MaxMaxRuns {
+			return Template{}, errors.New("limits.max_runs must be a whole number from 1 to 16")
+		}
+		t.MaxRuns = n
+	}
+	if format == 2 {
+		// LIMITS-1: an optional ceiling per limit, from the template's own value to the bound in code
+		for _, c := range []struct {
+			key      string
+			dst, own *int
+			max      int
+		}{{"max_cpus", &t.MaxCPUs, &t.CPUs, maxCPUs}, {"max_memory_mib", &t.MaxMemoryMiB, &t.MemoryMiB, maxMemoryMiB}, {"max_pids", &t.MaxPIDs, &t.PIDs, maxPIDs}, {"max_disk_gib", &t.MaxDiskGiB, &t.DiskGiB, maxDiskGiB}} {
+			if _, has := limits[c.key]; !has {
+				continue
+			}
+			var n int
+			if err := field(limits, c.key, &n); err != nil || n < *c.own || n > c.max {
+				return Template{}, errors.New(c.key + " is a whole number from the template's own value to its upper bound")
+			}
+			*c.dst = n
+		}
+	}
 	if raw, ok := f["egress"]; !ok {
 		t.Egress = append([]string(nil), defaultEgress...)
 	} else {
@@ -376,4 +408,12 @@ func strictObject(data []byte, allowed []string, anyKey bool) (map[string]json.R
 		return nil, errors.New("trailing data")
 	}
 	return out, nil
+}
+
+// RunsLimit is the number of runs of one workspace that may run at the same time: max_runs, or DefaultMaxRuns when the template does not say.
+func (t Template) RunsLimit() int {
+	if t.MaxRuns < 1 {
+		return DefaultMaxRuns
+	}
+	return t.MaxRuns
 }

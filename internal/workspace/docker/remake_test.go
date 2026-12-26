@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -396,5 +397,47 @@ func TestTheReMakeRefusesAMissingDirectoryBeforeAnythingIsMade(t *testing.T) {
 	}
 	for _, s := range r.since(n) {
 		t.Errorf("a call was made after the refusal: %q", s)
+	}
+}
+
+// FIX-2022-2 (LIMITS-1 and WS-UPGRADE meet): the container is pinned to, and re-made with, the limits the record says, and with the swap the daemon of this host stores.
+func TestTheReMakeKeepsTheRecordsOwnLimitsAndAsksForTheSwapOfTheHost(t *testing.T) {
+	for _, noSwap := range []bool{false, true} {
+		r := newWorkRig(t, "work")
+		own := workspace.Limits{MemoryMiB: 3072, CPUs: 1, PIDs: 256, DiskGiB: 10}
+		rec := r.st.recs[wsA]
+		rec.Limits = own
+		r.st.recs[wsA] = rec
+		swap := float64(own.MemoryMiB) * (1 << 20)
+		if noSwap {
+			r.d.NoSwapLimit = true
+			r.p.mu.Lock()
+			r.p.ok = false
+			r.p.mu.Unlock()
+			swap = -1
+		}
+		h := hostCfg(r.container()) // the container as made under the record's own limits
+		h["Memory"], h["MemorySwap"], h["NanoCpus"], h["PidsLimit"] = float64(own.MemoryMiB)*(1<<20), swap, float64(1_000_000_000), float64(256)
+		makeItOld(t, r)
+		n := len(r.d.Requests())
+		if err := r.p.Start(context.Background(), wsA); err != nil {
+			t.Fatalf("noSwap=%v: %v", noSwap, err)
+		}
+		got := hostCfg(r.container())
+		if got["Memory"] != float64(own.MemoryMiB)*(1<<20) || got["MemorySwap"] != swap || got["NanoCpus"] != float64(1_000_000_000) || got["PidsLimit"] != float64(256) {
+			t.Errorf("noSwap=%v: the re-made container's limits %v %v %v %v", noSwap, got["Memory"], got["MemorySwap"], got["NanoCpus"], got["PidsLimit"])
+		}
+		var asked string
+		for _, q := range r.d.Requests()[n:] {
+			if strings.HasSuffix(q.Path, "/containers/create") {
+				asked = string(q.Body)
+			}
+		}
+		if want := fmt.Sprintf(`"MemorySwap":%d`, int64(swap)); !strings.Contains(asked, want) {
+			t.Errorf("noSwap=%v: the create body does not carry %s: %s", noSwap, want, asked)
+		}
+		if _, err := r.p.ClaudeSpawner(wsA); err != nil {
+			t.Errorf("noSwap=%v: the re-made container is refused: %v", noSwap, err)
+		}
 	}
 }

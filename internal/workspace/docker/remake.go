@@ -80,6 +80,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 	if !ok || !tpl.Writes() {
 		return false, nil
 	}
+	lim, _ := p.limitsOf(r) // LIMITS-1: the container is pinned to the limits the record says (the template's where it says none), and the replacement is made with them
 	main, newName, oldName := ContainerName(id), ContainerName(id)+remakeSuffixNew, ContainerName(id)+remakeSuffixOld
 	mc, haveMain, err := p.peek(ctx, main)
 	if err != nil {
@@ -95,7 +96,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 	}
 	if !haveMain {
 		switch {
-		case haveNew && p.ours(id, nc) && p.pinnedWorkBody(id, tpl, nc): // cut short after the old one was renamed away: forward
+		case haveNew && p.ours(id, nc) && p.pinnedWorkBody(id, tpl, lim, nc): // cut short after the old one was renamed away: forward
 			if err := p.eng.RenameContainer(ctx, newName, main); err != nil {
 				return false, fail(err)
 			}
@@ -121,7 +122,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 	if stateOf(mc.State.Status) == workspace.StatusRunning {
 		return false, nil // never replaced under a run, a terminal or a dev server: only a stopped workspace is re-made
 	}
-	current := p.pinnedWorkBody(id, tpl, mc)
+	current := p.pinnedWorkBody(id, tpl, lim, mc)
 	if current {
 		if haveOld { // cut short after the swap: the old one is what is left
 			if err := p.dropStray(ctx, id, oldName, oc); err != nil {
@@ -133,7 +134,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 		}
 		return false, nil
 	}
-	if !p.madeByAnotherRelease(id, tpl, mc) {
+	if !p.madeByAnotherRelease(id, tpl, lim, mc) {
 		return false, nil // somebody else's change: refused by the run as workspace_work_body, never replaced
 	}
 	if haveOld { // a leftover of an earlier attempt: the main name is the workspace's, so this is not the old one of a swap in progress
@@ -141,7 +142,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 			return false, err
 		}
 	}
-	if haveNew && !(p.ours(id, nc) && p.pinnedWorkBody(id, tpl, nc)) { // the replacement of an earlier attempt, but not what this release makes now
+	if haveNew && !(p.ours(id, nc) && p.pinnedWorkBody(id, tpl, lim, nc)) { // the replacement of an earlier attempt, but not what this release makes now
 		if err := p.dropStray(ctx, id, newName, nc); err != nil {
 			return false, err
 		}
@@ -223,7 +224,9 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 	if hasApps(tpl.Apps) {
 		appsDir = p.cfg.AppsDir
 	}
-	body := BuildBody(tpl, id, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	lim, _ := p.limitsOf(r)
+	body := BuildBody(withLimits(tpl, lim), id, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	body.HostConfig.MemorySwap = p.swapFor(body.HostConfig.Memory) // what this daemon stores for it (FIX-2022-2)
 	if len(r.ProfileFiles) > 0 {
 		body.HostConfig.Mounts = append(body.HostConfig.Mounts, profileMounts(p.cfg.StateDir, id, r.ProfileFiles)...)
 	}

@@ -32,6 +32,9 @@ type Config struct {
 	Registry      *workspace.Registry
 	CheckRoot     func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
 	MaxWorkspaces int                                          // lifecycle `max_workspaces`
+	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
+	// is refused workspace_host_full. Zero: not checked.
+	HostMemoryMiB int
 	// SecretPath is W3's: the host path of a workspace's `opencode.password` once W3 has made it. Without it no secret is mounted.
 	SecretPath func(id workspace.ID) (string, bool)
 	// VP1: AppsDir is the host directory of Cirak's parts volume (the operator's, built like an image), AppsFS reads it (nil: the real directory). Empty AppsDir: no workspace gets apps.
@@ -76,32 +79,146 @@ var (
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg       Config
-	daemonUID uint32 // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
-	eng       *Engine
-	mu        sync.Mutex
-	ok        bool       // the daemon was seen to be rootless
-	appsMu    sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
-	appsSeen  map[string]appsStamp
-	relayMu   sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
-	relayN    map[workspace.ID]int
-	relayQ    []string
-	codeN     map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
-	csMu      sync.Mutex           // CS2: the code-server starts, one per workspace
-	cs        map[workspace.ID]*codeRun
-	relaySet  map[string]struct{}
-	ownMu     sync.Mutex
-	ownRun    map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
-	own       map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
-	fmu       sync.Mutex
-	fwds      map[workspace.ID]Forwarder // the open forwarders (W3)
-	cuidMu    sync.Mutex
-	cuser     map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
-	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
-	toolMu    sync.Mutex                 // TOOLCHAIN-3: the first-open installer, one at a time per workspace, and who is running it now
-	toolLocks map[workspace.ID]chan struct{}
-	preparing map[workspace.ID]int
+	cfg        Config
+	daemonUID  uint32 // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
+	eng        *Engine
+	mu         sync.Mutex
+	ok         bool       // the daemon was seen to be rootless
+	swap       bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
+	appsMu     sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
+	appsSeen   map[string]appsStamp
+	relayMu    sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
+	relayN     map[workspace.ID]int
+	relayQ     []string
+	codeN      map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
+	csMu       sync.Mutex           // CS2: the code-server starts, one per workspace
+	cs         map[workspace.ID]*codeRun
+	relaySet   map[string]struct{}
+	ownMu      sync.Mutex
+	ownRun     map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
+	own        map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
+	fmu        sync.Mutex
+	fwds       map[workspace.ID]Forwarder // the open forwarders (W3)
+	cuidMu     sync.Mutex
+	cuser      map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
+	cfwds      map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	runMu      sync.Mutex                 // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
+	runN       map[workspace.ID][]string  // the container working directory of each run that holds a slot, per workspace
+	projRunsMu sync.Mutex                 // the source of a project's max_runs (SetProjectRuns)
+	projRuns   func(project string) int
+	memMu      sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
+	memResv    map[workspace.ID]memReservation
+	toolMu     sync.Mutex // TOOLCHAIN-3: the first-open installer, one at a time per workspace, and who is running it now
+	toolLocks  map[workspace.ID]chan struct{}
+	preparing  map[workspace.ID]int
 }
+
+// runAcquire takes one of the workspace's run slots when fewer than max runs hold one; false is a full workspace (the caller refuses the run: no queue, a queued run is a run whose start
+// the person does not see, DQ-3). The count and the check are one step under the provider's own mutex, so two starts at the same moment cannot both take the last slot.
+func (p *Provider) runAcquire(id workspace.ID, max int, wd string) bool {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	if p.runN == nil {
+		p.runN = map[workspace.ID][]string{}
+	}
+	if len(p.runN[id]) >= max {
+		return false
+	}
+	p.runN[id] = append(p.runN[id], wd)
+	return true
+}
+
+// runRelease gives the slot of the run in wd back; it drops an empty entry, and a release that has nothing to give back changes nothing.
+func (p *Provider) runRelease(id workspace.ID, wd string) {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	l := p.runN[id]
+	for i, d := range l {
+		if d == wd {
+			l = append(l[:i:i], l[i+1:]...)
+			break
+		}
+	}
+	if len(l) == 0 {
+		delete(p.runN, id)
+	} else {
+		p.runN[id] = l
+	}
+}
+
+// RunsOf is the number of runs of a workspace that hold a slot now (starting or running).
+func (p *Provider) RunsOf(id workspace.ID) int {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	return len(p.runN[id])
+}
+
+// AgentRunning says whether a run holds a slot in the agent's directory (/work/<agent> or below it; layout 1's one agent is "" and its directory /work, which holds every run).
+func (p *Provider) AgentRunning(id workspace.ID, dir string) bool {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	for _, d := range p.runN[id] {
+		if d == dir || strings.HasPrefix(d, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// SetProjectRuns gives the provider the source of a project's max_runs (the console's, LIMITS-1: 0 is "not set"). It is read at each run, so a change takes effect at the next run, with no new
+// container; nil (the default) reads none and the template's value counts.
+func (p *Provider) SetProjectRuns(f func(project string) int) {
+	p.projRunsMu.Lock()
+	p.projRuns = f
+	p.projRunsMu.Unlock()
+}
+
+func (p *Provider) projectRuns(project string) int {
+	p.projRunsMu.Lock()
+	f := p.projRuns
+	p.projRunsMu.Unlock()
+	if f == nil || project == "" {
+		return 0
+	}
+	if n := f(project); n >= 1 && n <= workspace.MaxMaxRuns {
+		return n
+	}
+	return 0 // not set, or a value outside 1 to 16 (the registry holds none): the template's counts
+}
+
+// runsLimit is max_runs of the workspace: its project's, when the console set one, else its template's (task #2044, ADR-022 A2 5.1). It fails closed (task #2033, P3-2 of #2027): a registry that
+// cannot answer is an error (the run is refused, nothing is exec'd), and with neither a project's value nor a template (gone) the workspace is limited to one run (the default may be above what
+// the template said, so it is not used).
+func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) {
+	r, err := p.known(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if n := p.projectRuns(r.Binding.Project); n > 0 {
+		return n, nil
+	}
+	if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
+		return tpl.RunsLimit(), nil
+	}
+	return 1, nil
+}
+
+// CheckSpaceOf is the free-space watermark of a workspace, for the copy of an agent into a running workspace (ADR-022 A2 2.2 step 1): the disk_gib the record says the workspace was made with
+// (LIMITS-1, the project's or the template's), as Start reads it; a record without limits (made before them) has its template's.
+func (p *Provider) CheckSpaceOf(ctx context.Context, id workspace.ID) error {
+	r, err := p.known(ctx, id)
+	if err != nil {
+		return err
+	}
+	disk := p.disk(r.Template)
+	if !r.Limits.IsZero() {
+		disk = r.Limits.DiskGiB
+	}
+	return CheckSpace(p.cfg.FS, p.cfg.StateDir, disk)
+}
+
+// memReservation is the memory a start in flight holds against the host bound from its check until its record is `running` (or it failed): n starts of one workspace hold one share.
+type memReservation struct{ mib, n int }
 
 // DaemonUID is the owner of the daemon's socket, the one named user of the workspace plane besides the Bridge (W7-ACL, D103).
 func (p *Provider) DaemonUID() uint32 { return p.daemonUID }
@@ -267,7 +384,7 @@ func (p *Provider) verify(ctx context.Context) error {
 	for _, o := range i.SecurityOptions {
 		if o == "name=rootless" {
 			p.mu.Lock()
-			p.ok = true
+			p.ok, p.swap = true, i.SwapLimit
 			p.mu.Unlock()
 			return nil
 		}
@@ -275,11 +392,92 @@ func (p *Provider) verify(ctx context.Context) error {
 	return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonNotRootless}
 }
 
+// swapFor is the MemorySwap a container made with the memory limit mem has: mem itself (no swap above the limit, D139 DQ-8) where the daemon's kernel accounts swap, and -1 where it does
+// not (the daemon stores -1 for it, so asking for mem would make every container look changed: FIX-2022-2, review #2025 P3-5). It is read from GET /info, which verify asked first.
+func (p *Provider) swapFor(mem int64) int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.swap {
+		return mem
+	}
+	return -1
+}
+
 func (p *Provider) disk(t string) int {
 	if tpl, ok := p.cfg.Templates.Lookup(t); ok {
 		return tpl.DiskGiB
 	}
 	return 1
+}
+
+// withLimits is the template with the limits a workspace is made with (its project's, checked by Effective) in place of its own.
+func withLimits(t workspace.Template, l workspace.Limits) workspace.Template {
+	t.MemoryMiB, t.CPUs, t.PIDs, t.DiskGiB = l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB
+	return t
+}
+
+// limitsOf are the limits the record's container carries: the recorded ones, or the template's own for a record made before they were recorded (and a template that is gone: none).
+func (p *Provider) limitsOf(r workspace.Record) (workspace.Limits, bool) {
+	if !r.Limits.IsZero() {
+		return r.Limits, true
+	}
+	if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
+		return workspace.TemplateLimits(tpl), true
+	}
+	return workspace.Limits{}, false
+}
+
+// reserveHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
+// cap, not a reservation, so the sum is the operator's bound on the overcommit). The check and the reservation are one step under memMu, because a workspace's record becomes `running`
+// only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: its
+// reservation is not added where its record already runs), and the caller releases its own with the returned function when its record is `running` or the start failed. The workspace being
+// started is not counted twice. Without a bound it reserves nothing.
+func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (func(), error) {
+	if p.cfg.HostMemoryMiB <= 0 {
+		return func() {}, nil
+	}
+	p.memMu.Lock()
+	defer p.memMu.Unlock()
+	recs, err := p.cfg.Registry.List(ctx)
+	if err != nil {
+		return nil, fail(err)
+	}
+	own, _ := p.limitsOf(r)
+	sum := own.MemoryMiB
+	running := map[workspace.ID]bool{}
+	for _, o := range recs {
+		if o.ID == r.ID || o.Status != workspace.StatusRunning {
+			continue
+		}
+		running[o.ID] = true
+		l, _ := p.limitsOf(o)
+		sum += l.MemoryMiB
+	}
+	for id, h := range p.memResv {
+		if id != r.ID && !running[id] {
+			sum += h.mib
+		}
+	}
+	if sum > p.cfg.HostMemoryMiB {
+		return nil, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull}
+	}
+	if p.memResv == nil {
+		p.memResv = map[workspace.ID]memReservation{}
+	}
+	h := p.memResv[r.ID]
+	p.memResv[r.ID] = memReservation{mib: own.MemoryMiB, n: h.n + 1}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.memMu.Lock()
+			defer p.memMu.Unlock()
+			if h := p.memResv[r.ID]; h.n > 1 {
+				p.memResv[r.ID] = memReservation{mib: h.mib, n: h.n - 1}
+			} else {
+				delete(p.memResv, r.ID)
+			}
+		})
+	}, nil
 }
 
 func workspaceOf(r workspace.Record) workspace.Workspace {
@@ -357,7 +555,11 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err := p.verify(ctx); err != nil {
 		return workspace.Workspace{}, err
 	}
-	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, tpl.DiskGiB); err != nil {
+	lim, err := tpl.Effective(spec.Limits) // LIMITS-1: the project's values between the template's own and its ceiling; a zero field is the template's
+	if err != nil {
+		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonLimits}
+	}
+	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, lim.DiskGiB); err != nil {
 		return workspace.Workspace{}, err
 	}
 	img, err := p.eng.InspectImage(ctx, tpl.Image)
@@ -396,7 +598,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		pxHosts = h
 	}
 	now := p.cfg.Now()
-	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding}
+	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding, Limits: lim}
 	if plan != nil {
 		rec.Profile, rec.ProfileVersion, rec.ProfileFiles = plan.data.Name, plan.data.Version, plan.files
 	}
@@ -458,7 +660,8 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if hasApps(tpl.Apps) {
 		appsDir = p.cfg.AppsDir
 	}
-	body := BuildBody(tpl, spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	body := BuildBody(withLimits(tpl, lim), spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	body.HostConfig.MemorySwap = p.swapFor(body.HostConfig.Memory) // what this daemon stores for it (FIX-2022-2)
 	if plan != nil {
 		body.HostConfig.Mounts = append(body.HostConfig.Mounts, profileMounts(p.cfg.StateDir, spec.ID, plan.files)...)
 	}
@@ -515,9 +718,19 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err := p.verify(ctx); err != nil {
 		return err
 	}
-	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template)); err != nil {
+	disk := p.disk(r.Template)
+	if !r.Limits.IsZero() {
+		disk = r.Limits.DiskGiB
+	}
+	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, disk); err != nil {
 		return err
 	}
+	release, err := p.reserveHostMemory(ctx, r)
+	if err != nil {
+		return err
+	}
+	defer release() // after the record is put `running` below (the defer runs when Start returns), or on any failure: the reservation is given back
+
 	if err := p.checkCacheRoom(ctx, r); err != nil { // HOME-CACHE (D124): a cache that has reached its limit is told, never grown without end
 		return err
 	}

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nevzatcirak/cirak/internal/profiles"
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -607,6 +608,21 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	workersPrefix:         matchWorkerPath,
 	profilesPrefix:        matchProfilePath,
 	workspacesPrefix:      matchWorkspacePath,
+	projectsPrefix:        matchProjectPath,
+}
+
+// projectsPrefix is the dashboard's project route (LIMITS-FORM); its page is GET /projects/{name} (the list is the exact route /projects). The write is the separate POST template
+// /projects/{name}/limits (tmplLimits), matched by matchWrite and never by this read matcher.
+const projectsPrefix = "/projects/"
+
+const tmplProject = "/projects/{name}"
+
+// matchProjectPath accepts exactly "<name>" with the project name in its closed shape. The upstream path is built from it.
+func matchProjectPath(rest string) (string, string, string, bool) {
+	if projects.ValidName(rest) != nil {
+		return "", "", "", false
+	}
+	return projectsPrefix + rest, tmplProject, "", true
 }
 
 // workspacesPrefix is the dashboard's workspace route (ADR-038 A6 TF1b); its page is GET /workspaces/{id} (the list is the exact route /workspaces). Read-only: no POST template exists.
