@@ -45,6 +45,7 @@ func TestPrepareToolsPrintsOneJSONLineAndExitsZero(t *testing.T) {
 	// a version nobody has, and a vendor that cannot be reached: the answer says so in a sentence, and the exit code is still 0
 	_ = os.WriteFile(filepath.Join(repo, ".nvmrc"), []byte("99\n"), 0o644)
 	o.Tools.AllowHTTP = true
+	o.Tools.Hosts = map[string][]string{"node": {"127.0.0.1"}, "go": {"127.0.0.1"}, "java": {"127.0.0.1"}, "python": {"127.0.0.1"}} // the test's own address, in place of the vendors'
 	o.Tools.Bases = toolinstall.Bases{Node: "http://127.0.0.1:1", Go: "http://127.0.0.1:1", Adoptium: "http://127.0.0.1:1", GitHub: "http://127.0.0.1:1"}
 	code, out = runTools(t, []string{"prepare-tools", repo}, o)
 	if code != 0 || !strings.Contains(out, `"reason":"no_network"`) || !strings.Contains(out, "node-versions") {
