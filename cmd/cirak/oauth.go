@@ -4,22 +4,26 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/oauthstore"
 )
 
-// ADR-039 S1 (as amended by A1): `cirak oauth client|list|revoke|unlock`, the commands that need no running Bridge. They work on the grant store file only. `cirak oauth pair` lists the pending
-// requests the running Bridge holds and arrives with S2. Nothing here changes `auth.mode` or any key: the store path and the owner are flags until S2 wires the store into the Bridge.
+// ADR-039 S1 (as amended by A1): `cirak oauth client|list|revoke|unlock`, the commands that need no running Bridge. They work on the grant store file only. `cirak oauth pair` (S2, oauthpair.go)
+// is the other kind: it talks to the running Bridge over the admin socket. The store path and the owner of the file commands stay flags.
 
 const oauthUsage = `usage: cirak oauth <client|list|revoke|unlock> --store <file> --owner <name> [options]
+       cirak oauth pair [--socket <path>] [<fingerprint>]
 
   client --redirect <uri> [--redirect <uri>]   register a confidential client; prints its id and its secret ONCE (only a hash is kept); https or loopback URIs only
   client --delete <client-id>                  retire a client (a leaked secret) and revoke every grant of it
   list                                         grants: id, owner, client, times (never a token or a hash)
   revoke <grant-id>                            end one grant; a running Bridge sees it on its next request
   unlock                                       clear the lockout of /authorize (three invalidated pairing codes within an hour)
+  pair [<fingerprint>]                         (the running Bridge, over the admin socket) list the waiting authorization requests, or print the pairing code of the one with that fingerprint
 
 Options come before the grant id. --store is the absolute path of the grant store (0600, in a directory only you can write); --owner is the principal the grants belong to.
 `
@@ -36,6 +40,9 @@ func runOAuth(args []string, stdout, stderr io.Writer, now func() time.Time) int
 		return 0
 	}
 	sub := args[0]
+	if sub == "pair" { // the Bridge's memory, over the admin socket: no store file, no owner
+		return runOAuthPair(args[1:], os.Getenv, adminConfigSocket(os.Getenv), admin.Call, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("oauth "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	store := fs.String("store", "", "absolute path of the grant store")

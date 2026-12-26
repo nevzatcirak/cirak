@@ -111,6 +111,8 @@ type Store struct {
 	beforeCommit func()
 	// syncDir makes the rename durable (a test makes it fail).
 	syncDir func(dir string) error
+	// afterLook runs between the look at the file and the open (a test replaces the file here, as another process would).
+	afterLook func()
 }
 
 type fileStamp struct {
@@ -159,8 +161,24 @@ func checkDir(dir string) error {
 	return nil
 }
 
-// load reads the file (if any) and replaces the in-memory data. The caller holds s.mu, or is Open.
+// loadTries bounds the looks at a file that another process keeps replacing (#1999 P3-1): a rename between the look and the open is not "not private".
+const loadTries = 4
+
+// errRaced says the file was replaced between the look at it and the open; load looks again.
+var errRaced = errors.New("oauth store: the file was replaced while it was read")
+
+// load reads the file (if any) and replaces the in-memory data. The caller holds s.mu, or is Open. A file that another process replaced between the look and the open is looked at
+// again, a few times; a file that is plainly not private is refused at once.
 func (s *Store) load() error {
+	for i := 0; i < loadTries; i++ {
+		if err := s.loadOnce(); err != errRaced {
+			return err
+		}
+	}
+	return ErrNotPrivate
+}
+
+func (s *Store) loadOnce() error {
 	fi, err := os.Lstat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		s.data = fileData{Version: Version}
@@ -173,13 +191,21 @@ func (s *Store) load() error {
 	if fi.Size() > maxFileBytes {
 		return ErrCorrupt
 	}
+	if s.afterLook != nil {
+		s.afterLook()
+	}
 	f, err := os.OpenFile(s.path, os.O_RDONLY|noFollow, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return errRaced // gone since the look: the next look says empty store or the new file
+	}
 	if err != nil {
 		return ErrNotPrivate
 	}
 	defer f.Close()
-	if fi2, err := f.Stat(); err != nil || !os.SameFile(fi, fi2) { // what is read is the file that was checked
+	if fi2, err := f.Stat(); err != nil {
 		return ErrNotPrivate
+	} else if !os.SameFile(fi, fi2) { // what is read is the file that was checked: if it is another one, it was replaced, look again
+		return errRaced
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
 	if err != nil || len(b) > maxFileBytes {

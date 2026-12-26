@@ -31,6 +31,10 @@ const (
 	// in-flight count of ADR-029 S3: it changes nothing and needs no ticket.
 	OpReleaseGuard = "release_guard"
 	OpStatus       = "status"
+	// OpOAuthPending lists the authorization requests the Bridge holds (ADR-039 S2, `cirak oauth pair`); OpOAuthPair issues the pairing code of one of them. Both are served only when the
+	// Bridge runs an authorization server (auth.mode both or oauth); in bearer mode they are not in the hello list and are refused as unsupported.
+	OpOAuthPending = "oauth_pending"
+	OpOAuthPair    = "oauth_pair"
 	// OpHello is the versioned handshake of ADR-032 item 2: the request is exactly {"op":"hello"}, the answer names the protocol,
 	// the version and the operations this server serves. It is read-only and writes no audit line.
 	OpHello = "hello"
@@ -62,6 +66,24 @@ type Request struct {
 	ExecutionID             string `json:"execution_id"`
 	Ticket                  string `json:"ticket"`
 	AllowMissingUserMessage bool   `json:"allow_missing_user_message,omitempty"`
+	// RequestID names the pending authorization request of OpOAuthPair.
+	RequestID string `json:"request_id,omitempty"`
+}
+
+// PendingRequest is one waiting authorization request as the operator sees it: what the consent page shows, never the challenge, the state or a token.
+type PendingRequest struct {
+	ID          string `json:"id"`
+	ClientID    string `json:"client_id"`
+	Redirect    string `json:"redirect"`
+	Resource    string `json:"resource"`
+	Fingerprint string `json:"fingerprint"`
+	ExpiresAt   string `json:"expires_at"`
+}
+
+// OAuthPairer is the authorization side of the Bridge (ADR-039 S2). Pair returns the code once; nothing else ever has it.
+type OAuthPairer interface {
+	PendingRequests() []PendingRequest
+	Pair(id string) (string, error)
 }
 
 // Status is the read-only answer of OpStatus (ADR-029 S3).
@@ -118,6 +140,9 @@ type Response struct {
 	Protocol int      `json:"protocol,omitempty"`
 	Version  string   `json:"version,omitempty"`
 	Ops      []string `json:"ops,omitempty"`
+	// OAuthPending and PairingCode answer the two OAuth operations; the code is shown to the operator who asked and is never logged.
+	OAuthPending []PendingRequest `json:"oauth_pending,omitempty"`
+	PairingCode  string           `json:"pairing_code,omitempty"`
 }
 
 // Releaser is the execution manager's release operation.
@@ -162,6 +187,8 @@ type Server struct {
 	ReadTimeout, HandleTimeout time.Duration
 	// Version is the build version reported by hello and status (set before Serve).
 	Version string
+	// OAuth serves OpOAuthPending and OpOAuthPair; nil (bearer mode) leaves both unsupported.
+	OAuth OAuthPairer
 
 	mu     sync.Mutex
 	listen *Listener // the bound MCP listener, set once it is bound (SetListen); nil reads as ListenUnknown
@@ -361,12 +388,19 @@ func (s *Server) listener() *Listener {
 // exactly one audit line; the read-only hello and status operations write none.
 func (s *Server) Handle(ctx context.Context, req Request, principal string) Response {
 	if req.Op == OpHello {
-		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage {
+		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.RequestID != "" {
 			// the hello request is exactly {"op":"hello"} on the server side too (#986 A P3-6): refused and audited
 			// like any malformed request
 			return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "hello takes no fields"))
 		}
-		return Response{Outcome: "ok", Protocol: Protocol, Version: s.Version, Ops: append([]string(nil), ops...)}
+		list := append([]string(nil), ops...)
+		if s.OAuth != nil {
+			list = append(list, OpOAuthPending, OpOAuthPair)
+		}
+		return Response{Outcome: "ok", Protocol: Protocol, Version: s.Version, Ops: list}
+	}
+	if (req.Op == OpOAuthPending || req.Op == OpOAuthPair) && s.OAuth != nil {
+		return s.handleOAuth(req, principal)
 	}
 	if req.Op == OpStatus {
 		if s.Status == nil {
@@ -397,6 +431,33 @@ func (s *Server) Handle(ctx context.Context, req Request, principal string) Resp
 	}
 	s.audit(principal, req, &ev, nil)
 	return Response{Outcome: "released", SessionID: req.SessionID, ExecutionID: req.ExecutionID, Evidence: &ev}
+}
+
+var requestIDPattern = regexp.MustCompile(`^[a-z2-7]{16}$`)
+
+// handleOAuth is the operator's side of the consent (ADR-039 S2). Listing is read-only and writes no audit line; pairing writes one, with the request id and never the code.
+func (s *Server) handleOAuth(req Request, principal string) Response {
+	if req.Op == OpOAuthPending {
+		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.RequestID != "" {
+			return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "oauth_pending takes no fields"}}
+		}
+		return Response{Outcome: "ok", OAuthPending: s.OAuth.PendingRequests()}
+	}
+	log := s.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || !requestIDPattern.MatchString(req.RequestID) {
+		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "refused", "error_code", "INVALID_INPUT")
+		return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "oauth_pair takes one request_id"}}
+	}
+	code, err := s.OAuth.Pair(req.RequestID)
+	if err != nil {
+		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "refused", "request_id", req.RequestID, "error_code", "NOT_FOUND")
+		return Response{Outcome: "refused", Error: &execution.Error{Code: "NOT_FOUND", Message: "no such pending request (it may have expired)"}}
+	}
+	log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "paired", "request_id", req.RequestID)
+	return Response{Outcome: "paired", PairingCode: code}
 }
 
 // claudeSession reports whether id is a canonical claudecode:<uuid> session ID.
