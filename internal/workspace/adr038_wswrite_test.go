@@ -21,7 +21,7 @@ func TestTheWorkRightsRecordIsA8AndSaysWhatItMust(t *testing.T) {
 		t.Errorf("title: %q", strings.SplitN(s, "\n", 2)[0])
 	}
 	for _, w := range []string{ReasonWorkOff, ReasonWorkProxy, ReasonWorkBody, "WS-WRITE-DQ-1", "WS-WRITE-DQ-2", "WS-WRITE-DQ-3", "WS-WRITE-DQ-4", "D121", "D119",
-		"guard stays held", "UNKNOWN_OUTCOME", "D122", "`left_processes`", "fresh \"none\"", "240 minutes", "`group=busy left=N`", "WS-WRITE-DQ-4 (answered by D122, built in #1902)", "EPIPE", "D126", "a copied or renamed Claude binary", "trusted repositories and prompts only", "When the agent is not asked", "never signals what is left of the group", "back** to a container that carries the label", "ADR-038 A9 (#1867, TOKEN-HIDE)", "dontAsk", "No push right", "D123", "No `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in a workspace"} {
+		"guard stays held", "UNKNOWN_OUTCOME", "D122", "`left_processes`", "fresh \"none\"", "240 minutes", "`group=busy left=N`", "WS-WRITE-DQ-4 (answered by D122, built in #1902)", "EPIPE", "D126", "`names_session`", "NamesSession", "`--continue` and `-c`", "reads the process's own argv", "**cannot be read**", "a copied or renamed Claude binary", "trusted repositories and prompts only", "When the agent is not asked", "never signals what is left of the group", "back** to a container that carries the label", "ADR-038 A9 (#1867, TOKEN-HIDE)", "dontAsk", "No push right", "D123", "No `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in a workspace"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}
@@ -39,6 +39,19 @@ func TestTheWorkRightsRecordIsA8AndSaysWhatItMust(t *testing.T) {
 		}
 		if strings.Contains(string(src), "ADR-038 A9, D119") || strings.Contains(string(src), "D119, ADR-038 A9") || strings.Contains(string(src), "(ADR-038 A9).") {
 			t.Errorf("%s names this record as A9", f)
+		}
+	}
+}
+
+// FIX-1925-2 (review #1961 P2-1, P3-1): A8 6a says what the agent does with a copy the kernel makes non-dumpable and states the empty argv[0] limit.
+func TestTheWorkRightsRecordSaysTheNonDumpableCopyAndTheEmptyArgvLimit(t *testing.T) {
+	b, err := os.ReadFile(wsWriteADR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"A copy the kernel makes non-dumpable", "the command line is read when `exe` is denied", "its unreadable cwd counts", "`Cmdline` drops empty elements", "EMPTY `argv[0]`", "a stated limit like the rewrite of argv"} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("A8 6a lacks %q", w)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/workspace/toolinstall"
 )
 
 // Task #1891 item 3 (ADR-038 A11): named egress sets. A template adds the hosts a language needs with one word instead of twenty lines; the sets are a closed registry of exact
@@ -135,4 +136,24 @@ func distinct(in []string) []string {
 		}
 	}
 	return out
+}
+
+// Task #1920: the hosts the first-open installer fetches from are inside the named set an operator adds for that tool, so the one word the "preparing" sentence names is enough.
+func TestEveryHostTheInstallerUsesIsInTheNamedSetOfItsTool(t *testing.T) {
+	for tool, hosts := range toolinstall.ProductionHosts() {
+		set, ok := EgressSet(toolinstall.SetFor(tool))
+		if !ok {
+			t.Errorf("%s: the set %q is not in the registry", tool, toolinstall.SetFor(tool))
+			continue
+		}
+		have := map[string]bool{}
+		for _, h := range set {
+			have[h] = true
+		}
+		for _, h := range hosts {
+			if !have[h] {
+				t.Errorf("%s: %s is not in the set %q (%v)", tool, h, toolinstall.SetFor(tool), set)
+			}
+		}
+	}
 }

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace/toolinstall"
 )
 
 // Options is the wrapper's world: in the container it is the process's own (cmd/cirak-ws-run); tests and the fake daemon give their own.
@@ -55,6 +57,8 @@ type Options struct {
 	RepairTick time.Duration
 	// IdleReady is called once by `idle` after its signal handling is in place (a seam for tests that must create children after that moment; nil in production).
 	IdleReady func()
+	// Tools is the first-open installer's world (`prepare-tools`); nil in production, where it is built from the environment (CIRAK_TOOLS_DIR, HTTPS_PROXY) and /opt/toolchains.
+	Tools *toolinstall.Options
 	// RelayIdle ends a relay in which nothing crossed either way for this long. Zero means DefaultRelayIdle.
 	RelayIdle time.Duration
 }
@@ -114,6 +118,9 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) > 0 && argv[0] == IdleCommand { // IDLE-MAIN: the container's main process: it waits, reaps what is reparented to it and ends on SIGTERM or SIGINT
 		return idle(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == "prepare-tools" { // ADR-038 A11 (task #1920): prepare-tools <abs repo dir>, the first-open installer; one JSON line, exit 0 whatever it found
+		return prepareTools(argv, o)
 	}
 	if len(argv) > 0 && argv[0] == "serve-code" { // ADR-038 A1 CS2: serve-code <idle-seconds>, code-server started and stopped by this process
 		return serveCode(argv, o)

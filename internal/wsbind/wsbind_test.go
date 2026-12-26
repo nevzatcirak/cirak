@@ -270,7 +270,7 @@ func TestNameOfIsOnlyADirectChildOfTheCloneRootWithAValidName(t *testing.T) {
 	}
 }
 
-func TestAnUnbindableTombstoneIsNotLiveAndBoundRootsLeavesItOut(t *testing.T) {
+func TestATombstoneIsNotLiveReleasesItsRootAndBoundRootsLeavesItOut(t *testing.T) {
 	tomb := boundRec()
 	tomb.Status = workspace.StatusDeleted
 	other := workspace.Record{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Root: cloneRoot + "/db", Status: workspace.StatusRunning, Binding: workspace.Binding{Project: "db", Remote: "acme/db", Dev: 7, Ino: 5}}
@@ -278,12 +278,12 @@ func TestAnUnbindableTombstoneIsNotLiveAndBoundRootsLeavesItOut(t *testing.T) {
 	nested := workspace.Record{ID: "ws_dddddddddddddddddddddddddd", Root: cloneRoot + "/db/sub", Status: workspace.StatusRunning, Binding: workspace.Binding{Project: "db", Remote: "acme/db", Dev: 7, Ino: 5}}
 	recs := &fakeRecs{list: []workspace.Record{tomb, other, plain, nested}}
 	b := newB(fakeReg{"api": api()}, recs, idOf(7, 99, nil))
-	// today's answer: a deleted record at the root is found and refused project_not_live; nothing re-binds it
-	got, err := b.Lookup(context.Background(), cloneRoot+"/api")
-	reasonIs(t, "a tombstone", err, ReasonRecord)
-	if got.ID != tomb.ID {
-		t.Errorf("%+v", got)
+	// WS-DELETE (task #1973) changed this answer: a deleted record at the root used to be found and refused project_not_live ("nothing re-binds it") because nothing could delete a
+	// workspace; now a person can, and the binding is released: the root is bindable again (ErrNotBound), Admit still refuses the tombstone itself
+	if _, err := b.Lookup(context.Background(), cloneRoot+"/api"); !errors.Is(err, ErrNotBound) {
+		t.Errorf("a tombstone still binds the root: %v", err)
 	}
+	reasonIs(t, "the tombstone itself", b.Admit(tomb), ReasonRecord)
 	roots, err := b.BoundRoots(context.Background())
 	if err != nil || len(roots) != 1 || roots[other.ID] != cloneRoot+"/db" {
 		t.Errorf("%v %v", roots, err)
@@ -312,5 +312,28 @@ func TestBoundIDsAreEveryBoundNotDeletedRecordWhateverItsRoot(t *testing.T) {
 	}
 	if r, err := New(cloneRoot, nil, nil, nil, nil).BoundIDs(context.Background()); err != nil || len(r) != 0 {
 		t.Errorf("%v %v", r, err)
+	}
+}
+
+// WS-DELETE (task #1973): the binding of a deleted workspace is released. Its tombstone is no binding at that root: Lookup says ErrNotBound (the project can be opened again), and a
+// live record at the same root still wins.
+func TestLookupTreatsADeletedRecordAsNoBinding(t *testing.T) {
+	gone := boundRec()
+	gone.Status = workspace.StatusDeleted
+	b := newB(fakeReg{"api": api()}, &fakeRecs{list: []workspace.Record{gone}}, idOf(7, 99, nil))
+	if _, err := b.Lookup(context.Background(), cloneRoot+"/api"); !errors.Is(err, ErrNotBound) {
+		t.Fatalf("a tombstone binds the root: %v", err)
+	}
+	live := boundRec()
+	b = newB(fakeReg{"api": api()}, &fakeRecs{list: []workspace.Record{gone, live}}, idOf(7, 99, nil))
+	if got, err := b.Lookup(context.Background(), cloneRoot+"/api"); err != nil || got.Status == workspace.StatusDeleted {
+		t.Fatalf("a live record behind a tombstone: %+v %v", got, err)
+	}
+	// a failed workspace is still bound (inert), only a deleted one is released
+	failed := boundRec()
+	failed.Status = workspace.StatusFailed
+	b = newB(fakeReg{"api": api()}, &fakeRecs{list: []workspace.Record{failed}}, idOf(7, 99, nil))
+	if _, err := b.Lookup(context.Background(), cloneRoot+"/api"); err == nil || errors.Is(err, ErrNotBound) {
+		t.Fatalf("a failed workspace was released: %v", err)
 	}
 }

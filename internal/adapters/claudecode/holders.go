@@ -59,6 +59,9 @@ type HolderScan struct {
 	MaxPIDs  int
 	Bound    time.Duration
 	Now      func() time.Time
+	// NamesSession (D126, the workspace agent): a same-uid process whose command line resumes any session (--resume, -r or --session-id with a uuid, or the --resume=<uuid> form) and whose
+	// cwd is related to d counts whatever its binary is, so that a copied or renamed Claude is found. It over-counts (another session's Claude in the same directory): that only withholds.
+	NamesSession bool
 }
 
 // Holders counts the processes that could hold the session directory d: a candidate is a same-uid process whose exe is an installed claude (or node
@@ -88,9 +91,10 @@ func (s HolderScan) HolderPIDs(ctx context.Context, d string, own map[int]bool) 
 // The reasons a process counts (D93 item 1): its exe is in a family directory, it is node running a family file, or one of its owner, exe, cwd or
 // node command line could not be read and the D82 rule counts it.
 const (
-	HolderReasonFamilyExe  = "family_exe"
-	HolderReasonNodeClaude = "node_claude"
-	HolderReasonUnreadable = "unreadable"
+	HolderReasonFamilyExe    = "family_exe"
+	HolderReasonNodeClaude   = "node_claude"
+	HolderReasonUnreadable   = "unreadable"
+	HolderReasonNamesSession = "names_session"
 )
 
 // HolderHit is one counted process: its pid, its comm (the 15-byte /proc/<pid>/comm cleaned to printable ASCII, empty when it cannot be read) and the
@@ -161,20 +165,57 @@ func (s HolderScan) HolderHits(ctx context.Context, d string, own map[int]bool, 
 			continue
 		}
 		exe, err := s.FS.Exe(pid)
+		reason, unreadable := "", false
+		forced := false // a command line that cannot be read counts whatever the comm says (FIX-1925 P2-1)
+		exeDenied := false
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
+		case err != nil && s.NamesSession:
+			// FIX-1925-2 (review #1961 P2-1): a same-uid copy the kernel makes non-dumpable (mode 0111) has exe and cwd denied but a readable command line and comm. The comm is its own to
+			// set, so the command line is read here too: one that names a session is a hit, one that cannot be read counts, one that names none leaves the D82 comm rule as it was.
+			args, cerr := s.FS.Cmdline(pid)
+			switch {
+			case errors.Is(cerr, fs.ErrNotExist):
+				continue
+			case cerr != nil:
+				hit(pid, HolderReasonUnreadable)
+				continue
+			case namesAnySession(args):
+				reason, forced, exeDenied = HolderReasonNamesSession, true, true // its cwd is denied as well: an unreadable cwd counts (forced)
+			default:
+				if s.unreadableCounts(pid) {
+					hit(pid, HolderReasonUnreadable)
+				}
+				continue
+			}
 		case err != nil:
 			if s.unreadableCounts(pid) {
 				hit(pid, HolderReasonUnreadable)
 			}
 			continue
 		}
-		reason, unreadable := s.claudeReason(pid, exe)
+		if !exeDenied {
+			reason, unreadable = s.claudeReason(pid, exe)
+		}
+		if reason == "" && !unreadable && s.NamesSession {
+			// The agent scan reads the command line of every same-uid candidate. A line it cannot read (too long, denied, a read error) might resume any session and the comm is
+			// the process's own to set, so it is not a reason to skip: it counts as unreadable (a process that vanished does not). The check reads the process's own argv, which it
+			// can rewrite after it started (a limit, stated in ADR-038 A8 6a).
+			args, err := s.FS.Cmdline(pid)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				continue
+			case err != nil:
+				reason, forced = HolderReasonUnreadable, true
+			case namesAnySession(args):
+				reason = HolderReasonNamesSession
+			}
+		}
 		if reason == "" && !unreadable {
 			continue
 		}
-		if unreadable {
+		if unreadable && !forced {
 			if !s.unreadableCounts(pid) {
 				continue // a node whose command line cannot be read, by comm not a claude (or vanished)
 			}
@@ -185,7 +226,7 @@ func (s HolderScan) HolderHits(ctx context.Context, d string, own map[int]bool, 
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			if s.unreadableCounts(pid) {
+			if forced || s.unreadableCounts(pid) {
 				hit(pid, HolderReasonUnreadable)
 			}
 			continue

@@ -25,6 +25,7 @@ var commandHelp = []commandInfo{
 	{"doctor", "", "diagnose a setup: the single troubleshooting entry point (--smoke runs one real call)"},
 	{"connect", "[--tunnel cloudflared]", "print the connector values for Claude Chat; --tunnel starts an EXPERIMENTAL Cloudflare quick tunnel (a third party sees the traffic)"},
 	{"token", "rotate [--valid-for 168h]", "write a fresh token to a new file and point the config at it; --valid-for sets its lifetime (within limits.token_max_lifetime, at most 720h)"},
+	{"oauth", "client|list|revoke|unlock --store F --owner N", "the OAuth grant store (ADR-039 S1): register a client, list or revoke grants, clear the /authorize lockout; works on the store file only"},
 	{"upgrade", "", "download and verify the signed release (cosign bundle over checksums.txt) and replace the running binary; --channel stable|rc picks the latest release or the newest published rc; --if-idle skips instead of forcing; --insecure-checksum-only for sha256 only"},
 	{"autoupdate", "on [--channel stable|rc] | off | status", "opt-in: a daily timer runs the verified upgrade on a channel, only when nothing is in flight, and rolls back on a failed start (systemd user timer or launchd agent)"},
 	{"uninstall", "", "remove the user service file Cirak wrote (--purge: also its own config, token and state)"},

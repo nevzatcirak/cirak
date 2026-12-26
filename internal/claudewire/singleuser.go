@@ -295,16 +295,25 @@ func (h *Harness) admitWorker(ctx context.Context, uuid string) (claudecode.Admi
 
 // ListByRoot lists the sessions the names-only resolution admits (one budget for the whole call).
 func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) {
+	out, _, err := h.ListByRootChecked(ctx)
+	return out, err
+}
+
+// ListByRootChecked is ListByRoot that also says, from the same round, which workspaces it left out and why ("budget", "unreadable", "malformed", "duplicate"; the key is the
+// workspace's ID). ListByRoot keeps a failing workspace from stopping the rest, so its answer is no proof that a workspace has no sessions; a caller that acts on "none" (the removal of a
+// workspace) asks this and refuses when its own workspace is in the map (WS-DELETE, review #1983 P2-2).
+func (h *Harness) ListByRootChecked(ctx context.Context) ([]claudecode.Session, map[string]string, error) {
 	if h == nil || h.disc == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	list, err := h.disc.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var problems map[string]string
 	if h.workspaceSource() != nil {
-		if list, err = h.listWorkspaces(ctx, list); err != nil {
-			return nil, err
+		if list, problems, err = h.listWorkspacesRound(ctx, list); err != nil {
+			return nil, nil, err
 		}
 	}
 	out := make([]claudecode.Session, 0, len(list))
@@ -315,7 +324,7 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 	for _, d := range h.workers {
 		wl, err := d.List(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, a := range wl {
 			if h.record.Has(a.UUID) { // Q9: only the sessions the Bridge created under a worker root
@@ -325,7 +334,7 @@ func (h *Harness) ListByRoot(ctx context.Context) ([]claudecode.Session, error) 
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out, problems, nil
 }
 
 // CreateSession is create_session for claudecode (ADR-035 S1): only in the single-user mode with root admission, where the
