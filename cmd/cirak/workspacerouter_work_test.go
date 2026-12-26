@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -60,4 +61,28 @@ func TestTheRouterNeverStartsAWorkArgvOnTheHost(t *testing.T) {
 func isReasonErr(err error, reason string) bool {
 	var we *workspace.Error
 	return errors.As(err, &we) && we.Reason == reason
+}
+
+// FIX-1945 (review #1952 P2-1): a closed refusal of the workspace's spawner (a container that is not the pinned work body) reaches the runner with its word (runner.StartRefusal), and
+// stays the workspace error underneath; an error without a word is handed on as it is.
+func TestTheRouterHandsOnTheClosedWordOfASpawnerRefusal(t *testing.T) {
+	state := t.TempDir()
+	id := workspace.ID("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+	dir := filepath.Join(state, string(id), "work")
+	refuse := &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWorkBody}
+	r := newWorkspaceRouter(state, nil, func(workspace.ID) (runner.Spawner, error) { return nil, refuse })
+	_, err := r.Start(runner.Spec{Dir: dir, Argv: []string{"-p"}})
+	var sr runner.StartRefusal
+	if !errors.As(err, &sr) || sr.StartRefusedWord() != workspace.ReasonWorkBody {
+		t.Fatalf("the refusal carries no word: %v", err)
+	}
+	var we *workspace.Error
+	if !errors.As(err, &we) || we != refuse {
+		t.Errorf("the workspace error is gone: %v", err)
+	}
+	plain := errors.New("the daemon died")
+	r = newWorkspaceRouter(state, nil, func(workspace.ID) (runner.Spawner, error) { return nil, plain })
+	if _, err := r.Start(runner.Spec{Dir: dir, Argv: []string{"-p"}}); err != plain {
+		t.Errorf("an error with no word was changed: %v", err)
+	}
 }

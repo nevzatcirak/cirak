@@ -297,17 +297,18 @@ type containerInfo struct {
 	} `json:"Config"`
 	// HostConfig is what the daemon reports of the container's own settings: the rights check of WS-WRITE reads them, no other code does.
 	HostConfig struct {
-		Privileged     bool            `json:"Privileged"`
-		CapAdd         []string        `json:"CapAdd"`
-		CapDrop        []string        `json:"CapDrop"`
-		SecurityOpt    []string        `json:"SecurityOpt"`
-		ReadonlyRootfs bool            `json:"ReadonlyRootfs"`
-		NetworkMode    string          `json:"NetworkMode"`
-		PidMode        string          `json:"PidMode"`
-		IpcMode        string          `json:"IpcMode"`
-		UsernsMode     string          `json:"UsernsMode"`
-		Devices        json.RawMessage `json:"Devices"`
-		Binds          []string        `json:"Binds"`
+		Privileged     bool              `json:"Privileged"`
+		CapAdd         []string          `json:"CapAdd"`
+		CapDrop        []string          `json:"CapDrop"`
+		SecurityOpt    []string          `json:"SecurityOpt"`
+		ReadonlyRootfs bool              `json:"ReadonlyRootfs"`
+		NetworkMode    string            `json:"NetworkMode"`
+		PidMode        string            `json:"PidMode"`
+		IpcMode        string            `json:"IpcMode"`
+		UsernsMode     string            `json:"UsernsMode"`
+		Devices        json.RawMessage   `json:"Devices"`
+		Binds          []string          `json:"Binds"`
+		Tmpfs          map[string]string `json:"Tmpfs"`
 	} `json:"HostConfig"`
 }
 
