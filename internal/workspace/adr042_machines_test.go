@@ -140,7 +140,7 @@ func TestADR042TheReviewOfThePairingTheListenerAndTheMacVMIsAnswered(t *testing.
 func TestADR042TheFingerprintIsAProofOfPossessionAndTheReview1987Answers(t *testing.T) {
 	s := adr042(t)
 	agent := adr042Section(t, s, "## 3. The machine agent")
-	adr042Need(t, "proof of possession (P2-1)", agent, "as a proof of possession and not a look at a public key", "sends a fresh nonce of its own", "the server signs it with the key the fingerprint names", "verifies the signature under a key whose fingerprint is the one in the join command",
+	adr042Need(t, "proof of possession (P2-1)", agent, "as a proof of possession and not a look at a public key", "sends a fresh nonce of its own", "verifies the signature under a key whose fingerprint is the one in the join command",
 		"only then sends anything derived from the code", "a public key can be shown by anyone")
 	adr042Need(t, "what off gives up (P3-1)", agent, "the terminator is trusted with the whole link, the Claude token frame included", "refuse the token frame while the binding is off", "a per-frame MAC key derived from the handshake", "options, not decided")
 	adr042Need(t, "the lockout (P3-4 of #1962)", agent, "**The first connection wins**", "locks it out until the owner revokes and pairs again")
@@ -158,5 +158,28 @@ func TestADR042TheFingerprintIsAProofOfPossessionAndTheReview1987Answers(t *test
 	i := strings.Index(qs, "**DQ-R2:")
 	if i < 0 || !strings.Contains(qs[i:], "It is the maintainer's") || !strings.Contains(qs[i:], "does not present it as decided") {
 		t.Error("DQ-R2 of section 12 does not say that it is the maintainer's and not decided")
+	}
+}
+
+// Review #2002 (task #2004): the signature of the proof of possession covers a TRANSCRIPT, not the bare nonce. A bare nonce can be relayed by a fake server to the real one (the signature
+// and the real public key come back), after which the machine sends the code's proof to the fake and the real server has been a signing oracle.
+func TestADR042TheProofOfPossessionSignsATranscriptAndABareNonceIsNotWritten(t *testing.T) {
+	s := adr042(t)
+	agent := adr042Section(t, s, "## 3. The machine agent")
+	adr042Need(t, "the transcript (review #2002 P2-1)", agent, "the server signs a **transcript**, not the bare nonce", "a fixed label, `cirak-machine-join-v1`", "the machine's nonce", "what ties it to this connection",
+		"the host name the machine dialed", "the server refuses a name that is not its own", "the machine puts the name it typed into the transcript it verifies", "the TLS exporter of the machine's own session",
+		"a relay's session has another exporter", "A signed bare nonce can be relayed", "a signing oracle for chosen bytes", "the label stops the signature from being used for anything else", "Both are options")
+	for _, bare := range []string{"the server signs it with the key the fingerprint names", "signs the nonce", "signs the machine's nonce"} {
+		if strings.Contains(s, bare) {
+			t.Errorf("the bare-nonce form of the proof is written: %q", bare)
+		}
+	}
+	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
+	i := strings.Index(qs, "**DQ-R2:")
+	if i < 0 || !strings.Contains(qs[i:], "(b) is acceptable only with the transcript signature") || !strings.Contains(qs[i:], "It is the maintainer's") {
+		t.Error("DQ-R2's recommendation does not say that (b) is acceptable only with the transcript signature, or is no longer the maintainer's")
+	}
+	if !strings.Contains(agent, "acceptable only with the transcript signature above") {
+		t.Error("section 3's recommendation of (b) does not say that it needs the transcript signature")
 	}
 }
