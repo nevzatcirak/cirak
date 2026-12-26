@@ -362,3 +362,22 @@ func TestExportOfALayout2WorkTreeHasOneSetOfFilesPerAgent(t *testing.T) {
 		t.Errorf("second's diff: %s", d)
 	}
 }
+
+func TestExportOfALayout2WorkTreeReadsAtMostThirtyTwoRepositories(t *testing.T) {
+	top := t.TempDir()
+	for i := 0; i < maxExportRepos+2; i++ {
+		d := filepath.Join(top, "a"+string(rune('a'+i/26))+string(rune('a'+i%26)))
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, d, "init", "-q")
+	}
+	code, s, se := runExport(t, top, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	b, _ := os.ReadFile(filepath.Join(s, "repos"))
+	if n := strings.Count(string(b), "\n"); n != maxExportRepos {
+		t.Errorf("%d repositories exported, want %d", n, maxExportRepos)
+	}
+}
