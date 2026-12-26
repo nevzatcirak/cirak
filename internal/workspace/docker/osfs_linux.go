@@ -95,6 +95,10 @@ func (osFS) ACLSupported(p string) error {
 	}
 }
 func (osFS) Mkdir(p string, perm os.FileMode) error { return os.Mkdir(p, perm) }
+func (osFS) WriteFile(p string, data []byte, perm os.FileMode) error {
+	return OSWriteFile(p, data, perm)
+}
+
 func (osFS) CreateFile(p string, perm os.FileMode) error {
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, perm)
 	if err != nil {

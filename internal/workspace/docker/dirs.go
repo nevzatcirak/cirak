@@ -62,6 +62,16 @@ func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, contain
 	if !pinnedFile(fs, p, bridgeUID, 0o640, FileACL(container, false)) {
 		return refuseOwnership()
 	}
+	// D133 (HOTFIX-GIT): the global git configuration Cirak provides, the same shape as settings.json: the Bridge's, read-only in the container, 0640 with the container user's read entry
+	g := filepath.Join(root, "claude", gitConfigFile)
+	if _, err := fs.Lstat(g); err != nil {
+		if fs.CreateFile(g, 0o600) != nil || fs.SetACL(g, false, FileACL(container, false)) != nil {
+			return refuseOwnership()
+		}
+	}
+	if !pinnedFile(fs, g, bridgeUID, 0o640, FileACL(container, false)) {
+		return refuseOwnership()
+	}
 	return nil
 }
 
