@@ -42,6 +42,8 @@ type Config struct {
 	AppsFS  func(dir string) fs.FS
 	FS      FS
 	Now     func() time.Time
+	// OnRemake (WS-UPGRADE slice 2) is told the closed outcome (RemakeMade, RemakeForward, RemakeBack, RemakeStrayGone) of a replacement of a workspace's container and whether the old container's parts source was another directory than the configured one (yes or no, never the path); nil is not told.
+	OnRemake func(id workspace.ID, outcome string, oldParts bool)
 	// Profiles is the harness profile store (ADR-038 A2 HP2); nil: no profile, and a template that names one is refused profile_missing.
 	Profiles *ProfilesConfig
 	// Peer reads the uid at the other end of a connection to the daemon (SO_PEERCRED on Linux); nil means the operating system's. It is read at every new connection.
@@ -82,6 +84,7 @@ type Provider struct {
 	eng       *Engine
 	mu        sync.Mutex
 	ok        bool       // the daemon was seen to be rootless
+	swap      bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
 	appsMu    sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
 	appsSeen  map[string]appsStamp
 	relayMu   sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
@@ -270,12 +273,23 @@ func (p *Provider) verify(ctx context.Context) error {
 	for _, o := range i.SecurityOptions {
 		if o == "name=rootless" {
 			p.mu.Lock()
-			p.ok = true
+			p.ok, p.swap = true, i.SwapLimit
 			p.mu.Unlock()
 			return nil
 		}
 	}
 	return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonNotRootless}
+}
+
+// swapFor is the MemorySwap a container made with the memory limit mem has: mem itself (no swap above the limit, D139 DQ-8) where the daemon's kernel accounts swap, and -1 where it does
+// not (the daemon stores -1 for it, so asking for mem would make every container look changed: FIX-2022-2, review #2025 P3-5). It is read from GET /info, which verify asked first.
+func (p *Provider) swapFor(mem int64) int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.swap {
+		return mem
+	}
+	return -1
 }
 
 func (p *Provider) disk(t string) int {
@@ -536,6 +550,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		appsDir = p.cfg.AppsDir
 	}
 	body := BuildBody(withLimits(tpl, lim), spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	body.HostConfig.MemorySwap = p.swapFor(body.HostConfig.Memory) // what this daemon stores for it (FIX-2022-2)
 	if plan != nil {
 		body.HostConfig.Mounts = append(body.HostConfig.Mounts, profileMounts(p.cfg.StateDir, spec.ID, plan.files)...)
 	}
@@ -616,6 +631,9 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 		if err := p.checkApps(tpl); err != nil {
 			return err
 		}
+	}
+	if err := p.settleRemake(ctx, id, r); err != nil { // WS-UPGRADE slice 2 (ADR-038 A15): a stopped workspace whose container another release made is re-made before anything starts
+		return err
 	}
 	oc := p.openCodeFor(r.Template)
 	px, err := p.hasProxy(ctx, id)

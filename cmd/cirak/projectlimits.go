@@ -26,6 +26,14 @@ func (p limitsPolicy) check(project string, l projects.Limits) *projects.LimitsR
 	if !ok {
 		return &projects.LimitsRefusal{Reason: "no_template"}
 	}
+	for _, f := range []struct {
+		name       string
+		got, bound int
+	}{{"memory_mib", l.MemoryMiB, projects.MinLimitMemoryMiB}, {"pids", l.PIDs, projects.MinLimitPIDs}} {
+		if f.got != 0 && f.got < f.bound { // 0 is "the template's own"; anything else under the floor is a workspace that cannot work (FIX-2022-2)
+			return &projects.LimitsRefusal{Reason: "below_floor", Field: f.name, Limit: f.bound}
+		}
+	}
 	ceil := tpl.Ceilings()
 	for _, f := range []struct {
 		name        string

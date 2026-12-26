@@ -25,7 +25,11 @@ const (
 	MaxLimitCPUs      = 8
 	MaxLimitPIDs      = 4096
 	MaxLimitDiskGiB   = 200
-	MaxLimitRuns      = 64
+	MaxLimitRuns      = 16 // as the template's own max_runs (SHARE-1, #2023); FIX-2022-2 (review #2025 P3-3): one bound for both slices
+	// the floors: below these a workspace does not work (an editor, a build and a shell do not fit in less; a few processes are all a shell and its children can have), so the console refuses
+	// a value under them in words (FIX-2022-2, review #2025 P3-2); 0 stays "the template's value"
+	MinLimitMemoryMiB = 512
+	MinLimitPIDs      = 64
 )
 
 // IsZero reports that no field is set.

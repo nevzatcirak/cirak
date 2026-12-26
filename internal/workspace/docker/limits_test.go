@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -334,4 +335,40 @@ func TestTwoStartsOfOneWorkspaceHoldOneShareUntilTheLastIsGivenBack(t *testing.T
 		t.Fatalf("after the last give-back: %v", err)
 	}
 	rel3()
+}
+
+// FIX-2022-2 (review #2025 P3-5, #2024 P3-3): a daemon whose kernel has no swap accounting stores MemorySwap -1 for a container made with a memory limit (moby's
+// verifyPlatformContainerResources). Pinning swap == memory there would refuse and re-make every work container for ever; the value expected is read from GET /info (SwapLimit).
+
+func TestOnAHostWithoutSwapAccountingTheContainerIsMadeAndPinnedWithMinusOne(t *testing.T) {
+	r := newRig(t, nil)
+	r.d.NoSwapLimit = true
+	if _, err := r.p.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := hostOf(t, r)["MemorySwap"]; got != float64(-1) {
+		t.Fatalf("MemorySwap %v on a host without swap accounting", got)
+	}
+	var sent bool
+	for _, q := range r.d.Requests() {
+		if q.Method == "POST" && strings.HasSuffix(q.Path, "/containers/create") && strings.Contains(string(q.Body), `"MemorySwap":-1`) {
+			sent = true
+		}
+	}
+	if !sent {
+		t.Error("the create body did not ask for -1 (the daemon would only warn and rewrite it)")
+	}
+	if got := r.p.swapFor(4096 << 20); got != -1 {
+		t.Errorf("swapFor %d", got)
+	}
+}
+
+func TestWhereSwapIsAccountedTheSwapExpectedIsTheMemory(t *testing.T) {
+	r := newRig(t, nil)
+	if err := r.p.verify(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.p.swapFor(4096 << 20); got != 4096<<20 {
+		t.Errorf("swapFor %d", got)
+	}
 }

@@ -309,3 +309,18 @@ func (l *workspaceLife) Close() {
 	case <-time.After(10 * time.Second):
 	}
 }
+
+// remakeFields is the closed shape of the audit line of a re-made container (WS-UPGRADE slice 2): the transition, the workspace, one of the provider's closed outcomes and old_parts yes or no (whether the old parts source was another directory; never the path).
+func remakeFields(id workspace.ID, outcome string, oldParts bool) audit.Fields {
+	yn := map[bool]string{true: "yes", false: "no"}
+	return audit.Fields{"tool": "workspace_transition", "transition": "remake", "workspace_id": string(id), "outcome": outcome, "reason": "another_release", "old_parts": yn[oldParts]}
+}
+
+// remakeAudit writes that line; a failure to write is not the start's failure (the audit writer latches it and the console says so).
+func remakeAudit(w *audit.Writer) func(workspace.ID, string, bool) {
+	return func(id workspace.ID, outcome string, oldParts bool) {
+		if w != nil {
+			_ = w.WritePhase(context.Background(), wslife.PhaseResult, remakeFields(id, outcome, oldParts))
+		}
+	}
+}

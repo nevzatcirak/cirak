@@ -185,3 +185,22 @@ func TestTheLimitsFormIsOfferedOnlyWhereItsPostCanWork(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2022-2 (review #2025 P3-2): a value that is set must be enough for a workspace to work: 512 MiB of memory and 64 processes; 0 is still "the template's own".
+func TestTheLimitsPolicyRefusesAValueUnderTheFloorWithTheFloor(t *testing.T) {
+	p := policyOf(t, 6144, 100000)
+	for _, c := range []struct {
+		l     projects.Limits
+		field string
+		floor int
+	}{{projects.Limits{MemoryMiB: 511}, "memory_mib", 512}, {projects.Limits{MemoryMiB: 1}, "memory_mib", 512}, {projects.Limits{PIDs: 63}, "pids", 64}, {projects.Limits{PIDs: 1, MemoryMiB: 2048}, "pids", 64}} {
+		if r := p.check("shyntr", c.l); r == nil || r.Reason != "below_floor" || r.Field != c.field || r.Limit != c.floor {
+			t.Errorf("%+v: %+v", c.l, r)
+		}
+	}
+	for _, ok := range []projects.Limits{{MemoryMiB: 512}, {PIDs: 64}, {}, {CPUs: 1, DiskGiB: 1}, {MemoryMiB: 512, PIDs: 64, CPUs: 1, DiskGiB: 1}} {
+		if r := p.check("shyntr", ok); r != nil {
+			t.Errorf("%+v refused: %+v", ok, r)
+		}
+	}
+}

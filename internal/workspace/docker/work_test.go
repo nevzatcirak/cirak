@@ -140,13 +140,13 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 		{"the host ipc namespace", pinned, func(r *execRig) { hostCfg(r.container())["IpcMode"] = "host" }, workspace.ReasonWorkBody},
 		{"the host user namespace", pinned, func(r *execRig) { hostCfg(r.container())["UsernsMode"] = "host" }, workspace.ReasonWorkBody},
 		{"a device", pinned, func(r *execRig) { hostCfg(r.container())["Devices"] = []any{map[string]any{"PathOnHost": "/dev/kvm"}} }, workspace.ReasonWorkBody},
-		{"no git configuration mount (D133)", pinned, func(r *execRig) { dropMount(r, GitConfigPath) }, workspace.ReasonWorkBody},
+		{"no git configuration mount (D133)", pinned, func(r *execRig) { dropMount(r, GitConfigPath) }, workspace.ReasonWorkOld},
 		{"the git configuration of another workspace (D133)", pinned, func(r *execRig) { setMountSource(r, GitConfigPath, state+"/"+string(wsB)+"/claude/gitconfig") }, workspace.ReasonWorkBody},
 		{"the git configuration writable (D133)", pinned, func(r *execRig) { setMountRW(r, GitConfigPath, true) }, workspace.ReasonWorkBody},
 		{"a noexec /tmp (D127 item 2)", pinned, func(r *execRig) {
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,noexec,nosuid,nodev,size=1g"}
-		}, workspace.ReasonWorkBody},
-		{"the old /tmp with no exec word", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, workspace.ReasonWorkBody},
+		}, workspace.ReasonWorkOld},
+		{"the old /tmp with no exec word", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, workspace.ReasonWorkOld},
 		{"suid beside nosuid (a later option wins)", pinned, func(r *execRig) {
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,suid,size=1g"}
 		}, workspace.ReasonWorkBody},
@@ -456,5 +456,33 @@ func TestPinnedTmpfsAcceptsTheBodyFormInAnyOrderAndNothingWider(t *testing.T) {
 	}
 	if pinnedTmpfs(nil) || pinnedTmpfs(map[string]string{"/run": WorkTmpfsOptions}) || pinnedTmpfs(map[string]string{"/tmp": WorkTmpfsOptions, "/run": WorkTmpfsOptions}) {
 		t.Error("another tmpfs set is accepted")
+	}
+}
+
+// FIX-2022-2: the pinned swap is what the daemon records, and it is read from the daemon (GET /info SwapLimit), not assumed.
+func TestTheSwapPinnedIsWhatTheDaemonRecordsForItsKernel(t *testing.T) {
+	noSwapHost := func(r *execRig) { // the kernel of this host has no swap accounting: the container it made carries -1
+		r.d.NoSwapLimit = true
+		r.p.mu.Lock()
+		r.p.ok = false // the daemon is asked again
+		r.p.mu.Unlock()
+	}
+	for _, c := range []struct {
+		name string
+		mut  func(*execRig)
+		want string // "" = accepted
+	}{
+		{"no swap accounting and -1 (what the daemon stores)", func(r *execRig) { noSwapHost(r); hostCfg(r.container())["MemorySwap"] = float64(-1) }, ""},
+		{"no swap accounting and swap = memory (not what that daemon stores)", func(r *execRig) { noSwapHost(r) }, workspace.ReasonWorkBody},
+		{"no swap accounting and no value", func(r *execRig) { noSwapHost(r); delete(hostCfg(r.container()), "MemorySwap") }, workspace.ReasonWorkBody},
+		{"swap accounting and -1 (unlimited swap)", func(r *execRig) { hostCfg(r.container())["MemorySwap"] = float64(-1) }, workspace.ReasonWorkBody},
+		{"swap accounting and swap = memory", func(r *execRig) {}, ""},
+	} {
+		r := newWorkRig(t, "work")
+		c.mut(r)
+		_, err := r.p.ClaudeSpawner(wsA)
+		if c.want == "" && err != nil || c.want != "" && !isReason(err, c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
 	}
 }
