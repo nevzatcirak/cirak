@@ -73,7 +73,7 @@ func toolRepoOf(o Options) string {
 	if o.Dir == "" || (d != root && !strings.HasPrefix(d, root+"/")) {
 		return root
 	}
-	for d != root {
+	for d != root && d != filepath.Dir(d) { // the second condition: never loop at the top of the tree
 		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
 			return d
 		}

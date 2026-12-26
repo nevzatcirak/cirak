@@ -75,7 +75,11 @@ func TestAToolEnvRunStillRefusesATokenValueInTheEnvironment(t *testing.T) {
 
 // FIX-2057 (task #2060): in a layout 2 workspace the version files are the agent's own (/work/<agent>), found from the run's directory; in layout 1 they are /work's.
 func TestTheRepositoryOfARunIsTheNearestOneAboveItsDirectoryAndNeverAboveWork(t *testing.T) {
-	work := t.TempDir()
+	base := t.TempDir()
+	work := filepath.Join(base, "work")
+	if err := os.MkdirAll(filepath.Join(base, ".git"), 0o755); err != nil { // a repository ABOVE /work is never the run's
+		t.Fatal(err)
+	}
 	mk := func(p string, git bool) string {
 		d := filepath.Join(work, p)
 		if err := os.MkdirAll(d, 0o755); err != nil {
