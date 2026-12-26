@@ -14,10 +14,21 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace/wsagent"
 )
 
-// appsBin is the family directory of the Claude CLI on Cirak's read-only volume (ADR-038 A1 VP1: /opt/cirak/bin/claude).
-const appsBin = "/opt/cirak/bin"
+// appsMount is where the volume of Cirak's parts is mounted in a workspace (ADR-038 A1 VP1); the family of the scan is the one file appsMount/bin/claude, never the directory:
+// bin/ also holds cirak-ws-run, the container's own main process (HOTFIX-HOLDER, #1930).
+const appsMount = "/opt/cirak"
+
+// envAppsMount lets a test point the agent at a stand-in volume. The Bridge's exec body has an empty environment, so nothing inside a workspace can set it for the Bridge's question.
+const envAppsMount = "CIRAK_WS_AGENT_APPS_MOUNT"
+
+func families(getenv func(string) string) []string {
+	if m := getenv(envAppsMount); m != "" {
+		return wsagent.ClaudeFamily(m)
+	}
+	return wsagent.ClaudeFamily(appsMount)
+}
 
 func main() {
-	a := wsagent.Agent{Scan: claudecode.HolderScan{FS: procfs.OSProcFS{}, UID: uint32(os.Getuid()), Families: []string{appsBin}}, Self: os.Getpid(), Now: time.Now}
+	a := wsagent.Agent{Scan: claudecode.HolderScan{FS: procfs.OSProcFS{}, UID: uint32(os.Getuid()), Families: families(os.Getenv)}, Self: os.Getpid(), Now: time.Now}
 	os.Exit(wsagent.Main(os.Args[1:], os.Stdout, a))
 }
