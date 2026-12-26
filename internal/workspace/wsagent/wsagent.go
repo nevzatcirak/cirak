@@ -16,6 +16,7 @@ import (
 	"errors"
 	"io"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -107,6 +108,13 @@ func Serve(ctx context.Context, a Agent, argv []string, stdout io.Writer) int {
 
 // VersionLine is what `cirak-ws-agent --version` prints: the start-time probe of an enabled app (ADR-038 A1 VP1).
 const VersionLine = "cirak-ws-agent 1"
+
+// ClaudeFamily is the holder-scan family of a workspace: the ONE FILE of the Claude CLI on the volume (D93 item 3: a family may be one file, never a directory such as bin/).
+// HOTFIX-HOLDER (#1930): the family was the whole directory bin/, which holds cirak-ws-run too, and the container's own main process (`cirak-ws-run idle`, same uid) and every
+// run wrapper and relay counted as a Claude holder in every workspace, always. appsMount is the mount of the volume (/opt/cirak).
+func ClaudeFamily(appsMount string) []string {
+	return []string{strings.TrimSuffix(appsMount, "/") + "/bin/claude"}
+}
 
 // Main is the agent binary's whole command line: `--version`, or `holders <dir> <nonce>` (Serve). Anything else writes nothing and returns 125.
 func Main(argv []string, stdout io.Writer, a Agent) int {
