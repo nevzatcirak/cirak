@@ -459,6 +459,9 @@ func TestAPartialPackFromAnEarlierRunIsRemovedBeforeTheClonesSizeIsLookedAt(t *t
 	if b, err := os.ReadFile(outside); err != nil || string(b) != "keep" {
 		t.Errorf("a link was followed: %q %v", b, err)
 	}
+	if fi, err := os.Lstat(filepath.Join(pack, "tmp_pack_link")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("a link with a temporary name was removed or replaced: %v", err)
+	}
 }
 
 // P3-1 of review #1933: the check of the clone AFTER the fetch is the only proof that the fetch wrote no hook and no second remote.
