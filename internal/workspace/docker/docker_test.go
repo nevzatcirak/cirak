@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -264,7 +266,7 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 	want := map[string]any{
 		"Image":  image,
 		"User":   "10001",
-		"Labels": map[string]any{"cirak.workspace": string(wsA), "cirak.bridge": bridg},
+		"Labels": map[string]any{"cirak.workspace": string(wsA), "cirak.bridge": bridg, LabelBody: strconv.Itoa(BodyRevision)},
 		"Env":    anyStrs(CacheEnv()), // HOME-CACHE (D124): the closed list of the cache's environment and nothing else
 		"HostConfig": map[string]any{
 			"NetworkMode": "cirak-ws-" + string(wsA), "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Tmpfs": map[string]any{"/tmp": "rw,exec,nosuid,nodev,size=1g"},
@@ -918,6 +920,10 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		// WS-CLEAN: the cleaner's start, stop, inspect and remove
 		{"POST", "/containers/cirak-clean-" + string(wsA) + "/start"}, {"POST", "/containers/cirak-clean-" + string(wsA) + "/stop"}, {"GET", "/containers/cirak-clean-" + string(wsA) + "/json"},
 		{"DELETE", "/containers/cirak-clean-" + string(wsA)},
+		// WS-UPGRADE slice 2: the harness container's three names: inspect and remove of the transitional two, and the rename between the three
+		{"GET", "/containers/cirak-ws-" + string(wsA) + "-new/json"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "-old/json"},
+		{"DELETE", "/containers/cirak-ws-" + string(wsA) + "-new"}, {"DELETE", "/containers/cirak-ws-" + string(wsA) + "-old"},
+		{"POST", "/containers/cirak-ws-" + string(wsA) + "/rename"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "-new/rename"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "-old/rename"},
 	}
 	for _, c := range ok {
 		if !allowed(c.m, c.p) {
@@ -928,7 +934,7 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		{"POST", "/networks/prune"}, {"POST", "/images/prune"}, {"POST", "/containers/prune"}, {"POST", "/build/prune"}, {"POST", "/volumes/prune"}, {"POST", "/system/prune"},
 		{"DELETE", "/networks/cirak-px-" + string(wsA)}, {"DELETE", "/containers/cirak-eg-" + string(wsA)}, {"DELETE", "/networks/cirak-ws-" + string(wsA) + "/"}, {"DELETE", "/containers/cirak-ws-" + string(wsA) + "/json"}, {"DELETE", "/containers/x"}, {"DELETE", "/networks/x"}, {"DELETE", "/images/x"}, {"DELETE", "/volumes/x"}, {"delete", "/containers/cirak-ws-" + string(wsA)}, {"DELETE", "/info"},
 		{"POST", "/containers/cirak-ws-" + string(wsA) + "/kill"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/update"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/restart"},
-		{"POST", "/containers/other-name/exec"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "/rename"}, {"PUT", "/containers/cirak-ws-" + string(wsA) + "/archive"},
+		{"POST", "/containers/other-name/exec"}, {"PUT", "/containers/cirak-ws-" + string(wsA) + "/archive"},
 		{"POST", "/images/create"}, {"POST", "/build"}, {"POST", "/exec/abc/start"}, {"GET", "/volumes"}, {"POST", "/networks/cirak-ws-" + string(wsA) + "/connect"},
 		{"GET", "/info/../containers/json"}, {"GET", "/images/../../info/json"}, {"GET", "/images/x%2e%2e/json"}, {"POST", "/containers/create/../x/start"}, {"GET", "/containers/json?all=1"}, {"GET", "/info#x"},
 		{"get", "/info"}, {"Get", "/info"}, {"POST", "/info"}, {"GET", "/networks/create"}, {"GET", "/networks/other-name"}, {"POST", "/containers/other/start"},
@@ -942,6 +948,11 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		{"POST", "/containers/cirak-clean-" + string(wsA) + "/exec"}, {"POST", "/containers/cirak-clean-" + string(wsA) + "/kill"}, {"GET", "/containers/cirak-clean-" + string(wsA) + "/logs"},
 		{"PUT", "/containers/cirak-clean-" + string(wsA) + "/archive"}, {"GET", "/containers/cirak-clean-" + string(wsA) + "/top"}, {"DELETE", "/networks/cirak-clean-" + string(wsA)},
 		{"POST", "/containers/cirak-clean-ws_x/start"},
+		// WS-UPGRADE slice 2: the transitional names are never started, stopped, run in or killed; no rename of a proxy or a cleaner; no other suffix
+		{"POST", "/containers/cirak-ws-" + string(wsA) + "-new/start"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "-old/stop"}, {"POST", "/containers/cirak-ws-" + string(wsA) + "-new/exec"},
+		{"POST", "/containers/cirak-ws-" + string(wsA) + "-new/kill"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "-new/top"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "-x/json"},
+		{"DELETE", "/containers/cirak-ws-" + string(wsA) + "-x"}, {"POST", "/containers/cirak-px-" + string(wsA) + "/rename"}, {"POST", "/containers/cirak-clean-" + string(wsA) + "/rename"},
+		{"POST", "/containers/cirak-ws-" + string(wsA) + "-new-new/rename"}, {"GET", "/containers/cirak-px-" + string(wsA) + "-old/json"}, {"DELETE", "/containers/cirak-px-" + string(wsA) + "-old"},
 	}
 	for _, c := range bad {
 		if allowed(c.m, c.p) {
@@ -1240,5 +1251,29 @@ func TestTheProviderSaysWhetherItsDeleteIsConfigured(t *testing.T) {
 	r := newRig(t, func(c *Config) { c.Delete = &DeleteConfig{ArtifactDir: "/var/lib/cirak/artifacts"} })
 	if !r.p.DeleteEnabled() {
 		t.Error("a provider with a delete configuration says it cannot delete")
+	}
+}
+
+// WS-UPGRADE slice 2: a rename carries exactly one query, `name`, and it is one of the same workspace's three names that is not the name the container already has.
+func TestARenameNamesOnlyAnotherOfTheSameWorkspacesThreeNames(t *testing.T) {
+	main, other := "cirak-ws-"+string(wsA), "cirak-ws-"+string(wsB)
+	ok := []struct{ from, to string }{{main, main + "-old"}, {main + "-new", main}, {main + "-old", main}, {main, main + "-new"}}
+	for _, c := range ok {
+		if !renameQueryOK("/containers/"+c.from+"/rename", url.Values{"name": {c.to}}) {
+			t.Errorf("%s to %s was refused", c.from, c.to)
+		}
+	}
+	bad := []struct {
+		from string
+		q    url.Values
+	}{
+		{main, url.Values{"name": {main}}}, {main + "-new", url.Values{"name": {main + "-new"}}}, {main, url.Values{"name": {other}}}, {main, url.Values{"name": {other + "-old"}}},
+		{main, url.Values{"name": {"cirak-px-" + string(wsA)}}}, {main, url.Values{"name": {"x"}}}, {main, url.Values{"name": {""}}}, {main, url.Values{"name": {main + "-old", main + "-new"}}},
+		{main, url.Values{"name": {main + "-old"}, "force": {"1"}}}, {main, nil}, {main, url.Values{"newname": {main + "-old"}}}, {main + "-old", url.Values{"name": {main + "-old-old"}}},
+	}
+	for _, c := range bad {
+		if renameQueryOK("/containers/"+c.from+"/rename", c.q) {
+			t.Errorf("%s with %v was allowed", c.from, c.q)
+		}
 	}
 }

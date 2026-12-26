@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -23,6 +24,7 @@ var (
 	errWorkOff   = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWorkOff}
 	errWorkProxy = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWorkProxy}
 	errWorkBody  = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWorkBody}
+	errWorkOld   = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWorkOld}
 )
 
 // numericUser is the image's own numeric user as the body states it: a uid, never 0, with an optional gid.
@@ -38,9 +40,46 @@ func (p *Provider) workRights(ctx context.Context, id workspace.ID, tpl workspac
 		return false, errWorkProxy
 	}
 	if !p.pinnedWorkBody(id, tpl, c) {
+		if p.madeByAnotherRelease(id, tpl, c) {
+			return false, errWorkOld // still a refusal: nothing runs in it; only the word says whose it is (WS-UPGRADE slice 1)
+		}
 		return false, errWorkBody
 	}
 	return true, nil
+}
+
+// legacyTmpfs are the /tmp option strings earlier releases made (before D127 item 2): the size alone, and what the daemon reports of it (Docker's default noexec,nosuid,nodev). Anything else
+// is not an earlier release's.
+var legacyTmpfs = []string{"size=1g", "rw,noexec,nosuid,nodev,size=1g"}
+
+// madeByAnotherRelease says whether a container that is NOT the pinned body is one this Bridge made under an earlier release: it carries this workspace's and this Bridge's labels and the
+// work rights label, and it becomes exactly the pinned body once the known differences of earlier releases are undone (the parts folder under another path, the /tmp of before D127, no git
+// configuration mount before D133) and at least one of them was undone. Anything else that differs (a capability, another source, a writable parts mount, an unknown /tmp) is not
+// "another release's" and stays workspace_work_body. It only chooses the closed word of a refusal: it never lets a run start.
+func (p *Provider) madeByAnotherRelease(id workspace.ID, tpl workspace.Template, c containerInfo) bool {
+	if c.Config.Labels["cirak.workspace"] != string(id) || c.Config.Labels["cirak.bridge"] != p.cfg.BridgeID || c.Config.Labels[LabelRights] != workspace.RightsWork {
+		return false
+	}
+	n := c // a copy: the mounts and the tmpfs map are rebuilt, never changed in place
+	n.Mounts = append([]mountPoint(nil), c.Mounts...)
+	undone := 0
+	if p.cfg.AppsDir != "" {
+		for i, m := range n.Mounts {
+			if m.Destination == AppsMount && m.Type == "bind" && !m.RW && m.Source != p.cfg.AppsDir {
+				n.Mounts[i].Source = p.cfg.AppsDir
+				undone++
+			}
+		}
+	}
+	if opts, ok := c.HostConfig.Tmpfs["/tmp"]; ok && len(c.HostConfig.Tmpfs) == 1 && slices.Contains(legacyTmpfs, opts) {
+		n.HostConfig.Tmpfs = map[string]string{"/tmp": WorkTmpfsOptions}
+		undone++
+	}
+	if !slices.ContainsFunc(c.Mounts, func(m mountPoint) bool { return m.Destination == GitConfigPath }) {
+		n.Mounts = append(n.Mounts, mountPoint{Type: "bind", Source: filepath.Join(p.cfg.StateDir, string(id), "claude", gitConfigFile), Destination: GitConfigPath})
+		undone++
+	}
+	return undone > 0 && p.pinnedWorkBody(id, tpl, n)
 }
 
 func hasWord(list []string, want string) bool {

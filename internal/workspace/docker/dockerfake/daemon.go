@@ -163,6 +163,10 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^POST /networks/cirak-eg-ws_[a-z2-7]{26}/connect$`),
 	regexp.MustCompile(`^DELETE /containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}$`),
 	regexp.MustCompile(`^DELETE /networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`),
+	// WS-UPGRADE slice 2 (ADR-038 A15): a workspace's harness container under its two transitional names: inspect, remove, and the rename between the workspace's own three names
+	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}-(new|old)/json$`),
+	regexp.MustCompile(`^DELETE /containers/cirak-ws-ws_[a-z2-7]{26}-(new|old)$`),
+	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}(-new|-old)?/rename$`),
 	// W4: exec in the workspace's own harness container, its start and its inspect; never resize, never the proxy, never another container
 	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/exec$`),
 	regexp.MustCompile(`^POST /exec/[0-9a-f]{64}/start$`),
@@ -347,6 +351,21 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 		img, _ := b["Image"].(string)
 		d.Containers[name] = &Container{Name: name, Labels: labels, Image: img, State: "created", Body: b}
 		writeJSON(w, 201, map[string]string{"Id": "c-" + name})
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/rename"):
+		from, to := strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/rename"), r.URL.Query().Get("name")
+		c := d.Containers[from]
+		if c == nil {
+			writeJSON(w, 404, map[string]string{"message": "no such container"})
+			return
+		}
+		if _, dup := d.Containers[to]; dup || to == "" {
+			writeJSON(w, 409, map[string]string{"message": "name in use"})
+			return
+		}
+		delete(d.Containers, from)
+		c.Name = to
+		d.Containers[to] = c
+		w.WriteHeader(204)
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/start"):
 		c := d.Containers[strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/start")]
 		if c == nil {

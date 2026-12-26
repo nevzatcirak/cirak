@@ -2,6 +2,7 @@ package docker
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -67,6 +68,18 @@ func SecretInside(stateDir string, id workspace.ID, secret string) bool {
 // LabelRights is the label of a container made for a template with rights "work" (WS-WRITE, D119), with that word as its value. A container without it has the read rights.
 const LabelRights = "cirak.rights"
 
+// LabelBody is the label that names the revision of the body a container was made with (WS-UPGRADE, ADR-038 A15): BodyRevision is raised by the release that changes the body. A
+// container with no such label was made by a release before it (revision 1: up to rc.22). The label is a help for the message ("made by another release"); it decides nothing: what
+// a container may do is decided from what the daemon reports of it, as ever.
+const LabelBody = "cirak.body"
+
+// LabelParts names the parts (the template's pin, the digest of the tree the Bridge verified) a container was made with. The parts folder is bound by path today, so the path says it;
+// a stable path (ADR-038 A15 section 5) would not, and a container must never run parts that the current pin did not verify.
+const LabelParts = "cirak.parts"
+
+// BodyRevision is the revision of the body BuildBody makes. 1 = no label (rc.22 and earlier); 2 = rc.23 (the label itself).
+const BodyRevision = 2
+
 // ContainerName and NetworkName are the names of a workspace's container and of its internal network.
 func ContainerName(id workspace.ID) string { return "cirak-ws-" + string(id) }
 func NetworkName(id workspace.ID) string   { return "cirak-ws-" + string(id) }
@@ -98,7 +111,10 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 		// VP1: Cirak's parts, read-only at a fixed path: a workspace can never write the volume, and any image works
 		m = append(m, mount{Type: "bind", Source: appsDir, Target: AppsMount, ReadOnly: true})
 	}
-	labels := map[string]string{"cirak.workspace": string(id), "cirak.bridge": bridgeID}
+	labels := map[string]string{"cirak.workspace": string(id), "cirak.bridge": bridgeID, LabelBody: strconv.Itoa(BodyRevision)}
+	if t.Apps.Volume != "" && appsDir != "" {
+		labels[LabelParts] = t.Apps.Volume
+	}
 	var secOpt []string
 	if t.Writes() {
 		// WS-WRITE (D119): the rights a workspace is made with are on the container itself, which cannot be changed afterwards; the container is the boundary of such a run, so it
