@@ -173,10 +173,24 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	b := wsbind.New(pw.cfg.CloneRoot, pw.cfg.RemoteAllow, pw.reg, rt.Registry(), nil)
 	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
 	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
+	rt.Ensurer().setProjectLimits(registryLimits(pw.reg)) // LIMITS-1: a project's console limits go into the Create of its workspace
 	if lc.catalog != nil {
 		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
+	}
+}
+
+// registryLimits reads a project's limits from the registry at each call; a project without any gives the zero value, which a Create takes as "the template's own".
+func registryLimits(reg interface {
+	Get(name string) (projects.Entry, bool)
+}) func(string) workspace.Limits {
+	return func(name string) workspace.Limits {
+		e, ok := reg.Get(name)
+		if !ok || e.Limits == nil {
+			return workspace.Limits{}
+		}
+		return workspace.Limits{MemoryMiB: e.Limits.MemoryMiB, CPUs: e.Limits.CPUs, PIDs: e.Limits.PIDs, DiskGiB: e.Limits.DiskGiB}
 	}
 }

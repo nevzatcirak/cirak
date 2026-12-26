@@ -62,11 +62,13 @@ type workspaceEnsurer struct {
 	// binding in its Spec; its lock is made on first use (the set of projects is not fixed).
 	binder       projectBinder
 	bindTemplate string // workspace.default_template; "" refuses a new binding (workspace_not_bound)
-	maxProjects  int    // projects.max_projects: no more live bound workspaces than this (0: no extra bound)
-	bindAudit    func(ctx context.Context, project, template, origin string) error
-	bindOrigin   string // who asks, for the `workspace_bind` line: `chat` or `console`, set by the wiring that owns the ensurer (review #1832 P3-5)
-	dynMu        sync.Mutex
-	dynLocks     map[string]chan struct{}
+	// projectLimits gives a project's limits (LIMITS-1, ADR-022 A2 section 5.1) to the Create of its workspace; nil or a zero answer: the template's own values.
+	projectLimits func(project string) workspace.Limits
+	maxProjects   int // projects.max_projects: no more live bound workspaces than this (0: no extra bound)
+	bindAudit     func(ctx context.Context, project, template, origin string) error
+	bindOrigin    string // who asks, for the `workspace_bind` line: `chat` or `console`, set by the wiring that owns the ensurer (review #1832 P3-5)
+	dynMu         sync.Mutex
+	dynLocks      map[string]chan struct{}
 }
 
 // workspaceSeeder is the seam of WP2: "seed this workspace from this project's clone". The source is not a field: it is the admitted binding (wsbind.Candidate: the clone's root and the
@@ -94,6 +96,11 @@ type projectBinder interface {
 // `workspace_bind` line (an error refuses the bind before anything is made).
 func (e *workspaceEnsurer) useBindings(b projectBinder, template string, max int, origin string, audit func(ctx context.Context, project, template, origin string) error) {
 	e.binder, e.bindTemplate, e.maxProjects, e.bindOrigin, e.bindAudit = b, template, max, origin, audit
+}
+
+// setProjectLimits wires the source of a project's limits (the registry's, read at the moment of each create: a later change reaches only a workspace made after it).
+func (e *workspaceEnsurer) setProjectLimits(f func(project string) workspace.Limits) {
+	e.projectLimits = f
 }
 
 // setSeeder gives the ensurer the seeder of the process (ADR-022 A1 WP2; main wires it with the binding rules). It is not a switch: whether a bound workspace may be made is derived
@@ -322,7 +329,11 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 				return "", "", got, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 			}
 		}
-		w, err := e.p.Create(ctx, workspace.Spec{ID: id, Root: root, Template: tpl, Binding: cand.Binding})
+		spec := workspace.Spec{ID: id, Root: root, Template: tpl, Binding: cand.Binding}
+		if bound && e.projectLimits != nil {
+			spec.Limits = e.projectLimits(cand.Binding.Project)
+		}
+		w, err := e.p.Create(ctx, spec)
 		if err != nil {
 			return "", "", got, withReasonWords(err)
 		}

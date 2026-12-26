@@ -54,8 +54,11 @@ type workspaceRuntime struct {
 	gateOpen   bool
 	// defaultTemplate is workspace.default_template (ADR-022 A1 WP1): the template of a NEW binding of a cloned project; "" refuses one.
 	defaultTemplate string
-	artifactDir     string // workspace.artifact_dir: where exports are made and read (WS-DELETE)
-	once            sync.Once
+	// templates and hostMemoryMiB are what the console's limits of a project are checked against (LIMITS-1): the template's ceilings and workspace.host_memory_mib.
+	templates     *workspace.Templates
+	hostMemoryMiB int
+	artifactDir   string // workspace.artifact_dir: where exports are made and read (WS-DELETE)
+	once          sync.Once
 }
 
 func (r *workspaceRuntime) Provider() *docker.Provider    { return r.provider }
@@ -237,7 +240,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	}
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate,
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo),
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs)})}, nil
 }
 
