@@ -1,0 +1,763 @@
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/claudewire"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/wsbind"
+)
+
+// REAL-DOCKER (task #1931): the whole path of a workspace against a REAL Docker daemon. Two defects reached a real host in rc.21 (workspace_session_held, workspace_storage for a
+// project) that no fake could show, because every other test of the workspace plane talks to dockerfake. This test runs only in GitHub Actions (GITHUB_ACTIONS=true) when the runner's
+// daemon answers; on any other machine it is skipped with a line that says so, and it never touches this host's daemon or /run/cirak-ws-sock. No workflow file is changed: the
+// `Go checks` job runs it in its plain `go test ./...` (not under -race: the same path would run twice).
+//
+// What is real: the daemon (the runner's), the production provider and its engine calls, the ensurer, the router, the lifecycle spawner, the real wrapper (cirak-ws-run) and agent
+// (cirak-ws-agent) built from this tree as static programs, the egress proxy built from this tree, an image with git, bubblewrap and socat and a numeric user, the real file system
+// with real POSIX access lists and the real uid of the container user on the files.
+//
+// What is NOT real, and why (the list the task asks for; see also the issue's report):
+//   - Claude Code is a small static stand-in (testdata/realclaude), no login, no model;
+//   - the daemon is the runner's ROOTFUL daemon, not a rootless one: the provider refuses a daemon whose /info does not say name=rootless, so a small proxy in front of the real socket
+//     adds that one word to GET /info and passes everything else through byte for byte. Rootless itself (user namespaces, the subuid map) is therefore NOT covered;
+//   - no user-namespace map: the container user is 70000 and the daemon maps it to host uid 70000 (the identity), which is what the uid map the test gives the provider says;
+//   - the daemon's own user is not another user (the socket check's owner and ACL answers are the test's: realFS.Lstat), and the peer check answers that user: the runner's
+//     socket is root's and the Bridge never accepts that;
+//   - the project quota (a project-quota file system) is not there: the disk watermark is the real free space of the runner;
+//   - the Bridge's own process is the test binary;
+//   - the root admission (CheckRoot) is a stub that admits every root: the real check of a root's path against the configured roots is not exercised here.
+//
+// Not covered at all (listed plainly): Delete (W6 is off in the production Bridge), the onboarding clone over https from the forge (no network, no credential), the egress proxy's
+// allow list against real traffic (the proxy container is made and runs; nothing is fetched through it), OpenCode and code-server, a restart of the Bridge in the middle (the e2e rig has
+// that against the fake), the bubblewrap sandbox as the maintainer's kernel builds it (here the runner's: the probe passes in the image, the CLI's own sandbox is the stand-in's no-op),
+// the quota of a project-quota file system, and the negative step of a READ template (no write through the real access lists: only the fake rehearsal has it).
+//
+// Known real-host defects the test has found are recorded with knownDefect: the step runs, the failure is logged, and the day it passes the test fails and says to make it an ordinary
+// assertion. None today: RD-DQ-2 (git refusing the seeded tree as "dubious ownership") was fixed by #1965 and is an ordinary assertion now.
+const (
+	realBridge    = "bridge-realdocker"
+	realDaemonUID = 1005  // the daemon user the provider is told (the runner's socket is root's: see above)
+	realCtrUID    = 70000 // the numeric user of the test image; the identity map gives the same host uid
+	realLabel     = "cirak.bridge=" + realBridge
+)
+
+// The tests run only when GITHUB_ACTIONS=true AND RUNNER_ENVIRONMENT=github-hosted; with the first and not the second they fail before any socket is opened (REAL-DOCKER-3).
+//
+// realDockerStrict is true where the test must not skip for a missing daemon: GitHub Actions, linux, the plain (not -race) run, and no explicit escape. There a missing daemon, a
+// moved socket or a missing docker command is a FAILURE: a runner image that loses its daemon must not turn the whole check into a green skip (review #1960 P2-1, FIX-1940). The one
+// escape is CIRAK_REAL_DOCKER_OPTIONAL=1 (for a runner that is known to have no daemon); it is read nowhere else.
+func realDockerStrict() bool {
+	return os.Getenv("GITHUB_ACTIONS") == "true" && runtime.GOOS == "linux" && !realDockerRace && os.Getenv("CIRAK_REAL_DOCKER_OPTIONAL") != "1"
+}
+
+// realDockerMissing ends the test for a daemon (or the docker command) that is not there: a failure when realDockerStrict, a skip otherwise.
+func realDockerMissing(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if realDockerStrict() {
+		t.Fatalf("REAL-DOCKER: "+format+" (GITHUB_ACTIONS=true on linux: this must not skip; CIRAK_REAL_DOCKER_OPTIONAL=1 is the explicit escape)", args...)
+	}
+	t.Skipf("REAL-DOCKER: skipped: "+format, args...)
+}
+
+// realDockerSocket is the runner's daemon socket; a daemon that is not there is a failure in CI (realDockerStrict) and a skip elsewhere. CIRAK_REAL_DOCKER_SOCKET names another socket path
+// (the gate's own test points it at nothing).
+func realDockerSocket(t *testing.T) string {
+	t.Helper()
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("REAL-DOCKER: skipped: it runs only in GitHub Actions (GITHUB_ACTIONS=true); this machine's Docker daemon is never used")
+	}
+	// the guard for a worker's host (REAL-DOCKER-3): GITHUB_ACTIONS=true alone is not enough to touch a Docker socket; the runner must say it is GitHub-hosted. This comes before the
+	// race skip, before the escape and before any socket is looked at: a host that sets GITHUB_ACTIONS by mistake gets a failure with a clear line, never a connection.
+	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Fatalf("REAL-DOCKER: GITHUB_ACTIONS=true but RUNNER_ENVIRONMENT=%q: this is not a GitHub-hosted runner, so no Docker socket is opened (a worker's host must not set GITHUB_ACTIONS)", os.Getenv("RUNNER_ENVIRONMENT"))
+	}
+	if realDockerRace {
+		t.Skip("REAL-DOCKER: skipped under -race: the same path runs in the plain test run")
+	}
+	sock := "/var/run/docker.sock"
+	if v := os.Getenv("CIRAK_REAL_DOCKER_SOCKET"); v != "" { // a test of this gate points it at nothing, so that no daemon of the machine is ever asked
+		sock = v
+	}
+	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", sock)
+	}}, Timeout: 5 * time.Second}
+	resp, err := c.Get("http://docker/_ping")
+	if err != nil {
+		realDockerMissing(t, "no Docker daemon answers at %s (%v)", sock, err)
+	}
+	_ = resp.Body.Close()
+	if _, err := exec.LookPath("docker"); err != nil {
+		realDockerMissing(t, "no docker command to prepare the test image")
+	}
+	return sock
+}
+
+// dockerCLI runs the docker command for FIXTURES only (images, the local registry, cleanup); the provider under test never uses it.
+func dockerCLI(t *testing.T, in string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	c := exec.CommandContext(ctx, "docker", args...)
+	if in != "" {
+		c.Stdin = strings.NewReader(in)
+	}
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Run(); err != nil {
+		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out.String())
+	}
+	return out.String()
+}
+
+func dockerQuiet(args ...string) string {
+	out, _ := exec.Command("docker", args...).CombinedOutput()
+	return strings.TrimSpace(string(out))
+}
+
+// goStatic builds one program of this tree as a static binary (the parts volume and the images need static programs).
+func goStatic(t *testing.T, out, pkg string) {
+	t.Helper()
+	c := exec.Command("go", "build", "-trimpath", "-o", out, pkg)
+	c.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux")
+	if o, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("go build %s: %v\n%s", pkg, err, o)
+	}
+}
+
+var digestLine = regexp.MustCompile(`digest: (sha256:[0-9a-f]{64})`)
+
+// realImages builds the workspace image (alpine with git, bubblewrap, socat and the numeric user 70000) and the egress proxy image (the program on scratch, user 65532), pushes both to
+// a throwaway registry on 127.0.0.1 and returns their digest-pinned names, which is the only form a template accepts.
+func realImages(t *testing.T, tmp, proxyBin string) (ws, px string) {
+	t.Helper()
+	dockerQuiet("rm", "-f", "cirak-rd-registry")
+	dockerCLI(t, "", "run", "-d", "--name", "cirak-rd-registry", "-p", "127.0.0.1:5000:5000", "registry:2")
+	t.Cleanup(func() { dockerQuiet("rm", "-f", "cirak-rd-registry") })
+	for i := 0; i < 60; i++ {
+		if r, err := http.Get("http://127.0.0.1:5000/v2/"); err == nil {
+			_ = r.Body.Close()
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	wsDir := filepath.Join(tmp, "img-ws")
+	pxDir := filepath.Join(tmp, "img-px")
+	for _, d := range []string{wsDir, pxDir} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "Dockerfile"), []byte("FROM alpine:3.20\nRUN apk add --no-cache git bubblewrap socat && mkdir -p /home/ws /work && chown 70000:70000 /home/ws /work\nUSER 70000:70000\nWORKDIR /work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(proxyBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pxDir, "cirak-egress-proxy"), b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pxDir, "Dockerfile"), []byte("FROM scratch\nCOPY cirak-egress-proxy /cirak-egress-proxy\nUSER 65532:65532\nENTRYPOINT [\"/cirak-egress-proxy\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	push := func(name, dir string) string {
+		ref := "127.0.0.1:5000/" + name + ":t"
+		dockerCLI(t, "", "build", "-q", "-t", ref, dir)
+		out := dockerCLI(t, "", "push", ref)
+		m := digestLine.FindStringSubmatch(out)
+		if m == nil {
+			t.Fatalf("no digest in the push of %s:\n%s", name, out)
+		}
+		t.Cleanup(func() { dockerQuiet("rmi", "-f", ref) })
+		return "127.0.0.1:5000/" + name + "@" + m[1]
+	}
+	return push("cirak-rd-ws", wsDir), push("cirak-rd-px", pxDir)
+}
+
+// rootlessProxy listens on a socket of its own and relays every connection to the runner's daemon byte for byte, except one request: GET /<version>/info, whose answer gets the one
+// security option the provider insists on (name=rootless). The Engine opens one connection per call and upgrades (hijacks) some of them: after the first request line the proxy is a
+// plain pipe, so nothing else is changed.
+func rootlessProxy(t *testing.T, upstream, path string) {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go serveRootless(c, upstream)
+		}
+	}()
+}
+
+func serveRootless(c net.Conn, upstream string) {
+	defer c.Close()
+	br := bufio.NewReader(c)
+	line, err := br.Peek(1)
+	_ = line
+	if err != nil {
+		return
+	}
+	// read the request head without consuming the body
+	var head []byte
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return
+		}
+		head = append(head, b)
+		if bytes.HasSuffix(head, []byte("\r\n\r\n")) {
+			break
+		}
+		if len(head) > 1<<16 {
+			return
+		}
+	}
+	up, err := net.Dial("unix", upstream)
+	if err != nil {
+		return
+	}
+	defer up.Close()
+	first, _, _ := strings.Cut(string(head), "\r\n")
+	if strings.HasPrefix(first, "GET /") && strings.Contains(first, "/info ") {
+		req, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(head)))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Connection", "close")
+		if err := req.Write(up); err != nil {
+			return
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(up), req)
+		if err != nil {
+			return
+		}
+		body, _ := io.ReadAll(resp.Body)
+		var m map[string]any
+		if json.Unmarshal(body, &m) == nil {
+			so, _ := m["SecurityOptions"].([]any)
+			m["SecurityOptions"] = append(so, "name=rootless")
+			body, _ = json.Marshal(m)
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		resp.ContentLength = int64(len(body))
+		resp.TransferEncoding = nil
+		resp.Header.Set("Content-Length", fmt.Sprint(len(body)))
+		resp.Header.Set("Connection", "close")
+		_ = resp.Write(c)
+		return
+	}
+	if _, err := up.Write(head); err != nil {
+		return
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(up, br)
+		if u, ok := up.(*net.UnixConn); ok {
+			_ = u.CloseWrite()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(c, up)
+		if u, ok := c.(*net.UnixConn); ok {
+			_ = u.CloseWrite()
+		}
+	}()
+	wg.Wait()
+}
+
+// realFS is the real file system (real access lists, real owners) with the three answers a test machine cannot give the way 7.1 wants them: the daemon's socket and the directories
+// above it (the proxy's socket stands for a daemon that belongs to its own user and lets the Bridge in through one named entry).
+type realFS struct {
+	docker.FS
+	sock string
+}
+
+// ClearDir is the real file system's optional facility, passed through (the embedded interface hides it from the provider's type assertion, which would
+// otherwise make ClearCache answer workspace_storage without ever reaching the cleaner).
+func (f realFS) ClearDir(p string) error {
+	return f.FS.(docker.CacheClearer).ClearDir(p)
+}
+
+func (f realFS) Lstat(p string) (docker.FileInfo, error) {
+	switch {
+	case p == f.sock:
+		return docker.FileInfo{Mode: os.ModeSocket | 0o660, UID: realDaemonUID, GID: realDaemonUID, Access: docker.SocketACL(uint32(os.Getuid()))}, nil
+	case p == filepath.Dir(f.sock):
+		return docker.FileInfo{Mode: os.ModeDir | 0o710, UID: realDaemonUID, GID: realDaemonUID, Access: docker.SocketDirACL(uint32(os.Getuid()))}, nil
+	case strings.HasPrefix(f.sock, strings.TrimSuffix(p, "/")+"/"):
+		return docker.FileInfo{Mode: os.ModeDir | 0o755}, nil
+	}
+	return f.FS.Lstat(p)
+}
+
+func realUIDMap(string, uint32) ([]docker.IDRange, error) {
+	return []docker.IDRange{{Inside: 65536, Outside: 65536, Count: 65536}}, nil
+}
+
+// realRig is the Bridge's side over the runner's daemon, assembled as boot() of the e2e rig does it but with the real file system and no fake daemon.
+func newRealRig(t *testing.T) *e2eRig {
+	t.Helper()
+	upstream := realDockerSocket(t)
+	t.Setenv("DOCKER_HOST", "unix://"+upstream)
+	base, err := os.MkdirTemp("", "cirak-rd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _ = filepath.EvalSymlinks(base)
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // files made by the container user are the Bridge's through their access lists; whatever is left is removed by a container, as root
+		_ = os.RemoveAll(base)
+		if _, err := os.Stat(base); err == nil {
+			dockerQuiet("run", "--rm", "-v", base+":/x", "alpine:3.20", "sh", "-c", "rm -rf /x/* /x/.[!.]*")
+			_ = os.RemoveAll(base)
+		}
+	})
+	r := &e2eRig{state: filepath.Join(base, "state"), root: filepath.Join(base, "srv", "go"), apps: filepath.Join(base, "apps"), store: &keepStore{recs: map[workspace.ID]workspace.Record{}},
+		host: &hostSpy{}, bridge: realBridge, rights: "work"}
+	for _, d := range []string{r.state, r.root, r.apps, filepath.Join(r.apps, "bin"), filepath.Join(base, "dsock")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{r.apps, filepath.Join(r.apps, "bin")} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tools := filepath.Join(base, "tools")
+	if err := os.Mkdir(tools, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goStatic(t, filepath.Join(r.apps, "bin", "cirak-ws-run"), "github.com/nevzatcirak/cirak/cmd/cirak-ws-run")
+	goStatic(t, filepath.Join(r.apps, "bin", "cirak-ws-agent"), "github.com/nevzatcirak/cirak/cmd/cirak-ws-agent")
+	goStatic(t, filepath.Join(r.apps, "bin", "claude"), "github.com/nevzatcirak/cirak/cmd/cirak/testdata/realclaude")
+	goStatic(t, filepath.Join(tools, "cirak-egress-proxy"), "github.com/nevzatcirak/cirak/cmd/cirak-egress-proxy")
+	for _, n := range []string{"cirak-ws-run", "cirak-ws-agent", "claude"} {
+		if err := os.Chmod(filepath.Join(r.apps, "bin", n), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wsImg, pxImg := realImages(t, base, filepath.Join(tools, "cirak-egress-proxy"))
+	t.Cleanup(func() { // everything of this Bridge on the daemon
+		for _, args := range [][]string{{"ps", "-aq", "--filter", "label=" + realLabel}} {
+			if ids := strings.Fields(dockerQuiet(args...)); len(ids) > 0 {
+				dockerQuiet(append([]string{"rm", "-f", "-v"}, ids...)...)
+			}
+		}
+		if ids := strings.Fields(dockerQuiet("network", "ls", "-q", "--filter", "label="+realLabel)); len(ids) > 0 {
+			dockerQuiet(append([]string{"network", "rm"}, ids...)...)
+		}
+	})
+	sock := filepath.Join(base, "dsock", "docker.sock")
+	rootlessProxy(t, upstream, sock)
+
+	tree := os.DirFS(r.apps)
+	pin, err := docker.VolumeDigest(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"go-worker":{"version":1,"image":"` + wsImg + `","harnesses":["claudecode"],"limits":{"cpus":1,"memory_mib":512,"pids":256,"disk_gib":1},"toolchain":{"source":"image"},"apps":{"claude_cli":true,"agent":true,"volume":"` + pin + `"},"rights":"work"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsx := realFS{FS: docker.OSFS(), sock: sock}
+	if err := fsx.SetACL(r.state, false, docker.TraverseACL(realDaemonUID)); err != nil {
+		t.Fatalf("the state directory cannot hold an access list on this runner: %v", err)
+	}
+	r.p, err = docker.New(docker.Config{UIDMap: realUIDMap, Socket: sock, BridgeID: realBridge, StateDir: r.state, BridgeUID: uint32(os.Getuid()),
+		Templates: ts, Registry: workspace.NewRegistry(r.store), MaxWorkspaces: 4, FS: fsx,
+		Peer: func(net.Conn) (uint32, error) { return realDaemonUID, nil }, CheckRoot: func(context.Context, string) error { return nil },
+		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 60 * time.Second,
+		Egress:          &docker.EgressConfig{ProxyImage: pxImg},
+		ReapFromOutside: true, // as production builds it: the daemon's own process list is the witness of a run's end
+	})
+	if err != nil {
+		t.Fatalf("the provider over the runner's daemon: %v", err)
+	}
+	r.ens = newWorkspaceEnsurer(r.p, realBridge, r.state, r.templated())
+	r.ens.useACL(uint32(os.Getuid()), r.p.ContainerUID)
+	r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
+	t.Cleanup(func() { realDiagnose(t, r) })
+	return r
+}
+
+// realDiagnose prints what a person would look at when the test failed: the Bridge's containers, their logs, and the workspace directory as the files really are (owner, mode, list).
+// It runs only on failure and prints nothing that is a secret (there is none in this test).
+func realDiagnose(t *testing.T, r *e2eRig) {
+	if !t.Failed() {
+		return
+	}
+	t.Logf("docker events of the last ten minutes (create, start, die with the exit code, destroy; the Bridge's short-lived containers are gone by now):\n%s",
+		dockerQuiet("events", "--since", "10m", "--until", "1s", "--filter", "type=container", "--filter", "label="+realLabel, "--format", "{{.Time}} {{.Action}} {{index .Actor.Attributes \"name\"}} exit={{index .Actor.Attributes \"exitCode\"}}"))
+	t.Logf("docker ps -a:\n%s", dockerQuiet("ps", "-a", "--filter", "label="+realLabel, "--format", "{{.Names}} {{.Status}} {{.Image}}"))
+	for _, id := range strings.Fields(dockerQuiet("ps", "-aq", "--filter", "label="+realLabel)) {
+		t.Logf("logs of %s:\n%s", id, dockerQuiet("logs", "--tail", "40", id))
+	}
+	out, _ := exec.Command("ls", "-lanR", filepath.Join(r.state)).CombinedOutput()
+	if len(out) > 6000 {
+		out = out[:6000]
+	}
+	t.Logf("state tree:\n%s", out)
+	if o, err := exec.Command("getfacl", "-p", "-R", filepath.Join(r.state)).CombinedOutput(); err == nil && len(o) < 8000 {
+		t.Logf("access lists:\n%s", o)
+	}
+}
+
+func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
+	r := newRealRig(t)
+	cs := rehearsalBridge(t, r)
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "root": r.root, "subdirectory": "proj", "idempotency_key": "realdocker-create-0001"})
+	sid, _ := created["session_id"].(string)
+	if !strings.HasPrefix(sid, "claudecode:") {
+		t.Fatalf("create_session = %v", created)
+	}
+	prompt := func(key, text string) map[string]any {
+		t.Helper()
+		sent := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid, "prompt": text, "idempotency_key": key})
+		done := rawait(t, cs, sent["execution_id"].(string))
+		if done["state"] != "completed" {
+			t.Fatalf("the execution of %q ended %v", text, done)
+		}
+		return done
+	}
+	prompt("realdocker-send-0001", "first prompt")
+	prompt("realdocker-send-0002", "second prompt")
+	transcript := filepath.Join(r.state, string(r.id()), "claude", "projects", "-work-proj", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
+	last := func() string {
+		t.Helper()
+		b, err := os.ReadFile(transcript)
+		if err != nil {
+			t.Fatalf("the transcript: %v", err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		return ls[len(ls)-1]
+	}
+	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s) in /work/proj") { // the create's bootstrap and the first prompt are the two turns before it
+		t.Fatalf("the second prompt did not continue the session: %s", l)
+	}
+	wsDir := filepath.Join(r.state, string(r.id()))
+	work := filepath.Join(wsDir, "work", "proj")
+
+	// a work run writes a file and runs a command: the files are the container user's (uid 70000 on the real disk), and the Bridge reads and removes them through the access lists
+	prompt("realdocker-send-0003", "write a file and run a command")
+	if l := last(); !strings.Contains(l, "wrote=true ran=true") {
+		t.Fatalf("the work run: %s", l)
+	}
+	for _, f := range []string{"made.txt", "ran.txt"} {
+		fi, err := os.Stat(filepath.Join(work, f))
+		if err != nil {
+			t.Fatalf("%s of the run: %v", f, err)
+		}
+		if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != realCtrUID {
+			t.Errorf("%s belongs to uid %d, want the container user's %d", f, uid, realCtrUID)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(work, "made.txt")); err != nil || string(b) != "written by the run\n" {
+		t.Errorf("the Bridge cannot read what the run wrote: %q %v", b, err)
+	}
+	// and the other way: a file the Bridge writes is read by the container user
+	if err := os.WriteFile(filepath.Join(work, "from-bridge.txt"), []byte("hello from the Bridge\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prompt("realdocker-send-0004", "read from-bridge.txt")
+	if l := last(); !strings.Contains(l, "file says: hello from the Bridge") {
+		t.Errorf("the container user does not read the Bridge's file: %s", l)
+	}
+
+	// a run leaves a server behind (D122): the next run reaches it
+	prompt("realdocker-send-0005", "start a server")
+	if l := last(); !strings.Contains(l, "server started=true") {
+		t.Fatalf("the run that starts a server: %s", l)
+	}
+	prompt("realdocker-send-0006", "reach the server")
+	if l := last(); !strings.Contains(l, "server says alive") {
+		t.Errorf("the next run does not reach the server the earlier run left: %s", l)
+	}
+
+	// D127 item 2: a program can be run from /tmp (it is mounted without noexec)
+	prompt("realdocker-send-0006b", "run from tmp")
+	if l := last(); !strings.Contains(l, "tmprun=ok") {
+		t.Errorf("a program could not be run from /tmp: %s", l)
+	}
+
+	// the cache (D124) is written by a run into the workspace's cache directory, and is kept across a stop and a start; a process left behind is not
+	prompt("realdocker-send-0007", "download a module")
+	if l := last(); !strings.Contains(l, "downloaded=true") {
+		t.Fatalf("the run could not write the workspace's cache: %s", l)
+	}
+	mod := filepath.Join(docker.CacheDir(r.state, r.id()), "go-mod", "example.com", "m@v1.0.0", "go.mod")
+	if _, err := os.Stat(mod); err != nil {
+		t.Fatalf("the module is not in the workspace's cache directory: %v", err)
+	}
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, r.id()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := r.p.Start(ctx, r.id()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	prompt("realdocker-send-0008", "use the module")
+	if l := last(); !strings.Contains(l, "found=true") {
+		t.Errorf("the cache did not survive a stop and a start: %s", l)
+	}
+	prompt("realdocker-send-0009", "reach the server")
+	if l := last(); !strings.Contains(l, "no server") {
+		t.Errorf("a server left behind survived the stop: %s", l)
+	}
+	if b, err := os.ReadFile(filepath.Join(work, "made.txt")); err != nil || string(b) != "written by the run\n" {
+		t.Errorf("the work directory after a stop and a start: %q %v", b, err)
+	}
+
+	// WS-CLEAN (ADR-038 A12, #1918): a Go-shaped module cache (0555 directories of the container user) which the Bridge's uid cannot remove is emptied through the cleaner container
+	prompt("realdocker-send-0010", "make a read-only module cache")
+	if l := last(); !strings.Contains(l, "readonly cache=true") {
+		t.Fatalf("the run could not make a read-only cache: %s", l)
+	}
+	if err := r.p.Stop(ctx, r.id()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	cache := docker.CacheDir(r.state, r.id())
+	if err := os.RemoveAll(filepath.Join(cache, "go-mod", "ro.example")); err == nil {
+		t.Logf("note: the Bridge's own removal of the 0555 tree worked here, so the cleaner is not what is proven below")
+	}
+	if err := r.p.ClearCache(ctx, r.id()); err != nil {
+		// what a person would run to see why: the same cleaner by hand, its output and exit code (no secret is in this test)
+		img := strings.TrimSpace(dockerQuiet("inspect", "-f", "{{.Config.Image}}", docker.ContainerName(r.id())))
+		co, cerr := exec.Command("docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--read-only", "--security-opt", "no-new-privileges", "-u", "70000:70000",
+			"--entrypoint", "", "-v", r.apps+":"+docker.AppsMount+":ro", "-v", cache+":/clean/cache", img, docker.WrapperPath, "clean", "cache").CombinedOutput()
+		t.Logf("the cleaner by hand: err=%v output=%q", cerr, co)
+		t.Fatalf("ClearCache (the cleaner of a 0555 module cache): %v", err)
+	}
+	if es, err := os.ReadDir(cache); err != nil || len(es) != 0 {
+		t.Errorf("the cache after the clear: %v %v", es, err)
+	}
+}
+
+// TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt is the same path one level down: no MCP, one run through the router and the real wrapper, with what the wrapper's end looked like
+// when it did not end well (the closed fields of the exit, never the daemon's text).
+func TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt(t *testing.T) {
+	r := newRealRig(t)
+	dir, _, err := r.workDir(context.Background(), "proj")
+	if err != nil {
+		t.Fatalf("the workspace: %v", err)
+	}
+	out, err := r.run(t, dir, r.transcriptOf("/work/proj"), "first prompt")
+	if err != nil {
+		t.Fatalf("one run: %v\nstdout: %s", err, out)
+	}
+	if !strings.Contains(out, `"cwd":"/work/proj"`) && !strings.Contains(out, `"cwd": "/work/proj"`) {
+		t.Errorf("the stand-in did not run in the container's /work/proj: %s", out)
+	}
+}
+
+// TestRealDockerAProjectIsSeededAndTheRunCommitsInIt is the project half of the path (ADR-022 A1): a bound project (a clone the Bridge holds), create_session{project}, the seed that
+// fills the work directory before the container ever runs, the access lists on the seeded tree as the container user meets them, a read of the repository and a commit by a run.
+// Onboarding itself (the clone over https from the forge) is not here: it needs the network and the forge's credential; the clone is made as the rehearsal makes it.
+func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
+	r := newRealRig(t)
+	cloneRoot := filepath.Join(realDir(t), "clones")
+	project := filepath.Join(cloneRoot, "api")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(project, "README.md"), []byte("the api project\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(project, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "add", "-A")
+	gitHere(t, project, "commit", "-q", "-m", "init")
+	githome := filepath.Join(realDir(t), "githome")
+	if err := os.Mkdir(githome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
+	wire := func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
+		rt.defaultTemplate = "go-worker"
+		b := wsbind.New(cloneRoot, []string{"acme"}, reg, rt.Registry(), nil)
+		git, _ := exec.LookPath("git")
+		cfg := &projects.Config{CloneRoot: cloneRoot, RegistryDir: githome, CloneMaxBytes: 1 << 30}
+		lc.setBindings(rt, b, 4, projectSeeder(rt, cfg, git, os.Getuid()))
+		rt.Ensurer().useBindings(b, rt.defaultTemplate, 4, "chat", bindAuditLine) // the production audit line, not a stub
+		if harness.RootAdmission() {
+			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
+		}
+	}
+	cs := rehearsalBridgeWith(t, r, wire)
+	id := workspaceIDFor(realBridge, project)
+	wsDir := filepath.Join(r.state, string(id))
+
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-proj-0001"})
+	sid, _ := created["session_id"].(string)
+	if !strings.HasPrefix(sid, "claudecode:") {
+		t.Fatalf("create_session = %v", created)
+	}
+	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "main" || w["created"] != true {
+		t.Errorf("the workspace of the answer: %v", created["workspace"])
+	}
+	if b, _ := os.ReadFile(filepath.Join(wsDir, "seed")); strings.TrimSpace(string(b)) != "done" {
+		t.Fatalf("the seed marker is %q", b)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "src", "main.go")); err != nil || string(b) != "package main\n" {
+		t.Fatalf("work/src/main.go: %q %v", b, err)
+	}
+	uuid := strings.TrimPrefix(sid, "claudecode:")
+	transcript := filepath.Join(wsDir, "claude", "projects", "-work", uuid+".jsonl")
+	last := func() string {
+		t.Helper()
+		b, err := os.ReadFile(transcript)
+		if err != nil {
+			t.Fatalf("the transcript: %v", err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		return ls[len(ls)-1]
+	}
+	prompt := func(key, text string) {
+		t.Helper()
+		sent := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid, "prompt": text, "idempotency_key": key})
+		if done := rawait(t, cs, sent["execution_id"].(string)); done["state"] != "completed" {
+			t.Fatalf("the execution of %q ended %v", text, done)
+		}
+	}
+	prompt("realdocker-proj-0002", "read src/main.go")
+	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work") || !strings.Contains(l, "file says: package main") {
+		t.Fatalf("the container user does not read the seeded repository: %s", l)
+	}
+	// D133 (HOTFIX-GIT, #1965): the tree is the Bridge's (the seed ran as the Bridge) and the container user is another uid. Plain git works there with no -c safe.directory and no
+	// -c user.*: the workspace's own global configuration trusts /work and gives the fallback author. (This was the known defect RD-DQ-2 and is now a hard assertion.)
+	prompt("realdocker-proj-0002b", "git first")
+	l := last()
+	for _, w := range []string{"status=ok", "log=ok", "add=ok", "commit=ok", "author=cirak-agent@workspace.invalid", "switch=ok", "branch=agent-branch", "cfg=" + docker.GitConfigPath} {
+		if !strings.Contains(l, w) {
+			t.Errorf("git in the seeded workspace: want %q in: %s", w, l)
+		}
+	}
+	// Stop and Start, then a second commit on the branch the first run made
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := r.p.Start(ctx, id); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	prompt("realdocker-proj-0003", "git again")
+	if l := last(); !strings.Contains(l, "commit=ok") || !strings.Contains(l, "branch=agent-branch") || !strings.Contains(l, "a second change after the restart | a change by the run") {
+		t.Errorf("the second commit after a stop and a start: %s", l)
+	}
+	// a repository's own author wins over the fallback
+	prompt("realdocker-proj-0003b", "git own author")
+	if l := last(); !strings.Contains(l, "commit=ok") || !strings.Contains(l, "author=owner@example.invalid") {
+		t.Errorf("the repository's own author does not win: %s", l)
+	}
+	prompt("realdocker-proj-0004", "last commit")
+	if l := last(); !strings.Contains(l, "last commit: a change under the repository author") {
+		t.Fatalf("the next run does not see the commit: %s", l)
+	}
+	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
+		t.Errorf("the project's own clone changed: %q", b)
+	}
+	// the Bridge still reads what the run committed (a ref and the working tree, no git of the host on the container's tree) and can delete the tree it seeded
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", ".git", "refs", "heads", "agent-branch")); err != nil || len(strings.TrimSpace(string(b))) != 40 {
+		t.Errorf("the Bridge cannot read the run's branch: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
+		t.Errorf("the Bridge cannot read the run's change: %q %v", b, err)
+	}
+	if err := os.RemoveAll(filepath.Join(wsDir, "work", ".git")); err != nil {
+		t.Errorf("the Bridge cannot delete the repository the run wrote: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(wsDir, "work", "src")); err != nil {
+		t.Errorf("the Bridge cannot delete the tree it seeded: %v", err)
+	}
+}
+
+// knownDefect runs a step that is known to fail today because of a defect only a real host shows. While it fails the test logs the defect and goes on; the day the step passes the test
+// FAILS, so that the marker is removed and the step becomes an ordinary assertion.
+func knownDefect(t *testing.T, what string, step func() bool) {
+	t.Helper()
+	if step() {
+		t.Errorf("the known defect is fixed (%s): make this step an ordinary assertion", what)
+		return
+	}
+	t.Logf("KNOWN DEFECT (not fixed by this test): %s", what)
+}
+
+// TestRealDockerGateFailsInCIWhenNoDaemonAnswers runs this very test binary with GITHUB_ACTIONS=true and a socket path that leads nowhere (no daemon of the machine is asked): the REAL-DOCKER
+// tests must FAIL, and with the named escape they skip (review #1960 P2-1).
+func TestRealDockerGateFailsInCIWhenNoDaemonAnswers(t *testing.T) {
+	if realDockerRace || runtime.GOOS != "linux" {
+		t.Skip("the gate is for the plain run on linux")
+	}
+	run := func(extra ...string) (string, error) {
+		c := exec.Command(os.Args[0], "-test.run", "^TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt$", "-test.v")
+		c.Env = append(os.Environ(), append([]string{"GITHUB_ACTIONS=true", "RUNNER_ENVIRONMENT=github-hosted", "CIRAK_REAL_DOCKER_SOCKET=" + filepath.Join(t.TempDir(), "none.sock")}, extra...)...)
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	out, err := run("CIRAK_REAL_DOCKER_OPTIONAL=")
+	if err == nil || !strings.Contains(out, "--- FAIL: TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt") || !strings.Contains(out, "must not skip") {
+		t.Errorf("with no daemon in CI the test did not fail (err=%v): %s", err, out)
+	}
+	out, err = run("CIRAK_REAL_DOCKER_OPTIONAL=1")
+	if err != nil || !strings.Contains(out, "--- SKIP: TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt") {
+		t.Errorf("with the named escape the test did not skip (err=%v): %s", err, out)
+	}
+}
+
+// TestRealDockerRefusesARunnerThatIsNotGithubHosted is the guard for a worker's host (REAL-DOCKER-3): GITHUB_ACTIONS=true alone (a host that sets it by mistake, a self-hosted runner) is not
+// enough to touch a Docker socket. Without RUNNER_ENVIRONMENT=github-hosted the REAL-DOCKER tests FAIL with a clear line before any socket is opened, whatever CIRAK_REAL_DOCKER_OPTIONAL says.
+// The test points the socket at nothing and also proves that no connection was tried (the line says so).
+func TestRealDockerRefusesARunnerThatIsNotGithubHosted(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	for _, env := range []string{"RUNNER_ENVIRONMENT=", "RUNNER_ENVIRONMENT=self-hosted"} {
+		c := exec.Command(os.Args[0], "-test.run", "^TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt$", "-test.v")
+		c.Env = append(os.Environ(), "GITHUB_ACTIONS=true", env, "CIRAK_REAL_DOCKER_OPTIONAL=1", "CIRAK_REAL_DOCKER_SOCKET="+filepath.Join(t.TempDir(), "none.sock"))
+		out, err := c.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "--- FAIL: TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt") || !strings.Contains(string(out), "not a GitHub-hosted runner") ||
+			strings.Contains(string(out), "no Docker daemon answers") {
+			t.Errorf("%s: the guard did not fail before the socket (err=%v): %s", env, err, out)
+		}
+	}
+}
