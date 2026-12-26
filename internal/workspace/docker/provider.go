@@ -35,6 +35,9 @@ type Config struct {
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
 	// is refused workspace_host_full. Zero: not checked.
 	HostMemoryMiB int
+	// HostDiskGiB is workspace.host_disk_gib (SPLIT-1, ADR-022 A2 section 5.4): the most the disk_gib of the workspaces that are not deleted may add up to. A create that would pass it is
+	// refused workspace_disk_full; under an xfs project quota (DiskBound "quota") it is not counted, the quota is the bound. Zero: not checked.
+	HostDiskGiB int
 	// SecretPath is W3's: the host path of a workspace's `opencode.password` once W3 has made it. Without it no secret is mounted.
 	SecretPath func(id workspace.ID) (string, bool)
 	// VP1: AppsDir is the host directory of Cirak's parts volume (the operator's, built like an image), AppsFS reads it (nil: the real directory). Empty AppsDir: no workspace gets apps.
@@ -424,6 +427,31 @@ func (p *Provider) limitsOf(r workspace.Record) (workspace.Limits, bool) {
 	return workspace.Limits{}, false
 }
 
+// DiskQuota says whether an xfs project quota bounds each workspace (DiskBound "quota"): the disk sum of workspace.host_disk_gib is then not counted (SPLIT-1).
+func (p *Provider) DiskQuota() bool { return DiskBound(p.cfg.FS, p.cfg.StateDir) == "quota" }
+
+// checkDiskSum refuses a create whose disk_gib, with that of every workspace that is not deleted, would pass workspace.host_disk_gib (ADR-022 A2 section 5.4, SPLIT-1): several workspaces of
+// one project count once each. A disk limit is not reserved by the file system, so the sum is the operator's bound on the overcommit, as the memory's is. Under an xfs project quota the
+// quota bounds each workspace and the sum is not counted; without a bound nothing is checked. recs is the list Create read (under the provider's own create path: a workspace made
+// concurrently by another ensure of another project may pass once, as the watermark may).
+func (p *Provider) checkDiskSum(recs []workspace.Record, disk int) error {
+	if p.cfg.HostDiskGiB <= 0 || DiskBound(p.cfg.FS, p.cfg.StateDir) == "quota" {
+		return nil
+	}
+	sum := disk
+	for _, r := range recs {
+		if r.Status == workspace.StatusDeleted {
+			continue
+		}
+		l, _ := p.limitsOf(r) // the record's own disk, the template's where it records none
+		sum += l.DiskGiB
+	}
+	if sum > p.cfg.HostDiskGiB {
+		return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDiskFull}
+	}
+	return nil
+}
+
 // reserveHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
 // cap, not a reservation, so the sum is the operator's bound on the overcommit). The check and the reservation are one step under memMu, because a workspace's record becomes `running`
 // only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: its
@@ -557,6 +585,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonLimits}
 	}
 	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, lim.DiskGiB); err != nil {
+		return workspace.Workspace{}, err
+	}
+	if err := p.checkDiskSum(recs, lim.DiskGiB); err != nil {
 		return workspace.Workspace{}, err
 	}
 	img, err := p.eng.InspectImage(ctx, tpl.Image)

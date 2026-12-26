@@ -102,8 +102,12 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		var wdir string
 		var werr error
 		if a.Project != "" {
-			if pa, ok := c.ws.(ProjectAgentWorkspaces); ok {
+			if pn, ok := c.ws.(ProjectNamedWorkspaces); ok {
+				wdir, wsID, view, werr = pn.ProjectNamedWorkDir(ctx, root.Path, a.Workspace, a.Agent, a.Subdirectory)
+			} else if pa, ok := c.ws.(ProjectAgentWorkspaces); ok && (a.Workspace == "" || a.Workspace == "main") {
 				wdir, wsID, view, werr = pa.ProjectAgentWorkDir(ctx, root.Path, a.Agent, a.Subdirectory)
+			} else if a.Workspace != "" && a.Workspace != "main" {
+				return refuse(execution.Fail("FORBIDDEN", "workspace_not_bound: this bridge serves only the workspace main of a project"))
 			} else {
 				pw, ok := c.ws.(ProjectWorkspaces)
 				if !ok || a.Agent != "" {
@@ -293,7 +297,21 @@ func (s *Server) claudeCreationCapability() (bool, string) {
 // provider's closed words and is told to the client; the wrapped error is never (it may carry text of the daemon).
 type WorkspaceError struct {
 	Reason string
-	Err    error
+	// Limit is the number of workspaces a project may have, for the refusal workspace_names_full only (D136): the answer names it and where it is set, in a closed sentence.
+	Limit int
+	Err   error
+}
+
+// ReasonWorkspacesFull is the closed word of a new workspace name of a project that has as many workspaces as the console allows it (D136, SPLIT-1).
+const ReasonWorkspacesFull = "workspace_names_full"
+
+// workspacesFullSentence is the closed sentence of that refusal: the number (a count, never text from a source) and where the person changes it.
+func workspacesFullSentence(n int) string {
+	ws := "workspaces"
+	if n == 1 {
+		ws = "workspace"
+	}
+	return fmt.Sprintf("%s: the project already has %d %s, the most it may have; the number is set in the Cirak console only, on the project's page (Workspaces, next to its limits)", ReasonWorkspacesFull, n, ws)
 }
 
 func (e *WorkspaceError) Error() string { return "workspace: " + e.Reason }
@@ -316,6 +334,8 @@ func workspaceRefusal(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the workspace is not ready yet; retry", Retryable: true}
+	case errors.As(err, &we) && we.Reason == ReasonWorkspacesFull && we.Limit >= 1 && we.Limit <= 16:
+		return execution.Fail("FORBIDDEN", workspacesFullSentence(we.Limit))
 	case errors.As(err, &we) && we.Reason != "":
 		return execution.Fail("FORBIDDEN", we.Reason+": the workspace could not be made or started")
 	}

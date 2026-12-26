@@ -8,7 +8,7 @@ import (
 
 // LIMITS-1 (ADR-022 A2 section 5.1): the limits template has every check of the other write templates and a body of its own; a refusal never reaches the projects socket.
 
-const limitsJSON = `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3}`
+const limitsJSON = `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3,"max_workspaces":0}`
 
 func TestTheLimitsTemplateRefusesWithoutTheSocketBeingCalled(t *testing.T) {
 	for _, tc := range []struct {
