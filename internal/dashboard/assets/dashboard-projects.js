@@ -17,7 +17,7 @@
     var r = body && typeof body.reason === 'string' ? body.reason : '';
     var fld = body && names[body.field] ? body.field : '';
     if (r === 'over_ceiling' && fld && num(body.limit)) { return 'The ' + names[fld] + ' is over the template\'s ceiling of ' + num(body.limit) + (units[fld] || '') + '.'; }
-    if (r === 'host_full' && num(body.limit) && num(body.need)) { return 'The running workspaces would need ' + num(body.need) + ' MiB of memory together and the host allows ' + num(body.limit) + ' MiB. Lower the memory or stop a workspace.'; }
+    if (r === 'host_full' && num(body.limit) && num(body.need)) { return 'The running workspaces would need ' + num(body.need) + ' MiB of memory together and the host allows ' + num(body.limit) + ' MiB. Lower the memory or stop a workspace. A new value reaches only a workspace made afterwards.'; }
     if (r === 'no_template') { return 'No template is set for new projects (workspace.default_template), so the values cannot be checked.'; }
     if (r === 'limits_disabled') { return 'This Bridge does not run workspaces, so there are no limits to set.'; }
     if (r === 'project_unknown') { return 'The Bridge no longer knows this project. Reload the page.'; }
