@@ -31,7 +31,7 @@ func TestTheProjectWorkspaceViewSaysWhatTheSeedMarkerSays(t *testing.T) {
 		t.Errorf("%s %s", id, dir)
 	}
 	// the fake seeder marked it done between the create and the start: seeded, an untrusted template says so, nothing can be pushed, no .git/HEAD on disk: no branch
-	if v != (mcp.WorkspaceView{State: "running", Created: true, Seeded: true, Reason: "untrusted_template", CanPush: false, Dir: "/work/pkg"}) {
+	if v != (mcp.WorkspaceView{State: "running", Created: true, Seeded: true, Reason: "untrusted_template", CanPush: false, Dir: "/work/pkg", Name: "main"}) { // Name: SPLIT-1, the workspace's name in its project
 		t.Errorf("%+v", v)
 	}
 	// the second call finds it: created is false, the state is the running one

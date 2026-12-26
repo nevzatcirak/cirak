@@ -23,7 +23,7 @@ function el(id, attrs) {
 const els = {};
 els['pl-form'] = el('pl-form', cfg.noProject ? {} : { 'data-project': cfg.project === undefined ? 'api' : cfg.project });
 els['pl-result'] = el('pl-result'); els['pl-go'] = el('pl-go');
-const names = ['memory_mib', 'cpus', 'pids', 'disk_gib', 'max_runs'];
+const names = ['memory_mib', 'cpus', 'pids', 'disk_gib', 'max_runs', 'max_workspaces'];
 els['pl-form'].elements = {};
 names.forEach(n => { const e = el('f-' + n); e.value = (cfg.values || {})[n] === undefined ? '' : String(cfg.values[n]); els['pl-form'].elements[n] = e; });
 const document = { getElementById(id) { return els[id] || null; } };
@@ -84,13 +84,13 @@ func runPlScript(t *testing.T, cfg map[string]any) plRun {
 	return r
 }
 
-func TestTheLimitsFormSendsOnePostOfTheFiveNumbersAndReloads(t *testing.T) {
-	r := runPlScript(t, map[string]any{"values": map[string]any{"memory_mib": 3072, "cpus": 2, "disk_gib": " 10 "}})
+func TestTheLimitsFormSendsOnePostOfTheSixNumbersAndReloads(t *testing.T) {
+	r := runPlScript(t, map[string]any{"values": map[string]any{"memory_mib": 3072, "cpus": 2, "disk_gib": " 10 ", "max_workspaces": 2}})
 	if !r.Handled || !r.Prevented || !r.Shown || len(r.Calls) != 1 || r.Reloads != 1 {
 		t.Fatalf("%+v", r)
 	}
 	c := r.Calls[0]
-	if c.URL != "/projects/api/limits" || c.Opts.Method != "POST" || c.Opts.Body != `{"memory_mib":3072,"cpus":2,"pids":0,"disk_gib":10,"max_runs":0}` || c.Opts.Credentials != "same-origin" || c.Opts.Redirect != "error" {
+	if c.URL != "/projects/api/limits" || c.Opts.Method != "POST" || c.Opts.Body != `{"memory_mib":3072,"cpus":2,"pids":0,"disk_gib":10,"max_runs":0,"max_workspaces":2}` || c.Opts.Credentials != "same-origin" || c.Opts.Redirect != "error" {
 		t.Errorf("the request: %+v", c)
 	}
 	if len(c.Opts.Headers) != 2 || c.Opts.Headers["Content-Type"] != "application/json" || c.Opts.Headers["X-Cirak-Console-Action"] != "1" {
@@ -118,6 +118,7 @@ func TestARefusalIsSaidInPlainWordsWithTheNumbers(t *testing.T) {
 		{400, `{"error_code":"INVALID_INPUT","reason":"below_floor","field":"memory_mib","limit":512}`, []string{"The memory must be at least 512 MiB for a workspace to work"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"below_floor","field":"pids","limit":64}`, []string{"The processes must be at least 64 for a workspace to work"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"host_full","limit":12288,"need":14336}`, []string{"would need 14336 MiB of memory together and the host allows 12288 MiB", "reaches only a workspace made afterwards"}},
+		{400, `{"error_code":"INVALID_INPUT","reason":"disk_full","field":"disk_gib","limit":90,"need":120}`, []string{"would have 120 GiB of disk; the host allows 90 GiB", "delete a workspace"}}, // SPLIT-1
 		{400, `{"error_code":"INVALID_INPUT","reason":"no_template"}`, []string{"workspace.default_template"}},
 		{403, `{"error_code":"FORBIDDEN","reason":"limits_disabled"}`, []string{"no limits to set"}},
 		{404, `{"error_code":"NOT_FOUND","reason":"project_unknown"}`, []string{"Reload"}},
