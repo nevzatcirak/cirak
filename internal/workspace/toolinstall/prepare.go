@@ -30,6 +30,7 @@ const (
 	ReasonTimeout        = "timeout"
 	ReasonNoToolsDir     = "no_tools_dir"
 	ReasonNotHTTPS       = "not_https"
+	ReasonHostNotAllowed = "host_not_allowed" // an address (a vendor link, a redirect) outside the tool's own hosts
 	ReasonOther          = "failed"
 )
 
@@ -42,15 +43,16 @@ const (
 
 // Options is the installer's world. In the container ToolsDir is CIRAK_TOOLS_DIR and ImageDirs is /opt/toolchains; tests give their own.
 type Options struct {
-	ToolsDir  string       // the kept directory (HOME-CACHE, D124): the only place written
-	ImageDirs []string     // what the image carries: <dir>/temurin/<major>, <dir>/node/<major>, <dir>/go
-	ImageRoot string       // "/" in the container: where usr/lib/python3.* is looked for; empty means the image has no Python to look at
-	Arch      string       // arm64 or amd64; empty means this process's own
-	Client    *http.Client // nil means a client that uses the egress proxy named in Env
-	Env       []string     // the process environment the proxy is read from (HTTPS_PROXY)
-	Bases     Bases        // zero means the vendors' own addresses
-	AllowHTTP bool         // tests only
-	MaxBytes  int64        // zero means DefaultMaxBytes
+	ToolsDir  string              // the kept directory (HOME-CACHE, D124): the only place written
+	ImageDirs []string            // what the image carries: <dir>/temurin/<major>, <dir>/node/<major>, <dir>/go
+	ImageRoot string              // "/" in the container: where usr/lib/python3.* is looked for; empty means the image has no Python to look at
+	Arch      string              // arm64 or amd64; empty means this process's own
+	Client    *http.Client        // nil means a client that uses the egress proxy named in Env
+	Env       []string            // the process environment the proxy is read from (HTTPS_PROXY)
+	Bases     Bases               // zero means the vendors' own addresses
+	AllowHTTP bool                // tests only
+	Hosts     map[string][]string // tests only: the hosts each tool may use; nil means ProductionHosts()
+	MaxBytes  int64               // zero means DefaultMaxBytes
 	Timeout   time.Duration
 }
 
@@ -102,6 +104,11 @@ var label = map[string]string{"go": "Go", "node": "Node", "java": "Java", "pytho
 // workspace opens anyway. A start that finds everything present makes no request.
 func Prepare(ctx context.Context, repo string, o Options) Result {
 	wants, notes := Detect(repo)
+	for _, w := range wants {
+		if m := strings.SplitN(w.Version, ".", 2); w.Tool == "java" && len(m) == 2 {
+			notes = append(notes, Note{w.Source, w.Source + " names Java " + w.Version + ": the update number is not honoured, the vendor's newest " + m[0] + " is used"})
+		}
+	}
 	res := Result{Notes: notes}
 	if o.Timeout <= 0 {
 		o.Timeout = DefaultTimeout
@@ -118,14 +125,6 @@ func Prepare(ctx context.Context, repo string, o Options) Result {
 	if o.Client == nil {
 		o.Client = proxyClient(o.Env)
 	}
-	cc := *o.Client
-	cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || (!o.AllowHTTP && req.URL.Scheme != "https") {
-			return errNotHTTP
-		}
-		return nil
-	}
-	o.Client = &cc
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
 	var need []Want
@@ -155,13 +154,15 @@ func Prepare(ctx context.Context, repo string, o Options) Result {
 		return res
 	}
 	defer unlock()
-	f := &fetcher{o: o}
+	// what a crash left in the download and unpack directories (up to 600 MB each) is removed now that this process alone holds the lock
+	_ = os.RemoveAll(filepath.Join(o.ToolsDir, ".dl"))
+	_ = os.RemoveAll(filepath.Join(o.ToolsDir, ".tmp"))
 	for _, w := range need {
 		if it, ok := kept(w, o.ToolsDir); ok { // another start installed it while this one waited for the lock
 			res.Present = append(res.Present, it)
 			continue
 		}
-		it, err := f.install(ctx, w)
+		it, err := newFetcher(o, w.Tool).install(ctx, w)
 		if err != nil {
 			res.Problems = append(res.Problems, problem(w, classify(ctx, err), o))
 			continue
@@ -253,6 +254,10 @@ func kept(w Want, tools string) (Item, bool) {
 		return Item{}, false
 	}
 	ents, _ := os.ReadDir(filepath.Join(tools, w.Tool))
+	want := w.Version
+	if w.Tool == "java" { // the vendor's newest of the major is what is installed (A11 section 9): an update number never asks for another download
+		want = strings.SplitN(want, ".", 2)[0]
+	}
 	best := ""
 	for _, e := range ents {
 		v := strings.ReplaceAll(e.Name(), "_", "+")
@@ -260,7 +265,7 @@ func kept(w Want, tools string) (Item, bool) {
 			continue
 		}
 		base := strings.SplitN(v, "+", 2)[0]
-		if (w.Tool == "go" && cmpVer(base, w.Version) >= 0) || (w.Tool != "go" && hasPrefix(base, w.Version)) {
+		if (w.Tool == "go" && cmpVer(base, w.Version) >= 0) || (w.Tool != "go" && hasPrefix(base, want)) {
 			if best == "" || cmpVer(base, strings.SplitN(best, "+", 2)[0]) > 0 {
 				best = v
 			}
@@ -323,7 +328,7 @@ func (f *fetcher) download(ctx context.Context, art artifact, file string) error
 	if err != nil {
 		return err
 	}
-	resp, err := f.o.Client.Do(req)
+	resp, err := f.c.Do(req)
 	if err != nil {
 		return err
 	}
@@ -369,6 +374,8 @@ func classify(ctx context.Context, err error) string {
 		return ReasonTooBig
 	case errors.Is(err, errArchive):
 		return ReasonBadArchive
+	case errors.Is(err, errHost):
+		return ReasonHostNotAllowed
 	case errors.Is(err, errNotHTTP):
 		return ReasonNotHTTPS
 	case ctx.Err() == context.DeadlineExceeded || (errors.As(err, &ne) && ne.Timeout()):
@@ -398,6 +405,8 @@ func problem(w Want, reason string, o Options) Problem {
 		why = fmt.Sprintf("it took longer than %d minutes", int(o.Timeout/time.Minute))
 	case ReasonNotHTTPS:
 		why = "its address is not https"
+	case ReasonHostNotAllowed:
+		why = "its download address is not one of the vendor's own hosts"
 	case ReasonNoToolsDir:
 		why = "the workspace's kept directory is not there"
 	case ReasonBadArchive:

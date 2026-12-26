@@ -65,10 +65,11 @@ func unpackTarGz(src, dest string, strip int) error {
 	tr := tar.NewReader(gz)
 	var total int64
 	entries := 0
+	var links []pendingLink
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return nil
+			return makeLinks(root, links)
 		}
 		if err != nil {
 			return fmt.Errorf("%w: %v", errArchive, err)
@@ -125,12 +126,7 @@ func unpackTarGz(src, dest string, strip int) error {
 			if res := path.Join(path.Dir(rel), t); res == ".." || strings.HasPrefix(res, "../") {
 				return fmt.Errorf("%w: a link that leaves the tree", errArchive)
 			}
-			if err := root.MkdirAll(path.Dir(rel), 0o755); err != nil {
-				return err
-			}
-			if err := root.Symlink(t, rel); err != nil {
-				return err
-			}
+			links = append(links, pendingLink{rel, t}) // made last, and checked as a whole (below): a link may pass through another link
 		case tar.TypeLink:
 			tp, ok := cleanName(h.Linkname)
 			if !ok || len(tp) <= strip {
@@ -146,4 +142,59 @@ func unpackTarGz(src, dest string, strip int) error {
 			return fmt.Errorf("%w: an entry that is not a file, a directory or a link", errArchive)
 		}
 	}
+}
+
+type pendingLink struct{ rel, target string }
+
+// makeLinks creates the symbolic links of an archive after everything else, then checks every one of them against the finished tree: each target is resolved component by component, through
+// the links that exist (a chain `a -> ..` then `e -> a/..` is followed), and none may reach above the root of the tree, point at an absolute path or loop. `..` itself is allowed: a real
+// toolchain has `bin/npm -> ../lib/node_modules/npm/bin/npm-cli.js`. A link to something that is not there is allowed (it dangles, it leaves nothing).
+func makeLinks(root *os.Root, links []pendingLink) error {
+	for _, l := range links {
+		if err := root.MkdirAll(path.Dir(l.rel), 0o755); err != nil {
+			return err
+		}
+		if err := root.Symlink(l.target, l.rel); err != nil {
+			return err
+		}
+	}
+	for _, l := range links {
+		if !staysInside(root, append(strings.Split(path.Dir(l.rel), "/"), strings.Split(l.target, "/")...)) {
+			return fmt.Errorf("%w: a link that leaves the tree", errArchive)
+		}
+	}
+	return nil
+}
+
+func staysInside(root *os.Root, queue []string) bool {
+	var cur []string
+	for hops := 0; len(queue) > 0; {
+		c := queue[0]
+		queue = queue[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			if len(cur) == 0 {
+				return false
+			}
+			cur = cur[:len(cur)-1]
+			continue
+		}
+		next := append(append([]string(nil), cur...), c)
+		name := path.Join(next...)
+		if fi, err := root.Lstat(name); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			if hops++; hops > 40 {
+				return false
+			}
+			t, err := root.Readlink(name)
+			if err != nil || t == "" || strings.HasPrefix(t, "/") {
+				return false
+			}
+			queue = append(strings.Split(t, "/"), queue...) // cur stays the directory the link is in
+			continue
+		}
+		cur = next
+	}
+	return true
 }

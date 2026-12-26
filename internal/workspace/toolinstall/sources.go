@@ -43,6 +43,7 @@ var (
 	errHash    = errors.New("the download does not match the hash the vendor publishes")
 	errTooBig  = errors.New("the download is over the size bound")
 	errNotHTTP = errors.New("an address that is not https")
+	errHost    = errors.New("an address that is not one of the vendor's own hosts")
 	errStatus  = errors.New("the vendor or the egress proxy answered with an error status")
 	hexSHA256  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	javaVer    = regexp.MustCompile(`^[0-9][0-9.+]{0,30}$`)
@@ -110,16 +111,42 @@ func highest(versions []string, want string) string {
 	return best
 }
 
+// fetcher is one tool's access to the network: https only (a redirect too), and only the hosts of that tool's own list (ProductionHosts in production), whatever a vendor's JSON or a
+// redirect says. The egress proxy is a second bound beside it, not the first.
 type fetcher struct {
-	o  Options
-	ua string
+	o     Options
+	tool  string
+	hosts []string
+	c     *http.Client
+}
+
+func newFetcher(o Options, tool string) *fetcher {
+	f := &fetcher{o: o, tool: tool, hosts: ProductionHosts()[tool]}
+	if h, ok := o.Hosts[tool]; ok {
+		f.hosts = h
+	}
+	cc := *o.Client
+	cc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errNotHTTP
+		}
+		return f.check(req.URL.String())
+	}
+	f.c = &cc
+	return f
 }
 
 func (f *fetcher) check(u string) error {
-	if !f.o.AllowHTTP && !strings.HasPrefix(u, "https://") {
+	pu, err := url.Parse(u)
+	if err != nil || (!f.o.AllowHTTP && pu.Scheme != "https") || (pu.Scheme != "https" && pu.Scheme != "http") {
 		return errNotHTTP
 	}
-	return nil
+	for _, h := range f.hosts {
+		if pu.Hostname() == h {
+			return nil
+		}
+	}
+	return errHost
 }
 
 // get reads a small vendor document (at most 32 MiB). A 404 is "the vendor lists no such version"; any other status is an error of its own.
@@ -131,7 +158,7 @@ func (f *fetcher) get(ctx context.Context, u string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := f.o.Client.Do(req)
+	resp, err := f.c.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +290,7 @@ func (f *fetcher) python(ctx context.Context, want, base, arch string) (artifact
 		return artifact{}, errUnknown
 	}
 	// the newest release's tag is the last part of the address `releases/latest` redirects to; the redirect is read, not followed
-	c := *f.o.Client
+	c := *f.c
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	u := base + "/astral-sh/python-build-standalone/releases/latest"
 	if err := f.check(u); err != nil {

@@ -22,16 +22,19 @@ import (
 // A fake vendor world on a loopback port: the four endpoints of ADR-038 A11 section 3 with the shapes they have (checked against the live vendors on 2026-12-25).
 
 type vendor struct {
-	srv      *httptest.Server
-	mu       sync.Mutex
-	archives map[string][]byte // path -> body
-	hits     atomic.Int64      // every request
-	dl       atomic.Int64      // archive downloads
-	badHash  bool
-	hang     bool
-	size     int64 // a Content-Length to claim for archives, 0 for the real one
-	jdkMajor string
-	tag      string // the python-build-standalone tag the latest release redirects to; empty means the real shape
+	srv        *httptest.Server
+	mu         sync.Mutex
+	archives   map[string][]byte // path -> body
+	hits       atomic.Int64      // every request
+	dl         atomic.Int64      // archive downloads
+	badHash    bool
+	hang       bool
+	size       int64 // a Content-Length to claim for archives, 0 for the real one
+	jdkMajor   string
+	chunked    bool   // archives are sent with no Content-Length
+	redirectTo string // when set, the archive of node is a redirect to this address
+	javaLink   string // when set, the host the Adoptium link points to instead of the vendor's own
+	tag        string // the python-build-standalone tag the latest release redirects to; empty means the real shape
 }
 
 func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -54,10 +57,21 @@ func newVendor(t *testing.T) *vendor {
 			return
 		}
 		p := r.URL.Path
+		if v.redirectTo != "" && strings.HasSuffix(p, ".tar.gz") {
+			http.Redirect(w, r, v.redirectTo+"/archive", http.StatusFound)
+			return
+		}
 		if b, ok := v.archives[p]; ok {
 			v.dl.Add(1)
 			if v.size > 0 {
 				w.Header().Set("Content-Length", fmt.Sprint(v.size))
+			}
+			if v.chunked {
+				half := len(b) / 2
+				_, _ = w.Write(b[:half])
+				w.(http.Flusher).Flush() // no Content-Length can be sent any more
+				_, _ = w.Write(b[half:])
+				return
 			}
 			_, _ = w.Write(b)
 			return
@@ -98,8 +112,12 @@ func newVendor(t *testing.T) *vendor {
 			if v.badHash {
 				h = strings.Repeat("0", 64)
 			}
+			base := v.srv.URL
+			if v.javaLink != "" {
+				base = v.javaLink
+			}
 			_, _ = fmt.Fprintf(w, `[{"release_name":"jdk-%s.0.13.1+2","version":{"major":%s},"binary":{"image_type":"jdk","package":{"checksum":"%s","link":"%s/jdk-%s.tar.gz","name":"x.tar.gz","size":%d}}}]`,
-				major, major, h, v.srv.URL, major, len(b))
+				major, major, h, base, major, len(b))
 		case p == "/astral-sh/python-build-standalone/releases/latest":
 			tag := "20261215"
 			if v.tag != "" {
@@ -152,6 +170,7 @@ func newWorld(t *testing.T) *world {
 
 func (w *world) opts() Options {
 	return Options{ToolsDir: w.tools, ImageDirs: []string{w.image}, ImageRoot: w.root, Arch: "arm64", AllowHTTP: true, Client: w.v.srv.Client(),
+		Hosts: map[string][]string{"node": {"127.0.0.1"}, "go": {"127.0.0.1"}, "java": {"127.0.0.1"}, "python": {"127.0.0.1"}},
 		Bases: Bases{Adoptium: w.v.srv.URL, Node: w.v.srv.URL, Go: w.v.srv.URL, GitHub: w.v.srv.URL}, Timeout: 20 * time.Second}
 }
 
@@ -374,5 +393,126 @@ func TestPrepareDoesNotTrustATagThatIsNotADate(t *testing.T) {
 	r := Prepare(context.Background(), w.repo(t, map[string]string{".python-version": "3.12\n"}), w.opts())
 	if problemReasons(r) != "python:unknown_version" {
 		t.Errorf("%+v", r)
+	}
+}
+
+// R1939-B P2-2: Java is honoured by its major (the vendor's newest of that major is what is installed, ADR-038 A11 section 9), so an update number in a version file is never the reason
+// to download again, and the file's update number is noted as not honoured.
+func TestPrepareDoesNotFetchJavaAgainBecauseAnUpdateNumberIsNamed(t *testing.T) {
+	w := newWorld(t)
+	repo := w.repo(t, map[string]string{".sdkmanrc": "java=17.0.2-tem\n"})
+	r := Prepare(context.Background(), repo, w.opts())
+	if len(r.Installed) != 1 || r.Installed[0].Tool != "java" {
+		t.Fatalf("first start: %+v", r)
+	}
+	if !hasNote(r, "update number") {
+		t.Errorf("no note that the update is not honoured: %+v", r.Notes)
+	}
+	before, dl := w.v.hits.Load(), w.v.dl.Load()
+	for i := 0; i < 2; i++ {
+		r = Prepare(context.Background(), repo, w.opts())
+		if len(r.Installed) != 0 || len(r.Present) != 1 || len(r.Problems) != 0 {
+			t.Fatalf("start %d: %+v", i+2, r)
+		}
+	}
+	if w.v.hits.Load() != before || w.v.dl.Load() != dl {
+		t.Errorf("a second start made %d requests, %d downloads", w.v.hits.Load()-before, w.v.dl.Load()-dl)
+	}
+	// a major alone names no update, so there is nothing to note
+	if r = Prepare(context.Background(), w.repo(t, map[string]string{".java-version": "17\n"}), w.opts()); hasNote(r, "update number") {
+		t.Errorf("a note for a major alone: %+v", r.Notes)
+	}
+}
+
+func hasNote(r Result, word string) bool {
+	for _, n := range r.Notes {
+		if strings.Contains(n.Why, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// R1939-B P3-3: a download or a redirect goes only to a host of the tool's own list (ProductionHosts in production), whatever the vendor's JSON says; the egress proxy is a second bound, not the first.
+func TestPrepareRefusesADownloadAddressOutsideTheToolsHosts(t *testing.T) {
+	w := newWorld(t)
+	w.v.javaLink = "http://localhost:" + strings.Split(w.v.srv.URL, ":")[2] // the same server, another name
+	r := Prepare(context.Background(), w.repo(t, map[string]string{".java-version": "17\n"}), w.opts())
+	if problemReasons(r) != "java:host_not_allowed" || w.v.dl.Load() != 0 {
+		t.Errorf("downloads %d: %+v", w.v.dl.Load(), r)
+	}
+	if len(r.Problems) == 1 && strings.Contains(r.Problems[0].Say, "\n") {
+		t.Errorf("say: %q", r.Problems[0].Say)
+	}
+	// and a vendor whose redirect leaves the list: the redirect is refused before it is followed
+	w2 := newWorld(t)
+	other := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { w2.v.hits.Add(1000); _, _ = rw.Write([]byte("x")) }))
+	defer other.Close()
+	w2.v.redirectTo = strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
+	if r = Prepare(context.Background(), w2.repo(t, map[string]string{".nvmrc": "22.11.0\n"}), w2.opts()); problemReasons(r) != "node:host_not_allowed" || w2.v.hits.Load() >= 1000 {
+		t.Errorf("hits %d: %+v", w2.v.hits.Load(), r)
+	}
+}
+
+// R1939-B P3-4: a redirect to http is refused with the real https rule on (AllowHTTP false): an https vendor that redirects its archive to a plain http address never gets a request there.
+func TestPrepareRefusesARedirectToHTTP(t *testing.T) {
+	var plainHits atomic.Int64
+	plain := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { plainHits.Add(1); _, _ = rw.Write([]byte("x")) }))
+	defer plain.Close()
+	w := &world{tools: t.TempDir(), image: t.TempDir(), root: t.TempDir()}
+	w.v = &vendor{archives: map[string][]byte{}}
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/SHASUMS256.txt"):
+			_, _ = fmt.Fprintf(rw, "%s  node-v22.11.0-linux-arm64.tar.gz\n", strings.Repeat("a", 64))
+		default:
+			http.Redirect(rw, r, plain.URL+"/archive", http.StatusFound)
+		}
+	}))
+	defer tls.Close()
+	o := Options{ToolsDir: w.tools, ImageDirs: []string{w.image}, Arch: "arm64", Client: tls.Client(), Bases: Bases{Node: tls.URL, Go: tls.URL, Adoptium: tls.URL, GitHub: tls.URL},
+		Hosts: map[string][]string{"node": {"127.0.0.1"}}, Timeout: 20 * time.Second}
+	r := Prepare(context.Background(), repoWith(t, map[string]string{".nvmrc": "22.11.0\n"}), o)
+	if problemReasons(r) != "node:not_https" || plainHits.Load() != 0 {
+		t.Errorf("plain hits %d: %+v", plainHits.Load(), r)
+	}
+}
+
+// R1939-B P3-5: a body with no Content-Length that passes the bound is `too_big`, not a wrong hash.
+func TestPrepareClassifiesABodyWithNoLengthOverTheBoundAsTooBig(t *testing.T) {
+	w := newWorld(t)
+	w.v.chunked = true
+	o := w.opts()
+	o.MaxBytes = 100
+	r := Prepare(context.Background(), w.repo(t, map[string]string{".nvmrc": "22.11.0\n"}), o)
+	if problemReasons(r) != "node:too_big" {
+		t.Errorf("%+v", r)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(w.tools, ".dl")); len(ents) != 0 {
+		t.Errorf("a download was left: %v", ents)
+	}
+}
+
+// R1939-B P3-7: what a crash left in .dl and .tmp is removed once the lock is held, before anything is fetched.
+func TestPrepareRemovesWhatACrashLeftInTheDownloadAndUnpackDirectories(t *testing.T) {
+	w := newWorld(t)
+	_ = os.MkdirAll(filepath.Join(w.tools, ".dl"), 0o755)
+	_ = os.MkdirAll(filepath.Join(w.tools, ".tmp", "abc", "bin"), 0o755)
+	_ = os.WriteFile(filepath.Join(w.tools, ".dl", "deadbeef"), []byte("partial"), 0o600)
+	_ = os.WriteFile(filepath.Join(w.tools, ".tmp", "abc", "bin", "x"), []byte("half"), 0o644)
+	// a start that needs nothing leaves them (it does not even take the lock)
+	Prepare(context.Background(), w.repo(t, map[string]string{".nvmrc": "24\n"}), w.opts())
+	if _, err := os.Stat(filepath.Join(w.tools, ".dl", "deadbeef")); err != nil {
+		t.Errorf("a start that needed nothing touched .dl: %v", err)
+	}
+	// a start that fetches clears them first
+	r := Prepare(context.Background(), w.repo(t, map[string]string{".nvmrc": "22.11.0\n"}), w.opts())
+	if len(r.Installed) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	for _, p := range []string{".dl/deadbeef", ".tmp/abc"} {
+		if _, err := os.Stat(filepath.Join(w.tools, p)); err == nil {
+			t.Errorf("%s was left", p)
+		}
 	}
 }

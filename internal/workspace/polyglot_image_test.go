@@ -320,7 +320,7 @@ func TestTheToolchainRecordIsA11WithTheD125AnswersAndNoPromiseOfA9(t *testing.T)
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, w := range []string{"# ADR-038 Amendment A11:", "D125", "answered by D125", "`cirak-ws-run prepare-tools <absolute repo dir>`", "A start that finds everything present makes no request", "**Not built (slice 2):**", "10 GiB free", "go temurin/21 node/24 maven/3.9.16", "ADR-038 A10"} {
+	for _, w := range []string{"# ADR-038 Amendment A11:", "D125", "answered by D125", "`cirak-ws-run prepare-tools <absolute repo dir>`", "links are made last and then every one is checked as a whole", "only to the hosts of that tool's own list", "`host_not_allowed`", "the update number is not honoured", "what a crash left in `.dl` and `.tmp` is removed", "A start that finds everything present makes no request", "**Not built (slice 2):**", "10 GiB free", "go temurin/21 node/24 maven/3.9.16", "ADR-038 A10"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record lacks %q", w)
 		}

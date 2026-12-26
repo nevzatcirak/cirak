@@ -134,3 +134,47 @@ func TestUnpackBoundsTheSizeAndTheNumberOfEntries(t *testing.T) {
 		t.Error("a file that is not a gzip tar was accepted")
 	}
 }
+
+// R1939-B P2-1: a link whose target passes through an earlier link must not leave the tree, whichever order the archive has them in, while the ordinary `..` links of a real toolchain
+// (node's bin/npm, a link to a link, a link to a file that comes later) are kept.
+func TestUnpackRefusesAChainOfLinksThatLeavesTheTreeInEitherOrder(t *testing.T) {
+	for name, es := range map[string][]tarEntry{
+		"the probe of review 1944":     {{name: "top/sub/a", typ: tar.TypeSymlink, link: ".."}, {name: "top/e", typ: tar.TypeSymlink, link: "sub/a/.."}},
+		"the same, the other order":    {{name: "top/e", typ: tar.TypeSymlink, link: "sub/a/.."}, {name: "top/sub/a", typ: tar.TypeSymlink, link: ".."}},
+		"a deeper chain":               {{name: "top/a/b/c", typ: tar.TypeSymlink, link: "../.."}, {name: "top/x", typ: tar.TypeSymlink, link: "a/b/c/../.."}},
+		"a link to a link that leaves": {{name: "top/one", typ: tar.TypeSymlink, link: ".."}, {name: "top/two", typ: tar.TypeSymlink, link: "one/.."}},
+		"a loop":                       {{name: "top/p", typ: tar.TypeSymlink, link: "q"}, {name: "top/q", typ: tar.TypeSymlink, link: "p"}},
+	} {
+		parent, dest, err := unpackBytes(t, makeTarGz(t, es), 1)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		ents, _ := os.ReadDir(parent)
+		for _, e := range ents {
+			if e.Name() != "a.tar.gz" && e.Name() != "dest" {
+				t.Errorf("%s: %s appeared next to the destination", name, e.Name())
+			}
+		}
+		_ = dest
+	}
+	good := makeTarGz(t, []tarEntry{
+		{name: "top/bin/", typ: tar.TypeDir, mode: 0o755},
+		{name: "top/bin/npm", typ: tar.TypeSymlink, link: "../lib/node_modules/npm/bin/npm-cli.js"}, // the link comes before its target
+		{name: "top/lib/node_modules/npm/bin/npm-cli.js", body: "x", mode: 0o755},
+		{name: "top/bin/python", typ: tar.TypeSymlink, link: "python3"},
+		{name: "top/bin/python3", typ: tar.TypeSymlink, link: "python3.12"},
+		{name: "top/bin/python3.12", body: "py", mode: 0o755},
+		{name: "top/sub/up", typ: tar.TypeSymlink, link: ".."}, // to the root of the tree itself: inside
+		{name: "top/dangling", typ: tar.TypeSymlink, link: "nothing/here"},
+	})
+	_, dest, err := unpackBytes(t, good, 1)
+	if err != nil {
+		t.Fatalf("a real toolchain's links were refused: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "bin/npm")); err != nil || string(b) != "x" {
+		t.Errorf("bin/npm: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "bin/python")); err != nil || string(b) != "py" {
+		t.Errorf("bin/python: %q %v", b, err)
+	}
+}
