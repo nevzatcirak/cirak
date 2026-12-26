@@ -147,8 +147,15 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 		res.Outcome = "unknown"
 	}
 	res.IdentityMismatch = v.Reason == "IDENTITY_MISMATCH" || v.Code == "IDENTITY_MISMATCH"
-	if v.Reason == "EXTENSIONS_UNAPPROVED" && r.worker != nil {
-		res.ExtensionsUnapproved, res.ExtensionNames, res.Worker = true, v.ExtensionNames, r.worker.Name
+	if v.Reason == "EXTENSIONS_UNAPPROVED" {
+		// a worker create names the worker the maintainer approves for; a create in a container has no worker (Worker stays "": the message says no approve command)
+		res.ExtensionsUnapproved, res.ExtensionNames = true, v.ExtensionNames
+		if r.worker != nil {
+			res.Worker = r.worker.Name
+		}
+	}
+	if v.Reason == "IDENTITY_MISMATCH" || v.Reason == "EXTENSIONS_UNAPPROVED" {
+		res.InitDetail = v.InitDetail // the closed list of the failed checks, so that the person is told which one
 	}
 	if res.Outcome != "completed" || res.IdentityMismatch || res.ExtensionsUnapproved {
 		return res, nil
@@ -181,6 +188,15 @@ func (e *Executor) newCreateRun(uuid, session, model string, p claudecode.Create
 func createMachine(uuid, root string, versions []string) *claudecode.Machine {
 	return claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: versions, Tools: []string{}, PermissionMode: "dontAsk",
 		FailOnExtensionRefusal: true, ReleaseRefusalByCheck: true})
+}
+
+// containerCreateMachine is the verdict machine of a create bootstrap in a workspace's container (HOTFIX-RC23-INIT, task #2006): createMachine with the baseline-only D81 policy. D81 puts the
+// pinned version's builtin plugins in the approved set in BOTH modes; without a policy checkInit keeps the older rule (no plugin at all) and the real CLI, which loads four builtin
+// plugins, was refused with IDENTITY_MISMATCH "plugins=4" on rc.22. The policy is empty on purpose: no account extensions, no approved name, MCP servers stay at zero, an unknown
+// plugin name stays refused, and BuiltinBaseline is not widened.
+func containerCreateMachine(uuid, root string, versions []string) *claudecode.Machine {
+	return claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: versions, Tools: []string{}, PermissionMode: "dontAsk",
+		Extensions: &claudecode.ExtensionPolicy{}, FailOnExtensionRefusal: true, ReleaseRefusalByCheck: true})
 }
 
 // preflightCreate is the create preflight: the writer lock of the new id, the path checks and the Policy's identity check of
@@ -216,7 +232,7 @@ func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
 		}
 		r.mu.Lock()
 		r.ctr = &view
-		r.m = createMachine(r.uuid, view.Dir, e.cfg.AllowedVersions) // D101 item 3: the bootstrap's init names the container path
+		r.m = containerCreateMachine(r.uuid, view.Dir, e.cfg.AllowedVersions) // D101 item 3: the bootstrap's init names the container path
 		r.mu.Unlock()
 	}
 	entries, err := claudecode.SingleUserDenyEntries(su.Home, su.Deny)

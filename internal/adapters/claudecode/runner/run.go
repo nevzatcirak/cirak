@@ -186,7 +186,12 @@ func (r *run) initRefusalError(code string, v claudecode.Verdict) string {
 	out := code + ": " + v.InitDetail
 	if len(v.ExtensionNames) > 0 {
 		// D81: the names only, cleaned; never a path, URL or value the CLI reported
-		out += " (" + strings.Join(v.ExtensionNames, ", ") + "): run `cirak claude extensions approve " + r.workerName() + "` on the host"
+		out += " (" + strings.Join(v.ExtensionNames, ", ") + ")"
+		if r.worker != nil {
+			out += ": run `cirak claude extensions approve " + r.workerName() + "` on the host"
+		} else {
+			out += ": not in the baseline of the pinned version; a run in a workspace's container has no worker to approve them for" // no approve command exists here
+		}
 	}
 	return out
 }

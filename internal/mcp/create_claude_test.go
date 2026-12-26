@@ -337,3 +337,35 @@ func TestCreateOnATemplatedRootIsRefusedBeforeAnythingStartsForBothHarnesses(t *
 		t.Errorf("a host root: %v", err)
 	}
 }
+
+// HOTFIX-RC23-INIT (task #2006): a create in a workspace's container refused for an extension has no worker: the message names the refused plugins and the failed check, says that
+// nothing is approved for a container, names no approve command, and is not a session that works.
+func TestClaudeCreateInAContainerRefusedForAnExtensionNamesNoApproveCommand(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, nil)
+	f.res = claudecode.CreateResult{SessionID: "claudecode:" + createdUUID, Started: true, Outcome: "failed",
+		ExtensionsUnapproved: true, ExtensionNames: []string{"cc-plugin-unknown"}, InitDetail: "extensions_unapproved=plugins1_mcp0"}
+	_, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-cc-000032"})
+	if codeOf(err) != "UNKNOWN_OUTCOME" {
+		t.Fatalf("%v", err)
+	}
+	for _, want := range []string{"EXTENSIONS_UNAPPROVED (cc-plugin-unknown)", "extensions_unapproved=plugins1_mcp0", "nothing is approved for a container", createdUUID, "not retried"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message %q lacks %q", err.Error(), want)
+		}
+	}
+	for _, bad := range []string{"cirak claude extensions approve", "identity_mismatch"} {
+		if strings.Contains(err.Error(), bad) {
+			t.Errorf("message %q has %q", err.Error(), bad)
+		}
+	}
+}
+
+// The identity-mismatch message names the failed check (the closed InitDetail), not only "another session or directory".
+func TestClaudeCreateIdentityMismatchNamesTheFailedCheck(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, nil)
+	f.res = claudecode.CreateResult{SessionID: "claudecode:" + createdUUID, Started: true, Outcome: "unknown", IdentityMismatch: true, InitDetail: "plugins=4"}
+	_, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-cc-000033"})
+	if err == nil || !strings.Contains(err.Error(), "identity_mismatch=true") || !strings.Contains(err.Error(), "failed check: plugins=4") {
+		t.Fatalf("message: %v", err)
+	}
+}
