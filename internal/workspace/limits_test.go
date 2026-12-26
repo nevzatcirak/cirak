@@ -118,3 +118,30 @@ func TestHostMemoryMiBIsAWholeNumberOfTheDockerProviderAndDefaultsToThreeQuarter
 		t.Errorf("default for a tiny host: %d", got)
 	}
 }
+
+// FIX-2022 (review #2024 P3-5): every edge of the bounds of a recorded limit, each alone (the 32 GiB memory bound had no test).
+func TestTheBoundsOfARecordedLimitAreEachExactlyTheCodes(t *testing.T) {
+	ok := Limits{MemoryMiB: 4096, CPUs: 2, PIDs: 1024, DiskGiB: 20}
+	if !validLimits(ok) || !validLimits(Limits{}) {
+		t.Fatal("a usual value or none is refused")
+	}
+	for _, c := range []struct {
+		name         string
+		at, over, lo func(Limits) Limits
+	}{
+		{"memory", func(l Limits) Limits { l.MemoryMiB = 32 << 10; return l }, func(l Limits) Limits { l.MemoryMiB = 32<<10 + 1; return l }, func(l Limits) Limits { l.MemoryMiB = 0; return l }},
+		{"cpus", func(l Limits) Limits { l.CPUs = 8; return l }, func(l Limits) Limits { l.CPUs = 9; return l }, func(l Limits) Limits { l.CPUs = 0; return l }},
+		{"pids", func(l Limits) Limits { l.PIDs = 4096; return l }, func(l Limits) Limits { l.PIDs = 4097; return l }, func(l Limits) Limits { l.PIDs = 0; return l }},
+		{"disk", func(l Limits) Limits { l.DiskGiB = 200; return l }, func(l Limits) Limits { l.DiskGiB = 201; return l }, func(l Limits) Limits { l.DiskGiB = 0; return l }},
+	} {
+		if !validLimits(c.at(ok)) {
+			t.Errorf("%s at its bound is refused", c.name)
+		}
+		if validLimits(c.over(ok)) {
+			t.Errorf("%s one over its bound is accepted", c.name)
+		}
+		if validLimits(c.lo(ok)) {
+			t.Errorf("%s of 0 beside the others is accepted (a partly set record)", c.name)
+		}
+	}
+}

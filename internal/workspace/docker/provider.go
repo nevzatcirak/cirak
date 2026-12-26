@@ -99,7 +99,12 @@ type Provider struct {
 	cuidMu    sync.Mutex
 	cuser     map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
 	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	memMu     sync.Mutex                 // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
+	memResv   map[workspace.ID]memReservation
 }
+
+// memReservation is the memory a start in flight holds against the host bound from its check until its record is `running` (or it failed): n starts of one workspace hold one share.
+type memReservation struct{ mib, n int }
 
 // DaemonUID is the owner of the daemon's socket, the one named user of the workspace plane besides the Bridge (W7-ACL, D103).
 func (p *Provider) DaemonUID() uint32 { return p.daemonUID }
@@ -297,29 +302,57 @@ func (p *Provider) limitsOf(r workspace.Record) (workspace.Limits, bool) {
 	return workspace.Limits{}, false
 }
 
-// checkHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
-// cap, not a reservation, so the sum is the operator's bound on the overcommit). The workspace being started is not counted twice when it already runs.
-func (p *Provider) checkHostMemory(ctx context.Context, r workspace.Record) error {
+// reserveHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
+// cap, not a reservation, so the sum is the operator's bound on the overcommit). The check and the reservation are one step under memMu, because a workspace's record becomes `running`
+// only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: its
+// reservation is not added where its record already runs), and the caller releases its own with the returned function when its record is `running` or the start failed. The workspace being
+// started is not counted twice. Without a bound it reserves nothing.
+func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (func(), error) {
 	if p.cfg.HostMemoryMiB <= 0 {
-		return nil
+		return func() {}, nil
 	}
+	p.memMu.Lock()
+	defer p.memMu.Unlock()
 	recs, err := p.cfg.Registry.List(ctx)
 	if err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	own, _ := p.limitsOf(r)
 	sum := own.MemoryMiB
+	running := map[workspace.ID]bool{}
 	for _, o := range recs {
 		if o.ID == r.ID || o.Status != workspace.StatusRunning {
 			continue
 		}
+		running[o.ID] = true
 		l, _ := p.limitsOf(o)
 		sum += l.MemoryMiB
 	}
-	if sum > p.cfg.HostMemoryMiB {
-		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull}
+	for id, h := range p.memResv {
+		if id != r.ID && !running[id] {
+			sum += h.mib
+		}
 	}
-	return nil
+	if sum > p.cfg.HostMemoryMiB {
+		return nil, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull}
+	}
+	if p.memResv == nil {
+		p.memResv = map[workspace.ID]memReservation{}
+	}
+	h := p.memResv[r.ID]
+	p.memResv[r.ID] = memReservation{mib: own.MemoryMiB, n: h.n + 1}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.memMu.Lock()
+			defer p.memMu.Unlock()
+			if h := p.memResv[r.ID]; h.n > 1 {
+				p.memResv[r.ID] = memReservation{mib: h.mib, n: h.n - 1}
+			} else {
+				delete(p.memResv, r.ID)
+			}
+		})
+	}, nil
 }
 
 func workspaceOf(r workspace.Record) workspace.Workspace {
@@ -566,9 +599,12 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, disk); err != nil {
 		return err
 	}
-	if err := p.checkHostMemory(ctx, r); err != nil {
+	release, err := p.reserveHostMemory(ctx, r)
+	if err != nil {
 		return err
 	}
+	defer release() // after the record is put `running` below (the defer runs when Start returns), or on any failure: the reservation is given back
+
 	if err := p.checkCacheRoom(ctx, r); err != nil { // HOME-CACHE (D124): a cache that has reached its limit is told, never grown without end
 		return err
 	}
