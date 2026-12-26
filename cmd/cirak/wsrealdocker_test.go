@@ -584,6 +584,10 @@ func TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt(t *testing.T) {
 	if !strings.Contains(out, `"cwd":"/work/proj"`) && !strings.Contains(out, `"cwd": "/work/proj"`) {
 		t.Errorf("the stand-in did not run in the container's /work/proj: %s", out)
 	}
+	// HOTFIX-RC23-INIT (#2006): the stand-in reports what the real CLI does, four builtin plugins as objects, so a container run that refuses plugins fails here, not on a live Bridge.
+	if n := strings.Count(out, `@builtin"`); n != 4 || !strings.Contains(out, `"claude_code_version":"2.1.325"`) {
+		t.Errorf("the stand-in's init does not carry the four builtin plugins and the pinned version: %s", out)
+	}
 }
 
 // realProjectBridge is the rig of the project tests: a bound project (a clone the Bridge holds, made as the rehearsal makes it), the Bridge with the project wiring and the production seeder
