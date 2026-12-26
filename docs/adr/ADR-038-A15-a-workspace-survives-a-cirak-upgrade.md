@@ -104,7 +104,8 @@ the console shows the same text for the word (`workspaceReasonSentences`); a tes
 
 - **DQ-UP-1 (for the planner/maintainer).** The stable parts path: way 1, 2 or 3 of section 5. Recommendation 3, with 1 as the fallback; 2 only if the maintainer accepts a symlink in `checkAppsDir`.
 - **DQ-UP-2 (decided by task #2017, "it is wanted in rc.23").** The Bridge **replaces a stopped workspace's container by itself** at its next start (the person typed nothing); it deletes a container, never data. The audit line
-  (`transition=remake`, one of `remade`, `completed`, `rolled_back`, `stray_removed`) is built; the **console's notice before the start is not built** (open: slice 2b).
+  (`transition=remake`, one of `remade`, `completed`, `rolled_back`, `stray_removed`, or `refused_<check>`: section 11) is built; the **console's notice before the start is not built** (open: slice 2b).
+- **DQ-UP-4 (for the planner, found by #2040).** `GrantTree` sets the default list as the access list of `work/` itself, so a seeded workspace no longer has the shape `PinDirs` pins (section 11). Which one changes?
 - **DQ-UP-3 (for the planner).** `cirak upgrade` and the Claude binary: it must be supplied to rebuild the parts. Remember the operator's last path, or ask for it each time?
 
 ## 9. The slices
@@ -124,3 +125,13 @@ cannot be run is not added blind.
 Nothing was run against a Docker daemon (none may be contacted from here); the classification is proved against the fake daemon, which reports what the real one reports for the fields used (`Mounts`, `HostConfig.Tmpfs`,
 `Config.Labels`), UNVERIFIED for the exact `Tmpfs` strings of a real rc.21 container (`size=1g` and `rw,noexec,nosuid,nodev,size=1g` are the two forms the repository's own tests use). `RENAME_EXCHANGE` and the daemon's rename were
 not tried.
+
+## 11. The cause of the `workspace_ownership` of the first real-Docker run (#2018 P3-3, found on the CI runner)
+
+The first run of the real-Docker case (#2034) was refused with `workspace_ownership` by a second full `PinDirs`; the directory was not named. A re-made container now writes `outcome=refused_<check>` in its audit line when it is refused for ownership, and `PinDirs` has a sibling, `PinCheck`, that returns the word of the first check that refuses (`dir_<name>_<missing|make|type|mode|owner|access_acl|default_acl>`, `state_dir_…`, `id_dir_…`, `settings_file`, `git_file`, `secret_path`; closed, never a path). The real-Docker case logs `PinCheck` of the workspace after it has lived, and the access list of `work/` beside the expected one. Read on the runner's real daemon (run 51996375401, head `c4d89ac966`):
+
+- `PinCheck` = **`dir_work_access_acl`**: only the access list of `work/` differs; mode 0770 and the owner are as pinned.
+- The access list of `work/` is **the default list**: `user:<bridge>:rwx` and `user:<container>:rwx`, mask `rwx`. The entry the create gives it, `user:<daemon>:--x`, is gone. The default list is as pinned.
+- The writer that sets an access list equal to the default list on `work/` is `GrantTree` (`seed.go` calls it on `work/` after the clone): it sets `dirList` as both the access and the default list of every directory it visits, **including the root**. So a workspace whose project was seeded no longer has the shape `PinDirs` verifies, and a second full `PinDirs` on it refuses. This is why re-make verifies the directories of a lived workspace by owner and type only and re-pins only the two files (§4).
+
+This is read on a runner, where the "daemon" is a stand-in (a socket proxy, uid 1005 that owns nothing); it is **not** known from here whether, on a host with a real rootless daemon, the missing `daemon:--x` on `work/` matters to the bind mount (the daemon reaches `work/` through the traversal entries of `<state_dir>/<id>`, and the container's user holds `rwx`). It is a **DESIGN-QUESTION** for the planner (not decided here): should `GrantTree` leave the root's own access list as `PinDirs` pins it (only the default list and what is below), or is the access list of a seeded `work/` meant to be the default list and `PinDirs` the thing to be relaxed for a workspace that has lived?
