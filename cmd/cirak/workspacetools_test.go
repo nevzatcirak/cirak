@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -193,5 +194,16 @@ func TestTheInstallerIsOffForAProjectOfTheUntrustedTemplate(t *testing.T) {
 	})
 	if _, _, _, err := r.e.workDirAgent(context.Background(), seedProject, "", ""); err != nil || n != 0 {
 		t.Errorf("calls %d err %v", n, err)
+	}
+}
+
+// The production wiring gives the ensurer the provider's installer (a rig that builds its own ensurer, as the real-Docker one does, must say so too: a pin so that the step cannot be left unwired).
+func TestTheRuntimeWiresTheInstallerIntoTheEnsurer(t *testing.T) {
+	b, err := os.ReadFile("workspaceruntime.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "ens.useTools(p.PrepareTools)") {
+		t.Error("workspaceruntime.go does not give the ensurer the provider's PrepareTools")
 	}
 }

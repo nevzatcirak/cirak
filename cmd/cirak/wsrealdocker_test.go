@@ -420,6 +420,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 		r.apps = appsDir
 		r.ens = newWorkspaceEnsurer(r.p, realBridge, r.state, r.templated())
 		r.ens.useACL(uint32(os.Getuid()), r.p.ContainerUID)
+		r.ens.useTools(r.p.PrepareTools) // as workspaceruntime.go wires it (FIX-2057)
 		r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
 	}
 	build(r.apps)
