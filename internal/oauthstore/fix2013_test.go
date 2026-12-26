@@ -15,8 +15,13 @@ func TestAReadThatRacesARenameReadsTheNewFileNotAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := other.Unlock(); err != nil { // another process wrote: s will look at the file again at its next read
+		t.Fatal(err)
+	}
+	looks := 0
 	var once sync.Once
 	s.afterLook = func() {
+		looks++
 		once.Do(func() {
 			if _, _, err := other.CreateClient([]string{tRedir}); err != nil { // renames a new file over the one just looked at
 				t.Error(err)
@@ -25,6 +30,9 @@ func TestAReadThatRacesARenameReadsTheNewFileNotAnError(t *testing.T) {
 	}
 	if _, err := s.Lookup(p.Access); err != nil {
 		t.Fatalf("a valid token failed while another process wrote: %v", err)
+	}
+	if looks < 2 {
+		t.Errorf("%d looks: the hook did not fire inside a look, the test proves nothing", looks)
 	}
 	if !s.RedirectOK(cid, tRedir) {
 		t.Error("the client is not there")
@@ -66,7 +74,7 @@ func TestARetryDoesNotHideAFileThatIsNotPrivate(t *testing.T) {
 	if _, err := s.List(); err != ErrNotPrivate {
 		t.Fatalf("err %v", err)
 	}
-	if looks > 1 {
-		t.Errorf("%d looks for a file that is plainly not private", looks)
+	if looks != 1 {
+		t.Errorf("%d looks for a file that is plainly not private, want exactly 1", looks)
 	}
 }
