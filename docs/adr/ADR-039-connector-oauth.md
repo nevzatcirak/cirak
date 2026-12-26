@@ -304,6 +304,22 @@ RED tests per slice:
   - A code works once and dies with its request after 10 minutes.
   - Two concurrent rotations of one grant are serialized: a test with a store that blocks inside the write shows that neither returns a pair before the other's
     write is complete, and the store ends with exactly one current token.
+  - **S1 as built, after security review #1990 (task #1993; the bounds are the record):**
+    - **One writer at a time across processes.** Every change of the file (the Bridge's rotation, `cirak oauth revoke`, `client`, `unlock`) takes `flock` on `<store>.lock`
+      (a `0600` file in the private directory, bounded wait of 5 s, then the closed error "another process holds the store's lock"), re-reads the file as it is
+      then, changes a copy, writes it atomically, and only then commits in memory. A `revoke` that lands inside another process's write waits and applies to the new file;
+      it is never overwritten. Reads (`Lookup`) take no inter-process lock: a rename is atomic, and the stamp check re-reads a replaced file.
+    - **A removed file is an empty store.** A store file that existed and is gone is read as EMPTY (never the old memory), so deleting it cuts every token off at once,
+      without a restart.
+    - **Dead records do not fill the store.** A revoked or expired grant is a tombstone for the audit: dropped when it has been dead for 7 days, and only the 16 most
+      recently dead are kept whatever their age; dead records count against no limit. The limits that remain are 3 live grants per owner (`too many grants for this
+      owner`) and 64 grants / 8 clients in the file (`the store holds its limit of live clients or grants`, which names the remedy). `cirak oauth client --delete <id>`
+      retires a client and revokes its grants in one write (a leaked client secret).
+    - **Redirect URIs are checked at registration:** absolute `https` (`http` only for `localhost`, `127.0.0.1`, `::1`), no fragment, no userinfo, no duplicate, at most 8.
+    - **Stated limits for the slices that wire the store:** `cirak oauth pair` must run inside the Bridge process (the pairing key and the codes are in its memory) and
+      no unauthenticated path may call `Pairing.Issue` (it resets the try count); S2 passes the configured owner list to `Open` (the command line of S1 takes one `--owner`, so
+      a store with two owners opens only through the Bridge); S4's read path must not wait behind a rotation's disk write (S1 holds one mutex over both); only the store's
+      own directory is checked for being private, not its ancestors.
 - **S2:**
   - Refused: a `redirect_uri` that differs by one byte, a missing or `plain` PKCE method, an unknown client, a missing `resource` or one that is not this server,
     and a repeated or unknown parameter.
@@ -323,6 +339,7 @@ RED tests per slice:
   - **Lost response:** the previous refresh token presented again within the grace window gets the **same** new pair, and the grant stays valid.
   - **Concurrent refresh:** two refreshes with one token, sent together, both get the same pair.
   - The previous token after the window, or an older token, revokes the grant (the next access token is refused).
+    **Acceptance item (review #1990 P3-1):** S1's `Rotate` only answers the previous token with `ErrPrevious`; S3 must add a test that a replayed old refresh token revokes the grant.
   - After a restart inside the window, the previous token gets `invalid_grant` and does **not** revoke the grant.
   - Oversize or non-form bodies are refused.
 - **S4:**

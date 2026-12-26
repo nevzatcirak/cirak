@@ -145,6 +145,36 @@ func TestAWorkRunIsNotProvenWhenTheAgentDoesNotAnswerNoneAtItsEnd(t *testing.T) 
 	}
 }
 
+// copiedClaude is a fake /proc of the workspace with one process whose binary is NOT an installed Claude (a copy) but whose command line resumes a session in the run's directory.
+type copiedClaude struct {
+	dockerfake.AgentProc
+	args []string
+}
+
+func (c copiedClaude) Cmdline(int) ([]string, error) { return c.args, nil }
+
+// D126 (HARDEN-1909): the agent finds a copied or renamed Claude that resumes a session in the run's directory, whatever its binary; one that does not name a session is not seen.
+func TestAWorkRunIsNotProvenWhileACopiedClaudeResumesASessionInItsDirectory(t *testing.T) {
+	for name, c := range map[string]struct {
+		args   []string
+		wantUn bool
+	}{
+		"copied binary resumes a session": {[]string{"/tmp/c", "-p", "--resume", "0b7d6c1e-4f5a-4b8c-9d2e-1a2b3c4d5e6f"}, true},
+		"copied binary names no session":  {[]string{"/tmp/c", "-p", "hello"}, false},
+	} {
+		r := workOutsideRig(t)
+		x, out := workRun(t, r, "leftover-group", func() {
+			r.d.Mu.Lock()
+			r.d.AgentFS = copiedClaude{AgentProc: dockerfake.AgentProc{4343: {"/tmp/c", "/work/sub"}}, args: c.args}
+			r.d.Mu.Unlock()
+		})
+		leftoverPid(t, out)
+		if x.Unknown != c.wantUn {
+			t.Errorf("%s: %+v, want unknown=%v", name, x, c.wantUn)
+		}
+	}
+}
+
 // Without the marker, or when the wrapper did not end normally, nothing is proven even for a work run.
 func TestAWorkRunWithNoNormalEndOfTheWrapperIsNotProven(t *testing.T) {
 	script := func(marker string, code int) func(io.Writer, io.Writer, io.Writer) int {
@@ -311,5 +341,17 @@ func TestTheLeftoverCountAsksAgainWhenAnOwnExecEndedDuringTheLook(t *testing.T) 
 	}
 	if reads := r.d.Count("GET", "/top") - n0; reads < 2 {
 		t.Fatalf("%d list read: a look whose own execs changed was taken as it was", reads)
+	}
+}
+
+// R1907-C P3-3 (mutant M8): a work run with no way to ask the agent is not proven when something stayed.
+func TestAWorkRunWithNoWayToAskTheAgentIsNotProven(t *testing.T) {
+	ch := &execChild{work: true, count: func(context.Context) (int, error) { return 2, nil }}
+	if n, proven := ch.proveWork(context.Background(), wsrun.Result{Code: 0}); proven {
+		t.Fatalf("proven with %d and no agent", n)
+	}
+	ch = &execChild{work: true, holders: func(context.Context) error { return errors.New("held") }, count: func(context.Context) (int, error) { return 2, nil }}
+	if _, proven := ch.proveWork(context.Background(), wsrun.Result{Code: 0}); proven {
+		t.Fatal("proven with a holder")
 	}
 }

@@ -466,3 +466,45 @@ func TestAnEnsurerWithNoRefreshStillSeeds(t *testing.T) {
 		t.Fatalf("%v %+v %d", err, got, len(r.reqs))
 	}
 }
+
+// WS-DELETE (task #1973): the workspace of a project that a person removed is released: the next open makes a new one, seeds it again and starts it, and does not hand out the tombstone.
+func TestAProjectWhoseWorkspaceWasRemovedGetsAFreshOneSeededAgain(t *testing.T) {
+	r := newSeedRig(t)
+	ctx := context.Background()
+	if _, _, _, err := r.e.workDir(ctx, seedProject, ""); err != nil {
+		t.Fatal(err)
+	}
+	id := workspaceIDFor("b1", seedProject)
+	dir := "/var/lib/cirak/ws-state/" + string(id)
+	// the removal: the record is a tombstone, the state directory (and with it the seed marker) is gone, the container never ran
+	r.ws.mu.Lock()
+	w := r.ws.byID[id]
+	w.Status = workspace.StatusDeleted
+	r.ws.byID[id] = w
+	r.ws.mu.Unlock()
+	delete(r.done, dir)
+	r.never = true
+	_, _, got, err := r.e.workDir(ctx, seedProject, "")
+	if err != nil {
+		t.Fatalf("an open after a removal: %v", err)
+	}
+	if !got.created {
+		t.Error("the tombstone was handed out as the workspace")
+	}
+	// review #1983 P2-1 (ADR-038 A5 section 3): the new workspace has another id; the old one stays a tombstone
+	newID := workspaceIDFor("b1", seedProject)
+	for k := range r.ws.byID {
+		if k != id {
+			newID = k
+		}
+	}
+	if newID == id || r.ws.byID[id].Status != workspace.StatusDeleted {
+		t.Errorf("the id of the removed workspace was issued again: new %s old %s (%s)", newID, id, r.ws.byID[id].Status)
+	}
+	if ev := r.ws.events(); ev != "create,seed,start,create,seed,start" {
+		t.Fatalf("the order is %q", ev)
+	}
+	if len(r.reqs) != 2 {
+		t.Fatalf("%d seeds, want 2", len(r.reqs))
+	}
+}

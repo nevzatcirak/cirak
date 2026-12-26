@@ -79,6 +79,8 @@ for want in "$@"; do
     esac
     # the build runs as root: whatever owner and mode the vendor's archive has, nothing is writable by group or others afterwards (the workspace user is a different, numeric uid)
     chmod -R go-w "$out"
+    # tar run as root keeps the setuid and setgid bits an archive has (R1896-D2 P3-A): none of a toolchain may carry one, nor the sticky bit
+    chmod -R u-s,g-s,o-t "$out"
     rm -f "$file"
     echo "installed $name $version ($arch) in $out"
   done < "$manifest"

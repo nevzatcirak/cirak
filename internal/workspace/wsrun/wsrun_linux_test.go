@@ -80,6 +80,30 @@ func helper(mode string) int {
 		}
 		_, _ = os.Stdout.WriteString(strconv.Itoa(c.Process.Pid) + " " + strconv.Itoa(os.Getpid()) + "\n") // the descendant, then the child itself
 		return 0
+	case "leave-chatter": // D122 (R1907-C P3-1): a descendant in the child's group that holds the child's stdout and stderr and keeps writing to both; the child's last line is "done"
+		c := exec.Command(os.Args[0])
+		c.Env = []string{"WSRUN_HELPER=chatter"}
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Start(); err != nil {
+			return 2
+		}
+		_, _ = os.Stdout.WriteString("done\n")
+		return 0
+	case "chatter":
+		for i := 0; i < 400; i++ {
+			_, _ = os.Stdout.WriteString("chatter\n")
+			_, _ = os.Stderr.WriteString("chatter\n")
+			time.Sleep(10 * time.Millisecond)
+		}
+		return 0
+	case "zombie-parent": // R1907-C P3-2: a child that ends at once and is never waited for (a zombie of this process group) while this process lives
+		c := exec.Command(os.Args[0])
+		c.Env = []string{"WSRUN_HELPER=quick0"}
+		_ = c.Start()
+		time.Sleep(30 * time.Second) // longer than the test's poll for its premise (FIX-1925 P3-4 of review #1928); the test kills it
+		return 0
+	case "quick0":
+		return 0
 	case "leave-two": // two descendants that stay
 		for i := 0; i < 2; i++ {
 			c := exec.Command(os.Args[0])
@@ -476,5 +500,59 @@ func TestTheMarkerCarriesTheCountOfWhatStayedAndNothingElse(t *testing.T) {
 		if _, ok := ParseMarker(bad); ok {
 			t.Errorf("%q parsed", bad)
 		}
+	}
+}
+
+// R1907-C P3-1: a leftover that holds the run's pipes and keeps writing to them: the child's last line arrives and the marker is the LAST line on stderr.
+func TestALeftoverThatHoldsThePipesLeavesTheMarkerAsTheLastLine(t *testing.T) {
+	r := start(t, "leave-chatter", "60", Options{GroupWait: 4 * time.Second, Settle: 500 * time.Millisecond})
+	r.send(t, FrameEOF, nil)
+	_, res := r.wait(t, 8*time.Second)
+	if res.GroupEmpty || res.Left != 1 {
+		t.Fatalf("%+v", res)
+	}
+	if !strings.Contains(r.stdout.String(), "done\n") {
+		t.Fatalf("the child's last line did not arrive: %q", r.stdout.String())
+	}
+	errs := strings.TrimRight(r.stderr.String(), "\n")
+	last := errs[strings.LastIndexByte(errs, '\n')+1:]
+	if !strings.Contains(last, "group=busy left=1") {
+		t.Fatalf("the last line of stderr is not the marker: %q", last)
+	}
+}
+
+// R1907-C P3-2: a zombie of the group is no member: it runs nothing, and a group of lone zombies is not a leftover (the parent, alive, is the one member).
+func TestAZombieOfTheGroupIsNotAMember(t *testing.T) {
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = []string{"WSRUN_HELPER=zombie-parent"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() }()
+	g := &group{pgid: cmd.Process.Pid}
+	zombies := func() int {
+		n := 0
+		ents, _ := os.ReadDir("/proc")
+		for _, e := range ents {
+			if b, err := os.ReadFile("/proc/" + e.Name() + "/stat"); err == nil {
+				if i := strings.LastIndexByte(string(b), ')'); i > 0 {
+					if f := strings.Fields(string(b)[i+1:]); len(f) > 3 && f[0] == "Z" && f[1] == strconv.Itoa(cmd.Process.Pid) {
+						n++
+					}
+				}
+			}
+		}
+		return n
+	}
+	for i := 0; i < 400 && zombies() == 0; i++ { // the quick child has ended and is a zombie (a slow start under -race: wait for it, do not guess)
+		time.Sleep(25 * time.Millisecond)
+	}
+	if n := zombies(); n != 1 {
+		t.Fatalf("the test's own premise: %d zombies of the parent, want 1", n)
+	}
+	m, ok := g.members()
+	if !ok || len(m) != 1 || m[0] != cmd.Process.Pid {
+		t.Fatalf("members %v %v: a zombie was counted", m, ok)
 	}
 }

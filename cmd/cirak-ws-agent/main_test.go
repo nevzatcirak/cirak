@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
@@ -15,5 +17,16 @@ func TestTheAgentsFamilyIsTheVolumesClaudeFileAndNotItsDirectory(t *testing.T) {
 	}
 	if appsMount != docker.AppsMount {
 		t.Fatalf("appsMount %q is not the volume's mount %q", appsMount, docker.AppsMount)
+	}
+}
+
+// D126: the agent's scan also counts a copied Claude that resumes a session; the wiring is the one place that turns it on.
+func TestTheAgentsScanNamesSessions(t *testing.T) {
+	b, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "NamesSession: true") {
+		t.Fatal("the agent's scan does not count a process that resumes a session whatever its binary")
 	}
 }

@@ -28,6 +28,9 @@ type Deps struct {
 	Deleter Deleter
 	// Cache is the provider's clear of a stopped workspace's cache (WS-CLEAN); nil refuses ClearCache. Slice 1 sets it nowhere: slice 2's surfaces do.
 	Cache CacheClearer
+	// Manual turns the timers off: no workspace goes dormant or is deleted because of dormant_after_days or delete_after_days (WS-DELETE, ADR-038 A14); only the operator's Remove exports,
+	// archives and deletes. Idle stop and autostart are not timers of this kind and stay on.
+	Manual bool
 	// Kind is the provider's kind ("host" or "docker"); a host workspace is never deleted.
 	Kind        string
 	ArtifactDir string
@@ -156,7 +159,7 @@ func (m *Manager) transition(ctx context.Context, id workspace.ID, name, reason 
 		return false, err // fail closed: nothing ran
 	}
 	fr, files, bytes := act()
-	if fr == "" && (name == "stop" || name == "dormant" || name == "delete") { // the container is stopped (or gone): what a run left in it ended with it (D122)
+	if fr == "" && (name == "stop" || name == "dormant" || name == "delete" || name == "start" && reason != "health_recheck") { // the container is stopped (or gone), or was started anew (a stop the manager did not make: the daemon, a reboot): what a run left in it ended with it (D122, R1907-C P3-4)
 		if f, ok := m.d.Evidence.(LeftoverForgetter); ok {
 			f.ForgetLeftover(id)
 		}
@@ -186,10 +189,14 @@ func (m *Manager) Tick(ctx context.Context) error {
 		case workspace.StatusRunning:
 			m.idle(ctx, r.ID)
 		case workspace.StatusStopped:
-			m.dormant(ctx, r.ID)
+			if !m.d.Manual {
+				m.dormant(ctx, r.ID)
+			}
 		}
 	}
-	m.sweepDeletes(ctx)
+	if !m.d.Manual {
+		m.sweepDeletes(ctx)
+	}
 	return nil
 }
 
@@ -250,7 +257,13 @@ func (m *Manager) dormant(ctx context.Context, id workspace.ID) {
 	if stuck {
 		return // an export that did not verify is not made again every Tick (review #1179 F2); the line of that attempt stands
 	}
-	_, _ = m.transition(ctx, id, "dormant", "dormant_after_days", func() (string, int, int64) {
+	_, _ = m.transition(ctx, id, "dormant", "dormant_after_days", m.dormantAct(ctx, id, r, false))
+}
+
+// dormantAct is the body of the dormant transition: the export of 6.3 (or the one verified export a failed attempt left), the archive of the sessions and the record. refuseStashes is the
+// operator's removal, which stops at a workspace with stashes before it archives anything.
+func (m *Manager) dormantAct(ctx context.Context, id workspace.ID, r workspace.Record, refuseStashes bool) func() (string, int, int64) {
+	return func() (string, int, int64) {
 		// one pending export per workspace: a verified export that a later step failed to use is re-verified and reused, never made again; one that no longer verifies is never trusted
 		m.mu.Lock()
 		p, havePending := m.pending[id]
@@ -287,6 +300,9 @@ func (m *Manager) dormant(ctx context.Context, id workspace.ID) {
 			m.pending[id] = pendingExport{res: res, at: r.UpdatedAt}
 			m.mu.Unlock()
 		}
+		if refuseStashes && res.NotKept.Stashes > 0 {
+			return "stashes", 0, 0 // a removal never takes a stash with it (the export keeps its verified copy for the next try)
+		}
 		if _, err := m.d.Sessions.ArchiveAll(ctx, id); err != nil {
 			return "archive_failed", 0, 0
 		}
@@ -298,7 +314,7 @@ func (m *Manager) dormant(ctx context.Context, id workspace.ID) {
 		delete(m.pending, id)
 		m.mu.Unlock()
 		return "", res.Files, res.Bytes
-	})
+	}
 }
 
 // waitHealthy polls the health check for at most HealthWait. A nil check never passes: no prompt is ever sent to a workspace nobody checked.

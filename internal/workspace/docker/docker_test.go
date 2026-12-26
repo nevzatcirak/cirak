@@ -1175,3 +1175,70 @@ func TestAContainerWithThisBridgesLabelAndABadWorkspaceLabelIsAnOrphanByName(t *
 		t.Fatal("an orphan was touched")
 	}
 }
+
+// WS-DELETE (task #1973): a deleted workspace is a tombstone, not a workspace. A Create for the same ID (a person removed the workspace of a root and asks for one again) makes a new
+// workspace over it: the record is replaced (no old receipt, no old status), a different spec is not a conflict with a workspace that is gone, and the tombstone took no slot.
+func TestCreateOverATombstoneMakesAFreshWorkspace(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	rec := r.st.recs[wsA]
+	rec.Status, rec.Receipt = workspace.StatusDeleted, "20261226T100000Z:"+strings.Repeat("a", 64)
+	r.st.recs[wsA] = rec
+	delete(r.d.Containers, "cirak-ws-"+string(wsA))
+	delete(r.d.Networks, "cirak-ws-"+string(wsA))
+	other := spec
+	other.Worker = "w9" // not the tombstone's spec: nothing is in conflict with a workspace that is gone
+	ws, err := r.p.Create(ctx, other)
+	if err != nil {
+		t.Fatalf("a create over a tombstone: %v", err)
+	}
+	if ws.Status != workspace.StatusStopped || ws.Worker != "w9" {
+		t.Fatalf("workspace %+v", ws)
+	}
+	if got := r.st.recs[wsA]; got.Status != workspace.StatusStopped || got.Receipt != "" || got.Worker != "w9" {
+		t.Fatalf("the record is not fresh: %+v", got)
+	}
+	if r.d.Containers["cirak-ws-"+string(wsA)] == nil {
+		t.Fatal("no container was made")
+	}
+}
+
+// WS-DELETE (review #1983, found while fixing P2-1): the daemon's List reported a record that has no container as `failed`, whatever the record said, so a tombstone (a deleted
+// workspace: its compute is gone by definition) looked like a live failed workspace to the ensurer, and a dormant one (its compute was removed on purpose) like a failed one. A
+// tombstone is reported deleted, a dormant record dormant; a stopped record whose container vanished is still failed.
+func TestListReportsATombstoneAsDeletedADormantOneAsDormantAndALostContainerAsFailed(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, nil)
+	if _, err := r.p.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	delete(r.d.Containers, "cirak-ws-"+string(wsA))
+	for _, c := range []struct{ rec, want workspace.Status }{
+		{workspace.StatusDeleted, workspace.StatusDeleted},
+		{workspace.StatusDormant, workspace.StatusDormant},
+		{workspace.StatusStopped, workspace.StatusFailed},
+		{workspace.StatusRunning, workspace.StatusFailed},
+	} {
+		rec := r.st.recs[wsA]
+		rec.Status = c.rec
+		r.st.recs[wsA] = rec
+		got, err := r.p.List(ctx)
+		if err != nil || len(got) != 1 || got[0].Status != c.want {
+			t.Errorf("a %s record with no container: %+v %v, want %s", c.rec, got, err, c.want)
+		}
+	}
+}
+
+// review #1983 P3-2: the provider says whether its delete is configured, so the removal can ask before it stops or exports anything.
+func TestTheProviderSaysWhetherItsDeleteIsConfigured(t *testing.T) {
+	if r := newRig(t, nil); r.p.DeleteEnabled() {
+		t.Error("a provider with no delete configuration says it can delete")
+	}
+	r := newRig(t, func(c *Config) { c.Delete = &DeleteConfig{ArtifactDir: "/var/lib/cirak/artifacts"} })
+	if !r.p.DeleteEnabled() {
+		t.Error("a provider with a delete configuration says it cannot delete")
+	}
+}
