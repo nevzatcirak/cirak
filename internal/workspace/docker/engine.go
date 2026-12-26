@@ -45,13 +45,18 @@ var (
 	reContainer    = regexp.MustCompile(`^/containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}/(start|stop|json)$`)
 	reNetwork      = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
 	reDelContainer = regexp.MustCompile(`^/containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}$`)
-	reDelNetwork   = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
-	reConnect      = regexp.MustCompile(`^/networks/cirak-eg-ws_[a-z2-7]{26}/connect$`)
-	reExecNew      = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/exec$`) // the workspace's own harness container only, never its proxy (cirak-px-)
-	reExecStart    = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
-	reExecJSON     = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
-	reExecID       = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	reTop          = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/top$`) // the reap witness (reap.go): the harness container only, with one fixed query
+	// WS-UPGRADE slice 2 (ADR-038 A15 section 4): a workspace's harness container under its two transitional names, `-new` (the replacement, made but not yet the workspace's) and `-old` (the
+	// one it replaces): inspect and remove, and the rename between the three names of that one workspace; never a start, a stop or an exec on them.
+	reRemakeJSON = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}-(new|old)/json$`)
+	reRemakeDel  = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}-(new|old)$`)
+	reRename     = regexp.MustCompile(`^/containers/(cirak-ws-ws_[a-z2-7]{26})(-new|-old)?/rename$`)
+	reDelNetwork = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
+	reConnect    = regexp.MustCompile(`^/networks/cirak-eg-ws_[a-z2-7]{26}/connect$`)
+	reExecNew    = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/exec$`) // the workspace's own harness container only, never its proxy (cirak-px-)
+	reExecStart  = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
+	reExecJSON   = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
+	reExecID     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	reTop        = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/top$`) // the reap witness (reap.go): the harness container only, with one fixed query
 	// CN2 (ADR-038 A4 3.2): the login helper's own throwaway container, `cirak-cn-` and 26 base32 characters: start, stop, inspect, remove and one exec. No kill, update, logs, attach or archive.
 	reCnName      = regexp.MustCompile(`^cirak-cn-[a-z2-7]{26}$`)
 	reCnContainer = regexp.MustCompile(`^/containers/cirak-cn-[a-z2-7]{26}/(start|stop|json)$`)
@@ -76,13 +81,24 @@ func allowed(method, path string) bool {
 	}
 	switch method {
 	case "GET":
-		return reTop.MatchString(path) || reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
+		return reTop.MatchString(path) || reRemakeJSON.MatchString(path) || reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
 	case "DELETE": // W6: a workspace's own container (harness, proxy or WS-CLEAN's cleaner) and its own network (workspace or egress), without a query
-		return reDelContainer.MatchString(path) || reDelNetwork.MatchString(path) || reCnDelete.MatchString(path)
+		return reDelContainer.MatchString(path) || reRemakeDel.MatchString(path) || reDelNetwork.MatchString(path) || reCnDelete.MatchString(path)
 	case "POST":
-		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)
+		return reRename.MatchString(path) || reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)
 	}
 	return false
+}
+
+// renameQueryOK is true only for `?name=<n>` and nothing else, where n is the same workspace's harness container under one of its three names and not the name it already has: a
+// container is never given another workspace's name, a proxy's name or any name of the daemon's.
+func renameQueryOK(path string, q url.Values) bool {
+	m := reRename.FindStringSubmatch(path)
+	if m == nil || len(q) != 1 || len(q["name"]) != 1 {
+		return false
+	}
+	n := q.Get("name")
+	return n != m[1]+m[2] && (n == m[1] || n == m[1]+"-new" || n == m[1]+"-old")
 }
 
 // connectBodyOK is true only for {"Container":"cirak-px-<id>"} on /networks/cirak-eg-<id>/connect: one key, spelled exactly, one string, the proxy of the same workspace.
@@ -126,7 +142,7 @@ func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %
 
 // call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
 func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
-	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reTop.MatchString(path) && !topQueryOK(q) {
+	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) {
 		e.refused.Add(1)
 		return errNotAllowed
 	}
@@ -256,6 +272,11 @@ func (e *Engine) StartContainer(ctx context.Context, name string) error {
 
 func (e *Engine) StopContainer(ctx context.Context, name string) error {
 	return e.call(ctx, http.MethodPost, "/containers/"+name+"/stop", url.Values{"t": {"10"}}, nil, nil)
+}
+
+// RenameContainer gives a workspace's harness container another of its three names (renameQueryOK): the step of a replacement that is a single call to the daemon.
+func (e *Engine) RenameContainer(ctx context.Context, from, to string) error {
+	return e.call(ctx, http.MethodPost, "/containers/"+from+"/rename", url.Values{"name": {to}}, nil, nil)
 }
 
 // DeleteContainer and DeleteNetwork are W6's only removals: a workspace's own container and network, with no query at all (a running container is refused by the daemon, and no

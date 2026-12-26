@@ -181,10 +181,12 @@ type e2eRig struct {
 	apps   string
 	tree   fstest.MapFS
 	p      *docker.Provider
-	ens    *workspaceEnsurer
-	host   *hostSpy
-	acl    osACLFS // the lists the provider set: kept across a restart, as the disk keeps them
-	router *workspaceRouter
+	// rebuild, in the real-Docker rig, makes the provider, the ensurer and the router again over another parts directory (an upgrade); nil elsewhere
+	rebuild func(appsDir string)
+	ens     *workspaceEnsurer
+	host    *hostSpy
+	acl     osACLFS // the lists the provider set: kept across a restart, as the disk keeps them
+	router  *workspaceRouter
 	// sp, when set, is the spawner the runs go through instead of the bare router (the Bridge's own, with the lifecycle manager: withLife)
 	sp e2eSpawner
 	// witness, when set, is the reap witness (the daemon's view after the wrapper ended); nil sees nothing left

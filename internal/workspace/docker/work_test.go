@@ -140,13 +140,13 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 		{"the host ipc namespace", pinned, func(r *execRig) { hostCfg(r.container())["IpcMode"] = "host" }, workspace.ReasonWorkBody},
 		{"the host user namespace", pinned, func(r *execRig) { hostCfg(r.container())["UsernsMode"] = "host" }, workspace.ReasonWorkBody},
 		{"a device", pinned, func(r *execRig) { hostCfg(r.container())["Devices"] = []any{map[string]any{"PathOnHost": "/dev/kvm"}} }, workspace.ReasonWorkBody},
-		{"no git configuration mount (D133)", pinned, func(r *execRig) { dropMount(r, GitConfigPath) }, workspace.ReasonWorkBody},
+		{"no git configuration mount (D133)", pinned, func(r *execRig) { dropMount(r, GitConfigPath) }, workspace.ReasonWorkOld},
 		{"the git configuration of another workspace (D133)", pinned, func(r *execRig) { setMountSource(r, GitConfigPath, state+"/"+string(wsB)+"/claude/gitconfig") }, workspace.ReasonWorkBody},
 		{"the git configuration writable (D133)", pinned, func(r *execRig) { setMountRW(r, GitConfigPath, true) }, workspace.ReasonWorkBody},
 		{"a noexec /tmp (D127 item 2)", pinned, func(r *execRig) {
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,noexec,nosuid,nodev,size=1g"}
-		}, workspace.ReasonWorkBody},
-		{"the old /tmp with no exec word", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, workspace.ReasonWorkBody},
+		}, workspace.ReasonWorkOld},
+		{"the old /tmp with no exec word", pinned, func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, workspace.ReasonWorkOld},
 		{"suid beside nosuid (a later option wins)", pinned, func(r *execRig) {
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "rw,exec,nosuid,nodev,suid,size=1g"}
 		}, workspace.ReasonWorkBody},
