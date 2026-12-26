@@ -513,6 +513,11 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 		t.Logf("note: the Bridge's own removal of the 0555 tree worked here, so the cleaner is not what is proven below")
 	}
 	if err := r.p.ClearCache(ctx, r.id()); err != nil {
+		// what a person would run to see why: the same cleaner by hand, its output and exit code (no secret is in this test)
+		img := strings.TrimSpace(dockerQuiet("inspect", "-f", "{{.Config.Image}}", docker.ContainerName(r.id())))
+		co, cerr := exec.Command("docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--read-only", "--security-opt", "no-new-privileges", "-u", "70000:70000",
+			"--entrypoint", "", "-v", r.apps+":"+docker.AppsMount+":ro", "-v", cache+":/clean/cache", img, docker.WrapperPath, "clean", "cache").CombinedOutput()
+		t.Logf("the cleaner by hand: err=%v output=%q", cerr, co)
 		t.Fatalf("ClearCache (the cleaner of a 0555 module cache): %v", err)
 	}
 	if es, err := os.ReadDir(cache); err != nil || len(es) != 0 {
