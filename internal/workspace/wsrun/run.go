@@ -121,6 +121,9 @@ func Run(argv []string, o Options) int {
 	if len(argv) > 0 && argv[0] == "relay" { // ADR-038 A3 UP1: relay <port>, one of the Bridge's two or an application port of the rule (A5 PT5), nothing else
 		return relay(argv, o)
 	}
+	if len(argv) > 0 && argv[0] == CleanCommand { // WS-CLEAN (ADR-038 A12): clean <cache|all>, the removal of what the workspace's tools made, as the workspace's own uid
+		return clean(argv, o)
+	}
 	if len(argv) > 0 && argv[0] == "listening" { // ADR-038 A5 PT5: the application ports something listens on, for the card's suggestions
 		return listening(argv, o)
 	}
@@ -219,6 +222,16 @@ func (f *sepFilter) seal(r Result) {
 func formatExit(err error) string {
 	return fmt.Sprintf("cirak-ws-run: the child did not start: %v\n", err)
 }
+
+// WS-CLEAN (ADR-038 A12): `cirak-ws-run clean <cache|all>` in the cleaner container. CleanMount is the one directory under which the provider mounts the directories to empty,
+// each one by its own name; maxCleanEntries bounds the entries one clean visits (past it the clean stops and exits 1, nothing more removed).
+const (
+	CleanCommand    = "clean"
+	CleanCache      = "cache"
+	CleanAll        = "all"
+	CleanMount      = "/clean"
+	maxCleanEntries = 4_000_000
+)
 
 // IdleCommand is the wrapper's command that is the main process of a workspace's container (IDLE-MAIN, ADR-038 7.3): `cirak-ws-run idle`.
 const IdleCommand = "idle"
