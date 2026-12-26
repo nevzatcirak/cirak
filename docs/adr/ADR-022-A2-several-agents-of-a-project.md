@@ -1,6 +1,6 @@
 # ADR-022 Amendment A2: several agents of a project share a workspace, or split over named ones; its limits are the project's (SHARE-WS)
 
-Date: 2026-12-26. Status: **PROPOSED** (task #1932, a record only: no product code before its review; two reviews follow; revised by FIX-1950, task #1988, for
+Date: 2026-12-26. Status: **ACCEPTED** by D139 (section 10; it was **PROPOSED** in task #1932, a record only: no product code before its review; two reviews follow; revised by FIX-1950, task #1988, for
 the five P2 and the P3s of review #1964). Decisions **D128** and **D129** on #117 (the maintainer). **Numbering:**
 ADR-022 has the amendment A1 (workspaces for cloned projects, with its slice records WP2 and WP4); this is the next one. It changes A1 where it says so (section 2.4, the branches; section 3, the identity).
 
@@ -217,9 +217,44 @@ These questions are the maintainer's (D19): nothing above decides them.
 
 ## 9. What this record does not claim
 
-- It builds nothing; every value and word above is a proposal for its review.
+- When proposed it built nothing; every value and word above was a proposal for its review. Section 10 says what D139 decided and what slice 1 (LIMITS-1, #2011) built; slices 2 to 4 are still unbuilt.
 - **UNVERIFIED** here (no daemon may be touched): a rootless `update` on a running container, the `oom` event of a rootless daemon, the one-shot stats of a rootless container.
 - Agents of one workspace are not isolated from each other (2.4); the record does not make them so.
 - **UNVERIFIED** as well: the lifetime of `State.OOMKilled` (5.5), the daemon's default swap and its answer to a memory raise over it (5.2), `EXDEV` across xfs project ids (2.2), and the API version
   that first has every `ContainerUpdate` field (5.2).
 - **At acceptance** A1 section 2.4 gets one line pointing here (the Bridge then manages the one branch `cirak/<agent>`); until then A1 is unchanged.
+
+## 10. Decided (D139) and as built
+
+**The answers of D139** (comment 8095488027 on #117), recorded as decided; section 8 above is the question as it was put:
+
+| Question | D139 |
+|---|---|
+| SHARE-WS-DQ-1 | Accepted: a layout-1 workspace gets sharing through a second name or a re-made container; no in-place move of `/work`. |
+| SHARE-WS-DQ-2 | Independent clones from the Bridge's own clone; no shared object store. |
+| SHARE-WS-DQ-3 | A run over `max_runs` is refused in plain words, not queued. |
+| SHARE-WS-DQ-4 | Stop with a running agent stays refused. |
+| SHARE-WS-DQ-5 | Confirmed: the Bridge creates `cirak/<agent>`. |
+| SHARE-WS-DQ-6 | The proposed defaults; a start over the memory sum is refused. |
+| SHARE-WS-DQ-7 | D136: Chat may make a named workspace, up to the number the console sets. |
+| SHARE-WS-DQ-8 | (a): `MemorySwap = Memory` at create, pinned, and sent with a memory change; older containers are re-made by the upgrade task (#2009); the real-Docker test shows one raise and one lowering. |
+| SHARE-WS-DQ-9 | A raise that would pass the host sum is refused, with the numbers in the message. |
+| SHARE-WS-DQ-10 | The session caps count every name of a project together. |
+| SHARE-WS-DQ-11 | The Bridge's clone is refreshed before each new agent's copy; the copy is made from what is there, and says so, when the refresh fails. |
+
+**Slice 1, PR 1 as built (LIMITS-1, #2011, rc.23).**
+
+- **Template.** A format-2 template may name ceilings in its `limits` object: `max_memory_mib`, `max_cpus`, `max_pids`, `max_disk_gib` (each from the template's own value up to the code's bound: 32 GiB, 8 CPUs, 4096
+  processes, 200 GiB). **A template that names none has the code's bound as its ceiling** (a choice of this slice; `max_max_runs` waits for slice 3, which is the one that enforces `max_runs`).
+- **Project.** `projects.Entry.Limits` (`memory_mib`, `cpus`, `pids`, `disk_gib`, `max_runs`; a zero field is the template's own value) in the registry file, written only by `Registry.SetLimits`. The console's
+  `POST /projects/{name}/limits` (the gate's twelfth template, the projects socket's third; the same CSRF, Origin, operator and strict-body checks; **operator only, never Chat or MCP**) stores it after the Bridge has
+  checked it as a whole against the ceilings of `workspace.default_template` and the host memory sum; a refusal carries the closed reason (`over_ceiling`, `host_full`, `no_template`, `bad_value`), the field and the
+  numbers. `max_runs` is stored and not yet enforced (slice 3).
+- **Workspace.** `workspace.Record.Limits` (the values applied to the container: the project's, else the template's) is written at create. `BuildBody` sets `Memory`, `MemorySwap = Memory`, `NanoCpus` and
+  `PidsLimit`. A start takes its disk from the record. `pinnedWorkBody` requires the container's `Memory`, `MemorySwap`, `NanoCpus` and `PidsLimit` to be exactly the record's (a record without limits: the template's),
+  else `workspace_work_body`; a container made before this has no swap value and is refused until it is re-made (#2009 detects and re-makes; this slice builds no second detector).
+- **Host memory.** `workspace.host_memory_mib` (default three quarters of the host's `MemTotal`, read at start-up; unreadable: the smallest bound, 256 MiB, never "none"). A start that would take the memory limits of
+  the running workspaces over it is refused `workspace_host_full`, and the console refuses a setting that would do so for the running workspaces (the project's at the new value) with the numbers.
+- **Not in PR 1.** A change of a project's limits reaches a workspace made **after** it; an existing container keeps what it was made with until it is re-made (the engine's update call, the out-of-memory sentence,
+  the use on the page and the `cpu` delegation line of the host check are PR 2). `workspace.host_disk_gib` is slice 2 (the disk sum). The console form itself is **not** in PR 1: the console has no project page yet
+  (the write surface is the route above; DESIGN-QUESTION in the report on #2011).
