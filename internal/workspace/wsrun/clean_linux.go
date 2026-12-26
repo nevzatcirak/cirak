@@ -57,6 +57,10 @@ func cleanUnder(top string, bound, depth int, o Options) int {
 	return 0
 }
 
+// openDirHook is nil outside a test: a test sets it to swap the entry name between the look (Lstat) and the open ("open"), or between the chmod of the retry and the second open
+// ("reopen"), and proves that what is walked is still the directory that was looked at (review #1989 P2-1).
+var openDirHook func(stage, name string)
+
 type cleaner struct {
 	seen, bound, left int
 	depth             int // the deepest level walked (a mounted directory is level 1): every level holds an open directory, so a deeper tree is left and counted
@@ -68,10 +72,16 @@ type cleaner struct {
 // lack `r` (0300, 0000) cannot be opened first: it is made u+rwx through r (Root.Chmod: inside the root, never a path out of it) and opened again, and what is opened is still
 // checked to be the directory that was looked at.
 func (c *cleaner) openDir(r *os.Root, name string, li fs.FileInfo) (*os.Root, error) {
+	if openDirHook != nil {
+		openDirHook("open", name)
+	}
 	f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrPermission) && li.IsDir() && li.Mode().Perm()&0o500 != 0o500 {
 		if cerr := r.Chmod(name, li.Mode().Perm()|0o700); cerr != nil {
 			return nil, err
+		}
+		if openDirHook != nil {
+			openDirHook("reopen", name)
 		}
 		f, err = r.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	}

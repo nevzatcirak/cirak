@@ -177,3 +177,68 @@ func TestCleanStopsAtItsDepthBoundAndSaysSo(t *testing.T) {
 		t.Fatalf("clean = %d within the bound", code)
 	}
 }
+
+// FIX-1978 (review #1989 P2-1): what the walk opens must be the directory it looked at. A 0300 directory swapped, between the Lstat and the open (or between the chmod of the retry
+// and the second open), for another directory or for a link, is refused: the decoy put in its place is never walked, its canary stays, and the clean says something was left.
+func TestCleanRefusesADirectorySwappedBetweenTheLookAndTheOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens a 0300 directory at once: the retry is the workspace's own non-root uid")
+	}
+	for _, tc := range []struct{ stage, with string }{{"open", "dir"}, {"reopen", "dir"}, {"open", "link"}, {"reopen", "link"}} {
+		t.Run(tc.stage+"/"+tc.with, func(t *testing.T) {
+			base := t.TempDir()
+			top := filepath.Join(base, "clean")
+			m := filepath.Join(top, "cache", "m")
+			if err := os.MkdirAll(filepath.Join(m, "inner"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(m, 0o300); err != nil {
+				t.Fatal(err)
+			}
+			decoy := filepath.Join(base, "decoy")
+			if err := os.MkdirAll(decoy, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			canary := filepath.Join(decoy, "canary")
+			if err := os.WriteFile(canary, []byte("keep"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				openDirHook = nil
+				_ = filepath.Walk(base, func(p string, _ os.FileInfo, _ error) error { _ = os.Chmod(p, 0o755); return nil })
+			})
+			swapped := false
+			openDirHook = func(stage, name string) {
+				if swapped || stage != tc.stage || name != "m" {
+					return
+				}
+				swapped = true
+				if err := os.Rename(m, filepath.Join(base, "away")); err != nil {
+					t.Error(err)
+					return
+				}
+				var err error
+				if tc.with == "link" {
+					err = os.Symlink(decoy, m)
+				} else {
+					err = os.Rename(decoy, m)
+					canary = filepath.Join(m, "canary")
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			var errb bytes.Buffer
+			code := cleanUnder(top, 1000, maxCleanDepth, Options{Stderr: &errb})
+			if !swapped {
+				t.Fatalf("the walk never reached the %s of m", tc.stage)
+			}
+			if _, err := os.Stat(canary); err != nil {
+				t.Fatalf("the directory put in m's place was walked and emptied: %v", err)
+			}
+			if code == 0 {
+				t.Errorf("clean = 0 after a swap: it must say something was left")
+			}
+		})
+	}
+}

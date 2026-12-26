@@ -122,6 +122,9 @@ func TestARefusedClearShowsItsSentenceAndReloadsNothing(t *testing.T) {
 		{"another closed word", map[string]any{"status": 409, "body": `{"reason":"workspace_cache_full"}`}, "Not cleared (409, workspace_cache_full)."},
 		{"a word of another shape", map[string]any{"status": 500, "body": `{"reason":"<img src=x>"}`}, "Not cleared (500)."},
 		{"no answer", map[string]any{"network": true}, "did not answer"},
+		// FIX-1978 (review #1989 P3-3): the gate cannot reach the Bridge's socket (configured but not opened): the person is pointed to the command
+		{"the socket not opened (502)", map[string]any{"status": 502, "body": `{"error_code":"UPSTREAM_FAILURE"}`}, "cirak workspace cache clear " + wsB},
+		{"the socket not opened (503)", map[string]any{"status": 503, "body": `not json`}, "as the service user"},
 	} {
 		r := runWsScript(t, map[string]any{"button": wsButton(), "yes": true, "response": tc.response})
 		if r.Reloads != 0 || r.Disabled || !strings.Contains(r.Out, tc.want) {

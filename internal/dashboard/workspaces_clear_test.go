@@ -103,3 +103,20 @@ func TestTheFullCacheSentenceNamesTheButtonAndTheCommand(t *testing.T) {
 		t.Errorf("the sentence still says what slice 1 said: %s", c)
 	}
 }
+
+// FIX-1978 (review #1989 P3-2): a workspace whose record and daemon disagree (drift) gets no button, even when the daemon says stopped: the page cannot say which is true.
+func TestTheClearButtonIsAbsentForADriftedWorkspace(t *testing.T) {
+	src := clearSrc(map[string]WorkspaceCache{wsB: {Mounted: true, Bytes: 10 << 20, Limit: 5 << 30, ClearOn: true}})
+	for i := range src.fakeWorkspaces.model.Rows {
+		if r := &src.fakeWorkspaces.model.Rows[i]; r.ID == wsB {
+			r.Record, r.Drift = "running", true
+		}
+	}
+	body := wsGet(t, src, "/workspaces/"+wsB).Body.String()
+	if strings.Contains(body, `id="ws-clear"`) || strings.Contains(body, "dashboard-workspaces.js") {
+		t.Error("a drifted workspace has the clear button")
+	}
+	if !strings.Contains(body, "The record says running but the daemon says stopped.") {
+		t.Errorf("the drift is not said:\n%s", body)
+	}
+}

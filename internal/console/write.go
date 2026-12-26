@@ -485,7 +485,7 @@ func decodeApprove(raw []byte) (string, bool) {
 func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt writeTarget, body []byte, a ProjectAudit) {
 	timeout := 60 * time.Second
 	if wt.wsp {
-		timeout = workspaceActionTimeout // a start waits for the workspace's health check (60 s) after the daemon calls around it
+		timeout = workspaceActionTimeout // the longest of the three: a start waits for the health check (60 s), a stop for the daemon, a clear for the cleaner (3 min)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

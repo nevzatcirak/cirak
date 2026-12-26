@@ -31,6 +31,12 @@
       if (res.ok) { out.textContent = 'Cleared. Reloading...'; window.location.reload(); return; }
       var reason = '';
       try { reason = String(JSON.parse(res.text).reason || ''); } catch (e) { reason = ''; }
+      if (!words[reason] && (res.status === 502 || res.status === 503)) {
+        // the gate cannot reach the Bridge's workspaces socket (configured but not opened by this Bridge): nothing was cleared, the command still works
+        out.textContent = 'The console cannot reach the Bridge for this. Nothing was cleared. On the host, as the service user: cirak workspace cache clear ' + id + ' --ticket <ticket>';
+        b.disabled = false;
+        return;
+      }
       out.textContent = words[reason] || ('Not cleared (' + res.status + (/^[a-z][a-z0-9_]{0,40}$/.test(reason) ? ', ' + reason : '') + ').');
       b.disabled = false;
     }).catch(function () {
