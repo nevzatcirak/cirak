@@ -4,6 +4,7 @@ package docker
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -187,10 +188,17 @@ func ReadACLFile(f *os.File) (access, def ACL, unknown bool) {
 }
 
 // TreeBytes totals the size of the regular files below p (a link is counted as itself and never followed, a directory by its own entry); it stops once the sum is above limit
-// (HOME-CACHE: a cache that is full needs no exact total).
-func (osFS) TreeBytes(p string, limit int64) (int64, error) {
+// (HOME-CACHE: a cache that is full needs no exact total). It visits at most maxTreeEntries entries (past them: ErrTreeTooLarge with the sum so far) and stops when ctx is done.
+func (osFS) TreeBytes(ctx context.Context, p string, limit int64) (int64, error) {
 	var total int64
+	entries := 0
 	err := filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
+		if entries++; entries > maxTreeEntries {
+			return ErrTreeTooLarge // R1895-B P3-1: a bound on the entries one walk visits, whatever their size
+		}
+		if entries%1024 == 0 && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil // removed while it was read

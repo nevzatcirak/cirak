@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -137,6 +138,10 @@ type WorkspaceView struct {
 	Reason  string // why the workspace lacks something: one of workspaceReasons, "" when it lacks nothing
 	Branch  string // the seed's recorded branch; "" when none
 	CanPush bool   // seeded, a GitHub login in the profile and a template that is not untrusted
+	// WP5 (ADR-033 A1): this call seeded the workspace from the Bridge's clone and the refresh of that clone did not happen, so the files are the Bridge's copy as of RepoAgeSeconds ago.
+	// Only a number and a flag: the sentence is built here, from closed words, never from a git message.
+	RefreshFailed  bool
+	RepoAgeSeconds int64
 }
 
 // ProjectWorkspaces is the workspace source for a project: WorkDir and the view of the workspace. A WorkspaceSessions that does not implement it cannot open a project.
@@ -154,6 +159,9 @@ type WorkspaceInfo struct {
 	Branch        string `json:"branch,omitempty"`
 	BranchUnknown bool   `json:"branch_unknown,omitempty"`
 	CanPush       bool   `json:"can_push"`
+	// Note is one sentence, only when the repository could not be refreshed before this workspace was first filled: it says how old the copy is. Built from a closed template and a
+	// rounded age (RepoStaleNote); never git's words, a URL or a path.
+	Note string `json:"note,omitempty"`
 }
 
 // workspaceReasons are the only words `reason` can carry: not_seeded (the project's files are not in the workspace: nothing seeds it yet), no_github_login (the profile has no
@@ -192,8 +200,40 @@ func workspaceInfoOf(id string, v WorkspaceView) *WorkspaceInfo {
 	}
 	if w.Seeded {
 		w.Branch, w.BranchUnknown = SafeBranch(v.Branch)
+		if v.RefreshFailed {
+			w.Note = RepoStaleNote(v.RepoAgeSeconds)
+		}
 	}
 	return w
+}
+
+// RepoStaleNote is the one sentence of a project's workspace that was filled from a clone the Bridge could not refresh (ADR-033 A1, WP5). The age is rounded down to one unit (minutes, hours or
+// days; "less than a minute" below one; capped at 3650 days; an age that is not known says so), so the sentence has a closed shape.
+func RepoStaleNote(ageSeconds int64) string {
+	const head = "The repository could not be refreshed from its origin just now: the files in this workspace are the Bridge's copy "
+	const tail = ", so they may be behind the repository."
+	if ageSeconds <= 0 { // the Bridge could not read when its copy was made: it is never reported as new
+		return head + "from an earlier time (its age is not known)" + tail
+	}
+	var age string
+	switch m := ageSeconds / 60; {
+	case m < 1:
+		age = "less than a minute"
+	case m < 120:
+		age = plural(m, "minute")
+	case m < 48*60:
+		age = plural(m/60, "hour")
+	default:
+		age = plural(min(m/(24*60), 3650), "day")
+	}
+	return head + "as it was " + age + " ago" + tail
+}
+
+func plural(n int64, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return strconv.FormatInt(n, 10) + " " + unit + "s"
 }
 
 // SetBindings installs the project bindings, before the tool is served. nil (never set) keeps every root that is not configured refused.

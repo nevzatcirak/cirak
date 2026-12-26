@@ -75,6 +75,9 @@ type workspaceSeeder struct {
 	seed         func(ctx context.Context, req seed.Request) error
 	neverStarted func(ctx context.Context, id workspace.ID) (bool, error)
 	seeded       func(dir string) (bool, error)
+	// refresh is the Bridge's own clone's refresh before the FIRST seed (ADR-033 A1, WP5, D117): "refresh the project <name> from this remote". It returns how old the clone's state is when the
+	// refresh did not happen and the closed reason as an error; nil error is a clone that is now the remote's present state. nil: no refresh (the seed is then the clone as it is).
+	refresh func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error)
 }
 
 // projectBinder is what the ensurer needs of the binding rules (wsbind.Binder).
@@ -208,6 +211,9 @@ type ensured struct {
 	created  bool
 	template string
 	status   workspace.Status
+	// WP5: this call seeded the workspace from a clone whose refresh failed; staleAge is the age of the copy it was seeded from. Never set for a call that did not seed.
+	refreshFailed bool
+	staleAge      time.Duration
 }
 
 func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (string, workspace.ID, ensured, error) {
@@ -291,7 +297,7 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 	if bound {
 		seedCand = &cand
 	}
-	ran, err := e.seedBeforeStart(parent, id, seedCand, have.Status)
+	ran, err := e.seedBeforeStart(parent, id, seedCand, have.Status, &got)
 	if err != nil {
 		return "", "", got, err
 	}
@@ -330,7 +336,7 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 // seedBeforeStart makes sure a project's workspace holds its repository before it is started (ADR-022 A1 section 5): the order is Create, seed, Start, and the container has never run
 // while the seed writes. A root that is not a project's is not touched. A project's workspace that is already running and is not seeded is refused (the seed cannot be made once the
 // container may have run); a seed that fails is refused with the existing storage word and its closed reason goes to the journal.
-func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.ID, cand *wsbind.Candidate, st workspace.Status) (ran bool, err error) {
+func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.ID, cand *wsbind.Candidate, st workspace.Status, got *ensured) (ran bool, err error) {
 	if cand == nil {
 		return false, nil // a root that is not a project's is never seeded
 	}
@@ -369,6 +375,20 @@ func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.
 	c, err := e.cuid(pre, id)
 	if err != nil {
 		return false, err
+	}
+	// WP5: the Bridge's clone is refreshed now, before the FIRST seed and only when this call is going to seed (every refusal above has passed): under the project's root lock, so no second
+	// seed or refresh of this project runs beside it. A refresh that did not happen never stops the workspace: it opens from the last state, and the call says so with the age.
+	if sd.refresh != nil && never { // a container that may have run is not seeded (the seed refuses it), so its project is not fetched for it
+		age, rerr := sd.refresh(parent, filepath.Base(src), rem)
+		if rerr != nil {
+			got.refreshFailed, got.staleAge = true, age
+			var pe *projects.Error
+			if errors.As(rerr, &pe) {
+				log.Printf("workspace seed: %s: the clone was not refreshed: %s", id, pe.Reason)
+			} else {
+				log.Printf("workspace seed: %s: the clone was not refreshed", id)
+			}
+		}
 	}
 	// the proof is asked again after the copy and before the grant and the marker `done` (Request.Recheck): a start during the seed is seen
 	recheck := func(rc context.Context) (bool, error) { return sd.neverStarted(rc, id) }
@@ -576,7 +596,7 @@ func (c createWorkspaces) ProjectWorkDir(ctx context.Context, root, subdir strin
 	// Seeded is what the marker says NOW (never assumed from the call having returned): `done`. The branch is the one the seed's clone has, read from the new .git/HEAD; the container
 	// user owns that file, so it is read through os.Root, at most 256 bytes, only as `ref: refs/heads/<name>`, and mcp.SafeBranch still checks it before it is told. CanPush stays false:
 	// a push needs a login in the profile, which nothing here reads (DQ of #1835): a seeded workspace says `no_github_login`, an untrusted one `untrusted_template`.
-	v := mcp.WorkspaceView{State: string(got.status), Created: got.created, Reason: "not_seeded"}
+	v := mcp.WorkspaceView{State: string(got.status), Created: got.created, Reason: "not_seeded", RefreshFailed: got.refreshFailed, RepoAgeSeconds: int64(got.staleAge / time.Second)}
 	if sd := c.e.seeder; sd != nil && sd.seeded != nil {
 		state := filepath.Join(c.e.state, string(id))
 		if ok, err := sd.seeded(state); err == nil && ok {

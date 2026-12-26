@@ -109,6 +109,11 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "main" || w["can_push"] == true || w["created"] != true || w["id"] != string(id) {
 		t.Errorf("the workspace of the answer: %v", created["workspace"])
 	}
+	// WP5: the rig's clone is a plain `git init` with no origin, which the refresh's checks refuse (and a test must not reach a network): the workspace is still seeded from it, and the answer
+	// says in one sentence that the repository could not be refreshed. (The refresh itself is proven with the real git, offline, in internal/projects.)
+	if w, _ := created["workspace"].(map[string]any); w == nil || !strings.HasPrefix(fmt.Sprint(w["note"]), "The repository could not be refreshed from its origin just now: ") {
+		t.Errorf("the note of the answer: %v", created["workspace"])
+	}
 	wantRights := "read"
 	if rights != "" {
 		wantRights = rights

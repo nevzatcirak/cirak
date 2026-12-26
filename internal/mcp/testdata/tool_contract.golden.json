@@ -262,6 +262,9 @@
                 "id": {
                   "type": "string"
                 },
+                "note": {
+                  "type": "string"
+                },
                 "reason": {
                   "type": "string"
                 },
