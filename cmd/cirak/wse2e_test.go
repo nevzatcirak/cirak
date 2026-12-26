@@ -255,6 +255,7 @@ func (r *e2eRig) boot(t *testing.T) {
 		FS:   e2eFS{osACLFS: r.acl, free: r.free, mu: r.fsmu},
 		Peer: func(net.Conn) (uint32, error) { return 1005, nil }, CheckRoot: func(context.Context, string) error { return nil },
 		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 30 * time.Second,
+		Delete:          deleteOfRig(r.artifacts),
 		ReapFromOutside: r.witness == nil, // as production builds it: the daemon's own process list (review #1769 P3-4)
 	}
 	if r.egress {
@@ -740,4 +741,12 @@ func (r *e2eRig) templated() map[string]string {
 		m[r.readRoot] = "go-read"
 	}
 	return m
+}
+
+// deleteOfRig is the provider's delete switch of a rig that has an artifact directory (WS-DELETE-2); none leaves delete off, as every other case has it.
+func deleteOfRig(artifacts string) *docker.DeleteConfig {
+	if artifacts == "" {
+		return nil
+	}
+	return &docker.DeleteConfig{ArtifactDir: artifacts}
 }

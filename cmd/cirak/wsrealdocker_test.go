@@ -930,11 +930,3 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 		t.Errorf("the run after the upgrade does not see the earlier turns: %s", l)
 	}
 }
-
-// deleteOfRig is the provider's delete switch of a rig that has an artifact directory (WS-DELETE-2); none leaves delete off, as every other real case has it.
-func deleteOfRig(artifacts string) *docker.DeleteConfig {
-	if artifacts == "" {
-		return nil
-	}
-	return &docker.DeleteConfig{ArtifactDir: artifacts}
-}
