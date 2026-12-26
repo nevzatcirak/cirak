@@ -145,3 +145,27 @@ func TestAWorkspaceNameOverTheMCPTransportReachesTheSource(t *testing.T) {
 		t.Error("a path as a workspace was accepted")
 	}
 }
+
+// FIX-2054: a further name before main is refused with what to do and the names that exist; the names at the number are told too, and only names are ever told.
+func TestTheRefusalsOfANameSayWhichWorkspacesExist(t *testing.T) {
+	got := workspaceRefusal(&WorkspaceError{Reason: ReasonMainFirst}).Error()
+	for _, w := range []string{"workspace_main_first", "workspace main", "it has: none"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("main first, none: %q does not say %q", got, w)
+		}
+	}
+	got = workspaceRefusal(&WorkspaceError{Reason: ReasonMainFirst, Names: []string{"b", "../etc", "C", "zeta"}}).Error()
+	if !strings.Contains(got, "it has: b, zeta)") || strings.Contains(got, "etc") || strings.Contains(got, "C,") {
+		t.Errorf("main first with names: %q", got)
+	}
+	got = workspaceRefusal(&WorkspaceError{Reason: ReasonWorkspacesFull, Limit: 2, Names: []string{"b", "main"}}).Error()
+	if !strings.Contains(got, "2 workspaces") || !strings.Contains(got, "it has: b, main)") {
+		t.Errorf("full with names: %q", got)
+	}
+	e, f, pw, _ := projEnv(t, "")
+	nw := &namedWS{agentWS: &agentWS{projWS: pw}, err: &WorkspaceError{Reason: ReasonMainFirst, Names: []string{"b"}}}
+	e.cc.SetWorkspaces(nw)
+	if _, err := e.create(args{Project: "api", Workspace: "c", IdempotencyKey: "key-split-mf01"}); codeOf(err) != "FORBIDDEN" || !strings.Contains(err.Error(), "workspace_main_first") || f.n() != 0 {
+		t.Errorf("the create: %v (%d bootstraps)", err, f.n())
+	}
+}

@@ -299,19 +299,43 @@ type WorkspaceError struct {
 	Reason string
 	// Limit is the number of workspaces a project may have, for the refusal workspace_names_full only (D136): the answer names it and where it is set, in a closed sentence.
 	Limit int
+	// Names are the names of the project's live workspaces, for workspace_names_full and workspace_main_first (FIX-2054): each is checked against the name's pattern before it is told.
+	Names []string
 	Err   error
+}
+
+// ReasonMainFirst is the closed word of a further workspace name asked for while the project has no live `main` (FIX-2054): the default must keep its place.
+const ReasonMainFirst = "workspace_main_first"
+
+// namesText is the names a refusal may tell: only names of the workspace pattern, at most 16, in the order given; "none" when there is none.
+func namesText(names []string) string {
+	var ok []string
+	for _, n := range names {
+		if agentName.MatchString(n) && len(ok) < 16 {
+			ok = append(ok, n)
+		}
+	}
+	if len(ok) == 0 {
+		return "none"
+	}
+	return strings.Join(ok, ", ")
 }
 
 // ReasonWorkspacesFull is the closed word of a new workspace name of a project that has as many workspaces as the console allows it (D136, SPLIT-1).
 const ReasonWorkspacesFull = "workspace_names_full"
 
 // workspacesFullSentence is the closed sentence of that refusal: the number (a count, never text from a source) and where the person changes it.
-func workspacesFullSentence(n int) string {
+func workspacesFullSentence(n int, names []string) string {
 	ws := "workspaces"
 	if n == 1 {
 		ws = "workspace"
 	}
-	return fmt.Sprintf("%s: the project already has %d %s, the most it may have; the number is set in the Cirak console only, on the project's page (Workspaces, next to its limits)", ReasonWorkspacesFull, n, ws)
+	return fmt.Sprintf("%s: the project already has %d %s, the most it may have (it has: %s); the number is set in the Cirak console only, on the project's page (Workspaces, next to its limits)", ReasonWorkspacesFull, n, ws, namesText(names))
+}
+
+// mainFirstSentence is the closed sentence of workspace_main_first: what to do, and the names that exist.
+func mainFirstSentence(names []string) string {
+	return fmt.Sprintf("%s: a further workspace is made only after the project's workspace main; open the project without workspace (or with workspace main) first (it has: %s)", ReasonMainFirst, namesText(names))
 }
 
 func (e *WorkspaceError) Error() string { return "workspace: " + e.Reason }
@@ -335,7 +359,9 @@ func workspaceRefusal(err error) error {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the workspace is not ready yet; retry", Retryable: true}
 	case errors.As(err, &we) && we.Reason == ReasonWorkspacesFull && we.Limit >= 1 && we.Limit <= 16:
-		return execution.Fail("FORBIDDEN", workspacesFullSentence(we.Limit))
+		return execution.Fail("FORBIDDEN", workspacesFullSentence(we.Limit, we.Names))
+	case errors.As(err, &we) && we.Reason == ReasonMainFirst:
+		return execution.Fail("FORBIDDEN", mainFirstSentence(we.Names))
 	case errors.As(err, &we) && we.Reason != "":
 		return execution.Fail("FORBIDDEN", we.Reason+": the workspace could not be made or started")
 	}

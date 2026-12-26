@@ -351,7 +351,9 @@ only, and at the number the call names the limit and where it is set. This secti
   The project page shows it as "Workspaces" with its source ("the default" or "set for this project"), and the form posts **six** numbers (the gate and the projects socket decode exactly six). It is
   set only there: Chat has no way to change it. A new name is refused when the project already has that many live workspaces (`main` counts; a tombstone does not), with the closed word
   `workspace_names_full` and the sentence "the project already has N workspaces, the most it may have; the number is set in the Cirak console only, on the project's page (Workspaces, next to its
-  limits)". Lowering the number never takes a workspace away: an existing name is always served. **`projects.max_projects` counts projects**, not workspaces (3.3): a further name of a project that
+  limits)". Lowering the number never takes a workspace away: an existing name is always served. **A further name needs a live `main`** (FIX-2054, P2-1 of review #2055): a create
+  under another name on a project without one is refused `workspace_main_first`, naming the names that exist (both refusals name them), so a Chat call cannot take the only slot of the default
+  `main` and lock it out of the number the person set. Refusing, rather than making `main` first, is the planner's default where A2, D128 and D136 do not settle it (DESIGN-QUESTION of #2062). **`projects.max_projects` counts projects**, not workspaces (3.3): a further name of a project that
   has a live workspace is not a new project.
 - **Chat (3.2, section 6).** `create_session{project, workspace, agent}`: `workspace` (default `main`) has the agent's schema pattern and goes with `project`; it is in the idempotency key's
   fingerprint. The answer's `workspace.name` is the workspace's name. `list_catalog` gives a bound project every admitted workspace, `main` first and then by name, each with its agents. The binding

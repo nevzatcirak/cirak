@@ -45,3 +45,17 @@ func TestLookupAllIsEveryLiveNameAndLookupPrefersMain(t *testing.T) {
 		t.Errorf("BoundRoots %v %v", roots, err)
 	}
 }
+
+// P3-4 of review #2055: without main, Lookup answers with the first other name in the order of the records' listing (the admission is the same for every name).
+func TestLookupWithoutMainTakesTheFirstNameInTheListingsOrder(t *testing.T) {
+	b1, c1 := boundRec(), boundRec()
+	b1.ID, b1.Binding.Workspace = "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", "b"
+	c1.ID, c1.Binding.Workspace = "ws_cccccccccccccccccccccccccc", "c"
+	for _, order := range [][]workspace.Record{{c1, b1}, {b1, c1}} {
+		b := newB(fakeReg{"api": api()}, &fakeRecs{list: order}, idOf(7, 99, nil))
+		got, err := b.Lookup(context.Background(), cloneRoot+"/api")
+		if err != nil || got.ID != order[0].ID {
+			t.Errorf("order %s,%s: got %s %v", order[0].Binding.Workspace, order[1].Binding.Workspace, got.ID, err)
+		}
+	}
+}

@@ -1401,7 +1401,9 @@ at most 200, omitted when empty; a `bindable` project is listed only when a defa
 pattern) and go only with `project`, else `INVALID_INPUT`; both are in the idempotency key's fingerprint. `workspace` (default `main`) names the project's workspace (container): a name that does
 not exist is made, seeded from the project's clone like the first, **up to the number of workspaces the person set for the project in the console** (`max_workspaces`, default 1; Chat cannot change
 it); one more is `FORBIDDEN` with the closed word `workspace_names_full` and the sentence "the project already has N workspaces, the most it may have; the number is set in the Cirak console only, on
-the project's page (Workspaces, next to its limits)". `main` has the workspace id of before; another name has the v2 id (ADR-022 A2 section 12). `agent` names the agent in that workspace (section 11).
+the project's page (Workspaces, next to its limits)" and the names it has. **A further name is made only while the project has a live `main`** (FIX-2054): otherwise
+`FORBIDDEN workspace_main_first` ("a further workspace is made only after the project's workspace main; open the project without workspace (or with workspace main) first", with the names it has), so
+no create under another name can take the slot the default needs; an existing further name is always served. `main` has the workspace id of before; another name has the v2 id (ADR-022 A2 section 12). `agent` names the agent in that workspace (section 11).
 The answer's `workspace` gains `name` (the workspace's name), `agent` and `directory` (`/work/<agent>[/<subdirectory>]`, never a host path). A source that serves only `main` refuses another name
 (`FORBIDDEN workspace_not_bound`). `list_catalog`'s bound project gains `workspaces: [{name, state, agents: [{name, directory, running}]}]`, `main` first, then by name.
 

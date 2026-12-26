@@ -226,7 +226,7 @@ func TestTheCatalogListsEveryWorkspaceOfAProjectByName(t *testing.T) {
 	r := newAgentRig(t)
 	r.e.setProjectMaxWorkspaces(func(string) int { return 3 })
 	ctx := context.Background()
-	for _, n := range []string{"zeta", "", "b", "b"} {
+	for _, n := range []string{"", "zeta", "b", "b"} { // main first (FIX-2054)
 		if _, _, _, err := r.e.workDirNamed(ctx, seedProject, n, "", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -332,5 +332,49 @@ func TestTheProjectPageShowsTheNumberOfWorkspaces(t *testing.T) {
 	}
 	if got := m.Rows[1].Limits[5]; got.Value != 1 || got.FromProject || got.Ceiling != 16 {
 		t.Errorf("db: %+v", got)
+	}
+}
+
+// FIX-2054 (P2-1 of review #2055): a further name needs the project's `main` first. A first create under another name is refused with a closed word naming the names that exist, so no
+// Chat call can take the project's only slot away from the default; `main` is then made as usual.
+func TestAFurtherNameBeforeMainIsRefusedAndTheDefaultStillWorks(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	_, _, _, err := r.e.workDirNamed(ctx, seedProject, "b", "", "")
+	var mf *mainFirst
+	if !errors.As(err, &mf) || len(mf.names) != 0 {
+		t.Fatalf("b on a project with no workspace: %v, want workspace_main_first with no names", err)
+	}
+	if len(r.ws.byID) != 0 {
+		t.Fatalf("a refused first name made %d workspaces", len(r.ws.byID))
+	}
+	we := (createWorkspaces{e: r.e}).refusal(err)
+	var mwe *mcp.WorkspaceError
+	if !errors.As(we, &mwe) || mwe.Reason != "workspace_main_first" || len(mwe.Names) != 0 {
+		t.Fatalf("the Chat refusal: %#v", we)
+	}
+	// the default is not locked out (the reviewer's probe 3)
+	if _, id, _, err := r.e.workDirNamed(ctx, seedProject, "", "", ""); err != nil || id != workspaceIDFor("b1", seedProject) {
+		t.Fatalf("the default after a refused b: %s %v", id, err)
+	}
+	// with room for two, b follows main
+	r.e.setProjectMaxWorkspaces(func(string) int { return 3 })
+	if _, _, _, err := r.e.workDirNamed(ctx, seedProject, "b", "", ""); err != nil {
+		t.Fatalf("b after main: %v", err)
+	}
+	// main deleted: an existing b is still served, a new name is refused and the answer names b
+	m := r.ws.byID[workspaceIDFor("b1", seedProject)]
+	m.Status = workspace.StatusDeleted
+	r.ws.byID[m.ID] = m
+	if _, _, _, err := r.e.workDirNamed(ctx, seedProject, "b", "", ""); err != nil {
+		t.Fatalf("b without main: %v", err)
+	}
+	_, _, _, err = r.e.workDirNamed(ctx, seedProject, "c", "", "")
+	if !errors.As(err, &mf) || len(mf.names) != 1 || mf.names[0] != "b" {
+		t.Fatalf("c without main: %v", err)
+	}
+	// main by its own name is made again (the next generation)
+	if _, id, _, err := r.e.workDirNamed(ctx, seedProject, "main", "", ""); err != nil || id != workspaceIDForGen("b1", seedProject, 2) {
+		t.Fatalf("main again: %s %v", id, err)
 	}
 }

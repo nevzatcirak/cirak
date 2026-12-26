@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -318,8 +319,20 @@ const ReasonWorkspaceName = "workspace_name"
 // where it is set (mcp.WorkspaceError.Limit).
 const ReasonWorkspacesFull = mcp.ReasonWorkspacesFull
 
-// workspacesFull is the refusal of a project at its number of workspaces: the reason and the number, which the Chat answer says in a closed sentence.
-type workspacesFull struct{ limit int }
+// workspacesFull is the refusal of a project at its number of workspaces: the reason, the number and the names that exist, which the Chat answer says in a closed sentence.
+type workspacesFull struct {
+	limit int
+	names []string
+}
+
+// ReasonMainFirst is the closed word of a further name asked for while the project has no live `main` (FIX-2054, P2-1 of review #2055): a further workspace is made only next to the
+// project's first, so that no create under another name can take the slot the default (`main`) needs. The answer names the workspaces that exist (mcp.WorkspaceError.Names).
+const ReasonMainFirst = mcp.ReasonMainFirst
+
+// mainFirst is that refusal, with the names of the project's live workspaces (sorted; none when it has none).
+type mainFirst struct{ names []string }
+
+func (e *mainFirst) Error() string { return ReasonMainFirst }
 
 func (e *workspacesFull) Error() string { return ReasonWorkspacesFull }
 
@@ -393,20 +406,25 @@ func (e *workspaceEnsurer) workDirNamed(ctx context.Context, root, name, agent, 
 		if have == nil {
 			// projects.max_projects counts projects, not workspaces (3.3): a further name of a project that has a live workspace is not a new project. The project's own number of
 			// workspaces (D136) counts its live names, `main` included; both are read under the root's lock, so two first creates of one project cannot both pass.
-			projs, names := map[string]bool{}, 0
+			projs, names, haveMain := map[string]bool{}, []string(nil), false
 			for i := range list {
 				if b := list[i].Binding; b.Bound() && list[i].Status != workspace.StatusDeleted {
 					projs[b.Project] = true
 					if b.Project == cand.Binding.Project {
-						names++
+						names = append(names, b.Name())
+						haveMain = haveMain || b.Workspace == ""
 					}
 				}
+			}
+			sort.Strings(names)
+			if name != "" && !haveMain { // FIX-2054: a further name only next to a live main, which the default reaches
+				return "", "", got, &mainFirst{names: names}
 			}
 			if !projs[cand.Binding.Project] && len(projs) >= e.maxProjects {
 				return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
 			}
-			if max := e.maxWorkspacesOf(cand.Binding.Project); names >= max {
-				return "", "", got, &workspacesFull{limit: max}
+			if max := e.maxWorkspacesOf(cand.Binding.Project); len(names) >= max {
+				return "", "", got, &workspacesFull{limit: max, names: names}
 			}
 		}
 	}
@@ -891,7 +909,11 @@ func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (str
 func (c createWorkspaces) refusal(err error) error {
 	var full *workspacesFull
 	if errors.As(err, &full) {
-		return &mcp.WorkspaceError{Reason: ReasonWorkspacesFull, Limit: full.limit, Err: err}
+		return &mcp.WorkspaceError{Reason: ReasonWorkspacesFull, Limit: full.limit, Names: full.names, Err: err}
+	}
+	var mf *mainFirst
+	if errors.As(err, &mf) {
+		return &mcp.WorkspaceError{Reason: ReasonMainFirst, Names: mf.names, Err: err}
 	}
 	var rf *wsbind.Refusal
 	if errors.As(err, &rf) {
