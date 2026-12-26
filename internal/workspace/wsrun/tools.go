@@ -21,6 +21,16 @@ func prepareTools(argv []string, o Options) int {
 	if len(argv) != 2 || !filepath.IsAbs(argv[1]) {
 		return refuse(o)
 	}
+	to := toolOptions(o)
+	res := toolinstall.Prepare(context.Background(), argv[1], to)
+	if o.Stdout != nil {
+		_, _ = o.Stdout.Write(append(res.JSON(), '\n'))
+	}
+	return 0
+}
+
+// toolOptions is the installer's world as this process has it: the Options' own (tests), or the image's directory and the kept directory the environment names.
+func toolOptions(o Options) toolinstall.Options {
 	var to toolinstall.Options
 	if o.Tools != nil {
 		to = *o.Tools
@@ -35,9 +45,18 @@ func prepareTools(argv []string, o Options) int {
 	if to.Env == nil {
 		to.Env = o.Env
 	}
-	res := toolinstall.Prepare(context.Background(), argv[1], to)
-	if o.Stdout != nil {
-		_, _ = o.Stdout.Write(append(res.JSON(), '\n'))
+	return to
+}
+
+// RepoDir is the repository's directory in the container: the version files are read there for every run, whatever directory the run is in.
+const RepoDir = "/work"
+
+// withTools is the environment of a run with the kept toolchains first on PATH (ADR-038 A11 slice 2 (c); ToolEnv). It changes PATH and JAVA_HOME and nothing else, only when the
+// repository asked for a toolchain the image lacks and an earlier start installed it.
+func withTools(o Options) []string {
+	repo := RepoDir
+	if o.ToolRepo != "" {
+		repo = o.ToolRepo
 	}
-	return 0
+	return toolinstall.ToolEnv(repo, toolOptions(o), o.Env)
 }

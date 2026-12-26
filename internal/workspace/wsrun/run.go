@@ -59,6 +59,8 @@ type Options struct {
 	IdleReady func()
 	// Tools is the first-open installer's world (`prepare-tools`); nil in production, where it is built from the environment (CIRAK_TOOLS_DIR, HTTPS_PROXY) and /opt/toolchains.
 	Tools *toolinstall.Options
+	// ToolRepo is the repository directory whose version files name the toolchains of a run; empty means RepoDir (tests only).
+	ToolRepo string
 	// RelayIdle ends a relay in which nothing crossed either way for this long. Zero means DefaultRelayIdle.
 	RelayIdle time.Duration
 }
@@ -180,6 +182,7 @@ func Run(argv []string, o Options) int {
 		}
 		o.Env = append(append([]string(nil), o.Env...), ClaudeTokenEnv+"="+v) // the child's environment only
 	}
+	o.Env = withTools(o) // A11 slice 2 (c): what the first open installed is first on the child's PATH
 	return run(time.Duration(n)*time.Second, rest[1], rest[2:], o)
 }
 

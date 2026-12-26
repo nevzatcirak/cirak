@@ -437,3 +437,20 @@ func TestTheWorkOldSentenceIsTheRunnersAndSaysWhoseContainerItIs(t *testing.T) {
 		t.Errorf("the sentence: %q", s)
 	}
 }
+
+// TOOLCHAIN-3 (task #2050, ADR-038 A11 slice 2 (b)): a running workspace whose installer runs is `Preparing`; one that is not running never is.
+func TestAPreparingWorkspaceIsSaidSoAndOnlyWhileItRuns(t *testing.T) {
+	run := WorkspaceRow{Record: "running", Daemon: "running", DaemonKnown: true, Preparing: true}
+	if st, _ := workspaceStateOf(run); st.Label != "Preparing" || !strings.Contains(st.Sentence, "first prompt waits") {
+		t.Errorf("%+v", st)
+	}
+	run.Preparing = false
+	if st, _ := workspaceStateOf(run); st.Label != "Running" {
+		t.Errorf("%+v", st)
+	}
+	for _, d := range []string{"stopped", "failed"} {
+		if st, _ := workspaceStateOf(WorkspaceRow{Record: "running", Daemon: d, DaemonKnown: true, Preparing: true}); st.Label == "Preparing" {
+			t.Errorf("a %s workspace is preparing", d)
+		}
+	}
+}

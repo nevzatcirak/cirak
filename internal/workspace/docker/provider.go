@@ -98,6 +98,9 @@ type Provider struct {
 	cuidMu    sync.Mutex
 	cuser     map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
 	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	toolMu    sync.Mutex                 // TOOLCHAIN-3: the first-open installer, one at a time per workspace, and who is running it now
+	toolLocks map[workspace.ID]chan struct{}
+	preparing map[workspace.ID]int
 }
 
 // DaemonUID is the owner of the daemon's socket, the one named user of the workspace plane besides the Bridge (W7-ACL, D103).

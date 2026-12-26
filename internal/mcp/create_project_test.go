@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -110,7 +111,7 @@ func TestAReplayOfAProjectCreateGivesTheSameAnswerAndNoSecondWorkspace(t *testin
 		t.Fatal(err)
 	}
 	again, err := e.create(a)
-	if err != nil || !again.Replay || again.SessionID != first.SessionID || again.Workspace == nil || *again.Workspace != *first.Workspace {
+	if err != nil || !again.Replay || again.SessionID != first.SessionID || again.Workspace == nil || !reflect.DeepEqual(*again.Workspace, *first.Workspace) {
 		t.Fatalf("%+v %v", again, err)
 	}
 	if f.n() != 1 || w.n() != 1 {
