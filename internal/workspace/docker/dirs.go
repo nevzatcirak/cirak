@@ -52,6 +52,13 @@ func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, contain
 			return refuseOwnership()
 		}
 	}
+	return pinFiles(fs, root, bridgeUID, container)
+}
+
+// pinFiles makes and verifies the two files of claude/ that the container gets read-only: settings.json (W4) and the git configuration (D133). It is the file half of PinDirs; a re-made container
+// (WS-UPGRADE slice 2) needs exactly this half, because the directories of a workspace that has lived hold what the person made and are verified at create, not again. (The first run of the real-Docker case
+// of WS-UPGRADE-REAL, #2034, was refused with workspace_ownership before the new container was made, with a second full PinDirs as the only candidate on that path; the directory that failed was not read.)
+func pinFiles(fs FS, root string, bridgeUID, container uint32) error {
 	// W4: the pinned settings.json that the container gets read-only (7.3): the Bridge's, readable by the daemon through its entry, 0640, a regular file
 	p := filepath.Join(root, "claude", "settings.json")
 	if _, err := fs.Lstat(p); err != nil {
