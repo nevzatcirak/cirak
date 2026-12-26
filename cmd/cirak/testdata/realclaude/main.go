@@ -179,9 +179,6 @@ func run() int {
 	case prompt == "last commit":
 		o, _ := sh("git -c safe.directory=* log -1 --format=%s")
 		reply += "; last commit: " + strings.TrimSpace(string(o))
-	case prompt == "who owns the tree":
-		o, _ := sh("id -u; stat -c '%u %a' . .git README.md src 2>&1; git status --short 2>&1 | head -3")
-		reply += "; tree: " + strings.ReplaceAll(strings.TrimSpace(string(o)), "\n", " | ")
 	case prompt == "what files are here":
 		names := ""
 		if es, err := os.ReadDir(cwd); err == nil {

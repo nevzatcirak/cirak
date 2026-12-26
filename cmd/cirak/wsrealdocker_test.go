@@ -48,6 +48,14 @@ import (
 //     socket is root's and the Bridge never accepts that;
 //   - the project quota (a project-quota file system) is not there: the disk watermark is the real free space of the runner;
 //   - the Bridge's own process is the test binary.
+//
+// Not covered at all (listed plainly): Delete (W6 is off in the production Bridge), the onboarding clone over https from the forge (no network, no credential), the egress proxy's
+// allow list against real traffic (the proxy container is made and runs; nothing is fetched through it), OpenCode and code-server, a restart of the Bridge in the middle (the e2e rig has
+// that against the fake), the bubblewrap sandbox as the maintainer's kernel builds it (here the runner's: the probe passes in the image, the CLI's own sandbox is the stand-in's no-op),
+// and the quota of a project-quota file system.
+//
+// Known real-host defects the test has found are recorded with knownDefect: the step runs, the failure is logged, and the day it passes the test fails and says to make it an ordinary
+// assertion. Today: git in a seeded project workspace refuses the tree as "dubious ownership" for the container user.
 const (
 	realBridge    = "bridge-realdocker"
 	realDaemonUID = 1005  // the daemon user the provider is told (the runner's socket is root's: see above)
