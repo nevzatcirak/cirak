@@ -177,6 +177,7 @@ type CreateResult struct {
 	ExtensionsUnapproved bool
 	ExtensionNames       []string
 	Worker               string
+	InitDetail           string // the closed list of failed init checks (Verdict.InitDetail, for example "plugins=4"), "" when the init was not refused
 	Admitted             bool   // the root admission admitted the new session in the requested directory
 	Profile              string // "worker" when the directory is under a worker root (ADR-035 3.1), otherwise "read_only"
 }

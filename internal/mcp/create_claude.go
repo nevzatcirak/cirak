@@ -163,12 +163,21 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	}
 	if res.ExtensionsUnapproved {
 		// D81: not a wrong session: the worker's bootstrap loaded plugins or connectors the maintainer has not approved. The session is not used and not retried.
+		if res.Worker == "" { // a create in a workspace's container: no worker, so no approve command; the names and the failed check say what was refused
+			e := unknownOutcome("EXTENSIONS_UNAPPROVED ("+strings.Join(res.ExtensionNames, ", ")+"): the bootstrap child in the workspace's container loaded plugins or MCP servers that are not in the baseline of the pinned version ("+res.InitDetail+"); the session is not used and nothing is approved for a container: "+hint+"; it is not retried", false)
+			c.reg.finish(keyHash, rec, nil, e)
+			return nil, e
+		}
 		e := unknownOutcome("EXTENSIONS_UNAPPROVED ("+strings.Join(res.ExtensionNames, ", ")+"): the bootstrap child loaded plugins or connectors that are not approved for this worker; the session is not used: "+hint+"; run `cirak claude extensions approve "+res.Worker+"` on the host, then create again; it is not retried", false)
 		c.reg.finish(keyHash, rec, nil, e)
 		return nil, e
 	}
 	if res.IdentityMismatch {
-		e := &createError{E: &execution.Error{Code: "UNKNOWN_OUTCOME", Message: "identity_mismatch=true: the bootstrap child reported another session or directory; the session is not used: " + hint + "; it is not retried"}, IdentityMismatch: true}
+		failed := ""
+		if res.InitDetail != "" {
+			failed = " (failed check: " + res.InitDetail + ")" // the closed InitDetail, never a value the CLI reported
+		}
+		e := &createError{E: &execution.Error{Code: "UNKNOWN_OUTCOME", Message: "identity_mismatch=true: the bootstrap child reported another session or directory" + failed + "; the session is not used: " + hint + "; it is not retried"}, IdentityMismatch: true}
 		c.reg.finish(keyHash, rec, nil, e)
 		return nil, e
 	}
