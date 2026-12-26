@@ -122,3 +122,13 @@ func TestRegistryLimitsReadsTheProjectsEntryAndIsZeroForAProjectWithoutOne(t *te
 type limitsRegStub map[string]projects.Entry
 
 func (m limitsRegStub) Get(n string) (projects.Entry, bool) { e, ok := m[n]; return e, ok }
+
+func TestAPolicyWithNoHostBoundChecksTheCeilingsOnly(t *testing.T) {
+	p := policyOf(t, 6144, 0)
+	if r := p.check("shyntr", projects.Limits{MemoryMiB: 6144}); r != nil {
+		t.Fatalf("no host bound: %+v", r)
+	}
+	if r := p.check("shyntr", projects.Limits{MemoryMiB: 6145}); r == nil || r.Reason != "over_ceiling" {
+		t.Fatalf("the ceiling still holds: %+v", r)
+	}
+}
